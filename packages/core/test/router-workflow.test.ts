@@ -130,7 +130,7 @@ test("a user can correct an ongoing check and resume it after restart through th
     "internal question",
   );
   const ticket = await p.tickets.get(ticketId);
-  assert.equal(ticket.workers[0]?.phase, "waiting");
+  assert.equal(ticket.workers[0]?.status, "waiting");
   assert.deepEqual(await p.questions.list(), []);
   await p.router.send(
     annotationBlock([
@@ -147,12 +147,8 @@ test("a user can correct an ongoing check and resume it after restart through th
   const first = await p.tickets.get(ticketId);
   assert.equal(first.status, "done");
   assert.equal(first.workers[0]?.status, "reported");
-  assert.equal(first.workers[0]?.replySummary, "Checked the discrepancy.");
-  assert.equal(
-    (await p.tickets.result(ticketId, workerId)).description,
-    "Checked the discrepancy.",
-  );
-  const accepted = first.acceptance;
+  assert.equal(first.workers[0]?.reply?.description, "Checked the discrepancy.");
+  const [accepted] = first.acceptances;
   assert.ok(accepted?.artifacts?.[0]);
   assert.equal(accepted.specVersion, 2);
   const link = `eevee:${ticketId}/delivery/${accepted.revision}/item/1`;
@@ -168,8 +164,7 @@ test("a user can correct an ongoing check and resume it after restart through th
   assert.deepEqual(errors, []);
   const second = await resumed.tickets.get(ticketId);
   assert.equal(ticketActivity(second), "replied");
-  assert.equal(second.acceptance, undefined);
   assert.equal(second.workers.length, 2);
   assert.notEqual(second.workers[0]?.id, second.workers[1]?.id);
-  assert.deepEqual((await resumed.tickets.acceptances(ticketId)).acceptances, [accepted]);
+  assert.deepEqual(second.acceptances, [accepted]);
 });

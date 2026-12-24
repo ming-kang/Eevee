@@ -13,12 +13,13 @@ import {
   type DeleteRequest,
   formatEeveeRef,
   isClosedTicket,
+  isWorking,
+  type ReportIndex,
   reportSpecLabel,
   StopTicketRequestSchema,
   type Ticket,
   type TicketContent,
   TicketId,
-  type TicketResultsResponse,
   type UpdateTicketRequest,
   UpdateTicketRequestSchema,
   validateWithSchema,
@@ -29,9 +30,9 @@ import {
   type StoredTicket,
   type StoredWorker,
   type TicketCloser,
+  TicketDispatchesDoc,
   TicketDoc,
   TicketIndexDoc,
-  TicketSubmissionsDoc,
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -46,7 +47,7 @@ import {
   withdrawTicketMessagesInTx,
 } from "./ticket-closure.ts";
 import { applyTodos, editTicketInTx, setProgress, ticketTitle } from "./ticket-edits.ts";
-import { reportIndexInTx, TicketResultsDoc } from "./ticket-results.ts";
+import { reportIndex } from "./ticket-results.ts";
 import {
   assertTicketRevision,
   hasTicketWork,
@@ -72,12 +73,12 @@ const escapeAttribute = (text: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 
-export async function workerBriefInTx(tx: Tx, ticket: StoredTicket, worker: StoredWorker) {
-  const reportIndex = await reportIndexInTx(tx, ticket, worker);
+export function workerBrief(ticket: StoredTicket, worker: StoredWorker) {
+  const reports = reportIndex(ticket, worker);
   const content = ticketContent(ticket, worker);
   return {
-    ticket: { ...content, reportIndex },
-    text: formatTicketBrief(content, formatReportIndex(reportIndex, ticket)),
+    ticket: { ...content, reportIndex: reports },
+    text: formatTicketBrief(content, formatReportIndex(reports, ticket)),
   };
 }
 
@@ -121,7 +122,9 @@ async function createTicketInTx(
     body: input.body ?? "",
     todos,
     status: "open",
+    round: 1,
     workers: [],
+    acceptances: [],
     ...(profile ? { profile } : {}),
     activeTasks: 0,
     failedTasks: 0,
@@ -148,21 +151,19 @@ export function createTicket(
 }
 
 export function formatReportIndex(
-  { results, more }: TicketResultsResponse,
-  ticket: Pick<Ticket, "specVersion" | "closedThrough" | "status">,
+  { reports, more }: ReportIndex,
+  ticket: Pick<Ticket, "specVersion" | "round" | "status">,
 ): string {
-  const last = results.at(-1);
+  const last = reports.at(-1);
   if (!last) return "";
-  const priorWork = !isClosedTicket(ticket) ? (ticket.closedThrough ?? 0) : 0;
-  const lines = results.map((row) => {
-    const label = row.description ?? row.workerTitle ?? `Worker ${row.workerId}`;
+  const lines = reports.map((report) => {
     const spec =
-      row.specVersion !== undefined && ticket.specVersion !== row.specVersion
-        ? ` · ${reportSpecLabel(row.specVersion, ticket.specVersion)}`
-        : "";
-    const history = row.dispatchNo <= priorWork ? " [history]" : "";
-    const link = formatEeveeRef({ kind: "worker", workerId: row.workerId, view: "report" });
-    return `${link} ${escapeAttribute(label)}${history}${spec}`;
+      ticket.specVersion === report.specVersion
+        ? ""
+        : ` · ${reportSpecLabel(report.specVersion, ticket.specVersion)}`;
+    const history = !isClosedTicket(ticket) && report.round < ticket.round ? " [history]" : "";
+    const link = formatEeveeRef({ kind: "worker", workerId: report.workerId, view: "report" });
+    return `${link} ${escapeAttribute(report.description)}${history}${spec}`;
   });
   if (more) lines.push(`Earlier reports: report list before=${last.workerId}`);
   return ["<reportIndex>", ...lines, "</reportIndex>"].join("\n");
@@ -272,8 +273,7 @@ export function deleteTicket(
     }
     await withdrawTicketMessagesInTx(tx, ticket.id, Date.now(), "all");
     await retireTicket(tx, ticket);
-    await tx.retireDoc(TicketResultsDoc, id);
-    await tx.retireDoc(TicketSubmissionsDoc, id);
+    await tx.retireDoc(TicketDispatchesDoc, id);
     await tx.retireDoc(TicketEventsDoc, id);
     return id;
   }, context);
@@ -296,7 +296,7 @@ export async function requireWorkerTicketInTx(tx: Tx, conversationId: number) {
   const owner = await workerInTx(tx, WorkerId.from(conversationId));
   if (!owner)
     throw new ProjectError("invalid_request", "This conversation is not bound to a Ticket.");
-  if (owner.worker.status !== "running")
+  if (!isWorking(owner.worker))
     throw new ProjectError("ticket_busy", "This Worker is no longer running.");
   return owner;
 }
@@ -307,7 +307,7 @@ export function workerReadTicket(api: ToolExecutionApi, context: Context) {
     const run = await tx.doc(WorkerRunDoc, api.conversationId);
     run.specVersionRead = ticket.specVersion;
     delete run.pendingSpecChange;
-    return workerBriefInTx(tx, ticket, worker);
+    return workerBrief(ticket, worker);
   }, context);
 }
 
@@ -348,13 +348,13 @@ export async function workerSendMessage(
     const requestId = `eevee.ticket.message:${api.taskId}`;
     if (await tx.submissionByRequest(root.id, requestId)) return;
     const state = await tx.doc(WorkerRunDoc, api.conversationId);
-    if (state.execution.kind === "waiting" || state.resumeTaskId !== undefined)
+    if (state.question || state.resumeTaskId !== undefined)
       throw new ProjectError(
         "ticket_busy",
         "Wait for the pending reply before asking another question.",
       );
-    state.execution = { kind: "waiting", taskId: api.taskId, text: message };
-    worker.phase = "waiting";
+    state.question = { taskId: api.taskId, text: message };
+    worker.status = "waiting";
     await appendEvents(tx, ticket.id, [{ type: "run.waiting", worker, data: {} }]);
     await admitNotice(tx, root, {
       data: {
@@ -362,7 +362,6 @@ export async function workerSendMessage(
         body: message,
         ticketId: ticket.id,
         workerId: worker.id,
-        dispatchNo: worker.dispatchNo,
       },
       content: `[Worker question: ${worker.id} on ${ticket.id} · waiting for reply via worker send] ${worker.title}\n\n${message}`,
       requestId,

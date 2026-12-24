@@ -264,7 +264,6 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
     removedTicketIds: [],
     questions: [],
     timelines: [],
-    results: [],
     routerTasks: false,
     router: { activity: "running" },
   };
@@ -467,9 +466,8 @@ test("doc and Worker notice parsers and task line matchers", () => {
       type: "worker_replies",
       replies: [
         {
-          dispatchNo: 1,
           ticketId: "t-17",
-          status: "review",
+          status: "replied",
           workerId: "w-3",
           title: "Docs",
           body: "Ready",
@@ -481,7 +479,6 @@ test("doc and Worker notice parsers and task line matchers", () => {
       type: "ticket_message",
       ticketId: "t-17",
       workerId: "w-3",
-      dispatchNo: 1,
       body: "Question",
     },
     {

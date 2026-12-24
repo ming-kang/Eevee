@@ -103,8 +103,8 @@ for (const [kind, text, stopReason] of [
       const completed = await p.tickets.get(t.id);
       assert.equal((await p.tickets.result(t.id, replacement.workerId)).text, "Back.");
       assert.equal(requireWorker(completed, t.workerId).status, "failed");
-      assert.equal(requireWorker(completed, replacement.workerId).dispatchNo, 2);
-      assert.equal((await p.tickets.results(t.id)).results.length, 2);
+      assert.equal(completed.workers.at(-1)?.id, replacement.workerId);
+      assert.equal(completed.workers.length, 2);
     } finally {
       await f.close();
     }
@@ -186,7 +186,6 @@ test("real steering takes precedence over automatic reply recovery", async () =>
       "Change of plan",
     );
     assert.equal(steered.workerId, t.workerId);
-    assert.equal(steered.dispatchNo, t.worker.dispatchNo);
     held.resolve();
     await waitFor(() => isProjectQuiet(p), "steer");
     assert.equal((await p.tickets.result(t.id, steered.workerId)).text, "Corrected.");
@@ -244,7 +243,8 @@ for (const outcome of ["done", "blocked"] as const) {
       await p.harness.waitForIdle(BACKGROUND_CONTEXT);
       const ready = await p.tickets.get(a.id);
       assert.equal(ready.status, "open");
-      assert.equal(ready.workers[0]?.status, outcome === "done" ? "review" : "blocked");
+      assert.equal(ready.workers[0]?.status, "replied");
+      assert.equal(ready.workers[0].reply?.blocked, outcome === "done" ? undefined : true);
       assert.equal(ticketActivity(ready), "replied");
       assert.equal((await p.tickets.result(a.id, a.workerId)).text, "Service ready.");
       assert.equal(ready.activeTasks, 1);
@@ -261,7 +261,6 @@ for (const outcome of ["done", "blocked"] as const) {
         "Still there?",
       );
       assert.equal(receipt.workerId, a.workerId);
-      assert.equal(receipt.dispatchNo, a.worker.dispatchNo);
       assert.equal(receipt.ticket.workers.length, beforeLateMessage.workers.length);
       await waitFor(
         async () => ticketActivity(await p.tickets.get(a.id)) === "replied",
@@ -338,7 +337,7 @@ test("ordinary background work still wakes the Worker; Edited includes earlier s
     await waitFor(() => isProjectQuiet(p), "normal task wake");
     const final = await p.tickets.result(a.id, a.workerId);
     assert.equal(final.text, "Observed cancellation.");
-    assert.equal(final.specVersion, 2);
+    assert.equal((await p.tickets.get(a.id)).workers[0]?.reply?.specVersion, 2);
     assert.deepEqual(final.editedPaths, ["done.md"]);
   } finally {
     await f.close();

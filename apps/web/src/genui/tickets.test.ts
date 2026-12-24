@@ -20,7 +20,14 @@ const ticket = (n: number, state: "running" | "replied" | "done", revision = 1):
   todos: [{ id: TodoId.from(1), text: "写测试", done: state === "done" }],
   workerProgress:
     state === "running"
-      ? [{ workerId: WorkerId.from(n), dispatchNo: 1, title: "实现", progress: "跑测试" }]
+      ? [
+          {
+            workerId: WorkerId.from(n),
+            title: "实现",
+            status: "running" as const,
+            progress: "跑测试",
+          },
+        ]
       : undefined,
   activeTasks: 0,
   failedTasks: 0,
@@ -51,7 +58,6 @@ const change = (previousSeq: number, tickets: TicketSummary[], removedTicketIds:
       removedTicketIds,
       questions: [],
       timelines: [],
-      results: [],
       routerTasks: false,
     },
   }) as Parameters<typeof foldProjectHistoryFrame>[1];

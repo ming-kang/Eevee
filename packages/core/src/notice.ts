@@ -26,14 +26,13 @@ type WorkerSource = Pick<WorkerReplyNoticeData, "ticketId" | "workerId">;
 export type TicketNoticeScope = "all" | Pick<WorkerSource, "workerId">;
 
 const OUTCOME_LABELS = {
-  review: "Worker reply",
-  blocked: "Worker blocked",
+  replied: "Worker reply",
   failed: "Worker failed",
   stopped: "Worker stopped by user",
 } as const;
 
 function formatReply(reply: WorkerReplyNoticeData): string {
-  const { ticketId, status, title, workerId, workerTitle, specVersion, body } = reply;
+  const { ticketId, status, blocked, title, workerId, workerTitle, specVersion, body } = reply;
   const spec =
     specVersion === undefined ? "" : reportSpecLabel(specVersion, reply.currentSpecVersion);
   const reference =
@@ -41,7 +40,8 @@ function formatReply(reply: WorkerReplyNoticeData): string {
   const meta = [reference, spec].filter(Boolean).join("; ");
   const details = meta ? ` (${meta})` : "";
   const subject = workerTitle ? `${workerTitle} · ${title}` : title;
-  const heading = `[${OUTCOME_LABELS[status]}: ${workerId} on ${ticketId}] ${subject}`;
+  const label = blocked ? "Worker blocked" : OUTCOME_LABELS[status];
+  const heading = `[${label}: ${workerId} on ${ticketId}] ${subject}`;
   const edited = formatEditedPaths(reply.editedPaths);
   if (status === "stopped") {
     return [

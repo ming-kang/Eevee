@@ -13,7 +13,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { arr, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
-import { TicketContentSchema, TodoId, WorkerId } from "@eevee/protocol";
+import { isWorking, TicketContentSchema, TodoId, WorkerId } from "@eevee/protocol";
 import { WorkerRunDoc } from "../docs.ts";
 import { workerHistoryTool } from "../history/worker.ts";
 import type { ProjectConfig } from "../project-config.ts";
@@ -150,7 +150,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
             outcome: { status: "completed", result: null },
           } as const;
           const owner = await workerInTx(tx, WorkerId.from(runtime.conversationId));
-          if (owner?.worker.status !== "running") return completed;
+          if (!owner || !isWorking(owner.worker)) return completed;
           const { ticket, worker } = owner;
           const state = await tx.doc(WorkerRunDoc, runtime.conversationId);
           if (editedPaths.length) {
@@ -159,13 +159,13 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
           const inbox = await tx.doc(InboxDoc, runtime.conversationId);
           if (
             state.pendingSpecChange ||
-            state.execution.kind === "queued" ||
+            worker.status === "queued" ||
             inbox.items.some((item) => item.mode !== "write")
           ) {
             return completed;
           }
           await finishWorkerRunInTx(tx, ticket, worker, state, {
-            outcome: "reply",
+            outcome: "answered",
             text: report,
             entryId: task.input.answer,
             truncated: message?.stopReason === "length",

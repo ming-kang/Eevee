@@ -1,18 +1,15 @@
-import type {
-  ProjectId,
-  Ticket,
-  TicketAcceptance,
-  TicketArtifact,
-  WorkerId,
+import {
+  currentAcceptance,
+  type Ticket,
+  type TicketAcceptance,
+  type TicketArtifact,
+  type WorkerId,
 } from "@eevee/protocol";
 import { ArrowUpRight, ChevronRight, FileText } from "lucide-react";
-import { useCallback, useState } from "react";
-import { api, useQuery } from "./api.ts";
-import { type BoardSelection, deliveryItems } from "./board.ts";
+import { deliveryItems } from "./board.ts";
 import { EarlierRequirements } from "./earlier-requirements.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
-import { useViewState } from "./navigation.ts";
 import type { QuoteAnchor } from "./quote.ts";
 import { TicketFold } from "./ticket-fold.tsx";
 import { ErrorLine } from "./ui.tsx";
@@ -23,36 +20,6 @@ export type DeliveryActions = {
   report: (workerId: WorkerId) => void;
   openSource: (source: QuoteAnchor, excerpt?: string, deliveredAt?: number) => void;
 };
-type TicketSource = { projectId: ProjectId; ticket: Ticket };
-
-export function useDelivery(
-  projectId: ProjectId,
-  ticket: Ticket | undefined,
-  target: BoardSelection["delivery"],
-) {
-  const ticketId = ticket?.id;
-  const revision = target?.revision;
-  const latest = ticket?.acceptance;
-  const historical = !!ticketId && !!revision && revision !== latest?.revision;
-  const load = useCallback(
-    async (signal: AbortSignal) => {
-      if (!ticketId || !revision) return null;
-      const page = await api.listTicketAcceptances(projectId, ticketId, {
-        before: revision + 1,
-        limit: 1,
-        signal,
-      });
-      return page.acceptances.find((record) => record.revision === revision) ?? null;
-    },
-    [projectId, ticketId, revision],
-  );
-  const { data, error } = useQuery(load, 0, historical);
-  return {
-    record: historical ? (data && data.revision !== revision ? undefined : data) : latest,
-    error: historical ? error : undefined,
-  };
-}
-
 function FileLink({
   item,
   actions,
@@ -173,40 +140,20 @@ export function AcceptedWork({
   );
 }
 
-const NO_PAGES: readonly number[] = [];
-
 export function AcceptanceHistory({
-  projectId,
   ticket,
   actions,
-}: TicketSource & { actions: DeliveryActions }) {
+}: {
+  ticket: Ticket;
+  actions: DeliveryActions;
+}) {
   const { t, locale } = useI18n();
-  const [pages, setPages] = useViewState<readonly number[]>(`acceptances:${ticket.id}`, NO_PAGES);
-  const [attempt, setAttempt] = useState(0);
-  const before = pages.at(-1);
-  const load = useCallback(
-    (signal: AbortSignal) =>
-      api.listTicketAcceptances(projectId, ticket.id, { limit: 5, before, signal }),
-    [projectId, ticket.id, before],
-  );
-  const { data, error } = useQuery(
-    load,
-    attempt + (before ? 0 : (ticket.acceptance?.revision ?? 0)),
-  );
-  const next = data?.more ? data.acceptances.at(-1)?.revision : undefined;
-  const earlier = data?.acceptances.filter(
-    ({ revision }) => revision !== ticket.acceptance?.revision,
-  );
-  if (!error && !earlier?.length && before === undefined) return null;
+  const current = currentAcceptance(ticket);
+  const earlier = ticket.acceptances.filter((record) => record !== current).toReversed();
+  if (!earlier.length) return null;
   return (
     <TicketFold id={`history:${ticket.id}`} title={t("Acceptance history")}>
-      <ErrorLine message={error} />
-      {error && (
-        <button type="button" className="button" onClick={() => setAttempt((n) => n + 1)}>
-          {t("Retry")}
-        </button>
-      )}
-      {earlier?.map((record) => (
+      {earlier.map((record) => (
         <button
           type="button"
           className="ticket-worker-link"
@@ -220,24 +167,6 @@ export function AcceptanceHistory({
           <ChevronRight />
         </button>
       ))}
-      {before !== undefined && (
-        <button
-          type="button"
-          className="transcript-action"
-          onClick={() => setPages(pages.slice(0, -1))}
-        >
-          {t("Newer acceptances")}
-        </button>
-      )}
-      {next !== undefined && (
-        <button
-          type="button"
-          className="transcript-action"
-          onClick={() => setPages([...pages, next])}
-        >
-          {t("Earlier acceptances")}
-        </button>
-      )}
     </TicketFold>
   );
 }

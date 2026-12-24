@@ -36,10 +36,8 @@ export const RouterMessageEntry = defineEntry<{
   assignmentStart?: number;
 }>("eevee.router-message");
 export const RouterDispatchEntry = defineEntry<{
-  callId: string;
   ticketId: TicketId;
   workerId: WorkerId;
-  dispatchNo: number;
   text: string;
   at: number;
 }>("eevee.router-dispatch");
@@ -74,15 +72,14 @@ export type StoredTicket = {
   aside?: true;
   specVersion: number;
   profile?: string;
+  round: number;
   workers: StoredWorker[];
   activeTasks: number;
   failedTasks: number;
-  acceptance?: TicketAcceptance;
-  closedThrough?: number;
+  acceptances: TicketAcceptance[];
   createdAt: number;
   updatedAt: number;
   revision: number;
-  lastCloseRevision?: number;
   lastTodo: number;
 };
 
@@ -141,7 +138,7 @@ export const TicketDoc = defineDocFamily<{ ticket?: StoredTicket }, null>({
 
 export const TicketIndexDoc = defineDoc<TicketIndexState>({
   kind: "eevee.ticket-index",
-  version: 3,
+  version: 4,
   scope: "session",
   initial: () => ({ openIds: [], closedIds: [], blockedCount: 0, lastTicket: 0 }),
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 100,
@@ -166,28 +163,19 @@ export const WorkerBindingDoc = defineDocFamily<{ ticketId?: TicketId }, null>({
 
 export type TicketCloser = "router" | "user";
 
-export type TicketReceipt = MessageReceipt & {
-  workerId: WorkerId;
-  dispatchNo: number;
-};
-export const TicketSubmissionsDoc = defineDocFamily<{ receipts: TicketReceipt[] }, null>({
-  kind: "eevee.ticket-submissions",
+type TicketDispatch = { taskId: number; workerId: WorkerId };
+export const TicketDispatchesDoc = defineDocFamily<{ recent: TicketDispatch[] }, null>({
+  kind: "eevee.ticket-dispatches",
   version: 1,
   scope: "session",
   family: true,
-  initial: () => ({ receipts: [] }),
+  initial: () => ({ recent: [] }),
   checkpointWhen: () => true,
 });
 
-type WorkerExecution =
-  | { kind: "queued"; seq: number; inputs: string[]; noticed?: boolean }
-  | { kind: "running" }
-  | { kind: "waiting"; taskId: TaskId; text: string }
-  | { kind: "stopping" }
-  | { kind: "ended" };
-
 export type WorkerRunState = {
-  execution: WorkerExecution;
+  queue?: { seq: number; inputs: string[]; noticed?: true };
+  question?: { taskId: TaskId; text: string };
   assignmentEntryId?: EntryId;
   resumeTaskId?: TaskId;
   today?: string;
@@ -205,7 +193,7 @@ export const WorkerRunDoc = defineDoc<WorkerRunState>({
   scope: "conversation",
   history: "latest",
   fork: "initial",
-  initial: () => ({ execution: { kind: "running" } }),
+  initial: () => ({}),
   checkpointWhen: () => true,
 });
 

@@ -55,6 +55,7 @@ function toWorker({ activeTasks: _, ...worker }: StoredWorker): TicketWorker {
   return {
     ...worker,
     ...(worker.model && { model: { ...worker.model } }),
+    ...(worker.reply && { reply: { ...worker.reply } }),
     ...(worker.failure && { failure: { ...worker.failure } }),
   };
 }
@@ -63,8 +64,8 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
   return {
     id: stored.id,
     specVersion: stored.specVersion,
-    ...(stored.closedThrough !== undefined && { closedThrough: stored.closedThrough }),
-    ...(stored.acceptance && { acceptance: cloneTicketAcceptance(stored.acceptance) }),
+    round: stored.round,
+    acceptances: stored.acceptances.map(cloneTicketAcceptance),
     ...ticketContent(stored),
     ...(stored.profile === undefined ? {} : { profile: stored.profile }),
     status: stored.status,

@@ -1,11 +1,11 @@
 import type { Context } from "@earendil-works/chord/context";
 import { type DocumentReader, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { runningTasksNote } from "@eevee/agent";
-import { awaitingFeedback, formatEeveeRef, hasActiveRun } from "@eevee/protocol";
+import { formatEeveeRef, hasActiveRun } from "@eevee/protocol";
 import { readRouterQuestions, TicketIndexDoc } from "./docs.ts";
 import type { HistoryHit } from "./history/records.ts";
 import { questionSubject } from "./question-ops.ts";
-import { ticketState, workerReplySpec } from "./router-tickets.ts";
+import { ticketState, workerReplySpec, workerState } from "./router-tickets.ts";
 import { readTicketsById } from "./ticket-store.ts";
 import { formatOpenTodos } from "./worker-report.ts";
 
@@ -63,9 +63,9 @@ export async function routerOpening(
       for (const [i, worker] of ticket.workers.entries()) {
         if (
           !hasActiveRun(worker) &&
-          !awaitingFeedback(worker) &&
+          worker.status !== "replied" &&
           !worker.activeTasks &&
-          (i < recent || worker.dispatchNo <= (ticket.closedThrough ?? 0))
+          (i < recent || worker.round < ticket.round)
         ) {
           omitted++;
           continue;
@@ -75,7 +75,7 @@ export async function routerOpening(
             ? `, ${formatEeveeRef({ kind: "worker", workerId: worker.id, view: "report" })}`
             : "";
         lines.push(
-          `  Worker ${worker.id} (${worker.status}${report}): ${clip(worker.title)}${workerReplySpec(worker, ticket.specVersion)}`,
+          `  Worker ${worker.id} (${workerState(worker)}${report}): ${clip(worker.title)}${workerReplySpec(worker, ticket.specVersion)}`,
         );
         if (hasActiveRun(worker) && worker.progress) lines.push(`    ${clip(worker.progress)}`);
       }

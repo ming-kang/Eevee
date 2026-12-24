@@ -208,9 +208,8 @@ test("report save stays compact while other replies await feedback and returns t
   for (const workerId of allWorkerIds) {
     const worker = settled.workers.find((item) => item.id === workerId);
     assert.equal(worker?.status, "reported");
-    assert.equal(worker?.replySummary, `Checked ${workerId}.`);
-    assert.equal(worker?.replySpecVersion, 1);
-    assert.equal((await p.tickets.result(id, workerId)).description, `Checked ${workerId}.`);
+    assert.equal(worker?.reply?.description, `Checked ${workerId}.`);
+    assert.equal(worker?.reply?.specVersion, 1);
   }
 });
 

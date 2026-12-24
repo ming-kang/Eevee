@@ -58,6 +58,8 @@ async function addTicket(harness: Harness, id: TicketId) {
       status: "open",
       body: "",
       specVersion: 1,
+      round: 1,
+      acceptances: [],
       todos: [],
       workers: [],
       activeTasks: 0,

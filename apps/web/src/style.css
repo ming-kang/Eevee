@@ -294,8 +294,7 @@
   .ticket-result-detail { @apply mx-2 mb-3 min-w-0 rounded-lg border border-line bg-surface px-3 py-3; }
   .ticket-result-meta { @apply mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle; }
   .ticket-result-meta time { @apply tabular-nums; }
-  .ticket-result-meta [data-outcome="failed"] { color: var(--ev-danger); }
-  .ticket-result-meta [data-outcome="blocked"] { color: var(--ev-warning-fg); }
+  .ticket-result-meta [data-status="failed"] { color: var(--ev-danger); }
   .ticket-result-description { @apply mb-3 whitespace-pre-wrap wrap-anywhere; }
   .ticket-result-loading { @apply text-xs text-subtle; }
   .ticket-result-description,
@@ -312,12 +311,6 @@
   .ticket-result-files li { @apply flex items-baseline justify-between gap-2; }
   .ticket-result-files code { @apply wrap-anywhere text-xs; }
   .ticket-acceptance > .markdown { @apply mb-2 wrap-anywhere; }
-  .ticket-result-history { @apply mt-2 border-t border-line pt-2; }
-  .ticket-result-history > h3 { @apply px-2 pb-1 text-xs font-medium text-muted; }
-  .ticket-result-history > .button { @apply mx-2 my-1; }
-  .ticket-result-history-list { @apply grid grid-cols-1 gap-0.5 pb-2; }
-  .ticket-result-history-list > li[data-tone="failed"] .timeline-item { color: var(--ev-danger); }
-  .ticket-result-history-list > li[data-tone="blocked"] .timeline-item { color: var(--ev-warning-fg); }
   .board-context > .empty { @apply rounded-lg border border-dashed border-line-strong bg-surface; }
 
   .modal { @apply fixed overflow-auto border-0 text-ink; background: var(--ev-raised); box-shadow: var(--ev-shadow-prominent); }

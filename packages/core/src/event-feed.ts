@@ -43,7 +43,6 @@ import {
   ticketRow,
 } from "./project-history.ts";
 import { durablePass, type SerialPass } from "./serial-pass.ts";
-import { TicketResultsDoc } from "./ticket-results.ts";
 import { readRouterSummary, routerSummary, textSnippet } from "./views.ts";
 
 export type ProjectEventListener = {
@@ -166,7 +165,6 @@ export class ProjectEventFeed {
       removedTicketIds: [],
       questions: [],
       timelines: [],
-      results: [],
       routerTasks: false,
     };
     const counts = { ...this.#state.counts };
@@ -209,8 +207,6 @@ export class ProjectEventFeed {
         counts.runningTickets = (change.value as { ticketIds: TicketId[] }).ticketIds.length;
       } else if (kind === RouterQuestionDoc.definition.kind) {
         patch.questions.push(questionRow(change.value as RouterQuestion));
-      } else if (kind === TicketResultsDoc.definition.kind && key && TicketId.is(key)) {
-        patch.results.push(key);
       } else if (kind === TicketEventsDoc.definition.kind && key && TicketId.is(key)) {
         patch.timelines.push(key);
       } else if (change.conversationId === ROOT_CONVERSATION_ID) {
@@ -240,8 +236,7 @@ export class ProjectEventFeed {
       !patch.tickets.length &&
       !patch.removedTicketIds.length &&
       !patch.questions.length &&
-      !patch.timelines.length &&
-      !patch.results.length
+      !patch.timelines.length
     )
       return;
     const updated = applyProjectChange(this.#state, patch);

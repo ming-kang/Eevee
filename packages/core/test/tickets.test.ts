@@ -35,6 +35,7 @@ import {
   saveReport,
   startTicket,
   waitFor,
+  workerOf,
 } from "./project-fixture.ts";
 
 const MODEL_ID = "faux-1";
@@ -261,10 +262,9 @@ test("only stopping a Ticket withdraws earlier questions and undelivered reports
       ),
     );
     const report = (ticket: typeof followUp, answerEntryId: number, body: string) => ({
-      dispatchNo: 1,
       ticketId: ticket.id,
       title: ticket.title,
-      status: "review" as const,
+      status: "replied" as const,
       workerId: ticket.workerId,
       answerEntryId,
       body,
@@ -337,9 +337,8 @@ test("only stopping a Ticket withdraws earlier questions and undelivered reports
     assert.equal(oldQuestion?.answers, undefined);
     const historical = await project.tickets.result(followUp.id, followUp.workerId);
     assert.equal(historical.text, "Acknowledged.");
-    const stopped = await project.tickets.result(stop.id, held.workerId);
-    assert.equal(stopped.outcome, "stopped");
-    assert.equal(stopped.text, undefined);
+    assert.equal((await workerOf(project, stop.id, held.workerId)).status, "stopped");
+    assert.equal((await project.tickets.result(stop.id, held.workerId)).text, undefined);
     assert.match(reportTranscript, /earlier report/);
     assert.doesNotMatch(reportTranscript, /stale stop report/);
   } finally {
@@ -657,9 +656,10 @@ test("blocked reports name open to-dos and the progress blocker exactly once", a
       .map(messageText);
     const firstNotice = notices.find((text) => text.includes(`on ${first.id}]`));
     assert.ok(firstNotice);
-    const blocked = await project.tickets.result(first.id, firstRun.workerId);
-    assert.equal(blocked.outcome, "blocked");
-    assert.equal(blocked.text, "I need the API key to continue.");
+    const blocked = await workerOf(project, first.id, firstRun.workerId);
+    assert.equal(blocked.status, "replied");
+    assert.equal(blocked.reply?.blocked, true);
+    assert.equal(blocked.reply.summary, "I need the API key to continue.");
     assert.ok(firstNotice.includes("Open to-dos (1/1)"));
     assert.equal(firstNotice.split("Waiting for API key").length - 1, 1);
     assert.ok(firstNotice.includes("Progress: Waiting for API key"));

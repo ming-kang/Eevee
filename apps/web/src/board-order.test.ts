@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TicketId, type TicketSummary, WorkerId } from "@eevee/protocol";
+import { TicketId, type TicketSummary, WorkerId, type WorkerStatus } from "@eevee/protocol";
 import { activeBoardWork, ticketState, workerProgressSummary } from "./board.ts";
 import {
   type BoardOrder,
@@ -130,18 +130,17 @@ test("order persists per project and prunes removed tickets", () => {
 });
 
 test("a running ticket shows a queue or wait only while none of its Workers is executing", () => {
-  const worker = (serial: number, phase?: "queued" | "waiting") => ({
+  const worker = (serial: number, status: WorkerStatus) => ({
     workerId: WorkerId.from(serial),
-    dispatchNo: serial,
     title: "Work",
-    ...(phase && { phase }),
+    status,
   });
   const running = { ...ticket(1, 1), activity: "running" as const };
   const stateOf = (...workerProgress: ReturnType<typeof worker>[]) =>
     ticketState({ ...running, workerProgress });
   assert.equal(stateOf(worker(1, "queued")), "queued");
   assert.equal(stateOf(worker(1, "queued"), worker(2, "waiting")), "waiting");
-  assert.equal(stateOf(worker(1, "queued"), worker(2)), "running");
+  assert.equal(stateOf(worker(1, "queued"), worker(2, "running")), "running");
   assert.equal(stateOf(), "running");
   assert.equal(ticketState(running), "running");
   assert.equal(ticketState(running, true), "question");
@@ -160,15 +159,22 @@ test("active board work counts what the Board lists in progress and leads with w
     activity: "running" as const,
     title: "Run",
     workerProgress: [
-      { workerId: WorkerId.from(12), dispatchNo: 1, title: "Input", progress: "Working" },
-      { workerId: WorkerId.from(19), dispatchNo: 2, title: "Search" },
+      {
+        workerId: WorkerId.from(12),
+        title: "Input",
+        status: "running" as const,
+        progress: "Working",
+      },
+      { workerId: WorkerId.from(19), title: "Search", status: "running" as const },
     ],
   };
   const stopping = {
     ...ticket(6, 2),
     activity: "stopping" as const,
     title: "Stop",
-    workerProgress: [{ workerId: WorkerId.from(26), dispatchNo: 1, title: "Narrow screens" }],
+    workerProgress: [
+      { workerId: WorkerId.from(26), title: "Narrow screens", status: "stopping" as const },
+    ],
   };
   const review = { ...ticket(7, 9), activity: "replied" as const, title: "Review" };
   const blocked = { ...ticket(8, 9, "blocked"), activity: "replied" as const };
@@ -189,14 +195,19 @@ test("active board work counts what the Board lists in progress and leads with w
   assert.equal(workerProgressSummary([]), undefined);
   assert.equal(
     workerProgressSummary([
-      { workerId: WorkerId.from(12), dispatchNo: 1, title: "Input", progress: "  " },
+      { workerId: WorkerId.from(12), title: "Input", status: "running" as const, progress: "  " },
     ]),
     "Input",
   );
   assert.equal(
     workerProgressSummary([
-      { workerId: WorkerId.from(12), dispatchNo: 1, title: "Input" },
-      { workerId: WorkerId.from(19), dispatchNo: 2, title: "Search", progress: "Found it" },
+      { workerId: WorkerId.from(12), title: "Input", status: "running" as const },
+      {
+        workerId: WorkerId.from(19),
+        title: "Search",
+        status: "running" as const,
+        progress: "Found it",
+      },
     ]),
     "Found it",
   );

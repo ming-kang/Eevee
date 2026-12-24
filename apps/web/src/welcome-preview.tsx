@@ -62,7 +62,7 @@ export function WelcomePreview({
       title: t(SAMPLE_WORK[id]),
       status: "open",
       activity: "running",
-      workerProgress: [{ workerId: WorkerId.from(index + 1), dispatchNo: 1, title: id }],
+      workerProgress: [{ workerId: WorkerId.from(index + 1), title: id, status: "running" }],
       todos: [],
       activeTasks: 0,
       failedTasks: 0,

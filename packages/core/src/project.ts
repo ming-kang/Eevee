@@ -49,18 +49,14 @@ import type {
   SendRouterMessageResponse,
   StopTicketRequest,
   Ticket,
-  TicketAcceptancesQuery,
-  TicketAcceptancesResponse,
   TicketEventsResponse,
   TicketId,
   TicketMentionsQuery,
   TicketMentionsResponse,
-  TicketResult,
-  TicketResultsQuery,
-  TicketResultsResponse,
   TreePage,
   TreeQuery,
   WorkerId,
+  WorkerResult,
 } from "@eevee/protocol";
 import { readRouterQuestion, readRouterQuestions } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -98,7 +94,7 @@ import {
 } from "./task-ops.ts";
 import { listTicketMentions } from "./ticket-mentions.ts";
 import { deleteTicket, listTickets, readTicket, updateTicketAside } from "./ticket-ops.ts";
-import { listTicketAcceptances, listTicketResults, readTicketResult } from "./ticket-results.ts";
+import { readWorkerResult } from "./ticket-results.ts";
 import { searchTickets } from "./ticket-search.ts";
 import { workerTicketId } from "./ticket-store.ts";
 import type { AssertReadyFn } from "./worker-launcher.ts";
@@ -172,23 +168,13 @@ type ProjectTicketsHandle = {
   list(context?: Context): Promise<Ticket[]>;
   search(query: SearchTicketsQuery, context?: Context): Promise<SearchTicketsResponse>;
   get(ticketId: TicketId, context?: Context): Promise<Ticket>;
-  results(
-    ticketId: TicketId,
-    options?: TicketResultsQuery,
-    context?: Context,
-  ): Promise<TicketResultsResponse>;
-  acceptances(
-    ticketId: TicketId,
-    options?: TicketAcceptancesQuery,
-    context?: Context,
-  ): Promise<TicketAcceptancesResponse>;
   mentions(
     ticketId: TicketId,
     options?: TicketMentionsQuery,
     context?: Context,
   ): Promise<TicketMentionsResponse>;
   workerTicket(workerId: WorkerId, context?: Context): Promise<TicketId>;
-  result(ticketId: TicketId, workerId: WorkerId, context?: Context): Promise<TicketResult>;
+  result(ticketId: TicketId, workerId: WorkerId, context?: Context): Promise<WorkerResult>;
   stop(ticketId: TicketId, input: StopTicketRequest, context?: Context): Promise<Ticket>;
   delete(ticketId: TicketId, context?: Context, input?: DeleteRequest): Promise<TicketId>;
   setAside(ticketId: TicketId, aside: boolean, context?: Context): Promise<Ticket>;
@@ -343,16 +329,12 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     list: (context = BACKGROUND_CONTEXT) => listTickets(harness, context),
     search: (query, context = BACKGROUND_CONTEXT) => searchTickets(harness, query, context),
     get: (ticketId, context = BACKGROUND_CONTEXT) => readTicket(harness, ticketId, context),
-    results: (id, options = {}, context = BACKGROUND_CONTEXT) =>
-      listTicketResults(harness, id, options, context),
-    acceptances: (id, options = {}, context = BACKGROUND_CONTEXT) =>
-      listTicketAcceptances(harness, id, options, context),
     mentions: (id, options = {}, context = BACKGROUND_CONTEXT) =>
       listTicketMentions(harness, root, deps.projectId, id, options, context),
     workerTicket: (workerId, context = BACKGROUND_CONTEXT) =>
       workerTicketId(harness, workerId, context),
     result: (id, workerId, context = BACKGROUND_CONTEXT) =>
-      readTicketResult(harness, id, workerId, context),
+      readWorkerResult(harness, id, workerId, context),
     stop: (id, input, context = BACKGROUND_CONTEXT) => runtime.stopTicket(id, input, context),
     delete: (ticketId, context = BACKGROUND_CONTEXT, input) =>
       deleteTicket(harness, ticketId, context, input),

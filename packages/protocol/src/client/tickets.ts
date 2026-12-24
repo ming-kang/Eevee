@@ -7,11 +7,9 @@ import {
   DeleteTicketResponseSchema,
   type SetTicketAsideRequest,
   type StopTicketRequest,
-  TicketAcceptancesResponseSchema,
   TicketMentionsResponseSchema,
   TicketResponseSchema,
-  TicketResultResponseSchema,
-  TicketResultsResponseSchema,
+  WorkerResultSchema,
   WorkerTicketResponseSchema,
 } from "../schemas/ticket.ts";
 import {
@@ -63,16 +61,6 @@ export function createTicketsClient(transport: HttpTransport) {
       input: SetTicketAsideRequest,
       signal?: AbortSignal,
     ) => transport.post(`${path(projectId, ticketId)}/aside`, TicketResponseSchema, input, signal),
-    listTicketAcceptances: (
-      projectId: ProjectId,
-      ticketId: TicketId,
-      opts?: { readonly before?: number; readonly limit?: number; readonly signal?: AbortSignal },
-    ) =>
-      transport.get(
-        `${path(projectId, ticketId)}/acceptances${buildQuery({ before: opts?.before, limit: opts?.limit })}`,
-        TicketAcceptancesResponseSchema,
-        opts?.signal,
-      ),
     listTicketMentions: (
       projectId: ProjectId,
       ticketId: TicketId,
@@ -83,28 +71,13 @@ export function createTicketsClient(transport: HttpTransport) {
         TicketMentionsResponseSchema,
         opts?.signal,
       ),
-    listTicketResults: (
-      projectId: ProjectId,
-      ticketId: TicketId,
-      opts?: {
-        readonly before?: number;
-        readonly limit?: number;
-        readonly reportsOnly?: boolean;
-        readonly signal?: AbortSignal;
-      },
-    ) =>
-      transport.get(
-        `${path(projectId, ticketId)}/results${buildQuery({ before: opts?.before, limit: opts?.limit, reportsOnly: opts?.reportsOnly })}`,
-        TicketResultsResponseSchema,
-        opts?.signal,
-      ),
     getWorkerTicket: (projectId: ProjectId, workerId: WorkerId, signal?: AbortSignal) =>
       transport.get(
         `/projects/${encodeURIComponent(projectId)}/workers/${encodeURIComponent(workerId)}`,
         WorkerTicketResponseSchema,
         signal,
       ),
-    getTicketResult: (
+    getWorkerResult: (
       projectId: ProjectId,
       ticketId: TicketId,
       workerId: WorkerId,
@@ -112,7 +85,7 @@ export function createTicketsClient(transport: HttpTransport) {
     ) =>
       transport.get(
         `${workerPath(projectId, ticketId, workerId)}/result`,
-        TicketResultResponseSchema,
+        WorkerResultSchema,
         signal,
       ),
     listTicketEvents: (

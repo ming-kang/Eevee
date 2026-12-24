@@ -41,7 +41,7 @@ export function readTicketSection(
       }
       case "progress": {
         const workers = worker.history === "own" ? [worker] : ticket.workers;
-        const workerProgress = summarizeWorkerProgress(workers) ?? [];
+        const workerProgress = summarizeWorkerProgress(workers);
         return toolResult(
           workerProgress
             .map(

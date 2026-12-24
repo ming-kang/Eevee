@@ -5,6 +5,7 @@ import { withToolPromptMeta } from "@eevee/agent";
 import {
   ArtifactInputsSchema,
   BlockedReasonSchema,
+  currentAcceptance,
   formatEeveeRef,
   MAX_ACCEPTANCE_REPORTS,
   parseEeveeRef,
@@ -230,7 +231,7 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
               );
               break;
           }
-          const accepted = input.action === "accept" ? ticket.acceptance : undefined;
+          const accepted = input.action === "accept" ? currentAcceptance(ticket) : undefined;
           const links =
             accepted && (accepted.conclusion?.trim() || accepted.artifacts?.length)
               ? [
@@ -241,12 +242,12 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
                   ),
                 ]
               : [];
-          const outdated = ticket.workers.flatMap(({ id, replySpecVersion }) =>
-            replySpecVersion !== undefined &&
-            replySpecVersion !== ticket.specVersion &&
+          const outdated = ticket.workers.flatMap(({ id, reply }) =>
+            reply &&
+            reply.specVersion !== ticket.specVersion &&
             accepted?.reportWorkers.includes(id)
               ? [
-                  `Note: ${id} used ${reportSpecLabel(replySpecVersion, ticket.specVersion)}. Reopen the Ticket if its report no longer holds.`,
+                  `Note: ${id} used ${reportSpecLabel(reply.specVersion, ticket.specVersion)}. Reopen the Ticket if its report no longer holds.`,
                 ]
               : [],
           );

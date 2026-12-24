@@ -223,7 +223,6 @@ test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, 
       "service cleaned up before stopped",
     );
     assert.equal((await p.backgroundTasks.list(ownerB, { status: "active" })).length, 0);
-    assert.equal((await p.tickets.results(a.id)).results.length, 2);
     await p.harness.waitForIdle(BACKGROUND_CONTEXT);
     await waitFor(() => isProjectQuiet(p), "both Workers settled");
     assert.equal((await p.tickets.get(a.id)).activeTasks, 0);

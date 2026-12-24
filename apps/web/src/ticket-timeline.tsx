@@ -23,8 +23,8 @@ import {
   timelineItemTone,
 } from "./project-events-core.ts";
 import { EventTime, RelativeTime } from "./relative-time.tsx";
-import { TicketResultHistory, TicketResultLink } from "./ticket-results.tsx";
-import { ticketResultWorker } from "./ticket-results-core.ts";
+import { TicketResultLink } from "./ticket-results.tsx";
+import { endedWithoutReply } from "./ticket-results-core.ts";
 import { Empty, ErrorLine, Loading } from "./ui.tsx";
 import { workerDisplayName } from "./worker-targets.ts";
 
@@ -71,7 +71,7 @@ function TimelineGroup({
         <ol className="timeline-items">
           {[...group.items].reverse().map((item) => {
             const target = timelineItemTarget(item);
-            const resultWorker = ticketResultWorker(item);
+            const resultWorker = endedWithoutReply(item);
             const label =
               item.kind === "task"
                 ? taskLabel(item, t)
@@ -256,12 +256,6 @@ export function TicketTimeline({
       ) : (
         trimmed && <p className="timeline-trimmed">{t("Older events were trimmed.")}</p>
       )}
-      <TicketResultHistory
-        key={`${projectId}:${ticketId}`}
-        projectId={projectId}
-        ticketId={ticketId}
-        events={events}
-      />
     </div>
   );
 }

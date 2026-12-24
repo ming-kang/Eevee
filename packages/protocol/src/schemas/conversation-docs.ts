@@ -231,8 +231,8 @@ type AgentDocPayload = Static<typeof AgentDocPayloadSchema>;
 const WorkerReplyNoticeDataSchema = obj({
   body: str(),
   ticketId: TicketId.schema,
-  dispatchNo: int({ minimum: 1 }),
   status: RunOutcomeSchema,
+  blocked: opt(lit(true)),
   specVersion: opt(int({ minimum: 1 })),
   currentSpecVersion: opt(int({ minimum: 1 })),
   workerId: WorkerId.schema,
@@ -261,7 +261,6 @@ const NoticeDataSchema = union([
     body: str(),
     ticketId: TicketId.schema,
     workerId: WorkerId.schema,
-    dispatchNo: int({ minimum: 1 }),
   }),
   obj({ type: lit("worker_replies"), replies: arr(WorkerReplyNoticeDataSchema, { minItems: 1 }) }),
   QuestionAnsweredNoticeDataSchema,

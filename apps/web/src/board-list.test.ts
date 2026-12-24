@@ -292,7 +292,7 @@ test("board search matches across title, id, conclusion, artifacts and active wo
     workerProgress: [
       {
         workerId: WorkerId.from(2),
-        dispatchNo: 1,
+        status: "running" as const,
         title: "Compiler",
         progress: "Running pdflatex",
       },
@@ -323,7 +323,12 @@ test("the latest pending question for the Ticket outranks progress and backgroun
     ...working(17, "run", "running", 10),
     activeTasks: 2,
     workerProgress: [
-      { workerId: WorkerId.from(1), dispatchNo: 1, title: "Input", progress: "Testing" },
+      {
+        workerId: WorkerId.from(1),
+        title: "Input",
+        status: "running" as const,
+        progress: "Testing",
+      },
     ],
   };
   const older = question(4, running.id, "Older question?", 100);
@@ -416,10 +421,10 @@ test("running work shows a Worker title, progress, other Workers, background tas
     ...working(17, "run", "running", 10),
     activeTasks: 1,
     workerProgress: [
-      { workerId: WorkerId.from(1), dispatchNo: 1, title: "Input" },
+      { workerId: WorkerId.from(1), title: "Input", status: "running" as const },
       {
         workerId: WorkerId.from(2),
-        dispatchNo: 1,
+        status: "running" as const,
         title: "Preview",
         progress: "Homepage ready at https://example.com/preview",
       },
@@ -428,6 +433,7 @@ test("running work shows a Worker title, progress, other Workers, background tas
   const content = boardListContent(running, []);
   assert.deepEqual(content.message, {
     kind: "worker",
+    status: "running",
     title: "Preview",
     progress: "Homepage ready at https://example.com/preview",
     more: 1,

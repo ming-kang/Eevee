@@ -1,8 +1,8 @@
 import type { Tx } from "@earendil-works/pi-durable";
 import {
-  awaitingFeedback,
   hasActiveRun,
   isClosedTicket,
+  isWorking,
   type StopTicketRequest,
   type TicketId,
 } from "@eevee/protocol";
@@ -12,9 +12,9 @@ import type { EventDraft } from "./events.ts";
 import { type TicketNoticeScope, withdrawTicketNoticesInTx } from "./notice.ts";
 import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
 import type { Revision } from "./revision.ts";
-import { settleTicketRunInTx, takePendingReplyInTx } from "./ticket-results.ts";
+import { settleWorkerInTx } from "./ticket-results.ts";
 import { hasTicketWork, setTicketStatus } from "./ticket-store.ts";
-import { latestDispatch, requireWorker, workerConversationId } from "./ticket-workers.ts";
+import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 
 export async function reopenTicketInTx(tx: Tx, ticket: StoredTicket): Promise<EventDraft[]> {
   const from = ticket.status;
@@ -25,7 +25,6 @@ export async function reopenTicketInTx(tx: Tx, ticket: StoredTicket): Promise<Ev
       `${ticket.id} is still stopping. Reopen it once its Workers and services have ended.`,
     );
   await setTicketStatus(tx, ticket, "open");
-  delete ticket.acceptance;
   return [{ type: "ticket.status", data: { from, to: "open" } }];
 }
 
@@ -52,7 +51,7 @@ export async function blockTicketInTx(
 function stopTarget(ticket: StoredTicket, target: StopTicketRequest): StoredWorker | undefined {
   if ("allWorkers" in target) return;
   const worker = requireWorker(ticket, target.workerId);
-  if (!hasActiveRun(worker) && !awaitingFeedback(worker) && worker.status !== "stopped")
+  if (!hasActiveRun(worker) && worker.status !== "replied" && worker.status !== "stopped")
     throw new ProjectError("worker_not_running", "The selected Worker is no longer active.");
   return worker;
 }
@@ -67,15 +66,9 @@ export async function withdrawTicketMessagesInTx(
   await withdrawTicketNoticesInTx(tx, ticketId, scope);
 }
 
-export async function closeTicketWorkInTx(
-  tx: Tx,
-  ticket: StoredTicket,
-  next: Revision,
-): Promise<void> {
-  await withdrawTicketMessagesInTx(tx, ticket.id, next.updatedAt, "all");
-  ticket.lastCloseRevision = next.revision;
-  const last = latestDispatch(ticket);
-  if (last) ticket.closedThrough = last.dispatchNo;
+export async function closeTicketWorkInTx(tx: Tx, ticket: StoredTicket, at: number): Promise<void> {
+  await withdrawTicketMessagesInTx(tx, ticket.id, at, "all");
+  ticket.round++;
 }
 
 export async function stopTicketInTx(
@@ -96,32 +89,26 @@ export async function stopTicketInTx(
   if (target) {
     await withdrawTicketMessagesInTx(tx, ticket.id, now, { workerId: target.id });
   } else {
-    await closeTicketWorkInTx(tx, ticket, next);
+    await closeTicketWorkInTx(tx, ticket, now);
     await setTicketStatus(tx, ticket, "stopped");
     events.push({ type: "ticket.status", data: { from, to: "stopped" } });
   }
   for (const worker of target ? [target] : ticket.workers) {
-    if (worker.status !== "running" && !awaitingFeedback(worker)) continue;
+    if (!isWorking(worker) && worker.status !== "replied") continue;
     const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
-    state.stopBy = by;
-    if (awaitingFeedback(worker)) {
-      state.editedPaths = await takePendingReplyInTx(tx, ticket, worker);
-      worker.status = "stopping";
-    }
-    if (
-      (state.execution.kind === "queued" || state.execution.kind === "ended") &&
+    const idle =
+      (worker.status === "queued" || worker.status === "replied") &&
       state.runStartedAt === undefined &&
-      !worker.activeTasks
-    ) {
-      const ended = await settleTicketRunInTx(tx, ticket, worker, state, now, {
-        outcome: "stopped",
-      });
-      events.push(ended);
+      !worker.activeTasks;
+    state.stopBy = by;
+    delete worker.reply;
+    if (idle) {
+      events.push(await settleWorkerInTx(tx, ticket, worker, state, now, { outcome: "stopped" }));
     } else {
-      state.execution = { kind: "stopping" };
-      delete worker.phase;
       worker.status = "stopping";
-      worker.updatedAt = now;
+      delete worker.endedAt;
+      delete state.queue;
+      delete state.question;
       events.push({ type: "run.stopping", worker, data: { by } });
     }
   }

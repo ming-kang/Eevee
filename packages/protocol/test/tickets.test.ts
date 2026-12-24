@@ -7,6 +7,7 @@ import {
   type ProjectChange,
   ProjectId,
   type ProjectState,
+  ReportResponseSchema,
   SendTicketResponseSchema,
   StopTicketRequestSchema,
   summarizeTicket,
@@ -14,9 +15,6 @@ import {
   TicketContentSchema,
   TicketEventSchema,
   TicketId,
-  TicketResultSchema,
-  TicketResultSummarySchema,
-  TicketResultsQuerySchema,
   TicketSchema,
   TicketSummarySchema,
   type TicketWorker,
@@ -33,13 +31,12 @@ const ticketId = TicketId.from(17);
 
 function worker(overrides: Partial<TicketWorker> = {}): TicketWorker {
   return {
-    dispatchNo: 1,
+    round: 1,
     id: WorkerId.from(3),
     cwd: "/workspace",
     title: "Input",
     status: "running",
     startedAt: 1,
-    updatedAt: 2,
     ...overrides,
   };
 }
@@ -51,6 +48,8 @@ function ticket(overrides: Partial<Ticket> = {}): Ticket {
     body: "",
     todos: [],
     specVersion: 1,
+    round: 1,
+    acceptances: [],
     status: "open",
     workers: [],
     activeTasks: 0,
@@ -113,15 +112,13 @@ test("Worker targets, workers, ticket summaries and requests enforce the Worker 
     todos: [],
     progress: "My personal progress",
     reportIndex: {
-      results: [
+      reports: [
         {
-          dispatchNo: 1,
           workerId: "w-3",
-          at: 2,
-          outcome: "review",
-          editedCount: 0,
-          workerTitle: "Input",
+          title: "Input",
           description: "Root cause",
+          specVersion: 1,
+          round: 1,
         },
       ],
       more: false,
@@ -131,7 +128,7 @@ test("Worker targets, workers, ticket summaries and requests enforce the Worker 
   bad(TicketContentSchema, { ...content, progress: 1 });
   bad(TicketContentSchema, {
     ...content,
-    reportIndex: { results: [{ ...content.reportIndex.results[0], dispatchNo: 0 }], more: false },
+    reportIndex: { reports: [{ ...content.reportIndex.reports[0], round: 0 }], more: false },
   });
 
   ok(UpdateTicketRequestSchema, { body: "New body" });
@@ -163,7 +160,7 @@ test("Worker targets, workers, ticket summaries and requests enforce the Worker 
   bad(UpdateTicketRequestSchema, { acceptance: { reportWorkers: ["w-1"] } });
   bad(UpdateTicketRequestSchema, { body: "Edit", extra: true });
 
-  const sendResponse = { ticket: ticket(), workerId: "w-3", dispatchNo: 1 };
+  const sendResponse = { ticket: ticket(), workerId: "w-3" };
   ok(SendTicketResponseSchema, sendResponse);
   bad(SendTicketResponseSchema, { ...sendResponse, reported: true });
 
@@ -183,50 +180,40 @@ test("Worker targets, workers, ticket summaries and requests enforce the Worker 
   ok(TicketSummarySchema, {
     ...summary,
     workerProgress: [
-      { workerId: "w-3", dispatchNo: 1, title: "Input", progress: "Halfway" },
-      { workerId: "w-4", dispatchNo: 2, title: "Search" },
+      { workerId: "w-3", title: "Input", status: "running", progress: "Halfway" },
+      { workerId: "w-4", title: "Search", status: "queued" },
     ],
   });
   bad(TicketSummarySchema, {
     ...summary,
-    workerProgress: [{ workerId: "w-3", dispatchNo: 1, progress: "Missing title" }],
+    workerProgress: [{ workerId: "w-3", status: "running", progress: "Missing title" }],
   });
   bad(TicketSummarySchema, {
     ...summary,
-    workerProgress: [{ workerId: "w-3", dispatchNo: 1, title: "Input", progress: 1 }],
+    workerProgress: [{ workerId: "w-3", title: "Input", status: "running", progress: 1 }],
   });
 });
 
-test("report metadata requires a Worker and canonical bounds", () => {
-  const resultSummary = {
-    dispatchNo: 1,
+test("reports and their descriptions keep canonical bounds", () => {
+  const report = {
     workerId: "w-3",
-    at: 2,
-    outcome: "review" as const,
-    editedCount: 2,
-    workerTitle: "Input",
+    title: "Input",
     description: "Root cause found",
+    specVersion: 1,
+    round: 1,
   };
-  ok(TicketResultSummarySchema, resultSummary);
-  ok(TicketResultSchema, { ...resultSummary, text: "Report", editedPaths: ["a.ts"] });
-  ok(TicketResultSummarySchema, {
-    dispatchNo: 1,
-    workerId: "w-3",
-    at: 2,
-    outcome: "failed",
-    editedCount: 0,
-  });
-  bad(TicketResultSummarySchema, { ...resultSummary, accepted: true });
-  ok(TicketResultSummarySchema, { ...resultSummary, description: "x".repeat(280) });
-  bad(TicketResultSummarySchema, { ...resultSummary, description: "x".repeat(281) });
-  bad(TicketResultSummarySchema, { ...resultSummary, description: "  " });
-  bad(TicketResultSummarySchema, { ...resultSummary, description: "line one\nline two" });
-  bad(TicketResultSummarySchema, { ...resultSummary, workerTitle: "" });
-  bad(TicketResultSummarySchema, { ...resultSummary, workerTitle: "x".repeat(121) });
-
-  ok(TicketResultsQuerySchema, { before: 3, limit: 20, reportsOnly: true });
-  ok(TicketResultsQuerySchema, { reportsOnly: false });
-  bad(TicketResultsQuerySchema, { reportsOnly: "true" });
+  const full = { ...report, text: "Report", editedPaths: ["a.ts"] };
+  ok(ReportResponseSchema, { report: full });
+  ok(ReportResponseSchema, { report: { ...full, description: "x".repeat(280) } });
+  for (const change of [
+    { description: "x".repeat(281) },
+    { description: "  " },
+    { description: "line one\nline two" },
+    { title: "" },
+    { title: "x".repeat(121) },
+    { accepted: true },
+  ])
+    bad(ReportResponseSchema, { report: { ...full, ...change } });
 
   const described = {
     seq: 2,
@@ -264,7 +251,7 @@ const emptyState: ProjectState = {
 
 test("a Ticket's activity follows its Workers without changing its status", () => {
   const w = (n: number, status: TicketWorker["status"], at = n * 10) =>
-    worker({ dispatchNo: n, id: WorkerId.from(n), status, startedAt: at, updatedAt: at + 5 });
+    worker({ id: WorkerId.from(n), status, startedAt: at, endedAt: at + 5 });
   const activity = (workers: TicketWorker[], overrides: Partial<Ticket> = {}) => {
     const row = summarizeTicket(ticket({ workers, ...overrides }));
     ok(TicketSummarySchema, row);
@@ -273,12 +260,12 @@ test("a Ticket's activity follows its Workers without changing its status", () =
   };
   assert.equal(activity([]), undefined);
   assert.equal(activity([w(1, "stopped")]), undefined);
-  assert.equal(activity([w(1, "review"), w(2, "running")]), "running");
-  assert.equal(activity([w(1, "failed", 20), w(2, "blocked", 21)]), "replied");
+  assert.equal(activity([w(1, "replied"), w(2, "running")]), "running");
+  assert.equal(activity([w(1, "failed", 20), w(2, "replied", 21)]), "replied");
   assert.equal(activity([w(1, "reported"), w(2, "failed")]), "failed");
   assert.equal(activity([w(1, "failed"), w(2, "reported")]), "reported");
   assert.equal(activity([w(1, "failed", 20), w(2, "reported", 21)]), "failed");
-  assert.equal(activity([w(1, "failed")], { closedThrough: 1 }), undefined);
+  assert.equal(activity([w(1, "failed")], { round: 2 }), undefined);
   assert.equal(activity([w(1, "stopping")], { status: "stopped" }), "stopping");
   assert.equal(activity([w(1, "stopped")], { status: "stopped", activeTasks: 1 }), "stopping");
   assert.equal(activity([w(1, "stopped")], { status: "stopped" }), undefined);
@@ -286,9 +273,13 @@ test("a Ticket's activity follows its Workers without changing its status", () =
 });
 
 test("a Ticket names the reply to read next, the last saved report, or what failed", () => {
-  const first = worker({ status: "review", replySummary: "Draft ready" });
-  const next = worker({ dispatchNo: 2, id: WorkerId.from(4), status: "reported" });
-  const saved = { ...next, title: "Check", replySummary: "Numbers verified" };
+  const first = worker({
+    status: "replied",
+    reply: { entryId: 8, specVersion: 1, summary: "Draft ready" },
+  });
+  const next = worker({ id: WorkerId.from(4), status: "reported" });
+  const reply = { entryId: 9, specVersion: 1, description: "Numbers **verified**" };
+  const saved = { ...next, title: "Check", reply };
   const lastWorker = (workers: TicketWorker[], status: Ticket["status"] = "open") => {
     const row = summarizeTicket(ticket({ workers, status }));
     ok(TicketSummarySchema, row);
@@ -315,17 +306,20 @@ test("a Ticket names the reply to read next, the last saved report, or what fail
 
 test("commit patches replace authoritative summaries without interpreting timeline events", () => {
   const workers = [
-    worker({ dispatchNo: 2, id: WorkerId.from(4), phase: "waiting" }),
     worker({ progress: "x".repeat(PROGRESS_CHARS + 10) }),
+    worker({ id: WorkerId.from(4), status: "waiting" }),
+    worker({ id: WorkerId.from(5), status: "replied" }),
   ];
   const row = summarizeTicket(ticket({ workers, activeTasks: 4 }));
   ok(TicketSummarySchema, row);
   assert.deepEqual(
-    row.workerProgress?.map((w) => w.dispatchNo),
-    [1, 2],
+    row.workerProgress?.map((w) => [w.workerId, w.status]),
+    [
+      ["w-3", "running"],
+      ["w-4", "waiting"],
+    ],
   );
   assert.equal(row.workerProgress?.[0]?.progress?.length, PROGRESS_CHARS);
-  assert.equal(row.workerProgress?.[1]?.phase, "waiting");
   const change: ProjectChange = {
     previousSeq: 0,
     seq: 1,
@@ -333,7 +327,6 @@ test("commit patches replace authoritative summaries without interpreting timeli
     removedTicketIds: [],
     questions: [],
     timelines: [row.id],
-    results: [],
     routerTasks: false,
   };
   const next = applyProjectChange(emptyState, change);

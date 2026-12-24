@@ -45,7 +45,8 @@ flowchart LR
 ## Ticket 与 Worker 的状态
 
 - **Ticket 状态归 Router**：`open`、`blocked`、`done`、`stopped` 只随 Router 或用户的操作改变，Worker 的任何事件都不改它。
-- **Worker 状态是事实**：运行、回复、失败、停止只记在 Worker 上。看板显示的 `activity` 由当前这轮 Worker 实时推导，不存储。
+- **Worker 状态是事实**：每个 Worker 只有一个 `status`，最近一次回复也存在 Worker 上，正文留在会话里按条目 ID 读取。看板显示的 `activity` 由当前这轮 Worker 实时推导，不存储。
+- **轮次**：Ticket 完成或停止时 `round` 加一，重新打开后只看新一轮的 Worker，旧的留作记录。
 - 分派或联系 Worker 会解除 `blocked`。停止整张 Ticket 立即生效，Worker 和后台服务随后收尾，收尾前不能重新打开。
 
 ## 上下文与历史的边界

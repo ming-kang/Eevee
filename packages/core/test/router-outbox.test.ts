@@ -36,13 +36,12 @@ async function seedRun(tx: Tx, id: TicketId, n: number) {
   const { id: cid } = await tx.createConversation({ ownership: { kind: "ownerless" } });
   const worker: StoredWorker = {
     id: WorkerId.from(cid),
-    dispatchNo: n,
+    round: 1,
     cwd: ".",
     title: `W${n}`,
     status: "running",
     activeTasks: 0,
     startedAt: 1,
-    updatedAt: 1,
   };
   (await tx.doc(WorkerBindingDoc, worker.id, null)).ticketId = id;
   const ticket: StoredTicket = {
@@ -58,6 +57,8 @@ async function seedRun(tx: Tx, id: TicketId, n: number) {
     updatedAt: 1,
     revision: 1,
     specVersion: 1,
+    round: 1,
+    acceptances: [],
     lastTodo: 0,
   };
   return { ticket, worker, state: await tx.doc(WorkerRunDoc, workerConversationId(worker.id)) };
@@ -66,7 +67,7 @@ async function seedRun(tx: Tx, id: TicketId, n: number) {
 async function expectOutbox(h: Harness, expected: string[]) {
   const pending = (await h.snapshot(RouterOutboxDoc, CTX))?.pending ?? [];
   assert.deepEqual(
-    pending.map((e) => `${e.ticketId}:${e.dispatchNo}:${e.outcome}`),
+    pending.map((e) => `${e.ticketId}${e.urgent ? ":urgent" : ""}`),
     expected,
   );
   for (const entry of pending) {
@@ -76,13 +77,13 @@ async function expectOutbox(h: Harness, expected: string[]) {
   }
 }
 
-test("finishWorkerRunInTx notifies on review, blocked, failed, and user stop only", async (t) => {
+test("finishWorkerRunInTx notifies on replies, failures and user stops only", async (t) => {
   const h = await openHarness(t);
   const cases = [
-    { end: { outcome: "reply" as const, text: "ok", entryId: 1, truncated: false } },
+    { end: { outcome: "answered" as const, text: "ok", entryId: 1, truncated: false } },
     {
-      outcome: "blocked" as const,
-      end: { outcome: "reply" as const, text: "stuck", entryId: 2, truncated: false },
+      blocked: true,
+      end: { outcome: "answered" as const, text: "stuck", entryId: 2, truncated: false },
     },
     { end: { outcome: "failed" as const, failure: { reason: "error", detail: "boom" } } },
     { stopBy: "user" as const, end: { outcome: "stopped" as const } },
@@ -93,12 +94,12 @@ test("finishWorkerRunInTx notifies on review, blocked, failed, and user stop onl
     for (const [i, item] of cases.entries()) {
       const { ticket, worker, state } = await seedRun(tx, TicketId.from(i + 1), i + 1);
       state.specVersionRead = 1;
-      if (item.outcome) state.outcome = item.outcome;
+      if (item.blocked) state.outcome = "blocked";
       if (item.stopBy) state.stopBy = item.stopBy;
       await finishWorkerRunInTx(tx, ticket, worker, state, item.end);
     }
   }, CTX);
-  await expectOutbox(h, ["t-1:1:review", "t-2:2:blocked", "t-3:3:failed", "t-4:4:stopped"]);
+  await expectOutbox(h, ["t-1", "t-2:urgent", "t-3:urgent", "t-4:urgent"]);
 });
 
 test("stopTicketInTx on queued Worker notifies for user stop after invalidation, not router stop", async (t) => {
@@ -115,11 +116,10 @@ test("stopTicketInTx on queued Worker notifies for user stop after invalidation,
         id: 999,
         ticketId: ticket.id,
         workerId: worker.id,
-        dispatchNo: 1,
         at: 1,
-        outcome: "review",
       });
-      state.execution = { kind: "queued", seq: 1, inputs: ["Work."] };
+      worker.status = "queued";
+      state.queue = { seq: 1, inputs: ["Work."] };
       const next = nextRevision(ticket, 42);
       const events = await stopTicketInTx(
         tx,
@@ -131,5 +131,5 @@ test("stopTicketInTx on queued Worker notifies for user stop after invalidation,
       await recordTicketRevision(tx, ticket, events, next);
     }, CTX);
   }
-  await expectOutbox(h, ["t-1:2:stopped"]);
+  await expectOutbox(h, ["t-1:urgent"]);
 });

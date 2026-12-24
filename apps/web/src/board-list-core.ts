@@ -7,6 +7,7 @@ import {
   type TicketSummary as Ticket,
   type TicketId,
   type TicketWorkerProgress,
+  type WorkerStatus,
 } from "@eevee/protocol";
 import { hasOpenWork } from "./board.ts";
 import { type BoardOrder, sortByPlacement, sortByRecency } from "./board-order.ts";
@@ -24,7 +25,7 @@ export type BoardListMessage =
   | { readonly kind: "acceptance"; readonly text?: string }
   | {
       readonly kind: "worker";
-      readonly phase?: TicketWorkerProgress["phase"];
+      readonly status: WorkerStatus;
       readonly title: string;
       readonly progress?: string;
       readonly more: number;
@@ -205,7 +206,7 @@ export function boardListContent(
       message: {
         kind: "worker",
         title: worker.title.trim(),
-        ...(worker.phase && { phase: worker.phase }),
+        status: worker.status,
         progress: worker.progress?.trim() || undefined,
         more: Math.max(0, (ticket.workerProgress?.length ?? 1) - 1),
       },

@@ -13,6 +13,7 @@ import {
   routerUpdateTicket,
   saveReport,
   waitFor,
+  workerOf,
 } from "./project-fixture.ts";
 
 test("the Router saves replies verbatim and edits a saved report's description, not its source, acceptance or requirements", async (t) => {
@@ -56,18 +57,19 @@ test("the Router saves replies verbatim and edits a saved report's description, 
   const search = await routerSendTicket(p, id, { kind: "start", title: "Search" }, "Check search.");
   await waitFor(() => isProjectQuiet(p), "search report");
   const original = await p.tickets.result(id, focus.workerId);
-  assert.ok(original.entryRef);
-  const focusReply = `${focus.workerId}:${original.entryRef.entryId}`;
-  const searchResult = await p.tickets.result(id, search.workerId);
-  assert.ok(searchResult.entryRef);
-  const searchReply = `${search.workerId}:${searchResult.entryRef.entryId}`;
+  const focusWorker = await workerOf(p, id, focus.workerId);
+  assert.ok(focusWorker.reply);
+  const focusEntry = focusWorker.reply.entryId;
+  const focusReply = `${focus.workerId}:${focusEntry}`;
+  const searchReply = `${search.workerId}:${(await workerOf(p, id, search.workerId)).reply?.entryId}`;
   const focusLink = `eevee:${focus.workerId}/report`;
   const searchLink = `eevee:${search.workerId}/report`;
-  const focusWorker = (await p.tickets.get(id)).workers[0];
-  assert.equal(focusWorker?.status, "review");
-  assert.equal(focusWorker?.replySpecVersion, 1);
-  assert.equal(focusWorker?.replySummary, "Original evidence: focus was preserved.");
-  assert.equal(original.description, undefined);
+  assert.equal(focusWorker.status, "replied");
+  assert.deepEqual(focusWorker.reply, {
+    entryId: focusEntry,
+    specVersion: 1,
+    summary: "Original evidence: focus was preserved.",
+  });
   assert.equal(await invoke({ action: "list" }), "No reports.");
   assert.match(
     await invoke({ action: "read", workerId: focus.workerId }, true),
@@ -91,15 +93,15 @@ test("the Router saves replies verbatim and edits a saved report's description, 
     { action: "save", reply: `${focus.workerId}:01`, description: "x" },
     {
       action: "save",
-      reply: `${focus.workerId}:${original.entryRef.entryId + 1}`,
+      reply: `${focus.workerId}:${focusEntry + 1}`,
       description: "x",
     },
-    { action: "save", reply: `${search.workerId}:${original.entryRef.entryId}`, description: "x" },
+    { action: "save", reply: `${search.workerId}:${focusEntry}`, description: "x" },
     { action: "save", reply: "w-999999:1", description: "x" },
   ])
     await invoke(bad, true);
   assert.equal((await p.tickets.get(id)).revision, unsavedRevision);
-  assert.equal((await p.tickets.result(id, focus.workerId)).description, undefined);
+  assert.deepEqual(await workerOf(p, id, focus.workerId), focusWorker);
 
   const compactReceipt = await invoke({
     action: "save",
@@ -109,13 +111,11 @@ test("the Router saves replies verbatim and edits a saved report's description, 
   assert.match(compactReceipt, new RegExp(`Saved ${focusLink}\\. Assignment ended\\.`));
   assert.doesNotMatch(compactReceipt, /Fix focus and search\./);
   assert.match(compactReceipt, new RegExp(`Awaiting feedback: ${search.workerId}`));
-  const savedFocus = await p.tickets.result(id, focus.workerId);
-  assert.deepEqual(savedFocus, { ...original, description: "Focus summary" });
-  assert.ok(!("accepted" in savedFocus));
-  const focusAfterSave = (await p.tickets.get(id)).workers[0];
-  assert.equal(focusAfterSave?.status, "reported");
-  assert.equal(focusAfterSave?.replySummary, "Focus summary");
-  assert.equal(focusAfterSave?.replySpecVersion, 1);
+  assert.deepEqual(await workerOf(p, id, focus.workerId), {
+    ...focusWorker,
+    status: "reported",
+    reply: { ...focusWorker.reply, description: "Focus summary" },
+  });
   const partialList = await invoke({ action: "list" });
   assert.match(partialList, new RegExp(`${focusLink} Focus summary`));
   assert.ok(!partialList.includes(searchLink));
@@ -167,8 +167,8 @@ test("the Router saves replies verbatim and edits a saved report's description, 
   assert.equal(updated.revision, before.revision + 1);
   const describedWorker = updated.workers.find((worker) => worker.id === focus.workerId);
   assert.equal(describedWorker?.status, "reported");
-  assert.equal(describedWorker?.replySummary, "Verified in Edge");
-  assert.equal(describedWorker?.replySpecVersion, 1);
+  assert.equal(describedWorker?.reply?.description, "Verified in Edge");
+  assert.equal(describedWorker?.reply?.specVersion, 1);
   assert.equal(
     (await p.tickets.result(id, focus.workerId)).text,
     "Original evidence: focus was preserved.",
@@ -200,7 +200,7 @@ test("the Router saves replies verbatim and edits a saved report's description, 
   await invoke({ ...describe, description: "🧪".repeat(280) });
   await invoke({ ...describe, description: "Safari not tested" });
   const edited = await p.tickets.get(id);
-  assert.deepEqual(edited.acceptance, accepted.acceptance);
+  assert.deepEqual(edited.acceptances, accepted.acceptances);
   assert.equal(edited.status, "done");
   assert.deepEqual(
     (await p.tickets.events(id)).events.flatMap((e) =>
@@ -215,20 +215,15 @@ test("the Router saves replies verbatim and edits a saved report's description, 
     ],
   );
   const reopened = await fixture.restart();
-  assert.deepEqual(await reopened.tickets.result(id, focus.workerId), {
-    ...original,
-    description: "Safari not tested",
-  });
-  assert.equal((await reopened.tickets.result(id, search.workerId)).description, "Search summary");
+  assert.deepEqual(await reopened.tickets.result(id, focus.workerId), original);
+  assert.deepEqual(
+    (await reopened.tickets.get(id)).workers.map(({ reply }) => reply?.description),
+    ["Safari not tested", "Search summary"],
+  );
   assert.equal(
     (await reopened.tickets.result(id, search.workerId)).text,
     "Original evidence: search passed.",
   );
-  const page = await reopened.tickets.results(id, { reportsOnly: true, before: 2 });
-  assert.equal(page.results[0]?.workerId, focus.workerId);
-  assert.equal(page.results[0]?.description, "Safari not tested");
-  assert.equal(page.results[0]?.outcome, "review");
-  assert.equal(page.results[0]?.preview, undefined);
 });
 
 test("the opening index, report list and direct report lookup honor a Worker's history scope", async (t) => {
@@ -283,8 +278,9 @@ test("the opening index, report list and direct report lookup honor a Worker's h
   await routerUpdateTicket(p, id, { body: "Recheck the revised result." });
   const failed = await run("Failed experiment", "Fail.");
   secondWorkerId = failed.workerId;
-  assert.equal((await p.tickets.result(id, failed.workerId)).outcome, "failed");
-  assert.equal((await p.tickets.result(id, failed.workerId)).entryRef, undefined);
+  const failedWorker = await workerOf(p, id, failed.workerId);
+  assert.equal(failedWorker.status, "failed");
+  assert.equal(failedWorker.reply, undefined);
   const firstLink = `eevee:${first.workerId}/report`;
   await run("Reviewer", "Inspect.");
   assert.equal(reads.length, 4);
@@ -309,15 +305,9 @@ test("the opening index, report list and direct report lookup honor a Worker's h
   await run("Another blind check", "Inspect.", "own");
   assert.doesNotMatch(reads[9]?.text ?? "", /eevee:w-|Original theory|Reviewer|Blind check/);
   assert.ok(reads[10]?.error);
-  assert.deepEqual(
-    (await p.tickets.results(id, { reportsOnly: true, before: 3, limit: 1 })).results.map(
-      (r) => r.workerId,
-    ),
-    [first.workerId],
-  );
 });
 
-test("a Worker gets the same twenty newest saved reports as the Board and can page back by ID", async (t) => {
+test("a Worker gets the twenty newest saved reports and can page back by ID", async (t) => {
   let opening = "";
   const pages: string[] = [];
   const fixture = await openTestProject({
@@ -359,25 +349,12 @@ test("a Worker gets the same twenty newest saved reports as the Board and can pa
     await waitFor(() => isProjectQuiet(p), `report ${i}`);
     await saveReport(p, id, sent.workerId, `Saved finding ${i}`);
   }
-  const page = await p.tickets.results(id, { reportsOnly: true });
-  assert.equal(page.more, true);
-  assert.equal(page.results.length, 20);
-  assert.deepEqual(
-    page.results.map((row) => row.dispatchNo),
-    Array.from({ length: 20 }, (_, index) => 21 - index),
-  );
-  assert.ok(page.results.every((row) => row.outcome === "review" && row.preview === undefined));
-  assert.deepEqual(
-    (await p.tickets.results(id, { limit: 50 })).results.filter(
-      (row) => row.description !== undefined,
-    ).length,
-    21,
-  );
+  const authors = (await p.tickets.get(id)).workers.map((worker) => worker.id);
   await routerSendTicket(p, id, { kind: "start", title: "Reader" }, "Open the index.");
   await waitFor(() => isProjectQuiet(p), "index reader");
   assert.deepEqual(
     opening.match(/^eevee:w-\d+\/report/gm)?.map((link) => link.slice(6, -7)),
-    page.results.map((row) => row.workerId),
+    authors.slice(1).reverse(),
   );
   assert.match(opening, /Saved finding 21/);
   assert.match(opening, new RegExp(`Earlier reports: report list before=${secondWorkerId}`));
@@ -427,10 +404,7 @@ test("independent reviewers cannot see a peer's live progress", async (t) => {
       { kind: "start", title: "Review", history },
       "Read progress.",
     );
-    await waitFor(
-      async () => (await p.tickets.results(id)).results.some((r) => r.workerId === workerId),
-      history,
-    );
+    await waitFor(async () => (await workerOf(p, id, workerId)).status === "replied", history);
   }
   assert.match(reads[0] ?? "", /Cache\nSuspect caching/);
   assert.match(reads[1] ?? "", /Review/);

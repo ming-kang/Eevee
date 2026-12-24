@@ -7,7 +7,7 @@ import {
   extractContentText,
   parseNoticeData,
   type TicketId,
-  WorkerId,
+  type WorkerId,
   type WorkerReplyNoticeData,
 } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, TicketDoc, WorkerRunDoc } from "../src/docs.ts";
@@ -51,7 +51,7 @@ async function seed(h: Harness, id: TicketId): Promise<Seeded> {
       }
       state.editedPaths = [...edited];
       state.specVersionRead = 1;
-      const end = { outcome: "reply" as const, text, entryId: entry.id, truncated: false };
+      const end = { outcome: "answered" as const, text, entryId: entry.id, truncated: false };
       await finishWorkerRunInTx(tx, ticket, w, state, end);
       entries.push(entry.id);
     }
@@ -62,8 +62,8 @@ async function seed(h: Harness, id: TicketId): Promise<Seeded> {
 }
 
 const RUNS = {
-  1: { outcome: "blocked", text: BLOCKED, edited: ["src/a.ts"] },
-  2: { outcome: "review", text: DELIVERED, edited: ["src/b.ts"] },
+  1: { blocked: true, text: BLOCKED, edited: ["src/a.ts"] },
+  2: { text: DELIVERED, edited: ["src/b.ts"] },
 } as const;
 function noticeParts(data: unknown, content: unknown): WorkerReplyNoticeData[] {
   const notice = parseNoticeData(data);
@@ -95,31 +95,29 @@ async function queuedBatch(project: ProjectHandle) {
 
 async function expectReports(project: ProjectHandle, seed: Seeded, parts: WorkerReplyNoticeData[]) {
   const ticket = await project.tickets.get(seed.id);
-  assert.deepEqual(parts.map((p) => p.dispatchNo).sort(), [1, 2]);
+  assert.deepEqual(parts.map((p) => p.workerId).sort(), [seed.a, seed.b].sort());
   for (const run of [1, 2] as const) {
-    const report = parts.find((p) => p.dispatchNo === run);
+    const workerId = run === 1 ? seed.a : seed.b;
+    const report = parts.find((p) => p.workerId === workerId);
     assert.ok(report);
     const text = report.body;
     const expected = RUNS[run];
-    const workerId = run === 1 ? seed.a : seed.b;
     const result = await project.tickets.result(seed.id, workerId);
-    assert.equal(result.workerId, workerId);
-    assert.equal(result.outcome, expected.outcome);
     assert.equal(result.text, expected.text);
     assert.deepEqual(result.editedPaths, expected.edited);
-    assert.equal(result.entryRef?.conversationId, WorkerId.number(workerId));
-    assert.equal(result.entryRef?.entryId, run === 1 ? seed.entryA : seed.entryB);
+    const entryId = run === 1 ? seed.entryA : seed.entryB;
+    assert.equal((await fx.workerOf(project, seed.id, workerId)).reply?.entryId, entryId);
     assert.deepEqual(report, {
       body: text,
       ticketId: seed.id,
-      dispatchNo: run,
       workerId,
       workerTitle: run === 1 ? "Check" : "Fix",
       title: TITLE,
-      status: expected.outcome,
+      status: "replied",
+      ...("blocked" in expected && { blocked: true }),
       specVersion: 1,
       currentSpecVersion: ticket.specVersion,
-      answerEntryId: result.entryRef?.entryId,
+      answerEntryId: entryId,
       editedPaths: expected.edited,
     });
     assert.ok(text.startsWith(expected.text), text);
@@ -134,7 +132,7 @@ async function expectReports(project: ProjectHandle, seed: Seeded, parts: Worker
 
 async function outbox(h: Pick<Harness, "snapshot">): Promise<string[]> {
   const pending = (await h.snapshot(RouterOutboxDoc, CTX))?.pending ?? [];
-  return pending.map(({ workerId, dispatchNo, outcome }) => `${workerId}:${dispatchNo}:${outcome}`);
+  return pending.map(({ workerId, urgent }) => `${workerId}${urgent ? ":urgent" : ""}`);
 }
 
 function responder(gate?: { entered: Gate; release: Gate }): ai.FauxResponseFactory {
@@ -179,7 +177,7 @@ test("reopening delivers both buffered Worker reports exactly once in one batch"
     const h = await Harness.open(storage, { models, registry: createRegistry() }, CTX);
     try {
       batch = await seed(h, id);
-      assert.deepEqual(await outbox(h), [`${batch.a}:1:blocked`, `${batch.b}:2:review`]);
+      assert.deepEqual(await outbox(h), [`${batch.a}:urgent`, batch.b]);
     } finally {
       await h.close(CTX);
     }
@@ -214,26 +212,26 @@ test("a fresh Worker preserves queued reports until an explicit stop withdraws t
   await expectReports(p, s, await queuedBatch(p));
   const a3 = await fx.routerSendTicket(p, id, { kind: "start", title: "Recheck" }, FOLLOW_UP);
   await expectReports(p, s, await queuedBatch(p));
-  assert.equal((await p.tickets.get(id)).workers.at(-1)?.status, "running");
+  assert.equal((await p.tickets.get(id)).workers.at(-1)?.status, "queued");
   await p.tickets.stop(id, { status: "stopped", allWorkers: true });
   assert.deepEqual(await queuedBatch(p), []);
   assert.deepEqual(await outbox(p.harness), [
-    `${s.a}:1:stopped`,
-    `${s.b}:2:stopped`,
-    `${a3.workerId}:3:stopped`,
+    `${s.a}:urgent`,
+    `${s.b}:urgent`,
+    `${a3.workerId}:urgent`,
   ]);
   release.resolve();
   f.config.update(({ limits, ...c }) => ({ ...c, limits: { ...limits, maxActiveWorkers: 2 } }));
   await p.configApplied();
   await wait(() => fx.isProjectQuiet(p), "explicit stop");
   for (const idToCheck of [s.a, s.b, a3.workerId])
-    assert.equal((await p.tickets.result(id, idToCheck)).outcome, "stopped");
+    assert.equal((await fx.workerOf(p, id, idToCheck)).status, "stopped");
   assert.deepEqual(
-    (await deliveredReports(p)).map((part) => [part.dispatchNo, part.status]),
+    (await deliveredReports(p)).map((part) => [part.workerId, part.status]),
     [
-      [1, "stopped"],
-      [2, "stopped"],
-      [3, "stopped"],
+      [s.a, "stopped"],
+      [s.b, "stopped"],
+      [a3.workerId, "stopped"],
     ],
   );
 });
@@ -277,10 +275,11 @@ test("recovers a stopped queued Worker notice after a transient outbox snapshot 
 
   await wait(() => fx.isProjectQuiet(f.project), "recovered stopped queued Worker notice");
   assert.deepEqual(await outbox(harness), []);
-  assert.equal((await f.project.tickets.results(id)).results[0]?.outcome, "stopped");
+  const [worker] = (await f.project.tickets.get(id)).workers;
+  assert.equal(worker?.status, "stopped");
   assert.deepEqual(
-    (await deliveredReports(f.project)).map((part) => [part.dispatchNo, part.status]),
-    [[1, "stopped"]],
+    (await deliveredReports(f.project)).map((part) => [part.workerId, part.status]),
+    [[worker.id, "stopped"]],
   );
   assert.equal(errors.length, 1);
 });
@@ -367,8 +366,8 @@ test("real storage failure during notice delivery closes harness without retryin
   await wait(() => fx.isProjectQuiet(f.project), "reopened notice delivery");
   assert.deepEqual(await outbox(f.project.harness), []);
   assert.deepEqual(
-    (await deliveredReports(f.project)).map((part) => [part.dispatchNo, part.status]),
-    [[started.dispatchNo, "stopped"]],
+    (await deliveredReports(f.project)).map((part) => [part.workerId, part.status]),
+    [[started.workerId, "stopped"]],
   );
 });
 

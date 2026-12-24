@@ -385,9 +385,6 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState and the Rou
       await waitFor(() => (folded?.seq ?? 0) >= state.seq, "event stream catches up");
       assert.ok(folded !== undefined);
       assert.deepEqual(folded.tickets, state.tickets);
-      assert.ok(
-        stateEvents.some((evt) => evt.type === "change" && evt.change.results.includes(ticketId)),
-      );
       stateAbort.abort();
       convAbort.abort();
       await Promise.all([stateLoop, convLoop]);
@@ -599,7 +596,7 @@ test("new delegations preserve the transcripts of failed and stopped Workers", a
       assert.notEqual(recovered.workerId, failed.workerId);
       await waitFor(async () => ticketActivity(await ticket()) === "replied", "new Worker report");
       assert.equal(
-        (await client.getTicketResult(projectId, draft.id, recovered.workerId)).result.text,
+        (await client.getWorkerResult(projectId, draft.id, recovered.workerId)).text,
         "recovered report",
       );
       const failedTranscript = JSON.stringify(
@@ -648,7 +645,7 @@ test("new delegations preserve the transcripts of failed and stopped Workers", a
         "report from a new Worker after stop",
       );
       assert.equal(
-        (await client.getTicketResult(projectId, draft.id, afterStop.workerId)).result.text,
+        (await client.getWorkerResult(projectId, draft.id, afterStop.workerId)).text,
         "post-stop report",
       );
       assert.equal((await client.getProjectState(projectId)).questions.length, 0);
@@ -1100,9 +1097,9 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
     "http.error",
     "http.unhandled_error",
     "llm.error",
-    "ticket.running",
-    "ticket.review",
-    "ticket.failed",
+    "worker.running",
+    "worker.replied",
+    "worker.failed",
     "compaction.run",
     "compaction.completed",
   ]) {

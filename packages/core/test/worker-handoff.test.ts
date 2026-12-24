@@ -93,7 +93,6 @@ test("Worker report keeps every real edited path independent of the bounded hand
   const expected = [...modified, "direct.ts"].sort();
   const report = await project.tickets.result(id, workerId);
   assert.deepEqual(report.editedPaths, expected);
-  assert.equal(report.editedCount, expected.length);
 
   assert.equal(await compactTicketWorker(project, workerId), true);
   const { items } = await project.tickets.entries(id, workerId, { order: "ascending" }, 50);

@@ -1,10 +1,12 @@
-import type {
-  ProjectTaskItem,
-  StopTicketRequest,
-  Ticket,
-  TicketId,
-  TicketWorker,
-  WorkerId,
+import {
+  hasActiveRun,
+  isWorking,
+  type ProjectTaskItem,
+  type StopTicketRequest,
+  type Ticket,
+  type TicketId,
+  type TicketWorker,
+  type WorkerId,
 } from "@eevee/protocol";
 import type { TaskOwner } from "@eevee/protocol/client";
 import { ticketStopRequest, workerStopRequest } from "./worker-targets.ts";
@@ -80,10 +82,7 @@ export function affectedStopWorkers(
 ): TicketWorker[] {
   return ticket.workers.filter(
     (worker) =>
-      (worker.status === "running" ||
-        worker.status === "stopping" ||
-        worker.status === "review" ||
-        worker.status === "blocked") &&
+      (hasActiveRun(worker) || worker.status === "replied") &&
       (target === undefined || worker.id === target.id),
   );
 }
@@ -100,7 +99,7 @@ function comparableWorkers(ticket: Ticket, target?: TicketWorkerStopTarget) {
   return affectedStopWorkers(ticket, target).map((worker) => [
     worker.id,
     worker.title,
-    worker.status,
+    isWorking(worker) ? "working" : worker.status,
   ]);
 }
 

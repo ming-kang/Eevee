@@ -32,15 +32,11 @@ import {
   SearchTicketsQuerySchema,
   type StreamTaskQuery,
   StreamTaskQuerySchema,
-  type TicketAcceptancesQuery,
-  TicketAcceptancesQuerySchema,
   type TicketEventsQuery,
   TicketEventsQuerySchema,
   TicketId,
   type TicketMentionsQuery,
   TicketMentionsQuerySchema,
-  type TicketResultsQuery,
-  TicketResultsQuerySchema,
   type TreeQuery,
   TreeQuerySchema,
   WindowQuerySchema,
@@ -272,25 +268,10 @@ export function parseSearchTicketsQuery(url: URL): SearchTicketsQuery {
   return parseQueryWithSchema(url, SearchTicketsQuerySchema, { q: queryString, limit: queryInt });
 }
 
-export function parseTicketAcceptancesQuery(url: URL): TicketAcceptancesQuery {
-  return parseQueryWithSchema(url, TicketAcceptancesQuerySchema, {
-    before: queryInt,
-    limit: queryInt,
-  });
-}
-
 export function parseTicketMentionsQuery(url: URL): TicketMentionsQuery {
   return parseQueryWithSchema(url, TicketMentionsQuerySchema, {
     before: queryInt,
     limit: queryInt,
-  });
-}
-
-export function parseTicketResultsQuery(url: URL): TicketResultsQuery {
-  return parseQueryWithSchema(url, TicketResultsQuerySchema, {
-    before: queryInt,
-    limit: queryInt,
-    reportsOnly: queryBool,
   });
 }
 

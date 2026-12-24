@@ -1,14 +1,13 @@
 import { defineDoc, type Tx } from "@earendil-works/pi-durable";
-import type { RunOutcome, TicketId, WorkerId } from "@eevee/protocol";
+import type { TicketId, WorkerId } from "@eevee/protocol";
 import type { StoredTicket, StoredWorker, TicketCloser } from "./docs.ts";
 
 type RouterOutboxEntry = {
   id: number;
   ticketId: TicketId;
   workerId: WorkerId;
-  dispatchNo: number;
   at: number;
-  outcome: RunOutcome;
+  urgent?: true;
 };
 
 export const RouterOutboxDoc = defineDoc<{ nextId: number; pending: RouterOutboxEntry[] }>({
@@ -22,19 +21,18 @@ export const RouterOutboxDoc = defineDoc<{ nextId: number; pending: RouterOutbox
 export async function enqueueSettlementInTx(
   tx: Tx,
   ticket: Pick<StoredTicket, "id">,
-  worker: Pick<StoredWorker, "id" | "dispatchNo">,
+  { id, status, reply }: Pick<StoredWorker, "id" | "status" | "reply">,
   at: number,
-  outcome: RunOutcome,
   stopBy?: TicketCloser,
 ): Promise<void> {
-  if (outcome === "stopped" && stopBy !== "user") return;
+  if (status === "stopped" && stopBy !== "user") return;
   const doc = await tx.doc(RouterOutboxDoc);
+  const urgent = status !== "replied" || reply?.blocked;
   doc.pending.push({
     id: doc.nextId++,
     ticketId: ticket.id,
-    workerId: worker.id,
-    dispatchNo: worker.dispatchNo,
+    workerId: id,
     at,
-    outcome,
+    ...(urgent && { urgent: true }),
   });
 }

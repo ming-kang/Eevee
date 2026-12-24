@@ -54,7 +54,6 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
         source: "worker",
         ticketId: notice.ticketId,
         workerId: notice.workerId,
-        dispatchNo: notice.dispatchNo,
         text: notice.body,
       },
     ];
@@ -71,14 +70,13 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
     ];
   }
   return notice.replies.map((reply) => {
-    const { status, workerId, answerEntryId, ticketId } = reply;
+    const { status, blocked, workerId, answerEntryId, ticketId } = reply;
     return {
       ...base,
       source: "reply",
       ticketId,
       workerId,
-      dispatchNo: reply.dispatchNo,
-      reply: { status, workerId, answerEntryId },
+      reply: { status, workerId, answerEntryId, ...(blocked && { blocked }) },
       text: reply.body || status,
     };
   });
@@ -87,8 +85,8 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
 export function projectExchanges(entry: EntryRecord): Exchange[] {
   const message = entry.model?.[0];
   if (RouterDispatchEntry.is(entry)) {
-    const { ticketId, workerId, dispatchNo, text, at } = entry.data;
-    return [{ entryId: entry.id, source: "dispatch", ticketId, workerId, dispatchNo, text, at }];
+    const { ticketId, workerId, text, at } = entry.data;
+    return [{ entryId: entry.id, source: "dispatch", ticketId, workerId, text, at }];
   }
   if (AssistantEntry.is(entry) && message?.role === "assistant") {
     if (message.stopReason === "error" || message.stopReason === "aborted") return [];

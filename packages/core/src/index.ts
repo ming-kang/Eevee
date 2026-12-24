@@ -33,7 +33,6 @@ export {
 export { questionSubject, withdrawRouterQuestion } from "./question-ops.ts";
 export { RouterOutboxDoc } from "./router-outbox.ts";
 export { listTicketMentions } from "./ticket-mentions.ts";
-export { listTicketAcceptances, listTicketResults } from "./ticket-results.ts";
 export { deriveProjectActivitySummary } from "./views.ts";
 export type { AssertReadyFn } from "./worker-launcher.ts";
 export { type WorkspaceFileRef, workspacePathCandidates } from "./workspace-paths.ts";

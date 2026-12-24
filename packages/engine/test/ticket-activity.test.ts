@@ -12,7 +12,6 @@ import {
 import { type ConversationId, UsageDoc } from "@earendil-works/pi-durable";
 import { deriveProjectActivitySummary, RouterOutboxDoc } from "@eevee/core";
 import {
-  isReport,
   type ProjectActivitySummary,
   type ProjectId,
   type TicketId,
@@ -142,7 +141,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         );
         gates.get("A")?.resolve();
         await waitFor(
-          async () => (await ticket()).workers.find((w) => w.id === a)?.status === "review",
+          async () => (await ticket()).workers.find((w) => w.id === a)?.status === "replied",
           "A delivered",
         );
         await stream.expect(1);
@@ -155,11 +154,11 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         assert.deepEqual(
           [a, b].map((id) => {
             const w = delivered.workers.find((item) => item.id === id);
-            return [w?.status, w?.replySummary];
+            return [w?.status, w?.reply?.summary];
           }),
           [
-            ["review", "A report"],
-            ["review", "B report"],
+            ["replied", "A report"],
+            ["replied", "B report"],
           ],
         );
         await stream.expect(0);
@@ -189,10 +188,8 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         }, "Router received all reports");
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
         reviewWorkers.push(a, b, next.workerId);
-        for (const workerId of reviewWorkers) {
-          const { result } = await client.getTicketResult(projectId, ticketId, workerId);
-          saveCalls.set(workerId, saveReportArgs(result, `Saved delivery ${workerId}`));
-        }
+        for (const worker of (await ticket()).workers)
+          saveCalls.set(worker.id, saveReportArgs(worker, `Saved delivery ${worker.id}`));
         await client.sendRouterMessage(projectId, { text: "Review deliveries" });
         await waitFor(async () => {
           const current = await ticket();
@@ -201,11 +198,6 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
               current.workers.find((worker) => worker.id === workerId)?.status === "reported",
           );
         }, "Router saved every report");
-        const { results } = await client.listTicketResults(projectId, ticketId, {
-          reportsOnly: true,
-        });
-        assert.equal(results.length, 3);
-        assert.ok(results.every((result) => isReport(result)));
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
         const completed = await work.update(ticketId, {
           status: "done",
@@ -215,12 +207,8 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
           projectId,
           ticketId,
           totals,
-          accepted: completed.acceptance,
-          workers: [
-            [a, 1],
-            [b, 2],
-            [next.workerId, 3],
-          ],
+          accepted: completed.acceptances,
+          workers: [a, b, next.workerId],
         };
       } finally {
         for (const gate of gates.values()) gate.resolve();
@@ -232,9 +220,9 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
       assert.deepEqual(await workerUsage(client, projectId, ticketId), saved.totals);
       const restored = (await client.getTicket(projectId, ticketId)).ticket;
       assert.equal(restored.status, "done");
-      assert.deepEqual(restored.acceptance, saved.accepted);
+      assert.deepEqual(restored.acceptances, saved.accepted);
       assert.deepEqual(
-        restored.workers.map((worker) => [worker.id, worker.dispatchNo]),
+        restored.workers.map(({ id }) => id),
         saved.workers,
       );
       const stream = await openSummaryStream(client, projectId);

@@ -8,9 +8,7 @@ import {
   type ProjectHistoryCursor,
   type ProjectHistoryPage,
   type ProjectState,
-  progressSummary,
   type RouterQuestion,
-  type Ticket,
   type TicketEvent,
   type TicketEventOf,
   type TicketEventsResponse,
@@ -22,7 +20,7 @@ import type { ProjectEventsStreamEvent, TaskOwner } from "@eevee/protocol/client
 import { TICKET_STATE_LABELS } from "./board.ts";
 import type { Translate } from "./i18n-core.ts";
 import { failureTitle } from "./run-feedback.ts";
-import { type ReportTranscript, reportTranscript } from "./ticket-results-core.ts";
+import type { ReplyRecord } from "./ticket-results-core.ts";
 import { TASK_STATUS_LABELS } from "./worker-tasks-core.ts";
 
 export const RECENT_TASK_MS = 5 * 60 * 1000;
@@ -89,7 +87,7 @@ export type TimelineRun = {
 };
 
 export type TimelineTarget =
-  | ReportTranscript
+  | ReplyRecord
   | { readonly kind: "run"; readonly workerId: WorkerId }
   | { readonly kind: "task"; readonly taskId: BackgroundTaskId; readonly workerId: WorkerId };
 
@@ -98,8 +96,11 @@ export function timelineItemTarget(item: TimelineItem): TimelineTarget | undefin
     const workerId = item.started?.workerId ?? item.ended?.workerId;
     return workerId === undefined ? undefined : { kind: "task", taskId: item.taskId, workerId };
   }
-  if (item.kind === "event" && item.event.type === "run.ended" && item.event.workerId) {
-    return reportTranscript({ workerId: item.event.workerId, entryRef: item.event.data.replyRef });
+  if (item.kind === "event" && item.event.type === "run.ended") {
+    const { workerId, data } = item.event;
+    return workerId === undefined || data.entryId === undefined
+      ? undefined
+      : { kind: "record", workerId, entryId: data.entryId };
   }
   if (
     item.kind === "event" &&
@@ -124,7 +125,7 @@ export function timelineItemTone(item: TimelineItem): "failed" | "blocked" | und
   const { event } = item;
   if (event.type === "run.ended") {
     if (event.data.outcome === "failed") return "failed";
-    if (event.data.outcome === "blocked") return "blocked";
+    if (event.data.blocked) return "blocked";
   }
   if (event.type === "ticket.status" && event.data.to === "blocked") return "blocked";
   return undefined;
@@ -240,22 +241,15 @@ export function describeEvent(event: TicketEvent, t: Translate): string {
       return t("Task started: {command}", { command: event.data.command });
     case "task.ended":
       return taskOutcome(t("Background task"), event.data, t);
-    case "run.ended":
-      switch (event.data.outcome) {
-        case "review":
-          return t(event.data.replyRef ? "Reply received" : "Run ended");
-        case "blocked":
-          return t(event.data.replyRef ? "Blocked: reply received" : "Blocked");
-        case "stopped":
-          return t("Run stopped");
-        case "failed":
-          return t("Run failed: {reason}", {
-            reason: event.data.reason
-              ? failureTitle({ reason: event.data.reason }, t)
-              : t("Failed"),
-          });
-      }
-      return t("Run ended");
+    case "run.ended": {
+      const { outcome, blocked, reason } = event.data;
+      if (outcome === "stopped") return t("Run stopped");
+      if (outcome === "failed")
+        return t("Run failed: {reason}", {
+          reason: reason ? failureTitle({ reason }, t) : t("Failed"),
+        });
+      return t(blocked ? "Blocked: reply received" : "Reply received");
+    }
     case "question.created":
       return t("Router asked a question");
     case "question.resolved":
@@ -334,16 +328,14 @@ export function ticketMentionsStale(signal: ProjectFeedSignal, before?: number):
   return signal.type === "snapshot" || signal.change.router !== undefined;
 }
 
-export function ticketTasksStale(signal: ProjectFeedSignal, ticketId: TicketId): boolean {
+export function ticketStale(signal: ProjectFeedSignal, ticketId: TicketId): boolean {
   if (signal.type === "snapshot") return true;
   return signal.change.tickets.some((ticket) => ticket.id === ticketId);
 }
 
 export function taskListStale(signal: ProjectFeedSignal, owner: TaskOwner): boolean {
   if (signal.type === "snapshot") return true;
-  return owner.kind === "router"
-    ? signal.change.routerTasks
-    : signal.change.tickets.some((ticket) => ticket.id === owner.ticketId);
+  return owner.kind === "router" ? signal.change.routerTasks : ticketStale(signal, owner.ticketId);
 }
 
 export function ticketTimelineStale(signal: ProjectFeedSignal, ticketId: TicketId): boolean {
@@ -469,35 +461,6 @@ export function mergeFetchedTicket(
   return {
     ...current,
     state: { ...current.state, tickets: tickets.with(index, summary) },
-  };
-}
-
-export function mergeTicketDetail(summary: TicketSummary, detail: Ticket): Ticket {
-  const partial = summary.partial === true;
-  const acceptance = partial && summary.status === "done" ? detail.acceptance : summary.acceptance;
-  return {
-    ...detail,
-    workers: summary.workerProgress?.length
-      ? detail.workers.map((worker) => {
-          const live = summary.workerProgress?.find((row) => row.workerId === worker.id);
-          if (!live) return worker;
-          const progress =
-            progressSummary(worker.progress) === live.progress ? worker.progress : live.progress;
-          if (worker.phase === live.phase && progress === worker.progress) return worker;
-          return { ...worker, phase: live.phase, progress };
-        })
-      : detail.workers,
-    title: partial ? detail.title : summary.title,
-    specVersion: Math.max(summary.specVersion, detail.specVersion),
-    status: summary.status,
-    blockedReason: summary.blockedReason,
-    aside: summary.aside,
-    acceptance,
-    profile: partial ? detail.profile : summary.profile,
-    todos: partial ? detail.todos : summary.todos,
-    activeTasks: summary.activeTasks,
-    failedTasks: summary.failedTasks,
-    revision: summary.revision,
   };
 }
 

@@ -1,9 +1,9 @@
 import type { Tx } from "@earendil-works/pi-durable";
 import { pendingTasksInTx } from "@eevee/agent";
-import { clipText, type TicketTodo } from "@eevee/protocol";
+import { clipText, isWorking, type TicketTodo } from "@eevee/protocol";
 import type { StoredTicket, StoredWorker, WorkerRunState } from "./docs.ts";
 import { nextRevision } from "./revision.ts";
-import { settleTicketRunInTx, type WorkerResult } from "./ticket-results.ts";
+import { settleWorkerInTx, type WorkerEnd } from "./ticket-results.ts";
 import { recordTicketRevision } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
@@ -41,16 +41,14 @@ export function formatEditedPaths(paths: readonly string[]): string {
   return EDITED_PREFIX + included.join(", ") + suffix;
 }
 
-type ReplyEnd = {
-  outcome: "reply";
-  text: string;
-  entryId: number;
-  truncated: boolean;
-};
-type WorkerEnd = ReplyEnd | Exclude<WorkerResult, { text: string }>;
+export type RunEnd =
+  | { outcome: "answered"; text: string; entryId: number; truncated: boolean }
+  | Exclude<WorkerEnd, { outcome: "replied" }>;
 
-function classifyReply(input: ReplyEnd, outcome: WorkerRunState["outcome"]): WorkerResult {
-  if (input.truncated) {
+function classify(end: RunEnd, state: WorkerRunState): WorkerEnd {
+  if (end.outcome !== "answered") return end;
+  const { text, entryId, truncated } = end;
+  if (truncated)
     return {
       outcome: "failed",
       failure: {
@@ -58,34 +56,39 @@ function classifyReply(input: ReplyEnd, outcome: WorkerRunState["outcome"]): Wor
         detail: "The Worker response reached its output limit.",
       },
     };
-  }
-  if (!input.text) {
+  if (!text)
     return {
       outcome: "failed",
       failure: { reason: "empty_reply", detail: "The Worker returned no reply text." },
     };
-  }
   return {
-    outcome: outcome === "blocked" ? "blocked" : "review",
-    text: input.text,
-    entryId: input.entryId,
+    outcome: "replied",
+    text,
+    entryId,
+    ...(state.outcome === "blocked" && { blocked: true }),
   };
 }
 
 export async function finishWorkerRunInTx(
   tx: Tx,
   ticket: StoredTicket,
-  run: StoredWorker,
+  worker: StoredWorker,
   state: WorkerRunState,
-  end: WorkerEnd,
+  end: RunEnd,
 ): Promise<void> {
-  if (run.status !== "running" && !(run.status === "stopping" && end.outcome === "stopped")) return;
+  if (!isWorking(worker) && !(worker.status === "stopping" && end.outcome === "stopped")) return;
   const active =
-    run.activeTasks > 0 ? await pendingTasksInTx(tx, workerConversationId(run.id)) : [];
-  if (active.length > 0 && state.outcome === undefined && end.outcome === "reply") return;
+    worker.activeTasks > 0 ? await pendingTasksInTx(tx, workerConversationId(worker.id)) : [];
+  if (active.length > 0 && state.outcome === undefined && end.outcome === "answered") return;
   for (const task of active) task.detached = true;
-  const result = end.outcome === "reply" ? classifyReply(end, state.outcome) : end;
   const next = nextRevision(ticket);
-  const ended = await settleTicketRunInTx(tx, ticket, run, state, next.updatedAt, result);
+  const ended = await settleWorkerInTx(
+    tx,
+    ticket,
+    worker,
+    state,
+    next.updatedAt,
+    classify(end, state),
+  );
   await recordTicketRevision(tx, ticket, [ended], next);
 }

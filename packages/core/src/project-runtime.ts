@@ -367,14 +367,9 @@ export class ProjectRuntime {
       id: TicketId,
       target: WorkerTarget,
       content: string,
-      callId: string,
       taskId: number,
       context: Context = BACKGROUND_CONTEXT,
-    ) =>
-      sendTicket(this.#requireHarness(), this.#launcher, id, target, content, context, {
-        callId,
-        taskId,
-      }),
+    ) => sendTicket(this.#requireHarness(), this.#launcher, id, target, content, taskId, context),
   };
 
   stopTicket(id: TicketId, input: StopTicketRequest, context: Context): Promise<Ticket> {

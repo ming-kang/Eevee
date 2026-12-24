@@ -9,12 +9,7 @@ import {
   type Harness,
 } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
-import {
-  awaitingFeedback,
-  deepEqualJson,
-  effectiveContextTokens,
-  hasActiveRun,
-} from "@eevee/protocol";
+import { deepEqualJson, effectiveContextTokens, hasActiveRun } from "@eevee/protocol";
 import type { StoredWorker } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { ProjectConfig } from "./project-config.ts";
@@ -163,7 +158,7 @@ export async function reconcileRoles(
   const workers =
     openingWorkers ??
     (await listStoredTickets(harness, context)).flatMap((ticket) =>
-      ticket.workers.filter((w) => hasActiveRun(w) || awaitingFeedback(w)),
+      ticket.workers.filter((w) => hasActiveRun(w) || w.status === "replied"),
     );
   if (workers.length) {
     const tools = roleTools("worker", target);

@@ -1,69 +1,34 @@
 import {
   isClosedTicket,
+  isWorking,
   type StopTicketRequest,
   type Ticket,
   type TicketWorker,
-  type TicketWorkerProgress,
   ticketActivity,
 } from "@eevee/protocol";
-import { workerStatusLabel } from "./board.ts";
-import type { LocaleKey } from "./i18n-core.ts";
 import { failureSection } from "./run-feedback.ts";
 
-const FEEDBACK_STATUSES: ReadonlySet<TicketWorker["status"]> = new Set([
-  "running",
-  "review",
-  "blocked",
-]);
+const canStop = (worker: TicketWorker) => isWorking(worker) || worker.status === "replied";
 
 export function workerStopRequest(
   ticket: Ticket,
   target: Pick<TicketWorker, "id">,
 ): StopTicketRequest | undefined {
   const worker = ticket.workers.find((item) => item.id === target.id);
-  return !isClosedTicket(ticket) && worker && FEEDBACK_STATUSES.has(worker.status)
+  return !isClosedTicket(ticket) && worker && canStop(worker)
     ? { status: "stopped", workerId: worker.id }
     : undefined;
 }
 
 export function ticketStopRequest(ticket: Ticket): StopTicketRequest | undefined {
   if (isClosedTicket(ticket)) return undefined;
-  return ticket.activeTasks > 0 ||
-    ticket.workers.some((worker) => FEEDBACK_STATUSES.has(worker.status))
+  return ticket.activeTasks > 0 || ticket.workers.some(canStop)
     ? { status: "stopped", allWorkers: true, expectedRevision: ticket.revision }
     : undefined;
 }
 
-export function ticketProgressRows(
-  ticket: Ticket,
-  active: readonly TicketWorkerProgress[] | undefined,
-) {
-  if (!active?.length) return [];
-  const stopping = new Set(
-    ticket.workers.filter((worker) => worker.status === "stopping").map((worker) => worker.id),
-  );
-  return active.map((row) => ({
-    ...row,
-    status:
-      isClosedTicket(ticket) || stopping.has(row.workerId)
-        ? ("stopping" as const)
-        : ("running" as const),
-  }));
-}
-
 export function canContinueTicket(ticket: Ticket) {
   return ticket.status !== "open" || ticketActivity(ticket) === "failed";
-}
-
-export function workerHasReport({ status }: Pick<TicketWorker, "status">) {
-  return status === "reported";
-}
-
-export function workerOutcome(
-  _ticket: Pick<Ticket, "closedThrough">,
-  worker: TicketWorker,
-): { status: TicketWorker["status"]; label: LocaleKey } {
-  return { status: worker.status, label: workerStatusLabel(worker) };
 }
 
 export function workerFailureSettings(workers: readonly TicketWorker[]) {
@@ -80,8 +45,6 @@ export function workerFailureSettings(workers: readonly TicketWorker[]) {
   return [...targets.values()];
 }
 
-export function workerDisplayName(
-  worker: Pick<TicketWorker, "id" | "title"> | TicketWorkerProgress,
-) {
-  return `${"workerId" in worker ? worker.workerId : worker.id} · ${worker.title}`;
+export function workerDisplayName({ id, title }: Pick<TicketWorker, "id" | "title">) {
+  return `${id} · ${title}`;
 }

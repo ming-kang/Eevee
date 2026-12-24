@@ -31,13 +31,12 @@ import { killTask, listProjectTasks, readTaskOutput } from "../src/task-ops.ts";
 function worker(serial: number, activeTasks = 0): StoredWorker {
   return {
     id: WorkerId.from(serial),
-    dispatchNo: serial,
+    round: 1,
     activeTasks,
     cwd: "/workspace",
     title: `Work ${serial}`,
-    status: "review",
+    status: "replied",
     startedAt: 1,
-    updatedAt: 1,
   };
 }
 
@@ -48,6 +47,8 @@ function ticket(id: TicketId, workers: StoredWorker[]): StoredTicket {
     body: "",
     todos: [],
     specVersion: 1,
+    round: 1,
+    acceptances: [],
     status: "open",
     workers,
     activeTasks: workers.reduce((sum, item) => sum + item.activeTasks, 0),
@@ -191,7 +192,8 @@ test("Router opening limits old Workers without hiding active work or reading cl
   assert.match(opening, /95 earlier Workers omitted/);
   assert.doesNotMatch(opening, /Worker w-1094 /);
   assert.match(opening, /Worker w-1095 /);
-  current.closedThrough = 1098;
+  current.round = 2;
+  for (const item of current.workers.slice(-1)) item.round = 2;
   const reopened = await routerOpening(reader, BACKGROUND_CONTEXT);
   assert.doesNotMatch(reopened, /Worker w-1098 /);
   assert.match(reopened, /Worker w-1099 /);

@@ -48,7 +48,11 @@ test("delivered files are pinned to the workspace that holds them", async (t) =>
     { title: "Labelled", path: "final/out/paper.md" },
   ]);
   assert.deepEqual(
-    done.acceptance?.artifacts?.map(({ title, workspace, path }) => ({ title, workspace, path })),
+    done.acceptances[0]?.artifacts?.map(({ title, workspace, path }) => ({
+      title,
+      workspace,
+      path,
+    })),
     [
       { title: "Draft", workspace: draft, path: "paper.md" },
       { title: "Output", workspace: final, path: "out/paper.md" },

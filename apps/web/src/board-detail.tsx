@@ -1,11 +1,14 @@
 import {
+  currentAcceptance,
   failedWorkers,
   hasActiveRun,
   type ProjectId,
   type QuestionId,
   type RouterQuestion,
   repliedWorkers,
+  replySummary,
   type Ticket,
+  type TicketId,
   type TicketSummary,
   type TicketWorker,
   type TodoId,
@@ -40,7 +43,7 @@ import {
   type TicketTab,
   ticketAnchor,
   ticketState,
-  workerStatusLabel,
+  WORKER_STATUS_LABELS,
 } from "./board.ts";
 import { ticketTodoProgress } from "./board-list-core.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
@@ -50,18 +53,13 @@ import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { useReadingMemory } from "./navigation.ts";
 import { useProjectSignal } from "./project-events.tsx";
-import { mergeTicketDetail } from "./project-events-core.ts";
+import { ticketStale } from "./project-events-core.ts";
 import type { Annotation, Quote } from "./quote.ts";
 import { RelativeTime } from "./relative-time.tsx";
 import { failureSummary } from "./run-feedback.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import type { SettingsSection } from "./settings.tsx";
-import {
-  AcceptanceHistory,
-  AcceptedWork,
-  type DeliveryActions,
-  useDelivery,
-} from "./ticket-acceptance.tsx";
+import { AcceptanceHistory, AcceptedWork, type DeliveryActions } from "./ticket-acceptance.tsx";
 import { setTicketAside } from "./ticket-aside.ts";
 import { TicketFold } from "./ticket-fold.tsx";
 import { TicketMentions } from "./ticket-mentions.tsx";
@@ -77,11 +75,9 @@ import { useOpenedTicket, useTicketReads } from "./use-ticket-reads.ts";
 import { TicketSession } from "./worker-site.tsx";
 import {
   canContinueTicket,
-  ticketProgressRows,
   ticketStopRequest,
   workerDisplayName,
   workerFailureSettings,
-  workerHasReport,
 } from "./worker-targets.ts";
 import { ChangesContext } from "./workspace-changes.ts";
 
@@ -160,21 +156,18 @@ function TicketRequirements({
   );
 }
 
-function useTicketDetail(projectId: ProjectId, summary: TicketSummary) {
+function useTicketDetail(projectId: ProjectId, ticketId: TicketId) {
   const load = useCallback(
-    async (signal: AbortSignal) => (await api.getTicket(projectId, summary.id, signal)).ticket,
-    [projectId, summary.id],
+    async (signal: AbortSignal) => (await api.getTicket(projectId, ticketId, signal)).ticket,
+    [projectId, ticketId],
   );
   const [refresh, setRefresh] = useState(0);
+  const reload = () => setRefresh((value) => value + 1);
   useProjectSignal((signal) => {
-    if (signal.type === "snapshot") setRefresh((value) => value + 1);
+    if (ticketStale(signal, ticketId)) reload();
   });
-  const { data, error } = useQuery(load, summary.revision + refresh);
-  return {
-    ticket: data && mergeTicketDetail(summary, data),
-    error,
-    retry: () => setRefresh((value) => value + 1),
-  };
+  const { data: ticket, error } = useQuery(load, refresh);
+  return { ticket, error, retry: reload };
 }
 
 function TicketControls({
@@ -321,7 +314,7 @@ function TicketAttention({
               <ChevronRight />
             </span>
             <span className="ticket-attention-reason">
-              {failure ? failureSummary(failure, t) : t(workerStatusLabel(worker))}
+              {failure ? failureSummary(failure, t) : t(WORKER_STATUS_LABELS[worker.status])}
             </span>
           </button>
         );
@@ -369,9 +362,10 @@ function TicketOverview({
   actions: DeliveryActions;
 }) {
   const { t } = useI18n();
-  const workers = ticketProgressRows(ticket, summary.workerProgress);
+  const workers = ticket.workers.filter(hasActiveRun);
   const ticketLabel = TICKET_STATE_LABELS[ticketState(summary)];
   const failed = failedWorkers(ticket);
+  const acceptance = currentAcceptance(ticket);
   const replied = workers.length ? [] : repliedWorkers(ticket).toReversed();
   const tasks = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -405,9 +399,7 @@ function TicketOverview({
       ) : (
         ticket.status !== "done" && resume
       )}
-      {ticket.acceptance && (
-        <AcceptedWork ticket={ticket} record={ticket.acceptance} actions={actions} />
-      )}
+      {acceptance && <AcceptedWork ticket={ticket} record={acceptance} actions={actions} />}
       {ticket.status === "done" && resume}
       {!!replied.length && (
         <section className="ticket-progress" aria-label={t("Latest replies")}>
@@ -417,7 +409,7 @@ function TicketOverview({
               className="ticket-progress-worker"
               key={worker.id}
               onClick={() =>
-                workerHasReport(worker)
+                worker.status === "reported"
                   ? actions.report(worker.id)
                   : open({ kind: "run", workerId: worker.id })
               }
@@ -427,7 +419,9 @@ function TicketOverview({
                 <ChevronRight />
               </span>
               <span className="ticket-progress-text">
-                {[t(workerStatusLabel(worker)), worker.replySummary].filter(Boolean).join(" · ")}
+                {[t(WORKER_STATUS_LABELS[worker.status]), replySummary(worker)]
+                  .filter(Boolean)
+                  .join(" · ")}
               </span>
             </button>
           ))}
@@ -436,14 +430,14 @@ function TicketOverview({
       {!!workers.length && (
         <section className="ticket-progress" aria-label={t("Progress")}>
           {workers.map((worker) => {
-            const label = workerStatusLabel(worker);
+            const label = WORKER_STATUS_LABELS[worker.status];
             const note = [label !== ticketLabel && t(label), worker.progress].filter(Boolean);
             return (
               <button
                 type="button"
                 className="ticket-progress-worker"
-                key={worker.workerId}
-                onClick={() => open({ kind: "run", workerId: worker.workerId })}
+                key={worker.id}
+                onClick={() => open({ kind: "run", workerId: worker.id })}
               >
                 <span className="ticket-progress-heading">
                   {workerDisplayName(worker)}
@@ -477,9 +471,7 @@ function TicketOverview({
             {requirements}
           </TicketFold>
         )}
-        {(ticket.closedThrough || ticket.acceptance) && (
-          <AcceptanceHistory projectId={projectId} ticket={ticket} actions={actions} />
-        )}
+        <AcceptanceHistory ticket={ticket} actions={actions} />
         <TicketFold id={`mentions:${ticket.id}`} title={t("Related conversations")}>
           <TicketMentions
             projectId={projectId}
@@ -513,9 +505,9 @@ export function BoardDetail(props: BoardDetailProps) {
   const { t } = useI18n();
   const id = useId();
   const findChange = useContext(ChangesContext);
-  const { ticket, error, retry } = useTicketDetail(projectId, summary);
+  const { ticket, error, retry } = useTicketDetail(projectId, summary.id);
   const { panel, section, delivery, resultFocus } = selection;
-  const { record, error: deliveryError } = useDelivery(projectId, ticket, delivery);
+  const record = ticket?.acceptances.find(({ revision }) => revision === delivery?.revision);
   const tabbed = !delivery && !resultFocus;
   const tab: TicketTab = section ?? "overview";
   const usage = useTicketUsage(projectId)[summary.id];
@@ -590,30 +582,25 @@ export function BoardDetail(props: BoardDetailProps) {
       : title;
 
   function content(ticket: Ticket) {
-    if (delivery) {
-      if (deliveryError || record === null)
-        return <ErrorLine message={deliveryError || t("This delivery item is unavailable.")} />;
+    if (delivery)
       return record ? (
         <AcceptedWork ticket={ticket} record={record} item={delivery.item} actions={actions} />
       ) : (
-        <p className="ticket-result-loading loading">{t("Loading…")}</p>
+        <ErrorLine message={t("This delivery item is unavailable.")} />
       );
-    }
     if (resultFocus)
       return (
         <TicketResultDetails
           key={resultFocus.workerId}
           projectId={projectId}
-          ticketId={ticket.id}
+          ticket={ticket}
           {...resultFocus}
-          currentSpecVersion={ticket.specVersion}
         />
       );
     switch (section) {
       case "workers":
         return (
           <TicketWorkers
-            projectId={projectId}
             ticket={ticket}
             current={panel?.workerId}
             open={open}
@@ -826,7 +813,7 @@ export function BoardDetail(props: BoardDetailProps) {
                     }
                   : { text };
               if (delivery || element?.closest(".ticket-acceptance")) {
-                const revision = delivery?.revision ?? ticket.acceptance?.revision;
+                const revision = delivery?.revision ?? currentAcceptance(ticket)?.revision;
                 if (revision)
                   return {
                     text,

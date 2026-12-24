@@ -286,7 +286,7 @@ export function BoardList({
     const waitingForUser = message.kind === "question";
     const text = messageText(message, t);
     const state = ticketState(ticket, waitingForUser);
-    const shownState = (message.kind === "worker" && message.phase) || state;
+    const shownState = message.kind === "worker" ? message.status : state;
     const moreWorkers = message.kind === "worker" ? message.more : 0;
     const zone = filtered ? undefined : zones.get(ticket.id);
     const reorderable = zone !== undefined && zone.length > 1;

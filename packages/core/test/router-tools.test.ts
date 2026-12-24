@@ -168,10 +168,10 @@ test("Router ticket, worker and report tools validate parameters and execute end
     assert.equal(tickets[0]?.profile, undefined);
     assert.equal(tickets[0]?.status, "open");
     assert.equal(tickets[0]?.workers.length, 1);
-    assert.equal(tickets[0]?.workers[0]?.status, "review");
-    const pendingResult = await project.tickets.result(createdTicketId, workerId);
-    assert.equal(pendingResult.text, "worker-complete");
-    assert.equal(pendingResult.description, undefined);
+    const pending = tickets[0]?.workers[0];
+    assert.equal(pending?.status, "replied");
+    assert.equal(pending.reply?.description, undefined);
+    assert.equal((await project.tickets.result(createdTicketId, workerId)).text, "worker-complete");
 
     const preSave = await invoke([
       { name: "worker", args: { action: "read", workerId } },
@@ -188,7 +188,7 @@ test("Router ticket, worker and report tools validate parameters and execute end
     ]);
     const workerRead = pick(preSave, "worker", false, `Reply ${workerId}:`);
     const firstRef = /Reply (w-\d+:\d+):/.exec(workerRead.text)?.[1];
-    assert.equal(firstRef, `${workerId}:${pendingResult.entryRef?.entryId}`);
+    assert.equal(firstRef, `${workerId}:${pending.reply?.entryId}`);
     assert.ok(pick(preSave, "report", false, "No reports.").text === "No reports.");
     pick(preSave, "report", true, "Report unavailable.");
     pick(preSave, "report", true, "No saved report");
@@ -198,13 +198,13 @@ test("Router ticket, worker and report tools validate parameters and execute end
       { name: "worker", args: { action: "send", workerId, message: "second-pass" } },
     ]);
     pick(followUp, "worker", false, `Sent to Worker ${workerId}`);
-    const secondResult = await project.tickets.result(createdTicketId, workerId);
-    assert.equal(secondResult.text, "worker-complete-second");
-    assert.ok(
-      secondResult.entryRef && secondResult.entryRef.entryId !== pendingResult.entryRef?.entryId,
-    );
-    assert.equal((await project.tickets.get(createdTicketId)).workers.length, 1);
-    const secondRef = `${workerId}:${secondResult.entryRef.entryId}`;
+    const { text } = await project.tickets.result(createdTicketId, workerId);
+    assert.equal(text, "worker-complete-second");
+    const { workers } = await project.tickets.get(createdTicketId);
+    assert.equal(workers.length, 1);
+    const secondEntry = workers[0]?.reply?.entryId;
+    assert.ok(secondEntry && secondEntry !== pending.reply?.entryId);
+    const secondRef = `${workerId}:${secondEntry}`;
     const staleSave = await invoke([
       { name: "report", args: { action: "save", reply: firstRef, description: "Stale" } },
     ]);
@@ -238,17 +238,14 @@ test("Router ticket, worker and report tools validate parameters and execute end
       `eevee:${workerId}/report Verified second pass.`,
     );
     assert.ok(!indexList.text.includes("worker-complete-second"));
-    const reportRead = pick(postSave, "report", false, "worker-complete-second");
-    assert.ok(reportRead.text.includes("(review)"));
+    pick(postSave, "report", false, "worker-complete-second");
 
     const reportedTicket = await project.tickets.get(createdTicketId);
     assert.equal(reportedTicket.workers.length, 1);
     assert.equal(reportedTicket.workers[0]?.status, "reported");
-    assert.equal(reportedTicket.workers[0]?.replySummary, "Second pass verified");
-    const reportedResult = await project.tickets.result(createdTicketId, workerId);
-    assert.equal(reportedResult.text, "worker-complete-second");
-    assert.equal(reportedResult.description, "Second pass verified");
-    assert.equal(reportedResult.outcome, "review");
+    assert.equal(reportedTicket.workers[0]?.reply?.description, "Second pass verified");
+    const reported = await project.tickets.result(createdTicketId, workerId);
+    assert.equal(reported.text, "worker-complete-second");
   } finally {
     await fixture.close();
   }

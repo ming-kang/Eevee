@@ -3,6 +3,7 @@ import {
   clipText,
   EVENT_TEXT_CHARS,
   isClosedTicket,
+  isWorking,
   progressSummary,
   type TicketEdit,
   type TicketTodo,
@@ -93,10 +94,10 @@ export function setProgress(worker: StoredWorker, value: string): EventDraft[] {
 
 async function queueSpecChangesInTx(tx: Tx, ticket: StoredTicket): Promise<void> {
   for (const worker of ticket.workers) {
-    if (worker.status !== "running") continue;
+    if (!isWorking(worker)) continue;
     const id = workerConversationId(worker.id);
     const run = await tx.doc(WorkerRunDoc, id);
-    if (run.execution.kind === "queued" && run.resumeTaskId === undefined) continue;
+    if (worker.status === "queued" && run.resumeTaskId === undefined) continue;
     if ((await tx.doc(LiveDoc, id)).run || worker.activeTasks) run.pendingSpecChange = true;
   }
 }

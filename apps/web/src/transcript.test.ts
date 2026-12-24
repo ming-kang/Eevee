@@ -137,8 +137,7 @@ const report = (id: number, ...reports: [string, string][]) => ({
       ticketId,
       title,
       body: "Done.",
-      dispatchNo: 1,
-      status: "review",
+      status: "replied",
       workerId: "w-1",
       editedPaths: [],
     })),
@@ -201,7 +200,6 @@ test("background coordination is silent in chat while user turns and real replie
       body: "Which version?",
       ticketId: "t-1",
       workerId: "w-7",
-      dispatchNo: 1,
     }),
     ...work(6, "send", "worker", "I checked both builds; staying with the release build."),
     notice(7, "The user answered your question", {
@@ -237,7 +235,6 @@ test("a reply to Worker reports names their tickets once, also while it streams 
       body: "Which model?",
       ticketId: "t-5",
       workerId: "w-5",
-      dispatchNo: 1,
     },
   };
   const origins = (items: ReturnType<typeof silenceBackgroundCoordination>) =>
@@ -831,7 +828,6 @@ test("collaboration messages retain their sender, not model-only headers", () =>
         body: "Which version?",
         ticketId: "t-12345678",
         workerId: "w-7",
-        dispatchNo: 2,
       },
     },
     e(3, [u("[Router]\nUser text")], "pi.user"),

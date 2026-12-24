@@ -117,10 +117,8 @@ test("the six exchange types preserve attribution without tool noise, failed dis
     conversationId: ROOT_CONVERSATION_ID,
     kind: RouterDispatchEntry.kind,
     data: {
-      callId: "ok",
       ticketId,
       workerId: WorkerId.from(2),
-      dispatchNo: 1,
       text: "Inspect the toolbar",
       at: now,
     },
@@ -130,7 +128,6 @@ test("the six exchange types preserve attribution without tool noise, failed dis
     type: "ticket_message",
     body: "Which screen?",
     workerId: WorkerId.from(2),
-    dispatchNo: 1,
     ticketId,
   });
   send(NOTICE_ENTRY_KIND, user("Small screens"), {
@@ -146,9 +143,8 @@ test("the six exchange types preserve attribution without tool noise, failed dis
         title: "A",
         body: "first",
         editedPaths: [],
-        dispatchNo: 1,
         ticketId,
-        status: "review",
+        status: "replied",
         workerId: WorkerId.from(2),
         answerEntryId: 40,
       },
@@ -156,9 +152,9 @@ test("the six exchange types preserve attribution without tool noise, failed dis
         title: "B",
         body: "second",
         editedPaths: [],
-        dispatchNo: 1,
         ticketId: TicketId.from(2),
-        status: "blocked",
+        status: "replied",
+        blocked: true,
         workerId: WorkerId.from(3),
       },
     ],
@@ -183,14 +179,11 @@ test("the six exchange types preserve attribution without tool noise, failed dis
   );
   assert.equal(events[3]?.ticketId, ticketId);
   assert.deepEqual(
-    events.slice(3, 5).map((event) => [event.workerId, event.dispatchNo]),
-    [
-      [WorkerId.from(2), 1],
-      [WorkerId.from(2), 1],
-    ],
+    events.slice(3, 5).map((event) => event.workerId),
+    [WorkerId.from(2), WorkerId.from(2)],
   );
   assert.equal(events[6]?.reply?.answerEntryId, 40);
-  assert.equal(events[7]?.reply?.status, "blocked");
+  assert.equal(events[7]?.reply?.blocked, true);
   for (const event of events.slice(6)) {
     const header = eventHeader({ id: 0, ...event });
     assert.doesNotMatch(header, /eevee:w-\d+\/report|eevee:w-\d+\/result/);
@@ -310,13 +303,10 @@ test("search shows the matching passage without losing the speaker, Ticket or or
     source: "reply" as const,
     ticketId,
     workerId: WorkerId.from(2),
-    reply: { status: "review" as const, workerId: WorkerId.from(2), answerEntryId: 40 },
+    reply: { status: "replied" as const, workerId: WorkerId.from(2), answerEntryId: 40 },
   };
   const preview = searchPreview(hit, "café");
-  assert.match(
-    preview,
-    /^\[m-43 .* reply t-1 Worker w-2 reply=w-2:40 review\]\n….*前因🌟 CAFÉ 后果.*…$/,
-  );
+  assert.match(preview, /^\[m-43 .* reply t-1 Worker w-2 reply=w-2:40\]\n….*前因🌟 CAFÉ 后果.*…$/);
   assert.doesNotMatch(preview, /\/report|\/result/);
   assert.ok(preview.isWellFormed());
   assert.ok(estimateTokens(preview) <= 200);

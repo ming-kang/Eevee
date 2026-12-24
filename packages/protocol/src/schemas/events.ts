@@ -15,7 +15,6 @@ import {
   ActorSchema,
   BackgroundTaskId,
   BackgroundTaskStatusSchema,
-  EntryRefSchema,
   RunFailureSummarySchema,
   RunOutcomeSchema,
   TicketId,
@@ -30,11 +29,11 @@ import {
   TicketActivitySchema,
   TicketStatusSchema,
   TicketTodoSchema,
+  WorkerStatusSchema,
 } from "./ticket.ts";
 
 export const EVENT_TEXT_CHARS = 200;
 export const PROGRESS_CHARS = 500;
-export const REPORT_PREVIEW_CHARS = 280;
 export const TICKET_PREVIEW_CHARS = 200;
 
 const event = <T extends string, D extends Parameters<typeof obj>[0]>(type: T, data: D) =>
@@ -62,8 +61,9 @@ export const TicketEventSchema = union([
   event("run.stopping", { by: ActorSchema }),
   event("run.ended", {
     outcome: RunOutcomeSchema,
+    blocked: opt(lit(true)),
     reason: opt(str()),
-    replyRef: opt(EntryRefSchema),
+    entryId: opt(int({ minimum: 1 })),
   }),
   event("progress.set", { text: str() }),
   event("todo.checked", { text: str(), done: bool() }),
@@ -90,9 +90,8 @@ const LastWorkerSchema = obj({
 
 export const TicketWorkerProgressSchema = obj({
   workerId: WorkerId.schema,
-  dispatchNo: int({ minimum: 1 }),
   title: WorkerTitleSchema,
-  phase: opt(oneOf(["queued", "waiting"])),
+  status: WorkerStatusSchema,
   progress: opt(str()),
 });
 export type TicketWorkerProgress = Static<typeof TicketWorkerProgressSchema>;

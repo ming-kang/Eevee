@@ -42,7 +42,7 @@ import {
 } from "../src/index.ts";
 import type { OpenProjectDeps } from "../src/project.ts";
 import { RouterOutboxDoc } from "../src/router-outbox.ts";
-import { saveReportInTx, ticketResultInTx } from "../src/ticket-results.ts";
+import { saveReportInTx } from "../src/ticket-results.ts";
 import { requireTicketInTx } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 
@@ -55,10 +55,19 @@ export async function saveReport(
   await project.harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
     const worker = ticket.workers.find((item) => item.id === workerId);
-    const reply = await ticketResultInTx(tx, ticketId, workerId);
-    assert.ok(worker && reply?.entryRef);
-    await saveReportInTx(tx, ticket, worker, reply.entryRef.entryId, description);
+    assert.ok(worker?.reply);
+    await saveReportInTx(tx, ticket, worker, worker.reply.entryId, description);
   }, BACKGROUND_CONTEXT);
+}
+
+export async function workerOf(
+  project: Pick<ProjectHandle, "tickets">,
+  ticketId: TicketId,
+  workerId: WorkerId,
+): Promise<TicketWorker> {
+  const worker = (await project.tickets.get(ticketId)).workers.find(({ id }) => id === workerId);
+  assert.ok(worker);
+  return worker;
 }
 
 type TestProjectConfigInput = Omit<ProjectConfig, "title" | "limits"> & {
@@ -99,17 +108,9 @@ function createProjectConfigCell(initial: TestProjectConfigInput): ProjectConfig
   };
 }
 
-export type RouterDispatch = {
-  readonly callId: string;
-  readonly taskId: number;
-};
+let nextTaskId = 1_000_000;
 
-let nextDispatchTaskId = 1_000_000;
-
-export function nextRouterDispatch(): RouterDispatch {
-  const taskId = nextDispatchTaskId++;
-  return { callId: `test-${taskId}`, taskId };
-}
+export const newRouterTask = () => nextTaskId++;
 
 export function routerCreateTicket(
   project: Pick<ProjectHandle, "router">,
@@ -133,17 +134,10 @@ export function routerSendTicket(
   ticketId: TicketId,
   target: WorkerTarget,
   content: string,
-  dispatch: RouterDispatch = nextRouterDispatch(),
+  taskId = newRouterTask(),
   context?: Context,
 ): Promise<SendTicketResponse> {
-  return project.router.work.send(
-    ticketId,
-    target,
-    content,
-    dispatch.callId,
-    dispatch.taskId,
-    context,
-  );
+  return project.router.work.send(ticketId, target, content, taskId, context);
 }
 
 export async function compactTicketWorker(

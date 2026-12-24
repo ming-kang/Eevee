@@ -66,10 +66,8 @@ export async function createRouterWork(
     [Symbol.dispose]: release,
     create: (input) => handle.router.work.create({ profile: "Balanced", ...input }),
     update: (ticketId, input) => handle.router.work.update(ticketId, input),
-    send: (ticketId, target, content) => {
-      const taskId = nextRouterTaskId++;
-      return handle.router.work.send(ticketId, target, content, `test-call-${taskId}`, taskId);
-    },
+    send: (ticketId, target, content) =>
+      handle.router.work.send(ticketId, target, content, nextRouterTaskId++),
   };
 }
 

@@ -13,7 +13,6 @@ import {
 import { AssistantEntry } from "@earendil-works/pi-durable";
 import { type TicketId, WorkerId } from "@eevee/protocol";
 import type { ProjectHandle } from "../src/index.ts";
-import { TicketResultsDoc } from "../src/ticket-results.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   compactTicketWorker,
@@ -321,7 +320,7 @@ test("report search bounds misses and resumes at the next entry after a hit", as
   assert.doesNotMatch(end, /First|Continue with/);
 });
 
-test("history rejects invalid ranges and stale or mismatched report references", async (t) => {
+test("history rejects invalid ranges and Workers whose reply is not a saved report", async (t) => {
   const { responses, inspect } = inspector();
   const f = await openTestProject({ responses });
   t.after(() => f.close());
@@ -340,29 +339,10 @@ test("history rejects invalid ranges and stale or mismatched report references",
     call("history", { action: "search", query: "source", limit: 31 }),
     call("history", { action: "search", query: "source", offset: 0, from: 1 }),
     call("history", { action: "read", limit: 1 }),
+    call("history", { action: "read", workerId: "w-01" }),
+    call("history", { action: "read", from: 10, to: 1 }),
+    call("history", { action: "search", query: "  " }),
   );
   assert.ok(invalid.results.every((r) => r.error));
   assert.doesNotMatch(JSON.stringify(invalid.results), /Unrelated source/);
-  const other = await p.tickets.result(second.id, second.workerId);
-  assert.ok(other.entryRef);
-  for (const entryId of [other.entryRef.entryId, Number.MAX_SAFE_INTEGER]) {
-    await p.harness.commit(async (tx) => {
-      const row = (await tx.doc(TicketResultsDoc, id, null)).results[0];
-      assert.ok(row?.entryRef);
-      row.entryRef.entryId = entryId;
-    }, BACKGROUND_CONTEXT);
-    const { results } = await inspect(
-      p,
-      id,
-      "ticket",
-      call("history", { action: "read", workerId: first.workerId }),
-      call("history", { action: "search", query: "source", workerId: first.workerId }),
-      call("history", { action: "read", workerId: "w-01" }),
-      call("history", { action: "read", from: 10, to: 1 }),
-      call("history", { action: "search", query: "  " }),
-    );
-    assert.ok(results.every((r) => r.error));
-    assert.match(results[0]?.text ?? "", /History unavailable/);
-    assert.doesNotMatch(JSON.stringify(results), /First source|Unrelated source/);
-  }
 });

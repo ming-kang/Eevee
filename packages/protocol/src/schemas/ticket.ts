@@ -13,10 +13,8 @@ import {
   union,
 } from "@earendil-works/pi-schema";
 import {
-  EntryRefSchema,
   ModelChoiceSchema,
   RunFailureSummarySchema,
-  RunOutcomeSchema,
   TicketId,
   TodoId,
   WorkerHistorySchema,
@@ -108,12 +106,6 @@ export const TicketAcceptanceSchema = obj({
   at: num(),
 });
 export type TicketAcceptance = Static<typeof TicketAcceptanceSchema>;
-export const TicketAcceptancesResponseSchema = obj({
-  acceptances: arr(TicketAcceptanceSchema),
-  more: bool(),
-});
-export type TicketAcceptancesResponse = Static<typeof TicketAcceptancesResponseSchema>;
-
 const TicketMentionSchema = obj({
   entryId: int({ minimum: 1 }),
   conversationId: int({ minimum: 1 }),
@@ -138,58 +130,61 @@ export const ReportDescriptionSchema = str({
   description: "Short single-line report description, up to 280 characters.",
 });
 
-const ticketResultSummaryFields = {
-  dispatchNo: int({ minimum: 1 }),
+const reportFields = {
   workerId: WorkerId.schema,
-  at: num(),
-  outcome: RunOutcomeSchema,
-  specVersion: opt(int({ minimum: 1 })),
-  entryRef: opt(EntryRefSchema),
-  preview: opt(str()),
-  description: opt(ReportDescriptionSchema),
-  workerTitle: opt(WorkerTitleSchema),
-  failure: opt(RunFailureSummarySchema),
-  editedCount: int({ minimum: 0 }),
+  title: WorkerTitleSchema,
+  description: ReportDescriptionSchema,
+  specVersion: int({ minimum: 1 }),
+  round: int({ minimum: 1 }),
 };
-export const TicketResultSummarySchema = obj(ticketResultSummaryFields);
-export type TicketResultSummary = Static<typeof TicketResultSummarySchema>;
+const TicketReportSchema = obj(reportFields);
+export type TicketReport = Static<typeof TicketReportSchema>;
 
-export function isReport(row: Pick<TicketResultSummary, "description" | "entryRef" | "outcome">) {
-  return row.outcome === "review" && !!row.entryRef && row.description !== undefined;
-}
+export const ReportIndexSchema = obj({ reports: arr(TicketReportSchema), more: bool() });
+export type ReportIndex = Static<typeof ReportIndexSchema>;
 
-export const TicketResultSchema = obj({
-  ...ticketResultSummaryFields,
-  text: opt(str()),
-  editedPaths: arr(str()),
+const workerResultFields = { text: opt(str()), editedPaths: arr(str()) };
+export const WorkerResultSchema = obj(workerResultFields);
+export type WorkerResult = Static<typeof WorkerResultSchema>;
+
+export const ReportResponseSchema = obj({
+  report: obj({ ...reportFields, ...workerResultFields }),
 });
-export type TicketResult = Static<typeof TicketResultSchema>;
 
-export const TicketResultsResponseSchema = obj({
-  results: arr(TicketResultSummarySchema),
-  more: bool(),
+const WorkerReplySchema = obj({
+  entryId: int({ minimum: 1 }),
+  specVersion: int({ minimum: 1 }),
+  summary: opt(str()),
+  blocked: opt(lit(true)),
+  description: opt(ReportDescriptionSchema),
 });
-export type TicketResultsResponse = Static<typeof TicketResultsResponseSchema>;
 
-export const TicketResultResponseSchema = obj({ result: TicketResultSchema });
-export type TicketResultResponse = Static<typeof TicketResultResponseSchema>;
+export const WorkerStatusSchema = oneOf([
+  "queued",
+  "running",
+  "waiting",
+  "stopping",
+  "replied",
+  "reported",
+  "failed",
+  "stopped",
+]);
+export type WorkerStatus = Static<typeof WorkerStatusSchema>;
 
 export const TicketWorkerSchema = obj({
-  dispatchNo: int({ minimum: 1 }),
   id: WorkerId.schema,
+  round: int({ minimum: 1 }),
+  title: WorkerTitleSchema,
+  history: opt(WorkerHistorySchema),
   cwd: str({ minLength: 1 }),
   model: opt(ModelChoiceSchema),
   profile: opt(str()),
+  status: WorkerStatusSchema,
+  progress: opt(str()),
+  reply: opt(WorkerReplySchema),
   failure: opt(RunFailureSummarySchema),
   startedAt: num(),
-  updatedAt: num(),
-  title: WorkerTitleSchema,
-  history: opt(WorkerHistorySchema),
-  phase: opt(oneOf(["queued", "waiting"])),
-  progress: opt(str()),
-  replySpecVersion: opt(int({ minimum: 1 })),
-  replySummary: opt(str()),
-  status: oneOf(["running", "stopping", "review", "blocked", "reported", "failed", "stopped"]),
+  endedAt: opt(num()),
 });
 export type TicketWorker = Static<typeof TicketWorkerSchema>;
 
@@ -201,7 +196,7 @@ const ticketContentFields = {
 export const TicketContentSchema = obj({
   ...ticketContentFields,
   progress: opt(str()),
-  reportIndex: opt(TicketResultsResponseSchema),
+  reportIndex: opt(ReportIndexSchema),
 });
 export type TicketContent = Static<typeof TicketContentSchema>;
 
@@ -213,8 +208,8 @@ export const TicketSchema = obj({
   status: TicketStatusSchema,
   blockedReason: opt(BlockedReasonSchema),
   aside: opt(lit(true)),
-  acceptance: opt(TicketAcceptanceSchema),
-  closedThrough: opt(int({ minimum: 1 })),
+  round: int({ minimum: 1 }),
+  acceptances: arr(TicketAcceptanceSchema),
   workers: arr(TicketWorkerSchema),
   activeTasks: int({ minimum: 0 }),
   failedTasks: int({ minimum: 0 }),
@@ -232,49 +227,52 @@ export function isWaitingTicket(ticket: Pick<Ticket, "status" | "aside">) {
   return ticket.status === "blocked" && !ticket.aside;
 }
 
+export function currentAcceptance({
+  status,
+  acceptances,
+}: Pick<Ticket, "status" | "acceptances">): TicketAcceptance | undefined {
+  return status === "done" ? acceptances.at(-1) : undefined;
+}
+
+type ActiveStatus = "queued" | "running" | "waiting" | "stopping";
+
+export function isWorking({ status }: Pick<TicketWorker, "status">): boolean {
+  return status === "queued" || status === "running" || status === "waiting";
+}
+
 export function hasActiveRun<T extends Pick<TicketWorker, "status">>(
   worker: T,
-): worker is T & { status: "running" | "stopping" } {
-  return worker.status === "running" || worker.status === "stopping";
+): worker is T & { status: ActiveStatus } {
+  return isWorking(worker) || worker.status === "stopping";
 }
 
-export function awaitingFeedback({ status }: Pick<TicketWorker, "status">): boolean {
-  return status === "review" || status === "blocked";
-}
-
-type TicketWork = {
-  readonly status: TicketStatus;
+type TicketWork = Pick<Ticket, "status" | "round" | "activeTasks"> & {
   readonly workers: readonly TicketWorker[];
-  readonly closedThrough?: number;
-  readonly activeTasks: number;
 };
 
-function currentWorkers({ workers, closedThrough = 0 }: TicketWork): TicketWorker[] {
-  return workers.filter(({ dispatchNo }) => dispatchNo > closedThrough);
-}
-
-export function failedWorkers(ticket: TicketWork): TicketWorker[] {
-  const current = currentWorkers(ticket);
+export function failedWorkers({ workers, round }: TicketWork): TicketWorker[] {
+  const current = workers.filter((worker) => worker.round === round);
   return current.filter(
     (worker) =>
       worker.status === "failed" &&
-      !current.some((later) => later !== worker && later.startedAt >= worker.updatedAt),
+      !current.some((later) => later !== worker && later.startedAt >= (worker.endedAt ?? 0)),
   );
 }
 
-export function repliedWorkers(ticket: TicketWork): TicketWorker[] {
-  return currentWorkers(ticket).filter(
-    (worker) => awaitingFeedback(worker) || worker.status === "reported",
+export function repliedWorkers({ workers, round }: TicketWork): TicketWorker[] {
+  return workers.filter(
+    (worker) =>
+      worker.round === round && (worker.status === "replied" || worker.status === "reported"),
   );
 }
 
 export function ticketActivity(ticket: TicketWork): TicketActivity | undefined {
   const { status, workers, activeTasks } = ticket;
-  if (workers.some((worker) => worker.status === "running")) return "running";
+  if (workers.some(isWorking)) return "running";
   if (workers.some(hasActiveRun) || (status === "stopped" && activeTasks > 0)) return "stopping";
   if (isClosedTicket(ticket)) return undefined;
   const replied = repliedWorkers(ticket);
-  if (replied.some(awaitingFeedback)) return "replied";
+  if (replied.some((worker) => worker.status === "replied")) return "replied";
   if (failedWorkers(ticket).length) return "failed";
   return replied.length ? "reported" : undefined;
 }
@@ -327,7 +325,6 @@ export type WorkerTicketResponse = Static<typeof WorkerTicketResponseSchema>;
 export const SendTicketResponseSchema = obj({
   ticket: TicketSchema,
   workerId: WorkerId.schema,
-  dispatchNo: int({ minimum: 1 }),
 });
 export type SendTicketResponse = Static<typeof SendTicketResponseSchema>;
 

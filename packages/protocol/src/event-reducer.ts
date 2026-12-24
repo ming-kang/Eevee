@@ -1,3 +1,4 @@
+import { plainText } from "./markdown-text.ts";
 import {
   PROGRESS_CHARS,
   TICKET_PREVIEW_CHARS,
@@ -6,7 +7,7 @@ import {
 } from "./schemas/events.ts";
 import type { ProjectChange, ProjectState } from "./schemas/project.ts";
 import {
-  awaitingFeedback,
+  currentAcceptance,
   failedWorkers,
   hasActiveRun,
   repliedWorkers,
@@ -37,28 +38,23 @@ export function progressSummary(progress: string | undefined): string | undefine
   return text === "" ? undefined : text;
 }
 
-export function summarizeWorkerProgress(
-  workers: readonly TicketWorker[],
-): TicketWorkerProgress[] | undefined {
-  const active = workers.filter(hasActiveRun).map((worker): TicketWorkerProgress => {
-    const progress = progressSummary(worker.progress);
-    return {
-      workerId: worker.id,
-      dispatchNo: worker.dispatchNo,
-      title: worker.title,
-      ...(worker.phase && { phase: worker.phase }),
-      ...(progress === undefined ? {} : { progress }),
-    };
+export function replySummary({ reply }: Pick<TicketWorker, "reply">): string | undefined {
+  const { description, summary } = reply ?? {};
+  return description === undefined ? summary : plainText(description) || description;
+}
+
+export function summarizeWorkerProgress(workers: readonly TicketWorker[]): TicketWorkerProgress[] {
+  return workers.filter(hasActiveRun).map(({ id, title, status, progress }) => {
+    const text = progressSummary(progress);
+    return { workerId: id, title, status, ...(text !== undefined && { progress: text }) };
   });
-  if (active.length === 0) return undefined;
-  return active.sort((a, b) => a.dispatchNo - b.dispatchNo);
 }
 
 function lastWorker(ticket: Ticket, activity: TicketActivity | undefined) {
   if (activity === "failed") return failedWorkers(ticket).at(-1);
   if (activity !== "replied" && activity !== "reported") return;
   const replied = repliedWorkers(ticket);
-  return replied.findLast(awaitingFeedback) ?? replied.at(-1);
+  return replied.findLast((worker) => worker.status === "replied") ?? replied.at(-1);
 }
 
 export function summarizeTicket(ticket: Ticket): TicketSummary {
@@ -66,6 +62,8 @@ export function summarizeTicket(ticket: Ticket): TicketSummary {
   const workerProgress = summarizeWorkerProgress(ticket.workers);
   const activity = ticketActivity(ticket);
   const last = lastWorker(ticket, activity);
+  const text = last && replySummary(last);
+  const acceptance = currentAcceptance(ticket);
   return {
     id: ticket.id,
     specVersion: ticket.specVersion,
@@ -74,9 +72,9 @@ export function summarizeTicket(ticket: Ticket): TicketSummary {
     ...(ticket.blockedReason && { blockedReason: ticket.blockedReason }),
     ...(ticket.aside && { aside: ticket.aside }),
     ...(activity && { activity }),
-    ...(ticket.acceptance && { acceptance: ticket.acceptance }),
+    ...(acceptance && { acceptance }),
     ...(ticket.profile === undefined ? {} : { profile: ticket.profile }),
-    ...(workerProgress === undefined ? {} : { workerProgress }),
+    ...(workerProgress.length && { workerProgress }),
     ...(preview === undefined ? {} : { preview }),
     todos: ticket.todos.map((todo) => ({ ...todo })),
     ...(last && {
@@ -84,7 +82,7 @@ export function summarizeTicket(ticket: Ticket): TicketSummary {
         workerId: last.id,
         title: last.title,
         ...(last.failure && { failure: { ...last.failure } }),
-        ...(last.replySummary && { text: last.replySummary }),
+        ...(text && { text }),
       },
     }),
     activeTasks: ticket.activeTasks,

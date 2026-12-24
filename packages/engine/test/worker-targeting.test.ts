@@ -7,7 +7,6 @@ import {
 } from "@earendil-works/pi-ai";
 import {
   annotationBlock,
-  isReport,
   type ProjectId,
   type TicketId,
   ticketActivity,
@@ -213,51 +212,43 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
       const loops: Promise<void>[] = [];
       try {
         const a1 = await work.send(ticketId, { kind: "start", title: "Alpha" }, "Alpha delivery");
-        assert.equal(a1.dispatchNo, 1);
         const aId = a1.workerId;
+        const firstWorker = async () =>
+          (await client.getTicket(projectId, ticketId)).ticket.workers[0];
         await waitFor(
           async () =>
             ticketActivity((await client.getTicket(projectId, ticketId)).ticket) === "replied",
           "Alpha delivery report",
         );
         assert.equal(
-          (await client.getTicketResult(projectId, ticketId, aId)).result.text,
+          (await client.getWorkerResult(projectId, ticketId, aId)).text,
           "Alpha delivery report",
         );
-        const alphaPending = (await client.getTicket(projectId, ticketId)).ticket.workers[0];
-        assert.equal(alphaPending?.status, "review");
-        assert.equal(alphaPending?.replySummary, "Alpha delivery report");
-        assert.equal(
-          isReport((await client.getTicketResult(projectId, ticketId, aId)).result),
-          false,
-        );
+        const alphaPending = await firstWorker();
+        assert.equal(alphaPending?.status, "replied");
+        assert.equal(alphaPending.reply?.summary, "Alpha delivery report");
         const followUp = await work.send(
           ticketId,
           { kind: "send", workerId: aId },
           "Alpha second pass",
         );
         assert.equal(followUp.workerId, aId);
-        assert.equal(followUp.dispatchNo, 1);
         await waitFor(async () => {
-          const current = (await client.getTicket(projectId, ticketId)).ticket.workers[0];
+          const current = await firstWorker();
           return (
-            current?.status === "review" &&
-            current.replySummary === "Alpha delivery report" &&
-            (await client.getTicketResult(projectId, ticketId, aId)).result.text ===
+            current?.status === "replied" &&
+            current.reply?.entryId !== alphaPending.reply?.entryId &&
+            (await client.getWorkerResult(projectId, ticketId, aId)).text ===
               "Alpha delivery report"
           );
         }, "Alpha replied after follow-up");
-        const alphaReply = (await client.getTicketResult(projectId, ticketId, aId)).result;
+        const alphaReply = await firstWorker();
+        assert.ok(alphaReply);
         saveCalls.set(aId, saveReportArgs(alphaReply, `Saved ${aId}`));
         await client.sendRouterMessage(projectId, { text: `Save report ${aId}` });
         await waitFor(
-          async () =>
-            (await client.getTicket(projectId, ticketId)).ticket.workers[0]?.status === "reported",
+          async () => (await firstWorker())?.status === "reported",
           "Alpha report saved",
-        );
-        assert.equal(
-          isReport((await client.getTicketResult(projectId, ticketId, aId)).result),
-          true,
         );
 
         loops.push(
@@ -273,7 +264,6 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
 
         const b2 = await work.send(ticketId, { kind: "start", title: "Beta" }, "Beta delivery");
         const bId = b2.workerId;
-        assert.equal(b2.dispatchNo, 2);
         assert.notEqual(aId, bId);
         await waitFor(
           async () =>
@@ -281,7 +271,7 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
           "Beta delivery report",
         );
         assert.equal(
-          (await client.getTicketResult(projectId, ticketId, bId)).result.text,
+          (await client.getWorkerResult(projectId, ticketId, bId)).text,
           "Beta delivery report",
         );
         loops.push(
@@ -300,7 +290,6 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
           { kind: "start", title: "Alpha follow-up" },
           "A3 task",
         );
-        assert.equal(a3.dispatchNo, 3);
         const cId = a3.workerId;
         assert.notEqual(cId, aId);
         assert.notEqual(cId, bId);
@@ -310,20 +299,15 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
           "A3 completion",
         );
         const current = (await client.getTicket(projectId, ticketId)).ticket;
-        assert.equal(
-          (await client.getTicketResult(projectId, ticketId, cId)).result.text,
-          "A3 report",
-        );
+        assert.equal((await client.getWorkerResult(projectId, ticketId, cId)).text, "A3 report");
         assert.deepEqual(
-          current.workers.map((worker) => [worker.id, worker.dispatchNo, worker.title]),
+          current.workers.map((worker) => [worker.id, worker.title]),
           [
-            [aId, 1, "Alpha"],
-            [bId, 2, "Beta"],
-            [cId, 3, "Alpha follow-up"],
+            [aId, "Alpha"],
+            [bId, "Beta"],
+            [cId, "Alpha follow-up"],
           ],
         );
-        assert.equal(current.workers.at(-1)?.id, cId);
-        assert.equal(current.workers.at(-1)?.dispatchNo, 3);
         await assert.rejects(
           work.send(ticketId, { kind: "send", workerId: WorkerId.from(999999) }, "missing Worker"),
           { code: "ticket_not_found" },
@@ -426,7 +410,6 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
         );
 
         const a4 = await work.send(ticketId, { kind: "start", title: "Stopped Alpha" }, "hold A");
-        assert.equal(a4.dispatchNo, 4);
         const dId = a4.workerId;
         assert.notEqual(dId, aId);
         await waitFor(() => holdingA, "A held for stop ownership");
@@ -456,11 +439,10 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
           return (
             ticketActivity(ticket) === "replied" &&
             ticket.workers.find((w) => w.id === dId)?.status === "stopped" &&
-            ticket.workers.find((w) => w.id === bId)?.status === "review"
+            ticket.workers.find((w) => w.id === bId)?.status === "replied"
           );
-        }, "targeted Worker stopped without replacing B's review");
+        }, "targeted Worker stopped without replacing B's reply");
         const stopped = (await client.getTicket(projectId, ticketId)).ticket;
-        assert.equal(stopped.workers.at(-1)?.dispatchNo, a4.dispatchNo);
         assert.equal(stopped.workers.at(-1)?.id, dId);
         const retry = await client.stopTicket(projectId, ticketId, {
           status: "stopped",

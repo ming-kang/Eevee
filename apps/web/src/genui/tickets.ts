@@ -1,4 +1,9 @@
-import { type TicketActivity, TicketId, type TicketSummary } from "@eevee/protocol";
+import {
+  type TicketActivity,
+  TicketId,
+  type TicketSummary,
+  type WorkerStatus,
+} from "@eevee/protocol";
 
 export type TicketView = {
   readonly state: "ready" | "loading" | "missing";
@@ -13,7 +18,7 @@ export type TicketView = {
   readonly workers: readonly {
     readonly id: string;
     readonly title: string;
-    readonly phase: "running" | "queued" | "waiting";
+    readonly status: WorkerStatus;
     readonly progress: string;
   }[];
   readonly conclusion: string;
@@ -51,10 +56,10 @@ const ready = (ticket: TicketSummary, waitingForUser: boolean): TicketView => ({
   waitingForUser,
   todos: ticket.todos.map(({ text, done }) => ({ text, done })),
   doneCount: ticket.todos.filter(({ done }) => done).length,
-  workers: (ticket.workerProgress ?? []).map(({ workerId, title, phase, progress }) => ({
+  workers: (ticket.workerProgress ?? []).map(({ workerId, title, status, progress }) => ({
     id: workerId,
     title,
-    phase: phase ?? "running",
+    status,
     progress: progress ?? "",
   })),
   conclusion: ticket.acceptance?.conclusion ?? "",

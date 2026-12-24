@@ -1,249 +1,152 @@
 import type { Context } from "@earendil-works/chord/context";
 import { contentText } from "@earendil-works/pi-ai";
-import {
-  AssistantEntry,
-  type DocumentReader,
-  defineDocFamily,
-  type EntryId,
-  type Harness,
-  type Tx,
-} from "@earendil-works/pi-durable";
+import type { EntryId, Harness, Tx } from "@earendil-works/pi-durable";
 import {
   clipText,
   EVENT_TEXT_CHARS,
-  isReport,
   plainText,
   REPORT_DESCRIPTION_CHARS,
-  REPORT_PREVIEW_CHARS,
   ReportDescriptionSchema,
+  type ReportIndex,
   type RunFailureSummary,
-  TICKET_RESULT_PAGE_SIZE,
-  type TicketAcceptance,
-  type TicketAcceptancesQuery,
-  type TicketAcceptancesResponse,
   type TicketId,
-  type TicketResult,
-  type TicketResultSummary,
-  type TicketResultsQuery,
-  type TicketResultsResponse,
+  type TicketReport,
   validateWithSchema,
   WorkerId,
+  type WorkerResult,
 } from "@eevee/protocol";
-import {
-  cloneTicketAcceptance,
-  type StoredTicket,
-  type StoredWorker,
-  type WorkerRunState,
-} from "./docs.ts";
+import { type StoredTicket, type StoredWorker, WorkerRunDoc, type WorkerRunState } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { EventDraft } from "./events.ts";
 import { withdrawTicketNoticesInTx } from "./notice.ts";
 import { enqueueSettlementInTx } from "./router-outbox.ts";
-import { readStoredTicket, recordTicketRevision, requireTicketInTx } from "./ticket-store.ts";
+import { recordTicketRevision, requireTicketInTx } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
 
-const REPORT_SUMMARY_CHARS = 160;
+const REPLY_SUMMARY_CHARS = 160;
 const SUMMARY_SOURCE_CHARS = 4000;
+const REPORT_PAGE_SIZE = 20;
 
-function replySummary(text: string): string | undefined {
+function summarizeReply(text: string): string | undefined {
   const line = [...plainText(clipText(text, SUMMARY_SOURCE_CHARS))];
-  if (line.length <= REPORT_SUMMARY_CHARS) return line.join("") || undefined;
+  if (line.length <= REPLY_SUMMARY_CHARS) return line.join("") || undefined;
   return `${line
-    .slice(0, REPORT_SUMMARY_CHARS - 1)
+    .slice(0, REPLY_SUMMARY_CHARS - 1)
     .join("")
     .trimEnd()}…`;
 }
 
-type StoredResult = Omit<TicketResult, "text" | "editedCount">;
-
-export const TicketResultsDoc = defineDocFamily<
-  { results: StoredResult[]; acceptances: TicketAcceptance[] },
-  null
->({
-  kind: "eevee.ticket-results",
-  version: 1,
-  scope: "session",
-  family: true,
-  initial: () => ({ results: [], acceptances: [] }),
-  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 32,
-});
-
-export type WorkerResult =
-  | { outcome: "review" | "blocked"; text: string; entryId: number }
+export type WorkerEnd =
+  | { outcome: "replied"; text: string; entryId: number; blocked?: true }
   | { outcome: "failed"; failure: RunFailureSummary }
   | { outcome: "stopped" };
 
-export async function settleTicketRunInTx(
+export async function settleWorkerInTx(
   tx: Tx,
   ticket: StoredTicket,
   worker: StoredWorker,
   state: WorkerRunState,
   at: number,
-  result: WorkerResult,
+  end: WorkerEnd,
 ): Promise<EventDraft> {
-  const by = state.stopBy;
-  const doc = await tx.doc(TicketResultsDoc, ticket.id, null);
-  if (worker.status !== "running" && worker.status !== "stopping")
-    throw new ProjectError("ticket_busy", "Worker already settled.");
-  const conversationId = workerConversationId(worker.id);
-  const { outcome } = result;
-  const delivered = "text" in result;
-  if (delivered) {
+  if (end.outcome === "replied") {
     if (state.specVersionRead === undefined)
       throw new Error("A Worker cannot reply before receiving a Ticket brief.");
-    worker.replySpecVersion = state.specVersionRead;
-    const summary = replySummary(result.text);
-    if (summary) worker.replySummary = summary;
-  }
-  if (outcome === "failed") worker.failure = { ...result.failure };
-  const entryRef = delivered ? { conversationId, entryId: result.entryId } : undefined;
-  const preview = delivered ? clipText(result.text, REPORT_PREVIEW_CHARS) : undefined;
-  let editedPaths = state.editedPaths ?? [];
-  if (!delivered && state.runStartedAt !== undefined) {
-    editedPaths = await readWorkerEdits((cursor) =>
+    const { entryId, blocked } = end;
+    const summary = summarizeReply(end.text);
+    worker.reply = {
+      entryId,
+      specVersion: state.specVersionRead,
+      ...(summary && { summary }),
+      ...(blocked && { blocked }),
+    };
+  } else if (state.runStartedAt !== undefined) {
+    const conversationId = workerConversationId(worker.id);
+    state.editedPaths = await readWorkerEdits((cursor) =>
       tx.scanEntries({ conversationId, order: "ascending" }, 64, cursor),
     );
   }
-  const next = doc.results.findLastIndex((row) => row.dispatchNo < worker.dispatchNo) + 1;
-  doc.results.splice(next, 0, {
-    workerId: worker.id,
-    dispatchNo: worker.dispatchNo,
-    workerTitle: worker.title,
-    at,
-    outcome,
-    editedPaths: [...editedPaths],
-    ...((delivered || state.runStartedAt !== undefined) &&
-      state.specVersionRead !== undefined && { specVersion: state.specVersionRead }),
-    ...(entryRef && { entryRef, preview }),
-    ...(worker.failure && { failure: { ...worker.failure } }),
-  });
-  await enqueueSettlementInTx(tx, ticket, worker, at, outcome, by);
-  worker.updatedAt = at;
-  worker.status = outcome;
-  delete worker.phase;
-  state.execution = { kind: "ended" };
+  if (end.outcome === "failed") worker.failure = { ...end.failure };
+  worker.status = end.outcome;
+  worker.endedAt = at;
+  await enqueueSettlementInTx(tx, ticket, worker, at, state.stopBy);
+  delete state.queue;
+  delete state.question;
   delete state.pendingSpecChange;
   delete state.runStartedAt;
   delete state.resumeTaskId;
-  delete state.editedPaths;
   delete state.outcome;
   return {
     type: "run.ended",
     worker,
     data: {
-      outcome,
-      ...(entryRef && { replyRef: { ...entryRef } }),
-      ...(worker.failure && { reason: clipText(worker.failure.reason, EVENT_TEXT_CHARS) }),
+      outcome: end.outcome,
+      ...(end.outcome === "replied" && {
+        entryId: end.entryId,
+        ...(end.blocked && { blocked: end.blocked }),
+      }),
+      ...(end.outcome === "failed" && { reason: clipText(end.failure.reason, EVENT_TEXT_CHARS) }),
     },
   };
 }
 
-export async function listTicketAcceptances(
-  reader: DocumentReader,
-  ticketId: TicketId,
-  { before = Infinity, limit = 20 }: TicketAcceptancesQuery,
-  context: Context,
-): Promise<TicketAcceptancesResponse> {
-  await readStoredTicket(reader, ticketId, context);
-  const rows = (await reader.snapshot(TicketResultsDoc, ticketId, context))?.acceptances ?? [];
-  const end = rows.findLastIndex((record) => record.revision < before) + 1;
-  const start = Math.max(0, end - Math.min(100, Math.max(1, limit)));
+export async function workerResultInTx(tx: Tx, worker: StoredWorker): Promise<WorkerResult> {
+  const conversationId = workerConversationId(worker.id);
+  const { editedPaths = [] } = await tx.doc(WorkerRunDoc, conversationId);
+  const entry = worker.reply && (await tx.entry(worker.reply.entryId as EntryId));
+  const reply = entry?.model?.find((message) => message.role === "assistant");
   return {
-    acceptances: rows.slice(start, end).reverse().map(cloneTicketAcceptance),
-    more: start > 0,
+    ...(entry?.conversationId === conversationId &&
+      reply && { text: contentText(reply.content).trim() }),
+    editedPaths: [...editedPaths],
   };
 }
 
-export async function listTicketResults(
-  reader: DocumentReader,
+export function readWorkerResult(
+  host: Pick<Harness, "commit">,
   ticketId: TicketId,
-  query: TicketResultsQuery,
+  workerId: WorkerId,
   context: Context,
-): Promise<TicketResultsResponse> {
-  await readStoredTicket(reader, ticketId, context);
-  const doc = await reader.snapshot(TicketResultsDoc, ticketId, context);
-  return resultPage(doc?.results ?? [], query);
-}
-
-function visibleReport(row: StoredResult, viewer?: StoredWorker): boolean {
-  return (
-    isReport(row) &&
-    row.entryRef?.conversationId === WorkerId.number(row.workerId) &&
-    (viewer?.history !== "own" || row.workerId === viewer.id)
+): Promise<WorkerResult> {
+  return host.commit(
+    async (tx) =>
+      workerResultInTx(tx, requireWorker(await requireTicketInTx(tx, ticketId), workerId)),
+    context,
   );
 }
 
-export async function reportTranscriptInTx(
-  tx: Tx,
+function workerReport(worker: StoredWorker): TicketReport | undefined {
+  const { id, title, round, reply } = worker;
+  if (worker.status !== "reported" || reply?.description === undefined) return;
+  const { description, specVersion } = reply;
+  return { workerId: id, title, description, specVersion, round };
+}
+
+export function visibleReport(
   ticket: StoredTicket,
-  viewer: StoredWorker,
   workerId: WorkerId,
-) {
-  const { results } = await tx.doc(TicketResultsDoc, ticket.id, null);
-  const row = results.find((result) => result.workerId === workerId);
-  if (!row?.entryRef || !visibleReport(row, viewer)) return;
-  if (!ticket.workers.some((worker) => worker.id === workerId)) return;
-  const last = row.entryRef.entryId;
-  const report = await tx.entry(AssistantEntry, last as EntryId);
-  if (report?.conversationId !== row.entryRef.conversationId) return;
-  return { conversationId: report.conversationId, first: 1, last };
-}
-
-function summarizeResult(row: StoredResult, reportsOnly = false): TicketResultSummary {
-  const { editedPaths, preview, ...summary } = row;
-  return {
-    ...summary,
-    editedCount: editedPaths.length,
-    ...(row.entryRef && { entryRef: { ...row.entryRef } }),
-    ...(row.failure && { failure: { ...row.failure } }),
-    ...(!reportsOnly && preview !== undefined && { preview }),
-  };
-}
-
-function resultPage(
-  rows: readonly StoredResult[],
-  { before = Infinity, limit = TICKET_RESULT_PAGE_SIZE, reportsOnly }: TicketResultsQuery,
   viewer?: StoredWorker,
-): TicketResultsResponse {
-  const size = Math.max(1, Math.min(limit, 100));
-  const results = [];
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const row = rows[i];
-    if (!row || row.dispatchNo >= before || (reportsOnly && !visibleReport(row, viewer))) continue;
-    if (results.length === size) return { results, more: true };
-    results.push(summarizeResult(row, reportsOnly));
-  }
-  return { results, more: false };
+): { worker: StoredWorker; report: TicketReport } | undefined {
+  const worker = ticket.workers.find(({ id }) => id === workerId);
+  if (!worker || (viewer?.history === "own" && worker.id !== viewer.id)) return;
+  const report = workerReport(worker);
+  return report && { worker, report };
 }
 
-export async function reportIndexInTx(
-  tx: Tx,
+export function reportIndex(
   ticket: StoredTicket,
   viewer?: StoredWorker,
   before?: WorkerId,
-): Promise<TicketResultsResponse> {
-  const doc = await tx.doc(TicketResultsDoc, ticket.id, null);
-  const beforeDispatch =
-    before === undefined ? undefined : requireWorker(ticket, before).dispatchNo;
-  return resultPage(
-    doc.results,
-    { reportsOnly: true, ...(beforeDispatch !== undefined && { before: beforeDispatch }) },
-    viewer,
+): ReportIndex {
+  const end = before === undefined ? Infinity : WorkerId.number(requireWorker(ticket, before).id);
+  const found = ticket.workers.flatMap(({ id }) =>
+    WorkerId.number(id) < end ? (visibleReport(ticket, id, viewer)?.report ?? []) : [],
   );
-}
-
-export async function takePendingReplyInTx(tx: Tx, ticket: StoredTicket, worker: StoredWorker) {
-  const { results } = await tx.doc(TicketResultsDoc, ticket.id, null);
-  const index = results.findIndex((row) => row.workerId === worker.id);
-  const row = results[index];
-  if (!row?.entryRef || row.description !== undefined || row.outcome !== worker.status)
-    throw new ProjectError("ticket_busy", `No pending reply from ${worker.id}.`);
-  const editedPaths = [...row.editedPaths];
-  results.splice(index, 1);
-  delete worker.replySpecVersion;
-  delete worker.replySummary;
-  return editedPaths;
+  return {
+    reports: found.slice(-REPORT_PAGE_SIZE).reverse(),
+    more: found.length > REPORT_PAGE_SIZE,
+  };
 }
 
 export async function saveReportInTx(
@@ -253,19 +156,20 @@ export async function saveReportInTx(
   entryId: number,
   description: string,
 ): Promise<void> {
-  const reply = await ticketResultInTx(tx, ticket.id, worker.id);
-  if (!reply?.text || reply.entryRef?.entryId !== entryId)
+  const { reply } = worker;
+  if (reply?.entryId !== entryId || !(await workerResultInTx(tx, worker)).text)
     throw new ProjectError(
       "invalid_request",
       "Reply unavailable or superseded. Use worker read for the current reply.",
     );
   if (worker.status === "reported" && reply.description === description.trim()) return;
-  if (worker.status !== "review" || reply.outcome !== "review")
+  if (worker.status !== "replied" || reply.blocked)
     throw new ProjectError(
       "invalid_request",
       "Save a complete reply awaiting feedback. Follow up with blocked Workers instead.",
     );
   await withdrawTicketNoticesInTx(tx, ticket.id, { workerId: worker.id });
+  worker.status = "reported";
   await recordDescription(tx, ticket, worker, description, true);
 }
 
@@ -275,77 +179,27 @@ export async function describeReportInTx(
   workerId: WorkerId,
   description: string,
 ): Promise<void> {
-  const row = await ticketResultInTx(tx, ticket.id, workerId);
-  if (!row || !visibleReport(row))
-    throw new ProjectError("invalid_request", `No saved report for Worker ${workerId}.`);
-  if (row.description === description.trim()) return;
-  await recordDescription(tx, ticket, requireWorker(ticket, workerId), description, false);
+  const found = visibleReport(ticket, workerId);
+  if (!found) throw new ProjectError("invalid_request", `No saved report for Worker ${workerId}.`);
+  if (found.report.description === description.trim()) return;
+  await recordDescription(tx, ticket, found.worker, description, false);
 }
 
 async function recordDescription(
   tx: Tx,
   ticket: StoredTicket,
   worker: StoredWorker,
-  description: string,
+  input: string,
   saved: boolean,
 ) {
-  const { results } = await tx.doc(TicketResultsDoc, ticket.id, null);
-  const row = results.find((result) => result.workerId === worker.id);
-  if (!row || !validateWithSchema(ReportDescriptionSchema, description).ok)
+  if (!worker.reply || !validateWithSchema(ReportDescriptionSchema, input).ok)
     throw new ProjectError(
       "invalid_request",
       `Write a single line of up to ${REPORT_DESCRIPTION_CHARS} characters.`,
     );
-  const text = description.trim();
-  row.description = text;
-  worker.replySummary = plainText(text) || text;
-  if (saved) {
-    worker.status = "reported";
-    worker.updatedAt = Date.now();
-  }
+  const description = input.trim();
+  worker.reply.description = description;
   await recordTicketRevision(tx, ticket, [
-    { type: "report.described", worker, data: { description: text, saved } },
+    { type: "report.described", worker, data: { description, saved } },
   ]);
-}
-
-export async function ticketResultInTx(
-  tx: Tx,
-  ticketId: TicketId,
-  workerId: WorkerId,
-  viewer?: StoredWorker,
-): Promise<TicketResult | undefined> {
-  const doc = await tx.doc(TicketResultsDoc, ticketId, null);
-  const row = doc.results.find((item) => item.workerId === workerId);
-  if (!row || (viewer && !visibleReport(row, viewer))) return;
-  const result: TicketResult = {
-    ...summarizeResult(row),
-    editedPaths: [...row.editedPaths],
-  };
-  const ref = result.entryRef;
-  if (ref && ref.conversationId === WorkerId.number(row.workerId)) {
-    const entry = await tx.entry(ref.entryId as EntryId);
-    const reply = entry?.model?.find((message) => message.role === "assistant");
-    if (entry?.conversationId === ref.conversationId && reply)
-      result.text = contentText(reply.content).trim();
-  }
-  return result;
-}
-
-export async function readTicketResult(
-  host: Pick<Harness, "commit">,
-  ticketId: TicketId,
-  workerId: WorkerId,
-  context: Context,
-): Promise<TicketResult> {
-  return host.commit(async (tx) => {
-    const ticket = await requireTicketInTx(tx, ticketId);
-    requireWorker(ticket, workerId);
-    const result = await ticketResultInTx(tx, ticket.id, workerId);
-    if (!result)
-      throw new ProjectError(
-        "ticket_not_found",
-        `Unknown result for Worker ${workerId} on Ticket ${ticket.id}.`,
-      );
-    return result;
-  }, context);
 }

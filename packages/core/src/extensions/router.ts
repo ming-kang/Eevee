@@ -41,7 +41,6 @@ export type RouterTicketDeps = {
     id: TicketId,
     target: WorkerTarget,
     content: string,
-    callId: string,
     taskId: number,
     context: Context,
   ) => Promise<SendTicketResponse>;

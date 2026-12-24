@@ -35,8 +35,6 @@ const ticketPage = {
 };
 export const TicketEventsQuerySchema = obj(ticketPage);
 export type TicketEventsQuery = Static<typeof TicketEventsQuerySchema>;
-export const TicketAcceptancesQuerySchema = obj(ticketPage);
-export type TicketAcceptancesQuery = Static<typeof TicketAcceptancesQuerySchema>;
 export const TicketMentionsQuerySchema = obj(ticketPage);
 export type TicketMentionsQuery = Static<typeof TicketMentionsQuerySchema>;
 
@@ -46,13 +44,6 @@ export const SearchTicketsQuerySchema = obj({
   limit: opt(int({ minimum: 1, maximum: 100 })),
 });
 export type SearchTicketsQuery = Static<typeof SearchTicketsQuerySchema>;
-
-export const TICKET_RESULT_PAGE_SIZE = 20;
-export const TicketResultsQuerySchema = obj({
-  ...ticketPage,
-  reportsOnly: opt(bool()),
-});
-export type TicketResultsQuery = Static<typeof TicketResultsQuerySchema>;
 
 const TASK_STREAM_QUERY_PROPERTIES = {
   mode: opt(TaskReadModeSchema),

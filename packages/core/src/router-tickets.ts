@@ -1,6 +1,6 @@
 import type { Tx } from "@earendil-works/pi-durable";
 import {
-  awaitingFeedback,
+  currentAcceptance,
   failedWorkers,
   formatEeveeRef,
   hasActiveRun,
@@ -10,24 +10,26 @@ import {
   type TicketAcceptance,
   type TicketArtifact,
   type TicketId,
-  type TicketResult,
   type TicketWorker,
   ticketActivity,
   type WorkerId,
+  type WorkerResult,
 } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { singleLine } from "./extensions/tool-result.ts";
 import { pendingQuestionsInTx, questionSubject } from "./question-ops.ts";
 import { formatReportIndex, formatTicketBody } from "./ticket-ops.ts";
-import { reportIndexInTx, TicketResultsDoc, ticketResultInTx } from "./ticket-results.ts";
+import { reportIndex, workerResultInTx } from "./ticket-results.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import { formatEditedPaths } from "./worker-report.ts";
 
-export function workerReplySpec(worker: TicketWorker, specVersion: number): string {
-  return worker.replySpecVersion === undefined
-    ? ""
-    : ` · ${reportSpecLabel(worker.replySpecVersion, specVersion)}`;
+export function workerReplySpec({ reply }: TicketWorker, specVersion: number): string {
+  return reply ? ` · ${reportSpecLabel(reply.specVersion, specVersion)}` : "";
+}
+
+export function workerState({ status, reply }: TicketWorker): string {
+  return status === "replied" && reply?.blocked ? "replied, blocked" : status;
 }
 
 export function ticketState(ticket: Ticket | StoredTicket): string {
@@ -37,6 +39,7 @@ export function ticketState(ticket: Ticket | StoredTicket): string {
 export function ticketLabel(ticket: Ticket): string {
   const open = ticket.todos.filter((todo) => !todo.done).length;
   const active = ticket.workers.filter(hasActiveRun).length;
+  const accepted = currentAcceptance(ticket)?.reportWorkers ?? [];
   return [
     ticket.id,
     `[${ticketState(ticket)}] ${singleLine(ticket.title)}`,
@@ -44,8 +47,7 @@ export function ticketLabel(ticket: Ticket): string {
     active && `${active} active Workers`,
     ticket.todos.length && `to-dos ${ticket.todos.length - open}/${ticket.todos.length}`,
     ticket.activeTasks && `${ticket.activeTasks} background tasks`,
-    ticket.acceptance?.reportWorkers.length &&
-      `accepted reports ${ticket.acceptance.reportWorkers.join(", ")}`,
+    accepted.length && `accepted reports ${accepted.join(", ")}`,
   ]
     .filter(Boolean)
     .join(" | ");
@@ -86,17 +88,11 @@ function artifactText(
     .join("\n");
 }
 
-function evidenceText(
-  row:
-    | Pick<TicketResult, "description" | "workerTitle" | "workerId" | "outcome" | "specVersion">
-    | undefined,
-  workerId: WorkerId,
-  specVersion: number,
-) {
-  if (!row) return `${reportLink(workerId)} unavailable`;
-  const spec =
-    row.specVersion === undefined ? "" : ` · ${reportSpecLabel(row.specVersion, specVersion)}`;
-  return `${reportLink(workerId)} · ${row.description ?? row.workerTitle ?? "Report"} · Worker ${row.workerId} (${row.outcome})${spec}`;
+function evidenceText(ticket: StoredTicket, workerId: WorkerId) {
+  const worker = ticket.workers.find(({ id }) => id === workerId);
+  if (!worker) return `${reportLink(workerId)} unavailable`;
+  const { title, reply } = worker;
+  return `${reportLink(workerId)} · ${reply?.description ?? title} · Worker ${workerId}${workerReplySpec(worker, ticket.specVersion)}`;
 }
 
 export async function routerDeliveryViewInTx(
@@ -105,8 +101,7 @@ export async function routerDeliveryViewInTx(
   revision: number,
   item?: number,
 ): Promise<string> {
-  const { results, acceptances } = await tx.doc(TicketResultsDoc, ticket.id, null);
-  const record = acceptances.find((entry) => entry.revision === revision);
+  const record = ticket.acceptances.find((entry) => entry.revision === revision);
   if (!record)
     throw new ProjectError(
       "invalid_request",
@@ -122,7 +117,7 @@ export async function routerDeliveryViewInTx(
     item === undefined
       ? artifacts.map((artifact, index) => ({ artifact, position: index + 1 }))
       : [{ artifact: artifacts[item - 1] as TicketArtifact, position: item }];
-  const current = ticket.acceptance?.revision === record.revision;
+  const current = currentAcceptance(ticket)?.revision === record.revision;
   const lines = [
     `${deliveryLink(ticket.id, record)} · ${current ? "current acceptance" : "superseded, history only"} · ${ticket.id} [${ticketState(ticket)}] ${singleLine(ticket.title)}`,
     `Accepted by ${record.by} at ${new Date(record.at).toISOString()} · ${reportSpecLabel(record.specVersion, ticket.specVersion)}${record.reportWorkers.length ? ` · reports ${record.reportWorkers.join(", ")}` : ""}`,
@@ -140,22 +135,13 @@ export async function routerDeliveryViewInTx(
     lines.push(
       "",
       "Evidence:",
-      ...record.reportWorkers.map((workerId) =>
-        evidenceText(
-          results.find((row) => row.workerId === workerId),
-          workerId,
-          ticket.specVersion,
-        ),
-      ),
+      ...record.reportWorkers.map((workerId) => evidenceText(ticket, workerId)),
     );
-  const cited = item === undefined ? undefined : selected[0]?.artifact.workerId;
-  const original = cited === undefined ? undefined : await ticketResultInTx(tx, ticket.id, cited);
-  if (original?.text !== undefined)
-    lines.push(
-      "",
-      "Cited report:",
-      formatHistoricalResult(ticket.id, original, ticket.specVersion),
-    );
+  const citedId = item === undefined ? undefined : selected[0]?.artifact.workerId;
+  const cited = ticket.workers.find(({ id }) => id === citedId);
+  const original = cited && (await workerResultInTx(tx, cited));
+  if (cited && original?.text !== undefined)
+    lines.push("", "Cited report:", formatReport(ticket, cited, original));
   else if (record.reportWorkers.length) lines.push("Read an original with report read.");
   return lines.join("\n");
 }
@@ -169,12 +155,11 @@ export async function workerTextInTx(
     hasActiveRun(worker) || worker.status === "stopped"
       ? await tx.doc(WorkerRunDoc, workerConversationId(worker.id))
       : undefined;
-  const question = state?.execution.kind === "waiting" ? state.execution : undefined;
   const report = worker.status === "reported" ? ` · ${reportLink(worker.id)}` : "";
   return [
-    `Worker ${worker.id} [${worker.status}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}${report}${workerReplySpec(worker, specVersion)}`,
+    `Worker ${worker.id} [${workerState(worker)}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}${report}${workerReplySpec(worker, specVersion)}`,
     worker.progress && `  Worker progress: ${worker.progress}`,
-    question && `  Awaiting reply: ${question.text}`,
+    state?.question && `  Awaiting reply: ${state.question.text}`,
     state?.stopBy && `  Stop requested by ${state.stopBy}`,
     worker.activeTasks && `  Background tasks: ${worker.activeTasks} running`,
     worker.failure && `  Failure: ${worker.failure.reason}`,
@@ -193,7 +178,7 @@ function activityLine(ticket: StoredTicket, activeWorkers: number): string {
 }
 
 function pendingReplies(ticket: StoredTicket) {
-  return ticket.workers.filter(awaitingFeedback).map((w) => w.id);
+  return ticket.workers.filter((w) => w.status === "replied").map((w) => w.id);
 }
 
 async function awaitingUserLinesInTx(tx: Tx, ticketId: TicketId): Promise<string[]> {
@@ -223,67 +208,58 @@ export async function routerTicketSaveSummaryInTx(
     `${activityLine(ticket, activeWorkers)} · Open to-dos: ${openTodos}/${ticket.todos.length} · Awaiting feedback: ${awaiting}`,
     ...(await awaitingUserLinesInTx(tx, ticket.id)),
   ];
-  const reviewed = ticket.workers.find((row) => row.id === workerId);
-  if (
-    reviewed?.replySpecVersion !== undefined &&
-    reviewed.replySpecVersion !== ticket.specVersion
-  ) {
+  const reviewed = ticket.workers.find((row) => row.id === workerId)?.reply;
+  if (reviewed && reviewed.specVersion !== ticket.specVersion) {
     lines.push(
-      `Note: ${workerId} used spec v${reviewed.replySpecVersion} (current v${ticket.specVersion}). Use ticket read to verify current requirements.`,
+      `Note: ${workerId} used spec v${reviewed.specVersion} (current v${ticket.specVersion}). Use ticket read to verify current requirements.`,
     );
   }
   return lines.join("\n");
 }
 
 export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promise<string> {
-  const { acceptances } = await tx.doc(TicketResultsDoc, ticket.id, null);
+  const { acceptances } = ticket;
+  const accepted = currentAcceptance(ticket);
   const pending = pendingReplies(ticket);
-  const index = await reportIndexInTx(tx, ticket);
+  const index = reportIndex(ticket);
   const lines = [`${ticketHeadline(ticket)} | profile=${ticket.profile ?? "default"}`];
-  const previous = acceptances.at(ticket.acceptance ? -2 : -1);
+  const previous = acceptances.at(accepted ? -2 : -1);
   if (ticket.blockedReason) lines.push(`Blocked: ${singleLine(ticket.blockedReason)}`);
-  if (ticket.acceptance) lines.push(acceptanceText(ticket.id, "Accepted", ticket.acceptance));
+  if (accepted) lines.push(acceptanceText(ticket.id, "Accepted", accepted));
   if (previous)
     lines.push(acceptanceText(ticket.id, "Previous acceptance (history only)", previous));
-  const earlier = acceptances.slice(0, ticket.acceptance ? -2 : -1);
+  const earlier = acceptances.slice(0, accepted ? -2 : -1);
   if (earlier.length)
     lines.push(
       `Earlier acceptances: ${earlier.map((record) => deliveryLink(ticket.id, record)).join(", ")} · read one with ticket read delivery.`,
     );
-  if (ticket.closedThrough && !isClosedTicket(ticket))
+  if (ticket.round > 1 && !isClosedTicket(ticket))
     lines.push("After reopening, verify the new delivery against the current requirements.");
   const body = formatTicketBody(ticket);
   if (body) lines.push("", body);
   const failed = new Set(failedWorkers(ticket).map(({ id }) => id));
   const current = ticket.workers.filter(
     (worker) =>
-      hasActiveRun(worker) ||
-      worker.activeTasks ||
-      worker.status === "blocked" ||
-      failed.has(worker.id),
+      hasActiveRun(worker) || worker.activeTasks || worker.reply?.blocked || failed.has(worker.id),
   );
   lines.push(activityLine(ticket, current.filter(hasActiveRun).length));
   for (const worker of current) lines.push(await workerTextInTx(tx, worker, ticket.specVersion));
   lines.push(...(await awaitingUserLinesInTx(tx, ticket.id)));
   lines.push(`Awaiting feedback: ${pending.join(", ") || "none"}`);
-  if (index.results.length) lines.push("", formatReportIndex(index, ticket));
+  if (index.reports.length) lines.push("", formatReportIndex(index, ticket));
   return lines.join("\n");
 }
 
-export function formatHistoricalResult(
-  ticketId: TicketId,
-  result: TicketResult,
-  currentSpecVersion: number,
+export function formatReport(
+  ticket: StoredTicket,
+  worker: StoredWorker,
+  { text, editedPaths }: WorkerResult,
 ): string {
-  const spec =
-    result.specVersion === undefined
-      ? ""
-      : ` · ${reportSpecLabel(result.specVersion, currentSpecVersion)}`;
   return [
-    `${reportLink(result.workerId)} · ${result.description ?? result.workerTitle ?? "Report"}`,
-    `${ticketId} · Worker ${result.workerId} (${result.outcome})${spec}`,
-    result.text,
-    formatEditedPaths(result.editedPaths),
+    `${reportLink(worker.id)} · ${worker.reply?.description ?? worker.title}`,
+    `${ticket.id} · Worker ${worker.id}${workerReplySpec(worker, ticket.specVersion)}`,
+    text,
+    formatEditedPaths(editedPaths),
   ]
     .filter(Boolean)
     .join("\n\n");

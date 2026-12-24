@@ -22,6 +22,7 @@ import {
   saveReport,
   startTicket,
   waitFor,
+  workerOf,
 } from "./project-fixture.ts";
 
 test("WorkerId reverse lookup validates membership, rejects cross-Ticket operations and retires on delete", async (t) => {
@@ -70,8 +71,6 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
   workerAId = a.workerId;
 
   assert.notEqual(a.workerId, b.workerId);
-  assert.equal(a.worker.dispatchNo, 1);
-  assert.equal(b.worker.dispatchNo, 1);
   assert.equal(WorkerId.from(workerConversationId(a.workerId)), a.workerId);
   assert.equal(await project.tickets.workerTicket(a.workerId), a.id);
   assert.equal(await project.tickets.workerTicket(b.workerId), b.id);
@@ -129,14 +128,7 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
     toolResults.map((item) => item.error),
     [true, true],
   );
-  const savedA = await project.tickets.result(a.id, a.workerId);
-  assert.equal(savedA.outcome, "review");
-  assert.equal(savedA.description, "Verified.");
-  assert.ok(!("accepted" in savedA));
-  assert.deepEqual(
-    (await project.tickets.results(b.id, { reportsOnly: true })).results.map((row) => row.workerId),
-    [b.workerId],
-  );
+  assert.equal((await workerOf(project, a.id, a.workerId)).reply?.description, "Verified.");
 
   const stopped = await project.tickets.stop(b.id, { status: "stopped", allWorkers: true });
   assert.equal(stopped.status, "stopped");
@@ -149,7 +141,7 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
   assert.equal(await project.tickets.workerTicket(a.workerId), a.id);
 });
 
-test("out-of-order completion preserves dispatchNo ordering, exact Worker attribution and same-revision replay compares real artifact fields", async (t) => {
+test("out-of-order completion preserves dispatch order, exact Worker attribution and same-revision replay compares real artifact fields", async (t) => {
   const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
   const f = await openTestProject({
     setup: async (dir) => {
@@ -185,18 +177,17 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
   const second = await routerSendTicket(project, id, { kind: "start", title: "Second" }, "Second");
   gates.get("Second")?.resolve();
   await waitFor(
-    async () => (await project.tickets.results(id)).results.length === 1,
+    async () => (await workerOf(project, id, second.workerId)).status === "replied",
     "Second first",
   );
   gates.get("First")?.resolve();
   await waitFor(() => isProjectQuiet(project), "First second");
 
-  const page = await project.tickets.results(id);
   assert.deepEqual(
-    page.results.map((row) => [row.dispatchNo, row.workerId, row.preview]),
+    (await project.tickets.get(id)).workers.map((worker) => [worker.id, worker.reply?.summary]),
     [
-      [2, second.workerId, "Evidence from Second."],
-      [1, first.workerId, "Evidence from First."],
+      [first.workerId, "Evidence from First."],
+      [second.workerId, "Evidence from Second."],
     ],
   );
   await saveReport(project, id, first.workerId, "First evidence.");
@@ -220,9 +211,10 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
     acceptance,
   });
   assert.equal(done.status, "done");
-  assert.deepEqual(done.acceptance?.reportWorkers, [first.workerId, second.workerId]);
+  const [delivery] = done.acceptances;
+  assert.deepEqual(delivery?.reportWorkers, [first.workerId, second.workerId]);
   assert.deepEqual(
-    done.acceptance?.artifacts?.map((item) => [item.workspace, item.workerId]),
+    delivery?.artifacts?.map((item) => [item.workspace, item.workerId]),
     [
       [join(f.dir, "one"), first.workerId],
       [join(f.dir, "two"), second.workerId],
@@ -321,7 +313,13 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
     acceptance: { reportWorkers: [third.workerId, first.workerId] },
   });
   assert.notEqual(secondAcceptance.revision, done.revision);
-  assert.deepEqual(secondAcceptance.acceptance?.reportWorkers, [third.workerId, first.workerId]);
+  assert.deepEqual(
+    secondAcceptance.acceptances.map(({ reportWorkers }) => reportWorkers),
+    [
+      [first.workerId, second.workerId],
+      [third.workerId, first.workerId],
+    ],
+  );
 
   const historical = await project.harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, id);
@@ -332,12 +330,11 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
   assert.ok(historical.includes("Evidence from First."));
   assert.ok(!historical.includes("Evidence from Second."));
   const stored = await project.tickets.get(id);
-  assert.equal(stored.acceptance?.revision, secondAcceptance.revision);
-  assert.equal((await project.tickets.acceptances(id)).acceptances.length, 2);
-  const oldDelivery = (await project.tickets.acceptances(id)).acceptances.find(
-    (entry) => entry.revision === done.revision,
+  assert.deepEqual(
+    stored.acceptances.map(({ revision }) => revision),
+    [done.revision, secondAcceptance.revision],
   );
-  assert.deepEqual(oldDelivery?.artifacts?.[0], done.acceptance?.artifacts?.[0]);
+  assert.deepEqual(stored.acceptances[0], delivery);
   assert.equal(
     formatEeveeRef({ kind: "ticket", ticketId: id, revision: done.revision, item: 1 }),
     `eevee:${id}/delivery/${done.revision}/item/1`,

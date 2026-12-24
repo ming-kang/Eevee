@@ -9,20 +9,20 @@ import { obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
   formatEeveeRef,
-  isReport,
   ReportDescriptionSchema,
+  ReportIndexSchema,
+  ReportResponseSchema,
   TicketId,
-  TicketResultResponseSchema,
-  TicketResultsResponseSchema,
   WorkerId,
 } from "@eevee/protocol";
-import { formatHistoricalResult, routerTicketSaveSummaryInTx } from "../router-tickets.ts";
+import { formatReport, routerTicketSaveSummaryInTx } from "../router-tickets.ts";
 import { formatReportIndex, requireWorkerTicketInTx } from "../ticket-ops.ts";
 import {
   describeReportInTx,
-  reportIndexInTx,
+  reportIndex,
   saveReportInTx,
-  ticketResultInTx,
+  visibleReport,
+  workerResultInTx,
 } from "../ticket-results.ts";
 import { requireTicketInTx, workerInTx } from "../ticket-store.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
@@ -33,7 +33,7 @@ const workerParameters = obj({
   workerId: opt({ ...WorkerId.schema, description: "read: a saved report’s Worker ID." }),
   before,
 });
-const readResults = [TicketResultsResponseSchema, TicketResultResponseSchema] as const;
+const readResults = [ReportIndexSchema, ReportResponseSchema] as const;
 const routerParameters = obj({
   action: StringEnum(["list", "read", "save", "describe"] as const, {
     description: "save takes reply and description. Other actions need ticketId.",
@@ -100,16 +100,17 @@ async function executeReport(
         ? { ticket: await requireTicketInTx(tx, ticketId), worker: undefined }
         : await requireWorkerTicketInTx(tx, api.conversationId);
       if (action === "list") {
-        const page = await reportIndexInTx(tx, ticket, worker, before);
+        const page = reportIndex(ticket, worker, before);
         return toolResult(formatReportIndex(page, ticket) || "No reports.", page);
       }
       if (!workerId) return toolErrorResult("Specify the workerId.");
       if (action === "read") {
-        const result = await ticketResultInTx(tx, ticket.id, workerId, worker);
-        if (!result || !isReport(result) || result.text === undefined)
-          return toolErrorResult("Report unavailable.");
-        return toolResult(formatHistoricalResult(ticket.id, result, ticket.specVersion), {
-          result,
+        const found = visibleReport(ticket, workerId, worker);
+        if (!found) return toolErrorResult("Report unavailable.");
+        const result = await workerResultInTx(tx, found.worker);
+        if (result.text === undefined) return toolErrorResult("Report unavailable.");
+        return toolResult(formatReport(ticket, found.worker, result), {
+          report: { ...found.report, ...result },
         });
       }
       if (!router || !("description" in args) || !args.description || args.reply)

@@ -93,9 +93,9 @@ export function observeProjectOperations(harness: Harness, fromSeq: number) {
         lastSeq = event.seq;
         const binding = { ticketId, workerId: event.workerId };
         if (event.type === "run.started") {
-          logOperation("ticket.running", binding);
+          logOperation("worker.running", binding);
         } else if (event.type === "run.ended") {
-          logOperation(`ticket.${event.data.outcome}`, binding);
+          logOperation(`worker.${event.data.outcome}`, binding);
         }
       }
     },

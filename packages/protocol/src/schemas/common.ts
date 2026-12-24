@@ -44,11 +44,6 @@ export const WorkerTitleSchema = str({
 export const WORKER_HISTORIES = ["own", "ticket"] as const;
 export const WorkerHistorySchema = oneOf(WORKER_HISTORIES);
 
-export const EntryRefSchema = obj({
-  conversationId: int({ minimum: 1 }),
-  entryId: int({ minimum: 1 }),
-});
-
 const RevisionSchema = int({ minimum: 1 });
 
 export const DeleteRequestSchema = obj({ expectedRevision: opt(RevisionSchema) });
@@ -188,7 +183,7 @@ export const ReadinessReportSchema = obj({
 });
 export type ReadinessReport = Static<typeof ReadinessReportSchema>;
 
-export const RunOutcomeSchema = oneOf(["review", "blocked", "failed", "stopped"]);
+export const RunOutcomeSchema = oneOf(["replied", "failed", "stopped"]);
 export type RunOutcome = Static<typeof RunOutcomeSchema>;
 
 export const RunFailureSummarySchema = obj({

@@ -1,12 +1,11 @@
 import type {
   TicketSummary as Ticket,
   TicketAcceptance,
-  TicketActivity,
   TicketId,
-  TicketWorker,
   TicketWorkerProgress,
   TodoId,
   WorkerId,
+  WorkerStatus,
 } from "@eevee/protocol";
 import type { LocaleKey } from "./i18n-core.ts";
 import type { TimelineTarget } from "./project-events-core.ts";
@@ -67,11 +66,7 @@ export function ticketAnchor(
   return { kind: "ticket", ticketId: id, title, specVersion, ...(todoId && { todoId }) };
 }
 
-export type TicketState =
-  | Ticket["status"]
-  | TicketActivity
-  | NonNullable<TicketWorkerProgress["phase"]>
-  | "question";
+export type TicketState = Ticket["status"] | WorkerStatus | "question";
 
 export function ticketState(
   { status, activity, workerProgress }: Pick<Ticket, "status" | "activity" | "workerProgress">,
@@ -80,9 +75,9 @@ export function ticketState(
   if (waitingForUser) return "question";
   if (activity === "stopping") return activity;
   if (status !== "open" || !activity) return status;
-  const phases = activity === "running" ? workerProgress?.map(({ phase }) => phase) : undefined;
-  if (!phases?.length || phases.includes(undefined)) return activity;
-  return phases.includes("waiting") ? "waiting" : "queued";
+  const statuses = workerProgress?.map((worker) => worker.status);
+  if (activity !== "running" || !statuses?.length || statuses.includes("running")) return activity;
+  return statuses.includes("waiting") ? "waiting" : "queued";
 }
 
 export const TICKET_STATE_LABELS = {
@@ -104,23 +99,16 @@ export function hasOpenWork({ status, activity }: Pick<Ticket, "status" | "activ
   return status === "open" && activity !== undefined;
 }
 
-const WORKER_STATUS_LABELS = {
+export const WORKER_STATUS_LABELS = {
+  queued: "Queued",
   running: "Running",
+  waiting: "Waiting for Router",
   stopping: "Stopping",
-  review: "Waiting for feedback",
-  blocked: "Waiting for feedback",
+  replied: "Waiting for feedback",
   reported: "Report saved",
   failed: "Failed",
   stopped: "Stopped",
-} as const satisfies Record<TicketWorker["status"], LocaleKey>;
-
-export function workerStatusLabel(worker: {
-  status: TicketWorker["status"];
-  phase?: TicketWorkerProgress["phase"];
-}) {
-  if (worker.status === "running" && worker.phase) return TICKET_STATE_LABELS[worker.phase];
-  return WORKER_STATUS_LABELS[worker.status];
-}
+} as const satisfies Record<WorkerStatus, LocaleKey>;
 
 export function workerProgressSummary(
   workers: readonly TicketWorkerProgress[] | undefined,

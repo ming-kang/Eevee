@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import type { TicketResult } from "@eevee/protocol";
+import type { TicketWorker } from "@eevee/protocol";
 
-export function replyReference(result: Pick<TicketResult, "entryRef" | "workerId">): string {
-  assert.ok(result.entryRef, `Expected a reply entry for ${result.workerId}`);
-  return `${result.workerId}:${result.entryRef.entryId}`;
+export function replyReference({ id, reply }: Pick<TicketWorker, "id" | "reply">): string {
+  assert.ok(reply, `Expected a reply from ${id}`);
+  return `${id}:${reply.entryId}`;
 }
 
 export function saveReportArgs(
-  result: Pick<TicketResult, "entryRef" | "workerId">,
+  worker: Pick<TicketWorker, "id" | "reply">,
   description: string,
 ): { action: "save"; reply: string; description: string } {
-  return { action: "save", reply: replyReference(result), description };
+  return { action: "save", reply: replyReference(worker), description };
 }

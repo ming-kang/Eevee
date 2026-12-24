@@ -10,10 +10,11 @@ import {
 import { int, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import { WorkerId } from "@eevee/protocol";
-import { RouterMessageEntry } from "../docs.ts";
+import { RouterMessageEntry, type StoredTicket, type StoredWorker } from "../docs.ts";
 import { projectToolError, toolErrorResult } from "../extensions/tool-result.ts";
 import { requireWorkerTicketInTx } from "../ticket-ops.ts";
-import { reportTranscriptInTx } from "../ticket-results.ts";
+import { visibleReport } from "../ticket-results.ts";
+import { workerConversationId } from "../ticket-workers.ts";
 import { centeredExcerpt } from "./excerpt.ts";
 import { boundary, searchTerms } from "./text.ts";
 
@@ -62,6 +63,11 @@ type HistoryPage = {
   next?: number;
 };
 
+function reportTranscript(ticket: StoredTicket, viewer: StoredWorker, workerId: WorkerId) {
+  const reply = visibleReport(ticket, workerId, viewer)?.worker.reply;
+  return reply && { conversationId: workerConversationId(workerId), first: 1, last: reply.entryId };
+}
+
 async function historyPage(
   tx: Tx,
   viewer: ConversationId,
@@ -71,7 +77,7 @@ async function historyPage(
   const scope =
     args.workerId === undefined
       ? { conversationId: viewer, first: 1, last: (await tx.latestEntryId(viewer)) ?? 0 }
-      : await reportTranscriptInTx(tx, ticket, worker, args.workerId);
+      : reportTranscript(ticket, worker, args.workerId);
   if (!scope) return;
   const from = Math.max(scope.first, args.from ?? scope.first);
   const to = Math.min(scope.last, args.to ?? scope.last);

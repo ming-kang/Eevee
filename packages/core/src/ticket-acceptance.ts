@@ -1,22 +1,21 @@
 import type { Tx } from "@earendil-works/pi-durable";
 import {
-  awaitingFeedback,
   type CompleteTicketRequest,
+  currentAcceptance,
   deepEqualJson,
   hasActiveRun,
   isClosedTicket,
-  isReport,
   type TicketAcceptance,
   type TicketAcceptanceInput,
   type TicketArtifact,
   type WorkerId,
 } from "@eevee/protocol";
-import { cloneTicketAcceptance, type StoredTicket } from "./docs.ts";
+import type { StoredTicket } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { EventDraft } from "./events.ts";
 import type { Revision } from "./revision.ts";
 import { closeTicketWorkInTx } from "./ticket-closure.ts";
-import { TicketResultsDoc, ticketResultInTx } from "./ticket-results.ts";
+import { visibleReport, workerResultInTx } from "./ticket-results.ts";
 import { setTicketStatus } from "./ticket-store.ts";
 import { pinWorkspaceFile, type WorkspacePath } from "./workspace-paths.ts";
 
@@ -70,7 +69,7 @@ export function isCompletionReplay(
   ticket: StoredTicket,
   { status, acceptance, files }: PinnedCompletion,
 ): boolean {
-  const saved = ticket.acceptance;
+  const saved = currentAcceptance(ticket);
   if (ticket.status !== status || !saved) return false;
   return (
     deepEqualJson(saved.artifacts ?? [], artifactsOf(acceptance, files) ?? []) &&
@@ -95,7 +94,7 @@ async function verifyEvidence(
         "invalid_request",
         `${workerId} is not a Worker on ${ticket.id}. Cite a Worker of this Ticket.`,
       );
-    return { workerId, dispatchNo: worker.dispatchNo };
+    return worker;
   });
   if (!cited.length && !input.conclusion?.trim())
     throw new ProjectError(
@@ -104,21 +103,20 @@ async function verifyEvidence(
     );
   if (
     cited.length &&
-    !cited.some((item) => item.dispatchNo > (ticket.closedThrough ?? 0)) &&
+    !cited.some((worker) => worker.round === ticket.round) &&
     !input.conclusion?.trim()
   )
     throw new ProjectError("invalid_request", "Include a new delivery since reopening the Ticket.");
-  for (const { workerId } of cited) {
-    const result = await ticketResultInTx(tx, ticket.id, workerId);
-    if (result?.workerId !== workerId || !isReport(result))
+  for (const worker of cited) {
+    if (!visibleReport(ticket, worker.id))
       throw new ProjectError(
         "invalid_request",
-        `${workerId} is not a delivery on ${ticket.id}. Cite a saved report.`,
+        `${worker.id} is not a delivery on ${ticket.id}. Cite a saved report.`,
       );
-    if (!result.entryRef || !result.text || result.specVersion === undefined)
+    if (!(await workerResultInTx(tx, worker)).text)
       throw new ProjectError(
         "invalid_request",
-        `The original report for ${workerId} is unavailable.`,
+        `The original report for ${worker.id} is unavailable.`,
       );
   }
 }
@@ -137,13 +135,12 @@ export async function completeTicketInTx(
     );
   if (isClosedTicket(ticket))
     throw new ProjectError("invalid_request", "This Ticket is already closed.");
-  const pending = ticket.workers.filter(awaitingFeedback);
+  const pending = ticket.workers.filter((worker) => worker.status === "replied");
   if (pending.length)
     throw new ProjectError(
       "ticket_busy",
       `Workers awaiting feedback: ${pending.map((worker) => worker.id).join(", ")}. Save their replies, follow up, or stop the assignments first.`,
     );
-  const history = await tx.doc(TicketResultsDoc, ticket.id, null);
   await verifyEvidence(tx, ticket, input.acceptance);
   const conclusion = input.acceptance.conclusion?.trim();
   const artifacts = artifactsOf(input.acceptance, input.files);
@@ -156,9 +153,8 @@ export async function completeTicketInTx(
     ...(conclusion && { conclusion }),
     ...(artifacts && { artifacts }),
   };
-  history.acceptances.push(acceptance);
-  ticket.acceptance = cloneTicketAcceptance(acceptance);
+  ticket.acceptances.push(acceptance);
   await setTicketStatus(tx, ticket, "done");
-  await closeTicketWorkInTx(tx, ticket, next);
+  await closeTicketWorkInTx(tx, ticket, next.updatedAt);
   return [{ type: "ticket.status", data: { from, to: "done" } }];
 }

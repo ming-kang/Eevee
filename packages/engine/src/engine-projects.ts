@@ -77,23 +77,19 @@ import {
   type StopTicketRequest,
   splitAnnotations,
   type TaskResponse,
-  type TicketAcceptancesQuery,
-  type TicketAcceptancesResponse,
   type TicketEventsQuery,
   type TicketEventsResponse,
   type TicketId,
   type TicketMentionsQuery,
   type TicketMentionsResponse,
   type TicketResponse,
-  type TicketResultResponse,
-  type TicketResultsQuery,
-  type TicketResultsResponse,
   type TreePage,
   type TreeQuery,
   TreeQuerySchema,
   type UpdateProjectRequest,
   validateTaskReadOptions as validateProtocolTaskReadOptions,
   type WorkerId,
+  type WorkerResult,
   type WorkerTicketResponse,
 } from "@eevee/protocol";
 import { type BlobContent, ProjectBlobStore } from "./conversation-blobs.ts";
@@ -141,27 +137,17 @@ export type ProjectsHandle = {
     ticketId: TicketId,
     query?: TicketEventsQuery,
   ): Promise<TicketEventsResponse>;
-  listTicketAcceptances(
-    projectId: ProjectId,
-    ticketId: TicketId,
-    query?: TicketAcceptancesQuery,
-  ): Promise<TicketAcceptancesResponse>;
   listTicketMentions(
     projectId: ProjectId,
     ticketId: TicketId,
     query?: TicketMentionsQuery,
   ): Promise<TicketMentionsResponse>;
-  listTicketResults(
-    projectId: ProjectId,
-    ticketId: TicketId,
-    query?: TicketResultsQuery,
-  ): Promise<TicketResultsResponse>;
   getWorkerTicket(projectId: ProjectId, workerId: WorkerId): Promise<WorkerTicketResponse>;
-  getTicketResult(
+  getWorkerResult(
     projectId: ProjectId,
     ticketId: TicketId,
     workerId: WorkerId,
-  ): Promise<TicketResultResponse>;
+  ): Promise<WorkerResult>;
   getUsage(projectId: ProjectId): Promise<ProjectUsageResponse>;
   getTicketUsage(projectId: ProjectId): Promise<ProjectTicketUsageResponse>;
   listFiles(projectId: ProjectId, params?: ProjectFilesQuery): Promise<ListProjectFilesResponse>;
@@ -418,23 +404,15 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     listTicketEvents: (projectId, ticketId, query = {}) =>
       inProject(deps, projectId, (handle) => handle.tickets.events(ticketId, query)),
 
-    listTicketAcceptances: (projectId, ticketId, query) =>
-      inProject(deps, projectId, (handle) => handle.tickets.acceptances(ticketId, query)),
-
     listTicketMentions: (projectId, ticketId, query) =>
       inProject(deps, projectId, (handle) => handle.tickets.mentions(ticketId, query)),
-
-    listTicketResults: (projectId, ticketId, query) =>
-      inProject(deps, projectId, (handle) => handle.tickets.results(ticketId, query)),
 
     getWorkerTicket: (projectId, workerId) =>
       inProject(deps, projectId, async (handle) => ({
         ticketId: await handle.tickets.workerTicket(workerId),
       })),
-    getTicketResult: (projectId, ticketId, workerId) =>
-      inProject(deps, projectId, async (handle) => ({
-        result: await handle.tickets.result(ticketId, workerId),
-      })),
+    getWorkerResult: (projectId, ticketId, workerId) =>
+      inProject(deps, projectId, (handle) => handle.tickets.result(ticketId, workerId)),
 
     getState: (projectId) =>
       inProject(deps, projectId, (handle) => handle.snapshot(BACKGROUND_CONTEXT)),

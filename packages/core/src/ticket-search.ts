@@ -1,6 +1,8 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { DocumentReader } from "@earendil-works/pi-durable";
 import {
+  currentAcceptance,
+  replySummary,
   type SearchTicketsQuery,
   type SearchTicketsResponse,
   searchTicketRows,
@@ -23,8 +25,8 @@ export async function searchTickets(
   const questions = Map.groupBy(pending, ({ ticketId }) => ticketId);
   const found = searchTicketRows(tickets, q, (ticket) =>
     ticketSearchText(
-      ticket,
-      ticket.workers.map(({ replySummary, ...worker }) => ({ ...worker, summary: replySummary })),
+      { ...ticket, acceptance: currentAcceptance(ticket) },
+      ticket.workers.map((worker) => ({ ...worker, summary: replySummary(worker) })),
       questions.get(ticket.id) ?? [],
     ),
   );

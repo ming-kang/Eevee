@@ -107,7 +107,7 @@ test("a 32K Worker reads four files without summarizing each result, then compac
     assert.match(handoff, /Early work was summarized\./);
     assert.match(handoff, /<read-files>\na\.ts\nb\.ts\nc\.ts\nd\.ts\n<\/read-files>/);
     assert.equal(ticketActivity(await project.tickets.get(ticket.id)), "replied");
-    assert.equal((await project.tickets.results(ticket.id)).results.length, 1);
+    assert.equal((await project.tickets.get(ticket.id)).workers.length, 1);
   } finally {
     await f.close();
   }
@@ -211,7 +211,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
       assert.equal(continued.filter((m) => m.includes("<ticket ")).length, 1);
       const { items } = await project.tickets.entries(t.id, workerId, { order: "ascending" }, 50);
       assert.equal(items.filter((e) => e.kind === "eevee.router-message").length, 2);
-      assert.equal((await project.tickets.results(t.id)).results.length, 1);
+      assert.equal((await project.tickets.get(t.id)).workers.length, 1);
     } finally {
       await f.close();
     }
@@ -345,8 +345,10 @@ for (const native of [false, true]) {
         assert.match(users.at(-1) ?? "", /Requirements or to-dos changed[\s\S]*Continue now$/);
         assert.equal(users.join("\n").split("Preserve legacy flags.").length, 2);
       }
-      assert.equal((await project.tickets.results(ticketId)).results.length, 1);
-      assert.equal((await project.tickets.result(ticketId, worker.id)).workerId, target.workerId);
+      assert.deepEqual(
+        (await project.tickets.get(ticketId)).workers.map(({ id }) => id),
+        [target.workerId],
+      );
     } finally {
       await f.close();
     }

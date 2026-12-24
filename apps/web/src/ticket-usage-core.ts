@@ -1,9 +1,17 @@
-import type { TicketUsage } from "@eevee/protocol";
+import type { TicketId, TicketUsage } from "@eevee/protocol";
 import type { ProjectFeedSignal } from "./project-events-core.ts";
 
-export function ticketUsageStale(signal: ProjectFeedSignal): boolean {
-  if (signal.type === "snapshot") return true;
-  return signal.change.results.length > 0 || signal.change.removedTicketIds.length > 0;
+export function ticketUsageStale(
+  signal: ProjectFeedSignal,
+  running: Map<TicketId, number>,
+): boolean {
+  const { tickets } = signal.type === "snapshot" ? signal.state : signal.change;
+  let stale = signal.type === "snapshot" || signal.change.removedTicketIds.length > 0;
+  for (const { id, workerProgress = [] } of tickets) {
+    if (workerProgress.length < (running.get(id) ?? Infinity)) stale = true;
+    running.set(id, workerProgress.length);
+  }
+  return stale;
 }
 
 const tokenFormat = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });

@@ -9,9 +9,8 @@ import {
   isProjectQuiet,
   lastNonSystem,
   messageText,
-  nextRouterDispatch,
+  newRouterTask,
   openTestProject,
-  type RouterDispatch,
   routerCreateTicket,
   routerSendTicket,
   routerUpdateTicket,
@@ -75,8 +74,8 @@ test("a Worker waits across restart for one reply and a late message identifies 
   assert.equal(pending.length, 2);
   for (const text of pending) assert.match(text, /Awaiting reply: Which browser\?/);
   const target = { kind: "send", workerId } as const;
-  const dispatch = nextRouterDispatch();
-  const answer = () => routerSendTicket(p, id, target, "Edge.", dispatch);
+  const task = newRouterTask();
+  const answer = () => routerSendTicket(p, id, target, "Edge.", task);
   await answer();
   await waitFor(() => isProjectQuiet(p), "one report after reply");
   assert.equal((await answer()).workerId, workerId);
@@ -86,7 +85,7 @@ test("a Worker waits across restart for one reply and a late message identifies 
   assert.equal(answers, 1);
   assert.equal(receipt, "Reply received.");
   assert.equal(premature, 0);
-  assert.equal((await p.tickets.results(id)).results.length, 1);
+  assert.equal((await p.tickets.get(id)).workers.length, 1);
 });
 
 test("a message admitted before the reply replaces the draft, but one after a saved report is refused", async (t) => {
@@ -119,10 +118,10 @@ test("a message admitted before the reply replaces the draft, but one after a sa
   });
   await waitFor(() => drafting, "Worker drafting its first answer");
   const { tickets } = f.project;
-  const before = nextRouterDispatch();
-  const after = nextRouterDispatch();
-  const send = (dispatch: RouterDispatch) =>
-    routerSendTicket(f.project, id, { kind: "send", workerId }, "Also check Safari.", dispatch);
+  const before = newRouterTask();
+  const after = newRouterTask();
+  const send = (task: number) =>
+    routerSendTicket(f.project, id, { kind: "send", workerId }, "Also check Safari.", task);
   const [first, retry] = await Promise.all([send(before), send(before)]);
   assert.equal(retry.ticket.revision, first.ticket.revision);
   gate.resolve();
@@ -135,7 +134,6 @@ test("a message admitted before the reply replaces the draft, but one after a sa
   assert.deepEqual(await tickets.get(id), ticket);
   await assert.rejects(send(after), { code: "ticket_busy", message: /already has a saved report/ });
   assert.deepEqual(await tickets.get(id), ticket);
-  assert.equal((await tickets.results(id)).results.length, 1);
 });
 
 test("a failed or stopped Worker takes no more messages and stays as it ended", async (t) => {

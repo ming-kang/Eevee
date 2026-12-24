@@ -26,13 +26,12 @@ function worker(
   title = `Work ${n}`,
 ): TicketWorker {
   return {
-    dispatchNo: n,
+    round: 1,
     id: WorkerId.from(conversationId),
     status,
     title,
     cwd: "/work",
     startedAt: n * 100,
-    updatedAt: n * 100,
   };
 }
 
@@ -43,6 +42,8 @@ function ticket(workers: TicketWorker[], revision = 7): Ticket {
     body: "",
     todos: [],
     specVersion: 1,
+    round: 1,
+    acceptances: [],
     status: "open",
     workers,
     activeTasks: 0,
@@ -133,7 +134,7 @@ test("stop requests target the selected Worker run, or the whole Ticket without 
 test("whole-Ticket impact includes active executors and detached services from finished runs", () => {
   const running = worker(11, 1);
   const stopping = worker(22, 2, "stopping");
-  const delivered = worker(33, 3, "review");
+  const delivered = worker(33, 3, "replied");
   const current = { ...ticket([running, stopping, delivered]), activeTasks: 1 };
   assert.deepEqual(affectedStopWorkers(current), [running, stopping, delivered]);
   assert.deepEqual(
@@ -178,6 +179,8 @@ test("confirmation detects executor, run, ownership, and task lifecycle drift", 
   };
   assert.equal(stopImpactChanged(before, addedWorker), true);
   assert.equal(stopImpactChanged(before, addedWorker, selected), false);
+  const waiting = { ...before, ticket: ticket([{ ...selected, status: "waiting" }], 8) };
+  assert.equal(stopImpactChanged(before, waiting, selected), false);
 
   const replacement = { ...before, ticket: ticket([worker(99, 9)], 8) };
   assert.equal(stopImpactChanged(before, replacement, selected), true);
@@ -196,7 +199,7 @@ test("confirmation detects executor, run, ownership, and task lifecycle drift", 
   assert.equal(stopImpactChanged(before, changedService, selected), true);
 
   const serviceOnly = {
-    ticket: { ...ticket([worker(33, 3, "review")]), activeTasks: 1 },
+    ticket: { ...ticket([worker(33, 3, "replied")]), activeTasks: 1 },
     tasks: [task("task-5", 33, { detached: true })],
   };
   const alreadyStopping = {

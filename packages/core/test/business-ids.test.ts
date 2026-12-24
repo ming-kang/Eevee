@@ -11,7 +11,7 @@ import { readStoredTicket } from "../src/ticket-store.ts";
 import {
   fauxResponses,
   isProjectQuiet,
-  nextRouterDispatch,
+  newRouterTask,
   openTestProject,
   routerCreateTicket,
   routerSendTicket,
@@ -320,13 +320,12 @@ test("idempotent replays preserve Ticket, Worker run, Question and acceptance id
   await waitFor(() => isProjectQuiet(project), "first delivery");
   await saveReport(project, started.id, started.workerId);
 
-  const dispatch = nextRouterDispatch();
+  const task = newRouterTask();
   const [sent, replayed] = await Promise.all([
-    routerSendTicket(project, started.id, { kind: "start", title: "Second" }, "More.", dispatch),
-    routerSendTicket(project, started.id, { kind: "start", title: "Second" }, "More.", dispatch),
+    routerSendTicket(project, started.id, { kind: "start", title: "Second" }, "More.", task),
+    routerSendTicket(project, started.id, { kind: "start", title: "Second" }, "More.", task),
   ]);
   assert.equal(sent.workerId, replayed.workerId);
-  assert.equal(sent.dispatchNo, replayed.dispatchNo);
   assert.equal((await project.tickets.get(started.id)).workers.length, 2);
   await waitFor(() => isProjectQuiet(project), "second delivery");
   await saveReport(project, started.id, sent.workerId);
@@ -366,8 +365,8 @@ test("idempotent replays preserve Ticket, Worker run, Question and acceptance id
   ]);
   assert.equal(done.id, started.id);
   assert.equal(done.revision, doneReplay.revision);
-  assert.deepEqual(done.acceptance, doneReplay.acceptance);
-  assert.equal((await project.tickets.acceptances(started.id)).acceptances.length, 1);
+  assert.equal(done.acceptances.length, 1);
+  assert.deepEqual(done.acceptances, doneReplay.acceptances);
 });
 
 test("every pending question and the recent closed ones stay loaded across withdrawals and restart", async (t) => {

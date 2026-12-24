@@ -26,7 +26,7 @@ Use only ids and paths you have seen. Eevee looks up the object; if it no longer
 - `activity`: what its Workers are doing: `running`, `stopping`, `replied`, `reported` (saved, not yet accepted), `failed`, or empty
 - `waitingForUser`: true when a question waits for the user
 - `todos`: array of `{ text, done }`; `doneCount` is how many are done
-- `workers`: active Workers as `{ id, title, phase, progress }`
+- `workers`: active Workers as `{ id, title, status, progress }`
 - `conclusion`: the acceptance summary
 
 The data is read-only.

@@ -5,7 +5,6 @@ import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-w
 import { TicketId, ticketActivity, WorkerId } from "@eevee/protocol";
 import { TicketDoc } from "../src/docs.ts";
 import { routerTicketViewInTx } from "../src/router-tickets.ts";
-import { TicketResultsDoc } from "../src/ticket-results.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -83,18 +82,14 @@ test("a Router creates, delegates, saves and accepts without rereading, then rev
   assert.deepEqual(actions, ["ticket create", "worker start", "report save", "ticket accept"]);
   const done = await p.tickets.get(ticketId);
   assert.equal(done.status, "done");
-  assert.deepEqual(done.acceptance?.reportWorkers, [workerId]);
+  assert.deepEqual(done.acceptances[0]?.reportWorkers, [workerId]);
   assert.equal(done.workers[0]?.status, "reported");
-  assert.equal(done.workers[0]?.replySummary, "Edge passed.");
-  assert.equal(done.workers[0]?.replySpecVersion, 1);
+  assert.equal(done.workers[0]?.reply?.specVersion, 1);
+  assert.equal(done.workers[0]?.reply?.description, "Edge passed.");
   assert.match(answer, /Assignment ended\./);
   assert.match(answer, new RegExp(`eevee:${workerId}/report Edge passed\\.`));
   assert.match(answer, /Keep focus\./);
-  const saved = await p.tickets.result(ticketId, workerId);
-  assert.equal(saved.outcome, "review");
-  assert.equal(saved.text, "Edge passed.");
-  assert.equal(saved.description, "Edge passed.");
-  assert.ok(!("accepted" in saved));
+  assert.equal((await p.tickets.result(ticketId, workerId)).text, "Edge passed.");
   await ask("Reopen.");
   await ask("Revise.");
   const revised = await p.tickets.get(ticketId);
@@ -103,8 +98,9 @@ test("a Router creates, delegates, saves and accepts without rereading, then rev
   assert.equal(revised.workers.length, 1);
   await p.tickets.stop(ticketId, { status: "stopped", allWorkers: true });
   await ask("Reopen.");
-  assert.equal((await p.tickets.get(ticketId)).status, "open");
-  assert.deepEqual((await p.tickets.acceptances(ticketId)).acceptances, [done.acceptance]);
+  const reopened = await p.tickets.get(ticketId);
+  assert.equal(reopened.status, "open");
+  assert.deepEqual(reopened.acceptances, done.acceptances);
 });
 
 test("Worker progress, outcome and section reads reject mixed arguments without side effects", async (t) => {
@@ -145,31 +141,24 @@ test("a long Ticket shows awaiting feedback and pages newest saved reports witho
   const summary = await f.project.harness.commit(async (tx) => {
     const ticket = (await tx.doc(TicketDoc, id, null)).ticket;
     assert.ok(ticket);
-    const doc = await tx.doc(TicketResultsDoc, id, null);
     for (let n = 1; n <= 100; n++) {
       const workerId = WorkerId.from(n + 10);
       const saved = n <= 60;
       ticket.workers.push({
         id: workerId,
-        dispatchNo: n,
+        round: 1,
         title: `Worker title ${n}`,
         cwd: ".",
-        status: saved ? "reported" : "review",
+        status: saved ? "reported" : "replied",
         activeTasks: 0,
         startedAt: 1,
-        updatedAt: 2,
-        replySpecVersion: 1,
-        replySummary: saved ? `Saved result ${n}` : `Unsaved reply ${n}`,
-      });
-      doc.results.push({
-        workerId,
-        dispatchNo: n,
-        at: 2,
-        outcome: "review",
-        entryRef: { conversationId: n + 10, entryId: n },
-        specVersion: 1,
-        editedPaths: [],
-        ...(saved && { description: `Saved result ${n}` }),
+        endedAt: 2,
+        reply: {
+          entryId: n,
+          specVersion: 1,
+          summary: `Unsaved reply ${n}`,
+          ...(saved && { description: `Saved result ${n}` }),
+        },
       });
     }
     return routerTicketViewInTx(tx, ticket);

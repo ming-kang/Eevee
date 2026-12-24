@@ -6,7 +6,9 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import {
   applyProjectChange,
+  currentAcceptance,
   type ProjectChange,
+  replySummary,
   type TicketId,
   TodoId,
   ticketActivity,
@@ -15,7 +17,7 @@ import {
 } from "@eevee/protocol";
 import { appendEvents } from "../src/events.ts";
 import { routerOpening } from "../src/router-opening.ts";
-import { saveReportInTx, TicketResultsDoc } from "../src/ticket-results.ts";
+import { saveReportInTx } from "../src/ticket-results.ts";
 import { requireTicketInTx } from "../src/ticket-store.ts";
 import {
   fauxResponses,
@@ -29,6 +31,7 @@ import {
   saveReport,
   startTicket,
   waitFor,
+  workerOf,
 } from "./project-fixture.ts";
 
 test("only a saved report can support acceptance, and unfinished Workers must be saved or stopped first", async (t) => {
@@ -53,10 +56,8 @@ test("only a saved report can support acceptance, and unfinished Workers must be
       status: "done",
       acceptance: { reportWorkers, ...(conclusion !== undefined && { conclusion }) },
     });
-  const edgePending = await p.tickets.result(id, edge.workerId);
-  assert.equal(edgePending.outcome, "review");
-  assert.equal(edgePending.text, "Edge only.");
-  assert.equal(edgePending.description, undefined);
+  assert.equal((await workerOf(p, id, edge.workerId)).status, "replied");
+  assert.equal((await p.tickets.result(id, edge.workerId)).text, "Edge only.");
   await assert.rejects(accept([edge.workerId]), { code: "ticket_busy" });
   await assert.rejects(accept([], "Router summary while Edge still waits"), {
     code: "ticket_busy",
@@ -64,11 +65,10 @@ test("only a saved report can support acceptance, and unfinished Workers must be
 
   const afterStop = await p.tickets.stop(id, { status: "stopped", workerId: edge.workerId });
   assert.ok(afterStop.status !== "done" && afterStop.status !== "stopped");
-  const stoppedEdge = await p.tickets.result(id, edge.workerId);
-  assert.equal(stoppedEdge.outcome, "stopped");
-  assert.equal(stoppedEdge.text, undefined);
-  assert.equal(stoppedEdge.entryRef, undefined);
-  assert.equal(stoppedEdge.description, undefined);
+  const stoppedEdge = await workerOf(p, id, edge.workerId);
+  assert.equal(stoppedEdge.status, "stopped");
+  assert.equal(stoppedEdge.reply, undefined);
+  assert.equal((await p.tickets.result(id, edge.workerId)).text, undefined);
   await assert.rejects(accept([edge.workerId]), {
     code: "invalid_request",
     message: /not a delivery.*saved report/i,
@@ -81,23 +81,18 @@ test("only a saved report can support acceptance, and unfinished Workers must be
   const ticket = await p.tickets.get(id);
   assert.equal(ticketActivity(ticket), "reported");
   assert.equal(ticket.todos[0]?.done, false);
-  const bothSaved = await p.tickets.result(id, both.workerId);
-  assert.equal(bothSaved.outcome, "review");
-  assert.equal(bothSaved.text, "Edge and Safari.");
-  assert.equal(bothSaved.description, "Safari verified.");
-  assert.equal(bothSaved.workerId, both.workerId);
-  const bothWorker = ticket.workers.find((worker) => worker.id === both.workerId);
-  assert.equal(bothWorker?.status, "reported");
-  assert.equal(bothWorker?.replySummary, "Safari verified.");
-  assert.equal(bothWorker?.replySpecVersion, 1);
+  assert.equal((await p.tickets.result(id, both.workerId)).text, "Edge and Safari.");
   assert.deepEqual(
-    (await p.tickets.results(id, { reportsOnly: true })).results.map((r) => r.workerId),
-    [both.workerId],
+    ticket.workers.map(({ status, reply }) => [status, reply?.description, reply?.specVersion]),
+    [
+      ["stopped", undefined, undefined],
+      ["reported", "Safari verified.", 1],
+    ],
   );
   await routerUpdateTicket(p, id, { todos: [{ id: TodoId.from(1), done: true }] });
   const done = await accept([both.workerId]);
   assert.equal(done.status, "done");
-  assert.deepEqual(done.acceptance?.reportWorkers, [both.workerId]);
+  assert.deepEqual(done.acceptances[0]?.reportWorkers, [both.workerId]);
 });
 
 test("worker send continues one assignment until report save and stale reply references cannot be saved", async (t) => {
@@ -114,50 +109,36 @@ test("worker send continues one assignment until report save and stale reply ref
   const p = f.project;
   const { id, workerId } = await startTicket(p, { title: "Draft", prompt: "Check." });
   await waitFor(() => isProjectQuiet(p), "first draft");
-  const first = await p.tickets.result(id, workerId);
-  assert.equal(first.text, "First draft.");
-  assert.ok(first.entryRef);
-  assert.equal(first.description, undefined);
+  assert.equal((await p.tickets.result(id, workerId)).text, "First draft.");
+  const first = (await workerOf(p, id, workerId)).reply;
+  assert.ok(first);
 
   const sent = await routerSendTicket(p, id, { kind: "send", workerId }, "Add evidence.");
   assert.equal(sent.workerId, workerId);
   assert.equal(sent.ticket.workers.length, 1);
   await waitFor(
-    async () =>
-      (await p.tickets.results(id)).results.some(
-        (row) => row.workerId === workerId && row.preview === "Second draft with evidence.",
-      ),
+    async () => (await workerOf(p, id, workerId)).reply?.summary === "Second draft with evidence.",
     "second draft",
   );
-  await waitFor(
-    async () => (await p.tickets.get(id)).workers[0]?.status === "review",
-    "second review",
-  );
-  const second = await p.tickets.result(id, workerId);
-  assert.equal(second.outcome, "review");
-  assert.equal(second.description, undefined);
-  assert.ok(second.entryRef && second.entryRef.entryId !== first.entryRef.entryId);
-  const midWorker = (await p.tickets.get(id)).workers[0];
-  assert.equal(midWorker?.status, "review");
-  assert.equal(midWorker?.replySummary, "Second draft with evidence.");
-  assert.equal(midWorker?.replySpecVersion, 1);
+  const second = await workerOf(p, id, workerId);
+  assert.equal(second.status, "replied");
+  assert.equal(second.reply?.specVersion, 1);
+  assert.notEqual(second.reply?.entryId, first.entryId);
 
   await assert.rejects(
     p.harness.commit(async (tx) => {
       const ticket = await requireTicketInTx(tx, id);
       const worker = ticket.workers[0];
       assert.ok(worker);
-      await saveReportInTx(tx, ticket, worker, first.entryRef?.entryId ?? 0, "Stale ref");
+      await saveReportInTx(tx, ticket, worker, first.entryId, "Stale ref");
     }, BACKGROUND_CONTEXT),
     /Reply unavailable or superseded/,
   );
   await saveReport(p, id, workerId, "**Second** summary");
-  const reported = (await p.tickets.get(id)).workers[0];
-  assert.equal(reported?.status, "reported");
-  assert.equal(reported?.replySummary, "Second summary");
-  assert.equal(reported?.replySpecVersion, 1);
-  const savedResult = await p.tickets.result(id, workerId);
-  assert.deepEqual(savedResult, { ...second, description: "**Second** summary" });
+  const reported = await workerOf(p, id, workerId);
+  assert.equal(reported.status, "reported");
+  assert.deepEqual(reported.reply, { ...second.reply, description: "**Second** summary" });
+  assert.equal(replySummary(reported), "Second summary");
 
   await assert.rejects(p.tickets.stop(id, { status: "stopped", workerId }), {
     code: "worker_not_running",
@@ -205,7 +186,7 @@ test("Router accepts its own delivery via a non-empty conclusion and reportWorke
   await waitFor(() => isProjectQuiet(p), "partial reply");
   const stopped = await p.tickets.stop(id, { status: "stopped", workerId });
   assert.ok(stopped.status !== "done" && stopped.status !== "stopped");
-  assert.deepEqual((await p.tickets.results(id, { reportsOnly: true })).results, []);
+  assert.equal((await workerOf(p, id, workerId)).reply, undefined);
 
   await p.router.send("Blank self delivery.");
   await waitFor(() => toolResults.length === 1 && isProjectQuiet(p), "blank rejection");
@@ -219,8 +200,8 @@ test("Router accepts its own delivery via a non-empty conclusion and reportWorke
   assert.match(toolResults[1]?.text ?? "", new RegExp(`Delivery: eevee:${id}/delivery/\\d+`));
   const done = await p.tickets.get(id);
   assert.equal(done.status, "done");
-  assert.deepEqual(done.acceptance?.reportWorkers, []);
-  assert.equal(done.acceptance?.conclusion, "Verified Safari manually and ran the suite.");
+  assert.deepEqual(done.acceptances[0]?.reportWorkers, []);
+  assert.equal(done.acceptances[0]?.conclusion, "Verified Safari manually and ran the suite.");
   assert.deepEqual(
     await routerUpdateTicket(p, id, {
       status: "done",
@@ -321,12 +302,10 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   const message = await ask("Accept.");
   const first = await p.tickets.get(ticketId);
   assert.equal(first.status, "done", tools.at(-1));
-  const artifact = first.acceptance?.artifacts?.[0];
-  assert.ok(artifact);
   const link = `eevee:${ticketId}/delivery/${first.revision}/item/1`;
   assert.ok(message.includes(link));
   assert.doesNotMatch(message, /Note:/);
-  assert.deepEqual(first.acceptance, {
+  assert.deepEqual(first.acceptances[0], {
     artifacts: [{ ...figure, workspace: f.dir }],
     revision: first.revision,
     by: "router",
@@ -366,9 +345,13 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   const draft = await routerUpdateTicket(p, ticketId, {
     status: "open",
   });
-  assert.equal(draft.acceptance, undefined);
-  assert.equal(draft.workers.length, 2);
-  assert.equal(draft.closedThrough, 2);
+  assert.equal(currentAcceptance(draft), undefined);
+  assert.deepEqual(draft.acceptances, first.acceptances);
+  assert.equal(draft.round, 2);
+  assert.deepEqual(
+    draft.workers.map(({ round }) => round),
+    [1, 1],
+  );
   await routerUpdateTicket(p, ticketId, { body: "Check the revised layout." });
   const third = await routerSendTicket(
     p,
@@ -405,9 +388,10 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   const second = await p.tickets.get(ticketId);
   assert.equal(await ask("Accept."), secondMessage);
   assert.deepEqual(await p.tickets.get(ticketId), second);
-  assert.equal(second.acceptance?.by, "router");
-  assert.equal(second.acceptance?.specVersion, current.specVersion);
-  assert.deepEqual(second.acceptance?.reportWorkers, [a.workerId, third.workerId]);
+  const latest = currentAcceptance(second);
+  assert.equal(latest?.by, "router");
+  assert.equal(latest?.specVersion, current.specVersion);
+  assert.deepEqual(latest?.reportWorkers, [a.workerId, third.workerId]);
   await p.harness.commit(async (tx) => {
     await appendEvents(
       tx,
@@ -418,19 +402,10 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   assert.ok(!(await p.tickets.events(ticketId)).events.some((e) => e.type === "ticket.status"));
   const restored = await f.restart();
   const tickets = restored.tickets;
-  assert.deepEqual((await tickets.get(ticketId)).acceptance, second.acceptance);
-  assert.deepEqual(
-    (await tickets.acceptances(ticketId, { before: first.revision + 1, limit: 1 })).acceptances[0]
-      ?.artifacts,
-    [artifact],
-  );
-  assert.deepEqual(await tickets.acceptances(ticketId), {
-    acceptances: [second.acceptance, first.acceptance],
-    more: false,
-  });
+  assert.deepEqual((await tickets.get(ticketId)).acceptances, [first.acceptances[0], latest]);
   assert.equal((await tickets.result(ticketId, a.workerId)).text, "Edited copy.");
   await tickets.delete(ticketId);
-  await assert.rejects(tickets.acceptances(ticketId), { code: "ticket_not_found" });
+  await assert.rejects(tickets.get(ticketId), { code: "ticket_not_found" });
 });
 
 test("completion checks readable evidence before touching questions or history", async (t) => {
@@ -475,9 +450,9 @@ test("completion checks readable evidence before touching questions or history",
   await assert.rejects(routerUpdateTicket(p, id, close), { code: "ticket_busy" });
   await saveReport(p, id, second.workerId);
   await p.harness.commit(async (tx) => {
-    const ref = (await tx.doc(TicketResultsDoc, id, null)).results[0]?.entryRef;
-    assert.ok(ref);
-    ref.entryId = Number.MAX_SAFE_INTEGER;
+    const saved = (await requireTicketInTx(tx, id)).workers[0]?.reply;
+    assert.ok(saved);
+    saved.entryId = Number.MAX_SAFE_INTEGER;
   }, BACKGROUND_CONTEXT);
   const finish = (reportWorkers: WorkerId[]) =>
     routerUpdateTicket(p, id, {
@@ -486,10 +461,12 @@ test("completion checks readable evidence before touching questions or history",
     });
   await assert.rejects(finish([workerId, second.workerId]), /unavailable/);
   assert.equal((await p.questions.list()).find((i) => i.id === pending.id)?.status, "pending");
-  assert.deepEqual((await p.tickets.acceptances(id)).acceptances, []);
+  assert.deepEqual((await p.tickets.get(id)).acceptances, []);
   const [accepted] = await Promise.all([finish([second.workerId]), finish([second.workerId])]);
-  assert.deepEqual(accepted.acceptance?.reportWorkers, [second.workerId]);
-  assert.equal((await p.tickets.acceptances(id)).acceptances.length, 1);
+  assert.deepEqual(
+    accepted.acceptances.map(({ reportWorkers }) => reportWorkers),
+    [[second.workerId]],
+  );
   const withdrawn = (await p.questions.list()).find((i) => i.id === pending.id);
   assert.equal(withdrawn?.status, "withdrawn");
   assert.equal(withdrawn?.answers, undefined);
@@ -527,7 +504,7 @@ test("an old delivery cannot hide a failure after reopening or get accepted agai
   );
   await waitFor(() => isProjectQuiet(p), "failed new work");
   const failed = await p.tickets.get(id);
-  assert.equal((await p.tickets.result(id, retry.workerId)).outcome, "failed");
+  assert.equal((await workerOf(p, id, retry.workerId)).status, "failed");
   assert.equal(ticketActivity(failed), "failed");
   await assert.rejects(
     routerUpdateTicket(p, id, {
@@ -543,7 +520,7 @@ test("an old delivery cannot hide a failure after reopening or get accepted agai
     { code: "invalid_request" },
   );
   assert.equal(ticketActivity(await p.tickets.get(id)), "failed");
-  assert.deepEqual((await p.tickets.acceptances(id)).acceptances, [first.acceptance]);
+  assert.deepEqual((await p.tickets.get(id)).acceptances, first.acceptances);
 });
 
 test("completion without verified reports is rejected; blocked, failed and stopped runs are not deliveries", async (t) => {
@@ -587,8 +564,12 @@ test("completion without verified reports is rejected; blocked, failed and stopp
   assert.equal(ticket.status, "open");
   assert.equal(ticketActivity(ticket), "replied");
   assert.deepEqual(
-    (await p.tickets.results(ticket.id)).results.map((r) => r.outcome),
-    ["stopped", "failed", "blocked"],
+    ticket.workers.map(({ status, reply }) => [status, reply?.blocked]),
+    [
+      ["replied", true],
+      ["failed", undefined],
+      ["stopped", undefined],
+    ],
   );
   const afterFirstStop = await p.tickets.stop(ticket.id, {
     status: "stopped",
@@ -613,7 +594,7 @@ test("completion without verified reports is rejected; blocked, failed and stopp
     { code: "invalid_request" },
   );
   assert.equal((await p.tickets.get(ticket.id)).status, settledTicket.status);
-  assert.deepEqual((await p.tickets.acceptances(ticket.id)).acceptances, []);
+  assert.deepEqual((await p.tickets.get(ticket.id)).acceptances, []);
 });
 
 test("the Router reads an earlier acceptance and one delivered item by link", async (t) => {
@@ -708,16 +689,12 @@ test("the Router reads an earlier acceptance and one delivered item by link", as
   assert.match(delivery, /https:\/\/example\.com\/table-2/);
   assert.ok(
     delivery.includes(
-      `eevee:${initial.workerId}/report · Found the stale figure. · Worker ${initial.workerId} (review)`,
+      `eevee:${initial.workerId}/report · Found the stale figure. · Worker ${initial.workerId}`,
     ),
     delivery,
   );
   assert.doesNotMatch(delivery, /Figure 6 uses the old source\./);
 
-  const stored = (await p.tickets.acceptances(ticketId, { limit: 10 })).acceptances.find(
-    (entry) => entry.revision === first,
-  );
-  assert.equal(stored?.artifacts?.[0]?.title, "Figure 6");
   const item = await read({ ticketId: undefined, delivery: `${link}/item/1` });
   assert.match(item, new RegExp(`eevee:${ticketId}/delivery/${first}/item/1`));
   assert.match(item, /Figure 6/);

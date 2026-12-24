@@ -61,10 +61,8 @@ import {
   parseReadTaskQuery,
   parseResolveProjectFileQuery,
   parseSearchTicketsQuery,
-  parseTicketAcceptancesQuery,
   parseTicketEventsQuery,
   parseTicketMentionsQuery,
-  parseTicketResultsQuery,
   parseTreeQuery,
   prefixedRoutes,
   type Route,
@@ -621,21 +619,6 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
     }),
     route(
       "GET",
-      "/projects/:projectId/tickets/:ticketId/acceptances",
-      async ({ res, url, params }) => {
-        sendJson(
-          res,
-          200,
-          await projects.listTicketAcceptances(
-            params.projectId,
-            params.ticketId,
-            parseTicketAcceptancesQuery(url),
-          ),
-        );
-      },
-    ),
-    route(
-      "GET",
       "/projects/:projectId/tickets/:ticketId/mentions",
       async ({ res, url, params }) => {
         sendJson(
@@ -649,14 +632,6 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         );
       },
     ),
-    route("GET", "/projects/:projectId/tickets/:ticketId/results", async ({ res, url, params }) => {
-      const query = parseTicketResultsQuery(url);
-      sendJson(
-        res,
-        200,
-        await projects.listTicketResults(params.projectId, params.ticketId, query),
-      );
-    }),
     route("GET", "/projects/:projectId/workers/:workerId", async ({ res, params }) => {
       sendJson(res, 200, await projects.getWorkerTicket(params.projectId, params.workerId));
     }),
@@ -664,7 +639,7 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       sendJson(
         res,
         200,
-        await projects.getTicketResult(params.projectId, params.ticketId, params.workerId),
+        await projects.getWorkerResult(params.projectId, params.ticketId, params.workerId),
       );
     }),
     route("POST", "/projects/:projectId/tickets/:ticketId/aside", async ({ req, res, params }) => {

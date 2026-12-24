@@ -16,11 +16,9 @@ import {
   type TicketEventsResponse,
   TicketId,
   type TicketSummary,
-  TodoId,
   validateWithSchema,
   WorkerId,
 } from "@eevee/protocol";
-import { workerStatusLabel } from "./board.ts";
 import { type Translate, translate } from "./i18n-core.ts";
 import {
   applyTimelineEarlierPage,
@@ -36,7 +34,6 @@ import {
   mergeFetchedQuestion,
   mergeFetchedTicket,
   mergeProjectHistoryPage,
-  mergeTicketDetail,
   RECENT_TASK_MS,
   recentTasks,
   relativeTime,
@@ -44,7 +41,7 @@ import {
   taskLabel,
   taskListStale,
   ticketMentionsStale,
-  ticketTasksStale,
+  ticketStale,
   ticketTimelineStale,
   timelineItemTarget,
   timelineItemTone,
@@ -106,7 +103,6 @@ const emptyChange = (
   removedTicketIds: [],
   questions: [],
   timelines: [],
-  results: [],
   routerTasks: false,
   ...partial,
 });
@@ -211,7 +207,7 @@ test("non-Router project changes do not invalidate ticket mentions", () => {
   for (const change of [
     emptyChange(4, 5, { tickets: [baseTicket] }),
     emptyChange(4, 5, { removedTicketIds: [TICKET] }),
-    emptyChange(4, 5, { timelines: [TICKET], results: [TICKET] }),
+    emptyChange(4, 5, { timelines: [TICKET] }),
     emptyChange(4, 5, { routerTasks: true }),
   ]) {
     assert.equal(ticketMentionsStale({ type: "change", change }), false);
@@ -236,10 +232,6 @@ test("task, usage, and timeline invalidation follow specific ProjectChange field
     type: "change",
     change: emptyChange(4, 5, { timelines: [TICKET] }),
   } as const;
-  const resultChange = {
-    type: "change",
-    change: emptyChange(4, 5, { results: [TICKET] }),
-  } as const;
   const deletedTicket = {
     type: "change",
     change: emptyChange(4, 5, { removedTicketIds: [TICKET] }),
@@ -263,24 +255,47 @@ test("task, usage, and timeline invalidation follow specific ProjectChange field
   assert.equal(taskListStale(routerTasksChange, workerOwner), false);
   assert.equal(taskListStale(timelineChange, workerOwner), false);
 
-  assert.equal(ticketTasksStale(snapshot, TICKET), true);
-  assert.equal(ticketTasksStale(ticketUpsert, TICKET), true);
-  assert.equal(ticketTasksStale(otherTicketUpsert, TICKET), false);
-  assert.equal(ticketTasksStale(routerTasksChange, TICKET), false);
+  assert.equal(ticketStale(snapshot, TICKET), true);
+  assert.equal(ticketStale(ticketUpsert, TICKET), true);
+  assert.equal(ticketStale(otherTicketUpsert, TICKET), false);
+  assert.equal(ticketStale(routerTasksChange, TICKET), false);
 
-  assert.equal(ticketUsageStale(snapshot), true);
-  assert.equal(ticketUsageStale(resultChange), true);
-  assert.equal(ticketUsageStale(deletedTicket), true);
-  assert.equal(ticketUsageStale(ticketUpsert), false);
-  assert.equal(ticketUsageStale(timelineChange), false);
-  assert.equal(ticketUsageStale(routerTasksChange), false);
-  assert.equal(ticketUsageStale(routerActivity), false);
+  const running = new Map<TicketId, number>();
+  assert.equal(ticketUsageStale(snapshot, running), true);
+  assert.equal(ticketUsageStale(deletedTicket, running), true);
+  assert.equal(ticketUsageStale(ticketUpsert, running), false);
+  assert.equal(ticketUsageStale(timelineChange, running), false);
+  assert.equal(ticketUsageStale(routerTasksChange, running), false);
+  assert.equal(ticketUsageStale(routerActivity, running), false);
 
   assert.equal(ticketTimelineStale(snapshot, TICKET), true);
   assert.equal(ticketTimelineStale(timelineChange, TICKET), true);
   assert.equal(ticketTimelineStale(timelineChange, OTHER_TICKET), false);
   assert.equal(ticketTimelineStale(ticketUpsert, TICKET), false);
-  assert.equal(ticketTimelineStale(resultChange, TICKET), false);
+});
+
+test("Ticket usage is read again whenever a Worker stops running", () => {
+  const running = new Map<TicketId, number>();
+  const change = (...workers: number[]) => ({
+    type: "change" as const,
+    change: emptyChange(4, 5, {
+      tickets: [
+        {
+          ...baseTicket,
+          workerProgress: workers.map((serial) => ({
+            workerId: WorkerId.from(serial),
+            title: "Work",
+            status: "running" as const,
+          })),
+        },
+      ],
+    }),
+  });
+  assert.equal(ticketUsageStale(change(1), running), true);
+  assert.equal(ticketUsageStale(change(1, 2), running), false);
+  assert.equal(ticketUsageStale(change(2), running), true);
+  assert.equal(ticketUsageStale(change(2), running), false);
+  assert.equal(ticketUsageStale(change(), running), true);
 });
 
 test("timeline window refresh preserves loaded earlier pages and bridges multi-page bursts", async () => {
@@ -492,94 +507,6 @@ test("recent task strip filters and summarizes authoritative task records", () =
   assert.deepEqual(stripSummary([done]), { label: "{count} finished", count: 1 });
 });
 
-test("ticket detail merges current status and revision without reassigning Workers or acceptance", () => {
-  const a: Ticket["workers"][number] = {
-    dispatchNo: 1,
-    id: WorkerId.from(11),
-    cwd: "/work",
-    title: "A title",
-    status: "review",
-    progress: "A",
-    startedAt: 1,
-    updatedAt: 1,
-  };
-  const b: Ticket["workers"][number] = {
-    dispatchNo: 2,
-    id: WorkerId.from(22),
-    cwd: "/work",
-    title: "B title",
-    status: "running",
-    progress: "B",
-    startedAt: 2,
-    updatedAt: 2,
-  };
-  const detail: Ticket = {
-    id: TICKET,
-    title: "Old title",
-    body: "",
-    todos: [],
-    status: "blocked",
-    blockedReason: "No access",
-    revision: 3,
-    activeTasks: 0,
-    failedTasks: 1,
-    acceptance: {
-      by: "router",
-      at: 2,
-      specVersion: 1,
-      revision: 3,
-      reportWorkers: [WorkerId.from(11)],
-    },
-    workers: [a, b],
-    specVersion: 2,
-    createdAt: 1,
-    updatedAt: 1,
-  };
-  const summary: TicketSummary = {
-    ...baseTicket,
-    title: "Current title",
-    specVersion: 3,
-    status: "open",
-    revision: 4,
-    activeTasks: 2,
-    failedTasks: 0,
-  };
-  const merged = mergeTicketDetail(summary, detail);
-  assert.equal(merged.title, "Current title");
-  assert.equal(merged.status, "open");
-  assert.equal(merged.blockedReason, undefined);
-  assert.equal(merged.revision, 4);
-  assert.equal(merged.activeTasks, 2);
-  assert.equal(merged.failedTasks, 0);
-  assert.equal(merged.specVersion, 3);
-  assert.equal(merged.acceptance, undefined);
-  assert.equal(
-    mergeTicketDetail({ ...summary, status: "done", acceptance: detail.acceptance }, merged)
-      .acceptance,
-    detail.acceptance,
-  );
-  assert.equal(merged.workers, detail.workers);
-  const active = { workerId: WorkerId.from(22), dispatchNo: 2, title: b.title, progress: "New" };
-  const queued = mergeTicketDetail(
-    { ...summary, workerProgress: [{ ...active, phase: "queued" }] },
-    merged,
-  );
-  const waiting = mergeTicketDetail(
-    { ...summary, workerProgress: [{ ...active, phase: "waiting" }] },
-    queued,
-  );
-  const working = mergeTicketDetail({ ...summary, workerProgress: [active] }, waiting);
-  assert.ok(queued.workers[1] && waiting.workers[1] && working.workers[1]);
-  assert.equal(workerStatusLabel(queued.workers[1]), "Queued");
-  assert.equal(workerStatusLabel(waiting.workers[1]), "Waiting for Router");
-  assert.equal(workerStatusLabel(working.workers[1]), "Running");
-  assert.equal(workerStatusLabel(a), "Waiting for feedback");
-  assert.equal(workerStatusLabel({ ...a, status: "blocked" }), "Waiting for feedback");
-  assert.equal(workerStatusLabel({ ...a, status: "reported" }), "Report saved");
-  assert.equal(working.workers[1]?.progress, "New");
-  assert.equal(working.workers[0], a);
-});
-
 test("report save and description events describe timeline display rows", () => {
   assert.equal(
     describeEvent(tev(10, "report.described", { description: "Verified", saved: true }, 1), en),
@@ -592,14 +519,12 @@ test("report save and description events describe timeline display rows", () => 
     ),
     "Report description updated: Needs Safari",
   );
-  const replyRef = { conversationId: 11, entryId: 40 };
   assert.equal(
-    describeEvent(tev(12, "run.ended", { outcome: "review", replyRef }, 1), en),
+    describeEvent(tev(12, "run.ended", { outcome: "replied", entryId: 40 }, 1), en),
     "Reply received",
   );
-  assert.equal(describeEvent(tev(13, "run.ended", { outcome: "review" }, 1), en), "Run ended");
   assert.equal(
-    describeEvent(tev(14, "run.ended", { outcome: "blocked", replyRef }, 1), en),
+    describeEvent(tev(14, "run.ended", { outcome: "replied", blocked: true, entryId: 40 }, 1), en),
     "Blocked: reply received",
   );
 });
@@ -731,62 +656,6 @@ test("running task rows show the last non-empty output line", () => {
   assert.equal(lastOutputLine("line-one\nlast-line\n\n"), "last-line");
   assert.equal(lastOutputLine("building\r 40%\r 80%  "), "80%");
   assert.equal(lastOutputLine("x".repeat(300)).startsWith("…"), true);
-});
-
-test("mergeTicketDetail preserves full title, todos, and acceptance for partial summaries", () => {
-  const fullAcceptance = {
-    by: "router" as const,
-    at: 200,
-    specVersion: 2,
-    revision: 5,
-    reportWorkers: [WorkerId.from(11)],
-    conclusion: "Complete untruncated acceptance conclusion",
-    artifacts: [{ title: "Full report", path: "README.md" }],
-  };
-  const detail: Ticket = {
-    id: TICKET,
-    title: "Complete untruncated ticket title",
-    body: "Body",
-    todos: [
-      { id: TodoId.from(1), text: "First full todo", done: true },
-      { id: TodoId.from(2), text: "Second full todo", done: false },
-    ],
-    status: "done",
-    revision: 5,
-    activeTasks: 0,
-    failedTasks: 0,
-    acceptance: fullAcceptance,
-    workers: [],
-    specVersion: 2,
-    createdAt: 1,
-    updatedAt: 200,
-  };
-  const partialSummary: TicketSummary = {
-    ...baseTicket,
-    partial: true,
-    title: "Truncated…",
-    todos: [{ id: TodoId.from(1), text: "Truncated…", done: true }],
-    status: "done",
-    acceptance: { ...fullAcceptance, conclusion: "Truncated…", artifacts: [] },
-    activeTasks: 1,
-    failedTasks: 2,
-    revision: 6,
-  };
-  const merged = mergeTicketDetail(partialSummary, detail);
-  assert.equal(merged.title, detail.title);
-  assert.deepEqual(merged.todos, detail.todos);
-  assert.equal(merged.acceptance, fullAcceptance);
-  assert.equal(merged.activeTasks, 1);
-  assert.equal(merged.failedTasks, 2);
-  assert.equal(merged.revision, 6);
-
-  const reopened = mergeTicketDetail(
-    { ...partialSummary, status: "open", acceptance: undefined, revision: 7 },
-    merged,
-  );
-  assert.equal(reopened.status, "open");
-  assert.equal(reopened.acceptance, undefined);
-  assert.equal(reopened.title, detail.title);
 });
 
 test("project history merging never overwrites live patches, never resurrects deleted tickets, and resets on snapshot", () => {
@@ -1018,6 +887,8 @@ test("fetched old tickets merge via summarizeTicket and resolveSource falls back
     todos: [],
     status: "done",
     specVersion: 3,
+    round: 1,
+    acceptances: [],
     workers: [],
     activeTasks: 0,
     failedTasks: 0,

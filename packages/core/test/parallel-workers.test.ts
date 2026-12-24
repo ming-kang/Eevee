@@ -20,6 +20,7 @@ import {
   routerSendTicket,
   routerUpdateTicket,
   waitFor,
+  workerOf,
 } from "./project-fixture.ts";
 
 async function parallelFixture(t: TestContext, maxActiveWorkers: number, writeFiles = false) {
@@ -84,22 +85,25 @@ async function parallelFixture(t: TestContext, maxActiveWorkers: number, writeFi
   return { project, tickets, id, dispatch, release, started, checkProjection };
 }
 
-test("two Workers overlap, finish out of order and retain their own inputs and paginated results", async (t) => {
+test("two Workers overlap, finish out of order and retain their own inputs and results", async (t) => {
   const { project, tickets, id, dispatch, release, started, checkProjection } =
     await parallelFixture(t, 2, true);
   const a = await dispatch("A");
   const b = await dispatch("B");
   await waitFor(() => started.length === 2, "both Workers active together");
   assert.deepEqual(
-    (await tickets.get(id)).workers.map((w) => [w.dispatchNo, w.status]),
+    (await tickets.get(id)).workers.map((w) => [w.id, w.status]),
     [
-      [1, "running"],
-      [2, "running"],
+      [a.workerId, "running"],
+      [b.workerId, "running"],
     ],
   );
   await checkProjection();
   release("B");
-  await waitFor(async () => (await tickets.results(id)).results.length === 1, "B first");
+  await waitFor(
+    async () => (await workerOf(project, id, b.workerId)).status === "replied",
+    "B first",
+  );
   assert.equal(ticketActivity(await tickets.get(id)), "running");
   assert.equal((await tickets.result(id, b.workerId)).text, "Report: B");
   await checkProjection();
@@ -119,18 +123,12 @@ test("two Workers overlap, finish out of order and retain their own inputs and p
     return notice?.type === "worker_replies" ? notice.replies : [];
   });
   assert.deepEqual(
-    reports.map((r) => [r.dispatchNo, r.workerId, r.answerEntryId, r.editedPaths]),
+    reports.map((r) => [r.workerId, r.answerEntryId, r.editedPaths]),
     [
-      [2, b.workerId, second.entryRef?.entryId, ["B.ts"]],
-      [1, a.workerId, first.entryRef?.entryId, ["A.ts"]],
+      [b.workerId, (await workerOf(project, id, b.workerId)).reply?.entryId, ["B.ts"]],
+      [a.workerId, (await workerOf(project, id, a.workerId)).reply?.entryId, ["A.ts"]],
     ],
   );
-  const newest = await tickets.results(id, { limit: 1 });
-  assert.equal(newest.more, true);
-  assert.equal(newest.results[0]?.workerId, b.workerId);
-  const oldest = await tickets.results(id, { before: 2, limit: 1 });
-  assert.equal(oldest.results[0]?.workerId, a.workerId);
-  assert.equal(oldest.more, false);
   const { events } = await tickets.events(id);
   assert.deepEqual(
     events.filter((e) => e.type === "run.ended").map((e) => e.workerId),
@@ -177,7 +175,7 @@ test("a restart preserves same-Ticket queue order, appends and cancellation", as
     events.filter((e) => e.type === "run.started").map((e) => e.workerId),
     [a.workerId, c.workerId],
   );
-  assert.equal((await reopened.tickets.result(id, b.workerId)).outcome, "stopped");
+  assert.equal((await workerOf(reopened, id, b.workerId)).status, "stopped");
 });
 
 test("active peers get changed requirements without sharing progress or treating an earlier failure as the latest run", async (t) => {
@@ -223,18 +221,16 @@ test("active peers get changed requirements without sharing progress or treating
     (ticket) => ticket.id === id,
   );
   assert.deepEqual(
-    [...(activeSummary?.workerProgress ?? [])]
-      .sort((left, right) => left.dispatchNo - right.dispatchNo)
-      .map(({ title, dispatchNo, progress }) => [title, dispatchNo, progress]),
+    activeSummary?.workerProgress?.map(({ title, progress }) => [title, progress]),
     [
-      ["First", 1, "A only"],
-      ["Second", 2, "B only"],
+      ["First", "A only"],
+      ["Second", "B only"],
     ],
   );
   gate.resolve();
   await waitFor(() => isProjectQuiet(fixture.project), "both finished");
   assert.deepEqual(notified.sort(), ["A", "B"]);
-  assert.equal((await tickets.result(id, a.workerId)).failure?.reason, "truncated_reply");
+  assert.equal((await workerOf(project, id, a.workerId)).failure?.reason, "truncated_reply");
   assert.equal((await tickets.result(id, b.workerId)).text, "Passed.");
   const after = await fixture.project.snapshot();
   assert.equal(after.tickets[0]?.activity, "replied");
@@ -275,7 +271,7 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
   const stop = { status: "stopped", workerId: b.workerId } as const;
   assert.equal(ticketActivity(await project.tickets.stop(id, stop)), "running");
   await project.tickets.stop(id, stop);
-  assert.equal((await tickets.result(id, b.workerId)).outcome, "stopped");
+  assert.equal((await workerOf(project, id, b.workerId)).status, "stopped");
   release("A");
   await waitFor(() => started.includes("C"), "older C starts before D");
   assert.deepEqual(started, ["A", "C"]);
@@ -284,7 +280,7 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
   release("D");
   await waitFor(() => isProjectQuiet(project), "queue empty");
   assert.deepEqual(started, ["A", "C", "D"]);
-  assert.equal((await tickets.results(id)).results.length, 3);
+  assert.equal((await tickets.get(id)).workers.length, 3);
   await checkProjection();
 });
 
@@ -343,7 +339,7 @@ test("the Router can create a Ticket and start, message and stop its Workers wit
       }
       if (last?.role === "toolResult" && text.startsWith(ticketId)) {
         listing = text;
-        const match = /Worker (w-\d+) \[running\] Check copy/.exec(text);
+        const match = /Worker (w-\d+) \[queued\] Check copy/.exec(text);
         if (match?.[1])
           return reply([call("worker", { action: "stop", workerId: match[1] })], {
             stopReason: "toolUse",
@@ -369,10 +365,10 @@ test("the Router can create a Ticket and start, message and stop its Workers wit
   const steered = await request("Steer the layout check.");
   assert.equal(steered.workers.length, 2);
   const partial = await request("Stop the copy check.");
-  assert.match(listing, /\[running\] Check layout/);
+  assert.match(listing, /\[queued\] Check layout/);
   assert.equal(ticketActivity(partial), "running");
   assert.equal(partial.workers.find((w) => w.title === "Check copy")?.status, "stopped");
-  assert.equal(partial.workers.find((w) => w.title === "Check layout")?.status, "running");
+  assert.equal(partial.workers.find((w) => w.title === "Check layout")?.status, "queued");
   const stopped = await request("Stop everything.");
   assert.equal(stopped.status, "stopped");
   await request("Why did layout stop?");
@@ -487,14 +483,9 @@ test("stopping the whole Ticket cancels active and queued Workers without losing
   await waitFor(() => isProjectQuiet(project), "all stopped");
   assert.equal((await project.tickets.stop(id, stop)).status, "stopped");
   assert.equal(started.length, 2);
-  const { results } = await tickets.results(id);
   assert.deepEqual(
-    results.map((r) => [r.dispatchNo, r.outcome]),
-    [
-      [3, "stopped"],
-      [2, "stopped"],
-      [1, "stopped"],
-    ],
+    (await tickets.get(id)).workers.map(({ status }) => status),
+    ["stopped", "stopped", "stopped"],
   );
   assert.equal((await tickets.events(id)).events.filter((e) => e.type === "run.ended").length, 3);
   await checkProjection();

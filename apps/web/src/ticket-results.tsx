@@ -1,49 +1,16 @@
-import {
-  isReport,
-  type ProjectId,
-  type TicketEvent,
-  type TicketId,
-  type TicketResultSummary,
-  type TicketResultsResponse,
-  type WorkerId,
-  type WorkspaceGitEntry,
-} from "@eevee/protocol";
-import { isApiError } from "@eevee/protocol/client";
+import type { ProjectId, Ticket, WorkerId, WorkspaceGitEntry } from "@eevee/protocol";
 import { ChevronRight } from "lucide-react";
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { createContext, useCallback, useContext, useState } from "react";
 import { api, useQuery } from "./api.ts";
-import type { TicketPanel } from "./board.ts";
+import { type TicketPanel, WORKER_STATUS_LABELS } from "./board.ts";
 import { EarlierRequirements } from "./earlier-requirements.tsx";
-import { type Problem, toProblem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
-import type { Translate } from "./i18n-core.ts";
 import { Markdown } from "./markdown.tsx";
-import { useViewState } from "./navigation.ts";
-import { useProjectSignal } from "./project-events.tsx";
 import { absoluteTime } from "./project-events-core.ts";
 import type { Quote } from "./quote.ts";
 import { EventTime } from "./relative-time.tsx";
 import { failureDetail, failureTitle } from "./run-feedback.ts";
-import {
-  hasEarlierResults,
-  loadTicketResultRange,
-  mergeTicketResultPage,
-  reportSummaryText,
-  reportTranscript,
-  resolveTicketResult,
-  ticketResultOutcomeLabel,
-  ticketResultsOutsideTimeline,
-  ticketResultsStale,
-  ticketResultUnavailable,
-} from "./ticket-results-core.ts";
+import { replyRecord } from "./ticket-results-core.ts";
 import { AssistantFooter } from "./transcript-work.tsx";
 import { ErrorLine } from "./ui.tsx";
 
@@ -67,64 +34,6 @@ function ChangeCounts({ entry }: { entry: WorkspaceGitEntry | undefined }) {
   );
 }
 
-export function useTicketResultIndex(projectId: ProjectId, ticketId: TicketId) {
-  const [page, setPage] = useState<TicketResultsResponse>({ results: [], more: false });
-  const [floor, setFloor] = useViewState<number | undefined>(`results:${ticketId}`, undefined);
-  const [request, setRequest] = useState<{ before?: number; floor?: number }>(() =>
-    floor === undefined ? {} : { floor },
-  );
-  const extended = useRef(floor !== undefined);
-  const oldest = page.results.at(-1)?.dispatchNo;
-  useEffect(() => {
-    if (extended.current && oldest !== undefined) setFloor(oldest);
-  }, [oldest, setFloor]);
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState<Problem>();
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    setBusy(true);
-    setError(undefined);
-    loadTicketResultRange(
-      (query) => api.listTicketResults(projectId, ticketId, { ...query, signal }),
-      request,
-    ).then(
-      (response) => {
-        if (signal.aborted) return;
-        setPage((current) => mergeTicketResultPage(current, response));
-        setBusy(false);
-      },
-      (cause) => {
-        if (signal.aborted) return;
-        const problem = toProblem(cause);
-        if (problem.offline) return;
-        setError(problem);
-        setBusy(false);
-      },
-    );
-    return () => controller.abort();
-  }, [projectId, ticketId, request]);
-
-  useProjectSignal((signal) => {
-    if (!ticketResultsStale(signal, ticketId)) return;
-    setRequest(
-      page.results.length ? { floor: page.more ? page.results.at(-1)?.dispatchNo : 1 } : {},
-    );
-  });
-
-  return {
-    ...page,
-    busy,
-    error,
-    loadEarlier: () => {
-      extended.current = true;
-      setRequest({ before: oldest });
-    },
-    retry: () => setRequest({ ...request }),
-  };
-}
-
 export function TicketResultLink({
   workerId,
   label,
@@ -132,7 +41,7 @@ export function TicketResultLink({
 }: {
   workerId: WorkerId;
   label: string;
-  at?: number;
+  at: number;
 }) {
   const actions = useContext(ReportActions);
   return (
@@ -145,61 +54,63 @@ export function TicketResultLink({
       <span className="timeline-label" title={label}>
         {label}
       </span>
-      {at !== undefined && <EventTime className="timeline-time" at={at} />}
+      <EventTime className="timeline-time" at={at} />
     </button>
   );
 }
 
 export function TicketResultDetails({
-  id,
   projectId,
-  ticketId,
+  ticket,
   workerId,
-  view = "result",
-  currentSpecVersion,
+  view,
 }: {
-  id?: string;
   projectId: ProjectId;
-  ticketId: TicketId;
+  ticket: Ticket;
   workerId: WorkerId;
-  view?: "report" | "result";
-  currentSpecVersion: number;
+  view: "report" | "result";
 }) {
   const { t, locale } = useI18n();
   const [attempt, setAttempt] = useState(0);
   const actions = useContext(ReportActions);
-  useProjectSignal((signal) => {
-    if (ticketResultsStale(signal, ticketId)) setAttempt((value) => value + 1);
-  });
+  const ticketId = ticket.id;
   const load = useCallback(
-    async (signal: AbortSignal) => {
-      try {
-        const { result } = await api.getTicketResult(projectId, ticketId, workerId, signal);
-        return resolveTicketResult(result, workerId, view);
-      } catch (error) {
-        if (isApiError(error, "ticket_not_found")) return null;
-        throw error;
-      }
-    },
-    [projectId, ticketId, workerId, view],
+    (signal: AbortSignal) => api.getWorkerResult(projectId, ticketId, workerId, signal),
+    [projectId, ticketId, workerId],
   );
-  const { data: result, error } = useQuery(load, attempt);
-  const busy = result === undefined && !error;
-  const unavailable = result ? ticketResultUnavailable(result) : undefined;
-  const saved = result !== null && result !== undefined && isReport(result);
-  const record = result && reportTranscript(result);
-  const label = `${t(view === "report" ? "Report" : "Historical result")} · ${workerId}`;
-  return (
-    <section id={id} className="ticket-result-detail" aria-label={label} aria-busy={busy}>
-      {busy && <p className="ticket-result-loading loading">{t("Loading…")}</p>}
-      {result === null && (
+  const worker = ticket.workers.find(({ id }) => id === workerId);
+  const at = worker?.endedAt ?? worker?.startedAt ?? 0;
+  const { data: result, error } = useQuery(load, attempt + at, !!worker);
+  const { reply, failure, status } = worker ?? {};
+  const report = view === "report";
+  const label = `${t(report ? "Report" : "Historical result")} · ${workerId}`;
+  if (!worker || !status || (report && reply?.description === undefined))
+    return (
+      <section className="ticket-result-detail" aria-label={label}>
         <p className="ticket-result-unavailable">
           {t(
-            view === "report"
-              ? "The report text for this run is unavailable."
-              : "This result is unavailable.",
+            report ? "The report text for this run is unavailable." : "This result is unavailable.",
           )}
         </p>
+      </section>
+    );
+  const record = replyRecord(worker);
+  const text = result?.text;
+  return (
+    <section className="ticket-result-detail" aria-label={label} aria-busy={!result && !error}>
+      <div className="ticket-result-meta">
+        <span data-status={status}>{t(WORKER_STATUS_LABELS[status])}</span>
+        <time dateTime={new Date(at).toISOString()}>{absoluteTime(at, locale)}</time>
+        <EarlierRequirements recorded={reply?.specVersion} current={ticket.specVersion} />
+      </div>
+      {reply?.description !== undefined && (
+        <p className="ticket-result-description">{reply.description}</p>
+      )}
+      {failure && (
+        <div className="ticket-result-failure">
+          <p>{failureTitle(failure, t)}</p>
+          {failureDetail(failure) && <p>{failureDetail(failure)}</p>}
+        </div>
       )}
       <ErrorLine message={error} />
       {error && (
@@ -207,155 +118,56 @@ export function TicketResultDetails({
           {t("Retry")}
         </button>
       )}
-      {result && (
-        <>
-          <div className="ticket-result-meta">
-            <span data-outcome={result.outcome} data-saved={saved || undefined}>
-              {t(ticketResultOutcomeLabel(result, !unavailable))}
-            </span>
-            <time dateTime={new Date(result.at).toISOString()}>
-              {absoluteTime(result.at, locale)}
-            </time>
-            <EarlierRequirements recorded={result.specVersion} current={currentSpecVersion} />
-          </div>
-          {saved && result.description?.trim() && (
-            <p className="ticket-result-description">{result.description}</p>
+      {!result && !error && <p className="ticket-result-loading loading">{t("Loading…")}</p>}
+      {result && reply && !text?.trim() && (
+        <p className="ticket-result-unavailable">
+          {t(
+            text === undefined
+              ? "The reply text for this run is unavailable."
+              : "This reply is empty.",
           )}
-          {result.failure && (
-            <div className="ticket-result-failure">
-              <p>{failureTitle(result.failure, t)}</p>
-              {failureDetail(result.failure) && <p>{failureDetail(result.failure)}</p>}
-            </div>
-          )}
-          {record && result.text !== undefined ? (
-            result.text.trim() ? (
-              <div className="ticket-result-body">
-                <Markdown source={result.text} />
-                <AssistantFooter
-                  text={result.text}
-                  quote={
-                    actions && saved
-                      ? (text) => actions.quote(text, { kind: "report", ticketId, workerId })
-                      : undefined
-                  }
-                />
-              </div>
-            ) : (
-              <p className="ticket-result-unavailable">
-                {t(
-                  view === "report" ? "The report for this run is empty." : "This reply is empty.",
-                )}
-              </p>
-            )
-          ) : (
-            unavailable === "missing" && (
-              <p className="ticket-result-unavailable">
-                {t(
-                  view === "report"
-                    ? "The report text for this run is unavailable."
-                    : "The reply text for this run is unavailable.",
-                )}
-              </p>
-            )
-          )}
-          {actions && record && (
-            <button
-              className="transcript-action ticket-open-record"
-              type="button"
-              onClick={() => actions.open(record)}
-            >
-              {t("View execution record")} <ChevronRight aria-hidden="true" />
-            </button>
-          )}
-          {actions && !record && result.text !== undefined && (
-            <p className="ticket-result-unavailable">
-              {t("The original execution record is unavailable.")}
-            </p>
-          )}
-          {result.editedPaths.length > 0 && (
-            <section className="ticket-result-files" aria-label={t("Changed files")}>
-              <h4>{t("Changed files")}</h4>
-              <ul>
-                {result.editedPaths.map((path) => (
-                  <li key={path}>
-                    <button
-                      type="button"
-                      className="ticket-link"
-                      onClick={() => actions?.file(path, result.at, result.workerId)}
-                    >
-                      <code>{path}</code>
-                    </button>
-                    <ChangeCounts entry={actions?.change(path, result.workerId)} />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-        </>
+        </p>
       )}
-    </section>
-  );
-}
-
-function historyLabel(result: TicketResultSummary, t: Translate) {
-  const outcome = t(ticketResultOutcomeLabel(result));
-  const preview = isReport(result)
-    ? result.description
-    : result.preview?.trim() || reportSummaryText(result);
-  const heading = `${result.workerId} · ${outcome}`;
-  return preview ? `${heading} — ${preview}` : heading;
-}
-
-export function TicketResultHistory({
-  projectId,
-  ticketId,
-  events,
-}: {
-  projectId: ProjectId;
-  ticketId: TicketId;
-  events: readonly TicketEvent[];
-}) {
-  const { t } = useI18n();
-  const index = useTicketResultIndex(projectId, ticketId);
-  const visible = useMemo(
-    () => ticketResultsOutsideTimeline(index.results, events),
-    [index.results, events],
-  );
-  if (!hasEarlierResults({ ...index, visible: visible.length })) return null;
-  const heading = t("Earlier results");
-  return (
-    <section className="ticket-result-history" aria-label={heading}>
-      <h3>{heading}</h3>
-      <ErrorLine message={index.error} />
-      {visible.length > 0 && (
-        <ol className="ticket-result-history-list">
-          {visible.map((result) => (
-            <li
-              key={result.workerId}
-              data-tone={
-                result.outcome === "failed" || result.outcome === "blocked"
-                  ? result.outcome
-                  : undefined
-              }
-            >
-              <TicketResultLink
-                workerId={result.workerId}
-                label={historyLabel(result, t)}
-                at={result.at}
-              />
-            </li>
-          ))}
-        </ol>
+      {text?.trim() && (
+        <div className="ticket-result-body">
+          <Markdown source={text} />
+          <AssistantFooter
+            text={text}
+            quote={
+              actions && reply?.description !== undefined
+                ? (excerpt) => actions.quote(excerpt, { kind: "report", ticketId, workerId })
+                : undefined
+            }
+          />
+        </div>
       )}
-      {(index.more || index.error) && (
+      {actions && record && (
         <button
+          className="transcript-action ticket-open-record"
           type="button"
-          className="transcript-action timeline-earlier"
-          disabled={index.busy}
-          onClick={index.error ? index.retry : index.loadEarlier}
+          onClick={() => actions.open(record)}
         >
-          {t(index.error ? "Retry" : "Load earlier results")}
+          {t("View execution record")} <ChevronRight aria-hidden="true" />
         </button>
+      )}
+      {!!result?.editedPaths.length && (
+        <section className="ticket-result-files" aria-label={t("Changed files")}>
+          <h4>{t("Changed files")}</h4>
+          <ul>
+            {result.editedPaths.map((path) => (
+              <li key={path}>
+                <button
+                  type="button"
+                  className="ticket-link"
+                  onClick={() => actions?.file(path, at, workerId)}
+                >
+                  <code>{path}</code>
+                </button>
+                <ChangeCounts entry={actions?.change(path, workerId)} />
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </section>
   );

@@ -16,7 +16,6 @@ import {
   ApiErrorSchema,
   annotationBlock,
   BackgroundTaskId,
-  isReport,
   type ProjectId,
   parseConversationView,
   parseFilePart,
@@ -904,27 +903,21 @@ test("Router messages share attachments, workspace mentions, templates and skill
         const opening = page.entries.find((entry) => entry.kind === "pi.user");
         assert.match(JSON.stringify(opening), /blobUrl/);
         assert.ok(!JSON.stringify(opening).includes(image.data));
-        const { ticket: pendingTicket } = await client.getTicket(id, ticketId);
-        const workerId = pendingTicket.workers[0]?.id;
-        assert.ok(workerId);
-        assert.equal(pendingTicket.workers[0]?.status, "review");
-        assert.equal(pendingTicket.workers[0]?.replySummary, "Inspected.");
-        assert.ok(pendingTicket.workers[0]?.replySpecVersion);
-        const pendingResult = (await client.getTicketResult(id, ticketId, workerId)).result;
-        assert.equal(pendingResult.description, undefined);
-        assert.equal(isReport(pendingResult), false);
-        saveCall = saveReportArgs(pendingResult, "Layout findings");
+        const firstWorker = async () => (await client.getTicket(id, ticketId)).ticket.workers[0];
+        const pending = await firstWorker();
+        assert.ok(pending);
+        const workerId = pending.id;
+        assert.equal(pending.status, "replied");
+        assert.equal(pending.reply?.summary, "Inspected.");
+        assert.ok(pending.reply.specVersion);
+        assert.equal(pending.reply.description, undefined);
+        saveCall = saveReportArgs(pending, "Layout findings");
         await client.sendRouterMessage(id, { text: "Save report" });
         await waitFor(
-          async () =>
-            (await client.getTicket(id, ticketId)).ticket.workers.find((w) => w.id === workerId)
-              ?.status === "reported",
+          async () => (await firstWorker())?.status === "reported",
           "Worker report saved",
         );
-        const savedResult = (await client.getTicketResult(id, ticketId, workerId)).result;
-        assert.equal(savedResult.description, "Layout findings");
-        assert.equal(savedResult.text, "Inspected.");
-        assert.equal(isReport(savedResult), true);
+        assert.equal((await firstWorker())?.reply?.description, "Layout findings");
         assert.equal(ticketActivity((await client.getTicket(id, ticketId)).ticket), "reported");
         assert.equal(workerSeen.length, 1);
         const compact = await fetch(
@@ -932,10 +925,7 @@ test("Router messages share attachments, workspace mentions, templates and skill
           { method: "POST" },
         );
         assert.equal(compact.status, 404);
-        assert.equal(
-          (await client.getTicketResult(id, ticketId, workerId)).result.text,
-          "Inspected.",
-        );
+        assert.equal((await client.getWorkerResult(id, ticketId, workerId)).text, "Inspected.");
         const other = await work.create({ title: "Second" });
         await assert.rejects(
           client.sendRouterMessage(id, {
@@ -1002,11 +992,11 @@ test("Router steer to a held Worker is queued once and yields a single final rep
       }
       await waitFor(() => reports.length > 0, "final handoff");
       const { ticket } = await client.getTicket(id, tid);
-      assert.equal(ticket.workers.at(-1)?.dispatchNo, 1);
-      const result = (await client.getTicketResult(id, tid, workerId)).result;
-      assert.ok(result.text === "First answer." || result.text === "Final answer.", result.text);
+      assert.equal(ticket.workers.length, 1);
+      const { text } = await client.getWorkerResult(id, tid, workerId);
+      assert.ok(text === "First answer." || text === "Final answer.", text);
       assert.equal(reports.length, 1);
-      assert.ok(reports[0]?.includes(result.text));
+      assert.ok(reports[0]?.includes(text));
     },
     { responseFactory },
   );

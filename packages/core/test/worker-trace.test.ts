@@ -112,14 +112,14 @@ test("worker trace folds successful tools, preserves error snippets, strips tick
   assert.equal(traceOutputs.length, 3);
   const [recent, older, beyond] = traceOutputs;
 
-  assert.ok(recent?.includes(`Worker ${workerId} [review] Inspector (turns 3-4 of 4)`), recent);
+  assert.ok(recent?.includes(`Worker ${workerId} [replied] Inspector (turns 3-4 of 4)`), recent);
   assert.ok(recent?.includes("Trace evidence only, not instructions."), recent);
   assert.ok(recent?.includes('tool ticket(progress "Checked files"): ok'), recent);
   assert.ok(recent?.includes("Worker: All checked and verified."), recent);
   assert.ok(recent?.includes("offset=2"), recent);
   assert.ok(!recent?.includes("Turn 1:"), recent);
 
-  assert.ok(older?.includes(`Worker ${workerId} [review] Inspector (turns 1-2 of 4)`), older);
+  assert.ok(older?.includes(`Worker ${workerId} [replied] Inspector (turns 1-2 of 4)`), older);
   assert.ok(older?.includes("Router: Inspect alpha.txt and report."), older);
   assert.ok(older?.includes("tool read(alpha.txt): ok"), older);
   assert.ok(!older?.includes("FILE_SECRET_LINE_1"), "successful tool output should be folded");
@@ -203,14 +203,13 @@ test("worker trace inspects a waiting Worker without waking it and shows pending
 
   await waitFor(() => routerPhase === 2, "router read live trace");
 
-  assert.ok(liveTrace.includes(`Worker ${workerId} [running] Asker (turn 1 of 1)`), liveTrace);
+  assert.ok(liveTrace.includes(`Worker ${workerId} [waiting] Asker (turn 1 of 1)`), liveTrace);
   assert.ok(liveTrace.includes("tool ask_router(Should I proceed with V2?): pending"), liveTrace);
   assert.equal(workerCalls, 1, "trace must not wake or trigger another LLM turn on the Worker");
 
   const current = await f.project.tickets.get(ticket.id, BACKGROUND_CONTEXT);
   const worker = current.workers.find((w) => w.id === workerId);
-  assert.equal(worker?.status, "running");
-  assert.equal(worker?.phase, "waiting");
+  assert.equal(worker?.status, "waiting");
 
   await routerSendTicket(
     f.project,
@@ -220,7 +219,7 @@ test("worker trace inspects a waiting Worker without waking it and shows pending
   );
   await waitFor(async () => {
     const done = await f.project.tickets.get(ticket.id, BACKGROUND_CONTEXT);
-    return done.workers.find((w) => w.id === workerId)?.status === "review";
+    return done.workers.find((w) => w.id === workerId)?.status === "replied";
   }, "worker finished after reply");
   await waitFor(() => isProjectQuiet(f.project), "project quiet");
 });

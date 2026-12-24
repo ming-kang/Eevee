@@ -2,14 +2,15 @@ import { type Harness, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import {
   hasActiveRun,
   progressSummary,
-  type TicketResult,
+  type RunOutcome,
   type WorkerReplyNoticeData,
+  type WorkerResult,
 } from "@eevee/protocol";
-import { type StoredTicket, TicketDoc, WorkQueueDoc } from "./docs.ts";
+import { type StoredTicket, type StoredWorker, TicketDoc, WorkQueueDoc } from "./docs.ts";
 import { admitNotice, workerReplyNotice } from "./notice.ts";
 import { RouterOutboxDoc } from "./router-outbox.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
-import { ticketResultInTx } from "./ticket-results.ts";
+import { workerResultInTx } from "./ticket-results.ts";
 import { formatOpenTodos } from "./worker-report.ts";
 
 const REPLY_WINDOW_MS = 350;
@@ -31,26 +32,35 @@ function shareReplyChars(lengths: readonly number[]): number[] {
   return shares;
 }
 
-function replyBody(ticket: StoredTicket, result: TicketResult, limit: number): string {
-  const { outcome } = result;
-  if (outcome === "failed") {
-    const { reason = "failed", detail } = result.failure ?? {};
+type EndedWorker = {
+  readonly ticket: StoredTicket;
+  readonly worker: StoredWorker & { status: RunOutcome };
+  readonly result: WorkerResult;
+};
+
+function hasEnded(worker: StoredWorker): worker is EndedWorker["worker"] {
+  const { status } = worker;
+  return status === "replied" || status === "failed" || status === "stopped";
+}
+
+function replyBody({ ticket, worker, result }: EndedWorker, limit: number): string {
+  if (worker.status === "failed") {
+    const { reason = "failed", detail } = worker.failure ?? {};
     const message = detail === undefined ? reason : `${reason} (${detail})`;
     return message.replace(/\s+/g, " ").slice(0, 500);
   }
-  if (outcome === "stopped") return "";
+  if (worker.status === "stopped") return "";
   const reply = result.text;
   const text = reply === undefined ? "(Original reply unavailable.)" : reply.slice(0, limit);
   const suffix =
     reply !== undefined && reply.length > limit
-      ? `\n\n[+${reply.length - limit} characters; worker read ${result.workerId} shows the full reply]`
+      ? `\n\n[+${reply.length - limit} characters; worker read ${worker.id} shows the full reply]`
       : "";
-  const worker = ticket.workers.find((w) => w.id === result.workerId);
-  const current = worker !== undefined && result.specVersion === ticket.specVersion;
+  const current = worker.reply?.specVersion === ticket.specVersion;
   const open = current ? formatOpenTodos(ticket.todos) : "";
   const progress =
-    current && outcome === "blocked"
-      ? progressSummary(worker?.progress?.replace(/\s+/g, " ").trim())
+    current && worker.reply?.blocked
+      ? progressSummary(worker.progress?.replace(/\s+/g, " ").trim())
       : undefined;
   const activeWorkers = ticket.workers.filter(hasActiveRun).length;
   const ticketState =
@@ -76,7 +86,7 @@ export class RouterFeed extends DocumentPass {
     const queue = await this.harness.snapshot(WorkQueueDoc, this.context);
     if (this.pass.closed) return;
     const hasActiveTickets = Boolean(queue?.ticketIds.length);
-    const urgent = pending.some(({ outcome }) => outcome !== "review");
+    const urgent = pending.some(({ urgent }) => urgent);
     const delay = first.at + REPLY_WINDOW_MS - Date.now();
     if (!urgent && hasActiveTickets && delay > 0 && pending.length < MAX_REPLIES_PER_NOTICE) {
       this.pass.requestAfter(delay);
@@ -90,34 +100,34 @@ export class RouterFeed extends DocumentPass {
       const head = batch[0];
       if (head === undefined) return;
       doc.pending.splice(0, batch.length);
-      const ended: { ticket: StoredTicket; result: TicketResult }[] = [];
+      const ended: EndedWorker[] = [];
       for (const { ticketId, workerId } of batch) {
         const { ticket } = await tx.doc(TicketDoc, ticketId, null);
-        if (!ticket) continue;
-        const result = await ticketResultInTx(tx, ticketId, workerId);
-        if (!result || result.workerId !== workerId) continue;
-        ended.push({ ticket, result });
+        const worker = ticket?.workers.find(({ id }) => id === workerId);
+        if (!ticket || !worker || !hasEnded(worker)) continue;
+        ended.push({ ticket, worker, result: await workerResultInTx(tx, worker) });
       }
       if (!ended.length) return;
       const shares = shareReplyChars(ended.map(({ result }) => result.text?.length ?? 0));
-      const replies = ended.map(
-        ({ ticket, result }, index): WorkerReplyNoticeData => ({
-          body: replyBody(ticket, result, shares[index] ?? 0),
+      const replies = ended.map((item, index): WorkerReplyNoticeData => {
+        const { ticket, worker, result } = item;
+        const { reply } = worker;
+        return {
+          body: replyBody(item, shares[index] ?? 0),
           ticketId: ticket.id,
-          dispatchNo: result.dispatchNo,
-          status: result.outcome,
-          workerId: result.workerId,
-          ...(result.workerTitle && { workerTitle: result.workerTitle }),
-          ...(result.entryRef && { answerEntryId: result.entryRef.entryId }),
+          status: worker.status,
+          workerId: worker.id,
+          workerTitle: worker.title,
           title: ticket.title,
-          ...(result.entryRef &&
-            result.specVersion !== undefined && {
-              specVersion: result.specVersion,
-              currentSpecVersion: ticket.specVersion,
-            }),
+          ...(reply && {
+            answerEntryId: reply.entryId,
+            specVersion: reply.specVersion,
+            currentSpecVersion: ticket.specVersion,
+            ...(reply.blocked && { blocked: reply.blocked }),
+          }),
           editedPaths: result.editedPaths,
-        }),
-      );
+        };
+      });
       await admitNotice(tx, root, {
         ...workerReplyNotice(replies),
         requestId: `eevee.ticket.ended:${head.id}`,

@@ -125,9 +125,8 @@ test("raw worker reply notices stay replies with fixed provenance and never coun
                   title: "Findings",
                   body: "Unsaved investigation details",
                   editedPaths: [],
-                  dispatchNo: 1,
                   ticketId: TicketId.from(1),
-                  status: "review",
+                  status: "replied",
                   workerId: WorkerId.from(2),
                   answerEntryId: 40,
                 },
@@ -135,9 +134,9 @@ test("raw worker reply notices stay replies with fixed provenance and never coun
                   title: "Blocked",
                   body: "Need direction",
                   editedPaths: [],
-                  dispatchNo: 1,
                   ticketId: TicketId.from(1),
-                  status: "blocked",
+                  status: "replied",
+                  blocked: true,
                   workerId: WorkerId.from(3),
                   answerEntryId: 41,
                 },
@@ -152,7 +151,7 @@ test("raw worker reply notices stay replies with fixed provenance and never coun
       await talk(project, "Search tree");
       assert.match(results[0] ?? "", /\(\d+ user, 2 replies\)/);
       assert.doesNotMatch(results[0] ?? "", /reports?\)/);
-      assert.match(results[1] ?? "", /\[m-\d+ .* reply t-1 Worker w-2 reply=w-2:40 review\]/);
+      assert.match(results[1] ?? "", /\[m-\d+ .* reply t-1 Worker w-2 reply=w-2:40\]/);
       assert.match(results[1] ?? "", /\[m-\d+ .* reply t-1 Worker w-3 reply=w-3:41 blocked\]/);
       assert.doesNotMatch(results[1] ?? "", /\/report|\/result/);
       assert.match(results[2] ?? "", /reply=w-2:40/);

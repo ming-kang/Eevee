@@ -137,7 +137,6 @@ export const ProjectChangeSchema = obj({
   removedTicketIds: arr(TicketId.schema),
   questions: arr(RouterQuestionSchema),
   timelines: arr(TicketId.schema),
-  results: arr(TicketId.schema),
   routerTasks: bool(),
   router: opt(RouterSummarySchema),
 });

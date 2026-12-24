@@ -3,7 +3,6 @@ import { defineTool } from "@earendil-works/pi-durable";
 import { bool, int, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
-  awaitingFeedback,
   TicketId,
   validateWithSchema,
   WORKER_HISTORIES,
@@ -11,7 +10,7 @@ import {
   WorkerTitleSchema,
 } from "@eevee/protocol";
 import { workerTextInTx } from "../router-tickets.ts";
-import { ticketResultInTx } from "../ticket-results.ts";
+import { workerResultInTx } from "../ticket-results.ts";
 import { workerForId, workerInTx } from "../ticket-store.ts";
 import { DEFAULT_TRACE_TURNS, MAX_TRACE_TURNS, workerTraceInTx } from "../worker-trace.ts";
 import type { RouterTicketDeps } from "./router.ts";
@@ -146,7 +145,6 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
               ticketId,
               { kind: action, ...worker },
               prompt,
-              api.callId,
               api.taskId,
               context,
             );
@@ -162,11 +160,12 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
               if (!current) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
               const { ticket, worker } = current;
               const summary = await workerTextInTx(tx, worker, ticket.specVersion);
-              const result = awaitingFeedback(worker)
-                ? await ticketResultInTx(tx, ticket.id, worker.id)
-                : undefined;
-              const reply = result?.entryRef && `${worker.id}:${result.entryRef.entryId}`;
-              const details = reply ? `\nReply ${reply}:\n${result?.text ?? "(unavailable)"}` : "";
+              const reply =
+                worker.status === "replied" && worker.reply
+                  ? `${worker.id}:${worker.reply.entryId}`
+                  : undefined;
+              const { text = "(unavailable)" } = reply ? await workerResultInTx(tx, worker) : {};
+              const details = reply ? `\nReply ${reply}:\n${text}` : "";
               return toolResult(`${ticket.id} · ${summary}${details}`, {
                 workerId: worker.id,
                 ticketId: ticket.id,
@@ -202,7 +201,6 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
               owner.ticket.id,
               { kind: "send", workerId: input.workerId },
               input.message,
-              api.callId,
               api.taskId,
               context,
             );

@@ -10,7 +10,7 @@ import { useCallback, useMemo, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { useProjectSignal } from "./project-events.tsx";
-import { type TimelineTarget, ticketTasksStale } from "./project-events-core.ts";
+import { type TimelineTarget, ticketStale } from "./project-events-core.ts";
 import { useTaskList } from "./task-list.ts";
 import {
   affectedStopWorkers,
@@ -41,7 +41,7 @@ function useTaskRefresh(ticketId: TicketId) {
   const [refresh, setRefresh] = useState(0);
   const reload = () => setRefresh((value) => value + 1);
   useProjectSignal((signal) => {
-    if (ticketTasksStale(signal, ticketId)) reload();
+    if (ticketStale(signal, ticketId)) reload();
   });
   return { refresh, reload };
 }

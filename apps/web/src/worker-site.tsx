@@ -1,5 +1,6 @@
 import {
   type BackgroundTaskId,
+  isWorking,
   type ProjectId,
   parseConversationView,
   type Ticket,
@@ -10,7 +11,7 @@ import { ArrowLeft, CircleStop } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ticketAddress, webLink } from "./address.ts";
 import { api, useQuery } from "./api.ts";
-import type { TicketPanel } from "./board.ts";
+import { type TicketPanel, WORKER_STATUS_LABELS } from "./board.ts";
 import { isStopShortcut } from "./composer-gates.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { CopyButton } from "./copy-button.tsx";
@@ -22,10 +23,10 @@ import { Select } from "./select.tsx";
 import type { SettingsSection } from "./settings.tsx";
 import { useTaskList } from "./task-list.ts";
 import { RunProfile } from "./ticket-profile.tsx";
-import { reportRecordView } from "./ticket-results-core.ts";
+import { replyRecordView } from "./ticket-results-core.ts";
 import { TicketStopDialog } from "./ticket-tasks.tsx";
 import { ErrorLine } from "./ui.tsx";
-import { workerDisplayName, workerOutcome, workerStopRequest } from "./worker-targets.ts";
+import { workerDisplayName, workerStopRequest } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
 type SessionProps = {
@@ -86,7 +87,7 @@ function Execution({
   const readRecord = useCallback(
     async (signal: AbortSignal) =>
       record &&
-      reportRecordView(
+      replyRecordView(
         record,
         await entries({ maxEntryId: record.entryId, order: "descending", limit: 61, signal }),
       ),
@@ -168,7 +169,6 @@ export function TicketSession(props: SessionProps) {
     back.current?.focus({ preventScroll: true });
   }, [inactive]);
   const worker = ticket.workers.find((item) => item.id === panel.workerId);
-  const outcome = worker && workerOutcome(ticket, worker);
   const canStop = worker ? workerStopRequest(ticket, worker) !== undefined : false;
   useEffect(() => {
     if (inactive || !canStop) return;
@@ -218,7 +218,7 @@ export function TicketSession(props: SessionProps) {
             options={ticket.workers.map((item) => ({
               value: item.id,
               label: workerDisplayName(item),
-              hint: t(workerOutcome(ticket, item).label),
+              hint: t(WORKER_STATUS_LABELS[item.status]),
             }))}
           />
         ) : (
@@ -263,10 +263,10 @@ export function TicketSession(props: SessionProps) {
       )}
       <div className="worker-site-meta">
         {worker && record && <span>{workerDisplayName(worker)}</span>}
-        {outcome && !record && (
+        {worker && !record && (
           <>
-            <span className="ticket-status" data-status={outcome.status}>
-              {t(outcome.label)}
+            <span className="ticket-status" data-status={worker.status}>
+              {t(WORKER_STATUS_LABELS[worker.status])}
             </span>
             <RunProfile worker={worker} />
           </>
@@ -279,7 +279,7 @@ export function TicketSession(props: SessionProps) {
         >
           {ticket.title}
         </button>
-        {!record && worker?.status === "running" && worker.progress && (
+        {!record && worker?.progress && isWorking(worker) && (
           <p title={worker.progress}>{worker.progress}</p>
         )}
       </div>

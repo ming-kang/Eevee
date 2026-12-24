@@ -219,16 +219,20 @@ test("a Worker that did not re-read the changed brief reports against its old sp
   assert.doesNotMatch(partialRead, /Use sample V2/);
   assert.equal(current.status, "open");
   assert.equal(current.specVersion, 2);
-  assert.equal(current.workers.at(-1)?.replySpecVersion, 2);
-  assert.equal((await p.tickets.result(ticketId, a.workerId)).specVersion, 1);
-  assert.equal((await p.tickets.result(ticketId, b.workerId)).specVersion, 2);
   assert.deepEqual(await p.questions.list(), []);
-  assert.equal((await p.tickets.result(ticketId, a.workerId)).outcome, "blocked");
-  assert.equal(current.workers[0]?.status, "blocked");
-  assert.equal(current.workers[0]?.replySpecVersion, 1);
-  assert.equal(current.workers[0]?.replySummary, "Missing sample.");
-  assert.equal(current.workers.at(-1)?.replySummary, "Verified with sample.");
-  assert.equal((await p.tickets.results(ticketId, { reportsOnly: true })).results.length, 0);
+  assert.deepEqual(
+    current.workers.map(({ id, status, reply }) => [
+      id,
+      status,
+      reply?.specVersion,
+      reply?.summary,
+      reply?.blocked,
+    ]),
+    [
+      [a.workerId, "replied", 1, "Missing sample.", true],
+      [b.workerId, "replied", 2, "Verified with sample.", undefined],
+    ],
+  );
   const old = notices.find((n) => n.includes("Missing sample.")) ?? "";
   assert.match(old, new RegExp(`\\[Worker blocked: ${a.workerId} on ${ticketId}\\]`));
   assert.match(old, new RegExp(`reply=${a.workerId}:\\d+`));
@@ -251,14 +255,12 @@ test("a Worker that did not re-read the changed brief reports against its old sp
   await assert.rejects(saveReport(p, ticketId, a.workerId), /Follow up with blocked Workers/);
   await saveReport(p, ticketId, b.workerId, "Sample V2 verified");
   const afterSave = await p.tickets.get(ticketId);
-  assert.equal(afterSave.workers[0]?.status, "blocked");
-  assert.equal(afterSave.workers.at(-1)?.status, "reported");
   assert.deepEqual(
-    (await p.tickets.results(ticketId, { reportsOnly: true })).results.map((row) => [
-      row.workerId,
-      row.description,
-    ]),
-    [[b.workerId, "Sample V2 verified"]],
+    afterSave.workers.map(({ status, reply }) => [status, reply?.description]),
+    [
+      ["replied", undefined],
+      ["reported", "Sample V2 verified"],
+    ],
   );
 });
 
