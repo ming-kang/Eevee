@@ -9,9 +9,6 @@ function fileOperation(name: unknown, path: unknown): FileOperation[] {
 
 export function recordedFileOps(details: unknown): readonly FileOperation[] {
   if (!isRecord(details)) return [];
-  if (Array.isArray(details.fileOps)) {
-    return details.fileOps.flatMap((op) => (isRecord(op) ? fileOperation(op.name, op.path) : []));
-  }
   if (!Array.isArray(details.calls)) return [];
   return details.calls.flatMap((call) =>
     isRecord(call) && call.status === "ok" && isRecord(call.subject)

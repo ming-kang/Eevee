@@ -869,16 +869,16 @@ test("a Worker brief without a Ticket id becomes a chip and keeps only the guida
 });
 
 test("user images: only complete blob URLs or inline data survive", () => {
-  const blobUrl = `/api/v2/projects/${projectA}/blobs/${"a".repeat(64)}`;
+  const blobUrl = `/api/projects/${projectA}/blobs/${"a".repeat(64)}`;
   const img = (x: Record<string, unknown>) => ({ type: "image", mimeType: "image/png", ...x });
   const [message] = reduce([
     e(1, [
       u([
-        img({ blobUrl: "/api/v2/projects/example/blobs/abc..." }),
+        img({ blobUrl: "/api/projects/example/blobs/abc..." }),
         img({ blobUrl }),
         img({ data: "aGVsbG8=" }),
         img({ blobUrl: "https://example.com/x.png" }),
-        img({ blobUrl: blobUrl.replace("/v2", "") }),
+        img({ blobUrl: blobUrl.replace("/blobs/", "/files/") }),
         img({ blobUrl: blobUrl.replace(projectA, "demo") }),
       ]),
     ]),
@@ -891,7 +891,7 @@ test("user images: only complete blob URLs or inline data survive", () => {
 });
 
 test("images a tool returns stay with its step", () => {
-  const blobUrl = `/api/v2/projects/${projectA}/blobs/${"b".repeat(64)}`;
+  const blobUrl = `/api/projects/${projectA}/blobs/${"b".repeat(64)}`;
   const items = reduce([
     e(1, [u0, a([c("shot", "read", { path: "shot.png" }), c("text", "read")])]),
     e(2, [

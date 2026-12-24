@@ -33,7 +33,6 @@ import {
   mergeRedactedHeaders,
   mergeRedactedRecord,
   modelCatalogUrl,
-  PROTOCOL_VERSION,
   PROVIDER_BASE_URL_ERRORS,
   ProjectId,
   parseAgentDocPayload,
@@ -282,8 +281,7 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
     fetch: async (input, init) => {
       const url = String(input);
       requests.push({ url, headers: new Headers(init?.headers) });
-      if (url.endsWith("/health"))
-        return Response.json({ ok: true, protocolVersion: PROTOCOL_VERSION, engineVersion: "1" });
+      if (url.endsWith("/health")) return Response.json({ ok: true, engineVersion: "1" });
       if (url.endsWith("/ready")) return Response.json(readiness);
       if (url.endsWith(`/projects/${project(2)}`)) return Response.json(notFound, { status: 404 });
       if (url.endsWith(`/projects/${project(3)}`))
@@ -427,7 +425,7 @@ test("model methods URL-encode slash model ids", async () => {
   await client.deleteProviderModel("custom", "vendor/model");
   await client.matchBuiltinModel("custom", "vendor/model");
   await client.testProviderModel("custom", "vendor/model");
-  const enc = "/api/v2/providers/custom/models/vendor%2Fmodel";
+  const enc = "/api/providers/custom/models/vendor%2Fmodel";
   assert.deepEqual(paths, [enc, enc, `${enc}/builtin-match`, `${enc}/test`]);
 });
 
@@ -447,10 +445,10 @@ test("MCP and skills requests use the selected scope and encode server names", a
   await client.skills().list();
   await client.skills(demo).putPolicy({ policy: null });
   assert.deepEqual(paths, [
-    "/api/v2/mcp/servers/srv%20a/logs",
-    `/api/v2/projects/${demo}/mcp/servers/srv%20a/logs`,
-    "/api/v2/skills",
-    `/api/v2/projects/${demo}/skills/policy`,
+    "/api/mcp/servers/srv%20a/logs",
+    `/api/projects/${demo}/mcp/servers/srv%20a/logs`,
+    "/api/skills",
+    `/api/projects/${demo}/skills/policy`,
   ]);
 });
 
@@ -686,8 +684,8 @@ test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles",
       const url = String(input);
       const method = init?.method ?? "GET";
       calls.push({ method, url, signal: init?.signal });
-      if (url.includes("/api/v2/config/export")) return Response.json(bundle);
-      if (method === "DELETE" && url.endsWith("/api/v2/providers/custom"))
+      if (url.includes("/api/config/export")) return Response.json(bundle);
+      if (method === "DELETE" && url.endsWith("/api/providers/custom"))
         return Response.json({ ok: true, affectedRoles });
       return Response.json({ code: "not_found", message: "Not found" }, { status: 404 });
     },
@@ -695,11 +693,11 @@ test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles",
   const ac1 = new AbortController();
   const ac2 = new AbortController();
   assert.deepEqual(await client.exportConfig(), bundle);
-  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/v2/config/export");
+  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/config/export");
   assert.deepEqual(await client.exportConfig({ includeSecrets: false }), bundle);
-  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/v2/config/export");
+  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/config/export");
   assert.deepEqual(await client.exportConfig({ includeSecrets: true }), bundle);
-  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/v2/config/export?includeSecrets=true");
+  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/config/export?includeSecrets=true");
   assert.deepEqual(await client.exportConfig(ac1.signal), bundle);
   assert.equal(calls.at(-1)?.signal, ac1.signal);
   assert.deepEqual(await client.exportConfig({ includeSecrets: true }, ac2.signal), bundle);

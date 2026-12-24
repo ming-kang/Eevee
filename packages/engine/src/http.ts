@@ -175,10 +175,6 @@ export async function startEngineHttpServer(
         rejectCrossOrigin();
         return;
       }
-      if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
-        sendRouteNotFound(res);
-        return;
-      }
       try {
         if (staticHandler !== undefined && (method === "GET" || method === "HEAD")) {
           if (await staticHandler.serve(req, res, url.pathname)) return;

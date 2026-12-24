@@ -39,7 +39,7 @@ test("listProjectTasks sends the Ticket scope in the project tasks query", async
   await client.listProjectTasks(projectId, { status: "active" });
 
   assert.deepEqual(requested, [
-    `http://engine.test/api/v2/projects/${projectId}/tasks?status=active&limit=5&ticketId=t-17`,
-    `http://engine.test/api/v2/projects/${projectId}/tasks?status=active`,
+    `http://engine.test/api/projects/${projectId}/tasks?status=active&limit=5&ticketId=t-17`,
+    `http://engine.test/api/projects/${projectId}/tasks?status=active`,
   ]);
 });

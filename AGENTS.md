@@ -1,5 +1,10 @@
 # Eevee Development Rules
 
+## Early Development
+
+- Eevee is in early development with no production users. Support only the data, API, and clients produced by the current code. Do not maintain backward compatibility, migrations, legacy readers, route aliases, or version bumps for earlier development builds.
+- After a breaking storage or protocol change, use a fresh `EEVEE_HOME` and fresh browser site data. Older development data is not migrated.
+
 ## Boundaries
 
 - Use the installed Pi packages; never vendor or copy them. Take Pi APIs from the types in `node_modules`; don't guess.

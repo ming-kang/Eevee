@@ -182,7 +182,7 @@ test("an import lists what it replaces, including what it would empty, and says 
 test("copied diagnostics name projects by id, not by title", () => {
   const report = diagnosticsReport(
     {
-      health: { ok: true, protocolVersion: 2, engineVersion: "1.2.3" },
+      health: { ok: true, engineVersion: "1.2.3" },
       system: {
         uptimeMs: 125_000,
         dataDir: "/data",
@@ -193,13 +193,8 @@ test("copied diagnostics name projects by id, not by title", () => {
     } as unknown as Diagnostics,
     "Browser/1",
   );
-  for (const line of [
-    "Eevee 1.2.3",
-    "Uptime: 2 min",
-    PROJECT,
-    "docs · failed · refused",
-    "started",
-  ])
+  assert.ok(report.startsWith("Eevee 1.2.3\n"));
+  for (const line of ["Uptime: 2 min", PROJECT, "docs · failed · refused", "started"])
     assert.ok(report.includes(line), line);
   assert.ok(!report.includes("Secret plan"));
 });

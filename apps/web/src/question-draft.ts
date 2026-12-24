@@ -86,9 +86,6 @@ function restoreDraft(value: unknown): QuestionDraft {
   const selections = Array.isArray(source.selections)
     ? source.selections.map((selection) => strings(selection))
     : [];
-  const notes = texts(source.notes);
-  const beforeOwn = !("own" in source);
-  const wasOwn = (index: number) => beforeOwn && !selections[index]?.length;
   return {
     collapsed: source.collapsed === true,
     questionIndex:
@@ -98,13 +95,11 @@ function restoreDraft(value: unknown): QuestionDraft {
         ? source.questionIndex
         : 0,
     selections,
-    own: beforeOwn ? notes.map((note, index) => (wasOwn(index) ? note : "")) : texts(source.own),
-    ownChosen: beforeOwn
-      ? notes.map((note, index) => wasOwn(index) && !!note)
-      : Array.isArray(source.ownChosen)
-        ? source.ownChosen.map((chosen) => chosen === true)
-        : [],
-    notes: notes.map((note, index) => (wasOwn(index) ? "" : note)),
+    own: texts(source.own),
+    ownChosen: Array.isArray(source.ownChosen)
+      ? source.ownChosen.map((chosen) => chosen === true)
+      : [],
+    notes: texts(source.notes),
   };
 }
 

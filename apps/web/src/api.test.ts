@@ -82,7 +82,7 @@ test("deleting a project aborts in-flight workspace requests and prevents queued
         ? Promise.resolve(new Response())
         : tree.promise,
   );
-  const path = `/api/v2/projects/${projectA}/files/tree`;
+  const path = `/api/projects/${projectA}/files/tree`;
   const request = workspaceFetch(path);
   const removing = deleteProject(projectA);
   tree.resolve(new Response(null, { status: 404 }));
@@ -93,10 +93,10 @@ test("deleting a project aborts in-flight workspace requests and prevents queued
   await removing;
   await assert.rejects(workspaceFetch(path), { name: "AbortError" });
   retireProject(projectB);
-  await assert.rejects(workspaceFetch(`/api/v2/projects/${projectB}/files/tree`), {
+  await assert.rejects(workspaceFetch(`/api/projects/${projectB}/files/tree`), {
     name: "AbortError",
   });
-  assert.equal((await workspaceFetch("/api/v2/projects/other/files/tree")).ok, true);
+  assert.equal((await workspaceFetch("/api/projects/other/files/tree")).ok, true);
   assert.equal(fetch.mock.callCount(), 3);
 });
 
@@ -118,5 +118,5 @@ test("manual compaction distinguishes a completed summary from a skipped request
     compacted: false,
     reason: "too_short",
   });
-  assert.equal(paths[1], `/api/v2/projects/${projectA}/router/compact`);
+  assert.equal(paths[1], `/api/projects/${projectA}/router/compact`);
 });

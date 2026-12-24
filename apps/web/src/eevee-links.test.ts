@@ -157,7 +157,7 @@ test("resolves workspace hints and fast image URLs across POSIX and Windows root
   const byIndex = parseEeveeRef("eevee:file/figs/ber.png?workspace=0");
   assert.ok(byIndex?.kind === "file");
   assert.deepEqual(directWorkspaceImage(projectA, workspaces, byIndex), {
-    url: `/api/v2/projects/${projectA}/files/raw?workspace=0&relPath=figs%2Fber.png`,
+    url: `/api/projects/${projectA}/files/raw?workspace=0&relPath=figs%2Fber.png`,
     ref: { ...byIndex, workspace: workspaces[0] },
   });
 
@@ -199,7 +199,7 @@ test("standalone and prose images share the Engine selection and pin the preview
     });
     assert.equal(
       resolved.url,
-      `/api/v2/projects/${projectA}/files/raw?workspace=${file.workspace}&relPath=${encodeURIComponent(file.path)}`,
+      `/api/projects/${projectA}/files/raw?workspace=${file.workspace}&relPath=${encodeURIComponent(file.path)}`,
     );
     assert.ok(
       renderMarkdown(`see ${image}`, "en", (url) =>
@@ -215,11 +215,11 @@ test("standalone and prose images share the Engine selection and pin the preview
   );
   assert.equal(
     directWorkspaceImage(projectA, workspaces, { ...ref, workspace: "docs" })?.url,
-    `/api/v2/projects/${projectA}/files/raw?workspace=1&relPath=docs%2Ffig.png`,
+    `/api/projects/${projectA}/files/raw?workspace=1&relPath=docs%2Ffig.png`,
   );
   assert.equal(
     directWorkspaceImage(projectA, ["/work/research"], ref)?.url,
-    `/api/v2/projects/${projectA}/files/raw?workspace=0&relPath=docs%2Ffig.png`,
+    `/api/projects/${projectA}/files/raw?workspace=0&relPath=docs%2Ffig.png`,
   );
 });
 
@@ -239,7 +239,7 @@ test("settled Router references keep their printed hint until the Engine resolve
     return { file: { path: "fig.png", workspace: 1 } };
   });
   assert.deepEqual(image, {
-    url: `/api/v2/projects/${projectA}/files/raw?workspace=1&relPath=fig.png`,
+    url: `/api/projects/${projectA}/files/raw?workspace=1&relPath=fig.png`,
     ref: { kind: "file", path: "fig.png", workspace: roots[1], start: 7 },
   });
 });
@@ -250,11 +250,11 @@ test("retainWorkspaceImages prevents loading flicker across streaming settle and
   const missing = "eevee:file/missing.png";
   const loading = "eevee:file/loading.png";
   const resolvedFig = {
-    url: `/api/v2/projects/${projectA}/files/raw?workspace=0&relPath=fig.png`,
+    url: `/api/projects/${projectA}/files/raw?workspace=0&relPath=fig.png`,
     ref: { kind: "file" as const, workspace: "/ws", path: "fig.png" },
   };
   const resolvedOther = {
-    url: `/api/v2/projects/${projectA}/files/raw?workspace=0&relPath=other.png`,
+    url: `/api/projects/${projectA}/files/raw?workspace=0&relPath=other.png`,
     ref: { kind: "file" as const, workspace: "/ws", path: "other.png" },
   };
   const prevSources = new Map([
@@ -309,7 +309,7 @@ test("retainWorkspaceImages prevents loading flicker across streaming settle and
   assert.equal(backToStreaming.get(fig), null);
 
   const freshFig = {
-    url: `/api/v2/projects/${projectA}/files/raw?workspace=1&relPath=fig.png`,
+    url: `/api/projects/${projectA}/files/raw?workspace=1&relPath=fig.png`,
     ref: { kind: "file" as const, workspace: "/ws2", path: "fig.png" },
   };
   const keptFresh = retainWorkspaceImages(

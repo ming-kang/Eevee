@@ -138,7 +138,7 @@ export const TicketDoc = defineDocFamily<{ ticket?: StoredTicket }, null>({
 
 export const TicketIndexDoc = defineDoc<TicketIndexState>({
   kind: "eevee.ticket-index",
-  version: 4,
+  version: 1,
   scope: "session",
   initial: () => ({ openIds: [], closedIds: [], blockedCount: 0, lastTicket: 0 }),
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 100,

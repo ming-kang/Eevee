@@ -40,7 +40,7 @@ export function diagnosticsReport({ system, health, mcp }: Diagnostics, browser:
     [name, status, error].filter(Boolean).join(" · "),
   );
   return [
-    `Eevee ${health.engineVersion} (protocol ${health.protocolVersion})`,
+    `Eevee ${health.engineVersion}`,
     `Browser: ${browser}`,
     `Uptime: ${Math.floor(system.uptimeMs / 60_000)} min`,
     `Data directory: ${system.dataDir}`,

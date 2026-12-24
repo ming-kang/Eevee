@@ -114,9 +114,9 @@ test("invalid or unavailable storage falls back without losing valid fields", ()
     collapsed: true,
     questionIndex: 2,
     selections: [["Keep"], [], []],
-    own: ["", "Typed instead", ""],
-    ownChosen: [false, true, false],
-    notes: ["Note", "", ""],
+    own: [],
+    ownChosen: [],
+    notes: ["Note", "Typed instead", ""],
   });
   store.setItem(key, "not json");
   assert.deepEqual(readQuestionDraft(projectA, QuestionId.from(1), store), emptyQuestionDraft());

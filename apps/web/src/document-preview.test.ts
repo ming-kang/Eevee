@@ -89,8 +89,8 @@ test("previewKind maps MIME types; HTML sandbox never forwards the referrer", ()
 test("workspace URLs encode segments and image resolution stays inside the workspace", () => {
   const file = { workspace: 2, path: "docs/A+B #1.md" };
   const url = new URL(workspaceUrl(projectA, file), "http://localhost");
-  assert.equal(url.pathname, `/api/v2/projects/${projectA}/files/raw`);
-  const root = `/api/v2/projects/${projectA}/files/serve/2/`;
+  assert.equal(url.pathname, `/api/projects/${projectA}/files/raw`);
+  const root = `/api/projects/${projectA}/files/serve/2/`;
   assert.equal(workspaceServeUrl(projectA, file), `${root}docs/A%2BB%20%231.md`);
   assert.equal(workspaceImageUrl(projectA, file, "../assets/a.jpg"), `${root}assets/a.jpg`);
   for (const p of [

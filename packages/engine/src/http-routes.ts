@@ -23,7 +23,6 @@ import {
   type McpStateResponse,
   ModelProfilesDocumentSchema,
   OpenWorkspaceFileRequestSchema,
-  PROTOCOL_VERSION,
   ProbeProviderRequestSchema,
   type ProjectHistoryPage,
   type ProjectId,
@@ -228,7 +227,6 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
     route("GET", "/health", ({ res }) => {
       sendJson(res, 200, {
         ok: true,
-        protocolVersion: PROTOCOL_VERSION,
         engineVersion: ENGINE_VERSION,
         pid: process.pid,
       });

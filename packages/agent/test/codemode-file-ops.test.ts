@@ -90,24 +90,3 @@ test("codemode keeps file operations isolated per outer call", async () => {
     await th.cleanup();
   }
 });
-
-test("recordedFileOps still reads file operations stored before Pi 1.11", () => {
-  assert.deepEqual(recordedFileOps(undefined), []);
-  assert.deepEqual(recordedFileOps({ calls: [] }), []);
-  assert.deepEqual(
-    recordedFileOps({
-      fileOps: [
-        { name: "read", path: "a.txt", content: "not retained" },
-        { name: "bash", path: "b.txt" },
-        { name: "write", path: "" },
-        { name: "edit", path: 3 },
-        null,
-        { name: "write", path: "c.txt" },
-      ],
-    }),
-    [
-      { name: "read", path: "a.txt" },
-      { name: "write", path: "c.txt" },
-    ],
-  );
-});

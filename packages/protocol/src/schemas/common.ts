@@ -24,8 +24,7 @@ import { ProjectId } from "../ids.ts";
 
 export * from "../ids.ts";
 
-export const PROTOCOL_VERSION = 2;
-export const API_PREFIX = `/api/v${PROTOCOL_VERSION}` as const;
+export const API_PREFIX = "/api" as const;
 
 export const AGENT_ROLES = ["router", "worker"] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
@@ -194,7 +193,6 @@ export type RunFailureSummary = Static<typeof RunFailureSummarySchema>;
 
 export const HealthResponseSchema = obj({
   ok: lit(true),
-  protocolVersion: lit(PROTOCOL_VERSION),
   engineVersion: str({ minLength: 1 }),
   pid: opt(int({ minimum: 1 })),
 });
