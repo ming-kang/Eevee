@@ -546,6 +546,47 @@ test("a mismatched snapshot uses just the selected history and keeps the same ch
   assert.match(entryText(summary), /<ticket>Keep the scope<\/ticket>\s+Recorded earlier work\./);
 });
 
+test("a handoff wrapped in its own tags keeps the summary and drops only the carried blocks", () => {
+  const { summary } = checkpointSummary(
+    '<handoff source="eevee">\n<ticket>Restated scope</ticket>\n\n## Goal\nShip it.\n</handoff>',
+    extractFileOps([]),
+    ["<ticket>Keep the scope</ticket>"],
+  );
+  assert.equal(
+    summary,
+    '<handoff source="eevee">\n<ticket>Keep the scope</ticket>\n\n## Goal\nShip it.\n</handoff>',
+  );
+});
+
+test("a handoff that only restates carried blocks is written again from the older range", async (t) => {
+  const events: CachedCompactionEvent[] = [];
+  const th = await compactionHarness(
+    events,
+    {},
+    { checkpoint: async () => ({ blocks: ["<ticket>Keep the scope</ticket>"] }) },
+  );
+  t.after(() => th.cleanup());
+  const conversation = await th.createConversation();
+  await runTurn(th, conversation, [fauxAssistantMessage("Investigated.")], "Original intent");
+  await runTurn(
+    th,
+    conversation,
+    [fauxAssistantMessage("Retained work. ".repeat(20))],
+    "Second turn",
+  );
+  th.faux.setResponses([
+    fauxAssistantMessage("<handoff>\n<ticket>Keep the scope</ticket>\n</handoff>"),
+    fauxAssistantMessage("## Goal\nRecovered."),
+  ]);
+  const task = await conversation.compact(undefined, BACKGROUND_CONTEXT);
+  await th.harness.waitForTask(task, BACKGROUND_CONTEXT);
+  await conversation.waitForIdle(BACKGROUND_CONTEXT);
+  const [summary] = await compactionEntries(conversation);
+  assert.ok(summary);
+  assert.match(entryText(summary), /<ticket>Keep the scope<\/ticket>\s+## Goal\nRecovered\./);
+  assert.equal(events.length, 1);
+});
+
 test("automatic threshold compaction uses cached compaction hook", async () => {
   const events: CachedCompactionEvent[] = [];
   const calls: CapturedCall[] = [];

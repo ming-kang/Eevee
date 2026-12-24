@@ -127,7 +127,7 @@ Carry forward still-relevant constraints and corrections from earlier handoffs.$
 
 ${outline}
 
-Return only the handoff. Keep it concise and omit empty sections.${focus}`;
+Return only these sections as plain Markdown, starting with the first heading. Keep them concise and omit empty ones.${focus}`;
 }
 
 function addFileOp(fileOps: FileOperations, toolName: string, path: unknown): void {
@@ -230,21 +230,25 @@ function withoutBlocks(text: string, tags: readonly string[]): string {
   );
 }
 
+export function handoffBody(text: string, blocks: readonly string[] = []): string {
+  const tags = [
+    "read-files",
+    "modified-files",
+    ...blocks.flatMap((block) => blockTag(block) ?? []),
+  ];
+  const own = withoutBlocks(text, tags);
+  const wrapped = own.replace(/<\/?handoff(?:\s[^>]*)?>/g, "");
+  return withoutBlocks(own, ["handoff"]).trim() || wrapped.trim();
+}
+
 export function checkpointSummary(
   text: string,
   fileOps: FileOperations,
   blocks: readonly string[] = [],
 ): { summary: string; readFiles: string[]; modifiedFiles: string[] } {
   const { readFiles, modifiedFiles } = computeFileLists(fileOps);
-  const tags = [
-    "handoff",
-    "read-files",
-    "modified-files",
-    ...blocks.flatMap((block) => blockTag(block) ?? []),
-  ];
-  const body = withoutBlocks(text, tags).trim();
   const operations = formatFileOperations(readFiles, modifiedFiles);
-  const content = [...blocks, body, operations].filter(Boolean).join("\n\n");
+  const content = [...blocks, handoffBody(text, blocks), operations].filter(Boolean).join("\n\n");
   const summary = `<handoff source="eevee">\n${content}\n</handoff>`;
   return { summary, readFiles, modifiedFiles };
 }

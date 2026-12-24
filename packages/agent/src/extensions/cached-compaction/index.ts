@@ -33,6 +33,7 @@ import {
   blockTag,
   checkpointSummary,
   extractFileOps,
+  handoffBody,
   type KeptStart,
   keptStart,
   summaryInstruction,
@@ -188,8 +189,8 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
         response.content.some((block) => block.type === "toolCall")
       )
         return;
-      const text = contentText(response.content).trim();
-      if (text) return { text, usage: response.usage };
+      const text = contentText(response.content);
+      if (handoffBody(text, blocks)) return { text, usage: response.usage };
     };
 
     let result = prefix && (await summarize(prefix.messages, prefix.kept));
