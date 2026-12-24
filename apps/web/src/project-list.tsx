@@ -17,19 +17,19 @@ export function ProjectBadges({ summary }: { summary: ProjectActivity[string] | 
   const { t } = useI18n();
   const running = summary?.runningTicketCount ?? 0;
   const pending = summary?.pendingQuestionCount ?? 0;
-  const stuck = summary?.stuckTicketCount ?? 0;
+  const blocked = summary?.blockedTicketCount ?? 0;
   const unread = hasUnreadReply(summary, useReplyReads());
   const notes: string[] = [];
   if (pending) notes.push(t("{count} pending questions", { count: pending }));
-  if (stuck) notes.push(t("{count} tickets failed or blocked", { count: stuck }));
+  if (blocked) notes.push(t("{count} tickets blocked", { count: blocked }));
   if (unread) notes.push(t("New reply"));
   if (running) notes.push(t("{count} tickets running", { count: running }));
   if (!notes.length) return null;
   return (
     <span className="project-badges" title={notes.join("\n")}>
-      {pending + stuck > 0 ? (
-        <span className={pending ? "project-pending" : "project-stuck"} aria-hidden="true">
-          {pending + stuck}
+      {pending + blocked > 0 ? (
+        <span className={pending ? "project-pending" : "project-blocked"} aria-hidden="true">
+          {pending + blocked}
         </span>
       ) : unread ? (
         <span className="unread-dot" aria-hidden="true" />

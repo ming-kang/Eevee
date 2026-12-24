@@ -168,7 +168,7 @@ test("Ticket selections identify the exact Ticket even when the titles coincide"
     [2, 8].map((n) => ({
       id: TicketId.from(n),
       title: "Plan",
-      status: "draft" as const,
+      status: "open" as const,
     })),
     [],
   );
@@ -194,9 +194,9 @@ test("mentions rank Tickets, keep the Engine's file matches, and offer closed Ti
     "RoAd",
     [
       { id: TicketId.from(1), title: "Road", status: "done" },
-      { id: TicketId.from(2), title: "Roadmap review", status: "review" },
+      { id: TicketId.from(2), title: "Roadmap review", status: "blocked" },
       { id: TicketId.from(3), title: "Road trip", status: "stopped" },
-      { id: TicketId.from(4), title: "Road", status: "draft" },
+      { id: TicketId.from(4), title: "Road", status: "open" },
     ],
     [file("draft.txt", "roadmap"), file("render-old-attempts.ts", "src")],
   );

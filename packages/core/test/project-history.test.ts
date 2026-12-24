@@ -28,7 +28,7 @@ test("recent closed rows page backwards while open work and pending questions st
     totalTickets: 71,
     openTickets: 1,
     runningTickets: 1,
-    stuckTickets: 0,
+    blockedTickets: 0,
     pendingQuestions: 10,
     totalQuestions: 70,
   });
@@ -79,7 +79,7 @@ test("hundreds of open Tickets all stay in the snapshot, with the largest summar
     assert.ok(Buffer.byteLength(JSON.stringify(state)) <= 2 * 1024 * 1024);
     const cut = state.tickets.filter((row) => row.partial);
     assert.ok(cut.length > 0 && cut.length < 300);
-    assert.ok(cut.every((row) => row.title && row.preview && row.status === "draft"));
+    assert.ok(cut.every((row) => row.title && row.preview && row.status === "open"));
   }
 });
 

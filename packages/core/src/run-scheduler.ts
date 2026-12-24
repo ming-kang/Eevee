@@ -5,7 +5,7 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { specChangedNote, type TicketId, WorkerId } from "@eevee/protocol";
+import { hasActiveRun, specChangedNote, type TicketId, WorkerId } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
 import {
   DATE_ANCHOR_ENTRY_KIND,
@@ -18,8 +18,8 @@ import {
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
 import { WorkerReply, workerBriefInTx } from "./ticket-ops.ts";
-import { activeTickets, recordTicketActivity, recordTicketRevision } from "./ticket-store.ts";
-import { hasActiveRun, syncTicketActivity, workerConversationId } from "./ticket-workers.ts";
+import { activeTickets, recordTicketActivity } from "./ticket-store.ts";
+import { workerConversationId } from "./ticket-workers.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
 import { admitWorkerInputs, formatWorkerInitialContext, workerInput } from "./worker-input.ts";
 import { finishWorkerRunInTx } from "./worker-report.ts";
@@ -73,13 +73,8 @@ export class RunScheduler extends DocumentPass {
     const runs: ScheduledRun[] = [];
     for (const ticket of tickets) {
       if (this.pass.closed) return;
-      if (ticket.status !== "running" && ticket.status !== "stopping") continue;
-      if (
-        ticket.status === "stopping" &&
-        ticket.wholeStopRequested &&
-        !ticket.workers.some(hasActiveRun)
-      ) {
-        await this.#finishWholeStop(ticket);
+      if (ticket.status === "stopped" && !ticket.workers.some(hasActiveRun)) {
+        await this.#stopTicketTasks(ticket);
         continue;
       }
       for (const worker of ticket.workers) {
@@ -124,24 +119,12 @@ export class RunScheduler extends DocumentPass {
     }
   }
 
-  async #finishWholeStop(snapshot: StoredTicket): Promise<void> {
+  async #stopTicketTasks({ workers }: StoredTicket): Promise<void> {
     await Promise.all(
-      snapshot.workers
-        .filter((w) => w.activeTasks)
-        .map((w) => this.#stopTasks(workerConversationId(w.id))),
+      workers
+        .filter((worker) => worker.activeTasks)
+        .map((worker) => this.#stopTasks(workerConversationId(worker.id))),
     );
-    await this.harness.commit(async (tx) => {
-      const { ticket } = await tx.doc(TicketDoc, snapshot.id, null);
-      if (
-        !ticket?.wholeStopRequested ||
-        ticket.status !== "stopping" ||
-        ticket.activeTasks ||
-        ticket.workers.some(hasActiveRun)
-      )
-        return;
-      const changes = await syncTicketActivity(tx, ticket);
-      await recordTicketRevision(tx, ticket, changes);
-    }, this.context);
   }
 
   async #noticeQueued(run: ScheduledRun, position: number): Promise<void> {

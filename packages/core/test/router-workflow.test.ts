@@ -3,7 +3,13 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { annotationBlock, splitAnnotations, TicketId, WorkerId } from "@eevee/protocol";
+import {
+  annotationBlock,
+  splitAnnotations,
+  TicketId,
+  ticketActivity,
+  WorkerId,
+} from "@eevee/protocol";
 import {
   conversationEntries,
   fauxResponses,
@@ -34,7 +40,7 @@ test("a user can correct an ongoing check and resume it after restart through th
           errors.push(text);
           return reply("Tool failed.");
         }
-        if (text.startsWith("Created draft ")) {
+        if (text.startsWith("Created t-")) {
           ticketId = TicketId.parse(/t-\d+/.exec(text)?.[0]);
           return tool("worker", {
             action: "start",
@@ -46,7 +52,7 @@ test("a user can correct an ongoing check and resume it after restart through th
         }
         if (text.startsWith("Started Worker"))
           workerId = WorkerId.parse(/Started Worker (w-\d+)/.exec(text)?.[1]);
-        if (text.startsWith("Updated t-") && text.includes("[running]"))
+        if (text.startsWith("Updated t-") && text.includes("[open, running]"))
           return tool("worker", {
             action: "send",
             workerId,
@@ -73,7 +79,7 @@ test("a user can correct an ongoing check and resume it after restart through th
             action: "reopen",
             ticketId,
           });
-        if (text.startsWith("Updated t-") && text.includes("[draft]"))
+        if (text.startsWith("Updated t-") && text.includes("[open]"))
           return tool("worker", {
             action: "start",
             profile: "Balanced",
@@ -161,7 +167,7 @@ test("a user can correct an ongoing check and resume it after restart through th
   await waitFor(() => isProjectQuiet(resumed), "recheck on a fresh Worker");
   assert.deepEqual(errors, []);
   const second = await resumed.tickets.get(ticketId);
-  assert.equal(second.status, "review");
+  assert.equal(ticketActivity(second), "replied");
   assert.equal(second.acceptance, undefined);
   assert.equal(second.workers.length, 2);
   assert.notEqual(second.workers[0]?.id, second.workers[1]?.id);

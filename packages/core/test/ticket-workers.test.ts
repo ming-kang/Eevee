@@ -259,12 +259,12 @@ test("new Worker titles and history are validated, bound in receipts and preserv
   const { events } = await tickets.events(id);
   const started = events.find(
     (event) =>
-      event.type === "ticket.status" &&
+      event.type === "run.assigned" &&
       event.dispatchNo === sent.dispatchNo &&
       event.workerId === sent.workerId,
   );
-  assert.ok(started?.type === "ticket.status");
-  assert.equal(started.data.workerTitle, "Focused audit");
+  assert.ok(started?.type === "run.assigned");
+  assert.equal(started.data.title, "Focused audit");
   await waitFor(() => isProjectQuiet(f.project), "focused audit");
   await saveReport(project, id, sent.workerId);
   const replay = await routerSendTicket(

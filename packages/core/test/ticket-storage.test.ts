@@ -40,8 +40,8 @@ test("queued activity leaves the revision valid and stopping two Workers records
     before.filter((event) => event.rev !== undefined).map((event) => [event.type, event.rev]),
     [
       ["ticket.created", 1],
-      ["ticket.status", 2],
-      ["ticket.status", 3],
+      ["run.assigned", 2],
+      ["run.assigned", 3],
     ],
   );
   const queued = before.filter((event) => event.type === "run.queued");

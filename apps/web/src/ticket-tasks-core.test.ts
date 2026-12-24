@@ -43,7 +43,7 @@ function ticket(workers: TicketWorker[], revision = 7): Ticket {
     body: "",
     todos: [],
     specVersion: 1,
-    status: workers.some((item) => item.status === "running") ? "running" : "review",
+    status: "open",
     workers,
     activeTasks: 0,
     failedTasks: 0,
@@ -201,7 +201,7 @@ test("confirmation detects executor, run, ownership, and task lifecycle drift", 
   };
   const alreadyStopping = {
     ...serviceOnly,
-    ticket: { ...serviceOnly.ticket, status: "stopping" as const, revision: 8 },
+    ticket: { ...serviceOnly.ticket, status: "stopped" as const, revision: 8 },
   };
   assert.equal(stopImpactChanged(serviceOnly, alreadyStopping), true);
 });

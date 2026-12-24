@@ -19,7 +19,7 @@ import {
   type WorkerId,
 } from "@eevee/protocol";
 import type { ProjectEventsStreamEvent, TaskOwner } from "@eevee/protocol/client";
-import { TICKET_STATUS_LABELS } from "./board.ts";
+import { TICKET_STATE_LABELS } from "./board.ts";
 import type { Translate } from "./i18n-core.ts";
 import { failureTitle } from "./run-feedback.ts";
 import { type ReportTranscript, reportTranscript } from "./ticket-results-core.ts";
@@ -102,7 +102,12 @@ export function timelineItemTarget(item: TimelineItem): TimelineTarget | undefin
   if (item.kind === "event" && item.event.type === "run.ended" && item.event.workerId) {
     return reportTranscript({ workerId: item.event.workerId, entryRef: item.event.data.replyRef });
   }
-  if (item.kind === "event" && item.event.type === "run.steered") {
+  if (
+    item.kind === "event" &&
+    (item.event.type === "run.assigned" ||
+      item.event.type === "run.steered" ||
+      item.event.type === "run.stopping")
+  ) {
     return item.event.workerId === undefined
       ? undefined
       : { kind: "run", workerId: item.event.workerId };
@@ -122,10 +127,7 @@ export function timelineItemTone(item: TimelineItem): "failed" | "blocked" | und
     if (event.data.outcome === "failed") return "failed";
     if (event.data.outcome === "blocked") return "blocked";
   }
-  if (event.type === "ticket.status") {
-    if (event.data.to === "failed") return "failed";
-    if (event.data.to === "blocked") return "blocked";
-  }
+  if (event.type === "ticket.status" && event.data.to === "blocked") return "blocked";
   return undefined;
 }
 
@@ -137,7 +139,6 @@ export function buildTimeline(events: readonly EeveeEvent[]): TimelineRun[] {
   >();
   const tasks = new Map<string, number>();
   for (const event of sorted) {
-    if (event.type === "ticket.status" && event.data.from === event.data.to) continue;
     if (event.type === "progress.set" && !event.data.text) continue;
     const key = event.workerId ?? "ticket";
     let group = runs.get(key);
@@ -206,15 +207,19 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
       return t("Ticket created");
     case "ticket.edited":
       return t("Ticket edited");
-    case "ticket.status":
-      return t("{from} → {to}", {
-        from: t(TICKET_STATUS_LABELS[event.data.from]),
-        to: t(TICKET_STATUS_LABELS[event.data.to]),
-      });
+    case "ticket.status": {
+      const { from, to, reason } = event.data;
+      if (to === "open") return t(from === "blocked" ? "No longer blocked" : "Reopened ticket");
+      return reason ? t("Blocked: {reason}", { reason }) : t(TICKET_STATE_LABELS[to]);
+    }
     case "ticket.seen":
       return t("Failures seen");
     case "ticket.deleted":
       return t("Ticket deleted");
+    case "run.assigned":
+      return t("Assigned: {title}", { title: event.data.title });
+    case "run.stopping":
+      return t(event.data.by === "user" ? "You asked it to stop" : "Router asked it to stop");
     case "run.queued":
       return t("Queued at position {position}", { position: event.data.position });
     case "run.started":
@@ -494,6 +499,7 @@ export function mergeTicketDetail(summary: TicketSummary, detail: Ticket): Ticke
     title: partial ? detail.title : summary.title,
     specVersion: Math.max(summary.specVersion, detail.specVersion),
     status: summary.status,
+    blockedReason: summary.blockedReason,
     aside: summary.aside,
     acceptance,
     profile: partial ? detail.profile : summary.profile,

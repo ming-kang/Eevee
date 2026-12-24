@@ -1,6 +1,6 @@
 import type { ProjectId, ProjectSummary, TicketId, TicketSummary } from "@eevee/protocol";
 import { api } from "./api.ts";
-import { type BoardSelection, idlePhase } from "./board.ts";
+import { type BoardSelection, ticketState } from "./board.ts";
 import { TicketStateIcon } from "./board-shared.tsx";
 import { copyConversation } from "./copy-conversation.ts";
 import {
@@ -17,21 +17,14 @@ import type { SettingsSection } from "./settings.tsx";
 export const ticketCommand =
   (t: Translate, waiting: ReadonlySet<TicketId>, open: (selection: BoardSelection) => void) =>
   (ticket: TicketSummary): Command => {
-    const { id, title, status } = ticket;
+    const { id, title } = ticket;
     return {
       id: `ticket:${id}`,
       ticketId: id,
       group: t("Tickets"),
       label: title,
       detail: id,
-      icon: (
-        <TicketStateIcon
-          status={status}
-          waitingForUser={waiting.has(id)}
-          phase={idlePhase(ticket)}
-          spoken
-        />
-      ),
+      icon: <TicketStateIcon state={ticketState(ticket, waiting.has(id))} spoken />,
       run: () => open({ id }),
     };
   };

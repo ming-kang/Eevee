@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Ticket, TicketId, WorkerId } from "@eevee/protocol";
-import { activeBoardWork, idlePhase, workerProgressSummary } from "./board.ts";
+import { TicketId, type TicketSummary, WorkerId } from "@eevee/protocol";
+import { activeBoardWork, ticketState, workerProgressSummary } from "./board.ts";
 import {
   type BoardOrder,
   clearBoardOrder,
@@ -17,15 +17,13 @@ import { projectA, projectB } from "./test-projects.ts";
 const ticket = (
   id: number,
   updatedAt: number,
-  status: Ticket["status"] = "draft",
+  status: TicketSummary["status"] = "open",
   createdAt = updatedAt,
-): Ticket => ({
+): TicketSummary => ({
   id: TicketId.from(id),
   title: `Ticket ${id}`,
-  body: "",
   todos: [],
   status,
-  workers: [],
   specVersion: 1,
   activeTasks: 0,
   failedTasks: 0,
@@ -35,7 +33,7 @@ const ticket = (
 });
 
 const ids = (...serials: number[]) => serials.map((serial) => TicketId.from(serial));
-const placedIds = (tickets: readonly Ticket[], order: BoardOrder) =>
+const placedIds = (tickets: readonly TicketSummary[], order: BoardOrder) =>
   sortByPlacement(tickets, order).map(({ id }) => id);
 
 test("activity never reorders tickets the user placed", () => {
@@ -131,25 +129,35 @@ test("order persists per project and prunes removed tickets", () => {
   assert.deepEqual(loadBoardOrder(projectA, storage), { order: [], pinned: [] });
 });
 
-test("a running ticket is idle only while none of its Workers is executing", () => {
+test("a running ticket shows a queue or wait only while none of its Workers is executing", () => {
   const worker = (serial: number, phase?: "queued" | "waiting") => ({
     workerId: WorkerId.from(serial),
     dispatchNo: serial,
     title: "Work",
     ...(phase && { phase }),
   });
-  const phaseOf = (...workerProgress: ReturnType<typeof worker>[]) =>
-    idlePhase({ ...ticket(1, 1, "running"), workerProgress });
-  assert.equal(phaseOf(worker(1, "queued")), "queued");
-  assert.equal(phaseOf(worker(1, "queued"), worker(2, "waiting")), "waiting");
-  assert.equal(phaseOf(worker(1, "queued"), worker(2)), undefined);
-  assert.equal(phaseOf(), undefined);
-  assert.equal(idlePhase(ticket(1, 1, "running")), undefined);
+  const running = { ...ticket(1, 1), activity: "running" as const };
+  const stateOf = (...workerProgress: ReturnType<typeof worker>[]) =>
+    ticketState({ ...running, workerProgress });
+  assert.equal(stateOf(worker(1, "queued")), "queued");
+  assert.equal(stateOf(worker(1, "queued"), worker(2, "waiting")), "waiting");
+  assert.equal(stateOf(worker(1, "queued"), worker(2)), "running");
+  assert.equal(stateOf(), "running");
+  assert.equal(ticketState(running), "running");
+  assert.equal(ticketState(running, true), "question");
+});
+
+test("a stopped ticket shows its Workers stopping until they end", () => {
+  const stopped = ticket(1, 1, "stopped");
+  assert.equal(ticketState({ ...stopped, activity: "stopping" }), "stopping");
+  assert.equal(ticketState(stopped), "stopped");
+  assert.equal(ticketState(ticket(1, 1)), "open");
 });
 
 test("active board work counts what the Board lists in progress and leads with what is running", () => {
   const running = {
-    ...ticket(5, 3, "running"),
+    ...ticket(5, 3),
+    activity: "running" as const,
     title: "Run",
     workerProgress: [
       { workerId: WorkerId.from(12), dispatchNo: 1, title: "Input", progress: "Working" },
@@ -157,17 +165,23 @@ test("active board work counts what the Board lists in progress and leads with w
     ],
   };
   const stopping = {
-    ...ticket(6, 2, "stopping"),
+    ...ticket(6, 2),
+    activity: "stopping" as const,
     title: "Stop",
     workerProgress: [{ workerId: WorkerId.from(26), dispatchNo: 1, title: "Narrow screens" }],
   };
-  const review = { ...ticket(7, 9, "review"), title: "Review" };
-  assert.deepEqual(activeBoardWork([stopping, running, review], new Set()), {
-    count: 3,
-    selection: { id: running.id },
-    title: "Run",
-    progress: "Working",
-  });
+  const review = { ...ticket(7, 9), activity: "replied" as const, title: "Review" };
+  const blocked = { ...ticket(8, 9, "blocked"), activity: "replied" as const };
+  const stopped = { ...ticket(9, 9, "stopped"), activity: "stopping" as const };
+  assert.deepEqual(
+    activeBoardWork([stopping, running, review, blocked, stopped, ticket(10, 9)], new Set()),
+    {
+      count: 3,
+      selection: { id: running.id },
+      title: "Run",
+      progress: "Working",
+    },
+  );
   assert.equal(activeBoardWork([review], new Set())?.title, "Review");
   assert.equal(activeBoardWork([review], new Set([review.id])), undefined);
   assert.equal(activeBoardWork([], new Set()), undefined);

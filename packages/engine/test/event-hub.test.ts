@@ -18,7 +18,7 @@ function makeState(
       totalTickets: 0,
       pendingQuestions: 0,
       totalQuestions: 0,
-      stuckTickets: 0,
+      blockedTickets: 0,
       openTickets: 0,
     },
     tickets: [],

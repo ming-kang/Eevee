@@ -22,7 +22,8 @@ Use only ids and paths you have seen. Eevee looks up the object; if it no longer
 
 - `state`: `ready`, `loading`, or `missing`. The other fields always exist; until `ready`, `title` is the id, `status` is `unknown`, and the rest are empty.
 - `title`: string
-- `status`: `draft`, `running`, `stopping`, `review`, `blocked`, `failed`, `stopped`, or `done`
+- `status`: `open`, `blocked`, `stopped`, or `done`, as set by you or the user; `blockedReason` says why it is blocked
+- `activity`: what its Workers are doing: `running`, `stopping`, `replied`, `reported` (saved, not yet accepted), `failed`, or empty
 - `waitingForUser`: true when a question waits for the user
 - `todos`: array of `{ text, done }`; `doneCount` is how many are done
 - `workers`: active Workers as `{ id, title, phase, progress }`

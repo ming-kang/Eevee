@@ -1,10 +1,12 @@
-import { TicketId, type TicketSummary } from "@eevee/protocol";
+import { type TicketActivity, TicketId, type TicketSummary } from "@eevee/protocol";
 
 export type TicketView = {
   readonly state: "ready" | "loading" | "missing";
   readonly id: string;
   readonly title: string;
   readonly status: TicketSummary["status"] | "unknown";
+  readonly blockedReason: string;
+  readonly activity: TicketActivity | "";
   readonly waitingForUser: boolean;
   readonly todos: readonly { readonly text: string; readonly done: boolean }[];
   readonly doneCount: number;
@@ -30,6 +32,8 @@ const absent = (id: string, state: "loading" | "missing"): TicketView => ({
   id,
   title: id,
   status: "unknown",
+  blockedReason: "",
+  activity: "",
   waitingForUser: false,
   todos: [],
   doneCount: 0,
@@ -42,6 +46,8 @@ const ready = (ticket: TicketSummary, waitingForUser: boolean): TicketView => ({
   id: ticket.id,
   title: ticket.title,
   status: ticket.status,
+  blockedReason: ticket.blockedReason ?? "",
+  activity: ticket.activity ?? "",
   waitingForUser,
   todos: ticket.todos.map(({ text, done }) => ({ text, done })),
   doneCount: ticket.todos.filter(({ done }) => done).length,

@@ -19,7 +19,7 @@ import { AgentDoc, UsageDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AuthStorage } from "@eevee/agent/models";
 import type { ConfigBundle, NetworkProxy } from "@eevee/protocol";
-import { API_PREFIX, type ProjectId } from "@eevee/protocol";
+import { API_PREFIX, type ProjectId, ticketActivity } from "@eevee/protocol";
 import type { LoginStreamEvent } from "@eevee/protocol/client";
 import { Engine } from "../src/engine.ts";
 import { engineKnobs, KV_SETTINGS } from "../src/engine-config.ts";
@@ -624,7 +624,7 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
         "live summary update for p1 running Ticket",
       );
       await waitFor(
-        async () => (await client.getTicket(p1, ticket.id)).ticket.status === "review",
+        async () => ticketActivity((await client.getTicket(p1, ticket.id)).ticket) === "replied",
         "Ticket reached review",
       );
       await client.deleteProject(p2);

@@ -1,7 +1,9 @@
 import type { Tx } from "@earendil-works/pi-durable";
 import {
-  currentWorkers,
+  awaitingFeedback,
+  failedWorkers,
   formatEeveeRef,
+  hasActiveRun,
   isClosedTicket,
   reportSpecLabel,
   type Ticket,
@@ -10,6 +12,7 @@ import {
   type TicketId,
   type TicketResult,
   type TicketWorker,
+  ticketActivity,
   type WorkerId,
 } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
@@ -18,7 +21,7 @@ import { singleLine } from "./extensions/tool-result.ts";
 import { pendingQuestionsInTx, questionSubject } from "./question-ops.ts";
 import { formatReportIndex, formatTicketBody } from "./ticket-ops.ts";
 import { reportIndexInTx, TicketResultsDoc, ticketResultInTx } from "./ticket-results.ts";
-import { awaitingFeedback, hasActiveRun, workerConversationId } from "./ticket-workers.ts";
+import { workerConversationId } from "./ticket-workers.ts";
 import { formatEditedPaths } from "./worker-report.ts";
 
 export function workerReplySpec(worker: TicketWorker, specVersion: number): string {
@@ -27,12 +30,17 @@ export function workerReplySpec(worker: TicketWorker, specVersion: number): stri
     : ` · ${reportSpecLabel(worker.replySpecVersion, specVersion)}`;
 }
 
+export function ticketState(ticket: Ticket | StoredTicket): string {
+  return [ticket.status, ticketActivity(ticket)].filter(Boolean).join(", ");
+}
+
 export function ticketLabel(ticket: Ticket): string {
   const open = ticket.todos.filter((todo) => !todo.done).length;
   const active = ticket.workers.filter(hasActiveRun).length;
   return [
     ticket.id,
-    `[${ticket.status}] ${singleLine(ticket.title)}`,
+    `[${ticketState(ticket)}] ${singleLine(ticket.title)}`,
+    ticket.blockedReason && `blocked: ${singleLine(ticket.blockedReason)}`,
     active && `${active} active Workers`,
     ticket.todos.length && `to-dos ${ticket.todos.length - open}/${ticket.todos.length}`,
     ticket.activeTasks && `${ticket.activeTasks} background tasks`,
@@ -116,7 +124,7 @@ export async function routerDeliveryViewInTx(
       : [{ artifact: artifacts[item - 1] as TicketArtifact, position: item }];
   const current = ticket.acceptance?.revision === record.revision;
   const lines = [
-    `${deliveryLink(ticket.id, record)} · ${current ? "current acceptance" : "superseded, history only"} · ${ticket.id} [${ticket.status}] ${singleLine(ticket.title)}`,
+    `${deliveryLink(ticket.id, record)} · ${current ? "current acceptance" : "superseded, history only"} · ${ticket.id} [${ticketState(ticket)}] ${singleLine(ticket.title)}`,
     `Accepted by ${record.by} at ${new Date(record.at).toISOString()} · ${reportSpecLabel(record.specVersion, ticket.specVersion)}${record.reportWorkers.length ? ` · reports ${record.reportWorkers.join(", ")}` : ""}`,
   ];
   if (record.conclusion) lines.push(`Conclusion: ${record.conclusion}`);
@@ -177,7 +185,7 @@ export async function workerTextInTx(
 }
 
 function ticketHeadline(ticket: StoredTicket): string {
-  return `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | spec v${ticket.specVersion}`;
+  return `${ticket.id} | [${ticketState(ticket)}] ${singleLine(ticket.title)} | spec v${ticket.specVersion}`;
 }
 
 function activityLine(ticket: StoredTicket, activeWorkers: number): string {
@@ -233,6 +241,7 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
   const index = await reportIndexInTx(tx, ticket);
   const lines = [`${ticketHeadline(ticket)} | profile=${ticket.profile ?? "default"}`];
   const previous = acceptances.at(ticket.acceptance ? -2 : -1);
+  if (ticket.blockedReason) lines.push(`Blocked: ${singleLine(ticket.blockedReason)}`);
   if (ticket.acceptance) lines.push(acceptanceText(ticket.id, "Accepted", ticket.acceptance));
   if (previous)
     lines.push(acceptanceText(ticket.id, "Previous acceptance (history only)", previous));
@@ -245,11 +254,13 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
     lines.push("After reopening, verify the new delivery against the current requirements.");
   const body = formatTicketBody(ticket);
   if (body) lines.push("", body);
-  const unresolved = currentWorkers(ticket).filter(
-    ({ status }) => status === "failed" || status === "blocked",
-  );
+  const failed = new Set(failedWorkers(ticket).map(({ id }) => id));
   const current = ticket.workers.filter(
-    (worker) => hasActiveRun(worker) || worker.activeTasks || unresolved.includes(worker),
+    (worker) =>
+      hasActiveRun(worker) ||
+      worker.activeTasks ||
+      worker.status === "blocked" ||
+      failed.has(worker.id),
   );
   lines.push(activityLine(ticket, current.filter(hasActiveRun).length));
   for (const worker of current) lines.push(await workerTextInTx(tx, worker, ticket.specVersion));

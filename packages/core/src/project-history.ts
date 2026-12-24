@@ -53,12 +53,17 @@ export function ticketRow(ticket: StoredTicket): TicketSummary {
   return jsonBytes(row) <= MAX_ROW_BYTES ? row : compactTicket(row);
 }
 
-function compactStuck({ workerId, title, failure, reason }: NonNullable<TicketSummary["stuck"]>) {
+function compactWorker({
+  workerId,
+  title,
+  failure,
+  text,
+}: NonNullable<TicketSummary["lastWorker"]>) {
   const { detail } = failure ?? {};
   return {
     workerId,
     title,
-    ...(reason && { reason }),
+    ...(text && { text }),
     ...(failure && {
       failure: {
         reason: clipText(failure.reason, COMPACT_TEXT_CHARS),
@@ -74,7 +79,9 @@ function compactTicket(row: TicketSummary): TicketSummary {
     id,
     specVersion,
     status,
+    ...(row.blockedReason && { blockedReason: row.blockedReason }),
     ...(row.aside && { aside: row.aside }),
+    ...(row.activity && { activity: row.activity }),
     activeTasks,
     failedTasks,
     createdAt,
@@ -83,9 +90,8 @@ function compactTicket(row: TicketSummary): TicketSummary {
     partial: true,
     title: clipText(row.title, COMPACT_TEXT_CHARS),
     todos: [],
-    ...(row.reply && { reply: row.reply }),
-    ...(row.stuck
-      ? { stuck: compactStuck(row.stuck) }
+    ...(row.lastWorker
+      ? { lastWorker: compactWorker(row.lastWorker) }
       : row.preview && { preview: clipText(row.preview, COMPACT_TEXT_CHARS) }),
   };
 }
@@ -121,11 +127,11 @@ export function boardWindow({
   };
 }
 
-export function boardCounts({ openIds, closedIds, stuckCount }: TicketIndexState) {
+export function boardCounts({ openIds, closedIds, blockedCount }: TicketIndexState) {
   return {
     totalTickets: openIds.length + closedIds.length,
     openTickets: openIds.length,
-    stuckTickets: stuckCount,
+    blockedTickets: blockedCount,
   };
 }
 

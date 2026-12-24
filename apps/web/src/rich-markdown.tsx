@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { createContext, memo, useContext, useState } from "react";
 import { addressOf } from "./address.ts";
-import { idlePhase, workerProgressSummary } from "./board.ts";
+import { ticketState, workerProgressSummary } from "./board.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import {
   type BoardRef,
@@ -112,9 +112,8 @@ function FileCard({
 
 function ticketCardSubtitle(ticket: TicketSummary | undefined): string | undefined {
   if (!ticket) return undefined;
-  if (ticket.status === "running" || ticket.status === "stopping") {
-    return workerProgressSummary(ticket.workerProgress);
-  }
+  if (ticket.blockedReason) return ticket.blockedReason;
+  if (ticket.workerProgress) return workerProgressSummary(ticket.workerProgress);
   if (ticket.status === "done" && ticket.acceptance) {
     const conclusion = plainText(ticket.acceptance.conclusion ?? "");
     if (conclusion) return conclusion;
@@ -194,35 +193,21 @@ function TicketRefCard({
 
   const title = label.trim() === refData.ticketId && ticket ? ticket.title : label;
   const subtitle = ticketCardSubtitle(ticket);
-  const waitingForUser = ticket !== undefined && env.waitingTickets?.has(ticket.id);
+  const state = ticket && ticketState(ticket, env.waitingTickets?.has(ticket.id));
   return (
     <PlaceLink
       href={href}
       className="eevee-card eevee-card-ticket"
-      data-status={waitingForUser ? "question" : ticket?.status}
+      data-status={state}
       open={() => env.openBoardRef(refData)}
     >
       <span className="eevee-card-icon" data-kind="ticket">
-        {ticket ? (
-          <TicketStateIcon
-            status={ticket.status}
-            waitingForUser={waitingForUser}
-            phase={idlePhase(ticket)}
-          />
-        ) : (
-          <FileText aria-hidden="true" />
-        )}
+        {state ? <TicketStateIcon state={state} /> : <FileText aria-hidden="true" />}
       </span>
       <span className="eevee-card-body">
         <span className="eevee-card-title-row">
           <span className="eevee-card-title">{title}</span>
-          {ticket && (
-            <TicketStatus
-              status={ticket.status}
-              waitingForUser={waitingForUser}
-              phase={idlePhase(ticket)}
-            />
-          )}
+          {state && <TicketStatus state={state} />}
         </span>
         {subtitle && <span className="eevee-card-subtitle">{subtitle}</span>}
       </span>

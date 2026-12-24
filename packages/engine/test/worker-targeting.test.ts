@@ -10,6 +10,7 @@ import {
   isReport,
   type ProjectId,
   type TicketId,
+  ticketActivity,
   WorkerId,
 } from "@eevee/protocol";
 import type { ConversationStreamEvent, EeveeClient, TaskOwner } from "@eevee/protocol/client";
@@ -120,7 +121,8 @@ test("identical Worker ids in two projects do not share cursors or messages", as
         const ticket = await work.create({ title });
         const { workerId } = await work.send(ticket.id, { kind: "start", title }, title);
         await waitFor(
-          async () => (await client.getTicket(project.id, ticket.id)).ticket.status === "review",
+          async () =>
+            ticketActivity((await client.getTicket(project.id, ticket.id)).ticket) === "replied",
           `report for ${title}`,
         );
         return [project.id, ticket.id, workerId] as const;
@@ -214,7 +216,8 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
         assert.equal(a1.dispatchNo, 1);
         const aId = a1.workerId;
         await waitFor(
-          async () => (await client.getTicket(projectId, ticketId)).ticket.status === "review",
+          async () =>
+            ticketActivity((await client.getTicket(projectId, ticketId)).ticket) === "replied",
           "Alpha delivery report",
         );
         assert.equal(
@@ -273,7 +276,8 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
         assert.equal(b2.dispatchNo, 2);
         assert.notEqual(aId, bId);
         await waitFor(
-          async () => (await client.getTicket(projectId, ticketId)).ticket.status === "review",
+          async () =>
+            ticketActivity((await client.getTicket(projectId, ticketId)).ticket) === "replied",
           "Beta delivery report",
         );
         assert.equal(
@@ -301,7 +305,8 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
         assert.notEqual(cId, aId);
         assert.notEqual(cId, bId);
         await waitFor(
-          async () => (await client.getTicket(projectId, ticketId)).ticket.status === "review",
+          async () =>
+            ticketActivity((await client.getTicket(projectId, ticketId)).ticket) === "replied",
           "A3 completion",
         );
         const current = (await client.getTicket(projectId, ticketId)).ticket;
@@ -437,22 +442,19 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and s
             }),
             apiError(409, "worker_not_running"),
           );
-          assert.equal(
-            (
-              await client.stopTicket(projectId, ticketId, {
-                status: "stopped",
-                workerId: dId,
-              })
-            ).ticket.status,
-            "stopping",
-          );
+          const stopping = await client.stopTicket(projectId, ticketId, {
+            status: "stopped",
+            workerId: dId,
+          });
+          assert.equal(stopping.ticket.status, "open");
+          assert.equal(ticketActivity(stopping.ticket), "stopping");
         } finally {
           holdA.resolve();
         }
         await waitFor(async () => {
           const { ticket } = await client.getTicket(projectId, ticketId);
           return (
-            ticket.status === "review" &&
+            ticketActivity(ticket) === "replied" &&
             ticket.workers.find((w) => w.id === dId)?.status === "stopped" &&
             ticket.workers.find((w) => w.id === bId)?.status === "review"
           );

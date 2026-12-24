@@ -1,11 +1,10 @@
-import {
-  isStuckTicket,
-  type ProjectId,
-  type QuestionId,
-  type RouterQuestion,
-  type TicketSummary as Ticket,
-  type TicketId,
-  type TicketMatch,
+import type {
+  ProjectId,
+  QuestionId,
+  RouterQuestion,
+  TicketSummary as Ticket,
+  TicketId,
+  TicketMatch,
 } from "@eevee/protocol";
 import {
   ArrowDown,
@@ -27,7 +26,7 @@ import {
 import { useId, useMemo, useRef, useState } from "react";
 import { ActionMenu, type MenuAction } from "./action-menu.tsx";
 import { ticketAddress, webLink } from "./address.ts";
-import { type BoardSelection, idlePhase } from "./board.ts";
+import { type BoardSelection, type TicketState, ticketState } from "./board.ts";
 import {
   type BoardListAction,
   type BoardListMessage,
@@ -70,15 +69,17 @@ import { ErrorLine } from "./ui.tsx";
 import { useFinishedReads } from "./use-finished-reads.ts";
 
 function messageText(message: BoardListMessage, t: Translate): string | undefined {
-  if (message.kind === "stuck" && message.failure) return failureSummary(message.failure, t);
+  if (message.kind === "failure")
+    return message.failure ? failureSummary(message.failure, t) : message.title;
   if (message.kind === "worker")
     return [message.title, message.progress].filter(Boolean).join(": ");
   if (message.kind === "reply") return [message.title, message.text].filter(Boolean).join(": ");
   return message.text;
 }
 
-const EXPLAINED_BY_ICON: ReadonlySet<Ticket["status"]> = new Set([
-  "draft",
+const EXPLAINED_BY_ICON: ReadonlySet<TicketState> = new Set([
+  "question",
+  "open",
   "running",
   "blocked",
   "failed",
@@ -140,7 +141,7 @@ export function BoardList({
   }
 
   const asked = useMemo(() => routerQuestions(questions), [questions]);
-  const { attention, active, drafts, aside, recent, earlier, zones } = useMemo(
+  const { attention, active, idle, aside, recent, earlier, zones } = useMemo(
     () => boardTicketGroups(tickets, questions, boardOrder),
     [tickets, questions, boardOrder],
   );
@@ -164,7 +165,7 @@ export function BoardList({
   const hasMoreTickets = Boolean(ticketsHistory?.hasMore);
   const earlierCount = Math.max(
     earlier.length,
-    total - attention.length - active.length - drafts.length - aside.length - recent.length,
+    total - attention.length - active.length - idle.length - aside.length - recent.length,
   );
 
   if (!tickets.length && !hasMoreTickets && !asked.length) {
@@ -256,7 +257,7 @@ export function BoardList({
           icon: <Link />,
           run: () => void copyText(webLink(ticketAddress(projectId, ticket)), "Link copied"),
         },
-        ...(isStuckTicket(ticket)
+        ...(ticket.status === "blocked"
           ? [
               {
                 label: ticket.aside ? ("Put back" as const) : ("Set aside" as const),
@@ -284,12 +285,8 @@ export function BoardList({
     const pinned = boardOrder.pinned.includes(ticket.id);
     const waitingForUser = message.kind === "question";
     const text = messageText(message, t);
-    const phase = message.kind === "worker" ? message.phase : idlePhase(ticket);
-    const statusImplied =
-      waitingForUser ||
-      (!phase &&
-        EXPLAINED_BY_ICON.has(ticket.status) &&
-        (message.kind !== "stuck" || Boolean(text)));
+    const state = ticketState(ticket, waitingForUser);
+    const shownState = (message.kind === "worker" && message.phase) || state;
     const moreWorkers = message.kind === "worker" ? message.more : 0;
     const zone = filtered ? undefined : zones.get(ticket.id);
     const reorderable = zone !== undefined && zone.length > 1;
@@ -367,11 +364,7 @@ export function BoardList({
           </button>
         )}
         <span className="ticket-state-slot">
-          <TicketStateIcon
-            status={ticket.status}
-            waitingForUser={waitingForUser}
-            phase={idlePhase(ticket)}
-          />
+          <TicketStateIcon state={state} />
         </span>
         <PlaceLink
           className="ticket-open"
@@ -397,12 +390,8 @@ export function BoardList({
         </span>
         <div className="ticket-summary">
           <span id={summaryId} className="ticket-preview">
-            <span className={statusImplied ? "sr-only" : undefined}>
-              <TicketStatus
-                status={ticket.status}
-                waitingForUser={waitingForUser}
-                phase={phase}
-              />{" "}
+            <span className={EXPLAINED_BY_ICON.has(shownState) ? "sr-only" : undefined}>
+              <TicketStatus state={shownState} />{" "}
             </span>
             {match ? (
               <>
@@ -495,7 +484,7 @@ export function BoardList({
     return (
       <article className="ticket-row board-question-row" data-attention key={question.id}>
         <span className="ticket-state-slot">
-          <TicketStateIcon status="draft" waitingForUser />
+          <TicketStateIcon state="question" />
         </span>
         <button
           type="button"
@@ -613,7 +602,7 @@ export function BoardList({
                 </section>
               )}
               {ticketGroup(t("In progress"), active)}
-              {ticketGroup(t("Not started"), drafts)}
+              {ticketGroup(t("To do"), idle)}
               {aside.length > 0 && (
                 <section className="board-list-section" aria-label={t("Set aside")}>
                   <button

@@ -1,7 +1,7 @@
 import { ArrowUpRight, CircleCheck, Info, OctagonAlert, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useId, useReducer } from "react";
 import { addressOf } from "../address.ts";
-import { idlePhase } from "../board.ts";
+import { ticketState } from "../board.ts";
 import { TicketStateIcon, TicketStatus } from "../board-shared.tsx";
 import { parseEeveeRef } from "../eevee-links.ts";
 import { useI18n } from "../i18n.tsx";
@@ -157,8 +157,7 @@ export function Ticket({ href }: GenuiProps<"Ticket">) {
         <small>{t("No longer exists")}</small>
       </span>
     );
-  const waitingForUser = ticket !== undefined && env.waitingTickets?.has(ticket.id);
-  const status = ticket && { status: ticket.status, waitingForUser, phase: idlePhase(ticket) };
+  const state = ticket && ticketState(ticket, env.waitingTickets?.has(ticket.id));
   const todos = ticket && ticket.status !== "done" ? ticket.todos : [];
   return (
     <a
@@ -167,14 +166,14 @@ export function Ticket({ href }: GenuiProps<"Ticket">) {
       href={addressOf(ref, env.projectId, env.workspaces)}
       title={ticket?.title}
     >
-      {status ? <TicketStateIcon {...status} /> : <Info aria-hidden="true" />}
+      {state ? <TicketStateIcon state={state} /> : <Info aria-hidden="true" />}
       <span>{ticket?.title ?? ref.ticketId}</span>
       {todos.length > 0 && (
         <small>
           {todos.filter(({ done }) => done).length}/{todos.length}
         </small>
       )}
-      {status && <TicketStatus {...status} />}
+      {state && <TicketStatus state={state} />}
     </a>
   );
 }

@@ -12,7 +12,7 @@
   .context-meter-popover[aria-busy="true"] .context-meter-bar > div,
   .jump-latest[data-busy="true"]::before,
   .status-dot:is([data-status="connecting"], [data-status="idle"]),
-  .ticket-toggle:is([data-status="running"], [data-status="stopping"]):not([data-idle]) > .ticket-state,
+  .ticket-toggle:is([data-status="running"], [data-status="stopping"]) > .ticket-state,
   .typing-dots > span,
   [data-status="running"] .ev-dot {
     animation-duration: 2.4s !important;

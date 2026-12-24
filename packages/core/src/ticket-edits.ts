@@ -151,7 +151,7 @@ export async function editTicketInTx(
         "Reopen the Ticket before changing its requirements.",
       );
     ticket.specVersion++;
-    if (ticket.status === "running") await queueSpecChangesInTx(tx, ticket);
+    await queueSpecChangesInTx(tx, ticket);
     await refreshQueuedReplySpecs(tx, ticket.id, ticket.specVersion);
   }
   if (fields.length)

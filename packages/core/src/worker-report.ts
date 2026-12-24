@@ -5,7 +5,7 @@ import type { StoredTicket, StoredWorker, WorkerRunState } from "./docs.ts";
 import { nextRevision } from "./revision.ts";
 import { settleTicketRunInTx, type WorkerResult } from "./ticket-results.ts";
 import { recordTicketRevision } from "./ticket-store.ts";
-import { syncTicketActivity, workerConversationId } from "./ticket-workers.ts";
+import { workerConversationId } from "./ticket-workers.ts";
 
 const MAX_EDITED_BYTES = 1024;
 const EDITED_PREFIX = "Edited (edit/write): ";
@@ -87,6 +87,5 @@ export async function finishWorkerRunInTx(
   const result = end.outcome === "reply" ? classifyReply(end, state.outcome) : end;
   const next = nextRevision(ticket);
   const ended = await settleTicketRunInTx(tx, ticket, run, state, next.updatedAt, result);
-  const changes = await syncTicketActivity(tx, ticket, run);
-  await recordTicketRevision(tx, ticket, [...changes, ended], next);
+  await recordTicketRevision(tx, ticket, [ended], next);
 }

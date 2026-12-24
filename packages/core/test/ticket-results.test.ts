@@ -74,8 +74,7 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
       Array.from({ length: 1002 }, () => ({
         type: "ticket.status" as const,
         ticketId: id,
-        worker: { id: b.workerId, dispatchNo: 2 },
-        data: { from: "running" as const, to: "review" as const },
+        data: { from: "open" as const, to: "open" as const },
       })),
     );
   }, BACKGROUND_CONTEXT);

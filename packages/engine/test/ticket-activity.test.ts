@@ -16,6 +16,7 @@ import {
   type ProjectActivitySummary,
   type ProjectId,
   type TicketId,
+  ticketActivity,
   WorkerId,
 } from "@eevee/protocol";
 import type { EeveeClient } from "@eevee/protocol/client";
@@ -57,7 +58,7 @@ async function openSummaryStream(client: EeveeClient, projectId: ProjectId) {
       await waitFor(() => latest?.runningTicketCount === running, `summary: ${running} running`);
       const state = deriveProjectActivitySummary(await client.getProjectState(projectId));
       assert.equal(state.runningTicketCount, running);
-      assert.equal(latest?.stuckTicketCount, state.stuckTicketCount);
+      assert.equal(latest?.blockedTicketCount, state.blockedTicketCount);
     },
     async close() {
       abort.abort();
@@ -149,7 +150,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         stream = await openSummaryStream(client, projectId);
         await stream.expect(1);
         gates.get("B")?.resolve();
-        await waitFor(async () => (await ticket()).status === "review", "both delivered");
+        await waitFor(async () => ticketActivity(await ticket()) === "replied", "both delivered");
         const delivered = await ticket();
         assert.deepEqual(
           [a, b].map((id) => {
@@ -171,7 +172,10 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
           { kind: "start", title: "Worker A again" },
           "A again",
         );
-        await waitFor(async () => (await ticket()).status === "review", "A delivered again");
+        await waitFor(
+          async () => ticketActivity(await ticket()) === "replied",
+          "A delivered again",
+        );
         const totals = await workerUsage(client, projectId, ticketId);
         assert.equal(await workerTokens(a), beforeA);
         assert.equal(await workerTokens(b), beforeB);

@@ -40,12 +40,17 @@ import { appendEvents, retireTicketStreamInTx } from "./events.ts";
 import { admitNotice } from "./notice.ts";
 import { nextRevision } from "./revision.ts";
 import { completeTicketInTx, isCompletionReplay, pinDeliveredFiles } from "./ticket-acceptance.ts";
-import { reopenTicketInTx, stopTicketInTx, withdrawTicketMessagesInTx } from "./ticket-closure.ts";
+import {
+  blockTicketInTx,
+  reopenTicketInTx,
+  stopTicketInTx,
+  withdrawTicketMessagesInTx,
+} from "./ticket-closure.ts";
 import { applyTodos, editTicketInTx, setProgress, ticketTitle } from "./ticket-edits.ts";
 import { reportIndexInTx, TicketResultsDoc } from "./ticket-results.ts";
 import {
-  ACTIVE_TICKET_STATUSES,
   assertTicketRevision,
+  hasTicketWork,
   indexedTicketIds,
   listStoredTickets,
   readStoredTicket,
@@ -118,7 +123,7 @@ async function createTicketInTx(
     title,
     body: input.body ?? "",
     todos,
-    status: "draft",
+    status: "open",
     workers: [],
     ...(profile ? { profile } : {}),
     activeTasks: 0,
@@ -236,14 +241,17 @@ export async function updateTicket(
     if (!update)
       throw new ProjectError(
         "invalid_request",
-        "Edit, reopen, stop or accept a Ticket separately.",
+        "Edit, block, reopen, stop or accept a Ticket separately.",
       );
     if (update.status === "done" && isCompletionReplay(ticket, update)) return toTicket(ticket);
     if (update.status === "stopped") assertTicketRevision(ticket, update.expectedRevision);
     const next = nextRevision(ticket);
     let events: TicketRevisionEvent[];
     switch (update.status) {
-      case "draft":
+      case "blocked":
+        events = await blockTicketInTx(tx, ticket, update.reason);
+        break;
+      case "open":
         events = await reopenTicketInTx(tx, ticket);
         events.push(...(await editTicketInTx(tx, ticket, update)));
         break;
@@ -272,8 +280,11 @@ export function deleteTicket(
     const ticket = await requireTicketInTx(tx, ticketId);
     const { id } = ticket;
     assertTicketRevision(ticket, input.expectedRevision);
-    if (ACTIVE_TICKET_STATUSES.has(ticket.status)) {
-      throw new ProjectError("ticket_busy", `Ticket ${id} is ${ticket.status}; stop it first.`);
+    if (hasTicketWork(ticket)) {
+      throw new ProjectError(
+        "ticket_busy",
+        `Workers are still active on Ticket ${id}; stop it first.`,
+      );
     }
     if (ticket.activeTasks > 0) {
       throw new ProjectError("ticket_busy", `Stop background tasks before deleting Ticket ${id}.`);

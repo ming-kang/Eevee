@@ -1,9 +1,10 @@
 import {
+  failedWorkers,
+  hasActiveRun,
   type ProjectId,
   type QuestionId,
   type RouterQuestion,
   repliedWorkers,
-  stuckWorkers,
   type Ticket,
   type TicketSummary,
   type TicketWorker,
@@ -33,13 +34,13 @@ import { ticketAddress, webLink } from "./address.ts";
 import { api, useAction, useQuery } from "./api.ts";
 import {
   type BoardSelection,
-  idlePhase,
   nextTicketTab,
+  TICKET_STATE_LABELS,
   TICKET_TABS,
   type TicketPanel,
   type TicketTab,
   ticketAnchor,
-  ticketStatusLabel,
+  ticketState,
   workerStatusLabel,
 } from "./board.ts";
 import { ticketTodoProgress } from "./board-list-core.ts";
@@ -190,11 +191,7 @@ function TicketControls({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [confirmingStop, setConfirmingStop] = useState(false);
   const stop = ticketStopRequest(ticket);
-  const active =
-    ticket.status === "running" ||
-    ticket.status === "stopping" ||
-    ticket.status === "review" ||
-    stop !== undefined;
+  const active = stop !== undefined || ticket.workers.some(hasActiveRun);
   return (
     <>
       <ErrorLine message={action.error} />
@@ -302,12 +299,14 @@ function TicketAttention({
   resume: ReactNode;
 }) {
   const { t } = useI18n();
+  const blocked = ticket.status === "blocked";
   return (
     <section
       className="ticket-attention"
       data-status={ticket.status}
-      aria-label={t(ticket.aside ? "Set aside" : "Needs attention")}
+      aria-label={t(ticket.aside ? "Set aside" : blocked ? "Blocked" : "Failed")}
     >
+      {ticket.blockedReason && <p className="ticket-blocked-reason">{ticket.blockedReason}</p>}
       {workers.map((worker) => {
         const { failure } = worker;
         return (
@@ -322,9 +321,7 @@ function TicketAttention({
               <ChevronRight />
             </span>
             <span className="ticket-attention-reason">
-              {failure
-                ? failureSummary(failure, t)
-                : (worker.replySummary ?? t(workerStatusLabel(worker)))}
+              {failure ? failureSummary(failure, t) : t(workerStatusLabel(worker))}
             </span>
           </button>
         );
@@ -341,13 +338,15 @@ function TicketAttention({
           </button>
         ))}
         {resume}
-        <button
-          type="button"
-          className="button"
-          onClick={() => void setTicketAside(projectId, ticket.id, !ticket.aside)}
-        >
-          {t(ticket.aside ? "Put back" : "Set aside")}
-        </button>
+        {blocked && (
+          <button
+            type="button"
+            className="button"
+            onClick={() => void setTicketAside(projectId, ticket.id, !ticket.aside)}
+          >
+            {t(ticket.aside ? "Put back" : "Set aside")}
+          </button>
+        )}
       </div>
     </section>
   );
@@ -356,7 +355,7 @@ function TicketAttention({
 function TicketOverview({
   ticket,
   projectId,
-  progress,
+  summary,
   selection,
   open,
   actions,
@@ -365,16 +364,15 @@ function TicketOverview({
   openSettings,
 }: Pick<BoardDetailProps, "projectId" | "quote" | "selection" | "continueWork" | "openSettings"> & {
   ticket: Ticket;
-  progress: TicketSummary["workerProgress"];
+  summary: TicketSummary;
   open: (panel: TicketPanel) => void;
   actions: DeliveryActions;
 }) {
   const { t } = useI18n();
-  const workers = ticketProgressRows(ticket, progress);
-  const phase = idlePhase({ status: ticket.status, workerProgress: progress });
-  const ticketLabel = ticketStatusLabel({ status: ticket.status, phase });
-  const attention = stuckWorkers(ticket);
-  const replied = repliedWorkers(ticket).toReversed();
+  const workers = ticketProgressRows(ticket, summary.workerProgress);
+  const ticketLabel = TICKET_STATE_LABELS[ticketState(summary)];
+  const failed = failedWorkers(ticket);
+  const replied = workers.length ? [] : repliedWorkers(ticket).toReversed();
   const tasks = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!selection.tasks) return;
@@ -395,11 +393,11 @@ function TicketOverview({
   );
   return (
     <>
-      {attention.length ? (
+      {ticket.status === "blocked" || failed.length ? (
         <TicketAttention
           projectId={projectId}
           ticket={ticket}
-          workers={attention}
+          workers={failed}
           open={open}
           openSettings={openSettings}
           resume={resume}
@@ -636,7 +634,7 @@ export function BoardDetail(props: BoardDetailProps) {
             {...props}
             ticket={ticket}
             actions={actions}
-            progress={summary.workerProgress}
+            summary={summary}
             open={open}
           />
         );
@@ -724,22 +722,12 @@ export function BoardDetail(props: BoardDetailProps) {
         <div ref={sheet} className="ticket-sheet-scroll scroll">
           <div className="ticket-sheet-measure">
             <div className="board-detail-title">
-              {tabbed && (
-                <TicketStateIcon
-                  status={summary.status}
-                  waitingForUser={waitingForUser}
-                  phase={idlePhase(summary)}
-                />
-              )}
+              {tabbed && <TicketStateIcon state={ticketState(summary, waitingForUser)} />}
               <div className="board-detail-heading">
                 <h2>{heading}</h2>
                 {tabbed && (
                   <div className="board-detail-meta">
-                    <TicketStatus
-                      status={summary.status}
-                      waitingForUser={waitingForUser}
-                      phase={idlePhase(summary)}
-                    />
+                    <TicketStatus state={ticketState(summary, waitingForUser)} />
                     <RelativeTime at={summary.updatedAt} />
                     {took !== undefined && (
                       <span>{t("Took {duration}", { duration: duration(took) })}</span>

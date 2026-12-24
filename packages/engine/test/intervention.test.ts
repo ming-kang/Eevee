@@ -23,6 +23,7 @@ import {
   parseWithSchema,
   QuestionId,
   TicketId,
+  ticketActivity,
   WorkerId,
 } from "@eevee/protocol";
 import {
@@ -523,7 +524,8 @@ test("readTask supports head/tail/sinceBytes and killTask cancels task and wakes
           err.error.code === "task_not_running",
       );
       await waitFor(
-        async () => (await client.getTicket(projectId, owner.ticketId)).ticket.status === "review",
+        async () =>
+          ticketActivity((await client.getTicket(projectId, owner.ticketId)).ticket) === "replied",
         "worker to settle after kill",
       );
       const workerAfterKill = await client.listWorkerEntries(
@@ -868,7 +870,7 @@ test("Router messages share attachments, workspace mentions, templates and skill
           requestId: "message-1",
         });
         await waitFor(
-          async () => (await client.getTicket(id, ticketId)).ticket.status === "review",
+          async () => ticketActivity((await client.getTicket(id, ticketId)).ticket) === "replied",
           "dispatched Worker report",
         );
         assert.equal(routerSeen.length, 1);
@@ -923,7 +925,7 @@ test("Router messages share attachments, workspace mentions, templates and skill
         assert.equal(savedResult.description, "Layout findings");
         assert.equal(savedResult.text, "Inspected.");
         assert.equal(isReport(savedResult), true);
-        assert.equal((await client.getTicket(id, ticketId)).ticket.status, "review");
+        assert.equal(ticketActivity((await client.getTicket(id, ticketId)).ticket), "reported");
         assert.equal(workerSeen.length, 1);
         const compact = await fetch(
           `${url}${API_PREFIX}/projects/${id}/tickets/${ticketId}/workers/${workerId}/compact`,

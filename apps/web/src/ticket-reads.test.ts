@@ -22,7 +22,7 @@ test("a finished ticket stays new until it is opened, and is new again when it f
   const start: FinishedReads = { since: 100, opened: {} };
   const ticket = finished(1, 200);
   assert.equal(isUnseenFinish(finished(1, 90), start), false);
-  assert.equal(isUnseenFinish({ ...ticket, status: "running" }, start), false);
+  assert.equal(isUnseenFinish({ ...ticket, status: "open" }, start), false);
   assert.equal(isUnseenFinish(ticket, start), true);
   const opened = openFinished(start, ticket);
   assert.equal(isUnseenFinish(ticket, opened), false);

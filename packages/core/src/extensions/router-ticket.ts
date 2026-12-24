@@ -4,6 +4,7 @@ import { arr, lit, obj, opt, type Static, str, union } from "@earendil-works/pi-
 import { withToolPromptMeta } from "@eevee/agent";
 import {
   ArtifactInputsSchema,
+  BlockedReasonSchema,
   formatEeveeRef,
   MAX_ACCEPTANCE_REPORTS,
   parseEeveeRef,
@@ -68,16 +69,25 @@ const delivery = str({
   description:
     "read: open one delivery by its eevee:<ticket>/delivery/<n> link, or one of its items by the /item/<n> link.",
 });
+const reason = {
+  ...BlockedReasonSchema,
+  description:
+    "block: one line in the user's language saying what stands in the way and what would clear it.",
+};
 const parameters = obj({
-  action: StringEnum(["list", "create", "read", "edit", "reopen", "accept", "stop"] as const, {
-    description:
-      "create needs title; read needs ticketId or delivery; edit, reopen, accept, and stop need ticketId.",
-  }),
+  action: StringEnum(
+    ["list", "create", "read", "edit", "block", "reopen", "accept", "stop"] as const,
+    {
+      description:
+        "create needs title; read needs ticketId or delivery; block needs ticketId and reason; edit, reopen, accept, and stop need ticketId.",
+    },
+  ),
   ticketId: opt(ticketId),
   title: opt(title),
   ...edits,
   ...evidence,
   delivery: opt(delivery),
+  reason: opt(reason),
 });
 const inputSchema = union([
   obj({ action: lit("list") }),
@@ -85,6 +95,7 @@ const inputSchema = union([
   obj({ action: lit("read"), ticketId }),
   obj({ action: lit("read"), ticketId: opt(ticketId), delivery }),
   obj({ action: lit("edit"), ticketId, title: opt(title), ...edits }),
+  obj({ action: lit("block"), ticketId, reason }),
   obj({ action: lit("reopen"), ticketId, title: opt(title), ...edits }),
   obj({ action: lit("accept"), ticketId, ...evidence }),
   obj({ action: lit("stop"), ticketId }),
@@ -110,6 +121,8 @@ function describeTicketParameterError(args: Static<typeof parameters>): string {
       return args.ticketId
         ? "Invalid or mixed fields for ticket edit. Supply ticketId with title, body, todos, or profile only."
         : "edit requires ticketId (e.g. t-1) and at least one field to change. Use create to start a new Ticket.";
+    case "block":
+      return "block takes only ticketId (e.g. t-1) and a one-line reason.";
     case "reopen":
       return args.ticketId
         ? "Invalid or mixed fields for ticket reopen. Supply ticketId, with title, body, todos, or profile if they change."
@@ -130,7 +143,7 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
     defineTool({
       name: "ticket",
       description:
-        "Manage Tickets. A Ticket holds the shared requirements (body and checklist) for one verifiable outcome. Create one before starting Workers, and reopen a closed one before resuming work, with any changed requirements in the same call. accept closes a verified outcome after all assignments end; cite saved reports or explain your own work. stop ends all its Workers and services; use it only when the user asks.",
+        "Manage Tickets. A Ticket holds the shared requirements (body and checklist) for one verifiable outcome. Create one before starting Workers, and reopen a closed one before resuming work, with any changed requirements in the same call. block marks an open Ticket you can't move forward, with the reason the user reads on the Board; new Worker assignments and messages, reopen, or accept clear it. accept closes a verified outcome after all assignments end; cite saved reports or explain your own work. stop ends all its Workers and services; use it only when the user asks.",
       parameters,
       structuredOutputSchema: union([receipt, obj({ tickets: arr(receipt) })]),
       execute: async (args, api, context) => {
@@ -149,7 +162,7 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
             const { action: _, ...request } = input;
             const ticket = await deps.create(request, context);
             return toolResult(
-              `Created draft ${ticketLabel(ticket)}. Use worker start with ticketId, title and prompt to assign work.`,
+              `Created ${ticketLabel(ticket)}. Use worker start with ticketId, title and prompt to assign work.`,
               ticketSummary(ticket),
             );
           }
@@ -181,9 +194,16 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
               ticket = await deps.update(id, request, context);
               break;
             }
+            case "block":
+              ticket = await deps.update(
+                ticketId,
+                { status: "blocked", reason: input.reason },
+                context,
+              );
+              break;
             case "reopen": {
               const { action: _, ticketId: id, ...request } = input;
-              ticket = await deps.update(id, { status: "draft", ...request }, context);
+              ticket = await deps.update(id, { status: "open", ...request }, context);
               break;
             }
             case "accept": {
@@ -239,6 +259,6 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
         }
       },
     }),
-    { promptSnippet: "Create, read, edit, reopen, accept, or stop Tickets" },
+    { promptSnippet: "Create, read, edit, block, reopen, accept, or stop Tickets" },
   );
 }

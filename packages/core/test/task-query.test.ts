@@ -48,7 +48,7 @@ function ticket(id: TicketId, workers: StoredWorker[]): StoredTicket {
     body: "",
     todos: [],
     specVersion: 1,
-    status: "review",
+    status: "open",
     workers,
     activeTasks: workers.reduce((sum, item) => sum + item.activeTasks, 0),
     failedTasks: 0,
@@ -158,13 +158,12 @@ test("Router opening limits old Workers without hiding active work or reading cl
     worker(11, 1),
     ...history,
   ]);
-  current.status = "running";
   const ticketReads: string[] = [];
   const questionReads: string[] = [];
   const reader = {
     async snapshot(doc: unknown, id: string) {
       if (doc === TicketIndexDoc) {
-        return { openIds: [current.id], closedIds: [b], stuckCount: 0 };
+        return { openIds: [current.id], closedIds: [b], blockedCount: 0 };
       }
       if (doc === TicketDoc) {
         ticketReads.push(id);

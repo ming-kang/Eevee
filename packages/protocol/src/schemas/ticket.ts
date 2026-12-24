@@ -24,18 +24,18 @@ import {
   WorkerTitleSchema,
 } from "./common.ts";
 
-const TICKET_STATUSES = [
-  "draft",
-  "running",
-  "stopping",
-  "review",
-  "blocked",
-  "stopped",
-  "failed",
-  "done",
-] as const;
-export const TicketStatusSchema = oneOf(TICKET_STATUSES);
+export const TicketStatusSchema = oneOf(["open", "blocked", "done", "stopped"]);
 export type TicketStatus = Static<typeof TicketStatusSchema>;
+
+export const TicketActivitySchema = oneOf(["running", "stopping", "replied", "failed", "reported"]);
+export type TicketActivity = Static<typeof TicketActivitySchema>;
+
+const BLOCKED_REASON_CHARS = 280;
+export const BlockedReasonSchema = str({
+  minLength: 1,
+  maxLength: BLOCKED_REASON_CHARS,
+  pattern: "^.*\\S.*$",
+});
 
 export const TicketTodoSchema = obj({
   id: TodoId.schema,
@@ -211,6 +211,7 @@ export const TicketSchema = obj({
   specVersion: int({ minimum: 1 }),
   profile: opt(str({ minLength: 1 })),
   status: TicketStatusSchema,
+  blockedReason: opt(BlockedReasonSchema),
   aside: opt(lit(true)),
   acceptance: opt(TicketAcceptanceSchema),
   closedThrough: opt(int({ minimum: 1 })),
@@ -227,31 +228,55 @@ export function isClosedTicket(ticket: Pick<Ticket, "status">) {
   return ticket.status === "done" || ticket.status === "stopped";
 }
 
-export function isStuckTicket(ticket: Pick<Ticket, "status">) {
-  return ticket.status === "failed" || ticket.status === "blocked";
-}
-
 export function isWaitingTicket(ticket: Pick<Ticket, "status" | "aside">) {
-  return isStuckTicket(ticket) && !ticket.aside;
+  return ticket.status === "blocked" && !ticket.aside;
 }
 
-export function currentWorkers<T extends TicketWorker>(ticket: {
-  readonly workers: readonly T[];
+export function hasActiveRun<T extends Pick<TicketWorker, "status">>(
+  worker: T,
+): worker is T & { status: "running" | "stopping" } {
+  return worker.status === "running" || worker.status === "stopping";
+}
+
+export function awaitingFeedback({ status }: Pick<TicketWorker, "status">): boolean {
+  return status === "review" || status === "blocked";
+}
+
+type TicketWork = {
+  readonly status: TicketStatus;
+  readonly workers: readonly TicketWorker[];
   readonly closedThrough?: number;
-}): T[] {
-  return ticket.workers.filter(({ dispatchNo }) => dispatchNo > (ticket.closedThrough ?? 0));
+  readonly activeTasks: number;
+};
+
+function currentWorkers({ workers, closedThrough = 0 }: TicketWork): TicketWorker[] {
+  return workers.filter(({ dispatchNo }) => dispatchNo > closedThrough);
 }
 
-export function stuckWorkers(ticket: Ticket): TicketWorker[] {
-  if (!isStuckTicket(ticket)) return [];
-  return currentWorkers(ticket).filter(({ status }) => status === ticket.status);
-}
-
-export function repliedWorkers(ticket: Ticket): TicketWorker[] {
-  if (ticket.status !== "review") return [];
-  return currentWorkers(ticket).filter(
-    ({ status }) => status === "review" || status === "reported",
+export function failedWorkers(ticket: TicketWork): TicketWorker[] {
+  const current = currentWorkers(ticket);
+  return current.filter(
+    (worker) =>
+      worker.status === "failed" &&
+      !current.some((later) => later !== worker && later.startedAt >= worker.updatedAt),
   );
+}
+
+export function repliedWorkers(ticket: TicketWork): TicketWorker[] {
+  return currentWorkers(ticket).filter(
+    (worker) => awaitingFeedback(worker) || worker.status === "reported",
+  );
+}
+
+export function ticketActivity(ticket: TicketWork): TicketActivity | undefined {
+  const { status, workers, activeTasks } = ticket;
+  if (workers.some((worker) => worker.status === "running")) return "running";
+  if (workers.some(hasActiveRun) || (status === "stopped" && activeTasks > 0)) return "stopping";
+  if (isClosedTicket(ticket)) return undefined;
+  const replied = repliedWorkers(ticket);
+  if (replied.some(awaitingFeedback)) return "replied";
+  if (failedWorkers(ticket).length) return "failed";
+  return replied.length ? "reported" : undefined;
 }
 
 const CreateTicketRequestSchema = obj({
@@ -290,7 +315,8 @@ export type SetTicketAsideRequest = Static<typeof SetTicketAsideRequestSchema>;
 export const UpdateTicketRequestSchema = union([
   TicketEditSchema,
   CompleteTicketRequestSchema,
-  obj({ status: lit("draft"), ...ticketEditFields }),
+  obj({ status: lit("open"), ...ticketEditFields }),
+  obj({ status: lit("blocked"), reason: BlockedReasonSchema }),
   StopTicketRequestSchema,
 ]);
 export type UpdateTicketRequest = Static<typeof UpdateTicketRequestSchema>;

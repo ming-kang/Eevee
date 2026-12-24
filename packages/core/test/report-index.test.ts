@@ -280,7 +280,7 @@ test("the opening index, report list and direct report lookup honor a Worker's h
     status: "done",
     acceptance: { reportWorkers: [first.workerId] },
   });
-  await routerUpdateTicket(p, id, { status: "draft" });
+  await routerUpdateTicket(p, id, { status: "open" });
   await routerUpdateTicket(p, id, { body: "Recheck the revised result." });
   const failed = await run("Failed experiment", "Fail.");
   secondWorkerId = failed.workerId;

@@ -54,7 +54,7 @@ function ticket(overrides: Partial<Ticket> = {}): Ticket {
     body: "",
     todos: [],
     specVersion: 1,
-    status: "running",
+    status: "open",
     workers: [],
     activeTasks: 0,
     failedTasks: 0,
@@ -148,8 +148,12 @@ test("Worker targets, workers, ticket summaries and requests enforce the Worker 
     status: "done",
     acceptance: { reportWorkers: ["w-3"] },
   });
-  ok(UpdateTicketRequestSchema, { status: "draft" });
-  ok(UpdateTicketRequestSchema, { status: "draft", body: "Revised", todos: [{ text: "Recheck" }] });
+  ok(UpdateTicketRequestSchema, { status: "open" });
+  ok(UpdateTicketRequestSchema, { status: "open", body: "Revised", todos: [{ text: "Recheck" }] });
+  ok(UpdateTicketRequestSchema, { status: "blocked", reason: "Waiting for the key." });
+  bad(UpdateTicketRequestSchema, { status: "blocked" });
+  bad(UpdateTicketRequestSchema, { status: "blocked", reason: "Two\nlines" });
+  bad(UpdateTicketRequestSchema, { status: "running" });
   bad(UpdateTicketRequestSchema, { status: "stopped", allWorkers: true, body: "Mixed" });
   bad(UpdateTicketRequestSchema, { status: "stopped" });
   bad(UpdateTicketRequestSchema, {
@@ -182,7 +186,7 @@ test("Worker targets, workers, ticket summaries and requests enforce the Worker 
     id: ticketId,
     specVersion: 1,
     title: "Overlap",
-    status: "running" as const,
+    status: "open" as const,
     todos: [],
     activeTasks: 0,
     failedTasks: 0,
@@ -283,34 +287,62 @@ const emptyState: ProjectState = {
     totalTickets: 0,
     pendingQuestions: 0,
     totalQuestions: 0,
-    stuckTickets: 0,
+    blockedTickets: 0,
     openTickets: 0,
   },
   tickets: [],
   questions: [],
 };
 
-test("a Ticket in review names the reply to read next, or the last saved report", () => {
+test("a Ticket's activity follows its Workers without changing its status", () => {
+  const w = (n: number, status: TicketWorker["status"], at = n * 10) =>
+    worker({ dispatchNo: n, id: WorkerId.from(n), status, startedAt: at, updatedAt: at + 5 });
+  const activity = (workers: TicketWorker[], overrides: Partial<Ticket> = {}) => {
+    const row = summarizeTicket(ticket({ workers, ...overrides }));
+    ok(TicketSummarySchema, row);
+    assert.equal(row.status, overrides.status ?? "open");
+    return row.activity;
+  };
+  assert.equal(activity([]), undefined);
+  assert.equal(activity([w(1, "stopped")]), undefined);
+  assert.equal(activity([w(1, "review"), w(2, "running")]), "running");
+  assert.equal(activity([w(1, "failed", 20), w(2, "blocked", 21)]), "replied");
+  assert.equal(activity([w(1, "reported"), w(2, "failed")]), "failed");
+  assert.equal(activity([w(1, "failed"), w(2, "reported")]), "reported");
+  assert.equal(activity([w(1, "failed", 20), w(2, "reported", 21)]), "failed");
+  assert.equal(activity([w(1, "failed")], { closedThrough: 1 }), undefined);
+  assert.equal(activity([w(1, "stopping")], { status: "stopped" }), "stopping");
+  assert.equal(activity([w(1, "stopped")], { status: "stopped", activeTasks: 1 }), "stopping");
+  assert.equal(activity([w(1, "stopped")], { status: "stopped" }), undefined);
+  assert.equal(activity([w(1, "reported")], { status: "done", activeTasks: 1 }), undefined);
+});
+
+test("a Ticket names the reply to read next, the last saved report, or what failed", () => {
   const first = worker({ status: "review", replySummary: "Draft ready" });
   const next = worker({ dispatchNo: 2, id: WorkerId.from(4), status: "reported" });
   const saved = { ...next, title: "Check", replySummary: "Numbers verified" };
-  const replyOf = (workers: TicketWorker[], status: Ticket["status"] = "review") => {
+  const lastWorker = (workers: TicketWorker[], status: Ticket["status"] = "open") => {
     const row = summarizeTicket(ticket({ workers, status }));
     ok(TicketSummarySchema, row);
-    return row.reply;
+    return row.lastWorker;
   };
-  assert.deepEqual(replyOf([first, saved]), {
+  assert.deepEqual(lastWorker([first, saved]), {
     workerId: first.id,
     title: "Input",
     text: "Draft ready",
   });
-  assert.deepEqual(replyOf([{ ...first, status: "stopped" }, saved]), {
+  assert.deepEqual(lastWorker([{ ...first, status: "stopped" }, saved]), {
     workerId: saved.id,
     title: "Check",
     text: "Numbers verified",
-    saved: true,
   });
-  assert.equal(replyOf([saved], "done"), undefined);
+  const failure = { reason: "truncated_reply" };
+  assert.deepEqual(lastWorker([{ ...worker({ status: "failed" }), failure }]), {
+    workerId: first.id,
+    title: "Input",
+    failure,
+  });
+  assert.equal(lastWorker([saved], "done"), undefined);
 });
 
 test("commit patches replace authoritative summaries without interpreting timeline events", () => {

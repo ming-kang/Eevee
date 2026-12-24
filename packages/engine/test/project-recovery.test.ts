@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { ticketActivity } from "@eevee/protocol";
 import { createEeveeClient, type ProjectSummariesStreamEvent } from "@eevee/protocol/client";
 import { projectPaths } from "../src/data-dir.ts";
 import { Engine } from "../src/engine.ts";
@@ -116,7 +117,7 @@ test("project summaries come from persisted activity without opening projects", 
       projectId: brokenId,
       routerActivity: "idle" as const,
       runningTicketCount: 0,
-      stuckTicketCount: 1,
+      blockedTicketCount: 1,
       pendingQuestionCount: 2,
     };
     setup.store.saveProjectActivity(broken, false);
@@ -196,7 +197,8 @@ test("startup reopens only projects with unfinished work", async () => {
       assert.deepEqual(second.openedIds, [queuedId]);
       await waitFor(
         async () =>
-          (await second.engine.projects.getTicket(queuedId, ticket.id)).ticket.status === "review",
+          ticketActivity((await second.engine.projects.getTicket(queuedId, ticket.id)).ticket) ===
+          "replied",
         "recovered Worker finished",
       );
       assert.ok(second.prompts.some((prompt) => prompt.endsWith("run queued task")));
@@ -241,7 +243,7 @@ test("startup recovers a queued Worker after an abrupt process exit", async () =
       );
       await waitFor(async () => {
         const { tickets } = await recovered.engine.projects.getState(queued.id);
-        return tickets[0]?.status === "review";
+        return tickets[0]?.activity === "replied";
       }, "recovered Worker finished");
     } finally {
       await recovered.foreground.close();

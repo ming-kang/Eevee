@@ -58,7 +58,7 @@ export type ProjectIndexState = {
 export type TicketIndexState = {
   openIds: TicketId[];
   closedIds: TicketId[];
-  stuckCount: number;
+  blockedCount: number;
   lastTicket: number;
 };
 
@@ -70,6 +70,7 @@ export type StoredTicket = {
   body: string;
   todos: TicketTodo[];
   status: TicketStatus;
+  blockedReason?: string;
   aside?: true;
   specVersion: number;
   profile?: string;
@@ -81,7 +82,6 @@ export type StoredTicket = {
   createdAt: number;
   updatedAt: number;
   revision: number;
-  wholeStopRequested?: true;
   lastCloseRevision?: number;
   lastTodo: number;
 };
@@ -141,9 +141,9 @@ export const TicketDoc = defineDocFamily<{ ticket?: StoredTicket }, null>({
 
 export const TicketIndexDoc = defineDoc<TicketIndexState>({
   kind: "eevee.ticket-index",
-  version: 2,
+  version: 3,
   scope: "session",
-  initial: () => ({ openIds: [], closedIds: [], stuckCount: 0, lastTicket: 0 }),
+  initial: () => ({ openIds: [], closedIds: [], blockedCount: 0, lastTicket: 0 }),
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 100,
 });
 

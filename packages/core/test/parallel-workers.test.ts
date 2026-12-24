@@ -8,6 +8,7 @@ import {
   parseNoticeData,
   SPEC_CHANGED_NOTE,
   TicketId,
+  ticketActivity,
 } from "@eevee/protocol";
 import {
   fauxResponses,
@@ -99,13 +100,13 @@ test("two Workers overlap, finish out of order and retain their own inputs and p
   await checkProjection();
   release("B");
   await waitFor(async () => (await tickets.results(id)).results.length === 1, "B first");
-  assert.equal((await tickets.get(id)).status, "running");
+  assert.equal(ticketActivity(await tickets.get(id)), "running");
   assert.equal((await tickets.result(id, b.workerId)).text, "Report: B");
   await checkProjection();
   await routerSendTicket(project, id, { kind: "send", workerId: a.workerId }, "Only A");
   release("A");
   await waitFor(() => isProjectQuiet(project), "A after B");
-  assert.equal((await tickets.get(id)).status, "review");
+  assert.equal(ticketActivity(await tickets.get(id)), "replied");
   const first = await tickets.result(id, a.workerId);
   const second = await tickets.result(id, b.workerId);
   assert.equal(first.text, "Report: Only A");
@@ -239,7 +240,7 @@ test("active peers get changed requirements without sharing progress or treating
   assert.equal((await tickets.result(id, a.workerId)).failure?.reason, "truncated_reply");
   assert.equal((await tickets.result(id, b.workerId)).text, "Passed.");
   const after = await fixture.project.snapshot();
-  assert.equal(after.tickets[0]?.status, "review");
+  assert.equal(after.tickets[0]?.activity, "replied");
   assert.equal(after.tickets[0]?.workerProgress, undefined);
 });
 
@@ -275,7 +276,7 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
     { code: "ticket_not_found" },
   );
   const stop = { status: "stopped", workerId: b.workerId } as const;
-  assert.equal((await project.tickets.stop(id, stop)).status, "running");
+  assert.equal(ticketActivity(await project.tickets.stop(id, stop)), "running");
   await project.tickets.stop(id, stop);
   assert.equal((await tickets.result(id, b.workerId)).outcome, "stopped");
   release("A");
@@ -372,7 +373,7 @@ test("the Router can create a Ticket and start, message and stop its Workers wit
   assert.equal(steered.workers.length, 2);
   const partial = await request("Stop the copy check.");
   assert.match(listing, /\[running\] Check layout/);
-  assert.equal(partial.status, "running");
+  assert.equal(ticketActivity(partial), "running");
   assert.equal(partial.workers.find((w) => w.title === "Check copy")?.status, "stopped");
   assert.equal(partial.workers.find((w) => w.title === "Check layout")?.status, "running");
   const stopped = await request("Stop everything.");
@@ -455,13 +456,14 @@ for (const scope of ["Ticket", "Ticket after stopping its last Worker"]) {
     const stop = { status: "stopped", allWorkers: true } as const;
     if (first) {
       const open = await project.tickets.stop(id, { status: "stopped", workerId: first.workerId });
-      assert.equal(open.status, "review");
+      assert.equal(open.status, "open");
+      assert.equal(ticketActivity(open), undefined);
     }
     const stopped = await project.tickets.stop(id, stop);
     assert.equal(stopped.status, "stopped");
     const attempts = preparations;
     await assert.rejects(start("While closed."), { code: "ticket_busy" });
-    await routerUpdateTicket(project, id, { status: "draft" });
+    await routerUpdateTicket(project, id, { status: "open" });
     const next = await start("Fresh.");
     ready.resolve();
     await assert.rejects(pending, { code: "ticket_busy" });
@@ -484,7 +486,7 @@ test("stopping the whole Ticket cancels active and queued Workers without losing
     code: "invalid_request",
   });
   const stopping = await project.tickets.stop(id, stop);
-  assert.equal(stopping.status, "stopping");
+  assert.equal(ticketActivity(stopping), "stopping");
   assert.equal(stopping.workers[2]?.status, "stopped");
   await assert.rejects(dispatch("D"), { code: "ticket_busy" });
   await project.tickets.stop(id, stop);

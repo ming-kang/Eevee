@@ -42,6 +42,12 @@ flowchart LR
 | `@eevee/cli` | `apps/cli` | 本机启动器 |
 | `@eevee/web` | `apps/web` | React + Tailwind 三栏工作台 |
 
+## Ticket 与 Worker 的状态
+
+- **Ticket 状态归 Router**：`open`、`blocked`、`done`、`stopped` 只随 Router 或用户的操作改变，Worker 的任何事件都不改它。
+- **Worker 状态是事实**：运行、回复、失败、停止只记在 Worker 上。看板显示的 `activity` 由当前这轮 Worker 实时推导，不存储。
+- 分派或联系 Worker 会解除 `blocked`。停止整张 Ticket 立即生效，Worker 和后台服务随后收尾，收尾前不能重新打开。
+
 ## 上下文与历史的边界
 
 原文以 `pi-durable` 的会话记录为准。压缩与检索互不依赖：索引不可用时压缩照常完成，检索也不需要解析交接文本。

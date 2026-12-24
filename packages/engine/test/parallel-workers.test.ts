@@ -9,6 +9,7 @@ import {
   type StopTicketRequest,
   type TicketId,
   TodoId,
+  ticketActivity,
   type UpdateTicketRequest,
   WorkerId,
 } from "@eevee/protocol";
@@ -171,20 +172,23 @@ test("HTTP stops only the targeted concurrent Worker; live events attribute both
     apiError(404, "ticket_not_found"),
   );
   const stopping = await p.stop(stop);
-  assert.equal(stopping.status, "running");
+  assert.equal(ticketActivity(stopping), "running");
   assert.deepEqual(
     stopping.workers.map((w) => w.status),
     ["stopping", "running"],
   );
   await waitFor(async () => (await p.ticket()).workers[0]?.status === "stopped", "only A stopped");
   assert.deepEqual([...p.aborted], ["A"]);
-  assert.equal((await p.ticket()).status, "running");
+  assert.equal(ticketActivity(await p.ticket()), "running");
   await assert.rejects(accept(), { code: "ticket_busy" });
   assert.equal((await p.result(a.workerId)).text, undefined);
   await assert.rejects(p.result(b.workerId), apiError(404, "ticket_not_found"));
   await p.checkProjection();
   p.release("B");
-  await waitFor(async () => (await p.ticket()).status === "review", "B reports after A stopped");
+  await waitFor(
+    async () => ticketActivity(await p.ticket()) === "replied",
+    "B reports after A stopped",
+  );
   assert.equal((await p.result(b.workerId)).text, "B report");
   const expected = [
     [1, a.workerId, "stopped", "Worker A"],
@@ -246,7 +250,7 @@ test("the SDK merges concurrent to-do checks, and live events keep Worker progre
   await p.checkProjection();
   p.release("A");
   p.release("B");
-  await waitFor(async () => (await p.ticket()).status === "review", "both reports");
+  await waitFor(async () => ticketActivity(await p.ticket()) === "replied", "both reports");
   const replied = await p.ticket();
   assert.deepEqual(
     [a.workerId, b.workerId].map((id) => {
@@ -281,7 +285,8 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
     return (await p.client.readTask(p.projectId, owner, service.id)).task;
   };
   await waitFor(
-    async () => (await p.ticket()).status === "review" && (await task()).status === "running",
+    async () =>
+      ticketActivity(await p.ticket()) === "replied" && (await task()).status === "running",
     "A delivered a persistent service",
   );
   await assert.rejects(
@@ -316,12 +321,13 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
     apiError(409, "revision_conflict"),
   );
   const stopping = await p.stop({ ...stop, expectedRevision: before.revision });
-  assert.equal(stopping.status, "stopping");
+  assert.equal(ticketActivity(stopping), "stopping");
   assert.deepEqual(
     stopping.workers.map((w) => w.status),
     ["stopping", "stopping", "stopped"],
   );
-  await waitFor(async () => (await p.ticket()).status === "stopped", "all work stopped");
+  assert.equal(stopping.status, "stopped");
+  await waitFor(async () => ticketActivity(await p.ticket()) === undefined, "all work stopped");
   const stopped = await p.ticket();
   assert.equal(stopped.activeTasks, 0);
   assert.deepEqual(
@@ -369,7 +375,7 @@ test("Router acceptance adopts chosen Worker reports, reaches live events and ke
   assert.equal((await p.ticket()).acceptance, undefined);
   p.release("A");
   p.release("B");
-  await waitFor(async () => (await p.ticket()).status === "review", "both reports");
+  await waitFor(async () => ticketActivity(await p.ticket()) === "replied", "both reports");
   await assert.rejects(p.update({ status: "done", acceptance: chosen }), { code: "ticket_busy" });
   assert.equal(isReport(await p.result(a.workerId)), false);
   await p.client.sendRouterMessage(p.projectId, { text: `Review ${a.workerId}` });
@@ -384,7 +390,7 @@ test("Router acceptance adopts chosen Worker reports, reaches live events and ke
     async () => (await p.ticket()).workers.find((w) => w.id === b.workerId)?.status === "stopped",
     "B assignment stopped while awaiting feedback",
   );
-  assert.equal((await p.ticket()).status, "review");
+  assert.equal(ticketActivity(await p.ticket()), "reported");
   await assert.rejects(
     p.update({
       status: "done",
@@ -412,7 +418,7 @@ test("Router acceptance adopts chosen Worker reports, reaches live events and ke
   const summary = async () => (await p.client.getProjectState(p.projectId)).tickets[0];
   assert.deepEqual((await summary())?.acceptance, firstAcceptance);
   await p.checkProjection();
-  const draft = await p.update({ status: "draft" });
+  const draft = await p.update({ status: "open" });
   assert.equal(draft.workers.length, 2);
   assert.equal((await summary())?.acceptance, undefined);
   await p.checkProjection();
@@ -420,7 +426,7 @@ test("Router acceptance adopts chosen Worker reports, reaches live events and ke
   await waitFor(() => p.entered.has("C"), "reopened Worker active");
   await p.checkProjection();
   p.release("C");
-  await waitFor(async () => (await p.ticket()).status === "review", "reopened report");
+  await waitFor(async () => ticketActivity(await p.ticket()) === "replied", "reopened report");
   const secondChoice = { reportWorkers: [c.workerId], conclusion: "pass" };
   await p.client.sendRouterMessage(p.projectId, { text: `Review ${c.workerId}` });
   await waitFor(

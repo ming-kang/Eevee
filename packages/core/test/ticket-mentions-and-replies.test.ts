@@ -26,7 +26,7 @@ test("ticket acceptance and silent end_turn do not advance lastRouterReplyAt, wh
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (last?.role === "toolResult") {
-        if (text.startsWith("Created draft ")) {
+        if (text.startsWith("Created t-")) {
           ticketId = TicketId.parse(/t-\d+/.exec(text)?.[0]);
           return tool("worker", {
             action: "start",
@@ -112,7 +112,7 @@ test("listTicketMentions indexes Router links and User annotations/references wi
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (last?.role === "toolResult" && text.startsWith("Created draft ")) {
+      if (last?.role === "toolResult" && text.startsWith("Created t-")) {
         const id = TicketId.parse(/t-\d+/.exec(text)?.[0]);
         if (!firstTicket) {
           firstTicket = id;

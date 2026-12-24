@@ -7,7 +7,7 @@ import {
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import type { Ticket, WorkerId } from "@eevee/protocol";
-import { SPEC_CHANGED_NOTE } from "@eevee/protocol";
+import { SPEC_CHANGED_NOTE, ticketActivity } from "@eevee/protocol";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -50,7 +50,7 @@ for (const [kind, text, stopReason] of [
       await waitFor(() => isProjectQuiet(p), "final answer");
       const result = await p.tickets.get(t.id);
       assert.equal((await p.tickets.result(t.id, t.workerId)).text, "Complete report.");
-      assert.equal(result.status, "review");
+      assert.equal(ticketActivity(result), "replied");
       assert.equal(attempts, 2);
       assert.equal(notices.length, 1);
       assert.match(notices[0] ?? "", /Complete report/);
@@ -84,7 +84,8 @@ for (const [kind, text, stopReason] of [
       const t = await startTicket(p, { title: "Incomplete", prompt: "Go" });
       await waitFor(() => isProjectQuiet(p), "bounded failure");
       const bad = await p.tickets.get(t.id);
-      assert.equal(bad.status, "failed");
+      assert.equal(bad.status, "open");
+      assert.equal(ticketActivity(bad), "failed");
       assert.equal(requireWorker(bad, t.workerId).failure?.reason, `${kind}_reply`);
       assert.equal((await p.tickets.result(t.id, t.workerId)).text, undefined);
       assert.equal(attempts, 2);
@@ -242,11 +243,16 @@ for (const outcome of ["done", "blocked"] as const) {
       );
       await p.harness.waitForIdle(BACKGROUND_CONTEXT);
       const ready = await p.tickets.get(a.id);
-      assert.equal(ready.status, outcome === "done" ? "review" : "blocked");
+      assert.equal(ready.status, "open");
+      assert.equal(ready.workers[0]?.status, outcome === "done" ? "review" : "blocked");
+      assert.equal(ticketActivity(ready), "replied");
       assert.equal((await p.tickets.result(a.id, a.workerId)).text, "Service ready.");
       assert.equal(ready.activeTasks, 1);
       const b = await startTicket(p, { title: "Other", prompt: "Other work" });
-      await waitFor(async () => (await p.tickets.get(b.id)).status === "review", "slot released");
+      await waitFor(
+        async () => ticketActivity(await p.tickets.get(b.id)) === "replied",
+        "slot released",
+      );
       const beforeLateMessage = await p.tickets.get(a.id);
       const receipt = await routerSendTicket(
         p,
@@ -257,7 +263,10 @@ for (const outcome of ["done", "blocked"] as const) {
       assert.equal(receipt.workerId, a.workerId);
       assert.equal(receipt.dispatchNo, a.worker.dispatchNo);
       assert.equal(receipt.ticket.workers.length, beforeLateMessage.workers.length);
-      await waitFor(async () => (await p.tickets.get(a.id)).status === "review", "follow-up reply");
+      await waitFor(
+        async () => ticketActivity(await p.tickets.get(a.id)) === "replied",
+        "follow-up reply",
+      );
       assert.equal((await p.tickets.result(a.id, a.workerId)).text, "Still here.");
       assert.equal((await p.tickets.get(a.id)).activeTasks, 1);
       await assert.rejects(p.tickets.delete(a.id), { code: "ticket_busy" });
@@ -314,7 +323,7 @@ test("ordinary background work still wakes the Worker; Edited includes earlier s
     );
     await p.harness.waitForIdle(BACKGROUND_CONTEXT);
     const waiting = await p.tickets.get(a.id);
-    assert.equal(waiting.status, "running");
+    assert.equal(ticketActivity(waiting), "running");
     await routerUpdateTicket(p, a.id, { body: "Also check the output." });
     await waitFor(() => reread.includes("Also check the output."), "requirements while waiting");
     await p.harness.waitForIdle(BACKGROUND_CONTEXT);

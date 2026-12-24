@@ -20,7 +20,7 @@ import {
   validateWithSchema,
   WorkerId,
 } from "@eevee/protocol";
-import { ticketStatusLabel, workerStatusLabel } from "./board.ts";
+import { workerStatusLabel } from "./board.ts";
 import { type Translate, translate } from "./i18n-core.ts";
 import {
   applyTimelineEarlierPage,
@@ -47,6 +47,7 @@ import {
   ticketTasksStale,
   ticketTimelineStale,
   timelineItemTarget,
+  timelineItemTone,
 } from "./project-events-core.ts";
 import { resolveSource } from "./source-resolver.ts";
 import { projectA } from "./test-projects.ts";
@@ -71,7 +72,7 @@ const baseTicket: TicketSummary = {
   specVersion: 1,
   title: "Fix login",
   todos: [],
-  status: "running",
+  status: "open",
   activeTasks: 0,
   failedTasks: 0,
   createdAt: 1,
@@ -87,7 +88,7 @@ const base: ProjectState = {
     totalTickets: 1,
     pendingQuestions: 0,
     totalQuestions: 0,
-    stuckTickets: 0,
+    blockedTickets: 0,
     openTickets: 1,
   },
   tickets: [baseTicket],
@@ -128,7 +129,7 @@ test("folds snapshots and contiguous project changes, skips stale patches, and r
     ...baseTicket,
     specVersion: 2,
     title: "New login",
-    stuck: { workerId: WorkerId.from(22), title: "Login", reason: "No access" },
+    lastWorker: { workerId: WorkerId.from(22), title: "Login", text: "No access" },
     activeTasks: 1,
     revision: 2,
     updatedAt: 5000,
@@ -143,7 +144,7 @@ test("folds snapshots and contiguous project changes, skips stale patches, and r
   assert.equal(step.state?.seq, 7);
   assert.equal(step.state?.tickets[0]?.specVersion, 2);
   assert.equal(step.state?.tickets[0]?.title, "New login");
-  assert.equal(step.state?.tickets[0]?.stuck?.reason, "No access");
+  assert.equal(step.state?.tickets[0]?.lastWorker?.text, "No access");
   assert.equal(step.state?.router.activity, "running");
   assert.deepEqual(step.signal, { type: "change", change });
 
@@ -412,17 +413,7 @@ test("timeline groups by run newest-first, merges progress/tasks, and dedupes by
   assert.ok(ended?.kind === "event" && describeEvent(ended.event, en) === "Run failed: boom");
 });
 
-test("timeline omits no-op Ticket status transitions and blank progress rows", () => {
-  const dispatched = tev(5, "ticket.status", { from: "running", to: "running" }, 2);
-  const started = tev(6, "run.started", {}, 2);
-  const stopping = tev(7, "ticket.status", { from: "running", to: "running" }, 1);
-  const ended = tev(8, "run.ended", { outcome: "stopped", durationMs: 50 }, 1);
-  const timeline = buildTimeline([dispatched, started, stopping, ended]);
-  assert.deepEqual(
-    timeline.map((group) => group.items),
-    [[{ kind: "event", event: started }], [{ kind: "event", event: ended }]],
-  );
-
+test("timeline omits blank progress rows", () => {
   const edited = event(9, {
     type: "ticket.edited",
     ticketId: TICKET,
@@ -430,6 +421,40 @@ test("timeline omits no-op Ticket status transitions and blank progress rows", (
   });
   const clear = event(10, { type: "progress.set", ticketId: TICKET, data: { text: "" } });
   assert.deepEqual(buildTimeline([edited, clear])[0]?.items, [{ kind: "event", event: edited }]);
+});
+
+test("timeline keeps what the Router decided about a Ticket apart from what its Workers did", () => {
+  const status = (seq: number, from: string, to: string, reason?: string) =>
+    event(seq, { type: "ticket.status", ticketId: TICKET, data: { from, to, reason } });
+  const timeline = buildTimeline([
+    tev(1, "run.assigned", { title: "Sign the build" }),
+    tev(2, "run.ended", { outcome: "failed", durationMs: 5, reason: "boom" }),
+    status(3, "open", "blocked", "The key is missing."),
+    status(4, "blocked", "open"),
+    status(5, "open", "stopped"),
+    tev(6, "run.stopping", { by: "user" }),
+    status(7, "stopped", "open"),
+  ]);
+  const text = (row: (typeof timeline)[number] | undefined) =>
+    row?.items.map((item) => item.kind === "event" && describeEvent(item.event, en));
+  const [worker, ticket] = timeline;
+  assert.deepEqual(text(worker), [
+    "Assigned: Sign the build",
+    "Run failed: boom",
+    "You asked it to stop",
+  ]);
+  assert.deepEqual(text(ticket), [
+    "Blocked: The key is missing.",
+    "No longer blocked",
+    "Stopped",
+    "Reopened ticket",
+  ]);
+  assert.deepEqual([worker?.failed, ticket?.failed], [true, false]);
+  assert.equal(ticket?.items[0] && timelineItemTone(ticket.items[0]), "blocked");
+  assert.deepEqual(worker?.items[0] && timelineItemTarget(worker.items[0]), {
+    kind: "run",
+    workerId: WorkerId.from(11),
+  });
 });
 
 test("recent task strip filters and summarizes authoritative task records", () => {
@@ -504,7 +529,8 @@ test("ticket detail merges current status and revision without reassigning Worke
     title: "Old title",
     body: "",
     todos: [],
-    status: "review",
+    status: "blocked",
+    blockedReason: "No access",
     revision: 3,
     activeTasks: 0,
     failedTasks: 1,
@@ -524,14 +550,15 @@ test("ticket detail merges current status and revision without reassigning Worke
     ...baseTicket,
     title: "Current title",
     specVersion: 3,
-    status: "running",
+    status: "open",
     revision: 4,
     activeTasks: 2,
     failedTasks: 0,
   };
   const merged = mergeTicketDetail(summary, detail);
   assert.equal(merged.title, "Current title");
-  assert.equal(merged.status, "running");
+  assert.equal(merged.status, "open");
+  assert.equal(merged.blockedReason, undefined);
   assert.equal(merged.revision, 4);
   assert.equal(merged.activeTasks, 2);
   assert.equal(merged.failedTasks, 0);
@@ -560,7 +587,6 @@ test("ticket detail merges current status and revision without reassigning Worke
   assert.equal(workerStatusLabel(a), "Waiting for feedback");
   assert.equal(workerStatusLabel({ ...a, status: "blocked" }), "Waiting for feedback");
   assert.equal(workerStatusLabel({ ...a, status: "reported" }), "Report saved");
-  assert.equal(ticketStatusLabel({ status: "review" }), "Router review");
   assert.equal(working.workers[1]?.progress, "New");
   assert.equal(working.workers[0], a);
 });
@@ -773,10 +799,10 @@ test("mergeTicketDetail preserves full title, todos, and acceptance for partial 
   assert.equal(merged.revision, 6);
 
   const reopened = mergeTicketDetail(
-    { ...partialSummary, status: "running", acceptance: undefined, revision: 7 },
+    { ...partialSummary, status: "open", acceptance: undefined, revision: 7 },
     merged,
   );
-  assert.equal(reopened.status, "running");
+  assert.equal(reopened.status, "open");
   assert.equal(reopened.acceptance, undefined);
   assert.equal(reopened.title, detail.title);
 });
@@ -840,7 +866,7 @@ test("project history merging never overwrites live patches, never resurrects de
   model = foldProjectHistoryFrame(model, {
     type: "change",
     change: emptyChange(11, 12, {
-      tickets: [{ ...oldTicket, title: "Old ticket reopened", status: "running", revision: 3 }],
+      tickets: [{ ...oldTicket, title: "Old ticket reopened", status: "open", revision: 3 }],
     }),
   }).current;
   assert.equal(

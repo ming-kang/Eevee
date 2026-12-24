@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc } from "@earendil-works/pi-durable";
-import { parseNoticeData, type TicketId, WorkerId } from "@eevee/protocol";
+import { parseNoticeData, type TicketId, ticketActivity, WorkerId } from "@eevee/protocol";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -68,7 +68,7 @@ test("a Worker waits across restart for one reply and a late message identifies 
     "Router got question",
   );
   assert.equal(premature, 0);
-  assert.equal((await f.project.tickets.get(id)).status, "running");
+  assert.equal(ticketActivity(await f.project.tickets.get(id)), "running");
   const p = await f.restart();
   await p.router.send("Inspect pending.");
   await p.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -230,7 +230,7 @@ test("the first admitted Worker prompt uses the latest brief and preserves each 
     await assert.rejects(routerSendTicket(p, id, { kind: "send", workerId }, "Only docs."), {
       code: "ticket_busy",
     });
-    assert.equal((await p.tickets.get(id)).status, "review");
+    assert.equal(ticketActivity(await p.tickets.get(id)), undefined);
     const replacement = await routerSendTicket(
       p,
       id,
@@ -335,7 +335,7 @@ test("Worker can ask Router mid-run without interrupting the user, leaking ids, 
       "worker question",
     );
     assert.equal(premature, false);
-    assert.equal((await p.tickets.get(id)).status, "running");
+    assert.equal(ticketActivity(await p.tickets.get(id)), "running");
     assert.deepEqual(await p.questions.list(), []);
     await p.router.send("user first");
     const pending = await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT);
@@ -414,7 +414,7 @@ test("a blank Worker message is rejected and a pending one is withdrawn when the
     });
     chat.resolve();
     await waitFor(() => isProjectQuiet(p), "settled");
-    assert.equal((await p.tickets.get(id)).status, "review");
+    assert.equal(ticketActivity(await p.tickets.get(id)), undefined);
     assert.equal((await p.tickets.get(id)).workers[0]?.status, "stopped");
     const entries = await p.router.entries({ order: "ascending" }, 100);
     const types = entries.items

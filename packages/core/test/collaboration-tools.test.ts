@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { TicketId, WorkerId } from "@eevee/protocol";
+import { TicketId, ticketActivity, WorkerId } from "@eevee/protocol";
 import { TicketDoc } from "../src/docs.ts";
 import { routerTicketViewInTx } from "../src/router-tickets.ts";
 import { TicketResultsDoc } from "../src/ticket-results.ts";
@@ -32,7 +32,7 @@ test("a Router creates, delegates, saves and accepts without rereading, then rev
       };
       if (text === "Start.")
         return use("ticket", { action: "create", title: "Input", body: "Keep focus." });
-      if (text.startsWith("Created draft")) {
+      if (text.startsWith("Created t-")) {
         ticketId = TicketId.parse(text.match(/t-\d+/)?.[0]);
         return use("worker", {
           action: "start",
@@ -98,12 +98,12 @@ test("a Router creates, delegates, saves and accepts without rereading, then rev
   await ask("Reopen.");
   await ask("Revise.");
   const revised = await p.tickets.get(ticketId);
-  assert.equal(revised.status, "draft");
+  assert.equal(revised.status, "open");
   assert.equal(revised.body, "Also verify Safari.");
   assert.equal(revised.workers.length, 1);
   await p.tickets.stop(ticketId, { status: "stopped", allWorkers: true });
   await ask("Reopen.");
-  assert.equal((await p.tickets.get(ticketId)).status, "draft");
+  assert.equal((await p.tickets.get(ticketId)).status, "open");
   assert.deepEqual((await p.tickets.acceptances(ticketId)).acceptances, [done.acceptance]);
 });
 
@@ -134,7 +134,7 @@ test("Worker progress, outcome and section reads reject mixed arguments without 
   await waitFor(() => isProjectQuiet(f.project), "regular report");
   assert.deepEqual(rejected, [true, true, true]);
   const ticket = await tickets.get(id);
-  assert.equal(ticket.status, "review");
+  assert.equal(ticketActivity(ticket), "replied");
   assert.equal(ticket.workers[0]?.progress, undefined);
 });
 
@@ -172,7 +172,6 @@ test("a long Ticket shows awaiting feedback and pages newest saved reports witho
         ...(saved && { description: `Saved result ${n}` }),
       });
     }
-    ticket.status = "review";
     return routerTicketViewInTx(tx, ticket);
   }, BACKGROUND_CONTEXT);
   const awaitingLine = summary.split("\n").find((line) => line.startsWith("Awaiting feedback:"));

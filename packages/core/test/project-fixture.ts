@@ -204,7 +204,9 @@ export async function isProjectQuiet(
   if (project.busy) return false;
   const state = await project.snapshot();
   if (state.router.activity === "running") return false;
-  if (state.tickets.some((ticket) => ticket.status === "running" || ticket.status === "stopping")) {
+  if (
+    state.tickets.some((ticket) => ticket.activity === "running" || ticket.activity === "stopping")
+  ) {
     return false;
   }
   const outbox = await project.harness.snapshot(RouterOutboxDoc, BACKGROUND_CONTEXT);

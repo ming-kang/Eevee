@@ -9,13 +9,18 @@ import {
   type Harness,
 } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
-import { deepEqualJson, effectiveContextTokens } from "@eevee/protocol";
+import {
+  awaitingFeedback,
+  deepEqualJson,
+  effectiveContextTokens,
+  hasActiveRun,
+} from "@eevee/protocol";
 import type { StoredWorker } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { type RoleSelection, roleTools } from "./roles.ts";
 import { listStoredTickets } from "./ticket-store.ts";
-import { awaitingFeedback, hasActiveRun, workerConversationId } from "./ticket-workers.ts";
+import { workerConversationId } from "./ticket-workers.ts";
 
 function sameToolNames(
   current: readonly string[],

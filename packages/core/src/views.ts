@@ -68,6 +68,7 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
     ...ticketContent(stored),
     ...(stored.profile === undefined ? {} : { profile: stored.profile }),
     status: stored.status,
+    ...(stored.blockedReason && { blockedReason: stored.blockedReason }),
     ...(stored.aside && { aside: stored.aside }),
     workers: stored.workers.map(toWorker),
     activeTasks: stored.activeTasks,
@@ -136,7 +137,7 @@ export function routerSummary(
 }
 
 export function deriveProjectActivitySummary(state: ProjectState): ProjectActivitySummary {
-  const { runningTickets, stuckTickets, pendingQuestions } = state.counts;
+  const { runningTickets, blockedTickets, pendingQuestions } = state.counts;
   const { lastReply, lastReplyAt } = state.router;
   const latest = state.questions
     .filter(({ status }) => status === "pending")
@@ -149,7 +150,7 @@ export function deriveProjectActivitySummary(state: ProjectState): ProjectActivi
     projectId: state.projectId,
     routerActivity: state.router.activity,
     runningTicketCount: runningTickets,
-    stuckTicketCount: stuckTickets,
+    blockedTicketCount: blockedTickets,
     pendingQuestionCount: pendingQuestions,
     ...(latest && {
       latestQuestion: { id: latest.id, text: textSnippet(latest.items[0]?.question ?? "") },

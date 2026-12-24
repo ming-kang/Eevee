@@ -11,14 +11,15 @@ import {
   unresolvedTickets,
 } from "./tickets.ts";
 
-const ticket = (n: number, status: TicketSummary["status"], revision = 1): TicketSummary => ({
+const ticket = (n: number, state: "running" | "replied" | "done", revision = 1): TicketSummary => ({
   id: TicketId.from(n),
   title: `工单 ${n}`,
-  status,
+  status: state === "done" ? state : "open",
+  ...(state !== "done" && { activity: state }),
   specVersion: 1,
-  todos: [{ id: TodoId.from(1), text: "写测试", done: status === "done" }],
+  todos: [{ id: TodoId.from(1), text: "写测试", done: state === "done" }],
   workerProgress:
-    status === "running"
+    state === "running"
       ? [{ workerId: WorkerId.from(n), dispatchNo: 1, title: "实现", progress: "跑测试" }]
       : undefined,
   activeTasks: 0,
@@ -59,6 +60,7 @@ test("only a change to a ticket the block read asks for a new evaluation", () =>
   const first = start([ticket(1, "running"), ticket(2, "running")]);
   const tracked = trackTickets(source(first));
   assert.equal(tracked.useTicket("t-1").workers[0]?.progress, "跑测试");
+  assert.equal(tracked.useTicket("t-1").activity, "running");
   const other = foldProjectHistoryFrame(first, change(1, [ticket(2, "done", 2)])).current;
   assert.equal(readsChanged(tracked.reads, source(other)), false);
   const own = foldProjectHistoryFrame(other, change(2, [ticket(1, "done", 2)])).current;
@@ -79,7 +81,7 @@ test("absent tickets keep the full shape", () => {
   const tracked = trackTickets(source(first));
   tracked.useTicket("t-9");
   assert.equal(readsChanged(tracked.reads, source(first)), false);
-  const fetched = mergeFetchedTicket(first, ticket(9, "review"));
+  const fetched = mergeFetchedTicket(first, ticket(9, "replied"));
   assert.equal(readsChanged(tracked.reads, source(fetched)), true);
 });
 

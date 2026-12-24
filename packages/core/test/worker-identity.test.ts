@@ -293,7 +293,7 @@ test("out-of-order completion preserves dispatchNo ordering, exact Worker attrib
     });
   }
   await routerUpdateTicket(project, id, {
-    status: "draft",
+    status: "open",
   });
   await routerUpdateTicket(project, id, { body: "Re-audit with new spec." });
   const third = await routerSendTicket(project, id, { kind: "start", title: "Third" }, "Noted.");

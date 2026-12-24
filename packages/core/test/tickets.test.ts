@@ -8,7 +8,13 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { InboxDoc, SystemEntry } from "@earendil-works/pi-durable";
-import { applyProjectChange, type ProjectChange, parseNoticeData, TodoId } from "@eevee/protocol";
+import {
+  applyProjectChange,
+  type ProjectChange,
+  parseNoticeData,
+  TodoId,
+  ticketActivity,
+} from "@eevee/protocol";
 import { localCalendarDate } from "../src/date-anchor.ts";
 import { DATE_ANCHOR_ENTRY_KIND, NOTICE_ENTRY_KIND } from "../src/docs.ts";
 import { admitNotice, workerReplyNotice } from "../src/notice.ts";
@@ -120,7 +126,8 @@ test("Ticket pump admits FIFO up to its cap, batches reports, and keeps the proj
     assert.match(notices[0] ?? "", /Edited \(edit\/write\): a\.txt, z\.txt/);
     later.resolve();
     await waitFor(
-      async () => (await project.tickets.list()).every((ticket) => ticket.status === "review"),
+      async () =>
+        (await project.tickets.list()).every((ticket) => ticketActivity(ticket) === "replied"),
       "last two Tickets reach review",
     );
     assert.equal(await isProjectQuiet(project), false);
@@ -303,7 +310,7 @@ test("only stopping a Ticket withdraws earlier questions and undelivered reports
           allWorkers: true,
         })
       ).status,
-      "stopping",
+      "stopped",
     );
 
     const questionsAfter = await project.questions.list();
@@ -389,7 +396,7 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
       title: "Draft outline",
       body: "Collect citations from both directories",
     });
-    assert.equal(outline.status, "draft");
+    assert.equal(outline.status, "open");
     assert.deepEqual(outline.workers, []);
 
     const sent = await routerSendTicket(
@@ -398,9 +405,9 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
       { kind: "start", title: outline.title },
       "Check one more thing",
     );
-    assert.equal(sent.ticket.status, "running");
+    assert.equal(ticketActivity(sent.ticket), "running");
     await waitFor(
-      async () => (await project.tickets.get(outline.id)).status === "review",
+      async () => ticketActivity(await project.tickets.get(outline.id)) === "replied",
       "first Ticket report",
     );
     await saveReport(project, outline.id, sent.workerId);
@@ -426,7 +433,7 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
       "Verify baseline.csv against table 3.2",
     );
     await waitFor(
-      async () => (await project.tickets.get(verify.id)).status === "review",
+      async () => ticketActivity(await project.tickets.get(verify.id)) === "replied",
       "Worker progress and report",
     );
     const finished = await project.tickets.get(verify.id);
@@ -450,10 +457,10 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, follow-
       { kind: "start", title: "Extra check" },
       "Check one more thing",
     );
-    assert.equal(followUp.status, "running");
+    assert.equal(ticketActivity(followUp), "running");
     assert.notEqual(followUp.workers.at(-1)?.id, finished.workers[0].id);
     await waitFor(
-      async () => (await project.tickets.get(verify.id)).status === "review",
+      async () => ticketActivity(await project.tickets.get(verify.id)) === "replied",
       "follow-up Ticket report",
     );
     assert.equal(
@@ -575,7 +582,7 @@ test("Linked questions update the timeline and project feed without starting or 
       ["question.created", "question.resolved"],
     );
     const unchanged = await project.tickets.get(ticket.id);
-    assert.equal(unchanged.status, "draft");
+    assert.equal(unchanged.status, "open");
     assert.deepEqual(unchanged.workers, []);
     assert.deepEqual(
       unchanged.todos.map((todo) => todo.done),
@@ -632,7 +639,7 @@ test("blocked reports name open to-dos and the progress blocker exactly once", a
       "go",
     );
     await waitFor(
-      async () => (await project.tickets.get(first.id)).status === "blocked",
+      async () => ticketActivity(await project.tickets.get(first.id)) === "replied",
       "first blocked",
     );
     const second = await routerCreateTicket(project, {
@@ -641,7 +648,7 @@ test("blocked reports name open to-dos and the progress blocker exactly once", a
     });
     await routerSendTicket(project, second.id, { kind: "start", title: second.title }, "go");
     await waitFor(
-      async () => (await project.tickets.get(second.id)).status === "blocked",
+      async () => ticketActivity(await project.tickets.get(second.id)) === "replied",
       "second blocked",
     );
     await waitFor(() => isProjectQuiet(project), "project quiet");

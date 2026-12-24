@@ -21,6 +21,8 @@ const ticket = (id: string) => ({
   id,
   title: id,
   status: "unknown",
+  blockedReason: "",
+  activity: "",
   waitingForUser: false,
   todos: [],
   doneCount: 0,

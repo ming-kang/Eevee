@@ -217,7 +217,7 @@ test("a Worker that did not re-read the changed brief reports against its old sp
   assert.equal(current.todos[0]?.done, false);
   assert.match(partialRead, /todo-1 Check sample/);
   assert.doesNotMatch(partialRead, /Use sample V2/);
-  assert.equal(current.status, "review");
+  assert.equal(current.status, "open");
   assert.equal(current.specVersion, 2);
   assert.equal(current.workers.at(-1)?.replySpecVersion, 2);
   assert.equal((await p.tickets.result(ticketId, a.workerId)).specVersion, 1);

@@ -8,6 +8,7 @@ import {
   type ProjectChange,
   type ProjectState,
   type TicketId,
+  ticketActivity,
 } from "@eevee/protocol";
 import type { ProjectHandle } from "../src/index.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
@@ -488,7 +489,7 @@ test("stopping a queued Worker clears its phase in the snapshot and subscribed p
     status: "stopped",
     workerId: receipt.workerId,
   });
-  assert.equal(stopped.status, "review");
+  assert.equal(ticketActivity(stopped), undefined);
   assert.equal(stopped.workers[0]?.status, "stopped");
   assert.deepEqual(await storedPhases(project, ticket.id), [undefined]);
   const ended = await assertPhaseParity(tracker, ticket.id);

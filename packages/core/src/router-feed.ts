@@ -1,12 +1,16 @@
 import { type Harness, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { progressSummary, type TicketResult, type WorkerReplyNoticeData } from "@eevee/protocol";
+import {
+  hasActiveRun,
+  progressSummary,
+  type TicketResult,
+  type WorkerReplyNoticeData,
+} from "@eevee/protocol";
 import { type StoredTicket, TicketDoc, WorkQueueDoc } from "./docs.ts";
 import { appendEvents } from "./events.ts";
 import { admitNotice, workerReplyNotice } from "./notice.ts";
 import { RouterOutboxDoc } from "./router-outbox.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
 import { ticketResultInTx } from "./ticket-results.ts";
-import { hasActiveRun } from "./ticket-workers.ts";
 import { formatOpenTodos } from "./worker-report.ts";
 
 const REPLY_WINDOW_MS = 350;

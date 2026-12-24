@@ -1,7 +1,9 @@
 import type { Tx } from "@earendil-works/pi-durable";
 import {
+  awaitingFeedback,
   type CompleteTicketRequest,
   deepEqualJson,
+  hasActiveRun,
   isClosedTicket,
   isReport,
   type TicketAcceptance,
@@ -15,7 +17,6 @@ import type { Revision } from "./revision.ts";
 import { closeTicketWorkInTx } from "./ticket-closure.ts";
 import { TicketResultsDoc, ticketResultInTx } from "./ticket-results.ts";
 import { setTicketStatus, type TicketRevisionEvent } from "./ticket-store.ts";
-import { awaitingFeedback, hasActiveRun } from "./ticket-workers.ts";
 import { pinWorkspaceFile, type WorkspacePath } from "./workspace-paths.ts";
 
 type DeliveredFiles = ReadonlyMap<string, WorkspacePath>;
@@ -128,7 +129,7 @@ export async function completeTicketInTx(
   next: Revision,
 ): Promise<TicketRevisionEvent[]> {
   const from = ticket.status;
-  if (ticket.activeTasks || from === "stopping" || ticket.workers.some(hasActiveRun))
+  if (ticket.activeTasks || ticket.workers.some(hasActiveRun))
     throw new ProjectError(
       "ticket_busy",
       "Wait for Workers and background tasks to finish or explicitly stop them before accepting this Ticket.",

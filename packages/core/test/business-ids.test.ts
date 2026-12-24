@@ -129,7 +129,7 @@ test("reopening a Ticket and replacing or clearing to-dos keeps lastTodo monoton
 
   await project.tickets.stop(ticket.id, { status: "stopped", allWorkers: true });
   const reopened = await routerUpdateTicket(project, ticket.id, {
-    status: "draft",
+    status: "open",
   });
   assert.equal(reopened.id, ticket.id);
   const added = await routerUpdateTicket(project, ticket.id, {

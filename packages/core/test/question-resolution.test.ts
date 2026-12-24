@@ -62,7 +62,7 @@ async function addTicket(harness: Harness, id: TicketId) {
     doc.ticket ??= {
       id,
       title: "Ticket",
-      status: "draft",
+      status: "open",
       body: "",
       specVersion: 1,
       todos: [],

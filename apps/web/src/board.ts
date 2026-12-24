@@ -1,6 +1,7 @@
 import type {
   TicketSummary as Ticket,
   TicketAcceptance,
+  TicketActivity,
   TicketId,
   TicketWorker,
   TicketWorkerProgress,
@@ -59,12 +60,6 @@ export function deliveryItems(record: TicketAcceptance) {
   );
 }
 
-export const ACTIVE_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set([
-  "running",
-  "stopping",
-  "review",
-]);
-
 export function ticketAnchor(
   { id, title, specVersion }: Pick<Ticket, "id" | "title" | "specVersion">,
   todoId?: TodoId,
@@ -72,28 +67,42 @@ export function ticketAnchor(
   return { kind: "ticket", ticketId: id, title, specVersion, ...(todoId && { todoId }) };
 }
 
-export type TicketPhase = NonNullable<TicketWorkerProgress["phase"]> | "saved";
+export type TicketState =
+  | Ticket["status"]
+  | TicketActivity
+  | NonNullable<TicketWorkerProgress["phase"]>
+  | "question";
 
-export function idlePhase({
-  status,
-  workerProgress,
-  reply,
-}: Pick<Ticket, "status" | "workerProgress" | "reply">): TicketPhase | undefined {
-  if (status === "review") return reply?.saved && "saved";
-  if (status !== "running" || !workerProgress?.every(({ phase }) => phase)) return undefined;
-  return workerProgress.find(({ phase }) => phase === "waiting")?.phase ?? workerProgress[0]?.phase;
+export function ticketState(
+  { status, activity, workerProgress }: Pick<Ticket, "status" | "activity" | "workerProgress">,
+  waitingForUser = false,
+): TicketState {
+  if (waitingForUser) return "question";
+  if (activity === "stopping") return activity;
+  if (status !== "open" || !activity) return status;
+  const phases = activity === "running" ? workerProgress?.map(({ phase }) => phase) : undefined;
+  if (!phases?.length || phases.includes(undefined)) return activity;
+  return phases.includes("waiting") ? "waiting" : "queued";
 }
 
-export const TICKET_STATUS_LABELS = {
-  draft: "Draft",
+export const TICKET_STATE_LABELS = {
+  question: "Waiting for you",
+  open: "To do",
+  queued: "Queued",
+  waiting: "Waiting for Router",
   running: "Running",
   stopping: "Stopping",
-  review: "Router review",
+  replied: "Router review",
+  failed: "Failed",
+  reported: "Awaiting acceptance",
   blocked: "Blocked",
   stopped: "Stopped",
-  failed: "Failed",
   done: "Done",
-} as const satisfies Record<Ticket["status"], LocaleKey>;
+} as const satisfies Record<TicketState, LocaleKey>;
+
+export function hasOpenWork({ status, activity }: Pick<Ticket, "status" | "activity">) {
+  return status === "open" && activity !== undefined;
+}
 
 const WORKER_STATUS_LABELS = {
   running: "Running",
@@ -105,24 +114,11 @@ const WORKER_STATUS_LABELS = {
   stopped: "Stopped",
 } as const satisfies Record<TicketWorker["status"], LocaleKey>;
 
-export function ticketStatusLabel({
-  status,
-  phase,
-}: {
-  status: Ticket["status"];
-  phase?: TicketPhase;
-}) {
-  if (status === "review" && phase === "saved") return "Awaiting acceptance";
-  if (status === "running" && phase) return phase === "queued" ? "Queued" : "Waiting for Router";
-  return TICKET_STATUS_LABELS[status];
-}
-
 export function workerStatusLabel(worker: {
   status: TicketWorker["status"];
   phase?: TicketWorkerProgress["phase"];
 }) {
-  if (worker.status === "running" && worker.phase)
-    return worker.phase === "queued" ? "Queued" : "Waiting for Router";
+  if (worker.status === "running" && worker.phase) return TICKET_STATE_LABELS[worker.phase];
   return WORKER_STATUS_LABELS[worker.status];
 }
 
@@ -135,13 +131,11 @@ export function workerProgressSummary(
 }
 
 export function activeBoardWork(tickets: readonly Ticket[], waiting: ReadonlySet<TicketId>) {
-  const active = tickets.filter(
-    ({ id, status }) => ACTIVE_TICKET_STATUSES.has(status) && !waiting.has(id),
-  );
+  const active = tickets.filter((ticket) => hasOpenWork(ticket) && !waiting.has(ticket.id));
   if (!active.length) return undefined;
-  const reviewing = ({ status }: Ticket) => Number(status === "review");
+  const running = ({ workerProgress }: Ticket) => Number(!!workerProgress?.length);
   const ticket = active.reduce((latest, item) =>
-    (reviewing(latest) - reviewing(item) || item.updatedAt - latest.updatedAt) > 0 ? item : latest,
+    (running(item) - running(latest) || item.updatedAt - latest.updatedAt) > 0 ? item : latest,
   );
   return {
     count: active.length,

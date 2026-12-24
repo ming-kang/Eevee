@@ -9,6 +9,7 @@ import {
   type ProjectChange,
   type TicketId,
   TodoId,
+  ticketActivity,
   type UpdateTicketRequest,
   WorkerId,
 } from "@eevee/protocol";
@@ -78,7 +79,7 @@ test("only a saved report can support acceptance, and unfinished Workers must be
   await assert.rejects(accept([both.workerId]), { code: "ticket_busy" });
   await saveReport(p, id, both.workerId, "Safari verified.");
   const ticket = await p.tickets.get(id);
-  assert.equal(ticket.status, "review");
+  assert.equal(ticketActivity(ticket), "reported");
   assert.equal(ticket.todos[0]?.done, false);
   const bothSaved = await p.tickets.result(id, both.workerId);
   assert.equal(bothSaved.outcome, "review");
@@ -311,7 +312,7 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   t.after(unsubscribe);
   const before = await p.snapshot();
   const beforeEventCount = (await p.tickets.events(ticketId)).events.length;
-  assert.equal(before.tickets[0]?.status, "review");
+  assert.equal(before.tickets[0]?.activity, "reported");
   async function ask(text: string) {
     await p.router.send(text);
     await waitFor(() => isProjectQuiet(p), `Router ${text}`);
@@ -368,7 +369,7 @@ test("the Router accepts the work, not the last report, and can revisit an earli
     /[Rr]eopen/,
   );
   const draft = await routerUpdateTicket(p, ticketId, {
-    status: "draft",
+    status: "open",
   });
   assert.equal(draft.acceptance, undefined);
   assert.equal(draft.workers.length, 2);
@@ -521,7 +522,7 @@ test("an old delivery cannot hide a failure after reopening or get accepted agai
     status: "done",
     acceptance: { reportWorkers: [workerId] },
   });
-  await routerUpdateTicket(p, id, { status: "draft" });
+  await routerUpdateTicket(p, id, { status: "open" });
   const retry = await routerSendTicket(
     p,
     id,
@@ -531,7 +532,7 @@ test("an old delivery cannot hide a failure after reopening or get accepted agai
   await waitFor(() => isProjectQuiet(p), "failed new work");
   const failed = await p.tickets.get(id);
   assert.equal((await p.tickets.result(id, retry.workerId)).outcome, "failed");
-  assert.equal(failed.status, "failed");
+  assert.equal(ticketActivity(failed), "failed");
   await assert.rejects(
     routerUpdateTicket(p, id, {
       status: "done",
@@ -545,7 +546,7 @@ test("an old delivery cannot hide a failure after reopening or get accepted agai
     } as UpdateTicketRequest),
     { code: "invalid_request" },
   );
-  assert.equal((await p.tickets.get(id)).status, "failed");
+  assert.equal(ticketActivity(await p.tickets.get(id)), "failed");
   assert.deepEqual((await p.tickets.acceptances(id)).acceptances, [first.acceptance]);
 });
 
@@ -571,7 +572,7 @@ test("completion without verified reports is rejected; blocked, failed and stopp
       status: "done",
     } as UpdateTicketRequest);
   await assert.rejects(close(), { code: "invalid_request" });
-  assert.equal((await p.tickets.get(draft.id)).status, "draft");
+  assert.equal((await p.tickets.get(draft.id)).status, "open");
   const first = await routerSendTicket(
     p,
     draft.id,
@@ -587,7 +588,8 @@ test("completion without verified reports is rejected; blocked, failed and stopp
     status: "stopped",
     workerId: third.workerId,
   });
-  assert.equal(ticket.status, "blocked");
+  assert.equal(ticket.status, "open");
+  assert.equal(ticketActivity(ticket), "replied");
   assert.deepEqual(
     (await p.tickets.results(ticket.id)).results.map((r) => r.outcome),
     ["stopped", "failed", "blocked"],
@@ -688,7 +690,7 @@ test("the Router reads an earlier acceptance and one delivered item by link", as
       },
     });
     revisions.push(done.revision);
-    if (index < 2) await routerUpdateTicket(p, ticketId, { status: "draft" });
+    if (index < 2) await routerUpdateTicket(p, ticketId, { status: "open" });
   }
   const [first] = revisions;
   assert.ok(first !== undefined);

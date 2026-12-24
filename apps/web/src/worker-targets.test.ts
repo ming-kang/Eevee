@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { stuckWorkers, type Ticket, TicketId, type TicketWorker, WorkerId } from "@eevee/protocol";
+import { failedWorkers, type Ticket, TicketId, type TicketWorker, WorkerId } from "@eevee/protocol";
 import {
   canContinueTicket,
   ticketProgressRows,
@@ -27,7 +27,7 @@ const worker = (
   updatedAt: conversationId,
 });
 
-const ticket = (workers: TicketWorker[], status: Ticket["status"]): Ticket => ({
+const ticket = (workers: TicketWorker[], status: Ticket["status"] = "open"): Ticket => ({
   id: TicketId.from(1),
   title: "Ticket",
   body: "",
@@ -42,20 +42,24 @@ const ticket = (workers: TicketWorker[], status: Ticket["status"]): Ticket => ({
   updatedAt: 1,
 });
 
-test("a failed Ticket surfaces the failed Workers of its current round, not earlier ones", () => {
+test("a Ticket surfaces failed Workers until another takes over or it is reopened", () => {
   const before = worker(11, "Before reopening", "failed", 1);
   const failed = worker(22, "Deploy", "failed", 2);
   const stopped = worker(33, "Verify", "stopped", 3);
-  const workers = [before, failed, stopped];
-  assert.deepEqual(stuckWorkers({ ...ticket(workers, "failed"), closedThrough: 1 }), [failed]);
-  assert.deepEqual(stuckWorkers(ticket(workers, "running")), []);
+  const peer = { ...stopped, startedAt: 21 };
+  assert.deepEqual(failedWorkers({ ...ticket([before, failed, peer]), closedThrough: 1 }), [
+    failed,
+  ]);
+  assert.deepEqual(failedWorkers(ticket([before, failed, stopped])), []);
 });
 
 test("work that ended without a delivery can be continued, active work cannot", () => {
-  for (const status of ["failed", "blocked", "stopped", "done"] as const)
+  for (const status of ["blocked", "stopped", "done"] as const)
     assert.equal(canContinueTicket(ticket([], status)), true, status);
-  for (const status of ["draft", "running", "stopping", "review"] as const)
-    assert.equal(canContinueTicket(ticket([], status)), false, status);
+  assert.equal(canContinueTicket(ticket([])), false);
+  assert.equal(canContinueTicket(ticket([worker(11, "Deploy", "failed")])), true);
+  for (const status of ["running", "stopping", "review", "blocked", "reported"] as const)
+    assert.equal(canContinueTicket(ticket([worker(11, "Deploy", status)])), false, status);
 });
 
 test("only Workers with a saved final report have one; raw replies are not reports", () => {
@@ -106,7 +110,7 @@ test("individual Worker stops target running Workers and Workers waiting for fee
   const a = worker(11, "Input stability", "review", 1);
   const b = worker(22, "Narrow screens", "running", 2);
   const c = worker(33, "Protocol checks", "blocked", 3);
-  const current = ticket([a, b, c], "review");
+  const current = ticket([a, b, c]);
   for (const item of [a, b, c])
     assert.deepEqual(workerStopRequest(current, { id: item.id }), {
       status: "stopped",
@@ -117,24 +121,24 @@ test("individual Worker stops target running Workers and Workers waiting for fee
 
 test("saved, failed, stopped, and stopping runs cannot be stopped as a Worker", () => {
   for (const status of ["stopping", "reported", "failed", "stopped"] as const) {
-    const current = ticket([worker(11, "Finished", status, 4)], "running");
+    const current = ticket([worker(11, "Finished", status, 4)]);
     assert.equal(workerStopRequest(current, { id: WorkerId.from(11) }), undefined);
   }
-  const replacement = ticket([worker(55, "Replacement", "running", 5)], "running");
+  const replacement = ticket([worker(55, "Replacement", "running", 5)]);
   assert.equal(workerStopRequest(replacement, { id: WorkerId.from(11) }), undefined);
   assert.deepEqual(workerStopRequest(replacement, { id: WorkerId.from(55) }), {
     status: "stopped",
     workerId: WorkerId.from(55),
   });
-  const stoppingTicket = ticket([worker(11, "A", "running", 1)], "stopping");
-  assert.equal(workerStopRequest(stoppingTicket, { id: WorkerId.from(11) }), undefined);
+  const stopped = ticket([worker(11, "A", "running", 1)], "stopped");
+  assert.equal(workerStopRequest(stopped, { id: WorkerId.from(11) }), undefined);
 });
 
 test("overall details list only active Workers with their own progress or status", () => {
   const a = { ...worker(11, "Input", "review", 1), progress: "A progress" };
   const b = { ...worker(22, "Narrow screens", "running", 2), progress: "B progress" };
   const c = worker(33, "Stopping", "stopping", 3);
-  const current = ticket([a, b, c], "running");
+  const current = ticket([a, b, c]);
   const progress = [
     { dispatchNo: 2, workerId: WorkerId.from(22), title: b.title, progress: "B progress" },
     { dispatchNo: 3, workerId: WorkerId.from(33), title: c.title },
@@ -153,25 +157,29 @@ test("overall details list only active Workers with their own progress or status
     { dispatchNo: 4, workerId: WorkerId.from(44), title: c.title, progress: "Fresh" },
   ];
   assert.deepEqual(ticketProgressRows(current, updated), [{ ...updated[0], status: "running" }]);
+  assert.deepEqual(ticketProgressRows({ ...current, status: "stopped" }, updated), [
+    { ...updated[0], status: "stopping" },
+  ]);
 });
 
 test("whole Ticket stops carry the displayed revision and never reuse a Worker target", () => {
-  const current = ticket([worker(11, "A", "running", 1)], "running");
+  const current = ticket([worker(11, "A", "running", 1)]);
   assert.deepEqual(ticketStopRequest(current), {
     status: "stopped",
     allWorkers: true,
     expectedRevision: 7,
   });
-  assert.equal(ticketStopRequest(ticket([], "review")), undefined);
-  assert.deepEqual(ticketStopRequest({ ...current, status: "review" }), {
-    status: "stopped",
-    allWorkers: true,
-    expectedRevision: 7,
-  });
-  assert.deepEqual(ticketStopRequest({ ...current, status: "review", activeTasks: 1 }), {
-    status: "stopped",
-    allWorkers: true,
-    expectedRevision: 7,
-  });
-  assert.equal(ticketStopRequest({ ...current, status: "stopping", activeTasks: 1 }), undefined);
+  assert.equal(ticketStopRequest(ticket([])), undefined);
+  assert.equal(ticketStopRequest(ticket([worker(11, "A", "reported", 1)])), undefined);
+  for (const open of [
+    ticket([worker(11, "A", "review", 1)]),
+    { ...ticket([]), activeTasks: 1 },
+    ticket([worker(11, "A", "blocked", 1)], "blocked"),
+  ])
+    assert.deepEqual(ticketStopRequest(open), {
+      status: "stopped",
+      allWorkers: true,
+      expectedRevision: 7,
+    });
+  assert.equal(ticketStopRequest({ ...current, status: "stopped", activeTasks: 1 }), undefined);
 });

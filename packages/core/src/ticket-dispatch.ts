@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-durable";
 
 import {
+  awaitingFeedback,
   clipText,
   isClosedTicket,
   type SendTicketResponse,
@@ -35,22 +36,11 @@ import { ProjectError } from "./errors.ts";
 import { withdrawTicketNoticesInTx } from "./notice.ts";
 import { nextRevision } from "./revision.ts";
 import { findReceipt, retainReceipts, type SubmissionRequest } from "./submissions.ts";
+import { reopenTicketInTx } from "./ticket-closure.ts";
 import { readTicket } from "./ticket-ops.ts";
 import { takePendingReplyInTx } from "./ticket-results.ts";
-import {
-  readStoredTicket,
-  recordTicketRevision,
-  requireTicketInTx,
-  setTicketStatus,
-  type TicketRevisionEvent,
-} from "./ticket-store.ts";
-import {
-  awaitingFeedback,
-  latestDispatch,
-  requireWorker,
-  syncTicketActivity,
-  workerConversationId,
-} from "./ticket-workers.ts";
+import { readStoredTicket, recordTicketRevision, requireTicketInTx } from "./ticket-store.ts";
+import { latestDispatch, requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { toTicket } from "./views.ts";
 import { workerInput } from "./worker-input.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
@@ -116,7 +106,6 @@ async function startWorker(
   };
   ticket.workers.push(worker);
   (await tx.doc(WorkerBindingDoc, worker.id, null)).ticketId = ticket.id;
-  await setTicketStatus(tx, ticket, "running");
   return worker;
 }
 
@@ -220,7 +209,6 @@ export async function sendTicket(
         `Message not sent: ${recipient.id} ${ended}, so its assignment is over. Further work needs a new Worker.`,
       );
     if (
-      ticket.status === "stopping" ||
       isClosedTicket(ticket) ||
       (ticket.lastCloseRevision ?? 0) > before.revision ||
       ticket.closedThrough !== before.closedThrough
@@ -229,18 +217,13 @@ export async function sendTicket(
         "ticket_busy",
         "Work stopped while this message was being prepared. Confirm the target and send again.",
       );
+    const events = ticket.status === "blocked" ? await reopenTicketInTx(tx, ticket) : [];
     let worker: StoredWorker;
-    let event: TicketRevisionEvent;
     if (normalized.kind === "start") {
       if (!plan || (!normalized.profile && ticket.profile !== before.profile))
         throw new ProjectError("ticket_busy", `Ticket ${id} changed; send again.`);
-      const from = ticket.status;
       worker = await startWorker(tx, ticket, normalized, plan, now);
-      event = {
-        type: "ticket.status",
-        worker,
-        data: { from, to: "running", workerTitle: worker.title },
-      };
+      events.push({ type: "run.assigned", worker, data: { title: worker.title } });
     } else {
       if (!recipient || !handle)
         throw new ProjectError("ticket_not_found", `Worker ${normalized.workerId} is unavailable.`);
@@ -253,20 +236,15 @@ export async function sendTicket(
         delete worker.progress;
       }
       worker.updatedAt = now;
-      event = {
+      events.push({
         type: "run.steered",
         worker,
         data: { preview: clipText(content.trim(), STEER_PREVIEW_CHARS), by: "router" },
-      };
+      });
     }
     await deliver(tx, worker, handle, ticket.specVersion, content);
     const binding = remember(worker);
-    await recordTicketRevision(
-      tx,
-      ticket,
-      [event, ...(await syncTicketActivity(tx, ticket, worker))],
-      next,
-    );
+    await recordTicketRevision(tx, ticket, events, next);
     await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
       data: {
         callId: options.callId,

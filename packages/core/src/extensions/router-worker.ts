@@ -3,6 +3,7 @@ import { defineTool } from "@earendil-works/pi-durable";
 import { bool, int, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
+  awaitingFeedback,
   TicketId,
   validateWithSchema,
   WORKER_HISTORIES,
@@ -12,7 +13,6 @@ import {
 import { workerTextInTx } from "../router-tickets.ts";
 import { ticketResultInTx } from "../ticket-results.ts";
 import { workerForId, workerInTx } from "../ticket-store.ts";
-import { awaitingFeedback } from "../ticket-workers.ts";
 import { DEFAULT_TRACE_TURNS, MAX_TRACE_TURNS, workerTraceInTx } from "../worker-trace.ts";
 import type { RouterTicketDeps } from "./router.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";

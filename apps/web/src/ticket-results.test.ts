@@ -257,7 +257,7 @@ test("ticket result views refresh only on snapshots and changes affecting their 
       totalTickets: 0,
       pendingQuestions: 0,
       totalQuestions: 0,
-      stuckTickets: 0,
+      blockedTickets: 0,
       openTickets: 0,
     },
     tickets: [],

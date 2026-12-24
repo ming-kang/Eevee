@@ -17,13 +17,13 @@ const summary = (
   projectId: ProjectId,
   pendingQuestionCount = 0,
   runningTicketCount = 0,
-  stuckTicketCount = 0,
+  blockedTicketCount = 0,
 ): ProjectActivitySummary => ({
   projectId,
   routerActivity: "idle",
   runningTicketCount,
   pendingQuestionCount,
-  stuckTicketCount,
+  blockedTicketCount,
 });
 
 test("badge totals pending questions across projects and titles the document", () => {
@@ -241,7 +241,7 @@ test("the Router setup action distinguishes missing models from missing provider
   }
 });
 
-test("other projects report pending questions and stuck tickets apart, never the current project", () => {
+test("other projects report pending questions and blocked tickets apart, never the current project", () => {
   const projects = [{ id: projectA }, { id: projectB }, { id: projectC }];
   const attention = (...summaries: ProjectActivitySummary[]) =>
     otherProjectsAttention(
@@ -251,13 +251,13 @@ test("other projects report pending questions and stuck tickets apart, never the
       { [projectB]: 10, [projectC]: 10 },
     );
   const question = "Pending question in another project";
-  const stuck = "Failed or blocked ticket in another project";
+  const blocked = "Blocked ticket in another project";
   assert.equal(attention(summary(projectA, 1, 0, 1), summary(projectB, 0, 3)), undefined);
   assert.deepEqual(attention(summary(projectB, 1)), { tone: "question", labels: [question] });
-  assert.deepEqual(attention(summary(projectC, 0, 0, 2)), { tone: "stuck", labels: [stuck] });
+  assert.deepEqual(attention(summary(projectC, 0, 0, 2)), { tone: "blocked", labels: [blocked] });
   assert.deepEqual(attention(summary(projectB, 0, 0, 1), summary(projectC, 1)), {
     tone: "question",
-    labels: [question, stuck],
+    labels: [question, blocked],
   });
   const replied = { ...summary(projectC), lastRouterReplyAt: 11 };
   const reply = "New reply in another project";

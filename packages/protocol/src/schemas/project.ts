@@ -108,7 +108,7 @@ const ProjectCountsSchema = obj({
   totalTickets: int({ minimum: 0 }),
   openTickets: int({ minimum: 0 }),
   runningTickets: int({ minimum: 0 }),
-  stuckTickets: int({ minimum: 0 }),
+  blockedTickets: int({ minimum: 0 }),
   pendingQuestions: int({ minimum: 0 }),
   totalQuestions: int({ minimum: 0 }),
 });
@@ -151,7 +151,7 @@ export const ProjectActivitySummarySchema = obj({
   projectId: ProjectId.schema,
   routerActivity: RouterActivitySchema,
   runningTicketCount: int({ minimum: 0 }),
-  stuckTicketCount: int({ minimum: 0 }),
+  blockedTicketCount: int({ minimum: 0 }),
   pendingQuestionCount: int({ minimum: 0 }),
   latestQuestion: opt(obj({ id: QuestionId.schema, text: str() })),
   lastRouterReplyAt: opt(num()),

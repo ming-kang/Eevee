@@ -7,10 +7,10 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   isClosedTicket,
-  isStuckTicket,
   isWaitingTicket,
   TicketId,
   type TicketStatus,
+  ticketActivity,
   WorkerId,
 } from "@eevee/protocol";
 import {
@@ -26,14 +26,17 @@ import { appendEvents, type EventBody, type EventWorker } from "./events.ts";
 import { assertExpectedRevision, nextRevision } from "./revision.ts";
 import { toTicket } from "./views.ts";
 
-export const ACTIVE_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set(["running", "stopping"]);
-
 export type TicketRevisionEvent =
   | EventBody<"ticket.created" | "ticket.edited" | "todo.checked">
-  | (EventBody<"ticket.status"> & { worker?: EventWorker })
-  | (EventBody<"run.steered" | "run.ended" | "progress.set" | "report.described"> & {
-      worker: EventWorker;
-    });
+  | EventBody<"ticket.status">
+  | (EventBody<
+      | "run.assigned"
+      | "run.steered"
+      | "run.stopping"
+      | "run.ended"
+      | "progress.set"
+      | "report.described"
+    > & { worker: EventWorker });
 
 type TicketActivity =
   | EventBody<"ticket.seen">
@@ -57,6 +60,7 @@ export async function recordTicketRevision(
   if (!events.length) return;
   ticket.revision = next.revision;
   ticket.updatedAt = next.updatedAt;
+  await syncWorkQueue(tx, ticket);
   await appendEvents(
     tx,
     events.map((event) => ({ ...event, ticketId: ticket.id, rev: next.revision })),
@@ -77,6 +81,19 @@ function remove(ids: TicketId[], id: TicketId): void {
   if (index !== -1) ids.splice(index, 1);
 }
 
+export function hasTicketWork(ticket: StoredTicket): boolean {
+  const activity = ticketActivity(ticket);
+  return activity === "running" || activity === "stopping";
+}
+
+async function syncWorkQueue(tx: Tx, ticket: StoredTicket): Promise<void> {
+  const { ticketIds } = await tx.doc(WorkQueueDoc);
+  const working = hasTicketWork(ticket);
+  if (ticketIds.includes(ticket.id) === working) return;
+  if (working) ticketIds.push(ticket.id);
+  else remove(ticketIds, ticket.id);
+}
+
 export async function setTicketStatus(
   tx: Tx,
   ticket: StoredTicket,
@@ -84,28 +101,23 @@ export async function setTicketStatus(
 ): Promise<void> {
   const { id, status } = ticket;
   if (next === status) return;
-  if (ACTIVE_TICKET_STATUSES.has(status) !== ACTIVE_TICKET_STATUSES.has(next)) {
-    const { ticketIds } = await tx.doc(WorkQueueDoc);
-    if (ACTIVE_TICKET_STATUSES.has(next)) ticketIds.push(id);
-    else remove(ticketIds, id);
-  }
+  const board = await tx.doc(TicketIndexDoc);
   const closed = isClosedTicket(ticket);
   const closes = isClosedTicket({ status: next });
   if (closed !== closes) {
-    const { openIds, closedIds } = await tx.doc(TicketIndexDoc);
-    remove(closed ? closedIds : openIds, id);
-    (closes ? closedIds : openIds).push(id);
+    remove(closed ? board.closedIds : board.openIds, id);
+    (closes ? board.closedIds : board.openIds).push(id);
   }
-  const waiting = isWaitingTicket(ticket);
-  if (waiting !== isStuckTicket({ status: next }))
-    (await tx.doc(TicketIndexDoc)).stuckCount += waiting ? -1 : 1;
+  if (isWaitingTicket(ticket)) board.blockedCount--;
+  if (next === "blocked") board.blockedCount++;
   delete ticket.aside;
+  delete ticket.blockedReason;
   ticket.status = next;
 }
 
 export async function setTicketAside(tx: Tx, ticket: StoredTicket, aside: boolean): Promise<void> {
-  if (!isStuckTicket(ticket) || Boolean(ticket.aside) === aside) return;
-  (await tx.doc(TicketIndexDoc)).stuckCount += aside ? -1 : 1;
+  if (ticket.status !== "blocked" || Boolean(ticket.aside) === aside) return;
+  (await tx.doc(TicketIndexDoc)).blockedCount += aside ? -1 : 1;
   if (aside) ticket.aside = true;
   else delete ticket.aside;
 }
@@ -119,12 +131,13 @@ export async function trackTicketTasks(
   const { taskTicketIds } = await tx.doc(WorkQueueDoc);
   if (ticket.activeTasks) taskTicketIds.push(ticket.id);
   else remove(taskTicketIds, ticket.id);
+  await syncWorkQueue(tx, ticket);
 }
 
 export async function retireTicket(tx: Tx, ticket: StoredTicket): Promise<void> {
   const index = await tx.doc(TicketIndexDoc);
   remove(isClosedTicket(ticket) ? index.closedIds : index.openIds, ticket.id);
-  if (isWaitingTicket(ticket)) index.stuckCount--;
+  if (isWaitingTicket(ticket)) index.blockedCount--;
   for (const worker of ticket.workers) {
     await tx.retireDoc(WorkerBindingDoc, worker.id);
   }

@@ -43,7 +43,7 @@ import {
   requireTicketInTx,
   type TicketRevisionEvent,
 } from "./ticket-store.ts";
-import { requireWorker, syncTicketActivity, workerConversationId } from "./ticket-workers.ts";
+import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
 
 const REPORT_SUMMARY_CHARS = 160;
@@ -306,18 +306,13 @@ async function recordDescription(
   const text = description.trim();
   row.description = text;
   worker.replySummary = plainText(text) || text;
-  const events: TicketRevisionEvent[] = [];
   if (saved) {
     worker.status = "reported";
     worker.updatedAt = Date.now();
-    events.push(...(await syncTicketActivity(tx, ticket, worker)));
   }
-  events.push({
-    type: "report.described",
-    worker: { id: worker.id, dispatchNo: worker.dispatchNo },
-    data: { description: text, saved },
-  });
-  await recordTicketRevision(tx, ticket, events);
+  await recordTicketRevision(tx, ticket, [
+    { type: "report.described", worker, data: { description: text, saved } },
+  ]);
 }
 
 export async function ticketResultInTx(

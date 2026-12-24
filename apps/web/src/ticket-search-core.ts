@@ -27,10 +27,10 @@ export function localTicketMatches(
     ({ ticketId }) => ticketId,
   );
   return searchTicketRows(tickets, query, (ticket) => {
-    const { preview, workerProgress = [], stuck } = ticket;
+    const { preview, workerProgress = [], lastWorker } = ticket;
     const workers = [
       ...workerProgress,
-      ...(stuck ? [{ ...stuck, summary: stuck.reason }] : []),
+      ...(lastWorker ? [{ ...lastWorker, summary: lastWorker.text }] : []),
     ].map((worker) => ({ ...worker, id: worker.workerId }));
     return ticketSearchText({ ...ticket, body: preview }, workers, pending.get(ticket.id) ?? []);
   });

@@ -16,6 +16,7 @@ import {
   type TicketId,
   type TicketResultResponse,
   TicketResultsResponseSchema,
+  ticketActivity,
   WorkerId,
 } from "@eevee/protocol";
 import { EeveeApiError, type EeveeClient } from "@eevee/protocol/client";
@@ -126,7 +127,8 @@ test("Ticket results keep each run addressable during later work, after compacti
         firstWorker = firstSend.workerId;
         assert.equal(firstSend.ticket.workers[0]?.title, "Deliveries");
         await waitFor(
-          async () => (await client.getTicket(projectId, ticketId)).ticket.status === "review",
+          async () =>
+            ticketActivity((await client.getTicket(projectId, ticketId)).ticket) === "replied",
           "first report",
         );
         const { ticket: overview } = await client.getTicket(projectId, ticketId);
@@ -175,7 +177,8 @@ test("Ticket results keep each run addressable during later work, after compacti
         }
 
         await waitFor(
-          async () => (await client.getTicket(projectId, ticketId)).ticket.status === "review",
+          async () =>
+            ticketActivity((await client.getTicket(projectId, ticketId)).ticket) === "replied",
           "second report",
         );
         const latestPage = await client.listTicketResults(projectId, ticketId, { limit: 1 });

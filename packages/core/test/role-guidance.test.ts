@@ -38,7 +38,8 @@ const ROUTER_RULES: Record<string, RegExp> = {
   "context is not permission": /not permission to start work/g,
   "silence is not consent": /Silence is not consent/g,
   "failures are understood first": /find out why before trying again/g,
-  "repeated misses stop retries": /stop retrying and tell the user/g,
+  "repeated misses stop retries":
+    /stop retrying, mark the Ticket blocked with the reason, and tell the user/g,
   "user stops are respected": /restart or replace work the user stopped/g,
   "context for Workers": /Give Workers the context they need/g,
   "self-contained Worker replies": /replies that stand on their own/g,

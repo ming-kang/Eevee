@@ -1,13 +1,12 @@
 import type { Context } from "@earendil-works/chord/context";
 import { type DocumentReader, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { runningTasksNote } from "@eevee/agent";
-import { formatEeveeRef } from "@eevee/protocol";
+import { awaitingFeedback, formatEeveeRef, hasActiveRun } from "@eevee/protocol";
 import { readRouterQuestions, TicketIndexDoc } from "./docs.ts";
 import type { HistoryHit } from "./history/records.ts";
 import { questionSubject } from "./question-ops.ts";
-import { workerReplySpec } from "./router-tickets.ts";
+import { ticketState, workerReplySpec } from "./router-tickets.ts";
 import { readTicketsById } from "./ticket-store.ts";
-import { awaitingFeedback, hasActiveRun } from "./ticket-workers.ts";
 import { formatOpenTodos } from "./worker-report.ts";
 
 const MAX_SUBJECT_CHARS = 120;
@@ -43,8 +42,7 @@ export async function routerOpening(
   const [open, pending, tasks] = await Promise.all([
     reader
       .snapshot(TicketIndexDoc, context)
-      .then((index) => readTicketsById(reader, index?.openIds ?? [], context))
-      .then((tickets) => tickets.filter(({ status }) => status !== "draft")),
+      .then((index) => readTicketsById(reader, index?.openIds ?? [], context)),
     readRouterQuestions(reader, context, "pending"),
     runningTasksNote(reader, ROOT_CONVERSATION_ID, context),
   ]);
@@ -54,8 +52,9 @@ export async function routerOpening(
     lines.push("Open Tickets:");
     for (const ticket of open) {
       lines.push(
-        `- ${ticket.id} (${ticket.status}) ${clip(ticket.title)} · spec v${ticket.specVersion}`,
+        `- ${ticket.id} (${ticketState(ticket)}) ${clip(ticket.title)} · spec v${ticket.specVersion}`,
       );
+      if (ticket.blockedReason) lines.push(`  Blocked: ${clip(ticket.blockedReason)}`);
       const openTodos = formatOpenTodos(ticket.todos);
       if (openTodos) lines.push(`  ${openTodos}`);
       if (ticket.activeTasks) lines.push(`  Background tasks running: ${ticket.activeTasks}`);

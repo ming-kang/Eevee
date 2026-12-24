@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { type Agent, AgentDoc, type Conversation } from "@earendil-works/pi-durable";
 import type { WorkerId } from "@eevee/protocol";
+import { ticketActivity } from "@eevee/protocol";
 import type { ProjectHandle } from "../src/index.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -35,7 +36,7 @@ test("project config changes reconfigure the Router and dispatch Workers immedia
     const routerModel = async () =>
       (await project.harness.snapshot(AgentDoc, project.root.id, BACKGROUND_CONTEXT))?.model;
     const started = await startTicket(project, { title: "Queued", prompt: "queued-work" });
-    assert.equal(started.status, "running");
+    assert.equal(ticketActivity(started), "running");
     assert.deepEqual(await routerModel(), { provider: faux.provider.id, modelId: "faux-1" });
     config.update((current) => ({
       ...current,
@@ -47,7 +48,7 @@ test("project config changes reconfigure the Router and dispatch Workers immedia
     await project.configApplied();
     assert.deepEqual(await routerModel(), { provider: faux.provider.id, modelId: "faux-2" });
     await waitFor(
-      async () => (await project.tickets.get(started.id)).status === "review",
+      async () => ticketActivity(await project.tickets.get(started.id)) === "replied",
       "Ticket reached review without a start action",
     );
   } finally {
@@ -96,7 +97,7 @@ test("changing workspaces in project config updates router cwd, rediscovery, and
     const started = await startTicket(fixture.project, { title: "mover", prompt: "mover-task" });
     assert.equal(started.worker.cwd, resolve(dir2));
     await waitFor(
-      async () => (await fixture.project.tickets.get(started.id)).status === "review",
+      async () => ticketActivity(await fixture.project.tickets.get(started.id)) === "replied",
       "Worker report",
     );
   } finally {

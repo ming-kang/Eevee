@@ -1,10 +1,10 @@
 import {
   isClosedTicket,
-  isStuckTicket,
   type StopTicketRequest,
   type Ticket,
   type TicketWorker,
   type TicketWorkerProgress,
+  ticketActivity,
 } from "@eevee/protocol";
 import { workerStatusLabel } from "./board.ts";
 import type { LocaleKey } from "./i18n-core.ts";
@@ -21,18 +21,14 @@ export function workerStopRequest(
   target: Pick<TicketWorker, "id">,
 ): StopTicketRequest | undefined {
   const worker = ticket.workers.find((item) => item.id === target.id);
-  return !isClosedTicket(ticket) &&
-    ticket.status !== "stopping" &&
-    worker &&
-    FEEDBACK_STATUSES.has(worker.status)
+  return !isClosedTicket(ticket) && worker && FEEDBACK_STATUSES.has(worker.status)
     ? { status: "stopped", workerId: worker.id }
     : undefined;
 }
 
 export function ticketStopRequest(ticket: Ticket): StopTicketRequest | undefined {
-  if (isClosedTicket(ticket) || ticket.status === "stopping") return undefined;
-  return ticket.status === "running" ||
-    ticket.activeTasks > 0 ||
+  if (isClosedTicket(ticket)) return undefined;
+  return ticket.activeTasks > 0 ||
     ticket.workers.some((worker) => FEEDBACK_STATUSES.has(worker.status))
     ? { status: "stopped", allWorkers: true, expectedRevision: ticket.revision }
     : undefined;
@@ -49,14 +45,14 @@ export function ticketProgressRows(
   return active.map((row) => ({
     ...row,
     status:
-      ticket.status === "stopping" || stopping.has(row.workerId)
+      isClosedTicket(ticket) || stopping.has(row.workerId)
         ? ("stopping" as const)
         : ("running" as const),
   }));
 }
 
 export function canContinueTicket(ticket: Ticket) {
-  return isClosedTicket(ticket) || isStuckTicket(ticket);
+  return ticket.status !== "open" || ticketActivity(ticket) === "failed";
 }
 
 export function workerHasReport({ status }: Pick<TicketWorker, "status">) {

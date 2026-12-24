@@ -484,7 +484,7 @@ export const Router = memo(function Router({
           </nav>
         )}
         <TurnAnnouncement busy={liveBusy} failed={!!parsed.live.runFailure} />
-        <NotificationOffer working={tickets.some(({ status }) => status === "running")} />
+        <NotificationOffer working={tickets.some(({ activity }) => activity === "running")} />
         <RouterTaskStrip key={projectId} projectId={projectId} focus={taskFocus} />
         <RouterComposer
           projectId={projectId}

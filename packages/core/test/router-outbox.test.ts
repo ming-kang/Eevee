@@ -50,7 +50,7 @@ async function seedRun(tx: Tx, id: TicketId, n: number) {
     title: id,
     body: "",
     todos: [],
-    status: "running",
+    status: "open",
     workers: [worker],
     activeTasks: 0,
     failedTasks: 0,

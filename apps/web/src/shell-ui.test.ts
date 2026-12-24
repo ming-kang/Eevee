@@ -179,7 +179,7 @@ test("command palette preserves order on blank, groups once, and matches fuzzy/g
   );
 });
 
-const ticket = (id: number, title: string, updatedAt: number, status = "draft") =>
+const ticket = (id: number, title: string, updatedAt: number, status = "open") =>
   ({ id: TicketId.from(id), title, updatedAt, status }) as TicketSummary;
 
 const ticketCommand =

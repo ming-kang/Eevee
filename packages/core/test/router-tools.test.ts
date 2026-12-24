@@ -166,7 +166,7 @@ test("Router ticket, worker and report tools validate parameters and execute end
     const tickets = await project.tickets.list();
     assert.equal(tickets.length, 1);
     assert.equal(tickets[0]?.profile, undefined);
-    assert.equal(tickets[0]?.status, "review");
+    assert.equal(tickets[0]?.status, "open");
     assert.equal(tickets[0]?.workers.length, 1);
     assert.equal(tickets[0]?.workers[0]?.status, "review");
     const pendingResult = await project.tickets.result(createdTicketId, workerId);
@@ -450,7 +450,7 @@ test("reopening a Ticket can revise its requirements in the same call", async (t
   await router.send("The date changed.");
   await root.waitForIdle(BACKGROUND_CONTEXT);
   const ticket = await tickets.get(id);
-  assert.equal(ticket.status, "draft");
+  assert.equal(ticket.status, "open");
   assert.equal(ticket.title, "Poster, second edition");
   assert.equal(ticket.body, "Use the new date.");
   assert.deepEqual(

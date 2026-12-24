@@ -180,7 +180,6 @@
   .status:is([data-status="timed_out"], [data-status="interrupted"]) { color: var(--ev-danger); }
   .badge { @apply ml-auto text-xs font-normal text-subtle tabular-nums; }
   .attention-dot { @apply size-1.5 shrink-0 rounded-full; background: var(--ev-warning); }
-  .attention-dot[data-tone="stuck"] { background: var(--ev-danger); }
   .attention-dot[data-tone="reply"] { background: var(--ev-accent); }
   .row > .attention-dot { @apply -ml-0.5 self-start mt-1.5; }
   .empty { @apply px-2 py-6 text-center text-sm text-subtle; }
@@ -244,11 +243,11 @@
   .project-item .project-avatar { @apply size-6; }
   .project-badges { @apply ml-auto flex shrink-0 items-center gap-2 text-xs font-normal tabular-nums empty:hidden; }
   .project-running { @apply text-accent; }
-  :is(.project-pending, .project-stuck) {
+  .project-pending, .project-blocked {
     @apply inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-md px-1 font-medium;
+    background: var(--ev-warning-soft);
+    color: var(--ev-warning-fg);
   }
-  .project-pending { background: var(--ev-warning-soft); color: var(--ev-warning-fg); }
-  .project-stuck { background: var(--ev-danger-soft); color: var(--ev-danger); }
   .sidebar-footer { @apply flex items-center gap-1 p-2 text-muted; }
   .chat {
     @apply overflow-clip border-l border-line bg-canvas;

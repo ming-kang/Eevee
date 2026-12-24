@@ -59,7 +59,8 @@ test("every open Ticket and every Ticket with a pending question stays in view, 
   const failed = await startTicket(p, { title: "Failed", prompt: "Fail." });
   const blocked = await startTicket(p, { title: "Blocked", prompt: "Block." });
   await waitFor(() => isProjectQuiet(p), "both Workers settle");
-  const draft = await routerCreateTicket(p, { title: "Draft" });
+  await routerUpdateTicket(p, blocked.id, { status: "blocked", reason: "No certificate." });
+  const idle = await routerCreateTicket(p, { title: "Not started" });
   const asked = await closedTicket(p, "Asked after closing");
   const reopened = await closedTicket(p, "Reopened later");
   const closed = await closeMany(p, 40);
@@ -67,12 +68,12 @@ test("every open Ticket and every Ticket with a pending question stays in view, 
   for (let i = 0; i < 40; i++) await p.questions.create({ items: [{ question: `Later ${i}?` }] });
 
   const state = await p.snapshot();
-  for (const id of [failed.id, blocked.id, draft.id, asked])
+  for (const id of [failed.id, blocked.id, idle.id, asked])
     assert.ok(ids(state).has(id), `${id} is in view`);
   assert.ok(state.questions.some(({ id }) => id === question.id));
   assert.ok(!ids(state).has(reopened) && !ids(state).has(closed[0] as TicketId));
   assert.equal(state.counts.openTickets, 3);
-  assert.equal(state.counts.stuckTickets, 2);
+  assert.equal(state.counts.blockedTickets, 1);
   assert.equal(state.counts.totalTickets, 45);
 
   const cold = await (await f.restart()).snapshot();
@@ -90,7 +91,7 @@ test("closing, reopening and deleting Tickets keeps the view and its pages compl
   const closed = await closeMany(p, 40);
   assert.ok(!ids(await p.snapshot()).has(reopened));
 
-  await routerUpdateTicket(p, reopened, { status: "draft" });
+  await routerUpdateTicket(p, reopened, { status: "open" });
   await routerUpdateTicket(p, old.id, { status: "stopped", allWorkers: true });
   const state = await p.snapshot();
   assert.ok(ids(state).has(reopened), "a reopened Ticket returns");
@@ -110,54 +111,57 @@ test("closing, reopening and deleting Tickets keeps the view and its pages compl
   assert.deepEqual(seen, new Set([old.id, ...closed.slice(0, 39)]));
 });
 
-test("a stuck Ticket names the Worker and reason without publishing a report", async (t) => {
+test("the Board shows what the last Worker did while the Ticket stays open", async (t) => {
   const f = await openTestProject({ responses: workerReplies() });
   t.after(() => f.close());
   const p = f.project;
-  const stuckRow = async (id: TicketId) =>
-    (await p.snapshot()).tickets.find((row) => row.id === id)?.stuck;
+  const row = async (id: TicketId) => {
+    const found = (await p.snapshot()).tickets.find((ticket) => ticket.id === id);
+    assert.ok(found);
+    return found;
+  };
   const settled = () => waitFor(() => isProjectQuiet(p), "Workers settle");
 
-  const blocked = await startTicket(p, { title: "Sign", prompt: "Block." });
+  const signing = await startTicket(p, { title: "Sign", prompt: "Block." });
+  assert.equal((await row(signing.id)).activity, "running");
   await settled();
-  const reason = "Stuck on signing: The certificate is missing.";
-  assert.deepEqual(await stuckRow(blocked.id), {
-    workerId: blocked.workerId,
-    title: "Sign",
-    reason,
-  });
+  const text = "Stuck on signing: The certificate is missing.";
+  const replied = await row(signing.id);
+  assert.equal(replied.status, "open");
+  assert.equal(replied.activity, "replied");
+  assert.deepEqual(replied.lastWorker, { workerId: signing.workerId, title: "Sign", text });
+  await assert.rejects(saveReport(p, signing.id, signing.workerId), { code: "invalid_request" });
   const target = { kind: "start", title: "Second try" } as const;
-  await routerSendTicket(p, blocked.id, target, "Fail.");
+  await routerSendTicket(p, signing.id, target, "Fail.");
   await settled();
-  assert.equal((await p.tickets.get(blocked.id)).workers.at(-1)?.status, "failed");
-  assert.equal((await stuckRow(blocked.id))?.reason, reason, "a later failure hides nothing");
-  await assert.rejects(saveReport(p, blocked.id, blocked.workerId), { code: "invalid_request" });
-  assert.equal((await stuckRow(blocked.id))?.reason, reason);
-  assert.deepEqual((await p.tickets.results(blocked.id, { reportsOnly: true })).results, []);
+  assert.equal((await row(signing.id)).lastWorker?.text, text, "a later failure hides no reply");
 
   const long = await startTicket(p, { title: "Publish", prompt: "At length. Block." });
   await settled();
-  const cut = (await stuckRow(long.id))?.reason ?? "";
+  const cut = (await row(long.id)).lastWorker?.text ?? "";
   assert.equal([...cut].length, 160);
   assert.ok(cut.endsWith("…") && !/[*#\n]/.test(cut));
 
-  const failed = await startTicket(p, { title: "Build", prompt: "Fail." });
+  const building = await startTicket(p, { title: "Build", prompt: "Fail." });
   await settled();
-  const later = await routerSendTicket(p, failed.id, target, "Fail.");
-  await routerUpdateTicket(p, failed.id, { status: "stopped", workerId: later.workerId });
+  const failed = await row(building.id);
+  assert.equal(failed.status, "open");
+  assert.equal(failed.activity, "failed");
+  assert.equal(failed.lastWorker?.workerId, building.workerId);
+  assert.equal(failed.lastWorker?.failure?.reason, "truncated_reply");
+  const later = await routerSendTicket(p, building.id, target, "Block.");
   await settled();
-  const row = await stuckRow(failed.id);
-  assert.equal(row?.workerId, failed.workerId);
-  assert.equal(row?.failure?.reason, "truncated_reply");
+  const retried = await row(building.id);
+  assert.equal(retried.activity, "replied", "a later Worker takes over from a failed one");
+  assert.equal(retried.lastWorker?.workerId, later.workerId);
 
-  const { revision } = await p.tickets.get(failed.id);
-  await routerUpdateTicket(p, failed.id, {
-    status: "stopped",
-    allWorkers: true,
-    expectedRevision: revision,
-  });
-  assert.equal(await stuckRow(failed.id), undefined);
-  assert.equal((await p.snapshot()).counts.stuckTickets, 2);
+  await routerUpdateTicket(p, building.id, { status: "stopped", allWorkers: true });
+  await settled();
+  const stopped = await row(building.id);
+  assert.equal(stopped.status, "stopped");
+  assert.equal(stopped.activity, undefined);
+  assert.equal(stopped.lastWorker, undefined);
+  assert.equal((await p.snapshot()).counts.blockedTickets, 0);
 });
 
 test("search covers every Ticket's content, puts an exact id first and reports when it is cut", async (t) => {
@@ -207,33 +211,35 @@ test("search covers every Ticket's content, puts an exact id first and reports w
   assert.equal(cut.more, true);
 });
 
-test("a stuck Ticket set aside stops counting until its status changes", async (t) => {
+test("a blocked Ticket set aside stops counting until its status changes", async (t) => {
   const f = await openTestProject({ responses: workerReplies() });
   t.after(() => f.close());
   const p = f.project;
-  const stuckCount = async () => (await p.snapshot()).counts.stuckTickets;
-  const { id } = await startTicket(p, { title: "Blocked", prompt: "Block." });
-  await waitFor(() => isProjectQuiet(p), "the Worker settles");
-  assert.equal(await stuckCount(), 1);
+  const blockedCount = async () => (await p.snapshot()).counts.blockedTickets;
+  const { id } = await routerCreateTicket(p, { title: "Blocked" });
+  const block = { status: "blocked", reason: "The certificate is missing." } as const;
+  assert.equal((await p.tickets.setAside(id, true)).aside, undefined);
+  await routerUpdateTicket(p, id, block);
+  assert.equal(await blockedCount(), 1);
 
   assert.equal((await p.tickets.setAside(id, true)).aside, true);
   await p.tickets.setAside(id, true);
   const state = await p.snapshot();
-  assert.equal(state.counts.stuckTickets, 0);
+  assert.equal(state.counts.blockedTickets, 0);
   assert.equal(state.tickets.find((ticket) => ticket.id === id)?.aside, true);
 
   assert.equal((await p.tickets.setAside(id, false)).aside, undefined);
-  assert.equal(await stuckCount(), 1);
+  assert.equal(await blockedCount(), 1);
 
   await p.tickets.setAside(id, true);
   await routerSendTicket(p, id, { kind: "start", title: "Again" }, "Block.");
   await waitFor(() => isProjectQuiet(p), "the next Worker settles");
   assert.equal((await p.tickets.get(id)).aside, undefined);
-  assert.equal(await stuckCount(), 1);
-
-  const draft = await routerCreateTicket(p, { title: "Draft" });
-  assert.equal((await p.tickets.setAside(draft.id, true)).aside, undefined);
-  assert.equal(await stuckCount(), 1);
+  assert.equal(await blockedCount(), 0);
+  await routerUpdateTicket(p, id, block);
+  assert.equal(await blockedCount(), 1);
+  await p.tickets.delete(id);
+  assert.equal(await blockedCount(), 0);
 });
 
 test("a project's activity quotes its newest pending question as plain text", async (t) => {

@@ -1,4 +1,3 @@
-import type { TicketSummary } from "@eevee/protocol";
 import {
   CircleAlert,
   CircleCheck,
@@ -11,56 +10,40 @@ import {
   type LucideIcon,
   MessageCircleQuestionMark,
 } from "lucide-react";
-import { type TicketPhase, ticketStatusLabel } from "./board.ts";
+import { TICKET_STATE_LABELS, type TicketState } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 
-const statusIcons = {
-  draft: CircleDashed,
+const stateIcons = {
+  question: MessageCircleQuestionMark,
+  open: CircleDashed,
+  queued: Clock,
+  waiting: Clock,
   running: LoaderCircle,
   stopping: LoaderCircle,
-  review: CircleDot,
+  replied: CircleDot,
+  failed: CircleX,
+  reported: CircleDot,
   blocked: CircleAlert,
   stopped: CircleSlash,
-  failed: CircleX,
   done: CircleCheck,
-} satisfies Record<TicketSummary["status"], LucideIcon>;
+} satisfies Record<TicketState, LucideIcon>;
 
-type TicketStatusProps = {
-  status: TicketSummary["status"];
-  waitingForUser?: boolean;
-  phase?: TicketPhase;
-};
-
-export function TicketStatus({ status, waitingForUser, phase }: TicketStatusProps) {
+export function TicketStatus({ state }: { state: TicketState }) {
   const { t } = useI18n();
   return (
-    <span className="ticket-status" data-status={waitingForUser ? "question" : status}>
-      {t(waitingForUser ? "Waiting for you" : ticketStatusLabel({ status, phase }))}
+    <span className="ticket-status" data-status={state}>
+      {t(TICKET_STATE_LABELS[state])}
     </span>
   );
 }
 
-export function TicketStateIcon({
-  status,
-  waitingForUser,
-  phase,
-  spoken,
-}: TicketStatusProps & { spoken?: boolean }) {
+export function TicketStateIcon({ state, spoken }: { state: TicketState; spoken?: boolean }) {
   const { t } = useI18n();
-  const StatusIcon = waitingForUser
-    ? MessageCircleQuestionMark
-    : phase && phase !== "saved"
-      ? Clock
-      : statusIcons[status];
-  const label = t(waitingForUser ? "Waiting for you" : ticketStatusLabel({ status, phase }));
+  const StateIcon = stateIcons[state];
+  const label = t(TICKET_STATE_LABELS[state]);
   return (
-    <span
-      className="ticket-toggle"
-      data-status={waitingForUser ? "question" : status}
-      data-idle={(!waitingForUser && phase !== undefined) || undefined}
-      title={label}
-    >
-      <StatusIcon className="ticket-state" aria-hidden="true" />
+    <span className="ticket-toggle" data-status={state} title={label}>
+      <StateIcon className="ticket-state" aria-hidden="true" />
       {spoken && <span className="sr-only">{label}</span>}
     </span>
   );

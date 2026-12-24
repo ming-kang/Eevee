@@ -13,6 +13,7 @@ import {
 import { CompactionEntry } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import type { TicketId } from "@eevee/protocol";
+import { ticketActivity } from "@eevee/protocol";
 import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
 import {
   resolveRouterCompactionSettings,
@@ -105,7 +106,7 @@ test("a 32K Worker reads four files without summarizing each result, then compac
     const handoff = checkpoints[0]?.model?.map(messageText).join("") ?? "";
     assert.match(handoff, /Early work was summarized\./);
     assert.match(handoff, /<read-files>\na\.ts\nb\.ts\nc\.ts\nd\.ts\n<\/read-files>/);
-    assert.equal((await project.tickets.get(ticket.id)).status, "review");
+    assert.equal(ticketActivity(await project.tickets.get(ticket.id)), "replied");
     assert.equal((await project.tickets.results(ticket.id)).results.length, 1);
   } finally {
     await f.close();

@@ -217,18 +217,17 @@
   .markdown :is(th, td):first-child { @apply pl-0; }
   .markdown :is(th, td):last-child { @apply pr-0; }
   .ticket-status { @apply shrink-0 text-xs font-medium text-muted; }
-  .ticket-status:is([data-status="running"], [data-status="stopping"], [data-status="review"]) { color: var(--ev-accent); }
+  .ticket-status:is([data-status="queued"], [data-status="waiting"], [data-status="running"], [data-status="stopping"], [data-status="replied"], [data-status="reported"]) { color: var(--ev-accent); }
   .ticket-status[data-status="blocked"] { color: var(--ev-warning-fg); }
-  .ticket-status[data-status="reported"] { color: var(--ev-accent); }
   .ticket-status[data-status="failed"] { color: var(--ev-danger); }
   .ticket-status[data-status="question"] { @apply rounded-md px-1.5 py-0.5 text-accent; background: var(--ev-accent-soft); }
   .ticket-usage { @apply shrink-0 text-xs text-muted tabular-nums whitespace-nowrap; }
   .ticket-toggle { @apply rounded-full text-subtle; }
-  .ticket-toggle:is([data-status="running"], [data-status="stopping"], [data-status="review"]) { color: var(--ev-accent); }
+  .ticket-toggle:is([data-status="queued"], [data-status="waiting"], [data-status="running"], [data-status="stopping"], [data-status="replied"], [data-status="reported"]) { color: var(--ev-accent); }
   .ticket-toggle[data-status="blocked"] { color: var(--ev-warning); }
   .ticket-toggle[data-status="failed"] { color: var(--ev-danger); }
   .ticket-toggle[data-status="question"] { color: var(--ev-accent); }
-  .ticket-toggle:is([data-status="running"], [data-status="stopping"]):not([data-idle]) > .ticket-state { animation: ev-spin 1.6s linear infinite; }
+  .ticket-toggle:is([data-status="running"], [data-status="stopping"]) > .ticket-state { animation: ev-spin 1.6s linear infinite; }
   .ticket-disclosure { @apply flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-muted can-hover-or-open:bg-fill; }
   .ticket-disclosure > svg { @apply size-3.5 transition-transform; }
   .ticket-disclosure[aria-expanded="true"] > svg { @apply rotate-90; }
@@ -543,8 +542,7 @@
     @apply absolute top-1.5 left-[calc(50%+0.5rem)] flex size-2 items-center justify-center rounded-full bg-accent text-[0.625rem] leading-none font-medium tabular-nums;
     box-shadow: 0 0 0 2px var(--ev-sidebar);
   }
-  .mobile-nav-mark[data-tone="question"] { background: var(--ev-warning); }
-  .mobile-nav-mark[data-tone="stuck"] { background: var(--ev-danger); }
+  .mobile-nav-mark:is([data-tone="question"], [data-tone="blocked"]) { background: var(--ev-warning); }
   .mobile-nav-mark[data-tone="reply"] { background: var(--ev-accent); }
   .mobile-nav-mark:not(:empty) { @apply top-1 h-4 w-auto min-w-4 px-1; background: var(--ev-warning-fg); color: var(--ev-canvas); }
   .workbench { @apply relative flex h-[calc(100dvh-var(--ev-mobile-nav-h))] flex-col; }

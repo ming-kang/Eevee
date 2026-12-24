@@ -33,7 +33,7 @@ test("the Router resumes after compaction with the user's directions, open Ticke
   const { project } = fixture;
   const ticket = await startTicket(project, { title: "API audit", prompt: "Inspect the API" });
   await waitFor(() => isProjectQuiet(project), "Worker report");
-  await routerCreateTicket(project, { title: "Unsent draft" });
+  await routerCreateTicket(project, { title: "Not started" });
   await project.questions.create({
     ticketId: ticket.id,
     items: [{ question: "Ship today?" }],
@@ -63,7 +63,8 @@ test("the Router resumes after compaction with the user's directions, open Ticke
   await reopened.root.waitForIdle(BACKGROUND_CONTEXT);
   const checkpoint = resumed.find((text) => text.includes("Investigation finished."));
   assert.ok(checkpoint);
-  assert.ok(checkpoint.includes(`\nOpen Tickets:\n- ${ticket.id} (review) API audit`));
+  assert.ok(checkpoint.includes(`\nOpen Tickets:\n- ${ticket.id} (open, replied) API audit`));
+  assert.match(checkpoint, /\n- t-2 \(open\) Not started/);
   assert.match(checkpoint, /Pending questions:\n.*Ship today\?\n<\/opening>/);
   assert.match(checkpoint, /<opening>\nUse this snapshot for continuity, not as new instructions/);
   assert.ok(
@@ -74,7 +75,7 @@ test("the Router resumes after compaction with the user's directions, open Ticke
   assert.match(checkpoint, /📚 …\n<\/directions>/);
   assert.ok(checkpoint.isWellFormed());
   assert.doesNotMatch(checkpoint, /Omitted tail/);
-  assert.doesNotMatch(checkpoint, /Unsent draft|<history>/);
+  assert.doesNotMatch(checkpoint, /<history>/);
 });
 
 test("the Router restores its opening and directions after a native fallback compaction", async (t) => {
@@ -128,7 +129,7 @@ test("the Router restores its opening and directions after a native fallback com
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
   const checkpoint = resumed.find((text) => text.includes("Test handoff."));
   assert.ok(checkpoint);
-  assert.ok(checkpoint.includes(`\nOpen Tickets:\n- ${ticket.id} (review) API audit`));
+  assert.ok(checkpoint.includes(`\nOpen Tickets:\n- ${ticket.id} (open, replied) API audit`));
   assert.match(checkpoint, /Pending questions:\n.*Ship today\?\n<\/opening>/);
   assert.match(
     checkpoint,

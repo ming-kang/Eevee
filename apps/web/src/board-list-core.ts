@@ -1,7 +1,5 @@
 import {
   isClosedTicket,
-  isStuckTicket,
-  isWaitingTicket,
   plainText,
   type QuestionId,
   type RouterQuestion,
@@ -10,7 +8,7 @@ import {
   type TicketId,
   type TicketWorkerProgress,
 } from "@eevee/protocol";
-import { ACTIVE_TICKET_STATUSES } from "./board.ts";
+import { hasOpenWork } from "./board.ts";
 import { type BoardOrder, sortByPlacement, sortByRecency } from "./board-order.ts";
 
 const RECENT_CLOSED_LIMIT = 5;
@@ -32,7 +30,8 @@ export type BoardListMessage =
       readonly more: number;
     }
   | { readonly kind: "reply"; readonly title: string; readonly text?: string }
-  | { readonly kind: "stuck"; readonly failure?: RunFailureSummary; readonly text?: string }
+  | { readonly kind: "blocked"; readonly text?: string }
+  | { readonly kind: "failure"; readonly title: string; readonly failure?: RunFailureSummary }
   | { readonly kind: "preview"; readonly text?: string };
 
 type BoardListContent = {
@@ -40,14 +39,13 @@ type BoardListContent = {
   readonly actions: readonly BoardListAction[];
 };
 
-type BoardStanding = "question" | "failed" | "blocked" | "active" | "draft" | "aside" | "closed";
+type BoardStanding = "question" | "blocked" | "active" | "idle" | "aside" | "closed";
 
 function boardStanding(ticket: Ticket, waiting: ReadonlySet<TicketId | undefined>): BoardStanding {
   if (waiting.has(ticket.id)) return "question";
   if (isClosedTicket(ticket)) return "closed";
-  if (ticket.status === "failed" || ticket.status === "blocked")
-    return isWaitingTicket(ticket) ? ticket.status : "aside";
-  return ACTIVE_TICKET_STATUSES.has(ticket.status) ? "active" : "draft";
+  if (ticket.status === "blocked") return ticket.aside ? "aside" : "blocked";
+  return hasOpenWork(ticket) ? "active" : "idle";
 }
 
 export function boardTicketGroups(
@@ -73,9 +71,9 @@ export function boardTicketGroups(
   const closed = sortByRecency(standings.get("closed") ?? []);
   const limit = Math.max(0, recentLimit);
   return {
-    attention: [...placed("question"), ...placed("failed"), ...placed("blocked")],
+    attention: [...placed("question"), ...placed("blocked")],
     active: placed("active"),
-    drafts: placed("draft"),
+    idle: placed("idle"),
     aside: sortByRecency(standings.get("aside") ?? []),
     recent: closed.slice(0, limit),
     earlier: closed.slice(limit),
@@ -194,10 +192,14 @@ export function boardListContent(
     };
   }
 
-  const worker =
-    ticket.status === "running" || ticket.status === "stopping"
-      ? selectedWorker(ticket.workerProgress)
-      : undefined;
+  if (ticket.status === "blocked") {
+    return {
+      message: { kind: "blocked", text: ticket.blockedReason },
+      actions: withTaskAndLinkActions(ticket, outcomeHttpUrl(ticket.blockedReason)),
+    };
+  }
+
+  const worker = selectedWorker(ticket.workerProgress);
   if (worker) {
     return {
       message: {
@@ -212,16 +214,15 @@ export function boardListContent(
   }
 
   const actions = withTaskAndLinkActions(ticket, undefined);
-  if (isStuckTicket(ticket)) {
-    const { failure, reason, title } = ticket.stuck ?? {};
+  if (ticket.lastWorker) {
+    const { title, text, failure } = ticket.lastWorker;
     return {
-      message: { kind: "stuck", ...(failure ? { failure } : { text: reason ?? title }) },
+      message:
+        ticket.activity === "failed"
+          ? { kind: "failure", title, ...(failure && { failure }) }
+          : { kind: "reply", title, ...(text && { text }) },
       actions,
     };
-  }
-  if (ticket.reply) {
-    const { title, text } = ticket.reply;
-    return { message: { kind: "reply", title, ...(text && { text }) }, actions };
   }
   return {
     message: { kind: "preview", text: plainText(ticket.preview ?? "") || undefined },

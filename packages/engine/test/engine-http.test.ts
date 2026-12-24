@@ -23,6 +23,7 @@ import {
   type ProjectState,
   parseWithSchema,
   TicketId,
+  ticketActivity,
 } from "@eevee/protocol";
 import {
   type ConversationStreamEvent,
@@ -263,7 +264,7 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
           [["workspace", moved.project.id]],
         );
         await client.deleteProject(moved.project.id);
-        assert.equal((await sendDraft()).ticket.status, "running");
+        assert.equal(ticketActivity((await sendDraft()).ticket), "running");
       },
       { dir, dataDir: home, models },
     );
@@ -370,7 +371,7 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState and the Rou
             JSON.stringify(evt.view.entries).includes("all work complete"),
         );
         const hasIdleTicket =
-          folded?.tickets.some((t) => t.id === ticketId && t.status === "review") ?? false;
+          folded?.tickets.some((t) => t.id === ticketId && t.activity === "replied") ?? false;
         return hasRouterFinal && hasIdleTicket;
       }, "live conversation and state updates");
       const stateSeqs = stateEvents.flatMap((evt) =>
@@ -582,7 +583,7 @@ test("new delegations preserve the transcripts of failed and stopped Workers", a
         { kind: "start", title: "First attempt" },
         "first attempt",
       );
-      await waitFor(async () => (await ticket()).status === "failed", "Ticket failure");
+      await waitFor(async () => ticketActivity(await ticket()) === "failed", "Ticket failure");
       assert.equal((await client.getProjectState(projectId)).questions.length, 0);
       assert.ok((await ticket()).workers.at(-1)?.failure);
       await waitFor(
@@ -596,7 +597,7 @@ test("new delegations preserve the transcripts of failed and stopped Workers", a
         "follow up",
       );
       assert.notEqual(recovered.workerId, failed.workerId);
-      await waitFor(async () => (await ticket()).status === "review", "new Worker report");
+      await waitFor(async () => ticketActivity(await ticket()) === "replied", "new Worker report");
       assert.equal(
         (await client.getTicketResult(projectId, draft.id, recovered.workerId)).result.text,
         "recovered report",
@@ -624,15 +625,12 @@ test("new delegations preserve the transcripts of failed and stopped Workers", a
         "interrupt me",
       );
       await waitFor(() => entered, "interruptible Worker turn");
-      assert.equal(
-        (
-          await client.stopTicket(projectId, draft.id, {
-            status: "stopped",
-            workerId: interrupted.workerId,
-          })
-        ).ticket.status,
-        "stopping",
-      );
+      const stopping = await client.stopTicket(projectId, draft.id, {
+        status: "stopped",
+        workerId: interrupted.workerId,
+      });
+      assert.equal(stopping.ticket.status, "open");
+      assert.equal(ticketActivity(stopping.ticket), "stopping");
       await waitFor(
         async () =>
           (await ticket()).workers.find((worker) => worker.id === interrupted.workerId)?.status ===
@@ -646,7 +644,7 @@ test("new delegations preserve the transcripts of failed and stopped Workers", a
       );
       assert.notEqual(afterStop.workerId, interrupted.workerId);
       await waitFor(
-        async () => (await ticket()).status === "review",
+        async () => ticketActivity(await ticket()) === "replied",
         "report from a new Worker after stop",
       );
       assert.equal(
@@ -823,7 +821,7 @@ test("HTTP controls: settings patch, project merge and context settings, env val
       await work.send(worker.id, { kind: "start", title: "Work item" }, "Work item");
       await waitFor(async () => {
         const state = await client.getProjectState(projectId);
-        return state.tickets[0]?.status === "review";
+        return state.tickets[0]?.activity === "replied";
       }, "ticket to settle idle");
       using lease = await engine.acquireProject(projectId);
       const { handle } = lease;
@@ -1077,12 +1075,14 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
       };
       const done = await start("Finish", "Finish the Worker");
       await waitFor(
-        async () => (await client.getTicket(projectId, done.id)).ticket.status === "review",
+        async () =>
+          ticketActivity((await client.getTicket(projectId, done.id)).ticket) === "replied",
         "completed Ticket",
       );
       const failed = await start("Fail", "Fail the Worker");
       await waitFor(
-        async () => (await client.getTicket(projectId, failed.id)).ticket.status === "failed",
+        async () =>
+          ticketActivity((await client.getTicket(projectId, failed.id)).ticket) === "failed",
         "failed Ticket",
       );
     },

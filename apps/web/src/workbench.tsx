@@ -22,7 +22,7 @@ import { whereabouts } from "./address.ts";
 import { useAnnotations } from "./annotations.tsx";
 import { useAction } from "./api.ts";
 import { attentionBadge, attentionTitle } from "./attention.ts";
-import { activeBoardWork, type BoardSelection, idlePhase, ticketAnchor } from "./board.ts";
+import { activeBoardWork, type BoardSelection, ticketAnchor, ticketState } from "./board.ts";
 import { BoardList } from "./board-list.tsx";
 import { boardTicketGroups } from "./board-list-core.ts";
 import { loadBoardOrder } from "./board-order.ts";
@@ -225,12 +225,12 @@ export function Workbench({
   const selectedId = selection?.id;
   const neighbors = useMemo(() => {
     if (!selectedId) return {};
-    const { attention, active, drafts, aside, recent, earlier } = boardTicketGroups(
+    const { attention, active, idle, aside, recent, earlier } = boardTicketGroups(
       tickets,
       questions,
       loadBoardOrder(project.id),
     );
-    const row = [attention, active, drafts, aside, recent, earlier].flat();
+    const row = [attention, active, idle, aside, recent, earlier].flat();
     const index = row.findIndex(({ id }) => id === selectedId);
     return index < 0 ? {} : { previous: row[index - 1], next: row[index + 1] };
   }, [selectedId, tickets, questions, project.id]);
@@ -539,12 +539,7 @@ export function Workbench({
     return {
       title: summary?.title ?? tabbedTicket.id,
       icon: summary && (
-        <TicketStateIcon
-          status={summary.status}
-          waitingForUser={waitingTickets.has(summary.id)}
-          phase={idlePhase(summary)}
-          spoken
-        />
+        <TicketStateIcon state={ticketState(summary, waitingTickets.has(summary.id))} spoken />
       ),
       open: () => openBoardItem(tabbedTicket),
       close: closeTicket,

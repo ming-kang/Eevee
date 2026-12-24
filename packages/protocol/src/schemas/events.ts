@@ -28,8 +28,10 @@ import {
 } from "./common.ts";
 import { RouterQuestionSchema } from "./question.ts";
 import {
+  BlockedReasonSchema,
   ReportDescriptionSchema,
   TicketAcceptanceSchema,
+  TicketActivitySchema,
   TicketStatusSchema,
   TicketTodoSchema,
 } from "./ticket.ts";
@@ -81,10 +83,12 @@ const TicketStatusEventSchema = event("ticket.status", {
   from: TicketStatusSchema,
   to: TicketStatusSchema,
   acceptance: opt(TicketAcceptanceSchema),
-  workerTitle: opt(WorkerTitleSchema),
+  reason: opt(BlockedReasonSchema),
 });
 const TicketSeenEventSchema = event("ticket.seen", {});
 const TicketDeletedEventSchema = event("ticket.deleted", { ticketId: TicketId.schema });
+const RunAssignedEventSchema = event("run.assigned", { title: WorkerTitleSchema });
+const RunStoppingEventSchema = event("run.stopping", { by: ActorSchema });
 const RunQueuedEventSchema = event("run.queued", { position: int({ minimum: 1 }) });
 const RunWaitingEventSchema = event("run.waiting", {});
 const RunStartedEventSchema = event("run.started", {
@@ -153,10 +157,12 @@ export const EeveeEventSchema = union([
   TicketStatusEventSchema,
   TicketSeenEventSchema,
   TicketDeletedEventSchema,
+  RunAssignedEventSchema,
   RunQueuedEventSchema,
   RunWaitingEventSchema,
   RunStartedEventSchema,
   RunSteeredEventSchema,
+  RunStoppingEventSchema,
   ProgressSetEventSchema,
   TodoCheckedEventSchema,
   TaskStartedEventSchema,
@@ -179,10 +185,12 @@ export const EVENT_VERSIONS: { readonly [T in EeveeEventType]: number } = {
   "ticket.status": 1,
   "ticket.seen": 1,
   "ticket.deleted": 1,
+  "run.assigned": 1,
   "run.queued": 1,
   "run.waiting": 1,
   "run.started": 1,
   "run.steered": 1,
+  "run.stopping": 1,
   "progress.set": 1,
   "todo.checked": 1,
   "task.started": 1,
@@ -196,18 +204,11 @@ export const EVENT_VERSIONS: { readonly [T in EeveeEventType]: number } = {
   "router.notified": 1,
 };
 
-const StuckWorkerSchema = obj({
+const LastWorkerSchema = obj({
   workerId: WorkerId.schema,
   title: WorkerTitleSchema,
   failure: opt(RunFailureSummarySchema),
-  reason: opt(str()),
-});
-
-const WorkerReplySchema = obj({
-  workerId: WorkerId.schema,
-  title: WorkerTitleSchema,
   text: opt(str()),
-  saved: opt(lit(true)),
 });
 
 export const TicketWorkerProgressSchema = obj({
@@ -225,13 +226,14 @@ export const TicketSummarySchema = obj({
   id: TicketId.schema,
   title: str({ minLength: 1 }),
   status: TicketStatusSchema,
+  blockedReason: opt(BlockedReasonSchema),
   aside: opt(lit(true)),
+  activity: opt(TicketActivitySchema),
   profile: opt(str({ minLength: 1 })),
   workerProgress: opt(arr(TicketWorkerProgressSchema)),
   preview: opt(str()),
   todos: arr(TicketTodoSchema),
-  stuck: opt(StuckWorkerSchema),
-  reply: opt(WorkerReplySchema),
+  lastWorker: opt(LastWorkerSchema),
   acceptance: opt(TicketAcceptanceSchema),
   activeTasks: int({ minimum: 0 }),
   failedTasks: int({ minimum: 0 }),

@@ -78,6 +78,7 @@
   .ticket-progress-text { @apply text-[0.8125rem] leading-5 text-muted; }
   .ticket-attention { @apply rounded-xl px-2 py-2; background: var(--ev-danger-soft); }
   .ticket-attention[data-status="blocked"] { background: var(--ev-warning-soft); }
+  .ticket-blocked-reason { @apply px-2 py-1 text-[0.8125rem] leading-5 wrap-anywhere; color: var(--ev-warning-fg); }
   .ticket-attention-reason { @apply text-[0.8125rem] leading-5; color: var(--ev-danger); }
   .ticket-attention[data-status="blocked"] .ticket-attention-reason { color: var(--ev-warning-fg); }
   .ticket-attention-actions { @apply flex flex-wrap gap-2 px-2 pt-2 pb-1 empty:hidden; }
