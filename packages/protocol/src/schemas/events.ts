@@ -85,7 +85,6 @@ const TicketStatusEventSchema = event("ticket.status", {
   acceptance: opt(TicketAcceptanceSchema),
   reason: opt(BlockedReasonSchema),
 });
-const TicketSeenEventSchema = event("ticket.seen", {});
 const TicketDeletedEventSchema = event("ticket.deleted", { ticketId: TicketId.schema });
 const RunAssignedEventSchema = event("run.assigned", { title: WorkerTitleSchema });
 const RunStoppingEventSchema = event("run.stopping", { by: ActorSchema });
@@ -155,7 +154,6 @@ export const EeveeEventSchema = union([
   TicketCreatedEventSchema,
   TicketEditedEventSchema,
   TicketStatusEventSchema,
-  TicketSeenEventSchema,
   TicketDeletedEventSchema,
   RunAssignedEventSchema,
   RunQueuedEventSchema,
@@ -183,7 +181,6 @@ export const EVENT_VERSIONS: { readonly [T in EeveeEventType]: number } = {
   "ticket.created": 1,
   "ticket.edited": 1,
   "ticket.status": 1,
-  "ticket.seen": 1,
   "ticket.deleted": 1,
   "run.assigned": 1,
   "run.queued": 1,

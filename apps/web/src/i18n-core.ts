@@ -1063,7 +1063,6 @@ export const zhCN = {
   "Assigned: {title}": "已分派：{title}",
   "You asked it to stop": "你要求停止",
   "Router asked it to stop": "Router 要求停止",
-  "Failures seen": "已查看失败",
   "Queued at position {position}": "排队第 {position} 位",
   "{worker} started": "{worker} 开始运行",
   "Message: {preview}": "消息：{preview}",

@@ -299,21 +299,6 @@ export function deleteTicket(
   }, context);
 }
 
-export async function markTicketSeen(
-  host: TicketHost,
-  ticketId: TicketId,
-  context: Context,
-): Promise<Ticket> {
-  return host.commit(async (tx) => {
-    const ticket = await requireTicketInTx(tx, ticketId);
-    if (ticket.failedTasks > 0) {
-      ticket.failedTasks = 0;
-      await recordTicketActivity(tx, ticket.id, { type: "ticket.seen", data: {} });
-    }
-    return toTicket(ticket);
-  }, context);
-}
-
 export async function updateTicketAside(
   host: TicketHost,
   ticketId: TicketId,

@@ -24,7 +24,6 @@ import {
   type ReactNode,
   useCallback,
   useContext,
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -66,6 +65,7 @@ import {
 import { setTicketAside } from "./ticket-aside.ts";
 import { TicketFold } from "./ticket-fold.tsx";
 import { TicketMentions } from "./ticket-mentions.tsx";
+import { unseenFailedTasks } from "./ticket-reads.ts";
 import { ReportActions, TicketResultDetails } from "./ticket-results.tsx";
 import { TicketStopDialog, TicketTasks } from "./ticket-tasks.tsx";
 import { TicketTimeline } from "./ticket-timeline.tsx";
@@ -73,7 +73,7 @@ import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { TicketWorkers } from "./ticket-workers.tsx";
 import { showError } from "./toast.ts";
 import { ConfirmDialog, ErrorLine } from "./ui.tsx";
-import { useOpenedFinish } from "./use-finished-reads.ts";
+import { useOpenedTicket, useTicketReads } from "./use-ticket-reads.ts";
 import { TicketSession } from "./worker-site.tsx";
 import {
   canContinueTicket,
@@ -550,16 +550,10 @@ export function BoardDetail(props: BoardDetailProps) {
     scope.current?.scrollTo({ top: 0 });
     navigate({ ...root, section: next === "overview" ? undefined : next, panel }, false);
   }
-  const failed = summary.failedTasks;
+  const failed = unseenFailedTasks(summary, useTicketReads(projectId));
   const [failures, setFailures] = useState(failed);
   if (failed > failures) setFailures(failed);
-  useOpenedFinish(projectId, summary, !inactive);
-  useEffect(() => {
-    if (!failed || inactive) return;
-    const controller = new AbortController();
-    api.markTicketSeen(projectId, summary.id, controller.signal).catch(() => {});
-    return () => controller.abort();
-  }, [projectId, summary.id, failed, inactive]);
+  useOpenedTicket(projectId, summary, !inactive);
   useLayoutEffect(() => {
     if (inactive || panel || selection.todoId || selection.tasks) return;
     const active = document.activeElement;

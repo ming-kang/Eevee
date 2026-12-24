@@ -7,7 +7,7 @@ import { savedStates } from "./genui/saved-state.ts";
 import { clearProjectQuestions } from "./question-draft.ts";
 import { replyReads } from "./reply-reads.ts";
 import { readStorage, removeStorage, writeStorage } from "./storage.ts";
-import { clearFinishedReads } from "./ticket-reads.ts";
+import { clearTicketReads } from "./ticket-reads.ts";
 import { clearProjectPositions } from "./transcript-position.ts";
 import { clearProjectDrafts } from "./use-draft.ts";
 import { clearProjectWorkedFolds } from "./worked-folds.ts";
@@ -39,7 +39,7 @@ export function cleanupProjectClientState(id: ProjectId) {
   clearProjectWorkedFolds(id);
   clearBoardOrder(id);
   savedStates.forgetProject(id);
-  clearFinishedReads(id);
+  clearTicketReads(id);
   replyReads.forget(id);
   removeStorage(openTabsKey(id));
 }

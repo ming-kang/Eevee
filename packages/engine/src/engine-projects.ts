@@ -131,7 +131,6 @@ export type ProjectsHandle = {
   delete(projectId: ProjectId): Promise<DeleteProjectResponse>;
   getState(projectId: ProjectId): Promise<ProjectState>;
   getHistory(projectId: ProjectId, cursor: ProjectHistoryCursor): Promise<ProjectHistoryPage>;
-  markTicketSeen(projectId: ProjectId, ticketId: TicketId): Promise<TicketResponse>;
   setTicketAside(
     projectId: ProjectId,
     ticketId: TicketId,
@@ -410,11 +409,6 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       if (trash !== undefined) await removeTrash(trash);
       return { ok: true, id: projectId };
     }),
-
-    markTicketSeen: (projectId, ticketId) =>
-      inProject(deps, projectId, async (handle) => ({
-        ticket: await handle.tickets.markSeen(ticketId),
-      })),
 
     setTicketAside: (projectId, ticketId, { aside }) =>
       inProject(deps, projectId, async (handle) => ({

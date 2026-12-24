@@ -38,9 +38,9 @@ export type TicketRevisionEvent =
       | "report.described"
     > & { worker: EventWorker });
 
-type TicketActivity =
-  | EventBody<"ticket.seen">
-  | (EventBody<"run.queued" | "run.started" | "run.waiting"> & { worker: EventWorker });
+type TicketActivity = EventBody<"run.queued" | "run.started" | "run.waiting"> & {
+  worker: EventWorker;
+};
 
 export function assertTicketRevision(
   ticket: StoredTicket,

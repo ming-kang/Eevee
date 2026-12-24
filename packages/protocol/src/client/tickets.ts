@@ -57,8 +57,6 @@ export function createTicketsClient(transport: HttpTransport) {
         input,
         signal,
       ),
-    markTicketSeen: (projectId: ProjectId, ticketId: TicketId, signal?: AbortSignal) =>
-      transport.post(`${path(projectId, ticketId)}/seen`, TicketResponseSchema, undefined, signal),
     setTicketAside: (
       projectId: ProjectId,
       ticketId: TicketId,

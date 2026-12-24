@@ -212,8 +212,6 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
       if (to === "open") return t(from === "blocked" ? "No longer blocked" : "Reopened ticket");
       return reason ? t("Blocked: {reason}", { reason }) : t(TICKET_STATE_LABELS[to]);
     }
-    case "ticket.seen":
-      return t("Failures seen");
     case "ticket.deleted":
       return t("Ticket deleted");
     case "run.assigned":

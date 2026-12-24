@@ -1,62 +1,90 @@
-import type { ProjectId, TicketId, TicketSummary } from "@eevee/protocol";
+import type { ProjectId, TicketSummary } from "@eevee/protocol";
 import { readStorageJson, removeStorage, writeStorage } from "./storage.ts";
 
-const OPENED_LIMIT = 100;
+const REMEMBERED_TICKETS = 100;
 
-const storageKey = (projectId: ProjectId) => `eevee:finished-seen:${projectId}`;
+const storageKey = (projectId: ProjectId) => `eevee:ticket-reads:${projectId}`;
 
-export type FinishedReads = {
+type PerTicket = Readonly<Record<string, number>>;
+
+export type TicketReads = {
   readonly since: number;
-  readonly opened: Readonly<Record<string, number>>;
+  readonly finished: PerTicket;
+  readonly failedTasks: PerTicket;
 };
 
 type Finished = Pick<TicketSummary, "id" | "status" | "acceptance">;
+type Failing = Pick<TicketSummary, "id" | "failedTasks">;
 
 const finishedAt = ({ status, acceptance }: Finished) =>
   status === "done" ? acceptance?.at : undefined;
 
-export function loadFinishedReads(
+function parsePerTicket(value: unknown): PerTicket {
+  if (!value || typeof value !== "object") return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(([, seen]) => typeof seen === "number" && Number.isFinite(seen)),
+  );
+}
+
+export function loadTicketReads(
   projectId: ProjectId,
   storage?: Pick<Storage, "getItem" | "setItem">,
-): FinishedReads {
+): TicketReads {
   const value = readStorageJson(storageKey(projectId), storage);
   if (value && typeof value === "object" && "since" in value && typeof value.since === "number") {
-    const opened = "opened" in value && typeof value.opened === "object" ? value.opened : {};
-    return { since: value.since, opened: { ...(opened as Record<string, number>) } };
+    const { finished, failedTasks } = value as Partial<Record<keyof TicketReads, unknown>>;
+    return {
+      since: value.since,
+      finished: parsePerTicket(finished),
+      failedTasks: parsePerTicket(failedTasks),
+    };
   }
-  const fresh = { since: Date.now(), opened: {} };
-  saveFinishedReads(projectId, fresh, storage);
+  const fresh = { since: Date.now(), finished: {}, failedTasks: {} };
+  saveTicketReads(projectId, fresh, storage);
   return fresh;
 }
 
-export function saveFinishedReads(
+export function saveTicketReads(
   projectId: ProjectId,
-  reads: FinishedReads,
+  reads: TicketReads,
   storage?: Pick<Storage, "setItem">,
 ) {
   writeStorage(storageKey(projectId), JSON.stringify(reads), storage);
 }
 
-export function clearFinishedReads(projectId: ProjectId) {
+export function clearTicketReads(projectId: ProjectId) {
   removeStorage(storageKey(projectId));
 }
 
-export function isUnseenFinish(ticket: Finished, { since, opened }: FinishedReads) {
+export function isUnseenFinish(ticket: Finished, { since, finished }: TicketReads) {
   const at = finishedAt(ticket);
-  return at !== undefined && at > Math.max(since, opened[ticket.id] ?? 0);
+  return at !== undefined && at > Math.max(since, finished[ticket.id] ?? 0);
 }
 
-export function openFinished(reads: FinishedReads, ticket: Finished): FinishedReads {
+export function unseenFailedTasks({ id, failedTasks }: Failing, reads: TicketReads) {
+  return Math.max(0, failedTasks - (reads.failedTasks[id] ?? 0));
+}
+
+function readFinish(reads: TicketReads, ticket: Finished): TicketReads {
   const at = finishedAt(ticket);
   if (at === undefined || !isUnseenFinish(ticket, reads)) return reads;
-  const opened: [TicketId | string, number][] = Object.entries({
-    ...reads.opened,
-    [ticket.id]: at,
-  });
-  opened.sort(([, left], [, right]) => right - left);
-  const dropped = opened[OPENED_LIMIT]?.[1];
+  const finished = Object.entries({ ...reads.finished, [ticket.id]: at });
+  finished.sort(([, left], [, right]) => right - left);
+  const dropped = finished[REMEMBERED_TICKETS]?.[1] ?? 0;
   return {
-    since: Math.max(reads.since, dropped ?? 0),
-    opened: Object.fromEntries(opened.slice(0, OPENED_LIMIT)),
+    ...reads,
+    since: Math.max(reads.since, dropped),
+    finished: Object.fromEntries(finished.slice(0, REMEMBERED_TICKETS)),
   };
+}
+
+function readFailures(reads: TicketReads, ticket: Failing): TicketReads {
+  if (!unseenFailedTasks(ticket, reads)) return reads;
+  const { [ticket.id]: _, ...others } = reads.failedTasks;
+  const failedTasks = [...Object.entries(others), [ticket.id, ticket.failedTasks] as const];
+  return { ...reads, failedTasks: Object.fromEntries(failedTasks.slice(-REMEMBERED_TICKETS)) };
+}
+
+export function readTicket(reads: TicketReads, ticket: Finished & Failing): TicketReads {
+  return readFailures(readFinish(reads, ticket), ticket);
 }

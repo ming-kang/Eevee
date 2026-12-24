@@ -56,7 +56,7 @@ import { RelativeTime } from "./relative-time.tsx";
 import { failureSummary } from "./run-feedback.ts";
 import { ariaShortcut, matchesShortcut, shortcutKeys } from "./shortcuts.ts";
 import { setTicketAside } from "./ticket-aside.ts";
-import { isUnseenFinish } from "./ticket-reads.ts";
+import { isUnseenFinish, unseenFailedTasks } from "./ticket-reads.ts";
 import { useTicketSearch } from "./ticket-search.ts";
 import {
   appendMatches,
@@ -66,7 +66,7 @@ import {
 } from "./ticket-search-core.ts";
 import { showToast } from "./toast.ts";
 import { ErrorLine } from "./ui.tsx";
-import { useFinishedReads } from "./use-finished-reads.ts";
+import { useTicketReads } from "./use-ticket-reads.ts";
 
 function messageText(message: BoardListMessage, t: Translate): string | undefined {
   if (message.kind === "failure")
@@ -127,7 +127,7 @@ export function BoardList({
   const { t } = useI18n();
   const [earlierOpen, setEarlierOpen] = useViewState("board:earlier", false);
   const [asideOpen, setAsideOpen] = useViewState("board:aside", false);
-  const finishedReads = useFinishedReads(projectId);
+  const ticketReads = useTicketReads(projectId);
   const [query, setQuery] = useViewState("board:query", "");
   const reader = useReadingMemory<HTMLElement>("board");
   const searchInput = useRef<HTMLInputElement>(null);
@@ -299,7 +299,8 @@ export function BoardList({
           }
         : undefined;
     const summaryId = `${rowId}-${ticket.id}`;
-    const unseen = isUnseenFinish(ticket, finishedReads);
+    const unseen = isUnseenFinish(ticket, ticketReads);
+    const failedTasks = unseenFailedTasks(ticket, ticketReads);
     const destination: BoardSelection = match ? matchSelection(match) : { id: ticket.id };
     return (
       <article
@@ -405,7 +406,7 @@ export function BoardList({
               text
             )}
           </span>
-          {(showTodos || moreWorkers > 0 || ticket.failedTasks > 0 || actions.length > 0) && (
+          {(showTodos || moreWorkers > 0 || failedTasks > 0 || actions.length > 0) && (
             <div className="ticket-side">
               {showTodos && (
                 <span className="ticket-todo-count" title={t("To-dos")}>
@@ -414,9 +415,9 @@ export function BoardList({
                 </span>
               )}
               {moreWorkers > 0 && <span>{t("{count} more Workers", { count: moreWorkers })}</span>}
-              {ticket.failedTasks > 0 && (
+              {failedTasks > 0 && (
                 <span className="ticket-failed-tasks">
-                  {t("{count} background tasks failed", { count: ticket.failedTasks })}
+                  {t("{count} background tasks failed", { count: failedTasks })}
                 </span>
               )}
               {actions.length > 0 && (

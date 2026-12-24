@@ -168,7 +168,7 @@ test("a task trimmed during its own commit still updates the project view atomic
       appendEvents(
         tx,
         Array.from({ length: 1000 }, () => ({
-          type: "ticket.seen" as const,
+          type: "run.waiting" as const,
           ticketId: id,
           data: {},
         })),

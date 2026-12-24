@@ -416,7 +416,7 @@ test("the Router accepts the work, not the last report, and can revisit an earli
   await p.harness.commit(async (tx) => {
     await appendEvents(
       tx,
-      Array.from({ length: 1002 }, () => ({ type: "ticket.seen" as const, ticketId, data: {} })),
+      Array.from({ length: 1002 }, () => ({ type: "run.waiting" as const, ticketId, data: {} })),
     );
   }, BACKGROUND_CONTEXT);
   assert.ok(!(await p.tickets.events(ticketId)).events.some((e) => e.type === "ticket.status"));
