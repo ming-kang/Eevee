@@ -29,6 +29,9 @@
       ],
       "@eevee/cli": [
         "./apps/cli/src/index.ts"
+      ],
+      "@eevee/genui": [
+        "./packages/genui/src/index.ts"
       ]
     }
   },

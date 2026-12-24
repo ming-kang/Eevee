@@ -1,0 +1,40 @@
+const CAP_MS = 30000
+const CURRENT_SECONDS = 31
+const [initial, setInitial] = useState(1000)
+const [factor, setFactor] = useState(2)
+const [count, setCount] = useState(5)
+const waits = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].slice(0, count).map((n) => {
+  const raw = initial * Math.pow(factor, n - 1)
+  return { name: `第 ${n} 次`, ms: Math.min(raw, CAP_MS), capped: raw > CAP_MS }
+})
+const total = Math.round(waits.reduce((sum, wait) => sum + wait.ms, 0) / 100) / 10
+const diff = Math.round((total - CURRENT_SECONDS) * 10) / 10
+const cappedCount = waits.filter((wait) => wait.capped).length
+const comparison =
+  diff === 0 ? "与当前设置相同" : diff < 0 ? `比当前少 ${-diff} 秒` : `比当前多 ${diff} 秒`
+
+<Card title="重试等待时间">
+  <Slider label="初始间隔" value={initial} onChange={setInitial} min={100} max={5000} step={100} unit="ms" />
+  <Slider label="倍数" value={factor} onChange={setFactor} min={1} max={4} step={0.5} />
+  <Slider label="重试次数" value={count} onChange={setCount} min={1} max={10} />
+  <Stat label="最长总等待" value={total} unit="秒" note={comparison} />
+  <Chart
+    type="bar"
+    title="每次重试前的等待"
+    data={waits.map((wait) => ({ name: wait.name, seconds: Math.round(wait.ms / 10) / 100 }))}
+    x="name"
+    y={[{ key: "seconds", label: "等待" }]}
+    unit="秒"
+  />
+  {cappedCount > 0 && <Text muted>有 {cappedCount} 次达到单次 30 秒上限，按 30 秒计算。</Text>}
+  <Button
+    variant="primary"
+    onClick={() =>
+      eevee.draft(
+        `把 packages/sync/src/retry.ts 的重试设置改为：初始间隔 ${initial} ms，倍数 ${factor}，重试 ${count} 次，单次上限保持 30000 ms（最长总等待约 ${total} 秒）。`,
+      )
+    }
+  >
+    写成修改请求
+  </Button>
+</Card>

@@ -1,0 +1,47 @@
+const LAYOUTS = [
+  { value: "right", label: "详情在右侧" },
+  { value: "below", label: "详情在下方" },
+  { value: "current", label: "现状" },
+]
+const DRAFTS = {
+  right: "订单页改版：筛选移到左侧，点一行后在右侧打开详情，不离开列表。",
+  below: "订单页改版：点一行后在列表下方打开详情，不离开列表，筛选仍放在列表上面。",
+  current: "订单页先保持现在的排布：筛选在表格上面，点一行跳到独立详情页。",
+}
+const [layout, setLayout] = useState("right")
+
+<Card title="订单页排布">
+  <Select label="排布" value={layout} onChange={setLayout} options={LAYOUTS} />
+  {layout === "right" && (
+    <Mock>
+      <Mock.Col>
+        <Mock.Box label="搜索和新建" />
+        <Mock.Row size={7}>
+          <Mock.Box label="筛选" />
+          <Mock.Box label="订单列表" size={3} />
+          <Mock.Box label="订单详情" size={2} tone="accent" />
+        </Mock.Row>
+      </Mock.Col>
+    </Mock>
+  )}
+  {layout === "below" && (
+    <Mock>
+      <Mock.Col>
+        <Mock.Box label="搜索和新建" />
+        <Mock.Box label="筛选" />
+        <Mock.Box label="订单列表" size={3} />
+        <Mock.Box label="订单详情" size={3} tone="accent" />
+      </Mock.Col>
+    </Mock>
+  )}
+  {layout === "current" && (
+    <Mock>
+      <Mock.Col>
+        <Mock.Box label="搜索和新建" />
+        <Mock.Box label="筛选" />
+        <Mock.Box label="订单表格" size={6} />
+      </Mock.Col>
+    </Mock>
+  )}
+  <Button onClick={() => eevee.draft(DRAFTS[layout])}>把这个排布写进输入框</Button>
+</Card>

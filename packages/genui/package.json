@@ -1,0 +1,24 @@
+{
+  "name": "@eevee/genui",
+  "version": "0.0.4",
+  "private": true,
+  "description": "Language, component catalog, and guides for interactive blocks in replies.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "eevee-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json",
+    "test": "node ../../scripts/test.ts packages/genui"
+  },
+  "dependencies": {
+    "acorn": "8.15.0",
+    "acorn-jsx": "5.3.2",
+    "marked": "18.4.4"
+  }
+}

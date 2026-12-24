@@ -1,0 +1,20 @@
+const WEEKS = [
+  { week: "W1", cold: 2.4, warm: 0.8, target: 1 },
+  { week: "W2", cold: 2.3, warm: 0.8, target: 1 },
+  { week: "W3", cold: 1.2, warm: 0.6, target: 1 },
+  { week: "W4", cold: 1.0, warm: 0.5, target: 1 },
+  { week: "W5", cold: 0.9, warm: 0.5, target: 1 },
+]
+
+<Chart
+  type="line"
+  title="每周启动时间"
+  data={WEEKS}
+  x="week"
+  y={[
+    { key: "cold", label: "冷启动" },
+    { key: "warm", label: "热启动" },
+    { key: "target", label: "冷启动目标" },
+  ]}
+  unit="秒"
+/>

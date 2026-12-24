@@ -1,0 +1,83 @@
+const START = 14
+const TASKS = [
+  { id: "db", name: "数据库迁移", hours: 4, needs: null },
+  { id: "docs", name: "补充文档", hours: 1, needs: null },
+  { id: "settings", name: "设置页改版", hours: 3, needs: "db" },
+  { id: "csv", name: "导出 CSV", hours: 2, needs: "db" },
+]
+const [picked, setPicked] = useState(["db", "docs", "settings", "csv"])
+const [workers, setWorkers] = useState(2)
+
+function toggle(task, on) {
+  if (on) {
+    const added = task.needs && !picked.includes(task.needs) ? [task.needs, task.id] : [task.id]
+    setPicked([...picked, ...added])
+  } else {
+    const removed = TASKS.filter((other) => other.id === task.id || other.needs === task.id).map((other) => other.id)
+    setPicked(picked.filter((id) => !removed.includes(id)))
+  }
+}
+
+function schedule(tasks, workerCount) {
+  let free = [START, START, START].slice(0, workerCount)
+  let plan = []
+  for (const task of tasks) {
+    const before = plan.find((item) => item.id === task.needs)
+    const earliest = Math.min(...free)
+    const worker = free.indexOf(earliest)
+    const start = Math.max(earliest, before ? before.end : START)
+    const end = start + task.hours
+    plan = [...plan, { id: task.id, name: task.name, worker: worker + 1, start: start, end: end }]
+    free = free.map((time, index) => (index === worker ? end : time))
+  }
+  return plan
+}
+
+const chosen = TASKS.filter((task) => picked.includes(task.id))
+const plan = schedule(chosen, workers)
+const finish = Math.max(START, ...plan.map((item) => item.end))
+
+<Card title="今天的安排">
+  <Column>
+    {TASKS.map((task) => (
+      <Checkbox
+        key={task.id}
+        label={`${task.name}（${task.hours} 小时${task.needs ? "，需先完成数据库迁移" : ""}）`}
+        checked={picked.includes(task.id)}
+        onChange={(on) => toggle(task, on)}
+      />
+    ))}
+  </Column>
+  <Select
+    label="同时开几个 Worker"
+    value={workers}
+    onChange={setWorkers}
+    options={[{ value: 1, label: "1 个" }, { value: 2, label: "2 个" }, { value: 3, label: "3 个" }]}
+  />
+  {plan.length === 0 ? (
+    <Text muted>先选至少一件任务。</Text>
+  ) : (
+    <Column>
+      <Stat label="预计完成" value={`${finish}:00`} note={`从 14:00 起共 ${finish - START} 小时`} />
+      <Timeline
+        unit="点"
+        items={plan.map((item) => ({
+          label: `${item.name} · Worker ${item.worker}`,
+          start: item.start,
+          end: item.end,
+        }))}
+      />
+    </Column>
+  )}
+  <Button
+    variant="primary"
+    disabled={plan.length === 0}
+    onClick={() =>
+      eevee.draft(
+        `今天做这几件：${plan.map((item) => item.name).join("、")}。最多同时开 ${workers} 个 Worker，预计 ${finish}:00 完成。请建 Ticket 并按依赖顺序开始。`,
+      )
+    }
+  >
+    写成安排请求
+  </Button>
+</Card>

@@ -1,0 +1,83 @@
+const ROOT = {
+  name: "项目",
+  size: 6.4,
+  children: [
+    {
+      name: "node_modules",
+      size: 3.1,
+      children: [
+        { name: "vite 相关", size: 0.9 },
+        { name: "typescript", size: 0.4 },
+        { name: "其余依赖", size: 1.8 },
+      ],
+    },
+    {
+      name: ".artifacts",
+      size: 1.5,
+      children: [
+        { name: "截图", size: 1.1 },
+        { name: "安装包", size: 0.4 },
+      ],
+    },
+    {
+      name: "apps",
+      size: 1.2,
+      children: [
+        {
+          name: "web",
+          size: 0.8,
+          children: [
+            { name: "dist", size: 0.5 },
+            { name: "src", size: 0.05 },
+            { name: "其他", size: 0.25 },
+          ],
+        },
+        { name: "desktop", size: 0.4 },
+      ],
+    },
+    {
+      name: "packages",
+      size: 0.4,
+      children: [
+        { name: "core", size: 0.2 },
+        { name: "engine", size: 0.15 },
+        { name: "其他", size: 0.05 },
+      ],
+    },
+    { name: "其余", size: 0.2 },
+  ],
+}
+
+const [path, setPath] = useState([])
+const trail = path.reduce(
+  (nodes, name) => [...nodes, nodes[nodes.length - 1].children.find((child) => child.name === name)],
+  [ROOT],
+)
+const current = trail[trail.length - 1]
+const items = [...current.children].sort((a, b) => b.size - a.size)
+
+<Card title="空间占用">
+  <Row>
+    {trail.map((node, depth) => (
+      <Button key={node.name} disabled={depth === path.length} onClick={() => setPath(path.slice(0, depth))}>
+        {node.name}
+      </Button>
+    ))}
+  </Row>
+  <Chart type="bar" title={`${current.name}：共 ${current.size} GB`} data={items} x="name" y="size" unit="GB" />
+  <Table
+    columns={[
+      { key: "name", label: "名称" },
+      { key: "size", label: "大小", unit: "GB" },
+      { key: "share", label: "占本层", unit: "%" },
+      { key: "open", label: "下一层" },
+    ]}
+    rows={items.map((item) => ({
+      id: item.name,
+      name: item.name,
+      size: item.size,
+      share: Math.round((item.size / current.size) * 100),
+      open: item.children ? <Button onClick={() => setPath([...path, item.name])}>进入</Button> : "",
+    }))}
+  />
+</Card>

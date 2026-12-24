@@ -1,0 +1,47 @@
+const BUILDS_PER_DAY = 220
+const WORK_MINUTES = 480
+const CORE_MINUTES = 24
+const RAM_PER_BUILD = 6
+const MAX_CORES_PER_BUILD = 8
+const [cores, setCores] = useState(16)
+const [ram, setRam] = useState(32)
+const [parallel, setParallel] = useState(4)
+const cost = cores * 9 + ram * 2.5 + 20
+const coresEach = Math.min(cores / parallel, MAX_CORES_PER_BUILD)
+const minutes = CORE_MINUTES / coresEach
+const capacity = Math.round((WORK_MINUTES * parallel) / minutes)
+const ramNeeded = parallel * RAM_PER_BUILD
+const ramFits = ramNeeded <= ram
+const fastEnough = capacity >= BUILDS_PER_DAY
+const keepsUp = ramFits && fastEnough
+
+<Card title="Build server sizing">
+  <Slider label="Cores" value={cores} onChange={setCores} min={4} max={32} step={2} />
+  <Slider label="RAM" value={ram} onChange={setRam} min={8} max={96} step={8} unit="GB" />
+  <Slider label="Builds at once" value={parallel} onChange={setParallel} min={1} max={12} />
+  <Grid cols={3}>
+    <Stat label="Monthly cost" value={`$${cost}`} />
+    <Stat label="Time per build" value={Math.round(minutes * 10) / 10} unit="min" />
+    <Stat
+      label="Keeps up?"
+      value={keepsUp ? "Yes" : "No"}
+      tone={keepsUp ? "success" : "danger"}
+      note={ramFits ? `${capacity} builds in 8 hours, ${BUILDS_PER_DAY} needed` : "Not enough RAM"}
+    />
+  </Grid>
+  {!ramFits && (
+    <Alert tone="danger">{parallel} builds at once need {ramNeeded} GB of RAM; this server has {ram} GB.</Alert>
+  )}
+  {!fastEnough && (
+    <Alert tone="warning">The server falls {BUILDS_PER_DAY - capacity} builds short in 8 hours.</Alert>
+  )}
+  <Button
+    onClick={() =>
+      eevee.draft(
+        `Size the new build server at ${cores} cores and ${ram} GB RAM, running ${parallel} builds at once ($${cost} a month).`,
+      )
+    }
+  >
+    Draft this configuration
+  </Button>
+</Card>

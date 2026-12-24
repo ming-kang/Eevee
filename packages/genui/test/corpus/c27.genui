@@ -1,0 +1,42 @@
+const DEPS = [
+  { name: "vite", from: "7", to: "8", risk: "高", note: "配置格式变化" },
+  { name: "typescript", from: "5.9", to: "6.0", risk: "高", note: "新增严格检查，约 40 处报错" },
+  { name: "better-sqlite3", from: "12", to: "13", risk: "高", note: "需要重新编译" },
+  { name: "marked", from: "16", to: "17", risk: "中", note: "渲染接口变化" },
+  { name: "lucide-react", from: "0.5", to: "0.6", risk: "中", note: "两个图标改名" },
+  { name: "react", from: "19.1", to: "19.2", risk: "低", note: "" },
+  { name: "tailwindcss", from: "4.1", to: "4.2", risk: "低", note: "" },
+  { name: "acorn", from: "8.14", to: "8.15", risk: "低", note: "" },
+  { name: "ws", from: "8.18", to: "8.19", risk: "低", note: "" },
+  { name: "biome", from: "2.2", to: "2.3", risk: "低", note: "" },
+  { name: "zod", from: "4.0", to: "4.1", risk: "低", note: "" },
+]
+const TONES = { "高": "danger", "中": "warning", "低": "neutral" }
+const [picked, setPicked] = useState(DEPS.filter((dep) => dep.risk === "低").map((dep) => dep.name))
+const chosen = DEPS.filter((dep) => picked.includes(dep.name))
+function toggle(name, on) {
+  setPicked(on ? [...picked, name] : picked.filter((other) => other !== name))
+}
+
+<Card title="选择要升级的依赖">
+  {DEPS.map((dep) => (
+    <Row key={dep.name} justify="between">
+      <Checkbox
+        label={`${dep.name} ${dep.from} → ${dep.to}`}
+        checked={picked.includes(dep.name)}
+        onChange={(on) => toggle(dep.name, on)}
+      />
+      <Row>
+        {dep.note !== "" && <Text muted>{dep.note}</Text>}
+        <Badge tone={TONES[dep.risk]}>{dep.risk}风险</Badge>
+      </Row>
+    </Row>
+  ))}
+  <Button
+    variant="primary"
+    disabled={chosen.length === 0}
+    onClick={() => eevee.draft(`升级这 ${chosen.length} 个依赖：${chosen.map((dep) => `${dep.name} ${dep.from} → ${dep.to}`).join("、")}。`)}
+  >
+    把选中的 {chosen.length} 个填到输入框
+  </Button>
+</Card>

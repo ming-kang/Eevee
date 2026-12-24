@@ -32,6 +32,9 @@
       ],
       "@eevee/protocol/client": [
         "../../packages/protocol/src/client.ts"
+      ],
+      "@eevee/genui": [
+        "../../packages/genui/src/index.ts"
       ]
     }
   },

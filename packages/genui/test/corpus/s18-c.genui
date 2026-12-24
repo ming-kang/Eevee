@@ -1,0 +1,45 @@
+const TODAY = "2026-12-24"
+const RELEASE = "2027-02-26"
+const STAGES = [
+  { name: "开发", days: 20 },
+  { name: "联调", days: 6 },
+  { name: "内测", days: 10 },
+  { name: "发布准备", days: 3 },
+]
+const [buffer, setBuffer] = useState(4)
+const plan = STAGES.map((stage, i) => {
+  const remaining = STAGES.slice(i).reduce((sum, item) => sum + item.days, 0)
+  const start = addDays(RELEASE, -(remaining + buffer))
+  return { id: stage.name, name: stage.name, days: stage.days, start, end: addDays(start, stage.days - 1) }
+})
+const slack = daysBetween(TODAY, plan[0].start)
+const bufferItems = buffer > 0
+  ? [{ label: "缓冲", start: addDays(RELEASE, -buffer), end: addDays(RELEASE, -1), tone: "warning" }]
+  : []
+
+<Card title="发布倒推">
+  <Slider label="缓冲" value={buffer} onChange={setBuffer} min={0} max={30} unit="天" />
+  {slack < 0 && <Alert tone="danger">开发需要在 {-slack} 天前就开始,这个缓冲来不及。</Alert>}
+  <Timeline
+    items={[
+      ...plan.map((stage) => ({ label: stage.name, start: stage.start, end: stage.end })),
+      ...bufferItems,
+      { label: "发布", start: RELEASE, tone: "accent" },
+    ]}
+  />
+  <Table
+    columns={[
+      { key: "name", label: "阶段" },
+      { key: "days", label: "时长", unit: "天" },
+      { key: "start", label: "最晚开始" },
+      { key: "end", label: "最晚结束" },
+    ]}
+    rows={plan.map((stage) => ({ ...stage, start: formatDate(stage.start), end: formatDate(stage.end) }))}
+  />
+  <Button
+    disabled={slack < 0}
+    onClick={() => eevee.draft(`${formatDate(RELEASE)}发布,缓冲留 ${buffer} 天,各阶段最晚开始:${plan.map((stage) => `${stage.name} ${formatDate(stage.start)}`).join(";")}。`)}
+  >
+    把这份排期写进输入框
+  </Button>
+</Card>

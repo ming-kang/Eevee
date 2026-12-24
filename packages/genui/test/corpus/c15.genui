@@ -1,0 +1,14 @@
+<Chart
+  type="bar"
+  title="Workspace disk usage"
+  data={[
+    { item: "node_modules", size: 6.2 },
+    { item: "Session records", size: 5.1 },
+    { item: "Build output", size: 3.8 },
+    { item: "Attachments", size: 2.4 },
+    { item: "Logs", size: 0.9 },
+  ]}
+  x="item"
+  y="size"
+  unit="GB"
+/>

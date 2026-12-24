@@ -1,0 +1,250 @@
+import { compile } from "./compile.ts";
+import { CATALOG } from "./components.ts";
+import {
+  FAILED_TAG,
+  type Host,
+  isEmptyView,
+  isOverBudget,
+  isViewNode,
+  render,
+  UNKNOWN_TAG,
+  type ViewNode,
+} from "./render.ts";
+import { createStateStore } from "./state.ts";
+
+type Node = Exclude<ViewNode, string>;
+type Column = { key: string; label: string; unit?: string };
+
+// "loading" keeps the text free of claims about Tickets; an unknown value would take both sides of every condition.
+const ticket = (id: string) => ({
+  state: "loading",
+  id,
+  title: id,
+  status: "unknown",
+  waitingForUser: false,
+  todos: [],
+  doneCount: 0,
+  workers: [],
+  conclusion: "",
+});
+const host: Host = { useTicket: ticket, draft() {}, open() {}, copy() {} };
+const INLINE = new Set(["Text", "Code", "Link", "Badge", "Ticket"]);
+const CONTROLS = new Set(["Select", "Slider", "Number", "Input"]);
+const MISSING = "[…]";
+const PREFIX_UNIT = /^[$€£¥₹₩]$/;
+
+const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
+const withUnit = (value: unknown, unit: unknown) => {
+  if (typeof unit !== "string" || !unit) return String(value);
+  return PREFIX_UNIT.test(unit) ? `${unit}${value}` : `${value}${unit === "%" ? "" : " "}${unit}`;
+};
+const field = (item: unknown, key: string) =>
+  item && typeof item === "object" ? (item as Record<string, unknown>)[key] : undefined;
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const cell = (value: unknown) => inline(value).replaceAll("|", "\\|") || " ";
+const table = (heads: string[], rows: string[][]) =>
+  [heads, heads.map(() => "---"), ...rows].map((row) => `| ${row.join(" | ")} |`).join("\n");
+
+function columns(value: unknown): Column[] {
+  return list(value).map((item) => {
+    if (typeof item === "string") return { key: item, label: item };
+    const key = String(field(item, "key") ?? "");
+    const unit = field(item, "unit");
+    return {
+      key,
+      label: String(field(item, "label") ?? key),
+      ...(typeof unit === "string" && { unit }),
+    };
+  });
+}
+
+function inline(value: unknown): string {
+  if (
+    value === undefined ||
+    value === null ||
+    typeof value === "boolean" ||
+    typeof value === "function"
+  )
+    return "";
+  if (typeof value === "string" || typeof value === "number") return tidy(String(value));
+  if (Array.isArray(value)) return tidy(value.map(inline).filter(Boolean).join(" "));
+  if (!isViewNode(value) || typeof value === "string") return "";
+  const { tag, props, children } = value;
+  const text = () =>
+    tidy(
+      children.map((child) => (typeof child === "string" ? child : ` ${inline(child)} `)).join(""),
+    );
+  if (tag === "Code") return `\`${text()}\``;
+  if (tag === "Link") return `[${text() || props.href}](${props.href})`;
+  if (tag === "Ticket") return `[${String(props.href).replace(/^eevee:/, "")}](${props.href})`;
+  if (tag === "Checkbox") return `${props.checked ? "☑" : "☐"} ${props.label}`;
+  if (tag === "Button") return "";
+  if (tag === FAILED_TAG || tag === UNKNOWN_TAG) return MISSING;
+  if (INLINE.has(tag) || children.length > 0) return text();
+  return block(value).join(" ");
+}
+
+function control({ tag, props }: Node): string {
+  if (tag === "Checkbox") return `- [${props.checked ? "x" : " "}] ${props.label}`;
+  const chosen = list(props.options).find(
+    (option) => (typeof option === "object" ? field(option, "value") : option) === props.value,
+  );
+  const shown =
+    tag === "Select" ? (field(chosen, "label") ?? props.value) : withUnit(props.value, props.unit);
+  return shown === "" || shown === undefined ? "" : `${props.label}: ${shown}`;
+}
+
+function nodesIn(value: unknown): Node[] {
+  if (typeof value !== "object" || value === null) return [];
+  if (Array.isArray(value)) return value.flatMap(nodesIn);
+  if (!isViewNode(value) || typeof value === "string") return Object.values(value).flatMap(nodesIn);
+  return [
+    value,
+    ...Object.values(value.props).flatMap(nodesIn),
+    ...value.children.flatMap(nodesIn),
+  ];
+}
+
+export function controlValues(tree: ViewNode): string[] {
+  return nodesIn(tree).flatMap((node) => {
+    const { tag, props } = node;
+    if (tag === "Checkbox") return [inline(node)];
+    if (CONTROLS.has(tag)) return [control(node)].filter(Boolean);
+    if (tag !== "Table" || props.selected === undefined || !props.onSelect) return [];
+    const [head] = columns(props.columns);
+    const chosen = list([props.selected].flat());
+    const names = list(props.rows)
+      .filter((row) => chosen.includes(field(row, "id")))
+      .map((row) => (head && inline(field(row, head.key))) || String(field(row, "id")));
+    return [`${head?.label}: ${names.join(", ") || "—"}`];
+  });
+}
+
+function wireframe(node: Node, depth = 0): string[] {
+  const label =
+    node.props.label === undefined ? [] : [`${"  ".repeat(depth)}- ${node.props.label}`];
+  return [
+    ...label,
+    ...node.children.flatMap((child) =>
+      typeof child === "string" ? [] : wireframe(child, depth + label.length),
+    ),
+  ];
+}
+
+function block(node: Node): string[] {
+  const { tag, props, children } = node;
+  const titled = (title: unknown) => [...(title ? [`**${title}**`] : []), ...blocks(children)];
+  switch (tag) {
+    case FAILED_TAG:
+    case UNKNOWN_TAG:
+      return [MISSING];
+    case "Card":
+    case "Details":
+      return titled(props.title);
+    case "Tabs.Panel":
+      return titled(props.label);
+    case "Alert":
+      return blocks(children).map((text) => `> ${text}`);
+    case "List":
+      return [
+        children
+          .map((child, index) => `${props.ordered ? `${index + 1}.` : "-"} ${inline(child)}`)
+          .join("\n"),
+      ];
+    case "Stat":
+      return [
+        `${props.label}: ${withUnit(props.value, props.unit)}${props.note ? ` (${props.note})` : ""}`,
+      ];
+    case "Progress":
+      return [
+        `${props.label}: ${Math.round((Number(props.value) / Number(props.max ?? 100)) * 100)}%`,
+      ];
+    case "Select":
+    case "Slider":
+    case "Number":
+    case "Checkbox":
+    case "Input":
+      return [control(node)];
+    case "Button":
+      return [];
+    case "Table": {
+      const heads = columns(props.columns);
+      const chosen = props.selected === undefined ? undefined : list([props.selected].flat());
+      const rows = list(props.rows).map((row) => {
+        const cells = heads.map(({ key, unit }) => {
+          const text = cell(field(row, key));
+          return typeof field(row, key) === "number" ? withUnit(text, unit) : text;
+        });
+        return chosen ? [chosen.includes(field(row, "id")) ? "☑" : "☐", ...cells] : cells;
+      });
+      return [table([...(chosen ? [" "] : []), ...heads.map(({ label }) => label)], rows)];
+    }
+    case "Chart": {
+      const series = columns(Array.isArray(props.y) ? props.y : [props.y]);
+      const heads = [
+        "",
+        ...series.map(({ label }) => (props.unit ? `${label} (${props.unit})` : label)),
+      ];
+      const x = String(props.x);
+      return [
+        `**${props.title}**`,
+        table(
+          heads,
+          list(props.data).map((row) => [
+            cell(field(row, x)),
+            ...series.map(({ key }) => cell(field(row, key))),
+          ]),
+        ),
+      ];
+    }
+    case "Timeline":
+      return [
+        list(props.items)
+          .map((item) => {
+            const [start, end] = [field(item, "start"), field(item, "end")];
+            return `- ${field(item, "label")}: ${withUnit(end === undefined ? start : `${start} – ${end}`, props.unit)}`;
+          })
+          .join("\n"),
+      ];
+    case "Mock":
+      return [wireframe(node).join("\n")];
+    case "Row":
+    case "Text":
+    case "Code":
+    case "Link":
+    case "Badge":
+    case "Ticket":
+      return children.some(
+        (child) => typeof child !== "string" && !INLINE.has(child.tag) && child.tag !== "Row",
+      )
+        ? blocks(children)
+        : [inline(node)];
+    default:
+      return blocks(children);
+  }
+}
+
+function blocks(children: readonly ViewNode[]): string[] {
+  const out: string[] = [];
+  for (const child of children) {
+    const parts = typeof child === "string" ? [tidy(child)] : block(child);
+    out.push(...parts.filter((part) => part.trim() !== ""));
+  }
+  return out;
+}
+
+export const viewMarkdown = (tree: ViewNode): string =>
+  (typeof tree === "string" ? [tree] : blocks(tree.children)).join("\n\n");
+
+/** A block as Markdown in its first state; undefined when only its source can be shown. */
+export function genuiMarkdown(source: string, locale?: string): string | undefined {
+  const program = compile(source);
+  if (!program.ok) return undefined;
+  const { tree, diagnostics } = render(program, {
+    state: createStateStore(),
+    host,
+    catalog: CATALOG,
+    locale,
+  });
+  return isEmptyView(tree) || isOverBudget(diagnostics) ? undefined : viewMarkdown(tree);
+}

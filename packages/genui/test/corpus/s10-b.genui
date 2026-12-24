@@ -1,0 +1,13 @@
+const PER_DAY = 1.8
+const DISK = 80
+const [days, setDays] = useState(30)
+const used = Math.round(days * PER_DAY)
+
+<Card title="备份保留">
+  <Slider label="保留天数" value={days} onChange={setDays} min={7} max={90} unit="天" />
+  <Progress label={`磁盘占用 ${used} / ${DISK} GB`} value={used} max={DISK} tone={used > DISK ? "danger" : "neutral"} />
+  {used > DISK && <Alert tone="danger">保留 {days} 天会超出磁盘 {used - DISK} GB。</Alert>}
+  <Button onClick={() => eevee.draft(`把备份保留天数设为 ${days} 天（约占 ${used} GB）。`)}>
+    起草这个设置
+  </Button>
+</Card>

@@ -1,0 +1,28 @@
+const PRICES = { opus: 5, sonnet: 3, haiku: 1 }
+const CACHE_SAVING = 0.6
+const WORKDAYS = 22
+const [model, setModel] = useState("sonnet")
+const [runs, setRuns] = useState(60)
+const [cached, setCached] = useState(false)
+const full = runs * 0.18 * PRICES[model] * WORKDAYS
+const monthly = Math.round(cached ? full * (1 - CACHE_SAVING) : full)
+const saved = Math.round(full) - monthly
+
+<Card title="每月花费">
+  <Select label="模型" value={model} onChange={setModel} options={["opus", "sonnet", "haiku"]} />
+  <Slider label="每天执行" value={runs} onChange={setRuns} min={5} max={200} unit="次" />
+  <Checkbox label="提示缓存（平均省 60%）" checked={cached} onChange={setCached} />
+  <Stat
+    label="每月"
+    value={monthly}
+    unit="$"
+    note={cached ? `按 22 个工作日，已省 $${saved}` : "按 22 个工作日"}
+  />
+  <Button
+    onClick={() =>
+      eevee.draft(`把默认模型设为 ${model}，${cached ? "开启" : "不开启"}提示缓存，按每天 ${runs} 次估算，每月约 $${monthly}。`)
+    }
+  >
+    写进输入框
+  </Button>
+</Card>

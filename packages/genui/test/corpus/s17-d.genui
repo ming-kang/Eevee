@@ -1,0 +1,35 @@
+<Tabs>
+  <Tabs.Panel label="桌面端">
+    <Mock frame="desktop">
+      <Mock.Row>
+        <Mock.Box label="工单列表" />
+        <Mock.Box label="工单详情" size={2} />
+      </Mock.Row>
+      <Mock.Overlay label="删除确认" side="center" cover={45} tone="accent">
+        <Mock.Col>
+          <Mock.Box label="工单编号和标题" />
+          <Mock.Box label="删除后无法恢复" />
+          <Mock.Row>
+            <Mock.Box label="取消" />
+            <Mock.Box label="删除工单" tone="danger" />
+          </Mock.Row>
+        </Mock.Col>
+      </Mock.Overlay>
+    </Mock>
+  </Tabs.Panel>
+  <Tabs.Panel label="手机">
+    <Mock frame="phone">
+      <Mock.Col>
+        <Mock.Box label="工单详情" />
+      </Mock.Col>
+      <Mock.Overlay label="删除确认" side="bottom" cover={45} tone="accent">
+        <Mock.Col>
+          <Mock.Box label="工单编号和标题" />
+          <Mock.Box label="删除后无法恢复" />
+          <Mock.Box label="删除工单" tone="danger" />
+          <Mock.Box label="取消" />
+        </Mock.Col>
+      </Mock.Overlay>
+    </Mock>
+  </Tabs.Panel>
+</Tabs>

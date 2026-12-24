@@ -1,0 +1,14 @@
+<Chart
+  type="bar"
+  title="本周每天的 token 用量"
+  data={[
+    { day: "周一", input: 420, output: 96 },
+    { day: "周二", input: 510, output: 120 },
+    { day: "周三", input: 460, output: 88 },
+    { day: "周四", input: 890, output: 240 },
+    { day: "周五", input: 430, output: 101 },
+  ]}
+  x="day"
+  y={[{ key: "input", label: "输入" }, { key: "output", label: "输出" }]}
+  unit="千"
+/>

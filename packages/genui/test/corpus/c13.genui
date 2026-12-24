@@ -1,0 +1,29 @@
+const USERS = 1200
+const CURRENT_PRICE = 49
+const CURRENT_REVENUE = USERS * CURRENT_PRICE
+const [price, setPrice] = useState(59)
+const [churn, setChurn] = useState(10)
+const remaining = Math.round(USERS * (100 - churn) / 100)
+const revenue = remaining * price
+const change = revenue - CURRENT_REVENUE
+const breakEven = Math.round((1 - CURRENT_PRICE / price) * 1000) / 10
+const changeText = change >= 0 ? `比现在多 ${change} 元` : `比现在少 ${-change} 元`
+
+<Card title="涨价后的月收入">
+  <Slider label="新单价" value={price} onChange={setPrice} min={49} max={99} unit="元" />
+  <Slider label="假设流失率" value={churn} onChange={setChurn} min={0} max={50} unit="%" />
+  <Grid cols={3}>
+    <Stat
+      label="预计月收入"
+      value={revenue}
+      unit="元"
+      note={changeText}
+      tone={change > 0 ? "success" : change < 0 ? "danger" : "neutral"}
+    />
+    <Stat label="留下的用户" value={remaining} unit="人" />
+    <Stat label="保本流失率" value={breakEven} unit="%" note="超过它就不如现在" />
+  </Grid>
+  <Button onClick={() => eevee.draft(`涨价方案：单价从 ${CURRENT_PRICE} 元涨到 ${price} 元，假设流失 ${churn}%，预计月收入 ${revenue} 元，${changeText}。`)}>
+    把这组假设写进输入框
+  </Button>
+</Card>

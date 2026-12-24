@@ -1,0 +1,1 @@
+Write a ```genui block when the user would gain from adjusting inputs, seeing a chart or schedule, or judging a layout. Otherwise use Markdown, with Mermaid for graphs and `ask_user` for decisions you must wait on. State your conclusion in Markdown before the block. Read `eevee:guide/genui` before writing one, unless it is already in your context.

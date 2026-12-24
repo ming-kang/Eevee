@@ -1,0 +1,382 @@
+import type { ComponentSpec, FieldSpec, PropSpec } from "./catalog.ts";
+
+type Documented = { readonly default?: unknown; readonly doc?: string };
+export type DocumentedField = FieldSpec & Documented;
+export type DocumentedProp = Omit<PropSpec, "fields"> &
+  Documented & { readonly fields?: Readonly<Record<string, DocumentedField>> };
+export type DocumentedComponent = Omit<ComponentSpec, "props"> & {
+  readonly summary: string;
+  readonly group: "layout" | "content" | "input" | "visual" | "eevee";
+  readonly props: Readonly<Record<string, DocumentedProp>>;
+  readonly topic?: string;
+  readonly example?: string;
+};
+
+export const TONES = ["neutral", "accent", "success", "warning", "danger"] as const;
+
+const tone = { type: "enum", values: TONES, default: "neutral" } as const;
+const label = { type: "string", required: true } as const;
+const unit = {
+  type: "string",
+  doc: "Shown with the number: a currency symbol goes before it, anything else after.",
+} as const;
+const column = {
+  key: { type: "string", required: true },
+  label: { type: "string", doc: "Defaults to the key." },
+} as const;
+const numeric = {
+  value: { type: "number", required: true },
+  onChange: { type: "function", required: true, doc: "Receives the new number." },
+  label,
+} as const;
+const unbounded = { type: "number", doc: "Unbounded when omitted." } as const;
+const step = { type: "number", default: 1 } as const;
+const mockPart = {
+  label: { type: "string" },
+  size: { type: "number", default: 1, doc: "Share of the parent relative to its siblings." },
+} as const;
+
+export const CATALOG = {
+  Card: {
+    summary: "Frame for one interactive tool. Stacks its children. Never nest Cards.",
+    group: "layout",
+    props: { title: { type: "string" } },
+    children: "any",
+  },
+  Row: {
+    summary: "Short items side by side. Wraps when narrow.",
+    group: "layout",
+    props: {
+      justify: { type: "enum", values: ["start", "between", "end"], default: "start" },
+    },
+    children: "any",
+  },
+  Column: {
+    summary: "Vertical stack inside a Row or Grid.",
+    group: "layout",
+    props: {},
+    children: "any",
+  },
+  Grid: {
+    summary: "Equal-width cells. Becomes one column when narrow.",
+    group: "layout",
+    props: { cols: { type: "number", default: 2, doc: "1 to 4." } },
+    children: "any",
+  },
+  Tabs: {
+    summary: "Alternative views of the same subject. Keeps its own selection.",
+    group: "layout",
+    props: {},
+    children: ["Tabs.Panel"],
+    example: `<Tabs>
+  <Tabs.Panel label="Before"><Text>The Router polls every 5 seconds.</Text></Tabs.Panel>
+  <Tabs.Panel label="After"><Text>The Engine pushes each change.</Text></Tabs.Panel>
+</Tabs>`,
+  },
+  "Tabs.Panel": {
+    summary: "One tab.",
+    group: "layout",
+    props: { label },
+    children: "any",
+  },
+  Details: {
+    summary: "Collapsed secondary content.",
+    group: "layout",
+    props: { title: { type: "string", required: true } },
+    children: "any",
+  },
+  Text: {
+    summary: "Plain text; Markdown is not parsed. Nest Text to style part of a line.",
+    group: "content",
+    props: {
+      strong: { type: "boolean", default: false },
+      muted: { type: "boolean", default: false },
+      tone,
+    },
+    children: "any",
+  },
+  Code: {
+    summary: "Inline identifier, path, or command.",
+    group: "content",
+    props: {},
+    children: "text",
+  },
+  Link: {
+    summary: "Opens an http(s) URL or any eevee: link.",
+    group: "content",
+    props: { href: { type: "link", required: true } },
+    children: "text",
+    topic: "eevee-objects",
+    example: `<Link href="eevee:w-42/report">Worker report</Link>`,
+  },
+  List: {
+    summary: "Bulleted or numbered list.",
+    group: "content",
+    props: { ordered: { type: "boolean", default: false } },
+    children: ["List.Item"],
+  },
+  "List.Item": {
+    summary: "One entry.",
+    group: "content",
+    props: {},
+    children: "any",
+  },
+  Table: {
+    summary:
+      "Rows that are computed, sortable, or selectable; up to 4 short columns fit. Otherwise use a Markdown table.",
+    group: "content",
+    props: {
+      columns: {
+        type: "array",
+        required: true,
+        shorthand: "string",
+        fields: { ...column, unit: { type: "string" } },
+      },
+      rows: {
+        type: "array",
+        required: true,
+        fields: {
+          id: { type: "string", doc: "Required on every row when onSelect is set." },
+        },
+        shownBy: ["columns"],
+        doc: "A cell is text, a number, or an element.",
+      },
+      sortable: { type: "boolean", default: false },
+      selected: { type: "any", doc: "A row id, or an array of ids to let the user pick several." },
+      onSelect: {
+        type: "function",
+        doc: "Receives the new value for selected, so pass its setter.",
+      },
+    },
+    children: "none",
+    example: `<Table
+  sortable
+  columns={["package", { key: "size", label: "Bundle", unit: "kB" }]}
+  rows={[{ package: "web", size: 812 }, { package: "cli", size: 96 }]}
+/>`,
+  },
+  Badge: {
+    summary: "Short status word.",
+    group: "content",
+    props: { tone },
+    children: "text",
+  },
+  Alert: {
+    summary: "Notice that appears because of a control value, such as a limit exceeded.",
+    group: "content",
+    props: { tone: { ...tone, default: "warning" } },
+    children: "any",
+  },
+  Stat: {
+    summary: "One headline number.",
+    group: "content",
+    props: {
+      label,
+      value: { type: "scalar", required: true, doc: "Number or formatted string." },
+      unit,
+      note: { type: "string" },
+      tone,
+    },
+    children: "none",
+  },
+  Progress: {
+    summary: "Known share of a whole. Shows its own percentage.",
+    group: "content",
+    props: {
+      value: { type: "number", required: true },
+      max: { type: "number", default: 100 },
+      label,
+      tone,
+    },
+    children: "none",
+  },
+  Button: {
+    summary: "Runs an action.",
+    group: "input",
+    props: {
+      onClick: { type: "function", required: true },
+      variant: { type: "enum", values: ["secondary", "primary"], default: "secondary" },
+      disabled: { type: "boolean", default: false },
+    },
+    children: "text",
+    topic: "inputs",
+  },
+  Select: {
+    summary: "Pick one option. Eevee shows a few short options as segments, more as a menu.",
+    group: "input",
+    props: {
+      value: { type: "scalar", required: true, doc: "The value of one option." },
+      onChange: { type: "function", required: true, doc: "Receives that option's value." },
+      label,
+      options: {
+        type: "array",
+        required: true,
+        shorthand: "string",
+        fields: {
+          value: { type: "scalar", required: true },
+          label: { type: "string", required: true },
+        },
+      },
+    },
+    children: "none",
+    topic: "inputs",
+  },
+  Slider: {
+    summary: "Explore a bounded number.",
+    group: "input",
+    props: {
+      ...numeric,
+      min: { type: "number", default: 0 },
+      max: { type: "number", default: 100 },
+      step,
+      unit,
+    },
+    children: "none",
+    topic: "inputs",
+  },
+  Number: {
+    summary: "Enter an exact number.",
+    group: "input",
+    props: { ...numeric, min: unbounded, max: unbounded, step, unit },
+    children: "none",
+    topic: "inputs",
+  },
+  Checkbox: {
+    summary: "Turn one thing on or off.",
+    group: "input",
+    props: {
+      checked: { type: "boolean", required: true },
+      onChange: { type: "function", required: true, doc: "Receives the new boolean." },
+      label,
+    },
+    children: "none",
+    topic: "inputs",
+  },
+  Input: {
+    summary: "Short text, such as a filter or a name.",
+    group: "input",
+    props: {
+      value: { type: "string", required: true },
+      onChange: { type: "function", required: true, doc: "Receives the new string." },
+      label,
+      placeholder: { type: "string" },
+    },
+    children: "none",
+    topic: "inputs",
+  },
+  Chart: {
+    summary: "Bar, line, or pie chart.",
+    group: "visual",
+    props: {
+      type: { type: "enum", values: ["bar", "line", "pie"], required: true },
+      title: { type: "string", required: true, doc: "Says what is measured." },
+      data: {
+        type: "array",
+        required: true,
+        fields: {},
+        shownBy: ["x", "y"],
+        doc: "One flat record per category or point.",
+      },
+      x: {
+        type: "string",
+        required: true,
+        doc: "Key of the category, or of the slice name in a pie.",
+      },
+      y: {
+        type: "any",
+        required: true,
+        shorthand: "string",
+        fields: column,
+        doc: "Key of a number, or an array of up to 4 series. A pie takes one key.",
+      },
+      unit,
+    },
+    children: "none",
+    topic: "charts",
+  },
+  Timeline: {
+    summary: "Spans and moments on one time axis.",
+    group: "visual",
+    props: {
+      items: {
+        type: "array",
+        required: true,
+        fields: {
+          label: { type: "string", required: true },
+          start: { type: "moment", required: true },
+          end: {
+            type: "moment",
+            doc: "Omit for a single moment. An end date includes that whole day.",
+          },
+          tone: { type: "enum", values: TONES },
+        },
+        doc: "One row each, in display order.",
+      },
+      unit: { type: "string", doc: 'For numeric positions, such as "week".' },
+    },
+    children: "none",
+    topic: "charts",
+  },
+  Mock: {
+    summary: "Wireframe for discussing a layout.",
+    group: "visual",
+    props: { frame: { type: "enum", values: ["desktop", "phone"], default: "desktop" } },
+    children: ["Mock.Row", "Mock.Col", "Mock.Box", "Mock.Overlay"],
+    topic: "mock",
+  },
+  "Mock.Row": {
+    summary: "Places its parts left to right.",
+    group: "visual",
+    props: mockPart,
+    children: ["Mock.Row", "Mock.Col", "Mock.Box"],
+    topic: "mock",
+  },
+  "Mock.Col": {
+    summary: "Places its parts top to bottom.",
+    group: "visual",
+    props: mockPart,
+    children: ["Mock.Row", "Mock.Col", "Mock.Box"],
+    topic: "mock",
+  },
+  "Mock.Box": {
+    summary: "One labeled region.",
+    group: "visual",
+    props: { ...mockPart, tone },
+    children: "none",
+    topic: "mock",
+  },
+  "Mock.Overlay": {
+    summary: "Panel drawn over the rest, such as a sheet or dialog.",
+    group: "visual",
+    props: {
+      label: { type: "string" },
+      side: { type: "enum", values: ["bottom", "right", "center"], default: "bottom" },
+      cover: { type: "number", default: 50, doc: "Percent of the frame it covers." },
+      tone,
+    },
+    children: ["Mock.Row", "Mock.Col", "Mock.Box"],
+    topic: "mock",
+  },
+  Ticket: {
+    summary: "Live Ticket card: title, status, and progress.",
+    group: "eevee",
+    props: { href: { type: "link", required: true, doc: "eevee:t-1" } },
+    children: "none",
+    topic: "eevee-objects",
+    example: `<Ticket href="eevee:t-1" />`,
+  },
+} as const satisfies Readonly<Record<string, DocumentedComponent>>;
+
+export type ComponentName = keyof typeof CATALOG;
+
+export const REPLACEMENTS = {
+  Divider: "Remove it; Card and Column already space their children.",
+  Heading: "Use <Card title> or <Text strong>.",
+  Icon: "Use words, or <Badge tone>.",
+  Segmented: "Use <Select>; it shows a few short options as segments.",
+  Switch: "Use <Checkbox>.",
+  Textarea: "Use <Input> for short text; longer text belongs in the composer.",
+  Worker: 'Use <Link href="eevee:w-42">.',
+  File: 'Use <Link href="eevee:file/path">.',
+  Delivery: "Use <Link> with the delivery link returned by ticket accept.",
+} as const satisfies Readonly<Record<string, string>>;

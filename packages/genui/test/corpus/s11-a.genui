@@ -1,0 +1,51 @@
+const BUILDS_PER_DAY = 220
+const WORK_MINUTES = 480
+const CORE_MINUTES = 24
+const GB_PER_BUILD = 6
+const MAX_CORES_PER_BUILD = 8
+
+const [cores, setCores] = useState(16)
+const [ram, setRam] = useState(32)
+const [atOnce, setAtOnce] = useState(4)
+
+const cost = cores * 9 + ram * 2.5 + 20
+const coresEach = Math.min(MAX_CORES_PER_BUILD, cores / atOnce)
+const minutes = CORE_MINUTES / coresEach
+const capacity = Math.floor((WORK_MINUTES * atOnce * coresEach) / CORE_MINUTES)
+const ramNeeded = atOnce * GB_PER_BUILD
+const fits = ramNeeded <= ram
+const fastEnough = capacity >= BUILDS_PER_DAY
+const keepsUp = fits && fastEnough
+const idleCores = cores - atOnce * coresEach
+
+<Card title="Build server sizing">
+  <Slider label="Cores" value={cores} onChange={setCores} min={4} max={64} step={4} />
+  <Slider label="RAM" value={ram} onChange={setRam} min={8} max={128} step={8} unit="GB" />
+  <Slider label="Builds at once" value={atOnce} onChange={setAtOnce} min={1} max={16} />
+  <Grid cols={3}>
+    <Stat label="Monthly cost" value={cost} unit="$" />
+    <Stat label="Time per build" value={Math.round(minutes * 10) / 10} unit="min" />
+    <Stat
+      label="Keeps up?"
+      value={keepsUp ? "Yes" : "No"}
+      note={fits ? `${capacity} builds in 8 hours, ${BUILDS_PER_DAY} needed` : "Not enough RAM"}
+      tone={keepsUp ? "success" : "danger"}
+    />
+  </Grid>
+  {!fits && (
+    <Alert tone="danger">{atOnce} builds at once need {ramNeeded} GB of RAM; this server has {ram} GB.</Alert>
+  )}
+  {fits && !fastEnough && (
+    <Alert tone="warning">Falls {BUILDS_PER_DAY - capacity} builds short of a day's work in 8 hours.</Alert>
+  )}
+  {idleCores > 0 && (
+    <Alert tone="warning">{idleCores} cores sit idle: a build only scales well up to 8 cores.</Alert>
+  )}
+  <Button
+    onClick={() =>
+      eevee.draft(`Size the new build server at ${cores} cores and ${ram} GB RAM, running ${atOnce} builds at once ($${cost} a month).`)
+    }
+  >
+    Draft this configuration
+  </Button>
+</Card>

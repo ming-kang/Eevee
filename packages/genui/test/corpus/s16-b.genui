@@ -1,0 +1,37 @@
+const MONTH_DAYS = [
+  { year: 2027, days: [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] },
+  { year: 2028, days: [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] },
+]
+const MONTHS = MONTH_DAYS.flatMap((item) => item.days.map((days, index) => ({ year: item.year, month: index + 1, days })))
+const TIMES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+const [count, setCount] = useState(6)
+const [weeks, setWeeks] = useState(2)
+
+function dateAfter(offset) {
+  let day = 6 + offset
+  for (const item of MONTHS) {
+    if (day <= item.days) {
+      return `${item.year} 年 ${item.month} 月 ${day} 日`
+    }
+    day = day - item.days
+  }
+  return ""
+}
+
+const drills = TIMES.slice(0, count).map((n) => ({ n: `第 ${n} 次`, date: dateAfter((n - 1) * weeks * 7), weekday: "周三" }))
+
+<Card title="备份演练日期">
+  <Slider label="演练次数" value={count} onChange={setCount} min={1} max={12} unit="次" />
+  <Slider label="间隔" value={weeks} onChange={setWeeks} min={1} max={8} unit="周" />
+  <Table
+    columns={[{ key: "n", label: "次序" }, { key: "date", label: "日期" }, { key: "weekday", label: "星期" }]}
+    rows={drills}
+  />
+  <Button
+    onClick={() =>
+      eevee.draft(`备份演练从 2027 年 1 月 6 日开始，每 ${weeks} 周一次，共 ${count} 次：${drills.map((drill) => drill.date).join("、")}。`)
+    }
+  >
+    起草这个安排
+  </Button>
+</Card>

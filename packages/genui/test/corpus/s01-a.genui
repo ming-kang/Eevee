@@ -1,0 +1,48 @@
+const TOTAL = 500
+const STEP = 10
+const AREAS = [
+  { key: "stability", label: "稳定性" },
+  { key: "performance", label: "性能" },
+  { key: "docs", label: "文档" },
+]
+const START = { stability: 250, performance: 150, docs: 100 }
+const [budget, setBudget] = useState({ plan: START, base: START, moved: "" })
+const plan = budget.plan
+
+function move(key, value) {
+  const base = budget.moved === key ? budget.base : budget.plan
+  const others = AREAS.filter((area) => area.key !== key).map((area) => area.key)
+  const first = others[0]
+  const second = others[1]
+  const rest = TOTAL - value
+  const sum = base[first] + base[second]
+  const share = sum === 0 ? 0.5 : base[first] / sum
+  const firstHours = Math.round((rest * share) / STEP) * STEP
+  setBudget({
+    plan: { [key]: value, [first]: firstHours, [second]: rest - firstHours },
+    base: base,
+    moved: key,
+  })
+}
+
+<Card title="维护预算分配（共 500 小时）">
+  {AREAS.map((area) => (
+    <Slider
+      key={area.key}
+      label={`${area.label}（${Math.round((plan[area.key] / TOTAL) * 100)}%）`}
+      value={plan[area.key]}
+      onChange={(value) => move(area.key, value)}
+      min={0}
+      max={TOTAL}
+      step={STEP}
+      unit="小时"
+    />
+  ))}
+  <Button
+    onClick={() =>
+      eevee.draft(`500 小时维护预算这样分：稳定性 ${plan.stability} 小时，性能 ${plan.performance} 小时，文档 ${plan.docs} 小时。`)
+    }
+  >
+    把这个分配写进输入框
+  </Button>
+</Card>

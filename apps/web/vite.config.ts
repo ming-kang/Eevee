@@ -19,6 +19,11 @@ export default defineConfig({
         find: /^@eevee\/protocol\/client$/,
         replacement: resolve(here, "../../packages/protocol/src/client.ts"),
       },
+      { find: /^acorn$/, replacement: resolve(here, "../../node_modules/acorn/dist/acorn.mjs") },
+      {
+        find: /^@eevee\/genui$/,
+        replacement: resolve(here, "../../packages/genui/src/index.ts"),
+      },
       {
         find: /^@eevee\/protocol$/,
         replacement: resolve(here, "../../packages/protocol/src/index.ts"),

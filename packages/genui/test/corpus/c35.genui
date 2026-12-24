@@ -1,0 +1,34 @@
+const TODOS = [
+  { id: "offline", name: "离线草稿", impact: 5, hours: 6 },
+  { id: "shortcuts", name: "快捷键面板", impact: 3, hours: 2 },
+  { id: "avatar", name: "头像裁剪", impact: 1, hours: 3 },
+  { id: "search", name: "搜索高亮", impact: 4, hours: 3 },
+  { id: "archive", name: "批量归档", impact: 3, hours: 1 },
+  { id: "bilingual", name: "双语界面", impact: 4, hours: 12 },
+]
+const [impactWeight, setImpactWeight] = useState(2)
+const [hoursWeight, setHoursWeight] = useState(1)
+const ranked = TODOS
+  .map((item) => ({ ...item, score: item.impact * impactWeight - item.hours * hoursWeight }))
+  .sort((a, b) => b.score - a.score || a.hours - b.hours)
+const rows = ranked.map((item, index) => ({ ...item, rank: index + 1 }))
+
+<Card title="待办排序">
+  <Slider label="影响权重" value={impactWeight} onChange={setImpactWeight} min={0} max={5} step={0.5} />
+  <Slider label="耗时权重" value={hoursWeight} onChange={setHoursWeight} min={0} max={5} step={0.5} />
+  <Table
+    columns={[
+      { key: "rank", label: "顺序" },
+      { key: "name", label: "待办" },
+      { key: "impact", label: "影响" },
+      { key: "hours", label: "耗时", unit: "小时" },
+      { key: "score", label: "得分" },
+    ]}
+    rows={rows}
+  />
+  <Button
+    onClick={() => eevee.draft(`待办按这个顺序做：${ranked.map((item) => item.name).join("、")}（影响权重 ${impactWeight}，耗时权重 ${hoursWeight}）。`)}
+  >
+    把这个顺序写进输入框
+  </Button>
+</Card>

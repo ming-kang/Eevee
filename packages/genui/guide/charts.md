@@ -1,0 +1,63 @@
+# GenUI charts and timelines
+
+Use a chart when the shape of the data is the point: a trend, a gap, an outlier. For two or three numbers, write a sentence. For exact lookup, use a table.
+
+{{reference}}
+
+## Chart
+
+- `data` is an array of flat records. `x` and `y` are keys in those records, not values.
+- Every `y` value is a number. Write `1200`, not `"1,200"` or `"$1200"`; put the symbol in `unit`. Use `null` for a missing point, never `0`.
+- All series share one axis and one unit. Use two charts for dollars and milliseconds.
+- `line` is for ordered points such as days. `bar` compares categories. `pie` splits one whole into at most 5 parts.
+- Sort bars by value unless the categories have their own order.
+- Eevee picks colors, axes, legend, and bar direction. Don't describe them in props.
+
+```genui
+const DAYS = [
+  { day: "Mon", input: 420, output: 96 },
+  { day: "Tue", input: 510, output: 120 },
+  { day: "Wed", input: 460, output: null },
+]
+
+<Chart
+  type="line"
+  title="Tokens per day"
+  data={DAYS}
+  x="day"
+  y={[{ key: "input", label: "Input" }, { key: "output", label: "Output" }]}
+  unit="k"
+/>
+```
+
+One series takes the key alone:
+
+```genui
+<Chart
+  type="bar"
+  title="Median response time"
+  data={[{ route: "/history", ms: 340 }, { route: "/board", ms: 85 }]}
+  x="route"
+  y="ms"
+  unit="ms"
+/>
+```
+
+## Timeline
+
+Use it when durations or overlaps matter. A plain sequence of events is a Markdown list; dependencies between steps are Mermaid.
+
+- Every `start` and `end` uses the same form: dates (`"2026-03-02"`), local times (`"2026-03-02T14:30"`), or numbers with a `unit`.
+- Use numbers when you know only the order and length. Don't invent dates.
+- Omit `end` for a milestone.
+
+```genui
+<Timeline
+  unit="week"
+  items={[
+    { label: "Build the parser", start: 0, end: 2 },
+    { label: "Build the renderer", start: 1, end: 3 },
+    { label: "Release", start: 4, tone: "accent" },
+  ]}
+/>
+```

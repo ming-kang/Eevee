@@ -1,0 +1,88 @@
+const DAYS = [
+  { date: "2026-11-09", opus: 180, sonnet: 260, haiku: 30 },
+  { date: "2026-11-10", opus: 217, sonnet: 313, haiku: 41 },
+  { date: "2026-11-11", opus: 254, sonnet: 366, haiku: 52 },
+  { date: "2026-11-12", opus: 291, sonnet: 419, haiku: 63 },
+  { date: "2026-11-13", opus: 188, sonnet: 282, haiku: 74 },
+  { date: "2026-11-14", opus: 45, sonnet: 25, haiku: 85 },
+  { date: "2026-11-15", opus: 52, sonnet: 30, haiku: 36 },
+  { date: "2026-11-16", opus: 299, sonnet: 441, haiku: 47 },
+  { date: "2026-11-17", opus: 196, sonnet: 304, haiku: 58 },
+  { date: "2026-11-18", opus: 233, sonnet: 357, haiku: 69 },
+  { date: "2026-11-19", opus: 270, sonnet: 410, haiku: 80 },
+  { date: "2026-11-20", opus: 307, sonnet: 273, haiku: 31 },
+  { date: "2026-11-21", opus: 64, sonnet: 20, haiku: 42 },
+  { date: "2026-11-22", opus: 41, sonnet: 25, haiku: 53 },
+  { date: "2026-11-23", opus: 278, sonnet: 432, haiku: 64 },
+  { date: "2026-11-24", opus: 315, sonnet: 295, haiku: 75 },
+  { date: "2026-11-25", opus: 212, sonnet: 348, haiku: 86 },
+  { date: "2026-11-26", opus: 249, sonnet: 401, haiku: 37 },
+  { date: "2026-11-27", opus: 286, sonnet: 264, haiku: 48 },
+  { date: "2026-11-28", opus: 53, sonnet: 35, haiku: 59 },
+  { date: "2026-11-29", opus: 60, sonnet: 20, haiku: 70 },
+  { date: "2026-11-30", opus: 257, sonnet: 423, haiku: 81 },
+  { date: "2026-12-01", opus: 294, sonnet: 286, haiku: 32 },
+  { date: "2026-12-02", opus: 191, sonnet: 339, haiku: 43 },
+  { date: "2026-12-03", opus: 228, sonnet: 392, haiku: 54 },
+  { date: "2026-12-04", opus: 265, sonnet: 445, haiku: 65 },
+  { date: "2026-12-05", opus: 42, sonnet: 30, haiku: 76 },
+  { date: "2026-12-06", opus: 49, sonnet: 35, haiku: 87 },
+  { date: "2026-12-07", opus: 236, sonnet: 414, haiku: 38 },
+  { date: "2026-12-08", opus: 273, sonnet: 277, haiku: 49 },
+  { date: "2026-12-09", opus: 310, sonnet: 330, haiku: 60 },
+  { date: "2026-12-10", opus: 207, sonnet: 383, haiku: 71 },
+  { date: "2026-12-11", opus: 244, sonnet: 436, haiku: 82 },
+  { date: "2026-12-12", opus: 61, sonnet: 25, haiku: 33 },
+  { date: "2026-12-13", opus: 68, sonnet: 30, haiku: 44 },
+  { date: "2026-12-14", opus: 215, sonnet: 405, haiku: 55 },
+  { date: "2026-12-15", opus: 252, sonnet: 268, haiku: 66 },
+  { date: "2026-12-16", opus: 289, sonnet: 321, haiku: 77 },
+  { date: "2026-12-17", opus: 186, sonnet: 374, haiku: 88 },
+  { date: "2026-12-18", opus: 223, sonnet: 427, haiku: 39 },
+  { date: "2026-12-19", opus: 50, sonnet: 20, haiku: 50 },
+  { date: "2026-12-20", opus: 57, sonnet: 25, haiku: 61 },
+]
+const MODELS = ["opus", "sonnet", "haiku"]
+const [model, setModel] = useState("全部")
+const [period, setPeriod] = useState("按天")
+
+function sum(rows, key) {
+  return rows.reduce((total, row) => total + row[key], 0)
+}
+
+const weeks = [0, 1, 2, 3, 4, 5].map((index) => {
+  const rows = DAYS.slice(index * 7, index * 7 + 7)
+  return {
+    date: `${rows[0].date.slice(5)} 至 ${rows[6].date.slice(5)}`,
+    opus: sum(rows, "opus"),
+    sonnet: sum(rows, "sonnet"),
+    haiku: sum(rows, "haiku"),
+  }
+})
+const weekly = period === "按周"
+const data = weekly ? weeks : DAYS
+const shown = model === "全部" ? MODELS : [model]
+const total = shown.reduce((acc, key) => acc + sum(DAYS, key), 0)
+
+<Card title="六周 token 用量">
+  <Row>
+    <Select label="模型" value={model} onChange={setModel} options={["全部", "opus", "sonnet", "haiku"]} />
+    <Select label="汇总方式" value={period} onChange={setPeriod} options={["按天", "按周"]} />
+  </Row>
+  <Stat label={`六周合计（${model}）`} value={total.toLocaleString()} unit="千 token" />
+  <Chart
+    type={weekly ? "bar" : "line"}
+    title={weekly ? "每周 token 用量" : "每天 token 用量"}
+    data={data}
+    x="date"
+    y={shown}
+    unit="千 token"
+  />
+  <Details title="查看具体数字（千 token）">
+    <Table
+      sortable
+      columns={[{ key: "date", label: weekly ? "周" : "日期" }, ...shown]}
+      rows={data}
+    />
+  </Details>
+</Card>

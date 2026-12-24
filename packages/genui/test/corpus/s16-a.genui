@@ -1,0 +1,51 @@
+const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+const MONTHS = [2027, 2028].flatMap((year) =>
+  MONTH_DAYS.map((days, index) => ({
+    year,
+    month: index + 1,
+    days: year === 2028 && index === 1 ? 29 : days,
+  })),
+)
+const NUMBERS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+
+function dateAfter(offset) {
+  let day = 6 + offset
+  for (const item of MONTHS) {
+    if (day <= item.days) {
+      return { year: item.year, month: item.month, day }
+    }
+    day = day - item.days
+  }
+  return null
+}
+
+function toIso(date) {
+  return `${date.year}-${String(date.month).padStart(2, "0")}-${String(date.day).padStart(2, "0")}`
+}
+
+function toText(date) {
+  return `${date.year === 2027 ? "" : `${date.year} 年 `}${date.month} 月 ${date.day} 日`
+}
+
+const [count, setCount] = useState(6)
+const [weeks, setWeeks] = useState(2)
+const drills = NUMBERS.slice(0, count).map((index) => dateAfter(index * weeks * 7))
+const dates = drills.map(toText)
+
+<Card title="备份演练日期">
+  <Slider label="演练次数" value={count} onChange={setCount} min={1} max={12} unit="次" />
+  <Slider label="间隔" value={weeks} onChange={setWeeks} min={1} max={8} unit="周" />
+  <Timeline
+    items={drills.map((date, index) => ({
+      label: `第 ${index + 1} 次：${toText(date)}`,
+      start: toIso(date),
+    }))}
+  />
+  <Button
+    onClick={() =>
+      eevee.draft(`备份演练从 2027 年 1 月 6 日开始，每 ${weeks} 周一次，共 ${count} 次：${dates.join("、")}。`)
+    }
+  >
+    写成演练安排
+  </Button>
+</Card>

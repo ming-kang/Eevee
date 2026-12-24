@@ -1,0 +1,31 @@
+const storage = useTicket("t-41")
+const settings = useTicket("t-42")
+const exporting = useTicket("t-43")
+const docs = useTicket("t-44")
+const tickets = [storage, settings, exporting, docs]
+
+function share(ticket) {
+  if (ticket.status === "done") return 1
+  if (ticket.todos.length === 0) return 0
+  return ticket.doneCount / ticket.todos.length
+}
+
+const loading = tickets.some((ticket) => ticket.state === "loading")
+const missing = tickets.filter((ticket) => ticket.state === "missing").length
+const finished = tickets.filter((ticket) => ticket.status === "done").length
+const waiting = tickets.filter((ticket) => ticket.waitingForUser).length
+const percent = Math.round((tickets.reduce((total, ticket) => total + share(ticket), 0) / tickets.length) * 100)
+
+<Card title="版本总进度">
+  {loading ? (
+    <Text muted>正在读取 Ticket……</Text>
+  ) : (
+    <Progress label={`总进度 ${percent}%，已完成 ${finished}/${tickets.length} 个 Ticket`} value={percent} max={100} />
+  )}
+  {waiting > 0 && <Alert tone="warning">有 {waiting} 个 Ticket 在等你回答。</Alert>}
+  {missing > 0 && <Alert tone="warning">有 {missing} 个 Ticket 读取不到，总进度按 0 计入。</Alert>}
+  <Ticket href="eevee:t-41" />
+  <Ticket href="eevee:t-42" />
+  <Ticket href="eevee:t-43" />
+  <Ticket href="eevee:t-44" />
+</Card>

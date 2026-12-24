@@ -5,6 +5,9 @@
       "path": "./packages/protocol/tsconfig.build.json"
     },
     {
+      "path": "./packages/genui/tsconfig.build.json"
+    },
+    {
       "path": "./packages/agent/tsconfig.build.json"
     },
     {

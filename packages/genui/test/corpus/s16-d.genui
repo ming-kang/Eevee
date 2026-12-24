@@ -1,0 +1,22 @@
+const START = "2027-01-06"
+const [count, setCount] = useState(6)
+const [weeks, setWeeks] = useState(2)
+const dates = Array.from({ length: count }, (_, i) => addDays(START, i * weeks * 7))
+const last = dates[dates.length - 1]
+
+<Card title="备份演练日期">
+  <Slider label="演练次数" value={count} onChange={setCount} min={1} max={12} unit="次" />
+  <Slider label="间隔" value={weeks} onChange={setWeeks} min={1} max={8} unit="周" />
+  <List ordered>
+    {dates.map((date) => (
+      <List.Item key={date}>{formatDate(date)}</List.Item>
+    ))}
+  </List>
+  <Button
+    onClick={() =>
+      eevee.draft(`备份演练从 ${START} 开始，每 ${weeks} 周一次，共 ${count} 次，最后一次是 ${last}。日期：${dates.join("、")}。`)
+    }
+  >
+    把这份安排写进输入框
+  </Button>
+</Card>

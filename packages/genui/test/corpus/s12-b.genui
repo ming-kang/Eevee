@@ -1,0 +1,41 @@
+const LAYOUTS = [
+  { value: "full", label: "整屏", note: "空间最大，适合读长报告；看详情时看不到列表。", draft: "点开后整屏盖住列表，返回手势回到列表" },
+  { value: "sheet", label: "底部半屏", note: "还能看到一点列表，适合扫一眼；读长报告和代码太局促。", draft: "从底部拉起半屏，盖在列表上" },
+  { value: "split", label: "上下分屏", note: "列表和详情一直都在，切换工单快；两边都只剩半屏高。", draft: "列表在上、详情在下，固定分屏" },
+]
+const [layout, setLayout] = useState("full")
+const current = LAYOUTS.find((item) => item.value === layout)
+
+<Card title="手机上的工单详情">
+  <Select label="方案" value={layout} onChange={setLayout} options={LAYOUTS.map((item) => ({ value: item.value, label: item.label }))} />
+  {layout === "full" && (
+    <Mock frame="phone">
+      <Mock.Col>
+        <Mock.Box label="返回 · 工单标题" />
+        <Mock.Box label="工单详情" size={9} tone="accent" />
+      </Mock.Col>
+    </Mock>
+  )}
+  {layout === "sheet" && (
+    <Mock frame="phone">
+      <Mock.Col>
+        <Mock.Box label="顶栏" />
+        <Mock.Box label="工单列表（被遮住下半）" size={4} />
+        <Mock.Box label="拉起的工单详情" size={5} tone="accent" />
+      </Mock.Col>
+    </Mock>
+  )}
+  {layout === "split" && (
+    <Mock frame="phone">
+      <Mock.Col>
+        <Mock.Box label="顶栏" />
+        <Mock.Box label="工单列表（独立滚动）" size={4} />
+        <Mock.Box label="工单详情（独立滚动）" size={5} tone="accent" />
+      </Mock.Col>
+    </Mock>
+  )}
+  <Text>{current.note}</Text>
+  <Button onClick={() => eevee.draft(`手机上的工单详情用“${current.label}”方案：${current.draft}。`)}>
+    起草这个选择
+  </Button>
+</Card>

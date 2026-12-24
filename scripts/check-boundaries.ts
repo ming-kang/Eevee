@@ -5,12 +5,13 @@ import ts from "typescript";
 
 const ALLOWED_WORKSPACE_DEPS: Readonly<Record<string, readonly string[]>> = {
   "@eevee/protocol": [],
+  "@eevee/genui": [],
   "@eevee/agent": ["@eevee/protocol"],
   "@eevee/mcp": ["@eevee/protocol", "@eevee/agent"],
-  "@eevee/core": ["@eevee/protocol", "@eevee/agent"],
+  "@eevee/core": ["@eevee/protocol", "@eevee/agent", "@eevee/genui"],
   "@eevee/engine": ["@eevee/agent", "@eevee/mcp", "@eevee/core", "@eevee/protocol"],
   "@eevee/cli": ["@eevee/protocol", "@eevee/engine"],
-  "@eevee/web": ["@eevee/protocol"],
+  "@eevee/web": ["@eevee/protocol", "@eevee/genui"],
 };
 
 const CORE_FORBIDDEN_IMPORTS = new Set([
@@ -228,6 +229,14 @@ export function checkSource(input: SourceCheckInput): string[] {
       if (workspaceName === "@eevee/protocol" && PROTOCOL_FORBIDDEN_IMPORTS.has(specifier)) {
         violations.push(
           `${label}: @eevee/protocol must stay runtime-neutral (forbids "${specifier}")`,
+        );
+      }
+      if (
+        workspaceName === "@eevee/genui" &&
+        (specifier.startsWith("node:") || /^react(?:-dom)?(?:\/|$)/.test(specifier))
+      ) {
+        violations.push(
+          `${label}: @eevee/genui must run in both the Engine and the browser (forbids "${specifier}")`,
         );
       }
       if (

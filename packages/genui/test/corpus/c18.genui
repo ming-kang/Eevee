@@ -1,0 +1,42 @@
+const PLANS = [
+  { id: "local", name: "本机每日快照", cost: "免费", once: 0, monthly: 0, restore: "约 5 分钟", note: "电脑坏了就没了" },
+  { id: "disk", name: "外接硬盘每周备份", cost: "一次性约 400 元", once: 400, monthly: 0, restore: "约 30 分钟", note: "要记得插盘" },
+  { id: "cloud", name: "云端加密备份", cost: "每月 25 元", once: 0, monthly: 25, restore: "约 2 小时", note: "异地安全" },
+]
+const [picked, setPicked] = useState(["local", "cloud"])
+const chosen = PLANS.filter((plan) => picked.includes(plan.id))
+const once = chosen.reduce((sum, plan) => sum + plan.once, 0)
+const monthly = chosen.reduce((sum, plan) => sum + plan.monthly, 0)
+const costText = `一次性约 ${once} 元，每月 ${monthly} 元`
+function toggle(id, on) {
+  setPicked(on ? [...picked, id] : picked.filter((other) => other !== id))
+}
+
+<Card title="选择备份方案">
+  <Table
+    columns={[
+      { key: "plan", label: "方案" },
+      { key: "cost", label: "费用" },
+      { key: "restore", label: "恢复时间" },
+      { key: "note", label: "特点" },
+    ]}
+    rows={PLANS.map((plan) => ({
+      id: plan.id,
+      plan: <Checkbox label={plan.name} checked={picked.includes(plan.id)} onChange={(on) => toggle(plan.id, on)} />,
+      cost: plan.cost,
+      restore: plan.restore,
+      note: plan.note,
+    }))}
+  />
+  <Text>合计：{costText}</Text>
+  {picked.length === 1 && picked[0] === "local" && (
+    <Alert tone="warning">只用本机快照，电脑坏了备份也会一起丢。</Alert>
+  )}
+  <Button
+    variant="primary"
+    disabled={chosen.length === 0}
+    onClick={() => eevee.draft(`60 GB 数据的备份方案，我选：${chosen.map((plan) => plan.name).join("、")}（${costText}）。`)}
+  >
+    把选择写进输入框
+  </Button>
+</Card>

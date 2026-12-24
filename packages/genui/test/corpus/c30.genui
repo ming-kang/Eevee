@@ -1,0 +1,29 @@
+const BUDGET = 500
+const [coding, setCoding] = useState(330)
+const [review, setReview] = useState(70)
+const [research, setResearch] = useState(100)
+const total = coding + review + research
+const left = BUDGET - total
+const codingRuns = Math.floor(coding / 2.5)
+const reviewRuns = Math.floor(review / 0.8)
+const researchRuns = Math.floor(research / 1.2)
+
+<Card title="本月 AI 预算分配">
+  <Slider label="写代码" value={coding} onChange={setCoding} min={0} max={BUDGET} step={10} unit="元" />
+  <Slider label="代码审查" value={review} onChange={setReview} min={0} max={BUDGET} step={10} unit="元" />
+  <Slider label="资料调研" value={research} onChange={setResearch} min={0} max={BUDGET} step={10} unit="元" />
+  <Grid cols={3}>
+    <Stat label="写代码" value={codingRuns} unit="次" note="上月约 124 次" />
+    <Stat label="代码审查" value={reviewRuns} unit="次" note="上月约 80 次" />
+    <Stat label="资料调研" value={researchRuns} unit="次" note="上月约 80 次" />
+  </Grid>
+  <Progress label={`已分配 ${total} / ${BUDGET} 元`} value={total} max={BUDGET} />
+  {left > 0 && <Text muted>还有 {left} 元没分配。</Text>}
+  {left < 0 && <Alert tone="warning">超出预算 {-left} 元，需要调低某一项。</Alert>}
+  <Button
+    disabled={left < 0}
+    onClick={() => eevee.draft(`本月 AI 预算 ${BUDGET} 元这样分：写代码 ${coding} 元（约 ${codingRuns} 次），代码审查 ${review} 元（约 ${reviewRuns} 次），资料调研 ${research} 元（约 ${researchRuns} 次）。`)}
+  >
+    把这个分配写进输入框
+  </Button>
+</Card>

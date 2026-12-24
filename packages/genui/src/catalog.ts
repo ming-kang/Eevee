@@ -1,0 +1,216 @@
+import { isMoment } from "./dates.ts";
+import { LIMITS } from "./limits.ts";
+import { describe, Element, isRecord, type Rec, record, UNKNOWN } from "./values.ts";
+
+const LINK = /^(?:https?:\/\/[^\s/?#]|eevee:[a-z])/i;
+
+export type PropType =
+  | "string"
+  | "number"
+  | "boolean"
+  | "enum"
+  | "scalar"
+  | "moment"
+  | "array"
+  | "object"
+  | "function"
+  | "link"
+  | "any";
+
+export interface FieldSpec {
+  readonly type: PropType;
+  readonly values?: readonly string[];
+  readonly required?: boolean;
+}
+
+export interface PropSpec extends FieldSpec {
+  readonly fields?: Readonly<Record<string, FieldSpec>>;
+  readonly shorthand?: "string";
+  // Sibling props that name the fields a component shows, for records with free-form fields.
+  readonly shownBy?: readonly string[];
+}
+
+export interface ComponentSpec {
+  readonly props: Readonly<Record<string, PropSpec>>;
+  readonly children?: "none" | "text" | "any" | readonly string[];
+}
+
+export type Catalog = Readonly<Record<string, ComponentSpec>>;
+
+export type Checked = { value: unknown } | { problem: string };
+
+export function checkProp(spec: FieldSpec, value: unknown, kind: string): Checked {
+  if (value === UNKNOWN) return { value: undefined };
+  switch (spec.type) {
+    case "any":
+      return { value };
+    case "scalar":
+      if (
+        typeof value === "string" ||
+        typeof value === "boolean" ||
+        (typeof value === "number" && Number.isFinite(value))
+      )
+        return { value };
+      return {
+        problem: `expects text or a number but got ${typeof value === "number" ? value : kind}`,
+      };
+    case "moment": {
+      if (isMoment(value)) return { value };
+      const got = typeof value === "string" ? JSON.stringify(value.slice(0, 40)) : kind;
+      return {
+        problem: `expects a date such as "2027-01-06", a local time such as "2027-01-06T14:30", or a number, but got ${got}`,
+      };
+    }
+    case "string":
+      if (typeof value === "string") return { value };
+      if (typeof value === "number") return { value: String(value) };
+      break;
+    case "number": {
+      const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+      if (typeof number === "number" && Number.isFinite(number)) return { value: number };
+      if (typeof number === "number")
+        return {
+          problem: `expects a finite number but got ${typeof value === "string" ? JSON.stringify(value.slice(0, 40)) : value}`,
+        };
+      break;
+    }
+    case "boolean":
+      if (typeof value === "boolean") return { value };
+      if (value === "true" || value === "false") return { value: value === "true" };
+      break;
+    case "enum": {
+      const values = spec.values ?? [];
+      if (values.includes(value as string)) return { value };
+      const got = typeof value === "string" ? JSON.stringify(value.slice(0, 40)) : kind;
+      return { problem: `must be one of ${values.join(", ")}, not ${got}` };
+    }
+    case "array":
+      if (Array.isArray(value)) return { value };
+      break;
+    case "object":
+      if (kind === "a record") return { value };
+      break;
+    case "link":
+      if (typeof value !== "string") break;
+      if (LINK.test(value) && value.length <= LIMITS.linkChars) return { value };
+      return {
+        problem: `must be an http(s) URL or an eevee: link, not ${JSON.stringify(value.slice(0, 40))}`,
+      };
+    case "function":
+      if (kind === "a function") return { value };
+      return { problem: `expects a function such as () => ..., but got ${kind}` };
+  }
+  return {
+    problem: `expects ${spec.type === "object" ? "a record" : spec.type === "array" ? "an array" : `a ${spec.type}`} but got ${kind}`,
+  };
+}
+
+function fieldNames(value: unknown, inspect: (count: number) => void): string[] {
+  inspect(1);
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap((item) => fieldNames(item, inspect));
+  return isRecord(value) && typeof value.key === "string" ? [value.key] : [];
+}
+
+const isContent = (value: unknown, inspect: (count: number) => void): boolean => {
+  if (value === UNKNOWN || typeof value !== "object" || value === null || value instanceof Element)
+    return true;
+  if (!Array.isArray(value)) return false;
+  inspect(value.length);
+  return value.every((item) => !Array.isArray(item) && isContent(item, inspect));
+};
+
+// Rows and options reach components as they are, so a bad item is dropped here instead of crashing one.
+export function checkItems(
+  spec: PropSpec,
+  value: unknown,
+  siblings: Rec,
+  inspect: (count: number) => void,
+): { value: unknown; problem?: string } {
+  const single = !Array.isArray(value);
+  const problems: string[] = [];
+  const kept: unknown[] = [];
+  const shown = new Set(spec.shownBy?.flatMap((name) => fieldNames(siblings[name], inspect)));
+  for (const [index, item] of (single ? [value] : (value as unknown[])).entries()) {
+    const at = single ? "" : `item ${index + 1} `;
+    inspect(1);
+    if (item === UNKNOWN) continue;
+    if (spec.shorthand && (typeof item === "string" || typeof item === "number")) {
+      kept.push(item);
+      continue;
+    }
+    if (!isRecord(item)) {
+      problems.push(
+        `${at}must be a record${spec.shorthand ? " or text" : ""}, not ${describe(item)}`,
+      );
+      continue;
+    }
+    let next = item;
+    let usable = true;
+    const own = () => {
+      if (next === item) next = Object.assign(record(), item);
+      return next;
+    };
+    const drop = (name: string) => delete own()[name];
+    for (const [name, field] of Object.entries(spec.fields ?? {})) {
+      const raw = Object.hasOwn(item, name) ? item[name] : undefined;
+      if (raw === undefined || raw === null || raw === UNKNOWN) {
+        if (!field.required || raw === UNKNOWN) continue;
+        problems.push(`${at}needs ${name}`);
+        usable = false;
+        continue;
+      }
+      const checked = checkProp(field, raw, describe(raw));
+      if (!("problem" in checked)) {
+        if (checked.value !== raw) own()[name] = checked.value;
+        continue;
+      }
+      problems.push(`${at}${name} ${checked.problem}`);
+      if (field.required) usable = false;
+      else drop(name);
+    }
+    const names = Object.keys(item);
+    inspect(names.length);
+    if (spec.shownBy) {
+      for (const name of names) {
+        const cell = item[name];
+        if (isContent(cell, inspect)) continue;
+        if (shown.has(name))
+          problems.push(
+            `${at}${name.slice(0, LIMITS.keyChars)} must be text, a number, or elements, not ${describe(cell)}`,
+          );
+        drop(name);
+      }
+    }
+    if (usable) kept.push(next);
+  }
+  const [first] = problems;
+  const problem =
+    first && (problems.length > 1 ? `${first} (and ${problems.length - 1} more)` : first);
+  return { value: single ? kept[0] : kept, ...(problem && { problem }) };
+}
+
+export function closest(name: string, candidates: string[]): string | undefined {
+  const target = name.toLowerCase();
+  let best: string | undefined;
+  let bestDistance = Math.min(name.length - 1, Math.max(2, Math.floor(name.length / 3))) + 1;
+  for (const candidate of candidates) {
+    const distance = editDistance(target, candidate.toLowerCase());
+    if (distance < bestDistance) [best, bestDistance] = [candidate, distance];
+  }
+  return best;
+}
+
+function editDistance(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 4 || a.length > 40) return Number.POSITIVE_INFINITY;
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      const swap = (previous[j - 1] as number) + (a[i - 1] === b[j - 1] ? 0 : 1);
+      row.push(Math.min(swap, (previous[j] as number) + 1, (row[j - 1] as number) + 1));
+    }
+    previous = row;
+  }
+  return previous.at(-1) as number;
+}

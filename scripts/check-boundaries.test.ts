@@ -9,6 +9,7 @@ const dirs = {
   protocol: dir("packages", "protocol"),
   agent: dir("packages", "agent"),
   engine: dir("packages", "engine"),
+  genui: dir("packages", "genui"),
   web: dir("apps", "web"),
 };
 const wsOf = (key: string) =>
@@ -17,6 +18,7 @@ const wsOf = (key: string) =>
     protocol: "@eevee/protocol",
     agent: "@eevee/agent",
     engine: "@eevee/engine",
+    genui: "@eevee/genui",
     web: "@eevee/web",
   })[key] ?? "";
 
@@ -45,6 +47,21 @@ const sourceCases: Record<string, SourceCase[]> = {
     ["src/index.ts", ["@eevee/agent"], sqliteImport, storage],
   ],
   protocol: [["src/index.ts", [], 'import { readFileSync } from "node:fs";', /runtime-neutral/]],
+  genui: [
+    ["src/parser.ts", [], 'import { Parser } from "acorn";', null],
+    [
+      "src/index.ts",
+      [],
+      'import { readFileSync } from "node:fs";',
+      /both the Engine and the browser/,
+    ],
+    [
+      "src/index.ts",
+      [],
+      'import { createElement } from "react";',
+      /both the Engine and the browser/,
+    ],
+  ],
   agent: [
     [
       "src/index.ts",

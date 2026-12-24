@@ -1,0 +1,53 @@
+const BRANCHES = [
+  { id: "feat/export", merged: true, days: 41, note: "" },
+  { id: "feat/theme", merged: true, days: 38, note: "" },
+  { id: "fix/ws-reconnect", merged: true, days: 33, note: "" },
+  { id: "chore/deps", merged: true, days: 9, note: "" },
+  { id: "fix/i18n", merged: true, days: 7, note: "" },
+  { id: "spike/sqlite-wasm", merged: false, days: 90, note: "只有试验代码" },
+  { id: "spike/voice", merged: false, days: 75, note: "以后可能继续" },
+  { id: "feat/mobile", merged: false, days: 12, note: "23 个提交没进主干" },
+  { id: "release/0.8", merged: true, days: 60, note: "仍是 0.8 修复分支" },
+]
+const [picked, setPicked] = useState(["feat/export", "feat/theme", "fix/ws-reconnect", "chore/deps", "fix/i18n"])
+const chosen = BRANCHES.filter((branch) => picked.includes(branch.id))
+const unmerged = chosen.filter((branch) => !branch.merged)
+const names = chosen.map((branch) => branch.id).join("、")
+const unmergedNames = unmerged.map((branch) => branch.id).join("、")
+
+<Card title="要删除的分支">
+  <Table
+    columns={[
+      { key: "name", label: "分支" },
+      { key: "state", label: "状态" },
+      { key: "days", label: "距今", unit: "天" },
+      { key: "note", label: "备注" },
+    ]}
+    rows={BRANCHES.map((branch) => ({
+      id: branch.id,
+      name: <Code>{branch.id}</Code>,
+      state: <Badge tone={branch.merged ? "success" : "warning"}>{branch.merged ? "已合并" : "未合并"}</Badge>,
+      days: branch.days,
+      note: branch.note,
+    }))}
+    selected={picked}
+    onSelect={setPicked}
+  />
+  {unmerged.length > 0 && (
+    <Alert tone="danger">{unmergedNames} 还没合并，删掉后未合并的提交可能找不回来。</Alert>
+  )}
+  {picked.includes("release/0.8") && (
+    <Alert tone="warning">release/0.8 还在用于 0.8 的修复。</Alert>
+  )}
+  <Button
+    variant="primary"
+    disabled={chosen.length === 0}
+    onClick={() =>
+      eevee.draft(
+        `删除这 ${chosen.length} 个分支：${names}。${unmerged.length > 0 ? `其中 ${unmergedNames} 未合并，我确认也删。` : ""}`,
+      )
+    }
+  >
+    写成删除请求（{chosen.length} 个）
+  </Button>
+</Card>

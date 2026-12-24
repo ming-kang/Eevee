@@ -1,0 +1,9 @@
+<Timeline
+  items={[
+    { label: "Engine 内存开始上涨", start: "2026-12-23T21:40", tone: "warning" },
+    { label: "会话列表打不开", start: "2026-12-23T21:52", end: "2026-12-23T22:31", tone: "danger" },
+    { label: "w-71 排查日志", start: "2026-12-23T21:55", end: "2026-12-23T22:10" },
+    { label: "w-72 回滚版本", start: "2026-12-23T22:05", end: "2026-12-23T22:31" },
+    { label: "恢复", start: "2026-12-23T22:31", tone: "success" },
+  ]}
+/>

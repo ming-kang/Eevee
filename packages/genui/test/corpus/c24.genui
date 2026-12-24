@@ -1,0 +1,23 @@
+const ORIGINAL_KB = 1800
+const ORIGINAL_WIDTH = 3840
+const COUNT = 240
+const [quality, setQuality] = useState(80)
+const [width, setWidth] = useState(1920)
+const size = Math.round(ORIGINAL_KB * (width / ORIGINAL_WIDTH) ** 2 * (quality / 100) ** 1.5)
+const totalMb = Math.round((size * COUNT) / 1024)
+const saved = Math.round((1 - size / ORIGINAL_KB) * 100)
+
+<Card title="图片压缩">
+  <Slider label="质量" value={quality} onChange={setQuality} min={10} max={100} />
+  <Slider label="最大宽度" value={width} onChange={setWidth} min={640} max={3840} step={80} unit="px" />
+  <Row>
+    <Stat label="估计每张" value={size} unit="KB" note={`比原图小 ${saved}%`} />
+    <Stat label={`${COUNT} 张合计`} value={totalMb} unit="MB" note="估算" />
+  </Row>
+  <Button
+    variant="primary"
+    onClick={() => eevee.draft(`把这 ${COUNT} 张图片压缩到最大宽度 ${width} px、质量 ${quality}（估计每张约 ${size} KB，合计约 ${totalMb} MB）。`)}
+  >
+    填到输入框
+  </Button>
+</Card>

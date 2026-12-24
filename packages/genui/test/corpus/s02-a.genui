@@ -1,0 +1,77 @@
+const MODELS = ["opus", "sonnet", "haiku"]
+const RAW = [
+  ["11-09", 180, 260, 30], ["11-10", 217, 313, 41], ["11-11", 254, 366, 52], ["11-12", 291, 419, 63],
+  ["11-13", 188, 282, 74], ["11-14", 45, 25, 85], ["11-15", 52, 30, 36],
+  ["11-16", 299, 441, 47], ["11-17", 196, 304, 58], ["11-18", 233, 357, 69], ["11-19", 270, 410, 80],
+  ["11-20", 307, 273, 31], ["11-21", 64, 20, 42], ["11-22", 41, 25, 53],
+  ["11-23", 278, 432, 64], ["11-24", 315, 295, 75], ["11-25", 212, 348, 86], ["11-26", 249, 401, 37],
+  ["11-27", 286, 264, 48], ["11-28", 53, 35, 59], ["11-29", 60, 20, 70],
+  ["11-30", 257, 423, 81], ["12-01", 294, 286, 32], ["12-02", 191, 339, 43], ["12-03", 228, 392, 54],
+  ["12-04", 265, 445, 65], ["12-05", 42, 30, 76], ["12-06", 49, 35, 87],
+  ["12-07", 236, 414, 38], ["12-08", 273, 277, 49], ["12-09", 310, 330, 60], ["12-10", 207, 383, 71],
+  ["12-11", 244, 436, 82], ["12-12", 61, 25, 33], ["12-13", 68, 30, 44],
+  ["12-14", 215, 405, 55], ["12-15", 252, 268, 66], ["12-16", 289, 321, 77], ["12-17", 186, 374, 88],
+  ["12-18", 223, 427, 39], ["12-19", 50, 20, 50], ["12-20", 57, 25, 61],
+]
+const DAYS = RAW.map((row) => ({
+  id: row[0],
+  period: row[0],
+  opus: row[1],
+  sonnet: row[2],
+  haiku: row[3],
+  total: row[1] + row[2] + row[3],
+}))
+
+function sumOf(rows, key) {
+  return rows.reduce((sum, row) => sum + row[key], 0)
+}
+
+const WEEKS = DAYS.filter((day, index) => index % 7 === 0).map((day, week) => {
+  const days = DAYS.slice(week * 7, week * 7 + 7)
+  return {
+    id: day.period,
+    period: `${day.period} 至 ${days[6].period}`,
+    opus: sumOf(days, "opus"),
+    sonnet: sumOf(days, "sonnet"),
+    haiku: sumOf(days, "haiku"),
+    total: sumOf(days, "total"),
+  }
+})
+
+const [grain, setGrain] = useState("day")
+const [model, setModel] = useState("all")
+const rows = grain === "day" ? DAYS : WEEKS
+const series = model === "all" ? MODELS : [model]
+const columns = [
+  { key: "period", label: grain === "day" ? "日期" : "周" },
+  ...series.map((key) => ({ key: key, label: key })),
+  ...(model === "all" ? [{ key: "total", label: "合计" }] : []),
+]
+
+<Card title="Token 用量">
+  <Row>
+    <Select
+      label="汇总"
+      value={grain}
+      onChange={setGrain}
+      options={[{ value: "day", label: "按天" }, { value: "week", label: "按周" }]}
+    />
+    <Select
+      label="模型"
+      value={model}
+      onChange={setModel}
+      options={[{ value: "all", label: "全部" }, "opus", "sonnet", "haiku"]}
+    />
+  </Row>
+  <Chart
+    type={grain === "day" ? "line" : "bar"}
+    title={grain === "day" ? "每天 token 用量" : "每周 token 用量"}
+    data={rows}
+    x="period"
+    y={series}
+    unit="千"
+  />
+  <Details title="具体数字（千 token）">
+    <Table sortable columns={columns} rows={rows} />
+  </Details>
+</Card>

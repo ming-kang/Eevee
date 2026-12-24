@@ -1,0 +1,56 @@
+const FLOW_A = [
+  { screen: "Choose provider", note: "Setup starts before the user has seen anything." },
+  { screen: "Paste API key", note: "6 of 10 test users quit here." },
+  { screen: "Pick a folder", note: "Last setup screen." },
+  { screen: "First message", note: "The user sees value for the first time." },
+]
+const FLOW_B = [
+  { screen: "Sample project tour", note: "The user sees value first, with no key." },
+  { screen: "First message", note: "Gets a demo reply. Still no key needed." },
+  { screen: "Choose provider", note: "Setup starts after the user has tried it." },
+  { screen: "Paste API key", note: "The same screen where users quit in Flow A, now after they have seen value." },
+  { screen: "Pick a folder", note: "Last setup screen." },
+]
+const [step, setStep] = useState(0)
+
+function Flow({ name, minutes, screens }) {
+  const current = screens[step]
+  return (
+    <Column>
+      <Text strong>{name}</Text>
+      <Text muted>{screens.length} screens, about {minutes} minutes</Text>
+      <Mock frame="phone">
+        <Mock.Col>
+          {screens.map((item, index) => (
+            <Mock.Box
+              key={item.screen}
+              label={`${index + 1}. ${item.screen}`}
+              tone={index === step ? "accent" : "neutral"}
+            />
+          ))}
+        </Mock.Col>
+      </Mock>
+      <Text>{current ? current.note : "Already finished."}</Text>
+    </Column>
+  )
+}
+
+<Card title="Onboarding flows, step by step">
+  <Row justify="between">
+    <Button disabled={step === 0} onClick={() => setStep(step - 1)}>Back</Button>
+    <Text strong>Step {step + 1} of {FLOW_B.length}</Text>
+    <Button disabled={step === FLOW_B.length - 1} onClick={() => setStep(step + 1)}>Next</Button>
+  </Row>
+  <Grid cols={2}>
+    <Flow name="Flow A: set up first" minutes={3} screens={FLOW_A} />
+    <Flow name="Flow B: see value first" minutes={5} screens={FLOW_B} />
+  </Grid>
+  <Row>
+    <Button onClick={() => eevee.draft("Build onboarding Flow A: choose provider, paste API key, pick a folder, first message.")}>
+      Draft: build Flow A
+    </Button>
+    <Button onClick={() => eevee.draft("Build onboarding Flow B: sample project tour, first message with a demo reply, choose provider, paste API key, pick a folder.")}>
+      Draft: build Flow B
+    </Button>
+  </Row>
+</Card>

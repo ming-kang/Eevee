@@ -1,0 +1,77 @@
+const ISSUES = [
+  { id: 1, severity: "高", module: "engine", place: "auth.ts:42", issue: "Token 未校验过期时间" },
+  { id: 2, severity: "高", module: "engine", place: "upload.ts:88", issue: "文件名可造成路径穿越" },
+  { id: 3, severity: "高", module: "web", place: "preview.tsx:51", issue: "预览未隔离脚本" },
+  { id: 4, severity: "中", module: "engine", place: "store.ts:120", issue: "写入失败未回滚" },
+  { id: 5, severity: "中", module: "engine", place: "ws.ts:33", issue: "未限制消息大小" },
+  { id: 6, severity: "中", module: "web", place: "link.tsx:19", issue: "外链缺 noopener" },
+  { id: 7, severity: "中", module: "mcp", place: "oauth.ts:77", issue: "state 有效期过长" },
+  { id: 8, severity: "中", module: "cli", place: "open.ts:12", issue: "端口被占用时静默失败" },
+  { id: 9, severity: "低", module: "engine", place: "log.ts:7", issue: "日志含完整路径" },
+  { id: 10, severity: "低", module: "web", place: "toast.tsx:28", issue: "错误信息过于详细" },
+  { id: 11, severity: "低", module: "mcp", place: "client.ts:64", issue: "超时未记录" },
+  { id: 12, severity: "低", module: "cli", place: "args.ts:20", issue: "未知参数被忽略" },
+  { id: 13, severity: "低", module: "web", place: "store.ts:90", issue: "本地缓存无上限" },
+  { id: 14, severity: "低", module: "engine", place: "http.ts:140", issue: "缺少安全响应头" },
+]
+const TONES = { "高": "danger", "中": "warning", "低": "neutral" }
+const [severity, setSeverity] = useState("全部")
+const [module, setModule] = useState("全部")
+const [picked, setPicked] = useState([1, 2, 3])
+const shown = ISSUES.filter(
+  (item) =>
+    (severity === "全部" || item.severity === severity) &&
+    (module === "全部" || item.module === module),
+)
+const chosen = ISSUES.filter((item) => picked.includes(item.id))
+function toggle(id, on) {
+  setPicked(on ? [...picked, id] : picked.filter((other) => other !== id))
+}
+
+<Card title="安全审查结果">
+  <Row>
+    <Select label="严重程度" value={severity} onChange={setSeverity} options={["全部", "高", "中", "低"]} />
+    <Select label="模块" value={module} onChange={setModule} options={["全部", "engine", "web", "mcp", "cli"]} />
+  </Row>
+  {shown.length === 0 ? (
+    <Text muted>没有符合条件的条目。</Text>
+  ) : (
+    <Table
+      columns={[
+        { key: "issue", label: "问题" },
+        { key: "severity", label: "严重程度" },
+        { key: "module", label: "模块" },
+        { key: "place", label: "位置" },
+      ]}
+      rows={shown.map((item) => ({
+        id: item.id,
+        issue: (
+          <Checkbox
+            label={item.issue}
+            checked={picked.includes(item.id)}
+            onChange={(on) => toggle(item.id, on)}
+          />
+        ),
+        severity: <Badge tone={TONES[item.severity]}>{item.severity}</Badge>,
+        module: item.module,
+        place: <Code>{item.place}</Code>,
+      }))}
+    />
+  )}
+  <Row justify="between">
+    <Text muted>显示 {shown.length} 条，已选 {chosen.length} 条</Text>
+    <Button
+      variant="primary"
+      disabled={chosen.length === 0}
+      onClick={() =>
+        eevee.draft(
+          `先修 w-60 安全审查中的这 ${chosen.length} 条：${chosen
+            .map((item) => `${item.issue}（${item.module} ${item.place}）`)
+            .join("；")}。`,
+        )
+      }
+    >
+      写成修复请求
+    </Button>
+  </Row>
+</Card>

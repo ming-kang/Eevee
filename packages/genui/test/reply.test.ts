@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readableMarkdown, replyParts, replyProblems } from "../src/index.ts";
+
+const fence = (code: string) => `\`\`\`genui\n${code}\n\`\`\``;
+const good = fence("<Card><Text>Fine</Text></Card>");
+
+test("problems name the block, the line and what the user saw instead", () => {
+  const reply = `Here:\n\n${good}\n\n${fence("<Card>\n  <Text>One</Text>\n  <Gauge />\n</Card>")}\n\n${fence("<Card>\n  <Text>One</Card>")}`;
+  assert.deepEqual(
+    replyProblems(reply).map(({ block, line, shown }) => ({ block, line, shown })),
+    [
+      { block: 2, line: 3, shown: "partly" },
+      { block: 3, line: 2, shown: "source" },
+    ],
+  );
+  assert.deepEqual(replyProblems(`Nothing here, only \`genui\`.\n\n${good}`), []);
+});
+
+test("live Tickets are not mistaken for problems", () => {
+  const code = `const ticket = useTicket("t-1")\n<Card>{ticket.todos.map((todo) => <Text key={todo.text}>{todo.text}</Text>)}</Card>`;
+  assert.deepEqual(replyProblems(fence(code)), []);
+});
+
+test("an unfinished block is reported by why the reply ended", () => {
+  const open = `${fence("<Gauge />")}\n\n\`\`\`genui\n<Card>\n  <Text>Ha`;
+  const messages = (end?: "stopped" | "cut-off") =>
+    replyProblems(open, end).map(({ block, message }) => `${block}: ${message}`);
+  assert.equal(messages("stopped").length, 1);
+  assert.match(messages("stopped")[0] ?? "", /^1: <Gauge> does not exist/);
+  assert.match(messages("cut-off")[1] ?? "", /^2: The block was cut off/);
+  assert.match(messages()[1] ?? "", /^2: The closing fence is missing/);
+});
+
+test("a reply reads as Markdown with every block written out", () => {
+  const reply = `Conclusion.\n${good}\nAfter.\n\n${fence('<Stat label="Total" value={3} />')}`;
+  assert.equal(readableMarkdown(reply), "Conclusion.\n\nFine\n\nAfter.\n\nTotal: 3");
+  assert.equal(readableMarkdown("Plain **text**.\n"), "Plain **text**.\n");
+  assert.deepEqual(
+    replyParts(reply).map(({ kind }) => kind),
+    ["markdown", "block", "markdown", "block"],
+  );
+  const button = fence("<Button onClick={() => eevee.copy('a')}>Copy</Button>");
+  assert.equal(readableMarkdown(`Before.\n\n${button}\n\nAfter.`), "Before.\n\nAfter.");
+});
+
+test("a block that can't be shown keeps its source", () => {
+  const broken = fence("<Card>");
+  assert.equal(readableMarkdown(`A\n\n${broken}\n\nB`), `A\n\n${broken}\n\nB`);
+  const listed = `- \`\`\`genui\n  <Card />\n  \`\`\``;
+  assert.equal(readableMarkdown(listed), listed);
+});

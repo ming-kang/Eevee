@@ -1,0 +1,43 @@
+const NODES = [
+  { id: "root", parent: "", name: "项目", size: 6.4 },
+  { id: "modules", parent: "root", name: "node_modules", size: 3.1 },
+  { id: "artifacts", parent: "root", name: ".artifacts", size: 1.5 },
+  { id: "apps", parent: "root", name: "apps", size: 1.2 },
+  { id: "packages", parent: "root", name: "packages", size: 0.4 },
+  { id: "rest", parent: "root", name: "其余", size: 0.2 },
+  { id: "vite", parent: "modules", name: "vite 相关", size: 0.9 },
+  { id: "typescript", parent: "modules", name: "typescript", size: 0.4 },
+  { id: "modules-rest", parent: "modules", name: "其余依赖", size: 1.8 },
+  { id: "screenshots", parent: "artifacts", name: "截图", size: 1.1 },
+  { id: "installers", parent: "artifacts", name: "安装包", size: 0.4 },
+  { id: "web", parent: "apps", name: "web", size: 0.8 },
+  { id: "desktop", parent: "apps", name: "desktop", size: 0.4 },
+  { id: "dist", parent: "web", name: "dist", size: 0.5 },
+  { id: "web-rest", parent: "web", name: "其他", size: 0.25 },
+  { id: "src", parent: "web", name: "src", size: 0.05 },
+  { id: "core", parent: "packages", name: "core", size: 0.2 },
+  { id: "engine", parent: "packages", name: "engine", size: 0.15 },
+  { id: "packages-rest", parent: "packages", name: "其他", size: 0.05 },
+]
+const [path, setPath] = useState(["root"])
+const trail = path.map((id) => NODES.find((node) => node.id === id))
+const current = trail[trail.length - 1]
+const children = NODES.filter((node) => node.parent === current.id).sort((a, b) => b.size - a.size)
+const folders = children.filter((child) => NODES.some((node) => node.parent === child.id))
+
+<Card title="磁盘占用">
+  <Row justify="between">
+    <Text strong>{trail.map((node) => node.name).join(" / ")}</Text>
+    <Text>{current.size} GB，占项目 {Math.round((current.size / 6.4) * 100)}%</Text>
+  </Row>
+  <Chart type="bar" title={`${current.name} 里各部分的大小`} data={children} x="name" y={[{ key: "size", label: "大小" }]} unit="GB" />
+  <Row>
+    {path.length > 1 && <Button onClick={() => setPath(path.slice(0, -1))}>返回上一层</Button>}
+    {folders.map((folder) => (
+      <Button key={folder.id} onClick={() => setPath([...path, folder.id])}>
+        打开 {folder.name}
+      </Button>
+    ))}
+  </Row>
+  {folders.length === 0 && <Text muted>没有更细的数据了。</Text>}
+</Card>

@@ -1,0 +1,26 @@
+const WORKERS = [
+  { worker: "w-55", cost: 12.4, minutes: 71 },
+  { worker: "w-52", cost: 7.9, minutes: 46 },
+  { worker: "w-54", cost: 5.1, minutes: 22 },
+  { worker: "w-51", cost: 3.2, minutes: 18 },
+  { worker: "w-53", cost: 0.6, minutes: 4 },
+]
+const [metric, setMetric] = useState("cost")
+const byCost = metric === "cost"
+
+<Card title="Worker 花费与用时">
+  <Select
+    label="查看"
+    value={metric}
+    onChange={setMetric}
+    options={[{ value: "cost", label: "花费" }, { value: "minutes", label: "用时" }]}
+  />
+  <Chart
+    type="bar"
+    title={byCost ? "各 Worker 花费" : "各 Worker 用时"}
+    data={WORKERS}
+    x="worker"
+    y={[{ key: metric, label: byCost ? "花费" : "用时" }]}
+    unit={byCost ? "元" : "分钟"}
+  />
+</Card>

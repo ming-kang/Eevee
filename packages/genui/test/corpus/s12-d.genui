@@ -1,0 +1,38 @@
+const LAYOUTS = [
+  { value: "full", label: "整屏" },
+  { value: "sheet", label: "半屏" },
+  { value: "split", label: "上下分屏" },
+]
+const [layout, setLayout] = useState("full")
+const name = LAYOUTS.find((item) => item.value === layout).label
+
+<Card title="手机上的工单详情">
+  <Select label="方案" value={layout} onChange={setLayout} options={LAYOUTS} />
+  {layout === "full" && (
+    <Mock frame="phone">
+      <Mock.Col>
+        <Mock.Box label="返回与标题" />
+        <Mock.Box label="工单详情" size={9} tone="accent" />
+      </Mock.Col>
+    </Mock>
+  )}
+  {layout === "sheet" && (
+    <Mock frame="phone">
+      <Mock.Col>
+        <Mock.Box label="工单列表" />
+      </Mock.Col>
+      <Mock.Overlay label="工单详情" side="bottom" cover={50} tone="accent" />
+    </Mock>
+  )}
+  {layout === "split" && (
+    <Mock frame="phone">
+      <Mock.Col>
+        <Mock.Box label="工单列表" />
+        <Mock.Box label="工单详情" tone="accent" />
+      </Mock.Col>
+    </Mock>
+  )}
+  <Button onClick={() => eevee.draft(`手机上的工单详情用“${name}”方案。`)}>
+    把这个方案写进输入框
+  </Button>
+</Card>
