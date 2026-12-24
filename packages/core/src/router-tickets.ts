@@ -164,7 +164,7 @@ export async function workerTextInTx(
   const question = state?.execution.kind === "waiting" ? state.execution : undefined;
   const report = worker.status === "reported" ? ` · ${reportLink(worker.id)}` : "";
   return [
-    `Worker ${worker.id} [${worker.status}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}${worker.continues ? ` · continues ${worker.continues}` : ""}${report}${workerReplySpec(worker, specVersion)}`,
+    `Worker ${worker.id} [${worker.status}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}${report}${workerReplySpec(worker, specVersion)}`,
     worker.progress && `  Worker progress: ${worker.progress}`,
     question && `  Awaiting reply: ${question.text}`,
     state?.stopBy && `  Stop requested by ${state.stopBy}`,

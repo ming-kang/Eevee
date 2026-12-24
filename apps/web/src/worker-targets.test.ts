@@ -10,7 +10,6 @@ import {
   workerHasReport,
   workerOutcome,
   workerStopRequest,
-  workerThreads,
 } from "./worker-targets.ts";
 
 const worker = (
@@ -50,29 +49,6 @@ test("a failed Ticket surfaces the failed Workers of its current round, not earl
   const workers = [before, failed, stopped];
   assert.deepEqual(stuckWorkers({ ...ticket(workers, "failed"), closedThrough: 1 }), [failed]);
   assert.deepEqual(stuckWorkers(ticket(workers, "running")), []);
-});
-
-test("a failed Worker that another one continued no longer needs attention", () => {
-  const failed = worker(11, "Deploy", "failed", 1);
-  const other = worker(22, "Verify", "failed", 2);
-  const resumed = { ...worker(33, "Deploy", "reported", 3), continues: failed.id };
-  assert.deepEqual(stuckWorkers(ticket([failed, other, resumed], "failed")), [other]);
-});
-
-test("a Worker and the ones it continued read as one thread, newest first", () => {
-  const a = worker(11, "A", "reported", 1);
-  const b = worker(22, "B", "reported", 2);
-  const b2 = { ...worker(33, "B", "failed", 3), continues: b.id };
-  const b3 = { ...worker(44, "B", "running", 4), continues: b2.id };
-  const branch = { ...worker(55, "B", "running", 5), continues: b.id };
-  assert.deepEqual(workerThreads([a, b, b2, b3]), [
-    { latest: b3, earlier: [b2, b], continues: undefined },
-    { latest: a, earlier: [], continues: undefined },
-  ]);
-  assert.deepEqual(workerThreads([b, b2, b3, branch]), [
-    { latest: branch, earlier: [b], continues: undefined },
-    { latest: b3, earlier: [b2], continues: b },
-  ]);
 });
 
 test("work that ended without a delivery can be continued, active work cannot", () => {

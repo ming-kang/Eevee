@@ -185,7 +185,6 @@ export const TicketWorkerSchema = obj({
   updatedAt: num(),
   title: WorkerTitleSchema,
   history: opt(WorkerHistorySchema),
-  continues: opt(WorkerId.schema),
   phase: opt(oneOf(["queued", "waiting"])),
   progress: opt(str()),
   replySpecVersion: opt(int({ minimum: 1 })),
@@ -240,10 +239,7 @@ export function currentWorkers<T extends TicketWorker>(ticket: {
   readonly workers: readonly T[];
   readonly closedThrough?: number;
 }): T[] {
-  const continued = new Set(ticket.workers.map((worker) => worker.continues));
-  return ticket.workers.filter(
-    ({ id, dispatchNo }) => dispatchNo > (ticket.closedThrough ?? 0) && !continued.has(id),
-  );
+  return ticket.workers.filter(({ dispatchNo }) => dispatchNo > (ticket.closedThrough ?? 0));
 }
 
 export function stuckWorkers(ticket: Ticket): TicketWorker[] {

@@ -229,9 +229,8 @@ test("Router ticket, worker and report tools validate parameters and execute end
         },
       },
     ]);
-    assert.ok(postSave.every((result) => !result.isError));
     pick(postSave, "report", false, `Saved eevee:${workerId}/report. Assignment ended.`);
-    pick(postSave, "worker", false, `with everything ${workerId} knew`);
+    pick(postSave, "worker", true, `Message not sent: ${workerId} already has a saved report`);
     const indexList = pick(
       postSave,
       "report",
@@ -243,8 +242,7 @@ test("Router ticket, worker and report tools validate parameters and execute end
     assert.ok(reportRead.text.includes("(review)"));
 
     const reportedTicket = await project.tickets.get(createdTicketId);
-    assert.equal(reportedTicket.workers.length, 2);
-    assert.equal(reportedTicket.workers[1]?.continues, workerId);
+    assert.equal(reportedTicket.workers.length, 1);
     assert.equal(reportedTicket.workers[0]?.status, "reported");
     assert.equal(reportedTicket.workers[0]?.replySummary, "Second pass verified");
     const reportedResult = await project.tickets.result(createdTicketId, workerId);

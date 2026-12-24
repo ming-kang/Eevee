@@ -85,8 +85,6 @@ export const zhCN = {
   Overview: "概览",
   "Workers and reports": "Worker 与报告",
   "No Workers yet.": "还没有 Worker。",
-  "Continues {worker}": "接续 {worker}",
-  "Continued by {worker}": "由 {worker} 接续",
   Evidence: "核查依据",
   "This delivery item is unavailable.": "找不到这次交付的内容。",
   "Continue this work": "继续这项工作",

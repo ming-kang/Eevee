@@ -99,7 +99,7 @@ test("only a saved report can support acceptance, and unfinished Workers must be
   assert.deepEqual(done.acceptance?.reportWorkers, [both.workerId]);
 });
 
-test("worker send continues the same Worker until report save and stale reply references cannot be saved", async (t) => {
+test("worker send continues one assignment until report save and stale reply references cannot be saved", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);

@@ -41,17 +41,14 @@ export class WorkerLauncher {
     this.#deps = deps;
   }
 
-  async planStart(input: {
-    readonly profile?: string;
-    readonly cwd?: string;
-  }): Promise<WorkerLaunchPlan> {
+  async planStart(input: { readonly profile?: string }): Promise<WorkerLaunchPlan> {
     const config = this.#deps.config();
     const { id: profileId, model } = resolveWorkerProfile(
       config.modelProfiles?.profiles ?? [],
       input.profile,
       this.#deps.models(),
     );
-    const cwd = resolve(config.workspaces[0], input.cwd ?? ".");
+    const cwd = resolve(config.workspaces[0]);
     await this.#deps.assertReady?.("worker", { cwd, profile: profileId, model });
     const compaction = workerCompaction(
       {

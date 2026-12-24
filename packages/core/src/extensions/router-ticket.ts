@@ -130,7 +130,7 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
     defineTool({
       name: "ticket",
       description:
-        "Manage Tickets. A Ticket holds the shared requirements (body and checklist) for one verifiable outcome. Create one before starting Workers. reopen a closed one to start new Workers or, in the same call, change its requirements. accept closes a verified outcome after all assignments end; cite saved reports or explain your own work. stop ends all its Workers and services; use it only when the user asks.",
+        "Manage Tickets. A Ticket holds the shared requirements (body and checklist) for one verifiable outcome. Create one before starting Workers, and reopen a closed one before resuming work, with any changed requirements in the same call. accept closes a verified outcome after all assignments end; cite saved reports or explain your own work. stop ends all its Workers and services; use it only when the user asks.",
       parameters,
       structuredOutputSchema: union([receipt, obj({ tickets: arr(receipt) })]),
       execute: async (args, api, context) => {
@@ -230,14 +230,8 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "create" | "
                 ]
               : [],
           );
-          const resume =
-            input.action === "reopen" && ticket.workers.length
-              ? [
-                  "Use worker send to continue with an earlier Worker, or worker start for a new one.",
-                ]
-              : [];
           return toolResult(
-            [`Updated ${ticketLabel(ticket)}`, ...links, ...outdated, ...resume].join("\n"),
+            [`Updated ${ticketLabel(ticket)}`, ...links, ...outdated].join("\n"),
             ticketSummary(ticket),
           );
         } catch (error) {

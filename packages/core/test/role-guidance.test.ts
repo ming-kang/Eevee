@@ -42,8 +42,7 @@ const ROUTER_RULES: Record<string, RegExp> = {
   "user stops are respected": /restart or replace work the user stopped/g,
   "context for Workers": /Give Workers the context they need/g,
   "self-contained Worker replies": /replies that stand on their own/g,
-  "same Worker follow-ups":
-    /follow up with the same Worker when something is missing or the next step builds on its work/g,
+  "same Worker follow-ups": /follow up with the same Worker/g,
   "save useful replies as reports": /save useful replies as reports/g,
   "remaining uncertainty stated": /what remains uncertain/g,
   "shared workspace files": /Workspace files are shared with Workers/g,

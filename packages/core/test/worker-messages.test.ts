@@ -89,7 +89,7 @@ test("a Worker waits across restart for one reply and a late message identifies 
   assert.equal((await p.tickets.results(id)).results.length, 1);
 });
 
-test("a message admitted before the reply replaces the draft, but one after a saved report goes to a new Worker", async (t) => {
+test("a message admitted before the reply replaces the draft, but one after a saved report is refused", async (t) => {
   const gate = Promise.withResolvers<void>();
   let drafting = false;
   let deliveries = 0;
@@ -133,12 +133,41 @@ test("a message admitted before the reply replaces the draft, but one after a sa
   assert.equal(deliveries, 1);
   assert.equal((await send(before)).workerId, workerId);
   assert.deepEqual(await tickets.get(id), ticket);
-  const late = await send(after);
-  assert.notEqual(late.workerId, workerId);
-  assert.equal((await send(after)).workerId, late.workerId);
-  await waitFor(() => isProjectQuiet(f.project), "continued Worker");
-  assert.deepEqual((await tickets.get(id)).workers[0], ticket.workers[0]);
-  assert.equal((await tickets.get(id)).workers.length, 2);
+  await assert.rejects(send(after), { code: "ticket_busy", message: /already has a saved report/ });
+  assert.deepEqual(await tickets.get(id), ticket);
+  assert.equal((await tickets.results(id)).results.length, 1);
+});
+
+test("a failed or stopped Worker takes no more messages and stays as it ended", async (t) => {
+  const f = await openTestProject({
+    config: { limits: { maxActiveWorkers: 1 } },
+    project: { settings: { retry: { enabled: false } } },
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      return last && messageText(last).endsWith("Survey the cellar.")
+        ? reply("", { stopReason: "error", errorMessage: "quota exhausted" })
+        : reply("Noted.");
+    }),
+  });
+  t.after(() => f.close());
+  const { tickets } = f.project;
+  const failed = await startTicket(f.project, { title: "Survey", prompt: "Survey the cellar." });
+  await waitFor(() => isProjectQuiet(f.project), "failure");
+  const stopped = await startTicket(f.project, { title: "Later", prompt: "Look around." });
+  await waitFor(() => isProjectQuiet(f.project), "reply");
+  await tickets.stop(stopped.id, { status: "stopped", workerId: stopped.workerId });
+  await waitFor(() => isProjectQuiet(f.project), "stop");
+  for (const [{ id, workerId }, message] of [
+    [failed, /failed, so its assignment is over/],
+    [stopped, /was stopped, so its assignment is over/],
+  ] as const) {
+    const before = await tickets.get(id);
+    await assert.rejects(
+      routerSendTicket(f.project, id, { kind: "send", workerId }, "Try again."),
+      { code: "ticket_busy", message },
+    );
+    assert.deepEqual(await tickets.get(id), before);
+  }
 });
 
 test("the first admitted Worker prompt uses the latest brief and preserves each queued sender after replacing a stopped Worker", async () => {

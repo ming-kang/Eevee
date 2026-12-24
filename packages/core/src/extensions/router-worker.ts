@@ -4,7 +4,6 @@ import { bool, int, lit, obj, opt, str, union } from "@earendil-works/pi-schema"
 import { withToolPromptMeta } from "@eevee/agent";
 import {
   TicketId,
-  type TicketWorker,
   validateWithSchema,
   WORKER_HISTORIES,
   WorkerId,
@@ -97,7 +96,6 @@ const workerResult = obj({
   workerId: WorkerId.schema,
   ticketId: TicketId.schema,
   summary: opt(str()),
-  continues: opt(WorkerId.schema),
   reported: opt(bool()),
   reply: opt(str()),
   trace: opt(
@@ -109,12 +107,6 @@ const workerResult = obj({
     }),
   ),
 });
-
-const ENDED: Partial<Record<TicketWorker["status"], string>> = {
-  reported: "'s report was already saved",
-  failed: " had failed",
-  stopped: " had been stopped",
-};
 
 function describeWorkerParameterError(args: Record<string, unknown>): string {
   switch (args.action) {
@@ -138,7 +130,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
       name: "worker",
       replay: "safe",
       description:
-        "Manage Workers on a Ticket. start assigns work to a new Worker. send continues with an existing Worker, whatever its status: guidance, an answer, feedback, or its next step. If its report was saved, or it failed or stopped, send resumes it under a new ID with its full memory, and reopens an accepted Ticket. read shows status and the full pending reply. trace shows recent turns without waking the Worker. stop ends an assignment without saving a report.",
+        "Manage Workers on a Ticket. start assigns work to a new Worker. send guides a running Worker, answers its question, or continues from its latest reply; a Worker whose report was saved, or that failed or stopped, takes no more messages. read shows status and the full pending reply. trace shows recent turns without waking the Worker. stop ends an assignment without saving a report.",
       parameters: workerParameters,
       structuredOutputSchema: workerResult,
       execute: async (args, api, context) => {
@@ -214,21 +206,9 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
               api.taskId,
               context,
             );
-            const { workerId, ticket } = sent;
-            if (workerId === input.workerId)
-              return toolResult(`Sent to Worker ${workerId} on ${ticket.id}.`, {
-                workerId,
-                ticketId: ticket.id,
-              });
-            const text = [
-              `${input.workerId}${ENDED[owner.worker.status] ?? " had ended"}, so Worker ${workerId} continues on ${ticket.id} with everything ${input.workerId} knew. Its reply arrives as a notice; address follow-ups to ${workerId}.`,
-              owner.ticket.status === "done" &&
-                `${ticket.id} is open again. Edit it if its requirements changed.`,
-            ];
-            return toolResult(text.filter(Boolean).join("\n"), {
-              workerId,
-              ticketId: ticket.id,
-              continues: input.workerId,
+            return toolResult(`Sent to Worker ${sent.workerId} on ${sent.ticket.id}.`, {
+              workerId: sent.workerId,
+              ticketId: sent.ticket.id,
             });
           }
 

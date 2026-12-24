@@ -304,18 +304,12 @@ test("a Ticket in review names the reply to read next, or the last saved report"
     title: "Input",
     text: "Draft ready",
   });
-  assert.deepEqual(
-    replyOf([
-      { ...first, status: "failed" },
-      { ...saved, continues: first.id },
-    ]),
-    {
-      workerId: saved.id,
-      title: "Check",
-      text: "Numbers verified",
-      saved: true,
-    },
-  );
+  assert.deepEqual(replyOf([{ ...first, status: "stopped" }, saved]), {
+    workerId: saved.id,
+    title: "Check",
+    text: "Numbers verified",
+    saved: true,
+  });
   assert.equal(replyOf([saved], "done"), undefined);
 });
 

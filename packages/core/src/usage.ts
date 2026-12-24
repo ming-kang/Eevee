@@ -143,7 +143,7 @@ async function dailyUsage(
         );
         for (const entry of page.items) {
           maxEntryId = entry.id;
-          if (!AssistantEntry.is(entry) || entry.conversationId !== convId) continue;
+          if (!AssistantEntry.is(entry)) continue;
           for (const msg of entry.model ?? []) {
             if (msg.role !== "assistant") continue;
             const turn = usageTurn(entry.id, msg);
