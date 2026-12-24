@@ -1,34 +1,36 @@
 import type { TranscriptItem } from "./transcript.ts";
+import { entryIdFromKey } from "./transcript-history.ts";
 
 const LIVE_KEY = "streaming";
-const OPENING_CHARACTERS = 40;
-const RECENT_ROWS = 20;
-
-const opening = (text: string) => text.trimStart().slice(0, OPENING_CHARACTERS);
 
 export function createRowKeys() {
   const adopted = new Map<string, string>();
-  let live: { readonly key: string; readonly opening: string } | undefined;
+  let live: { readonly key: string; readonly text: string; readonly after: number } | undefined;
   let count = 0;
 
   return (prefix: readonly TranscriptItem[], tail: readonly TranscriptItem[]) => {
+    const rows = [...prefix, ...tail];
     const streaming = tail.findLast((item) => item.key === LIVE_KEY);
-    const text = streaming?.kind === "assistant" ? opening(streaming.text) : undefined;
-    if (live && (text === undefined || !text.startsWith(live.opening))) {
-      const { key, opening: started } = live;
+    const text = streaming?.kind === "assistant" ? streaming.text.trimStart() : undefined;
+    if (live) {
+      const { key, text: shown, after } = live;
       const settled =
-        started &&
-        [...prefix.slice(-RECENT_ROWS), ...tail].findLast(
+        shown &&
+        rows.find(
           (item) =>
             item.kind === "assistant" &&
-            item.key !== LIVE_KEY &&
-            !adopted.has(item.key) &&
-            opening(item.text).startsWith(started),
+            (entryIdFromKey(item.key) ?? 0) > after &&
+            item.text.trimStart().startsWith(shown.trimEnd()),
         );
       if (settled) adopted.set(settled.key, key);
-      live = undefined;
+      if (settled || !text?.startsWith(shown)) live = undefined;
     }
-    if (text !== undefined) live = { key: live?.key ?? `live:${++count}`, opening: text };
+    if (text !== undefined)
+      live = {
+        key: live?.key ?? `live:${++count}`,
+        text,
+        after: live?.after ?? Math.max(0, ...rows.map(({ key }) => entryIdFromKey(key) ?? 0)),
+      };
     const liveKey = live?.key;
     return (key: string) => (key === LIVE_KEY ? (liveKey ?? key) : (adopted.get(key) ?? key));
   };
