@@ -7,16 +7,28 @@ import { RouterOutboxDoc } from "./router-outbox.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
 import { ticketResultInTx } from "./ticket-results.ts";
 import { hasActiveRun } from "./ticket-workers.ts";
-import { formatOpenTodos, MAX_REPLY_CHARS } from "./worker-report.ts";
+import { formatOpenTodos } from "./worker-report.ts";
 
 const REPLY_WINDOW_MS = 350;
 const MAX_REPLIES_PER_NOTICE = 8;
-const BATCH_REPLY_CHARS = 1200;
-const BATCH_TRUNCATE_THRESHOLD = 3;
+const MAX_NOTICE_REPLY_CHARS = 16_000;
 
 const WATCHED_KINDS = new Set([RouterOutboxDoc.definition.kind, WorkQueueDoc.definition.kind]);
 
-function replyBody(ticket: StoredTicket, result: TicketResult, batchSize: number): string {
+function shareReplyChars(lengths: readonly number[]): number[] {
+  const shares = lengths.map(() => 0);
+  let left = MAX_NOTICE_REPLY_CHARS;
+  const shortestFirst = lengths.map((length, index) => ({ length, index }));
+  shortestFirst.sort((a, b) => a.length - b.length);
+  shortestFirst.forEach(({ length, index }, position) => {
+    const share = Math.min(length, Math.floor(left / (lengths.length - position)));
+    shares[index] = share;
+    left -= share;
+  });
+  return shares;
+}
+
+function replyBody(ticket: StoredTicket, result: TicketResult, limit: number): string {
   const { outcome } = result;
   if (outcome === "failed") {
     const { reason = "failed", detail } = result.failure ?? {};
@@ -24,12 +36,11 @@ function replyBody(ticket: StoredTicket, result: TicketResult, batchSize: number
     return message.replace(/\s+/g, " ").slice(0, 500);
   }
   if (outcome === "stopped") return "";
-  const limit = batchSize >= BATCH_TRUNCATE_THRESHOLD ? BATCH_REPLY_CHARS : MAX_REPLY_CHARS;
-  const reply = result.text ?? "(Original reply unavailable.)";
-  const text = reply.slice(0, limit) || "(empty final reply)";
+  const reply = result.text;
+  const text = reply === undefined ? "(Original reply unavailable.)" : reply.slice(0, limit);
   const suffix =
-    reply.length > limit
-      ? "\n\n[Truncated; use worker read with this workerId for the full reply.]"
+    reply !== undefined && reply.length > limit
+      ? `\n\n[+${reply.length - limit} characters; worker read ${result.workerId} shows the full reply]`
       : "";
   const worker = ticket.workers.find((w) => w.id === result.workerId);
   const current = worker !== undefined && result.specVersion === ticket.specVersion;
@@ -76,16 +87,22 @@ export class RouterFeed extends DocumentPass {
       const head = batch[0];
       if (head === undefined) return;
       doc.pending.splice(0, batch.length);
-      const replies: WorkerReplyNoticeData[] = [];
+      const ended: { ticket: StoredTicket; result: TicketResult }[] = [];
       const noticeIds: number[] = [];
       for (const { ticketId, workerId, id } of batch) {
         const { ticket } = await tx.doc(TicketDoc, ticketId, null);
         if (!ticket) continue;
         const result = await ticketResultInTx(tx, ticketId, workerId);
         if (!result || result.workerId !== workerId) continue;
-        replies.push({
-          body: replyBody(ticket, result, batch.length),
-          ticketId,
+        ended.push({ ticket, result });
+        noticeIds.push(id);
+      }
+      if (!ended.length) return;
+      const shares = shareReplyChars(ended.map(({ result }) => result.text?.length ?? 0));
+      const replies = ended.map(
+        ({ ticket, result }, index): WorkerReplyNoticeData => ({
+          body: replyBody(ticket, result, shares[index] ?? 0),
+          ticketId: ticket.id,
           dispatchNo: result.dispatchNo,
           status: result.outcome,
           workerId: result.workerId,
@@ -98,10 +115,8 @@ export class RouterFeed extends DocumentPass {
               currentSpecVersion: ticket.specVersion,
             }),
           editedPaths: result.editedPaths,
-        });
-        noticeIds.push(id);
-      }
-      if (!replies.length) return;
+        }),
+      );
       await admitNotice(tx, root, {
         ...workerReplyNotice(replies),
         requestId: `eevee.ticket.ended:${head.id}`,

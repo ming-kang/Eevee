@@ -90,6 +90,47 @@ test("user-stopped Worker notice instructs the Router not to restart or replace 
   assert.match(notice, /Do not restart or replace it unless the user asks/i);
 });
 
+test("a notice carries whole Worker replies and shortens only the longest ones past its budget", async (t) => {
+  const gate = Promise.withResolvers<void>();
+  const replies = {
+    Short: "s".repeat(1500),
+    Medium: "m".repeat(6000),
+    Long: "x".repeat(20_000),
+  };
+  let started = 0;
+  let notice = "";
+  const f = await openTestProject({
+    config: { limits: { maxActiveWorkers: 3 } },
+    responses: fauxResponses(async (ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (text.startsWith("[Worker reply:")) {
+        notice += text;
+        return reply("Noted.");
+      }
+      const body = Object.entries(replies).find(([title]) => text.endsWith(title))?.[1];
+      started++;
+      await gate.promise;
+      return reply(body ?? "Noted.");
+    }),
+  });
+  t.after(async () => {
+    gate.resolve();
+    await f.close();
+  });
+  const p = f.project;
+  const { id } = await routerCreateTicket(p, { title: "Research" });
+  for (const title of Object.keys(replies))
+    await routerSendTicket(p, id, { kind: "start", title }, title);
+  await waitFor(() => started === 3, "all active");
+  gate.resolve();
+  await waitFor(() => isProjectQuiet(p), "replies delivered");
+  assert.ok(notice.includes(replies.Short));
+  assert.ok(notice.includes(replies.Medium));
+  assert.match(notice, /x{8500}\n\n\[\+11500 characters; worker read w-\d+ shows the full reply\]/);
+  assert.equal(notice.match(/ shows the full reply/g)?.length, 1);
+});
+
 test("report save stays compact while other replies await feedback and returns the full Ticket on the final save", async (t) => {
   const gate = Promise.withResolvers<void>();
   let started = 0;

@@ -4,6 +4,7 @@ import { bool, int, lit, obj, opt, str, union } from "@earendil-works/pi-schema"
 import { withToolPromptMeta } from "@eevee/agent";
 import {
   TicketId,
+  type TicketWorker,
   validateWithSchema,
   WORKER_HISTORIES,
   WorkerId,
@@ -108,6 +109,12 @@ const workerResult = obj({
     }),
   ),
 });
+
+const ENDED: Partial<Record<TicketWorker["status"], string>> = {
+  reported: "'s report was already saved",
+  failed: " had failed",
+  stopped: " had been stopped",
+};
 
 function describeWorkerParameterError(args: Record<string, unknown>): string {
   switch (args.action) {
@@ -214,7 +221,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "up
                 ticketId: ticket.id,
               });
             const text = [
-              `${input.workerId} had finished, so Worker ${workerId} continues on ${ticket.id} with everything ${input.workerId} knew. Its reply arrives as a notice; address follow-ups to ${workerId}.`,
+              `${input.workerId}${ENDED[owner.worker.status] ?? " had ended"}, so Worker ${workerId} continues on ${ticket.id} with everything ${input.workerId} knew. Its reply arrives as a notice; address follow-ups to ${workerId}.`,
               owner.ticket.status === "done" &&
                 `${ticket.id} is open again. Edit it if its requirements changed.`,
             ];

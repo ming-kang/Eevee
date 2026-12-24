@@ -7,7 +7,6 @@ import { settleTicketRunInTx, type WorkerResult } from "./ticket-results.ts";
 import { recordTicketRevision } from "./ticket-store.ts";
 import { syncTicketActivity, workerConversationId } from "./ticket-workers.ts";
 
-export const MAX_REPLY_CHARS = 4000;
 const MAX_EDITED_BYTES = 1024;
 const EDITED_PREFIX = "Edited (edit/write): ";
 const EDITED_PREFIX_BYTES = Buffer.byteLength(EDITED_PREFIX);

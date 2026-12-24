@@ -110,7 +110,10 @@ test("a message to a reported Worker is picked up by a new one that remembers th
   const fixer = reopened.workers[2];
   assert.ok(fixer);
   assert.equal(fixer.continues, second);
-  assert.match(receipts[0] ?? "", new RegExp(`continues on ${id}[^]*${id} is open again`));
+  assert.match(
+    receipts[0] ?? "",
+    new RegExp(`report was already saved, so .* continues on ${id}[^]*${id} is open again`),
+  );
 
   await saveReport(p, id, fixer.id, "Typo fixed");
   await routerUpdateTicket(p, id, { status: "done", acceptance: { reportWorkers: [fixer.id] } });
