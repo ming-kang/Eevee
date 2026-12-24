@@ -30,12 +30,14 @@ test("a message to a reported Worker is picked up by a new one that remembers th
         return reply([call("ticket", { action: "reopen", ticketId: "t-1", body: "100 words." })], {
           stopReason: "toolUse",
         });
-      if (last?.role === "toolResult" && ["ticket", "worker"].includes(last.toolName)) {
-        receipts.push(text);
-        if (last.toolName === "worker") return reply("Noted.");
-        const args = { action: "send", workerId: second ?? "", message: "Shorten it." };
-        return reply([call("worker", args)], { stopReason: "toolUse" });
-      }
+      const resumed = last?.role === "toolResult" && last.toolName;
+      if (resumed === "ticket" || resumed === "worker") receipts.push(text);
+      if (resumed === "worker") return reply("Noted.");
+      if (resumed === "ticket" || text === "Fix a typo.")
+        return reply(
+          [call("worker", { action: "send", workerId: second ?? "", message: "Next change." })],
+          { stopReason: "toolUse" },
+        );
       contexts.push(ctx.messages.map(messageText).join("\n"));
       if (text.endsWith("Draft the opening."))
         return reply([call("write", { path: "opening.md", content: "Fog." })], {
@@ -96,19 +98,28 @@ test("a message to a reported Worker is picked up by a new one that remembers th
     status: "done",
     acceptance: { reportWorkers: [sent.workerId] },
   });
-  await assert.rejects(
-    routerSendTicket(p, id, { kind: "send", workerId: sent.workerId }, "Shorten it."),
-    { code: "ticket_busy", message: /[Rr]eopen/ },
-  );
 
   second = sent.workerId;
+  await p.router.send("Fix a typo.");
+  await waitFor(() => receipts.length === 1, "sent to an accepted Ticket");
+  await waitFor(() => isProjectQuiet(p), "typo fixed");
+  const reopened = await p.tickets.get(id);
+  assert.equal(reopened.status, "review");
+  assert.equal(reopened.acceptance, undefined);
+  assert.equal(reopened.closedThrough, 2);
+  const fixer = reopened.workers[2];
+  assert.ok(fixer);
+  assert.equal(fixer.continues, second);
+  assert.match(receipts[0] ?? "", new RegExp(`continues on ${id}[^]*${id} is open again`));
+
+  await saveReport(p, id, fixer.id, "Typo fixed");
+  await routerUpdateTicket(p, id, { status: "done", acceptance: { reportWorkers: [fixer.id] } });
   await p.router.send("Make it shorter.");
-  await waitFor(() => receipts.length === 2, "reopened and sent");
+  await waitFor(() => receipts.length === 3, "reopened and sent");
   await waitFor(() => isProjectQuiet(p), "shortened");
-  assert.match(receipts[0] ?? "", /Use worker send to continue with an earlier Worker/);
-  const third = (await p.tickets.get(id)).workers[2];
-  assert.equal(third?.continues, second);
-  assert.match(receipts[1] ?? "", new RegExp(`Worker ${third?.id} continues on ${id}`));
+  assert.match(receipts[1] ?? "", /Use worker send to continue with an earlier Worker/);
+  assert.equal((await p.tickets.get(id)).workers[3]?.continues, second);
+  assert.doesNotMatch(receipts[2] ?? "", /open again/);
 });
 
 test("a failed or stopped Worker can be continued without repeating its brief", async (t) => {
@@ -155,6 +166,12 @@ test("a failed or stopped Worker can be continued without repeating its brief", 
   await routerSendTicket(p, held.id, { kind: "send", workerId: held.workerId }, "Carry on.");
   await waitFor(() => isProjectQuiet(p), "continued after stop");
   assert.match(contexts[1] ?? "", /Hold the line\.[\s\S]*Carry on\.$/);
+  await p.tickets.stop(held.id, { status: "stopped", allWorkers: true });
+  await waitFor(() => isProjectQuiet(p), "Ticket stopped");
+  await assert.rejects(
+    routerSendTicket(p, held.id, { kind: "send", workerId: held.workerId }, "Once more."),
+    { code: "ticket_busy", message: /[Rr]eopen/ },
+  );
   await assert.rejects(
     routerSendTicket(p, queued.id, { kind: "send", workerId: queued.workerId }, "Carry on."),
     { code: "ticket_busy", message: /never started/ },

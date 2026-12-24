@@ -35,6 +35,7 @@ import { ProjectError } from "./errors.ts";
 import { withdrawTicketNoticesInTx } from "./notice.ts";
 import { nextRevision } from "./revision.ts";
 import { findReceipt, retainReceipts, type SubmissionRequest } from "./submissions.ts";
+import { reopenTicketInTx } from "./ticket-closure.ts";
 import { readTicket } from "./ticket-ops.ts";
 import { takePendingReplyInTx } from "./ticket-results.ts";
 import {
@@ -213,7 +214,8 @@ async function trySend(
   const existing =
     normalized.kind === "send" ? requireWorker(before, normalized.workerId) : undefined;
   const reachable = existing !== undefined && canReceive(existing);
-  if (!reachable && isClosedTicket(before))
+  const resumesAccepted = existing !== undefined && before.status === "done";
+  if (!reachable && isClosedTicket(before) && !resumesAccepted)
     throw new ProjectError(
       "ticket_busy",
       `Reopen ${id} before starting or continuing a Worker on it.`,
@@ -255,7 +257,7 @@ async function trySend(
     if (recipient && canReceive(recipient) !== reachable) return;
     if (
       ticket.status === "stopping" ||
-      isClosedTicket(ticket) ||
+      (isClosedTicket(ticket) && !resumesAccepted) ||
       (ticket.lastCloseRevision ?? 0) > before.revision ||
       ticket.closedThrough !== before.closedThrough
     )
@@ -263,6 +265,7 @@ async function trySend(
         "ticket_busy",
         "Work stopped while this message was being prepared. Confirm the target and send again.",
       );
+    const reopened = isClosedTicket(ticket) ? await reopenTicketInTx(tx, ticket) : [];
     let worker: StoredWorker;
     let event: TicketRevisionEvent;
     if (plan) {
@@ -298,7 +301,7 @@ async function trySend(
     await recordTicketRevision(
       tx,
       ticket,
-      [event, ...(await syncTicketActivity(tx, ticket, worker))],
+      [...reopened, event, ...(await syncTicketActivity(tx, ticket, worker))],
       next,
     );
     await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
