@@ -103,15 +103,14 @@ test("a deleted ticket becomes missing and a reconnect drops fetched tickets", (
   assert.equal(ticketView(source(again), "t-1").state, "loading");
 });
 
-test("a shortened row counts as loading and is fetched, without hiding what was shown", () => {
-  const full = start([ticket(1, "running")]);
-  const first = trackTickets(source(full));
+test("an older Ticket that left the snapshot is fetched again without hiding what was shown", () => {
+  const first = trackTickets(source(start([ticket(1, "running")])));
   assert.equal(first.useTicket("t-1").state, "ready");
-  const short = start([{ ...ticket(1, "running", 2), partial: true, todos: [] }]);
-  assert.equal(ticketView(source(short), "t-1").state, "loading");
-  assert.deepEqual(unresolvedTickets(first.reads.keys(), source(short)), ["t-1"]);
-  assert.equal(readsChanged(first.reads, source(short)), false);
-  assert.equal(trackTickets(source(short), first.reads).useTicket("t-1").todos.length, 1);
-  const fetched = mergeFetchedTicket(short, ticket(1, "done", 2));
+  const reconnected = start([]);
+  assert.equal(ticketView(source(reconnected), "t-1").state, "loading");
+  assert.deepEqual(unresolvedTickets(first.reads.keys(), source(reconnected)), ["t-1"]);
+  assert.equal(readsChanged(first.reads, source(reconnected)), false);
+  assert.equal(trackTickets(source(reconnected), first.reads).useTicket("t-1").todos.length, 1);
+  const fetched = mergeFetchedTicket(reconnected, ticket(1, "done", 2));
   assert.equal(readsChanged(first.reads, source(fetched)), true);
 });

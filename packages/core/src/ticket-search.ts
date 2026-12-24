@@ -6,11 +6,11 @@ import {
   type SearchTicketsQuery,
   type SearchTicketsResponse,
   searchTicketRows,
+  summarizeTicket,
   TICKET_SEARCH_LIMIT,
   ticketSearchText,
 } from "@eevee/protocol";
 import { readRouterQuestions } from "./docs.ts";
-import { ticketRow } from "./project-history.ts";
 import { listStoredTickets } from "./ticket-store.ts";
 
 export async function searchTickets(
@@ -32,7 +32,7 @@ export async function searchTickets(
   );
   const shown = found.slice(0, limit);
   return {
-    tickets: shown.map(({ ticket }) => ticketRow(ticket)),
+    tickets: shown.map(({ ticket }) => summarizeTicket(ticket)),
     matches: shown.flatMap(({ match }) => match ?? []),
     more: found.length > limit,
   };

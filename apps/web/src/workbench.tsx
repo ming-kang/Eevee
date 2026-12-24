@@ -181,7 +181,7 @@ export function Workbench({
     ticketsHistory,
     ensureTicket,
     ensureQuestion,
-    questionStatus,
+    unavailableQuestions,
     isTicketGone,
   } = feed;
   const {
@@ -810,7 +810,7 @@ export function Workbench({
                         questions={questions}
                         focus={routerFocus}
                         ensureQuestion={ensureQuestion}
-                        questionStatus={questionStatus}
+                        unavailableQuestions={unavailableQuestions}
                         openQuestion={openQuestion}
                         quote={quote}
                         markMessage={markMessage}

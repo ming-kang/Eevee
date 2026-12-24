@@ -51,7 +51,6 @@ import { type ComposerContext, MessageComposer } from "./message-composer.tsx";
 import { NotificationOffer } from "./notification-offer.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { ProjectAvatar } from "./project-avatar.tsx";
-import type { QuestionLoadState } from "./project-events.tsx";
 import { questionReminders } from "./question-transcript.ts";
 import { QuestionVisibility } from "./question-turn.tsx";
 import { QueueTray } from "./queue-tray.tsx";
@@ -207,7 +206,7 @@ export const Router = memo(function Router({
   questions,
   focus,
   ensureQuestion,
-  questionStatus,
+  unavailableQuestions,
   openQuestion,
   quote,
   markMessage,
@@ -229,8 +228,8 @@ export const Router = memo(function Router({
   failed: boolean;
   questions: readonly RouterQuestion[];
   focus?: RouterFocus;
-  ensureQuestion?: (id: QuestionId, opts?: { readonly force?: boolean }) => void;
-  questionStatus?: ReadonlyMap<QuestionId, QuestionLoadState>;
+  ensureQuestion?: (id: QuestionId) => void;
+  unavailableQuestions?: ReadonlySet<QuestionId>;
   openQuestion: (id: QuestionId) => void;
   quote: Quote;
   markMessage: (entryId: number) => void;
@@ -458,7 +457,7 @@ export const Router = memo(function Router({
             editMessage={editMessage}
             questions={questions}
             ensureQuestion={ensureQuestion}
-            questionStatus={questionStatus}
+            unavailableQuestions={unavailableQuestions}
             messageFocus={messageFocus}
             onOpenTask={openRouterTask}
             empty={emptySurface}

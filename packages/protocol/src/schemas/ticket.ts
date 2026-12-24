@@ -35,6 +35,11 @@ export const BlockedReasonSchema = str({
   pattern: "^.*\\S.*$",
 });
 
+export const TICKET_TITLE_CHARS = 200;
+export const TicketTitleSchema = str({ minLength: 1, maxLength: TICKET_TITLE_CHARS });
+export const TODO_CHARS = 300;
+export const MAX_TODOS = 50;
+
 export const TicketTodoSchema = obj({
   id: TodoId.schema,
   text: str({ minLength: 1 }),
@@ -44,7 +49,7 @@ export type TicketTodo = Static<typeof TicketTodoSchema>;
 
 export const TicketTodoInputSchema = obj({
   id: opt(TodoId.schema),
-  text: opt(str({ minLength: 1 })),
+  text: opt(str({ minLength: 1, maxLength: TODO_CHARS })),
   done: opt(bool()),
   remove: opt(bool()),
 });
@@ -278,7 +283,7 @@ export function ticketActivity(ticket: TicketWork): TicketActivity | undefined {
 }
 
 const CreateTicketRequestSchema = obj({
-  title: str({ minLength: 1 }),
+  title: TicketTitleSchema,
   body: opt(str()),
   todos: opt(arr(TicketTodoInputSchema)),
   profile: opt(str({ minLength: 1 })),
@@ -286,7 +291,7 @@ const CreateTicketRequestSchema = obj({
 export type CreateTicketRequest = Static<typeof CreateTicketRequestSchema>;
 
 const ticketEditFields = {
-  title: opt(str({ minLength: 1 })),
+  title: opt(TicketTitleSchema),
   body: opt(str()),
   todos: opt(arr(TicketTodoInputSchema)),
   profile: opt(nullable(str())),

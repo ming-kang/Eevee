@@ -376,19 +376,6 @@ export function foldProjectHistoryFrame(
     for (const ticket of change.tickets) ids.delete(ticket.id);
     deletedTicketIds = ids;
   }
-  if (change.questions.some((q) => q.partial)) {
-    const previous = new Map(current.state?.questions.map((q) => [q.id, q]));
-    state.questions = state.questions.map((q) => {
-      const full = previous.get(q.id);
-      return q.partial &&
-        full &&
-        !full.partial &&
-        full.status === q.status &&
-        full.updatedAt === q.updatedAt
-        ? full
-        : q;
-    });
-  }
   return { current: { state, deletedTicketIds }, signal };
 }
 
@@ -419,25 +406,8 @@ export function mergeFetchedQuestion(
 ): ProjectHistoryState {
   if (current.state === undefined) return current;
   const { questions } = current.state;
-  const index = questions.findIndex((existing) => existing.id === item.id);
-  if (index === -1) {
-    return {
-      ...current,
-      state: { ...current.state, questions: [...questions, item] },
-    };
-  }
-  const existing = questions[index];
-  if (
-    !existing?.partial ||
-    item.partial ||
-    item.updatedAt < existing.updatedAt ||
-    (existing.status !== "pending" && item.status === "pending")
-  )
-    return current;
-  return {
-    ...current,
-    state: { ...current.state, questions: questions.with(index, item) },
-  };
+  if (questions.some(({ id }) => id === item.id)) return current;
+  return { ...current, state: { ...current.state, questions: [...questions, item] } };
 }
 
 export function mergeFetchedTicket(
@@ -446,22 +416,8 @@ export function mergeFetchedTicket(
 ): ProjectHistoryState {
   if (current.state === undefined || current.deletedTicketIds.has(summary.id)) return current;
   const { tickets } = current.state;
-  const index = tickets.findIndex((existing) => existing.id === summary.id);
-  if (index === -1) {
-    return {
-      ...current,
-      state: { ...current.state, tickets: [...tickets, summary] },
-    };
-  }
-  const existing = tickets[index];
-  if (!existing) return current;
-  if (existing.revision > summary.revision) return current;
-  if (summary.partial && !existing.partial) return current;
-  if (!existing.partial && existing.revision === summary.revision) return current;
-  return {
-    ...current,
-    state: { ...current.state, tickets: tickets.with(index, summary) },
-  };
+  if (tickets.some(({ id }) => id === summary.id)) return current;
+  return { ...current, state: { ...current.state, tickets: [...tickets, summary] } };
 }
 
 function mergeTimelineEvents(

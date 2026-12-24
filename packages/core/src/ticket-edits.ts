@@ -4,10 +4,13 @@ import {
   EVENT_TEXT_CHARS,
   isClosedTicket,
   isWorking,
+  MAX_TODOS,
   progressSummary,
+  TICKET_TITLE_CHARS,
   type TicketEdit,
   type TicketTodo,
   type TicketTodoInput,
+  TODO_CHARS,
   TodoId,
 } from "@eevee/protocol";
 import {
@@ -25,6 +28,11 @@ import { workerConversationId } from "./ticket-workers.ts";
 export function ticketTitle(title: string): string {
   const trimmed = title.trim();
   if (trimmed === "") throw new ProjectError("invalid_request", "Ticket title must not be empty.");
+  if (trimmed.length > TICKET_TITLE_CHARS)
+    throw new ProjectError(
+      "invalid_request",
+      `Keep the Ticket title within ${TICKET_TITLE_CHARS} characters. Details belong in the body.`,
+    );
   return trimmed;
 }
 
@@ -39,6 +47,11 @@ export function applyTodos(
   for (const { id, done, remove, ...item } of input) {
     const text = item.text?.trim();
     if (text === "") throw new ProjectError("invalid_request", "To-do text must not be empty.");
+    if (text !== undefined && text.length > TODO_CHARS)
+      throw new ProjectError(
+        "invalid_request",
+        `Keep each to-do within ${TODO_CHARS} characters. Details belong in the body.`,
+      );
     if (id === undefined) {
       if (text === undefined || remove)
         throw new ProjectError("invalid_request", "Add a to-do with text, or give its id.");
@@ -67,6 +80,11 @@ export function applyTodos(
     if (text !== undefined) todo.text = text;
     if (done !== undefined) todo.done = done;
   }
+  if (todos.length > MAX_TODOS)
+    throw new ProjectError(
+      "invalid_request",
+      `A Ticket holds up to ${MAX_TODOS} to-dos. Split the work into more Tickets.`,
+    );
   return { todos, lastTodo: last };
 }
 

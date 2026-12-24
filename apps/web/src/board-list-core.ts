@@ -1,4 +1,5 @@
 import {
+  firstHttpUrl,
   isClosedTicket,
   plainText,
   type QuestionId,
@@ -113,47 +114,6 @@ export function questionSubject(question: RouterQuestion): string {
         .trimEnd()}…`;
 }
 
-const HTTP_URL = /https?:\/\/[^\s<>"'`“”‘’，。；：！？、]+/giu;
-const TRAILING_PUNCTUATION = /[.,;:!?，。；：！？、]$/u;
-
-function trimUrlCandidate(candidate: string): string {
-  let result = candidate;
-  while (TRAILING_PUNCTUATION.test(result)) result = result.slice(0, -1);
-  for (const [open, close] of [
-    ["(", ")"],
-    ["[", "]"],
-    ["{", "}"],
-  ] as const) {
-    const opens = result.split(open).length;
-    let closes = result.split(close).length;
-    while (result.endsWith(close) && closes > opens) {
-      result = result.slice(0, -1);
-      closes--;
-    }
-  }
-  return result;
-}
-
-export function outcomeHttpUrl(source: string | undefined): string | undefined {
-  if (!source) return undefined;
-  for (const match of source.matchAll(HTTP_URL)) {
-    const candidate = trimUrlCandidate(match[0]);
-    if (
-      candidate.split("").some((character) => {
-        const code = character.charCodeAt(0);
-        return code <= 31 || code === 127;
-      })
-    ) {
-      continue;
-    }
-    try {
-      const url = new URL(candidate);
-      if (url.protocol === "http:" || url.protocol === "https:") return url.href;
-    } catch {}
-  }
-  return undefined;
-}
-
 function selectedWorker(workers: readonly TicketWorkerProgress[] | undefined) {
   if (!workers?.length) return undefined;
   return workers.find((worker) => worker.progress?.trim()) ?? workers[0];
@@ -178,17 +138,10 @@ export function boardListContent(
     };
   }
 
-  const acceptance = ticket.status === "done" ? ticket.acceptance : undefined;
-  if (acceptance) {
-    const conclusion = plainText(acceptance.conclusion ?? "");
-    const artifacts = acceptance.artifacts ?? [];
-    const href = outcomeHttpUrl(acceptance.conclusion) ?? artifacts.find((item) => item.href)?.href;
-    const artifactSummary = artifacts.map((item) => item.title).join(" · ");
+  if (ticket.accepted) {
+    const { text, href } = ticket.accepted;
     return {
-      message: {
-        kind: "acceptance",
-        text: conclusion || artifactSummary || undefined,
-      },
+      message: { kind: "acceptance", ...(text && { text }) },
       actions: href ? [{ kind: "link", href }] : [],
     };
   }
@@ -196,7 +149,7 @@ export function boardListContent(
   if (ticket.status === "blocked") {
     return {
       message: { kind: "blocked", text: ticket.blockedReason },
-      actions: withTaskAndLinkActions(ticket, outcomeHttpUrl(ticket.blockedReason)),
+      actions: withTaskAndLinkActions(ticket, firstHttpUrl(ticket.blockedReason)),
     };
   }
 
@@ -210,7 +163,7 @@ export function boardListContent(
         progress: worker.progress?.trim() || undefined,
         more: Math.max(0, (ticket.workerProgress?.length ?? 1) - 1),
       },
-      actions: withTaskAndLinkActions(ticket, outcomeHttpUrl(worker.progress)),
+      actions: withTaskAndLinkActions(ticket, firstHttpUrl(worker.progress)),
     };
   }
 

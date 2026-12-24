@@ -33,7 +33,7 @@ export function ticketSearchText(
   ticket: {
     readonly body?: string;
     readonly todos: readonly TicketTodo[];
-    readonly acceptance?: TicketAcceptance;
+    readonly acceptance?: Pick<TicketAcceptance, "conclusion" | "artifacts">;
   },
   workers: readonly SearchedWorker[],
   questions: readonly RouterQuestion[],

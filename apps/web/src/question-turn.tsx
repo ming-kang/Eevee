@@ -11,10 +11,9 @@ import {
 } from "react";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
-import type { QuestionLoadState } from "./project-events.tsx";
 import { QuestionDecision } from "./question-decision.tsx";
 import { clearQuestionDraft } from "./question-draft.ts";
-import { missingQuestion, questionRows, questionsNeedingDetails } from "./question-transcript.ts";
+import { missingQuestion, questionRows, unloadedQuestions } from "./question-transcript.ts";
 import {
   type QuestionRow,
   silenceBackgroundCoordination,
@@ -23,7 +22,6 @@ import {
   turnAfter,
 } from "./transcript.ts";
 import type { TranscriptTarget } from "./transcript-targets.ts";
-import { ErrorLine } from "./ui.tsx";
 
 export function useQuestionRows({
   rows,
@@ -42,11 +40,11 @@ export function useQuestionRows({
   chat: boolean;
   canLoadEarlier: boolean;
   locating: boolean;
-  ensureQuestion?: (id: QuestionId, opts?: { readonly force?: boolean }) => void;
+  ensureQuestion?: (id: QuestionId) => void;
 }) {
   const index = useMemo(() => new Map(questions?.map((item) => [item.id, item])), [questions]);
   const missingPrefix = useMemo(
-    () => (ensureQuestion ? questionsNeedingDetails(rows.prefix, index, selected) : []),
+    () => (ensureQuestion ? unloadedQuestions(rows.prefix, index, selected) : []),
     [ensureQuestion, rows.prefix, index, selected],
   );
   useEffect(() => {
@@ -54,7 +52,7 @@ export function useQuestionRows({
   }, [ensureQuestion, missingPrefix]);
   useEffect(() => {
     if (!ensureQuestion) return;
-    for (const id of questionsNeedingDetails(rows.tail, index)) {
+    for (const id of unloadedQuestions(rows.tail, index)) {
       if (!missingPrefix.includes(id)) ensureQuestion(id);
     }
   }, [ensureQuestion, rows.tail, index, missingPrefix]);
@@ -88,53 +86,12 @@ export function useQuestionRows({
   };
 }
 
-function PendingQuestionLoading({
-  item,
-  loadState,
-  onRetry,
-}: {
-  item: RouterQuestion;
-  loadState?: QuestionLoadState;
-  onRetry?: () => void;
-}) {
-  const { t } = useI18n();
-  const subject = plainText(item.items[0]?.question ?? "");
-  const error = loadState?.error ?? "";
-  return (
-    <section
-      className="question-root"
-      aria-label={t("Waiting for you")}
-      aria-busy={!error || undefined}
-    >
-      <ErrorLine message={error} />
-      <div className="question-collapsed">
-        <p className="question-folded-subject" role="status">
-          {subject || t("Loading…")}
-        </p>
-        {error && onRetry ? (
-          <button type="button" className="question-resume" onClick={onRetry}>
-            {t("Retry")}
-          </button>
-        ) : (
-          <span className="question-folded-subject" role="status">
-            {t("Loading…")}
-          </span>
-        )}
-      </div>
-    </section>
-  );
-}
-
 function QuestionReplyNotice({
   item,
   reveal,
-  loadState,
-  onRetry,
 }: {
   item: RouterQuestion;
   reveal?: TranscriptTarget | boolean;
-  loadState?: QuestionLoadState;
-  onRetry?: () => void;
 }) {
   const { t } = useI18n();
   const details = useRef<HTMLDetailsElement>(null);
@@ -146,7 +103,6 @@ function QuestionReplyNotice({
   const summary = withdrawn
     ? item.items.map(({ question }) => plainText(question)).join(" · ")
     : (item.answers ?? []).join(" · ");
-  const error = loadState?.error ?? "";
   return (
     <details className="question-reply" ref={details}>
       <summary>
@@ -155,20 +111,7 @@ function QuestionReplyNotice({
         {summary && <span className="truncate">· {summary}</span>}
         <ChevronRight />
       </summary>
-      {item.partial ? (
-        <div>
-          <ErrorLine message={error} />
-          {error && onRetry ? (
-            <button type="button" className="button" onClick={onRetry}>
-              {t("Retry")}
-            </button>
-          ) : (
-            <p className="question-folded-subject" role="status">
-              {t("Loading…")}
-            </p>
-          )}
-        </div>
-      ) : withdrawn ? (
+      {withdrawn ? (
         item.items.map(({ question }, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: questions correspond to item positions.
           <Markdown key={`${index}:${question}`} source={question} />
@@ -200,16 +143,12 @@ export const QuestionTurn = memo(function QuestionTurn({
   reveal,
   flashing,
   match,
-  loadState,
-  onRetry,
 }: {
   projectId: ProjectId;
   row: QuestionRow;
   reveal?: TranscriptTarget;
   flashing: boolean;
   match?: TranscriptTarget;
-  loadState?: QuestionLoadState;
-  onRetry?: () => void;
 }) {
   const { item } = row;
   const ref = useRef<HTMLDivElement>(null);
@@ -243,18 +182,9 @@ export const QuestionTurn = memo(function QuestionTurn({
       tabIndex={-1}
     >
       {item.status === "pending" ? (
-        item.partial ? (
-          <PendingQuestionLoading item={item} loadState={loadState} onRetry={onRetry} />
-        ) : (
-          <QuestionDecision projectId={projectId} item={item} reveal={reveal} match={match} />
-        )
+        <QuestionDecision projectId={projectId} item={item} reveal={reveal} match={match} />
       ) : (
-        <QuestionReplyNotice
-          item={item}
-          reveal={reveal ?? match}
-          loadState={loadState}
-          onRetry={onRetry}
-        />
+        <QuestionReplyNotice item={item} reveal={reveal ?? match} />
       )}
     </div>
   );

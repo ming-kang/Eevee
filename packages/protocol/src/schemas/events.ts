@@ -25,7 +25,6 @@ import {
 import {
   BlockedReasonSchema,
   ReportDescriptionSchema,
-  TicketAcceptanceSchema,
   TicketActivitySchema,
   TicketStatusSchema,
   TicketTodoSchema,
@@ -88,6 +87,12 @@ const LastWorkerSchema = obj({
   text: opt(str()),
 });
 
+const AcceptedSummarySchema = obj({
+  at: num(),
+  text: opt(str()),
+  href: opt(str()),
+});
+
 export const TicketWorkerProgressSchema = obj({
   workerId: WorkerId.schema,
   title: WorkerTitleSchema,
@@ -97,7 +102,6 @@ export const TicketWorkerProgressSchema = obj({
 export type TicketWorkerProgress = Static<typeof TicketWorkerProgressSchema>;
 
 export const TicketSummarySchema = obj({
-  partial: opt(lit(true)),
   specVersion: int({ minimum: 1 }),
   id: TicketId.schema,
   title: str({ minLength: 1 }),
@@ -110,7 +114,7 @@ export const TicketSummarySchema = obj({
   preview: opt(str()),
   todos: arr(TicketTodoSchema),
   lastWorker: opt(LastWorkerSchema),
-  acceptance: opt(TicketAcceptanceSchema),
+  accepted: opt(AcceptedSummarySchema),
   activeTasks: int({ minimum: 0 }),
   failedTasks: int({ minimum: 0 }),
   createdAt: num(),

@@ -28,7 +28,6 @@ import { useReadReply } from "./genui/use-read-reply.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { useReadingMemory } from "./navigation.ts";
-import type { QuestionLoadState } from "./project-events.tsx";
 import { QuestionTurn, useQuestionRows } from "./question-turn.tsx";
 import { type MessageFocus, type Quote, type QuoteAnchor, splitLeadingQuote } from "./quote.ts";
 import { firstMissedKey } from "./reply-reads.ts";
@@ -234,7 +233,7 @@ export const Transcript = memo(function Transcript({
   latestRef,
   questions,
   ensureQuestion,
-  questionStatus,
+  unavailableQuestions,
   messageFocus,
   ticketId,
   onOpenTask,
@@ -259,8 +258,8 @@ export const Transcript = memo(function Transcript({
   findRef?: Ref<() => void>;
   latestRef?: Ref<() => void>;
   questions?: readonly RouterQuestion[];
-  ensureQuestion?: (id: QuestionId, opts?: { readonly force?: boolean }) => void;
-  questionStatus?: ReadonlyMap<QuestionId, QuestionLoadState>;
+  ensureQuestion?: (id: QuestionId) => void;
+  unavailableQuestions?: ReadonlySet<QuestionId>;
   messageFocus?: MessageFocus;
   ticketId?: TicketId;
   onOpenTask?: (taskId: BackgroundTaskId) => void;
@@ -372,7 +371,7 @@ export const Transcript = memo(function Transcript({
       history.reveal();
       return;
     }
-    if (!found && selected && !questionStatus?.get(selected)?.error) return;
+    if (!found && selected && !unavailableQuestions?.has(selected)) return;
     if (!found) {
       if (target.offset === undefined) showError("Quoted source is unavailable");
       else if (storageKey) savePosition(storageKey);
@@ -500,10 +499,6 @@ export const Transcript = memo(function Transcript({
               reveal={jump?.key === item.key ? jump : undefined}
               match={matchKey === item.key ? match : undefined}
               flashing={flashingKey === item.key}
-              loadState={questionStatus?.get(item.item.id)}
-              onRetry={
-                ensureQuestion ? () => ensureQuestion(item.item.id, { force: true }) : undefined
-              }
             />
           );
         case "worked":
@@ -571,8 +566,6 @@ export const Transcript = memo(function Transcript({
       matchKey,
       match,
       flashingKey,
-      questionStatus,
-      ensureQuestion,
       conversationId,
       handleWorkedExpand,
       chat,

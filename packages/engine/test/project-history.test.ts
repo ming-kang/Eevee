@@ -5,8 +5,10 @@ import { withdrawRouterQuestion } from "@eevee/core";
 import {
   API_PREFIX,
   ApiErrorSchema,
+  MAX_QUESTION_BYTES,
   parseWithSchema,
   QuestionId,
+  type RouterQuestion,
   type TicketId,
 } from "@eevee/protocol";
 import { EngineError } from "../src/engine-error.ts";
@@ -86,13 +88,13 @@ test("ticket search reaches Tickets outside the snapshot and validates its query
   });
 });
 
-test("getQuestion returns full question preview and rejects unknown or malformed ids", async () => {
+test("getQuestion returns one question and rejects unknown or malformed ids", async () => {
   await withTestEngine(async ({ client, engine, dir, url }) => {
     const projectId = (await client.createProject({ workspaces: [dir], title: "Questions" }))
       .project.id;
     using lease = await engine.acquireProject(projectId);
     const { handle } = lease;
-    const preview = `diff --git a/app.ts b/app.ts\n+${"p".repeat(20_000)}`;
+    const preview = `diff --git a/app.ts b/app.ts\n+${"p".repeat(10_000)}`;
 
     const created = await handle.questions.create(
       {
@@ -110,15 +112,10 @@ test("getQuestion returns full question preview and rejects unknown or malformed
       BACKGROUND_CONTEXT,
     );
 
-    const state = await client.getProjectState(projectId);
-    const summary = state.questions.find((item) => item.id === created.id);
-    assert.ok(summary);
-    assert.equal(summary.partial, true);
-    assert.equal(summary.items[0]?.options, undefined);
+    assert.deepEqual((await client.getProjectState(projectId)).questions, [created]);
 
     const fetched = await client.getQuestion(projectId, created.id);
     assert.deepEqual(fetched.item, created);
-    assert.equal(fetched.item.partial, undefined);
     assert.equal(fetched.item.items[0]?.options?.[0]?.preview, preview);
 
     await assert.rejects(
@@ -176,35 +173,21 @@ test("project history rejects empty requests, unknown or duplicate keys, and inv
   });
 });
 
-test("live project events snapshot stays bounded under 4MiB with 52 large-preview questions while getQuestion preserves full previews", async () => {
+test("live snapshots carry every pending question in full, then only recent ones, within one frame", async () => {
   await withTestEngine(async ({ client, engine, dir }) => {
     const projectId = (await client.createProject({ workspaces: [dir], title: "LargeQuestions" }))
       .project.id;
     using lease = await engine.acquireProject(projectId);
     const { handle } = lease;
-    const previewBody = "x".repeat(82_000);
-    const questionIds: QuestionId[] = [];
-
-    for (let i = 1; i <= 52; i += 1) {
-      const created = await handle.questions.create(
-        {
-          items: [
-            {
-              question: `Large preview question ${i}`,
-              options: [
-                {
-                  label: "Inspect",
-                  description: `Option for ${i}`,
-                  preview: `${i}:${previewBody}`,
-                },
-              ],
-            },
-          ],
-        },
-        BACKGROUND_CONTEXT,
+    const preview = "x".repeat(MAX_QUESTION_BYTES - 200);
+    const created: RouterQuestion[] = [];
+    for (let i = 1; i <= 52; i += 1)
+      created.push(
+        await handle.questions.create(
+          { items: [{ question: `Question ${i}`, options: [{ label: "Inspect", preview }] }] },
+          BACKGROUND_CONTEXT,
+        ),
       );
-      questionIds.push(created.id);
-    }
 
     async function snapshot() {
       const abort = new AbortController();
@@ -214,25 +197,25 @@ test("live project events snapshot stays bounded under 4MiB with 52 large-previe
         assert.ok(!first.done && first.value.type === "snapshot");
         const { state } = first.value;
         assert.ok(Buffer.byteLength(JSON.stringify(state)) < MAX_FRAME_BYTES);
-        assert.ok(state.questions.every((item) => item.partial));
         return state;
       } finally {
         abort.abort();
         await stream.return(undefined);
       }
     }
-    assert.equal((await snapshot()).counts?.pendingQuestions, 52);
-    for (const id of questionIds) {
+    assert.deepEqual((await snapshot()).questions, created);
+    for (const { id } of created)
       await withdrawRouterQuestion(handle.harness, id, BACKGROUND_CONTEXT);
-    }
-    const first = await snapshot();
-    assert.equal(first.counts?.pendingQuestions, 0);
-    assert.ok(first.questions.length > 0 && first.questions.length < 52);
-    const firstId = questionIds[0];
-    assert.ok(firstId);
-    const firstDetail = await client.getQuestion(projectId, firstId);
-    assert.equal(firstDetail.item.status, "withdrawn");
-    assert.equal(firstDetail.item.partial, undefined);
-    assert.equal(firstDetail.item.items[0]?.options?.[0]?.preview, `1:${previewBody}`);
+    const { counts, questions } = await snapshot();
+    assert.equal(counts.pendingQuestions, 0);
+    assert.deepEqual(
+      questions.map(({ id }) => id),
+      created.slice(-32).map(({ id }) => id),
+    );
+    const [oldest] = created;
+    assert.ok(oldest);
+    const { item } = await client.getQuestion(projectId, oldest.id);
+    assert.equal(item.status, "withdrawn");
+    assert.deepEqual(item.items, oldest.items);
   });
 });

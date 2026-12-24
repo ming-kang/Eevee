@@ -13,7 +13,6 @@ import { deliveryItems, TICKET_STATE_LABELS, ticketState } from "./board.ts";
 import {
   boardListContent,
   boardTicketGroups,
-  outcomeHttpUrl,
   questionSubject,
   routerQuestions,
   ticketTodoProgress,
@@ -45,17 +44,8 @@ const working = (serial: number, title: string, activity: TicketActivity, update
   activity,
 });
 
-function accepted(serial: number, title: string, updatedAt: number, run = 1): TicketSummary {
-  return {
-    ...ticket(serial, title, "done", updatedAt),
-    acceptance: {
-      reportWorkers: [WorkerId.from(run)],
-      revision: 1,
-      specVersion: 1,
-      by: "router",
-      at: updatedAt,
-    },
-  };
+function accepted(serial: number, title: string, updatedAt: number): TicketSummary {
+  return { ...ticket(serial, title, "done", updatedAt), accepted: { at: updatedAt } };
 }
 
 function question(
@@ -206,53 +196,14 @@ test("board search finds the pending question shown on the ticket, not past deci
   assert.deepEqual(localTicketMatches([item], "chart", questions), []);
 });
 
-test("accepted tickets can show only a Router conclusion with no report Workers", () => {
-  const record = accepted(15, "Direct work", 20, 1);
-  assert.ok(record.acceptance);
-  const done = {
-    ...record,
-    acceptance: {
-      ...record.acceptance,
-      reportWorkers: [],
-      conclusion: "Router verified the change directly.",
-    },
-  };
-  assert.deepEqual(boardListContent(done, []).message, {
-    kind: "acceptance",
-    text: "Router verified the change directly.",
-  });
-});
-
-test("internal accepted tickets without conclusion or artifacts do not fall back to requirements or fake deliveries", () => {
+test("accepted tickets with nothing to show do not fall back to requirements or fake deliveries", () => {
   const internal = {
-    ...accepted(15, "env", 20, 1),
+    ...accepted(15, "env", 20),
     preview: "Check whether LaTeX compiles.",
   };
   const content = boardListContent(internal, []);
-  assert.deepEqual(content.message, { kind: "acceptance", text: undefined });
+  assert.deepEqual(content.message, { kind: "acceptance" });
   assert.deepEqual(content.actions, []);
-
-  const withArtifacts = {
-    ...accepted(16, "figs", 25, 2),
-    acceptance: {
-      reportWorkers: [WorkerId.from(2)],
-      revision: 1,
-      specVersion: 1,
-      by: "router" as const,
-      at: 25,
-      artifacts: [
-        { title: "Revised paper.pdf", path: "out/paper.pdf" },
-        { title: "Live preview", href: "https://example.com/live" },
-      ],
-    },
-    preview: "Original requirements.",
-  };
-  const artifactContent = boardListContent(withArtifacts, []);
-  assert.deepEqual(artifactContent.message, {
-    kind: "acceptance",
-    text: "Revised paper.pdf · Live preview",
-  });
-  assert.deepEqual(artifactContent.actions, [{ kind: "link", href: "https://example.com/live" }]);
 });
 
 test("delivery positions are one-based and scoped to a frozen acceptance revision", () => {
@@ -272,19 +223,11 @@ test("delivery positions are one-based and scoped to a frozen acceptance revisio
   assert.deepEqual([item.revision, item.item], [23, 2]);
 });
 
-test("board search matches across title, id, conclusion, artifacts and active worker progress", () => {
+test("board search matches across title, id, conclusion and active worker progress", () => {
   const first = {
-    ...accepted(14, "paper", 100, 1),
+    ...accepted(14, "paper", 100),
     title: "Paper check",
-    acceptance: {
-      reportWorkers: [WorkerId.from(1)],
-      revision: 1,
-      specVersion: 1,
-      by: "router" as const,
-      at: 100,
-      conclusion: "Fixed 7 layout issues",
-      artifacts: [{ title: "Figure 6", path: "figs/fig6.png" }],
-    },
+    accepted: { at: 100, text: "Fixed 7 layout issues" },
   };
   const second = {
     ...working(15, "env", "running", 200),
@@ -305,7 +248,7 @@ test("board search matches across title, id, conclusion, artifacts and active wo
     },
   ]);
   assert.deepEqual(
-    localTicketMatches([first, second], "fig6", []).map((item) => item.ticket.id),
+    localTicketMatches([first, second], "layout", []).map((item) => item.ticket.id),
     [TicketId.from(14)],
   );
   assert.deepEqual(
@@ -346,15 +289,8 @@ test("the latest pending question for the Ticket outranks progress and backgroun
 
 test("accepted work leads with its conclusion and offers the link in it", () => {
   const delivered = {
-    ...accepted(18, "done", 20, 7),
-    acceptance: {
-      reportWorkers: [WorkerId.from(7), WorkerId.from(3)],
-      conclusion: "Use **SQLite**. [Open demo](https://example.com/demo).",
-      revision: 2,
-      specVersion: 1,
-      by: "router" as const,
-      at: 20,
-    },
+    ...accepted(18, "done", 20),
+    accepted: { at: 20, text: "Use SQLite. Open demo.", href: "https://example.com/demo" },
     preview: "Original assignment",
   };
   const content = boardListContent(delivered, []);
@@ -442,15 +378,6 @@ test("running work shows a Worker title, progress, other Workers, background tas
     { kind: "tasks" },
     { kind: "link", href: "https://example.com/preview" },
   ]);
-});
-
-test("outcome links allow only explicit HTTP URLs and remove Markdown punctuation", () => {
-  assert.equal(outcomeHttpUrl("javascript:alert(1)"), undefined);
-  assert.equal(outcomeHttpUrl("file:///tmp/result.html"), undefined);
-  assert.equal(outcomeHttpUrl("not a URL"), undefined);
-  assert.equal(outcomeHttpUrl("[Preview](https://example.com/demo)."), "https://example.com/demo");
-  assert.equal(outcomeHttpUrl("See <http://localhost:3000>."), "http://localhost:3000/");
-  assert.equal(outcomeHttpUrl("https://example.com/ready，然后继续"), "https://example.com/ready");
 });
 
 test("to-do progress counts completed items without changing the snapshot", () => {

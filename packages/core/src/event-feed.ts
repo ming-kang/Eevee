@@ -20,6 +20,7 @@ import {
   type ProjectId,
   type ProjectState,
   type RouterQuestion,
+  summarizeTicket,
   TicketId,
 } from "@eevee/protocol";
 import {
@@ -33,15 +34,7 @@ import {
   WorkQueueDoc,
 } from "./docs.ts";
 import { TicketEventsDoc } from "./events.ts";
-import {
-  boardCounts,
-  boardWindow,
-  boundProjectView,
-  fitProjectView,
-  loadProjectRows,
-  questionRow,
-  ticketRow,
-} from "./project-history.ts";
+import { boardCounts, boardWindow, boundProjectView, loadProjectRows } from "./project-history.ts";
 import { durablePass, type SerialPass } from "./serial-pass.ts";
 import { readRouterSummary, routerSummary, textSnippet } from "./views.ts";
 
@@ -133,7 +126,7 @@ export class ProjectEventFeed {
   }
 
   snapshot(): ProjectState {
-    return structuredClone(fitProjectView(this.#state));
+    return structuredClone(this.#state);
   }
 
   subscribe(listener: ProjectEventListener): () => void {
@@ -193,7 +186,7 @@ export class ProjectEventFeed {
       }
       if (kind === TicketDoc.definition.kind) {
         const { ticket } = change.value as { ticket?: StoredTicket };
-        if (ticket) patch.tickets.push(ticketRow(ticket));
+        if (ticket) patch.tickets.push(summarizeTicket(ticket));
       } else if (kind === TicketIndexDoc.definition.kind) {
         const board = change.value as TicketIndexState;
         this.#window = boardWindow(board);
@@ -206,7 +199,7 @@ export class ProjectEventFeed {
       } else if (kind === WorkQueueDoc.definition.kind) {
         counts.runningTickets = (change.value as { ticketIds: TicketId[] }).ticketIds.length;
       } else if (kind === RouterQuestionDoc.definition.kind) {
-        patch.questions.push(questionRow(change.value as RouterQuestion));
+        patch.questions.push(change.value as RouterQuestion);
       } else if (kind === TicketEventsDoc.definition.kind && key && TicketId.is(key)) {
         patch.timelines.push(key);
       } else if (change.conversationId === ROOT_CONVERSATION_ID) {

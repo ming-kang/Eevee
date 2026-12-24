@@ -8,6 +8,7 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   type AnswerQuestionRequest,
+  MAX_QUESTION_BYTES,
   type QuestionAnsweredNoticeData,
   QuestionId,
   type QuestionItem,
@@ -139,6 +140,11 @@ export async function createRouterQuestion(
       throw new ProjectError("invalid_request", "recommended must match an option label exactly.");
     return { ...cloneQuestionItem(item), question };
   });
+  if (Buffer.byteLength(JSON.stringify(items)) > MAX_QUESTION_BYTES)
+    throw new ProjectError(
+      "invalid_request",
+      `Keep the questions within ${MAX_QUESTION_BYTES / 1024} KB in total, previews included. Put longer material in a file and link it.`,
+    );
 
   return host.commit(async (tx) => {
     const ticket =

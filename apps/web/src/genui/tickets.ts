@@ -62,7 +62,7 @@ const ready = (ticket: TicketSummary, waitingForUser: boolean): TicketView => ({
     status,
     progress: progress ?? "",
   })),
-  conclusion: ticket.acceptance?.conclusion ?? "",
+  conclusion: ticket.accepted?.text ?? "",
 });
 
 const views = new WeakMap<TicketSummary, Map<boolean, TicketView>>();
@@ -71,7 +71,6 @@ export function ticketView(source: TicketSource, id: string): TicketView {
   if (!TicketId.is(id)) return absent(id, "missing");
   const ticket = source.tickets.get(id);
   if (!ticket) return absent(id, source.gone(id) ? "missing" : "loading");
-  if (ticket.partial) return absent(id, "loading");
   const waiting = source.waitingTickets?.has(id) ?? false;
   const cached = views.get(ticket) ?? new Map<boolean, TicketView>();
   views.set(ticket, cached);

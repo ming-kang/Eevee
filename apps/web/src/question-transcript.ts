@@ -73,15 +73,12 @@ export function referencedQuestionIds(
   return [...ids];
 }
 
-export function questionsNeedingDetails(
+export function unloadedQuestions(
   rows: readonly TranscriptItem[],
   questions: QuestionIndex,
   selectedId?: QuestionId,
 ): QuestionId[] {
-  return referencedQuestionIds(rows, selectedId).filter((id) => {
-    const existing = questions.get(id);
-    return existing === undefined || existing.partial === true;
-  });
+  return referencedQuestionIds(rows, selectedId).filter((id) => !questions.has(id));
 }
 
 function workSlice(row: Worked, start: number, end: number): TranscriptItem[] {

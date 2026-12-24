@@ -568,8 +568,8 @@ export function BoardDetail(props: BoardDetailProps) {
   const todos = ticketTodoProgress(summary);
   const nextTodo = summary.todos.find(({ done }) => !done) ?? summary.todos[0];
   const took =
-    summary.acceptance && ticket?.workers.length
-      ? summary.acceptance.at - Math.min(...ticket.workers.map(({ startedAt }) => startedAt))
+    summary.accepted && ticket?.workers.length
+      ? summary.accepted.at - Math.min(...ticket.workers.map(({ startedAt }) => startedAt))
       : undefined;
   const reported = ticket?.workers.find((worker) => worker.id === resultFocus?.workerId);
   const heading = delivery

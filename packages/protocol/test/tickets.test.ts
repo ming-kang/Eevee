@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { compile, type Schema } from "@earendil-works/pi-schema";
 import {
   applyProjectChange,
+  firstHttpUrl,
   PROGRESS_CHARS,
   type ProjectChange,
   ProjectId,
@@ -12,6 +13,7 @@ import {
   StopTicketRequestSchema,
   summarizeTicket,
   type Ticket,
+  type TicketAcceptance,
   TicketContentSchema,
   TicketEventSchema,
   TicketId,
@@ -346,4 +348,48 @@ test("commit patches replace authoritative summaries without interpreting timeli
     removedTicketIds: [row.id],
   });
   assert.deepEqual(deleted.tickets, []);
+});
+
+test("a finished Ticket's row says what was delivered and links to it, within a fixed size", () => {
+  const row = (acceptance: Partial<TicketAcceptance>, status: Ticket["status"] = "done") => {
+    const record: TicketAcceptance = {
+      reportWorkers: [],
+      revision: 2,
+      specVersion: 1,
+      by: "router",
+      at: 20,
+      ...acceptance,
+    };
+    const summary = summarizeTicket(ticket({ status, acceptances: [record] }));
+    ok(TicketSummarySchema, summary);
+    return summary.accepted;
+  };
+  const artifacts = [
+    { title: "Revised paper.pdf", path: "out/paper.pdf" },
+    { title: "Live preview", href: "https://example.com/live" },
+  ];
+  const conclusion = "Use **SQLite**. [Open demo](https://example.com/demo).";
+  assert.deepEqual(row({}), { at: 20 });
+  assert.deepEqual(row({ conclusion, artifacts }), {
+    at: 20,
+    text: "Use SQLite. Open demo.",
+    href: "https://example.com/demo",
+  });
+  assert.deepEqual(row({ artifacts }), {
+    at: 20,
+    text: "Revised paper.pdf · Live preview",
+    href: "https://example.com/live",
+  });
+  const many = Array.from({ length: 50 }, () => ({ title: "t".repeat(160) }));
+  assert.equal(row({ artifacts: many })?.text?.length, 500);
+  assert.equal(row({ conclusion }, "open"), undefined);
+});
+
+test("only explicit HTTP addresses become links, without the Markdown around them", () => {
+  assert.equal(firstHttpUrl("javascript:alert(1)"), undefined);
+  assert.equal(firstHttpUrl("file:///tmp/result.html"), undefined);
+  assert.equal(firstHttpUrl("not a URL"), undefined);
+  assert.equal(firstHttpUrl("[Preview](https://example.com/demo)."), "https://example.com/demo");
+  assert.equal(firstHttpUrl("See <http://localhost:3000>."), "http://localhost:3000/");
+  assert.equal(firstHttpUrl("https://example.com/ready，然后继续"), "https://example.com/ready");
 });

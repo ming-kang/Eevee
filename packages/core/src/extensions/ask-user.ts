@@ -27,7 +27,8 @@ const ticketId = opt({
 const questions = arr(QuestionItemSchema, {
   minItems: 1,
   maxItems: 6,
-  description: "One or more questions, each with optional labelled options.",
+  description:
+    "One or more questions, each with optional labelled options. Up to 16 KB in total, previews included.",
 });
 const inputSchema = obj({ ticketId, questions });
 

@@ -749,78 +749,31 @@ test("project history merging never overwrites live patches, never resurrects de
   );
 });
 
-test("fetched questions upgrade partial summaries, reject stale resolutions, and preserve full details on no-op partial patches", () => {
-  const partialPending: RouterQuestion = {
+test("a fetched older question joins the list without replacing a newer row", () => {
+  const pending: RouterQuestion = {
     id: QuestionId.from(1),
-    partial: true,
     status: "pending",
     items: [{ question: "Ship it?" }],
     createdAt: 100,
     updatedAt: 100,
   };
-  const fullPending: RouterQuestion = {
-    id: QuestionId.from(1),
-    status: "pending",
-    items: [
-      { question: "Ship it?", options: [{ label: "Yes" }, { label: "No" }] },
-      { question: "Any notes?" },
-    ],
-    createdAt: 100,
-    updatedAt: 100,
-  };
-  const partialAnswered: RouterQuestion = {
-    id: QuestionId.from(1),
-    partial: true,
+  const answered: RouterQuestion = {
+    ...pending,
     status: "answered",
-    items: [{ question: "Ship it?" }],
-    createdAt: 100,
+    answers: ["Yes"],
     updatedAt: 200,
   };
-  const fullAnswered: RouterQuestion = {
-    ...fullPending,
-    status: "answered",
-    answers: ["Yes", "Ready"],
-    updatedAt: 200,
-  };
-  const oldWithdrawn: RouterQuestion = {
-    id: QuestionId.from(2),
-    status: "withdrawn",
-    items: [{ question: "Older question?" }],
-    createdAt: 10,
-    updatedAt: 20,
-  };
-
-  let model = foldProjectHistoryFrame(EMPTY_PROJECT_HISTORY_STATE, {
+  const start = foldProjectHistoryFrame(EMPTY_PROJECT_HISTORY_STATE, {
     type: "snapshot",
     seq: 4,
-    state: { ...base, questions: [partialPending] },
+    state: base,
   }).current;
-
-  model = mergeFetchedQuestion(model, fullPending);
-  assert.deepEqual(model.state?.questions[0], fullPending);
-
-  model = foldProjectHistoryFrame(model, {
+  assert.deepEqual(mergeFetchedQuestion(start, pending).state?.questions, [pending]);
+  const changed = foldProjectHistoryFrame(start, {
     type: "change",
-    change: emptyChange(4, 5, { questions: [partialPending] }),
+    change: emptyChange(4, 5, { questions: [answered] }),
   }).current;
-  assert.deepEqual(model.state?.questions[0], fullPending);
-
-  model = foldProjectHistoryFrame(model, {
-    type: "change",
-    change: emptyChange(5, 6, { questions: [partialAnswered] }),
-  }).current;
-  assert.deepEqual(model.state?.questions[0], partialAnswered);
-
-  assert.equal(mergeFetchedQuestion(model, fullPending), model);
-
-  model = mergeFetchedQuestion(model, fullAnswered);
-  assert.deepEqual(model.state?.questions[0], fullAnswered);
-
-  model = mergeFetchedQuestion(model, oldWithdrawn);
-  assert.deepEqual(
-    model.state?.questions.map((item) => item.id),
-    [QuestionId.from(1), QuestionId.from(2)],
-  );
+  assert.equal(mergeFetchedQuestion(changed, pending), changed);
 });
 
 test("a link to a folder opens the folder, and a heading survives resolving the file", async () => {

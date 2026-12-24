@@ -143,7 +143,7 @@ export function Ticket({ href }: GenuiProps<"Ticket">) {
       ? ref.ticketId
       : undefined;
   const ticket = id && env?.tickets.get(id);
-  const wanted = !ticket || ticket.partial ? id : undefined;
+  const wanted = ticket ? undefined : id;
   const ensureTicket = env?.ensureTicket;
   useEffect(() => {
     if (wanted) void ensureTicket?.(wanted).then(refresh);

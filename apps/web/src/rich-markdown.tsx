@@ -1,12 +1,11 @@
-import {
-  type EeveeMessageRef,
-  type ProjectId,
-  type ProjectSummary,
-  plainText,
-  type ResolveProjectFileQuery,
-  type ResolveProjectFileResponse,
-  type TicketId,
-  type TicketSummary,
+import type {
+  EeveeMessageRef,
+  ProjectId,
+  ProjectSummary,
+  ResolveProjectFileQuery,
+  ResolveProjectFileResponse,
+  TicketId,
+  TicketSummary,
 } from "@eevee/protocol";
 import {
   ArrowUpRight,
@@ -114,14 +113,7 @@ function ticketCardSubtitle(ticket: TicketSummary | undefined): string | undefin
   if (!ticket) return undefined;
   if (ticket.blockedReason) return ticket.blockedReason;
   if (ticket.workerProgress) return workerProgressSummary(ticket.workerProgress);
-  if (ticket.status === "done" && ticket.acceptance) {
-    const conclusion = plainText(ticket.acceptance.conclusion ?? "");
-    if (conclusion) return conclusion;
-    if (ticket.acceptance.artifacts?.length) {
-      return ticket.acceptance.artifacts.map((item) => item.title).join(" · ");
-    }
-  }
-  return undefined;
+  return ticket.accepted?.text;
 }
 
 function TicketRefCard({

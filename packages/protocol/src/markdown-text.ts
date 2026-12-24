@@ -24,3 +24,44 @@ export function plainText(markdown: string) {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+const HTTP_URL = /https?:\/\/[^\s<>"'`“”‘’，。；：！？、]+/giu;
+const TRAILING_PUNCTUATION = /[.,;:!?，。；：！？、]$/u;
+
+function trimUrlCandidate(candidate: string): string {
+  let result = candidate;
+  while (TRAILING_PUNCTUATION.test(result)) result = result.slice(0, -1);
+  for (const [open, close] of [
+    ["(", ")"],
+    ["[", "]"],
+    ["{", "}"],
+  ] as const) {
+    const opens = result.split(open).length;
+    let closes = result.split(close).length;
+    while (result.endsWith(close) && closes > opens) {
+      result = result.slice(0, -1);
+      closes--;
+    }
+  }
+  return result;
+}
+
+export function firstHttpUrl(source: string | undefined): string | undefined {
+  if (!source) return undefined;
+  for (const match of source.matchAll(HTTP_URL)) {
+    const candidate = trimUrlCandidate(match[0]);
+    if (
+      candidate.split("").some((character) => {
+        const code = character.charCodeAt(0);
+        return code <= 31 || code === 127;
+      })
+    ) {
+      continue;
+    }
+    try {
+      const url = new URL(candidate);
+      if (url.protocol === "http:" || url.protocol === "https:") return url.href;
+    } catch {}
+  }
+  return undefined;
+}

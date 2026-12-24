@@ -12,6 +12,7 @@ import {
   reportSpecLabel,
   type Ticket,
   TicketId,
+  TicketTitleSchema,
   TicketTodoInputSchema,
   validateWithSchema,
   WorkerId,
@@ -25,7 +26,7 @@ const ticketId = {
   ...TicketId.schema,
   description: "Ticket ID, e.g. t-1.",
 };
-const title = str({ minLength: 1, description: "create, edit or reopen: short Ticket title." });
+const title = { ...TicketTitleSchema, description: "create, edit or reopen: short Ticket title." };
 const edits = {
   body: opt(
     str({
@@ -36,7 +37,7 @@ const edits = {
   todos: opt(
     arr(TicketTodoInputSchema, {
       description:
-        "create: checklist items with text. edit or reopen: only the items to change; text alone adds one, id with done or text updates one, id with remove deletes one.",
+        "create: up to 50 short checklist items with text. edit or reopen: only the items to change; text alone adds one, id with done or text updates one, id with remove deletes one.",
     }),
   ),
   profile: opt(

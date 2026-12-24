@@ -30,11 +30,6 @@ export type ProjectHistoryLoader = {
   readonly loadMore: () => Promise<boolean>;
 };
 
-export type QuestionLoadState = {
-  readonly loading: boolean;
-  readonly error?: Problem;
-};
-
 type ProjectFeed = {
   readonly state: ProjectState | undefined;
   readonly error: Problem | undefined;
@@ -42,16 +37,13 @@ type ProjectFeed = {
   readonly subscribe: Subscribe;
   readonly ticketsHistory: ProjectHistoryLoader;
   readonly ensureTicket: (ticketId: TicketId) => Promise<TicketSummary | undefined>;
-  readonly ensureQuestion: (
-    questionId: QuestionId,
-    opts?: { readonly force?: boolean },
-  ) => Promise<void>;
-  readonly questionStatus: ReadonlyMap<QuestionId, QuestionLoadState>;
+  readonly ensureQuestion: (questionId: QuestionId) => Promise<void>;
+  readonly unavailableQuestions: ReadonlySet<QuestionId>;
   readonly isTicketGone: (ticketId: TicketId) => boolean;
 };
 
-const IDLE: QuestionLoadState = { loading: false };
-const EMPTY_QUESTION_STATUS: ReadonlyMap<QuestionId, QuestionLoadState> = new Map();
+const IDLE: Pick<ProjectHistoryLoader, "loading" | "error"> = { loading: false };
+const NO_QUESTIONS: ReadonlySet<QuestionId> = new Set();
 
 const ProjectSignals = createContext<Subscribe>(() => () => {});
 export const ProjectSignalsProvider = ProjectSignals.Provider;
@@ -69,7 +61,7 @@ function projectReads() {
     loadingHistory: false,
     tickets: new Map<TicketId, Promise<TicketSummary | undefined>>(),
     missing: new Set<TicketId>(),
-    questions: new Map<QuestionId, string>(),
+    questions: new Set<QuestionId>(),
   };
 }
 
@@ -78,8 +70,7 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
   const [error, setError] = useState<Problem>();
   const [removed, setRemoved] = useState(false);
   const [historyStatus, setHistoryStatus] = useState(IDLE);
-  const [questionStatus, setQuestionStatus] =
-    useState<ReadonlyMap<QuestionId, QuestionLoadState>>(EMPTY_QUESTION_STATUS);
+  const [unavailableQuestions, setUnavailableQuestions] = useState(NO_QUESTIONS);
 
   const listeners = useRef(new Set<SignalListener>());
   const removedCallback = useRef(onRemoved);
@@ -102,7 +93,7 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
     reads.current?.controller.abort();
     reads.current = projectReads();
     setHistoryStatus(IDLE);
-    setQuestionStatus(EMPTY_QUESTION_STATUS);
+    setUnavailableQuestions(NO_QUESTIONS);
   }, []);
 
   useEffect(() => {
@@ -194,7 +185,7 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
       const { state, deletedTicketIds } = modelRef.current;
       if (!session || !state || deletedTicketIds.has(id)) return;
       const existing = state.tickets.find((t) => t.id === id);
-      if (existing && !existing.partial) return existing;
+      if (existing) return existing;
       if (session.missing.has(id)) return;
       const pending = session.tickets.get(id);
       if (pending) return pending;
@@ -219,33 +210,18 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
   );
 
   const ensureQuestion = useCallback(
-    async (id: QuestionId, opts?: { readonly force?: boolean }) => {
+    async (id: QuestionId) => {
       const session = reads.current;
       const { state } = modelRef.current;
-      if (!session || !state) return;
-      const existing = state.questions.find((q) => q.id === id);
-      if (existing && !existing.partial) return;
-      const version = existing ? `${existing.status}:${existing.updatedAt}` : "missing";
-      if (!opts?.force && session.questions.get(id) === version) return;
-      session.questions.set(id, version);
+      if (!session || !state || session.questions.has(id)) return;
+      if (state.questions.some((question) => question.id === id)) return;
+      session.questions.add(id);
       const { signal } = session.controller;
-      setQuestionStatus((prev) => new Map(prev).set(id, { loading: true }));
-      let failure: Problem | undefined;
       try {
         const { item } = await api.getQuestion(projectId, id, signal);
-        if (!signal.aborted && session.questions.get(id) === version)
-          update(mergeFetchedQuestion(modelRef.current, item));
-      } catch (error) {
-        failure = toProblem(error);
-      } finally {
-        if (!signal.aborted && session.questions.get(id) === version) {
-          setQuestionStatus((prev) => {
-            const next = new Map(prev);
-            if (failure) next.set(id, { loading: false, error: failure });
-            else next.delete(id);
-            return next;
-          });
-        }
+        if (!signal.aborted) update(mergeFetchedQuestion(modelRef.current, item));
+      } catch {
+        if (!signal.aborted) setUnavailableQuestions((ids) => new Set(ids).add(id));
       }
     },
     [projectId, update],
@@ -266,7 +242,7 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
     ticketsHistory,
     ensureTicket,
     ensureQuestion,
-    questionStatus,
+    unavailableQuestions,
     isTicketGone,
   };
 }

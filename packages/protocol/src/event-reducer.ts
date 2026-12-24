@@ -1,4 +1,5 @@
-import { plainText } from "./markdown-text.ts";
+import { firstHttpUrl, plainText } from "./markdown-text.ts";
+import type { RunFailureSummary } from "./schemas/common.ts";
 import {
   PROGRESS_CHARS,
   TICKET_PREVIEW_CHARS,
@@ -12,6 +13,7 @@ import {
   hasActiveRun,
   repliedWorkers,
   type Ticket,
+  type TicketAcceptance,
   type TicketActivity,
   type TicketWorker,
   ticketActivity,
@@ -22,6 +24,8 @@ export const FAILED_TASK_STATUSES: ReadonlySet<string> = new Set([
   "timed_out",
   "interrupted",
 ]);
+
+const SUMMARY_TEXT_CHARS = 500;
 
 export function clipText(text: string, limit: number): string {
   return text.length > limit ? text.slice(0, limit) : text;
@@ -57,6 +61,20 @@ function lastWorker(ticket: Ticket, activity: TicketActivity | undefined) {
   return replied.findLast((worker) => worker.status === "replied") ?? replied.at(-1);
 }
 
+function clipFailure({ reason, detail }: RunFailureSummary): RunFailureSummary {
+  return {
+    reason: clipText(reason, SUMMARY_TEXT_CHARS),
+    ...(detail && { detail: clipText(detail, SUMMARY_TEXT_CHARS) }),
+  };
+}
+
+function summarizeAcceptance({ at, conclusion = "", artifacts = [] }: TicketAcceptance) {
+  const titles = artifacts.map(({ title }) => title).join(" · ");
+  const text = plainText(conclusion) || clipText(titles, SUMMARY_TEXT_CHARS);
+  const href = firstHttpUrl(conclusion) ?? artifacts.find((item) => item.href)?.href;
+  return { at, ...(text && { text }), ...(href && { href }) };
+}
+
 export function summarizeTicket(ticket: Ticket): TicketSummary {
   const preview = ticketPreview(ticket.body);
   const workerProgress = summarizeWorkerProgress(ticket.workers);
@@ -72,7 +90,7 @@ export function summarizeTicket(ticket: Ticket): TicketSummary {
     ...(ticket.blockedReason && { blockedReason: ticket.blockedReason }),
     ...(ticket.aside && { aside: ticket.aside }),
     ...(activity && { activity }),
-    ...(acceptance && { acceptance }),
+    ...(acceptance && { accepted: summarizeAcceptance(acceptance) }),
     ...(ticket.profile === undefined ? {} : { profile: ticket.profile }),
     ...(workerProgress.length && { workerProgress }),
     ...(preview === undefined ? {} : { preview }),
@@ -81,7 +99,7 @@ export function summarizeTicket(ticket: Ticket): TicketSummary {
       lastWorker: {
         workerId: last.id,
         title: last.title,
-        ...(last.failure && { failure: { ...last.failure } }),
+        ...(last.failure && { failure: clipFailure(last.failure) }),
         ...(text && { text }),
       },
     }),

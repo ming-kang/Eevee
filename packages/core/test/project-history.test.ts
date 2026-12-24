@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { type ProjectChange, QuestionId } from "@eevee/protocol";
+import {
+  MAX_QUESTION_BYTES,
+  MAX_TODOS,
+  type ProjectChange,
+  QuestionId,
+  TICKET_TITLE_CHARS,
+  TODO_CHARS,
+} from "@eevee/protocol";
 import { withdrawRouterQuestion } from "../src/question-ops.ts";
 import { deriveProjectActivitySummary } from "../src/views.ts";
 import {
@@ -58,46 +65,25 @@ test("recent closed rows page backwards while open work and pending questions st
   assert.equal((await history(after.history)).tickets.length, 32);
 });
 
-test("hundreds of open Tickets all stay in the snapshot, with the largest summaries cut to fit", async (t) => {
-  const f = await openTestProject();
-  t.after(() => f.close());
-  const p = f.project;
-  const text = "长".repeat(400);
-  for (let i = 0; i < 600; i++) {
-    const large = i % 2 === 0;
-    await routerCreateTicket(p, {
-      title: `Open ${i}`,
-      body: large ? text : "Short",
-      ...(large && { todos: Array.from({ length: 10 }, () => ({ text })) }),
-    });
-  }
-  const live = await p.snapshot();
-  const cold = await (await f.restart()).snapshot();
-  for (const state of [live, cold]) {
-    assert.equal(state.tickets.length, 600);
-    assert.equal(state.counts.openTickets, 600);
-    assert.ok(Buffer.byteLength(JSON.stringify(state)) <= 2 * 1024 * 1024);
-    const cut = state.tickets.filter((row) => row.partial);
-    assert.ok(cut.length > 0 && cut.length < 300);
-    assert.ok(cut.every((row) => row.title && row.preview && row.status === "open"));
-  }
-});
-
-test("large Ticket and question rows stay small on both snapshot and change paths without truncating detail", async (t) => {
+test("Ticket and question rows carry everything they show and stay small enough to send", async (t) => {
   const f = await openTestProject();
   t.after(() => f.close());
   const p = f.project;
   const changes: ProjectChange[] = [];
   p.subscribeEvents({ change: (patch) => changes.push(patch) });
-  const body = "a".repeat(50000);
-  const ticket = await routerCreateTicket(p, { title: "Large", todos: [{ text: body }] });
-  const q = await p.questions.create({
-    items: [{ question: "Pick?", options: [{ label: "A", preview: body }] }],
+  const title = "长".repeat(TICKET_TITLE_CHARS);
+  const todos = Array.from({ length: MAX_TODOS }, () => ({ text: "长".repeat(TODO_CHARS) }));
+  const ticket = await routerCreateTicket(p, { title, body: "长".repeat(50_000), todos });
+  const preview = "p".repeat(MAX_QUESTION_BYTES - 200);
+  const question = await p.questions.create({
+    items: [{ question: "Pick?", options: [{ label: "A", preview }] }],
   });
   const state = await p.snapshot();
-  assert.equal(state.tickets[0]?.partial, true);
-  assert.equal(state.questions[0]?.partial, true);
-  assert.ok(Buffer.byteLength(JSON.stringify(changes)) < 4096);
+  const [row] = state.tickets;
+  assert.equal(row?.title, title);
+  assert.deepEqual(row.todos, ticket.todos);
+  assert.deepEqual(state.questions, [question]);
+  assert.ok(Buffer.byteLength(JSON.stringify(row)) < 64 * 1024);
   assert.deepEqual(
     changes.flatMap((change) => change.tickets),
     state.tickets,
@@ -106,6 +92,36 @@ test("large Ticket and question rows stay small on both snapshot and change path
     changes.flatMap((change) => change.questions),
     state.questions,
   );
-  assert.equal((await p.tickets.get(ticket.id)).todos[0]?.text, body);
-  assert.equal((await p.questions.get(q.id)).items[0]?.options?.[0]?.preview, body);
+});
+
+test("overlong titles, to-dos and questions are refused before anything is saved", async (t) => {
+  const f = await openTestProject();
+  t.after(() => f.close());
+  const p = f.project;
+  const todos = Array.from({ length: MAX_TODOS }, (_, i) => ({ text: `Check ${i}` }));
+  const { id, revision } = await routerCreateTicket(p, { title: "Full", todos });
+  const refused = { code: "invalid_request" };
+  const long = "x".repeat(TICKET_TITLE_CHARS + 1);
+  await assert.rejects(routerCreateTicket(p, { title: long }), refused);
+  await assert.rejects(routerUpdateTicket(p, id, { title: long }), refused);
+  const wordy = { text: "x".repeat(TODO_CHARS + 1) };
+  await assert.rejects(routerCreateTicket(p, { title: "Wordy", todos: [wordy] }), refused);
+  await assert.rejects(routerUpdateTicket(p, id, { todos: [{ text: "One more" }] }), refused);
+  await assert.rejects(
+    p.questions.create({
+      items: [
+        {
+          question: "Pick?",
+          options: [{ label: "A", preview: "长".repeat(MAX_QUESTION_BYTES / 3) }],
+        },
+      ],
+    }),
+    refused,
+  );
+  const state = await p.snapshot();
+  assert.deepEqual(
+    state.tickets.map((row) => [row.id, row.revision]),
+    [[id, revision]],
+  );
+  assert.deepEqual(state.questions, []);
 });

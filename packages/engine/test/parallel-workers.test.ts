@@ -390,11 +390,11 @@ test("Router acceptance adopts chosen Worker reports, reaches live events and ke
   assert.deepEqual(firstAcceptance.reportWorkers, [a.workerId]);
   assert.equal(firstAcceptance.conclusion, "pass");
   const summary = async () => (await p.client.getProjectState(p.projectId)).tickets[0];
-  assert.deepEqual((await summary())?.acceptance, firstAcceptance);
+  assert.deepEqual((await summary())?.accepted, { at: firstAcceptance.at, text: "pass" });
   await p.checkProjection();
   const draft = await p.update({ status: "open" });
   assert.equal(draft.workers.length, 2);
-  assert.equal((await summary())?.acceptance, undefined);
+  assert.equal((await summary())?.accepted, undefined);
   await p.checkProjection();
   const c = await p.dispatch("C");
   await waitFor(() => p.entered.has("C"), "reopened Worker active");
@@ -415,7 +415,7 @@ test("Router acceptance adopts chosen Worker reports, reaches live events and ke
   assert.ok(secondAcceptance);
   assert.ok(secondAcceptance.revision > firstAcceptance.revision);
   assert.deepEqual(secondAcceptance.reportWorkers, [c.workerId]);
-  assert.deepEqual((await summary())?.acceptance, secondAcceptance);
+  assert.deepEqual((await summary())?.accepted, { at: secondAcceptance.at, text: "pass" });
   await p.checkProjection();
   assert.deepEqual((await p.ticket()).acceptances, [firstAcceptance, secondAcceptance]);
 });

@@ -10,9 +10,9 @@ import {
   missingQuestion,
   questionReminders,
   questionRows,
-  questionsNeedingDetails,
   referencedQuestionIds,
   ticketsWaitingForUser,
+  unloadedQuestions,
 } from "./question-transcript.ts";
 import {
   reduceSettledTranscript,
@@ -292,7 +292,7 @@ test("missingQuestion does not hoist an older question while earlier history can
   assert.equal(missingQuestion(records, new Set(), question.id, false)?.item, question);
 });
 
-test("questionsNeedingDetails identifies missing transcript questions, partial questions, and focused IDs", () => {
+test("unloadedQuestions lists transcript questions and focused IDs that are not loaded", () => {
   const second = { ...question, id: QuestionId.from(2) };
   const third = { ...question, id: QuestionId.from(3) };
   const rows = reduceTranscript([
@@ -325,14 +325,7 @@ test("questionsNeedingDetails identifies missing transcript questions, partial q
     QuestionId.from(4),
   ]);
 
-  const partialPending: RouterQuestion = { ...question, partial: true };
-  const partialAnswered: RouterQuestion = {
-    ...second,
-    status: "answered",
-    partial: true,
-    answers: undefined,
-  };
-  const fullNotice: RouterQuestion = {
+  const notice: RouterQuestion = {
     id: QuestionId.from(4),
     status: "answered",
     items: [{ question: "Old?" }],
@@ -341,22 +334,13 @@ test("questionsNeedingDetails identifies missing transcript questions, partial q
     updatedAt: 2,
   };
 
+  assert.deepEqual(unloadedQuestions(rows, index(notice), QuestionId.from(5)), [
+    QuestionId.from(5),
+    QuestionId.from(1),
+    QuestionId.from(2),
+  ]);
   assert.deepEqual(
-    questionsNeedingDetails(
-      rows,
-      index(partialPending, partialAnswered, fullNotice),
-      QuestionId.from(5),
-    ),
-    [QuestionId.from(5), QuestionId.from(1), QuestionId.from(2)],
-  );
-  assert.deepEqual(
-    questionsNeedingDetails(rows, index(question, second, fullNotice), QuestionId.from(1)),
+    unloadedQuestions(rows, index(question, second, notice), QuestionId.from(1)),
     [],
   );
-
-  const partialAnchored = questionRows(reduceTranscript([ask]), index(partialPending));
-  const rendered = partialAnchored.rows[1];
-  assert.ok(rendered?.kind === "question");
-  assert.equal(rendered.item.partial, true);
-  assert.equal(rendered.key, "question:q-1");
 });
