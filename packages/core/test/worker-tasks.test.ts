@@ -231,14 +231,14 @@ test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, 
     assert.deepEqual(
       events.flatMap((event) =>
         event.type === "task.started" || event.type === "task.ended"
-          ? [[event.type, event.workerId, event.dispatchNo]]
+          ? [[event.type, event.workerId]]
           : [],
       ),
       [
-        ["task.started", a.workerId, 1],
-        ["task.started", b.workerId, 2],
-        ["task.ended", a.workerId, 1],
-        ["task.ended", b.workerId, 2],
+        ["task.started", a.workerId],
+        ["task.started", b.workerId],
+        ["task.ended", a.workerId],
+        ["task.ended", b.workerId],
       ],
     );
   } finally {

@@ -180,8 +180,7 @@ test("the Router saves replies verbatim and edits a saved report's description, 
   );
   const described = describedEvents.at(-1);
   assert.equal(described?.type, "report.described");
-  assert.equal(described?.dispatchNo, focus.dispatchNo);
-  assert.equal(described?.rev, updated.revision);
+  assert.equal(described?.workerId, focus.workerId);
   assert.equal(described?.at, updated.updatedAt);
   if (described?.type === "report.described")
     assert.deepEqual(described.data, { description: "Verified in Edge", saved: false });

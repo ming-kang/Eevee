@@ -6,7 +6,6 @@ import {
   type WorkerReplyNoticeData,
 } from "@eevee/protocol";
 import { type StoredTicket, TicketDoc, WorkQueueDoc } from "./docs.ts";
-import { appendEvents } from "./events.ts";
 import { admitNotice, workerReplyNotice } from "./notice.ts";
 import { RouterOutboxDoc } from "./router-outbox.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
@@ -92,14 +91,12 @@ export class RouterFeed extends DocumentPass {
       if (head === undefined) return;
       doc.pending.splice(0, batch.length);
       const ended: { ticket: StoredTicket; result: TicketResult }[] = [];
-      const noticeIds: number[] = [];
-      for (const { ticketId, workerId, id } of batch) {
+      for (const { ticketId, workerId } of batch) {
         const { ticket } = await tx.doc(TicketDoc, ticketId, null);
         if (!ticket) continue;
         const result = await ticketResultInTx(tx, ticketId, workerId);
         if (!result || result.workerId !== workerId) continue;
         ended.push({ ticket, result });
-        noticeIds.push(id);
       }
       if (!ended.length) return;
       const shares = shareReplyChars(ended.map(({ result }) => result.text?.length ?? 0));
@@ -125,7 +122,6 @@ export class RouterFeed extends DocumentPass {
         ...workerReplyNotice(replies),
         requestId: `eevee.ticket.ended:${head.id}`,
       });
-      await appendEvents(tx, [{ type: "router.notified", data: { noticeIds } }]);
     }, this.context);
   }
 }

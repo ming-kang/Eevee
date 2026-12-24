@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   clipText,
+  EVENT_TEXT_CHARS,
   isReport,
   plainText,
   REPORT_DESCRIPTION_CHARS,
@@ -35,14 +36,10 @@ import {
   type WorkerRunState,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import type { EventDraft } from "./events.ts";
 import { withdrawTicketNoticesInTx } from "./notice.ts";
 import { enqueueSettlementInTx } from "./router-outbox.ts";
-import {
-  readStoredTicket,
-  recordTicketRevision,
-  requireTicketInTx,
-  type TicketRevisionEvent,
-} from "./ticket-store.ts";
+import { readStoredTicket, recordTicketRevision, requireTicketInTx } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
 
@@ -84,7 +81,7 @@ export async function settleTicketRunInTx(
   state: WorkerRunState,
   at: number,
   result: WorkerResult,
-): Promise<TicketRevisionEvent> {
+): Promise<EventDraft> {
   const by = state.stopBy;
   const doc = await tx.doc(TicketResultsDoc, ticket.id, null);
   if (worker.status !== "running" && worker.status !== "stopping")
@@ -108,7 +105,6 @@ export async function settleTicketRunInTx(
       tx.scanEntries({ conversationId, order: "ascending" }, 64, cursor),
     );
   }
-  const durationMs = Math.max(0, at - (state.runStartedAt ?? at));
   const next = doc.results.findLastIndex((row) => row.dispatchNo < worker.dispatchNo) + 1;
   doc.results.splice(next, 0, {
     workerId: worker.id,
@@ -137,11 +133,8 @@ export async function settleTicketRunInTx(
     worker,
     data: {
       outcome,
-      durationMs,
-      editedCount: editedPaths.length,
-      ...(outcome === "stopped" && by !== undefined && { by }),
-      ...(entryRef && { preview, replyRef: { ...entryRef } }),
-      ...worker.failure,
+      ...(entryRef && { replyRef: { ...entryRef } }),
+      ...(worker.failure && { reason: clipText(worker.failure.reason, EVENT_TEXT_CHARS) }),
     },
   };
 }

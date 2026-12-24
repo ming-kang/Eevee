@@ -12,9 +12,9 @@ import {
 import {
   awaitingFeedback,
   clipText,
+  EVENT_TEXT_CHARS,
   isClosedTicket,
   type SendTicketResponse,
-  STEER_PREVIEW_CHARS,
   specChangedNote,
   type TicketId,
   validateWithSchema,
@@ -239,7 +239,7 @@ export async function sendTicket(
       events.push({
         type: "run.steered",
         worker,
-        data: { preview: clipText(content.trim(), STEER_PREVIEW_CHARS), by: "router" },
+        data: { preview: clipText(content.trim(), EVENT_TEXT_CHARS) },
       });
     }
     await deliver(tx, worker, handle, ticket.specVersion, content);

@@ -133,11 +133,8 @@ test("two Workers overlap, finish out of order and retain their own inputs and p
   assert.equal(oldest.more, false);
   const { events } = await tickets.events(id);
   assert.deepEqual(
-    events.filter((e) => e.type === "run.ended").map((e) => [e.dispatchNo, e.workerId]),
-    [
-      [2, b.workerId],
-      [1, a.workerId],
-    ],
+    events.filter((e) => e.type === "run.ended").map((e) => e.workerId),
+    [b.workerId, a.workerId],
   );
   await checkProjection();
 });
@@ -382,15 +379,10 @@ test("the Router can create a Ticket and start, message and stop its Workers wit
   assert.match(listing, /\[stopped\] Check layout[\s\S]*Stop requested by router/);
   assert.doesNotMatch(listing, /eevee:w-\d+\/report/);
   const { events } = await project.tickets.events(ticketId);
-  assert.ok(
-    events.some(
-      (event) =>
-        event.type === "run.steered" && event.workerId === layoutId && event.data.by === "router",
-    ),
-  );
+  assert.ok(events.some((e) => e.type === "run.steered" && e.workerId === layoutId));
   assert.deepEqual(
-    events.filter((e) => e.type === "run.ended").map((e) => e.data.by),
-    ["router", "router"],
+    events.filter((e) => e.type === "run.ended").map((e) => e.data.outcome),
+    ["stopped", "stopped"],
   );
 });
 

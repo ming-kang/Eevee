@@ -61,19 +61,14 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
   const replyRef = first.entryRef;
   await project.harness.commit(async (tx) => {
     await enqueueSettlementInTx(tx, { id }, { id: workerId, dispatchNo: 1 }, Date.now(), "review");
-    await appendEvents(tx, [
-      {
-        type: "run.ended",
-        ticketId: id,
-        worker: { id: workerId, dispatchNo: 1 },
-        data: { outcome: "review", durationMs: 1, replyRef },
-      },
+    await appendEvents(tx, id, [
+      { type: "run.ended", worker: { id: workerId }, data: { outcome: "review", replyRef } },
     ]);
     await appendEvents(
       tx,
+      id,
       Array.from({ length: 1002 }, () => ({
         type: "ticket.status" as const,
-        ticketId: id,
         data: { from: "open" as const, to: "open" as const },
       })),
     );

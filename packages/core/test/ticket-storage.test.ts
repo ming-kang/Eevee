@@ -1,24 +1,31 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { BackgroundTaskId } from "@eevee/protocol";
+import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { TaskRecordDoc } from "@eevee/agent";
+import { BackgroundTaskId, type ProjectChange } from "@eevee/protocol";
 import {
+  NOTICE_ENTRY_KIND,
   TicketDoc,
   TicketIndexDoc,
   WorkerBindingDoc,
   WorkerRunDoc,
   WorkQueueDoc,
 } from "../src/docs.ts";
-import { appendEvents, EventsDoc } from "../src/events.ts";
+import { appendEvents, TicketEventsDoc } from "../src/events.ts";
 import { recordTaskTransition } from "../src/task-events.ts";
 import { workerUpdateTicket } from "../src/ticket-ops.ts";
 import { ticketForConversation } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
+  fauxResponses,
+  isProjectQuiet,
   openTestProject,
   routerCreateTicket,
   routerSendTicket,
   startTicket,
+  waitFor,
 } from "./project-fixture.ts";
 
 test("queued activity leaves the revision valid and stopping two Workers records one revision", async (t) => {
@@ -37,19 +44,15 @@ test("queued activity leaves the revision valid and stopping two Workers records
   await project.settled();
   const before = (await tickets.events(id)).events;
   assert.deepEqual(
-    before.filter((event) => event.rev !== undefined).map((event) => [event.type, event.rev]),
-    [
-      ["ticket.created", 1],
-      ["run.assigned", 2],
-      ["run.assigned", 3],
-    ],
+    before.filter((event) => event.type !== "run.queued").map((event) => event.type),
+    ["ticket.created", "run.assigned", "run.assigned"],
   );
   const queued = before.filter((event) => event.type === "run.queued");
   assert.deepEqual(
     queued.map((event) => event.workerId),
     [first.workerId, second.workerId],
   );
-  assert.ok(queued.every((event) => event.rev === undefined));
+  assert.equal(revision, 3, "queueing leaves the revision alone");
 
   const stop = { status: "stopped", allWorkers: true } as const;
   const stopped = await router.work.update(id, { ...stop, expectedRevision: revision });
@@ -63,10 +66,7 @@ test("queued activity leaves the revision valid and stopping two Workers records
       ["run.ended", second.workerId],
     ],
   );
-  for (const event of changes) {
-    assert.equal(event.rev, stopped.revision);
-    assert.equal(event.at, stopped.updatedAt);
-  }
+  for (const event of changes) assert.equal(event.at, stopped.updatedAt);
 
   await assert.rejects(router.work.update(id, { ...stop, expectedRevision: revision }), {
     code: "revision_conflict",
@@ -167,11 +167,8 @@ test("a task trimmed during its own commit still updates the project view atomic
     (tx) =>
       appendEvents(
         tx,
-        Array.from({ length: 1000 }, () => ({
-          type: "run.waiting" as const,
-          ticketId: id,
-          data: {},
-        })),
+        id,
+        Array.from({ length: 1000 }, () => ({ type: "run.waiting" as const, data: {} })),
       ),
     context,
   );
@@ -194,10 +191,37 @@ test("a task trimmed during its own commit still updates the project view atomic
       }),
     context,
   );
-  const timeline = await harness.snapshot(EventsDoc, `ticket:${id}`, context);
+  const timeline = await harness.snapshot(TicketEventsDoc, id, context);
   assert.ok(timeline && !timeline.events.some((e) => e.type === "task.started"));
   assert.deepEqual(observed, [1]);
   assert.equal((await project.snapshot()).seq, before.seq + 1);
   await project.questions.create({ items: [{ question: "Continue?" }] });
   assert.equal((await project.snapshot()).tickets[0]?.activeTasks, 1);
+});
+
+test("a Worker's reply leaves the Router's own task list alone, and a Router task refreshes it", async (t) => {
+  const fixture = await openTestProject({ responses: fauxResponses(() => reply("Done.")) });
+  t.after(() => fixture.close());
+  const { project } = fixture;
+  const changes: ProjectChange[] = [];
+  t.after(project.subscribeEvents({ change: (change) => changes.push(change) }));
+  await startTicket(project, { title: "Check", prompt: "Check it." });
+  await waitFor(() => isProjectQuiet(project), "the reply reaches the Router");
+  const entries = await project.harness.commit(
+    async (tx) => (await tx.scanEntries({ conversationId: ROOT_CONVERSATION_ID }, 50)).items,
+    context,
+  );
+  assert.ok(entries.some((entry) => entry.kind === NOTICE_ENTRY_KIND));
+  assert.ok(changes.length);
+  assert.ok(changes.every((change) => !change.routerTasks));
+
+  await project.harness.commit(async (tx) => {
+    await tx.doc(TaskRecordDoc, ROOT_CONVERSATION_ID, BackgroundTaskId.from(9), {
+      id: BackgroundTaskId.from(9),
+      command: "serve",
+      status: "running",
+      startedAt: 1,
+    });
+  }, context);
+  await waitFor(() => changes.at(-1)?.routerTasks === true, "the Router task list refreshes");
 });

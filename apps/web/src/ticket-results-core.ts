@@ -1,9 +1,9 @@
 import {
   type ConversationViewPayload,
-  type EeveeEvent,
   isReport,
   type ListEntriesResponse,
   TICKET_RESULT_PAGE_SIZE,
+  type TicketEvent,
   type TicketId,
   type TicketResult,
   type TicketResultSummary,
@@ -91,7 +91,7 @@ export function mergeTicketResultPage(
 
 export function ticketResultsOutsideTimeline(
   results: readonly TicketResultSummary[],
-  events: readonly EeveeEvent[],
+  events: readonly TicketEvent[],
 ): TicketResultSummary[] {
   const timelineWorkers = new Set(
     events.flatMap((event) =>

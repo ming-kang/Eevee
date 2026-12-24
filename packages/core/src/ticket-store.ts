@@ -22,25 +22,9 @@ import {
   WorkQueueDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { appendEvents, type EventBody, type EventWorker } from "./events.ts";
+import { appendEvents, type EventDraft } from "./events.ts";
 import { assertExpectedRevision, nextRevision } from "./revision.ts";
 import { toTicket } from "./views.ts";
-
-export type TicketRevisionEvent =
-  | EventBody<"ticket.created" | "ticket.edited" | "todo.checked">
-  | EventBody<"ticket.status">
-  | (EventBody<
-      | "run.assigned"
-      | "run.steered"
-      | "run.stopping"
-      | "run.ended"
-      | "progress.set"
-      | "report.described"
-    > & { worker: EventWorker });
-
-type TicketActivity = EventBody<"run.queued" | "run.started" | "run.waiting"> & {
-  worker: EventWorker;
-};
 
 export function assertTicketRevision(
   ticket: StoredTicket,
@@ -54,26 +38,14 @@ export function assertTicketRevision(
 export async function recordTicketRevision(
   tx: Tx,
   ticket: StoredTicket,
-  events: readonly TicketRevisionEvent[],
+  events: readonly EventDraft[],
   next = nextRevision(ticket),
 ): Promise<void> {
   if (!events.length) return;
   ticket.revision = next.revision;
   ticket.updatedAt = next.updatedAt;
   await syncWorkQueue(tx, ticket);
-  await appendEvents(
-    tx,
-    events.map((event) => ({ ...event, ticketId: ticket.id, rev: next.revision })),
-    next.updatedAt,
-  );
-}
-
-export function recordTicketActivity(
-  tx: Tx,
-  ticketId: TicketId,
-  event: TicketActivity,
-): Promise<void> {
-  return appendEvents(tx, [{ ...event, ticketId }]);
+  await appendEvents(tx, ticket.id, events, next.updatedAt);
 }
 
 function remove(ids: TicketId[], id: TicketId): void {

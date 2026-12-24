@@ -1,7 +1,7 @@
 import {
-  type EeveeEvent,
   isReport,
   type ProjectId,
+  type TicketEvent,
   type TicketId,
   type TicketResultSummary,
   type TicketResultsResponse,
@@ -313,7 +313,7 @@ export function TicketResultHistory({
 }: {
   projectId: ProjectId;
   ticketId: TicketId;
-  events: readonly EeveeEvent[];
+  events: readonly TicketEvent[];
 }) {
   const { t } = useI18n();
   const index = useTicketResultIndex(projectId, ticketId);

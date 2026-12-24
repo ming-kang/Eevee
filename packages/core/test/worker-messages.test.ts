@@ -240,10 +240,7 @@ test("the first admitted Worker prompt uses the latest brief and preserves each 
     workerId = replacement.workerId;
     await p.router.send("add guidance");
     await waitFor(
-      async () =>
-        (await p.tickets.events(id)).events.some(
-          (e) => e.type === "run.steered" && e.data.by === "router",
-        ),
+      async () => (await p.tickets.events(id)).events.some((e) => e.type === "run.steered"),
       "router guidance",
     );
     await routerUpdateTicket(p, id, { body: "Current" });
@@ -345,10 +342,7 @@ test("Worker can ask Router mid-run without interrupting the user, leaking ids, 
     );
     chat.resolve();
     await waitFor(
-      async () =>
-        (await p.tickets.events(id)).events.some(
-          (e) => e.type === "run.steered" && e.data.by === "router",
-        ),
+      async () => (await p.tickets.events(id)).events.some((e) => e.type === "run.steered"),
       "live response",
     );
     await waitFor(() => isProjectQuiet(p), "finished");

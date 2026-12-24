@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  type EeveeEvent,
   isReport,
   type ProjectChange,
   type ProjectState,
   TICKET_RESULT_PAGE_SIZE,
+  type TicketEvent,
   TicketId,
   type TicketResultSummary,
   WorkerId,
@@ -29,15 +29,12 @@ import {
 } from "./ticket-results-core.ts";
 
 const ticketId = TicketId.from(1);
-const ended = (run: number, seq: number): EeveeEvent => ({
-  v: 1,
+const ended = (run: number, seq: number): TicketEvent => ({
   seq,
   at: run * 1_000,
   type: "run.ended",
-  ticketId,
-  dispatchNo: run,
   workerId: WorkerId.from(run),
-  data: { outcome: "review", durationMs: 10 },
+  data: { outcome: "review" },
 });
 
 const summary = (run: number): TicketResultSummary => ({
@@ -146,10 +143,10 @@ test("the saved record starts with the exact final reply and pages backwards in 
 test("timeline replies open the exact turn even after the same Worker replies again", () => {
   const workerId = WorkerId.from(7);
   const events = [41, 82].map(
-    (entryId, i): EeveeEvent => ({
+    (entryId, i): TicketEvent => ({
       ...ended(7, i + 1),
       type: "run.ended",
-      data: { outcome: "review", durationMs: 12, replyRef: { conversationId: 7, entryId } },
+      data: { outcome: "review", replyRef: { conversationId: 7, entryId } },
     }),
   );
   const items = buildTimeline(events)[0]?.items ?? [];
@@ -162,7 +159,7 @@ test("timeline replies open the exact turn even after the same Worker replies ag
 
 test("an old timeline event targets its own run without a duplicate in earlier results", () => {
   const timeline = buildTimeline([ended(2, 2), ended(1, 1)]);
-  const oldRun = timeline.find((group) => group.dispatchNo === 1);
+  const oldRun = timeline.find((group) => group.workerId === WorkerId.from(1));
   const oldEnded = oldRun?.items.find(
     (item) => item.kind === "event" && item.event.type === "run.ended",
   );

@@ -19,7 +19,6 @@ import {
   type TicketContent,
   TicketId,
   type TicketResultsResponse,
-  ticketPreview,
   type UpdateTicketRequest,
   UpdateTicketRequestSchema,
   validateWithSchema,
@@ -36,7 +35,7 @@ import {
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { appendEvents, retireTicketStreamInTx } from "./events.ts";
+import { appendEvents, type EventDraft, TicketEventsDoc } from "./events.ts";
 import { admitNotice } from "./notice.ts";
 import { nextRevision } from "./revision.ts";
 import { completeTicketInTx, isCompletionReplay, pinDeliveredFiles } from "./ticket-acceptance.ts";
@@ -54,12 +53,10 @@ import {
   indexedTicketIds,
   listStoredTickets,
   readStoredTicket,
-  recordTicketActivity,
   recordTicketRevision,
   requireTicketInTx,
   retireTicket,
   setTicketAside,
-  type TicketRevisionEvent,
   workerInTx,
 } from "./ticket-store.ts";
 import { ticketContent, toTicket } from "./views.ts";
@@ -136,24 +133,8 @@ async function createTicketInTx(
   };
   index.lastTicket = serial;
   index.openIds.push(id);
-  const preview = ticketPreview(ticket.body);
-  await recordTicketRevision(
-    tx,
-    ticket,
-    [
-      {
-        type: "ticket.created",
-        data: {
-          title,
-          specVersion: ticket.specVersion,
-          todos,
-          ...(ticket.profile && { profile: ticket.profile }),
-          ...(preview === undefined ? {} : { preview }),
-        },
-      },
-    ],
-    nextRevision(ticket, now),
-  );
+  const created = { type: "ticket.created", data: {} } as const;
+  await recordTicketRevision(tx, ticket, [created], nextRevision(ticket, now));
   doc.ticket = ticket;
   return toTicket(ticket);
 }
@@ -246,7 +227,7 @@ export async function updateTicket(
     if (update.status === "done" && isCompletionReplay(ticket, update)) return toTicket(ticket);
     if (update.status === "stopped") assertTicketRevision(ticket, update.expectedRevision);
     const next = nextRevision(ticket);
-    let events: TicketRevisionEvent[];
+    let events: EventDraft[];
     switch (update.status) {
       case "blocked":
         events = await blockTicketInTx(tx, ticket, update.reason);
@@ -289,12 +270,11 @@ export function deleteTicket(
     if (ticket.activeTasks > 0) {
       throw new ProjectError("ticket_busy", `Stop background tasks before deleting Ticket ${id}.`);
     }
-    await withdrawTicketMessagesInTx(tx, ticket.id, Date.now(), "deleted");
+    await withdrawTicketMessagesInTx(tx, ticket.id, Date.now(), "all");
     await retireTicket(tx, ticket);
     await tx.retireDoc(TicketResultsDoc, id);
     await tx.retireDoc(TicketSubmissionsDoc, id);
-    await retireTicketStreamInTx(tx, id);
-    await appendEvents(tx, [{ type: "ticket.deleted", data: { ticketId: id } }]);
+    await tx.retireDoc(TicketEventsDoc, id);
     return id;
   }, context);
 }
@@ -375,7 +355,7 @@ export async function workerSendMessage(
       );
     state.execution = { kind: "waiting", taskId: api.taskId, text: message };
     worker.phase = "waiting";
-    await recordTicketActivity(tx, ticket.id, { type: "run.waiting", worker, data: {} });
+    await appendEvents(tx, ticket.id, [{ type: "run.waiting", worker, data: {} }]);
     await admitNotice(tx, root, {
       data: {
         type: "ticket_message",

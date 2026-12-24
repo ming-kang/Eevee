@@ -6,19 +6,14 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import {
-  clipText,
-  type EeveeEvent,
-  type EeveeEventOf,
-  type EeveeEventType,
-  EVENT_PAYLOAD_LIMIT_BYTES,
-  EVENT_VERSIONS,
+  type TicketEvent,
+  type TicketEventOf,
   type TicketEventsResponse,
+  type TicketEventType,
   TicketId,
-  type TicketWorker,
+  type WorkerId,
 } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
-
-type EventsState = { events: EeveeEvent[]; trimmedBefore?: number };
 
 const EventSeqDoc = defineDoc<{ next: number }>({
   kind: "eevee.event-seq",
@@ -28,8 +23,10 @@ const EventSeqDoc = defineDoc<{ next: number }>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
 });
 
-export const EventsDoc = defineDocFamily<EventsState, null>({
-  kind: "eevee.events",
+type TicketEventsState = { events: TicketEvent[]; trimmedBefore?: number };
+
+export const TicketEventsDoc = defineDocFamily<TicketEventsState, null>({
+  kind: "eevee.ticket-events",
   version: 1,
   scope: "session",
   family: true,
@@ -37,69 +34,27 @@ export const EventsDoc = defineDocFamily<EventsState, null>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
 });
 
-const STREAM_LIMITS = { ticket: 1000, router: 500, project: 500 } as const;
+const MAX_TICKET_EVENTS = 1000;
 
-const TRIM_FIRST: ReadonlySet<EeveeEventType> = new Set([
+const TRIM_FIRST: ReadonlySet<TicketEventType> = new Set([
   "progress.set",
   "task.started",
   "task.ended",
 ]);
-const TRIM_LAST: ReadonlySet<EeveeEventType> = new Set([
+const TRIM_LAST: ReadonlySet<TicketEventType> = new Set([
   "run.started",
   "run.ended",
   "ticket.status",
 ]);
-const STATE_CARRYING: ReadonlySet<EeveeEventType> = new Set([
-  "ticket.status",
-  "ticket.created",
-  "ticket.edited",
-  "question.created",
-  "question.resolved",
-  "router.notified",
-]);
 
-export type EventBody<Kind extends EeveeEventType> = {
-  [T in Kind]: Pick<EeveeEventOf<T>, "type" | "data">;
+export type EventDraft<Kind extends TicketEventType = TicketEventType> = {
+  [T in Kind]: Pick<TicketEventOf<T>, "type" | "data"> & {
+    readonly worker?: { readonly id: WorkerId };
+  };
 }[Kind];
 
-export type EventWorker = Pick<TicketWorker, "id" | "dispatchNo">;
-
-export type EventDraft = EventBody<EeveeEventType> & {
-  readonly ticketId?: TicketId;
-  readonly worker?: EventWorker;
-  readonly rev?: number;
-};
-
-function eventStream(event: EeveeEvent): string {
-  if (event.ticketId !== undefined) return `ticket:${event.ticketId}`;
-  if (event.type.startsWith("router.") || event.type.startsWith("task.")) return "router";
-  return "project";
-}
-
-function streamLimit(stream: string): number {
-  const kind = stream.split(":", 1)[0] as keyof typeof STREAM_LIMITS;
-  return STREAM_LIMITS[kind] ?? STREAM_LIMITS.project;
-}
-
-function truncateData(data: Record<string, unknown>): {
-  readonly data: Record<string, unknown>;
-  readonly truncated: boolean;
-} {
-  const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
-  if (size(data) <= EVENT_PAYLOAD_LIMIT_BYTES) return { data, truncated: false };
-  for (const limit of [512, 128, 32]) {
-    const cut: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(data)) {
-      cut[key] = typeof value === "string" ? clipText(value, limit) : value;
-    }
-    if (size(cut) <= EVENT_PAYLOAD_LIMIT_BYTES || limit === 32)
-      return { data: cut, truncated: true };
-  }
-  return { data, truncated: true };
-}
-
-function trimStream(state: EventsState, limit: number): void {
-  while (state.events.length > limit) {
+function trimEvents(state: TicketEventsState): void {
+  while (state.events.length > MAX_TICKET_EVENTS) {
     let index = state.events.findIndex((event) => TRIM_FIRST.has(event.type));
     if (index === -1) index = state.events.findIndex((event) => !TRIM_LAST.has(event.type));
     if (index === -1) index = 0;
@@ -112,36 +67,22 @@ function trimStream(state: EventsState, limit: number): void {
 
 export async function appendEvents(
   tx: Tx,
+  ticketId: TicketId,
   drafts: readonly EventDraft[],
   at = Date.now(),
 ): Promise<void> {
   if (drafts.length === 0) return;
   const seqDoc = await tx.doc(EventSeqDoc);
-  for (const draft of drafts) {
-    const { ticketId, worker, rev, type } = draft;
-    const { data, truncated } = STATE_CARRYING.has(type)
-      ? { data: draft.data, truncated: false }
-      : truncateData(draft.data);
-    const event = {
+  const doc = await tx.doc(TicketEventsDoc, ticketId, null);
+  for (const { type, data, worker } of drafts)
+    doc.events.push({
       seq: seqDoc.next++,
-      v: EVENT_VERSIONS[type],
       type,
       at,
-      ...(ticketId !== undefined && { ticketId }),
-      ...(worker && { workerId: worker.id, dispatchNo: worker.dispatchNo }),
-      ...(rev !== undefined && { rev }),
-      data: JSON.parse(JSON.stringify(data)),
-      ...(truncated && { truncated }),
-    } as EeveeEvent;
-    const stream = eventStream(event);
-    const doc = await tx.doc(EventsDoc, stream, null);
-    doc.events.push(event);
-    trimStream(doc, streamLimit(stream));
-  }
-}
-
-export async function retireTicketStreamInTx(tx: Tx, ticketId: TicketId): Promise<void> {
-  await tx.retireDoc(EventsDoc, `ticket:${ticketId}`);
+      ...(worker && { workerId: worker.id }),
+      data,
+    } as TicketEvent);
+  trimEvents(doc);
 }
 
 export async function readLatestSeq(reader: DocumentReader, context: Context): Promise<number> {
@@ -155,15 +96,14 @@ export async function readTicketEvents(
   context: Context,
 ): Promise<TicketEventsResponse> {
   const stream =
-    TicketId.is(ticketId) && (await reader.snapshot(EventsDoc, `ticket:${ticketId}`, context));
+    TicketId.is(ticketId) && (await reader.snapshot(TicketEventsDoc, ticketId, context));
   if (!stream) throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
+  const { before = Infinity } = options;
   const limit = Math.max(1, Math.min(options.limit ?? 100, 500));
-  const all = stream.events;
-  const older =
-    options.before === undefined ? all : all.filter((event) => event.seq < (options.before ?? 0));
+  const older = stream.events.filter((event) => event.seq < before);
   const page = older.slice(-limit);
   return {
-    events: JSON.parse(JSON.stringify(page)) as EeveeEvent[],
+    events: structuredClone(page),
     ...(stream.trimmedBefore === undefined ? {} : { trimmedBefore: stream.trimmedBefore }),
     more: older.length > page.length,
   };

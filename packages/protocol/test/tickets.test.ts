@@ -3,18 +3,16 @@ import { test } from "node:test";
 import { compile, type Schema } from "@earendil-works/pi-schema";
 import {
   applyProjectChange,
-  EeveeEventSchema,
-  EVENT_VERSIONS,
   PROGRESS_CHARS,
   type ProjectChange,
   ProjectId,
   type ProjectState,
-  ReportDescribedEventSchema,
   SendTicketResponseSchema,
   StopTicketRequestSchema,
   summarizeTicket,
   type Ticket,
   TicketContentSchema,
+  TicketEventSchema,
   TicketId,
   TicketResultSchema,
   TicketResultSummarySchema,
@@ -23,7 +21,6 @@ import {
   TicketSummarySchema,
   type TicketWorker,
   TicketWorkerSchema,
-  TodoCheckedEventSchema,
   UpdateTicketRequestSchema,
   WorkerId,
   WorkerTargetSchema,
@@ -170,18 +167,6 @@ test("Worker targets, workers, ticket summaries and requests enforce the Worker 
   ok(SendTicketResponseSchema, sendResponse);
   bad(SendTicketResponseSchema, { ...sendResponse, reported: true });
 
-  const todoChecked = {
-    seq: 1,
-    v: 1,
-    at: 1,
-    ticketId,
-    type: "todo.checked" as const,
-    data: { todoId: "todo-1", text: "Verify", done: true, by: "worker" },
-  };
-  bad(TodoCheckedEventSchema, todoChecked);
-  bad(TodoCheckedEventSchema, { ...todoChecked, data: { ...todoChecked.data, by: "user" } });
-  ok(TodoCheckedEventSchema, { ...todoChecked, data: { ...todoChecked.data, by: "router" } });
-
   const summary = {
     id: ticketId,
     specVersion: 1,
@@ -245,37 +230,20 @@ test("report metadata requires a Worker and canonical bounds", () => {
 
   const described = {
     seq: 2,
-    v: 1,
     at: 3,
-    ticketId,
-    dispatchNo: 1,
     workerId: "w-3",
     type: "report.described" as const,
     data: { description: "Explains the composition break", saved: true },
   };
-  ok(ReportDescribedEventSchema, described);
-  ok(EeveeEventSchema, described);
-  ok(ReportDescribedEventSchema, {
-    ...described,
-    data: { ...described.data, saved: false },
-  });
-  ok(EeveeEventSchema, {
-    ...described,
-    data: { ...described.data, saved: true },
-  });
-  bad(ReportDescribedEventSchema, {
-    ...described,
-    data: { ...described.data, saved: "yes" },
-  });
-  bad(ReportDescribedEventSchema, { ...described, dispatchNo: undefined });
-  bad(ReportDescribedEventSchema, { ...described, workerId: undefined });
-  assert.equal(EVENT_VERSIONS["report.described"], 1);
-  bad(ReportDescribedEventSchema, {
-    ...described,
-    data: { saved: true, description: "x".repeat(281) },
-  });
-  bad(ReportDescribedEventSchema, { ...described, data: { saved: true, description: "a\rb" } });
-  bad(ReportDescribedEventSchema, { ...described, data: { saved: true, description: "a\u2028b" } });
+  ok(TicketEventSchema, described);
+  ok(TicketEventSchema, { ...described, data: { ...described.data, saved: false } });
+  for (const data of [
+    { ...described.data, saved: "yes" },
+    { ...described.data, description: "x".repeat(281) },
+    { ...described.data, description: "a\rb" },
+    { ...described.data, description: "a\u2028b" },
+  ])
+    bad(TicketEventSchema, { ...described, data });
 });
 
 const emptyState: ProjectState = {

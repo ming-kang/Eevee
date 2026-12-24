@@ -22,7 +22,6 @@ import {
   ProjectIndexDoc,
   type ProjectIndexState,
   RouterQuestionDoc,
-  type StoredTicket,
   TicketDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -71,20 +70,12 @@ function removePendingQuestionId(
   if (at !== -1) index.pendingQuestionIds.splice(at, 1);
 }
 
-function republishTicket(ticket: StoredTicket, at: number): void {
-  ticket.updatedAt = at;
-}
-
-function questionResolvedEvent(
-  item: RouterQuestion,
-  how: "answered" | "withdrawn",
-  detached = false,
-): EventDraft {
-  return {
-    type: "question.resolved",
-    ...(detached || item.ticketId === undefined ? {} : { ticketId: item.ticketId }),
-    data: { questionId: item.id, how, item },
-  };
+async function recordQuestionEvent(
+  tx: Tx,
+  { ticketId }: RouterQuestion,
+  event: EventDraft<"question.created" | "question.resolved">,
+): Promise<void> {
+  if (ticketId !== undefined) await appendEvents(tx, ticketId, [event]);
 }
 
 async function requireQuestionDocInTx(
@@ -168,18 +159,12 @@ export async function createRouterQuestion(
     index.lastQuestion = serial;
     index.pendingQuestionIds.push(id);
     if (ticketId !== undefined) doc.ticketId = ticketId;
-    if (ticket) republishTicket(ticket, now);
+    if (ticket) ticket.updatedAt = now;
     doc.items = items;
     doc.createdAt = now;
     doc.updatedAt = now;
     const item = cloneRouterQuestion(doc);
-    await appendEvents(tx, [
-      {
-        type: "question.created",
-        ...(ticketId === undefined ? {} : { ticketId }),
-        data: { questionId: item.id, item },
-      },
-    ]);
+    await recordQuestionEvent(tx, item, { type: "question.created", data: {} });
     return item;
   }, context);
 }
@@ -198,11 +183,10 @@ export async function invalidateTicketQuestionsInTx(
   now: number,
   scope: TicketNoticeScope,
 ): Promise<void> {
-  if (typeof scope !== "string") return;
+  if (scope !== "all") return;
   const { index, items } = await pendingQuestionsInTx(tx);
   if (!items.length) return;
   const remaining: QuestionId[] = [];
-  const events: EventDraft[] = [];
   for (const item of items) {
     if (item.status !== "pending") continue;
     if (item.ticketId !== ticketId) {
@@ -212,10 +196,9 @@ export async function invalidateTicketQuestionsInTx(
     item.status = "withdrawn";
     delete item.answers;
     item.updatedAt = now;
-    events.push(questionResolvedEvent(cloneRouterQuestion(item), "withdrawn", scope === "deleted"));
+    await recordQuestionEvent(tx, item, { type: "question.resolved", data: { how: "withdrawn" } });
   }
   index.pendingQuestionIds = remaining;
-  await appendEvents(tx, events);
 }
 
 export async function answerRouterQuestion(
@@ -250,7 +233,7 @@ export async function answerRouterQuestion(
     doc.updatedAt = host.now?.() ?? Date.now();
     removePendingQuestionId(index, doc.id);
     const result = cloneRouterQuestion(doc);
-    await appendEvents(tx, [questionResolvedEvent(result, "answered")]);
+    await recordQuestionEvent(tx, result, { type: "question.resolved", data: { how: "answered" } });
 
     const data: QuestionAnsweredNoticeData = {
       type: "question_answered",
@@ -285,7 +268,10 @@ export async function withdrawRouterQuestion(
     doc.updatedAt = host.now?.() ?? Date.now();
     removePendingQuestionId(index, doc.id);
     const result = cloneRouterQuestion(doc);
-    await appendEvents(tx, [questionResolvedEvent(result, "withdrawn")]);
+    await recordQuestionEvent(tx, result, {
+      type: "question.resolved",
+      data: { how: "withdrawn" },
+    });
     return result;
   }, context);
 }

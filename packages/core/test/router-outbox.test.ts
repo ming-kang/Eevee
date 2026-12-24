@@ -11,7 +11,7 @@ import {
   WorkerBindingDoc,
   WorkerRunDoc,
 } from "../src/docs.ts";
-import { EventsDoc } from "../src/events.ts";
+import { TicketEventsDoc } from "../src/events.ts";
 import { nextRevision } from "../src/revision.ts";
 import { RouterOutboxDoc } from "../src/router-outbox.ts";
 import { stopTicketInTx } from "../src/ticket-closure.ts";
@@ -70,7 +70,7 @@ async function expectOutbox(h: Harness, expected: string[]) {
     expected,
   );
   for (const entry of pending) {
-    const ended = (await h.snapshot(EventsDoc, `ticket:${entry.ticketId}`, CTX))?.events.at(-1);
+    const ended = (await h.snapshot(TicketEventsDoc, entry.ticketId, CTX))?.events.at(-1);
     assert.equal(ended?.type, "run.ended");
     assert.ok(entry.id > 0);
   }

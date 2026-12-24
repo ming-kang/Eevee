@@ -258,10 +258,7 @@ test("new Worker titles and history are validated, bound in receipts and preserv
   assert.equal(worker.history, "own");
   const { events } = await tickets.events(id);
   const started = events.find(
-    (event) =>
-      event.type === "run.assigned" &&
-      event.dispatchNo === sent.dispatchNo &&
-      event.workerId === sent.workerId,
+    (event) => event.type === "run.assigned" && event.workerId === sent.workerId,
   );
   assert.ok(started?.type === "run.assigned");
   assert.equal(started.data.title, "Focused audit");

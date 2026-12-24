@@ -6,7 +6,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Changed
 - **Breaking:** Live updates use WebSocket instead of Server-Sent Events, so Eevee keeps loading with many tabs open. Each message is `{event, data}`, or `{status, error}` when the stream cannot open.
-- **Breaking:** Project event streams now start with a snapshot and send one `change` per visible commit. Reconnect for a fresh snapshot instead of replaying with `after`. Ticket timelines are display history, not the state sync protocol.
+- **Breaking:** Project event streams now start with a snapshot and send one `change` per visible commit. Reconnect for a fresh snapshot instead of replaying with `after`. Ticket timelines are display history, not the state sync protocol, and each event carries only what the timeline shows.
 - **Breaking:** Update clients to `/api/v2`. If an initialized project loses its session database, the Engine reports the problem instead of starting over at `t-1`.
 - Projects now open on demand, recover selectively on startup, and release idle runtimes automatically.
 - **Breaking:** API errors carry a specific `code` with `params` instead of `retryable`. An unknown workspace returns 404 and an unusable project directory 422.

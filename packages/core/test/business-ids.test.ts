@@ -5,7 +5,7 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { MAX_SERIAL, QuestionId, TicketId, TodoId } from "@eevee/protocol";
 import { nextSerialCounter, ProjectIndexDoc, TicketDoc, TicketIndexDoc } from "../src/docs.ts";
 import { ProjectError } from "../src/errors.ts";
-import { EventsDoc, readTicketEvents } from "../src/events.ts";
+import { readTicketEvents } from "../src/events.ts";
 import { withdrawRouterQuestion } from "../src/question-ops.ts";
 import { readStoredTicket } from "../src/ticket-store.ts";
 import {
@@ -90,13 +90,18 @@ test("deleting the newest Ticket and clearing questions never reuse serials acro
   const withdrawn = await f.project.questions.create({ items: [{ question: "Withdraw?" }] });
   await f.project.questions.answer(answered.id, { answers: ["Yes"] });
   await withdrawRouterQuestion(f.project.harness, withdrawn.id, BACKGROUND_CONTEXT);
+  const orphaned = await f.project.questions.create({
+    ticketId: doomed.id,
+    items: [{ question: "Still needed?" }],
+  });
   await f.project.tickets.delete(doomed.id);
   const project = await f.restart();
 
   const afterDelete = await routerCreateTicket(project, { title: "After delete" });
   assert.equal(afterDelete.id, TicketId.from(3));
   const nextQuestion = await project.questions.create({ items: [{ question: "Next?" }] });
-  assert.equal(nextQuestion.id, QuestionId.from(3));
+  assert.equal(nextQuestion.id, QuestionId.from(4));
+  assert.equal((await project.questions.get(orphaned.id)).status, "withdrawn");
   assert.equal((await project.tickets.get(first.id)).title, "Keep");
   await assert.rejects(project.tickets.get(doomed.id), { code: "ticket_not_found" });
   await assert.rejects(project.tickets.events(doomed.id), { code: "ticket_not_found" });
@@ -344,12 +349,12 @@ test("idempotent replays preserve Ticket, Worker run, Question and acceptance id
   ]);
   assert.equal(firstWithdraw.id, secondWithdraw.id);
   assert.equal(firstWithdraw.updatedAt, secondWithdraw.updatedAt);
-  const resolvedOn = async (stream: string) =>
-    ((await project.harness.snapshot(EventsDoc, stream, BACKGROUND_CONTEXT))?.events ?? [])
-      .filter((event) => event.type === "question.resolved")
-      .map((event) => [event.data.questionId, event.data.how]);
-  assert.deepEqual(await resolvedOn(`ticket:${started.id}`), [[question.id, "answered"]]);
-  assert.deepEqual(await resolvedOn("project"), [[withdrawn.id, "withdrawn"]]);
+  assert.deepEqual(
+    (await project.tickets.events(started.id)).events.flatMap((event) =>
+      event.type === "question.resolved" ? [event.data.how] : [],
+    ),
+    ["answered"],
+  );
 
   const completion = {
     status: "done" as const,

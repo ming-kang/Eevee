@@ -11,6 +11,7 @@ import {
   type LiveState,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
+import { TASK_RECORD_DOC_KIND } from "@eevee/agent";
 import {
   applyProjectChange,
   deepEqualJson,
@@ -31,7 +32,7 @@ import {
   type TicketIndexState,
   WorkQueueDoc,
 } from "./docs.ts";
-import { EventsDoc } from "./events.ts";
+import { TicketEventsDoc } from "./events.ts";
 import {
   boardCounts,
   boardWindow,
@@ -210,17 +211,15 @@ export class ProjectEventFeed {
         patch.questions.push(questionRow(change.value as RouterQuestion));
       } else if (kind === TicketResultsDoc.definition.kind && key && TicketId.is(key)) {
         patch.results.push(key);
-      } else if (kind === EventsDoc.definition.kind && key) {
-        if (key.startsWith("ticket:")) {
-          const ticketId = key.slice(7);
-          if (TicketId.is(ticketId)) patch.timelines.push(ticketId);
-        }
-        if (key === "router") patch.routerTasks = true;
+      } else if (kind === TicketEventsDoc.definition.kind && key && TicketId.is(key)) {
+        patch.timelines.push(key);
       } else if (change.conversationId === ROOT_CONVERSATION_ID) {
         if (kind === LiveDoc.definition.kind) {
           ({ activity, runFailure } = routerSummary(change.value as LiveState, undefined));
         } else if (kind === AgentDoc.definition.kind) {
           model = routerSummary(undefined, change.value as AgentState).model;
+        } else if (kind === TASK_RECORD_DOC_KIND) {
+          patch.routerTasks = true;
         }
       }
     }

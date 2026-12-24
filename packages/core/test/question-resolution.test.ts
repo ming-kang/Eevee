@@ -7,7 +7,7 @@ import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { parseNoticeData, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
 import { ProjectIndexDoc, readRouterQuestion, TicketDoc, TicketIndexDoc } from "../src/docs.ts";
 import { ProjectError } from "../src/errors.ts";
-import { EventsDoc } from "../src/events.ts";
+import { TicketEventsDoc } from "../src/events.ts";
 import {
   answerRouterQuestion,
   createRouterQuestion,
@@ -26,12 +26,9 @@ async function openHarness(t: TestContext): Promise<Harness> {
   return harness;
 }
 
-async function eventsIn(harness: Harness, stream: string) {
-  return (await harness.snapshot(EventsDoc, stream, BACKGROUND_CONTEXT))?.events ?? [];
-}
-
-async function projectEvents(harness: Harness) {
-  return eventsIn(harness, "project");
+async function ticketEvents(harness: Harness, ticketId: TicketId) {
+  const events = (await harness.snapshot(TicketEventsDoc, ticketId, BACKGROUND_CONTEXT))?.events;
+  return (events ?? []).map(({ type, data }) => ({ type, data }));
 }
 
 async function rootEntries(harness: Harness) {
@@ -48,10 +45,6 @@ function questionNotices(entries: Awaited<ReturnType<typeof rootEntries>>) {
 
 async function pendingIndex(harness: Harness) {
   return (await harness.snapshot(ProjectIndexDoc, BACKGROUND_CONTEXT))?.pendingQuestionIds;
-}
-
-async function resolvedEvents(harness: Harness) {
-  return (await projectEvents(harness)).filter((event) => event.type === "question.resolved");
 }
 
 async function addTicket(harness: Harness, id: TicketId) {
@@ -110,15 +103,6 @@ test("answering a question atomically updates its pending index, event and notic
   assert.equal(index?.lastQuestion, 2);
   assert.deepEqual(index?.pendingQuestionIds, [second.id]);
 
-  const created = (await projectEvents(harness)).filter(
-    (event) => event.type === "question.created",
-  );
-  assert.equal(created.length, 2);
-  assert.deepEqual(created[0]?.data, { questionId: first.id, item: first });
-  const events = await resolvedEvents(harness);
-  assert.equal(events.length, 1);
-  assert.deepEqual(events[0]?.data, { questionId: first.id, how: "answered", item: resolved });
-
   const entries = await rootEntries(harness);
   assert.equal(entries.length, 1);
   assert.deepEqual(parseNoticeData(entries[0]?.data), {
@@ -153,7 +137,6 @@ test("an identical duplicate answer is deduplicated without a second notice", as
     again.updatedAt,
     settled[0]?.status === "fulfilled" ? settled[0].value.updatedAt : -1,
   );
-  assert.equal((await resolvedEvents(harness)).length, 1);
   assert.equal(questionNotices(await rootEntries(harness)).length, 1);
   await assert.rejects(
     answerRouterQuestion(harness, question.id, { answers: ["3000"] }, BACKGROUND_CONTEXT),
@@ -176,7 +159,6 @@ test("unknown, malformed and miscounted answers fail without side effects", asyn
     { items: [{ question: "Which layout?" }, { question: "Add tests?" }] },
     BACKGROUND_CONTEXT,
   );
-  const eventsBefore = (await projectEvents(harness)).length;
   const entriesBefore = (await rootEntries(harness)).length;
 
   await assert.rejects(
@@ -200,7 +182,6 @@ test("unknown, malformed and miscounted answers fail without side effects", asyn
     (await readRouterQuestion(harness, question.id, BACKGROUND_CONTEXT))?.status,
     "pending",
   );
-  assert.equal((await projectEvents(harness)).length, eventsBefore);
   assert.equal((await rootEntries(harness)).length, entriesBefore);
 });
 
@@ -216,14 +197,10 @@ test("withdrawing a stale question records no user answer and sends no notice", 
   assert.equal(withdrawn.status, "withdrawn");
   assert.equal(withdrawn.answers, undefined);
   assert.deepEqual(await pendingIndex(harness), []);
-  const events = await resolvedEvents(harness);
-  assert.equal(events.length, 1);
-  assert.deepEqual(events[0]?.data, { questionId: question.id, how: "withdrawn", item: withdrawn });
   assert.equal((await rootEntries(harness)).length, 0);
 
   const repeated = await withdrawRouterQuestion(harness, question.id, BACKGROUND_CONTEXT);
   assert.deepEqual(repeated, withdrawn);
-  assert.equal((await resolvedEvents(harness)).length, 1);
   assert.equal((await rootEntries(harness)).length, 0);
 
   await assert.rejects(
@@ -264,50 +241,17 @@ test("Ticket invalidation withdraws its questions instead of recording a user di
   assert.equal(withdrawn?.status, "withdrawn");
   assert.equal(withdrawn?.answers, undefined);
   assert.deepEqual(await pendingIndex(harness), []);
-  const events = (await eventsIn(harness, `ticket:${ticketId}`)).filter(
-    (event) => event.type === "question.resolved",
-  );
-  assert.equal(events.length, 1);
-  assert.equal(events[0]?.data.how, "withdrawn");
-  assert.equal(events[0]?.data.item.status, "withdrawn");
-  assert.equal(events[0]?.data.item.answers, undefined);
+  assert.deepEqual(await ticketEvents(harness, ticketId), [
+    { type: "question.created", data: {} },
+    { type: "question.resolved", data: { how: "withdrawn" } },
+  ]);
   assert.equal((await rootEntries(harness)).length, 0);
-});
-
-test("deleting a Ticket withdraws its questions onto the project stream", async (t) => {
-  const harness = await openHarness(t);
-  const ticketId = TicketId.from(1);
-  await addTicket(harness, ticketId);
-  const question = await createRouterQuestion(
-    harness,
-    { ticketId, items: [{ question: "Still needed?" }] },
-    BACKGROUND_CONTEXT,
-  );
-  await harness.commit(
-    (tx) => invalidateTicketQuestionsInTx(tx, ticketId, Date.now(), "deleted"),
-    BACKGROUND_CONTEXT,
-  );
-  const withdrawn = await readRouterQuestion(harness, question.id, BACKGROUND_CONTEXT);
-  assert.equal(withdrawn?.status, "withdrawn");
-  assert.equal(withdrawn?.answers, undefined);
-  assert.equal((await rootEntries(harness)).length, 0);
-  const onTicket = (await eventsIn(harness, `ticket:${ticketId}`)).filter(
-    (event) => event.type === "question.resolved",
-  );
-  assert.equal(onTicket.length, 0);
-  const onProject = (await resolvedEvents(harness)).filter(
-    (event) => event.data.questionId === question.id,
-  );
-  assert.equal(onProject.length, 1);
-  assert.equal(onProject[0]?.data.how, "withdrawn");
-  assert.equal(onProject[0]?.ticketId, undefined);
 });
 
 test("creating a question validates its items and Ticket without side effects", async (t) => {
   const harness = await openHarness(t);
   const ticketId = TicketId.from(1);
   await addTicket(harness, ticketId);
-  const eventsBefore = (await projectEvents(harness)).length;
 
   await assert.rejects(createRouterQuestion(harness, { items: [] }, BACKGROUND_CONTEXT), {
     code: "invalid_request",
@@ -341,6 +285,5 @@ test("creating a question validates its items and Ticket without side effects", 
     { code: "ticket_not_found" },
   );
   assert.deepEqual((await pendingIndex(harness)) ?? [], []);
-  assert.equal((await projectEvents(harness)).length, eventsBefore);
   assert.equal((await harness.snapshot(ProjectIndexDoc, BACKGROUND_CONTEXT))?.lastQuestion ?? 0, 0);
 });

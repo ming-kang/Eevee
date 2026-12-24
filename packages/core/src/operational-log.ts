@@ -4,8 +4,8 @@ import {
   type Harness,
   type TaskId,
 } from "@earendil-works/pi-durable";
-import type { EeveeEvent } from "@eevee/protocol";
-import { EventsDoc } from "./events.ts";
+import type { TicketEvent } from "@eevee/protocol";
+import { TicketEventsDoc } from "./events.ts";
 
 export function logOperation(
   event: string,
@@ -18,7 +18,6 @@ export function logOperation(
     readonly reason?: string;
     readonly ticketId?: string;
     readonly workerId?: string;
-    readonly dispatchNo?: number;
   } = {},
 ): void {
   console.error(
@@ -31,7 +30,7 @@ export function observeProjectOperations(harness: Harness, fromSeq: number) {
   let lastSeq = fromSeq;
   return harness.observeCommits({
     advance: ({ changes }) => {
-      const fresh: EeveeEvent[] = [];
+      const fresh: { ticketId: string; event: TicketEvent }[] = [];
       for (const change of changes) {
         if (change.type === "entry") {
           const { conversationId, byTaskId, model } = change.value;
@@ -78,26 +77,21 @@ export function observeProjectOperations(harness: Harness, fromSeq: number) {
         } else if (
           change.type === "document" &&
           change.kind === "change" &&
-          change.record.kind === EventsDoc.definition.kind
+          change.record.kind === TicketEventsDoc.definition.kind &&
+          change.record.key !== undefined
         ) {
-          const events = (change.value as { events?: EeveeEvent[] }).events ?? [];
+          const events = (change.value as { events?: TicketEvent[] }).events ?? [];
           for (let i = events.length - 1; i >= 0; i--) {
             const event = events[i];
             if (event === undefined || event.seq <= lastSeq) break;
-            fresh.push(event);
+            fresh.push({ ticketId: change.record.key, event });
           }
         }
       }
-      fresh.sort((a, b) => a.seq - b.seq);
-      for (const event of fresh) {
-        if (event.seq <= lastSeq) continue;
+      fresh.sort((a, b) => a.event.seq - b.event.seq);
+      for (const { ticketId, event } of fresh) {
         lastSeq = event.seq;
-        if (event.ticketId === undefined) continue;
-        const binding = {
-          ticketId: event.ticketId,
-          workerId: event.workerId,
-          dispatchNo: event.dispatchNo,
-        };
+        const binding = { ticketId, workerId: event.workerId };
         if (event.type === "run.started") {
           logOperation("ticket.running", binding);
         } else if (event.type === "run.ended") {

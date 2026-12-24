@@ -3,8 +3,6 @@ import { test } from "node:test";
 import {
   BackgroundTaskId,
   type BackgroundTaskRecord,
-  type EeveeEvent,
-  EeveeEventSchema,
   type ProjectChange,
   type ProjectHistoryPage,
   type ProjectState,
@@ -13,6 +11,8 @@ import {
   type RouterQuestion,
   summarizeTicket,
   type Ticket,
+  type TicketEvent,
+  TicketEventSchema,
   type TicketEventsResponse,
   TicketId,
   type TicketSummary,
@@ -111,13 +111,13 @@ const emptyChange = (
   ...partial,
 });
 
-const event = (seq: number, partial: Record<string, unknown>): EeveeEvent => {
-  const result = validateWithSchema(EeveeEventSchema, { v: 1, seq, at: seq * 1000, ...partial });
+const event = (seq: number, partial: Record<string, unknown>): TicketEvent => {
+  const result = validateWithSchema(TicketEventSchema, { seq, at: seq * 1000, ...partial });
   assert.ok(result.ok);
   return result.value;
 };
 const tev = (seq: number, type: string, data: unknown, run = 1) =>
-  event(seq, { type, ticketId: TICKET, dispatchNo: run, workerId: WorkerId.from(run * 11), data });
+  event(seq, { type, workerId: WorkerId.from(run * 11), data });
 const en: Translate = (key, params) => translate("en", key, params);
 
 test("folds snapshots and contiguous project changes, skips stale patches, and reports gaps", () => {
@@ -369,35 +369,28 @@ test("timeline window refresh preserves loaded earlier pages and bridges multi-p
 
 test("timeline groups by run newest-first, merges progress/tasks, and dedupes by sequence", () => {
   const events = [
-    event(1, {
-      type: "ticket.created",
-      ticketId: TICKET,
-      data: { title: "Fix login", specVersion: 1, todos: [] },
-    }),
+    event(1, { type: "ticket.created", data: {} }),
     tev(2, "run.started", {}),
     tev(3, "progress.set", { text: "a" }),
     tev(4, "progress.set", { text: "b" }),
     tev(5, "task.started", {
       taskId: BackgroundTaskId.from(1),
-      owner: "ticket",
       command: "npm test",
     }),
     tev(6, "task.ended", {
       taskId: BackgroundTaskId.from(1),
-      owner: "ticket",
       status: "failed",
       exitCode: 1,
-      durationMs: 900,
     }),
-    tev(7, "run.ended", { outcome: "failed", reason: "boom", durationMs: 50 }),
+    tev(7, "run.ended", { outcome: "failed", reason: "boom" }),
     tev(8, "run.started", {}, 2),
   ];
   const runs = buildTimeline(events);
   assert.deepEqual(
-    runs.map(({ dispatchNo, failed }) => [dispatchNo, failed]),
+    runs.map(({ workerId, failed }) => [workerId, failed]),
     [
-      [2, false],
-      [1, true],
+      [WorkerId.from(22), false],
+      [WorkerId.from(11), true],
       [undefined, false],
     ],
   );
@@ -414,21 +407,17 @@ test("timeline groups by run newest-first, merges progress/tasks, and dedupes by
 });
 
 test("timeline omits blank progress rows", () => {
-  const edited = event(9, {
-    type: "ticket.edited",
-    ticketId: TICKET,
-    data: { fields: ["body"], specVersion: 2 },
-  });
-  const clear = event(10, { type: "progress.set", ticketId: TICKET, data: { text: "" } });
+  const edited = event(9, { type: "ticket.edited", data: {} });
+  const clear = event(10, { type: "progress.set", data: { text: "" } });
   assert.deepEqual(buildTimeline([edited, clear])[0]?.items, [{ kind: "event", event: edited }]);
 });
 
 test("timeline keeps what the Router decided about a Ticket apart from what its Workers did", () => {
   const status = (seq: number, from: string, to: string, reason?: string) =>
-    event(seq, { type: "ticket.status", ticketId: TICKET, data: { from, to, reason } });
+    event(seq, { type: "ticket.status", data: { from, to, reason } });
   const timeline = buildTimeline([
     tev(1, "run.assigned", { title: "Sign the build" }),
-    tev(2, "run.ended", { outcome: "failed", durationMs: 5, reason: "boom" }),
+    tev(2, "run.ended", { outcome: "failed", reason: "boom" }),
     status(3, "open", "blocked", "The key is missing."),
     status(4, "blocked", "open"),
     status(5, "open", "stopped"),
@@ -605,15 +594,12 @@ test("report save and description events describe timeline display rows", () => 
   );
   const replyRef = { conversationId: 11, entryId: 40 };
   assert.equal(
-    describeEvent(tev(12, "run.ended", { outcome: "review", durationMs: 5, replyRef }, 1), en),
+    describeEvent(tev(12, "run.ended", { outcome: "review", replyRef }, 1), en),
     "Reply received",
   );
+  assert.equal(describeEvent(tev(13, "run.ended", { outcome: "review" }, 1), en), "Run ended");
   assert.equal(
-    describeEvent(tev(13, "run.ended", { outcome: "review", durationMs: 5 }, 1), en),
-    "Run ended",
-  );
-  assert.equal(
-    describeEvent(tev(14, "run.ended", { outcome: "blocked", durationMs: 5, replyRef }, 1), en),
+    describeEvent(tev(14, "run.ended", { outcome: "blocked", replyRef }, 1), en),
     "Blocked: reply received",
   );
 });
@@ -708,10 +694,8 @@ test("an evicted task-1 update cannot change task-10", () => {
 test("timeline task and run targets retain their actual Worker identity", () => {
   const started = event(1, {
     type: "task.started",
-    ticketId: TICKET,
-    dispatchNo: 2,
     workerId: WorkerId.from(22),
-    data: { taskId: BackgroundTaskId.from(8), owner: "ticket", command: "npm test" },
+    data: { taskId: BackgroundTaskId.from(8), command: "npm test" },
   });
   assert.ok(started.type === "task.started");
   assert.deepEqual(
@@ -724,16 +708,14 @@ test("timeline task and run targets retain their actual Worker identity", () => 
   );
   const steered = event(2, {
     type: "run.steered",
-    ticketId: TICKET,
-    dispatchNo: 1,
     workerId: WorkerId.from(11),
-    data: { preview: "Continue A", by: "router" },
+    data: { preview: "Continue A" },
   });
   assert.deepEqual(timelineItemTarget({ kind: "event", event: steered }), {
     kind: "run",
     workerId: WorkerId.from(11),
   });
-  const withoutWorker = tev(3, "run.steered", { preview: "Ambiguous", by: "router" });
+  const withoutWorker = tev(3, "run.steered", { preview: "Ambiguous" });
   delete withoutWorker.workerId;
   assert.equal(timelineItemTarget({ kind: "event", event: withoutWorker }), undefined);
 });

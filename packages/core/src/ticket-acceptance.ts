@@ -13,10 +13,11 @@ import {
 } from "@eevee/protocol";
 import { cloneTicketAcceptance, type StoredTicket } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import type { EventDraft } from "./events.ts";
 import type { Revision } from "./revision.ts";
 import { closeTicketWorkInTx } from "./ticket-closure.ts";
 import { TicketResultsDoc, ticketResultInTx } from "./ticket-results.ts";
-import { setTicketStatus, type TicketRevisionEvent } from "./ticket-store.ts";
+import { setTicketStatus } from "./ticket-store.ts";
 import { pinWorkspaceFile, type WorkspacePath } from "./workspace-paths.ts";
 
 type DeliveredFiles = ReadonlyMap<string, WorkspacePath>;
@@ -127,7 +128,7 @@ export async function completeTicketInTx(
   ticket: StoredTicket,
   input: PinnedCompletion,
   next: Revision,
-): Promise<TicketRevisionEvent[]> {
+): Promise<EventDraft[]> {
   const from = ticket.status;
   if (ticket.activeTasks || ticket.workers.some(hasActiveRun))
     throw new ProjectError(
@@ -159,5 +160,5 @@ export async function completeTicketInTx(
   ticket.acceptance = cloneTicketAcceptance(acceptance);
   await setTicketStatus(tx, ticket, "done");
   await closeTicketWorkInTx(tx, ticket, next);
-  return [{ type: "ticket.status", data: { from, to: "done", acceptance } }];
+  return [{ type: "ticket.status", data: { from, to: "done" } }];
 }

@@ -2,8 +2,6 @@ import {
   applyProjectChange,
   type BackgroundTaskId,
   type BackgroundTaskRecord,
-  type EeveeEvent,
-  type EeveeEventOf,
   FAILED_TASK_STATUSES,
   isActiveTaskStatus,
   type ProjectChange,
@@ -13,10 +11,12 @@ import {
   progressSummary,
   type RouterQuestion,
   type Ticket,
+  type TicketEvent,
+  type TicketEventOf,
   type TicketEventsResponse,
   type TicketId,
   type TicketSummary,
-  type WorkerId,
+  WorkerId,
 } from "@eevee/protocol";
 import type { ProjectEventsStreamEvent, TaskOwner } from "@eevee/protocol/client";
 import { TICKET_STATE_LABELS } from "./board.ts";
@@ -64,14 +64,14 @@ export function foldProjectFrame(
   }
 }
 
-type TaskStarted = EeveeEventOf<"task.started">;
-type TaskEnded = EeveeEventOf<"task.ended">;
+type TaskStarted = TicketEventOf<"task.started">;
+type TaskEnded = TicketEventOf<"task.ended">;
 
 export type TimelineItem =
-  | { readonly kind: "event"; readonly event: EeveeEvent }
+  | { readonly kind: "event"; readonly event: TicketEvent }
   | {
       readonly kind: "progress";
-      readonly event: EeveeEventOf<"progress.set">;
+      readonly event: TicketEventOf<"progress.set">;
       readonly count: number;
     }
   | {
@@ -83,7 +83,6 @@ export type TimelineItem =
 
 export type TimelineRun = {
   readonly workerId?: WorkerId;
-  readonly dispatchNo: number | undefined;
   readonly items: readonly TimelineItem[];
   readonly failed: boolean;
   readonly at: number;
@@ -131,11 +130,11 @@ export function timelineItemTone(item: TimelineItem): "failed" | "blocked" | und
   return undefined;
 }
 
-export function buildTimeline(events: readonly EeveeEvent[]): TimelineRun[] {
+export function buildTimeline(events: readonly TicketEvent[]): TimelineRun[] {
   const sorted = [...events].sort((left, right) => left.seq - right.seq);
   const runs = new Map<
     WorkerId | "ticket",
-    { workerId?: WorkerId; dispatchNo: number | undefined; items: TimelineItem[]; at: number }
+    { workerId?: WorkerId; items: TimelineItem[]; at: number }
   >();
   const tasks = new Map<string, number>();
   for (const event of sorted) {
@@ -143,10 +142,9 @@ export function buildTimeline(events: readonly EeveeEvent[]): TimelineRun[] {
     const key = event.workerId ?? "ticket";
     let group = runs.get(key);
     if (group === undefined) {
-      group = { workerId: event.workerId, dispatchNo: event.dispatchNo, items: [], at: event.at };
+      group = { workerId: event.workerId, items: [], at: event.at };
       runs.set(key, group);
     }
-    group.dispatchNo ??= event.dispatchNo;
     group.at = Math.max(group.at, event.at);
     const items = group.items;
     if (event.type === "progress.set") {
@@ -182,12 +180,15 @@ export function buildTimeline(events: readonly EeveeEvent[]): TimelineRun[] {
   return [...runs.values()]
     .map((group) => ({
       workerId: group.workerId,
-      dispatchNo: group.dispatchNo,
       items: group.items,
       at: group.at,
       failed: group.items.some((item) => timelineItemTone(item) === "failed"),
     }))
-    .sort((left, right) => (right.dispatchNo ?? 0) - (left.dispatchNo ?? 0));
+    .sort((left, right) => workerSerial(right.workerId) - workerSerial(left.workerId));
+}
+
+function workerSerial(workerId: WorkerId | undefined): number {
+  return workerId === undefined ? 0 : WorkerId.number(workerId);
 }
 
 function taskOutcome(
@@ -201,7 +202,7 @@ function taskOutcome(
     : t("{command} · {status}, exit code {code}", { ...params, code: exitCode });
 }
 
-export function describeEvent(event: EeveeEvent, t: Translate): string {
+export function describeEvent(event: TicketEvent, t: Translate): string {
   switch (event.type) {
     case "ticket.created":
       return t("Ticket created");
@@ -212,8 +213,6 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
       if (to === "open") return t(from === "blocked" ? "No longer blocked" : "Reopened ticket");
       return reason ? t("Blocked: {reason}", { reason }) : t(TICKET_STATE_LABELS[to]);
     }
-    case "ticket.deleted":
-      return t("Ticket deleted");
     case "run.assigned":
       return t("Assigned: {title}", { title: event.data.title });
     case "run.stopping":
@@ -263,12 +262,6 @@ export function describeEvent(event: EeveeEvent, t: Translate): string {
       return t(event.data.how === "withdrawn" ? "Question withdrawn" : "Question answered");
     case "run.waiting":
       return t("Waiting for Router");
-    case "router.run.started":
-      return t("Router started");
-    case "router.run.ended":
-      return t("Router finished");
-    case "router.notified":
-      return t("Router notified");
   }
 }
 
@@ -509,10 +502,10 @@ export function mergeTicketDetail(summary: TicketSummary, detail: Ticket): Ticke
 }
 
 function mergeTimelineEvents(
-  current: readonly EeveeEvent[],
-  incoming: readonly EeveeEvent[],
-): EeveeEvent[] {
-  if (!incoming.length) return current as EeveeEvent[];
+  current: readonly TicketEvent[],
+  incoming: readonly TicketEvent[],
+): TicketEvent[] {
+  if (!incoming.length) return current as TicketEvent[];
   const bySeq = new Map(current.map((event) => [event.seq, event]));
   let changed = false;
   for (const event of incoming) {
@@ -521,12 +514,12 @@ function mergeTimelineEvents(
       changed = true;
     }
   }
-  if (!changed) return current as EeveeEvent[];
+  if (!changed) return current as TicketEvent[];
   return [...bySeq.values()].sort((left, right) => left.seq - right.seq);
 }
 
 export type TimelineWindow = {
-  readonly events: readonly EeveeEvent[];
+  readonly events: readonly TicketEvent[];
   readonly more: boolean;
   readonly trimmed: boolean;
 };
@@ -538,13 +531,13 @@ export const EMPTY_TIMELINE_WINDOW: TimelineWindow = {
 };
 
 type TimelineRefreshResult = {
-  readonly events: readonly EeveeEvent[];
+  readonly events: readonly TicketEvent[];
   readonly more: boolean;
   readonly trimmedBefore?: number;
 };
 
 function hasTrimmedOlder(
-  events: readonly EeveeEvent[],
+  events: readonly TicketEvent[],
   more: boolean,
   trimmedBefore: number | undefined,
 ): boolean {
@@ -620,7 +613,7 @@ export async function loadTimelineRefresh(
   fetchPage: (before?: number) => Promise<TicketEventsResponse>,
   stopAtSeq?: number,
 ): Promise<TimelineRefreshResult> {
-  let events: EeveeEvent[] = [];
+  let events: TicketEvent[] = [];
   let before: number | undefined;
   let more = false;
   let trimmedBefore: number | undefined;

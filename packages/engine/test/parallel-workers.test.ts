@@ -197,19 +197,14 @@ test("HTTP stops only the targeted concurrent Worker; live events attribute both
   assert.deepEqual(await p.results(), expected.toReversed());
   await p.checkProjection();
   assert.deepEqual(
-    (await p.events())
-      .filter((e) => e.type === "run.started")
-      .map((e) => [e.dispatchNo, e.workerId]),
-    [
-      [1, a.workerId],
-      [2, b.workerId],
-    ],
+    (await p.events()).filter((e) => e.type === "run.started").map((e) => e.workerId),
+    [a.workerId, b.workerId],
   );
   assert.deepEqual(
     (await p.events())
       .filter((e) => e.type === "run.ended")
-      .map((e) => [e.dispatchNo, e.workerId, e.data.outcome]),
-    expected.map(([dispatchNo, workerId, outcome]) => [dispatchNo, workerId, outcome]),
+      .map((e) => [e.workerId, e.data.outcome]),
+    expected.map(([, workerId, outcome]) => [workerId, outcome]),
   );
 });
 
@@ -301,10 +296,7 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
   const c = await p.dispatch("C");
   await waitFor(
     async () =>
-      (await p.events()).some(
-        (e) =>
-          e.type === "run.queued" && e.dispatchNo === c.dispatchNo && e.workerId === c.workerId,
-      ),
+      (await p.events()).some((e) => e.type === "run.queued" && e.workerId === c.workerId),
     "C queued behind B",
   );
   const before = await p.ticket();
@@ -350,18 +342,10 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
   assert.deepEqual(await p.results(), expected);
   await p.checkProjection();
   const allEnded = (await p.events()).filter((e) => e.type === "run.ended");
-  assert.ok(
-    allEnded.some(
-      (e) =>
-        e.dispatchNo === a.dispatchNo && e.workerId === a.workerId && e.data.outcome === "review",
-    ),
-  );
-  const ended = allEnded
-    .filter((e) => e.data.outcome === "stopped")
-    .sort((x, y) => (y.dispatchNo ?? 0) - (x.dispatchNo ?? 0));
+  assert.ok(allEnded.some((e) => e.workerId === a.workerId && e.data.outcome === "review"));
   assert.deepEqual(
-    ended.map((e) => [e.dispatchNo, e.workerId, e.data.outcome]),
-    expected.map(([dispatchNo, workerId, outcome]) => [dispatchNo, workerId, outcome]),
+    new Set(allEnded.filter((e) => e.data.outcome === "stopped").map((e) => e.workerId)),
+    new Set(expected.map(([, workerId]) => workerId)),
   );
 });
 

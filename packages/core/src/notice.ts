@@ -23,7 +23,7 @@ import { RouterOutboxDoc } from "./router-outbox.ts";
 import { formatEditedPaths } from "./worker-report.ts";
 
 type WorkerSource = Pick<WorkerReplyNoticeData, "ticketId" | "workerId">;
-export type TicketNoticeScope = "all" | "deleted" | Pick<WorkerSource, "workerId">;
+export type TicketNoticeScope = "all" | Pick<WorkerSource, "workerId">;
 
 const OUTCOME_LABELS = {
   review: "Worker reply",
@@ -98,8 +98,7 @@ export async function withdrawTicketNoticesInTx(
   scope: TicketNoticeScope,
 ): Promise<void> {
   const matches = (source: WorkerSource) =>
-    source.ticketId === ticketId &&
-    (typeof scope === "string" || source.workerId === scope.workerId);
+    source.ticketId === ticketId && (scope === "all" || source.workerId === scope.workerId);
   const buffered = await tx.doc(RouterOutboxDoc);
   for (let i = buffered.pending.length - 1; i >= 0; i--) {
     const item = buffered.pending[i];

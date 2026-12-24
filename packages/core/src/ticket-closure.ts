@@ -8,17 +8,15 @@ import {
 } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, type TicketCloser, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import type { EventDraft } from "./events.ts";
 import { type TicketNoticeScope, withdrawTicketNoticesInTx } from "./notice.ts";
 import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
 import type { Revision } from "./revision.ts";
 import { settleTicketRunInTx, takePendingReplyInTx } from "./ticket-results.ts";
-import { hasTicketWork, setTicketStatus, type TicketRevisionEvent } from "./ticket-store.ts";
+import { hasTicketWork, setTicketStatus } from "./ticket-store.ts";
 import { latestDispatch, requireWorker, workerConversationId } from "./ticket-workers.ts";
 
-export async function reopenTicketInTx(
-  tx: Tx,
-  ticket: StoredTicket,
-): Promise<TicketRevisionEvent[]> {
+export async function reopenTicketInTx(tx: Tx, ticket: StoredTicket): Promise<EventDraft[]> {
   const from = ticket.status;
   if (from === "open") throw new ProjectError("invalid_request", "This Ticket is already open.");
   if (hasTicketWork(ticket))
@@ -35,7 +33,7 @@ export async function blockTicketInTx(
   tx: Tx,
   ticket: StoredTicket,
   input: string,
-): Promise<TicketRevisionEvent[]> {
+): Promise<EventDraft[]> {
   const from = ticket.status;
   const reason = input.trim();
   if (isClosedTicket(ticket))
@@ -86,7 +84,7 @@ export async function stopTicketInTx(
   input: StopTicketRequest,
   by: TicketCloser,
   next: Revision,
-): Promise<TicketRevisionEvent[]> {
+): Promise<EventDraft[]> {
   const from = ticket.status;
   if (from === "done")
     throw new ProjectError("ticket_completed", "A completed Ticket cannot be stopped.");
@@ -94,7 +92,7 @@ export async function stopTicketInTx(
   if (from === "stopped" || target?.status === "stopped" || target?.status === "stopping")
     return [];
   const now = next.updatedAt;
-  const events: TicketRevisionEvent[] = [];
+  const events: EventDraft[] = [];
   if (target) {
     await withdrawTicketMessagesInTx(tx, ticket.id, now, { workerId: target.id });
   } else {

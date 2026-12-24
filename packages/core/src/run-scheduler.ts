@@ -15,10 +15,11 @@ import {
   type WorkerRunState,
   WorkQueueDoc,
 } from "./docs.ts";
+import { appendEvents } from "./events.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
 import { WorkerReply, workerBriefInTx } from "./ticket-ops.ts";
-import { activeTickets, recordTicketActivity } from "./ticket-store.ts";
+import { activeTickets } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
 import { admitWorkerInputs, formatWorkerInitialContext, workerInput } from "./worker-input.ts";
@@ -135,7 +136,7 @@ export class RunScheduler extends DocumentPass {
       const state = await tx.doc(WorkerRunDoc, run.conversationId);
       if (state.execution.kind !== "queued" || state.execution.noticed) return;
       state.execution.noticed = true;
-      await recordTicketActivity(tx, ticket.id, { type: "run.queued", worker, data: { position } });
+      await appendEvents(tx, ticket.id, [{ type: "run.queued", worker, data: { position } }]);
     }, this.context);
   }
 
@@ -249,14 +250,7 @@ export class RunScheduler extends DocumentPass {
       delete worker.phase;
       if (state.runStartedAt !== undefined) return true;
       state.runStartedAt = Date.now();
-      await recordTicketActivity(tx, ticket.id, {
-        type: "run.started",
-        worker,
-        data: {
-          ...(worker.model && { model: worker.model }),
-          ...(worker.profile && { profile: worker.profile }),
-        },
-      });
+      await appendEvents(tx, ticket.id, [{ type: "run.started", worker, data: {} }]);
       return true;
     }, context);
   }
