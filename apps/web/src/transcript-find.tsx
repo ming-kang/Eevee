@@ -11,6 +11,7 @@ import {
 import { useOverlay } from "./escape-stack.ts";
 import { FindBar } from "./find-bar.tsx";
 import { answersFind } from "./find-shortcut.ts";
+import type { ReadReply } from "./genui/readable.ts";
 import { useI18n } from "./i18n.tsx";
 import type { TranscriptItem } from "./transcript.ts";
 import { type FindMatch, findMatches } from "./transcript-targets.ts";
@@ -19,6 +20,7 @@ export function useTranscriptFind(
   findRef: Ref<() => void> | undefined,
   hidden: boolean,
   incomplete: boolean,
+  read: ReadReply,
   prefix: readonly TranscriptItem[],
   tail: readonly TranscriptItem[],
 ) {
@@ -31,12 +33,12 @@ export function useTranscriptFind(
   const previousFocus = useRef<HTMLElement | null>(null);
 
   const prefixMatches = useMemo(
-    () => (findOpen ? findMatches(prefix, query, locale) : []),
-    [findOpen, prefix, query, locale],
+    () => (findOpen ? findMatches(prefix, query, locale, read) : []),
+    [findOpen, prefix, query, locale, read],
   );
   const tailMatches = useMemo(
-    () => (findOpen ? findMatches(tail, query, locale) : []),
-    [findOpen, tail, query, locale],
+    () => (findOpen ? findMatches(tail, query, locale, read) : []),
+    [findOpen, tail, query, locale, read],
   );
 
   const matches = useMemo(

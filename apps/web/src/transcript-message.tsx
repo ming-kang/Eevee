@@ -4,6 +4,8 @@ import { memo, useMemo, useState } from "react";
 import { ticketAddress } from "./address.ts";
 import { SentAnnotations } from "./annotations.tsx";
 import type { GenuiMessage } from "./genui/access.ts";
+import { replyText } from "./genui/readable.ts";
+import { useReadReply } from "./genui/use-read-reply.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { MessageImages } from "./message-images.tsx";
@@ -134,6 +136,7 @@ export const Message = memo(function Message({
   const mark = markMessage && markEntryId ? () => markMessage(markEntryId) : undefined;
   const quote = onQuote && ((text: string) => onQuote(text, source(item.key)));
   const chat = mode === "chat";
+  const read = useReadReply(chat);
   const reply = useMemo<GenuiMessage>(
     () => ({
       key: item.key,
@@ -298,7 +301,13 @@ export const Message = memo(function Message({
       )}
       {showActions && (
         <footer className="message-meta">
-          <MessageActions text={item.text} quote={quote} mark={mark} retry={retry} time={time} />
+          <MessageActions
+            text={replyText(read, item.text)}
+            quote={quote}
+            mark={mark}
+            retry={retry}
+            time={time}
+          />
           {showMeta && (
             <AssistantChatMeta
               model={item.model}

@@ -23,6 +23,8 @@ import {
 } from "react";
 import { useStream } from "./api.ts";
 import { type Problem, problemText } from "./error-messages.ts";
+import { selectionText } from "./genui/selection.ts";
+import { useReadReply } from "./genui/use-read-reply.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { useReadingMemory } from "./navigation.ts";
@@ -335,14 +337,16 @@ export const Transcript = memo(function Transcript({
     () => (tail.some((item) => item.kind === "user") ? prefix.concat(tail) : prefix),
     [prefix, tail],
   );
+  const readReply = useReadReply(chat);
   const quoteTargets = useMemo(
-    () => (mode === "chat" ? buildQuotedTargets(navigationRows, extractLeadingQuote) : undefined),
-    [mode, navigationRows],
+    () => (chat ? buildQuotedTargets(navigationRows, extractLeadingQuote, readReply) : undefined),
+    [chat, navigationRows, readReply],
   );
   const { frame, bar, query, match } = useTranscriptFind(
     findRef,
     hidden,
     canLoadEarlier || !!past.length,
+    readReply,
     prefix,
     tail,
   );
@@ -602,7 +606,10 @@ export const Transcript = memo(function Transcript({
               element?.closest<HTMLElement>(".worked") ??
               element?.closest<HTMLElement>("[data-transcript-key]");
             const work = element?.closest<HTMLElement>("[data-reading-key]");
-            return { text, source: source(work?.dataset.readingKey ?? row?.dataset.transcriptKey) };
+            return {
+              text: selectionText(range, text),
+              source: source(work?.dataset.readingKey ?? row?.dataset.transcriptKey),
+            };
           }}
         />
       )}
@@ -704,7 +711,7 @@ export const Transcript = memo(function Transcript({
           <ArrowDown />
         </button>
       )}
-      <TurnRail items={navigationRows} scrollRef={ref} onJump={jumpTurn} />
+      <TurnRail items={navigationRows} read={readReply} scrollRef={ref} onJump={jumpTurn} />
     </div>
   );
 });

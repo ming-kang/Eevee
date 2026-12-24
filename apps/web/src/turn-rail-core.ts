@@ -1,4 +1,5 @@
 import { plainText } from "@eevee/protocol";
+import { plainReply, type ReadReply, replyText } from "./genui/readable.ts";
 import type { TranscriptItem } from "./transcript.ts";
 
 type TurnPreview = { key: string; question: string; answer: string };
@@ -6,7 +7,10 @@ type TurnPreview = { key: string; question: string; answer: string };
 const QUESTION_CHARS = 160;
 const ANSWER_CHARS = 280;
 
-export function turnPreviews(items: readonly TranscriptItem[]): TurnPreview[] {
+export function turnPreviews(
+  items: readonly TranscriptItem[],
+  read: ReadReply = plainReply,
+): TurnPreview[] {
   const turns: TurnPreview[] = [];
   let current: TurnPreview | undefined;
   for (const item of items) {
@@ -22,7 +26,7 @@ export function turnPreviews(items: readonly TranscriptItem[]): TurnPreview[] {
       continue;
     }
     if (!current || current.answer || item.kind !== "assistant" || item.interim) continue;
-    current.answer = plainText(item.text).slice(0, ANSWER_CHARS);
+    current.answer = plainText(replyText(read, item.text)).slice(0, ANSWER_CHARS);
   }
   return turns;
 }

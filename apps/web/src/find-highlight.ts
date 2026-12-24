@@ -1,6 +1,7 @@
 import { showDiagramSource } from "./diagrams.ts";
+import { blockText } from "./genui/block-text.ts";
 import { lineGap } from "./pdf-text.ts";
-import { BREAK, searchable } from "./visible-text.ts";
+import { BREAK, searchable, visibleText } from "./visible-text.ts";
 
 const SKIPPED = [
   ".tool-meta",
@@ -18,6 +19,8 @@ const SKIPPED = [
   ".question-ticket",
   ".question-reply > summary",
   ".sr-only",
+  ".genui",
+  ".genui-pending",
 ].join(",");
 const BLOCK =
   "p,li,td,th,pre,h1,h2,h3,h4,h5,h6,div,dt,dd,section,article,summary,button,ul,ol,.tool-summary";
@@ -51,6 +54,22 @@ export function uncoverRange(range: Range) {
   };
 }
 
+/** The interactive block a range stands for: these match as a whole. */
+export function matchedBlock({ startContainer, startOffset }: Range): Element | undefined {
+  const node = startContainer.childNodes[startOffset];
+  return node instanceof Element && blockText(node) ? node : undefined;
+}
+
+function blockRanges(root: Element, needle: string): Range[] {
+  return Array.from(root.querySelectorAll(".genui")).flatMap((block) => {
+    const text = blockText(block)?.initial();
+    if (!text || !searchable(visibleText(text)).includes(needle)) return [];
+    const range = new Range();
+    range.selectNode(block);
+    return [range];
+  });
+}
+
 export function findRanges(root: Element, query: string): Range[] {
   const needle = searchable(query.trim());
   if (!needle) return [];
@@ -75,5 +94,7 @@ export function findRanges(root: Element, query: string): Range[] {
     range.setEnd(last.node, Math.min(last.node.length, start + needle.length - last.start));
     ranges.push(range);
   }
-  return ranges;
+  const blocks = blockRanges(root, needle);
+  if (!blocks.length) return ranges;
+  return [...ranges, ...blocks].sort((a, b) => a.compareBoundaryPoints(Range.START_TO_START, b));
 }

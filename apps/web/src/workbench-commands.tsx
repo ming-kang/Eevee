@@ -9,7 +9,7 @@ import {
   settingsCommands,
   ticketCommands,
 } from "./global-commands-core.ts";
-import type { Translate } from "./i18n-core.ts";
+import type { Locale, Translate } from "./i18n-core.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import { getProjectIcon } from "./project-client.ts";
 import type { SettingsSection } from "./settings.tsx";
@@ -38,6 +38,8 @@ export const ticketCommand =
 
 export function workbenchCommands({
   t,
+  locale,
+  genui,
   projectId,
   projects,
   tickets,
@@ -54,6 +56,8 @@ export function workbenchCommands({
   openOverlay,
 }: {
   t: Translate;
+  locale: Locale;
+  genui: boolean;
   projectId: ProjectId;
   projects: readonly ProjectSummary[];
   tickets: readonly TicketSummary[];
@@ -131,7 +135,11 @@ export function workbenchCommands({
       group: t("Router"),
       label: t("Copy conversation as Markdown"),
       keywords: "copy conversation export markdown 复制 对话 导出",
-      run: () => void copyConversation((options) => api.listRouterEntries(projectId, options), t),
+      run: () =>
+        void copyConversation((options) => api.listRouterEntries(projectId, options), t, {
+          locale,
+          genui,
+        }),
     },
     {
       id: "project",

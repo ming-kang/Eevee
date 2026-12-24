@@ -15,7 +15,7 @@ import {
   isPinnedToBottom,
   isScrollUpKey,
 } from "./conversation-scroll.ts";
-import { findRanges, uncoverRange } from "./find-highlight.ts";
+import { findRanges, matchedBlock, uncoverRange } from "./find-highlight.ts";
 import type { TranscriptItem } from "./transcript.ts";
 import { entryIdFromKey } from "./transcript-history.ts";
 import {
@@ -34,7 +34,7 @@ const SCROLLERS = "pre, .thoughts-body, .worked-steps, .markdown-table";
 
 function paint(name: string, ranges: Range[]) {
   if (!CSS.highlights) return undefined;
-  const highlight = new Highlight(...ranges);
+  const highlight = new Highlight(...ranges.filter((range) => !matchedBlock(range)));
   CSS.highlights.set(name, highlight);
   return () => {
     if (CSS.highlights.get(name) === highlight) CSS.highlights.delete(name);
@@ -44,6 +44,12 @@ function paint(name: string, ranges: Range[]) {
 function highlightMatch(target: HTMLElement, query: string, occurrence: number) {
   const range = findRanges(target, query)[occurrence];
   if (!range) return undefined;
+  const block = matchedBlock(range);
+  if (block) {
+    block.scrollIntoView({ block: "nearest", behavior: "instant" });
+    block.setAttribute("data-match", "true");
+    return () => block.removeAttribute("data-match");
+  }
   const cover = uncoverRange(range);
   const scroller = range.startContainer.parentElement?.closest<HTMLElement>(SCROLLERS);
   if (scroller) {

@@ -1,3 +1,4 @@
+import { plainReply, type ReadReply, replyText } from "./genui/readable.ts";
 import type { Translate } from "./i18n-core.ts";
 import { formatMessageTime, reduceSettledTranscript, type TranscriptItem } from "./transcript.ts";
 import type { ReadEntries } from "./transcript-history.ts";
@@ -10,10 +11,15 @@ function localDate(at: number) {
   return `${date.getFullYear()}-${part(date.getMonth() + 1)}-${part(date.getDate())}`;
 }
 
-export function conversationMarkdown(items: readonly TranscriptItem[], t: Translate): string {
+export function conversationMarkdown(
+  items: readonly TranscriptItem[],
+  t: Translate,
+  read: ReadReply = plainReply,
+): string {
   const messages = items.flatMap((item) => {
     if (item.kind !== "user" && item.kind !== "assistant") return [];
-    const body = [item.text.trim(), item.references?.map(({ label }) => `- ${label}`).join("\n")]
+    const text = item.kind === "assistant" ? replyText(read, item.text) : item.text;
+    const body = [text.trim(), item.references?.map(({ label }) => `- ${label}`).join("\n")]
       .filter(Boolean)
       .join("\n\n");
     if (!body) return [];

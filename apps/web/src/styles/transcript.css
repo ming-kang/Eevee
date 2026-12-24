@@ -398,6 +398,7 @@
   .transcript-find:focus-within { @apply border-accent/50; }
   .transcript-find > span { @apply min-w-9 whitespace-nowrap text-right font-mono text-xs tabular-nums; }
   .transcript-frame [data-match="true"] { outline: 1px solid color-mix(in oklab, var(--ev-accent) 55%, transparent); outline-offset: 4px; border-radius: 10px; }
+  .transcript-frame .genui[data-match="true"] { outline-offset: 0; }
   .transcript-frame [data-flash="true"] { animation: ev-flash 1.4s var(--ev-ease-out); border-radius: 14px; }
   ::highlight(eevee-find) { color: inherit; background-color: color-mix(in oklab, var(--ev-warning) 24%, transparent); }
   ::highlight(eevee-find-current) { color: inherit; background-color: color-mix(in oklab, var(--ev-warning) 58%, transparent); }

@@ -1,3 +1,5 @@
+import type { ReplyPart } from "@eevee/genui";
+import { plainReply, type ReadReply, replyText } from "./genui/readable.ts";
 import type { Locale } from "./i18n-core.ts";
 import { isMarginal, isThoughtStep, type TranscriptItem, toolAnchor } from "./transcript.ts";
 import { BREAK, searchable, visibleText } from "./visible-text.ts";
@@ -40,39 +42,50 @@ function sections(
   }));
 }
 
+const inProse = (text: string): ReplyPart[] => [{ kind: "markdown", text }];
+
+/** A block counts once however often it matches: its controls have no text of their own to mark. */
+function countIn({ kind, text }: ReplyPart, needle: string) {
+  const count = searchable(text).split(needle).length - 1;
+  return kind === "block" ? Math.min(count, 1) : count;
+}
+
 export function findMatches(
   items: readonly TranscriptItem[],
   query: string,
   locale: Locale = "en",
+  read: ReadReply = plainReply,
 ): FindMatch[] {
   const needle = searchable(query.trim());
   if (!needle) return [];
   const matches: FindMatch[] = [];
-  function collect(haystack: string, target: TranscriptTarget, groupKey?: string) {
-    const text = searchable(haystack);
-    for (
-      let index = text.indexOf(needle), occurrence = 0;
-      index !== -1;
-      index = text.indexOf(needle, index + needle.length), occurrence++
-    ) {
+  function collect(parts: readonly ReplyPart[], target: TranscriptTarget, groupKey?: string) {
+    const count = parts.reduce((sum, part) => sum + countIn(part, needle), 0);
+    for (let occurrence = 0; occurrence < count; occurrence++)
       matches.push({ ...target, groupKey, occurrence });
-    }
   }
   for (const item of items) {
     if (isMarginal(item) || item.kind === "replaced") continue;
-    if (item.kind !== "worked") {
+    if (item.kind === "assistant") {
+      const parts = read(item.text).map(({ kind, text }) => ({ kind, text: visibleText(text) }));
+      collect(parts, { key: item.key });
+    } else if (item.kind !== "worked") {
       for (const { text, target } of sections(item))
-        collect(item.kind === "user" ? text : visibleText(text), target);
+        collect(inProse(item.kind === "user" ? text : visibleText(text)), target);
     } else {
       for (const step of item.steps) {
         if (isThoughtStep(step)) {
-          collect(visibleText(step.thinking), { key: step.key }, item.key);
+          collect(inProse(visibleText(step.thinking)), { key: step.key }, item.key);
           continue;
         }
         for (const part of [step, ...(step.children ?? [])]) {
           const { label, detail, command, code, given, diff } = stepContent(part, locale);
           collect(
-            [label, command || detail, code, given, diff, part.output].filter(Boolean).join(BREAK),
+            inProse(
+              [label, command || detail, code, given, diff, part.output]
+                .filter(Boolean)
+                .join(BREAK),
+            ),
             { key: part.key },
             item.key,
           );
@@ -90,6 +103,7 @@ function normalizeForQuoteMatch(text: string): string {
 export function buildQuotedTargets(
   items: readonly TranscriptItem[],
   extractQuote: (text: string) => string | undefined,
+  read: ReadReply = plainReply,
 ): ReadonlyMap<string, TranscriptTarget> {
   const targets = new Map<string, TranscriptTarget>();
   const normalized: Section[] = [];
@@ -122,7 +136,9 @@ export function buildQuotedTargets(
         }
       }
     }
-    for (const { text, target } of sections(item))
+    const quotable =
+      item.kind === "assistant" ? { ...item, text: replyText(read, item.text) } : item;
+    for (const { text, target } of sections(quotable))
       normalized.push({ target, text: normalizeForQuoteMatch(text) });
   }
   return targets;

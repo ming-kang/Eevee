@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ReadReply } from "./genui/readable.ts";
 import { useI18n } from "./i18n.tsx";
 import { nextSelectIndex } from "./select-core.ts";
 import type { TranscriptItem } from "./transcript.ts";
@@ -18,15 +19,17 @@ const MIN_TURNS = 4;
 
 export const TurnRail = memo(function TurnRail({
   items,
+  read,
   scrollRef,
   onJump,
 }: {
   items: readonly TranscriptItem[];
+  read: ReadReply;
   scrollRef: RefObject<HTMLElement | null>;
   onJump: (key: string) => void;
 }) {
   const { t } = useI18n();
-  const turns = useMemo(() => turnPreviews(items), [items]);
+  const turns = useMemo(() => turnPreviews(items, read), [items, read]);
   const [active, setActive] = useState(-1);
   const [hover, setHover] = useState<{ index: number; top: number }>();
   const railRef = useRef<HTMLDivElement>(null);

@@ -1262,6 +1262,7 @@ export const zhCN = {
   "Interactive blocks in replies": "回复中的交互界面",
   "Charts, tables and controls the Router builds. When off, they show as code.":
     "Router 生成的图表、表格和控件。关闭后显示为代码。",
+  "Interactive block": "界面",
   "Interactive block by the Router": "Router 生成的交互界面",
   "Made by the Router": "由 Router 生成",
   "Building the block…": "正在生成界面…",

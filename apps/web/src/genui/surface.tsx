@@ -3,12 +3,14 @@ import {
   compile,
   controlValues,
   type Diagnostic,
+  genuiMarkdown,
   isEmptyView,
   isOverBudget,
   type Program,
   REPLACEMENTS,
   render,
   type ViewNode,
+  viewMarkdown,
 } from "@eevee/genui";
 import { Quote, RotateCcw } from "lucide-react";
 import {
@@ -30,6 +32,7 @@ import type { Locale, LocaleKey } from "../i18n-core.ts";
 import { openEeveeRef, type RichMarkdownEnv } from "../rich-markdown.tsx";
 import type { SurfaceProps } from "./block.tsx";
 import { type BlockState, createBlockState } from "./block-state.ts";
+import { setBlockText } from "./block-text.ts";
 import { visibleText } from "./fill-draft.ts";
 import { blockId, savedStates } from "./saved-state.ts";
 import {
@@ -225,6 +228,14 @@ export function Surface({
       }),
     [tree, streaming, store],
   );
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (section.current && tree)
+      setBlockText(section.current, {
+        initial: () => genuiMarkdown(code, locale) ?? "",
+        current: () => viewMarkdown(tree),
+      });
+  }, [code, locale, tree]);
   const changed = live && store.touched().length > 0;
   const reset = changed && (
     <button
@@ -270,6 +281,7 @@ export function Surface({
 
   return (
     <section
+      ref={section}
       className="genui"
       aria-label={t("Interactive block by the Router")}
       aria-busy={streaming || undefined}

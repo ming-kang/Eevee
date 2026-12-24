@@ -122,7 +122,7 @@ export function Workbench({
   setOverlay: (overlay?: Overlay) => void;
   appearance: Command[];
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [tree, setTree] = useState<{ editEntryId?: number; search?: string }>();
   const openTree = useCallback(() => setTree({}), []);
   const markMessage = useCallback((editEntryId: number) => setTree({ editEntryId }), []);
@@ -438,6 +438,8 @@ export function Workbench({
   const buildCommands = () =>
     workbenchCommands({
       t,
+      locale,
+      genui: genui !== false,
       projectId: project.id,
       projects,
       tickets,
