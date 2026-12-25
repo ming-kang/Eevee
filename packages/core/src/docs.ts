@@ -77,11 +77,13 @@ export type StoredTicket = {
   closedAt?: number;
   profile?: string;
   workers: StoredWorker[];
-  activeTasks: number;
   failedTasks: number;
   createdAt: number;
   updatedAt: number;
 };
+
+export const activeTaskCount = (ticket: Pick<StoredTicket, "workers">) =>
+  ticket.workers.reduce((total, worker) => total + worker.activeTasks, 0);
 
 export function lastSerialCounter(value: unknown, label: string): number {
   if (

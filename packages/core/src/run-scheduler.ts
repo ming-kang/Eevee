@@ -32,7 +32,7 @@ import { WorkerReply } from "./ticket-ops.ts";
 import { openTickets, touchTicket, workerForId, workerInTx } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import { DELIBERATE_FAILURE_REASONS, isWaitingOnQuestion } from "./views.ts";
-import { assignmentInputContent, steerInputDraft } from "./worker-input.ts";
+import { assignmentInputContent, routerMessageInput, steerInputDraft } from "./worker-input.ts";
 import { failureNoticeBody } from "./worker-report.ts";
 
 const WATCHED_KINDS = new Set([
@@ -41,19 +41,6 @@ const WATCHED_KINDS = new Set([
   LiveDoc.definition.kind,
   AgentInputQueueDoc.definition.kind,
 ]);
-
-function isTaskNotice(item: PendingAgentInput): boolean {
-  return item.kind === "input" && item.entry?.kind === TASK_NOTIFICATION_ENTRY_KIND;
-}
-
-function inputDraftFor(item: PendingAgentInput, overrideText?: string) {
-  const content = overrideText ?? (item.kind === "input" ? item.content : item.text);
-  return steerInputDraft({
-    content,
-    requestId: item.requestId,
-    ...(item.kind === "input" && item.entry !== undefined ? { entry: item.entry } : {}),
-  });
-}
 
 export class RunScheduler extends DocumentPass {
   readonly #maxActiveWorkers: () => number;
@@ -161,7 +148,7 @@ export class RunScheduler extends DocumentPass {
 
     for (const item of items) {
       if (this.pass.closed) return;
-      if (item.conversationId === ROOT_CONVERSATION_ID) {
+      if (item.kind === "input" && item.conversationId === ROOT_CONVERSATION_ID) {
         await this.#deliverRootItem(item);
         continue;
       }
@@ -197,7 +184,7 @@ export class RunScheduler extends DocumentPass {
     }, this.context);
   }
 
-  async #deliverRootItem(item: PendingAgentInput): Promise<void> {
+  async #deliverRootItem(item: Extract<PendingAgentInput, { kind: "input" }>): Promise<void> {
     const root = await this.harness.conversation(ROOT_CONVERSATION_ID, this.context);
     if (!root) return;
     await this.harness.commit(async (tx) => {
@@ -208,25 +195,8 @@ export class RunScheduler extends DocumentPass {
           candidate.conversationId === item.conversationId,
       );
       if (index === -1) return;
-      const live = await tx.doc(LiveDoc, ROOT_CONVERSATION_ID);
       doc.items.splice(index, 1);
-      if (isTaskNotice(item) && live.run === undefined && live.runFailure !== undefined) {
-        await tx.appendEntry(root.id, {
-          kind: TASK_NOTIFICATION_ENTRY_KIND,
-          ...(item.kind === "input" && item.entry?.data !== undefined
-            ? { data: item.entry.data }
-            : {}),
-          model: [
-            {
-              role: "user",
-              content: item.kind === "input" ? item.content : item.text,
-              timestamp: Date.now(),
-            },
-          ],
-        });
-        return;
-      }
-      await root.admit(tx, inputDraftFor(item));
+      await root.admit(tx, steerInputDraft(item));
     }, this.context);
   }
 
@@ -344,12 +314,13 @@ export class RunScheduler extends DocumentPass {
       const { ticket, worker } = owner;
       const state = await tx.doc(WorkerRunDoc, conversationId);
       const live = await tx.doc(LiveDoc, conversationId);
-      let answerText: string | undefined;
+      let input = item;
 
-      if (item.kind === "answer") {
-        answerText = item.text;
-        if (state.question?.taskId === item.questionTaskId) {
-          const task = await tx.task(item.questionTaskId);
+      if (input.kind === "answer") {
+        const { questionTaskId, requestId, text } = input;
+        input = { kind: "input", conversationId, requestId, ...routerMessageInput(text) };
+        if (state.question?.taskId === questionTaskId) {
+          const task = await tx.task(questionTaskId);
           const alive =
             task !== undefined &&
             task.state.status !== "terminal" &&
@@ -358,61 +329,33 @@ export class RunScheduler extends DocumentPass {
           if (alive) {
             if (!occupied.has(conversationId) && occupied.size >= max)
               return { kind: "deferred" } as const;
-            const delivered = await tx.signal(
-              item.questionTaskId,
-              WorkerReply,
-              "answer",
-              item.text,
-            );
+            const delivered = await tx.signal(questionTaskId, WorkerReply, "answer", text);
             if (delivered === "delivered" || delivered === "duplicate") {
               doc.items.splice(index, 1);
               delete state.question;
               touchTicket(ticket);
               return { kind: "signaled" } as const;
             }
-            doc.items[index] = {
-              kind: "input",
-              conversationId,
-              requestId: item.requestId,
-              content: item.text,
-            };
-            delete state.question;
-            return { kind: "retry-as-input" } as const;
           }
           delete state.question;
         }
       }
 
       const assignment =
-        item.kind === "input" &&
-        item.assignmentPrompt !== undefined &&
-        state.assignmentEntryId === undefined
-          ? assignmentInputContent(ticket, item.assignmentPrompt)
+        input.assignmentPrompt !== undefined && state.assignmentEntryId === undefined
+          ? assignmentInputContent(ticket, input.assignmentPrompt)
           : undefined;
-      const content =
-        assignment?.content ?? answerText ?? (item.kind === "input" ? item.content : item.text);
-      const draft = steerInputDraft({
-        content,
-        requestId: item.requestId,
-        ...(assignment
-          ? { entry: assignment.entry }
-          : item.kind === "input" && item.entry !== undefined
-            ? { entry: item.entry }
-            : {}),
-      });
+      const draft = steerInputDraft({ ...input, ...assignment });
       if (live.run !== undefined) {
         doc.items.splice(index, 1);
         await conversation.admit(tx, draft);
         return { kind: "steered" } as const;
       }
-      if (isTaskNotice(item) && live.runFailure !== undefined) {
+      if (input.entry?.kind === TASK_NOTIFICATION_ENTRY_KIND && live.runFailure !== undefined) {
         doc.items.splice(index, 1);
         await tx.appendEntry(conversationId, {
-          kind: TASK_NOTIFICATION_ENTRY_KIND,
-          ...(item.kind === "input" && item.entry?.data !== undefined
-            ? { data: item.entry.data }
-            : {}),
-          model: [{ role: "user", content, timestamp: Date.now() }],
+          ...input.entry,
+          model: [{ role: "user", content: input.content, timestamp: Date.now() }],
         });
         return { kind: "context-only" } as const;
       }
@@ -436,18 +379,6 @@ export class RunScheduler extends DocumentPass {
           ticketId: outcome.ticketId,
           workerId: WorkerId.from(conversationId),
         });
-    } else if (outcome.kind === "retry-as-input") {
-      await this.#deliverWorkerItem(
-        {
-          kind: "input",
-          conversationId,
-          requestId: item.requestId,
-          content: item.kind === "answer" ? item.text : item.content,
-        },
-        conversationId,
-        occupied,
-        max,
-      );
     }
   }
 }

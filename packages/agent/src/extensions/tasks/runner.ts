@@ -642,6 +642,12 @@ export class TaskManager {
     return active;
   }
 
+  listHeld(): Pick<ActiveTaskEntry, "conversationId" | "taskId">[] {
+    return [...this.#entries.values()]
+      .filter(({ state }) => state.phase === "queued" || state.phase === "running")
+      .map(({ conversationId, taskId }) => ({ conversationId, taskId }));
+  }
+
   delete(conversationId: ConversationId, taskId: BackgroundTaskId, retain = true): void {
     const key = this.#key(conversationId, taskId);
     const entry = this.#entries.get(key);

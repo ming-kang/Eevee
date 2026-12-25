@@ -2,7 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { type DocumentReader, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { runningTasksNote } from "@eevee/agent";
 import { formatEeveeRef, ticketTitle } from "@eevee/protocol";
-import { readRouterQuestions, TicketIndexDoc } from "./docs.ts";
+import { activeTaskCount, readRouterQuestions, TicketIndexDoc } from "./docs.ts";
 import type { HistoryHit } from "./history/records.ts";
 import { questionSubject } from "./question-ops.ts";
 import { ticketState } from "./router-tickets.ts";
@@ -61,7 +61,8 @@ export async function routerOpening(
       lines.push(
         `- ${ticket.id} (${ticketState(ticket)}${openWorkers.length ? `, ${running ? "running" : "idle"}` : ""}) ${clip(ticketTitle(ticket.content) || "Untitled")}`,
       );
-      if (ticket.activeTasks) lines.push(`  Background tasks running: ${ticket.activeTasks}`);
+      const activeTasks = activeTaskCount(ticket);
+      if (activeTasks) lines.push(`  Background tasks running: ${activeTasks}`);
       for (const worker of openWorkers.slice(0, 8)) {
         const replyLink = worker.reply
           ? formatEeveeRef({

@@ -2,16 +2,24 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
+  fauxToolCall as call,
   getCurrentSystemPrompt,
   fauxAssistantMessage as reply,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { LiveDoc, ROOT_CONVERSATION_ID, type TaskId } from "@earendil-works/pi-durable";
-import { TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
-import { AgentInputQueueDoc, WorkerRunDoc } from "../src/docs.ts";
+import { TaskManager, TaskRecordDoc } from "@eevee/agent";
+import {
+  BackgroundTaskId,
+  ROUTER_MESSAGE_PREFIX,
+  TASK_NOTIFICATION_ENTRY_KIND,
+} from "@eevee/protocol";
+import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
+import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import { workerActivityFromState } from "../src/views.ts";
 import {
+  conversationEntries,
   fauxResponses,
   isProjectQuiet,
   lastNonSystem,
@@ -25,15 +33,14 @@ import {
 
 const CTX = BACKGROUND_CONTEXT;
 
-test("a queued Root task notice does not restart an idle Root with an unrecovered runFailure", async (t) => {
+test("a background task result wakes a Router whose last run failed", async (t) => {
   const f = await openTestProject({
-    responses: fauxResponses(() => reply("Unexpected automatic Root retry."), 20),
+    responses: fauxResponses(() => reply("Router handled it."), 20),
   });
   t.after(() => f.close());
   const p = f.project;
   await p.router.send("Initial user message");
-  await p.root.waitForIdle(CTX);
-  await p.settled();
+  await waitFor(() => isProjectQuiet(p), "initial Router reply");
   const callsBefore = f.faux.state.callCount;
 
   await p.harness.commit(async (tx) => {
@@ -41,39 +48,113 @@ test("a queued Root task notice does not restart an idle Root with an unrecovere
     live.runFailure = {
       taskId: 999_991 as TaskId,
       inputs: [],
-      reason: "model_error",
-      detail: "provider quota exhausted",
+      reason: "aborted",
     };
-    const queue = await tx.doc(AgentInputQueueDoc);
-    queue.items.push({
-      kind: "input",
+    await deliverTaskCompletionInTx(tx, p.root, {
       conversationId: ROOT_CONVERSATION_ID,
       requestId: "test:root-task-while-failed",
       content: "ROOT-BACKGROUND-TASK-RESULT-AFTER-FAIL",
-      entry: {
-        kind: TASK_NOTIFICATION_ENTRY_KIND,
-        data: { taskId: "task-999", command: "npm test", status: "completed" },
-      },
+      data: { taskId: BackgroundTaskId.from(999), command: "npm test", status: "completed" },
     });
   }, CTX);
 
-  await waitFor(async () => {
-    const queue = await p.harness.snapshot(AgentInputQueueDoc, CTX);
-    return !queue?.items.some((item) => item.requestId === "test:root-task-while-failed");
-  }, "Root queued task item drained");
-  await new Promise((r) => setTimeout(r, 200));
-  await p.root.waitForIdle(CTX);
-
+  await waitFor(() => f.faux.state.callCount > callsBefore, "Router woken by its task result");
+  await waitFor(() => isProjectQuiet(p), "Router turn finished");
+  assert.equal(f.faux.state.callCount, callsBefore + 1);
+  const entries = await conversationEntries(p.root);
+  const notice = entries.find((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND);
+  assert.ok(notice, "task result keeps its notification entry");
   assert.equal(
-    f.faux.state.callCount,
-    callsBefore,
-    "task notice must not restart failed Root model",
+    (await p.harness.snapshot(LiveDoc, ROOT_CONVERSATION_ID, CTX))?.runFailure,
+    undefined,
   );
-  const context = await p.root.context(CTX);
-  assert.ok(
-    context.messages.some((m) => messageText(m).includes("ROOT-BACKGROUND-TASK-RESULT-AFTER-FAIL")),
-    "task result still recorded in Root context",
+});
+
+test("closing a project leaves tasks it does not hold to be reported as interrupted", async (t) => {
+  const taskManager = new TaskManager();
+  let failStart = false;
+  const f = await openTestProject({
+    project: {
+      taskManager,
+      onSessionVerified: () => {
+        if (failStart) throw new Error("start failed");
+      },
+    },
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (text.endsWith("start-service"))
+        return reply(
+          [
+            call("bash", {
+              command: `${JSON.stringify(process.execPath.replaceAll("\\", "/"))} -e 'setInterval(()=>{},1000)'`,
+              background: true,
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      return reply("Noted.");
+    }),
+  });
+  t.after(() => f.close());
+  const a = await startTicket(f.project, { title: "Service", prompt: "start-service" });
+  const conversationId = workerConversationId(a.workerId);
+  await waitFor(
+    async () => taskManager.activeCount(conversationId) === 1 && (await isProjectQuiet(f.project)),
+    "service running and Worker idle",
   );
+  const [held] = taskManager.listActive(conversationId);
+  assert.ok(held);
+  t.after(() => held.command.kill("abort"));
+  taskManager.delete(conversationId, held.taskId, false);
+
+  await f.restart(async (storage, models) => {
+    failStart = true;
+    await assert.rejects(f.open(storage, models), /start failed/);
+    failStart = false;
+  });
+
+  const status = async () =>
+    (await f.project.harness.snapshot(TaskRecordDoc, conversationId, held.taskId, CTX))?.status;
+  await waitFor(async () => (await status()) === "interrupted", "task reported as interrupted");
+  await waitFor(() => isProjectQuiet(f.project), "Worker handled the interruption");
+  const { items } = await f.project.tickets.entries(a.id, a.workerId, { order: "ascending" }, 100);
+  assert.equal(items.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND).length, 1);
+});
+
+test("a second message to a Worker waiting on ask_router still reads as a Router message", async (t) => {
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
+      const last = lastNonSystem(ctx);
+      if (last && messageText(last).endsWith("Ask first."))
+        return reply([call("ask_router", { question: "Which database?" })], {
+          stopReason: "toolUse",
+        });
+      return reply("Worker done.");
+    }),
+  });
+  t.after(() => f.close());
+  const p = f.project;
+  const a = await startTicket(p, { title: "Ask", prompt: "Ask first." });
+  await waitFor(
+    async () => (await workerOf(p, a.id, a.workerId)).activity === "waiting",
+    "Worker waiting on the Router",
+  );
+  const target = { kind: "send" as const, workerId: a.workerId };
+  await Promise.all([
+    routerSendTicket(p, a.id, target, "Use Postgres."),
+    routerSendTicket(p, a.id, target, "Also add an index."),
+  ]);
+  await waitFor(() => isProjectQuiet(p), "Worker finished with both messages");
+  const { items } = await p.tickets.entries(a.id, a.workerId, { order: "ascending" }, 100);
+  const texts = (entry: (typeof items)[number]) => (entry.model ?? []).map(messageText).join("\n");
+  const answer = items.find((entry) => texts(entry).includes("Use Postgres."));
+  assert.equal(answer?.model?.[0]?.role, "toolResult");
+  const second = items.find((entry) => texts(entry).includes("Also add an index."));
+  assert.ok(second);
+  assert.equal(second.kind, RouterMessageEntry.kind);
+  assert.equal(texts(second), `${ROUTER_MESSAGE_PREFIX}Also add an index.`);
 });
 
 test("workerActivityFromState only reports waiting when ask_router is actually parked", () => {

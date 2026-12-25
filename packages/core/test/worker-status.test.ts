@@ -3,8 +3,10 @@ import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { LiveDoc } from "@earendil-works/pi-durable";
+import { TaskRecordDoc } from "@eevee/agent";
 import {
   applyProjectChange,
+  BackgroundTaskId,
   type ProjectChange,
   type ProjectState,
   type TicketId,
@@ -41,6 +43,69 @@ async function trackStatusProject(t: TestContext, project: StatusProject): Promi
   const initial = await project.snapshot();
   return { project, initial, changes };
 }
+
+test("streaming Worker output does not repeat unchanged Ticket updates", async (t) => {
+  const hold = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const f = await openTestProject({
+    responses: fauxResponses(async (ctx) => {
+      const last = lastNonSystem(ctx);
+      if (last && messageText(last).endsWith("Hold here")) {
+        entered.resolve();
+        await hold.promise;
+      }
+      return reply("Done.");
+    }),
+  });
+  t.after(async () => {
+    hold.resolve();
+    await f.close();
+  });
+  const p = f.project;
+  const created = await routerCreateTicket(p, { content: "# Stream\n" });
+  const { workerId } = await routerSendTicket(
+    p,
+    created.id,
+    { kind: "start", title: "Stream" },
+    "Hold here",
+  );
+  assert.ok(workerId);
+  await entered.promise;
+  const conversationId = workerConversationId(workerId);
+  const { changes } = await trackStatusProject(t, p);
+
+  for (let turn = 0; turn < 3; turn++)
+    await p.harness.commit(async (tx) => {
+      const live = await tx.doc(LiveDoc, conversationId);
+      assert.ok(live.run);
+      live.run.turns++;
+    }, BACKGROUND_CONTEXT);
+  await p.settled();
+  assert.equal(changes.length, 0);
+
+  const taskId = BackgroundTaskId.from(9);
+  const writeTask = (status: "queued" | "running", lastOutputAt?: number) =>
+    p.harness.commit(async (tx) => {
+      const initial = { id: taskId, command: "serve", status, startedAt: 1 };
+      const record = await tx.doc(TaskRecordDoc, conversationId, taskId, initial);
+      record.status = status;
+      if (lastOutputAt !== undefined) record.lastOutputAt = lastOutputAt;
+    }, BACKGROUND_CONTEXT);
+  await writeTask("queued");
+  await waitFor(() => changes.length === 1, "queued task refreshes its Ticket");
+  await writeTask("running");
+  await waitFor(() => changes.length === 2, "started task refreshes its Ticket");
+  await writeTask("running", 2);
+  await p.settled();
+  assert.equal(changes.length, 2);
+  assert.ok(changes.every((change) => change.tickets[0]?.id === created.id));
+
+  hold.resolve();
+  await waitFor(
+    () => changes.some((change) => change.tickets[0]?.activity === "idle"),
+    "the finished run still updates the Ticket",
+  );
+});
 
 async function assertStatusParity(tracker: StatusTracker, ticketId: TicketId) {
   await tracker.project.settled();

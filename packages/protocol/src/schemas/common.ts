@@ -62,7 +62,7 @@ export type BackgroundTaskStatus = Static<typeof BackgroundTaskStatusSchema>;
 export const TaskShellSchema = oneOf(["bash", "powershell"]);
 export type TaskShell = Static<typeof TaskShellSchema>;
 
-export const TaskCancelReasonSchema = oneOf(["user", "tool", "abort"]);
+export const TaskCancelReasonSchema = oneOf(["user", "tool", "abort", "shutdown"]);
 export type TaskCancelReason = Static<typeof TaskCancelReasonSchema>;
 
 export const TaskListStatusFilterSchema = oneOf(["all", "active", "finished"]);

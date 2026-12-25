@@ -21,6 +21,7 @@ import {
   type WorkerId,
 } from "@eevee/protocol";
 import {
+  activeTaskCount,
   nextSerialCounter,
   type StoredTicket,
   TicketDispatchesDoc,
@@ -67,10 +68,6 @@ export function formatTicketBrief(ticket: Pick<StoredTicket, "id" | "content">):
   return `<ticket id="${ticket.id}" title="${escapeAttribute(title)}">\n${ticket.content.trim()}\n</ticket>`;
 }
 
-export function workerBrief(ticket: StoredTicket) {
-  return { content: ticket.content, text: formatTicketBrief(ticket) };
-}
-
 export async function listTickets(reader: DocumentReader, context: Context): Promise<Ticket[]> {
   const stored = await listStoredTickets(reader, context);
   return Promise.all(
@@ -112,7 +109,6 @@ async function createTicketInTx(
     content: input.content,
     workers: [],
     ...(profile ? { profile } : {}),
-    activeTasks: 0,
     failedTasks: 0,
     createdAt: now,
     updatedAt: now,
@@ -276,7 +272,7 @@ export async function deleteTicket(
           `Stop background tasks before deleting Ticket ${id} (Worker ${worker.id} has active background tasks).`,
         );
     }
-    if (ticket.activeTasks > 0)
+    if (activeTaskCount(ticket) > 0)
       throw new ProjectError("ticket_busy", `Stop background tasks before deleting Ticket ${id}.`);
     const now = Date.now();
     await invalidateTicketQuestionsInTx(tx, id, now, "all");

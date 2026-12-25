@@ -6,7 +6,13 @@ import {
   type TicketWorkerActivity,
   ticketTitle,
 } from "@eevee/protocol";
-import { AgentInputQueueDoc, type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
+import {
+  AgentInputQueueDoc,
+  activeTaskCount,
+  type StoredTicket,
+  type StoredWorker,
+  WorkerRunDoc,
+} from "./docs.ts";
 import { singleLine } from "./extensions/tool-result.ts";
 import { pendingQuestionsInTx, questionSubject } from "./question-ops.ts";
 import { workerConversationId } from "./ticket-workers.ts";
@@ -111,7 +117,7 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
     "",
     ticket.content,
     "",
-    `Open Workers: ${open.length} · Running Workers: ${running} · Background tasks: ${ticket.activeTasks} running, ${ticket.failedTasks} failed`,
+    `Open Workers: ${open.length} · Running Workers: ${running} · Background tasks: ${activeTaskCount(ticket)} running, ${ticket.failedTasks} failed`,
   ];
   const shown = states.filter(
     ({ worker }) =>

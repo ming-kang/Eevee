@@ -144,7 +144,8 @@ export function describeTaskOutcome(record: BackgroundTaskRecord): string {
       }
       return /timed?\s*out/i.test(record.error) ? record.error : `timed out: ${record.error}`;
     case "cancelled":
-      return record.cancelReason === "user" ? "cancelled by user" : "cancelled";
+      if (record.cancelReason === "user") return "cancelled by user";
+      return record.cancelReason === "shutdown" ? "cancelled because Eevee shut down" : "cancelled";
     case "interrupted":
       return record.error ?? LOST_TASK_HANDLE_DETAIL;
   }

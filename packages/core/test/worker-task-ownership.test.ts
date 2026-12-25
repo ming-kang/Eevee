@@ -251,7 +251,7 @@ test("model tasks kill cancels without any completion notification to Worker or 
   }
 });
 
-test("user kill does not wake idle creator and writes passive context; interrupted delivers one unknown-state recovery notice via scheduler", async () => {
+test("user kill wakes its idle creator once; interrupted delivers one unknown-state recovery notice via scheduler", async () => {
   let ownerTurnsAfterKill = 0;
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {

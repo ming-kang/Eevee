@@ -18,6 +18,7 @@ import {
 } from "@eevee/agent";
 import { BackgroundTaskId, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
 import {
+  activeTaskCount,
   ProjectIndexDoc,
   RouterQuestionDoc,
   type StoredTicket,
@@ -44,7 +45,6 @@ function ticket(id: TicketId, workers: StoredWorker[]): StoredTicket {
     id,
     content: `# ${id}\n`,
     workers,
-    activeTasks: workers.reduce((sum, item) => sum + item.activeTasks, 0),
     failedTasks: 0,
     createdAt: 1,
     updatedAt: 1,
@@ -69,7 +69,7 @@ function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRec
       if (doc === WorkQueueDoc) {
         reads.push("work-queue");
         return {
-          taskTicketIds: tickets.filter((item) => item.activeTasks > 0).map((item) => item.id),
+          taskTicketIds: tickets.filter((item) => activeTaskCount(item) > 0).map((item) => item.id),
         };
       }
       if (doc === TicketIndexDoc) {

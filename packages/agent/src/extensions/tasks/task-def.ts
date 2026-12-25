@@ -303,7 +303,11 @@ async function commitTerminalState(
   const { outcome, logBytes } = completion;
   const conversationId = runtime.conversationId;
   const terminal = aborting ? TERMINAL_ABORTED : TERMINAL_COMPLETED;
-  const notify = !aborting && (outcome.status !== "cancelled" || outcome.cancelReason === "user");
+  const notify =
+    !aborting &&
+    (outcome.status !== "cancelled" ||
+      outcome.cancelReason === "user" ||
+      outcome.cancelReason === "shutdown");
   const conv = notify ? await runtime.conversation(conversationId, context) : undefined;
   let evicted: EvictedTask[] = [];
   await runtime.commit(async (tx) => {

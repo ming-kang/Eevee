@@ -51,7 +51,7 @@ import {
   replayRouterMessage,
 } from "./submissions.ts";
 import { deliverTaskCompletionInTx, recordTaskTransition } from "./task-events.ts";
-import { killConversationTasks } from "./task-ops.ts";
+import { killConversationTasks, stopHeldTasks } from "./task-ops.ts";
 import { sendTicket } from "./ticket-dispatch.ts";
 import {
   type CreateTicketInput,
@@ -61,7 +61,7 @@ import {
   editTicket,
   openTicket,
 } from "./ticket-ops.ts";
-import { listStoredTickets, readStoredTicket, ticketForConversation } from "./ticket-store.ts";
+import { readStoredTicket, ticketForConversation } from "./ticket-store.ts";
 import { requireWorker, verifyWorkerBindings, workerConversationId } from "./ticket-workers.ts";
 import { projectUsage, ticketUsage } from "./usage.ts";
 import { createWorkerCleanupTask, type WorkerCleanupTask } from "./worker-cleanup.ts";
@@ -267,7 +267,7 @@ export class ProjectRuntime {
   }
 
   get busy(): boolean {
-    return (this.#scheduler?.active ?? false) || false;
+    return this.#scheduler?.active ?? false;
   }
 
   async needsRecovery(): Promise<boolean> {
@@ -489,7 +489,7 @@ export class ProjectRuntime {
     this.#scheduler?.close();
     await Promise.all([this.#configPass?.idle(), this.#scheduler?.idle()]);
     const harness = this.#harness;
-    if (harness) await this.#cancelBackgroundTasksForClose(harness);
+    if (harness) await this.#stopHeldTasks(harness);
     this.#living.abort();
     await this.#events?.close();
     await this.#files?.idle();
@@ -509,24 +509,11 @@ export class ProjectRuntime {
     }
   }
 
-  async #cancelBackgroundTasksForClose(harness: Harness): Promise<void> {
-    const tickets = await listStoredTickets(harness, BACKGROUND_CONTEXT).catch(() => []);
-    const conversationIds = [
-      ROOT_CONVERSATION_ID,
-      ...tickets.flatMap((ticket) =>
-        ticket.workers.map((worker) => workerConversationId(worker.id)),
-      ),
-    ];
+  async #stopHeldTasks(harness: Harness): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        Promise.all(
-          conversationIds.map((id) =>
-            killConversationTasks(harness, this.tasks, id, "abort", BACKGROUND_CONTEXT).catch(
-              () => 0,
-            ),
-          ),
-        ),
+        stopHeldTasks(harness, this.tasks, BACKGROUND_CONTEXT),
         new Promise<void>((resolve) => {
           timer = setTimeout(resolve, 6_000);
           timer.unref?.();

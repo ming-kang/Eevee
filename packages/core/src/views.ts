@@ -26,6 +26,7 @@ import {
 } from "@eevee/protocol";
 import {
   AgentInputQueueDoc,
+  activeTaskCount,
   ProjectIndexDoc,
   type StoredTicket,
   type StoredWorker,
@@ -139,7 +140,7 @@ export function toTicket(
         activities?.get(worker.id) ?? (worker.closedAt === undefined ? "idle" : "closed"),
       ),
     ),
-    activeTasks: stored.activeTasks,
+    activeTasks: activeTaskCount(stored),
     failedTasks: stored.failedTasks,
     createdAt: stored.createdAt,
     updatedAt: stored.updatedAt,

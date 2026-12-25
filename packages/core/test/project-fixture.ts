@@ -308,11 +308,11 @@ export async function openTestProject(options: OpenTestProjectOptions = {}) {
     ...(typeof options.config === "function" ? options.config(dir) : options.config),
   });
   const projectId = ProjectId.parse(`p-${randomUUID()}`);
-  const open = () =>
-    openProject(storage, {
+  const open = (from: Storage = storage, available: Models = models) =>
+    openProject(from, {
       projectId,
       config,
-      models: () => models,
+      models: () => available,
       contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
       ...options.project,
     });
@@ -321,6 +321,7 @@ export async function openTestProject(options: OpenTestProjectOptions = {}) {
     dir,
     faux,
     config,
+    open,
     get project() {
       return project;
     },

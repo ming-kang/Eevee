@@ -37,6 +37,10 @@ test("describeTaskOutcome names every status with its exit detail", () => {
     [{ ...base, status: "cancelled" }, "cancelled"],
     [{ ...base, status: "cancelled", cancelReason: "user" }, "cancelled by user"],
     [
+      { ...base, status: "cancelled", cancelReason: "shutdown" },
+      "cancelled because Eevee shut down",
+    ],
+    [
       { ...base, status: "interrupted", error: "Interrupted by host restart" },
       "Interrupted by host restart",
     ],

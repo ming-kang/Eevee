@@ -139,7 +139,6 @@ async function projectTaskOwners(
     ? await readTicketsById(reader, selected, context)
     : await listStoredTickets(reader, context);
   for (const ticket of tickets) {
-    if (status === "active" && !ticket.activeTasks) continue;
     for (const worker of ticket.workers) {
       if (status === "active" && !worker.activeTasks) continue;
       owners.push({
@@ -288,4 +287,25 @@ export async function killConversationTasks(
     ),
   );
   return active.length;
+}
+
+export async function stopHeldTasks(
+  harness: Harness,
+  taskManager: TaskManager,
+  context: Context,
+): Promise<void> {
+  await Promise.allSettled(
+    taskManager.listHeld().map(async ({ conversationId, taskId }) => {
+      const record = await getConversationTask(harness, conversationId, taskId, context);
+      if (record === undefined || !isTaskActiveStatus(record.status)) return;
+      await killConversationTask(
+        taskManager,
+        conversationId,
+        record,
+        "shutdown",
+        killOperations(harness),
+        context,
+      );
+    }),
+  );
 }

@@ -50,7 +50,6 @@ async function addTicket(harness: Harness, id: TicketId) {
       id,
       content: "# Ticket\n",
       workers: [],
-      activeTasks: 0,
       failedTasks: 0,
       createdAt: 1,
       updatedAt: 1,

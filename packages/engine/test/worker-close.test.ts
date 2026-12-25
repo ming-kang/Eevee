@@ -210,7 +210,7 @@ test("strict HTTP close refuses without partial Worker closes and individual sto
   });
 });
 
-test("normal Engine close cancels Worker and Router background tasks to cancelled and kills OS processes before restart", async () => {
+test("normal Engine close cancels background tasks and tells their Worker and Router after restart", async () => {
   await withTempDir(async (dir) => {
     const home = `${dir}/home`;
     const isProcessAlive = (pid: number): boolean => {
@@ -300,12 +300,14 @@ test("normal Engine close cancels Worker and Router background tasks to cancelle
       `router OS process ${routerPid} exited during Engine close`,
     );
 
-    let recoveryModelCalls = 0;
+    const notified = { router: 0, worker: 0 };
     const second = await startTestEngine({
       dir,
       dataDir: home,
       responseFactory: (ctx) => {
-        recoveryModelCalls++;
+        const last = ctx.messages.findLast((m) => m.role !== "system");
+        if (last && contentText(last.content).includes("cancelled because Eevee shut down"))
+          notified[isRouter(ctx) ? "router" : "worker"]++;
         return respond(ctx);
       },
     });
@@ -331,17 +333,14 @@ test("normal Engine close cancels Worker and Router background tasks to cancelle
         async () => (await second.client.getTicket(projectId, ticketId)).ticket.activeTasks === 0,
         "activeTasks zero",
       );
+      await waitFor(
+        () => notified.router === 1 && notified.worker === 1,
+        "Router and Worker each hear about their cancelled task",
+      );
       const { entries } = await second.client.listWorkerEntries(projectId, ticketId, workerId);
-      assert.equal(
-        entries.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND).length,
-        0,
-      );
-      assert.equal(JSON.stringify(entries).includes('"interrupted"'), false);
-      assert.equal(
-        recoveryModelCalls,
-        0,
-        "no model turn triggered by task interruption on restart",
-      );
+      const notices = entries.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND);
+      assert.equal(notices.length, 1);
+      assert.match(JSON.stringify(notices[0]), /"cancelReason":"shutdown"/);
     } finally {
       await second.close();
     }

@@ -381,13 +381,14 @@ test("deleteTicket refuses while Worker cleanup marker is set and Ticket close s
   );
 });
 
-test("normal project close cancels open background tasks to cancelled, kills OS processes, and emits no interrupted recovery on reopen", async (t) => {
+test("normal project close cancels open background tasks, kills OS processes, and tells the creator once on reopen", async (t) => {
   let childPid: number | undefined;
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       if (!isWorkerCall(ctx)) return reply("Router ack.");
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
+      if (text.includes("cancelled because Eevee shut down")) return reply("Restart handled.");
       if (text.endsWith("start-long-service")) {
         const pidPath = `${f.dir.replaceAll("\\", "/")}/svc.pid`;
         return reply(
@@ -436,22 +437,14 @@ test("normal project close cancels open background tasks to cancelled, kills OS 
   const statuses = await taskStatuses(reopened.harness, convId);
   assert.deepEqual(statuses, ["cancelled"]);
   await waitFor(() => !isProcessAlive(pid), "OS child process exited after normal close", 8000);
-  await reopened.settled();
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await waitFor(
+    async () => (await reopened.tickets.result(a.id, a.workerId)).text === "Restart handled.",
+    "creator handles its cancelled task",
+  );
   const { items } = await reopened.tickets.entries(a.id, a.workerId, { order: "ascending" }, 200);
-  assert.equal(
-    items.some(
-      (entry) =>
-        entry.kind === TASK_NOTIFICATION_ENTRY_KIND &&
-        JSON.stringify(entry.data).includes("interrupted"),
-    ),
-    false,
-    "no interrupted notification after normal close",
-  );
-  assert.equal(
-    (await reopened.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT))?.run,
-    undefined,
-  );
+  const notices = items.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND);
+  assert.equal(notices.length, 1);
+  assert.match(JSON.stringify(notices[0]?.data), /"cancelReason":"shutdown"/);
   assert.equal((await reopened.tickets.get(a.id)).activeTasks, 0);
 });
 

@@ -7,6 +7,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { TicketId, WorkerId } from "@eevee/protocol";
 import {
+  activeTaskCount,
   type StoredTicket,
   TicketDoc,
   TicketIndexDoc,
@@ -36,16 +37,12 @@ export async function setTicketClosed(
   (closed ? board.closedIds : board.openIds).push(ticket.id);
 }
 
-export async function trackTicketTasks(
-  tx: Tx,
-  ticket: StoredTicket,
-  previous: number,
-): Promise<void> {
-  if (Boolean(previous) === Boolean(ticket.activeTasks)) return;
+export async function trackTicketTasks(tx: Tx, ticket: StoredTicket): Promise<void> {
   const { taskTicketIds } = await tx.doc(WorkQueueDoc);
-  if (ticket.activeTasks) {
-    if (!taskTicketIds.includes(ticket.id)) taskTicketIds.push(ticket.id);
-  } else remove(taskTicketIds, ticket.id);
+  const active = activeTaskCount(ticket) > 0;
+  if (active === taskTicketIds.includes(ticket.id)) return;
+  if (active) taskTicketIds.push(ticket.id);
+  else remove(taskTicketIds, ticket.id);
 }
 
 export async function retireTicket(tx: Tx, ticket: StoredTicket): Promise<void> {
