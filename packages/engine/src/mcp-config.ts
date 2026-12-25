@@ -1,7 +1,7 @@
+import { isMcpServerOverride } from "@earendil-works/pi-mcp";
 import { map } from "@earendil-works/pi-schema";
 import { type McpServerEntry, parseMcpConfig, resolveEffectiveMcpServers } from "@eevee/mcp";
 import {
-  isMcpOverrideEntry,
   type McpServerConfigPayload,
   McpServerConfigSchema,
   type McpServerEntryInput,
@@ -76,7 +76,7 @@ export function pruneOrphanProjectMcpOverrides(
     let changed = false;
     const nextProjectServers: Record<string, McpServerEntryInput> = {};
     for (const [name, raw] of Object.entries(project.servers)) {
-      if (isMcpOverrideEntry(raw) && !Object.hasOwn(nextGlobalServers, name)) {
+      if (isMcpServerOverride(raw) && !Object.hasOwn(nextGlobalServers, name)) {
         changed = true;
         continue;
       }

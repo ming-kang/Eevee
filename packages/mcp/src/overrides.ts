@@ -1,5 +1,5 @@
+import { isMcpServerOverride } from "@earendil-works/pi-mcp";
 import { isRecord } from "@eevee/agent";
-import { isMcpOverrideEntry } from "@eevee/protocol";
 import {
   collectUniqueMcpNamespaces,
   type McpServerConfig,
@@ -64,7 +64,7 @@ export function resolveEffectiveMcpServers(
       errors.push(`server "${name}" must be an object`);
       continue;
     }
-    if (isMcpOverrideEntry(raw)) {
+    if (isMcpServerOverride(raw)) {
       const globalEntry = Object.hasOwn(globalServers, name) ? globalServers[name] : undefined;
       if (!isRecord(globalEntry)) {
         errors.push(`server "${name}" needs either "command" (stdio) or "url" (streamable HTTP)`);

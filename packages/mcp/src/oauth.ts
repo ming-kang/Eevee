@@ -1,17 +1,20 @@
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import type { McpOAuthConfig } from "@earendil-works/pi-mcp";
 import {
   completeMcpSignIn,
   createMcpAuthProvider,
   listenForLoopbackSignIn,
   McpOAuthAuthorizationRequiredError,
   type McpOAuthServerStore,
+  type McpOAuthSettings,
   type McpOAuthState,
   type OAuthChallenge,
   startMcpSignIn,
   waitForLoopbackSignIn,
 } from "@earendil-works/pi-mcp/oauth";
 import { isEnoent, withFileLock, writeFileAtomic } from "@eevee/agent";
+import { resolveServerEnv } from "./config.ts";
 import { renderSignInPage } from "./sign-in-page.ts";
 import type { ConnectionKey, HttpTransportSpec } from "./transport-spec.ts";
 
@@ -60,6 +63,30 @@ class McpOAuthCredentialStore {
   }
 }
 
+export function toOAuthSettings(
+  oauth: McpOAuthConfig | undefined,
+  env: Readonly<Record<string, string>>,
+): McpOAuthSettings {
+  const clientSecret =
+    oauth?.clientSecret === undefined
+      ? undefined
+      : resolveServerEnv({ clientSecret: oauth.clientSecret }, env)?.clientSecret;
+  return {
+    clientName: oauth?.clientName ?? "Eevee",
+    ...(oauth?.clientId === undefined ? {} : { clientId: oauth.clientId }),
+    ...(clientSecret === undefined ? {} : { clientSecret }),
+    ...(oauth?.callbackPort === undefined ? {} : { callbackPort: oauth.callbackPort }),
+    ...(oauth?.callbackUrl === undefined ? {} : { callbackUrl: oauth.callbackUrl }),
+    ...(oauth?.scope === undefined ? {} : { scope: oauth.scope }),
+    ...(oauth?.clientRegistration === undefined
+      ? {}
+      : { clientRegistration: oauth.clientRegistration }),
+    ...(oauth?.authServerMetadataUrl === undefined
+      ? {}
+      : { authServerMetadataUrl: new URL(oauth.authServerMetadataUrl) }),
+  };
+}
+
 type SignInInteraction = {
   readonly signal: AbortSignal;
   readonly open: (url: string) => void;
@@ -82,8 +109,8 @@ export class McpOAuth {
 
   authProvider(spec: HttpTransportSpec) {
     const { token, onUnauthorized } = createMcpAuthProvider({
-      ...this.#client(spec),
-      settings: () => ({}),
+      ...this.#clientBase(spec),
+      settings: () => toOAuthSettings(spec.entry.config.oauth, spec.env),
       onChallenge: (challenge) => this.#challenges.set(spec.key, challenge),
     });
     return {
@@ -105,7 +132,10 @@ export class McpOAuth {
     if (this.#signingIn.has(spec.key)) throw new Error("MCP sign-in is already in progress");
     this.#signingIn.add(spec.key);
     try {
-      const client = this.#client(spec);
+      const client = {
+        ...this.#clientBase(spec),
+        settings: toOAuthSettings(spec.entry.config.oauth, spec.env),
+      };
       const { callback, redirectUrl } = await listenForLoopbackSignIn({
         ...client,
         renderPage: renderSignInPage,
@@ -145,12 +175,11 @@ export class McpOAuth {
     this.#authorized.delete(spec.key);
   }
 
-  #client(spec: HttpTransportSpec) {
+  #clientBase(spec: HttpTransportSpec) {
     return {
       serverUrl: spec.entry.config.url,
       clientName: "Eevee",
       store: this.#credentials.forServer(spec),
-      settings: {},
     };
   }
 }

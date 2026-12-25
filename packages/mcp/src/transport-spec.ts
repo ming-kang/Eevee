@@ -93,8 +93,12 @@ export function resolveTransportSpec(
   preparedEnv?: PreparedEnvSnapshot,
 ): TransportSpec {
   const config = transportConfig(server.config);
-  if ("url" in config) {
-    const configValues = [...Object.values(config.headers ?? {})];
+  if ("url" in server.config) {
+    const httpConfig = config as McpHttpServerConfig;
+    const configValues = [
+      ...Object.values(httpConfig.headers ?? {}),
+      ...(httpConfig.oauth?.clientSecret === undefined ? [] : [httpConfig.oauth.clientSecret]),
+    ];
     const usesCommand = configValues.some(isCommandConfigValue);
     const env =
       usesCommand && preparedEnv !== undefined
@@ -102,7 +106,7 @@ export function resolveTransportSpec(
         : referencedEnv(configValues, context.env);
     const identity = {
       transport: "http",
-      entry: { name: server.name, config },
+      entry: { name: server.name, config: httpConfig },
       env,
     } as const;
     const precomputed =
@@ -111,6 +115,7 @@ export function resolveTransportSpec(
         : undefined;
     return {
       ...identity,
+      entry: { name: server.name, config: server.config },
       key: connectionKey(identity, precomputed),
     };
   }
@@ -128,6 +133,7 @@ export function resolveTransportSpec(
       : undefined;
   return {
     ...identity,
+    entry: { name: server.name, config: server.config as McpStdioServerConfig },
     key: connectionKey(identity, precomputed),
     ...(context.roots === undefined ? {} : { roots: context.roots }),
     ...(context.logPath === undefined ? {} : { logPath: context.logPath }),

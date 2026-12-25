@@ -351,9 +351,13 @@ export class McpServerConnection {
     if (this.epoch !== epoch) throw new Error(`MCP server "${this.entry.name}" is closed`);
     const entry = this.entry;
     const { spec } = this.options;
-    const timeoutMs = this.options.defaultTimeoutMs;
+    const timeoutMs =
+      entry.config.timeout === undefined
+        ? this.options.defaultTimeoutMs
+        : entry.config.timeout * 1000;
     const client = new McpClient({
       ...this.options.clientInfo,
+      protocol: entry.config.protocol,
       requestTimeoutMs: timeoutMs,
       ...(this.roots !== undefined && spec.transport === "stdio"
         ? {

@@ -1,6 +1,6 @@
+import { isMcpServerOverride } from "@earendil-works/pi-mcp";
 import {
   type EngineSettings,
-  isMcpOverrideEntry,
   type McpServerEntryInput,
   type ModelsConfig,
   type ModelsConfigInput,
@@ -13,6 +13,12 @@ import {
   redactSecretValue,
   resolveRedactedSecret,
 } from "@eevee/protocol";
+
+type MutableOAuthSecret = { clientSecret?: string };
+
+function oauthSecretHolder(entry: object): { oauth?: MutableOAuthSecret } {
+  return entry as { oauth?: MutableOAuthSecret };
+}
 
 function hasUrlCredentials(url: string): boolean {
   if (!URL.canParse(url)) return false;
@@ -45,6 +51,10 @@ function redactMcpServerEntry<T extends McpServerEntryInput>(entry: T): T {
   }
   if ("env" in clone && clone.env !== undefined) {
     clone.env = redactEnvMap(clone.env);
+  }
+  const oauth = oauthSecretHolder(clone).oauth;
+  if (oauth?.clientSecret !== undefined) {
+    oauth.clientSecret = redactSecretValue(oauth.clientSecret);
   }
   return clone;
 }
@@ -86,6 +96,18 @@ export function restoreMcpServerEntry<T extends McpServerEntryInput>(
     }
   }
 
+  const oauth = oauthSecretHolder(clone).oauth;
+  if (oauth?.clientSecret !== undefined) {
+    const existingOAuth =
+      existing !== undefined ? oauthSecretHolder(existing).oauth?.clientSecret : undefined;
+    const restored = resolveRedactedSecret(oauth.clientSecret, existingOAuth);
+    if (restored === undefined) {
+      delete oauth.clientSecret;
+    } else {
+      oauth.clientSecret = restored;
+    }
+  }
+
   return clone;
 }
 
@@ -98,7 +120,7 @@ export function restoreMcpServerMap<T extends McpServerEntryInput>(
   for (const [name, entry] of Object.entries(incoming)) {
     const existingEntry = Object.hasOwn(existing, name) ? existing[name] : undefined;
     const baseEntry =
-      existingEntry !== undefined && !isMcpOverrideEntry(existingEntry)
+      existingEntry !== undefined && !isMcpServerOverride(existingEntry)
         ? existingEntry
         : fallback !== undefined && Object.hasOwn(fallback, name)
           ? fallback[name]

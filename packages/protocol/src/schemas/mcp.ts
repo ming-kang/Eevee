@@ -1,10 +1,13 @@
 import {
+  mcpHttpServerProperties,
+  mcpServerBaseProperties,
+  mcpStdioServerProperties,
+} from "@earendil-works/pi-mcp/config-schema";
+import {
   arr,
   bool,
   int,
-  lit,
   map,
-  num,
   obj,
   oneOf,
   opt,
@@ -71,36 +74,31 @@ const McpServerSnapshotSchema = obj({
 export type McpServerSnapshotPayload = Static<typeof McpServerSnapshotSchema>;
 export type McpServerSnapshot = McpServerSnapshotPayload;
 
-const MCP_CONFIG_BASE_FIELDS = {
-  description: opt(str()),
-  enabled: opt(bool()),
-  timeout: opt(num({ exclusiveMinimum: 0 })),
+const eeveeFields = {
   exposure: opt(McpExposureSchema),
   toolExposure: opt(map(McpExposureSchema)),
   roles: opt(McpServerRolesInputSchema),
 } as const;
 
 const McpStdioServerConfigSchema = obj({
-  ...MCP_CONFIG_BASE_FIELDS,
-  type: opt(lit("stdio")),
+  ...mcpStdioServerProperties,
+  ...mcpServerBaseProperties,
+  ...eeveeFields,
   command: str({ minLength: 1 }),
-  args: opt(arr(str())),
-  env: opt(map(str())),
-  cwd: opt(str()),
 });
 
 const McpHttpServerConfigSchema = obj({
-  ...MCP_CONFIG_BASE_FIELDS,
-  type: opt(oneOf(["http", "streamable-http"])),
-  url: str({ minLength: 1 }),
-  headers: opt(map(str())),
+  ...mcpHttpServerProperties,
+  ...mcpServerBaseProperties,
+  ...eeveeFields,
 });
 
 export const McpServerConfigSchema = union([McpStdioServerConfigSchema, McpHttpServerConfigSchema]);
 export type McpServerConfigPayload = Static<typeof McpServerConfigSchema>;
 
 const McpServerOverrideSchema = obj({
-  ...MCP_CONFIG_BASE_FIELDS,
+  ...mcpServerBaseProperties,
+  ...eeveeFields,
 });
 
 export const McpServerEntryInputSchema = union([
