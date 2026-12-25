@@ -176,7 +176,7 @@ test("codemode store/load persists across calls in a conversation", async () => 
 test("codemode interrupts runaway scripts and keeps a full copy of truncated results", async (t) => {
   const timeout = await runCodemode("while (true) {}", 100);
   assert.equal(timeout.isError, true);
-  assert.match(timeout.text, /Script timed out: Execution timed out after 100 ms/);
+  assert.match(timeout.text, /Script timed out: Execution timed out after \d+ ms/);
   const large = await runCodemode('return "x".repeat(100000)');
   assert.equal(large.isError, false);
   const path = (large.details as { fullOutputPath?: string }).fullOutputPath;

@@ -1,4 +1,4 @@
-import type { Context } from "@earendil-works/chord/context";
+import { type Context, withAbortSignal } from "@earendil-works/chord/context";
 import { defineTool, type ToolDiagnostic } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { arr, bool, int, num, obj, opt, str } from "@earendil-works/pi-schema";
@@ -13,11 +13,10 @@ import {
   WALK_MAX_ENTRIES,
   walkFiles,
 } from "./listings.ts";
-import { nativeSearch } from "./native-search.ts";
 
 const DEFAULT_LIMIT = 100;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
-const UTF8_DECODER = new TextDecoder();
+const MAX_STDERR_CHARS = 16 * 1024;
 
 const grepStructuredOutput = obj({
   matches: arr(obj({ path: str(), line: num(), text: str() })),
@@ -25,58 +24,300 @@ const grepStructuredOutput = obj({
   matchLimitReached: opt(num()),
 });
 
+type GrepArgs = {
+  readonly pattern: string;
+  readonly path?: string;
+  readonly glob?: string;
+  readonly ignoreCase?: boolean;
+  readonly literal?: boolean;
+  readonly context?: number;
+  readonly limit?: number;
+};
+
+type ScanOutput = {
+  readonly emitted: string[];
+  readonly matchesOut: { path: string; line: number; text: string }[];
+  readonly detailMatches: GrepMatchDetail[];
+  readonly matchCount: number;
+  readonly matchLimitReached: boolean;
+  readonly linesTruncated: boolean;
+};
+
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-type Row = {
-  readonly line: number;
-  readonly text: string;
-  readonly match: boolean;
-};
+function decodeField(field: unknown): string {
+  if (typeof field !== "object" || field === null) return "";
+  const record = field as { text?: unknown; bytes?: unknown };
+  if (typeof record.text === "string") return record.text;
+  if (typeof record.bytes === "string") return Buffer.from(record.bytes, "base64").toString("utf8");
+  return "";
+}
 
-function scanRows(lines: readonly string[], expression: RegExp, contextLines: number): Row[] {
-  const matchIndexes: number[] = [];
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index];
-    if (line !== undefined && expression.test(line)) matchIndexes.push(index);
+function normalizeRelativePath(raw: string): string {
+  const unified = raw.replace(/\\/g, "/");
+  return unified.startsWith("./") ? unified.slice(2) : unified;
+}
+
+function rgFlags(args: GrepArgs, contextLines: number): string[] {
+  return [
+    "--no-config",
+    "--json",
+    "--hidden",
+    "--no-require-git",
+    "--no-ignore-global",
+    "--sort",
+    "path",
+    "--glob",
+    "!.git",
+    "--max-filesize",
+    String(MAX_FILE_BYTES),
+    ...(args.glob === undefined ? [] : ["--glob", args.glob]),
+    ...(args.literal === true ? ["--fixed-strings"] : []),
+    ...(args.ignoreCase === true ? ["--ignore-case"] : []),
+    ...(contextLines > 0 ? ["--context", String(contextLines)] : []),
+  ];
+}
+
+async function grepWithRg(
+  env: ExecutionEnv,
+  args: GrepArgs,
+  resolvedPath: string,
+  isFile: boolean,
+  effectiveLimit: number,
+  contextLines: number,
+  context: Context,
+): Promise<
+  | { ok: true; scan: ScanOutput }
+  | { ok: false; spawnMissing: boolean; message: string; stderr: string; exitCode?: number }
+> {
+  const stop = new AbortController();
+  const signal = context.abortSignal
+    ? AbortSignal.any([context.abortSignal, stop.signal])
+    : stop.signal;
+
+  const emitted: string[] = [];
+  const matchesOut: { path: string; line: number; text: string }[] = [];
+  const detailMatches: GrepMatchDetail[] = [];
+  let matchCount = 0;
+  let limitHit = false;
+  let matchLimitReached = false;
+  let linesTruncated = false;
+  let trailingContextEnd = -1;
+  let lastMatchFile = "";
+  let stoppedEarly = false;
+  let pending = "";
+  let stderrTail = "";
+
+  const pushRow = (display: string, line: number, rawText: string, isMatch: boolean) => {
+    const truncated = truncateLine(rawText.replace(/\r?\n$/, ""));
+    if (truncated.wasTruncated) linesTruncated = true;
+    emitted.push(
+      isMatch ? `${display}:${line}: ${truncated.text}` : `${display}-${line}- ${truncated.text}`,
+    );
+    detailMatches.push({
+      file: display,
+      line,
+      text: truncated.text,
+      ...(isMatch ? {} : { context: true }),
+    });
+    if (isMatch) {
+      matchesOut.push({ path: display, line, text: truncated.text });
+      matchCount += 1;
+    }
+  };
+
+  const parseLine = (raw: string) => {
+    if (stoppedEarly || raw.trim() === "") return;
+    let event: unknown;
+    try {
+      event = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (typeof event !== "object" || event === null) return;
+    const record = event as { type?: unknown; data?: unknown };
+    if (
+      (record.type !== "match" && record.type !== "context") ||
+      typeof record.data !== "object" ||
+      record.data === null
+    ) {
+      return;
+    }
+    const data = record.data as { path?: unknown; lines?: unknown; line_number?: unknown };
+    if (typeof data.line_number !== "number") return;
+    const isMatch = record.type === "match";
+    const display = isFile ? resolvedPath : normalizeRelativePath(decodeField(data.path));
+    if (!isMatch) {
+      if (!limitHit || (display === lastMatchFile && data.line_number <= trailingContextEnd)) {
+        pushRow(display, data.line_number, decodeField(data.lines), false);
+      }
+      return;
+    }
+    if (limitHit) {
+      matchLimitReached = true;
+      stoppedEarly = true;
+      stop.abort();
+      return;
+    }
+    pushRow(display, data.line_number, decodeField(data.lines), true);
+    if (matchCount >= effectiveLimit) {
+      limitHit = true;
+      lastMatchFile = display;
+      trailingContextEnd = data.line_number + contextLines;
+    }
+  };
+
+  const result = await env.exec(
+    ["rg", ...rgFlags(args, contextLines), "--", args.pattern, isFile ? resolvedPath : "."],
+    {
+      ...(isFile ? {} : { cwd: resolvedPath }),
+      onOutput: (text, _ctx, info) => {
+        if (info.stream === "stderr") {
+          stderrTail = (stderrTail + text).slice(-MAX_STDERR_CHARS);
+          return;
+        }
+        if (stoppedEarly) return;
+        pending += text;
+        let nl = pending.indexOf("\n");
+        while (nl !== -1 && !stoppedEarly) {
+          const line = pending.slice(0, nl);
+          pending = pending.slice(nl + 1);
+          parseLine(line.endsWith("\r") ? line.slice(0, -1) : line);
+          nl = stoppedEarly ? -1 : pending.indexOf("\n");
+        }
+      },
+    },
+    withAbortSignal(signal, context),
+  );
+
+  context.abortSignal?.throwIfAborted();
+  if (!stoppedEarly && pending.trim() !== "") parseLine(pending);
+  const scan: ScanOutput = {
+    emitted,
+    matchesOut,
+    detailMatches,
+    matchCount,
+    matchLimitReached,
+    linesTruncated,
+  };
+  if (result.ok) {
+    const exitCode = result.value.exitCode;
+    if (exitCode === 0 || (exitCode === 1 && !stoppedEarly)) return { ok: true, scan };
+    return {
+      ok: false,
+      spawnMissing: false,
+      message: `rg exited with code ${exitCode}`,
+      stderr: stderrTail,
+      exitCode,
+    };
   }
-  if (matchIndexes.length === 0) return [];
-  const types = new Map<number, boolean>();
-  for (const matchIndex of matchIndexes) {
-    const from = Math.max(0, matchIndex - contextLines);
-    const to = Math.min(lines.length - 1, matchIndex + contextLines);
-    for (let line = from; line <= to; line++) {
-      if (line === matchIndex) {
-        types.set(line, true);
-      } else if (!types.has(line)) {
-        types.set(line, false);
+  if (stop.signal.aborted && result.error.code === "aborted") return { ok: true, scan };
+  return {
+    ok: false,
+    spawnMissing: result.error.code === "spawn_error",
+    message: result.error.message,
+    stderr: stderrTail,
+  };
+}
+
+async function grepFallback(
+  env: ExecutionEnv,
+  args: GrepArgs,
+  expression: RegExp,
+  resolvedPath: string,
+  isFile: boolean,
+  effectiveLimit: number,
+  contextLines: number,
+  context: Context,
+): Promise<ScanOutput> {
+  const emitted: string[] = [];
+  const matchesOut: { path: string; line: number; text: string }[] = [];
+  const detailMatches: GrepMatchDetail[] = [];
+  let matchCount = 0;
+  let matchLimitReached = false;
+  let linesTruncated = false;
+  let done = false;
+
+  const pushRow = (display: string, line: number, text: string, isMatch: boolean) => {
+    const truncated = truncateLine(text.replace(/\r$/, ""));
+    if (truncated.wasTruncated) linesTruncated = true;
+    emitted.push(
+      isMatch ? `${display}:${line}: ${truncated.text}` : `${display}-${line}- ${truncated.text}`,
+    );
+    detailMatches.push({
+      file: display,
+      line,
+      text: truncated.text,
+      ...(isMatch ? {} : { context: true }),
+    });
+    if (isMatch) {
+      matchesOut.push({ path: display, line, text: truncated.text });
+      matchCount += 1;
+    }
+  };
+
+  const targets: { path: string; display: string }[] = [];
+  if (isFile) {
+    targets.push({ path: resolvedPath, display: resolvedPath });
+  } else {
+    const listed = await walkFiles(env, args.path ?? ".", context);
+    if (listed.ok) {
+      const accepts = args.glob === undefined ? undefined : compileGlob(args.glob);
+      for (const entry of listed.entries) {
+        if (entry.kind !== "file" || (accepts !== undefined && !accepts(entry.path))) continue;
+        targets.push({ path: `${resolvedPath}/${entry.path}`, display: entry.path });
       }
     }
   }
-  const rows: Row[] = [];
-  for (const [line, match] of [...types.entries()].sort((a, b) => a[0] - b[0])) {
-    const text = lines[line];
-    if (text !== undefined) rows.push({ line: line + 1, text, match });
-  }
-  return rows;
-}
 
-async function readSearchableLines(
-  env: ExecutionEnv,
-  path: string,
-  context: Context,
-): Promise<{ lines: string[] } | { skipped: "binary" | "oversize" | "unreadable" }> {
-  const info = await env.fileInfo(path, context);
-  if (!info.ok) return { skipped: "unreadable" };
-  if (info.value.size > MAX_FILE_BYTES) return { skipped: "oversize" };
-  const binary = await env.readBinaryFile(path, context);
-  if (!binary.ok) return { skipped: "unreadable" };
-  const probe = binary.value.subarray(0, Math.min(binary.value.length, 8192));
-  for (const byte of probe) {
-    if (byte === 0) return { skipped: "binary" };
+  for (const target of targets) {
+    if (done) break;
+    context.abortSignal?.throwIfAborted();
+    const info = await env.fileInfo(target.path, context);
+    if (!info.ok || info.value.size > MAX_FILE_BYTES) continue;
+    const reader = await env.openTextLineReader(target.path, context);
+    if (!reader.ok) continue;
+    const history: { line: number; text: string }[] = [];
+    let lastEmitted = 0;
+    let trailing = 0;
+    let lineNumber = 0;
+    try {
+      for (;;) {
+        const next = await reader.value.readLine(context);
+        if (!next.ok || next.value === undefined) break;
+        lineNumber += 1;
+        const text = next.value.text;
+        if (lineNumber === 1 && text.includes("\0")) break;
+        expression.lastIndex = 0;
+        if (expression.test(text)) {
+          if (matchCount >= effectiveLimit) {
+            matchLimitReached = true;
+            done = true;
+            break;
+          }
+          for (const item of history) {
+            if (item.line > lastEmitted) pushRow(target.display, item.line, item.text, false);
+          }
+          pushRow(target.display, lineNumber, text, true);
+          lastEmitted = lineNumber;
+          trailing = contextLines;
+          history.length = 0;
+        } else if (trailing > 0 && lineNumber > lastEmitted) {
+          pushRow(target.display, lineNumber, text, false);
+          lastEmitted = lineNumber;
+          trailing -= 1;
+        } else if (contextLines > 0) {
+          history.push({ line: lineNumber, text });
+          if (history.length > contextLines) history.shift();
+        }
+      }
+    } finally {
+      await reader.value.close(context);
+    }
   }
-  return { lines: UTF8_DECODER.decode(binary.value).split("\n") };
+  return { emitted, matchesOut, detailMatches, matchCount, matchLimitReached, linesTruncated };
 }
 
 export const grepTool = withToolPromptMeta(
@@ -112,16 +353,18 @@ export const grepTool = withToolPromptMeta(
       if (!checked.ok) return checked.result;
       const { env } = checked;
 
-      let expression: RegExp;
-      try {
-        const source = args.literal === true ? escapeRegExp(args.pattern) : args.pattern;
-        expression = new RegExp(source, args.ignoreCase === true ? "i" : "");
-      } catch (error) {
-        return errorResult(
-          `Invalid regular expression: ${(error as Error).message}`,
-          "invalid_regex",
-        );
+      const expression = (() => {
+        try {
+          const source = args.literal === true ? escapeRegExp(args.pattern) : args.pattern;
+          return new RegExp(source, args.ignoreCase === true ? "i" : "");
+        } catch {
+          return undefined;
+        }
+      })();
+      if (expression === undefined) {
+        return errorResult(`Invalid regular expression: ${args.pattern}`, "invalid_regex");
       }
+
       const effectiveLimit = Math.min(
         WALK_MAX_ENTRIES,
         Math.max(1, Math.floor(args.limit ?? DEFAULT_LIMIT)),
@@ -132,168 +375,52 @@ export const grepTool = withToolPromptMeta(
       if (!resolved.ok) return errorResult(resolved.error.message, resolved.error.code);
       const info = await env.fileInfo(resolved.value, context);
       if (!info.ok) return errorResult(`Path not found: ${resolved.value}`, info.error.code);
-
-      const targets: { path: string; display: string }[] = [];
-      let listingTruncated = false;
-      if (info.value.kind === "file") {
-        targets.push({ path: resolved.value, display: resolved.value });
-      } else if (info.value.kind === "directory") {
-        const accepts = args.glob === undefined ? () => true : compileGlob(args.glob);
-        const native =
-          args.pattern !== "" &&
-          !/\r|\n/.test(args.pattern) &&
-          (args.literal === true || !/[\\^$?]/.test(args.pattern))
-            ? await nativeSearch(
-                env,
-                resolved.value,
-                "rg",
-                [
-                  "--no-config",
-                  "--files-with-matches",
-                  "--text",
-                  "--null",
-                  "--sort",
-                  "path",
-                  "--hidden",
-                  "--no-require-git",
-                  "--no-ignore-global",
-                  "--glob",
-                  "!.git",
-                  "--max-filesize",
-                  String(MAX_FILE_BYTES),
-                  ...(args.literal === true ? ["--fixed-strings"] : []),
-                  ...(args.ignoreCase === true ? ["--ignore-case"] : []),
-                  "--",
-                  args.pattern,
-                  ".",
-                ],
-                accepts,
-                WALK_MAX_ENTRIES,
-                context,
-              )
-            : undefined;
-        const listing =
-          native === undefined
-            ? await walkFiles(env, args.path ?? ".", context)
-            : {
-                ok: true as const,
-                truncated: native.truncated,
-                entries: native.paths.map((path) => ({ path, kind: "file" as const })),
-              };
-        if (!listing.ok) return errorResult(listing.error, "walk_error");
-        listingTruncated = listing.truncated;
-        for (const entry of listing.entries) {
-          if (entry.kind !== "file") continue;
-          if (!accepts(entry.path)) continue;
-          const joined = await env.joinPath([resolved.value, ...entry.path.split("/")], context);
-          targets.push({
-            path: joined.ok ? joined.value : `${resolved.value}/${entry.path}`,
-            display: entry.path,
-          });
-        }
-      } else {
+      if (info.value.kind !== "file" && info.value.kind !== "directory") {
         return errorResult(`Not a file or directory: ${resolved.value}`, "invalid_path");
       }
 
-      const emitted: string[] = [];
-      const matchesOut: { path: string; line: number; text: string }[] = [];
-      const detailMatches: GrepMatchDetail[] = [];
-      let matchCount = 0;
-      let limitHit = false;
-      let trailingContextEnd = -1;
-      let lastFile: string | undefined;
-      let matchLimitReached = false;
-      let linesTruncated = false;
-      let oversizeSkipped = 0;
-      let doneScanning = false;
-
-      const pushRow = (display: string, row: Row, asMatch: boolean) => {
-        const sanitized = row.text.replace(/\r?\n?$/, "");
-        const truncated = truncateLine(sanitized);
-        if (truncated.wasTruncated) linesTruncated = true;
-        const rendered = asMatch
-          ? `${display}:${row.line}: ${truncated.text}`
-          : `${display}-${row.line}- ${truncated.text}`;
-        emitted.push(rendered);
-        if (asMatch) {
-          matchesOut.push({ path: display, line: row.line, text: truncated.text });
-          detailMatches.push({ file: display, line: row.line, text: truncated.text });
-        } else {
-          detailMatches.push({
-            file: display,
-            line: row.line,
-            text: truncated.text,
-            context: true,
-          });
-        }
-      };
-
-      for (const target of targets) {
-        context.abortSignal?.throwIfAborted();
-        if (doneScanning) break;
-        if (limitHit && matchLimitReached) break;
-        const read = await readSearchableLines(env, target.path, context);
-        if ("skipped" in read) {
-          if (read.skipped === "oversize") oversizeSkipped += 1;
-          continue;
-        }
-        if (limitHit) {
-          if (read.lines.some((line) => expression.test(line))) {
-            matchLimitReached = true;
-            break;
-          }
-          continue;
-        }
-        const rows = scanRows(read.lines, expression, contextLines);
-        for (const row of rows) {
-          const inWindow =
-            limitHit && target.display === lastFile && row.line <= trailingContextEnd;
-          if (!limitHit) {
-            pushRow(target.display, row, row.match);
-            if (row.match) {
-              matchCount += 1;
-              lastFile = target.display;
-              if (matchCount >= effectiveLimit) {
-                limitHit = true;
-                trailingContextEnd = row.line + contextLines;
-              }
-            }
-            continue;
-          }
-          if (inWindow) {
-            pushRow(target.display, row, false);
-            continue;
-          }
-          if (row.match) {
-            matchLimitReached = true;
-            doneScanning = true;
-            break;
-          }
-        }
+      const native = await grepWithRg(
+        env,
+        args,
+        resolved.value,
+        info.value.kind === "file",
+        effectiveLimit,
+        contextLines,
+        context,
+      );
+      let scan: ScanOutput;
+      if (native.ok) {
+        scan = native.scan;
+      } else if (native.spawnMissing) {
+        scan = await grepFallback(
+          env,
+          args,
+          expression,
+          resolved.value,
+          info.value.kind === "file",
+          effectiveLimit,
+          contextLines,
+          context,
+        );
+      } else if (/regex parse error|error parsing regex/i.test(native.stderr)) {
+        const detail = native.stderr.trim().split("\n").slice(0, 6).join("\n");
+        return errorResult(
+          `Invalid regular expression: ${detail || native.message}`,
+          "invalid_regex",
+        );
+      } else {
+        const summary = native.stderr.trim().slice(0, 2000);
+        return errorResult(`grep failed: ${summary || native.message}`, "grep_failed");
       }
 
+      const { emitted, matchesOut, detailMatches, matchCount, matchLimitReached, linesTruncated } =
+        scan;
       if (matchCount === 0) {
-        const diagnostics: ToolDiagnostic[] = [];
-        if (oversizeSkipped > 0) {
-          diagnostics.push({
-            severity: "info",
-            code: "oversize_skipped",
-            message: `${oversizeSkipped} files over ${formatSize(MAX_FILE_BYTES)} skipped`,
-          });
-        }
-        if (listingTruncated) {
-          diagnostics.push({
-            severity: "info",
-            code: "listing_truncated",
-            message: "directory listing truncated before every entry was seen",
-          });
-        }
         const details: GrepToolDetails = { kind: "grep", matches: [] };
         return {
           output: [{ type: "text" as const, text: "No matches found" }],
           structuredOutput: { matches: [], truncated: false },
           details,
-          ...(diagnostics.length > 0 ? { diagnostics } : {}),
         };
       }
 
@@ -308,16 +435,6 @@ export const grepTool = withToolPromptMeta(
         const message = "Some lines truncated to 500 chars. Use read tool to see full lines";
         notices.push(message);
         diagnostics.push({ severity: "info", code: "lines_truncated", message });
-      }
-      if (oversizeSkipped > 0) {
-        const message = `${oversizeSkipped} files over ${formatSize(MAX_FILE_BYTES)} skipped`;
-        notices.push(message);
-        diagnostics.push({ severity: "info", code: "oversize_skipped", message });
-      }
-      if (listingTruncated) {
-        const message = "directory listing truncated before every entry was seen";
-        notices.push(message);
-        diagnostics.push({ severity: "info", code: "listing_truncated", message });
       }
 
       const { text, truncation } = formatTruncatedListing(emitted, notices);
