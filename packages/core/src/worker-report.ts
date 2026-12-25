@@ -1,5 +1,3 @@
-import type { StoredTicket, StoredWorker } from "./docs.ts";
-
 const MAX_EDITED_BYTES = 1024;
 const EDITED_PREFIX = "Edited (edit/write): ";
 const EDITED_PREFIX_BYTES = Buffer.byteLength(EDITED_PREFIX);
@@ -34,9 +32,4 @@ export function clipWorkerReportBody(body: string): string {
 export function failureNoticeBody(reason: string, detail?: string): string {
   const text = detail === undefined ? reason : `${reason} (${detail})`;
   return text.replace(/\s+/g, " ").slice(0, 800);
-}
-
-export function ticketLabel(ticket: StoredTicket, worker: StoredWorker): string {
-  const first = ticket.content.trim().split("\n")[0]?.replace(/^#\s*/, "").trim();
-  return `${worker.title ? `${worker.title} · ` : ""}${first || ticket.id}`;
 }

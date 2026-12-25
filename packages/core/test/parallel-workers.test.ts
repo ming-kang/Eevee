@@ -128,7 +128,7 @@ test("two Workers overlap, finish out of order and retain their own inputs, edit
   const second = await tickets.result(id, b.workerId);
   assert.equal(first.text, "Report: Only A");
   assert.equal((await tickets.get(id)).workers.at(-1)?.id, b.workerId);
-  assert.deepEqual(first.editedPaths, []);
+  assert.deepEqual(first.editedPaths, ["A.ts"]);
   assert.deepEqual(second.editedPaths, ["B.ts"]);
   assert.ok((await tickets.get(id)).workers.every((w) => w.closedAt === undefined));
 

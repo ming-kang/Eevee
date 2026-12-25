@@ -2,6 +2,7 @@ import {
   type ConversationId,
   type Harness,
   LiveDoc,
+  type LiveState,
   ROOT_CONVERSATION_ID,
   type RunFailure,
 } from "@earendil-works/pi-durable";
@@ -67,10 +68,15 @@ export class RunScheduler extends DocumentPass {
       if (!WATCHED_KINDS.has(change.record.kind)) return false;
       if (change.record.kind !== LiveDoc.definition.kind) return true;
       if (change.record.scope.kind !== "conversation") return false;
-      return (
+      if (
         change.kind !== "change" ||
         change.value.run === undefined ||
         change.value.runFailure !== undefined
+      )
+        return true;
+      const tools = change.value.tools as LiveState["tools"];
+      return (
+        tools?.some((slot) => slot.status === "sleeping" || slot.status === "waiting") ?? false
       );
     });
     this.#maxActiveWorkers =

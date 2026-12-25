@@ -135,8 +135,11 @@ test("references open as links in their own project", () => {
   assert.equal(addressOf({ kind: "message", entryId: 27 }, projectA), `#/${project}/m-27`);
   assert.equal(
     addressOf({ kind: "message", workerId, entryId: 27 }, projectA),
-    `#/${project}/w-42`,
+    `#/${project}/w-42/m-27`,
   );
+  const parsed = parseAddress(`#/${project}/w-42/m-27`);
+  assert.deepEqual(parsed.place.worker, { workerId, entryId: 27 });
+  assert.equal(formatAddress(project, parsed.place), `#/${project}/w-42/m-27`);
   assert.equal(projectAddress(projectB), `#/${other}`);
 });
 
@@ -154,6 +157,7 @@ test("a copied link pasted into the conversation becomes a reference the Router 
     "eevee:w-42/m-318",
   );
   assert.equal(quote(`#/${project}/m-27`), "eevee:m-27");
+  assert.equal(quote(`#/${project}/w-42/m-27`), "eevee:w-42/m-27");
   assert.equal(
     quote(`#/${project}/files/a%20b.md?in=notes&lines=3-9`),
     "eevee:file/a%20b.md?workspace=notes#L3-L9",

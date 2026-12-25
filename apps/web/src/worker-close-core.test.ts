@@ -44,7 +44,7 @@ test("Board close flow always pre-confirms before ordinary close, only shows sto
   const refused: CloseWorkerResponse = {
     closed: false,
     reason: "background_tasks_active",
-    tasks: [{ id: BackgroundTaskId.from(7), workerId, status: "running", command: "echo long" }],
+    tasks: [{ id: BackgroundTaskId.from(7), status: "running", command: "echo long" }],
     ticket,
   };
   assert.equal(refused.closed, false);

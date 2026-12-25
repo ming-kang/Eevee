@@ -53,13 +53,15 @@ export function TicketWorkers({
         {workers.map((worker) => {
           const state = workerActivityState(worker);
           const note = worker.failure ? failureSummary(worker.failure, t) : worker.reply?.summary;
-          const failureTargets = worker.failure ? workerFailureSettings([worker]) : [];
+          const failureTargets =
+            state !== "closed" && worker.failure ? workerFailureSettings([worker]) : [];
+          const statusKey = state !== "closed" && worker.failure ? "failed" : state;
           return (
-            <li key={worker.id} data-status={worker.failure ? "failed" : state}>
+            <li key={worker.id} data-status={statusKey}>
               <button type="button" onClick={() => openWorker(worker.id)}>
                 <span className="ticket-worker-name">{workerDisplayName(worker)}</span>
-                <span className="ticket-status" data-status={worker.failure ? "failed" : state}>
-                  {t(worker.failure ? "Failed" : WORKER_ACTIVITY_LABELS[state])}
+                <span className="ticket-status" data-status={statusKey}>
+                  {statusKey === "failed" ? t("Failed") : t(WORKER_ACTIVITY_LABELS[state])}
                 </span>
                 <ChevronRight />
                 {state === "running" && (

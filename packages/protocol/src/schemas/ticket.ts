@@ -146,7 +146,6 @@ export const WorkerActiveTaskSchema = obj({
   id: BackgroundTaskId.schema,
   status: BackgroundTaskStatusSchema,
   command: str(),
-  workerId: opt(WorkerId.schema),
 });
 export type WorkerActiveTask = Static<typeof WorkerActiveTaskSchema>;
 

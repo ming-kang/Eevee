@@ -334,7 +334,7 @@ test("Worker reads updated Ticket after explicit send and editedPaths keep succe
     await waitFor(() => isProjectQuiet(p), "quiet after review");
     const final = await p.tickets.result(a.id, a.workerId);
     assert.equal(final.text, "Updated brief reviewed.");
-    assert.deepEqual(final.editedPaths, []);
+    assert.deepEqual(final.editedPaths, ["done.md"]);
     assert.equal((await workerOf(p, a.id, a.workerId)).closedAt, undefined);
 
     const checksOwner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };

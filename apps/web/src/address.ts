@@ -49,7 +49,8 @@ function messageStep(message: RouterFocus | undefined) {
   return question ? [question] : [];
 }
 
-const workerSteps = ({ workerId }: WorkerSpot) => [WorkerId.parse(workerId)];
+const workerSteps = ({ workerId, entryId }: WorkerSpot) =>
+  entryId === undefined ? [WorkerId.parse(workerId)] : [WorkerId.parse(workerId), `m-${entryId}`];
 
 function ticketSteps({ id, tab, workerId, entryId, taskId }: BoardSelection): string[] {
   const ticket = TicketId.parse(id);
@@ -147,8 +148,10 @@ function parsePlace(steps: readonly string[], query: string): Place | undefined 
   if (first === "files") return parseFile(rest, query);
   if (TicketId.is(first)) return parseTicket(first, rest);
   if (WorkerId.is(first)) {
-    if (rest.length) return;
-    return { ...START, worker: { workerId: first } };
+    if (rest.length === 0) return { ...START, worker: { workerId: first } };
+    if (rest.length > 1) return;
+    const entryId = messageEntry(rest[0] ?? "");
+    return entryId === undefined ? undefined : { ...START, worker: { workerId: first, entryId } };
   }
   if (rest.length) return;
   if (first === "board") return START;
@@ -190,7 +193,10 @@ export function addressOf(
   switch (ref.kind) {
     case "message":
       if (ref.workerId)
-        return formatAddress(project, { ...START, worker: { workerId: ref.workerId } });
+        return formatAddress(project, {
+          ...START,
+          worker: { workerId: ref.workerId, entryId: ref.entryId },
+        });
       return formatAddress(project, { ...chat, message: ref });
     case "worker":
       return formatAddress(project, { ...START, worker: { workerId: ref.workerId } });
@@ -226,7 +232,15 @@ function refOf(
   if (!id) return;
   const scope = id === origin ? {} : { projectId: id };
   const { selection, worker, message, file } = place;
-  if (worker) return formatEeveeRef({ kind: "worker", ...scope, workerId: worker.workerId });
+  if (worker)
+    return worker.entryId === undefined
+      ? formatEeveeRef({ kind: "worker", ...scope, workerId: worker.workerId })
+      : formatEeveeRef({
+          kind: "message",
+          ...scope,
+          workerId: worker.workerId,
+          entryId: worker.entryId,
+        });
   if (selection) {
     const { workerId, entryId } = selection;
     if (workerId && entryId !== undefined)

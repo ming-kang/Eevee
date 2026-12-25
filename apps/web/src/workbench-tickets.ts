@@ -107,7 +107,11 @@ export function useWorkbenchTickets({
   useEffect(() => {
     if (!worker) return;
     let active = true;
-    resolveBoardRef({ kind: "worker", ...worker }, projectId, api.getWorkerTicket).then(
+    const ref: BoardRef =
+      worker.entryId === undefined
+        ? { kind: "worker", workerId: worker.workerId }
+        : { kind: "message", workerId: worker.workerId, entryId: worker.entryId };
+    resolveBoardRef(ref, projectId, api.getWorkerTicket).then(
       ({ selection }) => {
         if (active) update({ worker: undefined, ...ticketPlace(selection) });
       },

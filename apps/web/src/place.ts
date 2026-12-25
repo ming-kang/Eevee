@@ -6,7 +6,10 @@ import type { LayoutKind } from "./layout.ts";
 
 type Surface = "sidebar" | "center" | "chat";
 export type CenterView = "board" | "document";
-export type WorkerSpot = Pick<EeveeWorkerRef, "workerId">;
+export type WorkerSpot = {
+  readonly workerId: EeveeWorkerRef["workerId"];
+  readonly entryId?: number;
+};
 export type FileSpot = Omit<EeveeFileRef, "kind">;
 
 export type Place = {

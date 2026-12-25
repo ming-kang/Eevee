@@ -159,3 +159,79 @@ test("a stale question on an actively running Worker neither shows waiting nor b
   hold.resolve();
   await waitFor(() => isProjectQuiet(p), "both Workers finish after release", 15_000);
 });
+
+test("scheduler wakes when only LiveDoc tool slot transitions to sleeping after a question pass", async (t) => {
+  const hold = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const isWorkerCall = (ctx: TranscriptContext) =>
+    getCurrentSystemPrompt(ctx.messages).includes("<worker-role>");
+  const f = await openTestProject({
+    config: { limits: { maxActiveWorkers: 1 } },
+    responses: fauxResponses(async (ctx) => {
+      if (!isWorkerCall(ctx)) return reply("Router ack.");
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (text.endsWith("Hold A model")) {
+        entered.resolve();
+        await hold.promise;
+        return reply("A model finished.");
+      }
+      if (text.endsWith("Run B model")) return reply("B model finished.");
+      return reply("Fallback worker reply.");
+    }, 30),
+  });
+  t.after(async () => {
+    hold.resolve();
+    await f.close();
+  });
+  const p = f.project;
+  const a = await startTicket(p, { title: "A", prompt: "Hold A model" });
+  await entered.promise;
+  const convA = workerConversationId(a.workerId);
+
+  let syntheticToolTaskId: TaskId | undefined;
+  await p.harness.commit(async (tx) => {
+    const live = await tx.doc(LiveDoc, convA);
+    const runTaskId = live.run?.taskId;
+    assert.ok(runTaskId !== undefined);
+    syntheticToolTaskId = runTaskId;
+    live.tools = [
+      {
+        callId: "ask-sim",
+        name: "ask_router",
+        status: "running",
+        taskId: runTaskId,
+      },
+    ];
+    (await tx.doc(WorkerRunDoc, convA)).question = {
+      taskId: runTaskId,
+      text: "simulated pending question before park",
+    };
+  }, CTX);
+
+  await routerSendTicket(p, a.id, { kind: "start", title: "B" }, "Run B model");
+  await new Promise((r) => setTimeout(r, 200));
+  const bModelRanEarly = async () =>
+    (await p.tickets.get(a.id)).workers.find((w) => w.title === "B")?.reply !== undefined;
+  assert.equal(await bModelRanEarly(), false, "B stays queued while slot is still running");
+
+  await p.harness.commit(async (tx) => {
+    const live = await tx.doc(LiveDoc, convA);
+    const slot = live.tools?.[0];
+    assert.ok(slot !== undefined && syntheticToolTaskId !== undefined);
+    slot.status = "sleeping";
+  }, CTX);
+
+  const bTicketWorker = () =>
+    p.tickets.get(a.id).then((t) => t.workers.find((w) => w.title === "B"));
+  await waitFor(
+    async () => (await bTicketWorker())?.reply !== undefined,
+    "B starts and replies after LiveDoc-only sleeping slot transition",
+    1500,
+  );
+  hold.resolve();
+  await waitFor(
+    async () => (await p.tickets.result(a.id, a.workerId)).text === "A model finished.",
+    "A finishes",
+  );
+});

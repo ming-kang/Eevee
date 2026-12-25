@@ -26,25 +26,9 @@ async function resultEditedPaths(
 ): Promise<string[]> {
   const maxEntryId = replyEntryId ?? (await tx.latestEntryId(conversationId));
   if (maxEntryId === undefined) return [];
-  const items: Awaited<ReturnType<Tx["scanEntries"]>>["items"][number][] = [];
-  let cursor: Awaited<ReturnType<Tx["scanEntries"]>>["next"];
-  do {
-    const page = await tx.scanEntries(
-      { conversationId, order: "ascending", maxEntryId },
-      256,
-      cursor,
-    );
-    items.push(...page.items);
-    cursor = page.next;
-  } while (cursor !== undefined);
-  let start = 0;
-  for (let i = 0; i < items.length - 1; i++) {
-    const assistant = items[i]?.model?.find((m) => m.role === "assistant");
-    if (assistant?.role === "assistant" && assistant.stopReason === "stop") {
-      start = i + 1;
-    }
-  }
-  return readWorkerEdits(async () => ({ items: items.slice(start) }));
+  return readWorkerEdits((cursor) =>
+    tx.scanEntries({ conversationId, order: "ascending", maxEntryId }, 64, cursor),
+  );
 }
 
 export async function workerResultInTx(tx: Tx, worker: StoredWorker): Promise<WorkerResult> {
@@ -54,7 +38,7 @@ export async function workerResultInTx(tx: Tx, worker: StoredWorker): Promise<Wo
   const editedPaths = await resultEditedPaths(
     tx,
     conversationId,
-    worker.reply ? (worker.reply.entryId as EntryId) : undefined,
+    worker.failure ? undefined : worker.reply ? (worker.reply.entryId as EntryId) : undefined,
   );
   return {
     ...(entry?.conversationId === conversationId &&
