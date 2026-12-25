@@ -1202,6 +1202,8 @@ export const zhCN = {
   "Live updates stopped. Reconnecting…": "实时更新中断，正在重新连接…",
   "This conversation stopped updating. Reload the page to continue.":
     "这段对话停止了更新。重新加载页面即可继续。",
+  "A message in this conversation is too large to show here.":
+    "这段对话里有一条消息太大，无法在这里显示。",
   "There is too little conversation to compact.": "对话还太短，不需要压缩。",
   "Couldn’t compact the context. Try again.": "压缩上下文失败，请重试。",
   "Compaction was stopped.": "已停止压缩。",

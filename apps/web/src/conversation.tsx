@@ -72,6 +72,7 @@ export function useConversation(connect: Connection, enabled = true) {
   const [failed, setFailed] = useState<Problem>();
   const pendingView = useRef<ConversationViewPayload | undefined>(undefined);
   const rafId = useRef<number | undefined>(undefined);
+  const attached = useRef(false);
   const holder = useRef<{ connect: Connection; transcript: ConversationTranscript }>(undefined);
   if (!holder.current || holder.current.connect !== connect) {
     holder.current = {
@@ -92,6 +93,7 @@ export function useConversation(connect: Connection, enabled = true) {
   const receive = useCallback(
     (event: ConversationStreamEvent) => {
       if (event.type === "snapshot") {
+        attached.current = true;
         cancelRaf();
         pendingView.current = undefined;
         holder.current?.transcript.merge(asConversationView(event.view));
@@ -119,7 +121,9 @@ export function useConversation(connect: Connection, enabled = true) {
         }
         setFailed(conversationProblem(event.message));
       } else if (event.type === "reset") {
-        return undefined;
+        if (attached.current) return undefined;
+        setFailed({ text: "A message in this conversation is too large to show here." });
+        return true;
       } else if (event.reason === "terminal" || event.reason === "completed") {
         cancelRaf();
         if (pendingView.current) {
@@ -135,7 +139,10 @@ export function useConversation(connect: Connection, enabled = true) {
   );
 
   const streamConnect = useCallback(
-    (signal: AbortSignal) => connect(signal, holder.current?.transcript.resume?.from),
+    (signal: AbortSignal) => {
+      attached.current = false;
+      return connect(signal, holder.current?.transcript.resume?.from);
+    },
     [connect],
   );
   const error = useStream(streamConnect, receive, enabled);

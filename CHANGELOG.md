@@ -164,6 +164,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- A conversation whose newest message is too large to show now says so instead of reconnecting endlessly.
 - On a normal Engine restart, queued background tasks continue running instead of being reported as interrupted, already-started tasks still report `interrupted`, and shutdown cancellation notices for background tasks reach the Router after restart instead of starting a run in the shutting-down Engine.
 - Closing a Worker runs its abort cleanup from the Router conversation with Pi's cross-background abort, so cleanup no longer interferes with itself and still finishes after an Engine restart; Worker pending questions read live tool state so closing or answering clears them immediately.
 - Messages steered into a busy Worker or delivered when a background task finishes are reported to the Router even when they start a separate turn, and retried or replayed `worker start`/`worker send` tool calls no longer deliver duplicate instructions to a Worker, even beyond 200 earlier dispatches.

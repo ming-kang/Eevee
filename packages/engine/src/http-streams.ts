@@ -1,4 +1,8 @@
-import type { ConversationWatch, ConversationWindow } from "@earendil-works/pi-durable";
+import type {
+  ConversationView,
+  ConversationWatch,
+  ConversationWindow,
+} from "@earendil-works/pi-durable";
 import type { ProjectHandle } from "@eevee/core";
 import type { LiveFrame, ProjectId, ProjectState } from "@eevee/protocol";
 import type { Engine, LoginFrame, ScopedMcpHandle } from "./engine.ts";
@@ -10,9 +14,25 @@ import {
   streamRoute,
 } from "./http-io.ts";
 import { TASK_PREFIXES, taskOwner, WORKER_PATH } from "./http-routes.ts";
-import type { LiveStream } from "./live-stream.ts";
+import { type LiveStream, MAX_FRAME_BYTES } from "./live-stream.ts";
 
 const SEND_DRAIN_TIMEOUT_MS = 30_000;
+const SNAPSHOT_TARGET_BYTES = MAX_FRAME_BYTES / 2;
+
+function snapshotBytes(view: ConversationView): number {
+  return Buffer.byteLength(JSON.stringify({ view }));
+}
+
+function newestEntriesWithin(view: ConversationView, budget: number): number {
+  let used = snapshotBytes({ ...view, entries: [] });
+  let count = 0;
+  for (const entry of view.entries.toReversed()) {
+    used += Buffer.byteLength(JSON.stringify(entry)) + 1;
+    if (used > budget) break;
+    count += 1;
+  }
+  return Math.max(1, count);
+}
 
 async function sendConversationFrame(
   stream: LiveStream,
@@ -145,12 +165,20 @@ export function createStreamRoutes(engine: Engine): readonly StreamRoute[] {
   ): Promise<void> {
     const project = await acquireProject(stream, projectId);
     const blobs = engine.projects.conversationBlobs(projectId);
-    const watch = await openWatch(project, window);
+    let watch = await openWatch(project, window);
     stream.defer(async () => {
       await watch.stop();
     });
 
-    stream.send("snapshot", { view: blobs.project(watch.value) });
+    let view = blobs.project(watch.value);
+    if (view.entries.length > 1 && snapshotBytes(view) > MAX_FRAME_BYTES) {
+      const min = newestEntriesWithin(view, SNAPSHOT_TARGET_BYTES);
+      const oversized = watch;
+      watch = await openWatch(project, { min, max: min * 2 });
+      await oversized.stop().catch(() => undefined);
+      view = blobs.project(watch.value);
+    }
+    stream.send("snapshot", { view });
     if (stream.ended) return;
 
     watch.start(async (call) => {

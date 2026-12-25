@@ -300,25 +300,30 @@ test("an oversized conversation snapshot resets the stream instead of dropping i
   await waitFor(() => stopped, "watch stopped");
 });
 
-test("an oversized multi-entry snapshot resets once without reopening the watch", async (t) => {
+test("an oversized multi-entry snapshot reopens a smaller window that fits the frame cap", async (t) => {
   const windows: (ConversationWindow | undefined)[] = [];
-  let stopped = false;
+  let stopped = 0;
   const { client } = await serve(
     t,
     routerEngine(async (window) => {
       windows.push(window);
-      const entries = Array.from({ length: 12 }, (_, index) =>
-        entry(index + 1, "y".repeat(512 * 1024)),
+      const count = window?.min ?? 12;
+      const entries = Array.from({ length: count }, (_, index) =>
+        entry(12 - count + index + 1, "y".repeat(512 * 1024)),
       );
-      return idleWatch(view(entries, 0), async () => {
-        stopped = true;
+      return idleWatch(view(entries, 12 - count), async () => {
+        stopped += 1;
       });
     }),
   );
   const first = await firstRouterEvent(client);
-  assert.ok(first?.type === "reset" && first.reason === "too_large");
-  assert.deepEqual(windows, [undefined]);
-  await waitFor(() => stopped, "watch stopped");
+  assert.ok(first?.type === "snapshot");
+  assert.ok(Buffer.byteLength(JSON.stringify(first.view)) <= MAX_FRAME_BYTES);
+  assert.equal(first.view.entries.at(-1)?.id, 12);
+  assert.equal(windows.length, 2);
+  const min = windows[1]?.min ?? 0;
+  assert.ok(min >= 1 && min < 12, `min ${min}`);
+  await waitFor(() => stopped === 2, "both watches stopped");
 });
 
 test("conversation patches drain over a real WebSocket and keep streaming across multiple frames", async (t) => {
