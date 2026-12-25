@@ -38,7 +38,7 @@ npm run dev -- status  # 从源码运行 CLI
 npm run dev:web        # 启动 Web 开发服务器
 ```
 
-调试时可用 `ev start --foreground` 在前台运行 Engine。数据默认保存在 `~/.eevee`，可通过 `EEVEE_HOME` 指定其他目录。
+调试时可用 `ev start --foreground` 在前台运行 Engine，默认使用 `~/.eevee`，可通过 `EEVEE_HOME` 指定其他目录。
 
 ## 文档
 

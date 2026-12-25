@@ -38,7 +38,7 @@ npm run dev -- status  # Run the CLI from source
 npm run dev:web        # Start the web development server
 ```
 
-For debugging, run the Engine in the foreground with `ev start --foreground`. Eevee stores data in `~/.eevee` by default. Set `EEVEE_HOME` to use another directory.
+For debugging, run the Engine in the foreground with `ev start --foreground`. Eevee uses `~/.eevee` by default. Set `EEVEE_HOME` to use another directory.
 
 ## Documentation
 
