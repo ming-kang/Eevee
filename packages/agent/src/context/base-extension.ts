@@ -9,7 +9,6 @@ import {
   type SkillInfo,
   type SkillPolicyMap,
 } from "./skills-discovery.ts";
-import { renderRulesSection, renderToolsSection } from "./tool-meta.ts";
 
 export const BASE_EXTENSION = "eevee.base";
 
@@ -65,6 +64,19 @@ function skillReader(agent: PromptInput["agent"]): "read" | "bash" | "powershell
   if (toolNames.includes("bash")) return "bash";
   if (toolNames.includes("powershell")) return "powershell";
   return undefined;
+}
+
+function renderRules(tools: readonly { readonly name: string }[]): string | undefined {
+  if (tools.length === 0) return undefined;
+  const offered = new Set(tools.map((tool) => tool.name));
+  const rules: string[] = [];
+  if (!offered.has("grep") && !offered.has("find") && !offered.has("ls")) {
+    if (offered.has("bash")) rules.push("bash can list and search files (ls, rg, find).");
+    else if (offered.has("powershell")) rules.push("powershell can list and search files.");
+  }
+  rules.push("Be concise in your responses");
+  rules.push("Show file paths clearly when working with files");
+  return rules.map((rule) => `- ${rule}`).join("\n");
 }
 
 export const DISCOVERY_CACHE_TTL_MS = 10_000;
@@ -133,10 +145,7 @@ export function createBaseExtension(options: BaseExtensionOptions = {}) {
           "You are an Eevee agent, a coding assistant built on pi-durable. Help the user inspect files, run commands, and modify code.",
         { tag: false },
       ),
-      section("tools", (input) => renderToolsSection(input.agent.tools, input.agent.extensions)),
-      section("rules", (input) =>
-        renderRulesSection(input.agent.tools, undefined, input.agent.extensions),
-      ),
+      section("rules", (input) => renderRules(input.agent.tools)),
       section("model", ({ agent: { model } }) =>
         model === undefined
           ? undefined

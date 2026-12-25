@@ -3,7 +3,6 @@ import { defineTool, type ToolDiagnostic } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { arr, bool, int, num, obj, opt, str } from "@earendil-works/pi-schema";
 import type { GrepMatchDetail, GrepToolDetails } from "@eevee/protocol";
-import { withToolPromptMeta } from "../../context/tool-meta.ts";
 import { DEFAULT_MAX_BYTES, formatSize, truncateLine } from "../../shared/truncate.ts";
 import {
   compileGlob,
@@ -321,155 +320,147 @@ async function grepFallback(
   return { emitted, matchesOut, detailMatches, matchCount, matchLimitReached, linesTruncated };
 }
 
-export const grepTool = withToolPromptMeta(
-  defineTool({
-    name: "grep",
-    description:
-      "Search file contents for a pattern. Returns matching lines with file paths and line numbers. Respects .gitignore. Output is truncated to 100 matches or 50KB (whichever is hit first). Long lines are truncated to 500 chars.",
-    parameters: obj({
-      pattern: str({ description: "Search pattern (regex or literal string)" }),
-      path: opt(str({ description: "Directory or file to search (default: current directory)" })),
-      glob: opt(
-        str({
-          description:
-            "Filter files by glob pattern relative to path, e.g. 'src/**/*.ts'. Without '/', e.g. '*.ts', it matches file names at any depth",
-        }),
-      ),
-      ignoreCase: opt(bool({ description: "Case-insensitive search (default: false)" })),
-      literal: opt(
-        bool({ description: "Treat pattern as literal string instead of regex (default: false)" }),
-      ),
-      context: opt(
-        int({ minimum: 0, description: "Lines to show before and after each match (default: 0)" }),
-      ),
-      limit: opt(
-        int({ minimum: 1, description: "Maximum number of matches to return (default: 100)" }),
-      ),
-    }),
-    replay: "safe",
-    structuredOutputSchema: grepStructuredOutput,
-    execute: async (args, api, context) => {
-      context.abortSignal?.throwIfAborted();
-      const checked = requireEnv(api);
-      if (!checked.ok) return checked.result;
-      const { env } = checked;
+export const grepTool = defineTool({
+  name: "grep",
+  description:
+    "Search file contents for a pattern. Returns matching lines with file paths and line numbers. Respects .gitignore. Output is truncated to 100 matches or 50KB (whichever is hit first). Long lines are truncated to 500 chars. Use grep to search file contents by regex or literal pattern (with optional glob filter like 'src/**/*.ts') before reading candidate files.",
+  parameters: obj({
+    pattern: str({ description: "Search pattern (regex or literal string)" }),
+    path: opt(str({ description: "Directory or file to search (default: current directory)" })),
+    glob: opt(
+      str({
+        description:
+          "Filter files by glob pattern relative to path, e.g. 'src/**/*.ts'. Without '/', e.g. '*.ts', it matches file names at any depth",
+      }),
+    ),
+    ignoreCase: opt(bool({ description: "Case-insensitive search (default: false)" })),
+    literal: opt(
+      bool({ description: "Treat pattern as literal string instead of regex (default: false)" }),
+    ),
+    context: opt(
+      int({ minimum: 0, description: "Lines to show before and after each match (default: 0)" }),
+    ),
+    limit: opt(
+      int({ minimum: 1, description: "Maximum number of matches to return (default: 100)" }),
+    ),
+  }),
+  replay: "safe",
+  structuredOutputSchema: grepStructuredOutput,
+  execute: async (args, api, context) => {
+    context.abortSignal?.throwIfAborted();
+    const checked = requireEnv(api);
+    if (!checked.ok) return checked.result;
+    const { env } = checked;
 
-      const expression = (() => {
-        try {
-          const source = args.literal === true ? escapeRegExp(args.pattern) : args.pattern;
-          return new RegExp(source, args.ignoreCase === true ? "i" : "");
-        } catch {
-          return undefined;
-        }
-      })();
-      if (expression === undefined) {
-        return errorResult(`Invalid regular expression: ${args.pattern}`, "invalid_regex");
+    const expression = (() => {
+      try {
+        const source = args.literal === true ? escapeRegExp(args.pattern) : args.pattern;
+        return new RegExp(source, args.ignoreCase === true ? "i" : "");
+      } catch {
+        return undefined;
       }
+    })();
+    if (expression === undefined) {
+      return errorResult(`Invalid regular expression: ${args.pattern}`, "invalid_regex");
+    }
 
-      const effectiveLimit = Math.min(
-        WALK_MAX_ENTRIES,
-        Math.max(1, Math.floor(args.limit ?? DEFAULT_LIMIT)),
-      );
-      const contextLines = Math.max(0, Math.floor(args.context ?? 0));
+    const effectiveLimit = Math.min(
+      WALK_MAX_ENTRIES,
+      Math.max(1, Math.floor(args.limit ?? DEFAULT_LIMIT)),
+    );
+    const contextLines = Math.max(0, Math.floor(args.context ?? 0));
 
-      const resolved = await env.absolutePath(args.path ?? ".", context);
-      if (!resolved.ok) return errorResult(resolved.error.message, resolved.error.code);
-      const info = await env.fileInfo(resolved.value, context);
-      if (!info.ok) return errorResult(`Path not found: ${resolved.value}`, info.error.code);
-      if (info.value.kind !== "file" && info.value.kind !== "directory") {
-        return errorResult(`Not a file or directory: ${resolved.value}`, "invalid_path");
-      }
+    const resolved = await env.absolutePath(args.path ?? ".", context);
+    if (!resolved.ok) return errorResult(resolved.error.message, resolved.error.code);
+    const info = await env.fileInfo(resolved.value, context);
+    if (!info.ok) return errorResult(`Path not found: ${resolved.value}`, info.error.code);
+    if (info.value.kind !== "file" && info.value.kind !== "directory") {
+      return errorResult(`Not a file or directory: ${resolved.value}`, "invalid_path");
+    }
 
-      const native = await grepWithRg(
+    const native = await grepWithRg(
+      env,
+      args,
+      resolved.value,
+      info.value.kind === "file",
+      effectiveLimit,
+      contextLines,
+      context,
+    );
+    let scan: ScanOutput;
+    if (native.ok) {
+      scan = native.scan;
+    } else if (native.spawnMissing) {
+      scan = await grepFallback(
         env,
         args,
+        expression,
         resolved.value,
         info.value.kind === "file",
         effectiveLimit,
         contextLines,
         context,
       );
-      let scan: ScanOutput;
-      if (native.ok) {
-        scan = native.scan;
-      } else if (native.spawnMissing) {
-        scan = await grepFallback(
-          env,
-          args,
-          expression,
-          resolved.value,
-          info.value.kind === "file",
-          effectiveLimit,
-          contextLines,
-          context,
-        );
-      } else if (/regex parse error|error parsing regex/i.test(native.stderr)) {
-        const detail = native.stderr.trim().split("\n").slice(0, 6).join("\n");
-        return errorResult(
-          `Invalid regular expression: ${detail || native.message}`,
-          "invalid_regex",
-        );
-      } else {
-        const summary = native.stderr.trim().slice(0, 2000);
-        return errorResult(`grep failed: ${summary || native.message}`, "grep_failed");
-      }
+    } else if (/regex parse error|error parsing regex/i.test(native.stderr)) {
+      const detail = native.stderr.trim().split("\n").slice(0, 6).join("\n");
+      return errorResult(
+        `Invalid regular expression: ${detail || native.message}`,
+        "invalid_regex",
+      );
+    } else {
+      const summary = native.stderr.trim().slice(0, 2000);
+      return errorResult(`grep failed: ${summary || native.message}`, "grep_failed");
+    }
 
-      const { emitted, matchesOut, detailMatches, matchCount, matchLimitReached, linesTruncated } =
-        scan;
-      if (matchCount === 0) {
-        const details: GrepToolDetails = { kind: "grep", matches: [] };
-        return {
-          output: [{ type: "text" as const, text: "No matches found" }],
-          structuredOutput: { matches: [], truncated: false },
-          details,
-        };
-      }
-
-      const notices: string[] = [];
-      const diagnostics: ToolDiagnostic[] = [];
-      if (matchLimitReached) {
-        const message = `${effectiveLimit} matches limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`;
-        notices.push(message);
-        diagnostics.push({ severity: "info", code: "match_limit", message });
-      }
-      if (linesTruncated) {
-        const message = "Some lines truncated to 500 chars. Use read tool to see full lines";
-        notices.push(message);
-        diagnostics.push({ severity: "info", code: "lines_truncated", message });
-      }
-
-      const { text, truncation } = formatTruncatedListing(emitted, notices);
-      if (truncation.truncated) {
-        diagnostics.push({
-          severity: "info",
-          code: "truncated",
-          message: `${formatSize(DEFAULT_MAX_BYTES)} limit reached`,
-        });
-      }
-
-      const details: GrepToolDetails = {
-        kind: "grep",
-        matches: detailMatches,
-        ...(truncation.truncated ? { truncated: true } : {}),
-        ...(matchLimitReached ? { matchLimitReached: effectiveLimit } : {}),
-        ...(linesTruncated ? { linesTruncated: true } : {}),
-      };
+    const { emitted, matchesOut, detailMatches, matchCount, matchLimitReached, linesTruncated } =
+      scan;
+    if (matchCount === 0) {
+      const details: GrepToolDetails = { kind: "grep", matches: [] };
       return {
-        output: [{ type: "text" as const, text }],
-        structuredOutput: {
-          matches: matchesOut,
-          truncated: truncation.truncated,
-          ...(matchLimitReached ? { matchLimitReached: effectiveLimit } : {}),
-        },
+        output: [{ type: "text" as const, text: "No matches found" }],
+        structuredOutput: { matches: [], truncated: false },
         details,
-        ...(diagnostics.length > 0 ? { diagnostics } : {}),
       };
-    },
-  }),
-  {
-    promptSnippet: "Search file contents for patterns (respects .gitignore)",
-    promptGuidelines: [
-      "Use grep to search file contents by regex or literal pattern (with optional glob filter like 'src/**/*.ts') before reading candidate files; it respects .gitignore and truncates at 100 matches or 50KB.",
-    ],
+    }
+
+    const notices: string[] = [];
+    const diagnostics: ToolDiagnostic[] = [];
+    if (matchLimitReached) {
+      const message = `${effectiveLimit} matches limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`;
+      notices.push(message);
+      diagnostics.push({ severity: "info", code: "match_limit", message });
+    }
+    if (linesTruncated) {
+      const message = "Some lines truncated to 500 chars. Use read tool to see full lines";
+      notices.push(message);
+      diagnostics.push({ severity: "info", code: "lines_truncated", message });
+    }
+
+    const { text, truncation } = formatTruncatedListing(emitted, notices);
+    if (truncation.truncated) {
+      diagnostics.push({
+        severity: "info",
+        code: "truncated",
+        message: `${formatSize(DEFAULT_MAX_BYTES)} limit reached`,
+      });
+    }
+
+    const details: GrepToolDetails = {
+      kind: "grep",
+      matches: detailMatches,
+      ...(truncation.truncated ? { truncated: true } : {}),
+      ...(matchLimitReached ? { matchLimitReached: effectiveLimit } : {}),
+      ...(linesTruncated ? { linesTruncated: true } : {}),
+    };
+    return {
+      output: [{ type: "text" as const, text }],
+      structuredOutput: {
+        matches: matchesOut,
+        truncated: truncation.truncated,
+        ...(matchLimitReached ? { matchLimitReached: effectiveLimit } : {}),
+      },
+      details,
+      ...(diagnostics.length > 0 ? { diagnostics } : {}),
+    };
   },
-);
+});

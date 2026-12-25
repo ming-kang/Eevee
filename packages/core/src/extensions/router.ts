@@ -8,7 +8,6 @@ import {
   wrapSection,
 } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
-import { withToolPromptMeta } from "@eevee/agent";
 import type {
   Actor,
   CloseWorkerResponse,
@@ -75,19 +74,16 @@ export function createRouterExtension(
       createRouterWorkerTool(deps),
       createAskUserTool(),
       createWithdrawQuestionTool(),
-      withToolPromptMeta(
-        defineTool({
-          name: "end_turn",
-          description:
-            "End this turn without sending a message to the user. Call alone when routine coordination needs no update or an ask_user question is already visible. Pending work continues.",
-          parameters: obj({}),
-          execute: async () => ({
-            output: [{ type: "text", text: "Turn ended silently." }],
-            control: { terminate: true },
-          }),
+      defineTool({
+        name: "end_turn",
+        description:
+          "End this turn silently without sending a message to the user. Call alone when routine coordination needs no update or an ask_user question is already visible. Pending work continues.",
+        parameters: obj({}),
+        execute: async () => ({
+          output: [{ type: "text", text: "Turn ended silently." }],
+          control: { terminate: true },
         }),
-        { promptSnippet: "End this turn silently when no user reply is needed" },
-      ),
+      }),
       ...(getIndex ? [routerHistoryTool(getIndex)] : []),
     ],
     sections: [

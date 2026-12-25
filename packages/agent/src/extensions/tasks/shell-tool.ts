@@ -17,7 +17,6 @@ import {
 } from "@earendil-works/pi-durable/tools";
 import { bool, num, obj, opt, str } from "@earendil-works/pi-schema";
 import { BackgroundTaskId, type ShellToolDetails, type TaskShell } from "@eevee/protocol";
-import { getToolPromptMeta, withToolPromptMeta } from "../../context/tool-meta.ts";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../../shared/truncate.ts";
 import {
   type BackgroundShellCheckpoint,
@@ -259,6 +258,10 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
   const maxBytes = baseOptions.maxBytes ?? DEFAULT_MAX_BYTES;
   const maxLines = baseOptions.maxLines ?? DEFAULT_MAX_LINES;
   const label = shell === "bash" ? "Bash" : "PowerShell";
+  const shellGuidance =
+    shell === "bash"
+      ? "Use bash for builds, tests, and system commands. Quote paths with spaces, prefer non-interactive commands, and use POSIX shell syntax (/dev/null, not NUL or $null)."
+      : "Use powershell for PowerShell scripts and Windows-native commands; prefer non-interactive commands, and use PowerShell syntax ($null rather than /dev/null or NUL).";
 
   const preparedExecution = async (
     command: string,
@@ -282,7 +285,7 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
 
   const tool = defineTool({
     name: shell,
-    description: `Execute a ${label} command in the current working directory. Returns combined stdout and stderr. Optionally provide a timeout in seconds, or background: true to run it as a background task.`,
+    description: `${base.description} Use background: true for long-running commands when you can continue other work, returning an exact taskId instead of waiting; long foreground commands may also move to the background and report completion automatically. ${shellGuidance}`,
     replay: "safe",
     parameters: obj(
       {
@@ -407,20 +410,5 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
     },
   });
 
-  const fallbackRule =
-    shell === "bash"
-      ? "Use bash for builds, tests, and system commands. Quote paths with spaces, prefer non-interactive commands, and use POSIX shell syntax (/dev/null, not NUL or $null)."
-      : "Use powershell for PowerShell scripts and Windows-native commands; prefer non-interactive commands, and use PowerShell syntax ($null rather than /dev/null or NUL).";
-  const inherited = getToolPromptMeta(base);
-  return withToolPromptMeta(
-    tool as ToolRegistration,
-    {
-      promptSnippet: `Execute ${shell === "bash" ? "bash" : "PowerShell"} commands, foreground or background`,
-      promptGuidelines: [
-        ...(inherited === undefined ? [fallbackRule] : []),
-        "Use background: true for long-running commands when you can continue other work; long foreground commands may also move to the background and report completion automatically.",
-      ],
-    },
-    base,
-  );
+  return tool as ToolRegistration;
 }

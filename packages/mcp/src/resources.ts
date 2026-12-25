@@ -19,7 +19,7 @@ import {
   toMcpModelContent,
 } from "@earendil-works/pi-mcp";
 import { obj, opt, str } from "@earendil-works/pi-schema";
-import { errorMessage, formatSize, withToolPromptMeta } from "@eevee/agent";
+import { errorMessage, formatSize } from "@eevee/agent";
 
 export const LIST_MCP_RESOURCES_TOOL_NAME = "list_mcp_resources";
 export const LIST_MCP_RESOURCE_TEMPLATES_TOOL_NAME = "list_mcp_resource_templates";
@@ -261,8 +261,6 @@ type ListToolSpec<TItem> = {
   readonly description: string;
   readonly resultKey: "resources" | "resourceTemplates";
   readonly noun: string;
-  readonly promptSnippet: string;
-  readonly promptGuidelines?: string[];
   readonly extraProperties: Record<string, unknown>;
   readonly requiredFields: readonly string[];
   readonly isUiItem: (item: TItem) => boolean;
@@ -282,123 +280,117 @@ function createMcpListTool<TItem>(
 ): ToolRegistration {
   const { host, saveOutput, timeoutMs } = options;
 
-  return withToolPromptMeta(
-    defineTool({
-      name: spec.toolName,
-      description: spec.description,
-      parameters: createListParams(spec.toolName),
-      structuredOutputSchema: createListResultSchema(
-        spec.resultKey,
-        spec.extraProperties,
-        spec.requiredFields,
-      ),
-      replay: "safe",
-      execute: async (
-        { server, cursor },
-        api,
-        context,
-      ): Promise<ToolExecutionResult<McpResourceToolDetails>> => {
-        try {
-          const accessible = await resolveAccessibleServers(host, api, context);
-          const reqOptions: McpRequestOptions = {
-            signal: context.abortSignal,
-            ...(timeoutMs === undefined ? {} : { timeoutMs }),
-          };
+  return defineTool({
+    name: spec.toolName,
+    description: spec.description,
+    parameters: createListParams(spec.toolName),
+    structuredOutputSchema: createListResultSchema(
+      spec.resultKey,
+      spec.extraProperties,
+      spec.requiredFields,
+    ),
+    replay: "safe",
+    execute: async (
+      { server, cursor },
+      api,
+      context,
+    ): Promise<ToolExecutionResult<McpResourceToolDetails>> => {
+      try {
+        const accessible = await resolveAccessibleServers(host, api, context);
+        const reqOptions: McpRequestOptions = {
+          signal: context.abortSignal,
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        };
 
-          if (server !== undefined) {
-            const target = findServer(accessible, server);
-            if (target === undefined) {
-              return errorResult(`MCP server "${server}" is not available in this conversation.`, {
-                server,
-              });
-            }
-            const page = await spec.fetchPage(host, target.name, cursor, reqOptions);
-            const visible = page.items.filter((item) => !spec.isUiItem(item));
-            const items = visible.map((item) => spec.toJson(target, item));
-            const lines = visible.map((item) => spec.formatLine(target.name, item));
-            const text = formatListText(lines, spec.noun, page.nextCursor, []);
-            const limited = await limitMcpContent([{ type: "text", text }], saveOutput);
-            const structuredOutput: JsonObject = { [spec.resultKey]: items };
-            if (page.nextCursor !== undefined) structuredOutput.nextCursor = page.nextCursor;
-            return {
-              output: limited.content,
-              details: {
-                server: target.name,
-                count: items.length,
-                ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
-                ...(limited.fullOutputPath === undefined
-                  ? {}
-                  : { fullOutputPath: limited.fullOutputPath }),
-              },
-              structuredOutput,
-            };
+        if (server !== undefined) {
+          const target = findServer(accessible, server);
+          if (target === undefined) {
+            return errorResult(`MCP server "${server}" is not available in this conversation.`, {
+              server,
+            });
           }
-
-          if (cursor !== undefined) {
-            return errorResult(`Specify server when passing cursor to ${spec.toolName}.`);
-          }
-
-          const { ready, pending } = serversForCrossServerList(accessible);
-          const items: JsonObject[] = [];
-          const lines: string[] = [];
-          const notes: string[] = [];
-          const fetchAll = async (target: McpResourceServerInfo): Promise<TItem[]> => {
-            const all: TItem[] = [];
-            let pageCursor: string | undefined;
-            do {
-              const page = await spec.fetchPage(host, target.name, pageCursor, reqOptions);
-              all.push(...page.items);
-              pageCursor = page.nextCursor;
-            } while (pageCursor !== undefined);
-            return all;
-          };
-          const settled = await Promise.allSettled(ready.map(fetchAll));
-          for (let i = 0; i < settled.length; i += 1) {
-            const result = settled[i];
-            const target = ready[i];
-            if (!result || !target) continue;
-            if (result.status === "fulfilled") {
-              for (const item of result.value) {
-                if (!spec.isUiItem(item)) {
-                  items.push(spec.toJson(target, item));
-                  lines.push(spec.formatLine(target.name, item));
-                }
-              }
-            } else {
-              notes.push(`- [${target.name}] unavailable: ${errorMessage(result.reason)}`);
-            }
-          }
-          if (pending.length > 0) {
-            notes.push(
-              `Still connecting: ${pending.map((s) => s.name).join(", ")}. Specify server to wait on a specific server.`,
-            );
-          }
-
-          const text = formatListText(lines, spec.noun, undefined, notes);
+          const page = await spec.fetchPage(host, target.name, cursor, reqOptions);
+          const visible = page.items.filter((item) => !spec.isUiItem(item));
+          const items = visible.map((item) => spec.toJson(target, item));
+          const lines = visible.map((item) => spec.formatLine(target.name, item));
+          const text = formatListText(lines, spec.noun, page.nextCursor, []);
           const limited = await limitMcpContent([{ type: "text", text }], saveOutput);
+          const structuredOutput: JsonObject = { [spec.resultKey]: items };
+          if (page.nextCursor !== undefined) structuredOutput.nextCursor = page.nextCursor;
           return {
             output: limited.content,
             details: {
+              server: target.name,
               count: items.length,
+              ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
               ...(limited.fullOutputPath === undefined
                 ? {}
                 : { fullOutputPath: limited.fullOutputPath }),
             },
-            structuredOutput: { [spec.resultKey]: items },
+            structuredOutput,
           };
-        } catch (error) {
-          return errorResult(
-            `Failed to list ${spec.noun}: ${errorMessage(error)}`,
-            server === undefined ? {} : { server },
+        }
+
+        if (cursor !== undefined) {
+          return errorResult(`Specify server when passing cursor to ${spec.toolName}.`);
+        }
+
+        const { ready, pending } = serversForCrossServerList(accessible);
+        const items: JsonObject[] = [];
+        const lines: string[] = [];
+        const notes: string[] = [];
+        const fetchAll = async (target: McpResourceServerInfo): Promise<TItem[]> => {
+          const all: TItem[] = [];
+          let pageCursor: string | undefined;
+          do {
+            const page = await spec.fetchPage(host, target.name, pageCursor, reqOptions);
+            all.push(...page.items);
+            pageCursor = page.nextCursor;
+          } while (pageCursor !== undefined);
+          return all;
+        };
+        const settled = await Promise.allSettled(ready.map(fetchAll));
+        for (let i = 0; i < settled.length; i += 1) {
+          const result = settled[i];
+          const target = ready[i];
+          if (!result || !target) continue;
+          if (result.status === "fulfilled") {
+            for (const item of result.value) {
+              if (!spec.isUiItem(item)) {
+                items.push(spec.toJson(target, item));
+                lines.push(spec.formatLine(target.name, item));
+              }
+            }
+          } else {
+            notes.push(`- [${target.name}] unavailable: ${errorMessage(result.reason)}`);
+          }
+        }
+        if (pending.length > 0) {
+          notes.push(
+            `Still connecting: ${pending.map((s) => s.name).join(", ")}. Specify server to wait on a specific server.`,
           );
         }
-      },
-    }),
-    {
-      promptSnippet: spec.promptSnippet,
-      ...(spec.promptGuidelines === undefined ? {} : { promptGuidelines: spec.promptGuidelines }),
+
+        const text = formatListText(lines, spec.noun, undefined, notes);
+        const limited = await limitMcpContent([{ type: "text", text }], saveOutput);
+        return {
+          output: limited.content,
+          details: {
+            count: items.length,
+            ...(limited.fullOutputPath === undefined
+              ? {}
+              : { fullOutputPath: limited.fullOutputPath }),
+          },
+          structuredOutput: { [spec.resultKey]: items },
+        };
+      } catch (error) {
+        return errorResult(
+          `Failed to list ${spec.noun}: ${errorMessage(error)}`,
+          server === undefined ? {} : { server },
+        );
+      }
     },
-  );
+  });
 }
 
 export function createMcpResourceTools(options: CreateMcpResourceToolsOptions): ToolRegistration[] {
@@ -407,13 +399,9 @@ export function createMcpResourceTools(options: CreateMcpResourceToolsOptions): 
   const listResourcesTool = createMcpListTool<Resource>(options, {
     toolName: LIST_MCP_RESOURCES_TOOL_NAME,
     description:
-      "List available resources exposed by connected MCP servers. Optionally filter by server and paginate with cursor.",
+      "List available resources exposed by connected MCP servers. Optionally filter by server and paginate with cursor. Use list_mcp_resources and read_mcp_resource to inspect server-exposed documents, schemas, and data before guessing URIs.",
     resultKey: "resources",
     noun: "MCP resources",
-    promptSnippet: "List available MCP resources from connected servers",
-    promptGuidelines: [
-      "Use list_mcp_resources and read_mcp_resource to inspect server-exposed documents, schemas, and data before guessing URIs.",
-    ],
     extraProperties: { uri: { type: "string" }, size: { type: "number" } },
     requiredFields: ["server", "namespace", "uri", "name"],
     isUiItem: (item) => isMcpUiResource(item),
@@ -432,10 +420,9 @@ export function createMcpResourceTools(options: CreateMcpResourceToolsOptions): 
   const listTemplatesTool = createMcpListTool<ResourceTemplate>(options, {
     toolName: LIST_MCP_RESOURCE_TEMPLATES_TOOL_NAME,
     description:
-      "List parameterized URI templates for resources exposed by connected MCP servers. Optionally filter by server and paginate with cursor.",
+      "List parameterized MCP resource URI templates exposed by connected MCP servers. Optionally filter by server and paginate with cursor.",
     resultKey: "resourceTemplates",
     noun: "MCP resource templates",
-    promptSnippet: "List parameterized MCP resource URI templates",
     extraProperties: { uriTemplate: { type: "string" } },
     requiredFields: ["server", "namespace", "uriTemplate", "name"],
     isUiItem: (item) => isMcpUiResource({ uri: item.uriTemplate, mimeType: item.mimeType }),
@@ -447,91 +434,88 @@ export function createMcpResourceTools(options: CreateMcpResourceToolsOptions): 
     },
   });
 
-  const readResourceTool = withToolPromptMeta(
-    defineTool({
-      name: READ_MCP_RESOURCE_TOOL_NAME,
-      description: "Read the contents of an MCP resource from a specific server by URI.",
-      parameters: readResourceParams,
-      structuredOutputSchema: READ_RESOURCE_RESULT_SCHEMA,
-      replay: "safe",
-      execute: async (
-        { server, uri },
-        api,
-        context,
-      ): Promise<ToolExecutionResult<McpResourceToolDetails>> => {
-        try {
-          const accessible = await resolveAccessibleServers(host, api, context);
-          const target = findServer(accessible, server);
-          if (target === undefined) {
-            return errorResult(`MCP server "${server}" is not available in this conversation.`, {
-              server,
-              uri,
-            });
-          }
-          if (isMcpUiResource({ uri })) {
-            return errorResult(
-              `MCP App UI resource "${uri}" is not accessible via read_mcp_resource.`,
-              { server: target.name, uri },
-            );
-          }
-
-          const reqOptions: McpRequestOptions = {
-            signal: context.abortSignal,
-            ...(timeoutMs === undefined ? {} : { timeoutMs }),
-          };
-          const result = await host.readResource(target.name, uri, reqOptions);
-          const filtered = result.contents.filter((item) => !isMcpUiResource(item));
-          if (result.contents.length > 0 && filtered.length === 0) {
-            return errorResult(
-              `MCP App UI resource "${uri}" is not accessible via read_mcp_resource.`,
-              { server: target.name, uri },
-            );
-          }
-
-          const modelContent = await toMcpModelContent(
-            target.name,
-            { content: filtered.map((resource) => ({ type: "resource" as const, resource })) },
-            {
-              ...(saveOutput === undefined ? {} : { saveOutput }),
-              readResourceTool: READ_MCP_RESOURCE_TOOL_NAME,
-            },
-          );
-          const limited = await limitMcpContent(modelContent, saveOutput);
-          const output: LlmContent[] =
-            limited.content.length > 0
-              ? limited.content
-              : [{ type: "text", text: `(empty resource ${uri})` }];
-
-          return {
-            output,
-            details: {
-              server: target.name,
-              uri,
-              ...(limited.fullOutputPath === undefined
-                ? {}
-                : { fullOutputPath: limited.fullOutputPath }),
-            },
-            structuredOutput: {
-              server: target.name,
-              namespace: target.namespace,
-              uri,
-              contents: filtered.map((item) => ({
-                uri: item.uri,
-                ...(item.mimeType === undefined ? {} : { mimeType: item.mimeType }),
-                ...("text" in item ? { text: item.text } : { blob: item.blob }),
-              })),
-            },
-          };
-        } catch (error) {
+  const readResourceTool = defineTool({
+    name: READ_MCP_RESOURCE_TOOL_NAME,
+    description: "Read the contents of an MCP resource from a specific server by URI.",
+    parameters: readResourceParams,
+    structuredOutputSchema: READ_RESOURCE_RESULT_SCHEMA,
+    replay: "safe",
+    execute: async (
+      { server, uri },
+      api,
+      context,
+    ): Promise<ToolExecutionResult<McpResourceToolDetails>> => {
+      try {
+        const accessible = await resolveAccessibleServers(host, api, context);
+        const target = findServer(accessible, server);
+        if (target === undefined) {
+          return errorResult(`MCP server "${server}" is not available in this conversation.`, {
+            server,
+            uri,
+          });
+        }
+        if (isMcpUiResource({ uri })) {
           return errorResult(
-            `Failed to read MCP resource ${uri} from ${server}: ${errorMessage(error)}`,
-            { server, uri },
+            `MCP App UI resource "${uri}" is not accessible via read_mcp_resource.`,
+            { server: target.name, uri },
           );
         }
-      },
-    }),
-    { promptSnippet: "Read an MCP resource by server and URI" },
-  );
+
+        const reqOptions: McpRequestOptions = {
+          signal: context.abortSignal,
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        };
+        const result = await host.readResource(target.name, uri, reqOptions);
+        const filtered = result.contents.filter((item) => !isMcpUiResource(item));
+        if (result.contents.length > 0 && filtered.length === 0) {
+          return errorResult(
+            `MCP App UI resource "${uri}" is not accessible via read_mcp_resource.`,
+            { server: target.name, uri },
+          );
+        }
+
+        const modelContent = await toMcpModelContent(
+          target.name,
+          { content: filtered.map((resource) => ({ type: "resource" as const, resource })) },
+          {
+            ...(saveOutput === undefined ? {} : { saveOutput }),
+            readResourceTool: READ_MCP_RESOURCE_TOOL_NAME,
+          },
+        );
+        const limited = await limitMcpContent(modelContent, saveOutput);
+        const output: LlmContent[] =
+          limited.content.length > 0
+            ? limited.content
+            : [{ type: "text", text: `(empty resource ${uri})` }];
+
+        return {
+          output,
+          details: {
+            server: target.name,
+            uri,
+            ...(limited.fullOutputPath === undefined
+              ? {}
+              : { fullOutputPath: limited.fullOutputPath }),
+          },
+          structuredOutput: {
+            server: target.name,
+            namespace: target.namespace,
+            uri,
+            contents: filtered.map((item) => ({
+              uri: item.uri,
+              ...(item.mimeType === undefined ? {} : { mimeType: item.mimeType }),
+              ...("text" in item ? { text: item.text } : { blob: item.blob }),
+            })),
+          },
+        };
+      } catch (error) {
+        return errorResult(
+          `Failed to read MCP resource ${uri} from ${server}: ${errorMessage(error)}`,
+          { server, uri },
+        );
+      }
+    },
+  });
 
   return [listResourcesTool, listTemplatesTool, readResourceTool];
 }

@@ -132,7 +132,6 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     const routerKeys = Object.keys(routerBaseline.sections ?? {});
     assert.deepEqual(routerKeys, [
       "preamble",
-      "tools",
       "rules",
       "model",
       "cwd",
@@ -153,33 +152,30 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     );
     assert.match(routerBaseline.sections?.references ?? "", /eevee:file\//);
     assert.equal(routerBaseline.sections?.references?.includes("?workspace="), false);
-    assert.ok(routerBaseline.sections?.tools?.includes("- ticket:"));
-    assert.ok(routerBaseline.sections?.tools?.includes("- worker:"));
+    const routerAgent = await project.root.agent(BACKGROUND_CONTEXT);
+    const routerTool = (name: string) => routerAgent.tools.find((tool) => tool.name === name);
+    assert.ok(routerTool("ticket")?.description.includes("Manage Ticket Markdown documents"));
+    assert.ok(routerTool("worker")?.description.includes("Manage Workers on a Ticket"));
     assert.match(routerBaseline.sections?.["model-profiles"] ?? "", /`profile`.*`worker start`/);
-    assert.equal(routerBaseline.sections?.tools?.includes("- history:"), false);
-    assert.ok(routerBaseline.sections?.tools?.includes("- ask_user:"));
+    assert.equal(routerTool("history"), undefined);
+    assert.ok(routerTool("ask_user")?.description.includes("final decisions"));
     for (const name of ["read", "write", "edit", "bash", "tasks"]) {
-      assert.ok(routerBaseline.sections?.tools?.includes(`- ${name}:`), `Router offers ${name}`);
+      assert.ok(routerTool(name)?.description.length, `Router offers ${name}`);
     }
     for (const name of ["powershell", "codemode", "ls", "find", "grep"]) {
-      assert.equal(
-        routerBaseline.sections?.tools?.includes(`- ${name}:`),
-        false,
-        `Router hides ${name}`,
-      );
+      assert.equal(routerTool(name), undefined, `Router hides ${name}`);
     }
     const routerRules = routerBaseline.sections?.rules ?? "";
     assert.ok(routerRules.includes("bash"));
     assert.equal(routerRules.includes("powershell"), false);
-    assert.ok(routerRules.includes("Never poll tasks"));
-    assert.ok(routerBaseline.sections?.rules?.includes("final decisions"));
+    assert.ok(routerTool("tasks")?.description.includes("Never poll tasks"));
+    assert.equal(routerRules.includes("Never poll tasks"), false);
 
     const workerSysEntries1 = await systemEntries(workerConv);
     const workerBaseline = workerSysEntries1[0]?.model?.[0] as SystemMessage;
     const workerKeys = Object.keys(workerBaseline.sections ?? {});
     assert.deepEqual(workerKeys, [
       "preamble",
-      "tools",
       "rules",
       "model",
       "cwd",
@@ -192,7 +188,9 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "shared-instructions",
       "mcp_servers",
     ]);
-    assert.ok(workerBaseline.sections?.tools?.includes("- history:"));
+    const workerAgent = await workerConv.agent(BACKGROUND_CONTEXT);
+    const workerTool = (name: string) => workerAgent.tools.find((tool) => tool.name === name);
+    assert.ok(workerTool("history")?.description.includes("earlier transcript"));
     assert.ok(workerBaseline.sections?.codemode?.includes("Tools scripts can call:"));
     assert.ok(workerBaseline.sections?.codemode?.includes("find"));
     assert.ok(workerBaseline.sections?.codemode?.includes("grep"));
@@ -201,7 +199,8 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       workerBaseline.sections?.["shared-instructions"],
       routerBaseline.sections?.["shared-instructions"],
     );
-    assert.ok(workerBaseline.sections?.rules?.includes("Never poll tasks"));
+    assert.ok(workerTool("tasks")?.description.includes("Never poll tasks"));
+    assert.equal(workerBaseline.sections?.rules?.includes("Never poll tasks"), false);
     assert.ok(workerBaseline.sections?.model?.includes(faux.provider.id));
     assert.ok(workerBaseline.sections?.model?.includes("faux-1"));
     assert.match(workerBaseline.sections?.preamble ?? "", /Eevee Worker/);

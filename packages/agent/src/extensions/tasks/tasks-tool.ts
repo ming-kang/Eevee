@@ -18,7 +18,6 @@ import {
   type TaskCancelReason,
   type TaskListStatusFilter,
 } from "@eevee/protocol";
-import { withToolPromptMeta } from "../../context/tool-meta.ts";
 import { errorMessage } from "../../shared/guards.ts";
 import { formatSize } from "../../shared/truncate.ts";
 import {
@@ -274,109 +273,101 @@ async function killTaskResult(
 export function createTasksTool(
   deps: { readonly abortTask?: (id: TaskId, context: Context) => Promise<unknown> } = {},
 ) {
-  return withToolPromptMeta(
-    defineTool({
-      name: TASKS_TOOL_NAME,
-      description:
-        "Inspect or stop background shell tasks by exact task-N ID. list shows active and recent finished tasks; read returns bounded output (tail by default; page with sinceBytes/endByte or search with filter); kill stops an active task.",
-      parameters: obj(
-        {
-          action: StringEnum(["list", "read", "kill"] as const, {
-            description: "list tasks, read a task's output, or kill an active task",
+  return defineTool({
+    name: TASKS_TOOL_NAME,
+    description:
+      "Inspect or stop background shell tasks by exact task-N ID. list shows active and recent finished tasks; read returns bounded output (tail by default; page with sinceBytes/endByte or search with filter); kill stops an active task. Never poll tasks. Continue independent work or end the turn while waiting for completion notices.",
+    parameters: obj(
+      {
+        action: StringEnum(["list", "read", "kill"] as const, {
+          description: "list tasks, read a task's output, or kill an active task",
+        }),
+        taskId: opt({
+          ...BackgroundTaskId.schema,
+          description:
+            "read or kill: exact task-N ID from shell output or tasks list, e.g. task-138. Prefixes and bare numbers don't match.",
+        }),
+        status: opt(
+          StringEnum(["all", "active", "finished"] as const, {
+            description: "Filter listed tasks by state (list, default all)",
           }),
-          taskId: opt({
-            ...BackgroundTaskId.schema,
+        ),
+        limit: opt(
+          num({
+            description: `Maximum finished tasks to show (list, default ${DEFAULT_LIST_FINISHED_LIMIT}, max ${MAX_LIST_FINISHED_LIMIT})`,
+          }),
+        ),
+        mode: opt(
+          StringEnum(["head", "tail"] as const, {
+            description: "Read from the start (head) or the end (tail, default)",
+          }),
+        ),
+        bytes: opt(
+          num({
+            description: `Bytes of output to return (default ${TASK_READ_DEFAULT_BYTES}, clamped to ${TASK_READ_MIN_BYTES}..${TASK_READ_MAX_BYTES})`,
+          }),
+        ),
+        sinceBytes: opt(
+          num({
             description:
-              "read or kill: exact task-N ID from shell output or tasks list, e.g. task-138. Prefixes and bare numbers don't match.",
+              "Incremental cursor: read output starting at this byte offset (a previous read's endByte)",
           }),
-          status: opt(
-            StringEnum(["all", "active", "finished"] as const, {
-              description: "Filter listed tasks by state (list, default all)",
-            }),
-          ),
-          limit: opt(
-            num({
-              description: `Maximum finished tasks to show (list, default ${DEFAULT_LIST_FINISHED_LIMIT}, max ${MAX_LIST_FINISHED_LIMIT})`,
-            }),
-          ),
-          mode: opt(
-            StringEnum(["head", "tail"] as const, {
-              description: "Read from the start (head) or the end (tail, default)",
-            }),
-          ),
-          bytes: opt(
-            num({
-              description: `Bytes of output to return (default ${TASK_READ_DEFAULT_BYTES}, clamped to ${TASK_READ_MIN_BYTES}..${TASK_READ_MAX_BYTES})`,
-            }),
-          ),
-          sinceBytes: opt(
-            num({
-              description:
-                "Incremental cursor: read output starting at this byte offset (a previous read's endByte)",
-            }),
-          ),
-          endByte: opt(
-            num({
-              description:
-                "Backward paging cursor: read output ending before this byte offset (a previous read's fromByte)",
-            }),
-          ),
-          filter: opt(
-            str({
-              description:
-                "Filter output to matching lines (case-insensitive substring or /regex/flags) (read)",
-            }),
-          ),
-          contextLines: opt(
-            num({
-              description: `Context lines around each filtered match, 0..${TASK_FILTER_MAX_CONTEXT_LINES} (read, requires filter)`,
-            }),
-          ),
-        },
-        { open: true },
-      ),
-      structuredOutputSchema: obj(
-        {
-          tasks: opt(arr(BackgroundTaskRecordSchema)),
-          omittedFinished: opt(num()),
-          taskId: opt(BackgroundTaskId.schema),
-          status: opt(str()),
-          output: opt(str()),
-          fromByte: opt(num()),
-          endByte: opt(num()),
-          totalBytes: opt(num()),
-          truncated: opt(bool()),
-          sinceBytes: opt(num()),
-          matchedLines: opt(num()),
-          totalMatchedLines: opt(num()),
-          scanTruncated: opt(bool()),
-          logPath: opt(str()),
-          lastOutputAt: opt(num()),
-        },
-        { open: true },
-      ),
-      execute: async (args, api, context): Promise<ToolExecutionResult> => {
-        const { conversationId } = api;
-        if (args.action === "list") {
-          const records = await listConversationTasks(api, conversationId, context);
-          return listTasksResult(records, args.status ?? "all", args.limit);
-        }
-        if (!args.taskId) return textResult(`tasks ${args.action} requires a taskId`, true);
-        const record = await getConversationTask(api, conversationId, args.taskId, context);
-        if (!record)
-          return textResult(
-            `Unknown task ${args.taskId}. Use tasks list to see available tasks.`,
-            true,
-          );
-        if (args.action === "kill") return killTaskResult(api, record, context, deps.abortTask);
-        return readTaskResult(record, args);
+        ),
+        endByte: opt(
+          num({
+            description:
+              "Backward paging cursor: read output ending before this byte offset (a previous read's fromByte)",
+          }),
+        ),
+        filter: opt(
+          str({
+            description:
+              "Filter output to matching lines (case-insensitive substring or /regex/flags) (read)",
+          }),
+        ),
+        contextLines: opt(
+          num({
+            description: `Context lines around each filtered match, 0..${TASK_FILTER_MAX_CONTEXT_LINES} (read, requires filter)`,
+          }),
+        ),
       },
-    }),
-    {
-      promptSnippet: "List, read, or stop background tasks",
-      promptGuidelines: [
-        "Never poll tasks. Continue independent work or end the turn while waiting for completion notices.",
-      ],
+      { open: true },
+    ),
+    structuredOutputSchema: obj(
+      {
+        tasks: opt(arr(BackgroundTaskRecordSchema)),
+        omittedFinished: opt(num()),
+        taskId: opt(BackgroundTaskId.schema),
+        status: opt(str()),
+        output: opt(str()),
+        fromByte: opt(num()),
+        endByte: opt(num()),
+        totalBytes: opt(num()),
+        truncated: opt(bool()),
+        sinceBytes: opt(num()),
+        matchedLines: opt(num()),
+        totalMatchedLines: opt(num()),
+        scanTruncated: opt(bool()),
+        logPath: opt(str()),
+        lastOutputAt: opt(num()),
+      },
+      { open: true },
+    ),
+    execute: async (args, api, context): Promise<ToolExecutionResult> => {
+      const { conversationId } = api;
+      if (args.action === "list") {
+        const records = await listConversationTasks(api, conversationId, context);
+        return listTasksResult(records, args.status ?? "all", args.limit);
+      }
+      if (!args.taskId) return textResult(`tasks ${args.action} requires a taskId`, true);
+      const record = await getConversationTask(api, conversationId, args.taskId, context);
+      if (!record)
+        return textResult(
+          `Unknown task ${args.taskId}. Use tasks list to see available tasks.`,
+          true,
+        );
+      if (args.action === "kill") return killTaskResult(api, record, context, deps.abortTask);
+      return readTaskResult(record, args);
     },
-  );
+  });
 }

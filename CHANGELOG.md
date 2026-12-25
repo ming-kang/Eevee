@@ -5,6 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- Tool usage guidance is carried in each tool's own description instead of a separate dynamic tool list and merged rules section in the system prompt.
 - Background tasks now run inside durable Pi tasks with a single raw-byte log file per task: `tasks read` and live task streams follow output by byte cursors (filters, truncation, and `sinceBytes` stay aligned), completed tasks stay in task history instead of being evicted automatically, and shell tools reuse the same foreground execution path and limits as direct bash/powershell tools.
 - Engine startup no longer reports a temporary "restoring projects" unavailable state or polls readiness while recovering; projects open on demand, while unfinished work (queued inputs, pending or running tasks, deferred Workers) resumes automatically in the background.
 - Project session ownership and initialization are verified from the session database itself instead of `.owner` files.

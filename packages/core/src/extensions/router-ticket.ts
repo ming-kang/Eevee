@@ -1,7 +1,6 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-durable";
 import { arr, lit, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
-import { withToolPromptMeta } from "@eevee/agent";
 import {
   isClosedTicket,
   type Ticket,
@@ -89,77 +88,74 @@ export function createRouterTicketTool(
     ticketId: ticket.id,
     summary: ticketLabel(ticket),
   });
-  return withToolPromptMeta(
-    defineTool({
-      name: "ticket",
-      description:
-        "Manage Ticket Markdown documents. open creates a new Ticket from plain Markdown content (or reopens a closed Ticket by ticketId); no fixed headings are required. edit replaces oldText (unique match) in an open Ticket's Markdown, e.g. toggling - [ ] to - [x] under ## Todos or adding a bullet [label](eevee:w-2/m-5): one-line note under ## Reports to share a reply with future Workers. close closes a Ticket once all its Workers are closed. list shows open Tickets and recent closed ones. read returns the Markdown content and Worker states.",
-      parameters,
-      structuredOutputSchema: union([
-        obj({ ticketId, summary: str() }),
-        obj({ tickets: arr(obj({ ticketId, summary: str() })) }),
-      ]),
-      execute: async (args, api, context) => {
-        try {
-          const parsed = validateWithSchema(inputSchema, args);
-          if (!parsed.ok) return toolErrorResult(describeTicketParameterError(args));
-          const input = parsed.value;
-          if (input.action === "list") {
-            const query = input.query?.trim().toLowerCase();
-            const all = (await listStoredTickets(api, context)).filter((ticket) =>
-              query
-                ? ticket.content.toLowerCase().includes(query) || ticket.id.toLowerCase() === query
-                : true,
-            );
-            const open = all.filter((ticket) => !isClosedTicket(ticket));
-            const closed = all
-              .filter((ticket) => isClosedTicket(ticket))
-              .sort((a, b) => (b.closedAt ?? b.updatedAt) - (a.closedAt ?? a.updatedAt))
-              .slice(0, 20);
-            const shown = [...open, ...closed];
-            const tickets = shown.map(ticketSummary);
-            return toolResult(
-              tickets.map((item) => `- ${item.summary}`).join("\n") || "No tickets.",
-              { tickets },
-            );
-          }
-          if (input.action === "open") {
-            const ticket =
-              "content" in input
-                ? await deps.create(
-                    {
-                      content: input.content,
-                      ...(input.profile ? { profile: input.profile } : {}),
-                    },
-                    context,
-                  )
-                : await deps.open(input.ticketId, "router", context);
-            const summary = ticketSummary(ticket);
-            return toolResult(`Opened ${summary.summary}. Start work with worker start.`, summary);
-          }
-          if (input.action === "read") {
-            return await api.commit(async (tx) => {
-              const ticket = await requireTicketInTx(tx, input.ticketId);
-              const view = await routerTicketViewInTx(tx, ticket);
-              return toolResult(view, { ticketId: ticket.id, summary: view });
-            }, context);
-          }
-          let ticket: Ticket;
-          if (input.action === "edit") {
-            const edit: TicketTextEditRequest = {
-              oldText: input.oldText,
-              newText: input.newText,
-            };
-            ticket = await deps.edit(input.ticketId, edit, context);
-          } else {
-            ticket = await deps.close(input.ticketId, "router", context);
-          }
-          return toolResult(`Updated ${ticketLabel(ticket)}`, ticketSummary(ticket));
-        } catch (error) {
-          return projectToolError(error, api, context);
+  return defineTool({
+    name: "ticket",
+    description:
+      "Manage Ticket Markdown documents. open creates a new Ticket from plain Markdown content (or reopens a closed Ticket by ticketId); no fixed headings are required. edit replaces oldText (unique match) in an open Ticket's Markdown, e.g. toggling - [ ] to - [x] under ## Todos or adding a bullet [label](eevee:w-2/m-5): one-line note under ## Reports to share a reply with future Workers. close closes a Ticket once all its Workers are closed. list shows open Tickets and recent closed ones. read returns the Markdown content and Worker states.",
+    parameters,
+    structuredOutputSchema: union([
+      obj({ ticketId, summary: str() }),
+      obj({ tickets: arr(obj({ ticketId, summary: str() })) }),
+    ]),
+    execute: async (args, api, context) => {
+      try {
+        const parsed = validateWithSchema(inputSchema, args);
+        if (!parsed.ok) return toolErrorResult(describeTicketParameterError(args));
+        const input = parsed.value;
+        if (input.action === "list") {
+          const query = input.query?.trim().toLowerCase();
+          const all = (await listStoredTickets(api, context)).filter((ticket) =>
+            query
+              ? ticket.content.toLowerCase().includes(query) || ticket.id.toLowerCase() === query
+              : true,
+          );
+          const open = all.filter((ticket) => !isClosedTicket(ticket));
+          const closed = all
+            .filter((ticket) => isClosedTicket(ticket))
+            .sort((a, b) => (b.closedAt ?? b.updatedAt) - (a.closedAt ?? a.updatedAt))
+            .slice(0, 20);
+          const shown = [...open, ...closed];
+          const tickets = shown.map(ticketSummary);
+          return toolResult(
+            tickets.map((item) => `- ${item.summary}`).join("\n") || "No tickets.",
+            { tickets },
+          );
         }
-      },
-    }),
-    { promptSnippet: "Open, edit, close, list, or read Ticket Markdown documents" },
-  );
+        if (input.action === "open") {
+          const ticket =
+            "content" in input
+              ? await deps.create(
+                  {
+                    content: input.content,
+                    ...(input.profile ? { profile: input.profile } : {}),
+                  },
+                  context,
+                )
+              : await deps.open(input.ticketId, "router", context);
+          const summary = ticketSummary(ticket);
+          return toolResult(`Opened ${summary.summary}. Start work with worker start.`, summary);
+        }
+        if (input.action === "read") {
+          return await api.commit(async (tx) => {
+            const ticket = await requireTicketInTx(tx, input.ticketId);
+            const view = await routerTicketViewInTx(tx, ticket);
+            return toolResult(view, { ticketId: ticket.id, summary: view });
+          }, context);
+        }
+        let ticket: Ticket;
+        if (input.action === "edit") {
+          const edit: TicketTextEditRequest = {
+            oldText: input.oldText,
+            newText: input.newText,
+          };
+          ticket = await deps.edit(input.ticketId, edit, context);
+        } else {
+          ticket = await deps.close(input.ticketId, "router", context);
+        }
+        return toolResult(`Updated ${ticketLabel(ticket)}`, ticketSummary(ticket));
+      } catch (error) {
+        return projectToolError(error, api, context);
+      }
+    },
+  });
 }

@@ -170,8 +170,9 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
         `only codemode's structured search tools stay callable by default: ${name}`,
       );
     }
-    assert.ok(initial.sections.tools?.includes("- bash:"));
-    assert.equal(initial.sections.tools?.includes("- powershell:"), false);
+    const initialTool = (name: string) => initial.agent.tools.find((tool) => tool.name === name);
+    assert.match(initialTool("bash")?.description ?? "", /POSIX shell/);
+    assert.equal(initialTool("powershell"), undefined);
     assert.ok(initial.sections.skills?.includes("Use read to load"));
 
     const initialRouter = await renderAgentSections(project, project.root);
@@ -212,10 +213,11 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
       toggled.agent.callable.some((tool) => tool.name === "bash"),
       false,
     );
-    assert.ok(toggled.sections.tools?.includes("- powershell:"));
-    assert.ok(toggled.sections.tools?.includes("- grep:"));
-    assert.equal(toggled.sections.tools?.includes("- bash:"), false);
-    assert.ok(toggled.sections.rules?.includes("$null"));
+    const toggledTool = (name: string) => toggled.agent.tools.find((tool) => tool.name === name);
+    assert.match(toggledTool("powershell")?.description ?? "", /\$null/);
+    assert.ok(toggledTool("grep")?.description.includes("Use grep"));
+    assert.equal(toggledTool("bash"), undefined);
+    assert.equal(toggled.sections.rules?.includes("$null"), false);
     assert.equal(
       toggled.sections.rules?.includes("Use bash for builds, tests, and system commands."),
       false,
@@ -237,9 +239,10 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
       false,
       "ls is truly absent",
     );
-    assert.equal(router.sections.tools?.includes("- ls:"), false);
-    assert.ok(router.sections.tools?.includes("- edit:"));
-    assert.ok(router.sections.tools?.includes("- codemode:"));
+    const routerTool = (name: string) => router.agent.tools.find((tool) => tool.name === name);
+    assert.equal(routerTool("ls"), undefined);
+    assert.ok(routerTool("edit")?.description.length);
+    assert.ok(routerTool("codemode")?.description.includes("batch independent calls"));
 
     const started2 = await startTicket(project, { title: "second", prompt: "second-worker" });
     const secondConversation = await project.harness.conversation(

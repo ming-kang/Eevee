@@ -8,9 +8,3 @@ export {
   type SkillPolicyMap,
   stripSkillFrontmatter,
 } from "./skills-discovery.ts";
-export {
-  getToolPromptMeta,
-  renderRulesSection,
-  renderToolsSection,
-  withToolPromptMeta,
-} from "./tool-meta.ts";

@@ -1,7 +1,6 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { arr, bool, int, lit, obj, oneOf, opt, str, union } from "@earendil-works/pi-schema";
-import { withToolPromptMeta } from "@eevee/agent";
 import {
   BackgroundTaskId,
   BackgroundTaskStatusSchema,
@@ -145,139 +144,31 @@ function describeWorkerParameterError(args: Record<string, unknown>): string {
 }
 
 export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "closeWorker">) {
-  return withToolPromptMeta(
-    defineTool({
-      name: "worker",
-      replay: "safe",
-      description:
-        "Manage Workers on a Ticket. start assigns a new Worker on an open Ticket. send steers a running Worker, answers its question, or resumes an idle/failed open Worker in the same conversation. Workers stay open after replying or failing until closed. Background tasks belong to their creator conversation: Worker replies never detach them, and results steer back into the creator's next model turn (to Router for Router tasks); a failed Worker keeps task results in context without auto-rerunning until you send a message. close { workerId } permanently closes a Worker whenever it has no active background tasks, even mid-run or while waiting on ask_router (durable cleanup ends the current run); only active background tasks refuse it with closed: false, reason background_tasks_active, and task details, leaving the Worker unchanged. close { workerId, stopTasks: true } skips that precheck and closes through the exact same durable cleanup path, which cancels all running and queued background tasks without completion notices and resumes after Engine restarts (cleanup may still be finishing after close returns). read shows activity, failure, and full latest reply text with its eevee:w-N/m-M link, even when closed. trace shows recent turns without waking it.",
-      parameters: workerParameters,
-      structuredOutputSchema: workerResult,
-      execute: async (args, api, context) => {
-        try {
-          const parsed = validateWithSchema(workerInput, args);
-          if (!parsed.ok) return toolErrorResult(describeWorkerParameterError(args));
-          const input = parsed.value;
-          if (input.action === "start") {
-            const remembered = await api.memo<DispatchMemo>(DISPATCH_MEMO, context);
-            if (remembered) {
-              return toolResult(
-                `Started Worker ${remembered.workerId} on ${remembered.ticketId}. Its reply arrives as a notice; don't poll.`,
-                remembered,
-              );
-            }
-            const { action, ticketId, prompt, ...worker } = input;
-            const sent = await deps.send(
-              ticketId,
-              { kind: action, ...worker },
-              prompt,
-              api.taskId,
-              context,
-            );
-            const saved = await api.memo<DispatchMemo>(
-              DISPATCH_MEMO,
-              { workerId: sent.workerId, ticketId: sent.ticket.id },
-              context,
-            );
-            return toolResult(
-              `Started Worker ${saved.workerId} on ${saved.ticketId}. Its reply arrives as a notice; don't poll.`,
-              saved,
-            );
-          }
-          if (input.action === "read") {
-            return await api.commit(async (tx) => {
-              const current = await workerInTx(tx, input.workerId);
-              if (!current) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
-              const { ticket, worker } = current;
-              const conversationId = workerConversationId(worker.id);
-              const [live, queue, inbox] = await Promise.all([
-                tx.doc(LiveDoc, conversationId),
-                tx.doc(WorkerWakeQueueDoc),
-                tx.doc(InboxDoc, conversationId),
-              ]);
-              const activity = workerActivityFromState(
-                worker,
-                live,
-                queue.items.some((item) => item.conversationId === conversationId) ||
-                  inboxHasPendingInput(inbox),
-              );
-              const result = await workerResultInTx(tx, worker);
-              const link = workerReplyLink(worker);
-              const summary = await workerTextInTx(tx, worker);
-              const replyText = result.text;
-              const text = [
-                summary,
-                `Link: ${link ?? "none"}`,
-                replyText !== undefined ? `Latest reply:\n${replyText}` : "Latest reply: (none)",
-              ].join("\n");
-              return toolResult(text, {
-                workerId: worker.id,
-                ticketId: ticket.id,
-                activity,
-                summary,
-                ...(replyText !== undefined ? { reply: replyText } : {}),
-              });
-            }, context);
-          }
-          if (input.action === "trace") {
-            const owner = await workerForId(api, input.workerId, context);
-            if (!owner) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
-            const { ticket, worker } = owner;
-            const trace = await api.commit(
-              (tx) =>
-                workerTraceInTx(tx, ticket.id, worker, {
-                  turns: input.turns,
-                  offset: input.offset,
-                }),
-              context,
-            );
-            return toolResult(trace.text, {
-              workerId: input.workerId,
-              ticketId: ticket.id,
-              trace: trace.meta,
-            });
-          }
-          if (input.action === "close") {
-            const result = await deps.closeWorker(input.workerId, "router", context, {
-              ...(input.stopTasks === undefined ? {} : { stopTasks: input.stopTasks }),
-            });
-            const ticket = result.ticket;
-            if (!result.closed) {
-              const tasks = result.tasks ?? [];
-              const lines = [
-                `closed: false`,
-                `reason: background_tasks_active`,
-                `Worker ${input.workerId} on ${ticket.id} stays open with ${tasks.length} active background task(s):`,
-                ...tasks.map((task) => `- ${task.id} [${task.status}] ${task.command}`),
-                "Use worker send to ask the Worker to stop unnecessary tasks, wait for important tasks to finish, or explain why they must keep running. After it replies, retry worker close. To cancel all tasks without completion notices and close immediately, call worker close with stopTasks: true.",
-              ];
-              return toolResult(lines.join("\n"), {
-                workerId: input.workerId,
-                ticketId: ticket.id,
-                closed: false,
-                reason: "background_tasks_active",
-                tasks,
-              });
-            }
-            return toolResult(`Closed Worker ${input.workerId} on ${ticket.id}.`, {
-              workerId: input.workerId,
-              ticketId: ticket.id,
-              closed: true,
-            });
-          }
-          const owner = await workerForId(api, input.workerId, context);
-          if (!owner) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
+  return defineTool({
+    name: "worker",
+    replay: "safe",
+    description:
+      "Manage Workers on a Ticket. start assigns a new Worker on an open Ticket. send steers a running Worker, answers its question, or resumes an idle/failed open Worker in the same conversation. Workers stay open after replying or failing until closed. Background tasks belong to their creator conversation: Worker replies never detach them, and results steer back into the creator's next model turn (to Router for Router tasks); a failed Worker keeps task results in context without auto-rerunning until you send a message. close { workerId } permanently closes a Worker whenever it has no active background tasks, even mid-run or while waiting on ask_router (durable cleanup ends the current run); only active background tasks refuse it with closed: false, reason background_tasks_active, and task details, leaving the Worker unchanged. close { workerId, stopTasks: true } skips that precheck and closes through the exact same durable cleanup path, which cancels all running and queued background tasks without completion notices and resumes after Engine restarts (cleanup may still be finishing after close returns). read shows activity, failure, and full latest reply text with its eevee:w-N/m-M link, even when closed. trace shows recent turns without waking it.",
+    parameters: workerParameters,
+    structuredOutputSchema: workerResult,
+    execute: async (args, api, context) => {
+      try {
+        const parsed = validateWithSchema(workerInput, args);
+        if (!parsed.ok) return toolErrorResult(describeWorkerParameterError(args));
+        const input = parsed.value;
+        if (input.action === "start") {
           const remembered = await api.memo<DispatchMemo>(DISPATCH_MEMO, context);
           if (remembered) {
             return toolResult(
-              `Sent to Worker ${remembered.workerId} on ${remembered.ticketId}.`,
+              `Started Worker ${remembered.workerId} on ${remembered.ticketId}. Its reply arrives as a notice; don't poll.`,
               remembered,
             );
           }
+          const { action, ticketId, prompt, ...worker } = input;
           const sent = await deps.send(
-            owner.ticket.id,
-            { kind: "send", workerId: input.workerId },
-            input.message,
+            ticketId,
+            { kind: action, ...worker },
+            prompt,
             api.taskId,
             context,
           );
@@ -286,12 +177,117 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
             { workerId: sent.workerId, ticketId: sent.ticket.id },
             context,
           );
-          return toolResult(`Sent to Worker ${saved.workerId} on ${saved.ticketId}.`, saved);
-        } catch (error) {
-          return projectToolError(error, api, context);
+          return toolResult(
+            `Started Worker ${saved.workerId} on ${saved.ticketId}. Its reply arrives as a notice; don't poll.`,
+            saved,
+          );
         }
-      },
-    }),
-    { promptSnippet: "Start, inspect, trace, guide, or close a Worker on a Ticket" },
-  );
+        if (input.action === "read") {
+          return await api.commit(async (tx) => {
+            const current = await workerInTx(tx, input.workerId);
+            if (!current) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
+            const { ticket, worker } = current;
+            const conversationId = workerConversationId(worker.id);
+            const [live, queue, inbox] = await Promise.all([
+              tx.doc(LiveDoc, conversationId),
+              tx.doc(WorkerWakeQueueDoc),
+              tx.doc(InboxDoc, conversationId),
+            ]);
+            const activity = workerActivityFromState(
+              worker,
+              live,
+              queue.items.some((item) => item.conversationId === conversationId) ||
+                inboxHasPendingInput(inbox),
+            );
+            const result = await workerResultInTx(tx, worker);
+            const link = workerReplyLink(worker);
+            const summary = await workerTextInTx(tx, worker);
+            const replyText = result.text;
+            const text = [
+              summary,
+              `Link: ${link ?? "none"}`,
+              replyText !== undefined ? `Latest reply:\n${replyText}` : "Latest reply: (none)",
+            ].join("\n");
+            return toolResult(text, {
+              workerId: worker.id,
+              ticketId: ticket.id,
+              activity,
+              summary,
+              ...(replyText !== undefined ? { reply: replyText } : {}),
+            });
+          }, context);
+        }
+        if (input.action === "trace") {
+          const owner = await workerForId(api, input.workerId, context);
+          if (!owner) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
+          const { ticket, worker } = owner;
+          const trace = await api.commit(
+            (tx) =>
+              workerTraceInTx(tx, ticket.id, worker, {
+                turns: input.turns,
+                offset: input.offset,
+              }),
+            context,
+          );
+          return toolResult(trace.text, {
+            workerId: input.workerId,
+            ticketId: ticket.id,
+            trace: trace.meta,
+          });
+        }
+        if (input.action === "close") {
+          const result = await deps.closeWorker(input.workerId, "router", context, {
+            ...(input.stopTasks === undefined ? {} : { stopTasks: input.stopTasks }),
+          });
+          const ticket = result.ticket;
+          if (!result.closed) {
+            const tasks = result.tasks ?? [];
+            const lines = [
+              `closed: false`,
+              `reason: background_tasks_active`,
+              `Worker ${input.workerId} on ${ticket.id} stays open with ${tasks.length} active background task(s):`,
+              ...tasks.map((task) => `- ${task.id} [${task.status}] ${task.command}`),
+              "Use worker send to ask the Worker to stop unnecessary tasks, wait for important tasks to finish, or explain why they must keep running. After it replies, retry worker close. To cancel all tasks without completion notices and close immediately, call worker close with stopTasks: true.",
+            ];
+            return toolResult(lines.join("\n"), {
+              workerId: input.workerId,
+              ticketId: ticket.id,
+              closed: false,
+              reason: "background_tasks_active",
+              tasks,
+            });
+          }
+          return toolResult(`Closed Worker ${input.workerId} on ${ticket.id}.`, {
+            workerId: input.workerId,
+            ticketId: ticket.id,
+            closed: true,
+          });
+        }
+        const owner = await workerForId(api, input.workerId, context);
+        if (!owner) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
+        const remembered = await api.memo<DispatchMemo>(DISPATCH_MEMO, context);
+        if (remembered) {
+          return toolResult(
+            `Sent to Worker ${remembered.workerId} on ${remembered.ticketId}.`,
+            remembered,
+          );
+        }
+        const sent = await deps.send(
+          owner.ticket.id,
+          { kind: "send", workerId: input.workerId },
+          input.message,
+          api.taskId,
+          context,
+        );
+        const saved = await api.memo<DispatchMemo>(
+          DISPATCH_MEMO,
+          { workerId: sent.workerId, ticketId: sent.ticket.id },
+          context,
+        );
+        return toolResult(`Sent to Worker ${saved.workerId} on ${saved.ticketId}.`, saved);
+      } catch (error) {
+        return projectToolError(error, api, context);
+      }
+    },
+  });
 }

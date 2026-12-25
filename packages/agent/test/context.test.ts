@@ -3,16 +3,12 @@ import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { defineTool } from "@earendil-works/pi-durable";
-import { obj, str } from "@earendil-works/pi-schema";
 import { discoverContext } from "../src/context/discovery.ts";
-import { getToolPromptMeta, renderRulesSection, renderToolsSection } from "../src/context/index.ts";
 import { createCodemodeExtension } from "../src/extensions/codemode/index.ts";
 import {
   createBaseExtension,
   createCodingToolsExtension,
   createTasksExtension,
-  withToolPromptMeta,
 } from "../src/index.ts";
 import { createTestHarness, promptInput, sectionByKey, withTempDir } from "./harness.ts";
 
@@ -213,64 +209,49 @@ test("a dynamic workspaces getter switches discovered files on the next prompt r
   });
 });
 
-function dummyTool(name: string) {
-  return defineTool({
-    name,
-    description: `Run ${name}`,
-    parameters: obj({ input: str() }),
-    execute: async () => ({ output: [{ type: "text" as const, text: "ok" }] }),
-  });
-}
-
-test("tool guidance merges without mutating tools and renders only for offered tools", () => {
-  const frozen = Object.freeze(dummyTool("frozen_tool"));
+test("the base prompt has no dynamic tool listing and keeps only fixed global rules", async () => {
+  const extension = createBaseExtension({ workspaces: [] });
+  const keys = (extension.sections ?? []).map((entry) => entry.key);
+  assert.equal(keys.includes("tools"), false);
+  assert.ok(keys.includes("rules"));
+  const rulesSection = sectionByKey(extension, "rules");
+  const render = (names: string[]) =>
+    rulesSection.render(promptInput(undefined, names), {} as never);
+  assert.equal(await render([]), undefined);
+  const rules = await render(["read", "bash"]);
   assert.equal(
-    withToolPromptMeta(frozen, {
-      promptSnippet: "Original snippet",
-      promptGuidelines: ["Rule one", "Rule two"],
-    }),
-    frozen,
+    rules,
+    [
+      "- bash can list and search files (ls, rg, find).",
+      "- Be concise in your responses",
+      "- Show file paths clearly when working with files",
+    ].join("\n"),
   );
-  assert.deepEqual(getToolPromptMeta(frozen), {
-    promptSnippet: "Original snippet",
-    promptGuidelines: ["Rule one", "Rule two"],
-  });
-  withToolPromptMeta(frozen, {
-    promptSnippet: "Updated snippet",
-    promptGuidelines: ["Rule two", "Rule three"],
-  });
-  assert.deepEqual(getToolPromptMeta(frozen), {
-    promptSnippet: "Updated snippet",
-    promptGuidelines: ["Rule one", "Rule two", "Rule three"],
-  });
-  const wrapped = dummyTool("frozen_tool");
-  withToolPromptMeta(wrapped, { promptGuidelines: ["Rule four"] }, frozen);
-  assert.deepEqual(getToolPromptMeta(wrapped), {
-    promptSnippet: "Updated snippet",
-    promptGuidelines: ["Rule one", "Rule two", "Rule three", "Rule four"],
-  });
-
-  assert.equal(renderToolsSection([wrapped]), "- frozen_tool: Updated snippet");
-  assert.equal(renderToolsSection([]), undefined);
-  assert.equal(renderRulesSection([]), undefined);
-  const rules = renderRulesSection([frozen]) ?? "";
-  assert.match(rules, /Rule one/);
-  assert.doesNotMatch(rules, /Rule four/);
+  assert.doesNotMatch(rules ?? "", /- read:/);
+  assert.doesNotMatch(rules ?? "", /Use read rather than cat/);
 });
 
-test("the prompt offers shell search guidance only without dedicated search tools", () => {
-  const rules = (...names: string[]) => renderRulesSection(names.map(dummyTool)) ?? "";
-  assert.match(rules("bash", "powershell"), /bash can list and search/);
-  assert.match(rules("powershell"), /powershell can list and search/);
+test("the prompt offers shell search guidance only without dedicated search tools", async () => {
+  const extension = createBaseExtension({ workspaces: [] });
+  const rulesSection = sectionByKey(extension, "rules");
+  const rules = async (...names: string[]) =>
+    (await rulesSection.render(promptInput(undefined, names), {} as never)) ?? "";
+  const bashRules = await rules("bash", "powershell");
+  assert.match(bashRules, /bash can list and search/);
+  assert.doesNotMatch(bashRules, /powershell can list and search/);
+  assert.match(bashRules, /Be concise in your responses/);
+  assert.match(bashRules, /Show file paths clearly/);
+  assert.match(await rules("powershell"), /powershell can list and search/);
   for (const tool of ["grep", "find", "ls"]) {
-    assert.doesNotMatch(rules("bash", tool), /can list and search/);
+    assert.doesNotMatch(await rules("bash", tool), /can list and search/);
   }
 });
 
-test("wrapped coding tools merge extension and wrapper metadata once for offered tools", async () => {
+test("extension tools carry their guidance in their native descriptions", async () => {
+  const base = createBaseExtension({ workspaces: [] });
   const th = await createTestHarness({
     extensions: [
-      createBaseExtension({ workspaces: [] }),
+      base,
       createCodemodeExtension(),
       createCodingToolsExtension({ powerShell: true }),
       createTasksExtension(),
@@ -279,15 +260,34 @@ test("wrapped coding tools merge extension and wrapper metadata once for offered
   try {
     const conversation = await th.createConversation();
     const resolved = await conversation.agent(BACKGROUND_CONTEXT);
-    const tools = renderToolsSection(resolved.tools, resolved.extensions) ?? "";
-    const rules = renderRulesSection(resolved.tools, undefined, resolved.extensions) ?? "";
+    const description = (name: string) =>
+      resolved.tools.find((tool) => tool.name === name)?.description ?? "";
     for (const name of ["bash", "powershell", "tasks", "codemode"]) {
-      assert.match(tools, new RegExp(`^- ${name}: .+`, "m"));
+      assert.ok(description(name).length > 0, `${name} has a description`);
     }
-    assert.match(rules, /codemode.*batch/i);
-    assert.match(rules, /POSIX shell/);
-    assert.match(rules, /PowerShell syntax/);
-    assert.equal(rules.match(/background: true/g)?.length, 1);
+    assert.match(description("read"), /Use read rather than cat/);
+    assert.match(description("edit"), /multiple disjoint edits/);
+    assert.match(description("bash"), /POSIX shell/);
+    assert.match(description("bash"), /background: true/);
+    assert.match(description("powershell"), /PowerShell syntax/);
+    assert.match(description("tasks"), /Never poll tasks/);
+    assert.match(description("codemode"), /batch independent calls/i);
+    const rules = await sectionByKey(base, "rules").render(
+      {
+        conversationId: conversation.id,
+        agent: resolved,
+        env: undefined,
+        shown: {},
+        read: th.harness,
+      },
+      BACKGROUND_CONTEXT,
+    );
+    assert.ok(rules?.includes("Be concise in your responses"));
+    assert.equal(rules?.includes("- bash:"), false);
+    assert.equal(rules?.includes("POSIX shell"), false);
+    assert.equal(rules?.includes("PowerShell syntax"), false);
+    assert.equal(rules?.includes("Never poll tasks"), false);
+    assert.equal(rules?.match(/background: true/g), null);
   } finally {
     await th.cleanup();
   }

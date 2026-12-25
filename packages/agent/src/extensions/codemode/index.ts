@@ -6,7 +6,6 @@ import {
   type CodemodeToolInput,
   createCodemodeExtension as createDurableCodemodeExtension,
 } from "@earendil-works/pi-durable/codemode";
-import { withToolPromptMeta } from "../../context/tool-meta.ts";
 import { AGENT_EXTENSIONS } from "../index.ts";
 
 const MEMORY_BYTES = 32 * 1024 * 1024;
@@ -31,23 +30,11 @@ export function createCodemodeExtension(options: { readonly timeoutMs?: number }
   const sandbox = new CodemodeSandbox({ memoryLimitBytes: MEMORY_BYTES });
   const upstream = createDurableCodemodeExtension({ sandbox, models: false });
   const defaultSeconds = Math.round(defaultMs / 1000);
-  const timeoutGuideline = `Scripts default to a ${defaultSeconds}s timeout; set // @options: {"timeout_ms": ...} on line 1 to override.`;
-  const tools = (upstream.tools ?? []).map((tool) =>
-    withToolPromptMeta(
-      {
-        ...tool,
-        description: `${tool.description}\n\nDefault timeout: ${defaultSeconds}s total across parks and resumes. To change it, put // @options: {"timeout_ms": 60000} on the first line.`,
-        execute: (args: CodemodeToolInput, api: ToolExecutionApi, context: Context) =>
-          tool.execute({ ...args, code: withDefaultTimeoutMs(args.code, defaultMs) }, api, context),
-      },
-      {
-        promptSnippet: "Run JavaScript that calls tools",
-        promptGuidelines: [
-          "Use codemode when it helps to batch independent calls (Promise.allSettled), chain tools, or filter large results.",
-          timeoutGuideline,
-        ],
-      },
-    ),
-  );
+  const tools = (upstream.tools ?? []).map((tool) => ({
+    ...tool,
+    description: `${tool.description}\n\nUse codemode when it helps to batch independent calls (Promise.allSettled), chain tools, or filter large results. Default timeout: ${defaultSeconds}s total across parks and resumes. To change it, put // @options: {"timeout_ms": 60000} on the first line.`,
+    execute: (args: CodemodeToolInput, api: ToolExecutionApi, context: Context) =>
+      tool.execute({ ...args, code: withDefaultTimeoutMs(args.code, defaultMs) }, api, context),
+  }));
   return defineExtension({ ...upstream, name: AGENT_EXTENSIONS.codemode, tools });
 }

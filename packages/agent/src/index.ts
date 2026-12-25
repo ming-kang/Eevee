@@ -4,7 +4,6 @@ export {
   discoverSkillsWithDiagnostics,
   expandSkillReferences,
   resolveSkillTriggerMode,
-  withToolPromptMeta,
 } from "./context/index.ts";
 export { discoverPromptTemplates, expandPromptTemplate } from "./context/prompt-templates.ts";
 export {
