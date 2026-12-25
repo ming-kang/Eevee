@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { test } from "node:test";
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import type { Conversation, ConversationId, EntryRecord, TaskId } from "@earendil-works/pi-durable";
+import {
+  type Conversation,
+  type ConversationId,
+  type EntryRecord,
+  LiveDoc,
+} from "@earendil-works/pi-durable";
 import {
   ExecutionError,
   err,
@@ -24,6 +29,7 @@ import {
 import { createCachedCompactionExtension } from "../src/extensions/cached-compaction/index.ts";
 import { createCodingToolsExtension } from "../src/extensions/coding-tools/index.ts";
 import {
+  abortActiveBackgroundTasks,
   type BackgroundTaskRecord,
   createTasksExtension,
   durableTaskIdOf,
@@ -32,6 +38,7 @@ import {
   listConversationTasks,
   readTaskOutput,
   runningTasksNote,
+  ShellTaskCountsDoc,
   TaskLogUnavailableError,
   type TasksExtensionOptions,
 } from "../src/extensions/tasks/index.ts";
@@ -300,14 +307,6 @@ async function notificationOf(conversation: Conversation): Promise<EntryRecord |
   return (await conversationEntries(conversation)).find(
     (entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND,
   );
-}
-
-function killSource(th: TestHarness) {
-  return {
-    getTask: (id: TaskId, context: Context) => th.harness.getTask(id, context),
-    abortTask: (id: TaskId, context: Context) => th.harness.abortTask(id, context),
-    waitForTask: (id: TaskId, context: Context) => th.harness.waitForTask(id, context),
-  };
 }
 
 test("foreground bash under backgroundAfterMs completes inline without a notification", async () => {
@@ -960,7 +959,7 @@ test("slots enforce admission limits, queued tasks promote, and killing queued t
       ]);
       const queuedThird = await waitForRecord(th, conv2.id, c2Third.id, "queued");
       const killRes = await killConversationTask(
-        killSource(th),
+        th.harness,
         conv2.id,
         queuedThird.id,
         "user",
@@ -971,7 +970,7 @@ test("slots enforce admission limits, queued tasks promote, and killing queued t
       await waitFor(() => hasNotification(conv2), "user-cancelled queued task notification");
 
       const firstKill = await killConversationTask(
-        killSource(th),
+        th.harness,
         conv1.id,
         c1First.id,
         "tool",
@@ -1196,7 +1195,7 @@ test("restart keeps a queued task queued and runs it after the interrupted holde
   });
 });
 
-test("a full slot queue hands a long foreground command off as queued instead of spawning extra work", async () => {
+test("a foreground command keeps running in the foreground when no background slot is free", async () => {
   await withTempDir(async (dir) => {
     const { th } = await taskHarness(dir, {
       backgroundAfterMs: 25,
@@ -1212,26 +1211,233 @@ test("a full slot queue hands a long foreground command off as queued instead of
         }),
         textMessage("fg completed"),
       ]);
-      const bashResults = results.filter((entry) => entry.toolName === "bash").reverse();
-      assert.equal(bashResults.length, 2);
-      const fg = bashResults[1];
-      assert.ok(fg);
+      const fg = results.find((entry) => resultText(entry).includes("fg-finished-ok"));
+      assert.ok(fg, JSON.stringify(results.map(resultText)));
       assert.equal(fg.isError, false);
-      assert.match(resultText(fg), /moved to background task task-/);
-      const firstBg = bashResults[0];
-      assert.ok(firstBg);
-      const firstId = taskIdFromText(resultText(firstBg));
-      const queuedId = taskIdFromText(resultText(fg));
-      assert.notEqual(firstId, queuedId);
-      const queued = await waitForRecord(th, conv.id, queuedId, "queued");
-      assert.equal(queued.logPath, undefined);
-      await killConversationTask(killSource(th), conv.id, firstId, "tool", BACKGROUND_CONTEXT);
-      const completed = await waitForRecord(th, conv.id, queuedId, "completed");
-      assert.equal(completed.exitCode, 0);
-      assert.ok((await readTaskOutput(completed, {})).text.includes("fg-finished-ok"));
-      await conv.waitForIdle(BACKGROUND_CONTEXT);
+      assert.ok(fg.diagnostics?.some((d) => d.code === "background_handoff_skipped"));
+      const records = await boardRecords(th, conv.id);
+      assert.deepEqual(
+        records.map((record) => record.command),
+        ["sleep 60"],
+      );
     } finally {
       await th.cleanup();
+    }
+  });
+});
+
+test("stopping the conversation aborts a running foreground command", async () => {
+  await withTempDir(async (dir) => {
+    const { th, spawned } = await taskHarness(dir);
+    try {
+      const conv = await th.createConversation();
+      th.faux.setResponses([toolMessage("bash", { command: "sleep 60" })]);
+      await conv.submit({ type: "input", content: "go" }, BACKGROUND_CONTEXT);
+      await waitFor(() => spawned.length === 1, "foreground spawn");
+      assert.deepEqual(await boardRecords(th, conv.id), []);
+      await conv.abort(BACKGROUND_CONTEXT);
+      await conv.waitForIdle(BACKGROUND_CONTEXT);
+      const bash = (await toolResults(conv)).find((entry) => entry.toolName === "bash");
+      assert.equal(bash?.isError, true);
+      assert.deepEqual(await boardRecords(th, conv.id), []);
+    } finally {
+      await th.cleanup();
+    }
+  });
+});
+
+test("a failing foreground command is not a background task and counts no failure", async () => {
+  await withTempDir(async (dir) => {
+    const { th } = await taskHarness(dir);
+    try {
+      const conv = await th.createConversation();
+      await runTurn(th, conv, [
+        toolMessage("bash", { command: "exit 3" }),
+        textMessage("saw the failure"),
+      ]);
+      assert.deepEqual(await boardRecords(th, conv.id), []);
+      const counts = await th.harness.snapshot(ShellTaskCountsDoc, conv.id, BACKGROUND_CONTEXT);
+      assert.equal(counts?.failedTasks ?? 0, 0);
+    } finally {
+      await th.cleanup();
+    }
+  });
+});
+
+test("commands finishing around the handoff deadline always report success exactly once", async () => {
+  await withTempDir(async (dir) => {
+    const { th } = await taskHarness(dir, { backgroundAfterMs: 30 });
+    try {
+      for (let round = 0; round < 40; round += 1) {
+        const conv = await th.createConversation();
+        const marker = `edge-${round}`;
+        const results = await runTurn(
+          th,
+          conv,
+          [
+            toolMessage("bash", {
+              command: `node -e "setTimeout(() => console.log('${marker}'), ${15 + (round % 20)})"`,
+            }),
+            textMessage("turn"),
+            textMessage("noted"),
+          ],
+          "go",
+        );
+        const bash = results.find((entry) => entry.toolName === "bash");
+        assert.ok(bash);
+        assert.equal(bash.isError, false, resultText(bash));
+        const [record] = await boardRecords(th, conv.id);
+        if (record === undefined) {
+          assert.ok(resultText(bash).includes(marker), resultText(bash));
+          assert.equal(await hasNotification(conv), false);
+          continue;
+        }
+        const finished = await waitForRecord(th, conv.id, record.id, "completed");
+        assert.equal((await readTaskOutput(finished, {})).text, `${marker}\n`);
+        await waitFor(() => hasNotification(conv), "handoff notification");
+        await conv.waitForIdle(BACKGROUND_CONTEXT);
+      }
+    } finally {
+      await th.cleanup();
+    }
+  });
+});
+
+test("truncated foreground output keeps a complete log and small output leaves none", async () => {
+  await withTempDir(async (dir) => {
+    const { th } = await taskHarness(dir);
+    try {
+      const conv = await th.createConversation();
+      const results = await runTurn(th, conv, [
+        toolMessage("bash", {
+          command: `node -e "for (let i = 0; i < 3000; i++) console.log('row-' + i)"`,
+        }),
+        toolMessage("bash", { command: "echo small" }),
+        textMessage("done"),
+      ]);
+      const large = results.find((entry) => resultText(entry).includes("row-2999"));
+      const path = (large?.details as ShellToolDetails | undefined)?.spillPath;
+      assert.ok(path, JSON.stringify(large?.details));
+      assert.ok(resultText(large as never).includes(path));
+      const log = await readFile(path, "utf8");
+      assert.ok(log.startsWith("row-0\n") && log.endsWith("row-2999\n"));
+      assert.deepEqual(
+        (await readdir(dir)).filter((name) => name.endsWith(".log")),
+        [basename(path)],
+      );
+    } finally {
+      await th.cleanup();
+    }
+  });
+});
+
+test("foreground output streams while the command is still running", async () => {
+  await withTempDir(async (dir) => {
+    const { th } = await taskHarness(dir);
+    try {
+      const conv = await th.createConversation();
+      th.faux.setResponses([toolMessage("bash", { command: "echo live-line && sleep 60" })]);
+      await conv.submit({ type: "input", content: "go" }, BACKGROUND_CONTEXT);
+      await waitFor(
+        async () =>
+          JSON.stringify(
+            (await th.harness.snapshot(LiveDoc, conv.id, BACKGROUND_CONTEXT)) ?? {},
+          ).includes("live-line\\n"),
+        "live output",
+      );
+      await conv.abort(BACKGROUND_CONTEXT);
+    } finally {
+      await th.cleanup();
+    }
+  });
+});
+
+test("a handed-off command survives stopping the turn and can be killed with its reason", async () => {
+  await withTempDir(async (dir) => {
+    const { th } = await taskHarness(dir, { backgroundAfterMs: 25 });
+    try {
+      const conv = await th.createConversation();
+      await runTurn(th, conv, [
+        toolMessage("bash", { command: "echo early && sleep 60" }),
+        textMessage("moved"),
+      ]);
+      const { id } = await boardTask(th, conv.id);
+      await conv.abort(BACKGROUND_CONTEXT);
+      assert.equal((await taskRecord(th, conv.id, id))?.status, "running");
+      const { record } = await killConversationTask(
+        th.harness,
+        conv.id,
+        id,
+        "tool",
+        BACKGROUND_CONTEXT,
+      );
+      assert.equal(record?.cancelReason, "tool");
+      assert.equal(await readFile(record?.logPath as string, "utf8"), "early\n");
+    } finally {
+      await th.cleanup();
+    }
+  });
+});
+
+test("a handed-off command reports interrupted after a restart instead of running again", async () => {
+  await withTempDir(async (dir) => {
+    const storage = new MemoryStorage();
+    storage.close = () => Promise.resolve();
+    const { env, spawned } = fakeEnv(dir);
+    const first = await taskHarness(dir, { env, storage, backgroundAfterMs: 25 });
+    const conv = await first.th.createConversation();
+    await runTurn(first.th, conv, [
+      toolMessage("bash", { command: "echo early && sleep 60" }),
+      textMessage("moved"),
+    ]);
+    const { id } = await boardTask(first.th, conv.id);
+    await first.th.harness.close(BACKGROUND_CONTEXT);
+    const second = await taskHarness(dir, { env, storage, backgroundAfterMs: 25 });
+    try {
+      second.th.faux.setResponses([textMessage("noted")]);
+      second.th.harness.resume();
+      await waitForRecord(second.th, conv.id, id, "interrupted");
+      assert.equal(spawned.length, 1);
+    } finally {
+      await second.th.cleanup();
+      await first.th.cleanup();
+    }
+  });
+});
+
+test("projects shutting down together keep their own cancel reasons", async () => {
+  await withTempDir(async (dir) => {
+    const harnesses = await Promise.all(
+      ["a", "b"].map((name) =>
+        taskHarness(dir, { logPath: (conv, task) => join(dir, name, `${conv}-${task}.log`) }),
+      ),
+    );
+    try {
+      const started = await Promise.all(
+        harnesses.map(async ({ th }) => {
+          const conv = await th.createConversation();
+          await runTurn(th, conv, [
+            toolMessage("bash", { command: "sleep 60", background: true }),
+            textMessage("started"),
+          ]);
+          const { id } = await boardTask(th, conv.id);
+          await waitForRecord(th, conv.id, id, "running");
+          th.faux.setResponses([textMessage("noted")]);
+          return { th, conv, id };
+        }),
+      );
+      assert.equal(started[0]?.id, started[1]?.id);
+      await Promise.all(
+        started.map(({ th }) =>
+          abortActiveBackgroundTasks(th.harness, "shutdown", BACKGROUND_CONTEXT),
+        ),
+      );
+      for (const { th, conv, id } of started) {
+        const record = await taskRecord(th, conv.id, id);
+        assert.equal(record?.cancelReason, "shutdown");
+      }
+    } finally {
+      for (const { th } of harnesses) await th.cleanup();
     }
   });
 });

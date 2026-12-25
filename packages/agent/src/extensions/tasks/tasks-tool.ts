@@ -1,12 +1,10 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { JsonValue } from "@earendil-works/chord/json";
 import { StringEnum } from "@earendil-works/pi-ai";
 import {
   type ConversationId,
   type DocumentReader,
   defineTool,
-  type TaskId,
-  type TaskRecord,
+  type Harness,
   type ToolExecutionApi,
   type ToolExecutionResult,
 } from "@earendil-works/pi-durable";
@@ -54,14 +52,7 @@ type TasksToolArgs = {
   readonly limit?: number;
 } & Omit<OutputReadOptions, "maxFilterScanBytes">;
 
-export type KillConversationTaskOperations = {
-  getTask(
-    id: TaskId,
-    context: Context,
-  ): Promise<TaskRecord<JsonValue, JsonValue, unknown> | undefined>;
-  abortTask(id: TaskId, context: Context): Promise<unknown>;
-  waitForTask?(id: TaskId, context: Context): Promise<unknown>;
-};
+export type KillConversationTaskOperations = Pick<Harness, "getTask" | "abortTask" | "waitForTask">;
 
 type KillConversationTaskResult = {
   readonly status: BackgroundTaskStatus;
@@ -213,14 +204,14 @@ async function readTaskResult(
 }
 
 export async function killConversationTask(
-  source: KillConversationTaskOperations,
+  harness: KillConversationTaskOperations,
   conversationId: ConversationId,
   taskId: BackgroundTaskId,
   reason: TaskCancelReason,
   context: Context,
 ): Promise<KillConversationTaskResult> {
   const durableId = durableTaskIdOf(taskId);
-  const task = await source.getTask(durableId, context);
+  const task = await harness.getTask(durableId, context);
   if (!isOwnedBackgroundShellTask(task, conversationId, durableId)) {
     throw new Error(`Task ${taskId} is not a background shell task of this conversation`);
   }
@@ -228,9 +219,9 @@ export async function killConversationTask(
     const record = backgroundTaskRecordFromTask(task as never);
     return { status: record.status, record };
   }
-  await abortBackgroundTask(source, durableId, reason, context);
-  await source.waitForTask?.(durableId, context);
-  const after = await source.getTask(durableId, context);
+  await abortBackgroundTask(harness, durableId, reason, context);
+  await harness.waitForTask(durableId, context);
+  const after = await harness.getTask(durableId, context);
   const record = after === undefined ? undefined : backgroundTaskRecordFromTask(after as never);
   return { status: record?.status ?? "cancelled", record };
 }
@@ -239,23 +230,18 @@ async function killTaskResult(
   api: ToolExecutionApi,
   record: BackgroundTaskRecord,
   context: Context,
-  abortTask: ((id: TaskId, context: Context) => Promise<unknown>) | undefined,
+  harness: KillConversationTaskOperations | undefined,
 ): Promise<ToolExecutionResult> {
   const taskId = record.id;
   if (!isTaskActiveStatus(record.status)) {
     return textResult(`task ${taskId} already ${describeTaskOutcome(record)}`, true);
   }
-  if (abortTask === undefined) {
+  if (harness === undefined) {
     return textResult("Killing tasks is unavailable in this context.", true);
   }
   try {
     const { status } = await killConversationTask(
-      {
-        getTask: (id, ctx) =>
-          api.getTask(id, ctx) as Promise<TaskRecord<JsonValue, JsonValue, unknown> | undefined>,
-        abortTask: (id, ctx) => abortTask(id, ctx),
-        waitForTask: (id, ctx) => api.waitForTask(id, ctx).then(() => undefined),
-      },
+      harness,
       api.conversationId,
       taskId,
       "tool",
@@ -271,7 +257,7 @@ async function killTaskResult(
 }
 
 export function createTasksTool(
-  deps: { readonly abortTask?: (id: TaskId, context: Context) => Promise<unknown> } = {},
+  deps: { readonly getHarness?: () => KillConversationTaskOperations } = {},
 ) {
   return defineTool({
     name: TASKS_TOOL_NAME,
@@ -366,7 +352,7 @@ export function createTasksTool(
           `Unknown task ${args.taskId}. Use tasks list to see available tasks.`,
           true,
         );
-      if (args.action === "kill") return killTaskResult(api, record, context, deps.abortTask);
+      if (args.action === "kill") return killTaskResult(api, record, context, deps.getHarness?.());
       return readTaskResult(record, args);
     },
   });

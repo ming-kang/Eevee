@@ -54,7 +54,6 @@ export {
   readOutputFileSlice,
   readTaskOutput,
   runningTasksNote,
-  ShellDone,
   type ShellResult,
   type ShellSlotCoordinator,
   ShellTaskCountsDoc,

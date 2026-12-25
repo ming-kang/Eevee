@@ -42,8 +42,7 @@ export type BackgroundShellInput = {
   readonly timeout?: number;
   readonly env?: Record<string, string>;
   readonly inheritEnv?: boolean;
-  readonly notifyToolTaskId?: number;
-  readonly notifyKey?: string;
+  readonly adopted?: { readonly toolTaskId: number; readonly logPath: string };
 };
 
 export type ShellResultStatus = "completed" | "failed" | "timed_out" | "interrupted" | "cancelled";

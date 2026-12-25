@@ -239,11 +239,7 @@ export async function killTask(
     );
   }
   const { record: updated } = await killConversationTask(
-    {
-      getTask: (id, ctx) => harness.getTask(id, ctx),
-      abortTask: (id, ctx) => harness.abortTask(id, ctx),
-      waitForTask: (id, ctx) => harness.waitForTask(id, ctx),
-    },
+    harness,
     conversationId,
     record.id,
     "user",
@@ -264,19 +260,7 @@ export async function killConversationTasks(
   const tasks = await listConversationTasks(harness, conversationId, context);
   const active = tasks.filter((task) => isTaskActiveStatus(task.status));
   await Promise.all(
-    active.map((task) =>
-      killConversationTask(
-        {
-          getTask: (id, ctx) => harness.getTask(id, ctx),
-          abortTask: (id, ctx) => harness.abortTask(id, ctx),
-          waitForTask: (id, ctx) => harness.waitForTask(id, ctx),
-        },
-        conversationId,
-        task.id,
-        reason,
-        context,
-      ),
-    ),
+    active.map((task) => killConversationTask(harness, conversationId, task.id, reason, context)),
   );
   return active.length;
 }

@@ -1,16 +1,15 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Context } from "@earendil-works/chord/context";
 import {
   type ConversationId,
   defineExtension,
   type Harness,
-  type TaskId,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import type { BashToolOptions, PowerShellToolOptions } from "@earendil-works/pi-durable/tools";
 import type { BackgroundTaskId } from "@eevee/protocol";
 import { AGENT_EXTENSIONS } from "../index.ts";
+import type { ShellRun } from "./shell-run.ts";
 import {
   type BackgroundShellTask,
   createBackgroundShellTask,
@@ -30,8 +29,7 @@ export type TasksExtensionOptions = {
   readonly maxActiveTotal?: number;
   readonly bash?: BashToolOptions;
   readonly powerShell?: boolean | PowerShellToolOptions;
-  readonly abortTask?: (id: TaskId, context: Context) => Promise<unknown>;
-  readonly getHarness?: () => Pick<Harness, "abortTask">;
+  readonly getHarness?: () => Pick<Harness, "getTask" | "abortTask" | "waitForTask">;
   readonly notifyCompletion?: TaskCompletionNotifier;
 };
 
@@ -42,6 +40,7 @@ export function createTasksExtension(options: TasksExtensionOptions = {}) {
       : { maxPerConversation: options.maxActivePerConversation }),
     ...(options.maxActiveTotal === undefined ? {} : { maxTotal: options.maxActiveTotal }),
   });
+  const runs = new Map<number, ShellRun>();
   const logPath =
     options.logPath ??
     ((conversationId: ConversationId, taskId: BackgroundTaskId) =>
@@ -49,20 +48,14 @@ export function createTasksExtension(options: TasksExtensionOptions = {}) {
   const backgroundShellTask: BackgroundShellTask = createBackgroundShellTask({
     logPath,
     slots,
+    runs,
     ...(options.maxLogBytes === undefined ? {} : { maxLogBytes: options.maxLogBytes }),
-    ...(options.bash === undefined ? {} : { bash: options.bash }),
+    ...(options.getHarness === undefined ? {} : { getHarness: options.getHarness }),
     ...(options.powerShell === undefined ? {} : { powerShell: options.powerShell }),
     ...(options.notifyCompletion === undefined
       ? {}
       : { notifyCompletion: options.notifyCompletion }),
   });
-  const getHarness = options.getHarness;
-  const abortTask =
-    options.abortTask ??
-    (getHarness === undefined
-      ? undefined
-      : (id: TaskId, context: Context) => getHarness().abortTask(id, context));
-
   const backgroundAfterMs = (): number | undefined => {
     const configured = options.backgroundAfterMs;
     const ms = typeof configured === "function" ? configured() : configured;
@@ -70,30 +63,34 @@ export function createTasksExtension(options: TasksExtensionOptions = {}) {
     return value > 0 && Number.isFinite(value) ? value : undefined;
   };
 
+  const shellDeps = {
+    backgroundAfterMs,
+    backgroundShellTask,
+    slots,
+    runs,
+    logPath,
+    ...(options.maxLogBytes === undefined ? {} : { maxLogBytes: options.maxLogBytes }),
+    ...(options.env === undefined ? {} : { extraEnv: options.env }),
+  };
   const tools: ToolRegistration[] = [
     createBackgroundShellTool({
+      ...shellDeps,
       shell: "bash",
-      backgroundAfterMs,
-      backgroundShellTask,
-      slots,
       ...(options.bash === undefined ? {} : { baseOptions: options.bash }),
-      ...(options.env === undefined ? {} : { extraEnv: options.env }),
     }),
   ];
   if (options.powerShell !== undefined && options.powerShell !== false) {
     tools.push(
       createBackgroundShellTool({
+        ...shellDeps,
         shell: "powershell",
-        backgroundAfterMs,
-        backgroundShellTask,
-        slots,
         ...(typeof options.powerShell === "object" ? { baseOptions: options.powerShell } : {}),
-        ...(options.env === undefined ? {} : { extraEnv: options.env }),
       }),
     );
   }
-  const tasksTool = abortTask === undefined ? createTasksTool() : createTasksTool({ abortTask });
-  tools.push(tasksTool);
+  tools.push(
+    createTasksTool(options.getHarness === undefined ? {} : { getHarness: options.getHarness }),
+  );
 
   return defineExtension<ToolRegistration>({
     name: AGENT_EXTENSIONS.tasks,
@@ -142,13 +139,11 @@ export {
   type BackgroundShellTask,
   createBackgroundShellTask,
   notifyTaskOutput,
-  ShellDone,
   ShellSlotCoordinator,
   type ShellTaskDeps,
   subscribeTaskOutput,
   type TaskCompletionNotice,
   type TaskCompletionNotifier,
-  TaskLogWriter,
 } from "./shell-task.ts";
 export { createBackgroundShellTool, DEFAULT_BACKGROUND_AFTER_MS } from "./shell-tool.ts";
 export {
