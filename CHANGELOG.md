@@ -5,6 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- Skill and context file discovery is cached briefly across tool rounds in a turn instead of rescanning workspace directories on every tool call.
 - **Breaking:** Project event streams now send full `ProjectState` snapshots with the `snapshot` event (`{ state }`) and a `removed` event before closing when a project is deleted, instead of `change` patches with `seq`/`previousSeq`. `ProjectChange` and `applyProjectChange` are removed from `@eevee/protocol`.
 - **Breaking:** Project event streams now start with a snapshot and send one `change` per visible commit. Reconnect for a fresh snapshot instead of replaying with `after`.
 - **Breaking:** Use `/api` without protocol-version negotiation; `/api/v2` is not retained. Start with a new `EEVEE_HOME` and fresh browser site data. If an initialized project loses its session database, the Engine reports the problem instead of starting over at `t-1`.

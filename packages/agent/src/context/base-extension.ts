@@ -67,24 +67,60 @@ function skillReader(agent: PromptInput["agent"]): "read" | "bash" | "powershell
   return undefined;
 }
 
-export function createBaseExtension(options: BaseExtensionOptions = {}) {
-  const discoveries = new WeakMap<object, Promise<ContextDiscovery>>();
-  const discoverOnce = (input: PromptInput): Promise<ContextDiscovery> => {
-    const key = input as object;
-    const existing = discoveries.get(key);
-    if (existing !== undefined) return existing;
+export const DISCOVERY_CACHE_TTL_MS = 10_000;
+
+export type DiscoveryCacheHooks = {
+  readonly ttlMs?: number;
+  readonly now?: () => number;
+  readonly scan?: (options: PromptContextOptions) => Promise<ContextDiscovery>;
+};
+
+export function createDiscoveryCache(
+  options: BaseExtensionOptions,
+  hooks: DiscoveryCacheHooks = {},
+): (fallbackCwd: string | undefined) => Promise<ContextDiscovery> {
+  const ttlMs = hooks.ttlMs ?? DISCOVERY_CACHE_TTL_MS;
+  const now = hooks.now ?? (() => Date.now());
+  const scan = hooks.scan ?? discoverContext;
+  let cache:
+    | { readonly key: string; readonly at: number; readonly value: Promise<ContextDiscovery> }
+    | undefined;
+
+  return (fallbackCwd) => {
     const configured =
       typeof options.workspaces === "function" ? options.workspaces() : options.workspaces;
-    const workspaces =
-      configured ?? (input.agent.cwd === undefined ? undefined : [input.agent.cwd]);
-    const discovery = discoverContext({
-      globalDir: options.globalDir,
-      userHomeDir: options.userHomeDir,
-      workspaces,
-    });
-    discoveries.set(key, discovery);
-    return discovery;
+    const workspaces = configured ?? (fallbackCwd === undefined ? undefined : [fallbackCwd]);
+    const key = JSON.stringify([
+      workspaces ?? null,
+      options.globalDir ?? null,
+      options.userHomeDir ?? null,
+      configured === undefined ? (fallbackCwd ?? null) : null,
+    ]);
+    const at = now();
+    if (cache !== undefined && cache.key === key && at - cache.at < ttlMs) {
+      return cache.value;
+    }
+    const value = Promise.resolve()
+      .then(() =>
+        scan({
+          globalDir: options.globalDir,
+          userHomeDir: options.userHomeDir,
+          workspaces,
+        }),
+      )
+      .catch((error: unknown) => {
+        if (cache?.value === value) cache = undefined;
+        throw error;
+      });
+    cache = { key, at, value };
+    return value;
   };
+}
+
+export function createBaseExtension(options: BaseExtensionOptions = {}) {
+  const discoverCached = createDiscoveryCache(options);
+  const discoverOnce = (input: PromptInput): Promise<ContextDiscovery> =>
+    discoverCached(input.agent.cwd);
 
   return defineExtension({
     name: BASE_EXTENSION,
