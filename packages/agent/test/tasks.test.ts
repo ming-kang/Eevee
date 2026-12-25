@@ -30,7 +30,9 @@ import { createCachedCompactionExtension } from "../src/extensions/cached-compac
 import { createCodingToolsExtension } from "../src/extensions/coding-tools/index.ts";
 import {
   abortActiveBackgroundTasks,
+  BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
+  backgroundTaskRecordFromTask,
   createTasksExtension,
   durableTaskIdOf,
   getConversationTask,
@@ -171,6 +173,14 @@ function installFakeShell(env: NodeExecutionEnv): string[] {
           await aborted;
           return abortedResult();
         }
+        const gate = segment.match(/^wait-for\s+(\S+)$/)?.[1];
+        if (gate !== undefined) {
+          while (!existsSync(join(env.cwd, gate))) {
+            if (signal?.aborted) return abortedResult();
+            await new Promise((resolve) => setTimeout(resolve, 2));
+          }
+          continue;
+        }
         const echo = segment.match(/^echo(?:\s+([\s\S]*))?$/);
         if (echo) {
           emit(`${stripQuotes((echo[1] ?? "").trim())}\n`);
@@ -297,6 +307,10 @@ async function boardTask(
   return record;
 }
 
+async function releaseCommand(dir: string, gate: string): Promise<void> {
+  await writeFile(join(dir, gate), "");
+}
+
 async function hasNotification(conversation: Conversation): Promise<boolean> {
   return (await conversationEntries(conversation)).some(
     (entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND,
@@ -359,7 +373,7 @@ test("bash background:true returns a taskId, then wakes the conversation on comp
     try {
       const conversation = await th.createConversation();
       const results = await runTurn(th, conversation, [
-        toolMessage("bash", { command: "echo bg-output", background: true }),
+        toolMessage("bash", { command: "wait-for gate && echo bg-output", background: true }),
         textMessage("started"),
         textMessage("task noted"),
       ]);
@@ -367,10 +381,11 @@ test("bash background:true returns a taskId, then wakes the conversation on comp
       assert.ok(bash);
       assert.equal(bash.isError, false);
       const id = taskIdFromText(resultText(bash));
+      await releaseCommand(dir, "gate");
       const record = await waitForRecord(th, conversation.id, id, "completed");
       assert.equal(record.exitCode, 0);
       assert.equal(record.shell, "bash");
-      assert.equal(record.command, "echo bg-output");
+      assert.equal(record.command, "wait-for gate && echo bg-output");
       await waitFor(() => hasNotification(conversation), "task notification entry");
       await conversation.waitForIdle(BACKGROUND_CONTEXT);
       const modelText = JSON.stringify((await notificationOf(conversation))?.model ?? []);
@@ -479,7 +494,10 @@ test("tasks tool lists, reads incrementally, filters by status and search, and k
           th,
           conversation,
           [
-            toolMessage("bash", { command, background: true }),
+            toolMessage("bash", {
+              command: `wait-for ${label} && ${command}`,
+              background: true,
+            }),
             textMessage(`started ${label}`),
             textMessage(`${label} done`),
           ],
@@ -488,13 +506,15 @@ test("tasks tool lists, reads incrementally, filters by status and search, and k
         );
         const bash = turn.find((entry) => entry.toolName === "bash");
         assert.ok(bash);
+        const calls = th.faux.state.callCount;
+        await releaseCommand(dir, label);
         const record = await waitForRecord(
           th,
           conversation.id,
           taskIdFromText(resultText(bash)),
           "completed",
         );
-        await waitFor(() => hasNotification(conversation), `${label} notification`);
+        await waitFor(() => th.faux.state.callCount === calls + 1, `${label} wake turn`);
         await conversation.waitForIdle(BACKGROUND_CONTEXT);
         return record;
       };
@@ -601,13 +621,14 @@ test("tasks tool reports errors for missing, unknown, and already-ended taskIds"
     try {
       const conversation = await th.createConversation();
       const started = await runTurn(th, conversation, [
-        toolMessage("bash", { command: "echo quick", background: true }),
+        toolMessage("bash", { command: "wait-for gate && echo quick", background: true }),
         textMessage("started"),
         textMessage("noted"),
       ]);
       const bash = started.find((entry) => entry.toolName === "bash");
       assert.ok(bash);
       const id = taskIdFromText(resultText(bash));
+      await releaseCommand(dir, "gate");
       await waitForRecord(th, conversation.id, id, "completed");
       await waitFor(() => hasNotification(conversation), "notification");
       await conversation.waitForIdle(BACKGROUND_CONTEXT);
@@ -1438,6 +1459,37 @@ test("projects shutting down together keep their own cancel reasons", async () =
       }
     } finally {
       for (const { th } of harnesses) await th.cleanup();
+    }
+  });
+});
+
+test("a task that reports its log path already has a readable log", async () => {
+  await withTempDir(async (dir) => {
+    const { th } = await taskHarness(dir);
+    try {
+      const conv = await th.createConversation();
+      const missing: string[] = [];
+      const observation = th.harness.observeCommits({
+        advance: ({ changes }) => {
+          for (const change of changes) {
+            if (change.type !== "task" || change.value.kind !== BACKGROUND_SHELL_TASK_NAME)
+              continue;
+            const { logPath } = backgroundTaskRecordFromTask(change.value);
+            if (logPath !== undefined && !existsSync(logPath)) missing.push(logPath);
+          }
+        },
+        end: () => {},
+      });
+      await runTurn(th, conv, [
+        toolMessage("bash", { command: "echo ready", background: true }),
+        textMessage("started"),
+        textMessage("noted"),
+      ]);
+      await waitForRecord(th, conv.id, (await boardTask(th, conv.id)).id, "completed");
+      observation.detach();
+      assert.deepEqual(missing, []);
+    } finally {
+      await th.cleanup();
     }
   });
 });

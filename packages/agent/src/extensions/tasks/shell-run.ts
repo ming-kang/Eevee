@@ -52,6 +52,10 @@ export class TaskLogWriter {
       });
       this.#stream = stream;
       this.#pump();
+      await new Promise<void>((resolve) => {
+        stream.once("open", () => resolve());
+        stream.once("error", () => resolve());
+      });
     } catch (error) {
       this.#error ??= errorMessage(error);
       this.#queue = [];

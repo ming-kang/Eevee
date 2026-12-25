@@ -496,8 +496,11 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
           );
           return;
         }
+        const logPath = logPathOf(conversationId, taskId);
+        const log = logPath === undefined ? undefined : new TaskLogWriter(logPath, maxLogBytes);
+        let started = false;
         try {
-          const logPath = logPathOf(conversationId, taskId);
+          await log?.open();
           await commitCounts(
             runtime,
             "running",
@@ -524,12 +527,7 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
             });
             return;
           }
-          const log = logPath === undefined ? undefined : new TaskLogWriter(logPath, maxLogBytes);
-          await log?.open();
-          if (runtime.signal.aborted) {
-            await log?.close();
-            return;
-          }
+          if (runtime.signal.aborted) return;
           const run = new ShellRun(
             {
               env,
@@ -540,10 +538,12 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
             },
             context,
           );
+          started = true;
           runs.set(taskId, run);
           run.follow(runtime.signal);
           await supervise(run, task, runtime, context);
         } finally {
+          if (!started) await log?.close();
           slots.release(taskId);
         }
       },
