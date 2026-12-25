@@ -73,7 +73,6 @@ function rgFlags(args: GrepArgs, contextLines: number): string[] {
     "!.git",
     "--max-filesize",
     String(MAX_FILE_BYTES),
-    ...(args.glob === undefined ? [] : ["--glob", args.glob]),
     ...(args.literal === true ? ["--fixed-strings"] : []),
     ...(args.ignoreCase === true ? ["--ignore-case"] : []),
     ...(contextLines > 0 ? ["--context", String(contextLines)] : []),
@@ -109,6 +108,7 @@ async function grepWithRg(
   let stoppedEarly = false;
   let pending = "";
   let stderrTail = "";
+  const accepts = args.glob === undefined ? undefined : compileGlob(args.glob);
 
   const pushRow = (display: string, line: number, rawText: string, isMatch: boolean) => {
     const truncated = truncateLine(rawText.replace(/\r?\n$/, ""));
@@ -149,6 +149,7 @@ async function grepWithRg(
     if (typeof data.line_number !== "number") return;
     const isMatch = record.type === "match";
     const display = isFile ? resolvedPath : normalizeRelativePath(decodeField(data.path));
+    if (!isFile && accepts !== undefined && !accepts(display)) return;
     if (!isMatch) {
       if (!limitHit || (display === lastMatchFile && data.line_number <= trailingContextEnd)) {
         pushRow(display, data.line_number, decodeField(data.lines), false);

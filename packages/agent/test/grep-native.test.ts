@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ToolDiagnostic, ToolExecutionApi } from "@earendil-works/pi-durable";
@@ -217,4 +219,37 @@ test("grep supports glob braces, literal, ignoreCase, path subdirectory, CJK nam
       /user stopped/,
     );
   });
+});
+
+test("grep with positive glob filter still respects .gitignore", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-grep-ignore-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "sub"), { recursive: true });
+  await writeFile(join(dir, "keep.ts"), "needle here\n");
+  await writeFile(join(dir, "sub", "also.ts"), "needle here\n");
+  await writeFile(join(dir, "ignored.ts"), "needle here\n");
+  await writeFile(join(dir, "sub", "ignored.md"), "needle here\n");
+  await writeFile(join(dir, ".gitignore"), "ignored.ts\nsub/ignored.md\n");
+  const env = new NodeExecutionEnv({ cwd: dir });
+  t.after(() => env.cleanup(BACKGROUND_CONTEXT));
+
+  const result = await grepTool.execute(
+    { pattern: "needle", glob: "*.ts" },
+    apiFor(env),
+    BACKGROUND_CONTEXT,
+  );
+  assert.notEqual((result as { isError?: boolean }).isError, true);
+  const text = outputText(result);
+  assert.match(text, /keep\.ts/);
+  assert.match(text, /also\.ts/);
+  assert.doesNotMatch(text, /ignored\.ts/);
+
+  const brace = await grepTool.execute(
+    { pattern: "needle", glob: "{keep,other}.ts" },
+    apiFor(env),
+    BACKGROUND_CONTEXT,
+  );
+  assert.match(outputText(brace), /keep\.ts/);
+  assert.doesNotMatch(outputText(brace), /also\.ts/);
+  assert.doesNotMatch(outputText(brace), /ignored\.ts/);
 });
