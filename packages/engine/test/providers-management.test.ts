@@ -799,9 +799,13 @@ test("getProviderDetail only inspects the requested provider without scanning un
       return Reflect.get(target, prop, receiver);
     },
   });
+  let summaryAuth: { configured: boolean; hasStored?: boolean } = {
+    configured: false,
+    hasStored: false,
+  };
   const spiedRuntime = {
     config: () => ({ providers: {} }),
-    getAuthSummary: async () => ({ configured: false }),
+    getAuthSummary: async () => summaryAuth,
     builtinModel: () => undefined,
   } as unknown as ModelRuntime;
   const deps: ProviderDeps = {
@@ -811,8 +815,21 @@ test("getProviderDetail only inspects the requested provider without scanning un
   };
   const detail = await getProviderDetail(deps, "target-p");
   assert.equal(detail.provider.id, "target-p");
+  assert.equal(detail.provider.canSignOut, false);
   assert.equal(getProvidersCalls, 0);
   assert.equal(otherModelsCalls, 0);
+  assert.deepEqual(checkAuthCalls, []);
+
+  summaryAuth = { configured: true, hasStored: true };
+  const storedDetail = await getProviderDetail(deps, "target-p");
+  assert.equal(storedDetail.provider.canSignOut, true);
+  assert.deepEqual(checkAuthCalls, []);
+
+  const fallbackDetail = await getProviderDetail(
+    { models: () => spiedModels, credentials: () => undefined },
+    "target-p",
+  );
+  assert.equal(fallbackDetail.provider.canSignOut, false);
   assert.deepEqual(checkAuthCalls, ["target-p"]);
 });
 

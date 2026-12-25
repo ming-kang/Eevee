@@ -180,22 +180,23 @@ export async function setProviderApiKey(
       { params: { provider: providerId } },
     );
   }
-  if (!input.key && input.env === undefined) {
+  const key = input.key === undefined || input.key === "" ? undefined : input.key;
+  if (key === undefined && input.env === undefined) {
     throw new EngineError("api_key_required", "API key request must provide key or env");
   }
 
   if (credentials !== undefined) {
     await credentials.modify(providerId, async () => ({
       type: "api_key",
-      ...(input.key === undefined ? {} : { key: input.key }),
+      ...(key === undefined ? {} : { key }),
       ...(input.env === undefined ? {} : { env: input.env }),
     }));
     return;
   }
 
-  if (provider.auth.apiKey.login !== undefined && input.key !== undefined) {
+  if (provider.auth.apiKey.login !== undefined && key !== undefined) {
     await models.login(providerId, "api_key", {
-      prompt: async () => input.key ?? "",
+      prompt: async () => key,
       notify: () => {},
     });
     return;

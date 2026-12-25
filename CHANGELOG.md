@@ -5,6 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- Listing and inspecting providers skips duplicate auth checks, and testing a draft provider connection reuses built-in auth definitions.
 - Skill and context file discovery is cached briefly across tool rounds in a turn instead of rescanning workspace directories on every tool call.
 - **Breaking:** Project event streams now send full `ProjectState` snapshots with the `snapshot` event (`{ state }`) and a `removed` event before closing when a project is deleted, instead of `change` patches with `seq`/`previousSeq`. `ProjectChange` and `applyProjectChange` are removed from `@eevee/protocol`.
 - **Breaking:** Project event streams now start with a snapshot and send one `change` per visible commit. Reconnect for a fresh snapshot instead of replaying with `after`.
@@ -22,7 +23,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Use short IDs within a project: `t-17` for a Ticket, `q-6` for a question and `m-42` for a message. Background tasks require the exact `task-N` ID; partial IDs no longer match.
 - Settings → Providers saves new custom providers and their models together, keeping API keys in `auth.json` instead of `models.json`. Removing a custom provider also clears its saved credentials. Reverting a built-in provider's overrides keeps its login.
 - Model discovery follows Google catalog pages, skips non-chat Google models, and uses the same endpoint for discovery and import. Choose the API when a provider uses several.
-- Built-in providers you’re signed in to get new models and updated limits and prices from Pi’s online catalog (pi.dev) without waiting for an Eevee release. Eevee checks when it starts, after you sign in or save a key, and every few hours, and keeps the last catalog for offline use. Your own model settings still take precedence. **Refresh models** checks right away. Set `PI_OFFLINE=1` to turn off the automatic checks.
+- Built-in providers you’re signed in to get new models and updated limits and prices from Pi’s online catalog (pi.dev) without waiting for an Eevee release. Eevee checks when it starts, after you sign in or save a key, and hourly, and keeps the last catalog for offline use. Your own model settings still take precedence. **Refresh models** checks right away. Set `PI_OFFLINE=1` to turn off the automatic checks.
 - The Router composer explains what blocks a message and opens the relevant model or provider settings. Closing settings returns to the draft and cursor. If delivery is uncertain, retry the same message without sending it twice.
 - Jump from a quote, Ticket or pending question to its original conversation without loading every message in between. Router and Worker conversations remember your reading position after a reload. The marks beside a conversation that jump between turns are easier to click. The composer only reminds you about questions outside the visible conversation.
 - Find messages from the conversation header. The composer is a single line: **+** attaches files, mentions files or Tickets, opens slash commands and shows the Router’s model, and the context ring is always visible. The Board shows open Ticket counts, to-do progress and actions separately from summaries, and search now matches pending questions.
@@ -151,6 +152,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- Saving an empty provider API key no longer writes an empty credential, and saving unchanged model settings no longer rewrites the config file or reloads models.
 - `find` supports brace and character-class globs (such as `*.{ts,tsx}` and `[ab].ts`), keeps respecting `.gitignore`, and stops early once the limit is reached. `grep` with a `glob` filter also respects `.gitignore` again.
 - The file write guard now tracks `edit` changes, so editing a file and then writing it is no longer rejected as externally modified, and read versions survive an Engine restart within the same context.
 - MCP `tool_search` uses Pi's built-in deferred-tool search, the MCP extension tool list stays stable while servers connect or disconnect, and `read_mcp_resource` uses upstream content conversion with raw MCP `contents` in `structuredOutput`.

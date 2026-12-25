@@ -12,6 +12,7 @@ import {
   type MutableModels,
   type Provider,
 } from "@earendil-works/pi-ai";
+import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import type { ModelsConfigDiagnostic, ModelChoice as ProtocolModelChoice } from "@eevee/protocol";
 import { isEnoent, isRecord } from "../shared/guards.ts";
@@ -28,7 +29,7 @@ import {
 } from "./model-config.ts";
 import { type ModelsMutation, mutateModelsJson, writeModelsJsonFile } from "./models-json-store.ts";
 import { FileModelsStore } from "./models-store.ts";
-import { withConfigHeaders } from "./provider-auth.ts";
+import { withConfigHeaders, wrapApiKeyAuth } from "./provider-auth.ts";
 import { type PreparedModelsConfig, prepareModelsConfig } from "./provider-composer.ts";
 import { RemoteCatalogs } from "./remote-catalogs.ts";
 
@@ -51,12 +52,20 @@ type CredentialChange = (models: Models) => Promise<void>;
 
 type ProviderAuthSummary = {
   readonly configured: boolean;
+  readonly hasStored: boolean;
   readonly source?: string;
   readonly type?: "api_key" | "oauth";
   readonly preview?: string;
   readonly accountLabel?: string;
   readonly expiresAt?: number;
 };
+
+let rawBuiltinProviders: ReadonlyMap<string, Provider> | undefined;
+
+function rawBuiltinProvider(providerId: string): Provider | undefined {
+  rawBuiltinProviders ??= new Map(builtinProviders().map((provider) => [provider.id, provider]));
+  return rawBuiltinProviders.get(providerId);
+}
 
 function runtimeAuthContext(env?: Readonly<Record<string, string | undefined>>): AuthContext {
   return {
@@ -232,18 +241,42 @@ export class ModelRuntime {
     draft: Pick<ProviderConfig, "apiKey" | "headers" | "authHeader">,
     signal?: AbortSignal,
   ): Promise<ModelAuth> {
-    const { apiKey, ...overrides } = draft;
-    const config = { ...this.#config.providers[providerId], ...overrides };
-    let models = this.#models;
-    if (overrides.headers !== undefined || overrides.authHeader !== undefined) {
-      const prepared = prepareModelsConfig(
-        { providers: { [providerId]: config } },
-        { env: this.#env },
-      );
-      models = this.buildModels(prepared.providers);
-    }
-    const result = await models.getAuth(providerId, { apiKey, signal });
-    return result?.auth ?? withConfigHeaders({ apiKey }, config, this.#env);
+    const saved = this.#config.providers[providerId];
+    const config = {
+      ...(saved?.apiKey === undefined ? {} : { apiKey: saved.apiKey }),
+      headers: draft.headers ?? saved?.headers,
+      authHeader: draft.authHeader ?? saved?.authHeader,
+    };
+    const template = rawBuiltinProvider(providerId) ?? this.#models.getProvider(providerId);
+    const apiKeyConfig = saved?.apiKey === undefined ? {} : { apiKey: saved.apiKey };
+    const result = template
+      ? await this.getUnwrappedProbeAuth(template, providerId, apiKeyConfig, draft.apiKey, signal)
+      : undefined;
+    const fallback = draft.apiKey === undefined ? {} : { apiKey: draft.apiKey };
+    return withConfigHeaders(result?.auth ?? fallback, config, this.#env);
+  }
+
+  private async getUnwrappedProbeAuth(
+    template: Provider,
+    providerId: string,
+    apiKeyConfig: Pick<ProviderConfig, "apiKey">,
+    apiKey: string | undefined,
+    signal: AbortSignal | undefined,
+  ) {
+    const unwrapped: Provider = {
+      ...template,
+      id: providerId,
+      auth: {
+        apiKey: wrapApiKeyAuth(template.auth.apiKey, apiKeyConfig, this.#env),
+        ...(template.auth.oauth === undefined ? {} : { oauth: template.auth.oauth }),
+      },
+    };
+    const models = createModels({
+      credentials: this.credentials,
+      authContext: this.#authContext,
+    });
+    models.setProvider(unwrapped);
+    return models.getAuth(providerId, { apiKey, signal });
   }
 
   async getAuthSummary(providerId: string): Promise<ProviderAuthSummary> {
@@ -272,6 +305,7 @@ export class ModelRuntime {
     const account = accountLabel(stored);
     return {
       configured: check !== undefined && (stored?.type === "oauth" || resolved !== undefined),
+      hasStored: stored !== undefined,
       ...(source === undefined ? {} : { source }),
       ...(type === undefined ? {} : { type }),
       ...(preview === undefined ? {} : { preview }),

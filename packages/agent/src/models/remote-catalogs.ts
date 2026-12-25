@@ -14,7 +14,7 @@ import { isChatModel } from "./model-transform.ts";
 
 const CATALOG_URL = "https://pi.dev/api/models/providers/";
 const MODEL_TYPES = ["chat", "image", "classifier"];
-const FRESH_MS = 4 * 60 * 60_000;
+const FRESH_MS = 60 * 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 const NO_MODELS: readonly AnyModel[] = [];
 
@@ -46,63 +46,60 @@ function mergeModels(shipped: readonly AnyModel[], remote: readonly AnyModel[]):
   return [...merged.values()];
 }
 
+type CatalogState = {
+  remote: readonly AnyModel[];
+  all: readonly AnyModel[];
+  chat: readonly Model<Api>[];
+};
+
 export class RemoteCatalogs {
   readonly #fetch: typeof globalThis.fetch | undefined;
-  readonly #models = new Map<string, readonly AnyModel[]>();
+  readonly #states = new Map<string, CatalogState>();
 
   constructor(fetch?: typeof globalThis.fetch) {
     this.#fetch = fetch;
   }
 
   getModel(providerId: string, modelId: string): Model<Api> | undefined {
-    return this.#models
+    return this.#states
       .get(providerId)
-      ?.find((model): model is Model<Api> => isChatModel(model) && model.id === modelId);
+      ?.remote.find((model): model is Model<Api> => isChatModel(model) && model.id === modelId);
   }
 
   extend(provider: Provider): Provider {
     if (provider.refreshModels !== undefined) return provider;
     const shipped = provider.getAllModels?.() ?? provider.getModels();
-    let cached:
-      | {
-          readonly remote: readonly AnyModel[];
-          readonly all: readonly AnyModel[];
-          readonly chat: readonly Model<Api>[];
-        }
-      | undefined;
-    const current = () => {
-      const remote = this.#models.get(provider.id) ?? NO_MODELS;
-      if (cached?.remote !== remote) {
-        const all = mergeModels(shipped, remote);
-        cached = { remote, all, chat: all.filter(isChatModel) };
-      }
-      return cached;
+    const shippedChat = shipped.filter(isChatModel);
+    let state = this.#states.get(provider.id);
+    if (state === undefined) {
+      state = { remote: NO_MODELS, all: shipped, chat: shippedChat };
+      this.#states.set(provider.id, state);
+    }
+    const catalog = state;
+    const apply = (entry: ModelsStoreEntry | undefined): void => {
+      const newerThanShipped =
+        (entry?.lastModified ?? 0) > (getBuiltinModelDataGeneratedAt() ?? Number.NEGATIVE_INFINITY);
+      const remote = entry !== undefined && newerThanShipped ? entry.models : NO_MODELS;
+      catalog.remote = remote;
+      catalog.all = remote === NO_MODELS ? shipped : mergeModels(shipped, remote);
+      catalog.chat = remote === NO_MODELS ? shippedChat : catalog.all.filter(isChatModel);
     };
     return {
       ...provider,
-      getModels: () => current().chat,
-      getAllModels: () => current().all,
+      getModels: () => catalog.chat,
+      getAllModels: () => catalog.all,
       refreshModelsAuth: "configured",
-      refreshModels: (context) => this.#refresh(provider.id, context),
+      refreshModels: async (context: RefreshModelsContext) => {
+        const { stored } = context;
+        if (!(await context.publish({ update: () => apply(stored) }))) return;
+        if (!context.allowNetwork || context.signal.aborted) return;
+        const age = Date.now() - (stored?.checkedAt ?? 0);
+        if (!context.force && age < FRESH_MS) return;
+
+        const entry = await this.#request(provider.id, stored, context.signal);
+        await context.publish({ persist: entry, update: () => apply(entry) });
+      },
     };
-  }
-
-  #use(providerId: string, entry: ModelsStoreEntry | undefined): void {
-    const newerThanShipped =
-      (entry?.lastModified ?? 0) > (getBuiltinModelDataGeneratedAt() ?? Number.NEGATIVE_INFINITY);
-    if (entry !== undefined && newerThanShipped) this.#models.set(providerId, entry.models);
-    else this.#models.delete(providerId);
-  }
-
-  async #refresh(providerId: string, context: RefreshModelsContext): Promise<void> {
-    const { stored } = context;
-    const restored = await context.publish({ update: () => this.#use(providerId, stored) });
-    if (!restored || !context.allowNetwork || context.signal.aborted) return;
-    const age = Date.now() - (stored?.checkedAt ?? 0);
-    if (!context.force && age < FRESH_MS) return;
-
-    const entry = await this.#request(providerId, stored, context.signal);
-    await context.publish({ persist: entry, update: () => this.#use(providerId, entry) });
   }
 
   async #request(

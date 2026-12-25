@@ -173,13 +173,14 @@ async function commitModelsJson<T>(
     readonly result: T;
     readonly nextText?: string;
     readonly existingRawText?: string;
+    readonly applyUnchanged?: boolean;
   }>,
   apply?: (result: T) => Promise<void>,
 ): Promise<T> {
   return withFileLock(filePath, async () => {
-    const { result, nextText, existingRawText } = await build();
+    const { result, nextText, existingRawText, applyUnchanged } = await build();
     if (nextText === undefined) {
-      await apply?.(result);
+      if (applyUnchanged) await apply?.(result);
       return result;
     }
     if (existingRawText !== undefined && !(await backupExists(filePath))) {
@@ -212,7 +213,14 @@ export async function mutateModelsJson<T>(
       const value = mutator(draft);
       pruneDraft(draft);
       const candidate = parseModelsConfigValue(draft);
-      const result = { prepared: prepareModelsConfig(candidate, options), value };
+      let cached: PreparedModelsConfig | undefined;
+      const result = {
+        get prepared(): PreparedModelsConfig {
+          cached ??= prepareModelsConfig(candidate, options);
+          return cached;
+        },
+        value,
+      };
       if (isDeepStrictEqual(document.config, candidate)) return { result };
 
       let nextText: string;
@@ -273,7 +281,7 @@ export async function writeModelsJsonFile(
       const config = build(parseReplaceableConfig(existingRawText));
       const prepared = prepareModelsConfig(parseModelsConfigValue(config), options);
       const nextText = `${JSON.stringify(prepared.config, null, 2)}\n`;
-      if (nextText === existingRawText) return { result: prepared };
+      if (nextText === existingRawText) return { result: prepared, applyUnchanged: true };
       options?.stage?.(nextText);
       return { result: prepared, nextText, existingRawText };
     },

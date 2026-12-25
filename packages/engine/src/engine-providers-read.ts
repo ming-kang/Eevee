@@ -55,41 +55,44 @@ async function summarizeProvider(
   deps: ProviderDeps,
   provider: Provider,
   context?: ProviderSummaryContext,
-): Promise<ProviderSummary> {
+): Promise<{ summary: ProviderSummary; hasStored: boolean }> {
   const models = context?.models ?? deps.models();
   const runtime = context?.runtime ?? deps.runtime?.();
   const config = context?.config ?? runtime?.config();
-  const check = await models.checkAuth(provider.id);
   const auth = runtime ? await runtime.getAuthSummary(provider.id) : undefined;
+  const check = auth ? undefined : await models.checkAuth(provider.id);
   const providerConfig = config?.providers[provider.id];
   const modelCount = providerModels(provider).length;
   return {
-    id: provider.id,
-    name: provider.name,
-    ...(provider.baseUrl === undefined ? {} : { baseUrl: provider.baseUrl }),
-    authMethods: {
-      apiKey: provider.auth.apiKey !== undefined,
-      apiKeyLogin: provider.auth.apiKey?.login !== undefined,
-      oauth: provider.auth.oauth !== undefined,
-      ...(provider.auth.oauth?.name === undefined ? {} : { oauthName: provider.auth.oauth.name }),
-      ...(provider.auth.oauth?.loginLabel === undefined
+    summary: {
+      id: provider.id,
+      name: provider.name,
+      ...(provider.baseUrl === undefined ? {} : { baseUrl: provider.baseUrl }),
+      authMethods: {
+        apiKey: provider.auth.apiKey !== undefined,
+        apiKeyLogin: provider.auth.apiKey?.login !== undefined,
+        oauth: provider.auth.oauth !== undefined,
+        ...(provider.auth.oauth?.name === undefined ? {} : { oauthName: provider.auth.oauth.name }),
+        ...(provider.auth.oauth?.loginLabel === undefined
+          ? {}
+          : { oauthLabel: provider.auth.oauth.loginLabel }),
+      },
+      configured: auth?.configured ?? check !== undefined,
+      ...((auth?.type ?? check?.type) === undefined ? {} : { authType: auth?.type ?? check?.type }),
+      ...((auth?.source ?? check?.source) === undefined
         ? {}
-        : { oauthLabel: provider.auth.oauth.loginLabel }),
+        : { authSource: auth?.source ?? check?.source }),
+      modelCount,
+      kind: isBuiltinProviderId(provider.id) ? ("builtin" as const) : ("custom" as const),
+      ...(providerConfig?.api === undefined ? {} : { api: providerConfig.api }),
+      hasConfigOverride: providerConfig !== undefined,
+      customModelCount: providerConfig?.models?.length ?? 0,
+      overrideCount: Object.keys(providerConfig?.modelOverrides ?? {}).length,
+      ...(auth?.preview === undefined ? {} : { authPreview: auth.preview }),
+      ...(auth?.accountLabel === undefined ? {} : { authAccountLabel: auth.accountLabel }),
+      ...(auth?.expiresAt === undefined ? {} : { authExpiresAt: auth.expiresAt }),
     },
-    configured: auth?.configured ?? check !== undefined,
-    ...((auth?.type ?? check?.type) === undefined ? {} : { authType: auth?.type ?? check?.type }),
-    ...((auth?.source ?? check?.source) === undefined
-      ? {}
-      : { authSource: auth?.source ?? check?.source }),
-    modelCount,
-    kind: isBuiltinProviderId(provider.id) ? ("builtin" as const) : ("custom" as const),
-    ...(providerConfig?.api === undefined ? {} : { api: providerConfig.api }),
-    hasConfigOverride: providerConfig !== undefined,
-    customModelCount: providerConfig?.models?.length ?? 0,
-    overrideCount: Object.keys(providerConfig?.modelOverrides ?? {}).length,
-    ...(auth?.preview === undefined ? {} : { authPreview: auth.preview }),
-    ...(auth?.accountLabel === undefined ? {} : { authAccountLabel: auth.accountLabel }),
-    ...(auth?.expiresAt === undefined ? {} : { authExpiresAt: auth.expiresAt }),
+    hasStored: auth?.hasStored ?? false,
   };
 }
 
@@ -97,12 +100,15 @@ export async function listProviders(deps: ProviderDeps): Promise<ListProvidersRe
   const models = deps.models();
   const runtime = deps.runtime?.();
   const config = runtime?.config();
-  const providers = await Promise.all(
+  const items = await Promise.all(
     models
       .getProviders()
       .map((provider) => summarizeProvider(deps, provider, { models, runtime, config })),
   );
-  return { providers, diagnostics: [...(runtime?.configDiagnostics() ?? [])] };
+  return {
+    providers: items.map((item) => item.summary),
+    diagnostics: [...(runtime?.configDiagnostics() ?? [])],
+  };
 }
 
 export async function listModels(
@@ -203,7 +209,7 @@ export async function getProviderDetail(
   providerId: string,
 ): Promise<ProviderDetailResponse> {
   const provider = providerOrThrow(deps.models(), providerId);
-  const summary = await summarizeProvider(deps, provider);
+  const { summary, hasStored } = await summarizeProvider(deps, provider);
   const runtime = deps.runtime?.();
   const config = runtime?.config().providers[providerId];
   const available = new Set(
@@ -226,7 +232,7 @@ export async function getProviderDetail(
   const detail: ProviderDetail = {
     ...summary,
     ...endpoint,
-    canSignOut: summary.authSource === "auth.json" || hasLiteralApiKey(config),
+    canSignOut: hasStored || hasLiteralApiKey(config),
     ...(config === undefined
       ? {}
       : {

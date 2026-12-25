@@ -62,20 +62,9 @@ export const CHAT_API_STREAMS: Readonly<Record<string, () => ProviderStreams>> =
   "pi-messages": piMessagesApi,
 };
 
-type WrapProviderOptions = {
-  readonly ensureApiKeyAuth?: boolean;
-  readonly transform?: boolean;
-};
-
-function wrapProvider(
-  base: Provider,
-  config: ProviderConfig,
-  env?: ComposeEnvironment,
-  options: WrapProviderOptions = {},
-): Provider {
+function wrapProvider(base: Provider, config: ProviderConfig, env?: ComposeEnvironment): Provider {
   const baseUrl = config.baseUrl ?? base.baseUrl;
   const includeApiKey =
-    (options.ensureApiKeyAuth ?? false) ||
     base.auth.apiKey !== undefined ||
     config.apiKey !== undefined ||
     hasRecognizedAuthHeader(config.headers);
@@ -97,7 +86,6 @@ function wrapProvider(
     return cached;
   };
 
-  const shouldTransform = options.transform ?? true;
   return {
     ...base,
     name: config.name ?? base.name,
@@ -108,10 +96,8 @@ function wrapProvider(
         ? {}
         : { oauth: wrapOAuthAuth(base.auth.oauth, config, env) }),
     },
-    ...(shouldTransform ? { getModels: () => current().chat } : {}),
-    ...(getAllModels === undefined || !shouldTransform
-      ? {}
-      : { getAllModels: () => current().all }),
+    getModels: () => current().chat,
+    ...(getAllModels === undefined ? {} : { getAllModels: () => current().all }),
   };
 }
 
@@ -167,16 +153,15 @@ function createCustomProvider(
   const apiMap: Partial<Record<Api, ProviderStreams>> | undefined =
     single === undefined ? Object.fromEntries(streams) : undefined;
 
-  const base = createProvider({
+  return createProvider({
     id,
     ...(config.name === undefined ? {} : { name: config.name }),
     ...(config.baseUrl === undefined ? {} : { baseUrl: config.baseUrl }),
-    auth: {},
+    auth: { apiKey: wrapApiKeyAuth(undefined, config, env) },
     models,
     ...(single === undefined ? {} : { api: single }),
     ...(apiMap === undefined ? {} : { api: apiMap }),
   });
-  return wrapProvider(base, config, env, { ensureApiKeyAuth: true, transform: false });
 }
 
 function createRadiusProvider(id: string, config: ProviderConfig): Provider {

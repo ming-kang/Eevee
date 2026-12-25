@@ -91,7 +91,7 @@ test("configured built-in providers pick up new and updated models from pi.dev b
   });
 });
 
-test("the saved catalog works offline, is revalidated after four hours, and survives a failed check", async () => {
+test("the saved catalog works offline, is revalidated after an hour, and survives a failed check", async () => {
   await withTempDir(async (dir) => {
     const pi = fakePiDev(() => catalogResponse([{ ...shipped, id: "claude-next" }]));
     const open = () => ModelRuntime.open({ dir, env, fetch: pi.fetch });
@@ -106,7 +106,14 @@ test("the saved catalog works offline, is revalidated after four hours, and surv
 
     const saved = await runtime.modelsStore.read("anthropic");
     assert.ok(saved);
-    const checkedAt = Date.now() - 5 * 60 * 60_000;
+    await runtime.modelsStore.write("anthropic", {
+      ...saved,
+      checkedAt: Date.now() - 30 * 60_000,
+    });
+    await runtime.models().refresh();
+    assert.equal(pi.requests.length, 1);
+
+    const checkedAt = Date.now() - 2 * 60 * 60_000;
     await runtime.modelsStore.write("anthropic", { ...saved, checkedAt });
 
     pi.respond = () => new Response("", { status: 503 });
