@@ -13,7 +13,7 @@ import {
   LiveDoc,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
-import { TaskManager, TaskRecordDoc, TasksBoardDoc } from "@eevee/agent";
+import { listConversationTasks } from "@eevee/agent";
 import { BackgroundTaskId, TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
 import { WorkerRunDoc, WorkerWakeQueueDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/project.ts";
@@ -54,13 +54,9 @@ async function taskStatuses(
   harness: ProjectHandle["harness"],
   conversationId: ConversationId,
 ): Promise<string[]> {
-  const board = await harness.snapshot(TasksBoardDoc, conversationId, BACKGROUND_CONTEXT);
-  const out: string[] = [];
-  for (const id of board?.order ?? []) {
-    const doc = await harness.snapshot(TaskRecordDoc, conversationId, id, BACKGROUND_CONTEXT);
-    if (doc) out.push(doc.status);
-  }
-  return out;
+  return (await listConversationTasks(harness, conversationId, BACKGROUND_CONTEXT)).map(
+    (record) => record.status,
+  );
 }
 
 function cleanupTaskCount(harness: ProjectHandle["harness"]): Promise<number> {
@@ -73,9 +69,7 @@ function cleanupTaskCount(harness: ProjectHandle["harness"]): Promise<number> {
 test("normal close on running model turns succeeds immediately via router and user paths and durable cleanup settles run", async (t) => {
   const hold = Promise.withResolvers<void>();
   const entered = new Set<string>();
-  const taskManager = new TaskManager();
   const f = await openTestProject({
-    project: { taskManager },
     responses: fauxResponses((ctx, options) => {
       if (!isWorkerCall(ctx)) return reply("Router ack.");
       const last = lastNonSystem(ctx);
@@ -96,7 +90,6 @@ test("normal close on running model turns succeeds immediately via router and us
   t.after(async () => {
     hold.resolve();
     await f.close();
-    await taskManager.close(0);
   });
   const p = f.project;
   const a = await startTicket(p, { title: "A", prompt: "initial" });
@@ -119,15 +112,6 @@ test("normal close on running model turns succeeds immediately via router and us
   for (const wid of [a.workerId, bId]) {
     assert.equal((await workerOf(p, a.id, wid)).activity, "closed");
   }
-  const originalPendingWork = taskManager.hasPendingWork.bind(taskManager);
-  taskManager.hasPendingWork = () => true;
-  try {
-    assert.equal(await p.needsRecovery(), true);
-    assert.equal(await p.canEvict(), false, "pending durable cleanup prevents eviction");
-  } finally {
-    taskManager.hasPendingWork = originalPendingWork;
-  }
-
   await waitFor(async () => {
     const states = await Promise.all(
       [a.workerId, bId].map((wid) =>
@@ -219,12 +203,10 @@ test("normal close aborts ask_router wait and clears question and Inbox keep inp
 });
 
 test("stopTasks:true via user and router paths stops running and queued tasks, cancels cleanly, and is idempotent", async (t) => {
-  const taskManager = new TaskManager({ maxActivePerConversation: 1 });
-  t.after(() => taskManager.close(0));
   const hold = Promise.withResolvers<void>();
   let modelHeld = false;
   const f = await openTestProject({
-    project: { taskManager },
+    project: { tasks: { maxActivePerConversation: 1 } },
     responses: fauxResponses((ctx) => {
       if (!isWorkerCall(ctx)) return reply("Router ack.");
       const last = lastNonSystem(ctx);
@@ -304,7 +286,7 @@ test("stopTasks:true via user and router paths stops running and queued tasks, c
         p.harness.snapshot(WorkerRunDoc, workerConversationId(wid), BACKGROUND_CONTEXT),
       ),
     );
-    return states.every((s) => s?.stopping === undefined) && taskManager.activeCount() === 0;
+    return states.every((s) => s?.stopping === undefined);
   }, "both Workers cleaned by durable task");
 
   assert.deepEqual(

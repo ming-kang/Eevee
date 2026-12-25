@@ -1,12 +1,12 @@
 import { open } from "node:fs/promises";
 import {
   type BackgroundTaskId,
+  type BackgroundTaskRecord,
   type TaskOutputSlice,
   type TaskReadMode,
   validateTaskReadOptions,
 } from "@eevee/protocol";
 import { alignUtf8End, alignUtf8Start, utf8HeadClip, utf8TailClip } from "../../shared/truncate.ts";
-import type { CommandOutputBytes } from "./command.ts";
 
 export { validateTaskReadOptions as validateOutputReadOptions };
 
@@ -14,6 +14,12 @@ export const TASK_READ_MIN_BYTES = 256;
 export const TASK_READ_DEFAULT_BYTES = 8 * 1024;
 export const TASK_READ_MAX_BYTES = 48 * 1024;
 export const MAX_FILTER_SCAN_BYTES = 20 * 1024 * 1024;
+
+export type TaskLogStatus = {
+  readonly logTruncated: boolean;
+  readonly logError?: string;
+  readonly droppedBytes?: number;
+};
 
 export class TaskLogUnavailableError extends Error {
   readonly code = "log_unavailable" as const;
@@ -75,21 +81,6 @@ function outputBounds(
       : undefined;
   const floor = since === undefined || since > ceiling ? 0 : since;
   return { mode, floor, ceiling };
-}
-
-export function needsDiskFallback(
-  droppedBytes: number,
-  totalBytes: number,
-  options: OutputReadOptions = {},
-): boolean {
-  if (droppedBytes <= 0) return false;
-  if (options.filter !== undefined && options.filter !== "") return true;
-  const { mode, floor, ceiling } = outputBounds(totalBytes, options);
-  if (options.endByte !== undefined && ceiling <= droppedBytes) return true;
-  if (mode === "head") {
-    return floor < droppedBytes;
-  }
-  return Math.max(floor, ceiling - clampReadBytes(options.bytes)) < droppedBytes;
 }
 
 function outputWindow(size: number, options: OutputReadOptions): OutputWindow {
@@ -443,7 +434,17 @@ function createFilterScanner(plan: Extract<SlicePlan, { readonly kind: "filter" 
   return { pushChunk, finish };
 }
 
-export function sliceRetainedOutput(
+export function utf8TailBytes(
+  bytes: Uint8Array,
+  maxBytes: number,
+): { text: string; fromByte: number } {
+  if (bytes.length <= maxBytes) return { text: Buffer.from(bytes).toString("utf8"), fromByte: 0 };
+  if (!(maxBytes > 0)) return { text: "", fromByte: bytes.length };
+  const start = alignUtf8Start(bytes, bytes.length - maxBytes);
+  return { text: Buffer.from(bytes.subarray(start)).toString("utf8"), fromByte: start };
+}
+
+export function sliceOutputBytes(
   retained: Uint8Array,
   fromByte: number,
   totalBytes: number,
@@ -462,27 +463,8 @@ export function sliceRetainedOutput(
     );
   }
   const scanner = createFilterScanner(plan);
-  if (plan.hi > plan.lo) {
-    scanner.pushChunk(readSync(plan.lo, plan.hi));
-  }
+  if (plan.hi > plan.lo) scanner.pushChunk(readSync(plan.lo, plan.hi));
   return scanner.finish();
-}
-
-export function sliceCapturedOutput(
-  output: CommandOutputBytes,
-  options: OutputReadOptions = {},
-): OutputSlice {
-  return sliceRetainedOutput(output.bytes, output.droppedBytes, output.totalBytes, options);
-}
-
-export function utf8TailBytes(
-  bytes: Uint8Array,
-  maxBytes: number,
-): { text: string; fromByte: number } {
-  if (bytes.length <= maxBytes) return { text: Buffer.from(bytes).toString("utf8"), fromByte: 0 };
-  if (!(maxBytes > 0)) return { text: "", fromByte: bytes.length };
-  const start = alignUtf8Start(bytes, bytes.length - maxBytes);
-  return { text: Buffer.from(bytes.subarray(start)).toString("utf8"), fromByte: start };
 }
 
 async function sliceByteRange(
@@ -528,5 +510,20 @@ export async function readOutputFileSlice(
     );
   } finally {
     await handle.close();
+  }
+}
+
+export async function readTaskOutput(
+  record: Pick<BackgroundTaskRecord, "id" | "status" | "logPath">,
+  options: OutputReadOptions = {},
+): Promise<OutputSlice> {
+  validateTaskReadOptions(options);
+  if (record.logPath === undefined) {
+    return { text: "", totalBytes: 0, truncated: false, fromByte: 0, endByte: 0 };
+  }
+  try {
+    return await readOutputFileSlice(record.logPath, options);
+  } catch (error) {
+    throw new TaskLogUnavailableError(record.id, record.logPath, { cause: error });
   }
 }

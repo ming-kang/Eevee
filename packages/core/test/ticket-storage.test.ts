@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { TaskRecordDoc, TasksBoardDoc } from "@eevee/agent";
-import { BackgroundTaskId, type ProjectState } from "@eevee/protocol";
+import { createBackgroundShellTask } from "@eevee/agent";
+import type { ProjectState } from "@eevee/protocol";
 import {
   NOTICE_ENTRY_KIND,
   TicketDoc,
@@ -88,18 +88,23 @@ test("updating one Worker does not republish unrelated Tickets", async (t) => {
     assert.equal(kinds.includes(token.definition.kind), false);
   }
   kinds.length = 0;
-  const taskId = BackgroundTaskId.from(1);
   const convId = workerConversationId(worker.workerId);
-  await harness.commit(async (tx) => {
-    const board = await tx.doc(TasksBoardDoc, convId);
-    board.order.push(taskId);
-    await tx.doc(TaskRecordDoc, convId, taskId, {
-      id: taskId,
-      command: "echo hello",
-      status: "running",
-      startedAt: Date.now(),
-    });
-  }, context);
+  const taskId = await harness.commit(
+    (tx) =>
+      tx.createTask(
+        createBackgroundShellTask(),
+        {
+          command: `${JSON.stringify(process.execPath)} -e 'setInterval(()=>{},1000)'`,
+          shell: "bash",
+        },
+        { ownership: { kind: "conversation" }, conversationId: convId, background: true },
+      ),
+    context,
+  );
+  await waitFor(
+    async () => (await project.tickets.get(worker.id)).activeTasks === 1,
+    "task counted on ticket",
+  );
   await project.settled();
   watch.detach();
   assert.ok(!kinds.includes(TicketDoc.definition.kind));
@@ -113,6 +118,8 @@ test("updating one Worker does not republish unrelated Tickets", async (t) => {
     (await project.snapshot()).tickets.find((item) => item.id === worker.id)?.activeTasks,
     1,
   );
+  await harness.abortTask(taskId, context);
+  await harness.waitForTask(taskId, context);
 });
 
 test("closing and deleting a Ticket keeps a durable owner per Worker", async (t) => {
@@ -165,22 +172,25 @@ test("a task start updates the derived project view without rewriting the Ticket
     if (ticket) observed.push(ticket.activeTasks);
   });
   t.after(stop);
-  const taskId = BackgroundTaskId.from(1);
   const convId = workerConversationId(workerId);
-  await harness.commit(async (tx) => {
-    const board = await tx.doc(TasksBoardDoc, convId);
-    board.order.push(taskId);
-    await tx.doc(TaskRecordDoc, convId, taskId, {
-      id: taskId,
-      command: "echo ok",
-      status: "running",
-      startedAt: Date.now(),
-    });
-  }, context);
-  assert.deepEqual(observed, [1]);
-  assert.equal((await project.snapshot()).seq, before.seq + 1);
+  const taskId = await harness.commit(
+    (tx) =>
+      tx.createTask(
+        createBackgroundShellTask(),
+        {
+          command: `${JSON.stringify(process.execPath)} -e 'setInterval(()=>{},1000)'`,
+          shell: "bash",
+        },
+        { ownership: { kind: "conversation" }, conversationId: convId, background: true },
+      ),
+    context,
+  );
+  await waitFor(() => observed.includes(1), "task start observed on project view");
+  assert.ok((await project.snapshot()).seq > before.seq);
   await project.questions.create({ items: [{ question: "Continue?" }] });
   assert.equal((await project.snapshot()).tickets[0]?.activeTasks, 1);
+  await harness.abortTask(taskId, context);
+  await harness.waitForTask(taskId, context);
 });
 
 test("a Worker's reply leaves the Router's own task list alone, and a Router task refreshes it", async (t) => {
@@ -199,16 +209,26 @@ test("a Worker's reply leaves the Router's own task list alone, and a Router tas
   const beforeRouterTask = snapshots.length;
   assert.ok(beforeRouterTask > 0);
 
-  await project.harness.commit(async (tx) => {
-    await tx.doc(TaskRecordDoc, ROOT_CONVERSATION_ID, BackgroundTaskId.from(9), {
-      id: BackgroundTaskId.from(9),
-      command: "serve",
-      status: "running",
-      startedAt: 1,
-    });
-  }, context);
+  const routerTaskId = await project.harness.commit(
+    (tx) =>
+      tx.createTask(
+        createBackgroundShellTask(),
+        {
+          command: `${JSON.stringify(process.execPath)} -e 'setInterval(()=>{},1000)'`,
+          shell: "bash",
+        },
+        {
+          ownership: { kind: "conversation" },
+          conversationId: ROOT_CONVERSATION_ID,
+          background: true,
+        },
+      ),
+    context,
+  );
   await waitFor(
     () => snapshots.length > beforeRouterTask && snapshots.at(-1)?.tickets !== undefined,
     "the Router task list refreshes",
   );
+  await project.harness.abortTask(routerTaskId, context);
+  await project.harness.waitForTask(routerTaskId, context);
 });

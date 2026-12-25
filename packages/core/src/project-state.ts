@@ -14,9 +14,13 @@ import {
   type LiveState,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
-import { isTaskActiveStatus, listConversationTasks, TASK_RECORD_DOC_KIND } from "@eevee/agent";
 import {
-  type BackgroundTaskRecord,
+  BACKGROUND_SHELL_TASK_NAME,
+  backgroundTaskRecordFromTask,
+  isTaskActiveStatus,
+  listConversationTasks,
+} from "@eevee/agent";
+import {
   type BackgroundTaskStatus,
   deepEqualJson,
   FAILED_TASK_STATUSES,
@@ -301,6 +305,19 @@ export class ProjectStateTracker {
           lastReply = visible.text;
         }
       }
+      if (change.type === "task") {
+        const task = change.value;
+        if (task.kind === BACKGROUND_SHELL_TASK_NAME && task.background) {
+          const record = backgroundTaskRecordFromTask(task);
+          if (task.conversationId === ROOT_CONVERSATION_ID) {
+            routerTasksChanged = true;
+          } else if (this.#setTaskStatus(task.conversationId, String(task.id), record.status)) {
+            const owner = this.#workers.get(task.conversationId);
+            if (owner) touchedTickets.add(owner.ticketId);
+          }
+        }
+        continue;
+      }
       if (change.type !== "document") continue;
       const { kind, key } = change.record;
       if (change.kind === "retire") {
@@ -315,11 +332,6 @@ export class ProjectStateTracker {
         } else if (kind === InboxDoc.definition.kind && change.conversationId !== undefined) {
           this.#inboxPending.delete(change.conversationId);
           touchedWorkers.add(change.conversationId);
-        } else if (kind === TASK_RECORD_DOC_KIND && change.conversationId !== undefined) {
-          if (this.#setTaskStatus(change.conversationId, String(key), undefined)) {
-            const owner = this.#workers.get(change.conversationId);
-            if (owner) touchedTickets.add(owner.ticketId);
-          }
         }
         continue;
       }
@@ -342,16 +354,6 @@ export class ProjectStateTracker {
       ) {
         this.#workerLive.set(change.conversationId, change.value as LiveState);
         touchedWorkers.add(change.conversationId);
-      } else if (
-        kind === TASK_RECORD_DOC_KIND &&
-        change.conversationId !== undefined &&
-        change.conversationId !== ROOT_CONVERSATION_ID
-      ) {
-        const { status } = change.value as BackgroundTaskRecord;
-        if (this.#setTaskStatus(change.conversationId, String(key), status)) {
-          const owner = this.#workers.get(change.conversationId);
-          if (owner) touchedTickets.add(owner.ticketId);
-        }
       } else if (kind === InboxDoc.definition.kind && change.conversationId !== undefined) {
         const inbox = change.value as InboxState;
         if (inboxHasPendingInput(inbox)) this.#inboxPending.add(change.conversationId);
@@ -384,8 +386,6 @@ export class ProjectStateTracker {
           ({ activity, runFailure } = routerSummary(change.value as LiveState, undefined));
         } else if (kind === AgentDoc.definition.kind) {
           model = routerSummary(undefined, change.value as AgentState).model;
-        } else if (kind === TASK_RECORD_DOC_KIND) {
-          routerTasksChanged = true;
         }
       }
     }

@@ -244,14 +244,23 @@ test("normal Engine close cancels background tasks and tells their Worker and Ro
       }
       return fauxAssistantMessage(isRouter(ctx) ? "Router ok." : "Worker ready.");
     };
-    const brain: FauxResponseFactory = (ctx) => respond(ctx);
 
     let projectId: ProjectId;
     let ticketId: TicketId;
     let workerId: WorkerId;
     let workerPid = 0;
     let routerPid = 0;
-    const first = await startTestEngine({ dir, dataDir: home, responseFactory: brain });
+    let firstEngineSawCancel = 0;
+    const first = await startTestEngine({
+      dir,
+      dataDir: home,
+      responseFactory: (ctx) => {
+        const last = ctx.messages.findLast((m) => m.role !== "system");
+        if (last && contentText(last.content).includes("cancelled because Eevee shut down"))
+          firstEngineSawCancel++;
+        return respond(ctx);
+      },
+    });
     try {
       projectId = (await first.client.createProject({ workspaces: [dir], title: "EngineClose" }))
         .project.id;
@@ -291,6 +300,7 @@ test("normal Engine close cancels background tasks and tells their Worker and Ro
       await first.close();
     }
 
+    assert.equal(firstEngineSawCancel, 0);
     assert.ok(
       !isProcessAlive(workerPid),
       `worker OS process ${workerPid} exited during Engine close`,

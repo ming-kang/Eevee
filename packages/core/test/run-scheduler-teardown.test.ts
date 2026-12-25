@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { LiveDoc, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { TaskManager } from "@eevee/agent";
 import { WorkerRunDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -71,9 +70,7 @@ test("force-closed running Worker with background tasks clears stopping and run 
 });
 
 test("durable cleanup lives on Root and finishes after Engine restart without a second close", async (t) => {
-  const taskManager = new TaskManager();
   const f = await openTestProject({
-    project: { taskManager },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
@@ -94,7 +91,6 @@ test("durable cleanup lives on Root and finishes after Engine restart without a 
   });
   t.after(async () => {
     await f.close();
-    await taskManager.close(0);
   });
   const a = await startTicket(f.project, { title: "Restart", prompt: "Start svc for restart." });
   const convId = workerConversationId(a.workerId);
@@ -111,7 +107,6 @@ test("durable cleanup lives on Root and finishes after Engine restart without a 
     const state = await reopened.harness.snapshot(WorkerRunDoc, convId, BACKGROUND_CONTEXT);
     return state?.stopping === undefined && (await reopened.tickets.get(a.id)).activeTasks === 0;
   }, "resumed durable cleanup cleared stopping after restart");
-  await waitFor(() => taskManager.activeCount() === 0, "background task processes stopped");
   const settledCleanup = cleanups[0]
     ? await reopened.harness.getTask(cleanups[0].record.id, BACKGROUND_CONTEXT)
     : undefined;

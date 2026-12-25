@@ -104,6 +104,10 @@ export class RunScheduler extends DocumentPass {
 
     for (const item of items) {
       if (this.pass.closed) return;
+      if (item.conversationId === ROOT_CONVERSATION_ID) {
+        await this.#deliverRootItem(item);
+        continue;
+      }
       const owner = ownerByConv.get(item.conversationId);
       if (!owner || owner.worker.closedAt !== undefined) {
         await this.#removeWakeItem(item);
@@ -122,6 +126,33 @@ export class RunScheduler extends DocumentPass {
             candidate.requestId === item.requestId &&
             candidate.conversationId === item.conversationId
           ),
+      );
+    }, this.context);
+  }
+
+  async #deliverRootItem(item: WorkerWakeCandidate): Promise<void> {
+    if (this.pass.closed) return;
+    const conversation = await this.harness.conversation(ROOT_CONVERSATION_ID, this.context);
+    if (conversation === undefined) {
+      await this.#removeWakeItem(item);
+      return;
+    }
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(WorkerWakeQueueDoc);
+      const index = doc.items.findIndex(
+        (candidate) =>
+          candidate.requestId === item.requestId &&
+          candidate.conversationId === item.conversationId,
+      );
+      if (index === -1) return;
+      doc.items.splice(index, 1);
+      await conversation.admit(
+        tx,
+        steerInputDraft({
+          content: item.content,
+          requestId: item.requestId,
+          ...(item.entry === undefined ? {} : { entry: item.entry }),
+        }),
       );
     }, this.context);
   }

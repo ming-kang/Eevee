@@ -333,6 +333,8 @@ export async function openTestProject(options: OpenTestProjectOptions = {}) {
     dir,
     faux,
     config,
+    storage,
+    models,
     open,
     get project() {
       return project;

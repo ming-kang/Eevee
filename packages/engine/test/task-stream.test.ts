@@ -1,19 +1,17 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { CommitObserver, ConversationId, DocumentId, Seq } from "@earendil-works/pi-durable";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import {
   type BackgroundTaskRecord,
-  observeConversationTask,
-  type RunningCommand,
-  sliceRetainedOutput,
+  notifyTaskOutput,
+  type OutputReadOptions,
+  type OutputSlice,
+  openTaskStream,
+  readOutputFileSlice,
   TASK_READ_MAX_BYTES,
-  TASK_RECORD_DOC_KIND,
-  TaskManager,
 } from "@eevee/agent";
-import type { OutputReadOptions, ProjectHandle } from "@eevee/core";
 import { BackgroundTaskId, TicketId, WorkerId } from "@eevee/protocol";
 import { createEeveeClient, type TaskOwner, type TaskStreamEvent } from "@eevee/protocol/client";
 import type { Engine } from "../src/engine.ts";
@@ -30,349 +28,228 @@ const TICKET_OWNER: TaskOwner = {
 
 function createStreamFixture(options: {
   readonly task: BackgroundTaskRecord;
-  readonly taskManager: TaskManager;
   readonly conversationId: ConversationId;
   readonly readOutput: (
+    record: BackgroundTaskRecord,
     opts?: OutputReadOptions,
-  ) => ReturnType<ProjectHandle["backgroundTasks"]["read"]>;
+  ) => Promise<OutputSlice>;
 }) {
   let currentTask = options.task;
-  let nextSeq = 1;
-  const commitObservers = new Set<CommitObserver>();
-  const harness = {
-    snapshot: async () => currentTask,
-    observeCommits: (observer: CommitObserver) => {
-      commitObservers.add(observer);
-      return {
-        detach: () => {
-          commitObservers.delete(observer);
-        },
-      };
-    },
-  };
+  const observers = new Set<(record?: BackgroundTaskRecord) => void>();
 
   const subscribeStream = (streamOpts?: OutputReadOptions) =>
-    options.taskManager.openStream({
+    openTaskStream({
       conversationId: options.conversationId,
       record: currentTask,
       options: streamOpts,
       readTask: async () => currentTask,
-      observeTask: (listener) =>
-        observeConversationTask(harness, options.conversationId, currentTask.id, listener),
-      readOutput: async (_rec, readOpts) => (await options.readOutput(readOpts)).output,
+      observeTask: (listener) => {
+        observers.add(listener);
+        return () => {
+          observers.delete(listener);
+        };
+      },
+      readOutput: (record, readOpts) => options.readOutput(record, readOpts),
     });
 
   const emitTask = (nextTask: BackgroundTaskRecord) => {
     currentTask = nextTask;
-    const seq = nextSeq++ as Seq;
-    for (const observer of [...commitObservers]) {
-      observer.advance(
-        {
-          seq,
-          changes: [
-            {
-              type: "document",
-              kind: "change",
-              conversationId: options.conversationId,
-              version: 1,
-              ops: [],
-              record: {
-                id: 1 as DocumentId,
-                kind: TASK_RECORD_DOC_KIND,
-                key: nextTask.id,
-                createdAt: 1 as Seq,
-                scope: { kind: "conversation", conversationId: options.conversationId },
-                history: "latest",
-                fork: "initial",
-              },
-              value: { ...nextTask },
-            },
-          ],
-        },
-        BACKGROUND_CONTEXT,
-      );
-    }
+    for (const listener of [...observers]) listener(nextTask);
   };
 
   return { subscribeStream, emitTask };
 }
 
-test("subscribeTaskStream reports onEnd('failed', message) when terminal drain throws", async () => {
-  const manager = new TaskManager();
-  const convId = 1 as ConversationId;
-  const runningTask: BackgroundTaskRecord = {
-    id: TASK_ID,
-    command: "echo hi",
-    status: "running",
-    startedAt: 1,
-  };
-  let outputText = "hello\n";
-  const listeners = new Set<(chunk: string) => void>();
-  const running: RunningCommand = {
-    shell: "bash",
-    command: "echo hi",
-    rewrittenNul: false,
-    settled: false,
-    ready: Promise.resolve(),
-    killed: false,
-    done: new Promise(() => {}),
-    output: () => ({
-      text: outputText,
-      totalBytes: Buffer.byteLength(outputText, "utf8"),
-      droppedBytes: 0,
-    }),
-    outputBytes: () => {
-      const bytes = Buffer.from(outputText, "utf8");
-      return { bytes, totalBytes: bytes.length, droppedBytes: 0 };
-    },
-    onOutput: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    kill: () => {},
-    detachCancel: () => {},
-  };
-  manager.attach(convId, TASK_ID, running);
-
-  let readCalls = 0;
-  const { subscribeStream, emitTask } = createStreamFixture({
-    task: runningTask,
-    taskManager: manager,
-    conversationId: convId,
-    readOutput: async () => {
-      readCalls += 1;
-      throw new Error("simulated terminal drain failure");
-    },
-  });
-
-  const stream = await subscribeStream();
-  assert.equal(stream.terminal, false);
-
-  const ended = new Promise<{ reason: string; message?: string }>((resolve) => {
-    stream.start({
-      onChunk: () => {},
-      onStatus: () => {},
-      onEnd: (reason, message) => resolve({ reason, message }),
+test("openTaskStream reports onEnd('failed', message) when terminal drain throws", async () => {
+  await withTempDir(async (dir) => {
+    const logPath = join(dir, "live.log");
+    await writeFile(logPath, "hello\n");
+    const convId = 1 as ConversationId;
+    const runningTask: BackgroundTaskRecord = {
+      id: TASK_ID,
+      command: "echo hi",
+      status: "running",
+      startedAt: 1,
+      logPath,
+    };
+    let terminalReads = 0;
+    const { subscribeStream, emitTask } = createStreamFixture({
+      task: runningTask,
+      conversationId: convId,
+      readOutput: async (record, opts) => {
+        if (record.status === "completed") {
+          terminalReads += 1;
+          throw new Error("simulated terminal drain failure");
+        }
+        return readOutputFileSlice(logPath, opts);
+      },
     });
+
+    const stream = await subscribeStream();
+    assert.equal(stream.terminal, false);
+    const ended = new Promise<{ reason: string; message?: string }>((resolve) => {
+      stream.start({
+        onChunk: () => {},
+        onStatus: () => {},
+        onEnd: (reason, message) => resolve({ reason, message }),
+      });
+    });
+    emitTask({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
+    const result = await ended;
+    assert.equal(result.reason, "failed");
+    assert.equal(result.message, "simulated terminal drain failure");
+    assert.ok(terminalReads >= 1);
   });
-
-  emitTask({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
-  const result = await ended;
-  assert.equal(result.reason, "failed");
-  assert.equal(result.message, "simulated terminal drain failure");
-  assert.equal(readCalls, 1);
-
-  outputText += "ignored";
-  for (const listener of listeners) listener("ignored");
-  assert.equal(listeners.size, 0);
-  manager.killAll();
 });
 
 test("the task stream forwards end reason='failed' and message to the client", async () => {
-  const manager = new TaskManager();
-  const convId = 2 as ConversationId;
-  const runningTask: BackgroundTaskRecord = {
-    id: TASK_ID,
-    command: "echo live",
-    status: "running",
-    startedAt: 1,
-  };
-  const running: RunningCommand = {
-    shell: "bash",
-    command: "echo live",
-    rewrittenNul: false,
-    settled: false,
-    ready: Promise.resolve(),
-    killed: false,
-    done: new Promise(() => {}),
-    output: () => ({ text: "initial\n", totalBytes: 8, droppedBytes: 0 }),
-    outputBytes: () => ({
-      bytes: Buffer.from("initial\n", "utf8"),
-      totalBytes: 8,
-      droppedBytes: 0,
-    }),
-    onOutput: () => () => {},
-    kill: () => {},
-    detachCancel: () => {},
-  };
-  manager.attach(convId, TASK_ID, running);
-
-  const { subscribeStream, emitTask } = createStreamFixture({
-    task: runningTask,
-    taskManager: manager,
-    conversationId: convId,
-    readOutput: async () => {
-      throw new Error("disk log vanished");
-    },
-  });
-
-  const stubEngine = {
-    acquireProject: async () => ({
-      handle: {
-        backgroundTasks: {
-          subscribeStream: (
-            _owner: TaskOwner,
-            _taskId: BackgroundTaskId,
-            opts?: OutputReadOptions,
-          ) => subscribeStream(opts),
-        },
-      },
-      release: () => {},
-    }),
-  } as unknown as Engine;
-
-  const server = await startEngineHttpServer(stubEngine, {
-    port: 0,
-    webDistDir: false,
-  });
-  try {
-    const client = createEeveeClient({ baseUrl: server.url });
-    const events: TaskStreamEvent[] = [];
-    const loop = (async () => {
-      for await (const evt of client.streamTask(TEST_PROJECT_ID, TICKET_OWNER, TASK_ID)) {
-        events.push(evt);
-        if (evt.type === "snapshot") {
-          emitTask({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
-        }
-      }
-    })();
-    await loop;
-    assert.deepEqual(
-      events.map((e) => e.type),
-      ["snapshot", "end"],
-    );
-    const end = events[1];
-    assert.equal(end?.type, "end");
-    if (end?.type === "end") {
-      assert.equal(end.reason, "failed");
-      assert.equal(end.message, "disk log vanished");
-    }
-  } finally {
-    await server.close();
-    manager.killAll();
-  }
-});
-
-test("subscribeTaskStream with head mode catches up [endByte, live.totalBytes) in bounded slices before live chunks", async () => {
-  const manager = new TaskManager();
-  const convId = 3 as ConversationId;
-  const runningTask: BackgroundTaskRecord = {
-    id: TASK_ID,
-    command: "emit-many",
-    status: "running",
-    startedAt: 1,
-  };
-
-  const headBytes = "H".repeat(255);
-  const emoji = "🦀";
-  const middleBytes = "M".repeat(TASK_READ_MAX_BYTES + 123);
-  const initialTotalText = `${headBytes}${emoji}${middleBytes}`;
-  let currentText = initialTotalText;
-  const listeners = new Set<(chunk: string) => void>();
-
-  const running: RunningCommand = {
-    shell: "bash",
-    command: "emit-many",
-    rewrittenNul: false,
-    settled: false,
-    ready: Promise.resolve(),
-    killed: false,
-    done: new Promise(() => {}),
-    output: () => ({
-      text: currentText,
-      totalBytes: Buffer.byteLength(currentText, "utf8"),
-      droppedBytes: 0,
-    }),
-    outputBytes: () => {
-      const bytes = Buffer.from(currentText, "utf8");
-      return { bytes, totalBytes: bytes.length, droppedBytes: 0 };
-    },
-    onOutput: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    kill: () => {},
-    detachCancel: () => {},
-  };
-  manager.attach(convId, TASK_ID, running);
-
-  const { subscribeStream, emitTask } = createStreamFixture({
-    task: runningTask,
-    taskManager: manager,
-    conversationId: convId,
-    readOutput: async (opts) => ({
-      task: { ...runningTask, status: "completed", exitCode: 0, endedAt: 2 },
-      output: sliceRetainedOutput(
-        Buffer.from(currentText, "utf8"),
-        0,
-        Buffer.byteLength(currentText, "utf8"),
-        opts,
-      ),
-    }),
-  });
-
-  const stream = await subscribeStream({
-    mode: "head",
-    bytes: 256,
-  });
-
-  const bufferedLiveChunk = "LIVE_BUFFERED_1\n";
-  currentText += bufferedLiveChunk;
-  for (const listener of listeners) listener(bufferedLiveChunk);
-
-  const chunks: { text: string; fromByte: number; endByte: number; totalBytes: number }[] = [];
-  const statuses: string[] = [];
-  const ended = new Promise<string>((resolve) => {
-    stream.start({
-      onChunk: (chunk) => chunks.push(chunk),
-      onStatus: (task) => statuses.push(task.status),
-      onEnd: (reason) => resolve(reason),
-    });
-  });
-
-  const activeLiveChunk = "LIVE_AFTER_START\n";
-  currentText += activeLiveChunk;
-  for (const listener of listeners) listener(activeLiveChunk);
-
-  emitTask({ ...runningTask, status: "queued" });
-  emitTask({ ...runningTask, status: "stopping" });
-  const terminalTailChunk = "TERMINAL_TAIL\n";
-  currentText += terminalTailChunk;
-  emitTask({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
-
-  assert.equal(await ended, "completed");
-  assert.deepEqual(statuses, ["stopping", "completed"]);
-
-  assert.equal(stream.snapshot.output.fromByte, 0);
-  assert.equal(stream.snapshot.output.endByte, 255);
-  assert.equal(stream.snapshot.output.text, headBytes);
-
-  let expectedByte = stream.snapshot.output.endByte;
-  let combined = stream.snapshot.output.text;
-  assert.ok(chunks.length >= 4);
-  for (const chunk of chunks) {
-    assert.equal(chunk.fromByte, expectedByte);
-    assert.equal(chunk.endByte, chunk.fromByte + Buffer.byteLength(chunk.text, "utf8"));
-    assert.ok(chunk.endByte - chunk.fromByte <= TASK_READ_MAX_BYTES);
-    expectedByte = chunk.endByte;
-    combined += chunk.text;
-  }
-  assert.equal(combined, currentText);
-  assert.equal(expectedByte, Buffer.byteLength(currentText, "utf8"));
-  manager.killAll();
-});
-
-test("subscribeTaskStream with head mode catches up pre-retained disk bytes when droppedBytes > 0", async () => {
   await withTempDir(async (dir) => {
-    const manager = new TaskManager();
-    const convId = 4 as ConversationId;
+    const logPath = join(dir, "live.log");
+    await writeFile(logPath, "initial\n");
+    const convId = 2 as ConversationId;
+    const runningTask: BackgroundTaskRecord = {
+      id: TASK_ID,
+      command: "echo live",
+      status: "running",
+      startedAt: 1,
+      logPath,
+    };
+    const { subscribeStream, emitTask } = createStreamFixture({
+      task: runningTask,
+      conversationId: convId,
+      readOutput: async (record, opts) => {
+        if (record.status === "completed") throw new Error("disk log vanished");
+        return readOutputFileSlice(logPath, opts);
+      },
+    });
+
+    const stubEngine = {
+      acquireProject: async () => ({
+        handle: {
+          backgroundTasks: {
+            subscribeStream: (
+              _owner: TaskOwner,
+              _taskId: BackgroundTaskId,
+              opts?: OutputReadOptions,
+            ) => subscribeStream(opts),
+          },
+        },
+        release: () => {},
+      }),
+    } as unknown as Engine;
+
+    const server = await startEngineHttpServer(stubEngine, {
+      port: 0,
+      webDistDir: false,
+    });
+    try {
+      const client = createEeveeClient({ baseUrl: server.url });
+      const events: TaskStreamEvent[] = [];
+      const loop = (async () => {
+        for await (const evt of client.streamTask(TEST_PROJECT_ID, TICKET_OWNER, TASK_ID)) {
+          events.push(evt);
+          if (evt.type === "snapshot") {
+            await rm(logPath, { force: true });
+            emitTask({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
+          }
+        }
+      })();
+      await loop;
+      assert.deepEqual(
+        events.map((e) => e.type),
+        ["snapshot", "end"],
+      );
+      const end = events[1];
+      assert.equal(end?.type, "end");
+      if (end?.type === "end") {
+        assert.equal(end.reason, "failed");
+        assert.equal(end.message, "disk log vanished");
+      }
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+test("openTaskStream with head mode catches up live disk bytes in bounded contiguous slices", async () => {
+  await withTempDir(async (dir) => {
+    const logPath = join(dir, "stream.log");
+    const convId = 3 as ConversationId;
+    const headBytes = "H".repeat(255);
+    const emoji = "🦀";
+    const middleBytes = "M".repeat(TASK_READ_MAX_BYTES + 123);
+    let currentText = `${headBytes}${emoji}${middleBytes}`;
+    await writeFile(logPath, currentText, "utf8");
+    const runningTask: BackgroundTaskRecord = {
+      id: TASK_ID,
+      command: "emit-many",
+      status: "running",
+      startedAt: 1,
+      logPath,
+    };
+    const { subscribeStream, emitTask } = createStreamFixture({
+      task: runningTask,
+      conversationId: convId,
+      readOutput: async (_record, opts) => readOutputFileSlice(logPath, opts),
+    });
+
+    const stream = await subscribeStream({ mode: "head", bytes: 256 });
+    assert.equal(stream.snapshot.output.fromByte, 0);
+    assert.equal(stream.snapshot.output.endByte, 255);
+    assert.equal(stream.snapshot.output.text, headBytes);
+
+    const bufferedLiveChunk = "LIVE_BUFFERED_1\n";
+    currentText += bufferedLiveChunk;
+    await writeFile(logPath, currentText, "utf8");
+
+    const chunks: { text: string; fromByte: number; endByte: number; totalBytes: number }[] = [];
+    const statuses: string[] = [];
+    const ended = new Promise<string>((resolve) => {
+      stream.start({
+        onChunk: (chunk) => chunks.push(chunk),
+        onStatus: (task) => statuses.push(task.status),
+        onEnd: (reason) => resolve(reason),
+      });
+    });
+
+    const activeLiveChunk = "LIVE_AFTER_START\n";
+    currentText += activeLiveChunk;
+    await writeFile(logPath, currentText, "utf8");
+    notifyTaskOutput(1);
+
+    emitTask({ ...runningTask, status: "queued" });
+    emitTask({ ...runningTask, status: "stopping" });
+    const terminalTailChunk = "TERMINAL_TAIL\n";
+    currentText += terminalTailChunk;
+    await writeFile(logPath, currentText, "utf8");
+    emitTask({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
+
+    assert.equal(await ended, "completed");
+    assert.deepEqual(statuses, ["stopping", "completed"]);
+
+    let expectedByte = stream.snapshot.output.endByte;
+    let combined = stream.snapshot.output.text;
+    assert.ok(chunks.length >= 2);
+    for (const chunk of chunks) {
+      assert.equal(chunk.fromByte, expectedByte);
+      assert.equal(chunk.endByte, chunk.fromByte + Buffer.byteLength(chunk.text, "utf8"));
+      assert.ok(chunk.endByte - chunk.fromByte <= TASK_READ_MAX_BYTES);
+      expectedByte = chunk.endByte;
+      combined += chunk.text;
+    }
+    assert.equal(combined, currentText);
+    assert.equal(expectedByte, Buffer.byteLength(currentText, "utf8"));
+  });
+});
+
+test("openTaskStream with head mode catches up disk bytes written after subscription", async () => {
+  await withTempDir(async (dir) => {
     const logPath = join(dir, "task.log");
+    const convId = 4 as ConversationId;
     const preRetained = `${"A".repeat(400)}pre-retained\n`;
     const retained = "retained-live\n";
-    const diskText = `${preRetained}${retained}`;
-    await writeFile(logPath, diskText, "utf8");
-
-    const droppedBytes = Buffer.byteLength(preRetained, "utf8");
+    let currentFullText = `${preRetained}${retained}`;
+    await writeFile(logPath, currentFullText, "utf8");
     const runningTask: BackgroundTaskRecord = {
       id: TASK_ID,
       command: "stream-big",
@@ -380,59 +257,14 @@ test("subscribeTaskStream with head mode catches up pre-retained disk bytes when
       startedAt: 1,
       logPath,
     };
-
-    let currentFullText = diskText;
-    let currentRetained = retained;
-    const listeners = new Set<(chunk: string) => void>();
-    const running: RunningCommand = {
-      shell: "bash",
-      command: "stream-big",
-      rewrittenNul: false,
-      settled: false,
-      ready: Promise.resolve(),
-      killed: false,
-      done: new Promise(() => {}),
-      output: () => ({
-        text: currentRetained,
-        totalBytes: Buffer.byteLength(currentFullText, "utf8"),
-        droppedBytes,
-      }),
-      outputBytes: () => ({
-        bytes: Buffer.from(currentRetained, "utf8"),
-        totalBytes: Buffer.byteLength(currentFullText, "utf8"),
-        droppedBytes,
-      }),
-      onOutput: (listener) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-      kill: () => {},
-      detachCancel: () => {},
-    };
-    manager.attach(convId, TASK_ID, running);
-
     const { subscribeStream, emitTask } = createStreamFixture({
       task: runningTask,
-      taskManager: manager,
       conversationId: convId,
-      readOutput: async (opts) => ({
-        task: runningTask,
-        output: await manager.readOutput(convId, TASK_ID, runningTask, opts),
-      }),
+      readOutput: async (_record, opts) => readOutputFileSlice(logPath, opts),
     });
-
-    const stream = await subscribeStream({
-      mode: "head",
-      bytes: 256,
-    });
+    const stream = await subscribeStream({ mode: "head", bytes: 256 });
     assert.equal(stream.snapshot.output.fromByte, 0);
     assert.equal(stream.snapshot.output.endByte, 256);
-
-    const liveChunk = "after-sub-live\n";
-    currentFullText += liveChunk;
-    currentRetained += liveChunk;
-    await writeFile(logPath, currentFullText, "utf8");
-    for (const listener of listeners) listener(liveChunk);
 
     const chunks: { text: string; fromByte: number; endByte: number }[] = [];
     const ended = new Promise<string>((resolve) => {
@@ -442,7 +274,10 @@ test("subscribeTaskStream with head mode catches up pre-retained disk bytes when
         onEnd: (reason) => resolve(reason),
       });
     });
-
+    const liveChunk = "after-sub-live\n";
+    currentFullText += liveChunk;
+    await writeFile(logPath, currentFullText, "utf8");
+    notifyTaskOutput(1);
     await waitFor(() => chunks.some((c) => c.text.includes("after-sub-live")), "catch-up + live");
     emitTask({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
     assert.equal(await ended, "completed");
@@ -456,6 +291,5 @@ test("subscribeTaskStream with head mode catches up pre-retained disk bytes when
       combined += chunk.text;
     }
     assert.equal(combined, currentFullText);
-    manager.killAll();
   });
 });

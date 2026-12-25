@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
 import {
   type CommitObservation,
@@ -12,18 +13,22 @@ import {
   type Storage,
 } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { createManagedExecutionEnv, TaskManager } from "@eevee/agent";
-import { readableMarkdown } from "@eevee/genui";
 import {
-  type Actor,
-  type ProjectId,
-  type ProjectState,
-  type SendRouterMessageResponse,
-  type TicketId,
-  type TicketTextEditRequest,
-  ticketTitle,
-  type WorkerId,
-  type WorkerTarget,
+  abortActiveBackgroundTasks,
+  BACKGROUND_SHELL_TASK_NAME,
+  createManagedExecutionEnv,
+} from "@eevee/agent";
+import { readableMarkdown } from "@eevee/genui";
+import type {
+  Actor,
+  BackgroundTaskId,
+  ProjectId,
+  ProjectState,
+  SendRouterMessageResponse,
+  TicketId,
+  TicketTextEditRequest,
+  WorkerId,
+  WorkerTarget,
 } from "@eevee/protocol";
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
 import { RouterSubmissionsDoc, WorkerWakeQueueDoc } from "./docs.ts";
@@ -46,8 +51,6 @@ import {
   type RouterSendOptions,
   replayRouterMessage,
 } from "./submissions.ts";
-import { deliverTaskCompletionInTx } from "./task-events.ts";
-import { stopHeldTasks } from "./task-ops.ts";
 import { sendTicket } from "./ticket-dispatch.ts";
 import { TicketMentionIndexSync } from "./ticket-mentions.ts";
 import {
@@ -58,7 +61,7 @@ import {
   editTicket,
   openTicket,
 } from "./ticket-ops.ts";
-import { readStoredTicket, ticketForConversation } from "./ticket-store.ts";
+import { readStoredTicket } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { projectUsage, ticketUsage } from "./usage.ts";
 import { createWorkerCleanupTask, type WorkerCleanupTask } from "./worker-cleanup.ts";
@@ -66,7 +69,6 @@ import { WorkerLauncher } from "./worker-launcher.ts";
 import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
 
 export class ProjectRuntime {
-  readonly tasks: TaskManager;
   readonly projectId: ProjectId;
   readonly workerCleanupTask: WorkerCleanupTask;
   readonly historyIndex?: RouterHistoryAccess;
@@ -75,7 +77,7 @@ export class ProjectRuntime {
   readonly #livingContext: Context;
   readonly #registry: Registry;
   readonly #launcher: WorkerLauncher;
-  readonly #ownsTaskManager: boolean;
+  readonly #taskLogPath: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
   readonly #environments = new Map<string, NodeExecutionEnv>();
 
   #applied: { config: ProjectConfig; generation: number } | undefined;
@@ -122,10 +124,10 @@ export class ProjectRuntime {
         : { settingsCompaction: deps.settings.compaction }),
       ...(deps.assertReady === undefined ? {} : { assertReady: deps.assertReady }),
     });
-    this.#ownsTaskManager = deps.taskManager === undefined;
-    this.tasks =
-      deps.taskManager ??
-      new TaskManager(deps.taskLogPath === undefined ? {} : { logPath: deps.taskLogPath });
+    this.#taskLogPath =
+      deps.taskLogPath ??
+      ((conversationId, taskId) =>
+        join(tmpdir(), "eevee-tasks", deps.projectId, `${conversationId}-${taskId}.log`));
     this.workerCleanupTask = createWorkerCleanupTask({
       abortSubmission: (conversationId, id) =>
         this.#requireHarness().abortSubmission(id, BACKGROUND_CONTEXT, conversationId),
@@ -149,7 +151,8 @@ export class ProjectRuntime {
         work: this.work,
         contextDirs: this.#deps.contextDirs,
         extensions: this.#deps.extensions,
-        taskManager: this.tasks,
+        taskLogPath: this.#taskLogPath,
+        ...(this.#deps.tasks === undefined ? {} : { tasks: this.#deps.tasks }),
         checkpoint: createCompactionCheckpoint(
           storage.findLatestHeadMarker.bind(storage),
           this.historyIndex,
@@ -199,11 +202,6 @@ export class ProjectRuntime {
       await verifyProjectSession(harness, this.projectId, session);
       await this.#deps.onSessionVerified?.();
       this.#operations = observeProjectOperations(harness);
-      this.tasks.setCompletionHook(deliverTaskCompletionInTx);
-      if (this.#ownsTaskManager)
-        this.tasks.setConversationLabeler((conversationId) =>
-          this.#labelConversation(harness, conversationId),
-        );
 
       const generation = this.#desiredGeneration;
       const config = this.#config();
@@ -278,7 +276,6 @@ export class ProjectRuntime {
     if (!harness) return false;
     const context = BACKGROUND_CONTEXT;
     if (harness.wake().active) return true;
-    if (this.tasks.hasPendingWork()) return true;
     if (this.#events?.active || this.#files?.active || this.busy) return true;
     const [queue, inspection] = await Promise.all([
       harness.snapshot(WorkerWakeQueueDoc, context),
@@ -288,7 +285,12 @@ export class ProjectRuntime {
       (queue?.items.length ?? 0) > 0 ||
       inspection.submissions.length > 0 ||
       inspection.tasks.some(
-        (task) => task.state.kind === "running" || task.state.kind === "pending",
+        (task) =>
+          task.state.kind === "running" ||
+          task.state.kind === "pending" ||
+          (task.record.kind === BACKGROUND_SHELL_TASK_NAME &&
+            task.record.background &&
+            task.state.kind !== "blocked"),
       )
     );
   }
@@ -399,20 +401,6 @@ export class ProjectRuntime {
     return conversation;
   }
 
-  async #labelConversation(
-    harness: Harness,
-    conversationId: ConversationId,
-  ): Promise<string | undefined> {
-    if (conversationId === ROOT_CONVERSATION_ID) return "Router";
-    const owner = await ticketForConversation(harness, conversationId, this.#livingContext).catch(
-      () => undefined,
-    );
-    return (
-      owner &&
-      `Ticket ${owner.ticket.id} "${ticketTitle(owner.ticket.content) || owner.ticket.id}" · Worker ${owner.worker.id} "${owner.worker.title}"`
-    );
-  }
-
   usageReport() {
     return projectUsage(this.#requireHarness(), this.#requireRoot().id, BACKGROUND_CONTEXT);
   }
@@ -494,7 +482,11 @@ export class ProjectRuntime {
     this.#mentions?.close();
     await Promise.all([this.#configPass?.idle(), this.#scheduler?.idle(), this.#mentions?.idle()]);
     const harness = this.#harness;
-    if (harness) await this.#stopHeldTasks(harness);
+    if (harness) {
+      await abortActiveBackgroundTasks(harness, "shutdown", BACKGROUND_CONTEXT).catch(
+        () => undefined,
+      );
+    }
     this.#living.abort();
     await this.#events?.close();
     await this.#files?.idle();
@@ -504,27 +496,11 @@ export class ProjectRuntime {
       this.#routerIndex?.close();
       this.#operations?.detach();
       this.#unbindMcp?.();
-      if (this.#ownsTaskManager) await this.tasks.close().catch(() => undefined);
       await Promise.all(
         [...this.#environments.values()].map((environment) =>
           environment.cleanup(BACKGROUND_CONTEXT).catch(() => undefined),
         ),
       );
-    }
-  }
-
-  async #stopHeldTasks(harness: Harness): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        stopHeldTasks(harness, this.tasks, BACKGROUND_CONTEXT),
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, 6_000);
-          timer.unref?.();
-        }),
-      ]);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
     }
   }
 }

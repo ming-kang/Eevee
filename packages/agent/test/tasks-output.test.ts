@@ -7,11 +7,11 @@ import { BackgroundTaskId } from "@eevee/protocol";
 import {
   type BackgroundTaskRecord,
   describeTaskOutcome,
-  needsDiskFallback,
+  notifyTaskOutput,
   type OutputReadOptions,
+  openTaskStream,
   readOutputFileSlice,
-  sliceRetainedOutput,
-  TaskManager,
+  sliceOutputBytes,
   taskStatusPhase,
   utf8TailBytes,
 } from "../src/extensions/tasks/index.ts";
@@ -21,7 +21,7 @@ import {
   TASK_READ_MAX_BYTES,
   TASK_READ_MIN_BYTES,
 } from "../src/extensions/tasks/output.ts";
-import { commandWithText, makeRunningCommand, withTempDir } from "./harness.ts";
+import { waitFor, withTempDir } from "./harness.ts";
 
 test("describeTaskOutcome names every status with its exit detail", () => {
   const base = { id: BackgroundTaskId.from(1), command: "cmd", startedAt: 1 };
@@ -50,7 +50,7 @@ test("describeTaskOutcome names every status with its exit detail", () => {
 
 function sliceOutputText(text: string, options?: OutputReadOptions) {
   const bytes = Buffer.from(text);
-  return sliceRetainedOutput(bytes, 0, bytes.length, options);
+  return sliceOutputBytes(bytes, 0, bytes.length, options);
 }
 
 test("retained output clamps byte windows and resumes at the previous end cursor", () => {
@@ -210,16 +210,11 @@ test("filter clamps output to clampReadBytes in head and tail modes while report
   assert.equal(tail.totalMatchedLines, 40);
   assert.ok(Buffer.byteLength(tail.text, "utf8") <= 256);
   assert.ok(tail.text.includes("40: match-40-"));
-  const retained = sliceRetainedOutput(
-    Buffer.from(many, "utf8"),
-    100,
-    100 + Buffer.byteLength(many),
-    {
-      filter: "match-",
-      mode: "tail",
-      bytes: 256,
-    },
-  );
+  const retained = sliceOutputBytes(Buffer.from(many, "utf8"), 100, 100 + Buffer.byteLength(many), {
+    filter: "match-",
+    mode: "tail",
+    bytes: 256,
+  });
   assert.equal(retained.totalMatchedLines, 40);
   assert.ok(retained.text.includes("40: match-40-"));
 });
@@ -256,17 +251,7 @@ test("readOutputFileSlice caps filtered scan at maxFilterScanBytes and sets scan
   });
 });
 
-test("needsDiskFallback, utf8TailBytes, and taskStatusPhase behave consistently", () => {
-  const cases: Array<[Parameters<typeof needsDiskFallback>, boolean]> = [
-    [[0, 1000, { mode: "head" }], false],
-    [[500, 1000, { mode: "head" }], true],
-    [[500, 1000, { mode: "head", sinceBytes: 500 }], false],
-    [[500, 1000, { mode: "tail", bytes: 256 }], false],
-    [[500, 1000, { mode: "tail", bytes: 800 }], true],
-    [[500, 1000, { filter: "err" }], true],
-    [[500, 1000, { mode: "tail", endByte: 400 }], true],
-  ];
-  for (const [args, expected] of cases) assert.equal(needsDiskFallback(...args), expected);
+test("utf8TailBytes and taskStatusPhase behave consistently", () => {
   const tail = utf8TailBytes(Buffer.from("abc🦀xyz", "utf8"), 5);
   assert.equal(tail.text, "xyz");
   assert.equal(tail.fromByte, 7);
@@ -276,7 +261,7 @@ test("needsDiskFallback, utf8TailBytes, and taskStatusPhase behave consistently"
   assert.equal(taskStatusPhase("completed"), taskStatusPhase("failed"));
 });
 
-test("a finished task streams its saved output without subscribing to updates", async () => {
+test("openTaskStream materializes a finished task from its saved log without subscribing", async () => {
   await withTempDir(async (dir) => {
     const logPath = join(dir, "done.log");
     await writeFile(logPath, "done\n");
@@ -287,7 +272,7 @@ test("a finished task streams its saved output without subscribing to updates", 
       startedAt: 1,
       logPath,
     };
-    const stream = await new TaskManager().openStream({
+    const stream = await openTaskStream({
       conversationId: 1 as ConversationId,
       record,
       readTask: async () => record,
@@ -298,107 +283,105 @@ test("a finished task streams its saved output without subscribing to updates", 
   });
 });
 
-test("TaskManager.openStream on a queued task attaches live output seamlessly via onTaskStarted", async () => {
-  const manager = new TaskManager({ maxActivePerConversation: 1, maxActiveTotal: 1 });
-  const convId = 9 as ConversationId;
-  let finishBlocker!: () => void;
-  let blockerSettled = false;
-  const blocker = makeRunningCommand({
-    command: "blocker",
-    get settled() {
-      return blockerSettled;
-    },
-    done: new Promise((resolve) => {
-      finishBlocker = () => {
-        blockerSettled = true;
-        resolve({ kind: "exit", exitCode: 0 });
-      };
-    }),
-  });
-  manager.attach(convId, BackgroundTaskId.from(1), blocker);
-
-  const listeners = new Set<(chunk: string) => void>();
-  let promotedSettled = false;
-  let promotedLastOutputAt: number | undefined;
-  let finishPromoted!: () => void;
-  const promoted = commandWithText("", {
-    command: "promoted",
-    get settled() {
-      return promotedSettled;
-    },
-    get lastOutputAt() {
-      return promotedLastOutputAt;
-    },
-    done: new Promise((resolve) => {
-      finishPromoted = () => {
-        promotedSettled = true;
-        resolve({ kind: "exit", exitCode: 0 });
-      };
-    }),
-    onOutput: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  });
-  const queuedPromise = manager.enqueueQueued(
-    convId,
-    BackgroundTaskId.from(2),
-    () => promoted.running,
-  );
-
-  let currentTask: BackgroundTaskRecord = {
-    id: BackgroundTaskId.from(2),
-    command: "promoted",
-    status: "queued",
-    startedAt: 1,
-  };
-  let taskListener: ((record?: BackgroundTaskRecord) => void) | undefined;
-  const stream = await manager.openStream({
-    conversationId: convId,
-    record: currentTask,
-    readTask: async () => currentTask,
-    observeTask: (listener) => {
-      taskListener = listener;
-      return () => {
-        taskListener = undefined;
-      };
-    },
-  });
-  assert.equal(stream.terminal, false);
-  assert.equal(stream.snapshot.task.status, "queued");
-  assert.equal(stream.snapshot.output.totalBytes, 0);
-
-  const chunks: string[] = [];
-  const statuses: BackgroundTaskRecord[] = [];
-  const ended = new Promise<string>((resolve) => {
-    stream.start({
-      onChunk: (chunk) => chunks.push(chunk.text),
-      onStatus: (task) => statuses.push(task),
-      onEnd: (reason) => resolve(reason),
+test("openTaskStream pulls new log bytes on notify and drains to terminal completion", async () => {
+  await withTempDir(async (dir) => {
+    const logPath = join(dir, "live.log");
+    await writeFile(logPath, "first\n");
+    let current: BackgroundTaskRecord = {
+      id: BackgroundTaskId.from(2),
+      command: "emit",
+      status: "running",
+      startedAt: 1,
+      logPath,
+    };
+    let observe: ((record?: BackgroundTaskRecord) => void) | undefined;
+    const stream = await openTaskStream({
+      conversationId: 1 as ConversationId,
+      record: current,
+      readTask: async () => current,
+      observeTask: (listener) => {
+        observe = listener;
+        return () => {
+          observe = undefined;
+        };
+      },
     });
+    assert.equal(stream.terminal, false);
+    assert.equal(stream.snapshot.output.text, "first\n");
+    const chunks: { text: string; fromByte: number; endByte: number; totalBytes: number }[] = [];
+    const statuses: string[] = [];
+    const ended = new Promise<string>((resolve) => {
+      stream.start({
+        onChunk: (chunk) => chunks.push(chunk),
+        onStatus: (task) => statuses.push(task.status),
+        onEnd: (reason) => resolve(reason),
+      });
+    });
+    await writeFile(logPath, "first\nsecond\n");
+    notifyTaskOutput(2);
+    await waitFor(() => chunks.some((c) => c.text === "second\n"), "live pull chunk");
+    current = { ...current, status: "stopping" };
+    observe?.(current);
+    await writeFile(logPath, "first\nsecond\nthird\n");
+    notifyTaskOutput(2);
+    await waitFor(() => chunks.some((c) => c.text === "third\n"), "second live pull chunk");
+    current = { ...current, status: "completed", exitCode: 0, endedAt: 3 };
+    observe?.(current);
+    assert.equal(await ended, "completed");
+    assert.deepEqual(statuses, ["stopping", "completed"]);
+    assert.equal(
+      stream.snapshot.output.text + chunks.map((c) => c.text).join(""),
+      "first\nsecond\nthird\n",
+    );
+    let expected = stream.snapshot.output.endByte;
+    for (const chunk of chunks) {
+      assert.equal(chunk.fromByte, expected);
+      assert.equal(chunk.endByte, chunk.fromByte + Buffer.byteLength(chunk.text, "utf8"));
+      expected = chunk.endByte;
+    }
+    stream.close();
   });
+});
 
-  finishBlocker();
-  assert.equal((await queuedPromise).kind, "running");
-  promoted.appendText("hello-after-queue\n");
-  promotedLastOutputAt = 5555;
-  for (const listener of listeners) listener("hello-after-queue\n");
-  currentTask = { ...currentTask, status: "running", startedAt: 2 };
-  taskListener?.(currentTask);
-  finishPromoted();
-  manager.delete(convId, BackgroundTaskId.from(2));
-  currentTask = {
-    ...currentTask,
-    status: "completed",
-    exitCode: 0,
-    endedAt: 3,
-    lastOutputAt: promotedLastOutputAt,
-  };
-  taskListener?.(currentTask);
-  assert.equal(await ended, "completed");
-  assert.deepEqual(chunks, ["hello-after-queue\n"]);
-  assert.equal(statuses[0]?.status, "running");
-  assert.equal(statuses[0]?.lastOutputAt, 5555);
-  assert.equal(statuses[1]?.status, "completed");
-  await manager.close();
+test("openTaskStream reports onEnd('failed', message) when the terminal drain throws", async () => {
+  await withTempDir(async (dir) => {
+    const logPath = join(dir, "vanishing.log");
+    await writeFile(logPath, "hello\n");
+    let current: BackgroundTaskRecord = {
+      id: BackgroundTaskId.from(3),
+      command: "echo hi",
+      status: "running",
+      startedAt: 1,
+      logPath,
+    };
+    let observe: ((record?: BackgroundTaskRecord) => void) | undefined;
+    let reads = 0;
+    const stream = await openTaskStream({
+      conversationId: 1 as ConversationId,
+      record: current,
+      readTask: async () => current,
+      observeTask: (listener) => {
+        observe = listener;
+        return () => {};
+      },
+      readOutput: async (record, opts) => {
+        reads += 1;
+        if (record.status === "completed") throw new Error("simulated terminal drain failure");
+        return readOutputFileSlice(logPath, opts);
+      },
+    });
+    const ended = new Promise<{ reason: string; message?: string }>((resolve) => {
+      stream.start({
+        onChunk: () => {},
+        onStatus: () => {},
+        onEnd: (reason, message) => resolve({ reason, message }),
+      });
+    });
+    current = { ...current, status: "completed", exitCode: 0, endedAt: 2 };
+    observe?.(current);
+    const result = await ended;
+    assert.equal(result.reason, "failed");
+    assert.equal(result.message, "simulated terminal drain failure");
+    assert.equal(reads, 3);
+  });
 });

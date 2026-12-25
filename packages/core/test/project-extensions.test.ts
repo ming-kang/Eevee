@@ -12,7 +12,6 @@ import {
   ToolTask,
 } from "@earendil-works/pi-durable";
 import type { ImageLimits, ImageProcessor, PreparedImage } from "@earendil-works/pi-durable/tools";
-import { TaskManager } from "@eevee/agent";
 import type { ProjectConfig } from "../src/project-config.ts";
 import { installProjectExtensions } from "../src/project-extensions.ts";
 import { fauxResponses, lastNonSystem, messageText, openTestProject } from "./project-fixture.ts";
@@ -71,7 +70,6 @@ test("installProjectExtensions installs fit-images last and fits non-nested tool
     work: {} as Parameters<typeof installProjectExtensions>[0]["work"],
     contextDirs: { globalDir: undefined, userHomeDir: null },
     extensions: [],
-    taskManager: new TaskManager(),
     snapshot: async () => undefined,
     checkpoint: async () => ({ blocks: [] }),
     getHarness: () => {

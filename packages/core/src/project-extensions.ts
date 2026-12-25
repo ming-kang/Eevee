@@ -1,5 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
+  type ConversationId,
   type ConversationRetryPolicy,
   type Extension,
   type Harness,
@@ -18,14 +19,16 @@ import {
   createCodemodeExtension,
   createCodingToolsExtension,
   createTasksExtension,
-  type TaskManager,
+  type TasksExtensionOptions,
 } from "@eevee/agent";
+import type { BackgroundTaskId } from "@eevee/protocol";
 import { CompactionTotalsDoc } from "./docs.ts";
 import { createRouterExtension, type RouterTicketDeps } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
 import type { RouterHistoryAccess } from "./history/records.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
+import { deliverTaskCompletionInTx } from "./task-events.ts";
 import type { WorkerCleanupTask } from "./worker-cleanup.ts";
 
 export function createLazyImageProcessor(): ImageProcessor {
@@ -74,7 +77,8 @@ type ProjectExtensionsOptions = {
   >;
   readonly contextDirs: OpenProjectDeps["contextDirs"];
   readonly extensions: OpenProjectDeps["extensions"];
-  readonly taskManager: TaskManager;
+  readonly taskLogPath?: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
+  readonly tasks?: TasksExtensionOptions;
   readonly snapshot: ContextSnapshot;
   readonly checkpoint: CheckpointProvider;
   readonly getHarness: () => Harness;
@@ -102,9 +106,13 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
     createCodingToolsExtension({ powerShell: true, searchTools: true, images: processor }),
     createCodemodeExtension(),
     createTasksExtension({
-      manager: options.taskManager,
       backgroundAfterMs: () => config().limits.backgroundAfterMs,
       env: () => config().env,
+      powerShell: true,
+      ...(options.taskLogPath === undefined ? {} : { logPath: options.taskLogPath }),
+      ...(options.tasks ?? {}),
+      getHarness: () => options.getHarness(),
+      notifyCompletion: deliverTaskCompletionInTx,
     }),
     createCachedCompactionExtension({
       onUsage,

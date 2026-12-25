@@ -13,7 +13,7 @@ import type {
   Storage,
 } from "@earendil-works/pi-durable";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
-import type { OutputReadOptions, TaskManager } from "@eevee/agent";
+import type { OutputReadOptions, TasksExtensionOptions } from "@eevee/agent";
 import type {
   AnswerQuestionRequest,
   BackgroundTaskId,
@@ -94,8 +94,8 @@ export type OpenProjectDeps = {
   readonly config: ProjectConfigSource;
   readonly models: () => Models;
   readonly mcp?: McpToolSource;
-  readonly taskManager?: TaskManager;
   readonly taskLogPath?: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
+  readonly tasks?: TasksExtensionOptions;
   readonly assertReady?: AssertReadyFn;
   readonly contextDirs?: ProjectContextDirs;
   readonly openRouterIndex?: () => RouterHistoryIndex;
@@ -198,16 +198,13 @@ function projectOperations(
   };
 
   const backgroundTasks = {
-    list: (owner: TaskOwner, query?: ListTasksQuery) =>
-      listTasks(harness, owner, query, context, runtime.tasks),
-    listProject: (query?: ListProjectTasksQuery) =>
-      listProjectTasks(harness, query, context, runtime.tasks),
+    list: (owner: TaskOwner, query?: ListTasksQuery) => listTasks(harness, owner, query, context),
+    listProject: (query?: ListProjectTasksQuery) => listProjectTasks(harness, query, context),
     read: (owner: TaskOwner, taskId: BackgroundTaskId, options?: OutputReadOptions) =>
-      readTaskOutput(harness, runtime.tasks, owner, taskId, options, context),
+      readTaskOutput(harness, owner, taskId, options, context),
     subscribeStream: (owner: TaskOwner, taskId: BackgroundTaskId, options?: OutputReadOptions) =>
-      subscribeTaskStream(harness, runtime.tasks, owner, taskId, options, context),
-    kill: (owner: TaskOwner, taskId: BackgroundTaskId) =>
-      killTask(harness, runtime.tasks, owner, taskId, context),
+      subscribeTaskStream(harness, owner, taskId, options, context),
+    kill: (owner: TaskOwner, taskId: BackgroundTaskId) => killTask(harness, owner, taskId, context),
   };
 
   const questions = {
@@ -224,7 +221,6 @@ function projectOperations(
   };
 
   return {
-    tasks: runtime.tasks,
     router,
     tickets,
     backgroundTasks,

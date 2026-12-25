@@ -5,6 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- Background tasks now run inside durable Pi tasks with a single raw-byte log file per task: `tasks read` and live task streams follow output by byte cursors (filters, truncation, and `sinceBytes` stay aligned), completed tasks stay in task history instead of being evicted automatically, and shell tools reuse the same foreground execution path and limits as direct bash/powershell tools.
 - Engine startup no longer reports a temporary "restoring projects" unavailable state or polls readiness while recovering; projects open on demand, while unfinished work (queued inputs, pending or running tasks, deferred Workers) resumes automatically in the background.
 - Project session ownership and initialization are verified from the session database itself instead of `.owner` files.
 - Worker replies, failures, and usage are reported through Pi submission settlement instead of a separate reply task and periodic failure scanning; edited file lists are saved with the reply instead of rescanning history on every read.
@@ -158,6 +159,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- On a normal Engine restart, queued background tasks continue running instead of being reported as interrupted, already-started tasks still report `interrupted`, and shutdown cancellation notices for background tasks reach the Router after restart instead of starting a run in the shutting-down Engine.
 - Closing a Worker runs its abort cleanup from the Router conversation with Pi's cross-background abort, so cleanup no longer interferes with itself and still finishes after an Engine restart; Worker pending questions read live tool state so closing or answering clears them immediately.
 - Messages steered into a busy Worker or delivered when a background task finishes are reported to the Router even when they start a separate turn, and retried or replayed `worker start`/`worker send` tool calls no longer deliver duplicate instructions to a Worker, even beyond 200 earlier dispatches.
 - Saving an empty provider API key no longer writes an empty credential, and saving unchanged model settings no longer rewrites the config file or reloads models.

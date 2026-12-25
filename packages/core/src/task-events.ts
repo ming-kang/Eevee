@@ -7,19 +7,8 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import {
-  isTaskActiveStatus,
-  listConversationTasks,
-  type TaskCompletionNotice,
-  TaskRecordDoc,
-  TasksBoardDoc,
-} from "@eevee/agent";
-import {
-  type BackgroundTaskStatus,
-  FAILED_TASK_STATUSES,
-  TASK_NOTIFICATION_ENTRY_KIND,
-  WorkerId,
-} from "@eevee/protocol";
+import { ShellTaskCountsDoc, type TaskCompletionNotice } from "@eevee/agent";
+import { TASK_NOTIFICATION_ENTRY_KIND, WorkerId } from "@eevee/protocol";
 import type { StoredTicket } from "./docs.ts";
 import { workerInTx } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
@@ -27,25 +16,12 @@ import { enqueueWorkerWakeInTx, steerInputDraft } from "./worker-input.ts";
 
 export type TaskCounts = { activeTasks: number; failedTasks: number };
 
-function countStatuses(statuses: readonly BackgroundTaskStatus[]): TaskCounts {
-  let activeTasks = 0;
-  let failedTasks = 0;
-  for (const status of statuses) {
-    if (isTaskActiveStatus(status)) activeTasks++;
-    if (FAILED_TASK_STATUSES.has(status)) failedTasks++;
-  }
-  return { activeTasks, failedTasks };
-}
-
 export async function conversationTaskCountsInTx(
   tx: Tx,
   conversationId: ConversationId,
 ): Promise<TaskCounts> {
-  const { order } = await tx.doc(TasksBoardDoc, conversationId);
-  const records = await Promise.all(
-    order.map((id) => tx.doc(TaskRecordDoc, conversationId, id, null)),
-  );
-  return countStatuses(records.map((record) => record.status));
+  const counts = await tx.doc(ShellTaskCountsDoc, conversationId);
+  return { activeTasks: counts.activeTasks, failedTasks: counts.failedTasks };
 }
 
 export async function readTicketTaskCounts(
@@ -55,10 +31,13 @@ export async function readTicketTaskCounts(
 ): Promise<TaskCounts> {
   const perWorker = await Promise.all(
     ticket.workers.map(async (worker) =>
-      listConversationTasks(reader, workerConversationId(worker.id), context),
+      reader.snapshot(ShellTaskCountsDoc, workerConversationId(worker.id), context),
     ),
   );
-  return countStatuses(perWorker.flat().map((record) => record.status));
+  return {
+    activeTasks: perWorker.reduce((sum, item) => sum + (item?.activeTasks ?? 0), 0),
+    failedTasks: perWorker.reduce((sum, item) => sum + (item?.failedTasks ?? 0), 0),
+  };
 }
 
 export async function ticketTaskCountsInTx(
@@ -82,6 +61,11 @@ export async function deliverTaskCompletionInTx(
   const { conversationId, content, data, requestId } = delivery;
   const entry = { kind: TASK_NOTIFICATION_ENTRY_KIND, data };
   if (conversationId === ROOT_CONVERSATION_ID) {
+    // Shutdown must not start a run in the closing Engine; the next open delivers it.
+    if (data.cancelReason === "shutdown") {
+      await enqueueWorkerWakeInTx(tx, { conversationId, requestId, content, entry });
+      return;
+    }
     await conversation.admit(tx, steerInputDraft({ content, requestId, entry }));
     return;
   }

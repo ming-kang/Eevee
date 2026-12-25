@@ -4,22 +4,18 @@ import { once } from "node:events";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { ExecutionError, err, ok } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { startCommand } from "../src/extensions/tasks/runner.ts";
 import { errorCode } from "../src/shared/guards.ts";
 import {
   createManagedExecutionEnv,
   createMountLoader,
   isLegacyWslBashPath,
   normalizePosixBashCommand,
-  POWERSHELL_UTF8_PREAMBLE,
   parseMounts,
-  resolvePowerShell,
   resolveWindowsBash,
   rewriteMsysPath,
-  WINDOWS_POWERSHELL_EXIT_SUFFIX,
 } from "../src/shell/index.ts";
 import { rewriteDrivePath } from "../src/shell/mounts.ts";
 import { withWindowsJob } from "../src/shell/windows-job.ts";
@@ -234,56 +230,6 @@ test("isLegacyWslBashPath matches launchers and System32 bash with SystemRoot ru
   }
 });
 
-test("resolvePowerShell prefers pwsh over Windows PowerShell and builds args properly", async () => {
-  const both = new Set([
-    "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
-    "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-  ]);
-  const pwsh = await resolvePowerShell({
-    platform: "win32",
-    env: { ProgramFiles: "C:\\Program Files", SystemRoot: "C:\\Windows" },
-    pathExists: async (p) => both.has(p),
-  });
-  assert.ok(pwsh);
-  assert.equal(pwsh.executable, "C:\\Program Files\\PowerShell\\7\\pwsh.exe");
-  assert.equal(pwsh.kind, "pwsh");
-  assert.deepEqual(pwsh.buildArgs("Write-Output ok"), [
-    "-NoProfile",
-    "-NonInteractive",
-    "-ExecutionPolicy",
-    "Bypass",
-    "-Command",
-    `${POWERSHELL_UTF8_PREAMBLE}Write-Output ok`,
-  ]);
-
-  const winPs = await resolvePowerShell({
-    platform: "win32",
-    env: { SystemRoot: "C:\\Windows" },
-    pathExists: async (p) => p === "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-  });
-  assert.ok(winPs);
-  assert.equal(winPs.kind, "windows-powershell");
-  assert.equal(
-    winPs.buildArgs("git status").at(-1),
-    `${POWERSHELL_UTF8_PREAMBLE}git status${WINDOWS_POWERSHELL_EXIT_SUFFIX}`,
-  );
-  assert.equal(winPs.buildArgs("echo hi `").at(-1), `${POWERSHELL_UTF8_PREAMBLE}echo hi \``);
-
-  const posixPwsh = await resolvePowerShell({
-    platform: "linux",
-    env: { PATH: "/usr/local/bin" },
-    pathExists: async (p) => p === "/usr/local/bin/pwsh",
-  });
-  assert.ok(posixPwsh);
-  assert.equal(posixPwsh.kind, "pwsh");
-  assert.deepEqual(posixPwsh.buildArgs("echo 1"), [
-    "-NoProfile",
-    "-NonInteractive",
-    "-Command",
-    `${POWERSHELL_UTF8_PREAMBLE}echo 1`,
-  ]);
-});
-
 test("parseMounts and MSYS rewrites prefer mount table and drive letters", () => {
   const mounts = parseMounts(
     [
@@ -389,9 +335,15 @@ for (const [name, command, code, output] of [
     await withTempDir(async (dir) => {
       const env = createManagedExecutionEnv({ cwd: dir });
       try {
-        const task = startCommand(env, { command, timeoutSeconds: 10 });
-        assert.deepEqual(await task.done, { kind: "exit", exitCode: code });
-        assert.equal(task.output().text.replaceAll("\r\n", "\n"), output);
+        const chunks: string[] = [];
+        const result = await env.exec(
+          command,
+          { timeout: 10, onOutput: (text) => chunks.push(text) },
+          BACKGROUND_CONTEXT,
+        );
+        assert.equal(result.ok, true);
+        if (result.ok) assert.equal(result.value.exitCode, code);
+        assert.equal(chunks.join("").replaceAll("\r\n", "\n"), output);
       } finally {
         await env.cleanup(BACKGROUND_CONTEXT);
       }
@@ -419,12 +371,32 @@ leaf.unref();
     );
     const node = JSON.stringify(process.execPath.replaceAll("\\", "/"));
     const command = `${node} launcher.cjs && ${node} -e 'console.log("holding");setTimeout(()=>{},7000)'`;
-    const start = () => startCommand(env, { command, timeoutSeconds: 10 });
+    const start = () => {
+      const controller = new AbortController();
+      let output = "";
+      const done = env
+        .exec(
+          command,
+          {
+            timeout: 10,
+            onOutput: (text) => {
+              output += text;
+            },
+          },
+          withAbortSignal(controller.signal, BACKGROUND_CONTEXT),
+        )
+        .then((result) => (result.ok ? result.value : result.error));
+      return {
+        done,
+        output: () => output,
+        abort: () => controller.abort(),
+      };
+    };
     const first = start();
     const other = start();
     function leafPid(task: ReturnType<typeof start>) {
-      const pid = Number(/leaf:(\d+)/.exec(task.output().text)?.[1]);
-      assert.ok(Number.isSafeInteger(pid) && pid > 0, task.output().text);
+      const pid = Number(/leaf:(\d+)/.exec(task.output())?.[1]);
+      assert.ok(Number.isSafeInteger(pid) && pid > 0, task.output());
       return pid;
     }
     function alive(pid: number) {
@@ -438,24 +410,25 @@ leaf.unref();
     }
     try {
       await waitFor(
-        () => [first, other].every((task) => task.output().text.includes("holding")),
+        () => [first, other].every((task) => task.output().includes("holding")),
         "both intermediate launchers to exit",
         5000,
       );
       const stopped = leafPid(first);
       const sibling = leafPid(other);
       assert.ok(alive(stopped) && alive(sibling));
-      first.kill("user");
-      assert.deepEqual(await first.done, { kind: "error", code: "aborted", message: "aborted" });
+      first.abort();
+      const stoppedResult = await first.done;
+      assert.equal("code" in stoppedResult ? stoppedResult.code : "exit", "aborted");
       await waitFor(() => !alive(stopped), "cancelled command to release its orphaned leaf", 1000);
-      assert.equal(other.settled, false);
       assert.equal(alive(sibling), true);
-      other.kill("user");
+      other.abort();
       await other.done;
       await waitFor(() => !alive(sibling), "second leaf to exit", 1000);
     } finally {
-      for (const task of [first, other]) if (!task.settled) task.kill("user");
-      await Promise.all([first.done, other.done]);
+      first.abort();
+      other.abort();
+      await Promise.allSettled([first.done, other.done]);
       await env.cleanup(BACKGROUND_CONTEXT);
     }
   });
@@ -482,7 +455,7 @@ test("Windows job cleanup lets the executor finish stopping its own shell", {
   assert.ok(!result.ok && result.error.code === "aborted");
 });
 
-test("ManagedExecutionEnv and startCommand normalize win32 strings once and leave argv and POSIX untouched", async () => {
+test("ManagedExecutionEnv normalizes win32 strings once and leaves argv and POSIX untouched", async () => {
   await withTempDir(async (dir) => {
     const recorded: Array<string | readonly string[]> = [];
     const fakeInner = new NodeExecutionEnv({ cwd: dir });
@@ -513,27 +486,5 @@ test("ManagedExecutionEnv and startCommand normalize win32 strings once and leav
     });
     await linuxEnv.exec("echo hi 2>nul", undefined, BACKGROUND_CONTEXT);
     assert.deepEqual(linuxRecorded, ["echo hi 2>nul"]);
-
-    const executed: string[] = [];
-    const directEnv = new NodeExecutionEnv({ cwd: dir });
-    directEnv.exec = async (command) => {
-      executed.push(typeof command === "string" ? command : command.join(" "));
-      return ok({ exitCode: 0 });
-    };
-    const running = startCommand(directEnv, {
-      command: 'echo "2>nul" && cmd 2>nul',
-      platform: "win32",
-    });
-    assert.deepEqual(await running.done, { kind: "exit", exitCode: 0 });
-    assert.equal(running.command, 'echo "2>nul" && cmd 2>nul');
-    assert.equal(running.rewrittenNul, true);
-    assert.deepEqual(executed, ['echo "2>nul" && cmd 2>/dev/null']);
-
-    recorded.length = 0;
-    const managedRunning = startCommand(winEnv, { command: "echo hi 2>nul" });
-    assert.deepEqual(await managedRunning.done, { kind: "exit", exitCode: 0 });
-    assert.equal(managedRunning.command, "echo hi 2>nul");
-    assert.equal(managedRunning.rewrittenNul, true);
-    assert.deepEqual(recorded, ["echo hi 2>/dev/null"]);
   });
 });

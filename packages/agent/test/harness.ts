@@ -29,7 +29,6 @@ import {
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import type { createBaseExtension } from "../src/context/index.ts";
-import type { RunningCommand } from "../src/extensions/tasks/index.ts";
 
 export type TestHarness = {
   readonly harness: Harness;
@@ -232,54 +231,4 @@ export function sectionByKey(extension: ReturnType<typeof createBaseExtension>, 
   const found = (extension.sections ?? []).find((entry) => entry.key === key);
   if (found === undefined) throw new Error(`expected section ${key}`);
   return found;
-}
-
-export function makeRunningCommand(overrides: Partial<RunningCommand> = {}): RunningCommand {
-  const running: RunningCommand = {
-    shell: "bash",
-    command: "cmd",
-    rewrittenNul: false,
-    settled: false,
-    ready: Promise.resolve(),
-    killed: false,
-    done: new Promise(() => {}),
-    output: () => ({ text: "", totalBytes: 0, droppedBytes: 0 }),
-    outputBytes: () => ({ bytes: Buffer.alloc(0), totalBytes: 0, droppedBytes: 0 }),
-    onOutput: () => () => {},
-    kill: () => {},
-    detachCancel: () => {},
-  };
-  Object.defineProperties(running, Object.getOwnPropertyDescriptors(overrides));
-  return running;
-}
-
-export function commandWithText(
-  initial: string,
-  overrides: Partial<RunningCommand> = {},
-): {
-  readonly running: RunningCommand;
-  setText(text: string): void;
-  appendText(text: string): void;
-} {
-  let text = initial;
-  const running = makeRunningCommand({
-    output: () => {
-      const value = Buffer.byteLength(text, "utf8");
-      return { text, totalBytes: value, droppedBytes: 0 };
-    },
-    outputBytes: () => {
-      const value = Buffer.from(text, "utf8");
-      return { bytes: value, totalBytes: value.length, droppedBytes: 0 };
-    },
-  });
-  Object.defineProperties(running, Object.getOwnPropertyDescriptors(overrides));
-  return {
-    running,
-    setText: (value) => {
-      text = value;
-    },
-    appendText: (value) => {
-      text += value;
-    },
-  };
 }

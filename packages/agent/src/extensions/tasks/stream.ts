@@ -1,22 +1,23 @@
-import type { ConversationId, Session } from "@earendil-works/pi-durable";
+import type { JsonValue } from "@earendil-works/chord/json";
+import type { ConversationId, Session, TaskRecord } from "@earendil-works/pi-durable";
 import type { BackgroundTaskId, TaskStreamChunkEvent } from "@eevee/protocol";
 import { errorMessage } from "../../shared/guards.ts";
-import type { CommandOutputBytes, RunningCommand } from "./command.ts";
 import {
+  BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
+  backgroundTaskRecordFromTask,
+  durableTaskIdOf,
   isTaskTerminalStatus,
-  TaskRecordDoc,
 } from "./docs.ts";
 import {
-  needsDiskFallback,
   type OutputReadOptions,
   type OutputSlice,
-  sliceCapturedOutput,
+  readTaskOutput,
   TASK_READ_MAX_BYTES,
   validateOutputReadOptions,
 } from "./output.ts";
-import type { TaskManager } from "./runner.ts";
+import { subscribeTaskOutput } from "./shell-task.ts";
 
 type TaskStreamCallbacks = {
   readonly onChunk: (chunk: TaskStreamChunkEvent) => void;
@@ -39,7 +40,7 @@ export type TaskStream = {
   close(): void;
 };
 
-export type TaskManagerStreamOptions = {
+export type TaskStreamOptions = {
   readonly conversationId: ConversationId;
   readonly record: BackgroundTaskRecord;
   readonly options?: OutputReadOptions;
@@ -89,17 +90,20 @@ export function observeConversationTask(
   taskId: BackgroundTaskId,
   listener: (record: BackgroundTaskRecord) => void,
 ): () => void {
+  const durableId = durableTaskIdOf(taskId);
   const observation = commits.observeCommits({
     advance: (publication) => {
       for (const change of publication.changes) {
         if (
-          change.type === "document" &&
-          change.kind === "change" &&
-          change.conversationId === conversationId &&
-          change.record.kind === TaskRecordDoc.definition.kind &&
-          change.record.key === taskId
+          change.type === "task" &&
+          change.value.id === durableId &&
+          change.value.conversationId === conversationId &&
+          change.value.kind === BACKGROUND_SHELL_TASK_NAME &&
+          change.value.background
         ) {
-          listener({ ...(change.value as BackgroundTaskRecord) });
+          listener(
+            backgroundTaskRecordFromTask(change.value as TaskRecord<JsonValue, JsonValue, unknown>),
+          );
         }
       }
     },
@@ -117,306 +121,134 @@ function terminalStream(snapshot: TaskStreamSnapshot): TaskStream {
   };
 }
 
-class TaskStreamController {
-  readonly #manager: TaskManager;
-  readonly #streamOptions: TaskManagerStreamOptions;
-  readonly #conversationId: ConversationId;
-  readonly #taskId: BackgroundTaskId;
-  readonly #options?: OutputReadOptions;
-
-  #closed = false;
-  #started = false;
-  #startRequested = false;
-  #callbacks?: TaskStreamCallbacks;
-  readonly #bufferedChunks: string[] = [];
-  readonly #bufferedTaskUpdates: (BackgroundTaskRecord | undefined)[] = [];
-  #unsubOutput?: () => void;
-  #unsubStart?: () => void;
-  #unsubTask?: () => void;
-  #live?: CommandOutputBytes;
-  #cursorByte = 0;
-  #lastTask: BackgroundTaskRecord;
-  #pendingUpdates: Promise<void> = Promise.resolve();
-
-  constructor(manager: TaskManager, streamOptions: TaskManagerStreamOptions) {
-    this.#manager = manager;
-    this.#streamOptions = streamOptions;
-    this.#conversationId = streamOptions.conversationId;
-    this.#taskId = streamOptions.record.id;
-    this.#options = streamOptions.options;
-    this.#lastTask = streamOptions.record;
+export async function openTaskStream(options: TaskStreamOptions): Promise<TaskStream> {
+  if (options.options !== undefined) validateOutputReadOptions(options.options);
+  const readOutput =
+    options.readOutput ??
+    ((record: BackgroundTaskRecord, opts?: OutputReadOptions) => readTaskOutput(record, opts));
+  const fresh = (await options.readTask()) ?? options.record;
+  const initialOutput = await readOutput(fresh, options.options);
+  if (isTaskTerminalStatus(fresh.status)) {
+    return terminalStream({ task: fresh, output: initialOutput });
   }
 
-  #readSlice(target: BackgroundTaskRecord, readOpts?: OutputReadOptions): Promise<OutputSlice> {
-    return this.#streamOptions.readOutput !== undefined
-      ? this.#streamOptions.readOutput(target, readOpts)
-      : this.#manager.readOutput(this.#conversationId, this.#taskId, target, readOpts);
-  }
+  let closed = false;
+  let started = false;
+  let callbacks: TaskStreamCallbacks | undefined;
+  let lastTask = fresh;
+  let nextByte = initialOutput.endByte;
+  let scheduled = false;
+  let pendingUpdates: Promise<void> = Promise.resolve();
+  let unsubTask: (() => void) | undefined;
+  let unsubOutput: (() => void) | undefined;
 
-  #overlay(target: BackgroundTaskRecord): BackgroundTaskRecord {
-    return this.#manager.overlayLastOutputAt(this.#conversationId, target);
-  }
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    unsubOutput?.();
+    unsubOutput = undefined;
+    unsubTask?.();
+    unsubTask = undefined;
+  };
 
-  #emitChunkText(text: string): void {
-    if (this.#closed) return;
-    const byteLen = Buffer.byteLength(text, "utf8");
-    if (byteLen === 0) return;
-    const fromByte = this.#cursorByte;
-    const endByte = fromByte + byteLen;
-    this.#cursorByte = endByte;
-    this.#callbacks?.onChunk({ text, fromByte, endByte, totalBytes: endByte });
-  }
+  const failStream = (error: unknown) => {
+    if (closed) return;
+    const onEnd = callbacks?.onEnd;
+    const message = errorMessage(error);
+    close();
+    onEnd?.("failed", message || "Task stream failed");
+  };
 
-  #emitChunkSlice(slice: OutputSlice): boolean {
-    if (
-      this.#closed ||
-      slice.fromByte < this.#cursorByte ||
-      slice.endByte <= this.#cursorByte ||
-      slice.text.length === 0
-    ) {
-      return false;
-    }
-    this.#cursorByte = slice.endByte;
-    this.#callbacks?.onChunk({
-      text: slice.text,
-      fromByte: slice.fromByte,
-      endByte: slice.endByte,
-      totalBytes: slice.totalBytes,
-    });
-    return true;
-  }
-
-  #drainRetained(source: CommandOutputBytes): void {
-    while (!this.#closed && this.#cursorByte < source.totalBytes) {
-      const slice = sliceCapturedOutput(source, {
+  const drain = async (target: BackgroundTaskRecord, endLimit?: number): Promise<void> => {
+    while (!closed) {
+      const previous = nextByte;
+      const slice = await readOutput(target, {
         mode: "head",
-        sinceBytes: this.#cursorByte,
-        endByte: source.totalBytes,
+        sinceBytes: previous,
+        ...(endLimit === undefined ? {} : { endByte: endLimit }),
         bytes: TASK_READ_MAX_BYTES,
       });
-      if (!this.#emitChunkSlice(slice)) break;
-    }
-  }
-
-  async #emitDiskCatchUp(target: BackgroundTaskRecord, endByte?: number): Promise<void> {
-    while (!this.#closed && (endByte === undefined || this.#cursorByte < endByte)) {
-      const slice = await this.#readSlice(target, {
-        mode: "head",
-        sinceBytes: this.#cursorByte,
-        ...(endByte === undefined ? {} : { endByte }),
-        bytes: TASK_READ_MAX_BYTES,
-      });
-      if (!this.#emitChunkSlice(slice) || slice.endByte >= (endByte ?? slice.totalBytes)) return;
-    }
-  }
-
-  #attachRunningOutput(target: RunningCommand): void {
-    if (this.#closed || this.#unsubOutput !== undefined) return;
-    this.#unsubOutput = target.onOutput((chunk) => {
-      if (this.#closed) return;
-      if (!this.#started) {
-        this.#bufferedChunks.push(chunk);
+      if (closed) return;
+      if (slice.endByte <= previous) {
+        if (slice.endByte > nextByte) nextByte = slice.endByte;
         return;
       }
-      this.#emitChunkText(chunk);
-    });
-  }
-
-  #retainedSliceFor(live: CommandOutputBytes | undefined): OutputSlice | undefined {
-    return live !== undefined &&
-      !needsDiskFallback(live.droppedBytes, live.totalBytes, this.#options)
-      ? sliceCapturedOutput(live, this.#options)
-      : undefined;
-  }
-
-  async #resolveInitialSnapshot(): Promise<{
-    readonly snapshot: TaskStreamSnapshot;
-    readonly terminal: boolean;
-  }> {
-    const live = this.#live;
-    const preOutput =
-      live && needsDiskFallback(live.droppedBytes, live.totalBytes, this.#options)
-        ? await this.#readSlice(this.#streamOptions.record, this.#options)
-        : undefined;
-    const freshTask = this.#overlay(
-      (await this.#streamOptions.readTask()) ?? this.#streamOptions.record,
-    );
-    if (isTaskTerminalStatus(freshTask.status)) {
-      return {
-        snapshot: { task: freshTask, output: await this.#readSlice(freshTask, this.#options) },
-        terminal: true,
-      };
+      nextByte = slice.endByte;
+      if (slice.text !== "") {
+        callbacks?.onChunk({
+          text: slice.text,
+          fromByte: slice.fromByte,
+          endByte: slice.endByte,
+          totalBytes: slice.totalBytes,
+        });
+      }
+      if (endLimit !== undefined && slice.endByte >= endLimit) return;
+      if (slice.endByte >= slice.totalBytes) return;
     }
-    const output =
-      preOutput ??
-      this.#retainedSliceFor(this.#live) ??
-      (await this.#readSlice(freshTask, this.#options));
-    return { snapshot: { task: freshTask, output }, terminal: false };
-  }
+  };
 
-  #failStream(error: unknown): void {
-    if (this.#closed) return;
-    const message = errorMessage(error);
-    const onEnd = this.#callbacks?.onEnd;
-    this.close();
-    onEnd?.("failed", message || "Task stream failed");
-  }
+  const scheduleDrain = () => {
+    if (closed || !started || scheduled) return;
+    scheduled = true;
+    pendingUpdates = pendingUpdates
+      .then(async () => {
+        scheduled = false;
+        if (closed || !started) return;
+        await drain(lastTask);
+      })
+      .catch(failStream);
+  };
 
-  async #processTaskUpdate(incoming?: BackgroundTaskRecord): Promise<void> {
-    if (this.#closed) return;
-    const rawCandidate = incoming ?? (await this.#streamOptions.readTask());
-    if (rawCandidate === undefined || this.#closed) return;
-    const candidate = this.#overlay(rawCandidate);
-    if (taskStatusPhase(candidate.status) < taskStatusPhase(this.#lastTask.status)) {
-      return;
-    }
+  const handleTaskUpdate = async (incoming?: BackgroundTaskRecord): Promise<void> => {
+    if (closed) return;
+    const candidate = incoming ?? (await options.readTask());
+    if (candidate === undefined || closed) return;
+    if (taskStatusPhase(candidate.status) < taskStatusPhase(lastTask.status)) return;
     if (isTaskTerminalStatus(candidate.status)) {
-      this.#unsubOutput?.();
-      this.#unsubOutput = undefined;
-      this.#unsubStart?.();
-      this.#unsubStart = undefined;
-      await this.#emitDiskCatchUp(candidate);
-      if (this.#closed) return;
-      this.#lastTask = candidate;
-      this.#callbacks?.onStatus(candidate);
-      const onEnd = this.#callbacks?.onEnd;
-      this.close();
+      unsubOutput?.();
+      unsubOutput = undefined;
+      unsubTask?.();
+      unsubTask = undefined;
+      await drain(candidate);
+      if (closed) return;
+      lastTask = candidate;
+      callbacks?.onStatus(candidate);
+      const onEnd = callbacks?.onEnd;
+      close();
       onEnd?.("completed");
       return;
     }
-    if (!sameTaskRecord(candidate, this.#lastTask)) {
-      this.#lastTask = candidate;
-      this.#callbacks?.onStatus(candidate);
+    if (!sameTaskRecord(candidate, lastTask)) {
+      lastTask = candidate;
+      callbacks?.onStatus(candidate);
     }
-  }
+  };
 
-  #enqueueTaskUpdate(nextRecord?: BackgroundTaskRecord): void {
-    this.#pendingUpdates = this.#pendingUpdates
-      .then(() => this.#processTaskUpdate(nextRecord))
-      .catch((error) => this.#failStream(error));
-  }
+  const enqueueTaskUpdate = (next?: BackgroundTaskRecord) => {
+    pendingUpdates = pendingUpdates.then(() => handleTaskUpdate(next)).catch(failStream);
+  };
 
-  #finishStart(): void {
-    if (this.#closed) return;
-    while (!this.#closed && this.#bufferedChunks.length > 0) {
-      for (const chunk of this.#bufferedChunks.splice(0, this.#bufferedChunks.length)) {
-        this.#emitChunkText(chunk);
-      }
-    }
-    if (this.#closed) return;
-    this.#started = true;
-    for (const update of this.#bufferedTaskUpdates.splice(0, this.#bufferedTaskUpdates.length)) {
-      this.#enqueueTaskUpdate(update);
-    }
-  }
+  unsubTask = options.observeTask((next) => {
+    if (closed) return;
+    enqueueTaskUpdate(next);
+  });
+  const durableNumber = durableTaskIdOf(lastTask.id) as number;
+  unsubOutput = subscribeTaskOutput(durableNumber, scheduleDrain);
 
-  async open(): Promise<TaskStream> {
-    if (isTaskTerminalStatus(this.#streamOptions.record.status)) {
-      return terminalStream({
-        task: this.#overlay(this.#streamOptions.record),
-        output: await this.#readSlice(this.#streamOptions.record, this.#options),
-      });
-    }
-
-    await this.#manager.waitForPendingAdoptions(this.#conversationId);
-
-    try {
-      this.#unsubTask = this.#streamOptions.observeTask((nextRecord) => {
-        if (this.#closed) return;
-        if (!this.#started) {
-          this.#bufferedTaskUpdates.push(nextRecord);
-          return;
-        }
-        this.#enqueueTaskUpdate(nextRecord);
-      });
-
-      const running = this.#manager.get(this.#conversationId, this.#taskId);
-      if (running !== undefined) {
-        this.#attachRunningOutput(running);
-        this.#live = running.outputBytes();
-      } else {
-        this.#unsubStart = this.#manager.onTaskStarted(
-          this.#conversationId,
-          this.#taskId,
-          (startedRunning) => {
-            this.#unsubStart = undefined;
-            if (this.#closed || this.#unsubOutput !== undefined) return;
-            this.#attachRunningOutput(startedRunning);
-            const initialBytes = startedRunning.outputBytes();
-            if (!this.#started) {
-              this.#live = initialBytes;
-              return;
-            }
-            this.#drainRetained(initialBytes);
-          },
-        );
-      }
-
-      const initial = await this.#resolveInitialSnapshot();
-      if (initial.terminal) {
-        this.close();
-        return terminalStream(initial.snapshot);
-      }
-
-      this.#cursorByte = initial.snapshot.output.endByte;
-      this.#lastTask = initial.snapshot.task;
-      return {
-        snapshot: initial.snapshot,
-        terminal: false,
-        start: (callbacks) => this.#start(callbacks),
-        close: () => this.close(),
-      };
-    } catch (error) {
-      this.close();
-      throw error;
-    }
-  }
-
-  #start(nextCallbacks: TaskStreamCallbacks): void {
-    if (this.#closed || this.#startRequested) return;
-    this.#startRequested = true;
-    this.#callbacks = nextCallbacks;
-
-    if (this.#live !== undefined && this.#cursorByte < this.#live.droppedBytes) {
-      const droppedBytes = this.#live.droppedBytes;
-      const liveSnapshot = this.#live;
-      void this.#emitDiskCatchUp(this.#lastTask, droppedBytes)
-        .then(() => {
-          if (this.#closed) return;
-          this.#cursorByte = Math.max(this.#cursorByte, droppedBytes);
-          this.#drainRetained(liveSnapshot);
-          this.#finishStart();
+  return {
+    snapshot: { task: fresh, output: initialOutput },
+    terminal: false,
+    start: (nextCallbacks) => {
+      if (closed || started) return;
+      started = true;
+      callbacks = nextCallbacks;
+      pendingUpdates = pendingUpdates
+        .then(async () => {
+          if (closed || !started) return;
+          await drain(lastTask);
         })
-        .catch((error) => this.#failStream(error));
-      return;
-    }
-
-    if (this.#live !== undefined && this.#cursorByte < this.#live.totalBytes) {
-      this.#drainRetained(this.#live);
-    }
-    this.#finishStart();
-  }
-
-  close(): void {
-    if (this.#closed) return;
-    this.#closed = true;
-    this.#unsubOutput?.();
-    this.#unsubOutput = undefined;
-    this.#unsubStart?.();
-    this.#unsubStart = undefined;
-    this.#unsubTask?.();
-    this.#unsubTask = undefined;
-    this.#bufferedChunks.length = 0;
-    this.#bufferedTaskUpdates.length = 0;
-  }
-}
-
-export async function openTaskStream(
-  manager: TaskManager,
-  streamOptions: TaskManagerStreamOptions,
-): Promise<TaskStream> {
-  if (streamOptions.options !== undefined) {
-    validateOutputReadOptions(streamOptions.options);
-  }
-  return new TaskStreamController(manager, streamOptions).open();
+        .catch(failStream);
+    },
+    close,
+  };
 }

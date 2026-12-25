@@ -14,9 +14,6 @@ import {
   BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
   durableTaskIdOf,
-  isTaskActiveStatus,
-  TASK_RECORD_DOC_KIND,
-  TaskManager,
 } from "@eevee/agent";
 import { BackgroundTaskId, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
 import {
@@ -60,11 +57,43 @@ function task(startedAt: number, patch: Partial<BackgroundTaskRecord> = {}): Bac
   };
 }
 
+function piTask(conversationId: number, record: BackgroundTaskRecord) {
+  const active = record.status === "running" || record.status === "queued";
+  return {
+    id: durableTaskIdOf(record.id),
+    conversationId,
+    kind: BACKGROUND_SHELL_TASK_NAME,
+    version: 1,
+    input: {
+      command: record.command,
+      ...(record.cwd === undefined ? {} : { cwd: record.cwd }),
+    },
+    background: true,
+    abortRequested: false,
+    startedAt: record.startedAt,
+    ...(record.endedAt === undefined ? {} : { endedAt: record.endedAt }),
+    state: active
+      ? { status: "running", checkpoint: { phase: "run", spawned: true } }
+      : {
+          status: "terminal",
+          outcome: {
+            status: "completed",
+            result: {
+              status: record.status,
+              ...(record.exitCode === undefined ? {} : { exitCode: record.exitCode }),
+              ...(record.error === undefined ? {} : { error: record.error }),
+              ...(record.cancelReason === undefined ? {} : { cancelReason: record.cancelReason }),
+            },
+          },
+        },
+  };
+}
+
 function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRecord[]>) {
   const byId = new Map(tickets.map((item) => [item.id, item]));
   const reads: string[] = [];
   const reader = {
-    async snapshot(doc: { definition: { kind: string } }, arg1: unknown, arg2: unknown) {
+    async snapshot(doc: { definition: { kind: string } }, arg1: unknown) {
       if (doc === TicketIndexDoc) {
         reads.push("ticket-index");
         return { openIds: tickets.map((item) => item.id), closedIds: [] };
@@ -75,30 +104,17 @@ function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRec
         const item = byId.get(ticketId);
         return item === undefined ? undefined : { ticket: item };
       }
-      const { kind } = doc.definition;
-      const owner = arg1 as number;
-      if (kind === TASK_RECORD_DOC_KIND) {
-        const id = arg2 as string;
-        reads.push(`${owner}:${id}`);
-        return tasks[owner]?.find((task) => task.id === id);
-      }
-      reads.push(`board:${owner}`);
-      return { order: tasks[owner]?.map((task) => task.id) ?? [] };
+      return undefined;
     },
     async commit<T>(change: (tx: unknown) => T): Promise<T> {
       return change({
-        async scanTasks(query: { kind?: string }) {
-          reads.push("scan-tasks");
+        async scanTasks(query: { kind?: string; conversationId?: number }) {
+          const conversationId = query.conversationId;
+          reads.push(conversationId === undefined ? "scan-tasks" : `scan:${conversationId}`);
           if (query.kind !== BACKGROUND_SHELL_TASK_NAME) return { items: [] };
-          const items = Object.entries(tasks).flatMap(([conv, records]) =>
-            records.map((record) => ({
-              kind: BACKGROUND_SHELL_TASK_NAME,
-              conversationId: Number(conv),
-              state: {
-                status: isTaskActiveStatus(record.status) ? "running" : "terminal",
-              },
-            })),
-          );
+          const items = Object.entries(tasks)
+            .filter(([conv]) => conversationId === undefined || Number(conv) === conversationId)
+            .flatMap(([conv, records]) => records.map((record) => piTask(Number(conv), record)));
           return { items };
         },
       });
@@ -125,10 +141,8 @@ test("active project queries read only the Router and Workers with live tasks", 
   ]);
   assert.ok(reads.includes("scan-tasks"));
   assert.ok(
-    !reads.some(
-      (entry) => entry.startsWith("board:") && entry !== "board:1" && entry !== "board:10",
-    ),
-    `inactive worker boards were not read: ${reads.join(", ")}`,
+    !reads.some((entry) => entry.startsWith("scan:") && entry !== "scan:1" && entry !== "scan:10"),
+    `inactive worker tasks were not scanned: ${reads.join(", ")}`,
   );
   reads.length = 0;
   assert.deepEqual(await listProjectTasks(reader, { status: "active", ticketId: a }, context), []);
@@ -151,7 +165,7 @@ test("scope precedes sorting and limiting, and unfiltered history includes inact
       item.workerId === undefined ? "router" : WorkerId.number(item.workerId),
     );
   assert.deepEqual(await owners({ status: "active", ticketId: a }), [12, 11]);
-  assert.ok(!reads.includes("board:13"), "worker without active Pi tasks board is skipped");
+  assert.ok(!reads.includes("scan:13"), "worker without active Pi tasks is skipped");
   assert.deepEqual(await owners({ status: "active", ticketId: a, limit: 1 }), [11]);
   assert.deepEqual(await owners({ status: "active" }), [12, "router", 21, 11]);
   assert.deepEqual(await owners({ status: "active", limit: 2 }), [21, 11]);
@@ -220,7 +234,7 @@ test("task operations require an exact board-visible ID of a shell Pi task owned
     input: { command: "build", shell: "bash" },
     background: true,
     abortRequested: false,
-    state: { status: "running", checkpoint: { phase: "run" } },
+    state: { status: "running", checkpoint: { phase: "run", spawned: true } },
   };
   const piTasks = new Map<number, TaskRecord<JsonValue, JsonValue, unknown>>([[10, shellTask]]);
   const boardTasks = [task(20, { id: id10 })];
@@ -243,25 +257,23 @@ test("task operations require an exact board-visible ID of a shell Pi task owned
       throw new Error("unexpected commit");
     },
   });
-  const manager = new TaskManager();
-
   await assert.rejects(
-    readTaskOutput(session, manager, owner, BackgroundTaskId.from(1), undefined, context),
+    readTaskOutput(session as never, owner, BackgroundTaskId.from(1), undefined, context),
     {
       code: "task_not_found",
     },
   );
-  await assert.rejects(killTask(session, manager, owner, BackgroundTaskId.from(1), context), {
+  await assert.rejects(killTask(session as never, owner, BackgroundTaskId.from(1), context), {
     code: "task_not_found",
   });
   assert.deepEqual(touched, []);
   assert.ok(!reads.includes("10:task-10"), "missing task must not load unrelated task documents");
 
   piTasks.delete(10);
-  await assert.rejects(readTaskOutput(session, manager, owner, id10, undefined, context), {
+  await assert.rejects(readTaskOutput(session as never, owner, id10, undefined, context), {
     code: "task_not_found",
   });
-  await assert.rejects(killTask(session, manager, owner, id10, context), {
+  await assert.rejects(killTask(session as never, owner, id10, context), {
     code: "task_not_found",
   });
 
@@ -272,10 +284,10 @@ test("task operations require an exact board-visible ID of a shell Pi task owned
     { ...shellTask, background: false },
   ]) {
     piTasks.set(10, invalid);
-    await assert.rejects(readTaskOutput(session, manager, owner, id10, undefined, context), {
+    await assert.rejects(readTaskOutput(session as never, owner, id10, undefined, context), {
       code: "task_not_found",
     });
-    await assert.rejects(killTask(session, manager, owner, id10, context), {
+    await assert.rejects(killTask(session as never, owner, id10, context), {
       code: "task_not_found",
     });
   }

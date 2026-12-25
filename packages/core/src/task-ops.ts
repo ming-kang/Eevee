@@ -13,14 +13,14 @@ import {
   getConversationTask,
   isTaskActiveStatus,
   isTaskTerminalStatus,
-  type KillConversationTaskOperations,
   killConversationTask,
   listConversationTasks,
   type OutputReadOptions,
   type OutputSlice,
   observeConversationTask,
+  openTaskStream,
+  readTaskOutput as readTaskLog,
   TaskLogUnavailableError,
-  type TaskManager,
   type TaskStream,
 } from "@eevee/agent";
 import type {
@@ -61,10 +61,7 @@ async function resolveOwner(
 
 type TaskSessionReader = DocumentReader & Pick<Harness, "getTask">;
 type TaskCommitSource = TaskSessionReader & Pick<Session, "observeCommits">;
-type TaskKillSource = TaskSessionReader &
-  Pick<KillConversationTaskOperations, "commit" | "waitForTask"> & {
-    readonly abortTask: NonNullable<KillConversationTaskOperations["abortTask"]>;
-  };
+type TaskKillSource = TaskSessionReader & Pick<Harness, "abortTask" | "waitForTask">;
 
 function filterAndLimitTasks<T extends BackgroundTaskRecord>(
   tasks: readonly T[],
@@ -107,14 +104,9 @@ export async function listTasks(
   owner: TaskOwner,
   options: ListTasksQuery | undefined,
   context: Context,
-  taskManager?: TaskManager,
 ): Promise<readonly BackgroundTaskRecord[]> {
   const { conversationId } = await resolveOwner(reader, owner, context);
-  const rawTasks = await listConversationTasks(reader, conversationId, context);
-  const tasks =
-    taskManager === undefined
-      ? rawTasks
-      : rawTasks.map((task) => taskManager.overlayLastOutputAt(conversationId, task));
+  const tasks = await listConversationTasks(reader, conversationId, context);
   return filterAndLimitTasks(tasks, options);
 }
 
@@ -173,23 +165,16 @@ export async function listProjectTasks(
   reader: TaskCommitReader,
   options: ListProjectTasksQuery | undefined,
   context: Context,
-  taskManager?: TaskManager,
 ): Promise<readonly ProjectTaskItem[]> {
   const owners = await projectTaskOwners(reader, context, options);
   const perOwner = await Promise.all(
     owners.map(async (owner): Promise<readonly ProjectTaskItem[]> => {
       const tasks = await listConversationTasks(reader, owner.conversationId, context);
-      return tasks.map((task) => {
-        const overlaid =
-          taskManager === undefined
-            ? task
-            : taskManager.overlayLastOutputAt(owner.conversationId, task);
-        return {
-          ...overlaid,
-          ...(owner.ticketId === undefined ? {} : { ticketId: owner.ticketId }),
-          ...(owner.workerId === undefined ? {} : { workerId: owner.workerId }),
-        };
-      });
+      return tasks.map((task) => ({
+        ...task,
+        ...(owner.ticketId === undefined ? {} : { ticketId: owner.ticketId }),
+        ...(owner.workerId === undefined ? {} : { workerId: owner.workerId }),
+      }));
     }),
   );
   const all = perOwner.flat().sort((a, b) => a.startedAt - b.startedAt);
@@ -198,19 +183,15 @@ export async function listProjectTasks(
 
 export async function readTaskOutput(
   reader: TaskSessionReader,
-  taskManager: TaskManager,
   owner: TaskOwner,
   taskId: BackgroundTaskId,
   options: OutputReadOptions | undefined,
   context: Context,
 ): Promise<{ readonly task: BackgroundTaskRecord; readonly output: OutputSlice }> {
-  const { conversationId, record } = await resolveTask(reader, owner, taskId, context);
+  const { record } = await resolveTask(reader, owner, taskId, context);
   try {
-    const output = await taskManager.readOutput(conversationId, record.id, record, options);
-    return {
-      task: taskManager.overlayLastOutputAt(conversationId, record),
-      output,
-    };
+    const output = await readTaskLog(record, options);
+    return { task: record, output };
   } catch (error) {
     if (error instanceof TaskLogUnavailableError) {
       throw new ProjectError("log_unavailable", error.message);
@@ -221,7 +202,6 @@ export async function readTaskOutput(
 
 export async function subscribeTaskStream(
   source: TaskCommitSource,
-  taskManager: TaskManager,
   owner: TaskOwner,
   taskId: BackgroundTaskId,
   options: OutputReadOptions | undefined,
@@ -229,7 +209,7 @@ export async function subscribeTaskStream(
 ): Promise<TaskStream> {
   const { conversationId, record } = await resolveTask(source, owner, taskId, context);
   try {
-    return await taskManager.openStream({
+    return await openTaskStream({
       conversationId,
       record,
       ...(options === undefined ? {} : { options }),
@@ -245,19 +225,8 @@ export async function subscribeTaskStream(
   }
 }
 
-function killOperations(harness: TaskKillSource): KillConversationTaskOperations {
-  return {
-    commit: (change, ctx) => harness.commit(change, ctx),
-    snapshot: (token, convId, key, ctx) => harness.snapshot(token, convId, key, ctx),
-    waitForTask: (id, ctx) => harness.waitForTask(id, ctx),
-    abortTask: (id, ctx) => harness.abortTask(id, ctx),
-    now: () => Date.now(),
-  };
-}
-
 export async function killTask(
   harness: TaskKillSource,
-  taskManager: TaskManager,
   owner: TaskOwner,
   taskId: BackgroundTaskId,
   context: Context,
@@ -270,11 +239,14 @@ export async function killTask(
     );
   }
   const { record: updated } = await killConversationTask(
-    taskManager,
+    {
+      getTask: (id, ctx) => harness.getTask(id, ctx),
+      abortTask: (id, ctx) => harness.abortTask(id, ctx),
+      waitForTask: (id, ctx) => harness.waitForTask(id, ctx),
+    },
     conversationId,
-    record,
+    record.id,
     "user",
-    killOperations(harness),
     context,
   );
   if (updated === undefined) {
@@ -285,7 +257,6 @@ export async function killTask(
 
 export async function killConversationTasks(
   harness: Harness,
-  taskManager: TaskManager,
   conversationId: ConversationId,
   reason: TaskCancelReason,
   context: Context,
@@ -295,35 +266,17 @@ export async function killConversationTasks(
   await Promise.all(
     active.map((task) =>
       killConversationTask(
-        taskManager,
+        {
+          getTask: (id, ctx) => harness.getTask(id, ctx),
+          abortTask: (id, ctx) => harness.abortTask(id, ctx),
+          waitForTask: (id, ctx) => harness.waitForTask(id, ctx),
+        },
         conversationId,
-        task,
+        task.id,
         reason,
-        killOperations(harness),
         context,
       ),
     ),
   );
   return active.length;
-}
-
-export async function stopHeldTasks(
-  harness: Harness,
-  taskManager: TaskManager,
-  context: Context,
-): Promise<void> {
-  await Promise.allSettled(
-    taskManager.listHeld().map(async ({ conversationId, taskId }) => {
-      const record = await getConversationTask(harness, conversationId, taskId, context);
-      if (record === undefined || !isTaskActiveStatus(record.status)) return;
-      await killConversationTask(
-        taskManager,
-        conversationId,
-        record,
-        "shutdown",
-        killOperations(harness),
-        context,
-      );
-    }),
-  );
 }

@@ -3,13 +3,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { defineExtension, defineTask } from "@earendil-works/pi-durable";
-import {
-  BACKGROUND_SHELL_TASK_NAME,
-  durableTaskIdOf,
-  TaskManager,
-  TaskRecordDoc,
-  TasksBoardDoc,
-} from "@eevee/agent";
+import { BACKGROUND_SHELL_TASK_NAME, durableTaskIdOf, getConversationTask } from "@eevee/agent";
 import { BackgroundTaskId, WorkerId } from "@eevee/protocol";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -237,11 +231,9 @@ const SleeperTask = defineTask<Record<string, never>, { phase: "wait" }, null>({
 });
 
 test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping other Pi work", async () => {
-  const taskManager = new TaskManager({ maxFinishedPerConversation: 0 });
   const bashTaskIds: BackgroundTaskId[] = [];
   const fixture = await openTestProject({
     project: {
-      taskManager,
       extensions: [defineExtension({ name: "test.sleeper", tasks: [SleeperTask] })],
     },
     responses: fauxResponses((context) => {
@@ -313,16 +305,6 @@ test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping oth
       return record?.state.status === "sleeping";
     }, "sleeper task sleeping");
     const forgedId = BackgroundTaskId.from(sleeperId);
-    await p.harness.commit(async (tx) => {
-      const board = await tx.doc(TasksBoardDoc, conversationId);
-      board.order.push(forgedId);
-      await tx.doc(TaskRecordDoc, conversationId, forgedId, {
-        id: forgedId,
-        command: "forged non-shell entry",
-        status: "running",
-        startedAt: Date.now(),
-      });
-    }, BACKGROUND_CONTEXT);
     await assert.rejects(p.backgroundTasks.read(owner, forgedId), { code: "task_not_found" });
     await assert.rejects(p.backgroundTasks.kill(owner, forgedId), { code: "task_not_found" });
     assert.notEqual(
@@ -330,12 +312,6 @@ test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping oth
       "terminal",
     );
     await p.harness.abortTask(sleeperId, BACKGROUND_CONTEXT);
-    await p.harness.commit(async (tx) => {
-      const board = await tx.doc(TasksBoardDoc, conversationId);
-      board.order = board.order.filter((id) => id !== forgedId);
-      const forgedRecord = await tx.doc(TaskRecordDoc, conversationId, forgedId, null);
-      forgedRecord.status = "cancelled";
-    }, BACKGROUND_CONTEXT);
 
     const quick = await startTicket(p, { title: "Quick", prompt: "Run quick." });
     const quickOwner = {
@@ -353,29 +329,33 @@ test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping oth
     const quickId = bashTaskIds.at(-1);
     assert.ok(quickId);
     await p.harness.waitForTask(durableTaskIdOf(quickId), BACKGROUND_CONTEXT);
-    assert.deepEqual(await p.backgroundTasks.list(quickOwner), []);
     const quickConversationId = workerConversationId(quick.workerId);
-    const quickBoard = await p.harness.snapshot(
-      TasksBoardDoc,
+    const quickRecord = await getConversationTask(
+      p.harness,
       quickConversationId,
+      quickId,
       BACKGROUND_CONTEXT,
     );
-    assert.deepEqual(quickBoard?.order ?? [], []);
-    await assert.rejects(p.backgroundTasks.read(quickOwner, quickId), { code: "task_not_found" });
-    await assert.rejects(p.backgroundTasks.kill(quickOwner, quickId), { code: "task_not_found" });
-    assert.equal(
-      (await p.harness.snapshot(TaskRecordDoc, quickConversationId, quickId, BACKGROUND_CONTEXT))
-        ?.status,
-      "completed",
+    assert.equal(quickRecord?.status, "completed");
+    assert.deepEqual(
+      (await p.backgroundTasks.list(quickOwner)).map((record) => record.id),
+      [quickId],
     );
+    assert.ok(
+      (await p.backgroundTasks.read(quickOwner, quickId)).output.text.includes("quick-done"),
+    );
+    await assert.rejects(p.backgroundTasks.kill(quickOwner, quickId), {
+      code: "task_not_running",
+    });
 
     const activeBeforeClose = (await p.backgroundTasks.list(owner, { status: "active" }))[0];
     assert.ok(activeBeforeClose);
     await routerCloseWorker(p, a.workerId, { stopTasks: true });
-    await waitFor(async () => taskManager.activeCount() === 0, "service stopped cleanly");
-    assert.equal(taskManager.activeCount(), 0);
+    await waitFor(
+      async () => (await p.backgroundTasks.list(owner, { status: "active" })).length === 0,
+      "service stopped cleanly",
+    );
   } finally {
-    taskManager.killAll();
     await fixture.close();
   }
 });

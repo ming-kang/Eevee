@@ -1,20 +1,21 @@
 import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import { StringEnum } from "@earendil-works/pi-ai";
 import {
-  type ConversationDocFamilyToken,
   type ConversationId,
   type DocumentReader,
   defineTool,
   type TaskId,
+  type TaskRecord,
   type ToolExecutionApi,
   type ToolExecutionResult,
-  type Tx,
 } from "@earendil-works/pi-durable";
 import { arr, bool, num, obj, opt, str } from "@earendil-works/pi-schema";
 import {
   BackgroundTaskId,
   BackgroundTaskRecordSchema,
   TASK_FILTER_MAX_CONTEXT_LINES,
+  type TaskCancelReason,
   type TaskListStatusFilter,
 } from "@eevee/protocol";
 import { withToolPromptMeta } from "../../context/tool-meta.ts";
@@ -23,6 +24,7 @@ import { formatSize } from "../../shared/truncate.ts";
 import {
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
+  backgroundTaskRecordFromTask,
   describeTaskOutcome,
   durableTaskIdOf,
   getConversationTask,
@@ -31,19 +33,17 @@ import {
   isTaskTerminalStatus,
   listConversationTasks,
   TASKS_TOOL_NAME,
-  TaskRecordDoc,
-  TasksBoardDoc,
 } from "./docs.ts";
 import {
   MAX_FILTER_SCAN_BYTES,
   type OutputReadOptions,
+  readTaskOutput,
   TASK_READ_DEFAULT_BYTES,
   TASK_READ_MAX_BYTES,
   TASK_READ_MIN_BYTES,
   TaskLogUnavailableError,
 } from "./output.ts";
-import type { TaskKillReason, TaskManager } from "./runner.ts";
-import { endTaskInTx } from "./task-def.ts";
+import { abortBackgroundTask } from "./shell-task.ts";
 
 const DEFAULT_LIST_FINISHED_LIMIT = 5;
 const MAX_LIST_FINISHED_LIMIT = 100;
@@ -56,16 +56,12 @@ type TasksToolArgs = {
 } & Omit<OutputReadOptions, "maxFilterScanBytes">;
 
 export type KillConversationTaskOperations = {
-  readonly commit: <T>(change: (tx: Tx) => T | Promise<T>, context: Context) => Promise<T>;
-  readonly snapshot: (
-    token: ConversationDocFamilyToken<BackgroundTaskRecord, BackgroundTaskRecord | null>,
-    conversationId: ConversationId,
-    key: string,
+  getTask(
+    id: TaskId,
     context: Context,
-  ) => Promise<Readonly<BackgroundTaskRecord> | undefined>;
-  readonly waitForTask: (id: TaskId, context: Context) => Promise<unknown>;
-  readonly abortTask?: (id: TaskId, context: Context) => Promise<unknown>;
-  readonly now: () => number;
+  ): Promise<TaskRecord<JsonValue, JsonValue, unknown> | undefined>;
+  abortTask(id: TaskId, context: Context): Promise<unknown>;
+  waitForTask?(id: TaskId, context: Context): Promise<unknown>;
 };
 
 type KillConversationTaskResult = {
@@ -150,14 +146,12 @@ function listTasksResult(
 }
 
 async function readTaskResult(
-  manager: TaskManager,
-  conversationId: ConversationId,
   record: BackgroundTaskRecord,
   args: TasksToolArgs,
 ): Promise<ToolExecutionResult> {
-  let slice: Awaited<ReturnType<TaskManager["readOutput"]>>;
+  let slice: Awaited<ReturnType<typeof readTaskOutput>>;
   try {
-    slice = await manager.readOutput(conversationId, record.id, record, {
+    slice = await readTaskOutput(record, {
       ...(args.mode === undefined ? {} : { mode: args.mode }),
       ...(args.bytes === undefined ? {} : { bytes: args.bytes }),
       ...(args.sinceBytes === undefined ? {} : { sinceBytes: args.sinceBytes }),
@@ -220,88 +214,66 @@ async function readTaskResult(
 }
 
 export async function killConversationTask(
-  manager: TaskManager,
+  source: KillConversationTaskOperations,
   conversationId: ConversationId,
-  record: BackgroundTaskRecord,
-  reason: TaskKillReason,
-  ops: KillConversationTaskOperations,
+  taskId: BackgroundTaskId,
+  reason: TaskCancelReason,
   context: Context,
 ): Promise<KillConversationTaskResult> {
-  const taskId = record.id;
   const durableId = durableTaskIdOf(taskId);
-  const active = await ops.commit(async (tx) => {
-    const durable = await tx.task(durableId);
-    if (!isOwnedBackgroundShellTask(durable, conversationId, durableId)) {
-      throw new Error(`Task ${taskId} is not a background shell task of this conversation`);
-    }
-    const board = await tx.doc(TasksBoardDoc, conversationId);
-    if (!board.order.includes(taskId)) {
-      if (durable.state.status !== "terminal") {
-        throw new Error(`Task ${taskId} is not visible on the conversation task board`);
-      }
-      return false;
-    }
-    const doc = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
-    if (doc.id !== taskId) throw new Error(`Mismatched record for task ${taskId}`);
-    if (!isTaskActiveStatus(doc.status)) return false;
-    doc.status = "stopping";
-    return true;
-  }, context);
-
-  const acquired = active
-    ? await manager.acquire(conversationId, taskId, { cancel: reason })
-    : undefined;
-  if (acquired?.kind === "missing") {
-    if (ops.abortTask !== undefined) {
-      await ops.abortTask(durableId, context);
-    } else {
-      const outcome = { status: "cancelled", cancelReason: reason } as const;
-      await ops.commit(async (tx) => {
-        await endTaskInTx(tx, manager, conversationId, taskId, { outcome }, ops.now());
-      }, context);
-    }
+  const task = await source.getTask(durableId, context);
+  if (!isOwnedBackgroundShellTask(task, conversationId, durableId)) {
+    throw new Error(`Task ${taskId} is not a background shell task of this conversation`);
   }
-  await ops.waitForTask(durableId, context);
-
-  const after = await ops.snapshot(TaskRecordDoc, conversationId, taskId, context);
-  const finalRecord =
-    after === undefined ? undefined : manager.overlayLastOutputAt(conversationId, { ...after });
-  return {
-    status: finalRecord?.status ?? "cancelled",
-    record: finalRecord,
-  };
+  if (task.state.status === "terminal") {
+    const record = backgroundTaskRecordFromTask(task as never);
+    return { status: record.status, record };
+  }
+  await abortBackgroundTask(source, durableId, reason, context);
+  await source.waitForTask?.(durableId, context);
+  const after = await source.getTask(durableId, context);
+  const record = after === undefined ? undefined : backgroundTaskRecordFromTask(after as never);
+  return { status: record?.status ?? "cancelled", record };
 }
 
 async function killTaskResult(
-  manager: TaskManager,
   api: ToolExecutionApi,
   record: BackgroundTaskRecord,
   context: Context,
+  abortTask: ((id: TaskId, context: Context) => Promise<unknown>) | undefined,
 ): Promise<ToolExecutionResult> {
   const taskId = record.id;
   if (!isTaskActiveStatus(record.status)) {
     return textResult(`task ${taskId} already ${describeTaskOutcome(record)}`, true);
   }
-  const { status } = await killConversationTask(
-    manager,
-    api.conversationId,
-    record,
-    "tool",
-    {
-      commit: (change, ctx) => api.commit(change, ctx),
-      snapshot: (token, conversationId, key, ctx) => api.snapshot(token, conversationId, key, ctx),
-      waitForTask: (id, ctx) => api.waitForTask(id, ctx).catch(() => undefined),
-      now: () => api.now(),
-    },
-    context,
-  );
-  return {
-    output: [{ type: "text", text: `task ${taskId}: ${status}` }],
-    structuredOutput: { taskId, status },
-  };
+  if (abortTask === undefined) {
+    return textResult("Killing tasks is unavailable in this context.", true);
+  }
+  try {
+    const { status } = await killConversationTask(
+      {
+        getTask: (id, ctx) =>
+          api.getTask(id, ctx) as Promise<TaskRecord<JsonValue, JsonValue, unknown> | undefined>,
+        abortTask: (id, ctx) => abortTask(id, ctx),
+        waitForTask: (id, ctx) => api.waitForTask(id, ctx).then(() => undefined),
+      },
+      api.conversationId,
+      taskId,
+      "tool",
+      context,
+    );
+    return {
+      output: [{ type: "text", text: `task ${taskId}: ${status}` }],
+      structuredOutput: { taskId, status },
+    };
+  } catch (error) {
+    return textResult(errorMessage(error), true);
+  }
 }
 
-export function createTasksTool(manager: TaskManager) {
+export function createTasksTool(
+  deps: { readonly abortTask?: (id: TaskId, context: Context) => Promise<unknown> } = {},
+) {
   return withToolPromptMeta(
     defineTool({
       name: TASKS_TOOL_NAME,
@@ -387,11 +359,7 @@ export function createTasksTool(manager: TaskManager) {
         const { conversationId } = api;
         if (args.action === "list") {
           const records = await listConversationTasks(api, conversationId, context);
-          return listTasksResult(
-            records.map((record) => manager.overlayLastOutputAt(conversationId, record)),
-            args.status ?? "all",
-            args.limit,
-          );
+          return listTasksResult(records, args.status ?? "all", args.limit);
         }
         if (!args.taskId) return textResult(`tasks ${args.action} requires a taskId`, true);
         const record = await getConversationTask(api, conversationId, args.taskId, context);
@@ -400,13 +368,8 @@ export function createTasksTool(manager: TaskManager) {
             `Unknown task ${args.taskId}. Use tasks list to see available tasks.`,
             true,
           );
-        if (args.action === "kill") return killTaskResult(manager, api, record, context);
-        return readTaskResult(
-          manager,
-          conversationId,
-          manager.overlayLastOutputAt(conversationId, record),
-          args,
-        );
+        if (args.action === "kill") return killTaskResult(api, record, context, deps.abortTask);
+        return readTaskResult(record, args);
       },
     }),
     {

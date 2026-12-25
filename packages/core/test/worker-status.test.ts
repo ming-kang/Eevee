@@ -3,8 +3,8 @@ import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { LiveDoc } from "@earendil-works/pi-durable";
-import { TaskRecordDoc } from "@eevee/agent";
-import { BackgroundTaskId, deepEqualJson, type ProjectState, type TicketId } from "@eevee/protocol";
+import { createBackgroundShellTask } from "@eevee/agent";
+import { deepEqualJson, type ProjectState, type TicketId } from "@eevee/protocol";
 import { WorkerWakeQueueDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/index.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
@@ -78,22 +78,29 @@ test("streaming Worker output does not repeat unchanged Ticket updates", async (
   await p.settled();
   assert.equal(snapshots.length, 1);
 
-  const taskId = BackgroundTaskId.from(9);
-  const writeTask = (status: "queued" | "running", lastOutputAt?: number) =>
-    p.harness.commit(async (tx) => {
-      const initial = { id: taskId, command: "serve", status, startedAt: 1 };
-      const record = await tx.doc(TaskRecordDoc, conversationId, taskId, initial);
-      record.status = status;
-      if (lastOutputAt !== undefined) record.lastOutputAt = lastOutputAt;
-    }, BACKGROUND_CONTEXT);
-  await writeTask("queued");
-  await waitFor(() => snapshots.length === 2, "queued task refreshes its Ticket");
-  await writeTask("running");
-  await waitFor(() => snapshots.length === 3, "started task refreshes its Ticket");
-  await writeTask("running", 2);
-  await p.settled();
-  assert.equal(snapshots.length, 3);
+  const beforeTask = snapshots.length;
+  const taskId = await p.harness.commit(
+    (tx) =>
+      tx.createTask(
+        createBackgroundShellTask(),
+        {
+          command: `${JSON.stringify(process.execPath)} -e 'setInterval(()=>{},1000)'`,
+          shell: "bash",
+        },
+        { ownership: { kind: "conversation" }, conversationId, background: true },
+      ),
+    BACKGROUND_CONTEXT,
+  );
+  await waitFor(() => snapshots.length > beforeTask, "task start refreshes its Ticket");
+  await waitFor(
+    async () =>
+      (await p.tickets.get(created.id)).activeTasks === 1 &&
+      snapshots.at(-1)?.tickets[0]?.activeTasks === 1,
+    "active task counted on the Ticket",
+  );
   assert.ok(snapshots.slice(1).every((state) => state.tickets[0]?.id === created.id));
+  await p.harness.abortTask(taskId, BACKGROUND_CONTEXT);
+  await p.harness.waitForTask(taskId, BACKGROUND_CONTEXT);
 
   hold.resolve();
   await waitFor(

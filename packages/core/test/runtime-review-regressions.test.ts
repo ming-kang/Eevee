@@ -8,7 +8,7 @@ import {
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { LiveDoc, ROOT_CONVERSATION_ID, type TaskId } from "@earendil-works/pi-durable";
-import { TaskManager, TaskRecordDoc } from "@eevee/agent";
+import { getConversationTask } from "@eevee/agent";
 import {
   BackgroundTaskId,
   ROUTER_MESSAGE_PREFIX,
@@ -70,16 +70,8 @@ test("a background task result wakes a Router whose last run failed", async (t) 
   );
 });
 
-test("closing a project leaves tasks it does not hold to be reported as interrupted", async (t) => {
-  const taskManager = new TaskManager();
-  let failStart = false;
+test("a harness that closes without aborting tasks reports them interrupted on reopen", async (t) => {
   const f = await openTestProject({
-    project: {
-      taskManager,
-      onSessionVerified: () => {
-        if (failStart) throw new Error("start failed");
-      },
-    },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
@@ -99,27 +91,35 @@ test("closing a project leaves tasks it does not hold to be reported as interrup
   t.after(() => f.close());
   const a = await startTicket(f.project, { title: "Service", prompt: "start-service" });
   const conversationId = workerConversationId(a.workerId);
+  const owner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
   await waitFor(
-    async () => taskManager.activeCount(conversationId) === 1 && (await isProjectQuiet(f.project)),
+    async () =>
+      (await f.project.backgroundTasks.list(owner, { status: "active" })).length === 1 &&
+      (await isProjectQuiet(f.project)),
     "service running and Worker idle",
   );
-  const [held] = taskManager.listActive(conversationId);
+  const [held] = await f.project.backgroundTasks.list(owner, { status: "active" });
   assert.ok(held);
-  t.after(() => held.command.kill("abort"));
-  taskManager.delete(conversationId, held.taskId, false);
-
-  await f.restart(async (storage, models) => {
-    failStart = true;
-    await assert.rejects(f.open(storage, models), /start failed/);
-    failStart = false;
-  });
-
-  const status = async () =>
-    (await f.project.harness.snapshot(TaskRecordDoc, conversationId, held.taskId, CTX))?.status;
-  await waitFor(async () => (await status()) === "interrupted", "task reported as interrupted");
-  await waitFor(() => isProjectQuiet(f.project), "Worker handled the interruption");
-  const { items } = await f.project.tickets.entries(a.id, a.workerId, { order: "ascending" }, 100);
-  assert.equal(items.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND).length, 1);
+  const storage = f.storage;
+  const close = storage.close;
+  storage.close = async () => {};
+  try {
+    await f.project.harness.close(BACKGROUND_CONTEXT);
+  } finally {
+    storage.close = close;
+  }
+  const reopened = await f.open(storage, f.models);
+  try {
+    await waitFor(async () => {
+      const record = await getConversationTask(reopened.harness, conversationId, held.id, CTX);
+      return record?.status === "interrupted";
+    }, "task reported as interrupted");
+    await waitFor(() => isProjectQuiet(reopened), "Worker handled the interruption");
+    const { items } = await reopened.tickets.entries(a.id, a.workerId, { order: "ascending" }, 100);
+    assert.equal(items.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND).length, 1);
+  } finally {
+    await reopened.close();
+  }
 });
 
 test("a second message to a Worker waiting on ask_router still reads as a Router message", async (t) => {
