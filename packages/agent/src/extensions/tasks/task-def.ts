@@ -3,7 +3,6 @@ import type { Context } from "@earendil-works/chord/context";
 import {
   type ConversationId,
   defineTask,
-  ROOT_CONVERSATION_ID,
   type Task,
   type TaskRuntime,
   type Tx,
@@ -330,7 +329,7 @@ async function commitTerminalState(
         await conv.admit(tx, {
           type: "input",
           content,
-          whenBusy: conversationId === ROOT_CONVERSATION_ID ? "followUp" : "steer",
+          whenBusy: "steer",
           onAbort: "keep",
           requestId: `eevee.task.done:${taskId}`,
           entry: {

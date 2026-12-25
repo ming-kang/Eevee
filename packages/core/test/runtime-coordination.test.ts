@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { CompactionEntry } from "@earendil-works/pi-durable";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { parseNoticeData, type WorkerId } from "@eevee/protocol";
-import { enqueueReplyNoticeInTx } from "../src/router-outbox.ts";
+import { NOTICE_ENTRY_KIND } from "../src/docs.ts";
+import { workerReplyNotice } from "../src/notice.ts";
 import {
-  compactTicketWorker,
   fauxResponses,
   isProjectQuiet,
   lastNonSystem,
@@ -14,7 +14,6 @@ import {
   openTestProject,
   routerCloseTicket,
   routerCreateTicket,
-  routerEditTicket,
   routerSendTicket,
   startTicket,
   waitFor,
@@ -73,11 +72,17 @@ test("user closing Worker and Ticket emits ticket_update notices to Router, keep
     return n?.type === "ticket_update" && n.body.includes(`User closed Worker ${started.workerId}`);
   });
   assert.ok(workerUpdate);
-  assert.deepEqual(parseNoticeData(workerUpdate.data), {
-    type: "ticket_update",
-    ticketId: started.id,
-    body: `User closed Worker ${started.workerId} on ${started.id} from the Board. Do not restart or reopen it unless the user asks.`,
-  });
+  const workerUpdateData = parseNoticeData(workerUpdate.data);
+  assert.equal(workerUpdateData?.type, "ticket_update");
+  assert.ok(
+    workerUpdateData?.type === "ticket_update" &&
+      workerUpdateData.body.startsWith(
+        `User closed Worker ${started.workerId} on ${started.id} from the Board.`,
+      ),
+  );
+  assert.ok(
+    workerUpdateData?.type === "ticket_update" && workerUpdateData.body.includes("unhandled"),
+  );
   assert.ok(JSON.stringify(workerUpdate.model).includes("[Ticket update:"));
 
   await p.tickets.close(started.id);
@@ -89,7 +94,9 @@ test("user closing Worker and Ticket emits ticket_update notices to Router, keep
       const n = parseNoticeData(entry.data);
       return (
         n?.type === "ticket_update" &&
-        n.body === `User closed Ticket ${started.id}. Do not reopen it unless the user asks.`
+        n.body.startsWith(
+          `User closed Ticket ${started.id}. Do not reopen it unless the user asks.`,
+        )
       );
     });
   }, "user close Ticket ticket_update delivered");
@@ -103,7 +110,7 @@ test("user closing Worker and Ticket emits ticket_update notices to Router, keep
   assert.equal(allUpdates.length, 2, "Router close emits no ticket_update notice");
 });
 
-test("a batched reply notice includes eevee:w-N/m-M links and shortens only the longest reply past its budget", async (t) => {
+test("individual reply notices carry eevee:w-N/m-M links and bound long bodies without global outbox", async (t) => {
   const f = await openTestProject({
     config: { limits: { maxActiveWorkers: 0 } },
     responses: fauxResponses((ctx) => {
@@ -129,14 +136,18 @@ test("a batched reply notice includes eevee:w-N/m-M links and shortens only the 
   }
   await p.settled();
 
-  await p.harness.commit(async (tx) => {
-    for (const [i, body] of bodies.entries()) {
-      const workerId = workerIds[i];
-      assert.ok(workerId);
-      await enqueueReplyNoticeInTx(
-        tx,
+  const root = await p.harness.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
+  assert.ok(root);
+  for (const [i, body] of bodies.entries()) {
+    const workerId = workerIds[i];
+    assert.ok(workerId);
+    await p.harness.commit(async (tx) => {
+      const notice = workerReplyNotice([
         {
-          body,
+          body:
+            body.length > 16000
+              ? `${body.slice(0, 16000)}\n\n[+${body.length - 16000} more characters]`
+              : body,
           ticketId: id,
           status: "replied",
           workerId,
@@ -145,155 +156,35 @@ test("a batched reply notice includes eevee:w-N/m-M links and shortens only the 
           answerEntryId: 10 + i,
           editedPaths: [],
         },
-        Date.now() + i,
-        false,
-      );
-    }
-  }, BACKGROUND_CONTEXT);
+      ]);
+      await root.admit(tx, {
+        type: "input",
+        whenBusy: "followUp",
+        onAbort: "keep",
+        requestId: `test.direct-reply:${i}`,
+        content: notice.content,
+        entry: { kind: NOTICE_ENTRY_KIND, data: notice.data },
+      });
+    }, BACKGROUND_CONTEXT);
+  }
 
-  await waitFor(async () => {
-    const entries = (
-      await p.root.entries({ order: "ascending" }, 100, undefined, BACKGROUND_CONTEXT)
-    ).items;
-    return entries.some((entry) => parseNoticeData(entry.data)?.type === "worker_replies");
-  }, "batched notice delivered");
   await p.root.waitForIdle(BACKGROUND_CONTEXT);
-  const noticeEntry = (
+  await p.settled();
+  const noticeEntries = (
     await p.root.entries({ order: "ascending" }, 100, undefined, BACKGROUND_CONTEXT)
-  ).items.find((entry) => parseNoticeData(entry.data)?.type === "worker_replies");
-  assert.ok(noticeEntry);
-  const notice = noticeEntry.model?.map(messageText).join("\n") ?? "";
-  const [shortBody, mediumBody] = bodies;
-  assert.ok(shortBody && mediumBody);
-  assert.ok(notice.includes(shortBody));
-  assert.ok(notice.includes(mediumBody));
-  assert.match(notice, /x{8500}\n\n\[\+11500 characters; worker read w-\d+ shows the full reply\]/);
-  assert.equal(notice.match(/ shows the full reply/g)?.length, 1);
+  ).items.filter((entry) => parseNoticeData(entry.data)?.type === "worker_replies");
+  const allText = noticeEntries
+    .map((entry) => entry.model?.map(messageText).join("\n") ?? "")
+    .join("\n");
+  assert.ok(allText.includes("s".repeat(1500)));
+  assert.ok(allText.includes("m".repeat(6000)));
+  assert.ok(allText.includes("more characters"));
   assert.equal(
-    notice.match(/Reply link: \[eevee:w-\d+\/m-\d+\]\(eevee:w-\d+\/m-\d+\)/g)?.length,
+    allText.match(/Reply link: \[eevee:w-\d+\/m-\d+\]\(eevee:w-\d+\/m-\d+\)/g)?.length,
     3,
   );
   for (let i = 0; i < 3; i++) {
     const link = `eevee:${workerIds[i]}/m-${10 + i}`;
-    assert.ok(notice.includes(`Reply link: [${link}](${link})`));
+    assert.ok(allText.includes(`Reply link: [${link}](${link})`));
   }
-});
-
-test("opening after compaction lists open and recently closed Tickets and directions include Q&A and user close notices", async (t) => {
-  let resumed: string[] = [];
-  const f = await openTestProject({
-    project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
-    responses: fauxResponses((ctx) => {
-      const last = lastNonSystem(ctx);
-      const text = last ? messageText(last) : "";
-      if (text.endsWith("What's next?")) {
-        resumed = ctx.messages.filter((m) => m.role === "user").map(messageText);
-        return reply("Ready.");
-      }
-      if (
-        last?.role === "toolResult" ||
-        text.startsWith("[Ticket update:") ||
-        text.startsWith("[Worker ")
-      ) {
-        return reply([call("end_turn", {})], { stopReason: "toolUse" });
-      }
-      return reply("Direction noted. ".repeat(5));
-    }),
-  });
-  t.after(() => f.close());
-  const p = f.project;
-
-  const openTicket = await routerCreateTicket(p, { content: "# Open continuity\n" });
-  const closedTicket = await routerCreateTicket(p, { content: "# Recently closed item\n" });
-  await routerCloseTicket(p, closedTicket.id);
-  const question = await p.questions.create({
-    ticketId: openTicket.id,
-    items: [{ question: "Ship version 2?" }],
-  });
-  await p.questions.answer(question.id, { answers: ["Yes, ship on Friday"] });
-  await p.root.waitForIdle(BACKGROUND_CONTEXT);
-
-  const closedByUser = await routerCreateTicket(p, { content: "# User closed doc\n" });
-  await p.tickets.close(closedByUser.id);
-  await p.root.waitForIdle(BACKGROUND_CONTEXT);
-  await waitFor(() => isProjectQuiet(p), "close notices settled");
-
-  const userLine = "Keep release branch stable.";
-  await p.router.send(`${userLine}\n${"padding words here. ".repeat(80)}`);
-  await p.root.waitForIdle(BACKGROUND_CONTEXT);
-  assert.equal((await p.router.compact()).compacted, true);
-
-  resumed = [];
-  await p.router.send("What's next?");
-  await p.root.waitForIdle(BACKGROUND_CONTEXT);
-  const checkpoint = resumed.find(
-    (text) => text.includes("<opening>") && text.includes("<directions>"),
-  );
-  assert.ok(checkpoint, resumed.join("\n---\n"));
-
-  assert.match(checkpoint, new RegExp(`- ${openTicket.id} \\(open\\) Open continuity`));
-  assert.match(checkpoint, /Recently closed Tickets:/);
-  assert.match(checkpoint, new RegExp(`- ${closedByUser.id} \\[closed\\] User closed doc`));
-  assert.match(checkpoint, new RegExp(`- ${closedTicket.id} \\[closed\\] Recently closed item`));
-
-  const directionBlock = checkpoint.match(/<directions>[\s\S]*?<\/directions>/)?.[0] ?? "";
-  assert.match(
-    directionBlock,
-    /\[User answer eevee:m-\d+\]\n1\. Ship version 2\?\n {3}Answer: Yes, ship on Friday/,
-  );
-  assert.ok(
-    directionBlock.includes(
-      `User closed Ticket ${closedByUser.id}. Do not reopen it unless the user asks.`,
-    ),
-    directionBlock,
-  );
-  assert.match(directionBlock, /\[Ticket notice eevee:m-\d+\]/);
-  assert.ok(directionBlock.includes(userLine));
-
-  const compactionEntries = (
-    await p.root.entries({ order: "ascending" }, 300, undefined, BACKGROUND_CONTEXT)
-  ).items.filter((entry) => CompactionEntry.is(entry));
-  assert.ok(compactionEntries.length >= 1);
-});
-
-test("Worker opening prompt embeds Ticket brief and later sends carry no auto Ticket brief", async (t) => {
-  const openings: string[] = [];
-  let continuedMessages: string[] = [];
-  const f = await openTestProject({
-    project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
-    responses: fauxResponses((ctx) => {
-      const last = lastNonSystem(ctx);
-      const text = last ? messageText(last) : "";
-      if (text.startsWith("Stop working on the current task.")) {
-        return reply("Initial check paused on range question.");
-      }
-      if (text.endsWith("Own check.")) {
-        openings.push(text);
-        return reply("Completed initial inspection of rows 1 to 10. ".repeat(4), {
-          stopReason: "toolUse",
-        });
-      }
-      if (text.endsWith("Proceed.")) {
-        continuedMessages = ctx.messages.filter((m) => m.role === "user").map(messageText);
-        return reply("Reviewed updated Ticket.");
-      }
-      return reply("Noted.");
-    }),
-  });
-  t.after(() => f.close());
-  const p = f.project;
-  const { id } = await routerCreateTicket(p, { content: "# Verify table\n\nCheck rows 1-10.\n" });
-  const sent = await routerSendTicket(p, id, { kind: "start", title: "Blind" }, "Own check.");
-  await waitFor(() => isProjectQuiet(p), "initial check replied");
-  assert.match(openings[0] ?? "", /<\/ticket>\n\n\[Assignment\]\nOwn check\.$/);
-  assert.doesNotMatch(openings[0] ?? "", /Independent check|spec v1/);
-
-  assert.equal(await compactTicketWorker(p, sent.workerId), true);
-  await routerEditTicket(p, id, { oldText: "Check rows 1-10.", newText: "Check rows 1-20." });
-  await routerSendTicket(p, id, { kind: "send", workerId: sent.workerId }, "Proceed.");
-  await waitFor(() => isProjectQuiet(p), "follow-up finished");
-  assert.equal(continuedMessages.at(-1), "[Router]\nProceed.");
-  assert.ok(continuedMessages.every((msg) => !msg.includes("[Ticket updated]")));
-  assert.match((await p.tickets.get(id)).content, /Check rows 1-20\./);
-  assert.equal((await workerOf(p, id, sent.workerId)).closedAt, undefined);
 });

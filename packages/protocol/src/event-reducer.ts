@@ -61,7 +61,7 @@ export function summarizeTicket(ticket: Ticket, context?: TicketSummaryContext):
   const activity = closed
     ? undefined
     : (context?.activity ??
-      (openWorkers.some((worker) => worker.activity === "running")
+      (openWorkers.some((worker) => worker.activity === "running" || worker.activity === "queued")
         ? "running"
         : openWorkers.length
           ? "idle"

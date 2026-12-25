@@ -52,7 +52,7 @@ export const TicketWorkerReplySchema = obj({
 });
 export type TicketWorkerReply = Static<typeof TicketWorkerReplySchema>;
 
-export const TicketWorkerActivitySchema = oneOf(["running", "idle", "closed"]);
+export const TicketWorkerActivitySchema = oneOf(["queued", "running", "waiting", "idle", "closed"]);
 export type TicketWorkerActivity = Static<typeof TicketWorkerActivitySchema>;
 
 export const TicketWorkerSchema = obj({

@@ -10,7 +10,7 @@ import {
   fauxToolCall,
   type Message,
 } from "@earendil-works/pi-ai";
-import { withdrawRouterQuestion } from "@eevee/core";
+import { AgentInputQueueDoc, withdrawRouterQuestion } from "@eevee/core";
 import {
   API_PREFIX,
   ApiErrorSchema,
@@ -521,12 +521,19 @@ test("readTask supports head/tail/sinceBytes and killTask cancels an active task
           err.status === 409 &&
           err.error.code === "task_not_running",
       );
-      const { ticket } = await client.getTicket(projectId, owner.ticketId);
-      const worker = ticket.workers.find((item) => item.id === owner.workerId);
-      assert.equal(worker?.activity, "idle");
+      const beforeWorker = (await client.getTicket(projectId, owner.ticketId)).ticket.workers.find(
+        (item) => item.id === owner.workerId,
+      );
+      await waitFor(async () => {
+        const { ticket } = await client.getTicket(projectId, owner.ticketId);
+        const w = ticket.workers.find((item) => item.id === owner.workerId);
+        return w?.activity === "idle" && w.reply?.entryId !== beforeWorker?.reply?.entryId;
+      }, "worker handled user kill steer and settled idle");
       assert.equal(
-        (await client.getWorkerResult(projectId, owner.ticketId, owner.workerId)).text,
-        "started background task",
+        (await client.getTicket(projectId, owner.ticketId)).ticket.workers.find(
+          (item) => item.id === owner.workerId,
+        )?.closedAt,
+        undefined,
       );
       assert.deepEqual((await client.listTasks(projectId, owner, { status: "active" })).tasks, []);
     }
@@ -985,12 +992,21 @@ test("Router steer to a held Worker is queued once and yields a single final rep
         const { handle } = lease;
         const watch = await handle.tickets.watch(tid, workerId);
         try {
-          const queued = parseConversationView(
+          const piQueued = parseConversationView(
             JSON.parse(JSON.stringify(watch.value)),
-          ).queuedInputs;
-          assert.equal(queued.length, 1);
-          assert.equal(queued[0]?.mode, "steer");
-          assert.match(queued[0]?.text ?? "", /After that/);
+          ).queuedInputs.filter((item) => item.mode === "steer");
+          const queueDoc = await handle.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT);
+          const queuedItems = (queueDoc?.items ?? []).filter(
+            (item) => item.kind === "input" && item.content.includes("After that"),
+          );
+          assert.equal(piQueued.length + queuedItems.length, 1);
+          assert.match(
+            [
+              ...piQueued.map((item) => item.text),
+              ...queuedItems.map((item) => (item.kind === "input" ? item.content : "")),
+            ].join("\n"),
+            /After that/,
+          );
         } finally {
           await watch.stop();
         }

@@ -1,90 +1,52 @@
+import type { InputEntry, InputSubmissionDraft, Tx } from "@earendil-works/pi-durable";
+import { ASSIGNMENT_HEADING, ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
 import {
-  type ConversationHandle,
-  type InputSubmissionDraft,
-  type JsonObject,
-  LiveDoc,
-  type Tx,
-} from "@earendil-works/pi-durable";
-import {
-  ASSIGNMENT_HEADING,
-  ROUTER_MESSAGE_PREFIX,
-  TASK_NOTIFICATION_ENTRY_KIND,
-} from "@eevee/protocol";
-import {
-  ProjectIndexDoc,
+  AgentInputQueueDoc,
+  type PendingAgentInput,
   RouterMessageEntry,
-  type WorkerQueueInput,
-  type WorkerRunState,
+  type StoredTicket,
 } from "./docs.ts";
+import { formatTicketBrief } from "./ticket-ops.ts";
 
-export function formatWorkerInitialContext(brief: string): string {
-  return brief;
-}
-
-export async function enqueueWorkerInput(
-  tx: Tx,
-  state: WorkerRunState,
-  input: WorkerQueueInput,
-): Promise<void> {
-  if (state.queue) {
-    state.queue.inputs.push(input);
-    return;
-  }
-  const index = await tx.doc(ProjectIndexDoc);
-  index.nextTicketQueueSeq = (index.nextTicketQueueSeq ?? 0) + 1;
-  state.queue = { seq: index.nextTicketQueueSeq, inputs: [input] };
-}
-
-export function workerInput(text: string, context?: string, initial = false) {
-  const prefix =
-    ROUTER_MESSAGE_PREFIX + (context ? `${context}\n\n` : "") + (initial ? ASSIGNMENT_HEADING : "");
-  return {
-    type: "input",
-    whenBusy: "steer",
-    content: prefix + text,
-    entry: {
-      kind: RouterMessageEntry.kind,
-      data: { from: "router", ...(initial && { assignmentStart: prefix.length }) },
-    },
-  } satisfies InputSubmissionDraft;
-}
-
-function queueItemDraft(item: WorkerQueueInput, context?: string, initial = false) {
-  if (item.notice === undefined) return workerInput(item.text, context, initial);
+export function steerInputDraft(input: {
+  readonly content: string;
+  readonly requestId?: string;
+  readonly entry?: InputEntry;
+}): InputSubmissionDraft {
   return {
     type: "input",
     whenBusy: "steer",
     onAbort: "keep",
-    content: item.text,
-    entry: {
-      kind: TASK_NOTIFICATION_ENTRY_KIND,
-      data: item.notice as unknown as JsonObject,
-    },
-  } satisfies InputSubmissionDraft;
+    content: input.content,
+    ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+    ...(input.entry === undefined ? {} : { entry: input.entry }),
+  };
 }
 
-export async function admitWorkerInputs(
-  tx: Tx,
-  conversation: ConversationHandle,
-  state: WorkerRunState,
-  context?: string,
-  initial = false,
-): Promise<void> {
-  const [first, ...rest] = state.queue?.inputs ?? [];
-  if (!first) throw new Error("Cannot admit an empty Ticket queue.");
-  const submission = await conversation.admit(tx, queueItemDraft(first, context, initial));
-  if (initial) {
-    const { run } = await tx.doc(LiveDoc, conversation.id);
-    if (!run?.first || run.inputs[0] !== submission)
-      throw new Error("Initial Worker input was not placed.");
-    state.assignmentEntryId = run.first;
-  }
-  for (const item of rest) {
-    const draft = queueItemDraft(item);
-    await tx.appendEntry(conversation.id, {
-      kind: draft.entry.kind,
-      data: draft.entry.data,
-      model: [{ role: "user", content: draft.content, timestamp: Date.now() }],
-    });
+export function assignmentInputContent(
+  ticket: Pick<StoredTicket, "id" | "content">,
+  prompt: string,
+) {
+  const prefix = `${ROUTER_MESSAGE_PREFIX}${formatTicketBrief(ticket)}\n\n${ASSIGNMENT_HEADING}`;
+  return {
+    content: `${prefix}${prompt}`,
+    entry: {
+      kind: RouterMessageEntry.kind,
+      data: { from: "router" as const, assignmentStart: prefix.length },
+    },
+  };
+}
+
+export function routerMessageInput(text: string) {
+  return {
+    content: `${ROUTER_MESSAGE_PREFIX}${text}`,
+    entry: { kind: RouterMessageEntry.kind, data: { from: "router" as const } },
+  };
+}
+
+export async function enqueueAgentInputInTx(tx: Tx, item: PendingAgentInput): Promise<void> {
+  const doc = await tx.doc(AgentInputQueueDoc);
+  if (!doc.items.some((existing) => existing.requestId === item.requestId)) {
+    doc.items.push(item);
   }
 }

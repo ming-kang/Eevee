@@ -6,6 +6,7 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { TaskRecordDoc } from "@eevee/agent";
 import { BackgroundTaskId, type ProjectChange } from "@eevee/protocol";
 import {
+  AgentInputQueueDoc,
   NOTICE_ENTRY_KIND,
   TicketDoc,
   TicketIndexDoc,
@@ -27,7 +28,7 @@ import {
   waitFor,
 } from "./project-fixture.ts";
 
-test("queued Workers stay in the work queue until closed and closing them leaves the Ticket open", async (t) => {
+test("queued Workers stay in AgentInputQueue until closed and closing them leaves the Ticket open", async (t) => {
   const f = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
   t.after(() => f.close());
   const { project } = f;
@@ -41,13 +42,10 @@ test("queued Workers stay in the work queue until closed and closing them leaves
   );
   const { id } = second.ticket;
   await project.settled();
-  assert.deepEqual((await project.harness.snapshot(WorkQueueDoc, context))?.ticketIds, [id]);
+  const queued = (await project.harness.snapshot(AgentInputQueueDoc, context))?.items ?? [];
+  assert.equal(queued.length > 0, true);
   for (const workerId of [first.workerId, second.workerId]) {
-    assert.notEqual(
-      (await project.harness.snapshot(WorkerRunDoc, workerConversationId(workerId), context))?.queue
-        ?.seq,
-      undefined,
-    );
+    assert.ok(queued.some((item) => item.conversationId === workerConversationId(workerId)));
   }
 
   await routerCloseWorker(project, first.workerId);
@@ -55,7 +53,7 @@ test("queued Workers stay in the work queue until closed and closing them leaves
   const closedTicket = await tickets.get(id);
   assert.equal(closedTicket.closedAt, undefined, "closing Workers does not close Ticket");
   assert.ok(closedTicket.workers.every((worker) => worker.closedAt !== undefined));
-  assert.deepEqual((await project.harness.snapshot(WorkQueueDoc, context))?.ticketIds, []);
+  assert.deepEqual((await project.harness.snapshot(AgentInputQueueDoc, context))?.items, []);
 
   await tickets.close(id);
   assert.ok((await tickets.get(id)).closedAt !== undefined);
@@ -122,10 +120,10 @@ test("only active Tickets survive in the work queue, with a durable owner per Wo
     (await ticketForConversation(harness, workerConversationId(workerId), context))?.ticket.id,
     id,
   );
-  assert.deepEqual((await harness.snapshot(WorkQueueDoc, context))?.ticketIds, [id]);
+  assert.equal((await f.project.tickets.get(id)).workers.length, 1);
   await routerCloseWorker(f.project, workerId);
   await tickets.close(id);
-  assert.deepEqual((await harness.snapshot(WorkQueueDoc, context))?.ticketIds, []);
+  assert.deepEqual((await harness.snapshot(AgentInputQueueDoc, context))?.items, []);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.openIds, []);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.closedIds, [id]);
   assert.ok((await tickets.get(id)).closedAt !== undefined);

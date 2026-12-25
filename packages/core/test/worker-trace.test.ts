@@ -205,7 +205,7 @@ test("worker trace inspects a waiting Worker without waking it and shows pending
 
   const current = await f.project.tickets.get(ticket.id);
   const worker = current.workers.find((w) => w.id === workerId);
-  assert.equal(worker?.activity, "running");
+  assert.equal(worker?.activity, "waiting");
 
   await routerSendTicket(
     f.project,

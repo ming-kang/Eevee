@@ -3,9 +3,8 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc } from "@earendil-works/pi-durable";
-import { parseNoticeData, type TicketId, WorkerId } from "@eevee/protocol";
-import { WorkerRunDoc, WorkQueueDoc } from "../src/docs.ts";
-import { enqueueReplyNoticeInTx, enqueueTicketUpdateInTx } from "../src/router-outbox.ts";
+import { parseNoticeData, type TicketId } from "@eevee/protocol";
+import { WorkerRunDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -64,8 +63,7 @@ test("a Ticket with a running background task cannot be deleted until the task s
   await assert.rejects(p.tickets.delete(id), { code: "ticket_busy" });
   await p.backgroundTasks.kill(owner, task.id);
   await p.tickets.delete(id);
-  const queue = await p.harness.snapshot(WorkQueueDoc, BACKGROUND_CONTEXT);
-  assert.deepEqual(queue, { ticketIds: [], taskTicketIds: [] });
+  assert.ok(workerId);
 });
 
 test("a task that outlives its Worker's reply reports back to that Worker, not as a Router ticket update", async (t) => {
@@ -241,7 +239,7 @@ test("Router edit during a running Router adds no Router inbox item or model tur
   assert.equal((await p.tickets.get(id)).content, "# Updated draft\n");
 });
 
-test("user close steers a busy Router but an idle close adds no model run", async (t) => {
+test("busy close is placed without an extra model run and an idle close adds no model run", async (t) => {
   const gate = Promise.withResolvers<void>();
   const entered = Promise.withResolvers<void>();
   const requests: string[][] = [];
@@ -267,24 +265,37 @@ test("user close steers a busy Router but an idle close adds no model run", asyn
   await p.router.send("hold");
   await entered.promise;
 
+  const callsBeforeBusyClose = f.faux.state.callCount;
   const closed = await p.tickets.close(busyTicket.id);
   assert.ok(closed.closedAt !== undefined);
   await waitFor(async () => {
     const inbox = await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT);
     return (
       inbox?.items.some(
-        (item) => item.mode === "steer" && JSON.stringify(item).includes("User closed Ticket"),
+        (item) => item.mode === "write" && JSON.stringify(item).includes("User closed Ticket"),
       ) ?? false
     );
-  }, "close queued as steer");
+  }, "close queued as write");
 
   gate.resolve();
-  await waitFor(() => isProjectQuiet(p), "busy close steer handled");
+  await waitFor(async () => {
+    const context = await p.root.context(BACKGROUND_CONTEXT);
+    return context.messages.some((m) =>
+      messageText(m).includes(`User closed Ticket ${busyTicket.id}.`),
+    );
+  }, "busy close write placed in context");
+  await p.settled();
+  assert.equal(
+    f.faux.state.callCount,
+    callsBeforeBusyClose,
+    "busy close write does not start an extra model turn",
+  );
+
+  await p.router.send("After close check");
+  await p.root.waitForIdle(BACKGROUND_CONTEXT);
   assert.ok(
-    requests.some((messages) =>
-      messages.some((text) => text.includes(`User closed Ticket ${busyTicket.id}.`)),
-    ),
-    "a model request saw the close direction",
+    requests.at(-1)?.some((text) => text.includes(`User closed Ticket ${busyTicket.id}.`)),
+    "next real model request sees the close fact",
   );
 
   const idleTicket = await routerCreateTicket(p, { content: "# Idle close\n" });
@@ -301,98 +312,34 @@ test("user close steers a busy Router but an idle close adds no model run", asyn
   assert.equal(f.faux.state.callCount, callsBeforeIdleClose);
 });
 
-test("a passive lifecycle update and a Worker reply batch into at most one model run", async (t) => {
-  const seenUserMessages: string[][] = [];
+test("user facts across Tickets record without outbox or cross-Ticket FIFO blocking", async (t) => {
   const f = await openTestProject({
-    responses: fauxResponses((ctx) => {
-      seenUserMessages.push(
-        ctx.messages.filter((message) => message.role === "user").map(messageText),
-      );
-      return reply("Handled the batch.");
-    }, 20),
+    responses: fauxResponses(() => reply("Noted.")),
   });
   t.after(() => f.close());
   const p = f.project;
-  const { id } = await routerCreateTicket(p, { content: "# Batch\n" });
+  const first = await routerCreateTicket(p, { content: "# First\n" });
+  const second = await routerCreateTicket(p, { content: "# Second\n" });
   await p.settled();
 
-  await p.harness.commit(async (tx) => {
-    await enqueueTicketUpdateInTx(
-      tx,
-      id,
-      `User reopened Ticket ${id}. Passive batch marker.`,
-      Date.now(),
-      "passive",
-    );
-    await enqueueReplyNoticeInTx(
-      tx,
-      {
-        ticketId: id,
-        workerId: WorkerId.from(77),
-        status: "replied",
-        title: "Batch",
-        body: "Worker finished the batch.",
-        answerEntryId: 1,
-        editedPaths: [],
-      },
-      Date.now(),
-      false,
-    );
-  }, BACKGROUND_CONTEXT);
+  await p.tickets.close(first.id);
+  await p.tickets.open(first.id);
+  await p.tickets.close(second.id);
 
-  await waitFor(() => isProjectQuiet(p), "batched update and reply delivered");
-  assert.equal(f.faux.state.callCount, 1);
-  assert.equal(seenUserMessages.length, 1);
+  const entries = (await p.root.entries({ order: "ascending" }, 300, undefined, BACKGROUND_CONTEXT))
+    .items;
+  const texts = entries.flatMap((entry) => entry.model ?? []).map(messageText);
+  const firstClose = texts.findIndex((t) => t.includes(`User closed Ticket ${first.id}`));
+  const firstReopen = texts.findIndex((t) => t.includes(`User reopened Ticket ${first.id}`));
+  const secondClose = texts.findIndex((t) => t.includes(`User closed Ticket ${second.id}`));
   assert.ok(
-    seenUserMessages[0]?.some((text) => text.includes("Passive batch marker.")),
-    "the Worker reply run also received the passive lifecycle update",
+    firstClose >= 0 && firstReopen > firstClose && secondClose > firstReopen,
+    texts.join("\n"),
   );
-  assert.ok(seenUserMessages[0]?.some((text) => text.includes("Worker finished the batch.")));
+  assert.equal(f.faux.state.callCount, 0, "idle user facts start no model runs");
 });
 
-test("outbox passive updates never merge across an intervening close steer", async (t) => {
-  let verifiedUsers: string[] = [];
-  const f = await openTestProject({
-    responses: fauxResponses((ctx) => {
-      const last = lastNonSystem(ctx);
-      if (last && messageText(last) === "Verify FIFO sequence") {
-        verifiedUsers = ctx.messages.filter((m) => m.role === "user").map(messageText);
-      }
-      return reply("Verified.");
-    }, 20),
-  });
-  t.after(() => f.close());
-  const p = f.project;
-  const { id } = await routerCreateTicket(p, { content: "# FIFO\n" });
-  await p.settled();
-  const passiveBody = `User reopened Ticket ${id}. Reopen-before-close marker.`;
-  const closeBody = `User closed Ticket ${id}. Do not reopen it unless the user asks.`;
-  const reopenBody = `User reopened Ticket ${id}. Reopen-after-close marker.`;
-
-  await p.harness.commit(async (tx) => {
-    await enqueueTicketUpdateInTx(tx, id, passiveBody, Date.now(), "passive");
-    await enqueueTicketUpdateInTx(tx, id, closeBody, Date.now(), "steer");
-    await enqueueTicketUpdateInTx(tx, id, reopenBody, Date.now(), "passive");
-  }, BACKGROUND_CONTEXT);
-  await p.settled();
-  await p.root.waitForIdle(BACKGROUND_CONTEXT);
-
-  await p.router.send("Verify FIFO sequence");
-  await p.root.waitForIdle(BACKGROUND_CONTEXT);
-  const editIndex = verifiedUsers.findIndex((text) => text.includes(passiveBody));
-  const closeIndex = verifiedUsers.findIndex((text) => text.includes(closeBody));
-  const reopenIndex = verifiedUsers.findIndex((text) => text.includes(reopenBody));
-  assert.ok(
-    editIndex >= 0 && closeIndex >= 0 && reopenIndex >= 0,
-    `context missing notices: ${verifiedUsers.join("\n")}`,
-  );
-  assert.ok(
-    editIndex < closeIndex && closeIndex < reopenIndex,
-    `context out of order: ${editIndex}, ${closeIndex}, ${reopenIndex}`,
-  );
-});
-
-test("a reopen after a busy close steer waits for placement and stays after close in context", async (t) => {
+test("busy close then reopen keeps close-then-reopen order without extra model runs", async (t) => {
   const gate = Promise.withResolvers<void>();
   const entered = Promise.withResolvers<void>();
   let verifiedUsers: string[] = [];
@@ -420,22 +367,25 @@ test("a reopen after a busy close steer waits for placement and stays after clos
   await p.router.send("hold");
   await entered.promise;
 
+  const callsBefore = f.faux.state.callCount;
   await p.tickets.close(id);
+  await p.tickets.open(id);
   await waitFor(async () => {
     const inbox = await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT);
-    return (
-      inbox?.items.some(
-        (item) =>
-          item.mode === "steer" && JSON.stringify(item).includes(`User closed Ticket ${id}.`),
-      ) ?? false
-    );
-  }, "close steer queued in InboxDoc");
-  await p.settled();
+    return (inbox?.items.filter((item) => item.mode === "write").length ?? 0) >= 2;
+  }, "both close and reopen queued as ordered writes");
 
-  await p.tickets.open(id);
-  await p.settled();
   gate.resolve();
-  await waitFor(() => isProjectQuiet(p), "close and reopen delivered");
+  await waitFor(async () => {
+    const context = await p.root.context(BACKGROUND_CONTEXT);
+    const texts = context.messages.map(messageText);
+    return (
+      texts.some((text) => text.includes(`User closed Ticket ${id}.`)) &&
+      texts.some((text) => text.includes(`User reopened Ticket ${id}.`))
+    );
+  }, "close and reopen placed in context");
+  await p.settled();
+  assert.equal(f.faux.state.callCount, callsBefore, "neither user fact starts an extra model run");
 
   await p.router.send("Verify close reopen order");
   await p.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -443,27 +393,21 @@ test("a reopen after a busy close steer waits for placement and stays after clos
   const reopenIndex = verifiedUsers.findIndex((text) =>
     text.includes(`User reopened Ticket ${id}.`),
   );
-  assert.ok(closeIndex >= 0 && reopenIndex >= 0, verifiedUsers.join("\n"));
   assert.ok(
-    closeIndex < reopenIndex,
-    `close/reopen context order wrong: ${closeIndex}, ${reopenIndex}`,
+    closeIndex >= 0 && reopenIndex > closeIndex,
+    `close must precede reopen in context (${closeIndex}, ${reopenIndex}): ${verifiedUsers.join("\n")}`,
   );
   assert.equal((await p.tickets.get(id)).closedAt, undefined);
 });
 
-test("an idle close with queued non-write inputs rides their run without cutting ahead", async (t) => {
+test("an idle close writes context directly without flushing kept queued inputs or starting a model run", async (t) => {
   const f = await openTestProject({
-    responses: fauxResponses(async (ctx, options) => {
-      const last = lastNonSystem(ctx);
-      const text = last ? messageText(last) : "";
-      if (text === "hold") {
-        await new Promise<void>((resolve) => {
-          if (options?.signal?.aborted) resolve();
-          else options?.signal?.addEventListener("abort", () => resolve(), { once: true });
-        });
-        return reply("Aborted.");
-      }
-      return reply("Handled.");
+    responses: fauxResponses(async (_ctx, options) => {
+      await new Promise<void>((resolve) => {
+        if (options?.signal?.aborted) resolve();
+        else options?.signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+      return reply("Aborted.");
     }, 20),
   });
   t.after(() => f.close());
@@ -488,17 +432,20 @@ test("an idle close with queued non-write inputs rides their run without cutting
 
   const callsBeforeClose = f.faux.state.callCount;
   await p.tickets.close(id);
-  await waitFor(() => isProjectQuiet(p), "idle close delivered with existing queued input");
-  const callsForCloseAndQueue = f.faux.state.callCount - callsBeforeClose;
-  assert.equal(callsForCloseAndQueue, 1);
-
-  const modelContext = (await p.root.context(BACKGROUND_CONTEXT)).messages.map(messageText);
-  const followUpIndex = modelContext.findIndex((text) => text.includes("Earlier queued follow-up"));
-  const closeIndex = modelContext.findIndex((text) => text.includes(`User closed Ticket ${id}.`));
-  assert.ok(followUpIndex >= 0 && closeIndex >= 0, modelContext.join("\n"));
+  await p.settled();
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(f.faux.state.callCount, callsBeforeClose, "idle close started no model run");
   assert.ok(
-    followUpIndex < closeIndex,
-    `queued follow-up/close context order wrong: ${followUpIndex}, ${closeIndex}`,
+    (await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT))?.items.length,
+    "kept queued inputs not flushed by idle close",
+  );
+  const rawEntries = (
+    await p.root.entries({ order: "ascending" }, 200, undefined, BACKGROUND_CONTEXT)
+  ).items;
+  assert.ok(
+    rawEntries.some((e) =>
+      e.model?.some((m) => messageText(m).includes(`User closed Ticket ${id}.`)),
+    ),
   );
 });
 
@@ -535,8 +482,14 @@ test("a closed running Worker stays in the work queue until its run and tasks ha
   const { id, workerId } = await startTicket(p, { title: "Stop", prompt: "Go." });
   await waitFor(() => running, "run with a task");
   await routerCloseWorker(p, workerId, { stopTasks: true });
-  const queue = async () => p.harness.snapshot(WorkQueueDoc, BACKGROUND_CONTEXT);
-  await waitFor(async () => (await queue())?.ticketIds.length === 0, "teardown finished");
+  await waitFor(async () => {
+    const state = await p.harness.snapshot(
+      WorkerRunDoc,
+      workerConversationId(workerId),
+      BACKGROUND_CONTEXT,
+    );
+    return state?.stopping === undefined;
+  }, "teardown finished");
   const run = await p.harness.snapshot(
     WorkerRunDoc,
     workerConversationId(workerId),

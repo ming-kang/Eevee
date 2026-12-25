@@ -1,101 +1,65 @@
 import type { Context } from "@earendil-works/chord/context";
 import { contentText } from "@earendil-works/pi-ai";
-import type { EntryId, Harness, Tx } from "@earendil-works/pi-durable";
+import type { ConversationId, EntryId, Harness, Tx } from "@earendil-works/pi-durable";
 import {
   clipText,
   plainText,
-  type RunFailureSummary,
   type TicketId,
-  ticketTitle,
   type WorkerId,
   type WorkerResult,
 } from "@eevee/protocol";
-import { type StoredTicket, type StoredWorker, WorkerRunDoc, type WorkerRunState } from "./docs.ts";
-import { enqueueReplyNoticeInTx } from "./router-outbox.ts";
+import type { StoredWorker } from "./docs.ts";
 import { requireTicketInTx } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
 
-const REPLY_SUMMARY_CHARS = 160;
-const SUMMARY_SOURCE_CHARS = 4000;
-
-function summarizeReply(text: string): string | undefined {
-  const line = [...plainText(clipText(text, SUMMARY_SOURCE_CHARS))];
-  if (line.length <= REPLY_SUMMARY_CHARS) return line.join("") || undefined;
-  return `${line
-    .slice(0, REPLY_SUMMARY_CHARS - 1)
-    .join("")
-    .trimEnd()}…`;
+export function summarizeReplyText(text: string): string | undefined {
+  const characters = Array.from(plainText(clipText(text, 4000)));
+  if (characters.length <= 160) return characters.join("") || undefined;
+  return `${characters.slice(0, 159).join("").trimEnd()}…`;
 }
 
-export type WorkerEnd =
-  | { outcome: "replied"; text: string; entryId: number }
-  | { outcome: "failed"; failure: RunFailureSummary };
-
-export async function settleWorkerInTx(
+async function resultEditedPaths(
   tx: Tx,
-  ticket: StoredTicket,
-  worker: StoredWorker,
-  state: WorkerRunState,
-  at: number,
-  end: WorkerEnd,
-): Promise<void> {
-  if (end.outcome === "replied") {
-    const summary = summarizeReply(end.text);
-    worker.reply = { entryId: end.entryId, ...(summary ? { summary } : {}) };
-    state.reportedAnswerEntryId = end.entryId as EntryId;
-    delete worker.failure;
-  } else {
-    delete state.reportedAnswerEntryId;
-    worker.failure = { ...end.failure };
-    if (state.runStartedAt !== undefined || state.editedPaths === undefined) {
-      const conversationId = workerConversationId(worker.id);
-      state.editedPaths = await readWorkerEdits((cursor) =>
-        tx.scanEntries({ conversationId, order: "ascending" }, 64, cursor),
-      );
+  conversationId: ConversationId,
+  replyEntryId: EntryId | undefined,
+): Promise<string[]> {
+  const maxEntryId = replyEntryId ?? (await tx.latestEntryId(conversationId));
+  if (maxEntryId === undefined) return [];
+  const items: Awaited<ReturnType<Tx["scanEntries"]>>["items"][number][] = [];
+  let cursor: Awaited<ReturnType<Tx["scanEntries"]>>["next"];
+  do {
+    const page = await tx.scanEntries(
+      { conversationId, order: "ascending", maxEntryId },
+      256,
+      cursor,
+    );
+    items.push(...page.items);
+    cursor = page.next;
+  } while (cursor !== undefined);
+  let start = 0;
+  for (let i = 0; i < items.length - 1; i++) {
+    const assistant = items[i]?.model?.find((m) => m.role === "assistant");
+    if (assistant?.role === "assistant" && assistant.stopReason === "stop") {
+      start = i + 1;
     }
   }
-  const editedPaths = [...(state.editedPaths ?? [])];
-  await enqueueReplyNoticeInTx(
-    tx,
-    {
-      body: end.outcome === "replied" ? end.text : failureBody(end.failure),
-      ticketId: ticket.id,
-      status: end.outcome,
-      workerId: worker.id,
-      workerTitle: worker.title,
-      title: ticketTitle(ticket.content) || "Untitled",
-      ...(end.outcome === "replied" ? { answerEntryId: end.entryId } : {}),
-      editedPaths,
-    },
-    at,
-    end.outcome === "failed",
-  );
-  if (end.outcome === "replied") {
-    delete state.queue;
-  } else if (state.queue !== undefined) {
-    const explicit = state.queue.inputs.filter((item) => item.explicit === true);
-    if (explicit.length > 0) state.queue = { ...state.queue, inputs: explicit };
-    else delete state.queue;
-  }
-  delete state.question;
-  delete state.resumeTaskId;
-}
-
-function failureBody({ reason, detail }: RunFailureSummary): string {
-  const text = detail === undefined ? reason : `${reason} (${detail})`;
-  return text.replace(/\s+/g, " ").slice(0, 500);
+  return readWorkerEdits(async () => ({ items: items.slice(start) }));
 }
 
 export async function workerResultInTx(tx: Tx, worker: StoredWorker): Promise<WorkerResult> {
   const conversationId = workerConversationId(worker.id);
-  const { editedPaths = [] } = await tx.doc(WorkerRunDoc, conversationId);
   const entry = worker.reply && (await tx.entry(worker.reply.entryId as EntryId));
   const reply = entry?.model?.find((message) => message.role === "assistant");
+  const editedPaths = await resultEditedPaths(
+    tx,
+    conversationId,
+    worker.reply ? (worker.reply.entryId as EntryId) : undefined,
+  );
   return {
     ...(entry?.conversationId === conversationId &&
       reply && { text: contentText(reply.content).trim() }),
-    editedPaths: [...editedPaths],
+    editedPaths,
   };
 }
 

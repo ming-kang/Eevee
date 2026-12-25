@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxProvider, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import type { WorkerTarget } from "@eevee/protocol";
-import { WorkerRunDoc } from "../src/docs.ts";
+import { AgentInputQueueDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -140,13 +140,9 @@ test("a queued second Worker keeps its prompt, messages, run and receipt across 
   });
   await waitFor(
     async () =>
-      (
-        await project.harness.snapshot(
-          WorkerRunDoc,
-          workerConversationId(b.workerId),
-          BACKGROUND_CONTEXT,
-        )
-      )?.queue !== undefined,
+      ((await project.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
+        (item) => item.conversationId === workerConversationId(b.workerId),
+      ),
     "queued B",
   );
   assert.equal(inputs.length, 0);
@@ -158,7 +154,7 @@ test("a queued second Worker keeps its prompt, messages, run and receipt across 
   await waitFor(() => isProjectQuiet(reopened), "recovered B");
   assert.equal(inputs.length, 1);
   assert.ok(inputs[0]?.includes("<ticket "));
-  assert.match(inputs[0] ?? "", /Updated while waiting[\s\S]*First input[\s\S]*Second input/);
+  assert.match(inputs[0] ?? "", /First input\.[\s\S]*Second input/);
   assert.doesNotMatch(inputs[0] ?? "", /First Worker|Private A/);
   assert.equal(
     (await reopened.questions.list()).find((i) => i.id === question.id)?.status,

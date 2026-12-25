@@ -265,7 +265,7 @@ test("closing a RUNNING Worker returns before hung run aborts, aborts asynchrono
   await waitFor(async () => {
     const live = await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT);
     const run = await p.harness.snapshot(WorkerRunDoc, convId, BACKGROUND_CONTEXT);
-    return live?.run === undefined && run?.runStartedAt === undefined && run?.queue === undefined;
+    return live?.run === undefined && run?.stopping === undefined;
   }, "run teardown finished after closing running Worker");
 
   await p.settled();

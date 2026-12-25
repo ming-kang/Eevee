@@ -1,9 +1,7 @@
 import { LiveDoc, type Tx } from "@earendil-works/pi-durable";
-import { isClosedTicket, type TicketId } from "@eevee/protocol";
-import { type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
+import { isClosedTicket } from "@eevee/protocol";
+import { AgentInputQueueDoc, type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { type TicketNoticeScope, withdrawTicketNoticesInTx } from "./notice.ts";
-import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
 import { setTicketClosed } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
@@ -38,21 +36,9 @@ export async function closeWorkerInTx(
   const conversationId = workerConversationId(worker.id);
   const state = await tx.doc(WorkerRunDoc, conversationId);
   const { run } = await tx.doc(LiveDoc, conversationId);
-  if (options?.stopTasks || run !== undefined || state.runStartedAt !== undefined)
-    state.stopping = true;
-  delete state.queue;
+  if (options?.stopTasks || run !== undefined) state.stopping = true;
   delete state.question;
-  delete state.resumeTaskId;
-  delete state.runStartedAt;
+  const queue = await tx.doc(AgentInputQueueDoc);
+  queue.items = queue.items.filter((item) => item.conversationId !== conversationId);
   return true;
-}
-
-export async function withdrawTicketMessagesInTx(
-  tx: Tx,
-  ticketId: TicketId,
-  now: number,
-  scope: TicketNoticeScope,
-): Promise<void> {
-  await invalidateTicketQuestionsInTx(tx, ticketId, now, scope);
-  await withdrawTicketNoticesInTx(tx, ticketId, scope);
 }

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type FauxResponseFactory, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { type ConversationId, UsageDoc } from "@earendil-works/pi-durable";
-import { deriveProjectActivitySummary, RouterOutboxDoc } from "@eevee/core";
+import { AgentInputQueueDoc, deriveProjectActivitySummary } from "@eevee/core";
 import {
   formatEeveeRef,
   type ProjectActivitySummary,
@@ -173,8 +173,8 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         assert.equal(totals.totalTokens - before.totalTokens, added);
         await waitFor(async () => {
           await handle.settled();
-          const outbox = await handle.harness.snapshot(RouterOutboxDoc, BACKGROUND_CONTEXT);
-          return !handle.busy && !outbox?.pending.length;
+          const queue = await handle.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT);
+          return !handle.busy && (queue?.items.length ?? 0) === 0;
         }, "Router received all reports");
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
         for (const workerId of [a, b, next.workerId])
@@ -347,13 +347,13 @@ test("Worker usage survives deletion and restart whether or not daily usage was 
         await work.send(ticket.id, { kind: "start", title: "Worker" }, "Run delegation");
         const routerRuns = async () => {
           await work.handle.settled();
-          const outbox = await work.handle.harness.snapshot(RouterOutboxDoc, BACKGROUND_CONTEXT);
+          const queue = await work.handle.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT);
           const router = await work.handle.harness.snapshot(
             UsageDoc,
             work.handle.root.id,
             BACKGROUND_CONTEXT,
           );
-          if (work.handle.busy || outbox?.pending.length) return 0;
+          if (work.handle.busy || (queue?.items.length ?? 0) > 0) return 0;
           return Object.values(router?.models ?? {}).reduce((n, { output }) => n + output, 0);
         };
         await waitFor(async () => (await routerRuns()) > 0, "Router processed Worker reply");
@@ -363,8 +363,8 @@ test("Worker usage survives deletion and restart whether or not daily usage was 
         if (warm) await client.getProjectUsage(id);
         await client.deleteTicket(id, ticket.id);
         await waitFor(async () => {
-          const outbox = await work.handle.harness.snapshot(RouterOutboxDoc, BACKGROUND_CONTEXT);
-          return !work.handle.busy && (outbox?.pending.length ?? 0) === 0;
+          const queue = await work.handle.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT);
+          return !work.handle.busy && (queue?.items.length ?? 0) === 0;
         }, "deletion notice delivered");
         assert.equal(await routerRuns(), afterReply);
         const context = await work.handle.root.context(BACKGROUND_CONTEXT);

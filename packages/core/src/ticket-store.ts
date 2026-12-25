@@ -12,11 +12,9 @@ import {
   TicketIndexDoc,
   type TicketIndexState,
   WorkerBindingDoc,
-  WorkerRunDoc,
   WorkQueueDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { workerConversationId } from "./ticket-workers.ts";
 
 export function touchTicket(ticket: StoredTicket, at = Date.now()): void {
   ticket.updatedAt = at;
@@ -25,28 +23,6 @@ export function touchTicket(ticket: StoredTicket, at = Date.now()): void {
 function remove(ids: TicketId[], id: TicketId): void {
   const index = ids.indexOf(id);
   if (index !== -1) ids.splice(index, 1);
-}
-
-async function hasTicketWorkInTx(tx: Tx, ticket: StoredTicket): Promise<boolean> {
-  for (const worker of ticket.workers) {
-    const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
-    if (
-      state.stopping ||
-      state.queue !== undefined ||
-      state.runStartedAt !== undefined ||
-      state.question !== undefined
-    )
-      return true;
-  }
-  return false;
-}
-
-export async function syncWorkQueue(tx: Tx, ticket: StoredTicket): Promise<void> {
-  const { ticketIds } = await tx.doc(WorkQueueDoc);
-  const working = await hasTicketWorkInTx(tx, ticket);
-  if (ticketIds.includes(ticket.id) === working) return;
-  if (working) ticketIds.push(ticket.id);
-  else remove(ticketIds, ticket.id);
 }
 
 export async function setTicketClosed(
@@ -106,12 +82,12 @@ export async function listStoredTickets(
   return readTicketsById(reader, index ? indexedTicketIds(index) : [], context);
 }
 
-export async function activeTickets(
+export async function openTickets(
   reader: DocumentReader,
   context: Context,
 ): Promise<StoredTicket[]> {
-  const queue = await reader.snapshot(WorkQueueDoc, context);
-  return readTicketsById(reader, queue?.ticketIds ?? [], context);
+  const index = await reader.snapshot(TicketIndexDoc, context);
+  return readTicketsById(reader, index?.openIds ?? [], context);
 }
 
 function requireTicket(ticket: StoredTicket | undefined, id: TicketId): StoredTicket {

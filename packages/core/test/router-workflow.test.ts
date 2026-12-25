@@ -35,12 +35,13 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
       if (last?.role === "user") {
         if (text.endsWith("Compare Figure 6."))
           return tool("ask_router", { question: "Which dataset?" });
-        if (text.includes("Use the updated brief."))
-          return tool("read", { path: `eevee:${ticketId}` });
+
         if (text.endsWith("Verify correction.")) return reply("Figure 6 now matches.");
       }
 
       if (last?.role === "toolResult") {
+        if (last.toolName === "ask_router" && text.trim() === "Use the updated brief.")
+          return tool("read", { path: `eevee:${ticketId}` });
         if (last.toolName === "read" && text.includes("Compare v3.")) {
           briefs.push(text);
           return reply("Figure 6 differs from v3. No data changed.");
@@ -143,7 +144,7 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
   const ticket = await p.tickets.get(ticketId);
   assert.equal(
     ticket.workers[0]?.activity,
-    "running",
+    "waiting",
     "question-sleeping Worker is still open work",
   );
   assert.deepEqual(await p.questions.list(), []);

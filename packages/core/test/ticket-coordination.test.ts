@@ -121,16 +121,12 @@ test("running Workers receive explicit sends without auto Ticket briefs and noti
   const gate = Promise.withResolvers<void>();
   const active = new Set<string>();
   const briefs: string[] = [];
-  const notices: string[] = [];
   const f = await openTestProject({
     config: { limits: { maxActiveWorkers: 2 } },
     responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.startsWith("[Worker ")) {
-        notices.push(text);
-        return reply("Received.");
-      }
+      if (text.startsWith("[Worker ")) return reply("Received.");
       const name = ctx.messages.some((m) => messageText(m).endsWith("Work A.")) ? "A" : "B";
       if (last?.role === "user" && text.endsWith(`Work ${name}.`)) {
         active.add(name);
@@ -177,7 +173,13 @@ test("running Workers receive explicit sends without auto Ticket briefs and noti
       [b.workerId, undefined, "Verified with sample."],
     ],
   );
-  const allNoticeText = notices.join("\n");
+  const allNoticeText = (
+    await p.root.entries({ order: "ascending" }, 300, undefined, BACKGROUND_CONTEXT)
+  ).items
+    .flatMap((entry) => entry.model ?? [])
+    .map(messageText)
+    .filter((t) => t.startsWith("[Worker "))
+    .join("\n");
   assert.match(allNoticeText, new RegExp(`Reply link: \\[eevee:${a.workerId}/m-\\d+\\]`));
   assert.match(allNoticeText, new RegExp(`Reply link: \\[eevee:${b.workerId}/m-\\d+\\]`));
   assert.doesNotMatch(allNoticeText, /spec v\d|current v\d|Worker blocked/);
@@ -213,7 +215,7 @@ test("the Router's opening lists recent marks with their notes and points to old
   assert.doesNotMatch(await routerOpening(f.project.harness, BACKGROUND_CONTEXT), /Marked/);
 });
 
-test("editing Ticket Markdown leaves queued reply notice intact and a follow-up send withdraws the unread notice", async (t) => {
+test("editing Ticket Markdown leaves queued reply notice intact and follow-up does not withdraw it", async (t) => {
   const gate = Promise.withResolvers<void>();
   let held = false;
   const f = await openTestProject({
@@ -258,9 +260,10 @@ test("editing Ticket Markdown leaves queued reply notice intact and a follow-up 
   assert.doesNotMatch(JSON.stringify(pending?.entry?.data), /specVersion/);
 
   await routerSendTicket(p, id, { kind: "send", workerId }, "Follow up with details.");
-  await waitFor(
-    async () => (await queuedReplies()).length === 0,
-    "unread notice withdrawn by send",
+  assert.equal(
+    (await queuedReplies()).length,
+    1,
+    "follow-up send does not withdraw unread reply notice",
   );
   gate.resolve();
   await waitFor(() => isProjectQuiet(p), "follow-up reply delivered");
@@ -274,8 +277,8 @@ test("editing Ticket Markdown leaves queued reply notice intact and a follow-up 
   });
   assert.ok(replyBodies.includes("Follow-up reply body."), replyBodies.join(", "));
   assert.ok(
-    !replyBodies.includes("Original evidence."),
-    "superseded unread reply body not delivered",
+    replyBodies.includes("Original evidence."),
+    "original unread reply body still delivered",
   );
   const content = entries.map((e) => e.model?.map(messageText).join("\n") ?? "").join("\n");
   assert.doesNotMatch(content, /spec v\d|current v\d/);

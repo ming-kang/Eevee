@@ -6,80 +6,35 @@ import {
 } from "@earendil-works/pi-durable";
 import type { TaskCompletionNotice, TaskTransitionHook } from "@eevee/agent";
 import { FAILED_TASK_STATUSES, TASK_NOTIFICATION_ENTRY_KIND, WorkerId } from "@eevee/protocol";
-import { WorkerRunDoc } from "./docs.ts";
-import { syncWorkQueue, touchTicket, trackTicketTasks, workerInTx } from "./ticket-store.ts";
-import { enqueueWorkerInput } from "./worker-input.ts";
+import { touchTicket, trackTicketTasks, workerInTx } from "./ticket-store.ts";
+import { enqueueAgentInputInTx } from "./worker-input.ts";
 
 export async function deliverTaskCompletionInTx(
   tx: Tx,
-  conversation: ConversationHandle,
+  _conversation: ConversationHandle,
   delivery: TaskCompletionNotice,
 ): Promise<void> {
   const { conversationId, content, data, requestId } = delivery;
+  if (conversationId !== ROOT_CONVERSATION_ID) {
+    const owner = await workerInTx(tx, WorkerId.from(conversationId));
+    if (!owner || owner.worker.closedAt !== undefined) return;
+  }
   const live = await tx.doc(LiveDoc, conversationId);
-  const userCancelled = data.status === "cancelled" && data.cancelReason === "user";
-  if (userCancelled) {
-    if (live.run !== undefined) {
-      await conversation.admit(tx, {
-        type: "input",
-        content,
-        whenBusy: "steer",
-        onAbort: "keep",
-        requestId,
-        entry: { kind: TASK_NOTIFICATION_ENTRY_KIND, data },
-      });
-    } else {
-      await conversation.admit(tx, {
-        type: "write",
-        requestId,
-        entry: {
-          kind: TASK_NOTIFICATION_ENTRY_KIND,
-          data,
-          model: [{ role: "user", content, timestamp: Date.now() }],
-        },
-      });
-    }
-    return;
-  }
-  if (conversationId === ROOT_CONVERSATION_ID) {
-    await conversation.admit(tx, {
-      type: "input",
-      content,
-      whenBusy: "followUp",
-      onAbort: "keep",
-      requestId,
-      entry: { kind: TASK_NOTIFICATION_ENTRY_KIND, data },
+  if (live.run === undefined && live.runFailure !== undefined) {
+    await tx.appendEntry(conversationId, {
+      kind: TASK_NOTIFICATION_ENTRY_KIND,
+      data,
+      model: [{ role: "user", content, timestamp: Date.now() }],
     });
     return;
   }
-  const owner = await workerInTx(tx, WorkerId.from(conversationId));
-  if (!owner || owner.worker.closedAt !== undefined) return;
-  if (live.run !== undefined) {
-    await conversation.admit(tx, {
-      type: "input",
-      content,
-      whenBusy: "followUp",
-      onAbort: "keep",
-      requestId,
-      entry: { kind: TASK_NOTIFICATION_ENTRY_KIND, data },
-    });
-    return;
-  }
-  if (live.runFailure !== undefined) {
-    await conversation.admit(tx, {
-      type: "write",
-      requestId,
-      entry: {
-        kind: TASK_NOTIFICATION_ENTRY_KIND,
-        data,
-        model: [{ role: "user", content, timestamp: Date.now() }],
-      },
-    });
-    return;
-  }
-  const state = await tx.doc(WorkerRunDoc, conversationId);
-  await enqueueWorkerInput(tx, state, { text: content, notice: data });
-  await syncWorkQueue(tx, owner.ticket);
+  await enqueueAgentInputInTx(tx, {
+    kind: "input",
+    conversationId,
+    requestId,
+    content,
+    entry: { kind: TASK_NOTIFICATION_ENTRY_KIND, data },
+  });
 }
 
 export const recordTaskTransition: TaskTransitionHook = async (tx, transition) => {

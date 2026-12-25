@@ -1,4 +1,4 @@
-import type { Tx } from "@earendil-works/pi-durable";
+import { LiveDoc, type Tx } from "@earendil-works/pi-durable";
 import {
   formatEeveeRef,
   isClosedTicket,
@@ -6,7 +6,7 @@ import {
   type TicketWorkerActivity,
   ticketTitle,
 } from "@eevee/protocol";
-import { type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
+import { AgentInputQueueDoc, type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
 import { singleLine } from "./extensions/tool-result.ts";
 import { pendingQuestionsInTx, questionSubject } from "./question-ops.ts";
 import { workerConversationId } from "./ticket-workers.ts";
@@ -49,8 +49,18 @@ export function ticketLabel(
 }
 
 export async function workerTextInTx(tx: Tx, worker: StoredWorker): Promise<string> {
-  const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
-  const activity = workerActivityFromState(worker, state);
+  const conversationId = workerConversationId(worker.id);
+  const [live, state, queue] = await Promise.all([
+    tx.doc(LiveDoc, conversationId),
+    tx.doc(WorkerRunDoc, conversationId),
+    tx.doc(AgentInputQueueDoc),
+  ]);
+  const activity = workerActivityFromState(
+    worker,
+    live,
+    state,
+    queue.items.some((item) => item.conversationId === conversationId),
+  );
   const link = workerReplyLink(worker);
   return [
     `Worker ${worker.id} [${activity}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}`,
@@ -73,10 +83,23 @@ async function awaitingUserLinesInTx(tx: Tx, ticketId: StoredTicket["id"]): Prom
 }
 
 export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promise<string> {
+  const queue = await tx.doc(AgentInputQueueDoc);
   const states = await Promise.all(
     ticket.workers.map(async (worker) => {
-      const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
-      return { worker, activity: workerActivityFromState(worker, state) };
+      const conversationId = workerConversationId(worker.id);
+      const [live, state] = await Promise.all([
+        tx.doc(LiveDoc, conversationId),
+        tx.doc(WorkerRunDoc, conversationId),
+      ]);
+      return {
+        worker,
+        activity: workerActivityFromState(
+          worker,
+          live,
+          state,
+          queue.items.some((item) => item.conversationId === conversationId),
+        ),
+      };
     }),
   );
   const open = states.filter(({ worker }) => worker.closedAt === undefined);

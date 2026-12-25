@@ -282,6 +282,10 @@ function buildTurns(entries: readonly EntryRecord[], active: boolean): TraceTurn
           } else {
             matched.status = "ok";
             matched.nestedSummary = summarizeNestedCalls(message.nestedCalls);
+            if (message.toolName === "ask_router") {
+              const answer = clipInline(contentText(message.content), MAX_INPUT_CHARS);
+              if (answer) pendingInputs.push({ source: "Router", text: answer });
+            }
           }
         } else {
           if (!currentTurn) {

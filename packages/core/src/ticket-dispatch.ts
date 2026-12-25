@@ -1,13 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import {
-  type ConversationHandle,
-  configure,
-  type Harness,
-  LiveDoc,
-  ROOT_CONVERSATION_ID,
-  type Tx,
-} from "@earendil-works/pi-durable";
-
+import { configure, type Harness, ROOT_CONVERSATION_ID, type Tx } from "@earendil-works/pi-durable";
 import {
   isClosedTicket,
   type SendTicketResponse,
@@ -18,6 +10,7 @@ import {
   WorkerTargetSchema,
 } from "@eevee/protocol";
 import {
+  AgentInputQueueDoc,
   RouterDispatchEntry,
   type StoredTicket,
   type StoredWorker,
@@ -26,11 +19,10 @@ import {
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { withdrawTicketNoticesInTx } from "./notice.ts";
-import { readStoredTicket, requireTicketInTx, syncWorkQueue, touchTicket } from "./ticket-store.ts";
+import { readStoredTicket, requireTicketInTx, touchTicket } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { readWorkerActivities, toTicket, workerActivitiesInTx } from "./views.ts";
-import { enqueueWorkerInput, workerInput } from "./worker-input.ts";
+import { assignmentInputContent, routerMessageInput } from "./worker-input.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
 
 const REMEMBERED_DISPATCHES = 200;
@@ -73,26 +65,6 @@ async function startWorker(
   return worker;
 }
 
-async function deliver(tx: Tx, worker: StoredWorker, handle: ConversationHandle, input: string) {
-  const conversationId = workerConversationId(worker.id);
-  const state = await tx.doc(WorkerRunDoc, conversationId);
-  const live = await tx.doc(LiveDoc, conversationId);
-
-  if (state.question && live.run) {
-    const taskId = state.question.taskId;
-    await handle.admit(tx, workerInput(input));
-    delete state.question;
-    state.resumeTaskId = taskId;
-    return;
-  }
-  if (live.run && state.runStartedAt !== undefined) {
-    await handle.admit(tx, workerInput(input));
-    return;
-  }
-  delete state.question;
-  await enqueueWorkerInput(tx, state, { text: input, explicit: true });
-}
-
 export async function sendTicket(
   harness: Harness,
   launcher: WorkerLauncher,
@@ -130,14 +102,6 @@ export async function sendTicket(
     normalized.kind === "start"
       ? await launcher.planStart({ profile: normalized.profile ?? before.profile })
       : undefined;
-  const handle = existing
-    ? await harness.conversation(workerConversationId(existing.id), context)
-    : undefined;
-  if (existing)
-    await harness.commit(
-      (tx) => withdrawTicketNoticesInTx(tx, id, { workerId: existing.id }),
-      context,
-    );
   return harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, id);
     const dispatches = await tx.doc(TicketDispatchesDoc, id, null);
@@ -149,6 +113,8 @@ export async function sendTicket(
       };
     const now = Date.now();
     let worker: StoredWorker;
+    const queue = await tx.doc(AgentInputQueueDoc);
+    const requestId = `eevee.worker-input:${taskId}`;
     if (normalized.kind === "start") {
       if (isClosedTicket(ticket))
         throw new ProjectError(
@@ -158,8 +124,17 @@ export async function sendTicket(
       if (!plan)
         throw new ProjectError("ticket_busy", `Worker launch plan for ${id} is unavailable.`);
       worker = await startWorker(tx, ticket, normalized, plan, now);
-      const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
-      await enqueueWorkerInput(tx, state, { text: content });
+      const conversationId = workerConversationId(worker.id);
+      const initial = assignmentInputContent(ticket, content);
+      const item = {
+        kind: "input" as const,
+        conversationId,
+        requestId,
+        content: initial.content,
+        entry: initial.entry,
+      };
+      if (!queue.items.some((existingItem) => existingItem.requestId === requestId))
+        queue.items.push(item);
     } else {
       const recipient = requireWorker(ticket, normalized.workerId);
       if (recipient.closedAt !== undefined)
@@ -167,13 +142,30 @@ export async function sendTicket(
           "ticket_busy",
           `Worker ${recipient.id} is closed and cannot receive messages. Start a new Worker instead.`,
         );
-      if (!handle)
-        throw new ProjectError("ticket_not_found", `Worker ${normalized.workerId} is unavailable.`);
       worker = recipient;
-      await deliver(tx, worker, handle, content);
+      const conversationId = workerConversationId(worker.id);
+      const state = await tx.doc(WorkerRunDoc, conversationId);
+      if (state.question && !queue.items.some((item) => item.requestId === requestId)) {
+        queue.items.push({
+          kind: "answer",
+          conversationId,
+          questionTaskId: state.question.taskId,
+          requestId,
+          text: content,
+        });
+      } else {
+        const message = routerMessageInput(content);
+        if (!queue.items.some((item) => item.requestId === requestId))
+          queue.items.push({
+            kind: "input",
+            conversationId,
+            requestId,
+            content: message.content,
+            entry: message.entry,
+          });
+      }
     }
     touchTicket(ticket, now);
-    await syncWorkQueue(tx, ticket);
     const activities = await workerActivitiesInTx(tx, ticket);
     await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
       data: {

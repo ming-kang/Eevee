@@ -7,9 +7,10 @@ import {
   fauxAssistantMessage as reply,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
+import { LiveDoc } from "@earendil-works/pi-durable";
 import { durableTaskIdOf } from "@eevee/agent";
 import { TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
-import { WorkerRunDoc } from "../src/docs.ts";
+import { AgentInputQueueDoc } from "../src/docs.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -107,9 +108,13 @@ test("replied Worker keeps task ownership; idle Worker wakes via scheduler withi
       "task notification must wait for RunScheduler capacity instead of bypassing maxActiveWorkers",
     );
     const conversationId = workerConversationId(a.workerId);
-    const queuedState = await p.harness.snapshot(WorkerRunDoc, conversationId, BACKGROUND_CONTEXT);
-    assert.ok(queuedState?.queue, "idle creator task result queued in WorkerRunDoc");
-    assert.equal(queuedState.runStartedAt, undefined, "queued creator not started while slot busy");
+    const queuedItems =
+      (await p.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT))?.items ?? [];
+    assert.ok(
+      queuedItems.some((item) => item.conversationId === conversationId),
+      "idle creator task result in AgentInputQueueDoc",
+    );
+    assert.equal(await (await p.tickets.get(a.id)).workers[0]?.activity, "queued");
 
     bHeld.resolve();
     await waitFor(
@@ -121,7 +126,7 @@ test("replied Worker keeps task ownership; idle Worker wakes via scheduler withi
         JSON.stringify(
           await p.root.entries({ order: "ascending" }, 200, undefined, BACKGROUND_CONTEXT),
         ).includes("Owner got task output."),
-      "owner's new reply reaches Router via outbox",
+      "owner's new reply reaches Router via root admit",
     );
     assert.equal(sawMarkerInWorker, true, "owner saw task output tail");
     assert.ok(maxConcurrentWorkers <= 1, `maxConcurrentWorkers=${maxConcurrentWorkers} <= 1`);
@@ -133,65 +138,66 @@ test("replied Worker keeps task ownership; idle Worker wakes via scheduler withi
   }
 });
 
-test("task ending while Worker is running follows up without cutting off original reply and result is not lost", async () => {
-  const slowBg = shortTaskCommand("RUNNING-BG-OUT", 350);
+test("task ending while Worker is running steers into same run before final answer", async () => {
+  const slowBg = shortTaskCommand("RUNNING-BG-OUT", 250);
   const holdForeground = `${nodeBin} -e 'setTimeout(()=>{},1200)'`;
-  let originalBeforeTaskNotice = false;
+  let taskBeforeFinal = false;
+  let holdIssued = false;
 
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.endsWith("Start task then block.")) {
+      if (!isWorkerModelCall(ctx)) return reply("Router noted.");
+      const toolResults = ctx.messages.filter((m) => m.role === "toolResult");
+      if (last?.role === "user" && text.endsWith("Start task then block.")) {
         return reply([call("bash", { command: slowBg, background: true })], {
           stopReason: "toolUse",
         });
       }
-      if (last?.role === "toolResult" && text.includes("Started background task")) {
+      if (last?.role === "toolResult" && !holdIssued && text.includes("Started background task")) {
+        holdIssued = true;
         return reply([call("bash", { command: holdForeground })], { stopReason: "toolUse" });
       }
-      if (last?.role === "toolResult") {
-        return reply("ORIGINAL-REPLY-MARKER");
-      }
-      if (text.startsWith("Background task ")) {
-        const originalIdx = ctx.messages.findIndex(
-          (m) => m.role === "assistant" && messageText(m).includes("ORIGINAL-REPLY-MARKER"),
+      if (holdIssued && toolResults.length >= 2) {
+        taskBeforeFinal = ctx.messages.some(
+          (m) => m.role === "user" && messageText(m).includes("RUNNING-BG-OUT"),
         );
-        originalBeforeTaskNotice =
-          last !== undefined && originalIdx !== -1 && ctx.messages.indexOf(last) > originalIdx;
-        return reply("FOLLOWUP-AFTER-TASK");
+        return reply("SINGLE-RUN-WITH-BG-RESULT");
       }
-      return reply("Router noted.");
+      return reply("LATE-SEPARATE-BG-TURN");
     }, 60),
   });
   try {
     const p = f.project;
     const a = await startTicket(p, { title: "BusyTask", prompt: "Start task then block." });
     await waitFor(
-      async () => (await p.tickets.result(a.id, a.workerId)).text === "FOLLOWUP-AFTER-TASK",
-      "worker settles follow-up reply after task notice",
+      () => taskBeforeFinal || false,
+      "task result steered before first final answer",
+      10_000,
     );
-    await waitFor(
-      async () =>
-        JSON.stringify(
-          await p.root.entries({ order: "ascending" }, 200, undefined, BACKGROUND_CONTEXT),
-        ).includes("FOLLOWUP-AFTER-TASK"),
-      "follow-up reply reaches Router",
-    );
+    await waitFor(() => isProjectQuiet(p), "worker finished after steered task", 10_000);
+    assert.equal(taskBeforeFinal, true, "task result steered into active run before final answer");
     const { items } = await p.tickets.entries(a.id, a.workerId, { order: "ascending" }, 100);
-    const originalIdx = items.findIndex((entry) =>
+    const taskNoticeIdx = items.findIndex((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND);
+    const finalAnswerIdx = items.findIndex((entry) =>
       (entry.model ?? []).some(
-        (m) => m.role === "assistant" && messageText(m).includes("ORIGINAL-REPLY-MARKER"),
+        (m) => m.role === "assistant" && messageText(m).includes("SINGLE-RUN-WITH-BG-RESULT"),
       ),
     );
-    const taskNoticeIdx = items.findIndex((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND);
-    assert.ok(originalIdx >= 0, "original assistant reply was appended, not cut off");
     assert.ok(
-      taskNoticeIdx > originalIdx,
-      "task notice placed after original reply, not steered ahead of it",
+      taskNoticeIdx >= 0 && finalAnswerIdx > taskNoticeIdx,
+      "task entry precedes final answer entry",
+    );
+    assert.ok(
+      !items.some((entry) =>
+        (entry.model ?? []).some(
+          (m) => m.role === "assistant" && messageText(m).includes("LATE-SEPARATE-BG-TURN"),
+        ),
+      ),
+      "no separate late task turn after final answer",
     );
     assert.equal(items.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND).length, 1);
-    assert.equal(originalBeforeTaskNotice, true);
   } finally {
     await f.close();
   }
@@ -261,7 +267,7 @@ test("user kill does not wake idle creator and writes passive context; interrupt
       }
       if (text.includes("cancelled by the user")) {
         ownerTurnsAfterKill++;
-        return reply("Should not run for idle user kill.");
+        return reply("Handled user kill on idle owner.");
       }
       if (text.includes("Outcome unknown")) {
         return reply("Recovery checked unknown task state.");
@@ -283,25 +289,28 @@ test("user kill does not wake idle creator and writes passive context; interrupt
     const killedResult = await p.backgroundTasks.kill(owner, task.id);
     assert.equal(killedResult.status, "cancelled");
     assert.equal(killedResult.cancelReason, "user");
-    await p.settled();
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.equal(
-      (await workerOf(p, a.id, a.workerId)).activity,
-      "idle",
-      "idle creator not woken by user kill",
+    await waitFor(
+      () => ownerTurnsAfterKill === 1,
+      "user kill steered into idle creator and ran one turn",
     );
-    assert.equal(ownerTurnsAfterKill, 0, "no model turn ran for idle user kill");
+    await waitFor(() => isProjectQuiet(p), "quiet after user kill turn");
+    assert.equal((await workerOf(p, a.id, a.workerId)).activity, "idle");
     const { items: entriesAfterKill } = await p.tickets.entries(
       a.id,
       a.workerId,
       { order: "ascending" },
       100,
     );
-    const passiveKillEntry = entriesAfterKill.find(
+    const killEntries = entriesAfterKill.filter(
       (entry) =>
-        entry.kind === TASK_NOTIFICATION_ENTRY_KIND && JSON.stringify(entry.data).includes("user"),
+        entry.kind === TASK_NOTIFICATION_ENTRY_KIND &&
+        JSON.stringify(entry.data).includes("cancelled"),
     );
-    assert.ok(passiveKillEntry, "passive cancellation entry written into creator context");
+    assert.equal(
+      killEntries.length,
+      1,
+      "user kill cancellation entry written once into creator context",
+    );
 
     const conversationId = workerConversationId(a.workerId);
     const conversation = await p.harness.conversation(conversationId, BACKGROUND_CONTEXT);
@@ -324,8 +333,8 @@ test("user kill does not wake idle creator and writes passive context; interrupt
       "interrupted recovery notice scheduled and replied by owner",
     );
     await p.settled();
-    const state = await p.harness.snapshot(WorkerRunDoc, conversationId, BACKGROUND_CONTEXT);
-    assert.equal(state?.runStartedAt, undefined);
+    const live = await p.harness.snapshot(LiveDoc, conversationId, BACKGROUND_CONTEXT);
+    assert.equal(live?.run, undefined);
     const { items: finalEntries } = await p.tickets.entries(
       a.id,
       a.workerId,

@@ -17,6 +17,7 @@ import {
 import {
   type Conversation,
   type EntryRecord,
+  LiveDoc,
   type Storage,
   SystemEntry,
 } from "@earendil-works/pi-durable";
@@ -31,6 +32,7 @@ import {
   type WorkerId,
   type WorkerTarget,
 } from "@eevee/protocol";
+import { AgentInputQueueDoc } from "../src/docs.ts";
 import {
   openProject,
   type ProjectConfig,
@@ -40,7 +42,6 @@ import {
   resolveProjectLimits,
 } from "../src/index.ts";
 import type { OpenProjectDeps } from "../src/project.ts";
-import { RouterOutboxDoc } from "../src/router-outbox.ts";
 import type { CreateTicketInput } from "../src/ticket-ops.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 
@@ -201,15 +202,18 @@ export async function startTicket(
 }
 
 export async function isProjectQuiet(
-  project: Pick<ProjectHandle, "busy" | "harness" | "settled" | "snapshot">,
+  project: Pick<ProjectHandle, "busy" | "harness" | "settled" | "snapshot" | "root">,
 ): Promise<boolean> {
   await project.settled();
   if (project.busy) return false;
   const state = await project.snapshot();
   if (state.router.activity === "running") return false;
   if (state.tickets.some((ticket) => ticket.activity === "running")) return false;
-  const outbox = await project.harness.snapshot(RouterOutboxDoc, BACKGROUND_CONTEXT);
-  return (outbox?.pending.length ?? 0) === 0 && !project.busy;
+  const [queue, rootLive] = await Promise.all([
+    project.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT),
+    project.harness.snapshot(LiveDoc, project.root.id, BACKGROUND_CONTEXT),
+  ]);
+  return (queue?.items.length ?? 0) === 0 && rootLive?.run === undefined && !project.busy;
 }
 
 export async function waitFor(

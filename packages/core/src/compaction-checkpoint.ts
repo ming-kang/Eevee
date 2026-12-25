@@ -1,4 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
+import { contentText } from "@earendil-works/pi-ai";
 import {
   CompactionEntry,
   type Cursor,
@@ -51,6 +52,13 @@ function clip(text: string): string {
   }
   const prefix = text.slice(0, low);
   return `${(prefix.isWellFormed() ? prefix : prefix.slice(0, -1)).trimEnd()} …`;
+}
+
+function askRouterAnswerText(entry: EntryRecord): string | undefined {
+  const message = entry.model?.find((m) => m.role === "toolResult");
+  if (message?.role !== "toolResult" || message.toolName !== "ask_router" || message.isError)
+    return undefined;
+  return routerInputText(contentText(message.content)) || undefined;
 }
 
 function inputText(entry: EntryRecord): string | undefined {
@@ -164,7 +172,10 @@ export async function directions(
       }
       const source = root ? formatEeveeRef({ kind: "message", entryId: entry.id }) : `#${entry.id}`;
       let text: string | undefined;
-      if (entry.kind === NOTICE_ENTRY_KIND) {
+      const askAnswer = askRouterAnswerText(entry);
+      if (askAnswer !== undefined) {
+        text = `[Router ${source}]\n${clip(askAnswer)}`;
+      } else if (entry.kind === NOTICE_ENTRY_KIND) {
         const noticeText = noticeDirectionText(entry, source);
         if (!noticeText) continue;
         text = clip(noticeText);

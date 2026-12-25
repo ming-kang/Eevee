@@ -442,7 +442,7 @@ export const zhCN = {
   "No messages yet.": "还没有消息。",
   "No result": "无结果",
   Sleeping: "休眠中",
-  Waiting: "等待中",
+  Waiting: "等待回复",
   "Running code": "正在运行代码",
   "{count} tool calls": "{count} 次工具调用",
   "Reading {name}": "正在读取 {name}",

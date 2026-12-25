@@ -2,11 +2,13 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonRepresentation } from "@earendil-works/chord/json";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
+  type ConversationId,
   type DocumentReader,
   defineDoc,
   defineDocFamily,
   defineEntry,
   type EntryId,
+  type InputEntry,
   type TaskId,
 } from "@earendil-works/pi-durable";
 import {
@@ -19,7 +21,6 @@ import {
   type QuestionItem,
   type RouterQuestion,
   type RunFailureSummary,
-  type TaskNotification,
   type TicketId,
   type WorkerId,
 } from "@eevee/protocol";
@@ -45,7 +46,6 @@ export type ProjectIndexState = {
   projectId?: ProjectId;
   pendingQuestionIds: QuestionId[];
   lastQuestion: number;
-  nextTicketQueueSeq?: number;
   routerInputDate?: string;
   genuiCheckedThrough?: number;
   lastRouterReplyAt?: number;
@@ -144,11 +144,11 @@ export const TicketIndexDoc = defineDoc<TicketIndexState>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 100,
 });
 
-export const WorkQueueDoc = defineDoc<{ ticketIds: TicketId[]; taskTicketIds: TicketId[] }>({
+export const WorkQueueDoc = defineDoc<{ taskTicketIds: TicketId[] }>({
   kind: "eevee.work-queue",
   version: 1,
   scope: "session",
-  initial: () => ({ ticketIds: [], taskTicketIds: [] }),
+  initial: () => ({ taskTicketIds: [] }),
   checkpointWhen: () => true,
 });
 
@@ -171,18 +171,36 @@ export const TicketDispatchesDoc = defineDocFamily<{ recent: TicketDispatch[] },
   checkpointWhen: () => true,
 });
 
-export type WorkerQueueInput = { text: string; notice?: TaskNotification; explicit?: true };
+export type PendingAgentInput =
+  | {
+      kind: "input";
+      conversationId: ConversationId;
+      requestId: string;
+      content: string;
+      entry?: InputEntry;
+    }
+  | {
+      kind: "answer";
+      conversationId: ConversationId;
+      questionTaskId: TaskId;
+      requestId: string;
+      text: string;
+    };
+
+export const AgentInputQueueDoc = defineDoc<{ items: PendingAgentInput[] }>({
+  kind: "eevee.agent-input-queue",
+  version: 1,
+  scope: "session",
+  initial: () => ({ items: [] }),
+  checkpointWhen: () => true,
+});
 
 export type WorkerRunState = {
-  queue?: { seq: number; inputs: WorkerQueueInput[]; noticed?: true };
   question?: { taskId: TaskId; text: string };
   assignmentEntryId?: EntryId;
-  resumeTaskId?: TaskId;
   today?: string;
-  reportedAnswerEntryId?: EntryId;
+  reportedFailureTaskId?: TaskId;
   stopping?: true;
-  editedPaths?: string[];
-  runStartedAt?: number;
 };
 
 export const WorkerRunDoc = defineDoc<WorkerRunState>({

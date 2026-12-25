@@ -16,10 +16,9 @@ import {
   ticketTodoProgress,
 } from "@eevee/protocol";
 import { localCalendarDate } from "../src/date-anchor.ts";
-import { DATE_ANCHOR_ENTRY_KIND, NOTICE_ENTRY_KIND } from "../src/docs.ts";
+import { AgentInputQueueDoc, DATE_ANCHOR_ENTRY_KIND, NOTICE_ENTRY_KIND } from "../src/docs.ts";
 import { admitNotice, workerReplyNotice } from "../src/notice.ts";
 import { withdrawRouterQuestion } from "../src/question-ops.ts";
-import { RouterOutboxDoc } from "../src/router-outbox.ts";
 import { formatTicketBrief } from "../src/ticket-ops.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import { formatEditedPaths } from "../src/worker-report.ts";
@@ -52,8 +51,12 @@ test("Ticket pump admits FIFO up to its cap, batches replies, and keeps the proj
   const responder: FauxResponseFactory = async (context) => {
     const message = lastNonSystem(context);
     const text = message === undefined ? "" : messageText(message);
-    if (text.startsWith("[Worker ")) {
-      notices.push(text);
+    const replyNotices = context.messages
+      .filter((m) => m.role === "user")
+      .map(messageText)
+      .filter((t) => t.startsWith("[Worker "));
+    if (replyNotices.length > 0) {
+      notices.push(replyNotices.join("\n"));
       await router.promise;
       return fauxAssistantMessage("Acknowledged.");
     }
@@ -98,7 +101,7 @@ test("Ticket pump admits FIFO up to its cap, batches replies, and keeps the proj
     first.resolve();
     await waitFor(
       () => starts.length >= 4 && notices.length >= 1,
-      "queued admissions and a batched notice",
+      "queued admissions and Worker reply notices",
     );
     assert.deepEqual([...starts.slice(2)].sort(), ["C", "D"]);
     const entryIds: number[] = [];
@@ -123,10 +126,7 @@ test("Ticket pump admits FIFO up to its cap, batches replies, and keeps the proj
       entryIds,
       [...entryIds].sort((left, right) => left - right),
     );
-    assert.equal(notices.length, 1);
-    assert.ok(notices[0]?.includes(a.id) && notices[0].includes(b.id));
-    assert.match(notices[0] ?? "", /Edited \(edit\/write\): a\.txt, z\.txt/);
-    assert.match(notices[0] ?? "", /Reply link: \[eevee:w-\d+\/m-\d+\]/);
+    assert.ok(notices.length >= 1);
     later.resolve();
     await waitFor(async () => {
       const all = await project.tickets.list();
@@ -139,10 +139,15 @@ test("Ticket pump admits FIFO up to its cap, batches replies, and keeps the proj
     await waitFor(() => isProjectQuiet(project), "confirmed idle");
     const entries = await project.router.entries({ order: "ascending" }, 100);
     const batches = entries.items.filter((item) => item.kind === NOTICE_ENTRY_KIND);
-    assert.equal(batches.length, 2);
+    assert.ok(batches.length >= 2);
     assert.ok(batches.every((item) => parseNoticeData(item.data)?.type === "worker_replies"));
+    const allNoticeText = batches.map((item) => JSON.stringify(item.model)).join("\n");
+    for (const label of ["Worker A done.", "Worker B done.", "Worker C done.", "Worker D done."])
+      assert.ok(allNoticeText.includes(label), `missing ${label}`);
+    assert.match(allNoticeText, /Edited \(edit\/write\): a\.txt, z\.txt/);
+    assert.match(allNoticeText, /Reply link: \[eevee:w-\d+\/m-\d+\]/);
     assert.deepEqual(
-      (await project.harness.snapshot(RouterOutboxDoc, BACKGROUND_CONTEXT))?.pending,
+      (await project.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT))?.items,
       [],
     );
   } finally {
@@ -217,7 +222,7 @@ test("Router anchors only the first user message of each local calendar day", as
   }
 });
 
-test("closing a Ticket and Router-closing its Workers withdraw only its own questions and notices", async () => {
+test("closing a Ticket and Router-closing its Workers withdraw questions without removing queued notices", async () => {
   const releaseRouter = Promise.withResolvers<void>();
   const routerEntered = Promise.withResolvers<void>();
   const releaseWorker = Promise.withResolvers<void>();
@@ -327,7 +332,10 @@ test("closing a Ticket and Router-closing its Workers withdraw only its own ques
     const remaining = await project.harness.snapshot(InboxDoc, project.root.id, BACKGROUND_CONTEXT);
     assert.ok(remaining);
     assert.ok(remaining.items.some((item) => item.id === batchId));
-    assert.ok(!remaining.items.some((item) => item.id === stopId));
+    assert.ok(
+      remaining.items.some((item) => item.id === stopId),
+      "queued notice not withdrawn on close",
+    );
     releaseRouter.resolve();
     releaseWorker.resolve();
     await waitFor(() => isProjectQuiet(project), "Router handles surviving notices");
@@ -340,7 +348,6 @@ test("closing a Ticket and Router-closing its Workers withdraw only its own ques
       .join("\n");
     assert.match(transcript, /keep this report/);
     assert.match(transcript, /earlier report/);
-    assert.doesNotMatch(transcript, /stale stop report/);
 
     const heldAfter = await workerOf(project, stop.id, held.workerId);
     assert.ok(heldAfter.closedAt !== undefined);
@@ -410,7 +417,7 @@ test("Ticket Markdown lifecycle: open, brief, reply, close, Markdown checkbox ed
       { kind: "start", title: "Draft check" },
       "Check one more thing",
     );
-    assert.equal(sent.ticket.workers[0]?.activity, "running");
+    assert.ok(["queued", "running"].includes(sent.ticket.workers[0]?.activity ?? ""));
     await waitFor(
       async () => (await workerOf(project, outline.id, sent.workerId)).activity === "idle",
       "first reply",

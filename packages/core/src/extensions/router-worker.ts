@@ -1,5 +1,5 @@
 import { StringEnum } from "@earendil-works/pi-ai";
-import { defineTool } from "@earendil-works/pi-durable";
+import { defineTool, LiveDoc } from "@earendil-works/pi-durable";
 import { arr, bool, int, lit, obj, oneOf, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
@@ -11,7 +11,7 @@ import {
   WorkerId,
   WorkerTitleSchema,
 } from "@eevee/protocol";
-import { WorkerRunDoc } from "../docs.ts";
+import { AgentInputQueueDoc, WorkerRunDoc } from "../docs.ts";
 import { workerReplyLink, workerTextInTx } from "../router-tickets.ts";
 import { workerResultInTx } from "../ticket-results.ts";
 import { workerForId, workerInTx } from "../ticket-store.ts";
@@ -146,7 +146,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
       name: "worker",
       replay: "safe",
       description:
-        "Manage Workers on a Ticket. start assigns a new Worker on an open Ticket. send steers a running Worker, answers its question, or resumes an idle/failed open Worker in the same conversation. Workers stay open after replying or failing until closed. Background tasks belong to their creator conversation: Worker replies never detach them, and results return to the creator (to Router for Router tasks). close { workerId } permanently closes a Worker only when it has no active background tasks; otherwise it keeps the Worker open and returns closed: false with reason background_tasks_active and task details. close { workerId, stopTasks: true } closes the Worker atomically at once and schedules durable background teardown to abort the run and cancel all running and queued tasks without completion notices (cleanup may still be finishing after close returns). read shows activity, failure, and full latest reply text with its eevee:w-N/m-M link, even when closed. trace shows recent turns without waking it.",
+        "Manage Workers on a Ticket. start assigns a new Worker on an open Ticket. send steers a running Worker, answers its question, or resumes an idle/failed open Worker in the same conversation. Workers stay open after replying or failing until closed. Background tasks belong to their creator conversation: Worker replies never detach them, and results steer back into the creator's next model turn (to Router for Router tasks); an unrecovered failed creator keeps task results in context without auto-rerunning until you send a message. close { workerId } permanently closes a Worker only when it has no active background tasks; otherwise it keeps the Worker open and returns closed: false with reason background_tasks_active and task details. close { workerId, stopTasks: true } closes the Worker atomically at once and schedules durable background teardown to abort the run and cancel all running and queued tasks without completion notices (cleanup may still be finishing after close returns). read shows activity, failure, and full latest reply text with its eevee:w-N/m-M link, even when closed. trace shows recent turns without waking it.",
       parameters: workerParameters,
       structuredOutputSchema: workerResult,
       execute: async (args, api, context) => {
@@ -173,8 +173,18 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
               const current = await workerInTx(tx, input.workerId);
               if (!current) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
               const { ticket, worker } = current;
-              const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
-              const activity = workerActivityFromState(worker, state);
+              const conversationId = workerConversationId(worker.id);
+              const [live, state, queue] = await Promise.all([
+                tx.doc(LiveDoc, conversationId),
+                tx.doc(WorkerRunDoc, conversationId),
+                tx.doc(AgentInputQueueDoc),
+              ]);
+              const activity = workerActivityFromState(
+                worker,
+                live,
+                state,
+                queue.items.some((item) => item.conversationId === conversationId),
+              );
               const result = await workerResultInTx(tx, worker);
               const link = workerReplyLink(worker);
               const summary = await workerTextInTx(tx, worker);

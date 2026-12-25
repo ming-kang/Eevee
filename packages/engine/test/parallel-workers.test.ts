@@ -263,7 +263,7 @@ test("closing Workers requires task cleanup or stopTasks while open Workers bloc
   await waitFor(async () => (await p.ticket()).workers.length === 3, "C queued behind B");
   assert.deepEqual(
     (await p.ticket()).workers.map((w) => w.activity),
-    ["closed", "running", "running"],
+    ["closed", "running", "queued"],
   );
   await assert.rejects(p.closeTicket(), apiError(409, "ticket_busy"));
 

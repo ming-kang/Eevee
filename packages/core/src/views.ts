@@ -1,4 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import {
   AgentDoc,
   type AgentState,
@@ -24,6 +25,7 @@ import {
   type WorkerId,
 } from "@eevee/protocol";
 import {
+  AgentInputQueueDoc,
   ProjectIndexDoc,
   type StoredTicket,
   type StoredWorker,
@@ -45,17 +47,21 @@ export function textSnippet(markdown: string) {
 
 export function workerActivityFromState(
   worker: Pick<StoredWorker, "closedAt">,
-  state: Pick<WorkerRunState, "queue" | "question" | "runStartedAt" | "resumeTaskId"> | undefined,
+  live: Pick<LiveState, "run"> | undefined,
+  state: Pick<WorkerRunState, "question"> | undefined,
+  hasPendingInput = false,
 ): TicketWorkerActivity {
   if (worker.closedAt !== undefined) return "closed";
-  if (
-    state?.queue !== undefined ||
-    state?.runStartedAt !== undefined ||
-    state?.question !== undefined ||
-    state?.resumeTaskId !== undefined
-  )
-    return "running";
+  if (state?.question !== undefined) return "waiting";
+  if (live?.run !== undefined) return "running";
+  if (hasPendingInput) return "queued";
   return "idle";
+}
+
+function pendingInputConversations(
+  queue: { items: readonly { conversationId: ConversationId }[] } | undefined,
+): Set<ConversationId> {
+  return new Set(queue?.items.map((item) => item.conversationId) ?? []);
 }
 
 export async function readWorkerActivities(
@@ -63,10 +69,16 @@ export async function readWorkerActivities(
   ticket: Readonly<StoredTicket>,
   context: Context,
 ): Promise<Map<WorkerId, TicketWorkerActivity>> {
+  const queue = await reader.snapshot(AgentInputQueueDoc, context);
+  const pending = pendingInputConversations(queue);
   const entries = await Promise.all(
     ticket.workers.map(async (worker) => {
-      const state = await reader.snapshot(WorkerRunDoc, workerConversationId(worker.id), context);
-      return [worker.id, workerActivityFromState(worker, state)] as const;
+      const id = workerConversationId(worker.id);
+      const [live, state] = await Promise.all([
+        reader.snapshot(LiveDoc, id, context),
+        reader.snapshot(WorkerRunDoc, id, context),
+      ]);
+      return [worker.id, workerActivityFromState(worker, live, state, pending.has(id))] as const;
     }),
   );
   return new Map(entries);
@@ -76,10 +88,12 @@ export async function workerActivitiesInTx(
   tx: Tx,
   ticket: Readonly<StoredTicket>,
 ): Promise<Map<WorkerId, TicketWorkerActivity>> {
+  const pending = pendingInputConversations(await tx.doc(AgentInputQueueDoc));
   const entries = await Promise.all(
     ticket.workers.map(async (worker) => {
-      const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
-      return [worker.id, workerActivityFromState(worker, state)] as const;
+      const id = workerConversationId(worker.id);
+      const [live, state] = await Promise.all([tx.doc(LiveDoc, id), tx.doc(WorkerRunDoc, id)]);
+      return [worker.id, workerActivityFromState(worker, live, state, pending.has(id))] as const;
     }),
   );
   return new Map(entries);

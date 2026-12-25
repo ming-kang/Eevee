@@ -1,11 +1,9 @@
-import type { Tx } from "@earendil-works/pi-durable";
-import type { StoredTicket, StoredWorker, WorkerRunState } from "./docs.ts";
-import { settleWorkerInTx, type WorkerEnd } from "./ticket-results.ts";
-import { syncWorkQueue, touchTicket } from "./ticket-store.ts";
+import type { StoredTicket, StoredWorker } from "./docs.ts";
 
 const MAX_EDITED_BYTES = 1024;
 const EDITED_PREFIX = "Edited (edit/write): ";
 const EDITED_PREFIX_BYTES = Buffer.byteLength(EDITED_PREFIX);
+const NOTICE_BODY_CHARS = 16_000;
 
 export function formatEditedPaths(paths: readonly string[]): string {
   if (paths.length === 0) return "";
@@ -27,43 +25,18 @@ export function formatEditedPaths(paths: readonly string[]): string {
   return EDITED_PREFIX + included.join(", ") + suffix;
 }
 
-export type RunEnd =
-  | { outcome: "answered"; text: string; entryId: number; truncated: boolean }
-  | { outcome: "failed"; failure: { reason: string; detail?: string } };
+export function clipWorkerReportBody(body: string): string {
+  if (body.length <= NOTICE_BODY_CHARS) return body;
+  const omitted = body.length - NOTICE_BODY_CHARS;
+  return `${body.slice(0, NOTICE_BODY_CHARS)}\n\n[+${omitted} more characters omitted; open the reply link for the full text]`;
+}
 
-export async function finishWorkerRunInTx(
-  tx: Tx,
-  ticket: StoredTicket,
-  worker: StoredWorker,
-  state: WorkerRunState,
-  end: RunEnd,
-  options?: { readonly releaseRun?: boolean },
-): Promise<"replied" | "failed" | undefined> {
-  if (worker.closedAt !== undefined) return undefined;
-  const settledEnd: WorkerEnd =
-    end.outcome === "answered"
-      ? end.truncated
-        ? {
-            outcome: "failed",
-            failure: {
-              reason: "truncated_reply",
-              detail: "The Worker response reached its output limit.",
-            },
-          }
-        : !end.text
-          ? {
-              outcome: "failed",
-              failure: { reason: "empty_reply", detail: "The Worker returned no reply text." },
-            }
-          : { outcome: "replied", text: end.text, entryId: end.entryId }
-      : { outcome: "failed", failure: { ...end.failure } };
-  if (settledEnd.outcome === "replied" && state.reportedAnswerEntryId === settledEnd.entryId)
-    return undefined;
-  const at = Date.now();
-  state.runStartedAt ??= at;
-  await settleWorkerInTx(tx, ticket, worker, state, at, settledEnd);
-  touchTicket(ticket, at);
-  if (options?.releaseRun) delete state.runStartedAt;
-  await syncWorkQueue(tx, ticket);
-  return settledEnd.outcome;
+export function failureNoticeBody(reason: string, detail?: string): string {
+  const text = detail === undefined ? reason : `${reason} (${detail})`;
+  return text.replace(/\s+/g, " ").slice(0, 800);
+}
+
+export function ticketLabel(ticket: StoredTicket, worker: StoredWorker): string {
+  const first = ticket.content.trim().split("\n")[0]?.replace(/^#\s*/, "").trim();
+  return `${worker.title ? `${worker.title} · ` : ""}${first || ticket.id}`;
 }

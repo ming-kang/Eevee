@@ -264,7 +264,9 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
         );
         await client.deleteProject(moved.project.id);
         assert.equal(
-          (await sendDraft()).ticket.workers.some((worker) => worker.activity === "running"),
+          (await sendDraft()).ticket.workers.some(
+            (worker) => worker.activity === "running" || worker.activity === "queued",
+          ),
           true,
         );
       },

@@ -28,6 +28,8 @@ import {
   type WorkerId,
 } from "@eevee/protocol";
 import {
+  AgentInputQueueDoc,
+  type PendingAgentInput,
   ProjectIndexDoc,
   type ProjectIndexState,
   RouterQuestionDoc,
@@ -93,6 +95,8 @@ export class ProjectEventFeed {
   #pendingReply = { at: 0, text: "" };
   readonly #tickets = new Map<TicketId, StoredTicket>();
   readonly #workerRuns = new Map<ConversationId, WorkerRunState>();
+  readonly #workerLive = new Map<ConversationId, LiveState>();
+  #pendingQueue: readonly PendingAgentInput[] = [];
   #workerTickets = new Map<ConversationId, TicketId>();
 
   private constructor(
@@ -101,6 +105,8 @@ export class ProjectEventFeed {
     rows: Awaited<ReturnType<typeof loadProjectRows>>,
     stored: readonly StoredTicket[],
     runs: ReadonlyMap<ConversationId, WorkerRunState>,
+    lives: ReadonlyMap<ConversationId, LiveState>,
+    queue: readonly PendingAgentInput[],
     options: FeedOptions,
   ) {
     this.#window = rows.window;
@@ -108,6 +114,8 @@ export class ProjectEventFeed {
     this.#options = options;
     for (const ticket of stored) this.#tickets.set(ticket.id, ticket);
     for (const [id, state] of runs) this.#workerRuns.set(id, state);
+    for (const [id, live] of lives) this.#workerLive.set(id, live);
+    this.#pendingQueue = queue;
     this.#reindexWorkers();
     const context = options.context ?? BACKGROUND_CONTEXT;
     this.#replyPass = durablePass(async () => {
@@ -133,12 +141,18 @@ export class ProjectEventFeed {
       listStoredTickets(harness, context),
     ]);
     const runs = new Map<ConversationId, WorkerRunState>();
+    const lives = new Map<ConversationId, LiveState>();
+    const queue = await harness.snapshot(AgentInputQueueDoc, context);
     await Promise.all(
       stored.flatMap((ticket) =>
         ticket.workers.map(async (worker) => {
           const id = workerConversationId(worker.id);
-          const state = await harness.snapshot(WorkerRunDoc, id, context);
+          const [state, live] = await Promise.all([
+            harness.snapshot(WorkerRunDoc, id, context),
+            harness.snapshot(LiveDoc, id, context),
+          ]);
           if (state) runs.set(id, state);
+          if (live) lives.set(id, live);
         }),
       ),
     );
@@ -154,6 +168,8 @@ export class ProjectEventFeed {
       rows,
       stored,
       runs,
+      lives,
+      queue?.items ?? [],
       options,
     );
   }
@@ -189,13 +205,24 @@ export class ProjectEventFeed {
         this.#workerTickets.set(workerConversationId(worker.id), ticket.id);
   }
 
+  #hasPending(conversationId: ConversationId): boolean {
+    return this.#pendingQueue.some((item) => item.conversationId === conversationId);
+  }
+
   #summarize(stored: StoredTicket) {
     const activities = new Map<WorkerId, TicketWorkerActivity>();
-    for (const worker of stored.workers)
+    for (const worker of stored.workers) {
+      const conversationId = workerConversationId(worker.id);
       activities.set(
         worker.id,
-        workerActivityFromState(worker, this.#workerRuns.get(workerConversationId(worker.id))),
+        workerActivityFromState(
+          worker,
+          this.#workerLive.get(conversationId),
+          this.#workerRuns.get(conversationId),
+          this.#hasPending(conversationId),
+        ),
       );
+    }
     return summarizeTicket(toTicket(stored, activities));
   }
 
@@ -240,6 +267,10 @@ export class ProjectEventFeed {
           this.#workerRuns.delete(change.conversationId);
           const owner = this.#workerTickets.get(change.conversationId);
           if (owner !== undefined) touchedTickets.add(owner);
+        } else if (kind === LiveDoc.definition.kind && change.conversationId !== undefined) {
+          this.#workerLive.delete(change.conversationId);
+          const owner = this.#workerTickets.get(change.conversationId);
+          if (owner !== undefined) touchedTickets.add(owner);
         }
         continue;
       }
@@ -258,6 +289,26 @@ export class ProjectEventFeed {
         this.#workerRuns.set(change.conversationId, change.value as unknown as WorkerRunState);
         const owner = this.#workerTickets.get(change.conversationId);
         if (owner !== undefined) touchedTickets.add(owner);
+      } else if (
+        kind === LiveDoc.definition.kind &&
+        change.conversationId !== undefined &&
+        change.conversationId !== ROOT_CONVERSATION_ID
+      ) {
+        this.#workerLive.set(change.conversationId, change.value as LiveState);
+        const owner = this.#workerTickets.get(change.conversationId);
+        if (owner !== undefined) touchedTickets.add(owner);
+      } else if (kind === AgentInputQueueDoc.definition.kind) {
+        const affected = new Set<TicketId>();
+        for (const item of this.#pendingQueue) {
+          const ticketId = this.#workerTickets.get(item.conversationId);
+          if (ticketId !== undefined) affected.add(ticketId);
+        }
+        this.#pendingQueue = (change.value as { items: PendingAgentInput[] }).items;
+        for (const item of this.#pendingQueue) {
+          const ticketId = this.#workerTickets.get(item.conversationId);
+          if (ticketId !== undefined) affected.add(ticketId);
+        }
+        for (const ticketId of affected) touchedTickets.add(ticketId);
       } else if (kind === TicketIndexDoc.definition.kind) {
         const board = change.value as TicketIndexState;
         this.#window = boardWindow(board);

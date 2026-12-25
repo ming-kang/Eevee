@@ -72,7 +72,7 @@ export const TICKET_STATE_LABELS = {
   closed: "Closed",
 } as const satisfies Record<TicketState, LocaleKey>;
 
-export type WorkerActivityState = "running" | "idle" | "closed";
+export type WorkerActivityState = "queued" | "running" | "waiting" | "idle" | "closed";
 
 export function workerActivityState(
   worker: Pick<TicketWorker, "closedAt" | "activity">,
@@ -82,7 +82,9 @@ export function workerActivityState(
 }
 
 export const WORKER_ACTIVITY_LABELS = {
+  queued: "Queued",
   running: "Running",
+  waiting: "Waiting",
   idle: "Idle",
   closed: "Closed",
 } as const satisfies Record<WorkerActivityState, LocaleKey>;

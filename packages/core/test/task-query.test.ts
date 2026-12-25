@@ -9,6 +9,7 @@ import type {
   TaskId,
   TaskRecord,
 } from "@earendil-works/pi-durable";
+import { LiveDoc } from "@earendil-works/pi-durable";
 import {
   type BackgroundTaskRecord,
   durableTaskIdOf,
@@ -23,7 +24,6 @@ import {
   type StoredWorker,
   TicketDoc,
   TicketIndexDoc,
-  WorkerRunDoc,
   WorkQueueDoc,
 } from "../src/docs.ts";
 import { routerOpening } from "../src/router-opening.ts";
@@ -164,7 +164,8 @@ test("Router opening limits old Workers without hiding active work or reading cl
         if (id === b) return { ticket: { ...ticket(b, []), closedAt: 50 } };
         return undefined;
       }
-      if (doc === WorkerRunDoc) return String(id) === "10" ? { runStartedAt: 1 } : {};
+      if (doc === LiveDoc)
+        return String(id) === "10" ? { run: { taskId: 1, inputs: [], turns: 0 } } : {};
       if (doc === ProjectIndexDoc)
         return { lastQuestion: 1000, pendingQuestionIds: [QuestionId.from(999)] };
       if (doc !== RouterQuestionDoc) return;

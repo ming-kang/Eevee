@@ -26,7 +26,7 @@ import {
   type WorkerTarget,
 } from "@eevee/protocol";
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
-import { RouterSubmissionsDoc, type StoredWorker, WorkQueueDoc } from "./docs.ts";
+import { AgentInputQueueDoc, RouterSubmissionsDoc, type StoredWorker } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
 import { syncEvents } from "./history/projection.ts";
@@ -41,9 +41,7 @@ import {
 } from "./project-extensions.ts";
 import { inspectProjectSession, verifyProjectSession } from "./project-session.ts";
 import { reconcileRoles } from "./role-config.ts";
-import { RouterFeed } from "./router-feed.ts";
 import { RouterFiles } from "./router-files.ts";
-import { RouterOutboxDoc } from "./router-outbox.ts";
 import { RunScheduler } from "./run-scheduler.ts";
 import { durablePass, type SerialPass } from "./serial-pass.ts";
 import {
@@ -95,7 +93,6 @@ export class ProjectRuntime {
   #files: RouterFiles | undefined;
   #events: ProjectEventFeed | undefined;
   #scheduler: RunScheduler | undefined;
-  #routerFeed: RouterFeed | undefined;
   #routerIndex: RouterHistoryIndex | undefined;
   #closePromise: Promise<void> | undefined;
 
@@ -169,6 +166,7 @@ export class ProjectRuntime {
       const settings: HarnessSettings = {
         ...(this.#deps.settings ?? {}),
         steeringMode: this.#deps.settings?.steeringMode ?? "all",
+        followUpMode: this.#deps.settings?.followUpMode ?? "all",
       };
       const session = await inspectProjectSession(
         storage,
@@ -222,7 +220,6 @@ export class ProjectRuntime {
           killConversationTasks(harness, this.tasks, id, "abort", this.#livingContext),
         ...reportError,
       });
-      this.#routerFeed = new RouterFeed(harness, { context: this.#livingContext, ...reportError });
 
       this.#applied = { config, generation };
       this.#configPass = durablePass(() => this.#applyConfigChanges(), {
@@ -233,7 +230,6 @@ export class ProjectRuntime {
         },
       });
       this.#scheduler.request();
-      this.#routerFeed.request();
       harness.resume();
       this.#configPass.request();
       return { harness, root };
@@ -255,16 +251,11 @@ export class ProjectRuntime {
   }
 
   async settled(): Promise<void> {
-    await Promise.all([
-      this.#scheduler?.idle(),
-      this.#routerFeed?.idle(),
-      this.#events?.idle(),
-      this.#files?.idle(),
-    ]);
+    await Promise.all([this.#scheduler?.idle(), this.#events?.idle(), this.#files?.idle()]);
   }
 
   get busy(): boolean {
-    return (this.#scheduler?.active ?? false) || (this.#routerFeed?.active ?? false);
+    return (this.#scheduler?.active ?? false) || false;
   }
 
   async needsRecovery(): Promise<boolean> {
@@ -275,15 +266,13 @@ export class ProjectRuntime {
     if (wake.active || wake.at !== undefined) return true;
     if (this.tasks.hasPendingWork()) return true;
     if (this.#events?.active || this.#files?.active || this.#compactionUsage.active) return true;
-    const [queue, outbox, inspection] = await Promise.all([
-      harness.snapshot(WorkQueueDoc, context),
-      harness.snapshot(RouterOutboxDoc, context),
+    const [queue, inspection] = await Promise.all([
+      harness.snapshot(AgentInputQueueDoc, context),
       harness.inspect(context),
     ]);
     return (
-      (queue?.ticketIds.length ?? 0) > 0 ||
-      (queue?.taskTicketIds.length ?? 0) > 0 ||
-      (outbox?.pending.length ?? 0) > 0 ||
+      (queue?.items.length ?? 0) > 0 ||
+      (this.#scheduler?.active ?? false) ||
       inspection.tasks.length > 0 ||
       inspection.submissions.length > 0
     );
@@ -487,8 +476,6 @@ export class ProjectRuntime {
     await this.#files?.idle();
     this.#scheduler?.close();
     await this.#scheduler?.idle();
-    this.#routerFeed?.close();
-    await this.#routerFeed?.idle();
     await this.#compactionUsage.flushAndClose();
     try {
       await this.#harness?.close(BACKGROUND_CONTEXT);

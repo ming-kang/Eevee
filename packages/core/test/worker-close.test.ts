@@ -5,7 +5,7 @@ import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-w
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { TaskManager } from "@eevee/agent";
 import { TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
-import { WorkerRunDoc, WorkQueueDoc } from "../src/docs.ts";
+import { AgentInputQueueDoc, WorkerRunDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -102,7 +102,7 @@ test("normal close with running and queued tasks changes nothing and returns tas
     assert.ok(liveAfterRefusal?.run, "refused close must not abort the running turn");
     const stateAfterRefusal = await p.harness.snapshot(WorkerRunDoc, convA, BACKGROUND_CONTEXT);
     assert.equal(stateAfterRefusal?.stopping, undefined);
-    assert.equal(stateAfterRefusal?.runStartedAt, busyStateBefore?.runStartedAt);
+    assert.deepEqual(stateAfterRefusal, busyStateBefore);
 
     const active = await p.backgroundTasks.list(owner, { status: "active" });
     for (const task of active) await p.backgroundTasks.kill(owner, task.id);
@@ -113,7 +113,8 @@ test("normal close with running and queued tasks changes nothing and returns tas
     );
     await waitFor(async () => {
       const state = await p.harness.snapshot(WorkerRunDoc, convA, BACKGROUND_CONTEXT);
-      return state?.runStartedAt === undefined;
+      assert.equal(state?.stopping, undefined);
+      return (await p.harness.snapshot(LiveDoc, convA, BACKGROUND_CONTEXT))?.run === undefined;
     }, "busy run settled after release");
 
     const retry = await p.tickets.closeWorker(a.id, a.workerId);
@@ -207,7 +208,6 @@ test("stopTasks:true stops running and idle Workers' tasks without completion no
       const convId = workerConversationId(wid);
       const runState = await p.harness.snapshot(WorkerRunDoc, convId, BACKGROUND_CONTEXT);
       assert.equal(runState?.stopping, undefined);
-      assert.equal(runState?.runStartedAt, undefined);
       assert.equal((await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT))?.run, undefined);
       const { items } = await p.tickets.entries(a.id, wid, { order: "ascending" }, 100);
       assert.equal(
@@ -222,7 +222,7 @@ test("stopTasks:true stops running and idle Workers' tasks without completion no
       assert.ok(records.every((record) => record.status === "cancelled"));
     }
 
-    assert.deepEqual((await p.harness.snapshot(WorkQueueDoc, BACKGROUND_CONTEXT))?.ticketIds, []);
+    assert.deepEqual((await p.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT))?.items, []);
     const deleted = await p.tickets.delete(a.id);
     assert.equal(deleted, a.id);
   } finally {
@@ -394,8 +394,8 @@ test("user closeWorker with stopTasks stops only that Workers tasks and strict c
   const closed = await p.tickets.close(a.id);
   assert.ok(closed.closedAt !== undefined);
   await waitFor(async () => {
-    const queue = await p.harness.snapshot(WorkQueueDoc, BACKGROUND_CONTEXT);
-    return queue?.ticketIds.length === 0;
-  }, "WorkQueue cleared");
+    const queue = await p.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT);
+    return queue?.items.length === 0;
+  }, "AgentInputQueue cleared");
   assert.equal(await p.tickets.delete(a.id), a.id);
 });

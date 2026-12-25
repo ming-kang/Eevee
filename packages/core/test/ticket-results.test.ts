@@ -219,7 +219,7 @@ test("Ticket close precondition blocks open Workers and closing each Worker once
     { kind: "start", title: "Queued" },
     "Queued.",
   );
-  assert.equal((await workerOf(project, first.id, other.workerId)).activity, "running");
+  assert.equal((await workerOf(project, first.id, other.workerId)).activity, "queued");
 
   await project.tickets.closeWorker(first.id, other.workerId);
   await project.tickets.closeWorker(first.id, other.workerId);

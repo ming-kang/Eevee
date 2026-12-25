@@ -1,117 +1,71 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createModels } from "@earendil-works/pi-ai";
-import { createRegistry, Harness } from "@earendil-works/pi-durable";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { TicketId, WorkerId } from "@eevee/protocol";
-import { TicketDoc, WorkerRunDoc, WorkQueueDoc } from "../src/docs.ts";
-import { RunScheduler } from "../src/run-scheduler.ts";
-import { syncWorkQueue } from "../src/ticket-store.ts";
+import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
+import { LiveDoc } from "@earendil-works/pi-durable";
+import { WorkerRunDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
+import {
+  fauxResponses,
+  isProjectQuiet,
+  lastNonSystem,
+  messageText,
+  openTestProject,
+  routerCloseWorker,
+  startTicket,
+  waitFor,
+} from "./project-fixture.ts";
 
-const CTX = BACKGROUND_CONTEXT;
-
-async function flush(turns = 8): Promise<void> {
-  for (let i = 0; i < turns; i++) await Promise.resolve();
-}
-
-test("closed Ticket retains WorkQueue and persistent stopping through teardown failure and timer retry until cleanup succeeds", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const harness = await Harness.open(
-    new MemoryStorage(),
-    { models: createModels(), registry: createRegistry() },
-    CTX,
-  );
-  t.after(() => harness.close(CTX).catch(() => undefined));
-
-  const conversation = await harness.commit(
-    (tx) => tx.createConversation({ ownership: { kind: "ownerless" } }),
-    CTX,
-  );
-  const workerId = WorkerId.from(conversation.id);
-  const conversationId = workerConversationId(workerId);
-  const ticketId = TicketId.from(1);
-
-  await harness.commit(async (tx) => {
-    const doc = await tx.doc(TicketDoc, ticketId, null);
-    doc.ticket = {
-      id: ticketId,
-      content: "# T",
-      workers: [
-        {
-          id: workerId,
-          title: "W",
-          cwd: "/tmp",
-          activeTasks: 1,
-          startedAt: 1,
-          closedAt: 50,
-        },
-      ],
-      activeTasks: 1,
-      failedTasks: 0,
-      createdAt: 1,
-      updatedAt: 50,
-      closedAt: 50,
-    };
-    const state = await tx.doc(WorkerRunDoc, conversationId);
-    state.stopping = true;
-    const ticket = doc.ticket;
-    await syncWorkQueue(tx, ticket);
-  }, CTX);
-
-  assert.deepEqual(
-    (await harness.snapshot(WorkQueueDoc, CTX))?.ticketIds,
-    [ticketId],
-    "closed Ticket kept in WorkQueue while worker stopping",
-  );
-
-  let calls = 0;
-  const firstCall = Promise.withResolvers<void>();
-  const releaseFirst = Promise.withResolvers<void>();
-  const errors: unknown[] = [];
-  const scheduler = new RunScheduler(harness, {
-    context: CTX,
-    onError: (error) => errors.push(error),
-    stopTasks: async () => {
-      calls++;
-      if (calls === 1) {
-        firstCall.resolve();
-        await releaseFirst.promise;
-        throw new Error("injected teardown failure");
+test("force-closed running Worker with background tasks clears stopping and run without task notices", async (t) => {
+  const hold = Promise.withResolvers<void>();
+  let modelEntered = false;
+  const f = await openTestProject({
+    responses: fauxResponses(async (ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (text.endsWith("Start service.")) {
+        return reply(
+          [
+            fauxToolCall("bash", {
+              command: `${JSON.stringify(process.execPath)} -e 'setInterval(()=>{},1000)'`,
+              background: true,
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
       }
-      return 1;
-    },
+      if (last?.role === "toolResult" && text.includes("Started background task")) {
+        modelEntered = true;
+        await hold.promise;
+      }
+      return reply("Should not finish after close.");
+    }, 20),
   });
-  t.after(() => scheduler.close());
+  t.after(async () => {
+    hold.resolve();
+    await f.close();
+  });
+  const p = f.project;
+  const a = await startTicket(p, { title: "Stopper", prompt: "Start service." });
+  await waitFor(() => modelEntered, "worker model entered");
+  await routerCloseWorker(p, a.workerId, { stopTasks: true });
+  hold.resolve();
 
-  scheduler.request();
-  await scheduler.idle();
-  await firstCall.promise;
-  await flush();
+  const convId = workerConversationId(a.workerId);
+  await waitFor(async () => {
+    const state = await p.harness.snapshot(WorkerRunDoc, convId, BACKGROUND_CONTEXT);
+    const live = await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT);
+    return state?.stopping === undefined && live?.run === undefined;
+  }, "stopping cleared and LiveDoc run ended");
+
+  const closedTicket = await p.tickets.get(a.id);
+  const worker = closedTicket.workers.find((w) => w.id === a.workerId);
+  assert.ok(worker?.closedAt !== undefined);
+  assert.equal(closedTicket.activeTasks, 0);
+  assert.ok(!worker.reply, "no fabricated reply after force close");
   assert.equal(
-    (await harness.snapshot(WorkerRunDoc, conversationId, CTX))?.stopping,
-    true,
-    "stopping persists during teardown",
+    (await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT))?.runFailure?.reason,
+    "aborted",
   );
-  assert.deepEqual((await harness.snapshot(WorkQueueDoc, CTX))?.ticketIds, [ticketId]);
-
-  releaseFirst.resolve();
-  await flush(20);
-  assert.equal(errors.length, 1, "teardown failure reported");
-  assert.equal((await harness.snapshot(WorkerRunDoc, conversationId, CTX))?.stopping, true);
-  assert.deepEqual((await harness.snapshot(WorkQueueDoc, CTX))?.ticketIds, [ticketId]);
-
-  t.mock.timers.tick(1000);
-  for (let i = 0; i < 60; i++) {
-    await flush(5);
-    if ((await harness.snapshot(WorkerRunDoc, conversationId, CTX))?.stopping === undefined) break;
-  }
-  assert.ok(calls >= 3, `expected retry stopTasks calls, got ${calls}`);
-  assert.equal((await harness.snapshot(WorkerRunDoc, conversationId, CTX))?.stopping, undefined);
-  assert.deepEqual(
-    (await harness.snapshot(WorkQueueDoc, CTX))?.ticketIds,
-    [],
-    "WorkQueue entry released after teardown finishes on closed Ticket",
-  );
+  assert.ok(await isProjectQuiet(p));
 });

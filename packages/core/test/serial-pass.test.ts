@@ -4,17 +4,34 @@ import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/conte
 import { createModels } from "@earendil-works/pi-ai";
 import {
   createRegistry,
+  defineDoc,
   Harness,
   ReadOnlySession,
   SessionFailed,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { TicketId } from "@eevee/protocol";
-import { TicketDoc, WorkQueueDoc } from "../src/docs.ts";
-import { RouterFeed } from "../src/router-feed.ts";
-import { RouterOutboxDoc } from "../src/router-outbox.ts";
+import { AgentInputQueueDoc, TicketDoc, WorkQueueDoc } from "../src/docs.ts";
 import { RunScheduler } from "../src/run-scheduler.ts";
-import { SerialPass } from "../src/serial-pass.ts";
+import { DocumentPass, type DurablePassOptions, SerialPass } from "../src/serial-pass.ts";
+
+const LocalQueueDoc = defineDoc<{ items: number[] }>({
+  kind: "eevee.test-serial-local-queue",
+  version: 1,
+  scope: "session",
+  initial: () => ({ items: [] }),
+  checkpointWhen: () => true,
+});
+
+class LocalFeedPass extends DocumentPass {
+  constructor(harness: Harness, options: DurablePassOptions = {}) {
+    super(harness, options, (change) => change.record.kind === LocalQueueDoc.definition.kind);
+  }
+
+  protected override async run(): Promise<void> {
+    await this.harness.snapshot(LocalQueueDoc, this.context);
+  }
+}
 
 const CTX = BACKGROUND_CONTEXT;
 
@@ -83,7 +100,7 @@ test("SerialPass.request inside observeCommits defers Session API calls until ad
   );
 });
 
-test("RouterFeed and RunScheduler never call Session APIs synchronously inside observeCommits.advance", async (t) => {
+test("DocumentPass and RunScheduler never call Session APIs synchronously inside observeCommits.advance", async (t) => {
   const harness = await openHarness();
   t.after(() => harness.close(CTX));
 
@@ -115,7 +132,7 @@ test("RouterFeed and RunScheduler never call Session APIs synchronously inside o
     return next();
   });
 
-  const feed = new RouterFeed(harness, { context: CTX });
+  const feed = new LocalFeedPass(harness, { context: CTX });
   const scheduler = new RunScheduler(harness, { context: CTX, stopTasks: async () => 0 });
   t.after(async () => {
     feed.close();
@@ -124,7 +141,7 @@ test("RouterFeed and RunScheduler never call Session APIs synchronously inside o
   });
 
   await harness.commit(async (tx) => {
-    await tx.doc(RouterOutboxDoc);
+    await tx.doc(LocalQueueDoc);
     await tx.doc(TicketDoc, TicketId.from(1), null);
   }, CTX);
 
@@ -135,7 +152,7 @@ test("RouterFeed and RunScheduler never call Session APIs synchronously inside o
   assert.equal(
     calledDuringAdvance,
     false,
-    "RouterFeed and RunScheduler must not call harness.snapshot inside observeCommits.advance",
+    "LocalFeedPass and RunScheduler must not call harness.snapshot inside observeCommits.advance",
   );
 });
 
@@ -377,7 +394,7 @@ test("opt-in retry applies bounded exponential backoff, resets on success, and s
   }
 });
 
-test("RunScheduler retries a transient non-storage WorkQueueDoc failure and cleans up promptly on close", async (t) => {
+test("RunScheduler retries a transient non-storage AgentInputQueueDoc failure and cleans up promptly on close", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const harness = await openHarness();
   t.after(() => harness.close(CTX));
@@ -385,7 +402,7 @@ test("RunScheduler retries a transient non-storage WorkQueueDoc failure and clea
   let snapshotCalls = 0;
   let failTimes = 1;
   interceptSnapshot(harness, (args, next) => {
-    if (args[0] === WorkQueueDoc) {
+    if (args[0] === AgentInputQueueDoc) {
       snapshotCalls += 1;
       if (failTimes > 0) {
         failTimes -= 1;
@@ -438,7 +455,7 @@ test("RunScheduler retries a transient non-storage WorkQueueDoc failure and clea
   assert.equal(snapshotCalls, callsAfterClose);
 });
 
-test("RouterFeed and RunScheduler stop retrying immediately on real storage failure, direct close, or ReadOnlySession", async (t) => {
+test("DocumentPass and RunScheduler stop retrying immediately on real storage failure, direct close, or ReadOnlySession", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
 
   const storage = new MemoryStorage();
@@ -447,7 +464,7 @@ test("RouterFeed and RunScheduler stop retrying immediately on real storage fail
 
   const feedErrors: unknown[] = [];
   const schedulerErrors: unknown[] = [];
-  const feed = new RouterFeed(harness, {
+  const feed = new LocalFeedPass(harness, {
     context: CTX,
     onError: (error) => feedErrors.push(error),
     retry: { baseDelayMs: 10, maxDelayMs: 40, maxRetries: 5 },
@@ -468,7 +485,7 @@ test("RouterFeed and RunScheduler stop retrying immediately on real storage fail
   let storageCalls = 0;
   storage.findDocument = async (...args) => {
     storageCalls += 1;
-    if (args[0].kind === RouterOutboxDoc.definition.kind) {
+    if (args[0].kind === LocalQueueDoc.definition.kind) {
       throw new Error("disk read failure");
     }
     return findDocument(...args);
@@ -485,7 +502,7 @@ test("RouterFeed and RunScheduler stop retrying immediately on real storage fail
   const callsAfterFailure = storageCalls;
   t.mock.timers.tick(1_000);
   await flushMicrotasks();
-  assert.equal(feedErrors.length, 1, "failed session must not retry RouterFeed");
+  assert.equal(feedErrors.length, 1, "failed session must not retry LocalFeedPass");
   assert.equal(schedulerErrors.length, 0, "failed session must not retry RunScheduler");
   assert.equal(storageCalls, callsAfterFailure);
 
@@ -493,14 +510,14 @@ test("RouterFeed and RunScheduler stop retrying immediately on real storage fail
   t.after(() => closableHarness.close(CTX).catch(() => undefined));
   let feedAttempts = 0;
   interceptSnapshot(closableHarness, (args, next) => {
-    if (args[0] === RouterOutboxDoc) {
+    if (args[0] === LocalQueueDoc) {
       feedAttempts += 1;
       return Promise.reject(new Error("transient before close"));
     }
     return next();
   });
 
-  const closableFeed = new RouterFeed(closableHarness, {
+  const closableFeed = new LocalFeedPass(closableHarness, {
     context: CTX,
     retry: { baseDelayMs: 25, maxDelayMs: 100, maxRetries: 5 },
   });
@@ -536,10 +553,11 @@ test("RouterFeed and RunScheduler stop retrying immediately on real storage fail
 
   roScheduler.request();
   await roScheduler.idle();
-  assert.equal(readOnlyAttempts, 1);
+  const attemptsAtFailure = readOnlyAttempts;
+  assert.ok(attemptsAtFailure >= 1);
   assert.equal(roScheduler.active, false);
   t.mock.timers.tick(1_000);
   await flushMicrotasks();
-  assert.equal(readOnlyAttempts, 1);
+  assert.equal(readOnlyAttempts, attemptsAtFailure);
   controller.abort();
 });

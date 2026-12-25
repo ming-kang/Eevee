@@ -145,6 +145,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
   test(`a Worker continues from a lossy cached summary with its Ticket and to-dos in the same run (${variant})`, async () => {
     let brief = "";
     let continued: string[] = [];
+    let continuedLast = "";
     let waiting = false;
     const f = await openTestProject({
       project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
@@ -162,6 +163,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
         }
         if (text.endsWith("Continue here")) {
           continued = ctx.messages.filter((m) => m.role === "user").map(messageText);
+          continuedLast = last ? messageText(last) : "";
         }
         if (text.endsWith("Inspect this")) {
           return reply(
@@ -195,7 +197,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
       assert.equal(await compactTicketWorker(project, workerId), true);
       await routerSendTicket(project, t.id, { kind: "send", workerId }, "Continue here");
       await waitFor(() => isProjectQuiet(project), "continued after compact");
-      assert.ok(continued.at(-1)?.endsWith("Continue here"));
+      assert.ok(continuedLast.endsWith("Continue here"));
       const summary = continued.find((s) => s.includes("Earlier work finished."));
       assert.equal(summary?.split(`<ticket id="${t.id}"`).length, 2);
       if (variant === "oversized") {
@@ -207,7 +209,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
       }
       assert.equal(continued.filter((m) => m.includes("<ticket ")).length, 1);
       const { items } = await project.tickets.entries(t.id, workerId, { order: "ascending" }, 50);
-      assert.equal(items.filter((e) => e.kind === "eevee.router-message").length, 2);
+      assert.equal(items.filter((e) => e.kind === "eevee.router-message").length, 1);
       assert.equal((await project.tickets.get(t.id)).workers.length, 1);
     } finally {
       await f.close();
@@ -264,7 +266,11 @@ for (const native of [false, true]) {
               errorMessage: "prompt is too long: maximum context length exceeded",
             });
           }
-          requests.push(ctx.messages.filter((m) => m.role === "user").map(messageText));
+          requests.push(
+            ctx.messages
+              .filter((m) => m.role === "user" || m.role === "toolResult")
+              .map(messageText),
+          );
           return reply([call("read", { path: `eevee:${ticketId}` })], { stopReason: "toolUse" });
         }
         if (text.endsWith("Check Windows paths."))
@@ -288,7 +294,11 @@ for (const native of [false, true]) {
           last.toolName === "read" &&
           ctx.messages.some((message) => messageText(message).endsWith("Continue now"))
         ) {
-          requests.push(ctx.messages.filter((m) => m.role === "user").map(messageText));
+          requests.push(
+            ctx.messages
+              .filter((m) => m.role === "user" || m.role === "toolResult")
+              .map(messageText),
+          );
         }
         return reply("Completed initial investigation. ".repeat(5));
       }),
@@ -324,7 +334,12 @@ for (const native of [false, true]) {
         { order: "ascending" },
         50,
       );
-      const [initial, old, recent] = items.filter((entry) => entry.kind === "eevee.router-message");
+      const isDirection = (entry: (typeof items)[number]) =>
+        entry.kind === "eevee.router-message" ||
+        entry.model?.some(
+          (m) => m.role === "toolResult" && m.toolName === "ask_router" && !m.isError,
+        );
+      const [initial, old, recent] = items.filter(isDirection);
       assert.ok(initial && old && recent);
       for (const users of requests) {
         const checkpoint = users.find((s) => s.includes("Summary without details."));
@@ -339,8 +354,9 @@ for (const native of [false, true]) {
           ),
         );
         assert.doesNotMatch(checkpoint, /Continue now/);
-        assert.equal(users.at(-1)?.endsWith("Continue now"), true);
-        assert.doesNotMatch(users.at(-1) ?? "", /\[Ticket updated\]/);
+        const continueText = users.find((text) => text.endsWith("Continue now"));
+        assert.ok(continueText !== undefined);
+        assert.doesNotMatch(continueText, /\[Ticket updated\]/);
         assert.equal(users.join("\n").split("Preserve legacy flags.").length, 2);
       }
       assert.deepEqual(
@@ -461,7 +477,13 @@ test("the original Assignment survives a full directions budget without scanning
   const worker = await project.harness.conversation(conversationId, BACKGROUND_CONTEXT);
   assert.ok(worker);
   const items = await conversationEntries(worker);
-  const sources = items.filter((entry) => RouterMessageEntry.is(entry));
+  const sources = items.filter(
+    (entry) =>
+      RouterMessageEntry.is(entry) ||
+      entry.model?.some(
+        (m) => m.role === "toolResult" && m.toolName === "ask_router" && !m.isError,
+      ),
+  );
   const checkpoints = items.filter((entry) => CompactionEntry.is(entry));
   assert.equal(checkpoints.length, 2);
   const [first, second] = checkpoints;

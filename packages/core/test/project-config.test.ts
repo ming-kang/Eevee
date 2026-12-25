@@ -36,7 +36,7 @@ test("project config changes reconfigure the Router and dispatch Workers immedia
     const routerModel = async () =>
       (await project.harness.snapshot(AgentDoc, project.root.id, BACKGROUND_CONTEXT))?.model;
     const started = await startTicket(project, { title: "Queued", prompt: "queued-work" });
-    assert.equal(started.workers[0]?.activity, "running");
+    assert.ok(["queued", "running"].includes(started.workers[0]?.activity ?? ""));
     assert.deepEqual(await routerModel(), { provider: faux.provider.id, modelId: "faux-1" });
     config.update((current) => ({
       ...current,
