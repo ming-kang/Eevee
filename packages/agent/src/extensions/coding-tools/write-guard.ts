@@ -1,15 +1,42 @@
 import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
-import { type ConversationId, type EntryId, hook, ToolTask } from "@earendil-works/pi-durable";
+import {
+  type ConversationId,
+  defineDoc,
+  type EntryId,
+  type EntryQuery,
+  type ToolExecutionApi,
+  type ToolRegistration,
+  type Tx,
+  type Wrap,
+  wrapTool,
+} from "@earendil-works/pi-durable";
 import { type BinaryReader, type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import type { createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
+import type {
+  createEditTool,
+  createReadTool,
+  createWriteTool,
+} from "@earendil-works/pi-durable/tools";
 import { ROUTER_RETRY_ENTRY_KIND } from "@eevee/protocol";
 
-type ReadState = {
-  checked: EntryId | undefined;
-  versions: Map<string, string>;
+type GuardDoc = {
+  versions: Record<string, string>;
+  since?: EntryId;
 };
+
+const WriteGuardDoc = defineDoc<GuardDoc>({
+  kind: "eevee.write-guard",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ versions: {} }),
+  checkpointWhen: () => true,
+});
+
+const MAX_TRACKED_PATHS = 512;
+const INVALIDATING_KINDS = new Set(["pi.compaction", "pi.reset", ROUTER_RETRY_ENTRY_KIND]);
 
 async function canonicalKey(env: ExecutionEnv, path: string, context: Context): Promise<string> {
   const resolved = await env.canonicalPath(path, context);
@@ -50,118 +77,231 @@ function overrideEnv<K extends keyof ExecutionEnv>(
   });
 }
 
+function usesSessionDoc(api: ToolExecutionApi): boolean {
+  return (
+    api.conversationId !== undefined &&
+    typeof api.commit === "function" &&
+    typeof api.snapshot === "function"
+  );
+}
+
+async function syncDocVersions(
+  tx: Tx,
+  conversationId: ConversationId,
+  doc: { versions: Record<string, string>; since?: EntryId },
+): Promise<void> {
+  const since = doc.since;
+  let invalidated = false;
+  if (since !== undefined && Object.keys(doc.versions).length > 0) {
+    const query: EntryQuery = { conversationId, minEntryId: since };
+    let page = await tx.scanEntries(query, 64, undefined);
+    for (;;) {
+      if (page.items.some((entry) => entry.id !== since && INVALIDATING_KINDS.has(entry.kind))) {
+        invalidated = true;
+        break;
+      }
+      if (page.next === undefined) break;
+      page = await tx.scanEntries(query, 64, page.next);
+    }
+  }
+  const next = invalidated ? {} : { ...doc.versions };
+  const latest = await tx.latestEntryId(conversationId);
+  if (invalidated || latest !== doc.since) {
+    doc.versions = next;
+    doc.since = latest;
+  }
+}
+
+function trimVersions(versions: Record<string, string>): Record<string, string> {
+  const keys = Object.keys(versions);
+  for (const key of keys.slice(0, Math.max(0, keys.length - MAX_TRACKED_PATHS))) {
+    delete versions[key];
+  }
+  return versions;
+}
+
 export function createWriteGuard() {
-  const reads = new Map<ConversationId, ReadState>();
-  const syncContext = hook(ToolTask, {
-    async beforeTool(call, api, context) {
-      if (call.name !== "read" && call.name !== "write") return;
-      let state = reads.get(api.conversationId);
-      if (state === undefined) {
-        state = { checked: undefined, versions: new Map() };
-        reads.set(api.conversationId, state);
-      }
-      const { checked } = state;
-      const query = checked === undefined ? {} : { minEntryId: checked };
-      let page = await api.entries(query, 64, undefined, context);
-      const newest = page.items[0]?.id;
-      if (state.versions.size > 0 && checked !== undefined) {
-        while (true) {
-          if (
-            page.items.some(
-              (entry) =>
-                entry.id !== checked &&
-                (entry.kind === "pi.compaction" ||
-                  entry.kind === "pi.reset" ||
-                  entry.kind === ROUTER_RETRY_ENTRY_KIND),
-            )
-          ) {
-            state.versions = new Map();
-            break;
-          }
-          if (page.next === undefined) break;
-          page = await api.entries(query, 64, page.next, context);
-        }
-      }
-      state.checked = newest ?? checked;
-    },
-  });
+  const localReads = new Map<ConversationId, Map<string, string>>();
 
-  const read = (tool: ReturnType<typeof createReadTool>): ReturnType<typeof createReadTool> => ({
-    ...tool,
-    async execute(args, api, context) {
-      const env = api.env;
-      const state = reads.get(api.conversationId);
-      if (env === undefined || state === undefined) return tool.execute(args, api, context);
-      const versions = state.versions;
-      let snapshot: readonly [string, string] | undefined;
-      const observed = overrideEnv(env, "openBinaryReader", async (path, options, ctx) => {
-        const opened = await env.openBinaryReader(path, options, ctx);
-        if (opened.ok) {
-          try {
-            snapshot = await Promise.all([
-              canonicalKey(env, path, ctx),
-              revision(opened.value, ctx),
-            ]);
-          } catch (error) {
-            await opened.value.close(ctx);
-            throw error;
-          }
-        }
-        return opened;
-      });
-      const result = await tool.execute(args, { ...api, env: observed }, context);
-      if (!result.isError && snapshot !== undefined) versions.set(...snapshot);
-      return result;
-    },
-  });
+  const localState = (api: ToolExecutionApi): Map<string, string> => {
+    const id = api.conversationId;
+    let state = localReads.get(id);
+    if (state === undefined) {
+      if (localReads.size >= 64) {
+        const oldest = localReads.keys().next().value;
+        if (oldest !== undefined) localReads.delete(oldest);
+      }
+      state = new Map();
+      localReads.set(id, state);
+    }
+    return state;
+  };
 
-  const write = (tool: ReturnType<typeof createWriteTool>): ReturnType<typeof createWriteTool> => ({
-    ...tool,
-    description:
-      "Create a file or rewrite one you have opened with read in this context; cat output does not count. If it changed, reread and merge first. Parent directories are created automatically.",
-    async execute(args, api, context) {
-      const env = api.env;
-      if (env === undefined) return tool.execute(args, api, context);
-      // Pi calls writeFile inside its per-file mutation queue, so no edit lands between check and write.
-      const guarded = overrideEnv(env, "writeFile", async (path, content, ctx) => {
-        const versions = reads.get(api.conversationId)?.versions;
-        const key = await canonicalKey(env, path, ctx);
-        const expected = versions?.get(key);
-        const writeAndTrack = async () => {
-          const result = await env.writeFile(path, content, ctx);
-          if (result.ok) versions?.set(key, createHash("sha256").update(content).digest("hex"));
+  const loadVersions = async (
+    api: ToolExecutionApi,
+    context: Context,
+  ): Promise<Map<string, string>> => {
+    if (!usesSessionDoc(api)) return new Map(localState(api));
+    const conversationId = api.conversationId as ConversationId;
+    const versions = await api.commit(async (tx) => {
+      const doc = await tx.doc(WriteGuardDoc, conversationId);
+      await syncDocVersions(tx, conversationId, doc);
+      return { ...doc.versions };
+    }, context);
+    return new Map(Object.entries(versions));
+  };
+
+  const recordVersions = async (
+    api: ToolExecutionApi,
+    entries: readonly (readonly [string, string])[],
+    context: Context,
+  ): Promise<void> => {
+    if (entries.length === 0) return;
+    if (!usesSessionDoc(api)) {
+      const state = localState(api);
+      for (const [key, value] of entries) {
+        state.delete(key);
+        state.set(key, value);
+      }
+      const all = Array.from(state.entries()).slice(-MAX_TRACKED_PATHS);
+      state.clear();
+      for (const [key, value] of all) state.set(key, value);
+      return;
+    }
+    const conversationId = api.conversationId as ConversationId;
+    await api.commit(async (tx) => {
+      const doc = await tx.doc(WriteGuardDoc, conversationId);
+      await syncDocVersions(tx, conversationId, doc);
+      const next = { ...doc.versions };
+      for (const [key, value] of entries) {
+        delete next[key];
+        next[key] = value;
+      }
+      doc.versions = trimVersions(next);
+    }, context);
+  };
+
+  const applyWrap = <T extends ToolRegistration>(tool: T, wrap: Wrap<T>): T =>
+    wrap.kind === "tool" ? wrap.wrap(tool) : tool;
+
+  const read = (tool: ReturnType<typeof createReadTool>): ReturnType<typeof createReadTool> =>
+    applyWrap(
+      tool,
+      wrapTool(tool, (base) => ({
+        ...base,
+        async execute(args, api, context) {
+          const env = api.env;
+          if (env === undefined) return base.execute(args, api, context);
+          let snapshot: [string, string] | undefined;
+          const observed = overrideEnv(env, "openBinaryReader", async (path, options, ctx) => {
+            const opened = await env.openBinaryReader(path, options, ctx);
+            if (opened.ok) {
+              try {
+                snapshot = await Promise.all([
+                  canonicalKey(env, path, ctx),
+                  revision(opened.value, ctx),
+                ]);
+              } catch (error) {
+                await opened.value.close(ctx);
+                throw error;
+              }
+            }
+            return opened;
+          });
+          const result = await base.execute(args, { ...api, env: observed }, context);
+          if (result.kind === undefined && !result.isError && snapshot !== undefined) {
+            await recordVersions(api, [snapshot], context);
+          }
           return result;
-        };
-        if (expected === undefined) {
-          if (getOrThrow(await env.exists(path, ctx))) {
-            throw new Error(
-              `Cannot overwrite "${args.path}": read the file first in the current context, then retry write.`,
-            );
-          }
-          return writeAndTrack();
-        }
-        const current = await env.openBinaryReader(path, undefined, ctx);
-        if (!current.ok) {
-          if (current.error.code !== "not_found") throw current.error;
-          versions?.delete(key);
-          throw new Error(
-            `Cannot overwrite "${args.path}": it was removed since your read. Check whether to recreate it before retrying.`,
-          );
-        }
-        try {
-          if ((await revision(current.value, ctx)) !== expected) {
-            throw new Error(
-              `Cannot overwrite "${args.path}": the file changed since your read. Read it again and merge your changes before retrying.`,
-            );
-          }
-        } finally {
-          await current.value.close(ctx);
-        }
-        return writeAndTrack();
-      });
-      return tool.execute(args, { ...api, env: guarded }, context);
-    },
-  });
+        },
+      })),
+    );
 
-  return { hook: syncContext, read, write };
+  const write = (tool: ReturnType<typeof createWriteTool>): ReturnType<typeof createWriteTool> =>
+    applyWrap(
+      tool,
+      wrapTool(tool, (base) => ({
+        ...base,
+        description:
+          "Create a file or rewrite one you have opened with read in this context; cat output does not count. If it changed, reread and merge first. Parent directories are created automatically.",
+        async execute(args, api, context) {
+          const env = api.env;
+          if (env === undefined) return base.execute(args, api, context);
+          const versions = await loadVersions(api, context);
+          const written: [string, string][] = [];
+          const guarded = overrideEnv(env, "writeFile", async (path, content, ctx) => {
+            const key = await canonicalKey(env, path, ctx);
+            const expected = versions.get(key);
+            const writeAndTrack = async () => {
+              const result = await env.writeFile(path, content, ctx);
+              if (result.ok) {
+                const hash = createHash("sha256").update(content).digest("hex");
+                versions.set(key, hash);
+                written.push([key, hash]);
+              }
+              return result;
+            };
+            if (expected === undefined) {
+              if (getOrThrow(await env.exists(path, ctx))) {
+                throw new Error(
+                  `Cannot overwrite "${args.path}": read the file first in the current context, then retry write.`,
+                );
+              }
+              return writeAndTrack();
+            }
+            const current = await env.openBinaryReader(path, undefined, ctx);
+            if (!current.ok) {
+              if (current.error.code !== "not_found") throw current.error;
+              versions.delete(key);
+              throw new Error(
+                `Cannot overwrite "${args.path}": it was removed since your read. Check whether to recreate it before retrying.`,
+              );
+            }
+            try {
+              if ((await revision(current.value, ctx)) !== expected) {
+                throw new Error(
+                  `Cannot overwrite "${args.path}": the file changed since your read. Read it again and merge your changes before retrying.`,
+                );
+              }
+            } finally {
+              await current.value.close(ctx);
+            }
+            return writeAndTrack();
+          });
+          const result = await base.execute(args, { ...api, env: guarded }, context);
+          if (result.kind === undefined && !result.isError) {
+            await recordVersions(api, written, context);
+          }
+          return result;
+        },
+      })),
+    );
+
+  const edit = (tool: ReturnType<typeof createEditTool>): ReturnType<typeof createEditTool> =>
+    applyWrap(
+      tool,
+      wrapTool(tool, (base) => ({
+        ...base,
+        async execute(args, api, context) {
+          const env = api.env;
+          if (env === undefined) return base.execute(args, api, context);
+          const written: [string, string][] = [];
+          const tracked = overrideEnv(env, "writeFile", async (path, content, ctx) => {
+            const result = await env.writeFile(path, content, ctx);
+            if (result.ok) {
+              const key = await canonicalKey(env, path, ctx);
+              written.push([key, createHash("sha256").update(content).digest("hex")]);
+            }
+            return result;
+          });
+          const result = await base.execute(args, { ...api, env: tracked }, context);
+          if (result.kind === undefined && !result.isError) {
+            await recordVersions(api, written, context);
+          }
+          return result;
+        },
+      })),
+    );
+
+  return { read, write, edit };
 }

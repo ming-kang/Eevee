@@ -49,7 +49,7 @@ export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
     promptSnippet: "Create or overwrite files",
     promptGuidelines: ["Use write for new files or complete rewrites of files you have read."],
   });
-  const editTool = withToolPromptMeta(createEditTool(), {
+  const editTool = withToolPromptMeta(guard.edit(createEditTool()), {
     promptSnippet:
       "Make precise file edits with exact text replacement, including multiple disjoint edits in one call",
     promptGuidelines: [
@@ -80,7 +80,6 @@ export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
   return defineExtension({
     name: AGENT_EXTENSIONS.codingTools,
     tools,
-    hooks: [guard.hook],
   });
 }
 
