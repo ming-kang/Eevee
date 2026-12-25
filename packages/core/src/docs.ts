@@ -1,6 +1,4 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { JsonRepresentation } from "@earendil-works/chord/json";
-import type { Usage } from "@earendil-works/pi-ai";
 import {
   type ConversationId,
   type DocumentReader,
@@ -16,6 +14,7 @@ import {
   type InputMode,
   MAX_SERIAL,
   type ModelChoice,
+  type NoticeData,
   type ProjectId,
   QuestionId,
   type QuestionItem,
@@ -30,7 +29,8 @@ import type { MessageReceipt, StoredDraft } from "./submissions.ts";
 export type { QuestionId, QuestionItem, RouterQuestion } from "@eevee/protocol";
 export { DATE_ANCHOR_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND } from "@eevee/protocol";
 
-export const NOTICE_ENTRY_KIND = "eevee.notice";
+export const NoticeEntry = defineEntry<NoticeData>("eevee.notice");
+export const NOTICE_ENTRY_KIND = NoticeEntry.kind;
 export const RouterMessageEntry = defineEntry<{
   from: "router";
   assignmentStart?: number;
@@ -216,7 +216,9 @@ export const WorkerRunDoc = defineDoc<WorkerRunState>({
   checkpointWhen: () => true,
 });
 
-export const RouterQuestionDoc = defineDocFamily<RouterQuestion, QuestionId | null>({
+export type StoredRouterQuestion = RouterQuestion & { askTaskId?: TaskId };
+
+export const RouterQuestionDoc = defineDocFamily<StoredRouterQuestion, QuestionId | null>({
   kind: "eevee.router-question",
   version: 1,
   scope: "session",
@@ -228,16 +230,12 @@ export const RouterQuestionDoc = defineDocFamily<RouterQuestion, QuestionId | nu
   checkpointWhen: () => true,
 });
 
-type CompactionUsageState = {
-  models: Record<string, JsonRepresentation<Usage>>;
-};
-
-export const CompactionUsageDoc = defineDoc<CompactionUsageState>({
-  kind: "eevee.compaction-usage",
+export const CompactionTotalsDoc = defineDoc<{ totalTokens: number; cost: number }>({
+  kind: "eevee.compaction-totals",
   version: 1,
   scope: "session",
-  initial: () => ({ models: {} }),
-  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
+  initial: () => ({ totalTokens: 0, cost: 0 }),
+  checkpointWhen: () => true,
 });
 
 export type DailyUsageBucketStats = Omit<DailyUsageBucket, "date">;

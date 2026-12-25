@@ -4,6 +4,7 @@ import {
   type ConversationId,
   type DocumentReader,
   ROOT_CONVERSATION_ID,
+  type TaskId,
   type Tx,
 } from "@earendil-works/pi-durable";
 import {
@@ -37,6 +38,7 @@ type QuestionMutationHost = DocumentReader & {
 export type CreateRouterQuestionInput = {
   readonly ticketId?: TicketId;
   readonly items: readonly QuestionItem[];
+  readonly taskId?: TaskId;
 };
 
 function aboutTicket({ ticketId }: RouterQuestion): string {
@@ -156,6 +158,7 @@ export async function createRouterQuestion(
     index.lastQuestion = serial;
     index.pendingQuestionIds.push(id);
     if (ticketId !== undefined) doc.ticketId = ticketId;
+    if (input.taskId !== undefined) doc.askTaskId = input.taskId;
     if (ticket) ticket.updatedAt = now;
     doc.items = items;
     doc.createdAt = now;

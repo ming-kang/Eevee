@@ -23,7 +23,6 @@ import {
   type ProjectChange,
   type ProjectId,
   type ProjectState,
-  type RouterQuestion,
   summarizeTicket,
   TicketId,
   type TicketWorkerActivity,
@@ -31,10 +30,12 @@ import {
 } from "@eevee/protocol";
 import {
   AgentInputQueueDoc,
+  cloneRouterQuestion,
   type PendingAgentInput,
   ProjectIndexDoc,
   type ProjectIndexState,
   RouterQuestionDoc,
+  type StoredRouterQuestion,
   type StoredTicket,
   type StoredWorker,
   TicketDoc,
@@ -335,7 +336,7 @@ export class ProjectEventFeed {
         if (Number.isSafeInteger(index.lastQuestion) && index.lastQuestion >= 0)
           counts.totalQuestions = index.lastQuestion;
       } else if (kind === RouterQuestionDoc.definition.kind) {
-        patch.questions.push(change.value as RouterQuestion);
+        patch.questions.push(cloneRouterQuestion(change.value as StoredRouterQuestion));
       } else if (change.conversationId === ROOT_CONVERSATION_ID) {
         if (kind === LiveDoc.definition.kind) {
           ({ activity, runFailure } = routerSummary(change.value as LiveState, undefined));

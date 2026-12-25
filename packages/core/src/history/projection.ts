@@ -12,11 +12,10 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   parseFilePart,
-  parseNoticeData,
   parseTaskNotification,
   TASK_NOTIFICATION_ENTRY_KIND,
 } from "@eevee/protocol";
-import { NOTICE_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND, RouterDispatchEntry } from "../docs.ts";
+import { NoticeEntry, ROUTER_RETRY_ENTRY_KIND, RouterDispatchEntry } from "../docs.ts";
 import { MarkEntry } from "./marks.ts";
 import type {
   HistoryActivity,
@@ -44,8 +43,8 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
     const text = userText(message.content);
     return text.trim() ? [{ ...base, source: "user", text }] : [];
   }
-  if (entry.kind !== NOTICE_ENTRY_KIND) return [];
-  const notice = parseNoticeData(entry.data);
+  if (!NoticeEntry.is(entry)) return [];
+  const notice = entry.data;
   if (!notice) return [];
   if (notice.type === "ticket_message") {
     return [

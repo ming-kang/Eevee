@@ -123,6 +123,7 @@ export function resolveRoleExtensions(role: AgentRole, selection: RoleSelection)
     add(name);
   }
   for (const name of selection.mcp?.extensionNamesFor(role) ?? []) add(name);
+  add("fit-images");
   return selected;
 }
 

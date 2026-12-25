@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import { copyJson, type JsonRepresentation } from "@earendil-works/chord/json";
+import type { JsonRepresentation } from "@earendil-works/chord/json";
 import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
 import {
   AssistantEntry,
@@ -13,7 +13,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { DailyUsageBucket, ProjectUsageRoles, TicketUsage } from "@eevee/protocol";
 import {
-  CompactionUsageDoc,
+  CompactionTotalsDoc,
   type DailyUsageBucketStats,
   DailyUsageDoc,
   type DailyUsageState,
@@ -34,39 +34,6 @@ type ConversationUsageDelta = {
 };
 
 const DAILY_ENTRY_PAGE_LIMIT = 500;
-
-export function accumulateUsage(
-  totals: Record<string, JsonRepresentation<Usage>>,
-  modelKey: string,
-  usage: Usage | JsonRepresentation<Usage>,
-): void {
-  const total = Object.hasOwn(totals, modelKey) ? totals[modelKey] : undefined;
-  if (!total) {
-    totals[modelKey] = copyJson(usage, {
-      omitUndefinedProperties: true,
-    }) as JsonRepresentation<Usage>;
-    return;
-  }
-  total.input += usage.input;
-  total.output += usage.output;
-  total.cacheRead += usage.cacheRead;
-  total.cacheWrite += usage.cacheWrite;
-  total.totalTokens += usage.totalTokens;
-  if (usage.cacheWrite1h !== undefined) {
-    total.cacheWrite1h = (total.cacheWrite1h ?? 0) + usage.cacheWrite1h;
-  }
-  if (usage.reasoning !== undefined) {
-    total.reasoning = (total.reasoning ?? 0) + usage.reasoning;
-  }
-  if (usage.imageOutput !== undefined) {
-    total.imageOutput = (total.imageOutput ?? 0) + usage.imageOutput;
-  }
-  total.cost.input += usage.cost.input;
-  total.cost.output += usage.cost.output;
-  total.cost.cacheRead += usage.cost.cacheRead;
-  total.cost.cacheWrite += usage.cost.cacheWrite;
-  total.cost.total += usage.cost.total;
-}
 
 function usageTurn(
   entryId: number,
@@ -243,15 +210,13 @@ export async function projectUsage(
   context: Context,
 ): Promise<{ usage: UsageState; byRole: ProjectUsageRoles; daily: DailyUsageBucket[] }> {
   const workerIds = workerConversationIds(harness, context);
-  const [usage, router, workers, compactionUsage, daily] = await Promise.all([
+  const [usage, router, workers, compactionTotals, daily] = await Promise.all([
     harness.usage(context),
     harness.snapshot(UsageDoc, routerConversationId, context),
     workerIds.then((ids) => Promise.all(ids.map((id) => harness.snapshot(UsageDoc, id, context)))),
-    harness.snapshot(CompactionUsageDoc, context),
+    harness.snapshot(CompactionTotalsDoc, context),
     workerIds.then((ids) => dailyUsage(harness, [routerConversationId, ...ids], context)),
   ]);
-  for (const [model, extra] of Object.entries(compactionUsage?.models ?? {}))
-    accumulateUsage(usage.models, model, extra);
   return {
     usage,
     daily,
@@ -260,7 +225,10 @@ export async function projectUsage(
       worker: usageRoleTotals(
         workers.flatMap((worker) => (worker ? [worker.models, worker.tools] : [])),
       ),
-      compaction: usageRoleTotals([compactionUsage?.models ?? {}]),
+      compaction: {
+        totalTokens: compactionTotals?.totalTokens ?? 0,
+        cost: compactionTotals?.cost ?? 0,
+      },
     },
   };
 }

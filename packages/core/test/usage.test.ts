@@ -12,7 +12,7 @@ import {
   type HarnessSettings,
   UsageDoc,
 } from "@earendil-works/pi-durable";
-import { CompactionUsageDoc, DailyUsageDoc } from "../src/docs.ts";
+import { CompactionTotalsDoc, DailyUsageDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import { projectUsage } from "../src/usage.ts";
 import {
@@ -36,7 +36,7 @@ function entryText(entry: EntryRecord): string {
   return message === undefined ? "" : messageText(message);
 }
 
-test("worker cached-compaction usage persists in CompactionUsageDoc and project.usageReport()", async () => {
+test("worker cached-compaction usage records into pi.usage once and reports compaction totals", async () => {
   const settings: HarnessSettings = {
     compaction: {
       enabled: true,
@@ -116,29 +116,40 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
 
     const afterReport = await fixture.project.usageReport();
     const usageAfter = afterReport.usage;
-    const recorded = (
-      await fixture.project.harness.snapshot(CompactionUsageDoc, BACKGROUND_CONTEXT)
-    )?.models[key];
-    assert.ok(recorded !== undefined);
-    assert.ok(recorded.totalTokens > 0);
+    const recorded = await fixture.project.harness.snapshot(
+      CompactionTotalsDoc,
+      BACKGROUND_CONTEXT,
+    );
+    assert.ok(recorded !== undefined && recorded.totalTokens > 0);
+    assert.ok(recorded.cost >= 0);
 
+    const direct = await fixture.project.harness.usage(BACKGROUND_CONTEXT);
     const afterTokens = usageAfter.models[key]?.totalTokens ?? 0;
+    assert.equal(afterTokens, direct.models[key]?.totalTokens);
     assert.equal(afterTokens - beforeTokens, recorded.totalTokens);
     const afterCost = usageAfter.models[key]?.cost.total ?? 0;
-    assert.equal(afterCost - beforeCost, recorded.cost.total);
+    assert.ok(afterCost - beforeCost >= recorded.cost);
     assert.deepEqual(afterReport.byRole.compaction, {
       totalTokens: recorded.totalTokens,
-      cost: recorded.cost.total,
+      cost: recorded.cost,
     });
-    assert.deepEqual(afterReport.byRole.worker, report.byRole.worker);
-    assert.deepEqual(afterReport.byRole.router, report.byRole.router);
+    assert.ok(afterReport.byRole.worker.totalTokens > report.byRole.worker.totalTokens);
+    assert.equal(
+      afterReport.byRole.worker.totalTokens - report.byRole.worker.totalTokens,
+      recorded.totalTokens,
+    );
+    assert.equal(afterReport.byRole.router.totalTokens, report.byRole.router.totalTokens);
+    const afterTicketUsage = (await fixture.project.ticketUsage())[started.id];
+    assert.equal(afterTicketUsage?.totalTokens, afterReport.byRole.worker.totalTokens);
+    assert.equal(afterTicketUsage?.cost, afterReport.byRole.worker.cost);
     assert.deepEqual(await fixture.project.usageReport(), afterReport);
 
     fixture.faux.setResponses(fauxResponses(() => fauxAssistantMessage("idle")));
     const reopened = await fixture.restart();
-    const reopenedDoc = await reopened.harness.snapshot(CompactionUsageDoc, BACKGROUND_CONTEXT);
-    assert.equal(reopenedDoc?.models[key]?.totalTokens, recorded.totalTokens);
+    const reopenedTotals = await reopened.harness.snapshot(CompactionTotalsDoc, BACKGROUND_CONTEXT);
+    assert.deepEqual(reopenedTotals, recorded);
     const reopenedUsage = await reopened.usageReport();
+    assert.deepEqual(reopenedUsage.byRole.compaction, afterReport.byRole.compaction);
     assert.ok((reopenedUsage.usage.models[key]?.totalTokens ?? 0) >= afterTokens);
   } finally {
     await fixture.close();

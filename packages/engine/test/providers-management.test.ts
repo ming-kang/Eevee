@@ -976,10 +976,16 @@ test("catalog updates, reload and import reconcile open roles with fresh project
       assert.notDeepEqual(fresh.compaction, initial.compaction);
       assert.deepEqual(await effectiveRouterConfig(handle), fresh);
       assert.notDeepEqual((await worker())?.compaction, original);
-      const configure = handle.root.configure.bind(handle.root);
-      handle.root.configure = async () => assert.fail("unchanged role should not be rewritten");
+      const agentBefore = await handle.harness.snapshot(
+        AgentDoc,
+        handle.root.id,
+        BACKGROUND_CONTEXT,
+      );
       await client.patchSettings({ backgroundAfterMs: 15_000 });
-      handle.root.configure = configure;
+      assert.deepEqual(
+        await handle.harness.snapshot(AgentDoc, handle.root.id, BACKGROUND_CONTEXT),
+        agentBefore,
+      );
       const generation = handle.configStatus.desiredGeneration;
       await writeFile(join(home, "models.json"), '{"providers": { broken');
       assert.ok((await client.reloadModels()).diagnostics.length > 0);

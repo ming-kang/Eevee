@@ -1,6 +1,14 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Usage } from "@earendil-works/pi-ai";
-import type { Extension, Harness, Registry } from "@earendil-works/pi-durable";
+import {
+  type ConversationRetryPolicy,
+  type Extension,
+  type Harness,
+  type Registry,
+  recordUsage,
+} from "@earendil-works/pi-durable";
+import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
+import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import {
   type CachedCompactionOptions,
   type CheckpointProvider,
@@ -12,63 +20,47 @@ import {
   createTasksExtension,
   type TaskManager,
 } from "@eevee/agent";
-import { CompactionUsageDoc } from "./docs.ts";
+import { CompactionTotalsDoc } from "./docs.ts";
 import { createRouterExtension, type RouterTicketDeps } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
 import type { RouterHistoryAccess } from "./history/records.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
-import { SerialPass } from "./serial-pass.ts";
-import { accumulateUsage } from "./usage.ts";
 import type { WorkerCleanupTask } from "./worker-cleanup.ts";
 
-export type CompactionUsageTracker = {
-  record: NonNullable<CachedCompactionOptions["onUsage"]>;
-  readonly active: boolean;
-  idle(): Promise<void>;
-  flushAndClose(): Promise<void>;
-};
+export function createLazyImageProcessor(): ImageProcessor {
+  let pending: Promise<ImageProcessor> | undefined;
+  return {
+    prepare: async (bytes, mimeType, limits) => {
+      pending ??= createNodePiImages();
+      const processor = await pending;
+      return processor.prepare(bytes, mimeType, limits);
+    },
+  };
+}
 
-export function createCompactionUsageTracker(
+export function createCompactionUsageRecorder(
   getHarness: () => Harness,
   signal: AbortSignal,
-  onError: OpenProjectDeps["onError"],
-): CompactionUsageTracker {
-  const pending: { modelKey: string; usage: Usage }[] = [];
-  const pass = new SerialPass(
-    async () => {
-      while (pending.length > 0) {
-        const batch = pending.splice(0, pending.length);
-        await getHarness().commit(async (tx) => {
-          const doc = await tx.doc(CompactionUsageDoc);
-          for (const item of batch) {
-            accumulateUsage(doc.models, item.modelKey, item.usage);
-          }
-        }, BACKGROUND_CONTEXT);
-      }
-    },
-    onError === undefined
-      ? {}
-      : {
-          onError: (error) => {
-            if (!signal.aborted) onError(error);
-          },
-        },
-  );
-  return {
-    record: (model, usage) => {
-      pending.push({ modelKey: `${model.provider}/${model.modelId}`, usage });
-      pass.request();
-    },
-    get active() {
-      return pass.active || pending.length > 0;
-    },
-    idle: () => pass.idle(),
-    flushAndClose: async () => {
-      if (pending.length > 0) pass.request();
-      await pass.idle();
-      pass.close();
-    },
+  onError?: (error: unknown) => void,
+): NonNullable<CachedCompactionOptions["onUsage"]> {
+  return async (conversationId, model, usage) => {
+    try {
+      await getHarness().commit(async (tx) => {
+        await recordUsage(
+          tx,
+          conversationId,
+          "models",
+          `${model.provider}/${model.modelId}`,
+          usage,
+        );
+        const totals = await tx.doc(CompactionTotalsDoc);
+        totals.totalTokens += usage.totalTokens;
+        totals.cost += usage.cost.total;
+      }, BACKGROUND_CONTEXT);
+    } catch (error) {
+      if (!signal.aborted) onError?.(error);
+    }
   };
 }
 
@@ -85,19 +77,29 @@ type ProjectExtensionsOptions = {
   readonly taskManager: TaskManager;
   readonly snapshot: ContextSnapshot;
   readonly checkpoint: CheckpointProvider;
-  readonly onCompactionUsage: CompactionUsageTracker["record"];
+  readonly getHarness: () => Harness;
+  readonly signal: AbortSignal;
+  readonly onError?: (error: unknown) => void;
+  readonly retry?: () => ConversationRetryPolicy;
+  readonly imageProcessor?: ImageProcessor;
   readonly workerCleanupTask?: WorkerCleanupTask;
 };
 
 export function installProjectExtensions(options: ProjectExtensionsOptions): void {
   const { config } = options;
+  const processor = options.imageProcessor ?? createLazyImageProcessor();
+  const onUsage = createCompactionUsageRecorder(
+    options.getHarness,
+    options.signal,
+    options.onError,
+  );
   const extensions: Extension[] = [
     createBaseExtension({
       ...options.contextDirs,
       workspaces: () => config().workspaces,
       skillPolicy: () => config().skillPolicy,
     }),
-    createCodingToolsExtension({ powerShell: true, searchTools: true }),
+    createCodingToolsExtension({ powerShell: true, searchTools: true, images: processor }),
     createCodemodeExtension(),
     createTasksExtension({
       manager: options.taskManager,
@@ -105,7 +107,8 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       env: () => config().env,
     }),
     createCachedCompactionExtension({
-      onUsage: options.onCompactionUsage,
+      onUsage,
+      retry: options.retry,
       checkpoint: options.checkpoint,
       snapshot: options.snapshot,
     }),
@@ -121,6 +124,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       ...(options.workerCleanupTask ? { workerCleanupTask: options.workerCleanupTask } : {}),
     }),
     ...(options.extensions ?? []),
+    createFitImagesExtension(processor),
   ];
   for (const extension of extensions) options.registry.install(extension);
 }

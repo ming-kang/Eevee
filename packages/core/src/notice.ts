@@ -3,7 +3,7 @@ import type { UserMessage } from "@earendil-works/pi-ai";
 import {
   type ConversationHandle,
   type Harness,
-  type JsonObject,
+  InboxDoc,
   LiveDoc,
   ROOT_CONVERSATION_ID,
   type SubmissionId,
@@ -12,11 +12,10 @@ import {
 import {
   formatEeveeRef,
   type NoticeData,
-  parseNoticeData,
   type TicketId,
   type WorkerReplyNoticeData,
 } from "@eevee/protocol";
-import { NOTICE_ENTRY_KIND } from "./docs.ts";
+import { NoticeEntry } from "./docs.ts";
 import { formatEditedPaths } from "./worker-report.ts";
 
 type WorkerSource = Pick<WorkerReplyNoticeData, "ticketId" | "workerId">;
@@ -62,8 +61,8 @@ export function ticketUpdateNotice(ticketId: TicketId, body: string) {
 function ticketUpdateWriteEntry(ticketId: TicketId, body: string, at: number) {
   const notice = ticketUpdateNotice(ticketId, body);
   return {
-    kind: NOTICE_ENTRY_KIND,
-    data: notice.data as unknown as JsonObject,
+    kind: NoticeEntry.kind,
+    data: notice.data,
     model: [{ role: "user" as const, content: notice.content, timestamp: at }],
   };
 }
@@ -88,7 +87,7 @@ export async function yieldRouterNotice(harness: Harness, context: Context): Pro
     const input = await tx.submission(id);
     if (input?.type !== "input" || input.status !== "placed") return;
     const entry = await tx.entry(input.entry);
-    if (entry?.kind !== NOTICE_ENTRY_KIND || !backgroundNotice(parseNoticeData(entry.data))) return;
+    if (!NoticeEntry.is(entry) || !backgroundNotice(entry.data)) return;
     return run.taskId;
   }, context);
   if (target !== undefined && (await harness.abortTask(target, context)) === "marked") {
@@ -113,8 +112,8 @@ export async function admitNotice(
     onAbort: input.onAbort ?? "keep",
     ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
     entry: {
-      kind: NOTICE_ENTRY_KIND,
-      data: input.data as unknown as JsonObject,
+      kind: NoticeEntry.kind,
+      data: input.data,
     },
   });
 }
@@ -127,13 +126,11 @@ export async function recordUserTicketFactInTx(
     readonly body: string;
   },
 ): Promise<void> {
-  const at = Date.now();
-  if ((await tx.doc(LiveDoc, root.id)).run !== undefined) {
-    await root.admit(tx, {
-      type: "write",
-      entry: ticketUpdateWriteEntry(input.ticketId, input.body, at),
-    });
+  const entry = ticketUpdateWriteEntry(input.ticketId, input.body, Date.now());
+  const inbox = await tx.doc(InboxDoc, root.id);
+  if (inbox.items.length > 0 && (await tx.doc(LiveDoc, root.id)).run === undefined) {
+    await tx.appendEntry(root.id, entry);
     return;
   }
-  await tx.appendEntry(root.id, ticketUpdateWriteEntry(input.ticketId, input.body, at));
+  await root.admit(tx, { type: "write", entry });
 }

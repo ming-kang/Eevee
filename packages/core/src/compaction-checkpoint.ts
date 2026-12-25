@@ -9,17 +9,18 @@ import {
   ResetEntry,
   ROOT_CONVERSATION_ID,
   type Storage,
+  type TypedEntry,
   UserEntry,
 } from "@earendil-works/pi-durable";
 import { type CheckpointProvider, runningTasksNote } from "@eevee/agent";
 import {
   estimateTokens,
   formatEeveeRef,
+  type NoticeData,
   parseFilePart,
-  parseNoticeData,
   routerInputText,
 } from "@eevee/protocol";
-import { NOTICE_ENTRY_KIND, RouterMessageEntry, WorkerRunDoc } from "./docs.ts";
+import { NoticeEntry, RouterMessageEntry, WorkerRunDoc } from "./docs.ts";
 import type { RouterHistoryAccess } from "./history/records.ts";
 import { LISTED_MARKS, routerOpening } from "./router-opening.ts";
 import { formatTicketBrief } from "./ticket-ops.ts";
@@ -132,10 +133,11 @@ async function* directionPages(
 }
 
 export function noticeDirectionText(
-  entry: Pick<EntryRecord, "data">,
+  entry: Pick<TypedEntry<NoticeData>, "data">,
   source: string,
 ): string | undefined {
-  const notice = parseNoticeData(entry.data);
+  const notice = entry.data;
+  if (!notice) return undefined;
   if (notice?.type === "question_answered") {
     const items = notice.questions.map(
       (question, index) => `${index + 1}. ${question}\n   Answer: ${notice.answers[index] ?? ""}`,
@@ -175,7 +177,7 @@ export async function directions(
       const askAnswer = askRouterAnswerText(entry);
       if (askAnswer !== undefined) {
         text = `[Router ${source}]\n${clip(askAnswer)}`;
-      } else if (entry.kind === NOTICE_ENTRY_KIND) {
+      } else if (NoticeEntry.is(entry)) {
         const noticeText = noticeDirectionText(entry, source);
         if (!noticeText) continue;
         text = clip(noticeText);

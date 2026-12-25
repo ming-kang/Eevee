@@ -51,7 +51,7 @@ export function createAskUserTool() {
         try {
           const item = await createRouterQuestion(
             api,
-            { ticketId: parsed.value.ticketId, items: parsed.value.questions },
+            { ticketId: parsed.value.ticketId, items: parsed.value.questions, taskId: api.taskId },
             context,
           );
           return {

@@ -12,6 +12,7 @@ import type {
   Report,
   Storage,
 } from "@earendil-works/pi-durable";
+import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import type { OutputReadOptions, TaskManager } from "@eevee/agent";
 import type {
   AnswerQuestionRequest,
@@ -100,6 +101,7 @@ export type OpenProjectDeps = {
   readonly openRouterIndex?: () => RouterHistoryIndex;
   readonly settings?: HarnessSettings;
   readonly extensions?: readonly Extension[];
+  readonly imageProcessor?: ImageProcessor;
   readonly onReport?: (report: Report) => void;
   readonly onError?: (error: unknown) => void;
 };

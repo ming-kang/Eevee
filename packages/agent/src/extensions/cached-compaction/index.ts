@@ -1,28 +1,27 @@
 import type { Context } from "@earendil-works/chord/context";
+import { copyJson, type JsonRepresentation } from "@earendil-works/chord/json";
 import {
-  type Api,
+  type AssistantMessage,
   contentText,
   getCurrentSystemMessage,
+  isRetryableAssistantError,
   type Message,
-  type Model,
-  retryAssistantCall,
+  retryDelayMs,
   type Usage,
 } from "@earendil-works/pi-ai";
-import { estimateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { sleep } from "@earendil-works/pi-ai/utils/sleep";
 import {
   AgentDoc,
-  CompactionEntry,
   type CompactionHooks,
   type CompactionReason,
   CompactionTask,
   type ContextView,
   type ConversationId,
+  type ConversationRetryPolicy,
   type ConversationStreamOptions,
   defineExtension,
   type EntryId,
   type Extension,
-  type GenerationHooks,
-  GenerationTask,
   type HookApi,
   hook,
   type ModelRef,
@@ -68,12 +67,25 @@ export type ContextSnapshot = (
 export type CachedCompactionOptions = {
   readonly snapshot?: ContextSnapshot;
   readonly streamOptions?: ConversationStreamOptions;
+  readonly retry?: () => ConversationRetryPolicy | undefined;
   readonly onCompact?: (event: CachedCompactionEvent) => void;
-  readonly onUsage?: (model: ModelRef, usage: Usage) => void;
+  readonly onUsage?: (
+    conversationId: ConversationId,
+    model: ModelRef,
+    usage: Usage,
+  ) => void | Promise<void>;
   readonly checkpoint?: CheckpointProvider;
 };
 
 type Compaction = Parameters<CompactionHooks["beforeCompact"]>[0];
+type SummaryMemo =
+  | { readonly ok: true; readonly text: string; readonly usage: JsonRepresentation<Usage> }
+  | { readonly ok: false; readonly retryable: boolean; readonly aborted?: boolean };
+const DEFAULT_RETRY: ConversationRetryPolicy = {
+  enabled: true,
+  maxRetries: 2,
+  baseDelayMs: 200,
+};
 const SUMMARY_MAX_TOKENS = 16_384;
 const TOOL_RESULT_CHARS = 2_000;
 
@@ -114,17 +126,26 @@ function notifyIgnoringErrors(listener: () => void) {
   } catch {}
 }
 
-function outputBudget(
-  model: Model<Api>,
-  messages: readonly Message[],
-  recordedUsageApplies: boolean,
-) {
-  const max = Math.min(SUMMARY_MAX_TOKENS, model.maxTokens || SUMMARY_MAX_TOKENS);
-  if (model.contextWindow <= 0) return max;
-  const input = recordedUsageApplies
-    ? estimateContextTokens(messages).tokens
-    : messages.reduce((n, message) => n + estimateMessageTokens(message), 0);
-  return Math.min(max, model.contextWindow - input);
+function responseOutcome(response: AssistantMessage, blocks: readonly string[]): SummaryMemo {
+  if (response.stopReason === "aborted") return { ok: false, retryable: false, aborted: true };
+  const text = contentText(response.content);
+  if (
+    response.stopReason === "stop" &&
+    !response.content.some((block) => block.type === "toolCall") &&
+    handoffBody(text, blocks)
+  ) {
+    return {
+      ok: true,
+      text,
+      usage: copyJson(response.usage, {
+        omitUndefinedProperties: true,
+      }) as JsonRepresentation<Usage>,
+    };
+  }
+  return {
+    ok: false,
+    retryable: response.stopReason === "error" && isRetryableAssistantError(response),
+  };
 }
 
 export function createCachedCompactionExtension(options: CachedCompactionOptions = {}): Extension {
@@ -137,71 +158,100 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
       options.checkpoint?.(compaction, api, context),
     ]);
     const ref = agent?.model;
-    if (!ref) return;
+    if (!ref) return { kind: "decline" };
     const model = api.models.getModel(ref.provider, ref.modelId);
-    if (!model) return;
+    if (!model) return { kind: "decline" };
     const blocks = facts?.blocks ?? [];
     const carried = blocks.flatMap((block) => blockTag(block) ?? []);
     const { deferred: _deferred, ...forwarded } = options.streamOptions ?? {};
     const signal = context.abortSignal;
     const thinking = agent.thinkingLevel ?? "off";
+    const policy = options.retry?.() ?? DEFAULT_RETRY;
 
-    const summarize = async (source: readonly Message[], kept?: KeptStart) => {
-      if (signal?.aborted) return "aborted" as const;
+    const summarize = async (
+      source: readonly Message[],
+      kept: KeptStart | undefined,
+      tag: string,
+    ): Promise<{ text: string; usage: Usage } | undefined> => {
       const messages: Message[] = [
         ...source,
         {
           role: "user",
           content: summaryInstruction(kept, compaction.instructions, carried, facts?.outline),
-          timestamp: api.now(),
+          timestamp: startedAt,
         },
       ];
-      const usesUnmodifiedPrefix = kept !== undefined;
-      const maxTokens = outputBudget(model, messages, usesUnmodifiedPrefix);
-      if (maxTokens <= 0) return;
-      const attempt = async () => {
-        const response = await api.models.completeSimple(
-          model,
-          { messages },
-          {
-            ...forwarded,
-            maxTokens,
-            signal,
-            telemetry: context.telemetry,
-            disableContinuation: true,
-            ...(kept && provider?.sessionId
-              ? { sessionId: provider.sessionId }
-              : { cacheRetention: "none" }),
-            ...(thinking === "off" ? {} : { reasoning: thinking }),
-          },
-        );
-        notifyIgnoringErrors(() => options.onUsage?.(ref, response.usage));
-        return response;
-      };
-      const response = await retryAssistantCall(
-        attempt,
-        { enabled: true, maxRetries: 2, baseDelayMs: 200 },
-        signal,
-      ).catch(() => undefined);
-      if (signal?.aborted || response?.stopReason === "aborted") return "aborted" as const;
-      if (
-        response?.stopReason !== "stop" ||
-        response.content.some((block) => block.type === "toolCall")
-      )
-        return;
-      const text = contentText(response.content);
-      if (handoffBody(text, blocks)) return { text, usage: response.usage };
+      const maxTokens = Math.min(
+        SUMMARY_MAX_TOKENS,
+        model.maxTokens > 0 ? model.maxTokens : SUMMARY_MAX_TOKENS,
+      );
+      const maxAttempts = policy.enabled ? policy.maxRetries + 1 : 1;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (signal?.aborted) return;
+        const memoKey = `eevee.summary:${compaction.firstKept}:${compaction.reason}:${tag}:${attempt}`;
+        const cached = await api.memo<SummaryMemo>(memoKey, context);
+        let outcome: SummaryMemo;
+        if (cached !== undefined) {
+          outcome = cached;
+        } else {
+          let response: AssistantMessage | undefined;
+          try {
+            response = await api.models.completeSimple(
+              model,
+              { messages },
+              {
+                ...forwarded,
+                maxTokens,
+                signal,
+                telemetry: context.telemetry,
+                disableContinuation: true,
+                ...(kept && provider?.sessionId
+                  ? { sessionId: provider.sessionId }
+                  : { cacheRetention: "none" }),
+                ...(thinking === "off" ? {} : { reasoning: thinking }),
+              },
+            );
+          } catch {
+            response = undefined;
+          }
+          if (response === undefined) {
+            outcome = await api.memo(
+              memoKey,
+              { ok: false, retryable: true } satisfies SummaryMemo,
+              context,
+            );
+          } else {
+            const candidate = responseOutcome(response, blocks);
+            outcome = await api.memo(memoKey, candidate, context);
+            if (outcome === candidate && !signal?.aborted) {
+              try {
+                await options.onUsage?.(api.conversationId, ref, response.usage);
+              } catch {}
+            }
+          }
+        }
+        if (outcome.ok) return { text: outcome.text, usage: outcome.usage as Usage };
+        if (signal?.aborted || outcome.aborted || !outcome.retryable) return;
+        if (cached === undefined && attempt < maxAttempts) {
+          try {
+            await sleep(retryDelayMs(policy, attempt), signal ?? new AbortController().signal);
+          } catch {
+            return;
+          }
+        }
+      }
     };
 
-    let result = prefix && (await summarize(prefix.messages, prefix.kept));
-    if (!result && (!prefix || options.checkpoint)) {
-      const older = compaction.messages
-        .filter((message) => message.role !== "system")
-        .map(clipToolResult);
-      result = await summarize(older);
-    }
-    if (!result) return;
-    if (result === "aborted") return { kind: "decline" };
+    const result =
+      (prefix && (await summarize(prefix.messages, prefix.kept, "prefix"))) ||
+      (!prefix || options.checkpoint
+        ? await summarize(
+            compaction.messages.filter((message) => message.role !== "system").map(clipToolResult),
+            undefined,
+            "older",
+          )
+        : undefined);
+    if (!result) return { kind: "decline" };
 
     const { text, usage } = result;
     const files = extractFileOps(compaction.entries);
@@ -221,52 +271,9 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
     return { kind: "summary", summary };
   };
 
-  const beforeRequest: GenerationHooks["beforeRequest"] = async ({ messages }, api, context) => {
-    const { snapshot } = options;
-    if (!snapshot) return;
-    const index = messages.findIndex((message) => message.role !== "system");
-    const first = messages[index];
-    if (first?.role !== "user") return;
-    const text = contentText(first.content);
-    const start = text.indexOf("<summary>");
-    if (
-      start < 0 ||
-      (text.startsWith('<summary>\n<handoff source="eevee">\n', start) &&
-        text.endsWith("\n</handoff>\n</summary>"))
-    )
-      return;
-
-    const head = (await snapshot(api.conversationId, context))?.head;
-    const summary = head?.model?.[0];
-    if (
-      !head?.head ||
-      !CompactionEntry.is(head) ||
-      summary?.role !== "user" ||
-      contentText(summary.content) !== text
-    )
-      return;
-
-    const key = `eevee.handoff:${head.id}`;
-    let content = await api.memo<string>(key, context);
-    if (content === undefined) {
-      const previous = await snapshot(api.conversationId, context, head.head);
-      const cut = previous?.entries.findIndex((entry) => entry.id === head.head) ?? -1;
-      const entries = previous && cut >= 0 ? previous.entries.slice(0, cut) : [];
-      const facts = await options.checkpoint?.({ firstKept: head.head, entries }, api, context);
-      const restored = text.replace(
-        /<summary>([\s\S]*)<\/summary>/,
-        (_, body: string) =>
-          `<summary>\n${checkpointSummary(body, extractFileOps(entries), facts?.blocks ?? []).summary}\n</summary>`,
-      );
-      content = await api.memo(key, restored, context);
-    }
-    if (content === text) return;
-    return { messages: messages.with(index, { ...first, content }) };
-  };
-
   return defineExtension({
     name: AGENT_EXTENSIONS.cachedCompaction,
-    hooks: [hook(CompactionTask, { beforeCompact }), hook(GenerationTask, { beforeRequest })],
+    hooks: [hook(CompactionTask, { beforeCompact })],
   });
 }
 

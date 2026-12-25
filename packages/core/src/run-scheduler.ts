@@ -17,7 +17,7 @@ import { localCalendarDate } from "./date-anchor.ts";
 import {
   AgentInputQueueDoc,
   DATE_ANCHOR_ENTRY_KIND,
-  NOTICE_ENTRY_KIND,
+  NoticeEntry,
   type PendingAgentInput,
   type StoredTicket,
   type StoredWorker,
@@ -241,7 +241,7 @@ export class RunScheduler extends DocumentPass {
         requestId: `eevee.worker-failed:${failure.taskId}`,
         content: notice.content,
         entry: {
-          kind: NOTICE_ENTRY_KIND,
+          kind: NoticeEntry.kind,
           data: notice.data,
         },
       });

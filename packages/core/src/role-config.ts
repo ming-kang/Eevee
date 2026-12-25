@@ -9,7 +9,7 @@ import {
   type Harness,
 } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
-import { deepEqualJson, effectiveContextTokens } from "@eevee/protocol";
+import { effectiveContextTokens } from "@eevee/protocol";
 import type { StoredWorker } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { ProjectConfig } from "./project-config.ts";
@@ -17,68 +17,24 @@ import { type RoleSelection, roleTools } from "./roles.ts";
 import { listStoredTickets } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
-function sameToolNames(
-  current: readonly string[],
-  desired: readonly { readonly name: string }[],
-): boolean {
-  const currentNames = new Set(current);
-  const desiredNames = new Set(desired.map((tool) => tool.name));
-  return (
-    currentNames.size === desiredNames.size &&
-    [...currentNames].every((name) => desiredNames.has(name))
-  );
-}
-
-function hasModelToolsRemoveFilter(state: Readonly<AgentState> | undefined): boolean {
-  const filter = state?.modelTools;
-  return filter !== undefined && !Array.isArray(filter) && Object.hasOwn(filter, "remove");
-}
-
-function roleToolFilterChanges(
+function modelToolsChange(
   desired: ReturnType<typeof roleTools>,
   state: Readonly<AgentState> | undefined,
-) {
-  const currentTools = state?.tools;
-  const toolsUnchanged =
-    desired.tools === null
-      ? currentTools === undefined ||
-        (!Array.isArray(currentTools) && currentTools.remove.length === 0)
-      : currentTools !== undefined &&
-        !Array.isArray(currentTools) &&
-        sameToolNames(currentTools.remove, desired.tools.remove);
-
-  let modelTools: AgentChange["modelTools"];
-  const currentModelTools = state?.modelTools;
-  const discovered =
-    currentModelTools !== undefined && !Array.isArray(currentModelTools)
-      ? (currentModelTools.add ?? [])
-      : [];
-  const add = discovered.flatMap((name) => desired.registered.get(name) ?? []);
-  if (desired.modelTools === null) {
-    modelTools = hasModelToolsRemoveFilter(state) ? (add.length > 0 ? { add } : null) : undefined;
-  } else {
-    const modelToolsUnchanged =
-      hasModelToolsRemoveFilter(state) &&
-      currentModelTools !== undefined &&
-      !Array.isArray(currentModelTools) &&
-      sameToolNames(currentModelTools.remove ?? [], desired.modelTools.remove);
-    modelTools = modelToolsUnchanged ? undefined : { ...desired.modelTools, add };
+): AgentChange["modelTools"] {
+  const stored = state?.modelTools;
+  const filter = stored !== undefined && !Array.isArray(stored) ? stored : undefined;
+  const add = (filter?.add ?? []).flatMap((name) => desired.registered.get(name) ?? []);
+  if (desired.modelTools !== null) {
+    return { remove: desired.modelTools.remove, ...(add.length > 0 ? { add } : {}) };
   }
-  return {
-    tools: toolsUnchanged ? undefined : desired.tools,
-    modelTools,
-  };
+  if (filter?.remove?.length) return add.length > 0 ? { add } : null;
+  return undefined;
 }
 
 type RoleSettings = Pick<
   AgentChange,
   "cwd" | "model" | "thinkingLevel" | "compaction" | "instructions"
 >;
-
-function changed<T>(current: T | undefined, target: T | null | undefined) {
-  if (target === undefined || deepEqualJson(current, target ?? undefined)) return undefined;
-  return target;
-}
 
 async function configureConversation(
   harness: Harness,
@@ -88,18 +44,19 @@ async function configureConversation(
   settings: RoleSettings,
 ): Promise<void> {
   const state = await harness.snapshot(AgentDoc, conversation.id, context);
-  const extensions = desired.extensions.map((extension) => extension.name);
-  const change: AgentChange = {
-    extensions: deepEqualJson(state?.extensions, extensions) ? undefined : desired.extensions,
-    ...roleToolFilterChanges(desired, state),
-    cwd: changed(state?.cwd, settings.cwd),
-    model: changed(state?.model, settings.model),
-    thinkingLevel: changed(state?.thinkingLevel, settings.thinkingLevel),
-    compaction: changed(state?.compaction, settings.compaction),
-    instructions: changed(state?.instructions, settings.instructions),
-  };
-  if (Object.values(change).some((value) => value !== undefined))
-    await conversation.configure(change, context);
+  await conversation.configure(
+    {
+      extensions: desired.extensions,
+      tools: desired.tools,
+      modelTools: modelToolsChange(desired, state),
+      cwd: settings.cwd,
+      model: settings.model,
+      thinkingLevel: settings.thinkingLevel,
+      compaction: settings.compaction,
+      instructions: settings.instructions,
+    },
+    context,
+  );
 }
 
 type RoleConfig = {

@@ -8,7 +8,6 @@ import {
   hook,
   hookTask,
   InboxDoc,
-  type JsonObject,
   ROOT_CONVERSATION_ID,
   section,
   wrapSection,
@@ -21,7 +20,7 @@ import {
   WorkerId,
   type WorkerReplyNoticeData,
 } from "@eevee/protocol";
-import { NOTICE_ENTRY_KIND, WorkerRunDoc } from "../docs.ts";
+import { NoticeEntry, WorkerRunDoc } from "../docs.ts";
 import { ProjectError } from "../errors.ts";
 import { workerHistoryTool } from "../history/worker.ts";
 import { workerReplyNotice } from "../notice.ts";
@@ -96,7 +95,7 @@ export function createWorkerExtension(deps: {
               onAbort: "keep",
               requestId: `eevee.ticket.message:${api.taskId}`,
               content: `[Worker question: ${worker.id} on ${ticket.id} · waiting for reply via worker send] ${worker.title}\n\n${trimmed}`,
-              entry: { kind: NOTICE_ENTRY_KIND, data },
+              entry: { kind: NoticeEntry.kind, data },
             });
             state.question = { taskId: api.taskId, text: trimmed };
             touchTicket(ticket);
@@ -184,8 +183,8 @@ export function createWorkerExtension(deps: {
             requestId,
             content: notice.content,
             entry: {
-              kind: NOTICE_ENTRY_KIND,
-              data: notice.data as unknown as JsonObject,
+              kind: NoticeEntry.kind,
+              data: notice.data,
             },
           });
           const at = Date.now();

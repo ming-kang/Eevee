@@ -12,6 +12,7 @@ import {
   type TicketSummary,
 } from "@eevee/protocol";
 import {
+  cloneRouterQuestion,
   lastSerialCounter,
   ProjectIndexDoc,
   RouterQuestionDoc,
@@ -30,7 +31,7 @@ async function readQuestions(
   context: Context,
 ): Promise<RouterQuestion[]> {
   const items = await Promise.all(ids.map((id) => reader.snapshot(RouterQuestionDoc, id, context)));
-  return items.flatMap((item) => item ?? []);
+  return items.flatMap((item) => (item ? [cloneRouterQuestion(item)] : []));
 }
 
 function questionIds(end: number): QuestionId[] {

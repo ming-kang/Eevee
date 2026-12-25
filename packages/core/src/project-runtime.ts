@@ -34,11 +34,7 @@ import type { RouterHistoryAccess, RouterHistoryIndex } from "./history/records.
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
-import {
-  type CompactionUsageTracker,
-  createCompactionUsageTracker,
-  installProjectExtensions,
-} from "./project-extensions.ts";
+import { installProjectExtensions } from "./project-extensions.ts";
 import { inspectProjectSession, verifyProjectSession } from "./project-session.ts";
 import { reconcileRoles } from "./role-config.ts";
 import { RouterFiles } from "./router-files.ts";
@@ -80,7 +76,6 @@ export class ProjectRuntime {
   readonly #launcher: WorkerLauncher;
   readonly #ownsTaskManager: boolean;
   readonly #environments = new Map<string, NodeExecutionEnv>();
-  readonly #compactionUsage: CompactionUsageTracker;
 
   #applied: { config: ProjectConfig; generation: number } | undefined;
   #desiredGeneration = 0;
@@ -140,11 +135,6 @@ export class ProjectRuntime {
         );
       },
     });
-    this.#compactionUsage = createCompactionUsageTracker(
-      () => this.#requireHarness(),
-      this.#living.signal,
-      deps.onError,
-    );
   }
 
   async start(storage: Storage): Promise<{
@@ -171,7 +161,16 @@ export class ProjectRuntime {
         ),
         snapshot: async (id, context, at) =>
           (await this.#harness?.conversation(id, context))?.context(context, { at }),
-        onCompactionUsage: this.#compactionUsage.record,
+        getHarness: () => this.#requireHarness(),
+        signal: this.#living.signal,
+        onError: this.#deps.onError,
+        retry: () => ({
+          enabled: true,
+          maxRetries: 3,
+          baseDelayMs: 2_000,
+          ...this.#deps.settings?.retry,
+        }),
+        ...(this.#deps.imageProcessor ? { imageProcessor: this.#deps.imageProcessor } : {}),
         routerHistory: this.historyIndex,
         workerCleanupTask: this.workerCleanupTask,
       });
@@ -277,7 +276,7 @@ export class ProjectRuntime {
     const wake = harness.wake();
     if (wake.active || wake.at !== undefined) return true;
     if (this.tasks.hasPendingWork()) return true;
-    if (this.#events?.active || this.#files?.active || this.#compactionUsage.active) return true;
+    if (this.#events?.active || this.#files?.active) return true;
     const [queue, inspection] = await Promise.all([
       harness.snapshot(AgentInputQueueDoc, context),
       harness.inspect(context),
@@ -407,8 +406,7 @@ export class ProjectRuntime {
     );
   }
 
-  async usageReport() {
-    await this.#compactionUsage.idle();
+  usageReport() {
     return projectUsage(this.#requireHarness(), this.#requireRoot().id, BACKGROUND_CONTEXT);
   }
 
@@ -493,7 +491,6 @@ export class ProjectRuntime {
     this.#living.abort();
     await this.#events?.close();
     await this.#files?.idle();
-    await this.#compactionUsage.flushAndClose();
     try {
       await harness?.close(BACKGROUND_CONTEXT);
     } finally {

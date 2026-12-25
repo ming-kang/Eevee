@@ -231,15 +231,11 @@ export async function closeWorker(
     }
     const now = Date.now();
     const factBody = `User closed Worker ${workerId} on ${ticket.id} from the Board. Do not restart or reopen it unless the user asks. Any earlier unhandled messages or questions for this Worker are superseded by this closure.`;
-    const rootRunActive =
-      root && isOpen ? (await tx.doc(LiveDoc, root.id)).run !== undefined : false;
-    if (root && isOpen && rootRunActive)
+    if (root && isOpen)
       await recordUserTicketFactInTx(tx, root, { ticketId: ticket.id, body: factBody });
     if (await closeWorkerInTx(tx, worker, now, { cleanupTask: options.cleanupTask })) {
       touchTicket(ticket, now);
     }
-    if (root && isOpen && !rootRunActive)
-      await recordUserTicketFactInTx(tx, root, { ticketId: ticket.id, body: factBody });
     return {
       closed: true,
       ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
