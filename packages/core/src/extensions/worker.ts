@@ -1,31 +1,20 @@
-import { contentText } from "@earendil-works/pi-ai";
 import {
   defineExtension,
-  defineTask,
   defineTool,
-  type EntryId,
   GenerationTask,
   hook,
-  hookTask,
-  InboxDoc,
+  LiveDoc,
   ROOT_CONVERSATION_ID,
   section,
   wrapSection,
 } from "@earendil-works/pi-durable";
 import { lit, obj, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
-import {
-  REPLY_RECOVERY_ENTRY_KIND,
-  ticketTitle,
-  WorkerId,
-  type WorkerReplyNoticeData,
-} from "@eevee/protocol";
+import { WorkerId } from "@eevee/protocol";
 import { dateSection } from "../date-anchor.ts";
-import { NoticeEntry, WorkerRunDoc } from "../docs.ts";
+import { NoticeEntry } from "../docs.ts";
 import { ProjectError } from "../errors.ts";
 import { workerHistoryTool } from "../history/worker.ts";
-import { workerReplyNotice } from "../notice.ts";
-import { logOperation } from "../operational-log.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import {
   composeRoleInstructions,
@@ -34,18 +23,12 @@ import {
   WORKER_PREAMBLE,
 } from "../roles.ts";
 import { WorkerReply } from "../ticket-ops.ts";
-import { summarizeReplyText } from "../ticket-results.ts";
 import { touchTicket, workerInTx } from "../ticket-store.ts";
-import type { WorkerCleanupTask } from "../worker-cleanup.ts";
-import { readWorkerEdits } from "../worker-edits.ts";
-import { clipWorkerReportBody, failureNoticeBody } from "../worker-report.ts";
+import { pendingQuestionOf } from "../views.ts";
 import { wrapUniversalRead } from "./router-read.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
-export function createWorkerExtension(deps: {
-  readonly config: () => ProjectConfig;
-  readonly workerCleanupTask?: WorkerCleanupTask;
-}) {
+export function createWorkerExtension(deps: { readonly config: () => ProjectConfig }) {
   const askRouterTool = withToolPromptMeta(
     defineTool({
       name: "ask_router",
@@ -77,8 +60,9 @@ export function createWorkerExtension(deps: {
                 "invalid_request",
                 "This Worker is closed or not bound to a Ticket.",
               );
-            const state = await tx.doc(WorkerRunDoc, api.conversationId);
-            if (state.question && state.question.taskId !== api.taskId)
+            const live = await tx.doc(LiveDoc, api.conversationId);
+            const pending = pendingQuestionOf(live);
+            if (pending && pending.taskId !== api.taskId)
               throw new ProjectError(
                 "ticket_busy",
                 "Wait for the pending reply before asking another question.",
@@ -98,9 +82,9 @@ export function createWorkerExtension(deps: {
               content: `[Worker question: ${worker.id} on ${ticket.id} · waiting for reply via worker send] ${worker.title}\n\n${trimmed}`,
               entry: { kind: NoticeEntry.kind, data },
             });
-            state.question = { taskId: api.taskId, text: trimmed };
             touchTicket(ticket);
           }, context);
+          await api.details({ question: trimmed }, context);
           return { kind: "sleep" as const, signals: [WorkerReply.key("answer")] };
         } catch (error) {
           return projectToolError(error, api, context);
@@ -109,119 +93,6 @@ export function createWorkerExtension(deps: {
     }),
     { promptSnippet: "Ask the Router a question and pause until it replies" },
   );
-
-  const replyTask = defineTask<{ answer: EntryId; first: EntryId }, { phase: "deliver" }, null>({
-    name: "eevee.ticket-report",
-    version: 1,
-    initial: () => ({ phase: "deliver" }),
-    phases: {
-      deliver: async (task, runtime, context) => {
-        const completed = {
-          status: "terminal",
-          outcome: { status: "completed", result: null },
-        } as const;
-        const answer = await runtime.entry(task.input.answer, context);
-        const message = answer?.model?.find((entry) => entry.role === "assistant");
-        const report = message?.role === "assistant" ? contentText(message.content).trim() : "";
-        const editedPaths = await readWorkerEdits((cursor) =>
-          runtime.entries(
-            {
-              minEntryId: task.input.first,
-              maxEntryId: task.input.answer,
-              order: "ascending",
-            },
-            64,
-            cursor,
-            context,
-          ),
-        );
-        const root = await runtime.conversation(ROOT_CONVERSATION_ID, context);
-        if (!root) throw new Error("Router conversation is unavailable");
-        const logged: { ticketId: string; workerId: string; outcome: "replied" | "failed" }[] = [];
-        await runtime.commit(async (tx) => {
-          const owner = await workerInTx(tx, WorkerId.from(runtime.conversationId));
-          if (!owner || owner.worker.closedAt !== undefined) return completed;
-          const inbox = await tx.doc(InboxDoc, runtime.conversationId);
-          if (
-            inbox.items.some(
-              (item) => item.mode !== "write" && item.entry?.kind === REPLY_RECOVERY_ENTRY_KIND,
-            )
-          )
-            return completed;
-          const { ticket, worker } = owner;
-          const failed =
-            message?.stopReason === "length"
-              ? {
-                  reason: "truncated_reply",
-                  detail: "The Worker response reached its output limit.",
-                }
-              : !report
-                ? {
-                    reason: "empty_reply",
-                    detail: "The Worker returned no reply text.",
-                  }
-                : undefined;
-          if (!failed && worker.reply?.entryId === task.input.answer) return completed;
-          const requestId = `eevee.worker-answer:${task.input.answer}`;
-          if (await tx.submissionByRequest(root.id, requestId)) return completed;
-          const noticeData: WorkerReplyNoticeData = {
-            body: clipWorkerReportBody(
-              failed ? failureNoticeBody(failed.reason, failed.detail) : report,
-            ),
-            ticketId: ticket.id,
-            status: failed ? "failed" : "replied",
-            workerId: worker.id,
-            workerTitle: worker.title,
-            title: ticketTitle(ticket.content) || "Untitled",
-            ...(failed ? {} : { answerEntryId: task.input.answer }),
-            editedPaths: [...editedPaths],
-          };
-          const notice = workerReplyNotice([noticeData]);
-          await root.admit(tx, {
-            type: "input",
-            whenBusy: "followUp",
-            onAbort: "keep",
-            requestId,
-            content: notice.content,
-            entry: {
-              kind: NoticeEntry.kind,
-              data: notice.data,
-            },
-          });
-          const at = Date.now();
-          if (failed) {
-            worker.failure = { ...failed };
-          } else {
-            const summary = summarizeReplyText(report);
-            worker.reply = {
-              entryId: task.input.answer,
-              ...(summary ? { summary } : {}),
-            };
-            delete worker.failure;
-          }
-          touchTicket(ticket, at);
-          logged.push({
-            ticketId: ticket.id,
-            workerId: worker.id,
-            outcome: failed ? "failed" : "replied",
-          });
-          return completed;
-        }, context);
-        for (const entry of logged) {
-          logOperation(`worker.${entry.outcome}`, {
-            ticketId: entry.ticketId,
-            workerId: entry.workerId,
-          });
-        }
-      },
-    },
-    abort: async (_task, runtime, context) => {
-      await runtime.commit(
-        () => ({ status: "terminal", outcome: { status: "aborted" } }) as const,
-        context,
-      );
-    },
-  });
 
   return defineExtension({
     name: WORKER_EXTENSION,
@@ -243,12 +114,9 @@ export function createWorkerExtension(deps: {
       wrapUniversalRead(() => deps.config().genui !== false),
       wrapSection("preamble", (base) => ({ ...base, render: () => WORKER_PREAMBLE })),
     ],
-    tasks: [replyTask, ...(deps.workerCleanupTask ? [deps.workerCleanupTask] : [])],
     hooks: [
       hook(GenerationTask, {
-        afterRun: (run) => ({
-          tasks: [hookTask(replyTask, { answer: run.answer, first: run.first })],
-        }),
+        afterRun: () => ({ tasks: [] }),
       }),
     ],
   });

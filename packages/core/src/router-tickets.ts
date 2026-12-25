@@ -6,18 +6,12 @@ import {
   type TicketWorkerActivity,
   ticketTitle,
 } from "@eevee/protocol";
-import {
-  activeTaskCount,
-  type StoredTicket,
-  type StoredWorker,
-  WorkerRunDoc,
-  type WorkerRunState,
-  WorkerWakeQueueDoc,
-} from "./docs.ts";
+import { type StoredTicket, type StoredWorker, WorkerWakeQueueDoc } from "./docs.ts";
 import { singleLine } from "./extensions/tool-result.ts";
 import { pendingQuestionsInTx, questionSubject } from "./question-ops.ts";
+import { conversationTaskCountsInTx, type TaskCounts } from "./task-events.ts";
 import { workerConversationId } from "./ticket-workers.ts";
-import { inboxHasPendingInput, isWaitingOnQuestion, workerActivityFromState } from "./views.ts";
+import { inboxHasPendingInput, pendingQuestionOf, workerActivityFromState } from "./views.ts";
 
 export function workerReplyLink(worker: Pick<StoredWorker, "id" | "reply">): string | undefined {
   return worker.reply
@@ -57,35 +51,34 @@ export function ticketLabel(
 
 export async function workerTextInTx(tx: Tx, worker: StoredWorker): Promise<string> {
   const conversationId = workerConversationId(worker.id);
-  const [live, state, queue, inbox] = await Promise.all([
+  const [live, queue, inbox, taskCounts] = await Promise.all([
     tx.doc(LiveDoc, conversationId),
-    tx.doc(WorkerRunDoc, conversationId),
     tx.doc(WorkerWakeQueueDoc),
     tx.doc(InboxDoc, conversationId),
+    conversationTaskCountsInTx(tx, conversationId),
   ]);
   return workerText(
     worker,
     live,
-    state,
     queue.items.some((item) => item.conversationId === conversationId) ||
       inboxHasPendingInput(inbox),
+    taskCounts,
   );
 }
 
 export function workerText(
   worker: StoredWorker,
   live: LiveState | undefined,
-  state: WorkerRunState | undefined,
   hasPending: boolean,
+  taskCounts: TaskCounts,
 ): string {
-  const activity = workerActivityFromState(worker, live, state, hasPending);
+  const activity = workerActivityFromState(worker, live, hasPending);
+  const question = pendingQuestionOf(live);
   const link = workerReplyLink(worker);
   return [
     `Worker ${worker.id} [${activity}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}`,
-    isWaitingOnQuestion(live, state) &&
-      state?.question &&
-      `  Awaiting reply: ${state.question.text}`,
-    worker.activeTasks && `  Background tasks: ${worker.activeTasks} running`,
+    question && `  Awaiting reply: ${question.text}`,
+    taskCounts.activeTasks && `  Background tasks: ${taskCounts.activeTasks} running`,
     worker.failure &&
       `  Failure: ${worker.failure.reason}${worker.failure.detail ? ` — ${worker.failure.detail}` : ""}`,
     worker.reply &&
@@ -107,10 +100,10 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
   const states = await Promise.all(
     ticket.workers.map(async (worker) => {
       const conversationId = workerConversationId(worker.id);
-      const [live, state, inbox] = await Promise.all([
+      const [live, inbox, taskCounts] = await Promise.all([
         tx.doc(LiveDoc, conversationId),
-        tx.doc(WorkerRunDoc, conversationId),
         tx.doc(InboxDoc, conversationId),
+        conversationTaskCountsInTx(tx, conversationId),
       ]);
       const hasPending =
         queue.items.some((item) => item.conversationId === conversationId) ||
@@ -118,20 +111,27 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
       return {
         worker,
         live,
-        state,
+        taskCounts,
         hasPending,
-        activity: workerActivityFromState(worker, live, state, hasPending),
+        activity: workerActivityFromState(worker, live, hasPending),
       };
     }),
   );
   const open = states.filter(({ worker }) => worker.closedAt === undefined);
   const running = states.filter(({ activity }) => activity === "running").length;
+  const totalTaskCounts = states.reduce(
+    (sum, item) => ({
+      activeTasks: sum.activeTasks + item.taskCounts.activeTasks,
+      failedTasks: sum.failedTasks + item.taskCounts.failedTasks,
+    }),
+    { activeTasks: 0, failedTasks: 0 },
+  );
   const lines = [
     `${ticket.id} [${ticketState(ticket)}] ${singleLine(ticketTitle(ticket.content) || "Untitled")} | profile=${ticket.profile ?? "default"}`,
     "",
     ticket.content,
     "",
-    `Open Workers: ${open.length} · Running Workers: ${running} · Background tasks: ${activeTaskCount(ticket)} running, ${ticket.failedTasks} failed`,
+    `Open Workers: ${open.length} · Running Workers: ${running} · Background tasks: ${totalTaskCounts.activeTasks} running, ${totalTaskCounts.failedTasks} failed`,
   ];
   const shown = states.filter(
     ({ worker }) =>
@@ -145,8 +145,8 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
         ]
       : shown;
   const deduped = [...new Map(visible.map((entry) => [entry.worker.id, entry])).values()];
-  for (const { worker, live, state, hasPending } of deduped) {
-    lines.push(workerText(worker, live, state, hasPending));
+  for (const { worker, live, taskCounts, hasPending } of deduped) {
+    lines.push(workerText(worker, live, hasPending, taskCounts));
   }
   if (deduped.length < states.length)
     lines.push(`${states.length - deduped.length} earlier closed Workers omitted.`);

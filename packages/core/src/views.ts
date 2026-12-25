@@ -1,5 +1,11 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { Conversation, Cursor, EntryRecord, Harness } from "@earendil-works/pi-durable";
+import type {
+  Conversation,
+  Cursor,
+  EntryRecord,
+  Harness,
+  TaskId,
+} from "@earendil-works/pi-durable";
 import {
   AgentDoc,
   type AgentState,
@@ -28,14 +34,8 @@ import {
   type TicketWorkerActivity,
   type WorkerId,
 } from "@eevee/protocol";
-import {
-  activeTaskCount,
-  type StoredTicket,
-  type StoredWorker,
-  WorkerRunDoc,
-  type WorkerRunState,
-  WorkerWakeQueueDoc,
-} from "./docs.ts";
+import { type StoredTicket, type StoredWorker, WorkerWakeQueueDoc } from "./docs.ts";
+import type { TaskCounts } from "./task-events.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
 export const DELIBERATE_FAILURE_REASONS = new Set(["aborted", "reset"]);
@@ -49,26 +49,34 @@ export function textSnippet(markdown: string) {
     : `${characters.slice(0, SNIPPET_CHARS - 1).join("")}…`;
 }
 
-export function isWaitingOnQuestion(
+export function pendingQuestionOf(
   live: Pick<LiveState, "run" | "tools"> | undefined,
-  state: Pick<WorkerRunState, "question"> | undefined,
-): boolean {
-  const question = state?.question;
-  if (!question || live?.run === undefined) return false;
-  return (live.tools ?? []).some(
-    (slot) =>
-      slot.taskId === question.taskId && (slot.status === "sleeping" || slot.status === "waiting"),
+): { taskId: TaskId; text: string } | undefined {
+  const slot = (live?.tools ?? []).find(
+    (item) =>
+      item.name === "ask_router" &&
+      item.taskId !== undefined &&
+      (item.status === "sleeping" || item.status === "waiting"),
   );
+  if (slot?.taskId === undefined) return undefined;
+  const details = slot.details as { question?: unknown } | undefined;
+  return {
+    taskId: slot.taskId,
+    text: typeof details?.question === "string" ? details.question : "",
+  };
+}
+
+export function isWaitingOnQuestion(live: Pick<LiveState, "run" | "tools"> | undefined): boolean {
+  return pendingQuestionOf(live) !== undefined;
 }
 
 export function workerActivityFromState(
   worker: Pick<StoredWorker, "closedAt">,
   live: Pick<LiveState, "run" | "tools"> | undefined,
-  state: Pick<WorkerRunState, "question"> | undefined,
   hasPendingInput = false,
 ): TicketWorkerActivity {
   if (worker.closedAt !== undefined) return "closed";
-  if (isWaitingOnQuestion(live, state)) return "waiting";
+  if (isWaitingOnQuestion(live)) return "waiting";
   if (live?.run !== undefined) return "running";
   if (hasPendingInput) return "queued";
   return "idle";
@@ -88,14 +96,13 @@ export async function readWorkerActivities(
   const entries = await Promise.all(
     ticket.workers.map(async (worker) => {
       const id = workerConversationId(worker.id);
-      const [live, state, inbox] = await Promise.all([
+      const [live, inbox] = await Promise.all([
         reader.snapshot(LiveDoc, id, context),
-        reader.snapshot(WorkerRunDoc, id, context),
         reader.snapshot(InboxDoc, id, context),
       ]);
       return [
         worker.id,
-        workerActivityFromState(worker, live, state, waking.has(id) || inboxHasPendingInput(inbox)),
+        workerActivityFromState(worker, live, waking.has(id) || inboxHasPendingInput(inbox)),
       ] as const;
     }),
   );
@@ -111,14 +118,10 @@ export async function workerActivitiesInTx(
   const entries = await Promise.all(
     ticket.workers.map(async (worker) => {
       const id = workerConversationId(worker.id);
-      const [live, state, inbox] = await Promise.all([
-        tx.doc(LiveDoc, id),
-        tx.doc(WorkerRunDoc, id),
-        tx.doc(InboxDoc, id),
-      ]);
+      const [live, inbox] = await Promise.all([tx.doc(LiveDoc, id), tx.doc(InboxDoc, id)]);
       return [
         worker.id,
-        workerActivityFromState(worker, live, state, waking.has(id) || inboxHasPendingInput(inbox)),
+        workerActivityFromState(worker, live, waking.has(id) || inboxHasPendingInput(inbox)),
       ] as const;
     }),
   );
@@ -126,7 +129,7 @@ export async function workerActivitiesInTx(
 }
 
 function toWorker(
-  { activeTasks: _, ...worker }: StoredWorker,
+  { editedPaths: _, ...worker }: StoredWorker,
   activity: TicketWorkerActivity,
 ): TicketWorker {
   return {
@@ -140,7 +143,8 @@ function toWorker(
 
 export function toTicket(
   stored: Readonly<StoredTicket>,
-  activities?: ReadonlyMap<WorkerId, TicketWorkerActivity>,
+  activities: ReadonlyMap<WorkerId, TicketWorkerActivity> | undefined,
+  taskCounts: TaskCounts,
 ): Ticket {
   return {
     id: stored.id,
@@ -153,8 +157,8 @@ export function toTicket(
         activities?.get(worker.id) ?? (worker.closedAt === undefined ? "idle" : "closed"),
       ),
     ),
-    activeTasks: activeTaskCount(stored),
-    failedTasks: stored.failedTasks,
+    activeTasks: taskCounts.activeTasks,
+    failedTasks: taskCounts.failedTasks,
     createdAt: stored.createdAt,
     updatedAt: stored.updatedAt,
   };

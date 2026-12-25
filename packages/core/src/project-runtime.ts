@@ -46,8 +46,8 @@ import {
   type RouterSendOptions,
   replayRouterMessage,
 } from "./submissions.ts";
-import { deliverTaskCompletionInTx, recordTaskTransition } from "./task-events.ts";
-import { killConversationTasks, stopHeldTasks } from "./task-ops.ts";
+import { deliverTaskCompletionInTx } from "./task-events.ts";
+import { stopHeldTasks } from "./task-ops.ts";
 import { sendTicket } from "./ticket-dispatch.ts";
 import { TicketMentionIndexSync } from "./ticket-mentions.ts";
 import {
@@ -127,15 +127,8 @@ export class ProjectRuntime {
       deps.taskManager ??
       new TaskManager(deps.taskLogPath === undefined ? {} : { logPath: deps.taskLogPath });
     this.workerCleanupTask = createWorkerCleanupTask({
-      stopTasks: async (id) => {
-        return killConversationTasks(
-          this.#requireHarness(),
-          this.tasks,
-          id,
-          "abort",
-          BACKGROUND_CONTEXT,
-        );
-      },
+      abortSubmission: (conversationId, id) =>
+        this.#requireHarness().abortSubmission(id, BACKGROUND_CONTEXT, conversationId),
     });
   }
 
@@ -206,7 +199,6 @@ export class ProjectRuntime {
       await verifyProjectSession(harness, this.projectId, session);
       await this.#deps.onSessionVerified?.();
       this.#operations = observeProjectOperations(harness);
-      this.tasks.setTransitionHook(recordTaskTransition);
       this.tasks.setCompletionHook(deliverTaskCompletionInTx);
       if (this.#ownsTaskManager)
         this.tasks.setConversationLabeler((conversationId) =>

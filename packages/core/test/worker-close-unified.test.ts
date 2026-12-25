@@ -7,13 +7,19 @@ import {
   fauxAssistantMessage as reply,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { type ConversationId, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
+import {
+  type ConversationId,
+  InboxDoc,
+  LiveDoc,
+  ROOT_CONVERSATION_ID,
+} from "@earendil-works/pi-durable";
 import { TaskManager, TaskRecordDoc, TasksBoardDoc } from "@eevee/agent";
 import { BackgroundTaskId, TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
 import { WorkerRunDoc, WorkerWakeQueueDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/project.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
+import { pendingQuestionOf } from "../src/views.ts";
 import {
   fauxResponses,
   lastNonSystem,
@@ -169,7 +175,7 @@ test("normal close aborts ask_router wait and clears question and Inbox keep inp
     async () => (await workerOf(p, a.id, a.workerId)).activity === "waiting",
     "waiting",
   );
-  assert.ok((await p.harness.snapshot(WorkerRunDoc, convId, BACKGROUND_CONTEXT))?.question);
+  assert.ok(pendingQuestionOf(await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT)));
 
   const conversation = await p.harness.conversation(convId, BACKGROUND_CONTEXT);
   assert.ok(conversation);
@@ -190,14 +196,17 @@ test("normal close aborts ask_router wait and clears question and Inbox keep inp
   assert.ok(result.ticket.workers[0]?.closedAt !== undefined);
   closed = true;
 
-  assert.deepEqual((await p.harness.snapshot(InboxDoc, convId, BACKGROUND_CONTEXT))?.items, []);
   await waitFor(async () => {
     const state = await p.harness.snapshot(WorkerRunDoc, convId, BACKGROUND_CONTEXT);
     const live = await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT);
+    const inbox = await p.harness.snapshot(InboxDoc, convId, BACKGROUND_CONTEXT);
     return (
-      state?.stopping === undefined && state?.question === undefined && live?.run === undefined
+      state?.stopping === undefined &&
+      pendingQuestionOf(live) === undefined &&
+      live?.run === undefined &&
+      (inbox?.items.length ?? 0) === 0
     );
-  }, "question cleared and run stopped");
+  }, "question cleared, keep inputs removed and run stopped");
 
   const reopened = await f.restart();
   await reopened.settled();
@@ -287,12 +296,6 @@ test("stopTasks:true via user and router paths stops running and queued tasks, c
     ),
     [],
   );
-  assert.deepEqual(
-    (await p.harness.snapshot(InboxDoc, workerConversationId(a.workerId), BACKGROUND_CONTEXT))
-      ?.items,
-    [],
-  );
-
   hold.resolve();
 
   await waitFor(async () => {
@@ -303,6 +306,12 @@ test("stopTasks:true via user and router paths stops running and queued tasks, c
     );
     return states.every((s) => s?.stopping === undefined) && taskManager.activeCount() === 0;
   }, "both Workers cleaned by durable task");
+
+  assert.deepEqual(
+    (await p.harness.snapshot(InboxDoc, workerConversationId(a.workerId), BACKGROUND_CONTEXT))
+      ?.items,
+    [],
+  );
 
   for (const [wid, owner] of [
     [a.workerId, ownerA],
@@ -329,6 +338,14 @@ test("stopTasks:true via user and router paths stops running and queued tasks, c
   assert.equal(beforeAgain, 2);
   assert.equal(afterAgain, beforeAgain, "idempotent close creates no second cleanup task");
 
+  const cleanupConvs = await p.harness.commit(
+    async (tx) =>
+      (await tx.scanTasks({ kind: "eevee.worker-cleanup" }, 20, undefined)).items.map(
+        (t) => t.conversationId,
+      ),
+    BACKGROUND_CONTEXT,
+  );
+  assert.deepEqual(cleanupConvs, [ROOT_CONVERSATION_ID, ROOT_CONVERSATION_ID]);
   await waitFor(async () => (await p.tickets.get(a.id)).activeTasks === 0, "activeTasks zero");
   await p.tickets.close(a.id);
   assert.equal(await p.tickets.delete(a.id), a.id);
@@ -476,8 +493,9 @@ test("normal close with tasks during ask_router wait is refused untouched, then 
     async () => (await workerOf(p, a.id, a.workerId)).activity === "waiting",
     "waiting",
   );
-  const questionBefore = (await p.harness.snapshot(WorkerRunDoc, convId, BACKGROUND_CONTEXT))
-    ?.question;
+  const questionBefore = pendingQuestionOf(
+    await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT),
+  );
   assert.ok(questionBefore);
 
   const refused = await p.router.work.closeWorker(a.workerId, "router", BACKGROUND_CONTEXT);
@@ -487,7 +505,10 @@ test("normal close with tasks during ask_router wait is refused untouched, then 
   assert.equal((await workerOf(p, a.id, a.workerId)).closedAt, undefined);
   const stateAfterRefusal = await p.harness.snapshot(WorkerRunDoc, convId, BACKGROUND_CONTEXT);
   assert.equal(stateAfterRefusal?.stopping, undefined);
-  assert.equal(stateAfterRefusal?.question?.taskId, questionBefore.taskId);
+  assert.equal(
+    pendingQuestionOf(await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT))?.taskId,
+    questionBefore.taskId,
+  );
   assert.deepEqual(await taskStatuses(p.harness, convId), ["running"]);
 
   const active = await p.backgroundTasks.list(owner, { status: "active" });
@@ -501,7 +522,9 @@ test("normal close with tasks during ask_router wait is refused untouched, then 
     const state = await p.harness.snapshot(WorkerRunDoc, convId, BACKGROUND_CONTEXT);
     const live = await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT);
     return (
-      state?.stopping === undefined && state?.question === undefined && live?.run === undefined
+      state?.stopping === undefined &&
+      pendingQuestionOf(live) === undefined &&
+      live?.run === undefined
     );
   }, "cleanup cleared question and stopped ask_router without background refusal");
 });

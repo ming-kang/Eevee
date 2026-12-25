@@ -118,11 +118,9 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
         ...options.work,
       },
       options.routerHistory,
+      options.workerCleanupTask ? [options.workerCleanupTask] : [],
     ),
-    createWorkerExtension({
-      config,
-      ...(options.workerCleanupTask ? { workerCleanupTask: options.workerCleanupTask } : {}),
-    }),
+    createWorkerExtension({ config }),
     ...(options.extensions ?? []),
     createFitImagesExtension(processor),
   ];

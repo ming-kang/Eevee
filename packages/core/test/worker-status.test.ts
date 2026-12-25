@@ -5,9 +5,10 @@ import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-w
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { TaskRecordDoc } from "@eevee/agent";
 import { BackgroundTaskId, deepEqualJson, type ProjectState, type TicketId } from "@eevee/protocol";
-import { WorkerRunDoc, WorkerWakeQueueDoc } from "../src/docs.ts";
+import { WorkerWakeQueueDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/index.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
+import { pendingQuestionOf } from "../src/views.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -121,11 +122,16 @@ async function workerActivities(project: StatusProject, ticketId: TicketId) {
   return ticket.workers.map((worker) => worker.activity);
 }
 
-async function runDocState(
+async function pendingQuestion(
   project: StatusProject,
   workerId: Parameters<typeof workerConversationId>[0],
 ) {
-  return project.harness.snapshot(WorkerRunDoc, workerConversationId(workerId), BACKGROUND_CONTEXT);
+  const live = await project.harness.snapshot(
+    LiveDoc,
+    workerConversationId(workerId),
+    BACKGROUND_CONTEXT,
+  );
+  return pendingQuestionOf(live);
 }
 
 test("queued Worker activity is running when steered, runs, then settles to idle without closing", async (t) => {
@@ -240,7 +246,7 @@ test("a question-sleeping Worker runs again when the Router replies and closes o
     "Ask first.",
   );
   await waitFor(
-    async () => (await runDocState(project, receipt.workerId))?.question !== undefined,
+    async () => (await pendingQuestion(project, receipt.workerId)) !== undefined,
     "question pending",
   );
   await waitFor(
@@ -259,7 +265,7 @@ test("a question-sleeping Worker runs again when the Router replies and closes o
   );
   await waitFor(() => resumed, "Worker resumed by Router reply");
   assert.deepEqual(await workerActivities(project, ticket.id), ["running"]);
-  assert.equal((await runDocState(project, receipt.workerId))?.question, undefined);
+  assert.equal(await pendingQuestion(project, receipt.workerId), undefined);
   await assertStatusParity(tracker, ticket.id);
 
   gate.resolve();
@@ -328,16 +334,16 @@ test("two question-sleeping Workers keep their own question state until the Rout
   );
   await waitFor(
     async () =>
-      (await runDocState(project, a.workerId))?.question !== undefined &&
-      (await runDocState(project, b.workerId))?.question !== undefined,
+      (await pendingQuestion(project, a.workerId)) !== undefined &&
+      (await pendingQuestion(project, b.workerId)) !== undefined,
     "both questions pending",
   );
   await assertStatusParity(tracker, ticket.id);
 
   await routerSendTicket(project, ticket.id, { kind: "send", workerId: a.workerId }, "Answer A.");
   await waitFor(() => resumedA, "Worker A resumed");
-  assert.equal((await runDocState(project, a.workerId))?.question, undefined);
-  assert.notEqual((await runDocState(project, b.workerId))?.question, undefined);
+  assert.equal(await pendingQuestion(project, a.workerId), undefined);
+  assert.notEqual(await pendingQuestion(project, b.workerId), undefined);
   assert.deepEqual(await workerActivities(project, ticket.id), ["running", "waiting"]);
   await assertStatusParity(tracker, ticket.id);
 
@@ -379,7 +385,7 @@ test("a question-sleeping Worker runs again when answered right after a restart"
     "Ask first.",
   );
   await waitFor(
-    async () => (await runDocState(f.project, receipt.workerId))?.question !== undefined,
+    async () => (await pendingQuestion(f.project, receipt.workerId)) !== undefined,
     "question pending",
   );
   const reopened = await f.restart();
@@ -437,7 +443,7 @@ test("mixed running, question-sleeping and queued Workers show derived running a
     "Ask mixed.",
   );
   await waitFor(
-    async () => (await runDocState(project, asker.workerId))?.question !== undefined,
+    async () => (await pendingQuestion(project, asker.workerId)) !== undefined,
     "question pending",
   );
   await routerSendTicket(project, ticket.id, { kind: "start", title: "Held" }, "Hold mixed.");
@@ -520,7 +526,7 @@ test("question Worker with no live run is queued on send and resumes", async (t)
     "Ask first.",
   );
   await waitFor(
-    async () => (await runDocState(project, receipt.workerId))?.question !== undefined,
+    async () => (await pendingQuestion(project, receipt.workerId)) !== undefined,
     "question pending",
   );
   await project.harness.commit(async (tx) => {

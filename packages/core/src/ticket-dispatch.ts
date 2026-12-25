@@ -4,6 +4,7 @@ import {
   type Harness,
   LiveDoc,
   ROOT_CONVERSATION_ID,
+  type TaskId,
   type Tx,
 } from "@earendil-works/pi-durable";
 import {
@@ -23,11 +24,17 @@ import {
   WorkerWakeQueueDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { ticketTaskCountsInTx } from "./task-events.ts";
 import { readStoredTicket, requireTicketInTx, touchTicket } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
-import { toTicket, workerActivitiesInTx } from "./views.ts";
+import { pendingQuestionOf, toTicket, workerActivitiesInTx } from "./views.ts";
 import { assignmentInputContent, routerMessageInput, steerInputDraft } from "./worker-input.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
+import {
+  WORKER_REPORT_SIGNAL_KEY,
+  WorkerReportTask,
+  workerReportTaskInput,
+} from "./worker-report.ts";
 
 type NewWorkerTarget = Extract<WorkerTarget, { kind: "start" }>;
 
@@ -59,7 +66,6 @@ async function startWorker(
     id: WorkerId.from(conversation.id),
     title: target.title,
     cwd: plan.cwd,
-    activeTasks: 0,
     profile: plan.profileId,
     model: plan.model,
     startedAt: now,
@@ -103,28 +109,67 @@ export async function sendTicket(
   const existingConversation = existingConversationId
     ? await harness.conversation(existingConversationId, context)
     : undefined;
-  return harness.commit(async (tx) => {
+  const requestId = `eevee.worker-input:${taskId}`;
+  let steerReporterId: TaskId | undefined;
+  if (
+    normalized.kind === "send" &&
+    existing &&
+    existing.closedAt === undefined &&
+    existingConversationId !== undefined
+  ) {
+    const liveBefore = await harness.snapshot(LiveDoc, existingConversationId, context);
+    if (liveBefore?.run !== undefined && pendingQuestionOf(liveBefore) === undefined) {
+      steerReporterId = await harness.commit(
+        (tx) =>
+          tx.createTask(
+            WorkerReportTask,
+            workerReportTaskInput(existingConversationId, requestId),
+            {
+              ownership: { kind: "conversation" },
+              conversationId: ROOT_CONVERSATION_ID,
+              background: true,
+            },
+          ),
+        context,
+      );
+    }
+  }
+  const outcome = await harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, id);
-    const requestId = `eevee.worker-input:${taskId}`;
     const queue = await tx.doc(WorkerWakeQueueDoc);
     const queued = queue.items.find((item) => item.requestId === requestId);
     if (queued) {
       return {
-        ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
-        workerId: WorkerId.from(queued.conversationId),
+        kind: "settled" as const,
+        response: {
+          ticket: toTicket(
+            ticket,
+            await workerActivitiesInTx(tx, ticket),
+            await ticketTaskCountsInTx(tx, ticket),
+          ),
+          workerId: WorkerId.from(queued.conversationId),
+        },
       };
     }
     for (const candidate of ticket.workers) {
       const earlier = await tx.submissionByRequest(workerConversationId(candidate.id), requestId);
       if (earlier) {
         return {
-          ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
-          workerId: candidate.id,
+          kind: "settled" as const,
+          response: {
+            ticket: toTicket(
+              ticket,
+              await workerActivitiesInTx(tx, ticket),
+              await ticketTaskCountsInTx(tx, ticket),
+            ),
+            workerId: candidate.id,
+          },
         };
       }
     }
     const now = Date.now();
     let worker: StoredWorker;
+    let admittedSteer = false;
     if (normalized.kind === "start") {
       if (isClosedTicket(ticket))
         throw new ProjectError(
@@ -152,24 +197,23 @@ export async function sendTicket(
         );
       worker = recipient;
       const conversationId = workerConversationId(worker.id);
-      const [state, live] = await Promise.all([
-        tx.doc(WorkerRunDoc, conversationId),
-        tx.doc(LiveDoc, conversationId),
-      ]);
-      if (state.question) {
+      const live = await tx.doc(LiveDoc, conversationId);
+      const question = pendingQuestionOf(live);
+      if (question) {
         queue.items.push({
           conversationId,
           requestId,
           content,
-          answer: { taskId: state.question.taskId, text: content },
+          answer: { taskId: question.taskId, text: content },
         });
       } else {
         const message = routerMessageInput(content);
-        if (live.run !== undefined && existingConversation) {
-          await existingConversation.admit(
-            tx,
-            steerInputDraft({ content: message.content, entry: message.entry, requestId }),
-          );
+        if (live.run !== undefined && existingConversation && steerReporterId !== undefined) {
+          await existingConversation.admit(tx, {
+            ...steerInputDraft({ content: message.content, entry: message.entry, requestId }),
+            notify: { taskId: steerReporterId, key: WORKER_REPORT_SIGNAL_KEY },
+          });
+          admittedSteer = true;
         } else {
           queue.items.push({
             conversationId,
@@ -181,7 +225,10 @@ export async function sendTicket(
       }
     }
     touchTicket(ticket, now);
-    const activities = await workerActivitiesInTx(tx, ticket);
+    const [activities, taskCounts] = await Promise.all([
+      workerActivitiesInTx(tx, ticket),
+      ticketTaskCountsInTx(tx, ticket),
+    ]);
     await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
       data: {
         ticketId: ticket.id,
@@ -190,6 +237,14 @@ export async function sendTicket(
         at: now,
       },
     });
-    return { ticket: toTicket(ticket, activities), workerId: worker.id };
+    return {
+      kind: "sent" as const,
+      admittedSteer,
+      response: { ticket: toTicket(ticket, activities, taskCounts), workerId: worker.id },
+    };
   }, context);
+  if (steerReporterId !== undefined && !(outcome.kind === "sent" && outcome.admittedSteer)) {
+    await harness.abortTask(steerReporterId, context).catch(() => undefined);
+  }
+  return outcome.response;
 }

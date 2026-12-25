@@ -21,7 +21,6 @@ import {
   type WorkerId,
 } from "@eevee/protocol";
 import {
-  activeTaskCount,
   nextSerialCounter,
   type StoredTicket,
   TicketDoc,
@@ -31,6 +30,7 @@ import {
 import { ProjectError } from "./errors.ts";
 import { recordUserTicketFactInTx } from "./notice.ts";
 import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
+import { readTicketTaskCounts, ticketTaskCountsInTx } from "./task-events.ts";
 import { TicketAnchorTask } from "./ticket-anchor.ts";
 import { closeTicketInTx, closeWorkerInTx, openTicketInTx } from "./ticket-closure.ts";
 import { editTicketInTx } from "./ticket-edits.ts";
@@ -72,7 +72,11 @@ export async function listTickets(reader: DocumentReader, context: Context): Pro
   const stored = await listStoredTickets(reader, context);
   return Promise.all(
     stored.map(async (ticket) =>
-      toTicket(ticket, await readWorkerActivities(reader, ticket, context)),
+      toTicket(
+        ticket,
+        await readWorkerActivities(reader, ticket, context),
+        await readTicketTaskCounts(reader, ticket, context),
+      ),
     ),
   );
 }
@@ -83,7 +87,11 @@ export async function readTicket(
   context: Context,
 ): Promise<Ticket> {
   const stored = await readStoredTicket(reader, ticketId, context);
-  return toTicket(stored, await readWorkerActivities(reader, stored, context));
+  return toTicket(
+    stored,
+    await readWorkerActivities(reader, stored, context),
+    await readTicketTaskCounts(reader, stored, context),
+  );
 }
 
 async function createTicketInTx(
@@ -119,7 +127,6 @@ async function createTicketInTx(
     content: input.content,
     workers: [],
     ...(profile ? { profile } : {}),
-    failedTasks: 0,
     createdAt: now,
     updatedAt: now,
   };
@@ -134,7 +141,14 @@ export async function createTicket(
   input: CreateTicketInput,
   context: Context,
 ): Promise<Ticket> {
-  return host.commit(async (tx) => toTicket(await createTicketInTx(tx, input)), context);
+  return host.commit(
+    async (tx) =>
+      toTicket(await createTicketInTx(tx, input), undefined, {
+        activeTasks: 0,
+        failedTasks: 0,
+      }),
+    context,
+  );
 }
 
 async function requireRootHandle(host: TicketHost, context: Context): Promise<ConversationHandle> {
@@ -161,7 +175,11 @@ export async function openTicket(
           body: `User reopened Ticket ${ticketId}. This alone does not ask for new work.`,
         });
     }
-    return toTicket(ticket, await workerActivitiesInTx(tx, ticket));
+    return toTicket(
+      ticket,
+      await workerActivitiesInTx(tx, ticket),
+      await ticketTaskCountsInTx(tx, ticket),
+    );
   }, context);
 }
 
@@ -174,7 +192,11 @@ export async function editTicket(
   return host.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
     if (editTicketInTx(ticket, input)) touchTicket(ticket);
-    return toTicket(ticket, await workerActivitiesInTx(tx, ticket));
+    return toTicket(
+      ticket,
+      await workerActivitiesInTx(tx, ticket),
+      await ticketTaskCountsInTx(tx, ticket),
+    );
   }, context);
 }
 
@@ -197,7 +219,11 @@ export async function closeTicket(
           body: `User closed Ticket ${ticketId}. Do not reopen it unless the user asks. Any earlier unhandled messages or questions for this Ticket are superseded by this closure.`,
         });
     }
-    return toTicket(ticket, await workerActivitiesInTx(tx, ticket));
+    return toTicket(
+      ticket,
+      await workerActivitiesInTx(tx, ticket),
+      await ticketTaskCountsInTx(tx, ticket),
+    );
   }, context);
 }
 
@@ -235,7 +261,11 @@ export async function closeWorker(
             status: task.status,
             command: task.command,
           })),
-          ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
+          ticket: toTicket(
+            ticket,
+            await workerActivitiesInTx(tx, ticket),
+            await ticketTaskCountsInTx(tx, ticket),
+          ),
         } satisfies CloseWorkerResponse;
       }
     }
@@ -248,7 +278,11 @@ export async function closeWorker(
     }
     return {
       closed: true,
-      ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
+      ticket: toTicket(
+        ticket,
+        await workerActivitiesInTx(tx, ticket),
+        await ticketTaskCountsInTx(tx, ticket),
+      ),
     } satisfies CloseWorkerResponse;
   }, context);
 }
@@ -278,8 +312,6 @@ export async function deleteTicket(
           `Stop background tasks before deleting Ticket ${id} (Worker ${worker.id} has active background tasks).`,
         );
     }
-    if (activeTaskCount(ticket) > 0)
-      throw new ProjectError("ticket_busy", `Stop background tasks before deleting Ticket ${id}.`);
     const now = Date.now();
     await invalidateTicketQuestionsInTx(tx, id, now, "all");
     await recordUserTicketFactInTx(tx, root, {

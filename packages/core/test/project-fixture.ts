@@ -202,13 +202,25 @@ export async function startTicket(
 }
 
 export async function isProjectQuiet(
-  project: Pick<ProjectHandle, "busy" | "harness" | "settled" | "snapshot" | "root">,
+  project: Pick<ProjectHandle, "busy" | "harness" | "settled" | "snapshot" | "root" | "tickets">,
 ): Promise<boolean> {
   await project.settled();
   if (project.busy) return false;
   const state = await project.snapshot();
   if (state.router.activity === "running") return false;
   if (state.tickets.some((ticket) => ticket.activity === "running")) return false;
+  for (const row of state.tickets) {
+    const ticket = await project.tickets.get(row.id);
+    if (
+      ticket.workers.some(
+        (worker) =>
+          worker.activity === "waiting" ||
+          worker.activity === "running" ||
+          worker.activity === "queued",
+      )
+    )
+      return false;
+  }
   const [queue, rootLive] = await Promise.all([
     project.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT),
     project.harness.snapshot(LiveDoc, project.root.id, BACKGROUND_CONTEXT),

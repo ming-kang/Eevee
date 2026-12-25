@@ -9,6 +9,7 @@ import {
   ticketSearchText,
 } from "@eevee/protocol";
 import { readRouterQuestions } from "./docs.ts";
+import { readTicketTaskCounts } from "./task-events.ts";
 import { listStoredTickets } from "./ticket-store.ts";
 import { readWorkerActivities, toTicket } from "./views.ts";
 
@@ -38,7 +39,13 @@ export async function searchTickets(
   return {
     tickets: await Promise.all(
       shown.map(async ({ ticket }) =>
-        summarizeTicket(toTicket(ticket, await readWorkerActivities(reader, ticket, context))),
+        summarizeTicket(
+          toTicket(
+            ticket,
+            await readWorkerActivities(reader, ticket, context),
+            await readTicketTaskCounts(reader, ticket, context),
+          ),
+        ),
       ),
     ),
     matches: shown.flatMap(({ match }) => match ?? []),

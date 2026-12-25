@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { TicketId } from "@eevee/protocol";
-import { TicketDoc, WorkerWakeQueueDoc, WorkQueueDoc } from "../src/docs.ts";
+import { TicketDoc, WorkerWakeQueueDoc } from "../src/docs.ts";
 import { RunScheduler } from "../src/run-scheduler.ts";
 import { DocumentPass, type DurablePassOptions, SerialPass } from "../src/serial-pass.ts";
 
@@ -66,7 +66,7 @@ test("SerialPass.request inside observeCommits defers Session API calls until ad
   });
 
   const pass = new SerialPass(async () => {
-    await harness.snapshot(WorkQueueDoc, CTX);
+    await harness.snapshot(WorkerWakeQueueDoc, CTX);
   });
   t.after(() => pass.close());
 
@@ -86,7 +86,7 @@ test("SerialPass.request inside observeCommits defers Session API calls until ad
   t.after(() => observation.detach());
 
   await harness.commit(async (tx) => {
-    await tx.doc(WorkQueueDoc);
+    await tx.doc(WorkerWakeQueueDoc);
   }, CTX);
 
   await observed.promise;

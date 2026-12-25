@@ -20,6 +20,7 @@ import {
   TicketIndexDoc,
   type TicketIndexState,
 } from "./docs.ts";
+import { readTicketTaskCounts } from "./task-events.ts";
 import { readTicketsById } from "./ticket-store.ts";
 import { readWorkerActivities, toTicket } from "./views.ts";
 
@@ -70,7 +71,13 @@ export async function summarizeStoredTickets(
 ): Promise<TicketSummary[]> {
   return Promise.all(
     tickets.map(async (ticket) =>
-      summarizeTicket(toTicket(ticket, await readWorkerActivities(reader, ticket, context))),
+      summarizeTicket(
+        toTicket(
+          ticket,
+          await readWorkerActivities(reader, ticket, context),
+          await readTicketTaskCounts(reader, ticket, context),
+        ),
+      ),
     ),
   );
 }

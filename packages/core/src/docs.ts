@@ -64,8 +64,8 @@ export type StoredWorker = {
   closedAt?: number;
   reply?: { entryId: number; summary?: string };
   failure?: RunFailureSummary;
+  editedPaths?: string[];
   startedAt: number;
-  activeTasks: number;
 };
 
 export type StoredTicket = {
@@ -75,13 +75,9 @@ export type StoredTicket = {
   closedAt?: number;
   profile?: string;
   workers: StoredWorker[];
-  failedTasks: number;
   createdAt: number;
   updatedAt: number;
 };
-
-export const activeTaskCount = (ticket: Pick<StoredTicket, "workers">) =>
-  ticket.workers.reduce((total, worker) => total + worker.activeTasks, 0);
 
 export function lastSerialCounter(value: unknown, label: string): number {
   if (
@@ -144,14 +140,6 @@ export const TicketIndexDoc = defineDoc<TicketIndexState>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 100,
 });
 
-export const WorkQueueDoc = defineDoc<{ taskTicketIds: TicketId[] }>({
-  kind: "eevee.work-queue",
-  version: 1,
-  scope: "session",
-  initial: () => ({ taskTicketIds: [] }),
-  checkpointWhen: () => true,
-});
-
 export type WorkerWakeCandidate = {
   conversationId: ConversationId;
   requestId: string;
@@ -171,9 +159,7 @@ export const WorkerWakeQueueDoc = defineDoc<{ items: WorkerWakeCandidate[] }>({
 
 export type WorkerRunState = {
   ticketId?: TicketId;
-  question?: { taskId: TaskId; text: string };
   assignmentEntryId?: EntryId;
-  reportedFailureTaskId?: TaskId;
   stopping?: true;
 };
 

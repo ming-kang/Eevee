@@ -2,6 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import {
   defineExtension,
   defineTool,
+  type Extension,
   section,
   type ToolRegistration,
   wrapSection,
@@ -32,6 +33,7 @@ import {
 } from "../roles.ts";
 import { TicketAnchorTask } from "../ticket-anchor.ts";
 import type { CreateTicketInput } from "../ticket-ops.ts";
+import { WorkerReportTask } from "../worker-report.ts";
 import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
 import { wrapUniversalRead } from "./router-read.ts";
 import { createRouterTicketTool } from "./router-ticket.ts";
@@ -58,12 +60,16 @@ export type RouterTicketDeps = {
   ) => Promise<SendTicketResponse>;
 };
 
-export function createRouterExtension(deps: RouterTicketDeps, getIndex?: RouterHistoryAccess) {
+export function createRouterExtension(
+  deps: RouterTicketDeps,
+  getIndex?: RouterHistoryAccess,
+  extraTasks: NonNullable<Extension["tasks"]> = [],
+) {
   const { config } = deps;
   const genui = () => config().genui !== false;
   return defineExtension<ToolRegistration>({
     name: ROUTER_EXTENSION,
-    tasks: [TicketAnchorTask],
+    tasks: [TicketAnchorTask, WorkerReportTask, ...extraTasks],
     tools: [
       createRouterTicketTool(deps),
       createRouterWorkerTool(deps),

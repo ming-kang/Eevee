@@ -17,7 +17,7 @@ import {
 import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
-import { workerActivityFromState } from "../src/views.ts";
+import { pendingQuestionOf, workerActivityFromState } from "../src/views.ts";
 import {
   conversationEntries,
   fauxResponses,
@@ -162,23 +162,25 @@ test("workerActivityFromState only reports waiting when ask_router is actually p
     run: { taskId: 1, inputs: [], turns: 2 },
     tools: [{ callId: "other", name: "bash", status: "running", taskId: 50 }],
   } as never;
-  const question = { question: { taskId: 77 as TaskId, text: "stale question" } };
-  assert.equal(
-    workerActivityFromState({ closedAt: undefined }, runningLive, question, false),
-    "running",
-  );
+  assert.equal(workerActivityFromState({ closedAt: undefined }, runningLive, false), "running");
 
   const parkedLive = {
     run: { taskId: 1, inputs: [], turns: 1 },
-    tools: [{ callId: "ask", name: "ask_router", status: "sleeping", taskId: 77 }],
+    tools: [
+      {
+        callId: "ask",
+        name: "ask_router",
+        status: "sleeping",
+        taskId: 77,
+        details: { question: "Which database?" },
+      },
+    ],
   } as never;
-  assert.equal(
-    workerActivityFromState({ closedAt: undefined }, parkedLive, question, false),
-    "waiting",
-  );
+  assert.equal(workerActivityFromState({ closedAt: undefined }, parkedLive, false), "waiting");
+  assert.deepEqual(pendingQuestionOf(parkedLive), { taskId: 77, text: "Which database?" });
 });
 
-test("a stale question on an actively running Worker neither shows waiting nor bypasses maxActiveWorkers", async (t) => {
+test("a running Worker with non-question sleeping slots neither shows waiting nor bypasses maxActiveWorkers", async (t) => {
   let inFlight = 0;
   let maxInFlight = 0;
   const hold = Promise.withResolvers<void>();
@@ -215,10 +217,10 @@ test("a stale question on an actively running Worker neither shows waiting nor b
   const convA = workerConversationId(a.workerId);
 
   await p.harness.commit(async (tx) => {
-    (await tx.doc(WorkerRunDoc, convA)).question = {
-      taskId: 999_992 as TaskId,
-      text: "leftover question from aborted tool",
-    };
+    const live = await tx.doc(LiveDoc, convA);
+    live.tools = [
+      { callId: "shell-sim", name: "bash", status: "sleeping", taskId: 999_992 as TaskId },
+    ];
   }, CTX);
 
   const ticket = await p.tickets.get(a.id);
@@ -232,9 +234,9 @@ test("a stale question on an actively running Worker neither shows waiting nor b
   );
   assert.equal((await workerOf(p, a.id, a.workerId)).activity, "running");
   assert.equal(
-    (await p.harness.snapshot(WorkerRunDoc, convA, CTX))?.question,
-    undefined,
-    "scheduler reconciles stale question doc away",
+    "question" in ((await p.harness.snapshot(WorkerRunDoc, convA, CTX)) ?? {}),
+    false,
+    "WorkerRunDoc stores no question mirror",
   );
 
   hold.resolve();
@@ -284,10 +286,6 @@ test("scheduler wakes when only LiveDoc tool slot transitions to sleeping after 
         taskId: runTaskId,
       },
     ];
-    (await tx.doc(WorkerRunDoc, convA)).question = {
-      taskId: runTaskId,
-      text: "simulated pending question before park",
-    };
   }, CTX);
 
   await routerSendTicket(p, a.id, { kind: "start", title: "B" }, "Run B model");
@@ -301,6 +299,7 @@ test("scheduler wakes when only LiveDoc tool slot transitions to sleeping after 
     const slot = live.tools?.[0];
     assert.ok(slot !== undefined && syntheticToolTaskId !== undefined);
     slot.status = "sleeping";
+    slot.details = { question: "simulated pending question" };
   }, CTX);
 
   const bTicketWorker = () =>

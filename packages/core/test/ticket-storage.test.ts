@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { TaskRecordDoc } from "@eevee/agent";
+import { TaskRecordDoc, TasksBoardDoc } from "@eevee/agent";
 import { BackgroundTaskId, type ProjectState } from "@eevee/protocol";
 import {
   NOTICE_ENTRY_KIND,
@@ -11,9 +11,7 @@ import {
   TicketIndexDoc,
   WorkerRunDoc,
   WorkerWakeQueueDoc,
-  WorkQueueDoc,
 } from "../src/docs.ts";
-import { recordTaskTransition } from "../src/task-events.ts";
 import { ticketForConversation } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -86,32 +84,38 @@ test("updating one Worker does not republish unrelated Tickets", async (t) => {
     context,
   );
   assert.ok(kinds.includes(TicketDoc.definition.kind));
-  for (const token of [TicketIndexDoc, WorkQueueDoc, WorkerRunDoc]) {
+  for (const token of [TicketIndexDoc, WorkerRunDoc]) {
     assert.equal(kinds.includes(token.definition.kind), false);
   }
-  await harness.commit(
-    (tx) =>
-      recordTaskTransition(tx, {
-        kind: "started",
-        at: Date.now(),
-        conversationId: workerConversationId(worker.workerId),
-        taskId: BackgroundTaskId.from(1),
-        command: "echo hello",
-      }),
-    context,
-  );
+  kinds.length = 0;
+  const taskId = BackgroundTaskId.from(1);
+  const convId = workerConversationId(worker.workerId);
+  await harness.commit(async (tx) => {
+    const board = await tx.doc(TasksBoardDoc, convId);
+    board.order.push(taskId);
+    await tx.doc(TaskRecordDoc, convId, taskId, {
+      id: taskId,
+      command: "echo hello",
+      status: "running",
+      startedAt: Date.now(),
+    });
+  }, context);
   await project.settled();
   watch.detach();
-  assert.ok(writes.length);
+  assert.ok(!kinds.includes(TicketDoc.definition.kind));
+  assert.ok(!kinds.includes(WorkerRunDoc.definition.kind));
   assert.equal(
     writes.some((write) => write.includes("x".repeat(8192))),
     false,
   );
   assert.equal((await project.tickets.get(worker.id)).activeTasks, 1);
-  assert.deepEqual((await harness.snapshot(WorkQueueDoc, context))?.taskTicketIds, [worker.id]);
+  assert.equal(
+    (await project.snapshot()).tickets.find((item) => item.id === worker.id)?.activeTasks,
+    1,
+  );
 });
 
-test("only active Tickets survive in the work queue, with a durable owner per Worker", async (t) => {
+test("closing and deleting a Ticket keeps a durable owner per Worker", async (t) => {
   const f = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
   t.after(() => f.close());
   const { id, workerId } = await startTicket(f.project, { title: "First", prompt: "Do it" });
@@ -144,7 +148,7 @@ test("only active Tickets survive in the work queue, with a durable owner per Wo
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.closedIds, []);
 });
 
-test("a task start updates the project view atomically with its Ticket doc", async (t) => {
+test("a task start updates the derived project view without rewriting the Ticket doc", async (t) => {
   const fixture = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
   t.after(() => fixture.close());
   const { project } = fixture;
@@ -161,17 +165,18 @@ test("a task start updates the project view atomically with its Ticket doc", asy
     if (ticket) observed.push(ticket.activeTasks);
   });
   t.after(stop);
-  await harness.commit(
-    (tx) =>
-      recordTaskTransition(tx, {
-        kind: "started",
-        at: Date.now(),
-        conversationId: workerConversationId(workerId),
-        taskId: BackgroundTaskId.from(1),
-        command: "echo ok",
-      }),
-    context,
-  );
+  const taskId = BackgroundTaskId.from(1);
+  const convId = workerConversationId(workerId);
+  await harness.commit(async (tx) => {
+    const board = await tx.doc(TasksBoardDoc, convId);
+    board.order.push(taskId);
+    await tx.doc(TaskRecordDoc, convId, taskId, {
+      id: taskId,
+      command: "echo ok",
+      status: "running",
+      startedAt: Date.now(),
+    });
+  }, context);
   assert.deepEqual(observed, [1]);
   assert.equal((await project.snapshot()).seq, before.seq + 1);
   await project.questions.create({ items: [{ question: "Continue?" }] });

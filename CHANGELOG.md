@@ -5,6 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- Worker replies, failures, and usage are reported through Pi submission settlement instead of a separate reply task and periodic failure scanning; edited file lists are saved with the reply instead of rescanning history on every read.
 - Workers belong to a per-Ticket background anchor task, and projects that only hold idle anchors, sleeping timers, or no unfinished work can unload and stay closed until needed instead of being reopened at every startup.
 - MCP settings connection status streams live updates over WebSocket instead of polling every 1.5 seconds while a server is connecting.
 - Listing and inspecting providers skips duplicate auth checks, and testing a draft provider connection reuses built-in auth definitions.
@@ -154,7 +155,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
-- Retried or replayed `worker start`/`worker send` tool calls no longer deliver duplicate instructions to a Worker, even beyond 200 earlier dispatches.
+- Closing a Worker runs its abort cleanup from the Router conversation with Pi's cross-background abort, so cleanup no longer interferes with itself and still finishes after an Engine restart; Worker pending questions read live tool state so closing or answering clears them immediately.
+- Messages steered into a busy Worker or delivered when a background task finishes are reported to the Router even when they start a separate turn, and retried or replayed `worker start`/`worker send` tool calls no longer deliver duplicate instructions to a Worker, even beyond 200 earlier dispatches.
 - Saving an empty provider API key no longer writes an empty credential, and saving unchanged model settings no longer rewrites the config file or reloads models.
 - `find` supports brace and character-class globs (such as `*.{ts,tsx}` and `[ab].ts`), keeps respecting `.gitignore`, and stops early once the limit is reached. `grep` with a `glob` filter also respects `.gitignore` again.
 - The file write guard now tracks `edit` changes, so editing a file and then writing it is no longer rejected as externally modified, and read versions survive an Engine restart within the same context.

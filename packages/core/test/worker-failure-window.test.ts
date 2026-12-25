@@ -117,12 +117,17 @@ test("unrecovered runFailure survives repeated task results and explicit send re
   assert.equal(after?.runFailure, undefined, "new run cleared runFailure via pi startRun");
 });
 
-test("RunScheduler reports a persisted LiveDoc.runFailure once and leaves it for pi", async (t) => {
+test("a failed Worker submission is reported once and leaves LiveDoc.runFailure for pi", async (t) => {
   let workerModelCalls = 0;
   const f = await openTestProject({
+    project: { settings: { retry: { enabled: false } } },
     responses: fauxResponses((ctx) => {
-      if (isWorkerCtx(ctx)) workerModelCalls++;
-      return reply("Initial calm reply.");
+      if (isWorkerCtx(ctx)) {
+        workerModelCalls++;
+        if (workerModelCalls === 1) return reply("Initial calm reply.");
+        return reply("", { stopReason: "error", errorMessage: "persisted synthetic failure" });
+      }
+      return reply("Noted.");
     }),
   });
   t.after(() => f.close());
@@ -130,21 +135,18 @@ test("RunScheduler reports a persisted LiveDoc.runFailure once and leaves it for
   const a = await startTicket(p, { title: "InjectFail", prompt: "Start fine." });
   await waitFor(() => isProjectQuiet(p), "initial reply");
   const convId = workerConversationId(a.workerId);
-  const callsBefore = workerModelCalls;
-  await p.harness.commit(async (tx) => {
-    const live = await tx.doc(LiveDoc, convId);
-    live.runFailure = {
-      taskId: 777777 as never,
-      inputs: [],
-      reason: "model_error",
-      detail: "persisted synthetic failure",
-    };
-  }, BACKGROUND_CONTEXT);
+  await routerSendTicket(
+    p,
+    a.id,
+    { kind: "send", workerId: a.workerId },
+    "Trigger synthetic failure",
+  );
   await waitFor(
     async () =>
       (await p.tickets.get(a.id)).workers[0]?.failure?.detail === "persisted synthetic failure",
     "scheduler settled failure",
   );
+  const callsBefore = workerModelCalls;
   await p.settled();
   await new Promise((r) => setTimeout(r, 150));
   const live = await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT);

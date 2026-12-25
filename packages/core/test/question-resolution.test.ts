@@ -51,7 +51,6 @@ async function addTicket(harness: Harness, id: TicketId) {
       anchorTaskId: 1 as TaskId,
       content: "# Ticket\n",
       workers: [],
-      failedTasks: 0,
       createdAt: 1,
       updatedAt: 1,
     };

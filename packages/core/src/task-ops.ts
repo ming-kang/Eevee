@@ -1,12 +1,14 @@
 import type { Context } from "@earendil-works/chord/context";
 import {
   type ConversationId,
+  type Cursor,
   type DocumentReader,
   type Harness,
   ROOT_CONVERSATION_ID,
   type Session,
 } from "@earendil-works/pi-durable";
 import {
+  BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
   getConversationTask,
   isTaskActiveStatus,
@@ -31,7 +33,6 @@ import type {
   TicketId,
   WorkerId,
 } from "@eevee/protocol";
-import { WorkQueueDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { listStoredTickets, readStoredTicket, readTicketsById } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
@@ -123,26 +124,43 @@ type ProjectTaskOwner = {
   workerId?: WorkerId;
 };
 
+type TaskCommitReader = DocumentReader & Pick<Harness, "commit">;
+
+async function activeShellConversations(
+  reader: TaskCommitReader,
+  context: Context,
+): Promise<ReadonlySet<ConversationId>> {
+  return reader.commit(async (tx) => {
+    const active = new Set<ConversationId>();
+    let cursor: Cursor | undefined;
+    do {
+      const page = await tx.scanTasks({ kind: BACKGROUND_SHELL_TASK_NAME }, 256, cursor);
+      for (const task of page.items)
+        if (task.state.status !== "terminal") active.add(task.conversationId);
+      cursor = page.next;
+    } while (cursor !== undefined);
+    return active;
+  }, context);
+}
+
 async function projectTaskOwners(
-  reader: DocumentReader,
+  reader: TaskCommitReader,
   context: Context,
   { ticketId, status }: ListProjectTasksQuery = {},
 ): Promise<ProjectTaskOwner[]> {
   const owners: ProjectTaskOwner[] =
     ticketId === undefined ? [{ conversationId: ROOT_CONVERSATION_ID }] : [];
-  const selected = ticketId
-    ? [ticketId]
-    : status === "active"
-      ? ((await reader.snapshot(WorkQueueDoc, context))?.taskTicketIds ?? [])
-      : undefined;
-  const tickets = selected
-    ? await readTicketsById(reader, selected, context)
+  const tickets = ticketId
+    ? await readTicketsById(reader, [ticketId], context)
     : await listStoredTickets(reader, context);
+  const activeConversations =
+    status === "active" ? await activeShellConversations(reader, context) : undefined;
   for (const ticket of tickets) {
     for (const worker of ticket.workers) {
-      if (status === "active" && !worker.activeTasks) continue;
+      const conversationId = workerConversationId(worker.id);
+      if (activeConversations && !activeConversations.has(conversationId)) continue;
       owners.push({
-        conversationId: workerConversationId(worker.id),
+        conversationId,
         ticketId: ticket.id,
         workerId: worker.id,
       });
@@ -152,7 +170,7 @@ async function projectTaskOwners(
 }
 
 export async function listProjectTasks(
-  reader: DocumentReader,
+  reader: TaskCommitReader,
   options: ListProjectTasksQuery | undefined,
   context: Context,
   taskManager?: TaskManager,

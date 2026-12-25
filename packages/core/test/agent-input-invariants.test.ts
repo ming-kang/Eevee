@@ -690,23 +690,15 @@ test("8. five-state worker activity and ProjectStateTracker LiveDoc updates with
   const baseWorker = { closedAt: undefined };
   const liveIdle = { run: undefined } as never;
   const liveRunning = { run: { taskId: 1, inputs: [], turns: 0 } } as never;
-  assert.equal(workerActivityFromState({ closedAt: 1 }, liveIdle, undefined, false), "closed");
+  assert.equal(workerActivityFromState({ closedAt: 1 }, liveIdle, false), "closed");
   const liveParked = {
     run: { taskId: 1, inputs: [], turns: 0 },
     tools: [{ callId: "ask", name: "ask_router", status: "sleeping", taskId: 1 }],
   } as never;
-  assert.equal(
-    workerActivityFromState(
-      baseWorker,
-      liveParked,
-      { question: { taskId: 1 as never, text: "q" } },
-      false,
-    ),
-    "waiting",
-  );
-  assert.equal(workerActivityFromState(baseWorker, liveRunning, undefined, true), "running");
-  assert.equal(workerActivityFromState(baseWorker, liveIdle, undefined, true), "queued");
-  assert.equal(workerActivityFromState(baseWorker, liveIdle, undefined, false), "idle");
+  assert.equal(workerActivityFromState(baseWorker, liveParked, false), "waiting");
+  assert.equal(workerActivityFromState(baseWorker, liveRunning, true), "running");
+  assert.equal(workerActivityFromState(baseWorker, liveIdle, true), "queued");
+  assert.equal(workerActivityFromState(baseWorker, liveIdle, false), "idle");
 
   const f = await openTestProject({
     config: { limits: { maxActiveWorkers: 1 } },

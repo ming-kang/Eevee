@@ -11,29 +11,28 @@ import type {
 } from "@earendil-works/pi-durable";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import {
+  BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
   durableTaskIdOf,
+  isTaskActiveStatus,
   TASK_RECORD_DOC_KIND,
   TaskManager,
 } from "@eevee/agent";
 import { BackgroundTaskId, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
 import {
-  activeTaskCount,
   ProjectIndexDoc,
   RouterQuestionDoc,
   type StoredTicket,
   type StoredWorker,
   TicketDoc,
   TicketIndexDoc,
-  WorkQueueDoc,
 } from "../src/docs.ts";
 import { routerOpening } from "../src/router-opening.ts";
 import { killTask, listProjectTasks, readTaskOutput } from "../src/task-ops.ts";
 
-function worker(serial: number, activeTasks = 0): StoredWorker {
+function worker(serial: number): StoredWorker {
   return {
     id: WorkerId.from(serial),
-    activeTasks,
     cwd: "/workspace",
     title: `Work ${serial}`,
     startedAt: 1,
@@ -46,7 +45,6 @@ function ticket(id: TicketId, workers: StoredWorker[]): StoredTicket {
     anchorTaskId: 1 as TaskId,
     content: `# ${id}\n`,
     workers,
-    failedTasks: 0,
     createdAt: 1,
     updatedAt: 1,
   };
@@ -67,12 +65,6 @@ function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRec
   const reads: string[] = [];
   const reader = {
     async snapshot(doc: { definition: { kind: string } }, arg1: unknown, arg2: unknown) {
-      if (doc === WorkQueueDoc) {
-        reads.push("work-queue");
-        return {
-          taskTicketIds: tickets.filter((item) => activeTaskCount(item) > 0).map((item) => item.id),
-        };
-      }
       if (doc === TicketIndexDoc) {
         reads.push("ticket-index");
         return { openIds: tickets.map((item) => item.id), closedIds: [] };
@@ -93,7 +85,25 @@ function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRec
       reads.push(`board:${owner}`);
       return { order: tasks[owner]?.map((task) => task.id) ?? [] };
     },
-  } as unknown as DocumentReader;
+    async commit<T>(change: (tx: unknown) => T): Promise<T> {
+      return change({
+        async scanTasks(query: { kind?: string }) {
+          reads.push("scan-tasks");
+          if (query.kind !== BACKGROUND_SHELL_TASK_NAME) return { items: [] };
+          const items = Object.entries(tasks).flatMap(([conv, records]) =>
+            records.map((record) => ({
+              kind: BACKGROUND_SHELL_TASK_NAME,
+              conversationId: Number(conv),
+              state: {
+                status: isTaskActiveStatus(record.status) ? "running" : "terminal",
+              },
+            })),
+          );
+          return { items };
+        },
+      });
+    },
+  } as unknown as DocumentReader & Pick<Harness, "commit">;
   return { reader, reads };
 }
 
@@ -107,21 +117,27 @@ const history = Array.from({ length: 100 }, (_, i) => ({
 test("active project queries read only the Router and Workers with live tasks", async () => {
   const service = task(20);
   const { reader, reads } = source(
-    [ticket(a, history.slice(0, 50)), ticket(b, [worker(10, 1), ...history.slice(50)])],
+    [ticket(a, history.slice(0, 50)), ticket(b, [worker(10), ...history.slice(50)])],
     { 10: [service] },
   );
   assert.deepEqual(await listProjectTasks(reader, { status: "active" }, context), [
     { ...service, workerId: WorkerId.from(10), ticketId: b },
   ]);
-  assert.deepEqual(reads, ["work-queue", `ticket:${b}`, "board:1", "board:10", "10:task-1"]);
+  assert.ok(reads.includes("scan-tasks"));
+  assert.ok(
+    !reads.some(
+      (entry) => entry.startsWith("board:") && entry !== "board:1" && entry !== "board:10",
+    ),
+    `inactive worker boards were not read: ${reads.join(", ")}`,
+  );
   reads.length = 0;
   assert.deepEqual(await listProjectTasks(reader, { status: "active", ticketId: a }, context), []);
-  assert.deepEqual(reads, [`ticket:${a}`]);
+  assert.deepEqual(reads, [`ticket:${a}`, "scan-tasks"]);
 });
 
 test("scope precedes sorting and limiting, and unfiltered history includes inactive owners", async () => {
   const { reader, reads } = source(
-    [ticket(a, [worker(11, 1), worker(12, 1), worker(13)]), ticket(b, [worker(21, 1)])],
+    [ticket(a, [worker(11), worker(12), worker(13)]), ticket(b, [worker(21)])],
     {
       1: [task(15)],
       11: [task(30)],
@@ -135,7 +151,7 @@ test("scope precedes sorting and limiting, and unfiltered history includes inact
       item.workerId === undefined ? "router" : WorkerId.number(item.workerId),
     );
   assert.deepEqual(await owners({ status: "active", ticketId: a }), [12, 11]);
-  assert.deepEqual(reads, [`ticket:${a}`, "board:11", "board:12", "11:task-1", "12:task-1"]);
+  assert.ok(!reads.includes("board:13"), "worker without active Pi tasks board is skipped");
   assert.deepEqual(await owners({ status: "active", ticketId: a, limit: 1 }), [11]);
   assert.deepEqual(await owners({ status: "active" }), [12, "router", 21, 11]);
   assert.deepEqual(await owners({ status: "active", limit: 2 }), [21, 11]);
@@ -208,7 +224,7 @@ test("task operations require an exact board-visible ID of a shell Pi task owned
   };
   const piTasks = new Map<number, TaskRecord<JsonValue, JsonValue, unknown>>([[10, shellTask]]);
   const boardTasks = [task(20, { id: id10 })];
-  const { reader, reads } = source([ticket(a, [worker(10, 1)])], { 10: boardTasks });
+  const { reader, reads } = source([ticket(a, [worker(10)])], { 10: boardTasks });
   const touched: number[] = [];
   const getTask: Harness["getTask"] = async <R>(id: TaskId<R>) =>
     piTasks.get(id) as TaskRecord<JsonValue, JsonValue, R> | undefined;

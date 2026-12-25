@@ -14,11 +14,12 @@ import {
   type LiveState,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
-import { TASK_RECORD_DOC_KIND } from "@eevee/agent";
+import { isTaskActiveStatus, listConversationTasks, TASK_RECORD_DOC_KIND } from "@eevee/agent";
 import {
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
   deepEqualJson,
+  FAILED_TASK_STATUSES,
   isClosedTicket,
   type ProjectId,
   type ProjectState,
@@ -41,11 +42,10 @@ import {
   TicketDoc,
   TicketIndexDoc,
   type TicketIndexState,
-  WorkerRunDoc,
-  type WorkerRunState,
   WorkerWakeQueueDoc,
 } from "./docs.ts";
 import { boardCounts, boardWindow, boundProjectView, loadProjectRows } from "./project-history.ts";
+import type { TaskCounts } from "./task-events.ts";
 import { listStoredTickets } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import {
@@ -83,22 +83,26 @@ export class ProjectStateTracker {
   #state: ProjectState;
   #window: ReturnType<typeof boardWindow>;
   readonly #tickets = new Map<TicketId, StoredTicket>();
-  readonly #workerRuns = new Map<ConversationId, WorkerRunState>();
   readonly #workerLive = new Map<ConversationId, LiveState>();
   readonly #inboxPending = new Set<ConversationId>();
   #waking = new Set<ConversationId>();
   #workers = new Map<ConversationId, { ticketId: TicketId; worker: StoredWorker }>();
   readonly #activities = new Map<ConversationId, TicketWorkerActivity>();
   readonly #taskStatuses = new Map<string, BackgroundTaskStatus>();
+  readonly #taskCounts = new Map<ConversationId, TaskCounts>();
 
   private constructor(
     harness: Harness,
     initial: ProjectState,
     rows: Awaited<ReturnType<typeof loadProjectRows>>,
     stored: readonly StoredTicket[],
-    runs: ReadonlyMap<ConversationId, WorkerRunState>,
     lives: ReadonlyMap<ConversationId, LiveState>,
     inboxes: ReadonlyMap<ConversationId, InboxState>,
+    initialTasks: readonly {
+      conversationId: ConversationId;
+      id: string;
+      status: BackgroundTaskStatus;
+    }[],
     waking: ReadonlySet<ConversationId>,
     options: TrackerOptions,
   ) {
@@ -106,8 +110,8 @@ export class ProjectStateTracker {
     this.#state = boundProjectView(initial, this.#window);
     this.#options = options;
     for (const ticket of stored) this.#tickets.set(ticket.id, ticket);
-    for (const [id, state] of runs) this.#workerRuns.set(id, state);
     for (const [id, live] of lives) this.#workerLive.set(id, live);
+    for (const task of initialTasks) this.#setTaskStatus(task.conversationId, task.id, task.status);
     for (const [id, inbox] of inboxes) if (inboxHasPendingInput(inbox)) this.#inboxPending.add(id);
     this.#waking = new Set(waking);
     this.#reindexWorkers();
@@ -125,22 +129,27 @@ export class ProjectStateTracker {
       loadProjectRows(harness, context),
       listStoredTickets(harness, context),
     ]);
-    const runs = new Map<ConversationId, WorkerRunState>();
     const lives = new Map<ConversationId, LiveState>();
     const inboxes = new Map<ConversationId, InboxState>();
+    const initialTasks: {
+      conversationId: ConversationId;
+      id: string;
+      status: BackgroundTaskStatus;
+    }[] = [];
     const wakeQueue = await harness.snapshot(WorkerWakeQueueDoc, context);
     await Promise.all(
       stored.flatMap((ticket) =>
         ticket.workers.map(async (worker) => {
           const id = workerConversationId(worker.id);
-          const [state, live, inbox] = await Promise.all([
-            harness.snapshot(WorkerRunDoc, id, context),
+          const [live, inbox, tasks] = await Promise.all([
             harness.snapshot(LiveDoc, id, context),
             harness.snapshot(InboxDoc, id, context),
+            listConversationTasks(harness, id, context),
           ]);
-          if (state) runs.set(id, state);
           if (live) lives.set(id, live);
           if (inbox) inboxes.set(id, inbox);
+          for (const task of tasks)
+            initialTasks.push({ conversationId: id, id: task.id, status: task.status });
         }),
       ),
     );
@@ -155,9 +164,9 @@ export class ProjectStateTracker {
       },
       rows,
       stored,
-      runs,
       lives,
       inboxes,
+      initialTasks,
       new Set(wakeQueue?.items.map((item) => item.conversationId) ?? []),
       options,
     );
@@ -212,7 +221,6 @@ export class ProjectStateTracker {
     const activity = workerActivityFromState(
       owner.worker,
       this.#workerLive.get(conversationId),
-      this.#workerRuns.get(conversationId),
       this.#hasPending(conversationId),
     );
     if (this.#activities.get(conversationId) === activity) return false;
@@ -224,13 +232,48 @@ export class ProjectStateTracker {
     return this.#inboxPending.has(conversationId) || this.#waking.has(conversationId);
   }
 
+  #setTaskStatus(
+    conversationId: ConversationId,
+    key: string,
+    status: BackgroundTaskStatus | undefined,
+  ): boolean {
+    const id = `${conversationId}/${key}`;
+    const previous = this.#taskStatuses.get(id);
+    if (previous === status) return false;
+    const counts = this.#taskCounts.get(conversationId) ?? {
+      activeTasks: 0,
+      failedTasks: 0,
+    };
+    if (previous !== undefined) {
+      if (isTaskActiveStatus(previous)) counts.activeTasks--;
+      if (FAILED_TASK_STATUSES.has(previous)) counts.failedTasks--;
+    }
+    if (status !== undefined) {
+      if (isTaskActiveStatus(status)) counts.activeTasks++;
+      if (FAILED_TASK_STATUSES.has(status)) counts.failedTasks++;
+      this.#taskStatuses.set(id, status);
+    } else {
+      this.#taskStatuses.delete(id);
+    }
+    this.#taskCounts.set(conversationId, counts);
+    return true;
+  }
+
   #summarize(stored: StoredTicket) {
     const activities = new Map<WorkerId, TicketWorkerActivity>();
+    let activeTasks = 0;
+    let failedTasks = 0;
     for (const worker of stored.workers) {
-      const activity = this.#activities.get(workerConversationId(worker.id));
+      const conversationId = workerConversationId(worker.id);
+      const activity = this.#activities.get(conversationId);
       if (activity) activities.set(worker.id, activity);
+      const counts = this.#taskCounts.get(conversationId);
+      if (counts) {
+        activeTasks += counts.activeTasks;
+        failedTasks += counts.failedTasks;
+      }
     }
-    return summarizeTicket(toTicket(stored, activities));
+    return summarizeTicket(toTicket(stored, activities, { activeTasks, failedTasks }));
   }
 
   #publish(publication: CommitPublication): void {
@@ -266,17 +309,17 @@ export class ProjectStateTracker {
           removedTicketIds.add(key);
           touchedTickets.delete(key);
           indexChanged = true;
-        } else if (kind === WorkerRunDoc.definition.kind && change.conversationId !== undefined) {
-          this.#workerRuns.delete(change.conversationId);
-          touchedWorkers.add(change.conversationId);
         } else if (kind === LiveDoc.definition.kind && change.conversationId !== undefined) {
           this.#workerLive.delete(change.conversationId);
           touchedWorkers.add(change.conversationId);
         } else if (kind === InboxDoc.definition.kind && change.conversationId !== undefined) {
           this.#inboxPending.delete(change.conversationId);
           touchedWorkers.add(change.conversationId);
-        } else if (kind === TASK_RECORD_DOC_KIND) {
-          this.#taskStatuses.delete(`${change.conversationId}/${key}`);
+        } else if (kind === TASK_RECORD_DOC_KIND && change.conversationId !== undefined) {
+          if (this.#setTaskStatus(change.conversationId, String(key), undefined)) {
+            const owner = this.#workers.get(change.conversationId);
+            if (owner) touchedTickets.add(owner.ticketId);
+          }
         }
         continue;
       }
@@ -292,9 +335,6 @@ export class ProjectStateTracker {
           touchedTickets.delete(key);
         }
         indexChanged = true;
-      } else if (kind === WorkerRunDoc.definition.kind && change.conversationId !== undefined) {
-        this.#workerRuns.set(change.conversationId, change.value as unknown as WorkerRunState);
-        touchedWorkers.add(change.conversationId);
       } else if (
         kind === LiveDoc.definition.kind &&
         change.conversationId !== undefined &&
@@ -308,10 +348,10 @@ export class ProjectStateTracker {
         change.conversationId !== ROOT_CONVERSATION_ID
       ) {
         const { status } = change.value as BackgroundTaskRecord;
-        const task = `${change.conversationId}/${key}`;
-        const owner = this.#workers.get(change.conversationId);
-        if (owner && this.#taskStatuses.get(task) !== status) touchedTickets.add(owner.ticketId);
-        this.#taskStatuses.set(task, status);
+        if (this.#setTaskStatus(change.conversationId, String(key), status)) {
+          const owner = this.#workers.get(change.conversationId);
+          if (owner) touchedTickets.add(owner.ticketId);
+        }
       } else if (kind === InboxDoc.definition.kind && change.conversationId !== undefined) {
         const inbox = change.value as InboxState;
         if (inboxHasPendingInput(inbox)) this.#inboxPending.add(change.conversationId);

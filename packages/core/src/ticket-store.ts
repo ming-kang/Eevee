@@ -7,14 +7,12 @@ import {
 } from "@earendil-works/pi-durable";
 import { TicketId, WorkerId } from "@eevee/protocol";
 import {
-  activeTaskCount,
   type StoredTicket,
   TicketDoc,
   TicketIndexDoc,
   type TicketIndexState,
   WorkerRunDoc,
   type WorkerRunState,
-  WorkQueueDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { workerConversationId } from "./ticket-workers.ts";
@@ -37,14 +35,6 @@ export async function setTicketClosed(
   remove(board.openIds, ticket.id);
   remove(board.closedIds, ticket.id);
   (closed ? board.closedIds : board.openIds).push(ticket.id);
-}
-
-export async function trackTicketTasks(tx: Tx, ticket: StoredTicket): Promise<void> {
-  const { taskTicketIds } = await tx.doc(WorkQueueDoc);
-  const active = activeTaskCount(ticket) > 0;
-  if (active === taskTicketIds.includes(ticket.id)) return;
-  if (active) taskTicketIds.push(ticket.id);
-  else remove(taskTicketIds, ticket.id);
 }
 
 export async function retireTicket(tx: Tx, ticket: StoredTicket): Promise<void> {

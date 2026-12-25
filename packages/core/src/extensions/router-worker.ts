@@ -11,7 +11,7 @@ import {
   WorkerId,
   WorkerTitleSchema,
 } from "@eevee/protocol";
-import { WorkerRunDoc, WorkerWakeQueueDoc } from "../docs.ts";
+import { WorkerWakeQueueDoc } from "../docs.ts";
 import { workerReplyLink, workerTextInTx } from "../router-tickets.ts";
 import { workerResultInTx } from "../ticket-results.ts";
 import { workerForId, workerInTx } from "../ticket-store.ts";
@@ -190,16 +190,14 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
               if (!current) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
               const { ticket, worker } = current;
               const conversationId = workerConversationId(worker.id);
-              const [live, state, queue, inbox] = await Promise.all([
+              const [live, queue, inbox] = await Promise.all([
                 tx.doc(LiveDoc, conversationId),
-                tx.doc(WorkerRunDoc, conversationId),
                 tx.doc(WorkerWakeQueueDoc),
                 tx.doc(InboxDoc, conversationId),
               ]);
               const activity = workerActivityFromState(
                 worker,
                 live,
-                state,
                 queue.items.some((item) => item.conversationId === conversationId) ||
                   inboxHasPendingInput(inbox),
               );
