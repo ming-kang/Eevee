@@ -17,7 +17,6 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import {
   API_PREFIX,
   ApiErrorSchema,
-  applyProjectChange,
   HealthResponseSchema,
   ListProjectsResponseSchema,
   type ProjectState,
@@ -354,8 +353,6 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState and the Rou
         })) {
           stateEvents.push(evt);
           if (evt.type === "snapshot") folded = evt.state;
-          else if (evt.type === "change" && folded !== undefined)
-            folded = applyProjectChange(folded, evt.change);
         }
       })();
       const convLoop = (async () => {
@@ -380,17 +377,13 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState and the Rou
           ) ?? false;
         return hasRouterFinal && hasIdleTicket;
       }, "live conversation and state updates");
-      const stateSeqs = stateEvents.flatMap((evt) =>
-        evt.type === "change" ? [evt.change.seq] : [],
-      );
-      assert.deepEqual(
-        stateSeqs,
-        [...stateSeqs].sort((a, b) => a - b),
-      );
+      assert.ok(stateEvents.every((evt) => evt.type === "snapshot" || evt.type === "removed"));
+      assert.ok(stateEvents.length > 1);
       const state = await client.getProjectState(projectId);
-      await waitFor(() => (folded?.seq ?? 0) >= state.seq, "event stream catches up");
-      assert.ok(folded !== undefined);
-      assert.deepEqual(folded.tickets, state.tickets);
+      await waitFor(
+        () => JSON.stringify(folded?.tickets) === JSON.stringify(state.tickets),
+        "event stream catches up",
+      );
       stateAbort.abort();
       convAbort.abort();
       await Promise.all([stateLoop, convLoop]);
@@ -1168,7 +1161,7 @@ test("RouteTrie enforces static-before-param precedence regardless of registrati
   assert.equal(trie.matchPath(["providers", "catalog", "unknown"]), undefined);
 });
 
-test("decodeCursor enforces strict Cursor shape and rejects invalid payloads", () => {
+test("decodeCursor enforces base64 JSON and scope while ignoring extra fields", () => {
   const scope = "project:worker";
   assert.deepEqual(decodeCursor(encodeCursor({ after: 42, order: "descending" }, scope), scope), {
     after: 42,
@@ -1177,37 +1170,47 @@ test("decodeCursor enforces strict Cursor shape and rejects invalid payloads", (
   assert.deepEqual(decodeCursor(encodeCursor({ after: 7 }, scope), scope), { after: 7 });
   const scoped = encodeCursor({ after: 9, order: "ascending" }, "project:worker");
   assert.throws(() => decodeCursor(scoped, "project:other"), /another conversation/);
-  const unscoped = Buffer.from(JSON.stringify({ after: 7 })).toString("base64url");
-  assert.throws(() => decodeCursor(unscoped, scope), /another conversation/);
-  const badPayloads: unknown[] = [
-    null,
-    [],
-    "cursor",
-    123,
-    {},
-    { order: "ascending" },
-    { after: -1, order: "ascending" },
-    { after: 1.5, order: "ascending" },
-    { after: 9007199254740992, order: "ascending" },
-    { after: "1", order: "ascending" },
-    { after: 1, order: "sideways" },
-    { after: 1, order: "ascending", extra: true },
-    { after: 1, scope: 1 },
+  const encodedCases = [
+    "",
+    "not!base64",
+    ...[null, [], "cursor", 123, { after: 7 }, { after: 7, scope: 1 }].map((payload) =>
+      Buffer.from(JSON.stringify(payload), "utf8").toString("base64url"),
+    ),
   ];
-  const encodedCases = badPayloads.map((payload) => {
-    const cursor =
-      payload && typeof payload === "object" && !Array.isArray(payload)
-        ? { scope, ...payload }
-        : payload;
-    return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
-  });
-  encodedCases.push("", "not!base64");
   for (const encoded of encodedCases) {
     assert.throws(
       () => decodeCursor(encoded, scope),
       (err: unknown) => err instanceof EngineError && err.status === 400,
     );
   }
+  const withExtra = Buffer.from(JSON.stringify({ after: 5, scope, extra: true }), "utf8").toString(
+    "base64url",
+  );
+  assert.deepEqual(decodeCursor(withExtra, scope), { after: 5 });
+});
+
+test("Pi storage rejects invalid cursor scan fields and order mismatches with 400", async () => {
+  await withTestEngine(async ({ client, dir }) => {
+    const project = await client.createProject({ workspaces: [dir] });
+    const scope = JSON.stringify([project.project.id, "router"]);
+    const rawCursor = (value: unknown) =>
+      Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+    const invalidCursors = [
+      {},
+      { after: 1.5 },
+      { after: 9007199254740992 },
+      { after: "1" },
+      { after: 1, order: "sideways" },
+    ].map((fields) => rawCursor({ ...fields, scope }));
+    for (const cursor of invalidCursors) {
+      await assert.rejects(client.listRouterEntries(project.project.id, { cursor }), apiError(400));
+    }
+    const descending = rawCursor({ after: 1, order: "descending", scope });
+    await assert.rejects(
+      client.listRouterEntries(project.project.id, { cursor: descending, order: "ascending" }),
+      apiError(400),
+    );
+  });
 });
 
 test("HTTP maps invalid project fields to 400 while surfacing genuine SQLite failures as 500", async () => {
