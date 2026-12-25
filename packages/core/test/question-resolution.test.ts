@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
-import { createRegistry, Harness } from "@earendil-works/pi-durable";
+import { createRegistry, Harness, type TaskId } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { parseNoticeData, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
 import { ProjectIndexDoc, readRouterQuestion, TicketDoc, TicketIndexDoc } from "../src/docs.ts";
@@ -48,6 +48,7 @@ async function addTicket(harness: Harness, id: TicketId) {
     const doc = await tx.doc(TicketDoc, id, null);
     doc.ticket ??= {
       id,
+      anchorTaskId: 1 as TaskId,
       content: "# Ticket\n",
       workers: [],
       failedTasks: 0,

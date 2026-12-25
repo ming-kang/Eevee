@@ -269,7 +269,7 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
           true,
         );
       },
-      { dir, dataDir: home, models },
+      { dir, dataDir: home, models, maxActiveWorkers: 0 },
     );
 
     let releaseRecovery = () => {};

@@ -9,7 +9,6 @@ import {
   NOTICE_ENTRY_KIND,
   TicketDoc,
   TicketIndexDoc,
-  WorkerBindingDoc,
   WorkerRunDoc,
   WorkerWakeQueueDoc,
   WorkQueueDoc,
@@ -129,8 +128,18 @@ test("only active Tickets survive in the work queue, with a durable owner per Wo
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.openIds, []);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.closedIds, [id]);
   assert.ok((await tickets.get(id)).closedAt !== undefined);
+  const conversationId = workerConversationId(workerId);
+  const owned = await harness.commit(async (tx) => {
+    const record = await tx.conversation(conversationId);
+    const page = record?.owner
+      ? await tx.scanConversations({ ownerTaskId: record.owner.taskId }, 50)
+      : { items: [] };
+    return { record, found: page.items.some((item) => item.id === conversationId) };
+  }, context);
+  assert.ok(owned.record?.owner);
+  assert.equal(owned.found, true);
   await tickets.delete(id);
-  assert.equal(await harness.snapshot(WorkerBindingDoc, workerId, context), undefined);
+  assert.equal(await ticketForConversation(harness, conversationId, context), undefined);
   assert.equal(await harness.snapshot(TicketDoc, id, context), undefined);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.closedIds, []);
 });

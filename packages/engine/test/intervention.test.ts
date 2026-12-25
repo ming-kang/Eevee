@@ -511,6 +511,9 @@ test("readTask supports head/tail/sinceBytes and killTask cancels an active task
           err instanceof EeveeApiError && err.status === 404 && err.error.code === "task_not_found",
       );
 
+      const beforeWorker = (await client.getTicket(projectId, owner.ticketId)).ticket.workers.find(
+        (item) => item.id === owner.workerId,
+      );
       const killed = await client.killTask(projectId, owner, taskId);
       assert.equal(killed.task.status, "cancelled");
       assert.equal(killed.task.cancelReason, "user");
@@ -521,9 +524,6 @@ test("readTask supports head/tail/sinceBytes and killTask cancels an active task
           err instanceof EeveeApiError &&
           err.status === 409 &&
           err.error.code === "task_not_running",
-      );
-      const beforeWorker = (await client.getTicket(projectId, owner.ticketId)).ticket.workers.find(
-        (item) => item.id === owner.workerId,
       );
       await waitFor(async () => {
         const { ticket } = await client.getTicket(projectId, owner.ticketId);

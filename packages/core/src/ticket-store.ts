@@ -12,10 +12,12 @@ import {
   TicketDoc,
   TicketIndexDoc,
   type TicketIndexState,
-  WorkerBindingDoc,
+  WorkerRunDoc,
+  type WorkerRunState,
   WorkQueueDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { workerConversationId } from "./ticket-workers.ts";
 
 export function touchTicket(ticket: StoredTicket, at = Date.now()): void {
   ticket.updatedAt = at;
@@ -49,9 +51,6 @@ export async function retireTicket(tx: Tx, ticket: StoredTicket): Promise<void> 
   const index = await tx.doc(TicketIndexDoc);
   remove(index.openIds, ticket.id);
   remove(index.closedIds, ticket.id);
-  for (const worker of ticket.workers) {
-    await tx.retireDoc(WorkerBindingDoc, worker.id);
-  }
   await tx.retireDoc(TicketDoc, ticket.id);
 }
 
@@ -118,23 +117,27 @@ function workerOwner(ticket: StoredTicket | undefined, workerId: WorkerId) {
 }
 
 export async function workerInTx(tx: Tx, workerId: WorkerId) {
-  if (!WorkerId.is(workerId)) return;
-  const { ticketId } = await tx.doc(WorkerBindingDoc, workerId, null);
-  if (!ticketId || !TicketId.is(ticketId)) {
-    await tx.retireDoc(WorkerBindingDoc, workerId);
-    return;
+  if (!WorkerId.is(workerId) || WorkerId.number(workerId) === ROOT_CONVERSATION_ID) return;
+  const conversationId = workerConversationId(workerId);
+  let state: WorkerRunState;
+  try {
+    state = await tx.doc(WorkerRunDoc, conversationId);
+  } catch (error) {
+    if (error instanceof Error && error.message === `Conversation ${conversationId} does not exist`)
+      return;
+    throw error;
   }
+  const ticketId = state.ticketId;
+  if (!ticketId || !TicketId.is(ticketId)) return;
   return workerOwner((await tx.doc(TicketDoc, ticketId, null)).ticket, workerId);
 }
 
 export async function workerForId(reader: DocumentReader, workerId: WorkerId, context: Context) {
-  if (!WorkerId.is(workerId)) return;
-  const binding = await reader.snapshot(WorkerBindingDoc, workerId, context);
-  if (!binding?.ticketId || !TicketId.is(binding.ticketId)) return;
-  return workerOwner(
-    (await reader.snapshot(TicketDoc, binding.ticketId, context))?.ticket,
-    workerId,
-  );
+  if (!WorkerId.is(workerId) || WorkerId.number(workerId) === ROOT_CONVERSATION_ID) return;
+  const state = await reader.snapshot(WorkerRunDoc, workerConversationId(workerId), context);
+  const ticketId = state?.ticketId;
+  if (!ticketId || !TicketId.is(ticketId)) return;
+  return workerOwner((await reader.snapshot(TicketDoc, ticketId, context))?.ticket, workerId);
 }
 
 export async function workerTicketId(

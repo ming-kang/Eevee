@@ -43,6 +43,7 @@ function worker(serial: number, activeTasks = 0): StoredWorker {
 function ticket(id: TicketId, workers: StoredWorker[]): StoredTicket {
   return {
     id,
+    anchorTaskId: 1 as TaskId,
     content: `# ${id}\n`,
     workers,
     failedTasks: 0,

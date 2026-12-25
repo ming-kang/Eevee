@@ -24,7 +24,6 @@ import {
   activeTaskCount,
   nextSerialCounter,
   type StoredTicket,
-  TicketDispatchesDoc,
   TicketDoc,
   TicketIndexDoc,
   WorkerRunDoc,
@@ -32,6 +31,7 @@ import {
 import { ProjectError } from "./errors.ts";
 import { recordUserTicketFactInTx } from "./notice.ts";
 import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
+import { TicketAnchorTask } from "./ticket-anchor.ts";
 import { closeTicketInTx, closeWorkerInTx, openTicketInTx } from "./ticket-closure.ts";
 import { editTicketInTx } from "./ticket-edits.ts";
 import {
@@ -104,8 +104,18 @@ async function createTicketInTx(
       `Ticket ${id} already exists; refusing to overwrite it.`,
     );
   }
+  const anchorTaskId = await tx.createTask(
+    TicketAnchorTask,
+    { ticketId: id },
+    {
+      ownership: { kind: "conversation" },
+      conversationId: ROOT_CONVERSATION_ID,
+      background: true,
+    },
+  );
   const ticket: StoredTicket = {
     id,
+    anchorTaskId,
     content: input.content,
     workers: [],
     ...(profile ? { profile } : {}),
@@ -277,7 +287,6 @@ export async function deleteTicket(
       body: `User deleted Ticket ${id}. Do not recreate it unless the user asks. Any earlier unhandled messages or questions for this Ticket are superseded by its deletion.`,
     });
     await retireTicket(tx, ticket);
-    await tx.retireDoc(TicketDispatchesDoc, id);
     return id;
   }, context);
 }

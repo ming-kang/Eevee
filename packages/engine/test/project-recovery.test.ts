@@ -65,8 +65,22 @@ test("cold projects remain lazy; initialized sessions cannot be recreated or exc
     {
       using project = await first.acquireProject(id);
       await project.handle.router.work.create({ content: "# Old\n" });
+      await project.handle.settled();
+      await waitFor(async () => {
+        if (await project.handle.needsRecovery()) return false;
+        const tasks = (await project.handle.harness.inspect(BACKGROUND_CONTEXT)).tasks;
+        return (
+          tasks.some((task) => task.record.kind === "eevee.ticket-anchor") &&
+          tasks.every((task) => task.state.kind !== "running" && task.state.kind !== "pending")
+        );
+      }, "anchor invocation settled before close");
     }
-    (await first.acquireProject(other)).release();
+    {
+      const otherLease = await first.acquireProject(other);
+      await otherLease.handle.settled();
+      await waitFor(async () => !(await otherLease.handle.needsRecovery()), "other clean");
+      otherLease.release();
+    }
     await first.close();
     await rm(path);
     let opens = 0;
@@ -247,6 +261,58 @@ test("startup recovers a queued Worker after an abrupt process exit", async () =
       }, "recovered Worker finished");
     } finally {
       await recovered.foreground.close();
+    }
+  });
+});
+
+test("startup leaves projects with only resident sleeping anchors closed until demand", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
+
+    const first = await startHomeEngine(home, { maxActiveWorkers: 1 });
+    await first.foreground.recovery;
+    const id = (await first.engine.projects.create({ workspaces: [ws], title: "Anchored" })).id;
+    {
+      using work = await createRouterWork(first.engine, id);
+      const ticket = await work.create({ content: "# Anchor only\n" });
+      await work.send(ticket.id, { kind: "start", title: "Worker" }, "say hi once");
+      await waitFor(
+        async () =>
+          (await work.handle.tickets.get(ticket.id)).workers.some(
+            (worker) => worker.reply !== undefined,
+          ),
+        "Worker reply before close",
+      );
+      await work.handle.settled();
+      await waitFor(
+        async () => !(await work.handle.needsRecovery()) && (await work.handle.canEvict()),
+        "no recovery work with only sleeping anchor",
+      );
+    }
+    await first.foreground.close();
+
+    const second = await startHomeEngine(home, { maxActiveWorkers: 1 });
+    try {
+      await second.foreground.recovery;
+      assert.deepEqual(second.openedIds, []);
+      assert.equal(second.engine.isProjectOpen(id), false);
+
+      const lease = await second.engine.acquireProject(id);
+      try {
+        await lease.handle.settled();
+        const tasks = (await lease.handle.harness.inspect(BACKGROUND_CONTEXT)).tasks;
+        const anchor = tasks.find((task) => task.record.kind === "eevee.ticket-anchor");
+        assert.ok(anchor);
+        assert.equal(anchor.state.kind, "sleeping");
+        assert.equal(anchor.state.until, undefined);
+        assert.equal(lease.handle.harness.wake().active, false);
+      } finally {
+        lease.release();
+      }
+    } finally {
+      await second.foreground.close();
     }
   });
 });

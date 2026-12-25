@@ -26,7 +26,7 @@ import {
   type WorkerTarget,
 } from "@eevee/protocol";
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
-import { RouterSubmissionsDoc, type StoredWorker, WorkerWakeQueueDoc } from "./docs.ts";
+import { RouterSubmissionsDoc, WorkerWakeQueueDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { syncEvents } from "./history/projection.ts";
 import type { RouterHistoryAccess, RouterHistoryIndex } from "./history/records.ts";
@@ -59,7 +59,7 @@ import {
   openTicket,
 } from "./ticket-ops.ts";
 import { readStoredTicket, ticketForConversation } from "./ticket-store.ts";
-import { requireWorker, verifyWorkerBindings, workerConversationId } from "./ticket-workers.ts";
+import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { projectUsage, ticketUsage } from "./usage.ts";
 import { createWorkerCleanupTask, type WorkerCleanupTask } from "./worker-cleanup.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
@@ -205,7 +205,6 @@ export class ProjectRuntime {
       this.#harness = harness;
       await verifyProjectSession(harness, this.projectId, session);
       await this.#deps.onSessionVerified?.();
-      const openingWorkers = await verifyWorkerBindings(harness, BACKGROUND_CONTEXT);
       this.#operations = observeProjectOperations(harness);
       this.tasks.setTransitionHook(recordTaskTransition);
       this.tasks.setCompletionHook(deliverTaskCompletionInTx);
@@ -216,7 +215,7 @@ export class ProjectRuntime {
 
       const generation = this.#desiredGeneration;
       const config = this.#config();
-      const root = await this.#reconcileRoles(config, openingWorkers);
+      const root = await this.#reconcileRoles(config);
       this.#root = root;
 
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
@@ -286,19 +285,19 @@ export class ProjectRuntime {
     const harness = this.#harness;
     if (!harness) return false;
     const context = BACKGROUND_CONTEXT;
-    const wake = harness.wake();
-    if (wake.active || wake.at !== undefined) return true;
+    if (harness.wake().active) return true;
     if (this.tasks.hasPendingWork()) return true;
-    if (this.#events?.active || this.#files?.active) return true;
+    if (this.#events?.active || this.#files?.active || this.busy) return true;
     const [queue, inspection] = await Promise.all([
       harness.snapshot(WorkerWakeQueueDoc, context),
       harness.inspect(context),
     ]);
     return (
       (queue?.items.length ?? 0) > 0 ||
-      (this.#scheduler?.active ?? false) ||
-      inspection.tasks.length > 0 ||
-      inspection.submissions.length > 0
+      inspection.submissions.length > 0 ||
+      inspection.tasks.some(
+        (task) => task.state.kind === "running" || task.state.kind === "pending",
+      )
     );
   }
 
@@ -402,6 +401,9 @@ export class ProjectRuntime {
     const conversation = await harness.conversation(workerConversationId(worker.id), context);
     if (!conversation)
       throw new ProjectError("ticket_not_found", `Worker ${workerId} is unavailable.`);
+    const record = await harness.commit((tx) => tx.conversation(conversation.id), context);
+    if (record?.owner?.taskId !== ticket.anchorTaskId)
+      throw new ProjectError("ticket_not_found", `Worker ${workerId} is unavailable.`);
     return conversation;
   }
 
@@ -455,7 +457,7 @@ export class ProjectRuntime {
     }
   }
 
-  #reconcileRoles(config: ProjectConfig, openingWorkers?: readonly StoredWorker[]) {
+  #reconcileRoles(config: ProjectConfig) {
     return reconcileRoles(
       this.#requireHarness(),
       {
@@ -468,7 +470,6 @@ export class ProjectRuntime {
       },
       this.#livingContext,
       this.#root,
-      openingWorkers,
     );
   }
 

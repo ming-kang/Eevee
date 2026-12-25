@@ -10,7 +10,6 @@ import {
 } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
 import { effectiveContextTokens } from "@eevee/protocol";
-import type { StoredWorker } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { type RoleSelection, roleTools } from "./roles.ts";
@@ -82,7 +81,6 @@ export async function reconcileRoles(
   target: RoleConfig & RoleSelection,
   context: Context,
   root?: Conversation,
-  openingWorkers?: readonly StoredWorker[],
 ): Promise<Conversation> {
   const { config, models, settingsCompaction } = target;
   const model = config.modelSlots?.router;
@@ -112,11 +110,9 @@ export async function reconcileRoles(
       },
     }));
   await configureConversation(harness, conversation, context, router, settings);
-  const workers =
-    openingWorkers ??
-    (await listStoredTickets(harness, context)).flatMap((ticket) =>
-      ticket.workers.filter((w) => w.closedAt === undefined),
-    );
+  const workers = (await listStoredTickets(harness, context)).flatMap((ticket) =>
+    ticket.workers.filter((w) => w.closedAt === undefined),
+  );
   if (workers.length) {
     const tools = roleTools("worker", target);
     for (const worker of workers) {

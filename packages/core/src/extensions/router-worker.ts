@@ -123,6 +123,10 @@ const workerResult = obj({
   ),
 });
 
+const DISPATCH_MEMO = "eevee.worker-dispatch";
+
+type DispatchMemo = { workerId: WorkerId; ticketId: TicketId };
+
 function describeWorkerParameterError(args: Record<string, unknown>): string {
   switch (args.action) {
     case "start":
@@ -155,6 +159,13 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
           if (!parsed.ok) return toolErrorResult(describeWorkerParameterError(args));
           const input = parsed.value;
           if (input.action === "start") {
+            const remembered = await api.memo<DispatchMemo>(DISPATCH_MEMO, context);
+            if (remembered) {
+              return toolResult(
+                `Started Worker ${remembered.workerId} on ${remembered.ticketId}. Its reply arrives as a notice; don't poll.`,
+                remembered,
+              );
+            }
             const { action, ticketId, prompt, ...worker } = input;
             const sent = await deps.send(
               ticketId,
@@ -163,9 +174,14 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
               api.taskId,
               context,
             );
-            return toolResult(
-              `Started Worker ${sent.workerId} on ${sent.ticket.id}. Its reply arrives as a notice; don't poll.`,
+            const saved = await api.memo<DispatchMemo>(
+              DISPATCH_MEMO,
               { workerId: sent.workerId, ticketId: sent.ticket.id },
+              context,
+            );
+            return toolResult(
+              `Started Worker ${saved.workerId} on ${saved.ticketId}. Its reply arrives as a notice; don't poll.`,
+              saved,
             );
           }
           if (input.action === "read") {
@@ -253,6 +269,13 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
           }
           const owner = await workerForId(api, input.workerId, context);
           if (!owner) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
+          const remembered = await api.memo<DispatchMemo>(DISPATCH_MEMO, context);
+          if (remembered) {
+            return toolResult(
+              `Sent to Worker ${remembered.workerId} on ${remembered.ticketId}.`,
+              remembered,
+            );
+          }
           const sent = await deps.send(
             owner.ticket.id,
             { kind: "send", workerId: input.workerId },
@@ -260,10 +283,12 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
             api.taskId,
             context,
           );
-          return toolResult(`Sent to Worker ${sent.workerId} on ${sent.ticket.id}.`, {
-            workerId: sent.workerId,
-            ticketId: sent.ticket.id,
-          });
+          const saved = await api.memo<DispatchMemo>(
+            DISPATCH_MEMO,
+            { workerId: sent.workerId, ticketId: sent.ticket.id },
+            context,
+          );
+          return toolResult(`Sent to Worker ${saved.workerId} on ${saved.ticketId}.`, saved);
         } catch (error) {
           return projectToolError(error, api, context);
         }

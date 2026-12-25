@@ -70,6 +70,7 @@ export type StoredWorker = {
 
 export type StoredTicket = {
   id: TicketId;
+  anchorTaskId: TaskId;
   content: string;
   closedAt?: number;
   profile?: string;
@@ -151,25 +152,6 @@ export const WorkQueueDoc = defineDoc<{ taskTicketIds: TicketId[] }>({
   checkpointWhen: () => true,
 });
 
-export const WorkerBindingDoc = defineDocFamily<{ ticketId?: TicketId }, null>({
-  kind: "eevee.worker-binding",
-  version: 1,
-  scope: "session",
-  family: true,
-  initial: () => ({}),
-  checkpointWhen: () => true,
-});
-
-type TicketDispatch = { taskId: number; workerId: WorkerId };
-export const TicketDispatchesDoc = defineDocFamily<{ recent: TicketDispatch[] }, null>({
-  kind: "eevee.ticket-dispatches",
-  version: 1,
-  scope: "session",
-  family: true,
-  initial: () => ({ recent: [] }),
-  checkpointWhen: () => true,
-});
-
 export type WorkerWakeCandidate = {
   conversationId: ConversationId;
   requestId: string;
@@ -188,6 +170,7 @@ export const WorkerWakeQueueDoc = defineDoc<{ items: WorkerWakeCandidate[] }>({
 });
 
 export type WorkerRunState = {
+  ticketId?: TicketId;
   question?: { taskId: TaskId; text: string };
   assignmentEntryId?: EntryId;
   reportedFailureTaskId?: TaskId;

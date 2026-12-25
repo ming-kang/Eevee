@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { formatEeveeRef, parseEeveeRef, WorkerId } from "@eevee/protocol";
-import { WorkerBindingDoc } from "../src/docs.ts";
+import { workerForId } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -74,10 +74,7 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
   assert.ok((await project.tickets.get(b.id)).closedAt !== undefined);
   await project.tickets.delete(b.id);
   await assert.rejects(project.tickets.workerTicket(b.workerId), { code: "ticket_not_found" });
-  assert.equal(
-    await project.harness.snapshot(WorkerBindingDoc, b.workerId, BACKGROUND_CONTEXT),
-    undefined,
-  );
+  assert.equal(await workerForId(project.harness, b.workerId, BACKGROUND_CONTEXT), undefined);
   assert.equal(await project.tickets.workerTicket(a.workerId), a.id);
 });
 
