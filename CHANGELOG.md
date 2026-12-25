@@ -5,6 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- MCP settings connection status streams live updates over WebSocket instead of polling every 1.5 seconds while a server is connecting.
 - Listing and inspecting providers skips duplicate auth checks, and testing a draft provider connection reuses built-in auth definitions.
 - Skill and context file discovery is cached briefly across tool rounds in a turn instead of rescanning workspace directories on every tool call.
 - **Breaking:** Project event streams now send full `ProjectState` snapshots with the `snapshot` event (`{ state }`) and a `removed` event before closing when a project is deleted, instead of `change` patches with `seq`/`previousSeq`. `ProjectChange` and `applyProjectChange` are removed from `@eevee/protocol`.

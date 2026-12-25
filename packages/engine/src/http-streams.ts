@@ -1,7 +1,7 @@
 import type { ConversationWatch, ConversationWindow } from "@earendil-works/pi-durable";
 import type { ProjectHandle } from "@eevee/core";
 import type { LiveFrame, ProjectId, ProjectState } from "@eevee/protocol";
-import type { Engine, LoginFrame } from "./engine.ts";
+import type { Engine, LoginFrame, ScopedMcpHandle } from "./engine.ts";
 import { EngineError } from "./engine-error.ts";
 import {
   parseStreamTaskQuery,
@@ -171,6 +171,42 @@ export function createStreamRoutes(engine: Engine): readonly StreamRoute[] {
     void watch.closed.then((watchEnd) => stream.finish(conversationEndFrame(watchEnd)));
   }
 
+  function openMcpState(
+    stream: LiveStream,
+    mcp: Pick<ScopedMcpHandle, "getState" | "subscribe">,
+  ): void {
+    stream.shutdownFrame = { event: "end", data: { reason: "closed" } };
+    let dirty = true;
+    let running = false;
+    const pump = async () => {
+      if (running) return;
+      running = true;
+      try {
+        while (dirty && !stream.ended) {
+          dirty = false;
+          await stream.sendAndDrain("state", mcp.getState());
+        }
+      } catch {
+        void stream.finish();
+      } finally {
+        running = false;
+      }
+    };
+    const unsubscribe = mcp.subscribe(() => {
+      dirty = true;
+      void pump();
+    });
+    stream.defer(unsubscribe);
+    void pump();
+  }
+
+  const mcpStateRoutes = (["/mcp", "/projects/:projectId/mcp"] as const).map((prefix) =>
+    streamRoute(`${prefix}/state/stream`, ({ stream, params }) => {
+      const mcp = "projectId" in params ? engine.mcp(params.projectId) : engine.mcp();
+      openMcpState(stream, mcp);
+    }),
+  );
+
   const loginRoutes = [
     streamRoute("/providers/:providerId/auth/login/:sessionId/stream", ({ stream, params }) =>
       openLogin(stream, (onFrame) =>
@@ -220,6 +256,7 @@ export function createStreamRoutes(engine: Engine): readonly StreamRoute[] {
   );
 
   return [
+    ...mcpStateRoutes,
     ...loginRoutes,
     ...taskRoutes,
     streamRoute("/projects/summary/stream", ({ stream }) => openSummaries(stream)),

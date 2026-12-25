@@ -61,6 +61,7 @@ export type ScopedMcpHandle<
   TUpsertInput extends UpsertMcpServerRequest = UpsertMcpServerRequest,
 > = {
   getState(): TState;
+  subscribe(listener: () => void): () => void;
   putConfig(input: TPutInput): Promise<TState>;
   upsertServer(serverName: string, input: TUpsertInput): Promise<TState>;
   deleteServer(serverName: string): Promise<TState>;
@@ -344,6 +345,7 @@ function mutateProjectMcpServers(
 
 type ScopedMcpCommon = Pick<
   ScopedMcpHandle,
+  | "subscribe"
   | "reconnect"
   | "getLogs"
   | "startLogin"
@@ -374,6 +376,10 @@ function buildScopeCommon(deps: EngineMcpDeps, scope: McpScope): ScopedMcpCommon
     return { spec, entry };
   };
   return {
+    subscribe: guardSync(
+      assertOpen,
+      (listener) => readMcpScope(deps, scope).view?.subscribe(listener) ?? (() => {}),
+    ),
     reconnect: guardAsync(assertOpen, (input = {}) => reconnectScope(deps, scope, input)),
     getLogs: guardSync(assertOpen, (serverName) => getScopeLogs(deps, scope, serverName)),
     startLogin: guardAsync(assertOpen, (serverName) =>

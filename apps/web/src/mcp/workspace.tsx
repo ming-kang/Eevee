@@ -1,32 +1,28 @@
 import type { McpStateResponse } from "@eevee/protocol";
 import { Plus } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
-import { useQuery } from "../api.ts";
+import { useCallback, useState } from "react";
+import { useQuery, useStream } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { ErrorLine } from "../ui.tsx";
 import { leaveForms } from "../unsaved-forms.tsx";
 import { globalMcp, MCP_STATUS_LABELS, needsAttention } from "./client.ts";
 import { McpConnection, McpImport } from "./connection.tsx";
 import { McpServerPane } from "./server.tsx";
-
-const CONNECTING_REFRESH_MS = 1500;
+import { selectMcpState } from "./state-stream-core.ts";
 
 export function McpTab() {
   const { t } = useI18n();
   const [revision, setRevision] = useState(0);
   const { data, error } = useQuery(globalMcp.getState, revision);
-  const [latest, setLatest] = useState<McpStateResponse>();
-  useEffect(() => {
-    if (data) setLatest(data);
-  }, [data]);
-  const state = data ?? latest;
+  const [pushed, setPushed] = useState<McpStateResponse>();
+  const connect = useCallback((signal: AbortSignal) => globalMcp.streamState({ signal }), []);
+  const receive = useCallback((next: McpStateResponse) => {
+    setPushed(next);
+    return undefined;
+  }, []);
+  const streamError = useStream(connect, receive);
+  const state = selectMcpState(data, pushed);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
-  const connecting = state?.status.some(({ status }) => status === "connecting");
-  useEffect(() => {
-    if (!connecting) return;
-    const timer = setInterval(refresh, CONNECTING_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [connecting, refresh]);
   const [selection, setSelection] = useState<string | null>();
   const [mode, setMode] = useState<"form" | "json">("form");
   const names = state
@@ -83,7 +79,7 @@ export function McpTab() {
         </div>
       </aside>
       <div className="settings-split-detail scroll">
-        <ErrorLine message={error} />
+        <ErrorLine message={error ?? streamError} />
         {state &&
           (selected === undefined ? (
             <>
