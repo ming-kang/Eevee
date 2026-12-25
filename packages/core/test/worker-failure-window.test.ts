@@ -25,7 +25,7 @@ import {
 import { TicketDoc, WorkerRunDoc } from "../src/docs.ts";
 import { RunScheduler } from "../src/run-scheduler.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
-import { recordTicketRevision } from "../src/ticket-store.ts";
+import { syncWorkQueue } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -132,9 +132,7 @@ test("natural task result during unsettled runFailure only writes model-visible 
   const ticket = await p.tickets.get(a.id);
   assert.equal(ticket.workers[0]?.closedAt, undefined);
   assert.equal(ticket.activeTasks, 0);
-  const { events } = await p.tickets.events(a.id);
-  const failedEnds = events.filter((e) => e.type === "run.ended" && e.data.outcome === "failed");
-  assert.equal(failedEnds.length, 1, "one failure run.ended event");
+  assert.equal(typeof ticket.workers[0]?.failure?.reason, "string");
 
   const { items: rootItems } = await p.root.entries(
     { order: "ascending" },
@@ -242,21 +240,9 @@ test("explicit sendTicket retry during unsettled runFailure runs only after fail
     );
     await waitFor(() => isProjectQuiet(p), "quiet after explicit retry");
 
-    const { events } = await p.tickets.events(a.id);
-    const failedEndIdx = events.findIndex(
-      (e) => e.type === "run.ended" && e.data.outcome === "failed",
-    );
-    const startedIdx = events.findIndex((e, idx) => idx > failedEndIdx && e.type === "run.started");
-    const repliedEndIdx = events.findIndex(
-      (e, idx) => idx > failedEndIdx && e.type === "run.ended" && e.data.outcome === "replied",
-    );
-    assert.ok(failedEndIdx >= 0, "failure run.ended recorded");
-    assert.ok(startedIdx > failedEndIdx, "retry run started only after failure run.ended");
-    assert.ok(repliedEndIdx > startedIdx, "retry replied after starting");
-    assert.equal(
-      events.filter((e) => e.type === "run.ended" && e.data.outcome === "failed").length,
-      1,
-    );
+    const recovered = (await p.tickets.get(a.id)).workers.find((w) => w.id === a.workerId);
+    assert.equal(recovered?.failure, undefined);
+    assert.ok(recovered?.reply?.entryId !== undefined);
     assert.equal(staleQueueRuns, 0, "pre-failure stale queue item was not started");
     const { items: workerEntries } = await p.tickets.entries(
       a.id,
@@ -328,7 +314,6 @@ test("#admitQueued both transactions reject when runFailure is present, includin
         failedTasks: 0,
         createdAt: 1,
         updatedAt: 1,
-        revision: 1,
       };
       const state = await tx.doc(WorkerRunDoc, conversationId);
       state.queue = { seq: 1, inputs: [{ text: "queued explicit input" }] };
@@ -336,7 +321,7 @@ test("#admitQueued both transactions reject when runFailure is present, includin
       if (today === undefined) delete state.today;
       else state.today = today;
       const ticket = doc.ticket;
-      await recordTicketRevision(tx, ticket, []);
+      await syncWorkQueue(tx, ticket);
     }, BACKGROUND_CONTEXT);
 
   await setupState();
@@ -426,7 +411,11 @@ test("#admitQueued both transactions reject when runFailure is present, includin
 
   assert.equal(injected, true, "runFailure injected between tx 1 and tx 2 before tx 2 ran");
   assert.equal(tx2Ran, true, "tx 2 actually executed");
-  assert.equal(tx2Result, false, "tx 2 returned false on seeing runFailure");
+  assert.deepEqual(
+    tx2Result,
+    { admitted: false, startedNow: false },
+    "tx 2 refused admission on seeing runFailure",
+  );
   const afterRace = await harness.snapshot(WorkerRunDoc, conversationId, BACKGROUND_CONTEXT);
   assert.ok(
     afterRace?.today !== undefined,

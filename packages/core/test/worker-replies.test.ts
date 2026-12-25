@@ -7,7 +7,6 @@ import {
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import type { Ticket, WorkerId } from "@eevee/protocol";
-import { SPEC_CHANGED_NOTE } from "@eevee/protocol";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -280,14 +279,14 @@ test("a normal reply with a running background task settles immediately and keep
   }
 });
 
-test("updated Ticket brief is reviewed on send and editedPaths keep successful writes only, not failed edits", async () => {
+test("Worker reads updated Ticket after explicit send and editedPaths keep successful writes only, not failed edits", async () => {
   let reread = "";
   let ticketRef = "";
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const m = lastNonSystem(ctx);
       const text = m ? messageText(m) : "";
-      if (text.includes(SPEC_CHANGED_NOTE) && m?.role === "user") {
+      if (text === "[Router]\nProceed after edit." && m?.role === "user") {
         return reply([call("read", { path: ticketRef })], { stopReason: "toolUse" });
       }
       if (m?.role === "toolResult" && m.toolName === "read") {

@@ -81,7 +81,6 @@ export type StoredTicket = {
   failedTasks: number;
   createdAt: number;
   updatedAt: number;
-  revision: number;
 };
 
 export function lastSerialCounter(value: unknown, label: string): number {
@@ -181,7 +180,6 @@ export type WorkerRunState = {
   resumeTaskId?: TaskId;
   today?: string;
   reportedAnswerEntryId?: EntryId;
-  pendingTicketChange?: true;
   stopping?: true;
   editedPaths?: string[];
   runStartedAt?: number;

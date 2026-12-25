@@ -14,6 +14,7 @@ import {
   isClosedTicket,
   ProjectActivitySummarySchema,
   type ProjectChange,
+  ProjectChangeSchema,
   ProjectId,
   type ProjectState,
   ProjectStateSchema,
@@ -22,13 +23,11 @@ import {
   replySummary,
   routerInputText,
   SendTicketResponseSchema,
-  SPEC_CHANGED_NOTE,
   searchTicketRows,
   splitAnnotations,
   stripRouterInputFraming,
   summarizeTicket,
   type Ticket,
-  TicketEventSchema,
   TicketId,
   TicketMatchSchema,
   TicketMentionsResponseSchema,
@@ -138,7 +137,7 @@ test("Worker targets drop history and Worker records use activity, closedAt and 
   ok(TicketMentionsResponseSchema, { mentions: [], more: false });
 });
 
-test("TicketSummary and TicketEvent schemas match the pinned v2 union and fields", () => {
+test("TicketSummary and TicketMatch schemas keep their pinned fields", () => {
   const summary = {
     id: ticketId,
     title: "Overlap",
@@ -157,42 +156,6 @@ test("TicketSummary and TicketEvent schemas match the pinned v2 union and fields
   bad(TicketSummarySchema, { ...summary, specVersion: 1 });
   bad(TicketSummarySchema, { ...summary, todos: [] });
   bad(TicketSummarySchema, { ...summary, todoProgress: { total: -1, completed: 0 } });
-
-  const base = { seq: 1, at: 2 };
-  const events = [
-    { ...base, type: "ticket.created", data: {} },
-    { ...base, type: "ticket.edited", data: {} },
-    { ...base, type: "ticket.closed", data: { by: "user" } },
-    { ...base, type: "ticket.opened", data: { by: "router" } },
-    { ...base, workerId: "w-3", type: "run.assigned", data: { title: "Input" } },
-    { ...base, workerId: "w-3", type: "run.queued", data: { position: 1 } },
-    { ...base, workerId: "w-3", type: "run.started", data: {} },
-    { ...base, workerId: "w-3", type: "run.steered", data: { preview: "focus" } },
-    { ...base, workerId: "w-3", type: "run.waiting", data: {} },
-    { ...base, workerId: "w-3", type: "run.ended", data: { outcome: "replied", entryId: 4 } },
-    { ...base, workerId: "w-3", type: "worker.closed", data: { by: "router" } },
-    { ...base, type: "task.started", data: { taskId: "task-1", command: "npm test" } },
-    { ...base, type: "task.ended", data: { taskId: "task-1", status: "completed", exitCode: 0 } },
-    { ...base, type: "question.created", data: {} },
-    { ...base, type: "question.resolved", data: { how: "answered" } },
-  ];
-  for (const event of events) ok(TicketEventSchema, event);
-
-  for (const type of [
-    "ticket.status",
-    "progress.set",
-    "todo.checked",
-    "report.described",
-    "run.stopping",
-  ]) {
-    bad(TicketEventSchema, { ...base, type, data: {} });
-  }
-  bad(TicketEventSchema, {
-    ...base,
-    type: "run.ended",
-    data: { outcome: "stopped", blocked: true },
-  });
-  bad(TicketEventSchema, { ...base, type: "ticket.closed", data: { by: "system" } });
 
   ok(TicketMatchSchema, { ticketId, where: "content", text: "Overlap" });
   ok(TicketMatchSchema, { ticketId, where: "question", text: "Proceed?" });
@@ -414,9 +377,10 @@ test("commit patches replace authoritative summaries and project counts", () => 
     tickets: [row],
     removedTicketIds: [],
     questions: [],
-    timelines: [row.id],
     routerTasks: false,
   };
+  ok(ProjectChangeSchema, change);
+  bad(ProjectChangeSchema, { ...change, timelines: [row.id] });
   const next = applyProjectChange(emptyState, change);
   assert.deepEqual(next.tickets, [row]);
   assert.equal(next.counts.totalTickets, 1);
@@ -447,10 +411,13 @@ test("annotations and router framing drop specVersion and independent-check mark
   ]);
 
   const brief = '<ticket title="Overlap">\nMarkdown body\n</ticket>\n\n';
-  const input = `${ROUTER_MESSAGE_PREFIX}${SPEC_CHANGED_NOTE}\n\n${brief}${ASSIGNMENT_HEADING}Check links.`;
+  const input = `${ROUTER_MESSAGE_PREFIX}${brief}${ASSIGNMENT_HEADING}Check links.`;
   assert.equal(stripRouterInputFraming(input), `${brief}Check links.`);
   assert.equal(routerInputText(input), "Check links.");
-  assert.ok(!SPEC_CHANGED_NOTE.includes("ticket read"));
+  assert.equal(
+    stripRouterInputFraming("[Ticket updated] legacy\n\nBody"),
+    "[Ticket updated] legacy\n\nBody",
+  );
 });
 
 test("ticket HTTP client uses pinned routes and bodies without legacy methods", async () => {
@@ -479,10 +446,9 @@ test("ticket HTTP client uses pinned routes and bodies without legacy methods", 
       if (urlQueryOnly(String(input)))
         return Response.json({ tickets: [], matches: [], more: false });
       const isCloseRoute = String(input).endsWith("/close");
-      if (
-        (isCloseRoute && String(input).includes("/workers/")) ||
-        String(input).endsWith("/close-cascade")
-      )
+      if (String(input).endsWith("/result"))
+        return Response.json({ text: "Result text", editedPaths: ["a.ts"] });
+      if (isCloseRoute && String(input).includes("/workers/"))
         return Response.json({ closed: true, ticket: closedTicket });
       return Response.json({ ticket: isCloseRoute ? closedTicket : ticket() });
     },
@@ -494,6 +460,9 @@ test("ticket HTTP client uses pinned routes and bodies without legacy methods", 
 
   assert.equal("stopTicket" in client, false);
   assert.equal("setTicketAside" in client, false);
+  assert.equal("editTicket" in client, false);
+  assert.equal("closeTicketCascade" in client, false);
+  assert.equal("listTicketEvents" in client, false);
 
   const base = `http://127.0.0.1:4173/api/projects/${projectId}/tickets/${ticketId}`;
   const { signal } = new AbortController();
@@ -534,16 +503,6 @@ test("ticket HTTP client uses pinned routes and bodies without legacy methods", 
     signal,
   });
 
-  const edit = { oldText: "first", newText: "updated" };
-  await client.editTicket(projectId, ticketId, edit, signal);
-  assert.deepEqual(calls.at(-1), {
-    method: "POST",
-    url: `${base}/edit`,
-    body: JSON.stringify(edit),
-    contentType: "application/json",
-    signal,
-  });
-
   await client.closeWorker(projectId, ticketId, WorkerId.from(3), { signal });
   assert.deepEqual(calls.at(-1), {
     method: "POST",
@@ -555,14 +514,13 @@ test("ticket HTTP client uses pinned routes and bodies without legacy methods", 
   await client.closeWorker(projectId, ticketId, WorkerId.from(3), { stopTasks: true });
   assert.equal(calls.at(-1)?.body, JSON.stringify({ stopTasks: true }));
 
-  await client.closeTicketCascade(projectId, ticketId, { stopTasks: true, signal });
-  assert.deepEqual(calls.at(-1), {
-    method: "POST",
-    url: `${base}/close-cascade`,
-    body: JSON.stringify({ stopTasks: true }),
-    contentType: "application/json",
-    signal,
+  assert.deepEqual(await client.getWorkerResult(projectId, ticketId, WorkerId.from(3), signal), {
+    text: "Result text",
+    editedPaths: ["a.ts"],
   });
+  assert.equal(calls.at(-1)?.url, `${base}/workers/w-3/result`);
+  assert.equal(calls.at(-1)?.method, "GET");
+  assert.equal(calls.at(-1)?.signal, signal);
 
   assert.deepEqual(await client.deleteTicket(projectId, ticketId, signal), {
     ok: true,

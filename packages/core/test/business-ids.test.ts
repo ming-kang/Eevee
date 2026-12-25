@@ -5,7 +5,6 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { MAX_SERIAL, QuestionId, TicketId, ticketTitle } from "@eevee/protocol";
 import { nextSerialCounter, ProjectIndexDoc, TicketDoc, TicketIndexDoc } from "../src/docs.ts";
 import { ProjectError } from "../src/errors.ts";
-import { readTicketEvents } from "../src/events.ts";
 import { withdrawRouterQuestion } from "../src/question-ops.ts";
 import { readStoredTicket } from "../src/ticket-store.ts";
 import {
@@ -99,11 +98,10 @@ test("deleting the newest Ticket and clearing questions never reuse serials acro
   assert.equal((await project.questions.get(orphaned.id)).status, "withdrawn");
   assert.equal(ticketTitle((await project.tickets.get(first.id)).content), "Keep");
   await assert.rejects(project.tickets.get(doomed.id), { code: "ticket_not_found" });
-  await assert.rejects(project.tickets.events(doomed.id), { code: "ticket_not_found" });
   assert.equal((await project.questions.get(withdrawn.id)).status, "withdrawn");
 });
 
-test("reopening a Ticket and editing Markdown keep internal revision monotonic without legacy fields", async (t) => {
+test("reopening a Ticket and editing Markdown update content without legacy fields", async (t) => {
   const f = await openTestProject();
   t.after(() => f.close());
   const { project } = f;
@@ -122,7 +120,8 @@ test("reopening a Ticket and editing Markdown keep internal revision monotonic w
   assert.match(edited.content, /- \[x\] One/);
   const stored = await project.harness.snapshot(TicketDoc, ticket.id, BACKGROUND_CONTEXT);
   assert.ok(stored?.ticket);
-  assert.ok(stored.ticket.revision >= 2);
+  assert.equal("revision" in stored.ticket, false);
+  assert.ok(stored.ticket.updatedAt >= ticket.createdAt);
   for (const key of [
     "todos",
     "lastTodo",
@@ -243,8 +242,7 @@ test("rolled-back transactions do not burn candidate serials", async (t) => {
     newText: "updated body",
   });
   assert.match(valid.content, /updated body/);
-  const events = (await project.tickets.events(ticket.id)).events;
-  assert.equal(events.filter((event) => event.type === "ticket.edited").length, 1);
+  assert.equal((await project.tickets.get(ticket.id)).content, valid.content);
 });
 
 test("concurrent Router preparations admit one input and replay the same receipt after restart", async (t) => {
@@ -310,12 +308,7 @@ test("idempotent replays preserve Ticket, Worker run, Question and close identit
   ]);
   assert.equal(firstWithdraw.id, secondWithdraw.id);
   assert.equal(firstWithdraw.updatedAt, secondWithdraw.updatedAt);
-  assert.deepEqual(
-    (await project.tickets.events(started.id)).events.flatMap((event) =>
-      event.type === "question.resolved" ? [event.data.how] : [],
-    ),
-    ["answered"],
-  );
+  assert.equal((await project.questions.get(question.id)).status, "answered");
 
   const [closed, closedReplay] = await Promise.all([
     project.tickets.close(started.id),
@@ -323,12 +316,7 @@ test("idempotent replays preserve Ticket, Worker run, Question and close identit
   ]);
   assert.equal(closed.id, started.id);
   assert.equal(closed.closedAt, closedReplay.closedAt);
-  assert.equal(
-    (await project.tickets.events(started.id)).events.filter(
-      (event) => event.type === "ticket.closed",
-    ).length,
-    1,
-  );
+  assert.equal(closed.closedAt, (await project.tickets.get(started.id)).closedAt);
 });
 
 test("every pending question and the recent closed ones stay loaded across withdrawals and restart", async (t) => {
@@ -371,8 +359,7 @@ test("business handles reject malformed raw IDs at the boundary", async (t) => {
   await assert.rejects(readStoredTicket(project.harness, "t-01" as TicketId, BACKGROUND_CONTEXT), {
     code: "ticket_not_found",
   });
-  await assert.rejects(
-    readTicketEvents(project.harness, TicketId.from(99), {}, BACKGROUND_CONTEXT),
-    { code: "ticket_not_found" },
-  );
+  await assert.rejects(readStoredTicket(project.harness, TicketId.from(99), BACKGROUND_CONTEXT), {
+    code: "ticket_not_found",
+  });
 });

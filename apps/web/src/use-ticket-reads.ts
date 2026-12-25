@@ -1,5 +1,5 @@
 import type { ProjectId, TicketSummary } from "@eevee/protocol";
-import { useEffect, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { loadTicketReads, readTicket, saveTicketReads, type TicketReads } from "./ticket-reads.ts";
 
 const listeners = new Set<() => void>();
@@ -21,13 +21,10 @@ function current(projectId: ProjectId) {
 export const useTicketReads = (projectId: ProjectId) =>
   useSyncExternalStore(subscribe, () => current(projectId));
 
-export function useOpenedTicket(projectId: ProjectId, ticket: TicketSummary, shown: boolean) {
-  useEffect(() => {
-    if (!shown) return;
-    const next = readTicket(current(projectId), ticket);
-    if (next === loaded.get(projectId)) return;
-    loaded.set(projectId, next);
-    saveTicketReads(projectId, next);
-    for (const listener of listeners) listener();
-  }, [projectId, ticket, shown]);
+export function markTicketRead(projectId: ProjectId, ticket: TicketSummary) {
+  const next = readTicket(current(projectId), ticket);
+  if (next === loaded.get(projectId)) return;
+  loaded.set(projectId, next);
+  saveTicketReads(projectId, next);
+  for (const listener of listeners) listener();
 }

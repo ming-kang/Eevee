@@ -37,7 +37,6 @@ function makeChange(
     tickets: [],
     removedTicketIds: [],
     questions: [],
-    timelines: [],
     routerTasks: false,
   };
 }

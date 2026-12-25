@@ -166,12 +166,9 @@ test("router, ticket, question, and task routes enforce representative 405 Allow
                 body: JSON.stringify(body),
               }),
         });
-      assert.equal((await post("/tickets/t-1/edit", {})).status, 400);
-      assert.equal(
-        parseWithSchema(ApiErrorSchema, await (await post("/tickets/t-1/edit", {})).json()).code,
-        "invalid_request",
-      );
+      assert.equal((await post("/tickets/t-1/edit", {})).status, 404);
       assert.equal((await post("/tickets/t-1/edit", { oldText: "a", newText: "b" })).status, 404);
+      assert.equal((await post("/tickets/t-1/close-cascade", {})).status, 404);
       assert.equal((await post("/tickets/t-1/close", {})).status, 404);
       assert.equal((await post("/tickets/t-1/workers/w-1/close")).status, 404);
       assert.equal((await post("/tickets/t-1/stop", {})).status, 404);

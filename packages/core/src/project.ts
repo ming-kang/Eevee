@@ -25,17 +25,14 @@ import type {
   ProjectId,
   QuestionId,
   SearchTicketsQuery,
-  TicketEventsQuery,
   TicketId,
   TicketMentionsQuery,
-  TicketTextEditRequest,
   TreeQuery,
   WorkerId,
 } from "@eevee/protocol";
 import { readRouterQuestion, readRouterQuestions } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { ProjectEventListener } from "./event-feed.ts";
-import { readTicketEvents } from "./events.ts";
 import { setMark } from "./history/marks.ts";
 import type { RouterHistoryIndex } from "./history/records.ts";
 import { readFileThreads } from "./history/threads.ts";
@@ -68,10 +65,8 @@ import {
 import { listTicketMentions } from "./ticket-mentions.ts";
 import {
   closeTicket,
-  closeTicketCascade,
   closeWorker,
   deleteTicket,
-  editTicket,
   listTickets,
   openTicket,
   readTicket,
@@ -182,18 +177,12 @@ function projectOperations(
     result: (id: TicketId, workerId: WorkerId) => readWorkerResult(harness, id, workerId, context),
     open: (id: TicketId) => openTicket(harness, id, "user", context),
     close: (id: TicketId) => closeTicket(harness, id, "user", context),
-    edit: (id: TicketId, input: TicketTextEditRequest) =>
-      editTicket(harness, id, input, "user", context),
-    closeCascade: (id: TicketId, options?: { readonly stopTasks?: boolean }) =>
-      closeTicketCascade(harness, id, "user", context, options),
     closeWorker: (id: TicketId, workerId: WorkerId, options?: { readonly stopTasks?: boolean }) =>
       closeWorker(harness, workerId, "user", context, {
         expectedTicketId: id,
         ...(options?.stopTasks === undefined ? {} : { stopTasks: options.stopTasks }),
       }),
     delete: (id: TicketId) => deleteTicket(harness, id, context),
-    events: (id: TicketId, query: TicketEventsQuery = {}) =>
-      readTicketEvents(harness, id, query, context),
     entries: async (
       id: TicketId,
       workerId: WorkerId,

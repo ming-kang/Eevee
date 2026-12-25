@@ -11,6 +11,7 @@ import {
   openTestProject,
   routerCloseTicket,
   routerCreateTicket,
+  routerEditTicket,
   routerSendTicket,
   waitFor,
 } from "./project-fixture.ts";
@@ -163,7 +164,7 @@ test("ticket tool implements Markdown open, edit, close, list and read lifecycle
   assert.doesNotMatch(listQuery[0]?.text ?? "", /Extra 1/);
 });
 
-test("ProjectHandle.tickets user facade open, edit, closeWorker, close and delete work", async (t) => {
+test("ProjectHandle.tickets user facade open, closeWorker, close and delete work without user edit", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses(() => fauxAssistantMessage("reply"), 20),
   });
@@ -171,6 +172,9 @@ test("ProjectHandle.tickets user facade open, edit, closeWorker, close and delet
   const { project } = f;
   assert.equal(project.tickets.delete.length, 1);
   assert.equal("stop" in project.tickets, false);
+  assert.equal("edit" in project.tickets, false);
+  assert.equal("closeCascade" in project.tickets, false);
+  assert.equal("events" in project.tickets, false);
   assert.equal("setAside" in project.tickets, false);
 
   const created = await routerCreateTicket(project, { content: "# Board\n\nitem one\n" });
@@ -182,7 +186,7 @@ test("ProjectHandle.tickets user facade open, edit, closeWorker, close and delet
   );
   await waitFor(() => isProjectQuiet(project), "Worker replied");
 
-  const edited = await project.tickets.edit(created.id, {
+  const edited = await routerEditTicket(project, created.id, {
     oldText: "item one",
     newText: "item two",
   });

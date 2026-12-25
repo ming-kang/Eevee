@@ -1,14 +1,12 @@
 import type { ProjectId, TicketId, WorkerId } from "../ids.ts";
 import type { ListEntriesResponse } from "../schemas/conversation.ts";
-import { SearchTicketsResponseSchema, TicketEventsResponseSchema } from "../schemas/events.ts";
+import { SearchTicketsResponseSchema } from "../schemas/events.ts";
 import type { SearchTicketsQuery } from "../schemas/queries.ts";
 import {
-  CloseTicketCascadeResponseSchema,
   CloseWorkerResponseSchema,
   DeleteTicketResponseSchema,
   TicketMentionsResponseSchema,
   TicketResponseSchema,
-  type TicketTextEditRequest,
   WorkerResultSchema,
   WorkerTicketResponseSchema,
 } from "../schemas/ticket.ts";
@@ -40,12 +38,6 @@ export function createTicketsClient(transport: HttpTransport) {
       transport.post(`${path(projectId, ticketId)}/open`, TicketResponseSchema, {}, signal),
     closeTicket: (projectId: ProjectId, ticketId: TicketId, signal?: AbortSignal) =>
       transport.post(`${path(projectId, ticketId)}/close`, TicketResponseSchema, {}, signal),
-    editTicket: (
-      projectId: ProjectId,
-      ticketId: TicketId,
-      input: TicketTextEditRequest,
-      signal?: AbortSignal,
-    ) => transport.post(`${path(projectId, ticketId)}/edit`, TicketResponseSchema, input, signal),
     closeWorker: (
       projectId: ProjectId,
       ticketId: TicketId,
@@ -55,17 +47,6 @@ export function createTicketsClient(transport: HttpTransport) {
       transport.post(
         `${workerPath(projectId, ticketId, workerId)}/close`,
         CloseWorkerResponseSchema,
-        options?.stopTasks ? { stopTasks: true } : {},
-        options?.signal,
-      ),
-    closeTicketCascade: (
-      projectId: ProjectId,
-      ticketId: TicketId,
-      options?: { readonly stopTasks?: boolean; readonly signal?: AbortSignal },
-    ) =>
-      transport.post(
-        `${path(projectId, ticketId)}/close-cascade`,
-        CloseTicketCascadeResponseSchema,
         options?.stopTasks ? { stopTasks: true } : {},
         options?.signal,
       ),
@@ -97,16 +78,6 @@ export function createTicketsClient(transport: HttpTransport) {
         `${workerPath(projectId, ticketId, workerId)}/result`,
         WorkerResultSchema,
         signal,
-      ),
-    listTicketEvents: (
-      projectId: ProjectId,
-      ticketId: TicketId,
-      opts?: { readonly before?: number; readonly limit?: number; readonly signal?: AbortSignal },
-    ) =>
-      transport.get(
-        `${path(projectId, ticketId)}/events${buildQuery({ before: opts?.before, limit: opts?.limit })}`,
-        TicketEventsResponseSchema,
-        opts?.signal,
       ),
     listWorkerEntries: (
       projectId: ProjectId,

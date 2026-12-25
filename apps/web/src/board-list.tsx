@@ -103,12 +103,14 @@ export function BoardList({
   openQuestion,
   askAbout,
   visitDraft,
+  activeTicketId,
 }: {
   projectId: ProjectId;
   tickets: Ticket[];
   total: number;
   questions: readonly RouterQuestion[];
   ticketsHistory?: ProjectHistoryLoader;
+  activeTicketId?: TicketId;
   open: (selection: BoardSelection) => void;
   openQuestion: (id: QuestionId) => void;
   askAbout: (ticket: Ticket) => void;
@@ -197,7 +199,7 @@ export function BoardList({
 
   function runAction(ticketId: TicketId, item: BoardListAction) {
     if (item.kind === "question") openQuestion(item.id);
-    else if (item.kind === "tasks") open({ id: ticketId, tasks: true });
+    else if (item.kind === "tasks") open({ id: ticketId, tab: "workers" });
   }
 
   function endDrag() {
@@ -284,6 +286,7 @@ export function BoardList({
       <article
         className="ticket-row"
         data-attention={waitingForUser || undefined}
+        data-active={ticket.id === activeTicketId || undefined}
         data-dragging={(zone && dragId === ticket.id) || undefined}
         data-drop={dropId === ticket.id ? drop?.side : undefined}
         key={ticket.id}
@@ -350,6 +353,7 @@ export function BoardList({
           href={ticketAddress(projectId, destination)}
           title={[ticket.title, text].filter(Boolean).join("\n")}
           aria-label={ticket.title}
+          aria-current={ticket.id === activeTicketId ? "page" : undefined}
           aria-describedby={summaryId}
           open={() => open(destination)}
         >

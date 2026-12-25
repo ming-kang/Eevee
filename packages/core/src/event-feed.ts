@@ -38,7 +38,6 @@ import {
   WorkerRunDoc,
   type WorkerRunState,
 } from "./docs.ts";
-import { TicketEventsDoc } from "./events.ts";
 import { boardCounts, boardWindow, boundProjectView, loadProjectRows } from "./project-history.ts";
 import { durablePass, type SerialPass } from "./serial-pass.ts";
 import { listStoredTickets } from "./ticket-store.ts";
@@ -208,7 +207,6 @@ export class ProjectEventFeed {
       tickets: [],
       removedTicketIds: [],
       questions: [],
-      timelines: [],
       routerTasks: false,
     };
     const counts = { ...this.#state.counts };
@@ -271,8 +269,6 @@ export class ProjectEventFeed {
           counts.totalQuestions = index.lastQuestion;
       } else if (kind === RouterQuestionDoc.definition.kind) {
         patch.questions.push(change.value as RouterQuestion);
-      } else if (kind === TicketEventsDoc.definition.kind && key && TicketId.is(key)) {
-        patch.timelines.push(key);
       } else if (change.conversationId === ROOT_CONVERSATION_ID) {
         if (kind === LiveDoc.definition.kind) {
           ({ activity, runFailure } = routerSummary(change.value as LiveState, undefined));
@@ -314,8 +310,7 @@ export class ProjectEventFeed {
       !patch.routerTasks &&
       !patch.tickets.length &&
       !patch.removedTicketIds.length &&
-      !patch.questions.length &&
-      !patch.timelines.length
+      !patch.questions.length
     )
       return;
     const updated = applyProjectChange(this.#state, patch);

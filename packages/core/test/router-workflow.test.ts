@@ -35,14 +35,16 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
       if (last?.role === "user") {
         if (text.endsWith("Compare Figure 6."))
           return tool("ask_router", { question: "Which dataset?" });
-        if (text.includes("Use the updated brief.")) {
-          briefs.push(text);
-          return reply("Figure 6 differs from v3. No data changed.");
-        }
+        if (text.includes("Use the updated brief."))
+          return tool("read", { path: `eevee:${ticketId}` });
         if (text.endsWith("Verify correction.")) return reply("Figure 6 now matches.");
       }
 
       if (last?.role === "toolResult") {
+        if (last.toolName === "read" && text.includes("Compare v3.")) {
+          briefs.push(text);
+          return reply("Figure 6 differs from v3. No data changed.");
+        }
         if (last.isError) {
           errors.push(text);
           return reply("Tool failed.");
@@ -157,8 +159,7 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
   );
   await waitFor(() => isProjectQuiet(p), "corrected workflow completed");
   assert.deepEqual(errors, []);
-  assert.match(briefs[0] ?? "", /Compare v3/);
-  assert.match(briefs[0] ?? "", /eevee:|SPEC_CHANGED|\[Ticket updated\]/);
+  assert.match(briefs[0] ?? "", /Compare v3\./);
   assert.ok(replyLink.startsWith(`eevee:${workerId}/m-`));
 
   const first = await p.tickets.get(ticketId);

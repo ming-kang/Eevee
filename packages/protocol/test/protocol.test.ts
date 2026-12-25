@@ -264,7 +264,6 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
     tickets: [],
     removedTicketIds: [],
     questions: [],
-    timelines: [],
     routerTasks: false,
     router: { activity: "running" },
   };

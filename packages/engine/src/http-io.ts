@@ -34,8 +34,6 @@ import {
   SearchTicketsQuerySchema,
   type StreamTaskQuery,
   StreamTaskQuerySchema,
-  type TicketEventsQuery,
-  TicketEventsQuerySchema,
   TicketId,
   type TicketMentionsQuery,
   TicketMentionsQuerySchema,
@@ -244,13 +242,6 @@ export function parseListProjectTasksQuery(url: URL) {
   return parseQueryWithSchema(url, ListProjectTasksQuerySchema, {
     ...TASK_LIST_FIELDS,
     ticketId: queryString,
-  });
-}
-
-export function parseTicketEventsQuery(url: URL): TicketEventsQuery {
-  return parseQueryWithSchema(url, TicketEventsQuerySchema, {
-    before: queryInt,
-    limit: queryInt,
   });
 }
 

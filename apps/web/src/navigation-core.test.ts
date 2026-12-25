@@ -12,7 +12,7 @@ const a = projectSlug(projectA);
 const b = projectSlug(projectB);
 const inspect = (serial: number) => ({
   selection: { id: TicketId.from(serial) },
-  center: "ticket" as const,
+  center: "board" as const,
   surface: "center" as const,
 });
 
@@ -100,8 +100,8 @@ test("browser back and forward restore a place together with its own view state"
     entry.frame = `left ${left.length}`;
     left.push(String(entry.views.get("fold")));
   });
-  history.go({ selection: { id: TicketId.from(1), section: "timeline" } });
-  assert.deepEqual(browser.trail, ["/", "/t-1", "/t-1/timeline"]);
+  history.go({ selection: { id: TicketId.from(1), tab: "workers" } });
+  assert.deepEqual(browser.trail, ["/", "/t-1", "/t-1/workers"]);
   assert.equal(history.current.entry.views.has("fold"), false);
   browser.travel(-1);
   assert.deepEqual(history.current.place.selection, { id: TicketId.from(1) });
@@ -109,7 +109,7 @@ test("browser back and forward restore a place together with its own view state"
   assert.equal(history.current.entry.returning, true);
   assert.equal(history.current.entry.frame, "left 0");
   browser.travel(1);
-  assert.deepEqual(history.current.place.selection?.section, "timeline");
+  assert.deepEqual(history.current.place.selection?.tab, "workers");
   assert.equal(history.current.entry.frame, "left 1");
   history.back();
   history.back();
@@ -125,9 +125,9 @@ test("changes in place rewrite the address without adding a step", () => {
   const { browser, history } = opened();
   history.go(inspect(1));
   history.update((place) => ({
-    selection: place.selection && { ...place.selection, section: "timeline" },
+    selection: place.selection && { ...place.selection, tab: "workers" },
   }));
-  assert.deepEqual(browser.trail, ["/", "/t-1/timeline"]);
+  assert.deepEqual(browser.trail, ["/", "/t-1/workers"]);
 });
 
 test("a step taken while the browser is still travelling lands after it", () => {
@@ -152,7 +152,7 @@ test("after a reload the trail still works from the addresses alone", () => {
   assert.equal(reloaded.current.entry.landing, true);
   reloaded.back();
   browser.settle();
-  assert.equal(reloaded.current.place.center, "ticket");
+  assert.equal(reloaded.current.place.center, "board");
   assert.deepEqual(reloaded.current.place.selection, { id: TicketId.from(1) });
   assert.equal(reloaded.current.entry.returning, undefined);
   browser.travel(1);
@@ -327,7 +327,8 @@ test("a slower navigation is abandoned once a newer one happens, but in-place ch
   history.go({
     selection: {
       id: TicketId.from(1),
-      result: { workerId: WorkerId.from(42) },
+      tab: "workers",
+      workerId: WorkerId.from(42),
     },
   });
   assert.equal(second(), false);
@@ -344,8 +345,8 @@ test("a step is worth taking only when the screen of that layout changes", () =>
   const beside = { ...START, ...inspect(1) };
   assert.deepEqual(same(beside, { ...beside, surface: "chat" }), ["wide", "drawer"]);
   assert.deepEqual(same(START, { ...START, surface: "sidebar" }), ["wide"]);
-  assert.deepEqual(same(START, beside), []);
-  assert.deepEqual(same(beside, { ...START, ...inspect(2) }), []);
+  assert.deepEqual(same(START, beside), ["wide", "drawer"]);
+  assert.deepEqual(same(beside, { ...START, ...inspect(2) }), ["wide", "drawer"]);
   const file: Place = { ...START, center: "document", file: { path: "a.md" } };
   assert.deepEqual(same(file, { ...file, file: { path: "a.md", start: 3 } }), [
     "wide",
@@ -369,7 +370,7 @@ test("jumping to chat keeps the source tab, its location and the ticket being re
   assert.deepEqual(history.current.place.fileFocus, fileFocus);
   history.go(inspect(1));
   history.go(chatPlace(history.current.place));
-  assert.equal(history.current.place.center, "ticket");
+  assert.equal(history.current.place.center, "board");
   assert.deepEqual(history.current.place.selection, inspect(1).selection);
   browser.travel(-1);
   assert.equal(history.current.place.surface, "center");
@@ -385,9 +386,9 @@ test("the mobile bar highlights the view on screen", () => {
   assert.equal(mobileView({ ...inspect(1), surface: "chat" }), "conversation");
 });
 
-test("the center shows the board when its ticket or document is missing", () => {
-  assert.equal(centerView(inspect(1), false), "ticket");
-  assert.equal(centerView({ center: "ticket" }, true), "board");
+test("the center shows the board when a document is missing", () => {
+  assert.equal(centerView(inspect(1), false), "board");
+  assert.equal(centerView({ center: "board" }, true), "board");
   assert.equal(centerView({ center: "document" }, true), "document");
   assert.equal(centerView({ center: "document" }, false), "board");
 });

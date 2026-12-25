@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  ASSIGNMENT_HEADING,
-  type EntryModelMessagePayload,
-  SPEC_CHANGED_NOTE,
-} from "@eevee/protocol";
+import { ASSIGNMENT_HEADING, type EntryModelMessagePayload } from "@eevee/protocol";
 import { parseUserReferences as parseRefs } from "./message-references.ts";
 import { stepTarget } from "./step-target.ts";
 import { projectA } from "./test-projects.ts";
@@ -1191,7 +1187,7 @@ test("the Router opening displays the Ticket reference and only its actual instr
   assert.deepEqual(item.references, [{ kind: "ticket", label: "Design" }]);
 });
 
-test("Worker transcripts hide assignment and Ticket-update framing", () => {
+test("Worker transcripts hide assignment framing", () => {
   const items = reduce([
     e(
       1,
@@ -1202,12 +1198,11 @@ test("Worker transcripts hide assignment and Ticket-update framing", () => {
       ],
       "eevee.router-message",
     ),
-    e(2, [u(`[Router]\n${SPEC_CHANGED_NOTE}\n\nAlso check links.`)], "eevee.router-message"),
   ]);
   const notices = items.flatMap((item) => (item.kind === "notice" ? [item] : []));
   assert.deepEqual(
     notices.map((item) => item.text),
-    ["Check buttons.", "Also check links."],
+    ["Check buttons."],
   );
   assert.deepEqual(notices[0]?.references, [{ kind: "ticket", label: "Design" }]);
 });

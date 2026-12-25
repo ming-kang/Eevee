@@ -58,7 +58,7 @@ export function useWorkbenchTabs({
     restoreTabs(parseSavedTabs(readStorage(openTabsKey(projectId))), here),
   );
   if (followPlace(tabs, here) !== tabs) setTabs((current) => followPlace(current, here));
-  const { documents, ticket, beneathTicket, lastDocumentId } = tabs;
+  const { documents, ticket: rememberedTicket, lastDocumentId } = tabs;
 
   useEffect(() => {
     if (!loaded) return;
@@ -69,9 +69,12 @@ export function useWorkbenchTabs({
     if (removed) return;
     writeStorage(
       openTabsKey(projectId),
-      serializeTabs({ documents, ticket, lastDocumentId }, { center, documentId: placeId }),
+      serializeTabs(
+        { documents, ticket: rememberedTicket, lastDocumentId },
+        { center, documentId: placeId },
+      ),
     );
-  }, [projectId, removed, documents, ticket, lastDocumentId, center, placeId]);
+  }, [projectId, removed, documents, rememberedTicket, lastDocumentId, center, placeId]);
 
   const openIds = useMemo(() => new Set(documents.map(documentTabId)), [documents]);
   const dirty = useDirtyDocuments(projectId);
@@ -146,24 +149,11 @@ export function useWorkbenchTabs({
     },
   };
 
-  const leaveTicket = useCallback(
-    (inside: (place: Place) => boolean) => {
-      if (inside(navigation.current.place))
-        leave({ center: beneathTicket, selection: undefined, surface: "center" }, inside);
-    },
-    [leave, beneathTicket],
-  );
-  const closeTicket = useCallback(() => {
-    leaveTicket(({ center }) => center === "ticket");
-    setTabs((current) => forgetTicketTab(current));
-  }, [leaveTicket]);
-  const forgetTicket = useCallback(
-    (id: TicketId) => {
-      leaveTicket(({ selection }) => selection?.id === id);
-      setTabs((current) => forgetTicketTab(current, id));
-    },
-    [leaveTicket],
-  );
+  const forgetTicket = useCallback((id: TicketId) => {
+    setTabs((current) => forgetTicketTab(current, id));
+    if (navigation.current.place.selection?.id === id)
+      navigation.update({ center: "board", selection: undefined });
+  }, []);
 
   return {
     documents,
@@ -171,15 +161,13 @@ export function useWorkbenchTabs({
     dirty,
     activeTab,
     activeId: activeTab && placeId,
-    ticket,
-    beneathTicket,
+    rememberedTicket,
     openDocument,
     showDocument,
     openChange,
     closeDocument,
     closeOthers,
     reopen,
-    closeTicket,
     forgetTicket,
     leaveDocument,
     confirmLeave,

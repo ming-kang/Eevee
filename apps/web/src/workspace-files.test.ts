@@ -193,13 +193,6 @@ test("a project comes back to the tab that was open", () => {
   assert.equal(place.center, "document");
   assert.equal(spotId(workspaces, place.file), documentTabId(otherFile));
   assert.deepEqual(rememberedPlace(reading, [file.workspaceId]), START);
-  assert.deepEqual(
-    rememberedPlace(
-      saved({ center: "ticket", selection: { ...ticket, section: "workers" } }),
-      workspaces,
-    ),
-    { ...START, center: "ticket", selection: ticket },
-  );
   assert.deepEqual(rememberedPlace(saved({ center: "board" }, { ticket }), workspaces), START);
   const legacy = parseSavedTabs(JSON.stringify({ shown: "router", ticket }));
   assert.deepEqual(rememberedPlace(legacy, workspaces), START);
@@ -217,31 +210,22 @@ test("saved tabs keep their stored form, and the last document outlives the file
   assert.equal(serializeTabs(restoreTabs(parseSavedTabs(raw), fileList), fileList), raw);
 });
 
-test("the last ticket keeps its tab until it is closed, even while history is still leaving it", () => {
-  const selection = { id: TicketId.from(1) };
-  const onTicket: TabPlace = { center: "ticket", selection };
-  const reviewing = followPlace(empty, onTicket);
-  const onBoard = followPlace(reviewing, { center: "board" });
-  assert.equal(onBoard.ticket, selection);
-  assert.equal(forgetTicketTab(onBoard, TicketId.from(2)).ticket, selection);
-
-  const closing = followPlace(forgetTicketTab(reviewing), { ...onTicket });
-  assert.equal(closing.ticket, undefined);
-  const arrived = followPlace(closing, { center: "board" });
-  assert.equal(arrived.ticket, undefined);
-  assert.equal(followPlace(arrived, onTicket).ticket, selection);
-});
-
-test("the view beneath a ticket is the last other view, however it was reached", () => {
-  const ticket = (serial: number): TabPlace => ({
-    center: "ticket",
-    selection: { id: TicketId.from(serial) },
+test("board ticket memory stays separate from document tabs", () => {
+  const selection = { id: TicketId.from(1), tab: "workers" as const };
+  const onBoard: TabPlace = { center: "board", selection };
+  const reviewing = followPlace(empty, onBoard);
+  const reading = followPlace(reviewing, {
+    center: "document",
+    documentId: documentTabId(file),
   });
-  const visit = (...places: TabPlace[]) => places.reduce(followPlace, empty).beneathTicket;
-  const reading: TabPlace = { center: "document", documentId: documentTabId(file) };
-  assert.equal(visit(ticket(1)), "board");
-  assert.equal(visit(reading, ticket(1), ticket(2)), "document");
-  assert.equal(visit(reading, ticket(1), { center: "board" }, ticket(1)), "board");
+  assert.equal(reading.ticket, selection);
+  assert.deepEqual(reading.documents, []);
+  assert.equal(forgetTicketTab(reading, TicketId.from(2)).ticket, selection);
+  const cleared = forgetTicketTab(reading);
+  assert.equal(cleared.ticket, undefined);
+  const back = followPlace(cleared, { center: "board" });
+  assert.equal(back.ticket, undefined);
+  assert.equal(back.documents, reading.documents);
 });
 
 test("stepping through changes replaces only the clean tab the last step opened", () => {

@@ -31,7 +31,8 @@ test("a match opens where its words are, with the words marked", () => {
   const workerId = WorkerId.from(9);
   assert.deepEqual(matchSelection({ ticketId, where: "worker", workerId, text: "" }), {
     id: ticketId,
-    section: "workers",
+    tab: "workers",
+    workerId,
   });
   assert.deepEqual(matchSelection({ ticketId, where: "content", text: "" }), { id: ticketId });
   assert.deepEqual(matchSelection({ ticketId, where: "question", text: "" }), { id: ticketId });
@@ -59,7 +60,6 @@ test("a Ticket deleted during a search leaves its results", () => {
     tickets: [],
     removedTicketIds: [TicketId.from(2)],
     questions: [],
-    timelines: [],
     results: [],
     routerTasks: false,
   };

@@ -34,8 +34,6 @@ const ticketPage = {
   before: opt(int({ minimum: 1 })),
   limit: opt(int({ minimum: 1, maximum: 100 })),
 };
-export const TicketEventsQuerySchema = obj(ticketPage);
-export type TicketEventsQuery = Static<typeof TicketEventsQuerySchema>;
 export const TicketMentionsQuerySchema = obj(ticketPage);
 export type TicketMentionsQuery = Static<typeof TicketMentionsQuerySchema>;
 

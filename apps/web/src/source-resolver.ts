@@ -10,6 +10,7 @@ import {
 import type { BoardSelection } from "./board.ts";
 import type { FileFocus } from "./document-quote.ts";
 import type { MessageFocus, QuoteAnchor } from "./quote.ts";
+import { entryIdFromKey } from "./transcript-history.ts";
 
 type SourceTarget =
   | { readonly kind: "board"; readonly selection: BoardSelection }
@@ -44,7 +45,7 @@ export async function resolveSource(
     selection: Omit<BoardSelection, "id">,
   ): Promise<SourceTarget> => {
     if ((await findTicket(id))?.id !== id) return { kind: "unavailable" };
-    const workerId = selection.panel?.workerId;
+    const { workerId } = selection;
     if (workerId) {
       const owner = await context.resolveWorker(workerId).catch(() => undefined);
       if (owner?.ticketId !== id) return { kind: "unavailable" };
@@ -54,14 +55,17 @@ export async function resolveSource(
   switch (anchor.kind) {
     case "ticket":
       return ticket(anchor.ticketId, {});
-    case "message":
+    case "message": {
       if (anchor.ticketId && anchor.conversationId > MAX_SERIAL) return { kind: "unavailable" };
-      return anchor.ticketId
-        ? ticket(anchor.ticketId, {
-            panel: { kind: "run", workerId: WorkerId.from(anchor.conversationId) },
-            messageFocus: anchor,
-          })
-        : { kind: "router", focus: { ...anchor } };
+      if (!anchor.ticketId) return { kind: "router", focus: { ...anchor } };
+      const entryId = entryIdFromKey(anchor.key);
+      if (entryId === undefined) return { kind: "unavailable" };
+      return ticket(anchor.ticketId, {
+        tab: "workers",
+        workerId: WorkerId.from(anchor.conversationId),
+        entryId,
+      });
+    }
     case "file": {
       const { workspace, routerEntryId, ...focus } = anchor;
       const found = await context

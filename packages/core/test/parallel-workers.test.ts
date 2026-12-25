@@ -9,9 +9,10 @@ import {
   applyProjectChange,
   type ProjectChange,
   parseNoticeData,
-  SPEC_CHANGED_NOTE,
   TicketId,
+  WorkerId,
 } from "@eevee/protocol";
+import { WorkerRunDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -143,14 +144,7 @@ test("two Workers overlap, finish out of order and retain their own inputs, edit
       [a.workerId, (await workerOf(project, id, a.workerId)).reply?.entryId, ["A.ts"]],
     ],
   );
-  const { events } = await tickets.events(id);
-  assert.deepEqual(
-    events.filter((e) => e.type === "run.ended").map((e) => [e.workerId, e.data.outcome]),
-    [
-      [b.workerId, "replied"],
-      [a.workerId, "replied"],
-    ],
-  );
+  assert.equal(second.text, "Report: B");
   await checkProjection();
 });
 
@@ -187,15 +181,13 @@ test("a restart preserves same-Ticket queue order, appends and queued Worker clo
   assert.match(inputs[0] ?? "", /Latest spec\.[\s\S]*First\.[\s\S]*Still first\./);
   assert.match(inputs[1] ?? "", /Latest spec\.[\s\S]*Third\./);
   assert.doesNotMatch(inputs.join("\n"), /Forget\./);
-  const { events } = await reopened.tickets.events(id);
-  assert.deepEqual(
-    events.filter((e) => e.type === "run.started").map((e) => e.workerId),
-    [a.workerId, c.workerId],
-  );
+  const workers = await reopened.tickets.get(id).then((t) => t.workers);
+  assert.equal(workers.find((w) => w.id === a.workerId)?.reply?.summary, "Noted.");
+  assert.equal(workers.find((w) => w.id === c.workerId)?.reply?.summary, "Noted.");
   const closedB = await workerOf(reopened, id, b.workerId);
   assert.ok(closedB.closedAt !== undefined);
   assert.equal(closedB.activity, "closed");
-  assert.equal(events.filter((e) => e.type === "run.ended" && e.workerId === b.workerId).length, 0);
+  assert.equal(closedB.reply, undefined);
 });
 
 test("an edit leaves active peers alone and a failure stays open without hiding a peer reply", async (t) => {
@@ -217,7 +209,13 @@ test("an edit leaves active peers alone and a failure stays open without hiding 
         active.add(name);
         await gate.promise;
       }
-      if (text.includes(SPEC_CHANGED_NOTE)) notified.push(name);
+      if (
+        last?.role === "user" &&
+        text.includes("<ticket ") &&
+        !text.endsWith("Work A.") &&
+        !text.endsWith("Work B.")
+      )
+        notified.push(name);
       if (name === "A") {
         aAttempts++;
         return reply(aAttempts === 1 ? "Initial truncated." : "Still truncated.", {
@@ -263,11 +261,15 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
   const other = await routerCreateTicket(project, { content: "# Other job\n" });
   await dispatch("C", other.id);
   await dispatch("D");
-  await waitFor(
-    async () =>
-      (await tickets.events(id)).events.filter((e) => e.type === "run.queued").length === 2,
-    "B and D queued",
-  );
+  await waitFor(async () => {
+    const current = await tickets.get(id);
+    const states = await Promise.all(
+      current.workers.map((w) =>
+        project.harness.snapshot(WorkerRunDoc, workerConversationId(w.id), BACKGROUND_CONTEXT),
+      ),
+    );
+    return states.filter((s) => s?.queue !== undefined).length === 2;
+  }, "B and D queued");
   assert.deepEqual(started, ["A"]);
   await assert.rejects(project.tickets.close(id), /Workers remain open/);
   await assert.rejects(project.tickets.closeWorker(other.id, b.workerId), {
@@ -292,7 +294,7 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
 
 test("the Router can open a Ticket and start, steer, read and close its Workers via tools", async (t) => {
   let ticketId = TicketId.from(1);
-  let layoutId = "";
+  let layoutId: WorkerId;
   let listing = "";
   const readTexts: string[] = [];
   const f = await openTestProject({
@@ -377,9 +379,15 @@ test("the Router can open a Ticket and start, steer, read and close its Workers 
   };
   const split = await request("Split the work.");
   assert.equal(split.workers.length, 2);
-  layoutId = split.workers.find((worker) => worker.title === "Check layout")?.id ?? "";
+  layoutId = WorkerId.parse(split.workers.find((worker) => worker.title === "Check layout")?.id);
   const steered = await request("Steer the layout check.");
   assert.equal(steered.workers.length, 2);
+  const layoutRun = await project.harness.snapshot(
+    WorkerRunDoc,
+    workerConversationId(layoutId),
+    BACKGROUND_CONTEXT,
+  );
+  assert.ok(layoutRun?.queue?.inputs.some((input) => input.text === "Check keyboard too."));
   const partial = await request("Close the copy check.");
   assert.match(listing, /Worker w-\d+ \[running\] Check copy/);
   assert.equal(partial.closedAt, undefined);
@@ -392,10 +400,9 @@ test("the Router can open a Ticket and start, steer, read and close its Workers 
   assert.ok(closed.closedAt !== undefined);
   await request("Inspect layout after close.");
   assert.ok(readTexts.some((text) => text.includes(`Worker ${layoutId} [closed]`)));
-  const { events } = await project.tickets.events(ticketId);
-  assert.ok(events.some((e) => e.type === "run.steered" && e.workerId === layoutId));
-  assert.equal(events.filter((e) => e.type === "worker.closed").length, 2);
-  assert.equal(events.filter((e) => e.type === "run.ended").length, 0);
+  const finalTicket = await project.tickets.get(ticketId);
+  assert.equal(finalTicket.workers.filter((w) => w.closedAt !== undefined).length, 2);
+  assert.ok(finalTicket.workers.every((w) => w.reply === undefined));
 });
 
 test("steering and individual Worker closes preserve Ticket-wide questions until Ticket close", async (t) => {
@@ -509,10 +516,8 @@ test("closing all Workers cancels active and queued runs without settling them a
     (await tickets.get(id)).workers.every((w) => w.reply === undefined),
     true,
   );
-  assert.equal((await tickets.events(id)).events.filter((e) => e.type === "run.ended").length, 0);
-  assert.equal(
-    (await tickets.events(id)).events.filter((e) => e.type === "worker.closed").length,
-    3,
+  assert.ok(
+    (await tickets.get(id)).workers.every((w) => w.closedAt !== undefined && w.reply === undefined),
   );
   await checkProjection();
 });

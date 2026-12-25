@@ -45,7 +45,7 @@ function readMark(state: unknown, hash: string): Mark | undefined {
   try {
     if (
       place &&
-      ["board", "document", "ticket"].includes(place.center) &&
+      ["board", "document"].includes(place.center) &&
       ["sidebar", "center", "chat"].includes(place.surface) &&
       formatAddress(project, place) === hash
     )

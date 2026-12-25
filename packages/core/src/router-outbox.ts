@@ -14,7 +14,7 @@ type RouterOutboxEntry = { id: number; at: number } & (
 );
 
 export function isMergeableTicketUpdateBody(body: string): boolean {
-  return body.startsWith("User edited Ticket ") || body.startsWith("User reopened Ticket ");
+  return body.startsWith("User reopened Ticket ");
 }
 
 export const RouterOutboxDoc = defineDoc<{ nextId: number; pending: RouterOutboxEntry[] }>({

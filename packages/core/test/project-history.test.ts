@@ -108,9 +108,9 @@ test("empty content, invalid text edits and overlong questions are refused befor
   const { id } = await routerCreateTicket(p, {
     content: "# Full\n\nrepeat\n\n- [ ] Check 0\n",
   });
-  const initialRevision = (await p.harness.snapshot(TicketDoc, id, BACKGROUND_CONTEXT))?.ticket
-    ?.revision;
-  assert.ok(initialRevision !== undefined);
+  const initialUpdatedAt = (await p.harness.snapshot(TicketDoc, id, BACKGROUND_CONTEXT))?.ticket
+    ?.updatedAt;
+  assert.ok(initialUpdatedAt !== undefined);
   await assert.rejects(routerEditTicket(p, id, { oldText: "", newText: "x" }), {
     code: "invalid_request",
   });
@@ -132,7 +132,7 @@ test("empty content, invalid text edits and overlong questions are refused befor
   const ticket = await p.tickets.get(id);
   assert.equal(ticket.content, "# Full\n\nrepeat\n\n- [ ] Check 0\n");
   const stored = await p.harness.snapshot(TicketDoc, id, BACKGROUND_CONTEXT);
-  assert.equal(stored?.ticket?.revision, initialRevision);
+  assert.equal(stored?.ticket?.updatedAt, initialUpdatedAt);
   assert.deepEqual(await p.tickets.list(), [ticket]);
   assert.deepEqual(await p.questions.list(), []);
 });

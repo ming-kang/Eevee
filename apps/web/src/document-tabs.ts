@@ -6,7 +6,7 @@ import {
 } from "@eevee/protocol";
 import { workspaceHint } from "./address.ts";
 import type { BoardSelection } from "./board.ts";
-import { type CenterView, type FileSpot, type Place, START, ticketPlace } from "./place.ts";
+import { type CenterView, type FileSpot, type Place, START } from "./place.ts";
 import { asRecord } from "./transcript-tools.ts";
 
 export type DocumentTab = {
@@ -25,7 +25,6 @@ export type OpenTabs = {
   readonly documents: readonly DocumentTab[];
   readonly closed: readonly DocumentTab[];
   readonly ticket?: BoardSelection;
-  readonly beneathTicket: Exclude<CenterView, "ticket">;
   readonly lastDocumentId?: string;
   readonly walkedId?: string;
   readonly followed?: TabPlace;
@@ -61,10 +60,7 @@ export const fileSpot = (
 ): FileSpot => ({ path, workspace: workspaceHint(workspaces, workspace) });
 
 export const restoreTabs = ({ documents, ticket, file }: SavedTabs, place: TabPlace): OpenTabs =>
-  followPlace(
-    { documents, closed: [], ticket, beneathTicket: "board", lastDocumentId: file },
-    place,
-  );
+  followPlace({ documents, closed: [], ticket, lastDocumentId: file }, place);
 
 export function followPlace(tabs: OpenTabs, place: TabPlace): OpenTabs {
   const { followed } = tabs;
@@ -79,7 +75,7 @@ export function followPlace(tabs: OpenTabs, place: TabPlace): OpenTabs {
     ...tabs,
     followed: place,
     lastDocumentId: documentId ?? tabs.lastDocumentId,
-    ...(center === "ticket" ? { ticket: selection } : { beneathTicket: center }),
+    ...(center === "board" && selection ? { ticket: selection } : {}),
   };
 }
 
@@ -188,7 +184,6 @@ export function pruneDocumentTabs(tabs: OpenTabs, workspaceIds: ReadonlySet<stri
 }
 
 export function rememberedPlace(saved: SavedTabs, workspaces: readonly string[]): Place {
-  if (saved.shown === "ticket" && saved.ticket) return { ...START, ...ticketPlace(saved.ticket) };
   const tab = saved.documents.find((item) => documentTabId(item) === saved.file);
   if (saved.shown !== "document" || !tab || !workspaces.includes(tab.workspaceId)) return START;
   return { ...START, center: "document", file: tabSpot(workspaces, tab) };
@@ -226,7 +221,7 @@ export function parseSavedTabs(raw: string | null): SavedTabs {
     return {
       documents: [...tabs.values()],
       ...(TicketId.is(id) && { ticket: { id } }),
-      ...((shown === "board" || shown === "document" || shown === "ticket") && { shown }),
+      ...((shown === "board" || shown === "document") && { shown }),
       ...(typeof file === "string" && { file }),
     };
   } catch {

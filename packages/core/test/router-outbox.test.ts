@@ -12,7 +12,6 @@ import {
   WorkerBindingDoc,
   WorkerRunDoc,
 } from "../src/docs.ts";
-import { TicketEventsDoc } from "../src/events.ts";
 import { withdrawTicketNoticesInTx } from "../src/notice.ts";
 import { RouterOutboxDoc } from "../src/router-outbox.ts";
 import { closeWorkerInTx } from "../src/ticket-closure.ts";
@@ -50,7 +49,6 @@ async function seedRun(tx: Tx, id: TicketId, n: number) {
     failedTasks: 0,
     createdAt: 1,
     updatedAt: 1,
-    revision: 1,
   };
   (await tx.doc(TicketDoc, id, null)).ticket = ticket;
   const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
@@ -70,8 +68,6 @@ async function expectOutbox(h: Harness, expected: string[]) {
     expected,
   );
   for (const entry of pending) {
-    const ended = (await h.snapshot(TicketEventsDoc, entry.reply.ticketId, CTX))?.events.at(-1);
-    assert.equal(ended?.type, "run.ended");
     assert.ok(entry.id > 0);
   }
 }
@@ -166,8 +162,8 @@ test("closeWorkerInTx closes queued Worker permanently and Worker-scoped withdra
     state1.queue = { seq: 1, inputs: [{ text: "Work." }] };
     delete state1.runStartedAt;
 
-    await closeWorkerInTx(tx, worker1, "router", 42);
-    await closeWorkerInTx(tx, worker2, "user", 43);
+    await closeWorkerInTx(tx, worker1, 42);
+    await closeWorkerInTx(tx, worker2, 43);
     assert.equal(worker1.closedAt, 42);
     assert.equal(worker2.closedAt, 43);
 
@@ -193,8 +189,7 @@ test("closeWorkerInTx closes queued Worker permanently and Worker-scoped withdra
   const secondClose = await h.commit(async (tx) => {
     const worker = (await tx.doc(TicketDoc, seeded.t1, null)).ticket?.workers[0];
     assert.ok(worker);
-    return closeWorkerInTx(tx, worker, "router", 99);
+    return closeWorkerInTx(tx, worker, 99);
   }, CTX);
-  assert.equal(secondClose.closedNow, false);
-  assert.deepEqual(secondClose.events, []);
+  assert.equal(secondClose, false);
 });

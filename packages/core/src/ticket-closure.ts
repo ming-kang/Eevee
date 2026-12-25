@@ -1,50 +1,39 @@
 import { LiveDoc, type Tx } from "@earendil-works/pi-durable";
-import { type Actor, isClosedTicket, type TicketId } from "@eevee/protocol";
+import { isClosedTicket, type TicketId } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import type { EventDraft } from "./events.ts";
 import { type TicketNoticeScope, withdrawTicketNoticesInTx } from "./notice.ts";
 import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
 import { setTicketClosed } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
-export async function openTicketInTx(
-  tx: Tx,
-  ticket: StoredTicket,
-  by: Actor,
-): Promise<EventDraft[]> {
-  if (!isClosedTicket(ticket)) return [];
+export async function openTicketInTx(tx: Tx, ticket: StoredTicket): Promise<boolean> {
+  if (!isClosedTicket(ticket)) return false;
   await setTicketClosed(tx, ticket, false);
   delete ticket.closedAt;
-  return [{ type: "ticket.opened", data: { by } }];
+  return true;
 }
 
-export async function closeTicketInTx(
-  tx: Tx,
-  ticket: StoredTicket,
-  by: Actor,
-  at: number,
-): Promise<EventDraft[]> {
+export async function closeTicketInTx(tx: Tx, ticket: StoredTicket, at: number): Promise<boolean> {
   const open = ticket.workers.filter((worker) => worker.closedAt === undefined);
   if (open.length)
     throw new ProjectError(
       "ticket_busy",
       `Cannot close Ticket ${ticket.id} while Workers remain open: ${open.map((worker) => worker.id).join(", ")}. Close them with worker close first.`,
     );
-  if (isClosedTicket(ticket)) return [];
+  if (isClosedTicket(ticket)) return false;
   await setTicketClosed(tx, ticket, true);
   ticket.closedAt = at;
-  return [{ type: "ticket.closed", data: { by } }];
+  return true;
 }
 
 export async function closeWorkerInTx(
   tx: Tx,
   worker: StoredWorker,
-  by: Actor,
   at: number,
   options?: { readonly stopTasks?: boolean },
-): Promise<{ closedNow: boolean; events: EventDraft[] }> {
-  if (worker.closedAt !== undefined) return { closedNow: false, events: [] };
+): Promise<boolean> {
+  if (worker.closedAt !== undefined) return false;
   worker.closedAt = at;
   const conversationId = workerConversationId(worker.id);
   const state = await tx.doc(WorkerRunDoc, conversationId);
@@ -54,12 +43,8 @@ export async function closeWorkerInTx(
   delete state.queue;
   delete state.question;
   delete state.resumeTaskId;
-  delete state.pendingTicketChange;
   delete state.runStartedAt;
-  return {
-    closedNow: true,
-    events: [{ type: "worker.closed", worker, data: { by } }],
-  };
+  return true;
 }
 
 export async function withdrawTicketMessagesInTx(

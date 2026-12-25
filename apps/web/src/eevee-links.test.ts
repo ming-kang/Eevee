@@ -54,7 +54,7 @@ test("absolute links keep the original project even when both projects have t-1 
   assert.ok(ref?.kind === "worker");
   assert.deepEqual(await resolveBoardRef(ref, projectB, lookup), {
     projectId: projectA,
-    selection: { id: ticketId, panel: { kind: "run", workerId } },
+    selection: { id: ticketId, tab: "workers", workerId },
   });
   await assert.rejects(
     resolveBoardRef(ref, projectB, async (id) => {
@@ -80,13 +80,9 @@ test("absolute links keep the original project even when both projects have t-1 
   assert.equal(resolvedMessage.projectId, projectA);
   assert.deepEqual(resolvedMessage.selection, {
     id: ticketId,
-    panel: { kind: "run", workerId },
-    messageFocus: {
-      kind: "message",
-      ticketId,
-      conversationId: WorkerId.number(workerId),
-      key: "318:0",
-    },
+    tab: "workers",
+    workerId,
+    entryId: 318,
   });
 });
 

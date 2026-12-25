@@ -16,22 +16,10 @@ import {
   WorkQueueDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { appendEvents, type EventDraft } from "./events.ts";
-import { nextRevision } from "./revision.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
-export async function recordTicketRevision(
-  tx: Tx,
-  ticket: StoredTicket,
-  events: readonly EventDraft[],
-  next = nextRevision(ticket),
-): Promise<void> {
-  if (events.length) {
-    ticket.revision = next.revision;
-    ticket.updatedAt = next.updatedAt;
-    await appendEvents(tx, ticket.id, events, next.updatedAt);
-  }
-  await syncWorkQueue(tx, ticket);
+export function touchTicket(ticket: StoredTicket, at = Date.now()): void {
+  ticket.updatedAt = at;
 }
 
 function remove(ids: TicketId[], id: TicketId): void {
@@ -53,7 +41,7 @@ async function hasTicketWorkInTx(tx: Tx, ticket: StoredTicket): Promise<boolean>
   return false;
 }
 
-async function syncWorkQueue(tx: Tx, ticket: StoredTicket): Promise<void> {
+export async function syncWorkQueue(tx: Tx, ticket: StoredTicket): Promise<void> {
   const { ticketIds } = await tx.doc(WorkQueueDoc);
   const working = await hasTicketWorkInTx(tx, ticket);
   if (ticketIds.includes(ticket.id) === working) return;

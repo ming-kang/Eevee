@@ -9,7 +9,7 @@ import {
   resolveWorkspaceIndex,
   type TicketId,
   type EeveeTicketRef as TicketRef,
-  WorkerId,
+  type WorkerId,
   type WorkspaceFile,
   workspaceBaseName,
 } from "@eevee/protocol";
@@ -58,21 +58,12 @@ export async function resolveBoardRef(
   if (ref.kind === "message") {
     return {
       projectId,
-      selection: {
-        id: ticketId,
-        panel: { kind: "run", workerId },
-        messageFocus: {
-          kind: "message",
-          ticketId,
-          conversationId: WorkerId.number(workerId),
-          key: `${ref.entryId}:0`,
-        },
-      },
+      selection: { id: ticketId, tab: "workers", workerId, entryId: ref.entryId },
     };
   }
   return {
     projectId,
-    selection: { id: ticketId, panel: { kind: "run", workerId } },
+    selection: { id: ticketId, tab: "workers", workerId },
   };
 }
 

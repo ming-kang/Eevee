@@ -26,7 +26,6 @@ import {
   TicketDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { appendEvents, type EventDraft } from "./events.ts";
 import { admitNotice, type TicketNoticeScope } from "./notice.ts";
 
 type QuestionMutationHost = DocumentReader & {
@@ -69,14 +68,6 @@ function removePendingQuestionId(
 ): void {
   const at = index.pendingQuestionIds.indexOf(questionId);
   if (at !== -1) index.pendingQuestionIds.splice(at, 1);
-}
-
-async function recordQuestionEvent(
-  tx: Tx,
-  { ticketId }: RouterQuestion,
-  event: EventDraft<"question.created" | "question.resolved">,
-): Promise<void> {
-  if (ticketId !== undefined) await appendEvents(tx, ticketId, [event]);
 }
 
 async function requireQuestionDocInTx(
@@ -170,7 +161,6 @@ export async function createRouterQuestion(
     doc.createdAt = now;
     doc.updatedAt = now;
     const item = cloneRouterQuestion(doc);
-    await recordQuestionEvent(tx, item, { type: "question.created", data: {} });
     return item;
   }, context);
 }
@@ -202,7 +192,6 @@ export async function invalidateTicketQuestionsInTx(
     item.status = "withdrawn";
     delete item.answers;
     item.updatedAt = now;
-    await recordQuestionEvent(tx, item, { type: "question.resolved", data: { how: "withdrawn" } });
   }
   index.pendingQuestionIds = remaining;
 }
@@ -239,7 +228,6 @@ export async function answerRouterQuestion(
     doc.updatedAt = host.now?.() ?? Date.now();
     removePendingQuestionId(index, doc.id);
     const result = cloneRouterQuestion(doc);
-    await recordQuestionEvent(tx, result, { type: "question.resolved", data: { how: "answered" } });
 
     const data: QuestionAnsweredNoticeData = {
       type: "question_answered",
@@ -274,10 +262,6 @@ export async function withdrawRouterQuestion(
     doc.updatedAt = host.now?.() ?? Date.now();
     removePendingQuestionId(index, doc.id);
     const result = cloneRouterQuestion(doc);
-    await recordQuestionEvent(tx, result, {
-      type: "question.resolved",
-      data: { how: "withdrawn" },
-    });
     return result;
   }, context);
 }

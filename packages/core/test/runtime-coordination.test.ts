@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { CompactionEntry } from "@earendil-works/pi-durable";
-import { parseNoticeData, SPEC_CHANGED_NOTE, type WorkerId } from "@eevee/protocol";
+import { parseNoticeData, type WorkerId } from "@eevee/protocol";
 import { enqueueReplyNoticeInTx } from "../src/router-outbox.ts";
 import {
   compactTicketWorker,
@@ -256,7 +256,7 @@ test("opening after compaction lists open and recently closed Tickets and direct
   assert.ok(compactionEntries.length >= 1);
 });
 
-test("Worker opening prompt embeds Ticket Markdown and edit attaches updated brief with SPEC_CHANGED_NOTE without spec versions", async (t) => {
+test("Worker opening prompt embeds Ticket brief and later sends carry no auto Ticket brief", async (t) => {
   const openings: string[] = [];
   let continuedMessages: string[] = [];
   const f = await openTestProject({
@@ -267,17 +267,16 @@ test("Worker opening prompt embeds Ticket Markdown and edit attaches updated bri
       if (text.startsWith("Stop working on the current task.")) {
         return reply("Initial check paused on range question.");
       }
-      if (text.includes(SPEC_CHANGED_NOTE)) {
-        continuedMessages = ctx.messages.filter((m) => m.role === "user").map(messageText);
-        return reply("Reviewed updated Ticket.");
-      }
       if (text.endsWith("Own check.")) {
         openings.push(text);
         return reply("Completed initial inspection of rows 1 to 10. ".repeat(4), {
           stopReason: "toolUse",
         });
       }
-      if (text.endsWith("Proceed.") || text.includes("Proceed.")) return reply("Own done.");
+      if (text.endsWith("Proceed.")) {
+        continuedMessages = ctx.messages.filter((m) => m.role === "user").map(messageText);
+        return reply("Reviewed updated Ticket.");
+      }
       return reply("Noted.");
     }),
   });
@@ -293,13 +292,8 @@ test("Worker opening prompt embeds Ticket Markdown and edit attaches updated bri
   await routerEditTicket(p, id, { oldText: "Check rows 1-10.", newText: "Check rows 1-20." });
   await routerSendTicket(p, id, { kind: "send", workerId: sent.workerId }, "Proceed.");
   await waitFor(() => isProjectQuiet(p), "follow-up finished");
-  assert.ok(
-    continuedMessages.some(
-      (msg) =>
-        msg.includes(SPEC_CHANGED_NOTE) &&
-        msg.includes("Check rows 1-20.") &&
-        msg.includes("Proceed."),
-    ),
-  );
+  assert.equal(continuedMessages.at(-1), "[Router]\nProceed.");
+  assert.ok(continuedMessages.every((msg) => !msg.includes("[Ticket updated]")));
+  assert.match((await p.tickets.get(id)).content, /Check rows 1-20\./);
   assert.equal((await workerOf(p, id, sent.workerId)).closedAt, undefined);
 });

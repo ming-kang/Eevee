@@ -339,7 +339,8 @@ for (const native of [false, true]) {
           ),
         );
         assert.doesNotMatch(checkpoint, /Continue now/);
-        assert.match(users.at(-1) ?? "", /\[Ticket updated\][\s\S]*Continue now$/);
+        assert.equal(users.at(-1)?.endsWith("Continue now"), true);
+        assert.doesNotMatch(users.at(-1) ?? "", /\[Ticket updated\]/);
         assert.equal(users.join("\n").split("Preserve legacy flags.").length, 2);
       }
       assert.deepEqual(

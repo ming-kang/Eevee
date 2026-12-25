@@ -1,4 +1,5 @@
 import {
+  type BackgroundTaskId,
   isClosedTicket,
   type TicketSummary as Ticket,
   type TicketId,
@@ -7,26 +8,21 @@ import {
   type WorkerId,
 } from "@eevee/protocol";
 import type { LocaleKey } from "./i18n-core.ts";
-import type { TimelineTarget } from "./project-events-core.ts";
-import type { MessageFocus, QuoteAnchor } from "./quote.ts";
-
-export type TicketPanel = TimelineTarget;
+import type { QuoteAnchor } from "./quote.ts";
 
 export const TICKET_TABS = {
   overview: "Overview",
   workers: "Workers",
-  timeline: "Timeline",
 } as const satisfies Record<string, LocaleKey>;
 
 export type TicketTab = keyof typeof TICKET_TABS;
 
 export type BoardSelection = {
   id: TicketId;
-  section?: Exclude<TicketTab, "overview">;
-  result?: { workerId: WorkerId };
-  messageFocus?: MessageFocus;
-  panel?: TicketPanel;
-  tasks?: true;
+  tab?: "workers";
+  workerId?: WorkerId;
+  entryId?: number;
+  taskId?: BackgroundTaskId;
 };
 
 export function nextTicketTab(key: string, current: TicketTab): TicketTab | undefined {

@@ -1,9 +1,6 @@
-import type { Tx } from "@earendil-works/pi-durable";
 import { isClosedTicket, type TicketTextEditRequest } from "@eevee/protocol";
-import { type StoredTicket, WorkerRunDoc } from "./docs.ts";
+import type { StoredTicket } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import type { EventDraft } from "./events.ts";
-import { workerConversationId } from "./ticket-workers.ts";
 
 function countOccurrences(content: string, needle: string): number {
   let count = 0;
@@ -16,11 +13,7 @@ function countOccurrences(content: string, needle: string): number {
   }
 }
 
-export async function editTicketInTx(
-  tx: Tx,
-  ticket: StoredTicket,
-  input: TicketTextEditRequest,
-): Promise<EventDraft[]> {
+export function editTicketInTx(ticket: StoredTicket, input: TicketTextEditRequest): boolean {
   if (isClosedTicket(ticket))
     throw new ProjectError(
       "invalid_request",
@@ -43,16 +36,7 @@ export async function editTicketInTx(
     ticket.content.slice(0, at) + input.newText + ticket.content.slice(at + input.oldText.length);
   if (!content.trim())
     throw new ProjectError("invalid_request", "Ticket content must be non-empty Markdown.");
-  if (content === ticket.content) return [];
+  if (content === ticket.content) return false;
   ticket.content = content;
-  await markTicketChangedInTx(tx, ticket);
-  return [{ type: "ticket.edited", data: {} }];
-}
-
-async function markTicketChangedInTx(tx: Tx, ticket: StoredTicket): Promise<void> {
-  for (const worker of ticket.workers) {
-    if (worker.closedAt !== undefined) continue;
-    const run = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
-    if (run.assignmentEntryId !== undefined) run.pendingTicketChange = true;
-  }
+  return true;
 }

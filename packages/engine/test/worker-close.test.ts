@@ -6,6 +6,7 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
+import { API_PREFIX } from "@eevee/protocol";
 import { createRouterWork, waitFor, withTempDir, withTestEngine } from "./helpers.ts";
 
 const nodeBin = JSON.stringify(process.execPath.replace(/\\/g, "/"));
@@ -87,9 +88,9 @@ test("HTTP Board close without tasks closes directly", async () => {
   });
 });
 
-test("HTTP server cascade close refuses without partial Worker closes and stopTasks cascade closes all atomically", async () => {
+test("strict HTTP close refuses without partial Worker closes and individual stopTasks closes compose safely", async () => {
   await withTempDir(async (ws) => {
-    await withTestEngine(async ({ client, engine, faux }) => {
+    await withTestEngine(async ({ client, engine, faux, url }) => {
       assert.ok(faux);
       const longTask = `${nodeBin} -e 'setInterval(()=>{},1000)'`;
       const brain: FauxResponseFactory = (ctx) => {
@@ -101,14 +102,14 @@ test("HTTP server cascade close refuses without partial Worker closes and stopTa
             { stopReason: "toolUse" },
           );
         }
-        if (last?.role === "toolResult") return fauxAssistantMessage("Cascade svc up.");
+        if (last?.role === "toolResult") return fauxAssistantMessage("Service up.");
         return fauxAssistantMessage("Ack.");
       };
       faux.setResponses(Array.from({ length: 30 }, () => brain));
-      const projectId = (await client.createProject({ workspaces: [ws], title: "CascadeAPI" }))
+      const projectId = (await client.createProject({ workspaces: [ws], title: "StrictCloseAPI" }))
         .project.id;
       using work = await createRouterWork(engine, projectId);
-      const ticket = await work.create({ content: "# Cascade HTTP" });
+      const ticket = await work.create({ content: "# Strict close HTTP" });
       const first = await work.send(
         ticket.id,
         { kind: "start", title: "W1" },
@@ -131,29 +132,64 @@ test("HTTP server cascade close refuses without partial Worker closes and stopTa
           current.ticket.activeTasks === 2
         );
       }, "both workers open with tasks");
-
-      const refused = await client.closeTicketCascade(projectId, ticket.id);
-      assert.equal(refused.closed, false);
-      if (!refused.closed) {
-        assert.equal(refused.reason, "background_tasks_active");
-        assert.equal(refused.tasks.length, 2);
-      }
-      assert.equal(refused.ticket.closedAt, undefined);
-      assert.ok(refused.ticket.workers.every((w) => w.closedAt === undefined));
-      const midState = await client.getTicket(projectId, ticket.id);
-      assert.equal(midState.ticket.closedAt, undefined);
-      assert.ok(midState.ticket.workers.every((w) => w.closedAt === undefined));
-
-      const forced = await client.closeTicketCascade(projectId, ticket.id, { stopTasks: true });
-      assert.equal(forced.closed, true);
-      assert.ok(forced.ticket.closedAt !== undefined);
-      assert.ok(forced.ticket.workers.every((w) => w.closedAt !== undefined));
       assert.ok(first.workerId !== second.workerId);
 
+      const closeUrl = `${url}${API_PREFIX}/projects/${projectId}/tickets/${ticket.id}/close`;
+      const refused = await fetch(closeUrl, { method: "POST" });
+      assert.equal(refused.status, 409);
+      const afterRefusal = await client.getTicket(projectId, ticket.id);
+      assert.equal(afterRefusal.ticket.closedAt, undefined);
+      assert.ok(afterRefusal.ticket.workers.every((w) => w.closedAt === undefined));
+      assert.equal(afterRefusal.ticket.activeTasks, 2);
+
+      const cascadeUrl = `${url}${API_PREFIX}/projects/${projectId}/tickets/${ticket.id}/close-cascade`;
+      const cascade = await fetch(cascadeUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stopTasks: true }),
+      });
+      assert.equal(cascade.status, 404);
+      assert.ok(
+        (await client.getTicket(projectId, ticket.id)).ticket.workers.every(
+          (w) => w.closedAt === undefined,
+        ),
+      );
+
+      const closedFirst = await client.closeWorker(projectId, ticket.id, first.workerId, {
+        stopTasks: true,
+      });
+      assert.equal(closedFirst.closed, true);
+      await waitFor(
+        async () => (await client.getTicket(projectId, ticket.id)).ticket.activeTasks === 1,
+        "first Worker task stopped",
+      );
+      const afterFirst = await client.getTicket(projectId, ticket.id);
+      assert.equal(afterFirst.ticket.closedAt, undefined);
+      assert.ok(
+        afterFirst.ticket.workers.find((w) => w.id === first.workerId)?.closedAt !== undefined,
+      );
+      assert.equal(
+        afterFirst.ticket.workers.find((w) => w.id === second.workerId)?.closedAt,
+        undefined,
+      );
+      await assert.rejects(client.closeTicket(projectId, ticket.id), (error: unknown) => {
+        assert.ok(error && typeof error === "object" && "status" in error && error.status === 409);
+        return true;
+      });
+      assert.ok(
+        (await client.getTicket(projectId, ticket.id)).ticket.workers.find(
+          (w) => w.id === second.workerId,
+        )?.closedAt === undefined,
+      );
+
+      await client.closeWorker(projectId, ticket.id, second.workerId, { stopTasks: true });
+      const closed = await client.closeTicket(projectId, ticket.id);
+      assert.ok(closed.ticket.closedAt !== undefined);
+      assert.ok(closed.ticket.workers.every((w) => w.closedAt !== undefined));
       await waitFor(async () => {
         const current = await client.getTicket(projectId, ticket.id);
         return current.ticket.activeTasks === 0;
-      }, "all tasks cleaned by scheduler after Ticket closed");
+      }, "all tasks cleaned");
       const deleted = await client.deleteTicket(projectId, ticket.id);
       assert.equal(deleted.id, ticket.id);
     });

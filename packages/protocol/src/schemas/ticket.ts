@@ -167,7 +167,5 @@ export const CloseWorkerResponseSchema = union([
 ]);
 export type CloseWorkerResponse = Static<typeof CloseWorkerResponseSchema>;
 
-export const CloseTicketCascadeResponseSchema = CloseWorkerResponseSchema;
-export type CloseTicketCascadeResponse = CloseWorkerResponse;
 export const DeleteTicketResponseSchema = obj({ ok: lit(true), id: TicketId.schema });
 export type DeleteTicketResponse = Static<typeof DeleteTicketResponseSchema>;

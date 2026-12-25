@@ -29,7 +29,6 @@ import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
 import { RouterSubmissionsDoc, type StoredWorker, WorkQueueDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
-import { readLatestSeq } from "./events.ts";
 import { syncEvents } from "./history/projection.ts";
 import type { RouterHistoryAccess, RouterHistoryIndex } from "./history/records.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
@@ -194,10 +193,7 @@ export class ProjectRuntime {
       await verifyProjectSession(harness, this.projectId, session);
       await this.#deps.onSessionVerified?.();
       const openingWorkers = await verifyWorkerBindings(harness, BACKGROUND_CONTEXT);
-      this.#operations = observeProjectOperations(
-        harness,
-        await readLatestSeq(harness, BACKGROUND_CONTEXT),
-      );
+      this.#operations = observeProjectOperations(harness);
       this.tasks.setTransitionHook(recordTaskTransition);
       this.tasks.setCompletionHook(deliverTaskCompletionInTx);
       if (this.#ownsTaskManager)
@@ -363,7 +359,7 @@ export class ProjectRuntime {
     open: (id: TicketId, by: Actor = "router", context: Context = BACKGROUND_CONTEXT) =>
       openTicket(this.#requireHarness(), id, by, context),
     edit: (id: TicketId, input: TicketTextEditRequest, context: Context = BACKGROUND_CONTEXT) =>
-      editTicket(this.#requireHarness(), id, input, "router", context),
+      editTicket(this.#requireHarness(), id, input, context),
     close: (id: TicketId, by: Actor = "router", context: Context = BACKGROUND_CONTEXT) =>
       closeTicket(this.#requireHarness(), id, by, context),
     closeWorker: (

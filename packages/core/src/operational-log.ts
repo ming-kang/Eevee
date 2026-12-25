@@ -4,8 +4,6 @@ import {
   type Harness,
   type TaskId,
 } from "@earendil-works/pi-durable";
-import type { TicketEvent } from "@eevee/protocol";
-import { TicketEventsDoc } from "./events.ts";
 
 export function logOperation(
   event: string,
@@ -25,12 +23,10 @@ export function logOperation(
   );
 }
 
-export function observeProjectOperations(harness: Harness, fromSeq: number) {
+export function observeProjectOperations(harness: Harness) {
   const compactions = new Set<TaskId>();
-  let lastSeq = fromSeq;
   return harness.observeCommits({
     advance: ({ changes }) => {
-      const fresh: { ticketId: string; event: TicketEvent }[] = [];
       for (const change of changes) {
         if (change.type === "entry") {
           const { conversationId, byTaskId, model } = change.value;
@@ -74,28 +70,6 @@ export function observeProjectOperations(harness: Harness, fromSeq: number) {
           ) {
             logOperation("llm.error", { conversationId, taskId, reason: state.outcome.status });
           }
-        } else if (
-          change.type === "document" &&
-          change.kind === "change" &&
-          change.record.kind === TicketEventsDoc.definition.kind &&
-          change.record.key !== undefined
-        ) {
-          const events = (change.value as { events?: TicketEvent[] }).events ?? [];
-          for (let i = events.length - 1; i >= 0; i--) {
-            const event = events[i];
-            if (event === undefined || event.seq <= lastSeq) break;
-            fresh.push({ ticketId: change.record.key, event });
-          }
-        }
-      }
-      fresh.sort((a, b) => a.event.seq - b.event.seq);
-      for (const { ticketId, event } of fresh) {
-        lastSeq = event.seq;
-        const binding = { ticketId, workerId: event.workerId };
-        if (event.type === "run.started") {
-          logOperation("worker.running", binding);
-        } else if (event.type === "run.ended") {
-          logOperation(`worker.${event.data.outcome}`, binding);
         }
       }
     },

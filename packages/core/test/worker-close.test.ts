@@ -5,7 +5,7 @@ import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-w
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { TaskManager } from "@eevee/agent";
 import { TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
-import { TicketDoc, WorkerRunDoc, WorkQueueDoc } from "../src/docs.ts";
+import { WorkerRunDoc, WorkQueueDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -316,93 +316,41 @@ test("Router worker close tool returns structured refusal guidance and stopTasks
   }
 });
 
-test("server cascade Ticket close in normal mode refuses atomically with full task list and zero mutations; after cleanup closes all in one revision", async (t) => {
-  const taskManager = new TaskManager({ maxActivePerConversation: 1 });
-  t.after(() => taskManager.close(0));
-  const w1Hold = Promise.withResolvers<void>();
-  const w1Started = Promise.withResolvers<void>();
+test("strict Ticket close rejects with open Workers without closing any of them", async (t) => {
   const f = await openTestProject({
-    project: { taskManager },
-    responses: fauxResponses(async (ctx) => {
-      const last = lastNonSystem(ctx);
-      const text = last ? messageText(last) : "";
-      if (text.endsWith("Start cascade tasks.")) {
-        return reply([call("bash", { command: serviceCmd("cascade-svc"), background: true })], {
-          stopReason: "toolUse",
-        });
-      }
-      if (last?.role === "toolResult" && text.includes("background task")) {
-        return reply("Cascade task started.");
-      }
-      if (text.endsWith("Hold w1 busy.")) {
-        w1Started.resolve();
-        await w1Hold.promise;
-        return reply("W1 done busy.");
-      }
-      return reply("Router ok.");
-    }, 80),
+    responses: fauxResponses(() => reply("Ready."), 20),
   });
-  try {
-    const p = f.project;
-    const a = await startTicket(p, { title: "C1", prompt: "Start cascade tasks." });
-    const owner1 = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
-    await waitFor(
-      async () => (await p.tickets.result(a.id, a.workerId)).text === "Cascade task started.",
-      "w1 task started",
-    );
-    await routerSendTicket(p, a.id, { kind: "send", workerId: a.workerId }, "Hold w1 busy.");
-    await w1Started.promise;
+  t.after(() => f.close());
+  const p = f.project;
+  const a = await startTicket(p, { title: "First", prompt: "First work." });
+  const b = await routerSendTicket(p, a.id, { kind: "start", title: "Second" }, "Second work.");
+  await waitFor(() => isProjectQuiet(p), "both Workers replied");
+  const before = await p.tickets.get(a.id);
+  const firstClosedAt = before.workers.find((w) => w.id === a.workerId)?.closedAt;
 
-    const b = await routerSendTicket(p, a.id, { kind: "start", title: "C2" }, "Idle plain prompt.");
-    const bId = b.workerId;
+  await assert.rejects(p.tickets.close(a.id), { code: "ticket_busy" });
+  const afterRefusal = await p.tickets.get(a.id);
+  assert.equal(afterRefusal.closedAt, undefined);
+  assert.deepEqual(
+    afterRefusal.workers.map((w) => w.closedAt),
+    [firstClosedAt, undefined],
+  );
+  assert.equal("closeCascade" in p.tickets, false);
 
-    const revisionBefore = (await p.harness.snapshot(TicketDoc, a.id, BACKGROUND_CONTEXT))?.ticket
-      ?.revision;
-    const refused = await p.tickets.closeCascade(a.id);
-    assert.equal(refused.closed, false);
-    if (!refused.closed) {
-      assert.equal(refused.reason, "background_tasks_active");
-      assert.ok(refused.tasks.length >= 1);
-      assert.ok(refused.tasks.some((task) => task.workerId === a.workerId));
-    }
-    const after = await p.tickets.get(a.id);
-    assert.equal(after.closedAt, undefined);
-    const revisionAfterRefusal = (await p.harness.snapshot(TicketDoc, a.id, BACKGROUND_CONTEXT))
-      ?.ticket?.revision;
-    assert.equal(revisionAfterRefusal, revisionBefore);
-    assert.equal(after.workers.find((w) => w.id === a.workerId)?.closedAt, undefined);
-    assert.equal(after.workers.find((w) => w.id === bId)?.closedAt, undefined);
-    assert.equal((await p.tickets.get(a.id)).activeTasks, 1);
+  await p.tickets.closeWorker(a.id, a.workerId);
+  await assert.rejects(p.tickets.close(a.id), { code: "ticket_busy" });
+  assert.equal((await p.tickets.get(a.id)).closedAt, undefined);
+  assert.ok(
+    (await p.tickets.get(a.id)).workers.find((w) => w.id === b.workerId)?.closedAt === undefined,
+  );
 
-    const active = await p.backgroundTasks.list(owner1, { status: "active" });
-    for (const task of active) await p.backgroundTasks.kill(owner1, task.id);
-    w1Hold.resolve();
-    await waitFor(async () => (await p.tickets.get(a.id)).activeTasks === 0, "tasks cleaned");
-    await waitFor(async () => {
-      const s = await p.harness.snapshot(
-        WorkerRunDoc,
-        workerConversationId(a.workerId),
-        BACKGROUND_CONTEXT,
-      );
-      return s?.runStartedAt === undefined;
-    }, "w1 run settled");
-
-    const revisionBeforeClose = (await p.harness.snapshot(TicketDoc, a.id, BACKGROUND_CONTEXT))
-      ?.ticket?.revision;
-    const closed = await p.tickets.closeCascade(a.id);
-    assert.equal(closed.closed, true);
-    assert.equal(closed.ticket.closedAt !== undefined, true);
-    assert.ok(closed.ticket.workers.every((w) => w.closedAt !== undefined));
-    const revisionAfterClose = (await p.harness.snapshot(TicketDoc, a.id, BACKGROUND_CONTEXT))
-      ?.ticket?.revision;
-    assert.equal(revisionAfterClose, (revisionBeforeClose ?? 0) + 1, "single revision for cascade");
-  } finally {
-    w1Hold.resolve();
-    await f.close();
-  }
+  await p.tickets.closeWorker(a.id, b.workerId);
+  const closed = await p.tickets.close(a.id);
+  assert.ok(closed.closedAt !== undefined);
+  assert.ok(closed.workers.every((w) => w.closedAt !== undefined));
 });
 
-test("server cascade stopTasks:true closes Ticket and all open Workers in one tx and RunScheduler finishes teardown on closed Ticket", async (t) => {
+test("user closeWorker with stopTasks stops only that Workers tasks and strict close follows after cleanup", async (t) => {
   const taskManager = new TaskManager();
   t.after(() => taskManager.close(0));
   const f = await openTestProject({
@@ -410,79 +358,44 @@ test("server cascade stopTasks:true closes Ticket and all open Workers in one tx
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.endsWith("Start idle cascade svc.") || text.endsWith("Start running cascade svc.")) {
-        return reply(
-          [call("bash", { command: serviceCmd("cascade-force-svc"), background: true })],
-          {
-            stopReason: "toolUse",
-          },
-        );
+      if (text.endsWith("Start svc.")) {
+        return reply([call("bash", { command: serviceCmd("target-svc"), background: true })], {
+          stopReason: "toolUse",
+        });
       }
       if (last?.role === "toolResult" && text.includes("background task")) {
-        if (
-          ctx.messages.some(
-            (m) => m.role === "user" && messageText(m).includes("Start running cascade svc."),
-          )
-        ) {
-          return reply([call("bash", { command: `${nodeBin} -e 'setTimeout(()=>{},8000)'` })], {
-            stopReason: "toolUse",
-          });
-        }
-        return reply("Cascade idle svc ready.");
+        return reply("Target svc ready.");
       }
-      return reply("Router ok.");
-    }, 60),
+      return reply("Peer ready.");
+    }, 40),
   });
-  try {
-    const p = f.project;
-    const a = await startTicket(p, { title: "F1", prompt: "Start idle cascade svc." });
-    await waitFor(
-      async () => (await p.tickets.result(a.id, a.workerId)).text === "Cascade idle svc ready.",
-      "idle worker with task",
-    );
-    const b = await routerSendTicket(
-      p,
-      a.id,
-      { kind: "start", title: "F2" },
-      "Start running cascade svc.",
-    );
-    await waitFor(
-      async () =>
-        (await p.tickets.entries(a.id, b.workerId, { order: "ascending" }, 50)).items.some((e) =>
-          JSON.stringify(e).includes("8000"),
-        ),
-      "second worker busy with task",
-    );
+  t.after(() => f.close());
+  const p = f.project;
+  const a = await startTicket(p, { title: "Svc owner", prompt: "Start svc." });
+  await waitFor(
+    async () => (await p.tickets.result(a.id, a.workerId)).text === "Target svc ready.",
+    "background service started",
+  );
+  const b = await routerSendTicket(p, a.id, { kind: "start", title: "Peer" }, "Peer work.");
+  await waitFor(() => isProjectQuiet(p), "peer replied");
 
-    const result = await p.tickets.closeCascade(a.id, { stopTasks: true });
-    assert.equal(result.closed, true);
-    assert.ok(result.ticket.closedAt !== undefined);
-    assert.ok(result.ticket.workers.every((w) => w.closedAt !== undefined));
+  await assert.rejects(p.tickets.close(a.id), { code: "ticket_busy" });
+  const stopped = await p.tickets.closeWorker(a.id, a.workerId, { stopTasks: true });
+  assert.equal(stopped.closed, true);
+  await waitFor(
+    async () => (await p.tickets.get(a.id)).activeTasks === 0 && taskManager.activeCount() === 0,
+    "stopped Worker background task cleaned",
+  );
+  const afterStop = await p.tickets.get(a.id);
+  assert.equal(afterStop.closedAt, undefined);
+  assert.equal(afterStop.workers.find((w) => w.id === b.workerId)?.closedAt, undefined);
 
-    await waitFor(async () => {
-      const current = await p.tickets.get(a.id);
-      const s1 = await p.harness.snapshot(
-        WorkerRunDoc,
-        workerConversationId(a.workerId),
-        BACKGROUND_CONTEXT,
-      );
-      const s2 = await p.harness.snapshot(
-        WorkerRunDoc,
-        workerConversationId(b.workerId),
-        BACKGROUND_CONTEXT,
-      );
-      return (
-        current.activeTasks === 0 &&
-        taskManager.activeCount() === 0 &&
-        s1?.stopping === undefined &&
-        s2?.stopping === undefined
-      );
-    }, "RunScheduler teardown finishes on already closed Ticket");
-
-    assert.deepEqual((await p.harness.snapshot(WorkQueueDoc, BACKGROUND_CONTEXT))?.ticketIds, []);
-    const deleted = await p.tickets.delete(a.id);
-    assert.equal(deleted, a.id);
-  } finally {
-    await f.close();
-  }
+  await p.tickets.closeWorker(a.id, b.workerId);
+  const closed = await p.tickets.close(a.id);
+  assert.ok(closed.closedAt !== undefined);
+  await waitFor(async () => {
+    const queue = await p.harness.snapshot(WorkQueueDoc, BACKGROUND_CONTEXT);
+    return queue?.ticketIds.length === 0;
+  }, "WorkQueue cleared");
+  assert.equal(await p.tickets.delete(a.id), a.id);
 });

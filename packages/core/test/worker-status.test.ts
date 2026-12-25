@@ -377,8 +377,7 @@ test("mixed running, question-sleeping and queued Workers show derived running a
     "Queued work.",
   );
   await waitFor(
-    async () =>
-      (await project.tickets.events(ticket.id)).events.some((e) => e.type === "run.queued"),
+    async () => (await runDocState(project, queued.workerId))?.queue !== undefined,
     "third Worker queued",
   );
   assert.deepEqual(await workerActivities(project, ticket.id), ["running", "running", "running"]);

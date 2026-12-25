@@ -96,7 +96,6 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
     projectId,
     ticketId,
     handle: work.handle,
-    events: async () => (await client.listTicketEvents(projectId, ticketId, { limit: 100 })).events,
     aborted,
     entered,
     checkProjection,
@@ -106,7 +105,9 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
     },
     release: (label: string) => gates.get(label)?.resolve(),
     ticket,
-    edit: (input: TicketTextEditRequest) => client.editTicket(projectId, ticketId, input),
+    edit: async (input: TicketTextEditRequest) => ({
+      ticket: await work.handle.router.work.edit(ticketId, input),
+    }),
     closeTicket: () => client.closeTicket(projectId, ticketId),
     openTicket: () => client.openTicket(projectId, ticketId),
     closeWorker: (workerId: WorkerId, options?: { stopTasks?: boolean }) =>
@@ -116,7 +117,7 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
   };
 }
 
-test("HTTP worker close closes only the targeted concurrent Worker and live projection and events match", async (t) => {
+test("HTTP worker close closes only the targeted concurrent Worker and live projection matches", async (t) => {
   const p = await parallelTicket(t, 2);
   const a = await p.dispatch("A");
   await waitFor(() => p.entered.has("A"), "A active");
@@ -158,21 +159,9 @@ test("HTTP worker close closes only the targeted concurrent Worker and live proj
   assert.equal(bState?.closedAt, undefined);
   await p.checkProjection();
 
-  const events = await p.events();
-  assert.deepEqual(
-    events.filter((e) => e.type === "run.started").map((e) => e.workerId),
-    [a.workerId, b.workerId],
-  );
-  assert.ok(
-    events.some(
-      (e) => e.type === "worker.closed" && e.workerId === a.workerId && e.data.by === "user",
-    ),
-  );
-  assert.ok(
-    events.some(
-      (e) => e.type === "run.ended" && e.workerId === b.workerId && e.data.outcome === "replied",
-    ),
-  );
+  const finalWorkers = (await p.ticket()).workers;
+  assert.equal(finalWorkers.find((w) => w.id === a.workerId)?.closedAt !== undefined, true);
+  assert.equal(finalWorkers.find((w) => w.id === b.workerId)?.reply?.summary, "B report");
 });
 
 test("Markdown edits toggle Todos and update content without spec versions or resetting Worker replies", async (t) => {
@@ -202,10 +191,7 @@ test("Markdown edits toggle Todos and update content without spec versions or re
     ],
   );
   assert.deepEqual((await p.summary())?.todoProgress, { total: 2, completed: 2 });
-  await assert.rejects(
-    p.edit({ oldText: "- [x]", newText: "- [ ]" }),
-    apiError(400, "invalid_request"),
-  );
+  await assert.rejects(p.edit({ oldText: "- [x]", newText: "- [ ]" }), { code: "invalid_request" });
   await p.checkProjection();
 
   p.release("A");
@@ -274,11 +260,7 @@ test("closing Workers requires task cleanup or stopTasks while open Workers bloc
   const b = await p.dispatch("B");
   await waitFor(() => p.entered.has("B"), "B active");
   const c = await p.dispatch("C");
-  await waitFor(
-    async () =>
-      (await p.events()).some((e) => e.type === "run.queued" && e.workerId === c.workerId),
-    "C queued behind B",
-  );
+  await waitFor(async () => (await p.ticket()).workers.length === 3, "C queued behind B");
   assert.deepEqual(
     (await p.ticket()).workers.map((w) => w.activity),
     ["closed", "running", "running"],
@@ -363,8 +345,5 @@ test("Ticket close and reopen keep curated Reports links and never reopen closed
   );
   await p.checkProjection();
 
-  const events = await p.events();
-  assert.ok(events.some((e) => e.type === "ticket.edited"));
-  assert.ok(events.some((e) => e.type === "ticket.closed" && e.data.by === "user"));
-  assert.ok(events.some((e) => e.type === "ticket.opened" && e.data.by === "user"));
+  assert.equal(closedAgain.ticket.content.includes(linkA), true);
 });

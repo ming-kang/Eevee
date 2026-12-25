@@ -16,6 +16,7 @@ import { withToolPromptMeta } from "@eevee/agent";
 import { WorkerId } from "@eevee/protocol";
 import { WorkerRunDoc } from "../docs.ts";
 import { workerHistoryTool } from "../history/worker.ts";
+import { logOperation } from "../operational-log.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import {
   composeRoleInstructions,
@@ -79,6 +80,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
             context,
           ),
         );
+        const settled: { ticketId: string; workerId: string; outcome: "replied" | "failed" }[] = [];
         await runtime.commit(async (tx) => {
           const completed = {
             status: "terminal",
@@ -95,14 +97,21 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
           if (state.queue !== undefined || inbox.items.some((item) => item.mode !== "write")) {
             return completed;
           }
-          await finishWorkerRunInTx(tx, ticket, worker, state, {
+          const outcome = await finishWorkerRunInTx(tx, ticket, worker, state, {
             outcome: "answered",
             text: report,
             entryId: task.input.answer,
             truncated: message?.stopReason === "length",
           });
+          if (outcome) settled.push({ ticketId: ticket.id, workerId: worker.id, outcome });
           return completed;
         }, context);
+        for (const item of settled) {
+          logOperation(`worker.${item.outcome}`, {
+            ticketId: item.ticketId,
+            workerId: item.workerId,
+          });
+        }
       },
     },
     abort: async (_task, runtime, context) => {

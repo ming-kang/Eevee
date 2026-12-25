@@ -3,13 +3,9 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc } from "@earendil-works/pi-durable";
-import { parseNoticeData, SPEC_CHANGED_NOTE, WorkerId } from "@eevee/protocol";
+import { parseNoticeData, type TicketId, WorkerId } from "@eevee/protocol";
 import { WorkerRunDoc, WorkQueueDoc } from "../src/docs.ts";
-import {
-  enqueueReplyNoticeInTx,
-  enqueueTicketUpdateInTx,
-  RouterOutboxDoc,
-} from "../src/router-outbox.ts";
+import { enqueueReplyNoticeInTx, enqueueTicketUpdateInTx } from "../src/router-outbox.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -109,15 +105,25 @@ test("a task that outlives its Worker's reply reports back to that Worker, not a
   assert.deepEqual(await ticketUpdates(p), []);
 });
 
-test("editing a Ticket neither interrupts a running Worker nor replaces its reply; the next send carries it", async (t) => {
+test("Router edit neither interrupts a running Worker nor sets pendingTicketChange or auto briefs", async (t) => {
   const gate = Promise.withResolvers<void>();
   let held = false;
   const inputs: string[] = [];
+  let ticketId: TicketId | undefined;
   const f = await openTestProject({
     responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.startsWith("[Router]")) inputs.push(text);
+      if (last?.role === "user" && text.endsWith("Edit via tool.") && ticketId) {
+        return reply(
+          [call("ticket", { action: "edit", ticketId, oldText: "- [ ]", newText: "- [x]" })],
+          {
+            stopReason: "toolUse",
+          },
+        );
+      }
+      if (last?.role === "toolResult" && last.toolName === "ticket") return reply("Edited Ticket.");
+      if (text.endsWith("Work.") || text.endsWith("Next.")) inputs.push(text);
       if (text.endsWith("Work.")) {
         held = true;
         await gate.promise;
@@ -132,34 +138,42 @@ test("editing a Ticket neither interrupts a running Worker nor replaces its repl
   });
   const p = f.project;
   const { id } = await routerCreateTicket(p, { content: "# Plan\n\n- [ ] Step\n" });
+  ticketId = id;
   const { workerId } = await routerSendTicket(p, id, { kind: "start", title: "Doer" }, "Work.");
   await waitFor(() => held, "Worker running");
-  await routerEditTicket(p, id, { oldText: "- [ ]", newText: "- [x]" });
+  await p.router.send("Edit via tool.");
+  await p.root.waitForIdle(BACKGROUND_CONTEXT);
+  assert.match((await p.tickets.get(id)).content, /- \[x\] Step/);
+  const runState = await p.harness.snapshot(
+    WorkerRunDoc,
+    workerConversationId(workerId),
+    BACKGROUND_CONTEXT,
+  );
+  assert.ok(runState);
+  assert.equal("pendingTicketChange" in runState, false);
   gate.resolve();
   await waitFor(() => isProjectQuiet(p), "reply settled");
   assert.equal((await p.tickets.result(id, workerId)).text, "Real result.");
+  assert.deepEqual(await ticketUpdates(p), []);
   assert.equal(inputs.length, 1);
+
   await routerSendTicket(p, id, { kind: "send", workerId }, "Next.");
   await waitFor(() => isProjectQuiet(p), "follow-up settled");
-  assert.equal(inputs.length, 2);
-  assert.ok(inputs[1]?.includes(SPEC_CHANGED_NOTE) && inputs[1].includes("- [x] Step"));
+  assert.equal(inputs[1], "[Router]\nNext.");
+  assert.deepEqual(await ticketUpdates(p), []);
 });
 
-test("the Router is told once about each user edit, reopen and delete, but not about its own", async (t) => {
+test("user lifecycle notifications cover close, reopen and delete while Router edit is silent", async (t) => {
   const f = await openTestProject({ responses: fauxResponses(() => reply("Noted.")) });
   t.after(() => f.close());
   const p = f.project;
+  assert.equal("edit" in p.tickets, false);
   const { id } = await routerCreateTicket(p, { content: "# Plan\n" });
   await routerEditTicket(p, id, { oldText: "Plan", newText: "Router plan" });
-  await p.tickets.edit(id, { oldText: "Router plan", newText: "Router plan" });
-  await waitFor(() => isProjectQuiet(p), "quiet");
+  await p.settled();
   assert.deepEqual(await ticketUpdates(p), []);
 
   const steps = [
-    {
-      act: () => p.tickets.edit(id, { oldText: "Router plan", newText: "User plan" }),
-      says: "edited",
-    },
     { act: () => p.tickets.close(id), says: "closed" },
     { act: () => p.tickets.open(id), says: "reopened" },
     { act: () => p.tickets.delete(id), says: "deleted" },
@@ -171,7 +185,7 @@ test("the Router is told once about each user edit, reopen and delete, but not a
   }
 });
 
-test("user edits and reopens while idle enter Router context with zero model calls", async (t) => {
+test("user reopen while idle enters Router context with zero model calls", async (t) => {
   const f = await openTestProject({ responses: fauxResponses(() => reply("Unexpected run."), 20) });
   t.after(() => f.close());
   const p = f.project;
@@ -185,18 +199,13 @@ test("user edits and reopens while idle enter Router context with zero model cal
   await p.settled();
   await p.root.waitForIdle(BACKGROUND_CONTEXT);
 
-  await p.tickets.edit(id, { oldText: "Plan", newText: "User plan" });
-  await waitFor(async () => (await ticketUpdates(p)).length === 2, "edit update in transcript");
-  await p.settled();
-  await p.root.waitForIdle(BACKGROUND_CONTEXT);
-
   assert.equal(f.faux.state.callCount, callsBefore);
   const contextTexts = (await p.root.context(BACKGROUND_CONTEXT)).messages.map(messageText);
   assert.ok(contextTexts.some((text) => text.includes(`User reopened Ticket ${id}.`)));
-  assert.ok(contextTexts.some((text) => text.includes(`User edited Ticket ${id}.`)));
+  assert.ok(!contextTexts.some((text) => text.includes("User edited Ticket")));
 });
 
-test("a user edit during a running Router does not add a model turn", async (t) => {
+test("Router edit during a running Router adds no Router inbox item or model turn", async (t) => {
   const gate = Promise.withResolvers<void>();
   const entered = Promise.withResolvers<void>();
   const f = await openTestProject({
@@ -220,22 +229,16 @@ test("a user edit during a running Router does not add a model turn", async (t) 
   await entered.promise;
   const callsBefore = f.faux.state.callCount;
 
-  await p.tickets.edit(id, { oldText: "Draft", newText: "Updated draft" });
-  await waitFor(async () => {
-    const inbox = await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT);
-    return (
-      inbox?.items.some((item) => JSON.stringify(item).includes("User edited Ticket")) ?? false
-    );
-  }, "edit delivered to Router inbox or context");
+  await routerEditTicket(p, id, { oldText: "Draft", newText: "Updated draft" });
+  const inbox = await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT);
+  assert.equal(inbox?.items.length ?? 0, 0);
   assert.equal(f.faux.state.callCount, callsBefore);
 
   gate.resolve();
   await waitFor(() => isProjectQuiet(p), "Router settled after held run");
   assert.equal(f.faux.state.callCount, callsBefore);
-  assert.equal(
-    (await ticketUpdates(p)).filter((body) => body.startsWith("User edited Ticket")).length,
-    1,
-  );
+  assert.deepEqual(await ticketUpdates(p), []);
+  assert.equal((await p.tickets.get(id)).content, "# Updated draft\n");
 });
 
 test("user close steers a busy Router but an idle close adds no model run", async (t) => {
@@ -298,54 +301,7 @@ test("user close steers a busy Router but an idle close adds no model run", asyn
   assert.equal(f.faux.state.callCount, callsBeforeIdleClose);
 });
 
-test("consecutive undelivered user edits coalesce into the latest direction", async (t) => {
-  const gate = Promise.withResolvers<void>();
-  const entered = Promise.withResolvers<void>();
-  const f = await openTestProject({
-    responses: fauxResponses(async (ctx) => {
-      const last = lastNonSystem(ctx);
-      if (last?.role === "user" && messageText(last) === "hold") {
-        entered.resolve();
-        await gate.promise;
-      }
-      return reply("Done.");
-    }, 20),
-  });
-  t.after(async () => {
-    gate.resolve();
-    await f.close();
-  });
-  const p = f.project;
-  const { id } = await routerCreateTicket(p, { content: "v0" });
-  await p.router.send("hold");
-  await entered.promise;
-  const callsBefore = f.faux.state.callCount;
-
-  await p.tickets.edit(id, { oldText: "v0", newText: "v1" });
-  await p.tickets.edit(id, { oldText: "v1", newText: "v2" });
-  await p.tickets.edit(id, { oldText: "v2", newText: "v3" });
-  await waitFor(async () => {
-    const outbox = await p.harness.snapshot(RouterOutboxDoc, BACKGROUND_CONTEXT);
-    return (outbox?.pending.length ?? 0) === 0;
-  }, "edits moved out of Router outbox");
-
-  const inbox = await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT);
-  const editItems = (inbox?.items ?? []).filter((item) =>
-    JSON.stringify(item).includes(`User edited Ticket ${id}.`),
-  );
-  assert.equal(editItems.length, 1, "only one undelivered edit update is queued");
-
-  gate.resolve();
-  await waitFor(() => isProjectQuiet(p), "Router settled after coalesced edits");
-  assert.equal(f.faux.state.callCount, callsBefore);
-  assert.equal(
-    (await ticketUpdates(p)).filter((body) => body.startsWith(`User edited Ticket ${id}.`)).length,
-    1,
-  );
-  assert.equal((await p.tickets.get(id)).content, "v3");
-});
-
-test("a passive edit and a Worker reply batch into at most one model run", async (t) => {
+test("a passive lifecycle update and a Worker reply batch into at most one model run", async (t) => {
   const seenUserMessages: string[][] = [];
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
@@ -364,7 +320,7 @@ test("a passive edit and a Worker reply batch into at most one model run", async
     await enqueueTicketUpdateInTx(
       tx,
       id,
-      `User edited Ticket ${id}. Read it before continuing.`,
+      `User reopened Ticket ${id}. Passive batch marker.`,
       Date.now(),
       "passive",
     );
@@ -384,12 +340,12 @@ test("a passive edit and a Worker reply batch into at most one model run", async
     );
   }, BACKGROUND_CONTEXT);
 
-  await waitFor(() => isProjectQuiet(p), "batched edit and reply delivered");
+  await waitFor(() => isProjectQuiet(p), "batched update and reply delivered");
   assert.equal(f.faux.state.callCount, 1);
   assert.equal(seenUserMessages.length, 1);
   assert.ok(
-    seenUserMessages[0]?.some((text) => text.includes(`User edited Ticket ${id}.`)),
-    "the Worker reply run also received the passive edit",
+    seenUserMessages[0]?.some((text) => text.includes("Passive batch marker.")),
+    "the Worker reply run also received the passive lifecycle update",
   );
   assert.ok(seenUserMessages[0]?.some((text) => text.includes("Worker finished the batch.")));
 });
@@ -409,12 +365,12 @@ test("outbox passive updates never merge across an intervening close steer", asy
   const p = f.project;
   const { id } = await routerCreateTicket(p, { content: "# FIFO\n" });
   await p.settled();
-  const editBody = `User edited Ticket ${id}. Edit-before-close marker.`;
+  const passiveBody = `User reopened Ticket ${id}. Reopen-before-close marker.`;
   const closeBody = `User closed Ticket ${id}. Do not reopen it unless the user asks.`;
   const reopenBody = `User reopened Ticket ${id}. Reopen-after-close marker.`;
 
   await p.harness.commit(async (tx) => {
-    await enqueueTicketUpdateInTx(tx, id, editBody, Date.now(), "passive");
+    await enqueueTicketUpdateInTx(tx, id, passiveBody, Date.now(), "passive");
     await enqueueTicketUpdateInTx(tx, id, closeBody, Date.now(), "steer");
     await enqueueTicketUpdateInTx(tx, id, reopenBody, Date.now(), "passive");
   }, BACKGROUND_CONTEXT);
@@ -423,7 +379,7 @@ test("outbox passive updates never merge across an intervening close steer", asy
 
   await p.router.send("Verify FIFO sequence");
   await p.root.waitForIdle(BACKGROUND_CONTEXT);
-  const editIndex = verifiedUsers.findIndex((text) => text.includes(editBody));
+  const editIndex = verifiedUsers.findIndex((text) => text.includes(passiveBody));
   const closeIndex = verifiedUsers.findIndex((text) => text.includes(closeBody));
   const reopenIndex = verifiedUsers.findIndex((text) => text.includes(reopenBody));
   assert.ok(

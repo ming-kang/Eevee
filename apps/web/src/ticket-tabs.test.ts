@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { nextTicketTab } from "./board.ts";
+import test from "node:test";
+import { nextTicketTab, TICKET_TABS } from "./board.ts";
 
-test("arrow keys cycle through the ticket tabs and Home and End jump to the edges", () => {
+test("ticket tabs wrap between Overview and Workers only", () => {
+  assert.deepEqual(TICKET_TABS, { overview: "Overview", workers: "Workers" });
   assert.equal(nextTicketTab("ArrowRight", "overview"), "workers");
-  assert.equal(nextTicketTab("ArrowRight", "timeline"), "overview");
-  assert.equal(nextTicketTab("ArrowLeft", "overview"), "timeline");
-  assert.equal(nextTicketTab("ArrowLeft", "timeline"), "workers");
-  assert.equal(nextTicketTab("Home", "timeline"), "overview");
-  assert.equal(nextTicketTab("End", "overview"), "timeline");
+  assert.equal(nextTicketTab("ArrowRight", "workers"), "overview");
+  assert.equal(nextTicketTab("ArrowLeft", "overview"), "workers");
+  assert.equal(nextTicketTab("ArrowLeft", "workers"), "overview");
+  assert.equal(nextTicketTab("Home", "workers"), "overview");
+  assert.equal(nextTicketTab("End", "overview"), "workers");
   assert.equal(nextTicketTab("Enter", "overview"), undefined);
 });

@@ -4,6 +4,8 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc } from "@earendil-works/pi-durable";
 import { parseNoticeData, type TicketId, WorkerId } from "@eevee/protocol";
+import { WorkerRunDoc } from "../src/docs.ts";
+import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -254,7 +256,9 @@ test("the first admitted Worker prompt uses the latest brief and preserves queue
     );
     workerId = first.workerId;
     await waitFor(
-      async () => (await p.tickets.events(id)).events.some((e) => e.type === "run.queued"),
+      async () =>
+        (await p.harness.snapshot(WorkerRunDoc, workerConversationId(workerId), BACKGROUND_CONTEXT))
+          ?.queue !== undefined,
       "queued",
     );
     await routerCloseWorker(p, workerId);
@@ -273,10 +277,9 @@ test("the first admitted Worker prompt uses the latest brief and preserves queue
     await p.router.send("add guidance");
     await waitFor(
       async () =>
-        (await p.tickets.events(id)).events.some(
-          (e) => e.type === "run.steered" && e.workerId === workerId,
-        ),
-      "router guidance",
+        (await p.harness.snapshot(WorkerRunDoc, workerConversationId(workerId), BACKGROUND_CONTEXT))
+          ?.queue?.inputs.length === 2,
+      "router guidance queued",
     );
     await routerEditTicket(p, id, { oldText: "# Guide", newText: "# Guide\n\nCurrent" });
     await routerSendTicket(p, id, { kind: "send", workerId }, "Only Markdown.");
@@ -377,10 +380,6 @@ test("Worker can ask Router mid-run without interrupting the user, leaking ids, 
       ["followUp", "steer"],
     );
     chat.resolve();
-    await waitFor(
-      async () => (await p.tickets.events(id)).events.some((e) => e.type === "run.steered"),
-      "live response",
-    );
     await waitFor(() => isProjectQuiet(p), "finished");
     assert.equal(premature, false);
     assert.deepEqual(order, ["user", "worker"]);

@@ -48,7 +48,6 @@ function ticket(id: TicketId, workers: StoredWorker[]): StoredTicket {
     failedTasks: 0,
     createdAt: 1,
     updatedAt: 1,
-    revision: 1,
   };
 }
 

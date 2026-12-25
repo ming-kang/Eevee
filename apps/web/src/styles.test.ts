@@ -47,6 +47,21 @@ test("signs of ongoing work keep moving gently when motion is reduced", () => {
   );
 });
 
+test("ticket tabs are centered pills and the board uses a two-column split", () => {
+  const sheet = readFileSync(new URL("styles/ticket-sheet.css", here), "utf8");
+  const board = readFileSync(new URL("styles/board-list.css", here), "utf8");
+  const tabs = sheet.slice(
+    sheet.indexOf(".ticket-tabs {"),
+    sheet.indexOf(".ticket-worker-link svg"),
+  );
+  assert.match(tabs, /margin: 0 auto/);
+  assert.match(tabs, /border-radius: 9999px/);
+  assert.match(tabs, /\[aria-selected="true"\][^{]*\{[^}]*background:/);
+  assert.doesNotMatch(sheet, /\.board-detail\[data-panel\]/);
+  assert.match(board, /@container board-split \(min-width: 44rem\)/);
+  assert.match(board, /clamp\(13rem, 24%, 17rem\) minmax\(0, 1fr\)/);
+});
+
 test("empty checkboxes, radio buttons and switches stand out from every theme", () => {
   const tokens = readFileSync(new URL("styles/tokens.css", here), "utf8");
   const lightness = (block: string, name: string) =>

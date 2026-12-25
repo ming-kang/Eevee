@@ -13,7 +13,6 @@ import {
   WorkerRunDoc,
   WorkQueueDoc,
 } from "../src/docs.ts";
-import { appendEvents, TicketEventsDoc } from "../src/events.ts";
 import { recordTaskTransition } from "../src/task-events.ts";
 import { ticketForConversation } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
@@ -28,7 +27,7 @@ import {
   waitFor,
 } from "./project-fixture.ts";
 
-test("queued activity leaves internal revision alone and closing Workers records worker.closed events", async (t) => {
+test("queued Workers stay in the work queue until closed and closing them leaves the Ticket open", async (t) => {
   const f = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
   t.after(() => f.close());
   const { project } = f;
@@ -42,29 +41,17 @@ test("queued activity leaves internal revision alone and closing Workers records
   );
   const { id } = second.ticket;
   await project.settled();
-  const before = (await tickets.events(id)).events;
-  assert.deepEqual(
-    before.filter((event) => event.type !== "run.queued").map((event) => event.type),
-    ["ticket.created", "run.assigned", "run.assigned"],
-  );
-  const queued = before.filter((event) => event.type === "run.queued");
-  assert.deepEqual(
-    queued.map((event) => event.workerId),
-    [first.workerId, second.workerId],
-  );
-  const storedBefore = await project.harness.snapshot(TicketDoc, id, context);
-  assert.equal(storedBefore?.ticket?.revision, 3, "queueing leaves revision alone");
+  assert.deepEqual((await project.harness.snapshot(WorkQueueDoc, context))?.ticketIds, [id]);
+  for (const workerId of [first.workerId, second.workerId]) {
+    assert.notEqual(
+      (await project.harness.snapshot(WorkerRunDoc, workerConversationId(workerId), context))?.queue
+        ?.seq,
+      undefined,
+    );
+  }
 
   await routerCloseWorker(project, first.workerId);
   await routerCloseWorker(project, second.workerId);
-  const changes = (await tickets.events(id)).events.slice(before.length);
-  assert.deepEqual(
-    changes.map((event) => [event.type, event.workerId]),
-    [
-      ["worker.closed", first.workerId],
-      ["worker.closed", second.workerId],
-    ],
-  );
   const closedTicket = await tickets.get(id);
   assert.equal(closedTicket.closedAt, undefined, "closing Workers does not close Ticket");
   assert.ok(closedTicket.workers.every((worker) => worker.closedAt !== undefined));
@@ -148,25 +135,16 @@ test("only active Tickets survive in the work queue, with a durable owner per Wo
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.closedIds, []);
 });
 
-test("a task trimmed during its own commit still updates the project view atomically", async (t) => {
+test("a task start updates the project view atomically with its Ticket doc", async (t) => {
   const fixture = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
   t.after(() => fixture.close());
   const { project } = fixture;
   const { harness } = project;
-  const { id, workerId } = await startTicket(project, {
+  const { workerId } = await startTicket(project, {
     title: "Full history",
     prompt: "Wait",
   });
   await project.settled();
-  await harness.commit(
-    (tx) =>
-      appendEvents(
-        tx,
-        id,
-        Array.from({ length: 1000 }, () => ({ type: "run.waiting" as const, data: {} })),
-      ),
-    context,
-  );
   const before = await project.snapshot();
   const observed: number[] = [];
   const stop = project.subscribeEvents({
@@ -186,8 +164,6 @@ test("a task trimmed during its own commit still updates the project view atomic
       }),
     context,
   );
-  const timeline = await harness.snapshot(TicketEventsDoc, id, context);
-  assert.ok(timeline && !timeline.events.some((e) => e.type === "task.started"));
   assert.deepEqual(observed, [1]);
   assert.equal((await project.snapshot()).seq, before.seq + 1);
   await project.questions.create({ items: [{ question: "Continue?" }] });

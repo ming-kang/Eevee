@@ -5,14 +5,14 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { SPEC_CHANGED_NOTE, type TicketId, WorkerId } from "@eevee/protocol";
+import { type TicketId, WorkerId } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
 import { DATE_ANCHOR_ENTRY_KIND, TicketDoc, WorkerRunDoc, type WorkerRunState } from "./docs.ts";
-import { appendEvents } from "./events.ts";
+import { logOperation } from "./operational-log.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
 import { formatTicketBrief, WorkerReply } from "./ticket-ops.ts";
-import { activeTickets, recordTicketRevision } from "./ticket-store.ts";
+import { activeTickets, syncWorkQueue } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import { admitWorkerInputs } from "./worker-input.ts";
 import { finishWorkerRunInTx } from "./worker-report.ts";
@@ -106,15 +106,13 @@ export class RunScheduler extends DocumentPass {
         active.push(this.#advanceActive(run));
     }
     await Promise.all(active);
-    let position = 0;
     for (const { run, noticed } of queued.sort((a, b) => a.seq - b.seq)) {
       if (this.pass.closed) return;
       if (available > 0 && (await this.#admitQueued(run))) {
         available--;
         continue;
       }
-      position++;
-      if (!noticed && !this.pass.closed) await this.#noticeQueued(run, position);
+      if (!noticed && !this.pass.closed) await this.#noticeQueued(run);
     }
   }
 
@@ -144,19 +142,17 @@ export class RunScheduler extends DocumentPass {
       const owner = await scheduledWorker(tx, run, true);
       if (!owner) return;
       delete (await tx.doc(WorkerRunDoc, run.conversationId)).stopping;
-      await recordTicketRevision(tx, owner.ticket, []);
+      await syncWorkQueue(tx, owner.ticket);
     }, context);
   }
 
-  async #noticeQueued(run: ScheduledRun, position: number): Promise<void> {
+  async #noticeQueued(run: ScheduledRun): Promise<void> {
     await this.harness.commit(async (tx) => {
       const owner = await scheduledWorker(tx, run, false);
       if (!owner) return;
-      const { ticket, worker } = owner;
       const state = await tx.doc(WorkerRunDoc, run.conversationId);
       if (!state.queue || state.queue.noticed) return;
       state.queue.noticed = true;
-      await appendEvents(tx, ticket.id, [{ type: "run.queued", worker, data: { position } }]);
     }, this.context);
   }
 
@@ -166,7 +162,7 @@ export class RunScheduler extends DocumentPass {
     if (!conversation) return;
     const live = await harness.snapshot(LiveDoc, conversation.id, context);
     if (live?.runFailure !== undefined && live.run === undefined) {
-      await harness.commit(async (tx) => {
+      const outcome = await harness.commit(async (tx) => {
         const owner = await scheduledWorker(tx, run, false);
         if (!owner) return;
         const { ticket, worker } = owner;
@@ -174,7 +170,7 @@ export class RunScheduler extends DocumentPass {
         const currentLive = await tx.doc(LiveDoc, conversation.id);
         const failure = currentLive.runFailure;
         if (currentLive.run || !failure || state.runStartedAt === undefined) return;
-        await finishWorkerRunInTx(
+        const outcome = await finishWorkerRunInTx(
           tx,
           ticket,
           worker,
@@ -189,7 +185,13 @@ export class RunScheduler extends DocumentPass {
           { releaseRun: true },
         );
         delete currentLive.runFailure;
+        return outcome;
       }, context);
+      if (outcome)
+        logOperation(`worker.${outcome}`, {
+          ticketId: run.ticketId,
+          workerId: WorkerId.from(run.conversationId),
+        });
       return;
     }
     const snapshot = await harness.snapshot(WorkerRunDoc, run.conversationId, context);
@@ -223,7 +225,7 @@ export class RunScheduler extends DocumentPass {
       if (currentLive.run !== undefined || currentLive.runFailure !== undefined) return;
       delete state.runStartedAt;
       delete state.reportedAnswerEntryId;
-      await recordTicketRevision(tx, owner.ticket, []);
+      await syncWorkQueue(tx, owner.ticket);
     }, context);
   }
 
@@ -248,30 +250,32 @@ export class RunScheduler extends DocumentPass {
       });
       state.today = date;
     }, context);
-    return harness.commit(async (tx) => {
+    const result = await harness.commit(async (tx) => {
       const owner = await scheduledWorker(tx, run, false);
-      if (!owner) return false;
+      if (!owner) return { admitted: false, startedNow: false };
       const { ticket, worker } = owner;
       const state = await tx.doc(WorkerRunDoc, conversation.id);
-      if (!state.queue) return false;
+      if (!state.queue) return { admitted: false, startedNow: false };
       const currentLive = await tx.doc(LiveDoc, conversation.id);
-      if (currentLive.run || currentLive.runFailure) return false;
+      if (currentLive.run || currentLive.runFailure) return { admitted: false, startedNow: false };
       const initial = state.assignmentEntryId === undefined;
-      const promptContext = initial
-        ? formatTicketBrief(ticket)
-        : state.pendingTicketChange
-          ? `${SPEC_CHANGED_NOTE}\n\n${formatTicketBrief(ticket)}`
-          : undefined;
+      const promptContext = initial ? formatTicketBrief(ticket) : undefined;
       await admitWorkerInputs(tx, conversation, state, promptContext, initial);
-      delete state.pendingTicketChange;
       delete worker.failure;
       delete state.queue;
+      let startedNow = false;
       if (state.runStartedAt === undefined) {
         state.runStartedAt = Date.now();
-        await appendEvents(tx, ticket.id, [{ type: "run.started", worker, data: {} }]);
+        startedNow = true;
       }
-      await recordTicketRevision(tx, ticket, []);
-      return true;
+      await syncWorkQueue(tx, ticket);
+      return { admitted: true, startedNow };
     }, context);
+    if (result.startedNow)
+      logOperation("worker.running", {
+        ticketId: run.ticketId,
+        workerId: WorkerId.from(run.conversationId),
+      });
+    return result.admitted;
   }
 }

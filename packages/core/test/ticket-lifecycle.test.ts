@@ -93,18 +93,8 @@ test("Worker replies, failures and individual closes never close their Ticket; c
     [true, true],
   );
   assert.equal((await workerOf(p, id, workerId)).activity, "closed");
-  assert.deepEqual(
-    (await p.tickets.events(id)).events
-      .filter((e) => e.type === "ticket.closed")
-      .map((e) => e.data.by),
-    ["user"],
-  );
-  assert.deepEqual(
-    (await p.tickets.events(id)).events
-      .filter((e) => e.type === "ticket.opened")
-      .map((e) => e.data.by),
-    ["user"],
-  );
+  assert.equal(reopened.closedAt, undefined);
+  assert.ok(reopened.updatedAt >= closedAt);
 });
 
 test("worker.close is irreversible, preserves reply and history, and rejects later send", async (t) => {

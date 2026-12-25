@@ -32,7 +32,7 @@ function memoryStorage() {
   };
 }
 
-test("a finished ticket stays new until it is opened, and is new again when it finishes again", () => {
+test("a finished ticket stays unread until explicitly marked read, and is new again when it finishes again", () => {
   const start = reads(100);
   const ticket = finished(1, 200);
   assert.equal(isUnseenFinish(finished(1, 90), start), false);
@@ -55,7 +55,7 @@ test("only the newest opened tickets are remembered one by one", () => {
   assert.equal(isUnseenFinish(finished(131, 1310), opened), true);
 });
 
-test("opening a ticket reads its failed tasks without changing how many failed", () => {
+test("marking a ticket read clears its failed-task badge without changing how many failed", () => {
   const ticket = failing(1, 2);
   assert.equal(unseenFailedTasks(ticket, reads(0)), 2);
   const opened = readTicket(reads(0), ticket);

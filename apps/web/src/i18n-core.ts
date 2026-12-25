@@ -1328,6 +1328,11 @@ export const zhCN = {
   "Closed {count} tickets": "已关闭 {count} 张工单",
   "Closed 1 Worker": "已关闭 1 位 Worker",
   "Closed {count} Workers": "已关闭 {count} 位 Worker",
+  "Ticket actions": "Ticket 操作",
+  "Mark as read": "标为已读",
+  "Go to Workers": "前往 Workers",
+  "Close these Workers before closing the Ticket:": "请先关闭以下 Workers 再关闭 Ticket：",
+  "Select a ticket from the list.": "从列表中选择一张 Ticket。",
 };
 
 export type LocaleKey = keyof typeof zhCN;

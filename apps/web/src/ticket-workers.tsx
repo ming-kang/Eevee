@@ -1,58 +1,65 @@
-import type { Ticket, TicketWorker, WorkerId } from "@eevee/protocol";
-import { ChevronRight } from "lucide-react";
-import { useState } from "react";
-import { api, useAction } from "./api.ts";
-import { type TicketPanel, WORKER_ACTIVITY_LABELS, workerActivityState } from "./board.ts";
+import {
+  type BackgroundTaskId,
+  type ProjectId,
+  parseConversationView,
+  type Ticket,
+  type TicketWorker,
+  WorkerId,
+} from "@eevee/protocol";
+import type { ListEntriesOptions } from "@eevee/protocol/client";
+import { ArrowLeft, ChevronRight } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ticketAddress, webLink } from "./address.ts";
+import { api } from "./api.ts";
+import { type BoardSelection, WORKER_ACTIVITY_LABELS, workerActivityState } from "./board.ts";
+import { Transcript, useConversation } from "./conversation.tsx";
+import { CopyButton } from "./copy-button.tsx";
 import { useI18n } from "./i18n.tsx";
+import { PanelBoundary } from "./panel-boundary.tsx";
+import type { MessageFocus, Quote } from "./quote.ts";
 import { RelativeTime } from "./relative-time.tsx";
 import { failureSummary } from "./run-feedback.ts";
-import { ConfirmDialog, Empty, ErrorLine } from "./ui.tsx";
-import {
-  type CloseDialogState,
-  closeDialogAfterResult,
-  startCloseConfirmation,
-} from "./worker-close-core.ts";
-import { workerDisplayName } from "./worker-targets.ts";
+import { Select } from "./select.tsx";
+import type { SettingsSection } from "./settings.tsx";
+import { useTaskList } from "./task-list.ts";
+import { RunProfile } from "./ticket-profile.tsx";
+import { Empty, ErrorLine } from "./ui.tsx";
+import { WorkerCloseDialog } from "./worker-close-dialog.tsx";
+import { canCloseWorker, workerDisplayName, workerFailureSettings } from "./worker-targets.ts";
+import { RunTasks } from "./worker-tasks.tsx";
 
 export function TicketWorkers({
   projectId,
   ticket,
-  current,
-  open,
-  result,
+  openWorker,
+  openSettings,
   onClosed,
 }: {
-  projectId: import("@eevee/protocol").ProjectId;
+  projectId: ProjectId;
   ticket: Ticket;
-  current?: WorkerId;
-  open: (panel: TicketPanel) => void;
-  result: (workerId: WorkerId) => void;
+  openWorker: (workerId: WorkerId) => void;
+  openSettings: (section?: SettingsSection, provider?: string) => void;
   onClosed?: () => void;
 }) {
   const { t } = useI18n();
-  const action = useAction();
-  const [closing, setClosing] = useState<{
-    worker: TicketWorker;
-    dialog: CloseDialogState;
-  }>();
-  if (!ticket.workers.length) return <Empty>{t("No Workers yet.")}</Empty>;
+  const [closing, setClosing] = useState<TicketWorker>();
+  const workers = [...ticket.workers].sort(
+    (left, right) => Number(left.closedAt !== undefined) - Number(right.closedAt !== undefined),
+  );
+  if (!workers.length) return <Empty>{t("No Workers yet.")}</Empty>;
   return (
     <>
-      <ErrorLine message={action.error} />
       <ul className="ticket-workers">
-        {ticket.workers.toReversed().map((worker) => {
+        {workers.map((worker) => {
           const state = workerActivityState(worker);
           const note = worker.failure ? failureSummary(worker.failure, t) : worker.reply?.summary;
+          const failureTargets = worker.failure ? workerFailureSettings([worker]) : [];
           return (
-            <li key={worker.id} data-status={state}>
-              <button
-                type="button"
-                aria-current={worker.id === current || undefined}
-                onClick={() => open({ kind: "run", workerId: worker.id })}
-              >
+            <li key={worker.id} data-status={worker.failure ? "failed" : state}>
+              <button type="button" onClick={() => openWorker(worker.id)}>
                 <span className="ticket-worker-name">{workerDisplayName(worker)}</span>
-                <span className="ticket-status" data-status={state}>
-                  {t(WORKER_ACTIVITY_LABELS[state])}
+                <span className="ticket-status" data-status={worker.failure ? "failed" : state}>
+                  {t(worker.failure ? "Failed" : WORKER_ACTIVITY_LABELS[state])}
                 </span>
                 <ChevronRight />
                 {state === "running" && (
@@ -62,80 +69,238 @@ export function TicketWorkers({
                 )}
                 {note && <span className="ticket-worker-note">{note}</span>}
               </button>
-              <div className="ticket-worker-actions">
-                {worker.reply && (
-                  <button type="button" onClick={() => result(worker.id)}>
-                    <span className="ticket-worker-summary">
-                      {worker.reply.summary || t("Latest reply")}
-                    </span>
-                    <ChevronRight />
-                  </button>
-                )}
-                {worker.closedAt === undefined && (
-                  <button
-                    type="button"
-                    className="button"
-                    disabled={action.busy}
-                    onClick={() => setClosing({ worker, dialog: startCloseConfirmation() })}
-                  >
-                    {t("Close")}
-                  </button>
-                )}
-              </div>
+              {(worker.closedAt === undefined || failureTargets.length > 0) && (
+                <div className="ticket-worker-actions">
+                  {failureTargets.map(({ section, provider }) => (
+                    <button
+                      type="button"
+                      className="button"
+                      key={`${section}:${provider}`}
+                      onClick={() => openSettings(section, provider)}
+                    >
+                      {t(
+                        section === "providers" ? "Open provider settings" : "Open model settings",
+                      )}
+                    </button>
+                  ))}
+                  {worker.closedAt === undefined && (
+                    <button type="button" className="button" onClick={() => setClosing(worker)}>
+                      {t("Close")}
+                    </button>
+                  )}
+                </div>
+              )}
             </li>
           );
         })}
       </ul>
-      {closing?.dialog.step === "confirm_close" && (
-        <ConfirmDialog
-          title={t("Close {name}?", { name: workerDisplayName(closing.worker) })}
-          message={t("A closed Worker can’t be reopened.")}
-          confirm={t("Close")}
+      {closing && (
+        <WorkerCloseDialog
+          projectId={projectId}
+          ticketId={ticket.id}
+          worker={closing}
           onClose={() => setClosing(undefined)}
-          onConfirm={() => {
-            const workerId = closing.worker.id;
-            void action.run(async () => {
-              const result = await api.closeWorker(projectId, ticket.id, workerId);
-              setClosing((current) =>
-                result.closed || !current
-                  ? undefined
-                  : { ...current, dialog: closeDialogAfterResult(result) },
-              );
-              if (result.closed) onClosed?.();
-            });
-          }}
-        />
-      )}
-      {closing?.dialog.step === "confirm_stop_tasks" && (
-        <ConfirmDialog
-          title={t("Close {name}?", { name: workerDisplayName(closing.worker) })}
-          message={
-            <>
-              {t("Active background tasks prevent closing this Worker:")}
-              <br />
-              {closing.dialog.tasks.map((task, index) => (
-                <span key={task.id}>
-                  {index > 0 && <br />}
-                  <code>{task.id}</code> {task.status} — {task.command}
-                </span>
-              ))}
-              <br />
-              {t("A closed Worker can’t be reopened.")}
-            </>
-          }
-          confirm={t("Stop tasks and close")}
-          cancel={t("Keep Worker")}
-          onClose={() => setClosing(undefined)}
-          onConfirm={() => {
-            const workerId = closing.worker.id;
-            setClosing(undefined);
-            void action.run(async () => {
-              await api.closeWorker(projectId, ticket.id, workerId, { stopTasks: true });
-              onClosed?.();
-            });
-          }}
+          onClosed={onClosed}
         />
       )}
     </>
+  );
+}
+
+export function WorkerDetail(props: {
+  projectId: ProjectId;
+  ticket: Ticket;
+  selection: BoardSelection;
+  navigate: (next: BoardSelection, push?: boolean) => void;
+  quote: Quote;
+  openSettings: (section?: SettingsSection, provider?: string) => void;
+  inactive: boolean;
+  onClosed: () => void;
+}) {
+  const { ticket, selection, navigate } = props;
+  const { t } = useI18n();
+  const worker = ticket.workers.find((item) => item.id === selection.workerId);
+  if (!worker)
+    return (
+      <div className="worker-detail-unavailable">
+        <Empty>{t("Unavailable Worker")}</Empty>
+        <button
+          type="button"
+          className="button"
+          onClick={() => navigate({ id: ticket.id, tab: "workers" }, false)}
+        >
+          {t("Back")}
+        </button>
+      </div>
+    );
+  return <WorkerSession key={worker.id} {...props} worker={worker} />;
+}
+
+function WorkerSession({
+  projectId,
+  ticket,
+  worker,
+  selection,
+  navigate,
+  quote,
+  openSettings,
+  inactive,
+  onClosed,
+}: {
+  projectId: ProjectId;
+  ticket: Ticket;
+  worker: TicketWorker;
+  selection: BoardSelection;
+  navigate: (next: BoardSelection, push?: boolean) => void;
+  quote: Quote;
+  openSettings: (section?: SettingsSection, provider?: string) => void;
+  inactive: boolean;
+  onClosed: () => void;
+}) {
+  const { t } = useI18n();
+  const [closing, setClosing] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(true);
+  const [focusedTask, setFocusedTask] = useState<{ taskId: BackgroundTaskId } | undefined>(
+    selection.taskId ? { taskId: selection.taskId } : undefined,
+  );
+  useEffect(() => {
+    setFocusedTask(selection.taskId ? { taskId: selection.taskId } : undefined);
+  }, [selection.taskId]);
+  const { id: workerId } = worker;
+  const owner = useMemo(
+    () => ({ kind: "ticket" as const, ticketId: ticket.id, workerId }),
+    [ticket.id, workerId],
+  );
+  const taskList = useTaskList({ projectId, owner, enabled: !inactive });
+  const [attempt, setAttempt] = useState(0);
+  const connect = useCallback(
+    (signal: AbortSignal) => {
+      void attempt;
+      return api.streamWorker(projectId, ticket.id, workerId, { signal });
+    },
+    [attempt, projectId, ticket.id, workerId],
+  );
+  const live = useConversation(connect, !inactive);
+  const entries = useCallback(
+    (options: ListEntriesOptions) => api.listWorkerEntries(projectId, ticket.id, workerId, options),
+    [projectId, ticket.id, workerId],
+  );
+  const failure = useMemo(
+    () =>
+      worker.failure && live.view && !parseConversationView(live.view).live.runFailure
+        ? failureSummary(worker.failure, t)
+        : undefined,
+    [live.view, worker.failure, t],
+  );
+  const focus: MessageFocus | undefined =
+    selection.entryId === undefined
+      ? undefined
+      : {
+          kind: "message",
+          conversationId: WorkerId.number(workerId),
+          key: `${selection.entryId}:0`,
+        };
+  const state = workerActivityState(worker);
+
+  return (
+    <div className="worker-detail">
+      <div className="worker-detail-toolbar">
+        <button
+          type="button"
+          className="icon"
+          aria-label={t("Back")}
+          title={t("Back")}
+          onClick={() => navigate({ id: ticket.id, tab: "workers" }, false)}
+        >
+          <ArrowLeft />
+        </button>
+        <Select
+          className="worker-target-picker"
+          ariaLabel={t("Worker")}
+          value={workerId}
+          minWidth={200}
+          onChange={(next) => navigate({ id: ticket.id, tab: "workers", workerId: next }, false)}
+          options={ticket.workers.map((item) => ({
+            value: item.id,
+            label: workerDisplayName(item),
+            hint: t(WORKER_ACTIVITY_LABELS[workerActivityState(item)]),
+          }))}
+        />
+        <span className="ticket-status" data-status={state}>
+          {t(WORKER_ACTIVITY_LABELS[state])}
+        </span>
+        <RunProfile worker={worker} />
+        <CopyButton
+          label="Copy link"
+          text={webLink(ticketAddress(projectId, { id: ticket.id, tab: "workers", workerId }))}
+        />
+        {canCloseWorker(worker) && (
+          <button type="button" className="button" onClick={() => setClosing(true)}>
+            {t("Close Worker")}
+          </button>
+        )}
+      </div>
+      {(worker.failure || worker.reply?.summary) && (
+        <p className="worker-detail-note" data-failure={worker.failure || undefined}>
+          {worker.failure ? failureSummary(worker.failure, t) : worker.reply?.summary}
+        </p>
+      )}
+      <details
+        className="worker-tasks-details"
+        open={tasksOpen}
+        onToggle={(event) => setTasksOpen(event.currentTarget.open)}
+      >
+        <summary>{t("Background tasks")}</summary>
+        <RunTasks
+          projectId={projectId}
+          owner={owner}
+          taskList={taskList}
+          focusTask={focusedTask}
+          enabled={!inactive}
+          hideLabel
+          onOpenTask={(task) => setFocusedTask({ taskId: task.id })}
+        />
+      </details>
+      <div className="worker-detail-transcript">
+        <ErrorLine message={live.error || failure} />
+        {live.error && (
+          <button
+            type="button"
+            className="button self-start"
+            onClick={() => setAttempt((value) => value + 1)}
+          >
+            {t("Retry")}
+          </button>
+        )}
+        <PanelBoundary resetKeys={[workerId]}>
+          <Transcript
+            key={workerId}
+            projectId={projectId}
+            remember
+            ticketId={ticket.id}
+            messageFocus={focus}
+            view={live.view}
+            hidden={inactive}
+            quote={quote}
+            openSettings={openSettings}
+            empty={t("No run messages yet.")}
+            readEntries={entries}
+            onOpenTask={(taskId) => {
+              setTasksOpen(true);
+              setFocusedTask({ taskId });
+            }}
+          />
+        </PanelBoundary>
+      </div>
+      {closing && (
+        <WorkerCloseDialog
+          projectId={projectId}
+          ticketId={ticket.id}
+          worker={worker}
+          onClose={() => setClosing(false)}
+          onClosed={onClosed}
+        />
+      )}
+    </div>
   );
 }

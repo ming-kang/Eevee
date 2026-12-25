@@ -9,13 +9,6 @@ import { useI18n } from "./i18n.tsx";
 import type { CenterView } from "./place.ts";
 import { shortcutHint } from "./shortcuts.ts";
 
-export type TicketTab = {
-  readonly title: string;
-  readonly icon: ReactNode;
-  readonly open: () => void;
-  readonly close: () => void;
-};
-
 function ClosableTab({
   title,
   hint = title,
@@ -88,7 +81,6 @@ export const CenterTabs = memo(function CenterTabs({
   documents,
   active,
   dirty,
-  ticket,
   browse,
   openDocument,
   closeDocument,
@@ -105,7 +97,6 @@ export const CenterTabs = memo(function CenterTabs({
   documents: readonly DocumentTab[];
   active?: string;
   dirty: ReadonlySet<string>;
-  ticket?: TicketTab;
   browse?: () => void;
   openDocument: (tab: DocumentTab) => void;
   closeDocument: (id: string, name: string) => void;
@@ -162,18 +153,6 @@ export const CenterTabs = memo(function CenterTabs({
           </button>
         )}
         <div className="document-tab-strip">
-          {ticket && (
-            <ClosableTab
-              title={ticket.title}
-              icon={ticket.icon}
-              selected={shown === "ticket"}
-              open={ticket.open}
-              close={ticket.close}
-              showMenu={(event) =>
-                show(event, ticket.title, [[{ label: "Close", icon: <X />, run: ticket.close }]])
-              }
-            />
-          )}
           {documents.map((tab) => {
             const id = documentTabId(tab);
             return (

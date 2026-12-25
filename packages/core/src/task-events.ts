@@ -5,16 +5,9 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import type { TaskCompletionNotice, TaskTransitionHook } from "@eevee/agent";
-import {
-  clipText,
-  EVENT_TEXT_CHARS,
-  FAILED_TASK_STATUSES,
-  TASK_NOTIFICATION_ENTRY_KIND,
-  WorkerId,
-} from "@eevee/protocol";
+import { FAILED_TASK_STATUSES, TASK_NOTIFICATION_ENTRY_KIND, WorkerId } from "@eevee/protocol";
 import { WorkerRunDoc } from "./docs.ts";
-import { appendEvents, type EventDraft } from "./events.ts";
-import { recordTicketRevision, trackTicketTasks, workerInTx } from "./ticket-store.ts";
+import { syncWorkQueue, touchTicket, trackTicketTasks, workerInTx } from "./ticket-store.ts";
 import { enqueueWorkerInput } from "./worker-input.ts";
 
 export async function deliverTaskCompletionInTx(
@@ -86,33 +79,25 @@ export async function deliverTaskCompletionInTx(
   }
   const state = await tx.doc(WorkerRunDoc, conversationId);
   await enqueueWorkerInput(tx, state, { text: content, notice: data });
-  await recordTicketRevision(tx, owner.ticket, []);
+  await syncWorkQueue(tx, owner.ticket);
 }
 
 export const recordTaskTransition: TaskTransitionHook = async (tx, transition) => {
-  const { conversationId, taskId, at } = transition;
+  const { conversationId, at } = transition;
   if (conversationId === ROOT_CONVERSATION_ID) return;
   const target = await workerInTx(tx, WorkerId.from(conversationId));
   if (!target) return;
   const { ticket, worker } = target;
   const previous = ticket.activeTasks;
-  let event: EventDraft;
   if (transition.kind === "started") {
     ticket.activeTasks++;
     worker.activeTasks++;
-    const command = clipText(transition.command, EVENT_TEXT_CHARS);
-    event = { type: "task.started", worker, data: { taskId, command } };
   } else {
-    const { status, exitCode } = transition;
+    const { status } = transition;
     ticket.activeTasks = Math.max(0, ticket.activeTasks - 1);
     worker.activeTasks = Math.max(0, worker.activeTasks - 1);
     if (FAILED_TASK_STATUSES.has(status)) ticket.failedTasks++;
-    event = {
-      type: "task.ended",
-      worker,
-      data: { taskId, status, ...(exitCode !== undefined && { exitCode }) },
-    };
   }
+  touchTicket(ticket, at);
   await trackTicketTasks(tx, ticket, previous);
-  await appendEvents(tx, ticket.id, [event], at);
 };

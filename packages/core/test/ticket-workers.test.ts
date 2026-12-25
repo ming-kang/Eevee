@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxProvider, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import type { WorkerTarget } from "@eevee/protocol";
+import { WorkerRunDoc } from "../src/docs.ts";
+import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -137,9 +140,13 @@ test("a queued second Worker keeps its prompt, messages, run and receipt across 
   });
   await waitFor(
     async () =>
-      (await project.tickets.events(id)).events.some(
-        (event) => event.type === "run.queued" && event.workerId === b.workerId,
-      ),
+      (
+        await project.harness.snapshot(
+          WorkerRunDoc,
+          workerConversationId(b.workerId),
+          BACKGROUND_CONTEXT,
+        )
+      )?.queue !== undefined,
     "queued B",
   );
   assert.equal(inputs.length, 0);
@@ -261,12 +268,8 @@ test("new Worker titles are validated, bound in receipts and preserved after rep
   assert.ok(worker);
   assert.equal(worker.title, "Focused audit");
   assert.equal("history" in worker, false);
-  const { events } = await tickets.events(id);
-  const started = events.find(
-    (event) => event.type === "run.assigned" && event.workerId === sent.workerId,
-  );
-  assert.ok(started?.type === "run.assigned");
-  assert.equal(started.data.title, "Focused audit");
+  assert.equal((await tickets.get(id)).workers.length, 1);
+  assert.equal((await tickets.get(id)).workers[0]?.title, "Focused audit");
   await waitFor(() => isProjectQuiet(f.project), "focused audit");
   const replay = await routerSendTicket(
     project,

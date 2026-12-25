@@ -32,12 +32,12 @@ const COUNT = /^[1-9]\d{0,14}$/;
 
 export const projectSlug = (id: ProjectId) => id.slice(0, 10);
 
-type Whereabouts = "conversation" | "ticket" | "board" | "files";
+type Whereabouts = "conversation" | "board" | "files";
 
 export function whereabouts(place: Place): Whereabouts {
   if (place.surface === "chat" || place.message) return "conversation";
   if (place.center === "document") return "files";
-  return place.center === "ticket" && place.selection ? "ticket" : "board";
+  return "board";
 }
 
 function messageStep(message: RouterFocus | undefined) {
@@ -51,15 +51,15 @@ function messageStep(message: RouterFocus | undefined) {
 
 const workerSteps = ({ workerId }: WorkerSpot) => [WorkerId.parse(workerId)];
 
-function ticketSteps({ id, result, panel, section }: BoardSelection): string[] {
+function ticketSteps({ id, tab, workerId, entryId, taskId }: BoardSelection): string[] {
   const ticket = TicketId.parse(id);
-  if (panel) {
-    const worker = [ticket, WorkerId.parse(panel.workerId)];
-    if (panel.kind === "task") return [...worker, BackgroundTaskId.parse(panel.taskId)];
-    return panel.kind === "record" ? [...worker, `m-${panel.entryId}`] : worker;
+  if (workerId) {
+    const worker = [ticket, WorkerId.parse(workerId)];
+    if (entryId !== undefined) return [...worker, `m-${entryId}`];
+    if (taskId !== undefined) return [...worker, BackgroundTaskId.parse(taskId)];
+    return worker;
   }
-  if (result) return [ticket, WorkerId.parse(result.workerId), "result"];
-  return section ? [ticket, section] : [ticket];
+  return tab === "workers" ? [ticket, "workers"] : [ticket];
 }
 
 function fileSteps(file: FileSpot | undefined) {
@@ -81,12 +81,11 @@ export function formatAddress(project: string | undefined, place: Place): string
     switch (whereabouts(place)) {
       case "conversation":
         return messageStep(place.message);
-      case "ticket":
-        return place.selection ? ticketSteps(place.selection) : [];
+      case "board":
+        if (place.selection) return ticketSteps(place.selection);
+        return place.worker ? workerSteps(place.worker) : [];
       case "files":
         return [fileSteps(place.file ?? place.folder)];
-      case "board":
-        return place.worker ? workerSteps(place.worker) : [];
     }
   };
   return `#/${[project, ...steps()].join("/")}`;
@@ -105,22 +104,17 @@ const inTicket = (id: TicketId, selection: Omit<BoardSelection, "id"> = {}) =>
 
 function parseTicket(id: TicketId, [first, second, ...rest]: readonly string[]): Place | undefined {
   if (first === undefined) return inTicket(id);
-  if (second === "result")
-    return rest.length === 0 && WorkerId.is(first)
-      ? inTicket(id, { result: { workerId: first } })
-      : undefined;
   if (rest.length) return;
-  if (second === undefined && (first === "workers" || first === "timeline"))
-    return inTicket(id, { section: first });
+  if (first === "workers")
+    return second === undefined ? inTicket(id, { tab: "workers" }) : undefined;
   if (!WorkerId.is(first)) return;
   const workerId = first;
-  if (second === undefined) return inTicket(id, { panel: { kind: "run", workerId } });
-  if (BackgroundTaskId.is(second))
-    return inTicket(id, { panel: { kind: "task", workerId, taskId: second } });
+  if (second === undefined) return inTicket(id, { tab: "workers", workerId });
   const entryId = messageEntry(second);
-  return entryId === undefined
-    ? undefined
-    : inTicket(id, { panel: { kind: "record", workerId, entryId } });
+  if (entryId !== undefined) return inTicket(id, { tab: "workers", workerId, entryId });
+  if (BackgroundTaskId.is(second))
+    return inTicket(id, { tab: "workers", workerId, taskId: second });
+  return;
 }
 
 function messageEntry(step: string) {
@@ -234,16 +228,10 @@ function refOf(
   const { selection, worker, message, file } = place;
   if (worker) return formatEeveeRef({ kind: "worker", ...scope, workerId: worker.workerId });
   if (selection) {
-    const { panel, result } = selection;
-    if (panel?.kind === "record")
-      return formatEeveeRef({
-        kind: "message",
-        ...scope,
-        workerId: panel.workerId,
-        entryId: panel.entryId,
-      });
-    if (panel) return formatEeveeRef({ kind: "worker", ...scope, workerId: panel.workerId });
-    if (result) return formatEeveeRef({ kind: "worker", ...scope, workerId: result.workerId });
+    const { workerId, entryId } = selection;
+    if (workerId && entryId !== undefined)
+      return formatEeveeRef({ kind: "message", ...scope, workerId, entryId });
+    if (workerId) return formatEeveeRef({ kind: "worker", ...scope, workerId });
     return formatEeveeRef({ kind: "ticket", ...scope, ticketId: selection.id });
   }
   if (id !== origin) return;

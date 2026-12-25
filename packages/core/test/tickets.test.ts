@@ -423,7 +423,7 @@ test("Ticket Markdown lifecycle: open, brief, reply, close, Markdown checkbox ed
     const closedOutline = await project.tickets.close(outline.id);
     assert.ok(closedOutline.closedAt !== undefined);
     await assert.rejects(
-      project.tickets.edit(outline.id, { oldText: "Draft outline", newText: "x" }),
+      routerEditTicket(project, outline.id, { oldText: "Draft outline", newText: "x" }),
       {
         code: "invalid_request",
       },
@@ -540,7 +540,7 @@ test("Ticket profile persists and chooses default Worker model while start profi
   }
 });
 
-test("Linked questions update the timeline and project feed without editing or closing the Ticket", async () => {
+test("Linked questions update the project feed without editing or closing the Ticket", async () => {
   const fixture = await openTestProject();
   const project = fixture.project;
   const seen: ProjectChange[] = [];
@@ -552,7 +552,6 @@ test("Linked questions update the timeline and project feed without editing or c
     await project.settled();
     unsubscribe = project.subscribeEvents({ change: (change) => seen.push(change) });
     const before = await project.snapshot();
-    const beforeEventCount = (await project.tickets.events(ticket.id)).events.length;
     const question = await project.questions.create({
       ticketId: ticket.id,
       items: [{ question: "Include drafts?" }],
@@ -571,17 +570,14 @@ test("Linked questions update the timeline and project feed without editing or c
       expectedSeq = change.seq;
     }
     assert.equal(expectedSeq, after.seq);
-    assert.ok(changes.some((change) => change.timelines.includes(ticket.id)));
+    assert.ok(changes.length > 0);
+    assert.ok(changes.every((change) => !("timelines" in change)));
     const [shown] = before.tickets;
     for (const row of changes.flatMap((change) => change.tickets))
       assert.deepEqual({ ...row, updatedAt: shown?.updatedAt }, shown);
     const folded = changes.reduce(applyProjectChange, before);
     assert.deepEqual(folded, after);
-    const ticketEvents = (await project.tickets.events(ticket.id)).events.slice(beforeEventCount);
-    assert.deepEqual(
-      ticketEvents.map((event) => event.type),
-      ["question.created", "question.resolved"],
-    );
+    assert.equal((await project.questions.get(question.id)).status, "withdrawn");
     const unchanged = await project.tickets.get(ticket.id);
     assert.equal(unchanged.closedAt, undefined);
     assert.deepEqual(unchanged.workers, []);

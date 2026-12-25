@@ -7,7 +7,7 @@ import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { TicketId, WorkerId } from "@eevee/protocol";
 import { TicketDoc, WorkerRunDoc, WorkQueueDoc } from "../src/docs.ts";
 import { RunScheduler } from "../src/run-scheduler.ts";
-import { recordTicketRevision } from "../src/ticket-store.ts";
+import { syncWorkQueue } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 
 const CTX = BACKGROUND_CONTEXT;
@@ -52,13 +52,12 @@ test("closed Ticket retains WorkQueue and persistent stopping through teardown f
       failedTasks: 0,
       createdAt: 1,
       updatedAt: 50,
-      revision: 1,
       closedAt: 50,
     };
     const state = await tx.doc(WorkerRunDoc, conversationId);
     state.stopping = true;
     const ticket = doc.ticket;
-    await recordTicketRevision(tx, ticket, []);
+    await syncWorkQueue(tx, ticket);
   }, CTX);
 
   assert.deepEqual(

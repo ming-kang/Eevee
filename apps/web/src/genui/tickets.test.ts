@@ -45,7 +45,6 @@ const change = (previousSeq: number, tickets: TicketSummary[], removedTicketIds:
       tickets,
       removedTicketIds,
       questions: [],
-      timelines: [],
       routerTasks: false,
     },
   }) as Parameters<typeof foldProjectHistoryFrame>[1];

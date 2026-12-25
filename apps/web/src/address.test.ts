@@ -12,13 +12,13 @@ import {
   webLink,
   workspaceHint,
 } from "./address.ts";
-import { type Place, START } from "./place.ts";
+import { type Place, START, ticketPlace } from "./place.ts";
 import { projectA, projectB } from "./test-projects.ts";
 
 const project = projectSlug(projectA);
 const id = TicketId.from(17);
 const workerId = WorkerId.from(42);
-const ticket: Place = { ...START, center: "ticket" };
+const board: Place = { ...START, center: "board" };
 
 test("every main place has a short address that leads back to it", () => {
   const files: Place = { ...START, center: "document" };
@@ -28,22 +28,14 @@ test("every main place has a short address that leads back to it", () => {
     ["/q-4", { ...START, surface: "chat", message: { kind: "question", id: QuestionId.from(4) } }],
     ["/chat", { ...START, surface: "chat" }],
     ["/w-42", { ...START, worker: { workerId } }],
-    ["/t-17", { ...ticket, selection: { id } }],
-    ["/t-17/timeline", { ...ticket, selection: { id, section: "timeline" } }],
-    ["/t-17/workers", { ...ticket, selection: { id, section: "workers" } }],
-    ["/t-17/w-42", { ...ticket, selection: { id, panel: { kind: "run", workerId } } }],
+    ["/t-17", { ...board, selection: { id } }],
+    ["/t-17/workers", { ...board, selection: { id, tab: "workers" } }],
+    ["/t-17/w-42", { ...board, selection: { id, tab: "workers", workerId } }],
     [
       "/t-17/w-42/task-5",
-      {
-        ...ticket,
-        selection: { id, panel: { kind: "task", workerId, taskId: BackgroundTaskId.from(5) } },
-      },
+      { ...board, selection: { id, tab: "workers", workerId, taskId: BackgroundTaskId.from(5) } },
     ],
-    [
-      "/t-17/w-42/m-318",
-      { ...ticket, selection: { id, panel: { kind: "record", workerId, entryId: 318 } } },
-    ],
-    ["/t-17/w-42/result", { ...ticket, selection: { id, result: { workerId } } }],
+    ["/t-17/w-42/m-318", { ...board, selection: { id, tab: "workers", workerId, entryId: 318 } }],
     ["/files", files],
     ["/files/docs/export.md", { ...files, file: { path: "docs/export.md" } }],
     [
@@ -63,11 +55,16 @@ test("every main place has a short address that leads back to it", () => {
     assert.equal(formatAddress(project, place), address);
     assert.deepEqual(parseAddress(address), { project, place });
   }
+  assert.deepEqual(ticketPlace({ id, tab: "workers", workerId }), {
+    center: "board",
+    surface: "center",
+    selection: { id, tab: "workers", workerId },
+  });
   assert.equal(parseAddress(`#/${projectA}/t-17`).project, project);
 });
 
 test("the address follows what the reader is looking at", () => {
-  const beside: Place = { ...ticket, selection: { id } };
+  const beside: Place = { ...board, selection: { id } };
   assert.deepEqual(parseAddress(`#/${project}/board`), { project, place: START });
   assert.equal(formatAddress(project, beside), `#/${project}/t-17`);
   assert.equal(formatAddress(project, { ...beside, surface: "chat" }), `#/${project}/chat`);
@@ -84,11 +81,15 @@ test("addresses that lead nowhere are reported and keep the project when it is k
   for (const path of [
     "t-0",
     "t-17/unknown",
+    "t-17/timeline",
+    "t-17/workers/extra",
     "t-17/delivery",
     "t-17/delivery/9",
     "t-17/delivery/9/item/2",
     "t-17/w-42/report",
+    "t-17/w-42/result",
     "t-17/w-42/result/extra",
+    "t-17/w-42/m-0",
     "w-42/report",
     "w-42/result",
     "files/../secret",
@@ -146,14 +147,10 @@ test("a copied link pasted into the conversation becomes a reference the Router 
   const quote = (address: string) => quoteWebLinks(link(address), projectA, projects);
   assert.equal(quote(ticketAddress(projectA, { id })), "eevee:t-17");
   assert.equal(quote(ticketAddress(projectB, { id })), `eevee:${projectB}/t-17`);
-  assert.equal(quote(ticketAddress(projectA, { id, section: "workers" })), "eevee:t-17");
+  assert.equal(quote(ticketAddress(projectA, { id, tab: "workers" })), "eevee:t-17");
+  assert.equal(quote(ticketAddress(projectA, { id, tab: "workers", workerId })), "eevee:w-42");
   assert.equal(
-    quote(ticketAddress(projectA, { id, panel: { kind: "run", workerId } })),
-    "eevee:w-42",
-  );
-  assert.equal(quote(ticketAddress(projectA, { id, result: { workerId } })), "eevee:w-42");
-  assert.equal(
-    quote(ticketAddress(projectA, { id, panel: { kind: "record", workerId, entryId: 318 } })),
+    quote(ticketAddress(projectA, { id, tab: "workers", workerId, entryId: 318 })),
     "eevee:w-42/m-318",
   );
   assert.equal(quote(`#/${project}/m-27`), "eevee:m-27");

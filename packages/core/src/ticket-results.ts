@@ -3,7 +3,6 @@ import { contentText } from "@earendil-works/pi-ai";
 import type { EntryId, Harness, Tx } from "@earendil-works/pi-durable";
 import {
   clipText,
-  EVENT_TEXT_CHARS,
   plainText,
   type RunFailureSummary,
   type TicketId,
@@ -12,7 +11,6 @@ import {
   type WorkerResult,
 } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, WorkerRunDoc, type WorkerRunState } from "./docs.ts";
-import type { EventDraft } from "./events.ts";
 import { enqueueReplyNoticeInTx } from "./router-outbox.ts";
 import { requireTicketInTx } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
@@ -41,7 +39,7 @@ export async function settleWorkerInTx(
   state: WorkerRunState,
   at: number,
   end: WorkerEnd,
-): Promise<EventDraft> {
+): Promise<void> {
   if (end.outcome === "replied") {
     const summary = summarizeReply(end.text);
     worker.reply = { entryId: end.entryId, ...(summary ? { summary } : {}) };
@@ -82,15 +80,6 @@ export async function settleWorkerInTx(
   }
   delete state.question;
   delete state.resumeTaskId;
-  return {
-    type: "run.ended",
-    worker,
-    data: {
-      outcome: end.outcome,
-      ...(end.outcome === "replied" && { entryId: end.entryId }),
-      ...(end.outcome === "failed" && { reason: clipText(end.failure.reason, EVENT_TEXT_CHARS) }),
-    },
-  };
 }
 
 function failureBody({ reason, detail }: RunFailureSummary): string {

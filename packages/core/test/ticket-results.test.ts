@@ -4,7 +4,6 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { WorkerId } from "@eevee/protocol";
-import { appendEvents, TicketEventsDoc } from "../src/events.ts";
 import { requireTicketInTx } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -21,7 +20,7 @@ import {
   workerOf,
 } from "./project-fixture.ts";
 
-test("Ticket results survive another run, compaction, event trimming and reopening", async (t) => {
+test("Ticket results survive another run, compaction and reopening", async (t) => {
   const fixture = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
@@ -57,21 +56,6 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
   const worker = await workerOf(project, id, workerId);
   assert.ok(worker.reply);
   assert.equal(await compactTicketWorker(project, workerId), true);
-  await project.harness.commit(async (tx) => {
-    await appendEvents(
-      tx,
-      id,
-      Array.from({ length: 1002 }, () => ({
-        type: "ticket.edited" as const,
-        data: {},
-      })),
-    );
-  }, BACKGROUND_CONTEXT);
-  assert.equal(
-    (await project.harness.snapshot(TicketEventsDoc, id, BACKGROUND_CONTEXT))?.events.length,
-    1000,
-  );
-
   const reopened = await fixture.restart();
   assert.deepEqual(
     (await reopened.tickets.get(id)).workers.map((item) => [item.id, item.reply?.summary]),
@@ -205,11 +189,7 @@ test("closing a running Worker records closure once, never fabricates reply text
     text: "Done.",
     editedPaths: ["first.ts"],
   });
-  const events = (await project.tickets.events(first.id)).events;
-  assert.equal(
-    events.filter((e) => e.type === "worker.closed" && e.workerId === secondWorker).length,
-    1,
-  );
+  assert.equal(second.closedAt, closed.workers.find((w) => w.id === secondWorker)?.closedAt);
 });
 
 test("Ticket close precondition blocks open Workers and closing each Worker once allows close", async (t) => {
@@ -257,11 +237,6 @@ test("Ticket close precondition blocks open Workers and closing each Worker once
   const closedTicket = await project.tickets.close(first.id);
   assert.ok(closedTicket.closedAt !== undefined);
   for (const wid of [first.workerId, other.workerId]) {
-    const { events } = await project.tickets.events(first.id);
-    assert.equal(
-      events.filter((event) => event.type === "worker.closed" && event.workerId === wid).length,
-      1,
-    );
     assert.equal((await workerOf(project, first.id, wid)).activity, "closed");
   }
 });

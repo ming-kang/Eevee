@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { type FauxResponseFactory, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import {
   API_PREFIX,
-  ApiErrorSchema,
   parseWithSchema,
   TicketId,
   TicketResponseSchema,
@@ -20,7 +19,7 @@ import {
 
 const ack = () => fauxAssistantMessage("ack");
 
-test("Ticket HTTP lifecycle routes accept empty and bodyless posts, validate edits, and delete without a body", async () => {
+test("Ticket HTTP lifecycle routes are user read-only for edit, return 404 for removed routes, and delete without a body", async () => {
   await withTestEngine(
     async ({ client, engine, dir, url }) => {
       const projectId = (await client.createProject({ workspaces: [dir], title: "Lifecycle" }))
@@ -30,42 +29,33 @@ test("Ticket HTTP lifecycle routes accept empty and bodyless posts, validate edi
       const { id } = await work.create({ content: original });
       const base = `${url}${API_PREFIX}/projects/${projectId}/tickets/${id}`;
 
-      const edited = await client.editTicket(projectId, id, {
-        oldText: "beta",
-        newText: "gamma",
-      });
-      assert.equal(edited.ticket.content, "# Draft\n\nalpha gamma alpha\n");
+      assert.equal("editTicket" in client, false);
+      assert.equal("closeTicketCascade" in client, false);
+      assert.equal("listTicketEvents" in client, false);
 
-      for (const input of [
-        { oldText: "alpha", newText: "x" },
-        { oldText: "missing", newText: "x" },
-        { oldText: "", newText: "x" },
-      ]) {
+      const edited = await work.edit(id, { oldText: "beta", newText: "gamma" });
+      assert.equal(edited.content, "# Draft\n\nalpha gamma alpha\n");
+      assert.equal((await client.getTicket(projectId, id)).ticket.content, edited.content);
+
+      for (const input of [{}, { oldText: "gamma", newText: "delta" }]) {
         const response = await fetch(`${base}/edit`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(input),
         });
-        assert.equal(response.status, 400);
-        assert.equal(
-          parseWithSchema(ApiErrorSchema, await response.json()).code,
-          "invalid_request",
-        );
+        assert.equal(response.status, 404);
       }
+      const cascade = await fetch(`${base}/close-cascade`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stopTasks: true }),
+      });
+      assert.equal(cascade.status, 404);
+      assert.equal((await fetch(`${base}/events`)).status, 404);
+      assert.equal((await client.getTicket(projectId, id)).ticket.content, edited.content);
 
       const closed = await client.closeTicket(projectId, id);
       assert.equal(typeof closed.ticket.closedAt, "number");
-
-      const closedEdit = await fetch(`${base}/edit`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ oldText: "gamma", newText: "delta" }),
-      });
-      assert.equal(closedEdit.status, 400);
-      assert.equal(
-        parseWithSchema(ApiErrorSchema, await closedEdit.json()).code,
-        "invalid_request",
-      );
 
       const reopenedViaClient = await client.openTicket(projectId, id);
       assert.equal(reopenedViaClient.ticket.closedAt, undefined);

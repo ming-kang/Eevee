@@ -186,7 +186,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
           assert.ok(entryId);
           return formatEeveeRef({ kind: "message", workerId, entryId });
         });
-        const curated = await client.editTicket(projectId, ticketId, {
+        const curated = await handle.router.work.edit(ticketId, {
           oldText: "## Reports",
           newText: `## Reports\n\n${links.map((link) => `- [${link}](${link})`).join("\n")}`,
         });
@@ -197,7 +197,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
           ticketId,
           totals,
           links,
-          content: curated.ticket.content,
+          content: curated.content,
           workers: [a, b, next.workerId],
         };
       } finally {

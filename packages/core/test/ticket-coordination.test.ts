@@ -3,12 +3,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc } from "@earendil-works/pi-durable";
-import {
-  parseNoticeData,
-  SPEC_CHANGED_NOTE,
-  type TicketId,
-  ticketTodoProgress,
-} from "@eevee/protocol";
+import { parseNoticeData, type TicketId, ticketTodoProgress } from "@eevee/protocol";
 import { WorkerRunDoc } from "../src/docs.ts";
 import { LISTED_MARKS, routerOpening } from "../src/router-opening.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
@@ -85,11 +80,8 @@ test("Workers lack the ticket tool and checkbox Markdown edits by Router do not 
     workerConversationId(workerId),
     BACKGROUND_CONTEXT,
   );
-  assert.equal(runState?.pendingTicketChange, true);
-  assert.equal(
-    (await p.tickets.events(ticketId)).events.filter((e) => e.type === "ticket.edited").length,
-    1,
-  );
+  assert.ok(runState);
+  assert.equal("pendingTicketChange" in runState, false);
 });
 
 test("one unique multi-line edit rewrites a whole Markdown checklist block and rejects collisions cleanly", async (t) => {
@@ -125,7 +117,7 @@ test("one unique multi-line edit rewrites a whole Markdown checklist block and r
   assert.equal((await p.tickets.get(id)).content.includes("notes notes"), true);
 });
 
-test("running Workers receive an edited Ticket Markdown brief with the next send and notices use reply links without spec versions", async (t) => {
+test("running Workers receive explicit sends without auto Ticket briefs and notices use reply links without spec versions", async (t) => {
   const gate = Promise.withResolvers<void>();
   const active = new Set<string>();
   const briefs: string[] = [];
@@ -145,7 +137,7 @@ test("running Workers receive an edited Ticket Markdown brief with the next send
         await gate.promise;
         return reply("Initial.");
       }
-      if (text.includes(SPEC_CHANGED_NOTE)) {
+      if (text.includes("Use the new one.")) {
         briefs.push(text);
         return reply(name === "A" ? "Missing sample." : "Verified with sample.");
       }
@@ -170,8 +162,13 @@ test("running Workers receive an edited Ticket Markdown brief with the next send
   await waitFor(() => isProjectQuiet(p), "replies settled");
 
   assert.equal(briefs.length, 2);
-  assert.ok(briefs.every((text) => text.includes("Use sample V2.") && text.includes("<ticket ")));
+  assert.ok(
+    briefs.every(
+      (text) => text.endsWith("[Router]\nUse the new one.") && !text.includes("<ticket "),
+    ),
+  );
   const current = await p.tickets.get(ticketId);
+  assert.match(current.content, /Use sample V2\./);
   assert.equal(current.closedAt, undefined);
   assert.deepEqual(
     current.workers.map(({ id, closedAt, reply }) => [id, closedAt, reply?.summary]),

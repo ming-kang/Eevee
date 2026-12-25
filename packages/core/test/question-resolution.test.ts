@@ -7,7 +7,6 @@ import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { parseNoticeData, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
 import { ProjectIndexDoc, readRouterQuestion, TicketDoc, TicketIndexDoc } from "../src/docs.ts";
 import { ProjectError } from "../src/errors.ts";
-import { TicketEventsDoc } from "../src/events.ts";
 import {
   answerRouterQuestion,
   createRouterQuestion,
@@ -24,11 +23,6 @@ async function openHarness(t: TestContext): Promise<Harness> {
   await harness.root(BACKGROUND_CONTEXT);
   t.after(() => harness.close(BACKGROUND_CONTEXT));
   return harness;
-}
-
-async function ticketEvents(harness: Harness, ticketId: TicketId) {
-  const events = (await harness.snapshot(TicketEventsDoc, ticketId, BACKGROUND_CONTEXT))?.events;
-  return (events ?? []).map(({ type, data }) => ({ type, data }));
 }
 
 async function rootEntries(harness: Harness) {
@@ -60,12 +54,11 @@ async function addTicket(harness: Harness, id: TicketId) {
       failedTasks: 0,
       createdAt: 1,
       updatedAt: 1,
-      revision: 1,
     };
   }, BACKGROUND_CONTEXT);
 }
 
-test("answering a question atomically updates its pending index, event and notice", async (t) => {
+test("answering a question atomically updates its pending index and notice", async (t) => {
   const harness = await openHarness(t);
   const first = await createRouterQuestion(
     harness,
@@ -236,10 +229,10 @@ test("Ticket invalidation withdraws its questions instead of recording a user di
   assert.equal(withdrawn?.status, "withdrawn");
   assert.equal(withdrawn?.answers, undefined);
   assert.deepEqual(await pendingIndex(harness), []);
-  assert.deepEqual(await ticketEvents(harness, ticketId), [
-    { type: "question.created", data: {} },
-    { type: "question.resolved", data: { how: "withdrawn" } },
-  ]);
+  assert.deepEqual(
+    (await harness.snapshot(TicketDoc, ticketId, BACKGROUND_CONTEXT))?.ticket?.closedAt,
+    undefined,
+  );
   assert.equal((await rootEntries(harness)).length, 0);
 });
 

@@ -47,10 +47,8 @@ import {
   StartLoginRequestSchema,
   type TaskResponse,
   type Ticket,
-  type TicketEventsResponse,
   type TicketMentionsResponse,
   type TicketResponse,
-  TicketTextEditRequestSchema,
   type TreePage,
   UpdateProjectRequestSchema,
   UpsertGlobalMcpServerRequestSchema,
@@ -80,7 +78,6 @@ import {
   parseReadTaskQuery,
   parseResolveProjectFileQuery,
   parseSearchTicketsQuery,
-  parseTicketEventsQuery,
   parseTicketMentionsQuery,
   parseTreeQuery,
   prefixedRoutes,
@@ -668,12 +665,6 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         tickets.search(query),
       );
     }),
-    route("GET", "/projects/:projectId/tickets/:ticketId/events", async ({ res, url, params }) => {
-      const query = parseTicketEventsQuery(url);
-      await sendFrom<TicketEventsResponse>(res, params.projectId, ({ tickets }) =>
-        tickets.events(params.ticketId, query),
-      );
-    }),
     route(
       "GET",
       "/projects/:projectId/tickets/:ticketId/mentions",
@@ -705,28 +696,12 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       await readOptionalJsonBody(req);
       await sendTicket(res, params.projectId, ({ tickets }) => tickets.close(params.ticketId));
     }),
-    route("POST", "/projects/:projectId/tickets/:ticketId/edit", async ({ req, res, params }) => {
-      const input = await readBody(req, TicketTextEditRequestSchema, "TicketTextEditRequest");
-      await sendTicket(res, params.projectId, ({ tickets }) =>
-        tickets.edit(params.ticketId, input),
-      );
-    }),
     route("POST", `${WORKER_PATH}/close`, async ({ req, res, params }) => {
       const input = await readOptionalBody(req, CloseWorkerRequestSchema, "CloseWorkerRequest");
       await sendFrom(res, params.projectId, ({ tickets }) =>
         tickets.closeWorker(params.ticketId, params.workerId, { stopTasks: input.stopTasks }),
       );
     }),
-    route(
-      "POST",
-      "/projects/:projectId/tickets/:ticketId/close-cascade",
-      async ({ req, res, params }) => {
-        const input = await readOptionalBody(req, CloseWorkerRequestSchema, "CloseWorkerRequest");
-        await sendFrom(res, params.projectId, ({ tickets }) =>
-          tickets.closeCascade(params.ticketId, { stopTasks: input.stopTasks }),
-        );
-      },
-    ),
     route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
       const id = await engine.withProject(params.projectId, ({ tickets }) =>
         tickets.delete(params.ticketId),

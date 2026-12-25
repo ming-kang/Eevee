@@ -217,20 +217,6 @@ test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, 
     await p.harness.waitForIdle(BACKGROUND_CONTEXT);
     await waitFor(() => isProjectQuiet(p), "both Workers closed");
     assert.equal((await p.tickets.get(a.id)).activeTasks, 0);
-    const { events } = await p.tickets.events(a.id);
-    assert.deepEqual(
-      events.flatMap((event) =>
-        event.type === "task.started" || event.type === "task.ended"
-          ? [[event.type, event.workerId]]
-          : [],
-      ),
-      [
-        ["task.started", a.workerId],
-        ["task.started", b.workerId],
-        ["task.ended", a.workerId],
-        ["task.ended", b.workerId],
-      ],
-    );
   } finally {
     await fixture.close();
   }
@@ -252,6 +238,7 @@ const SleeperTask = defineTask<Record<string, never>, { phase: "wait" }, null>({
 
 test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping other Pi work", async () => {
   const taskManager = new TaskManager({ maxFinishedPerConversation: 0 });
+  const bashTaskIds: BackgroundTaskId[] = [];
   const fixture = await openTestProject({
     project: {
       taskManager,
@@ -260,6 +247,10 @@ test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping oth
     responses: fauxResponses((context) => {
       const message = lastNonSystem(context);
       const text = message ? messageText(message) : "";
+      if (message?.role === "toolResult" && message.toolName === "bash") {
+        const match = /task-\d+/.exec(JSON.stringify(message.content));
+        if (match) bashTaskIds.push(BackgroundTaskId.parse(match[0]));
+      }
       if (text.endsWith("Start service.")) {
         return reply([call("bash", { command: "sleep 60", background: true })], {
           stopReason: "toolUse",
@@ -359,10 +350,8 @@ test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping oth
         ticket.activeTasks === 0
       );
     }, "quick task finished");
-    const { events: quickEvents } = await p.tickets.events(quick.id);
-    const quickStarted = quickEvents.find((event) => event.type === "task.started");
-    assert.ok(quickStarted?.type === "task.started");
-    const quickId = quickStarted.data.taskId;
+    const quickId = bashTaskIds.at(-1);
+    assert.ok(quickId);
     await p.harness.waitForTask(durableTaskIdOf(quickId), BACKGROUND_CONTEXT);
     assert.deepEqual(await p.backgroundTasks.list(quickOwner), []);
     const quickConversationId = workerConversationId(quick.workerId);
