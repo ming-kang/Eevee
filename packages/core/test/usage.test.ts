@@ -1,20 +1,24 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
+  createModels,
   type FauxResponseFactory,
   fauxAssistantMessage,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import {
   AssistantEntry,
+  createRegistry,
   type EntryRecord,
+  Harness,
   type HarnessSettings,
   UsageDoc,
 } from "@earendil-works/pi-durable";
+import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { CompactionTotalsDoc, DailyUsageDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
-import { projectUsage } from "../src/usage.ts";
+import { DailyUsageTracker, projectUsage } from "../src/usage.ts";
 import {
   compactTicketWorker,
   conversationEntries,
@@ -424,4 +428,102 @@ test("deleting a Ticket before reading usage retains each Worker's UTC day and c
   } finally {
     await fixture.close();
   }
+});
+
+async function usageHarness(t: TestContext) {
+  const harness = await Harness.open(
+    new MemoryStorage(),
+    { models: createModels(), registry: createRegistry() },
+    BACKGROUND_CONTEXT,
+  );
+  t.after(() => harness.close(BACKGROUND_CONTEXT));
+  const { id } = await harness.createConversation(
+    { ownership: { kind: "ownerless" } },
+    BACKGROUND_CONTEXT,
+  );
+  const append = (tokens: number) =>
+    harness.commit(
+      (tx) =>
+        tx.appendEntry(AssistantEntry, id, {
+          model: [
+            {
+              ...fauxAssistantMessage("counted", { timestamp: Date.UTC(2026, 3, 10) }),
+              usage: {
+                input: tokens,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                totalTokens: tokens,
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+              },
+            },
+          ],
+        }),
+      BACKGROUND_CONTEXT,
+    );
+  const total = async () =>
+    (await harness.snapshot(DailyUsageDoc, BACKGROUND_CONTEXT))?.buckets["2026-04-10"]
+      ?.totalTokens ?? 0;
+  const tracked = (overrides: Partial<Harness>) =>
+    new Proxy(harness, {
+      get(target, prop) {
+        const value = Reflect.get(overrides, prop) ?? Reflect.get(target, prop, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  return { harness, id, append, total, tracked };
+}
+
+test("a failed daily usage commit is retried instead of losing its entries", async (t) => {
+  const { harness, id, append, total, tracked } = await usageHarness(t);
+  let failing = false;
+  const commit = harness.commit.bind(harness);
+  const errors: unknown[] = [];
+  const tracker = new DailyUsageTracker(
+    tracked({
+      commit: (change, context, options) =>
+        failing ? Promise.reject(new Error("disk full")) : commit(change, context, options),
+    }),
+    id,
+    BACKGROUND_CONTEXT,
+    (error) => errors.push(error),
+  );
+  await tracker.flush();
+  failing = true;
+  await append(5);
+  await tracker.flush();
+  assert.ok(errors.length > 0);
+  assert.equal(await total(), 0);
+  failing = false;
+  await append(7);
+  await tracker.flush();
+  assert.equal(await total(), 12);
+  await tracker.close();
+});
+
+test("live daily usage waits for earlier entries, so a crash during catch-up loses nothing", async (t) => {
+  const { harness, id, append, total, tracked } = await usageHarness(t);
+  await append(5);
+  let interrupted = true;
+  const snapshot = harness.snapshot.bind(harness);
+  const tracker = new DailyUsageTracker(
+    tracked({
+      snapshot: ((...args: Parameters<typeof snapshot>) =>
+        interrupted ? Promise.reject(new Error("interrupted")) : snapshot(...args)) as never,
+    }),
+    id,
+    BACKGROUND_CONTEXT,
+    () => {},
+  );
+  await append(7);
+  await tracker.flush();
+  assert.equal(await total(), 0);
+
+  const recovered = new DailyUsageTracker(harness, id, BACKGROUND_CONTEXT);
+  await recovered.close();
+  assert.equal(await total(), 12);
+
+  interrupted = false;
+  await tracker.close();
+  assert.equal(await total(), 12);
 });

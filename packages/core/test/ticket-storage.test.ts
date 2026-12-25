@@ -12,6 +12,7 @@ import {
   WorkerRunDoc,
   WorkerWakeQueueDoc,
 } from "../src/docs.ts";
+import { ProjectStateTracker } from "../src/project-state.ts";
 import { ticketForConversation } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -231,4 +232,40 @@ test("a Worker's reply leaves the Router's own task list alone, and a Router tas
   );
   await project.harness.abortTask(routerTaskId, context);
   await project.harness.waitForTask(routerTaskId, context);
+});
+
+test("a tracker opened while a task is active stops counting it once it ends", async (t) => {
+  const f = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
+  t.after(() => f.close());
+  const { harness } = f.project;
+  const worker = await startTicket(f.project, { title: "Late tracker", prompt: "Wait" });
+  const taskId = await harness.commit(
+    (tx) =>
+      tx.createTask(
+        createBackgroundShellTask(),
+        {
+          command: `${JSON.stringify(process.execPath)} -e 'setInterval(()=>{},1000)'`,
+          shell: "bash",
+        },
+        {
+          ownership: { kind: "conversation" },
+          conversationId: workerConversationId(worker.workerId),
+          background: true,
+        },
+      ),
+    context,
+  );
+  await waitFor(
+    async () => (await f.project.tickets.get(worker.id)).activeTasks === 1,
+    "task counted",
+  );
+  const { projectId } = await f.project.snapshot();
+  const tracker = await ProjectStateTracker.open(harness, projectId, {});
+  t.after(() => tracker.close());
+  const active = () =>
+    tracker.snapshot().tickets.find((item) => item.id === worker.id)?.activeTasks;
+  assert.equal(active(), 1);
+  await harness.abortTask(taskId, context);
+  await harness.waitForTask(taskId, context);
+  await waitFor(() => active() === 0, "the ended task leaves the count");
 });

@@ -13,6 +13,7 @@ import {
   AssistantEntry,
   type EntryId,
   type EntryRecord,
+  ResetEntry,
   ROOT_CONVERSATION_ID,
   ToolResultEntry,
   UserEntry,
@@ -421,4 +422,61 @@ test("router history index syncs lazily on dirty entries and shares clean reads"
   assert.equal(positionReads, 2);
   await fixture.project.router.tree();
   assert.equal(positionReads, 2);
+});
+
+test("history reads wait for a sync another waiting read started", async (t) => {
+  let through = 0;
+  let duringSync: (() => void) | undefined;
+  const index = {
+    position: () => ({ through, count: 0 }),
+    replaceTail: (_start, _events, last) => {
+      through = last;
+      duringSync?.();
+      duringSync = undefined;
+    },
+    byEntry: () => [],
+    following: () => [],
+    calendar: () => [],
+    search: () => [],
+    tree: () => [],
+    close: () => {},
+  } satisfies RouterHistoryIndex;
+  const fixture = await openTestProject({
+    project: { openRouterIndex: () => index },
+    responses: fauxResponses(() => fauxAssistantMessage("ok")),
+  });
+  t.after(() => fixture.close());
+  const { harness, router } = fixture.project;
+  const appendPages = () =>
+    harness.commit(async (tx) => {
+      let id = 0;
+      for (let i = 0; i < 600; i++) {
+        const entry = await tx.appendEntry(UserEntry, ROOT_CONVERSATION_ID, {
+          model: [{ role: "user", content: "late", timestamp: now }],
+        });
+        id = entry.id;
+      }
+      return id;
+    }, BACKGROUND_CONTEXT);
+
+  const reads = Promise.withResolvers<void>();
+  duringSync = () => {
+    void appendPages()
+      .then((last) =>
+        Promise.all(
+          Array.from({ length: 3 }, async () => {
+            await router.tree();
+            assert.ok(through >= last, `read saw ${through}, expected at least ${last}`);
+          }),
+        ),
+      )
+      .then(() => reads.resolve(), reads.reject);
+  };
+  // Clearing marks after a reset keeps the first sync open while later entries commit.
+  await harness.commit(
+    (tx) => tx.appendEntry(ResetEntry, ROOT_CONVERSATION_ID, {}),
+    BACKGROUND_CONTEXT,
+  );
+  await router.tree();
+  await reads.promise;
 });

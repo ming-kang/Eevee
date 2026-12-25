@@ -109,7 +109,7 @@ export class ProjectRuntime {
     const open = deps.openRouterIndex;
     if (open) {
       this.historyIndex = async (context) => {
-        if (this.#routerIndexSyncing) await this.#routerIndexSyncing;
+        while (this.#routerIndexSyncing) await this.#routerIndexSyncing;
         this.#routerIndex ??= open();
         if (this.#routerIndexDirty) {
           const index = this.#routerIndex;

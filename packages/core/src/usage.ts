@@ -25,7 +25,6 @@ import { workerConversationId } from "./ticket-workers.ts";
 
 type UsageItem = DailyUsageBucketStats & {
   readonly convKey: string;
-  readonly entryId: number;
   readonly date: string;
 };
 
@@ -36,7 +35,7 @@ function usageItems(entry: EntryRecord): UsageItem[] {
   const items: UsageItem[] = [];
   for (const message of entry.model ?? []) {
     if (message.role !== "assistant") continue;
-    const item = usageTurn(entry.conversationId, entry.id, message);
+    const item = usageTurn(entry.conversationId, message);
     if (item) items.push(item);
   }
   return items;
@@ -44,7 +43,6 @@ function usageItems(entry: EntryRecord): UsageItem[] {
 
 function usageTurn(
   conversationId: ConversationId,
-  entryId: number,
   { timestamp, usage }: AssistantMessage,
 ): UsageItem | undefined {
   if (!(timestamp > 0) || timestamp > 8.64e15 || !usage) return;
@@ -55,7 +53,6 @@ function usageTurn(
   const cacheWrite = valid(usage.cacheWrite);
   return {
     convKey: String(conversationId),
-    entryId,
     date: new Date(timestamp).toISOString().slice(0, 10),
     input,
     output,
@@ -103,13 +100,13 @@ function addDailyItem(
 
 export class DailyUsageTracker {
   readonly #harness: Harness;
+  readonly #routerConversationId: ConversationId;
   readonly #context: Context;
   readonly #onError: ((error: unknown) => void) | undefined;
   readonly #observation: CommitObservation;
-  readonly #applied = new Set<number>();
-  readonly #pending: UsageItem[] = [];
-  #chain: Promise<void> = Promise.resolve();
-  readonly #ready: Promise<void>;
+  readonly #pending = new Map<number, UsageItem[]>();
+  #running: Promise<void> | undefined;
+  #caughtUp = false;
   #scheduled = false;
   #closed = false;
 
@@ -120,38 +117,63 @@ export class DailyUsageTracker {
     onError?: (error: unknown) => void,
   ) {
     this.#harness = harness;
+    this.#routerConversationId = routerConversationId;
     this.#context = context;
     this.#onError = onError;
     this.#observation = harness.observeCommits({
       advance: ({ changes }) => {
         if (this.#closed) return;
-        let added = false;
-        for (const change of changes) {
-          if (change.type !== "entry") continue;
-          for (const item of usageItems(change.value)) {
-            this.#pending.push(item);
-            added = true;
-          }
-        }
-        if (added) this.#schedule();
+        for (const change of changes) if (change.type === "entry") this.#add(change.value);
+        if (this.#pending.size > 0) this.#schedule();
       },
       end: () => {},
     });
-    this.#ready = this.#catchUp(routerConversationId).catch((error) => {
-      if (!this.#closed) this.#onError?.(error);
+    void this.#drain();
+  }
+
+  #add(entry: EntryRecord): void {
+    const items = usageItems(entry);
+    if (items.length > 0) this.#pending.set(entry.id, items);
+  }
+
+  #schedule(): void {
+    if (this.#scheduled) return;
+    this.#scheduled = true;
+    queueMicrotask(async () => {
+      await this.#running;
+      this.#scheduled = false;
+      await this.#drain();
     });
   }
 
-  async #catchUp(routerConversationId: ConversationId): Promise<void> {
+  #drain(): Promise<void> {
+    this.#running ??= this.#save().finally(() => {
+      this.#running = undefined;
+    });
+    return this.#running;
+  }
+
+  // Cursors only move forward, so nothing newer may be saved before older entries are.
+  async #save(): Promise<void> {
+    try {
+      if (!this.#caughtUp) {
+        await this.#catchUp();
+        this.#caughtUp = true;
+      }
+      while (!this.#closed && this.#pending.size > 0) await this.#commitPending();
+    } catch (error) {
+      if (error instanceof ReadOnlySession) this.#pending.clear();
+      else if (!this.#closed) this.#onError?.(error);
+    }
+  }
+
+  async #catchUp(): Promise<void> {
     const snapshot = await this.#harness.snapshot(DailyUsageDoc, this.#context);
-    const convIds = [
-      ...new Set([
-        routerConversationId,
-        ...(await workerConversationIds(this.#harness, this.#context)),
-      ]),
-    ];
+    const convIds = new Set([
+      this.#routerConversationId,
+      ...(await workerConversationIds(this.#harness, this.#context)),
+    ]);
     for (const convId of convIds) {
-      if (this.#closed) return;
       const conversation = await this.#harness.conversation(convId, this.#context);
       if (!conversation) continue;
       const lastCursor = snapshot?.cursors[String(convId)] ?? 0;
@@ -163,65 +185,31 @@ export class DailyUsageTracker {
           cursor,
           this.#context,
         );
-        for (const entry of page.items) {
-          for (const item of usageItems(entry)) this.#pending.push(item);
-        }
+        for (const entry of page.items) this.#add(entry);
         cursor = page.next;
-      } while (cursor !== undefined && !this.#closed);
+      } while (cursor !== undefined);
     }
-    this.#enqueue();
-    await this.#chain;
   }
 
-  #schedule() {
-    if (this.#scheduled || this.#closed) return;
-    this.#scheduled = true;
-    queueMicrotask(() => this.#enqueue());
-  }
-
-  #enqueue(): Promise<void> {
-    this.#scheduled = false;
-    if (this.#closed || this.#pending.length === 0) return this.#chain;
-    const batch = this.#pending
-      .splice(0)
-      .sort((a, b) =>
-        a.convKey < b.convKey ? -1 : a.convKey > b.convKey ? 1 : a.entryId - b.entryId,
-      );
-    this.#chain = this.#chain.then(async () => {
-      if (this.#closed) return;
-      const seen = new Set<number>();
-      const fresh = batch.filter((item) => {
-        if (this.#applied.has(item.entryId) || seen.has(item.entryId)) return false;
-        seen.add(item.entryId);
-        return true;
-      });
-      if (fresh.length === 0) return;
-      const addedIds: number[] = [];
-      try {
-        await this.#harness.commit(async (tx) => {
-          const doc = await tx.doc(DailyUsageDoc);
-          for (const item of fresh) {
-            if (this.#applied.has(item.entryId)) continue;
-            addDailyItem(doc.buckets, item);
-            doc.cursors[item.convKey] = Math.max(doc.cursors[item.convKey] ?? 0, item.entryId);
-            addedIds.push(item.entryId);
-          }
-        }, this.#context);
-        for (const id of addedIds) this.#applied.add(id);
-      } catch (error) {
-        if (error instanceof ReadOnlySession) return;
-        this.#onError?.(error);
+  async #commitPending(): Promise<void> {
+    const batch = [...this.#pending];
+    await this.#harness.commit(async (tx) => {
+      const doc = await tx.doc(DailyUsageDoc);
+      const saved = { ...doc.cursors };
+      for (const [entryId, items] of batch) {
+        for (const item of items) {
+          if (entryId <= (saved[item.convKey] ?? 0)) continue;
+          addDailyItem(doc.buckets, item);
+          doc.cursors[item.convKey] = Math.max(doc.cursors[item.convKey] ?? 0, entryId);
+        }
       }
-    });
-    return this.#chain;
+    }, this.#context);
+    for (const [entryId] of batch) this.#pending.delete(entryId);
   }
 
   async flush(): Promise<void> {
-    await this.#ready;
-    do {
-      this.#enqueue();
-      await this.#chain;
-    } while (!this.#closed && this.#pending.length > 0);
+    await this.#running;
+    await this.#drain();
   }
 
   async close(): Promise<void> {

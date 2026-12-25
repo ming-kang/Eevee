@@ -311,7 +311,7 @@ export class ProjectStateTracker {
           const record = backgroundTaskRecordFromTask(task);
           if (task.conversationId === ROOT_CONVERSATION_ID) {
             routerTasksChanged = true;
-          } else if (this.#setTaskStatus(task.conversationId, String(task.id), record.status)) {
+          } else if (this.#setTaskStatus(task.conversationId, record.id, record.status)) {
             const owner = this.#workers.get(task.conversationId);
             if (owner) touchedTickets.add(owner.ticketId);
           }
