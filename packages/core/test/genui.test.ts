@@ -9,9 +9,9 @@ import {
   fauxAssistantMessage as reply,
   type SystemMessage,
 } from "@earendil-works/pi-ai";
-import { InboxDoc, LiveDoc, UserEntry } from "@earendil-works/pi-durable";
+import { AssistantEntry, InboxDoc, LiveDoc, UserEntry } from "@earendil-works/pi-durable";
 import { GUIDE, readableMarkdown } from "@eevee/genui";
-import { GENUI_CHECK_ENTRY_KIND } from "@eevee/protocol";
+import { GENUI_CHECK_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND } from "@eevee/protocol";
 import { noteGenuiProblems } from "../src/genui-check.ts";
 import { projectExchanges } from "../src/history/projection.ts";
 import type { RouterHistoryIndex } from "../src/history/records.ts";
@@ -132,6 +132,26 @@ test("a regenerated reply takes its problems with it", async (t) => {
   await send("one");
   await retry();
   await send("two");
+  assert.equal((await notes()).length, 0);
+});
+
+test("a reply replaced by a compacted regeneration takes its problems with it", async (t) => {
+  const { fixture, root, notes } = await open(t, []);
+  const { harness } = fixture.project;
+  await harness.commit(async (tx) => {
+    const bad = await tx.appendEntry(AssistantEntry, root.id, { model: [reply(BAD)] });
+    await tx.appendEntry(root.id, {
+      kind: ROUTER_RETRY_ENTRY_KIND,
+      edits: [
+        {
+          target: bad.id,
+          action: "replace",
+          messages: [{ role: "user", content: "one", timestamp: 1 }],
+        },
+      ],
+    });
+  }, context);
+  await noteGenuiProblems(harness, root, context);
   assert.equal((await notes()).length, 0);
 });
 

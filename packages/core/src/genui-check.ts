@@ -21,14 +21,10 @@ type Reply = { readonly entryId: number; readonly text: string; readonly end: Re
 type ReplyProblem = BlockProblem & { readonly entryId: number };
 
 function repliesWithBlocks(entries: readonly EntryRecord[], after: number): Reply[] {
-  const omitted = new Set(
-    entries.flatMap(({ edits = [] }) =>
-      edits.flatMap(({ action, target }) => (action === "omit" ? [target] : [])),
-    ),
-  );
+  const edited = new Set(entries.flatMap(({ edits = [] }) => edits.map(({ target }) => target)));
   return entries.flatMap((entry) => {
     const message = entry.model?.[0];
-    if (entry.id <= after || omitted.has(entry.id) || !AssistantEntry.is(entry)) return [];
+    if (entry.id <= after || edited.has(entry.id) || !AssistantEntry.is(entry)) return [];
     const end = message?.role === "assistant" ? ENDS[message.stopReason] : undefined;
     const text = message && end ? extractContentText(message.content) : "";
     return end && mayHoldGenui(text) ? [{ entryId: entry.id, text, end }] : [];

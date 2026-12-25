@@ -167,6 +167,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Deleting or opening a project while the Engine is still checking it for unfinished work at startup no longer fails or opens its session twice, and shutdown waits for that check to finish.
 - Reading a background task right after it starts no longer reports its log as unavailable.
 - Router instructions to a Worker appear exactly as written, even when they contain text such as `</ticket>` or `[Assignment]`.
+- Interactive content that a later edit replaced no longer triggers rendering warnings.
 - A conversation whose newest message is too large to show now says so instead of reconnecting endlessly.
 - On a normal Engine restart, queued background tasks continue running instead of being reported as interrupted, already-started tasks still report `interrupted`, and shutdown cancellation notices for background tasks reach the Router after restart instead of starting a run in the shutting-down Engine.
 - Closing a Worker runs its abort cleanup from the Router conversation with Pi's cross-background abort, so cleanup no longer interferes with itself and still finishes after an Engine restart; Worker pending questions read live tool state so closing or answering clears them immediately.
