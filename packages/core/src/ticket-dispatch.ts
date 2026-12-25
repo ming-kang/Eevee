@@ -132,6 +132,7 @@ export async function sendTicket(
         requestId,
         content: initial.content,
         entry: initial.entry,
+        assignmentPrompt: content,
       };
       if (!queue.items.some((existingItem) => existingItem.requestId === requestId))
         queue.items.push(item);

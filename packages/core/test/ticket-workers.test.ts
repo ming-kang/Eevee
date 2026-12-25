@@ -154,6 +154,7 @@ test("a queued second Worker keeps its prompt, messages, run and receipt across 
   await waitFor(() => isProjectQuiet(reopened), "recovered B");
   assert.equal(inputs.length, 1);
   assert.ok(inputs[0]?.includes("<ticket "));
+  assert.match(inputs[0] ?? "", /Updated while waiting/);
   assert.match(inputs[0] ?? "", /First input\.[\s\S]*Second input/);
   assert.doesNotMatch(inputs[0] ?? "", /First Worker|Private A/);
   assert.equal(

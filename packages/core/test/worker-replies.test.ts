@@ -52,8 +52,13 @@ for (const [kind, text, stopReason] of [
       assert.equal((await p.tickets.result(t.id, t.workerId)).text, "Complete report.");
       assert.equal(requireWorker(result, t.workerId).activity, "idle");
       assert.equal(attempts, 2);
-      assert.equal(notices.filter((n) => n.includes("Complete report")).length, 1);
-      assert.doesNotMatch(notices.join("\n"), /Partial answer|empty final/);
+      assert.equal(
+        notices.length,
+        1,
+        `expected exactly one Router notice, got: ${notices.join("\n")}`,
+      );
+      assert.ok(notices[0]?.includes("Complete report"));
+      assert.doesNotMatch(notices.join("\n"), /Partial answer/);
       const { items } = await p.tickets.entries(t.id, t.workerId, { order: "ascending" }, 50);
       assert.equal(items.filter((e) => e.kind === "eevee.router-message").length, 1);
       assert.equal(items.filter((e) => e.kind === "eevee.reply-recovery").length, 1);
@@ -88,9 +93,10 @@ for (const [kind, text, stopReason] of [
       assert.equal(requireWorker(bad, t.workerId).failure?.reason, `${kind}_reply`);
       assert.equal((await p.tickets.result(t.id, t.workerId)).text, undefined);
       assert.equal(attempts, 2);
-      assert.ok(notices.length >= 1);
-      assert.match(notices.join("\n"), /\[Worker failed:/);
-      assert.doesNotMatch(notices.join("\n"), /Partial answer|empty final/);
+      assert.equal(notices.length, 1, `expected one failure notice, got: ${notices.join("\n")}`);
+      assert.match(notices[0] ?? "", /\[Worker failed:/);
+      assert.ok(notices[0]?.includes(`${kind}_reply`), notices[0]);
+      assert.doesNotMatch(notices.join("\n"), /Partial answer/);
       const replacement = await routerSendTicket(
         p,
         t.id,

@@ -10,7 +10,7 @@ import { AgentInputQueueDoc, type StoredTicket, type StoredWorker, WorkerRunDoc 
 import { singleLine } from "./extensions/tool-result.ts";
 import { pendingQuestionsInTx, questionSubject } from "./question-ops.ts";
 import { workerConversationId } from "./ticket-workers.ts";
-import { workerActivityFromState } from "./views.ts";
+import { isWaitingOnQuestion, workerActivityFromState } from "./views.ts";
 
 export function workerReplyLink(worker: Pick<StoredWorker, "id" | "reply">): string | undefined {
   return worker.reply
@@ -64,7 +64,9 @@ export async function workerTextInTx(tx: Tx, worker: StoredWorker): Promise<stri
   const link = workerReplyLink(worker);
   return [
     `Worker ${worker.id} [${activity}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}`,
-    state?.question && `  Awaiting reply: ${state.question.text}`,
+    isWaitingOnQuestion(live, state) &&
+      state?.question &&
+      `  Awaiting reply: ${state.question.text}`,
     worker.activeTasks && `  Background tasks: ${worker.activeTasks} running`,
     worker.failure &&
       `  Failure: ${worker.failure.reason}${worker.failure.detail ? ` — ${worker.failure.detail}` : ""}`,

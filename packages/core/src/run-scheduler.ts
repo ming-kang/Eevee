@@ -30,8 +30,8 @@ import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
 import { WorkerReply } from "./ticket-ops.ts";
 import { openTickets, touchTicket, workerForId, workerInTx } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
-import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
-import { steerInputDraft } from "./worker-input.ts";
+import { DELIBERATE_FAILURE_REASONS, isWaitingOnQuestion } from "./views.ts";
+import { assignmentInputContent, steerInputDraft } from "./worker-input.ts";
 import { failureNoticeBody } from "./worker-report.ts";
 
 const WATCHED_KINDS = new Set([
@@ -118,15 +118,32 @@ export class RunScheduler extends DocumentPass {
 
     const max = this.#maxActiveWorkers();
     const occupied = new Set<ConversationId>();
-    await Promise.all(
-      openWorkers.map(async ({ conversationId }) => {
-        const [live, state] = await Promise.all([
-          this.harness.snapshot(LiveDoc, conversationId, context),
-          this.harness.snapshot(WorkerRunDoc, conversationId, context),
-        ]);
-        if (live?.run !== undefined && state?.question === undefined) occupied.add(conversationId);
-      }),
-    );
+    for (const { conversationId } of openWorkers) {
+      const [live, state] = await Promise.all([
+        this.harness.snapshot(LiveDoc, conversationId, context),
+        this.harness.snapshot(WorkerRunDoc, conversationId, context),
+      ]);
+      let questionState = state;
+      const question = state?.question;
+      if (question) {
+        const task = await this.harness.getTask(question.taskId, context);
+        const slot = live?.tools?.find((item) => item.taskId === question.taskId);
+        const taskGone =
+          task === undefined ||
+          task.state.status === "terminal" ||
+          task.state.status === "completing" ||
+          task.abortRequested === true;
+        if (live?.run === undefined || taskGone || slot?.status === "done") {
+          await this.harness.commit(async (tx) => {
+            const current = await tx.doc(WorkerRunDoc, conversationId);
+            if (current.question?.taskId === question.taskId) delete current.question;
+          }, context);
+          questionState = undefined;
+        }
+      }
+      if (live?.run !== undefined && !isWaitingOnQuestion(live, questionState))
+        occupied.add(conversationId);
+    }
 
     const items = queueSnapshot?.items ?? [];
     const ownerByConv = new Map<ConversationId, { ticket: StoredTicket; worker: StoredWorker }>();
@@ -185,7 +202,24 @@ export class RunScheduler extends DocumentPass {
           candidate.conversationId === item.conversationId,
       );
       if (index === -1) return;
+      const live = await tx.doc(LiveDoc, ROOT_CONVERSATION_ID);
       doc.items.splice(index, 1);
+      if (isTaskNotice(item) && live.run === undefined && live.runFailure !== undefined) {
+        await tx.appendEntry(root.id, {
+          kind: TASK_NOTIFICATION_ENTRY_KIND,
+          ...(item.kind === "input" && item.entry?.data !== undefined
+            ? { data: item.entry.data }
+            : {}),
+          model: [
+            {
+              role: "user",
+              content: item.kind === "input" ? item.content : item.text,
+              timestamp: Date.now(),
+            },
+          ],
+        });
+        return;
+      }
       await root.admit(tx, inputDraftFor(item));
     }, this.context);
   }
@@ -313,7 +347,8 @@ export class RunScheduler extends DocumentPass {
           const alive =
             task !== undefined &&
             task.state.status !== "terminal" &&
-            task.state.status !== "completing";
+            task.state.status !== "completing" &&
+            task.abortRequested !== true;
           if (alive) {
             if (!occupied.has(conversationId) && occupied.size >= max)
               return { kind: "deferred" } as const;
@@ -335,17 +370,29 @@ export class RunScheduler extends DocumentPass {
               requestId: item.requestId,
               content: item.text,
             };
+            delete state.question;
             return { kind: "retry-as-input" } as const;
           }
           delete state.question;
         }
       }
 
-      const content = answerText ?? (item.kind === "input" ? item.content : item.text);
+      const assignment =
+        item.kind === "input" &&
+        item.assignmentPrompt !== undefined &&
+        state.assignmentEntryId === undefined
+          ? assignmentInputContent(ticket, item.assignmentPrompt)
+          : undefined;
+      const content =
+        assignment?.content ?? answerText ?? (item.kind === "input" ? item.content : item.text);
       const draft = steerInputDraft({
         content,
         requestId: item.requestId,
-        ...(item.kind === "input" && item.entry !== undefined ? { entry: item.entry } : {}),
+        ...(assignment
+          ? { entry: assignment.entry }
+          : item.kind === "input" && item.entry !== undefined
+            ? { entry: item.entry }
+            : {}),
       });
       if (live.run !== undefined) {
         doc.items.splice(index, 1);

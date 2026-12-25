@@ -178,6 +178,7 @@ export type PendingAgentInput =
       requestId: string;
       content: string;
       entry?: InputEntry;
+      assignmentPrompt?: string;
     }
   | {
       kind: "answer";

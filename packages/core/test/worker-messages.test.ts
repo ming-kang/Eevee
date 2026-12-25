@@ -290,7 +290,7 @@ test("the first admitted Worker prompt uses the latest brief and preserves queue
     assert.ok(seen.length > 0);
     const combined = seen.at(-1) ?? [];
     const positions = [
-      `[Router]\n<ticket id="${id}" title="Guide">\n# Guide\n\n- [ ] Examples\n</ticket>\n\n[Assignment]\nOnly docs.`,
+      `[Router]\n<ticket id="${id}" title="Guide">\n# Guide\n\nCurrent\n\n- [ ] Examples\n</ticket>\n\n[Assignment]\nOnly docs.`,
       "[Router]\nCheck examples.",
       "[Router]\nOnly Markdown.",
     ].map((needle) => combined.indexOf(needle));

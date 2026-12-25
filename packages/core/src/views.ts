@@ -45,14 +45,26 @@ export function textSnippet(markdown: string) {
     : `${characters.slice(0, SNIPPET_CHARS - 1).join("")}…`;
 }
 
+export function isWaitingOnQuestion(
+  live: Pick<LiveState, "run" | "tools"> | undefined,
+  state: Pick<WorkerRunState, "question"> | undefined,
+): boolean {
+  const question = state?.question;
+  if (!question || live?.run === undefined) return false;
+  return (live.tools ?? []).some(
+    (slot) =>
+      slot.taskId === question.taskId && (slot.status === "sleeping" || slot.status === "waiting"),
+  );
+}
+
 export function workerActivityFromState(
   worker: Pick<StoredWorker, "closedAt">,
-  live: Pick<LiveState, "run"> | undefined,
+  live: Pick<LiveState, "run" | "tools"> | undefined,
   state: Pick<WorkerRunState, "question"> | undefined,
   hasPendingInput = false,
 ): TicketWorkerActivity {
   if (worker.closedAt !== undefined) return "closed";
-  if (state?.question !== undefined) return "waiting";
+  if (isWaitingOnQuestion(live, state)) return "waiting";
   if (live?.run !== undefined) return "running";
   if (hasPendingInput) return "queued";
   return "idle";

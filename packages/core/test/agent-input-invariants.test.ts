@@ -691,10 +691,14 @@ test("8. five-state worker activity and ProjectEventFeed LiveDoc updates without
   const liveIdle = { run: undefined } as never;
   const liveRunning = { run: { taskId: 1, inputs: [], turns: 0 } } as never;
   assert.equal(workerActivityFromState({ closedAt: 1 }, liveIdle, undefined, false), "closed");
+  const liveParked = {
+    run: { taskId: 1, inputs: [], turns: 0 },
+    tools: [{ callId: "ask", name: "ask_router", status: "sleeping", taskId: 1 }],
+  } as never;
   assert.equal(
     workerActivityFromState(
       baseWorker,
-      liveRunning,
+      liveParked,
       { question: { taskId: 1 as never, text: "q" } },
       false,
     ),
@@ -738,20 +742,19 @@ test("8. five-state worker activity and ProjectEventFeed LiveDoc updates without
   );
   const convB = workerConversationId(bSent.workerId);
   await p.harness.commit(async (tx) => {
-    const state = await tx.doc(docs.WorkerRunDoc, convB);
-    state.question = { taskId: 999999 as never, text: "synthetic waiting" };
+    const live = await tx.doc(LiveDoc, convB);
+    live.run = { taskId: 999999 as never, inputs: [], turns: 0 };
   }, BACKGROUND_CONTEXT);
   await waitFor(
-    async () => (await workerOf(p, bTicket.id, bSent.workerId)).activity === "waiting",
-    "feed waiting from WorkerRunDoc",
+    async () => (await workerOf(p, bTicket.id, bSent.workerId)).activity === "running",
+    "feed running from LiveDoc alone",
   );
   await p.harness.commit(async (tx) => {
-    const state = await tx.doc(docs.WorkerRunDoc, convB);
-    delete state.question;
+    delete (await tx.doc(LiveDoc, convB)).run;
   }, BACKGROUND_CONTEXT);
   await waitFor(
     async () => (await workerOf(p, bTicket.id, bSent.workerId)).activity === "idle",
-    "feed idle after question cleared",
+    "feed idle after LiveDoc run cleared",
   );
 });
 
