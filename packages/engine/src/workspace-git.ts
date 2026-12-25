@@ -1,8 +1,11 @@
-import { spawn } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import {
+  BACKGROUND_CONTEXT,
+  withAbortSignal,
+  withoutAbortSignal,
+} from "@earendil-works/chord/context";
+import type { ExecutionEnv, ShellExecOptions } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type {
   GitFileStatusCode,
@@ -12,7 +15,6 @@ import type {
   WorkspaceGitStatus,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
-import { PROCESS_TREE_SPAWN_OPTIONS, terminateProcessTree } from "./process-tree.ts";
 import {
   fileNotFound,
   isContainedIn,
@@ -20,8 +22,7 @@ import {
   resolveInsideWorkspace,
 } from "./workspace-files.ts";
 
-const GIT_TIMEOUT_MS = 5_000;
-const GIT_PIPE_RELEASE_MS = 2_000;
+const GIT_TIMEOUT_SECONDS = 5;
 const GIT_MAX_STDOUT_BYTES = 4 * 1024 * 1024;
 const GIT_MAX_STDERR_CHARS = 64 * 1024;
 const MAX_DIFF_BYTES = 512 * 1024;
@@ -52,72 +53,113 @@ type TextBlobResult =
   | { readonly kind: "missing" }
   | { readonly kind: "failed" };
 
-function spawnGit(
+async function readSpillPrefix(
+  env: ExecutionEnv,
+  spillPath: string,
+  maxBytes: number,
+): Promise<{ readonly bytes: Buffer; readonly size: number } | undefined> {
+  const ctx = withoutAbortSignal(BACKGROUND_CONTEXT);
+  const opened = await env.openBinaryReader(spillPath, undefined, ctx);
+  if (!opened.ok) return undefined;
+  const reader = opened.value;
+  try {
+    const info = await reader.info(ctx);
+    if (!info.ok) return undefined;
+    const size = info.value.size;
+    const read = await reader.read(0, Math.min(size, maxBytes), ctx);
+    if (!read.ok) return undefined;
+    return { bytes: Buffer.from(read.value), size };
+  } finally {
+    await reader.close(ctx);
+  }
+}
+
+async function spawnGit(
   cwd: string,
   args: readonly string[],
   maxStdoutBytes: number,
+  options?: { readonly signal?: AbortSignal; readonly binary?: boolean },
 ): Promise<GitProcessResult> {
-  return new Promise((resolvePromise) => {
-    const child = spawn("git", args, {
-      ...PROCESS_TREE_SPAWN_OPTIONS,
-      cwd,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
-    });
-    const stdout: Buffer[] = [];
-    let stdoutBytes = 0;
-    let stderr = "";
-    let overflowed = false;
-    let timedOut = false;
-    let failed = false;
-    let stopping = false;
-    const stop = () => {
-      if (stopping) return;
-      stopping = true;
-      clearTimeout(timer);
-      // Git for Windows puts a launcher on PATH; the real git.exe outlives it.
-      void terminateProcessTree(child).then(() => {
-        setTimeout(() => {
-          child.stdout.destroy();
-          child.stderr.destroy();
-        }, GIT_PIPE_RELEASE_MS).unref();
-      });
+  if (options?.signal?.aborted) {
+    return {
+      ok: false,
+      stdout: Buffer.alloc(0),
+      stderr: "",
+      overflowed: false,
+      timedOut: false,
     };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      stop();
-    }, GIT_TIMEOUT_MS);
-    child.stdout.on("data", (chunk: Buffer) => {
-      if (overflowed) return;
-      const room = maxStdoutBytes - stdoutBytes;
-      stdout.push(chunk.subarray(0, room));
-      stdoutBytes += Math.min(chunk.length, room);
-      if (chunk.length > room) {
-        overflowed = true;
-        stop();
+  }
+  const out: Buffer[] = [];
+  let outBytes = 0;
+  let stderr = "";
+  let overflowed = false;
+  const capAbort = new AbortController();
+  const signal = options?.signal
+    ? AbortSignal.any([options.signal, capAbort.signal])
+    : capAbort.signal;
+  const binary = options?.binary === true;
+  const onOutput: NonNullable<ShellExecOptions["onOutput"]> = (text, _context, info) => {
+    if (info.stream === "stderr") {
+      if (stderr.length < GIT_MAX_STDERR_CHARS) {
+        stderr += text.slice(0, GIT_MAX_STDERR_CHARS - stderr.length);
       }
-    });
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-      if (stderr.length < GIT_MAX_STDERR_CHARS) stderr += chunk;
-    });
-    child.on("error", () => {
-      failed = true;
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolvePromise({
-        ok: code === 0 && !failed && !overflowed && !timedOut,
-        stdout: Buffer.concat(stdout),
-        stderr,
-        overflowed,
-        timedOut,
-      });
-    });
-  });
+      return;
+    }
+    if (overflowed) return;
+    const bytes = Buffer.from(text, "utf8");
+    const room = Math.max(0, maxStdoutBytes - outBytes);
+    if (bytes.length > room) overflowed = true;
+    if (room > 0) {
+      out.push(bytes.subarray(0, room));
+      outBytes += Math.min(bytes.length, room);
+    }
+    if (overflowed) capAbort.abort();
+  };
+
+  const res = await binaryEnv.exec(
+    ["git", ...args],
+    {
+      cwd,
+      timeout: GIT_TIMEOUT_SECONDS,
+      env: { GIT_OPTIONAL_LOCKS: "0" },
+      ...(binary ? { spill: { afterBytes: 0, afterLines: 0 } } : { onOutput }),
+    },
+    withAbortSignal(signal, BACKGROUND_CONTEXT),
+  );
+
+  const spillPath = res.ok ? res.value.spillPath : res.error.spillPath;
+  try {
+    const timedOut = !res.ok && res.error.code === "timeout";
+    let stdout: Buffer = Buffer.concat(out);
+    if (binary && spillPath !== undefined) {
+      const read = await readSpillPrefix(binaryEnv, spillPath, maxStdoutBytes);
+      if (read !== undefined) {
+        stdout = read.bytes;
+        if (read.size > maxStdoutBytes) overflowed = true;
+      }
+    }
+    return {
+      ok: res.ok && res.value.exitCode === 0 && !overflowed && !timedOut,
+      stdout,
+      stderr,
+      overflowed,
+      timedOut,
+    };
+  } finally {
+    if (spillPath !== undefined) {
+      await binaryEnv.remove(spillPath, { force: true }, withoutAbortSignal(BACKGROUND_CONTEXT));
+    }
+  }
 }
 
-async function runGit(cwd: string, args: readonly string[]): Promise<GitExecResult> {
-  const result = await spawnGit(cwd, ["--literal-pathspecs", ...args], GIT_MAX_STDOUT_BYTES);
+async function runGit(
+  cwd: string,
+  args: readonly string[],
+  signal?: AbortSignal,
+): Promise<GitExecResult> {
+  const result = await spawnGit(cwd, ["--literal-pathspecs", ...args], GIT_MAX_STDOUT_BYTES, {
+    signal,
+  });
   return {
     ok: result.ok,
     stdout: result.stdout.toString("utf8"),
@@ -146,8 +188,15 @@ function decodeUtf8OrBinary(
   }
 }
 
-async function readGitHeadBlob(cwd: string, repoRelPath: string): Promise<TextBlobResult> {
-  const result = await spawnGit(cwd, ["show", `HEAD:${repoRelPath}`], MAX_DIFF_BYTES);
+async function readGitHeadBlob(
+  cwd: string,
+  repoRelPath: string,
+  signal?: AbortSignal,
+): Promise<TextBlobResult> {
+  const result = await spawnGit(cwd, ["cat-file", "blob", `HEAD:${repoRelPath}`], MAX_DIFF_BYTES, {
+    binary: true,
+    signal,
+  });
   if (result.overflowed) return { kind: "too-large" };
   return result.ok ? decodeUtf8OrBinary(result.stdout) : { kind: "failed" };
 }
@@ -296,8 +345,11 @@ async function resolveWorkspaceGitTarget(
   }
 }
 
-async function detectGitRepo(cwd: string): Promise<{ isGitRepo: boolean; prefix: string }> {
-  const res = await runGit(cwd, ["rev-parse", "--is-inside-work-tree", "--show-prefix"]);
+async function detectGitRepo(
+  cwd: string,
+  signal?: AbortSignal,
+): Promise<{ isGitRepo: boolean; prefix: string }> {
+  const res = await runGit(cwd, ["rev-parse", "--is-inside-work-tree", "--show-prefix"], signal);
   if (!res.ok) {
     return { isGitRepo: false, prefix: "" };
   }
@@ -308,15 +360,20 @@ async function detectGitRepo(cwd: string): Promise<{ isGitRepo: boolean; prefix:
   return { isGitRepo: true, prefix: match[1] ?? "" };
 }
 
-async function findGitStatusEntry(cwd: string, prefix: string, relPath: string) {
+async function findGitStatusEntry(
+  cwd: string,
+  prefix: string,
+  relPath: string,
+  signal?: AbortSignal,
+) {
   const args = ["status", "--porcelain=v1", "-z"];
-  const scoped = await runGit(cwd, [...args, "-uall", "--", relPath]);
+  const scoped = await runGit(cwd, [...args, "-uall", "--", relPath], signal);
   const entry = parseGitStatusPorcelain(scoped.stdout, prefix).find(
     (item) => item.relPath === relPath,
   );
   // Git reports a staged rename as an add or delete when the pathspec covers one side.
   if (entry?.status === "R" || /(?:^|\0)[AD]. /.test(scoped.stdout)) {
-    const tracked = await runGit(cwd, [...args, "-uno", "--", "."]);
+    const tracked = await runGit(cwd, [...args, "-uno", "--", "."], signal);
     if (tracked.ok) {
       return (
         parseGitStatusPorcelain(tracked.stdout, prefix).find((item) => item.relPath === relPath) ??
@@ -327,26 +384,24 @@ async function findGitStatusEntry(cwd: string, prefix: string, relPath: string) 
   return entry;
 }
 
-function getSingleWorkspaceGitStatus(workspace: number, root: string): Promise<WorkspaceGitStatus> {
+function getSingleWorkspaceGitStatus(
+  workspace: number,
+  root: string,
+  signal?: AbortSignal,
+): Promise<WorkspaceGitStatus> {
   const resolvedRoot = resolve(root);
   const key = `${workspace}\0${resolvedRoot}`;
   const pending = inflightWorkspaceStatus.get(key);
   if (pending !== undefined) return pending;
   const run = (async (): Promise<WorkspaceGitStatus> => {
     const [repo, statusRes, countRes] = await Promise.all([
-      detectGitRepo(resolvedRoot),
-      runGit(resolvedRoot, ["status", "--porcelain=v1", "-z", "-uall", "--", "."]),
-      runGit(resolvedRoot, [
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        "-M",
-        "--numstat",
-        "-z",
-        "HEAD",
-        "--",
-        ".",
-      ]),
+      detectGitRepo(resolvedRoot, signal),
+      runGit(resolvedRoot, ["status", "--porcelain=v1", "-z", "-uall", "--", "."], signal),
+      runGit(
+        resolvedRoot,
+        ["diff", "--no-ext-diff", "--no-textconv", "-M", "--numstat", "-z", "HEAD", "--", "."],
+        signal,
+      ),
     ]);
     if (!repo.isGitRepo || !statusRes.ok) {
       return { workspace, isGitRepo: false, entries: [] };
@@ -370,9 +425,10 @@ function getSingleWorkspaceGitStatus(workspace: number, root: string): Promise<W
 
 export async function getProjectGitStatus(
   workspaces: readonly string[],
+  signal?: AbortSignal,
 ): Promise<ProjectGitStatusResponse> {
   const results = await Promise.all(
-    workspaces.map((root, workspace) => getSingleWorkspaceGitStatus(workspace, root)),
+    workspaces.map((root, workspace) => getSingleWorkspaceGitStatus(workspace, root, signal)),
   );
   return { workspaces: results };
 }
@@ -461,15 +517,20 @@ async function readUntrackedFileDiff(
 
 const MAX_HEAD_FILE_BYTES = 16 * 1024 * 1024;
 
-export async function readCommittedFile(root: string, relPath: string): Promise<Buffer> {
+export async function readCommittedFile(
+  root: string,
+  relPath: string,
+  signal?: AbortSignal,
+): Promise<Buffer> {
   const { posixRelPath } = await resolveWorkspaceGitTarget(root, relPath);
   const resolvedRoot = resolve(root);
-  const { isGitRepo, prefix } = await detectGitRepo(resolvedRoot);
+  const { isGitRepo, prefix } = await detectGitRepo(resolvedRoot, signal);
   if (!isGitRepo) throw fileNotFound(relPath);
   const result = await spawnGit(
     resolvedRoot,
     ["cat-file", "blob", `HEAD:${prefix}${posixRelPath}`],
     MAX_HEAD_FILE_BYTES,
+    { binary: true, signal },
   );
   if (!result.ok) throw fileNotFound(relPath);
   return result.stdout;
@@ -479,6 +540,7 @@ export async function getWorkspaceGitDiff(
   workspaces: readonly string[],
   workspaceParam: string | null,
   relPathParam: string | null,
+  signal?: AbortSignal,
 ): Promise<WorkspaceGitDiffResponse> {
   if (workspaceParam === null || !/^\d+$/.test(workspaceParam) || relPathParam === null) {
     throw new EngineError("invalid_request", "workspace index and relPath are required");
@@ -491,11 +553,11 @@ export async function getWorkspaceGitDiff(
 
   const resolvedRoot = resolve(root);
   const { realPath, posixRelPath } = await resolveWorkspaceGitTarget(resolvedRoot, relPathParam);
-  const { isGitRepo, prefix } = await detectGitRepo(resolvedRoot);
+  const { isGitRepo, prefix } = await detectGitRepo(resolvedRoot, signal);
   if (!isGitRepo) {
     return { workspace, relPath: posixRelPath, diff: "", binary: false, truncated: false };
   }
-  const entry = await findGitStatusEntry(resolvedRoot, prefix, posixRelPath);
+  const entry = await findGitStatusEntry(resolvedRoot, prefix, posixRelPath, signal);
   const status = entry?.status;
   const prevRelPath = entry?.prevRelPath;
   const meta = {
@@ -512,21 +574,16 @@ export async function getWorkspaceGitDiff(
   const diffTargets = prevRelPath ? [prevRelPath, posixRelPath] : [posixRelPath];
 
   let [oldBlob, newBlob] = await Promise.all([
-    readGitHeadBlob(resolvedRoot, headRepoPath),
+    readGitHeadBlob(resolvedRoot, headRepoPath, signal),
     realPath ? readWorkspaceBlob(realPath) : Promise.resolve<TextBlobResult>({ kind: "missing" }),
   ]);
 
   const runDiff = (...args: string[]) =>
-    runGit(resolvedRoot, [
-      "diff",
-      "--no-color",
-      "--no-ext-diff",
-      "--no-textconv",
-      "-M",
-      ...args,
-      "--",
-      ...diffTargets,
-    ]);
+    runGit(
+      resolvedRoot,
+      ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", ...args, "--", ...diffTargets],
+      signal,
+    );
   if (
     oldBlob.kind === "text" &&
     newBlob.kind === "text" &&

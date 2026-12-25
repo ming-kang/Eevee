@@ -50,8 +50,6 @@ type CachedProjectEntry = {
   readonly needsRecovery: boolean;
 };
 
-type KvCacheEntry = { readonly schema: Schema; readonly value: unknown };
-
 type ProjectMcpEntry = {
   readonly id: ProjectId;
   readonly servers: Record<string, McpServerEntryInput> | undefined;
@@ -193,10 +191,11 @@ type StoreChange =
 export class EngineStore {
   readonly #db: DatabaseSync;
   readonly #stmts = new Map<string, StatementSync>();
-  readonly #kvCache = new Map<string, KvCacheEntry>();
+  readonly #kvCache = new Map<string, unknown>();
   #projectCache: Map<ProjectId, CachedProjectEntry> | undefined;
   readonly #changeListeners = new Set<(change: StoreChange) => void>();
   readonly #pendingChanges = new Map<string, StoreChange>();
+  readonly #journals: Array<Map<string, StoreChange | undefined>> = [];
   #revision = 0;
   #closed = false;
   #transactionDepth = 0;
@@ -227,7 +226,11 @@ export class EngineStore {
 
   #recordChange(change: StoreChange): void {
     this.#revision += 1;
-    this.#pendingChanges.set(change.scope === "global" ? "" : change.projectId, change);
+    const key = change.scope === "global" ? "" : change.projectId;
+    for (const journal of this.#journals) {
+      if (!journal.has(key)) journal.set(key, this.#pendingChanges.get(key));
+    }
+    this.#pendingChanges.set(key, change);
     if (this.#transactionDepth === 0) this.#flushChanges();
   }
 
@@ -247,16 +250,16 @@ export class EngineStore {
     const depth = this.#transactionDepth;
     const savepoint = depth > 0 ? `eevee_sp_${depth}` : undefined;
     this.#db.exec(savepoint === undefined ? "BEGIN IMMEDIATE;" : `SAVEPOINT ${savepoint};`);
-    const pendingCount = this.#pendingChanges.size;
+    const journal = new Map<string, StoreChange | undefined>();
+    this.#journals.push(journal);
     this.#transactionDepth = depth + 1;
+    let committed = false;
     try {
       const result = fn();
       this.#db.exec(savepoint === undefined ? "COMMIT;" : `RELEASE SAVEPOINT ${savepoint};`);
+      committed = true;
       return result;
     } catch (error) {
-      for (const key of [...this.#pendingChanges.keys()].slice(pendingCount))
-        this.#pendingChanges.delete(key);
-      this.#invalidateAllCaches();
       try {
         this.#db.exec(
           savepoint === undefined
@@ -264,10 +267,16 @@ export class EngineStore {
             : `ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint};`,
         );
       } catch {}
+      for (const [key, previous] of [...journal.entries()].reverse()) {
+        if (previous === undefined) this.#pendingChanges.delete(key);
+        else this.#pendingChanges.set(key, previous);
+      }
+      this.#invalidateAllCaches();
       throw error;
     } finally {
+      this.#journals.pop();
       this.#transactionDepth = depth;
-      if (depth === 0) this.#flushChanges();
+      if (committed && depth === 0) this.#flushChanges();
     }
   }
 
@@ -497,14 +506,14 @@ export class EngineStore {
   }
 
   getKvParsed<S extends Schema>(key: string, schema: S): Static<S> | undefined {
-    let cached = this.#kvCache.get(key);
-    if (cached?.schema !== schema) {
+    let value = this.#kvCache.get(key);
+    if (value === undefined) {
       const row = this.#stmt("SELECT value_json FROM kv WHERE key = ?").get(key);
-      const value = row && readDoc(row.value_json as string, schema, `stored kv "${key}"`);
-      cached = { schema, value };
-      this.#kvCache.set(key, cached);
+      if (!row) return undefined;
+      value = parseJsonText(row.value_json as string, `stored kv "${key}"`);
+      this.#kvCache.set(key, value);
     }
-    return structuredClone(cached.value) as Static<S> | undefined;
+    return parseWithSchema(schema, structuredClone(value), `stored kv "${key}"`);
   }
 
   #recordKvChange(key: string): void {

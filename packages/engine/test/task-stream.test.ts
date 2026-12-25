@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { CommitObserver, ConversationId, DocumentId, Seq } from "@earendil-works/pi-durable";
 import {
@@ -21,7 +18,6 @@ import { BackgroundTaskId, TicketId, WorkerId } from "@eevee/protocol";
 import { createEeveeClient, type TaskOwner, type TaskStreamEvent } from "@eevee/protocol/client";
 import type { Engine } from "../src/engine.ts";
 import { startEngineHttpServer } from "../src/http.ts";
-import { PROCESS_TREE_SPAWN_OPTIONS, terminateProcessTree } from "../src/process-tree.ts";
 import { TEST_PROJECT_ID, waitFor, withTempDir } from "./helpers.ts";
 
 const TASK_ID = BackgroundTaskId.from(1);
@@ -462,52 +458,4 @@ test("subscribeTaskStream with head mode catches up pre-retained disk bytes when
     assert.equal(combined, currentFullText);
     manager.killAll();
   });
-});
-
-const launcherScript = `
-const { spawn } = require("node:child_process");
-const worker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-  stdio: "inherit",
-  detached: process.platform === "win32",
-  windowsHide: true,
-});
-console.log(worker.pid);
-setInterval(() => {}, 1000);
-`;
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-test("terminateProcessTree stops a launcher together with the worker it started", async () => {
-  const launcher = spawn(process.execPath, ["-e", launcherScript], {
-    ...PROCESS_TREE_SPAWN_OPTIONS,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  const [firstLine] = await once(launcher.stdout.setEncoding("utf8"), "data");
-  const workerPid = Number(String(firstLine).trim());
-  try {
-    assert.ok(isAlive(workerPid));
-    const closed = once(launcher, "close").then(() => "closed");
-    await terminateProcessTree(launcher);
-    assert.equal(
-      await Promise.race([closed, delay(5_000, "worker still holds the pipe", { ref: false })]),
-      "closed",
-    );
-    assert.equal(isAlive(workerPid), false);
-  } finally {
-    if (isAlive(workerPid)) process.kill(workerPid);
-    launcher.stdout.destroy();
-  }
-});
-
-test("terminateProcessTree resolves for a process that already exited", async () => {
-  const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore", windowsHide: true });
-  await once(child, "close");
-  await terminateProcessTree(child);
 });

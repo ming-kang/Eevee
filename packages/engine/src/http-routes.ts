@@ -475,19 +475,28 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         tickets: await project.ticketUsage(),
       }));
     }),
-    route("GET", "/projects/:projectId/files/git-status", async ({ res, params }) => {
-      sendJson(res, 200, await getProjectGitStatus(projects.get(params.projectId).workspaces));
+    route("GET", "/projects/:projectId/files/git-status", async ({ req, res, params }) => {
+      await withDisconnectSignal(req, async (signal) => {
+        sendJson(
+          res,
+          200,
+          await getProjectGitStatus(projects.get(params.projectId).workspaces, signal),
+        );
+      });
     }),
-    route("GET", "/projects/:projectId/files/git-diff", async ({ res, url, params }) => {
-      sendJson(
-        res,
-        200,
-        await getWorkspaceGitDiff(
-          projects.get(params.projectId).workspaces,
-          url.searchParams.get("workspace"),
-          url.searchParams.get("relPath"),
-        ),
-      );
+    route("GET", "/projects/:projectId/files/git-diff", async ({ req, res, url, params }) => {
+      await withDisconnectSignal(req, async (signal) => {
+        sendJson(
+          res,
+          200,
+          await getWorkspaceGitDiff(
+            projects.get(params.projectId).workspaces,
+            url.searchParams.get("workspace"),
+            url.searchParams.get("relPath"),
+            signal,
+          ),
+        );
+      });
     }),
     route("GET", "/projects/:projectId/blobs/:blobId", async ({ res, params }) => {
       const blob = await projects.conversationBlobs(params.projectId).read(params.blobId);
