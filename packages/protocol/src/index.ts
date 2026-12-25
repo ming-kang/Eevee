@@ -12,7 +12,6 @@ export * from "./mcp-codec.ts";
 export * from "./network-proxy.ts";
 export * from "./provider-codec.ts";
 export * from "./redaction.ts";
-export * from "./router-input.ts";
 export * from "./router-turn.ts";
 export * from "./schemas.ts";
 export * from "./tasks.ts";

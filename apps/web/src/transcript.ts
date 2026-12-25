@@ -10,12 +10,13 @@ import {
   messageTotalTokens,
   type NoticeData,
   parseNoticeData,
+  parseRouterMessageData,
   parseTaskNotification,
   QuestionId,
   REPLY_RECOVERY_ENTRY_KIND,
+  ROUTER_MESSAGE_ENTRY_KIND,
   ROUTER_RETRY_ENTRY_KIND,
   type RouterQuestion,
-  stripRouterInputFraming,
   TASK_NOTIFICATION_ENTRY_KIND,
   type TaskNotification,
   type TicketId,
@@ -383,18 +384,31 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
             ? tokensBefore - tokensAfter
             : undefined,
       });
-    } else if (kind === "eevee.router-message") {
+    } else if (kind === ROUTER_MESSAGE_ENTRY_KIND) {
       finishGroup(false);
       turnStartedAt = at;
       lastActivityAt = at;
-      const parsed = parseUserReferences(stripRouterInputFraming(text));
-      if (parsed.text.trim() || parsed.references.length) {
+      const routed = parseRouterMessageData(data);
+      const parsed = parseUserReferences(routed?.text ?? text);
+      const references: UserReference[] = [
+        ...(routed?.assignment
+          ? [
+              {
+                kind: "ticket" as const,
+                label: routed.assignment.title,
+                detail: routed.assignment.ticketId,
+              },
+            ]
+          : []),
+        ...parsed.references,
+      ];
+      if (parsed.text.trim() || references.length) {
         items.push({
           kind: "notice",
           key,
           text: parsed.text,
           from: "router",
-          ...(parsed.references.length ? { references: parsed.references } : {}),
+          ...(references.length ? { references } : {}),
           ...(at !== undefined ? { at } : {}),
         });
       }

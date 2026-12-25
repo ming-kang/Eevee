@@ -4,7 +4,6 @@ import { compile, type Schema } from "@earendil-works/pi-schema";
 import { createEeveeClient } from "../src/client.ts";
 import type { RouterQuestion } from "../src/index.ts";
 import {
-  ASSIGNMENT_HEADING,
   annotationBlock,
   BackgroundTaskId,
   CloseWorkerResponseSchema,
@@ -16,13 +15,10 @@ import {
   type ProjectState,
   ProjectStateSchema,
   QuestionId,
-  ROUTER_MESSAGE_PREFIX,
   replySummary,
-  routerInputText,
   SendTicketResponseSchema,
   searchTicketRows,
   splitAnnotations,
-  stripRouterInputFraming,
   summarizeTicket,
   type Ticket,
   TicketId,
@@ -386,7 +382,7 @@ test("project state snapshots carry authoritative summaries and counts", () => {
   bad(ProjectStateSchema, { ...state, tickets: [{ id: row.id }] });
 });
 
-test("annotations and router framing drop specVersion and independent-check markers", () => {
+test("annotations drop specVersion and independent-check markers", () => {
   const anchor = { kind: "ticket", ticketId, title: "Overlap" } as const;
   assert.equal(isAnnotation({ source: anchor, excerpt: "quote" }), true);
   assert.equal(isAnnotation({ source: { ...anchor, specVersion: 1 }, excerpt: "quote" }), false);
@@ -398,15 +394,6 @@ test("annotations and router framing drop specVersion and independent-check mark
   assert.deepEqual(splitAnnotations(`${block}\nBody`).annotations, [
     { source: anchor, excerpt: "quote" },
   ]);
-
-  const brief = '<ticket title="Overlap">\nMarkdown body\n</ticket>\n\n';
-  const input = `${ROUTER_MESSAGE_PREFIX}${brief}${ASSIGNMENT_HEADING}Check links.`;
-  assert.equal(stripRouterInputFraming(input), `${brief}Check links.`);
-  assert.equal(routerInputText(input), "Check links.");
-  assert.equal(
-    stripRouterInputFraming("[Ticket updated] legacy\n\nBody"),
-    "[Ticket updated] legacy\n\nBody",
-  );
 });
 
 test("ticket HTTP client uses pinned routes and bodies without legacy methods", async () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ASSIGNMENT_HEADING, type EntryModelMessagePayload, type LiveState } from "@eevee/protocol";
+import type { EntryModelMessagePayload, LiveState } from "@eevee/protocol";
 import { parseUserReferences as parseRefs } from "./message-references.ts";
 import { stepTarget } from "./step-target.ts";
 import { projectA } from "./test-projects.ts";
@@ -790,7 +790,7 @@ test("file and Ticket chips leave typed references intact, even with the same na
 
 test("collaboration messages retain their sender, not model-only headers", () => {
   const items = reduce([
-    e(1, [u("[Router]\nKeep it.")], "eevee.router-message"),
+    { ...e(1, [u("[Router]\nKeep it.")], "eevee.router-message"), data: { text: "Keep it." } },
     {
       ...e(2, [u("Worker 7 on Ticket t-12345678 (run 2):\n\nWhich version?")], "eevee.notice"),
       data: {
@@ -1207,38 +1207,19 @@ test("live frames preserve settled prefix identities and share the prefix array"
   assert.equal(latest.text, "Drafting reply…");
 });
 
-test("the Router opening displays the Ticket reference and only its actual instruction", () => {
+test("an assignment shows its Ticket reference and only the instruction the Router wrote", () => {
+  const brief =
+    '<ticket id="t-1" title="Design">\n<ticket>\nsample\n</ticket>\nInternal\n</ticket>';
   const [item] = reduce([
-    e(
-      1,
-      [u('[Router]\n<ticket title="Design">\nInternal brief\n</ticket>\n\nCheck buttons.')],
-      "eevee.router-message",
-    ),
+    {
+      ...e(1, [u(`[Router]\n${brief}\n\n[Assignment]\nCheck buttons.`)], "eevee.router-message"),
+      data: { text: "Check buttons.", assignment: { ticketId: "t-1", title: "Design" } },
+    },
   ]);
   assert.ok(item?.kind === "notice");
   assert.equal(item.from, "router");
   assert.equal(item.text, "Check buttons.");
-  assert.deepEqual(item.references, [{ kind: "ticket", label: "Design" }]);
-});
-
-test("Worker transcripts hide assignment framing", () => {
-  const items = reduce([
-    e(
-      1,
-      [
-        u(
-          `[Router]\n<ticket title="Design">\nInternal brief\n</ticket>\n\n${ASSIGNMENT_HEADING}Check buttons.`,
-        ),
-      ],
-      "eevee.router-message",
-    ),
-  ]);
-  const notices = items.flatMap((item) => (item.kind === "notice" ? [item] : []));
-  assert.deepEqual(
-    notices.map((item) => item.text),
-    ["Check buttons."],
-  );
-  assert.deepEqual(notices[0]?.references, [{ kind: "ticket", label: "Design" }]);
+  assert.deepEqual(item.references, [{ kind: "ticket", label: "Design", detail: "t-1" }]);
 });
 
 test("find matches the words on screen, across formatting and not the Markdown behind them", () => {

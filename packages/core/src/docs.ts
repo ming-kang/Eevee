@@ -18,6 +18,8 @@ import {
   type ProjectId,
   QuestionId,
   type QuestionItem,
+  ROUTER_MESSAGE_ENTRY_KIND,
+  type RouterMessageData,
   type RouterQuestion,
   type RunFailureSummary,
   type TicketId,
@@ -31,10 +33,7 @@ export { ROUTER_RETRY_ENTRY_KIND } from "@eevee/protocol";
 
 export const NoticeEntry = defineEntry<NoticeData>("eevee.notice");
 export const NOTICE_ENTRY_KIND = NoticeEntry.kind;
-export const RouterMessageEntry = defineEntry<{
-  from: "router";
-  assignmentStart?: number;
-}>("eevee.router-message");
+export const RouterMessageEntry = defineEntry<RouterMessageData>(ROUTER_MESSAGE_ENTRY_KIND);
 export const RouterDispatchEntry = defineEntry<{
   ticketId: TicketId;
   workerId: WorkerId;

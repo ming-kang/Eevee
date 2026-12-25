@@ -8,12 +8,7 @@ import {
   type Tx,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import {
-  clipText,
-  routerInputText,
-  TASK_NOTIFICATION_ENTRY_KIND,
-  type TicketId,
-} from "@eevee/protocol";
+import { clipText, TASK_NOTIFICATION_ENTRY_KIND, type TicketId } from "@eevee/protocol";
 import { RouterMessageEntry, type StoredWorker } from "./docs.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
@@ -235,8 +230,8 @@ function buildTurns(entries: readonly EntryRecord[]): TraceTurn[] {
               ? "User"
               : undefined;
         if (!source) continue;
-        const raw = contentText(message.content);
-        const cleaned = source === "Router" ? routerInputText(raw) : raw.trim();
+        const routed = RouterMessageEntry.is(entry) ? entry.data?.text : undefined;
+        const cleaned = (routed ?? contentText(message.content)).trim();
         const fallback =
           !cleaned &&
           Array.isArray(message.content) &&

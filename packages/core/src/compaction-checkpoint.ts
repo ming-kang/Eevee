@@ -18,7 +18,7 @@ import {
   formatEeveeRef,
   type NoticeData,
   parseFilePart,
-  routerInputText,
+  type RouterMessageData,
 } from "@eevee/protocol";
 import { NoticeEntry, RouterMessageEntry, WorkerRunDoc } from "./docs.ts";
 import type { RouterHistoryAccess } from "./history/records.ts";
@@ -57,7 +57,7 @@ function askRouterAnswerText(entry: EntryRecord): string | undefined {
   const message = entry.model?.find((m) => m.role === "toolResult");
   if (message?.role !== "toolResult" || message.toolName !== "ask_router" || message.isError)
     return undefined;
-  return routerInputText(contentText(message.content)) || undefined;
+  return contentText(message.content).trim() || undefined;
 }
 
 function inputText(entry: EntryRecord): string | undefined {
@@ -70,8 +70,9 @@ function inputText(entry: EntryRecord): string | undefined {
         .join("\n");
 }
 
-function originalAssignment(entry: EntryRecord, start: number): string | undefined {
-  const original = inputText(entry)?.slice(start).trim();
+function originalAssignment(entry: TypedEntry<RouterMessageData>): string | undefined {
+  if (!entry.data?.assignment) return undefined;
+  const original = entry.data.text.trim();
   if (!original) return undefined;
   return `<assignment>
 [Router #${entry.id}] Historical grant; latest Router guidance takes precedence.
@@ -117,9 +118,8 @@ async function storedAssignment(
   if (id === undefined || id >= firstKept) return;
   if (await hasResetBetween(id, firstKept, api, context)) return;
   const entry = await api.entry(RouterMessageEntry, id, context);
-  if (entry?.conversationId !== api.conversationId || entry.data?.assignmentStart === undefined)
-    return;
-  return originalAssignment(entry, entry.data.assignmentStart);
+  if (entry?.conversationId !== api.conversationId) return;
+  return originalAssignment(entry);
 }
 
 async function* directionPages(
@@ -186,8 +186,8 @@ export async function directions(
       if (entry.id >= slice.firstKept) continue;
       const router = RouterMessageEntry.is(entry);
       if (router && entry.conversationId !== api.conversationId) continue;
-      if (router && entry.data?.assignmentStart !== undefined) {
-        assignment = originalAssignment(entry, entry.data.assignmentStart);
+      if (router && entry.data?.assignment) {
+        assignment = originalAssignment(entry);
         break scan;
       }
       const source = root ? formatEeveeRef({ kind: "message", entryId: entry.id }) : `#${entry.id}`;
@@ -201,9 +201,7 @@ export async function directions(
         text = clip(noticeText);
       } else {
         if (!router && !UserEntry.is(entry)) continue;
-        const raw = inputText(entry);
-        if (!raw) continue;
-        const body = router ? routerInputText(raw) : raw.trim();
+        const body = (router ? entry.data?.text : inputText(entry))?.trim();
         if (!body) continue;
         text = `[${router ? "Router" : "User"} ${source}]\n${clip(body)}`;
       }

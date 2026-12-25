@@ -518,7 +518,12 @@ test("the original Assignment survives a full directions budget without scanning
   assert.doesNotMatch(summary, /Direction 1:/);
   assert.doesNotMatch(summary, /Finish now/);
   for (const [i, source] of sources.slice(0, 6).entries()) {
-    if (i >= 2) assert.ok(summary.includes(`[Router #${source.id}]\nDirection ${i}:`));
+    if (i >= 2)
+      assert.ok(
+        summary.includes(
+          `[Router #${source.id}]\n${i === 5 ? "[Assignment]\n" : ""}Direction ${i}:`,
+        ),
+      );
   }
 });
 
@@ -541,7 +546,7 @@ test("a full directions budget never recovers a pre-reset Assignment, even after
     await project.harness.commit(async (tx) => {
       for (let i = 1; i <= 6; i++) {
         await tx.appendEntry(RouterMessageEntry, worker.id, {
-          data: { from: "router" },
+          data: { text: `Direction ${pass}.${i}: ${"x".repeat(3500)}` },
           model: [
             {
               role: "user",

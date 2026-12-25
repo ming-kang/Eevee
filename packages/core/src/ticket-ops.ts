@@ -63,8 +63,12 @@ const escapeAttribute = (text: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 
+export function ticketBriefTitle({ content }: Pick<StoredTicket, "content">): string {
+  return ticketTitle(content) || "Ticket";
+}
+
 export function formatTicketBrief(ticket: Pick<StoredTicket, "id" | "content">): string {
-  const title = ticketTitle(ticket.content) || "Ticket";
+  const title = ticketBriefTitle(ticket);
   return `<ticket id="${ticket.id}" title="${escapeAttribute(title)}">\n${ticket.content.trim()}\n</ticket>`;
 }
 

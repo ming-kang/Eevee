@@ -9,15 +9,12 @@ import {
 } from "@earendil-works/pi-ai";
 import { LiveDoc, ROOT_CONVERSATION_ID, type TaskId } from "@earendil-works/pi-durable";
 import { getConversationTask } from "@eevee/agent";
-import {
-  BackgroundTaskId,
-  ROUTER_MESSAGE_PREFIX,
-  TASK_NOTIFICATION_ENTRY_KIND,
-} from "@eevee/protocol";
+import { BackgroundTaskId, TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
 import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import { pendingQuestionOf, workerActivityFromState } from "../src/views.ts";
+import { ROUTER_MESSAGE_PREFIX } from "../src/worker-input.ts";
 import {
   conversationEntries,
   fauxResponses,

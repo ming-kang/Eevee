@@ -1,12 +1,16 @@
 import type { InputEntry, InputSubmissionDraft, Tx } from "@earendil-works/pi-durable";
-import { ASSIGNMENT_HEADING, ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
+import type { RouterMessageData } from "@eevee/protocol";
 import {
   RouterMessageEntry,
   type StoredTicket,
   type WorkerWakeCandidate,
   WorkerWakeQueueDoc,
 } from "./docs.ts";
-import { formatTicketBrief } from "./ticket-ops.ts";
+import { formatTicketBrief, ticketBriefTitle } from "./ticket-ops.ts";
+
+export const ROUTER_MESSAGE_PREFIX = "[Router]\n";
+
+const routerMessageEntry = (data: RouterMessageData) => ({ kind: RouterMessageEntry.kind, data });
 
 export function steerInputDraft(input: {
   readonly content: string;
@@ -27,20 +31,19 @@ export function assignmentInputContent(
   ticket: Pick<StoredTicket, "id" | "content">,
   prompt: string,
 ) {
-  const prefix = `${ROUTER_MESSAGE_PREFIX}${formatTicketBrief(ticket)}\n\n${ASSIGNMENT_HEADING}`;
   return {
-    content: `${prefix}${prompt}`,
-    entry: {
-      kind: RouterMessageEntry.kind,
-      data: { from: "router" as const, assignmentStart: prefix.length },
-    },
+    content: `${ROUTER_MESSAGE_PREFIX}${formatTicketBrief(ticket)}\n\n[Assignment]\n${prompt}`,
+    entry: routerMessageEntry({
+      text: prompt,
+      assignment: { ticketId: ticket.id, title: ticketBriefTitle(ticket) },
+    }),
   };
 }
 
 export function routerMessageInput(text: string) {
   return {
     content: `${ROUTER_MESSAGE_PREFIX}${text}`,
-    entry: { kind: RouterMessageEntry.kind, data: { from: "router" as const } },
+    entry: routerMessageEntry({ text }),
   };
 }
 

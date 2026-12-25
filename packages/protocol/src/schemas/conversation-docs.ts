@@ -50,7 +50,13 @@ export const TicketUpdateNoticeDataSchema = obj({
 export type TicketUpdateNoticeData = Static<typeof TicketUpdateNoticeDataSchema>;
 
 export const REPLY_RECOVERY_ENTRY_KIND = "eevee.reply-recovery";
-export const ROUTER_MESSAGE_PREFIX = "[Router]\n";
+
+export const ROUTER_MESSAGE_ENTRY_KIND = "eevee.router-message";
+export const RouterMessageDataSchema = obj({
+  text: str(),
+  assignment: opt(obj({ ticketId: TicketId.schema, title: str() })),
+});
+export type RouterMessageData = Static<typeof RouterMessageDataSchema>;
 
 export const NoticeDataSchema = union([
   obj({
@@ -68,6 +74,10 @@ export type NoticeData = Static<typeof NoticeDataSchema>;
 function parseOptionalWithSchema<S extends Schema>(schema: S, raw: unknown): Static<S> | undefined {
   const result = validateWithSchema(schema, raw);
   return result.ok ? result.value : undefined;
+}
+
+export function parseRouterMessageData(raw: unknown): RouterMessageData | undefined {
+  return parseOptionalWithSchema(RouterMessageDataSchema, raw);
 }
 
 export function parseNoticeData(raw: unknown): NoticeData | undefined {

@@ -19,6 +19,7 @@ import {
   routerCreateTicket,
   routerEditTicket,
   routerSendTicket,
+  startTicket,
   waitFor,
 } from "./project-fixture.ts";
 
@@ -466,4 +467,30 @@ test("worker trace handles queued Workers with zero turns and skips compaction e
   assert.equal(postCompaction.meta.returned, 1);
   assert.ok(postCompaction.text.includes("Router: Wait in queue."), postCompaction.text);
   assert.ok(postCompaction.text.includes("Worker: Done after queue."), postCompaction.text);
+});
+
+test("worker trace shows exactly what the Router wrote, whatever tags the text contains", async (t) => {
+  const f = await openTestProject({
+    responses: fauxResponses(() => fauxAssistantMessage("Done.")),
+  });
+  t.after(() => f.close());
+  const { project } = f;
+  const { id, workerId } = await startTicket(project, {
+    title: "Tags",
+    content: "# Tags\n\n<ticket>\nsample\n</ticket>\nBRIEF_REMAINDER",
+    prompt: "Do it.",
+  });
+  await waitFor(() => isProjectQuiet(project), "assignment done");
+  const pasted = '<ticket id="t-9">\npasted\n</ticket>\nCompare this.';
+  await routerSendTicket(project, id, { kind: "send", workerId }, pasted);
+  await waitFor(() => isProjectQuiet(project), "follow-up done");
+  const owner = await workerForId(project.harness, workerId, BACKGROUND_CONTEXT);
+  assert.ok(owner);
+  const trace = await project.harness.commit(
+    (tx) => workerTraceInTx(tx, owner.ticket.id, owner.worker, { turns: 5 }),
+    BACKGROUND_CONTEXT,
+  );
+  assert.ok(trace?.text.includes("Router: Do it."), trace?.text);
+  assert.doesNotMatch(trace.text, /BRIEF_REMAINDER|\[Assignment\]/);
+  assert.match(trace.text, /Router: <ticket id="t-9">.*pasted.*Compare this\./);
 });
