@@ -767,8 +767,8 @@ const image = {
   name: "view.png",
   mimeType: "image/png",
   data: Buffer.from(
-    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489",
-    "hex",
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
   ).toString("base64"),
 } as const;
 

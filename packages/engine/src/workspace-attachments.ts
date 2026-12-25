@@ -1,7 +1,13 @@
 import { isUtf8 } from "node:buffer";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { basename, resolve } from "node:path";
-import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { Api, ImageContent, Model, TextContent } from "@earendil-works/pi-ai";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { fitImages } from "@earendil-works/pi-durable/images/fit";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
+import { type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/tools";
 import type { UserInput } from "@eevee/core";
 import {
   type FilePartSource,
@@ -14,8 +20,21 @@ import {
   WorkerId,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
-import { imageHeaderIssue } from "./image-header.ts";
 import { resolveInsideWorkspace } from "./workspace-files.ts";
+
+const binaryEnv: ExecutionEnv = new NodeExecutionEnv({ cwd: process.cwd() });
+
+function createLazyImageProcessor(): ImageProcessor {
+  let pending: Promise<ImageProcessor> | undefined;
+  return {
+    prepare: async (bytes, mimeType, limits) => {
+      pending ??= createNodePiImages();
+      return (await pending).prepare(bytes, mimeType, limits);
+    },
+  };
+}
+
+const defaultImageProcessor = createLazyImageProcessor();
 
 type WorkspaceAttachment = Extract<MessageAttachment, { kind: "workspace" }>;
 
@@ -120,36 +139,40 @@ async function readAttachment(attachment: MessageAttachment, workspaces: readonl
   if (root === undefined)
     throw new EngineError("workspace_not_found", `Unknown workspace index ${workspace}`);
   const abs = await resolveInsideWorkspace(root, path);
-  const info = await stat(abs).catch(() => {
+  const opened = await binaryEnv.openBinaryReader(abs, { noFollow: true }, BACKGROUND_CONTEXT);
+  if (!opened.ok) {
+    if (opened.error.code === "is_directory" || opened.error.code === "invalid") {
+      throw new EngineError("not_a_file", `Workspace path is not a file: ${path}`, {
+        params: { path },
+      });
+    }
     throw new EngineError("file_not_found", `Workspace file not found: ${path}`, {
       params: { path },
     });
-  });
-  if (!info.isFile())
-    throw new EngineError("not_a_file", `Workspace path is not a file: ${path}`, {
-      params: { path },
+  }
+  try {
+    const read = await opened.value.read(0, MAX_ATTACHMENT_BYTES + 1, BACKGROUND_CONTEXT);
+    if (!read.ok) {
+      throw new EngineError("file_not_found", `Workspace file not found: ${path}`, {
+        params: { path },
+      });
+    }
+    const bytes = Buffer.from(read.value);
+    checkSize(path, bytes.length);
+    return toContentPart({
+      name: attachment.name ?? basename(abs),
+      mimeType: attachment.mimeType ?? sniffMime(basename(abs), bytes),
+      data: bytes.toString("base64"),
+      size: bytes.length,
+      path,
     });
-  checkSize(path, info.size);
-  const bytes = await readFile(abs);
-  checkSize(path, bytes.length);
-  return toContentPart({
-    name: attachment.name ?? basename(abs),
-    mimeType: attachment.mimeType ?? sniffMime(basename(abs), bytes),
-    data: bytes.toString("base64"),
-    size: bytes.length,
-    path,
-  });
+  } finally {
+    await opened.value.close(BACKGROUND_CONTEXT);
+  }
 }
 
 function toContentPart(input: FilePartSource): TextContent | ImageContent {
   if (input.mimeType.startsWith("image/")) {
-    const issue = imageHeaderIssue(input.mimeType, input.data);
-    if (issue !== undefined) {
-      return {
-        type: "text",
-        text: `[Image omitted: ${input.path ?? input.name ?? "attachment"} — ${issue}.]`,
-      };
-    }
     return { type: "image", data: input.data, mimeType: input.mimeType };
   }
   return {
@@ -163,6 +186,8 @@ export async function buildUserMessageContent(options: {
   readonly annotations?: string;
   readonly attachments?: readonly MessageAttachment[];
   readonly workspaces: readonly string[];
+  readonly model?: Model<Api>;
+  readonly imageProcessor?: ImageProcessor;
 }): Promise<UserInput> {
   const attachments = options.attachments ?? [];
   if (!options.annotations && options.text.trim().length === 0 && attachments.length === 0) {
@@ -183,5 +208,14 @@ export async function buildUserMessageContent(options: {
   if (options.text !== "") {
     parts.push({ type: "text", text: options.text });
   }
-  return parts;
+  if (!parts.some((part) => part.type === "image")) return parts;
+  const fitted = await fitImages(
+    parts,
+    imageLimits(options.model),
+    options.imageProcessor ?? defaultImageProcessor,
+  );
+  if (fitted.kind === "unchanged") return parts;
+  const content: (TextContent | ImageContent)[] = [...fitted.content];
+  if (fitted.notes.length > 0) content.push({ type: "text", text: fitted.notes.join("\n") });
+  return content;
 }

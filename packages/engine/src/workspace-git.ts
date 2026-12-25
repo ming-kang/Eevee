@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process";
-import { open, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type {
   GitFileStatusCode,
   ProjectGitStatusResponse,
@@ -25,6 +28,7 @@ const MAX_DIFF_BYTES = 512 * 1024;
 const BINARY_SNIFF_BYTES = 8_192;
 const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true });
 const inflightWorkspaceStatus = new Map<string, Promise<WorkspaceGitStatus>>();
+const binaryEnv: ExecutionEnv = new NodeExecutionEnv({ cwd: process.cwd() });
 
 type GitProcessResult = {
   readonly ok: boolean;
@@ -149,36 +153,26 @@ async function readGitHeadBlob(cwd: string, repoRelPath: string): Promise<TextBl
 }
 
 async function readWorkspaceBlob(realPath: string): Promise<TextBlobResult> {
-  let handle: Awaited<ReturnType<typeof open>>;
+  const opened = await binaryEnv.openBinaryReader(realPath, { noFollow: true }, BACKGROUND_CONTEXT);
+  if (!opened.ok) return { kind: "missing" };
+  const reader = opened.value;
   try {
-    handle = await open(realPath, "r");
-  } catch {
-    return { kind: "missing" };
-  }
-  try {
-    const info = await handle.stat();
-    if (!info.isFile()) {
-      return { kind: "missing" };
-    }
-    if (info.size > MAX_DIFF_BYTES) {
-      const sniffSize = Math.min(info.size, BINARY_SNIFF_BYTES);
-      const sniffBuf = Buffer.alloc(sniffSize);
-      const { bytesRead } = await handle.read(sniffBuf, 0, sniffSize, 0);
-      for (let i = 0; i < bytesRead; i += 1) {
-        if (sniffBuf[i] === 0) return { kind: "binary" };
+    const info = await reader.info(BACKGROUND_CONTEXT);
+    if (!info.ok) return { kind: "missing" };
+    const size = info.value.size;
+    if (size > MAX_DIFF_BYTES) {
+      const sniff = await reader.read(0, Math.min(size, BINARY_SNIFF_BYTES), BACKGROUND_CONTEXT);
+      if (!sniff.ok) return { kind: "missing" };
+      for (const byte of sniff.value) {
+        if (byte === 0) return { kind: "binary" };
       }
       return { kind: "too-large" };
     }
-    const buffer = Buffer.alloc(info.size);
-    let offset = 0;
-    while (offset < info.size) {
-      const { bytesRead } = await handle.read(buffer, offset, info.size - offset, offset);
-      if (bytesRead === 0) break;
-      offset += bytesRead;
-    }
-    return decodeUtf8OrBinary(buffer.subarray(0, offset));
+    const read = await reader.read(0, size, BACKGROUND_CONTEXT);
+    if (!read.ok) return { kind: "missing" };
+    return decodeUtf8OrBinary(Buffer.from(read.value));
   } finally {
-    await handle.close();
+    await reader.close(BACKGROUND_CONTEXT);
   }
 }
 
@@ -426,24 +420,22 @@ async function readUntrackedFileDiff(
   binary: boolean;
   truncated: boolean;
 }> {
-  const handle = await open(realPath, "r").catch(() => {
-    throw fileNotFound(relPath);
-  });
-  try {
-    const info = await handle.stat();
-    if (!info.isFile()) {
+  const opened = await binaryEnv.openBinaryReader(realPath, { noFollow: true }, BACKGROUND_CONTEXT);
+  if (!opened.ok) {
+    if (opened.error.code === "is_directory" || opened.error.code === "invalid") {
       return { diff: "", binary: false, truncated: false };
     }
-    const readSize = Math.min(info.size, MAX_DIFF_BYTES + 1);
-    const buffer = Buffer.alloc(readSize);
-    let offset = 0;
-    while (offset < readSize) {
-      const { bytesRead } = await handle.read(buffer, offset, readSize - offset, offset);
-      if (bytesRead === 0) break;
-      offset += bytesRead;
-    }
-    const overshot = info.size > MAX_DIFF_BYTES;
-    const data = buffer.subarray(0, Math.min(offset, MAX_DIFF_BYTES));
+    throw fileNotFound(relPath);
+  }
+  const reader = opened.value;
+  try {
+    const info = await reader.info(BACKGROUND_CONTEXT);
+    if (!info.ok) throw fileNotFound(relPath);
+    const size = info.value.size;
+    const read = await reader.read(0, Math.min(size, MAX_DIFF_BYTES + 1), BACKGROUND_CONTEXT);
+    if (!read.ok) throw fileNotFound(relPath);
+    const overshot = size > MAX_DIFF_BYTES;
+    const data = Buffer.from(read.value).subarray(0, MAX_DIFF_BYTES);
     const decoded = decodeUtf8OrBinary(data, overshot);
     if (decoded.kind === "binary") {
       return { diff: "", binary: true, truncated: false };
@@ -463,7 +455,7 @@ async function readUntrackedFileDiff(
       truncated: false,
     };
   } finally {
-    await handle.close();
+    await reader.close(BACKGROUND_CONTEXT);
   }
 }
 

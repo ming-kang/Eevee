@@ -1,8 +1,4 @@
-import type {
-  ConversationView,
-  ConversationWatch,
-  ConversationWindow,
-} from "@earendil-works/pi-durable";
+import type { ConversationWatch, ConversationWindow } from "@earendil-works/pi-durable";
 import type { ProjectHandle } from "@eevee/core";
 import type { LiveFrame, ProjectId } from "@eevee/protocol";
 import type { Engine, LoginFrame, ProjectFrame } from "./engine.ts";
@@ -14,24 +10,35 @@ import {
   streamRoute,
 } from "./http-io.ts";
 import { TASK_PREFIXES, taskOwner, WORKER_PATH } from "./http-routes.ts";
-import { type LiveStream, MAX_FRAME_BYTES } from "./live-stream.ts";
+import type { LiveStream } from "./live-stream.ts";
 
-const SNAPSHOT_TARGET_BYTES = MAX_FRAME_BYTES / 2;
 const PROJECT_EVENTS_MAX_QUEUED = 2_000;
+const SEND_DRAIN_TIMEOUT_MS = 30_000;
 
-function snapshotBytes(view: ConversationView): number {
-  return Buffer.byteLength(JSON.stringify({ view }));
-}
-
-function entriesWithinBudget(view: ConversationView, budget: number): number {
-  let used = snapshotBytes({ ...view, entries: [] });
-  let count = 0;
-  for (let index = view.entries.length - 1; index >= 0; index--) {
-    used += Buffer.byteLength(JSON.stringify(view.entries[index])) + 1;
-    if (used > budget) break;
-    count += 1;
+async function sendConversationFrame(
+  stream: LiveStream,
+  event: string,
+  data: unknown,
+): Promise<void> {
+  if (stream.ended) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      if (!stream.ended) {
+        void stream.finish({
+          event: "end",
+          data: { reason: "failed", message: "Conversation stream send timed out" },
+        });
+      }
+      resolve();
+    }, SEND_DRAIN_TIMEOUT_MS);
+    timer.unref();
+  });
+  try {
+    await Promise.race([stream.sendAndDrain(event, data), timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
-  return Math.max(1, count);
 }
 
 function conversationEndFrame(watchEnd: Awaited<ConversationWatch["closed"]>): LiveFrame {
@@ -137,30 +144,26 @@ export function createStreamRoutes(engine: Engine): readonly StreamRoute[] {
   ): Promise<void> {
     const project = await acquireProject(stream, projectId);
     const blobs = engine.projects.conversationBlobs(projectId);
-    let watch = await openWatch(project, window);
+    const watch = await openWatch(project, window);
     stream.defer(async () => {
       await watch.stop();
     });
 
-    let view = blobs.project(watch.value);
-    if (snapshotBytes(view) > MAX_FRAME_BYTES && view.entries.length > 1) {
-      const min = entriesWithinBudget(view, SNAPSHOT_TARGET_BYTES);
-      const oversized = watch;
-      watch = await openWatch(project, { min, max: min * 2 });
-      await oversized.stop().catch(() => undefined);
-      view = blobs.project(watch.value);
-    }
-
-    stream.send("snapshot", { view });
+    stream.send("snapshot", { view: blobs.project(watch.value) });
     if (stream.ended) return;
 
     watch.start(async (call) => {
       if (stream.ended) return;
       if (call.kind === "value") {
-        stream.send("patch", { ops: blobs.project(call.ops), retired: call.retired });
+        await sendConversationFrame(stream, "patch", {
+          ops: blobs.project(call.ops),
+          retired: call.retired,
+        });
       } else {
         const message = call.error instanceof Error ? call.error.message : String(call.error);
-        stream.send("failed", { message: message || "Conversation watch failed" });
+        await sendConversationFrame(stream, "failed", {
+          message: message || "Conversation watch failed",
+        });
       }
     });
 

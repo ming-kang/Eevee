@@ -41,17 +41,41 @@ export class LiveStream {
     return running;
   }
 
-  send(event: string, data: unknown): void {
-    if (this.ended) return;
+  #framePayload(event: string, data: unknown): Buffer | undefined {
     const payload = Buffer.from(JSON.stringify({ event, data } satisfies LiveFrame));
     if (payload.length > MAX_FRAME_BYTES) {
       const size = { bytes: payload.length, limit: MAX_FRAME_BYTES };
       void this.finish({ event: "reset", data: { reason: "too_large", ...size } });
-    } else if (this.#socket.bufferedAmount > MAX_BACKLOG_BYTES) {
+      return undefined;
+    }
+    return payload;
+  }
+
+  send(event: string, data: unknown): void {
+    if (this.ended) return;
+    const payload = this.#framePayload(event, data);
+    if (payload === undefined) return;
+    if (this.#socket.bufferedAmount > MAX_BACKLOG_BYTES) {
       this.disconnect();
     } else {
       this.#socket.send(payload, { binary: false });
     }
+  }
+
+  sendAndDrain(event: string, data: unknown): Promise<void> {
+    if (this.ended) return Promise.resolve();
+    const payload = this.#framePayload(event, data);
+    if (payload === undefined) return Promise.resolve();
+    return new Promise((resolve) => {
+      try {
+        this.#socket.send(payload, { binary: false }, (error) => {
+          if (error && !this.ended) this.disconnect();
+          resolve();
+        });
+      } catch {
+        resolve();
+      }
+    });
   }
 
   fail(error: CodedError): void {

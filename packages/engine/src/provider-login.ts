@@ -14,7 +14,6 @@ import type {
 import { authInProgress, EngineError, unknownProvider } from "./engine-error.ts";
 import { KeyedSessionRegistry } from "./session-registry.ts";
 import type { BufferedSessionStream } from "./session-stream.ts";
-import { replaceCallbackPage } from "./sign-in-callback.ts";
 
 export type LoginFrame =
   | { readonly event: "auth"; readonly data: LoginAuthEvent }
@@ -136,19 +135,7 @@ export class LoginSessionManager {
       );
     }
     return this.startInteraction(providerId, type, async (interaction) => {
-      let restorePage = () => {};
-      const notify = (event: AuthEvent) => {
-        if (event.type === "auth_url") {
-          restorePage();
-          restorePage = replaceCallbackPage(event.url);
-        }
-        interaction.notify(event);
-      };
-      try {
-        await models.login(providerId, type, { ...interaction, notify }, { agentName: "eevee" });
-      } finally {
-        restorePage();
-      }
+      await models.login(providerId, type, interaction, { agentName: "eevee" });
       await signedIn?.();
     });
   }

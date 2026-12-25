@@ -14,12 +14,17 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { mock, test } from "node:test";
+import { deflateSync } from "node:zlib";
 import {
+  type Api,
   createModels,
   fauxAssistantMessage,
   fauxProvider,
   type Message,
+  type Model,
 } from "@earendil-works/pi-ai";
+import { fitImages } from "@earendil-works/pi-durable/images/fit";
+import { type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/tools";
 import {
   API_PREFIX,
   MAX_ATTACHMENT_BYTES,
@@ -30,7 +35,6 @@ import { createEeveeClient, EeveeApiError } from "@eevee/protocol/client";
 import { Engine } from "../src/engine.ts";
 import { EngineError } from "../src/engine-error.ts";
 import { startEngineHttpServer } from "../src/http.ts";
-import { imageHeaderIssue } from "../src/image-header.ts";
 import { buildUserMessageContent } from "../src/workspace-attachments.ts";
 import { resolveInsideWorkspace, WorkspaceFileIndex } from "../src/workspace-files.ts";
 import { writeWorkspaceFile } from "../src/workspace-preview.ts";
@@ -306,15 +310,66 @@ const pngHeader = Buffer.from(
   "hex",
 );
 
-test("buildUserMessageContent omits oversized, malformed, and unsupported images", async () => {
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let value = n;
+  for (let bit = 0; bit < 8; bit++) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+  return value >>> 0;
+});
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type), data]);
+  let crc = 0xffffffff;
+  for (const byte of body) crc = (CRC_TABLE[(crc ^ byte) & 0xff] ?? 0) ^ (crc >>> 8);
+  const checksum = Buffer.alloc(4);
+  checksum.writeUInt32BE((crc ^ 0xffffffff) >>> 0);
+  return Buffer.concat([length, body, checksum]);
+}
+
+function noisyPng(size: number): Buffer {
+  const stride = size * 4 + 1;
+  const raw = Buffer.alloc(stride * size);
+  let state = 0x12345678;
+  for (let offset = 0; offset < raw.length; offset++) {
+    if (offset % stride === 0) {
+      raw[offset] = 0;
+      continue;
+    }
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    raw[offset] = state >>> 24;
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  return Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", deflateSync(raw)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+const identityImages: ImageProcessor = {
+  prepare: async (bytes, mimeType) => ({
+    data: Buffer.from(bytes).toString("base64"),
+    mimeType,
+  }),
+};
+
+test("buildUserMessageContent reports every image omitted by the image processor", async () => {
   await withTempDir(async (dir) => {
     await writeFile(join(dir, "vector.svg"), "<svg/>");
     await writeFile(join(dir, "scan.tiff"), "scan");
     const oversized = Buffer.from(pngHeader);
     oversized.writeUInt32BE(8001, 16);
+    const rejecting: ImageProcessor = { prepare: async () => undefined };
     const parts = await buildUserMessageContent({
       text: "Review @scan.tiff",
       workspaces: [dir],
+      imageProcessor: rejecting,
       attachments: [
         {
           kind: "inline",
@@ -332,23 +387,32 @@ test("buildUserMessageContent omits oversized, malformed, and unsupported images
         { kind: "inline", name: "photo.bmp", mimeType: "image/bmp", data: "Qk0=" },
       ],
     });
-    assert.deepEqual(parts, [
-      {
-        type: "text",
-        text: "[Image omitted: large.png — 8001 × 1 pixels exceeds the 8000px per-side limit.]",
-      },
-      { type: "text", text: "[Image omitted: bad.jpg — invalid or unreadable image/jpeg header.]" },
-      {
-        type: "text",
-        text: "[Image omitted: vector.svg — unsupported image format (image/svg+xml).]",
-      },
-      { type: "text", text: "[Image omitted: photo.bmp — unsupported image format (image/bmp).]" },
-      { type: "text", text: "Review @scan.tiff" },
+    assert.ok(Array.isArray(parts));
+    assert.equal(parts.length, 2);
+    assert.deepEqual(parts[0], { type: "text", text: "Review @scan.tiff" });
+    const note = parts[1];
+    assert.ok(note?.type === "text");
+    const lines = note.text.split("\n");
+    assert.deepEqual(lines, [
+      "An image (image/png) cannot be prepared for the model and was left out.",
+      "An image (image/jpeg) cannot be prepared for the model and was left out.",
+      "An image (image/svg+xml) cannot be prepared for the model and was left out.",
+      "An image (image/bmp) cannot be prepared for the model and was left out.",
     ]);
-    assert.deepEqual(await buildUserMessageContent({ text: "@scan.tiff", workspaces: [dir] }), [
-      { type: "text", text: "[Image omitted: scan.tiff — unsupported image format (image/tiff).]" },
-      { type: "text", text: "@scan.tiff" },
-    ]);
+
+    const mentioned = await buildUserMessageContent({
+      text: "@scan.tiff",
+      workspaces: [dir],
+      imageProcessor: rejecting,
+    });
+    assert.ok(Array.isArray(mentioned));
+    assert.equal(mentioned.length, 2);
+    assert.deepEqual(mentioned[0], { type: "text", text: "@scan.tiff" });
+    assert.ok(
+      mentioned[1]?.type === "text" &&
+        mentioned[1].text ===
+          "An image (image/tiff) cannot be prepared for the model and was left out.",
+    );
   });
 });
 
@@ -367,6 +431,7 @@ test("buildUserMessageContent handles inline images, text files, workspace files
     const parts = await buildUserMessageContent({
       text: "Look at @src/a.ts",
       workspaces: [ws],
+      imageProcessor: identityImages,
       attachments: [
         { kind: "inline", name: "shot.png", mimeType: "image/png", data: pngBase64 },
         { kind: "inline", name: "note.txt", mimeType: "text/plain", data: noteBase64 },
@@ -396,6 +461,27 @@ test("buildUserMessageContent handles inline images, text files, workspace files
           attachments: [
             { kind: "inline", name: "huge.png", mimeType: "image/png", data: oversized },
           ],
+        }),
+      (err: unknown) => err instanceof EngineError && err.code === "attachment_too_large",
+    );
+
+    await assert.rejects(
+      () =>
+        buildUserMessageContent({
+          text: "",
+          workspaces: [ws],
+          attachments: [{ kind: "workspace", workspace: 0, path: "src" }],
+        }),
+      (err: unknown) => err instanceof EngineError && err.code === "not_a_file",
+    );
+    const bigPath = join(ws, "big.txt");
+    await writeFile(bigPath, Buffer.alloc(MAX_ATTACHMENT_BYTES + 1, 0x61));
+    await assert.rejects(
+      () =>
+        buildUserMessageContent({
+          text: "",
+          workspaces: [ws],
+          attachments: [{ kind: "workspace", workspace: 0, path: "big.txt" }],
         }),
       (err: unknown) => err instanceof EngineError && err.code === "attachment_too_large",
     );
@@ -446,8 +532,9 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
         [[1, "guide.md"]],
       );
 
-      const largeImage = Buffer.alloc(2_200_000, 0x41);
-      pngHeader.copy(largeImage);
+      const largeImage = noisyPng(900);
+      assert.ok(largeImage.length > 2 * 1024 * 1024);
+      assert.ok(largeImage.length < MAX_ATTACHMENT_BYTES);
       const largeImageBase64 = largeImage.toString("base64");
       const sent = await client.sendRouterMessage(project.id, {
         text: "Review @src/app.ts",
@@ -463,6 +550,9 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
       assert.equal(userMsg?.role, "user");
       assert.ok(Array.isArray(userMsg.content));
       assert.equal(userMsg.content[0]?.type, "image");
+      if (userMsg.content[0]?.type === "image") {
+        assert.equal(userMsg.content[0].data, largeImageBase64);
+      }
       assert.equal(userMsg.content[1]?.type, "text");
       assert.equal(parseFilePart(userMsg.content[1]?.text ?? "")?.path, "src/app.ts");
       assert.deepEqual(userMsg.content[2], { type: "text", text: "Review @src/app.ts" });
@@ -640,52 +730,93 @@ test("WorkspaceFileIndex.listTree returns path-first snapshots with dotfiles, em
   });
 });
 
-const imageHeaders = [
-  ["image/png", "89504e470d0a1a0a0000000d494844520000002000000010080600000000000000"],
-  ["image/jpeg", "ffd8ffe000044a46ffc2000b080010002001011100"],
-  ["image/gif", "47494638376120001000000000"],
-  ["image/gif", "47494638396120001000000000"],
-  ["image/webp", "524946461600000057454250565038580a000000000000001f00000f0000"],
-  ["image/webp", "5249464612000000574542505650384c050000002f1fc00300"],
-  ["image/webp", "524946461600000057454250565038200a0000000000009d012a20001000"],
-] as const;
-
-test("reads PNG, JPEG, GIF and all WebP header layouts; rejects truncation", () => {
-  for (const [mime, hex] of imageHeaders) {
-    const header = Buffer.from(hex, "hex");
-    assert.equal(imageHeaderIssue(mime, header.toString("base64")), undefined, hex);
-    assert.match(
-      imageHeaderIssue(mime, header.subarray(0, -1).toString("base64")) ?? "",
-      /invalid/,
-    );
-  }
+test("fitImages adapts non-inline BMP images to model limits and reports notes", async () => {
+  const png = Buffer.from("converted png bytes");
+  let seenLimits: unknown;
+  let seenMime: string | undefined;
+  const processor: ImageProcessor = {
+    prepare: async (_bytes, mimeType, limits) => {
+      seenMime = mimeType;
+      seenLimits = limits;
+      return {
+        data: png.toString("base64"),
+        mimeType: "image/png",
+        convertedFrom: "image/bmp",
+        resized: { from: { width: 1200, height: 600 }, to: { width: 640, height: 320 } },
+      };
+    },
+  };
+  const model = {
+    inputLimits: { images: { resize: { maxWidth: 640, maxHeight: 480, maxBytes: 900_000 } } },
+  } as unknown as Model<Api>;
+  const parts = await buildUserMessageContent({
+    text: "Inspect",
+    workspaces: [],
+    model,
+    imageProcessor: processor,
+    attachments: [{ kind: "inline", name: "shot.bmp", mimeType: "image/bmp", data: "Qk1CTVA=" }],
+  });
+  assert.equal(seenMime, "image/bmp");
+  assert.deepEqual(seenLimits, { maxWidth: 640, maxHeight: 480, maxBytes: 900_000 });
+  assert.deepEqual(parts, [
+    { type: "image", data: png.toString("base64"), mimeType: "image/png" },
+    { type: "text", text: "Inspect" },
+    {
+      type: "text",
+      text: "Converted from image/bmp to image/png.\nResized from 1200x600 to 640x320. Multiply coordinates by 1.88 to map them to the original.",
+    },
+  ]);
 });
 
-test("checks dimensions in each format and accepts the maximum side", () => {
-  const oversized = [
-    ["image/png", "89504e470d0a1a0a0000000d4948445200001f4100000010080600000000000000"],
-    ["image/jpeg", "ffd8ffc0000b0800101f4101011100"],
-    ["image/gif", "474946383961411f1000000000"],
-    ["image/webp", "524946461600000057454250565038580a00000000000000401f000f0000"],
-  ] as const;
-  for (const [mime, hex] of oversized) {
-    assert.match(
-      imageHeaderIssue(mime, Buffer.from(hex, "hex").toString("base64")) ?? "",
-      /8001 × 16/,
-    );
-  }
-  const gif = Buffer.from(oversized[2][1], "hex");
-  gif.writeUInt16LE(8000, 6);
-  assert.equal(imageHeaderIssue("image/gif", gif.toString("base64")), undefined);
-  gif.writeUInt16LE(0, 6);
-  assert.match(imageHeaderIssue("image/gif", gif.toString("base64")) ?? "", /invalid/);
+test("fitImages keeps compliant images unchanged and omits processor failures with reasons", async () => {
+  const unchanged = await buildUserMessageContent({
+    text: "",
+    workspaces: [],
+    imageProcessor: identityImages,
+    attachments: [{ kind: "inline", name: "a.png", mimeType: "image/png", data: "aGVsbG8=" }],
+  });
+  assert.deepEqual(unchanged, [{ type: "image", data: "aGVsbG8=", mimeType: "image/png" }]);
+
+  const failing: ImageProcessor = {
+    prepare: async () => {
+      throw new Error("decoder rejected pixel stream");
+    },
+  };
+  const omitted = await buildUserMessageContent({
+    text: "fallback",
+    workspaces: [],
+    imageProcessor: failing,
+    attachments: [{ kind: "inline", name: "a.png", mimeType: "image/png", data: "aGVsbG8=" }],
+  });
+  assert.deepEqual(omitted, [
+    { type: "text", text: "fallback" },
+    {
+      type: "text",
+      text: "An image (image/png) cannot be prepared for the model and was left out: decoder rejected pixel stream.",
+    },
+  ]);
 });
 
-test("does not read a JPEG frame beyond the 64 KiB header budget", () => {
-  const preamble = Buffer.alloc(65_536);
-  Buffer.from("ffd8ffe0fffc", "hex").copy(preamble);
-  const jpeg = Buffer.concat([preamble, Buffer.from("ffc0000b080010002001011100", "hex")]);
-  assert.match(imageHeaderIssue("image/jpeg", jpeg.toString("base64")) ?? "", /invalid/);
+test("fitImages omits malformed base64 without invoking the processor", async () => {
+  let calls = 0;
+  const processor: ImageProcessor = {
+    prepare: async () => {
+      calls += 1;
+      return undefined;
+    },
+  };
+  const fitted = await fitImages(
+    [{ type: "image", data: "%%%not-base64%%%", mimeType: "image/png" }],
+    imageLimits(undefined),
+    processor,
+  );
+  assert.equal(calls, 0);
+  assert.equal(fitted.kind, "fitted");
+  if (fitted.kind === "fitted") {
+    assert.deepEqual(fitted.content, []);
+    assert.equal(fitted.notes.length, 1);
+    assert.match(fitted.notes[0] ?? "", /image\/png.*cannot be prepared.*left out:/);
+  }
 });
 
 test("Router file resolution uses the reply's workspace even before the first visit", async () => {

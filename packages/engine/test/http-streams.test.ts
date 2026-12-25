@@ -7,6 +7,7 @@ import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationWatch, ConversationWindow } from "@earendil-works/pi-durable";
 import type { ProjectHandle } from "@eevee/core";
 import { API_PREFIX } from "@eevee/protocol";
@@ -275,24 +276,62 @@ test("an oversized conversation snapshot resets the stream instead of dropping i
   await waitFor(() => stopped, "watch stopped");
 });
 
-test("an oversized multi-entry snapshot reopens a bounded window that fits the frame cap", async (t) => {
+test("an oversized multi-entry snapshot resets once without reopening the watch", async (t) => {
   const windows: (ConversationWindow | undefined)[] = [];
+  let stopped = false;
   const { client } = await serve(
     t,
     routerEngine(async (window) => {
       windows.push(window);
-      const count = window?.min ?? 12;
-      const entries = Array.from({ length: count }, (_, index) =>
-        entry(12 - count + index + 1, "y".repeat(512 * 1024)),
+      const entries = Array.from({ length: 12 }, (_, index) =>
+        entry(index + 1, "y".repeat(512 * 1024)),
       );
-      return idleWatch(view(entries, 12 - count));
+      return idleWatch(view(entries, 0), async () => {
+        stopped = true;
+      });
     }),
   );
   const first = await firstRouterEvent(client);
-  assert.ok(first?.type === "snapshot");
-  assert.ok(Buffer.byteLength(JSON.stringify(first.view)) <= MAX_FRAME_BYTES);
-  assert.equal(windows.length, 2);
-  assert.ok((windows[1]?.min ?? 0) >= 1 && (windows[1]?.min ?? 0) < 12);
+  assert.ok(first?.type === "reset" && first.reason === "too_large");
+  assert.deepEqual(windows, [undefined]);
+  await waitFor(() => stopped, "watch stopped");
+});
+
+test("conversation patches drain over a real WebSocket and keep streaming across multiple frames", async (t) => {
+  let deliver: ((tick: number) => Promise<void>) | undefined;
+  const watch = {
+    value: view([entry(1, "one")]),
+    start: (listener: (call: unknown, context: unknown) => Promise<void>) => {
+      deliver = (tick) =>
+        listener(
+          {
+            kind: "value",
+            value: { ...view([entry(1, "one")], 0), docs: { tick } },
+            ops: [["s", ["docs"], { tick }]],
+            retired: false,
+          },
+          BACKGROUND_CONTEXT,
+        );
+    },
+    stop: async () => {},
+    closed: new Promise(() => {}),
+  } as unknown as ConversationWatch;
+  const { client } = await serve(
+    t,
+    routerEngine(async () => watch),
+  );
+  const events = client.streamRouter(TEST_PROJECT_ID)[Symbol.asyncIterator]();
+  const first = await events.next();
+  assert.equal(first.value?.type, "snapshot");
+  assert.ok(deliver);
+  await deliver(1);
+  const second = await events.next();
+  assert.ok(second.value?.type === "patch");
+  await deliver(2);
+  const third = await events.next();
+  assert.ok(third.value?.type === "patch");
+  assert.deepEqual((third.value.view as { docs: unknown }).docs, { tick: 2 });
+  await events.return(undefined);
 });
 
 test("large inline images stream as content-addressed blob references below the frame cap", async (t) => {

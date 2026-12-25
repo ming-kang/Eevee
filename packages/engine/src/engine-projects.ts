@@ -124,11 +124,16 @@ async function prepareMessageContent(
   const rawText = await expandPromptTemplate(deps.layout.root, project.workspaces, body);
   const expandedText =
     rawText.length > 0 ? await expandMessageSkills(deps.skills, projectId, rawText) : "";
+  const routerModel = deps.knobs.current().modelSlots.router;
+  const model = routerModel
+    ? deps.models().getModel(routerModel.provider, routerModel.modelId)
+    : undefined;
   const content = await buildUserMessageContent({
     annotations: annotationBlock(annotations),
     text: expandedText,
     ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     workspaces: project.workspaces,
+    model,
   });
   deps.requireProject(projectId);
   return content;
