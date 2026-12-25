@@ -32,7 +32,7 @@ import {
   type WorkerId,
   type WorkerTarget,
 } from "@eevee/protocol";
-import { AgentInputQueueDoc, WorkerRunDoc } from "../src/docs.ts";
+import { WorkerRunDoc, WorkerWakeQueueDoc } from "../src/docs.ts";
 import {
   openProject,
   type ProjectConfig,
@@ -210,7 +210,7 @@ export async function isProjectQuiet(
   if (state.router.activity === "running") return false;
   if (state.tickets.some((ticket) => ticket.activity === "running")) return false;
   const [queue, rootLive] = await Promise.all([
-    project.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT),
+    project.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT),
     project.harness.snapshot(LiveDoc, project.root.id, BACKGROUND_CONTEXT),
   ]);
   return (queue?.items.length ?? 0) === 0 && rootLive?.run === undefined && !project.busy;

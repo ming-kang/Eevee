@@ -1,8 +1,10 @@
 import type { Context } from "@earendil-works/chord/context";
 import {
   AssistantEntry,
+  type CommitObservation,
   type Conversation,
   type Cursor,
+  type DocumentReader,
   defineDoc,
   defineDocFamily,
   type EntryId,
@@ -20,15 +22,18 @@ import {
   type TicketMention,
   type TicketMentionsQuery,
   type TicketMentionsResponse,
+  type WorkerId,
 } from "@eevee/protocol";
 import { TicketIndexDoc } from "./docs.ts";
 import { extractMarkdownRefs } from "./markdown-refs.ts";
+import { durablePass, type SerialPass } from "./serial-pass.ts";
 import { indexedTicketIds, readStoredTicket, workerForId } from "./ticket-store.ts";
 
 const PAGE_SIZE = 200;
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 const EXCERPT_CHARS = 180;
+const MAX_STORED_PER_TICKET = 2000;
 
 function summarizeText(text: string): string {
   const plain = text
@@ -41,8 +46,30 @@ function summarizeText(text: string): string {
   return clipText(plain, EXCERPT_CHARS);
 }
 
-type Location = { entryId: EntryId; index: number };
+function userExcerpt(text: string, ticketId: TicketId): string {
+  const { annotations, body } = splitAnnotations(text);
+  return (
+    summarizeText(body) ||
+    summarizeText(
+      annotations
+        .filter(({ source }) => source && "ticketId" in source && source.ticketId === ticketId)
+        .map((item) => item.feedback?.trim() || item.excerpt || "")
+        .filter(Boolean)
+        .join(" · "),
+    )
+  );
+}
+
+type StoredMention = {
+  entryId: EntryId;
+  index: number;
+  role: "user" | "assistant";
+  excerpt: string;
+  at?: number;
+};
+
 type Root = Pick<Conversation, "entries">;
+type WorkerTicketCache = Map<WorkerId, TicketId | undefined>;
 
 const MentionCursor = defineDoc<{ through: number }>({
   kind: "eevee.ticket-mention-cursor",
@@ -52,7 +79,7 @@ const MentionCursor = defineDoc<{ through: number }>({
   checkpointWhen: () => true,
 });
 
-const TicketLocations = defineDocFamily<{ locations: Location[] }, null>({
+const TicketLocations = defineDocFamily<{ locations: StoredMention[] }, null>({
   kind: "eevee.ticket-mentions",
   version: 1,
   scope: "session",
@@ -61,11 +88,12 @@ const TicketLocations = defineDocFamily<{ locations: Location[] }, null>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 32,
 });
 
-async function collectLocations(
-  harness: Harness,
+async function collectMentions(
+  harness: DocumentReader,
   projectId: ProjectId,
   entry: EntryRecord,
-  additions: Map<TicketId, Location[]>,
+  additions: Map<TicketId, StoredMention[]>,
+  workerCache: WorkerTicketCache,
   context: Context,
 ): Promise<void> {
   const role = AssistantEntry.is(entry) ? "assistant" : UserEntry.is(entry) ? "user" : undefined;
@@ -95,103 +123,167 @@ async function collectLocations(
       }
       const workerId = ref.workerId;
       if (workerId === undefined) continue;
-      const owner = await workerForId(harness, workerId, context);
-      if (owner) ids.add(owner.ticket.id);
+      if (!workerCache.has(workerId))
+        workerCache.set(workerId, (await workerForId(harness, workerId, context))?.ticket.id);
+      const ownerTicketId = workerCache.get(workerId);
+      if (ownerTicketId) ids.add(ownerTicketId);
     }
+    const at = typeof message.timestamp === "number" ? message.timestamp : undefined;
     for (const id of ids) {
       const locations = additions.get(id) ?? [];
-      locations.push({ entryId: entry.id, index });
+      locations.push({
+        entryId: entry.id,
+        index,
+        role: message.role,
+        excerpt: message.role === "user" ? userExcerpt(text, id) : summarizeText(text),
+        ...(at !== undefined ? { at } : {}),
+      });
       additions.set(id, locations);
     }
   }
 }
 
-async function updateIndex(
+async function scanMentionsSince(
+  harness: DocumentReader,
+  root: Root,
+  projectId: ProjectId,
+  through: number,
+  context: Context,
+  onPage?: (additions: Map<TicketId, StoredMention[]>, last: number) => Promise<void>,
+): Promise<void> {
+  const workerCache: WorkerTicketCache = new Map();
+  const query = { order: "ascending", minEntryId: (through + 1) as EntryId } as const;
+  let cursor: Cursor | undefined;
+  do {
+    const page = await root.entries(query, PAGE_SIZE, cursor, context);
+    const additions = new Map<TicketId, StoredMention[]>();
+    for (const entry of page.items)
+      await collectMentions(harness, projectId, entry, additions, workerCache, context);
+    const last = page.items.at(-1)?.id ?? through;
+    await onPage?.(additions, last);
+    if (last === through && cursor !== undefined && !page.items.length) break;
+    cursor = page.next;
+  } while (cursor !== undefined);
+}
+
+async function indexPendingMentions(
   harness: Harness,
   root: Root,
   projectId: ProjectId,
   context: Context,
 ): Promise<void> {
-  const through = (await harness.snapshot(MentionCursor, context))?.through ?? 0;
-  const query = { order: "ascending", minEntryId: (through + 1) as EntryId } as const;
-  let cursor: Cursor | undefined;
-  let last = through;
-  do {
-    const page = await root.entries(query, PAGE_SIZE, cursor, context);
-    cursor = page.next;
-    last = page.items.at(-1)?.id ?? last;
-    const additions = new Map<TicketId, Location[]>();
-    for (const entry of page.items)
-      await collectLocations(harness, projectId, entry, additions, context);
-    if (last === through || (!additions.size && cursor !== undefined)) continue;
-    await harness.commit(async (tx) => {
-      const progress = await tx.doc(MentionCursor);
-      if (last <= progress.through) return;
-      if (additions.size) {
-        const known = new Set(indexedTicketIds(await tx.doc(TicketIndexDoc)));
-        for (const [id, locations] of additions) {
-          if (!known.has(id)) continue;
-          const doc = await tx.doc(TicketLocations, id, null);
-          for (const location of locations) {
-            if (location.entryId > progress.through) doc.locations.push(location);
+  for (;;) {
+    const through = (await harness.snapshot(MentionCursor, context))?.through ?? 0;
+    let progressed = false;
+    await scanMentionsSince(harness, root, projectId, through, context, async (additions, last) => {
+      if (last <= through) return;
+      await harness.commit(async (tx) => {
+        const progress = await tx.doc(MentionCursor);
+        if (last <= progress.through) return;
+        if (additions.size) {
+          const known = new Set(indexedTicketIds(await tx.doc(TicketIndexDoc)));
+          for (const [id, locations] of additions) {
+            if (!known.has(id)) continue;
+            const doc = await tx.doc(TicketLocations, id, null);
+            for (const location of locations) {
+              if (location.entryId > progress.through) doc.locations.push(location);
+            }
+            if (doc.locations.length > MAX_STORED_PER_TICKET)
+              doc.locations.splice(0, doc.locations.length - MAX_STORED_PER_TICKET);
           }
         }
-      }
-      progress.through = last;
-    }, context);
-  } while (cursor !== undefined);
+        progress.through = last;
+        progressed = true;
+      }, context);
+    });
+    if (!progressed) return;
+  }
 }
 
-function userExcerpt(text: string, ticketId: TicketId): string {
-  const { annotations, body } = splitAnnotations(text);
-  return (
-    summarizeText(body) ||
-    summarizeText(
-      annotations
-        .filter(({ source }) => source && "ticketId" in source && source.ticketId === ticketId)
-        .map((item) => item.feedback?.trim() || item.excerpt || "")
-        .filter(Boolean)
-        .join(" · "),
-    )
-  );
+export class TicketMentionIndexSync {
+  readonly #pass: SerialPass;
+  readonly #observation: CommitObservation;
+
+  constructor(
+    harness: Harness,
+    root: Root,
+    projectId: ProjectId,
+    options: { readonly context: Context; readonly onError?: (error: unknown) => void },
+  ) {
+    this.#pass = durablePass(
+      () => indexPendingMentions(harness, root, projectId, options.context),
+      {
+        context: options.context,
+        ...(options.onError ? { onError: options.onError } : {}),
+        retry: { maxRetries: 3 },
+      },
+    );
+    this.#observation = harness.observeCommits({
+      advance: ({ changes }) => {
+        const relevant = changes.some(
+          (change) =>
+            (change.type === "entry" && change.value.conversationId === ROOT_CONVERSATION_ID) ||
+            (change.type === "document" && change.record.kind === TicketIndexDoc.definition.kind),
+        );
+        if (relevant) this.#pass.request();
+      },
+      end: () => {},
+    });
+    this.#pass.request();
+  }
+
+  idle(): Promise<void> {
+    return this.#pass.idle();
+  }
+
+  close(): void {
+    this.#observation.detach();
+    this.#pass.close();
+  }
 }
 
 export async function listTicketMentions(
-  harness: Harness,
+  reader: DocumentReader,
   root: Root,
   projectId: ProjectId,
   id: TicketId,
   options: TicketMentionsQuery = {},
   context: Context,
 ): Promise<TicketMentionsResponse> {
-  await readStoredTicket(harness, id, context);
+  await readStoredTicket(reader, id, context);
   if (options.before !== undefined && options.before <= 1) return { mentions: [], more: false };
-  await updateIndex(harness, root, projectId, context);
-  const locations = (await harness.snapshot(TicketLocations, id, context))?.locations ?? [];
+  const through = (await reader.snapshot(MentionCursor, context))?.through ?? 0;
+  const stored = (await reader.snapshot(TicketLocations, id, context))?.locations ?? [];
+  const delta = new Map<TicketId, StoredMention[]>();
+  await scanMentionsSince(reader, root, projectId, through, context, async (additions) => {
+    for (const location of additions.get(id) ?? []) {
+      const list = delta.get(id) ?? [];
+      list.push(location);
+      delta.set(id, list);
+    }
+  });
+  const merged = new Map<string, StoredMention>();
+  for (const location of [...stored, ...(delta.get(id) ?? [])])
+    merged.set(`${location.entryId}:${location.index}`, location);
+  const locations = [...merged.values()].sort((a, b) => a.entryId - b.entryId || a.index - b.index);
   const limit = Math.max(1, Math.min(options.limit ?? DEFAULT_LIMIT, MAX_LIMIT));
   const mentions: TicketMention[] = [];
-  let entry: EntryRecord | undefined;
+  let currentEntryId: EntryId | undefined;
   for (let i = locations.length - 1; i >= 0; i--) {
     const location = locations[i];
     if (!location || (options.before !== undefined && location.entryId >= options.before)) continue;
-    const { entryId, index } = location;
-    if (entry?.id !== entryId) {
+    if (location.entryId !== currentEntryId) {
       if (mentions.length >= limit)
         return { mentions, more: true, nextBefore: mentions.at(-1)?.entryId };
-      [entry] = (
-        await root.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, context)
-      ).items;
+      currentEntryId = location.entryId;
     }
-    const message = entry?.model?.[index];
-    if (message?.role !== "assistant" && message?.role !== "user") continue;
-    const text = extractContentText(message.content);
     mentions.push({
-      entryId,
+      entryId: location.entryId,
       conversationId: ROOT_CONVERSATION_ID,
-      key: `${entryId}:${index}`,
-      role: message.role,
-      excerpt: message.role === "user" ? userExcerpt(text, id) : summarizeText(text),
-      ...(typeof message.timestamp === "number" && { at: message.timestamp }),
+      key: `${location.entryId}:${location.index}`,
+      role: location.role,
+      excerpt: location.excerpt,
+      ...(location.at !== undefined ? { at: location.at } : {}),
     });
   }
   return { mentions, more: false };

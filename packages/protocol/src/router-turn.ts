@@ -1,12 +1,10 @@
 import { extractContentToolCalls } from "./conversation-view.ts";
 import { REPLY_RECOVERY_ENTRY_KIND } from "./schemas/conversation-docs.ts";
 
-export const DATE_ANCHOR_ENTRY_KIND = "eevee.date-anchor";
 export const GENUI_CHECK_ENTRY_KIND = "eevee.genui-check";
 export const ROUTER_RETRY_ENTRY_KIND = "eevee.router-retry";
 
 const FRAMING: ReadonlySet<string> = new Set([
-  DATE_ANCHOR_ENTRY_KIND,
   GENUI_CHECK_ENTRY_KIND,
   REPLY_RECOVERY_ENTRY_KIND,
   ROUTER_RETRY_ENTRY_KIND,

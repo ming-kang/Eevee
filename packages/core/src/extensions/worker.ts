@@ -20,6 +20,7 @@ import {
   WorkerId,
   type WorkerReplyNoticeData,
 } from "@eevee/protocol";
+import { dateSection } from "../date-anchor.ts";
 import { NoticeEntry, WorkerRunDoc } from "../docs.ts";
 import { ProjectError } from "../errors.ts";
 import { workerHistoryTool } from "../history/worker.ts";
@@ -226,6 +227,7 @@ export function createWorkerExtension(deps: {
     name: WORKER_EXTENSION,
     tools: [workerHistoryTool, askRouterTool],
     sections: [
+      dateSection(),
       section("project", () => {
         const { title, workspaces } = deps.config();
         return [`Project: ${title}`, "Workspaces:", ...workspaces.map((dir) => `- ${dir}`)].join(

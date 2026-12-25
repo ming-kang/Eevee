@@ -5,7 +5,7 @@ import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-w
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { TaskManager } from "@eevee/agent";
 import { TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
-import { AgentInputQueueDoc, WorkerRunDoc } from "../src/docs.ts";
+import { WorkerRunDoc, WorkerWakeQueueDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -223,7 +223,7 @@ test("stopTasks:true stops running and idle Workers' tasks without completion no
       assert.ok(records.every((record) => record.status === "cancelled"));
     }
 
-    assert.deepEqual((await p.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT))?.items, []);
+    assert.deepEqual((await p.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items, []);
     const deleted = await p.tickets.delete(a.id);
     assert.equal(deleted, a.id);
   } finally {
@@ -396,8 +396,8 @@ test("user closeWorker with stopTasks stops only that Workers tasks and strict c
   const closed = await p.tickets.close(a.id);
   assert.ok(closed.closedAt !== undefined);
   await waitFor(async () => {
-    const queue = await p.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT);
+    const queue = await p.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT);
     return queue?.items.length === 0;
-  }, "AgentInputQueue cleared");
+  }, "WorkerWakeQueue cleared");
   assert.equal(await p.tickets.delete(a.id), a.id);
 });

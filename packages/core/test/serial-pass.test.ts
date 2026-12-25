@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { TicketId } from "@eevee/protocol";
-import { AgentInputQueueDoc, TicketDoc, WorkQueueDoc } from "../src/docs.ts";
+import { TicketDoc, WorkerWakeQueueDoc, WorkQueueDoc } from "../src/docs.ts";
 import { RunScheduler } from "../src/run-scheduler.ts";
 import { DocumentPass, type DurablePassOptions, SerialPass } from "../src/serial-pass.ts";
 
@@ -394,7 +394,7 @@ test("opt-in retry applies bounded exponential backoff, resets on success, and s
   }
 });
 
-test("RunScheduler retries a transient non-storage AgentInputQueueDoc failure and cleans up promptly on close", async (t) => {
+test("RunScheduler retries a transient non-storage WorkerWakeQueueDoc failure and cleans up promptly on close", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const harness = await openHarness();
   t.after(() => harness.close(CTX));
@@ -402,7 +402,7 @@ test("RunScheduler retries a transient non-storage AgentInputQueueDoc failure an
   let snapshotCalls = 0;
   let failTimes = 1;
   interceptSnapshot(harness, (args, next) => {
-    if (args[0] === AgentInputQueueDoc) {
+    if (args[0] === WorkerWakeQueueDoc) {
       snapshotCalls += 1;
       if (failTimes > 0) {
         failTimes -= 1;

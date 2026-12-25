@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxProvider, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import type { WorkerTarget } from "@eevee/protocol";
-import { AgentInputQueueDoc } from "../src/docs.ts";
+import { WorkerWakeQueueDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -140,7 +140,7 @@ test("a queued second Worker keeps its prompt, messages, run and receipt across 
   });
   await waitFor(
     async () =>
-      ((await project.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
+      ((await project.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
         (item) => item.conversationId === workerConversationId(b.workerId),
       ),
     "queued B",

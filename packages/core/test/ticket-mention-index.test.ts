@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { AssistantEntry, UserEntry } from "@earendil-works/pi-durable";
+import { AssistantEntry, type DocumentReader, UserEntry } from "@earendil-works/pi-durable";
 import { annotationBlock, TicketId } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND } from "../src/docs.ts";
+import { listTicketMentions } from "../src/ticket-mentions.ts";
 import { openTestProject, routerCreateTicket } from "./project-fixture.ts";
 
 test("sparse ticket history is indexed across pages, tickets and restarts", async (t) => {
@@ -30,24 +31,47 @@ test("sparse ticket history is indexed across pages, tickets and restarts", asyn
   assert.equal(page.more, false);
 
   const reopened = await f.restart();
+  await reopened.settled();
   const scans = t.mock.method(reopened.root, "entries");
   const commits = t.mock.method(reopened.harness, "commit");
   assert.deepEqual(await reopened.tickets.mentions(second.id), page);
-  assert.equal(scans.mock.calls.length, 2);
+  assert.equal(scans.mock.calls.length, 1);
   assert.equal(scans.mock.calls[0]?.arguments[0].minEntryId, tail.id + 1);
   assert.equal(commits.mock.calls.length, 0);
-  assert.deepEqual(scans.mock.calls[1]?.arguments[0], { minEntryId: old.id, maxEntryId: old.id });
 
   const newest = await reopened.harness.commit(
     async (tx) => tx.appendEntry(AssistantEntry, root.id, { model: [reply(link)] }),
     context,
   );
+  await reopened.settled();
+  commits.mock.resetCalls();
+  scans.mock.resetCalls();
   const updated = await reopened.tickets.mentions(first.id);
   assert.deepEqual(
     updated.mentions.map((m) => m.entryId),
     [newest.id, old.id],
   );
-  assert.equal(scans.mock.calls[2]?.arguments[0].minEntryId, tail.id + 1);
+  assert.equal(commits.mock.calls.length, 0);
+  assert.equal(scans.mock.calls.length, 1);
+  assert.equal(scans.mock.calls[0]?.arguments[0].minEntryId, newest.id + 1);
+});
+
+test("GET mentions query never writes even when entries are not indexed yet", async () => {
+  const f = await openTestProject();
+  const { harness, root } = f.project;
+  const { id } = await routerCreateTicket(f.project, { content: "# Fresh\n" });
+  const { projectId } = await f.project.snapshot();
+  const entry = await harness.commit(
+    (tx) => tx.appendEntry(AssistantEntry, root.id, { model: [reply(`See [Fresh](eevee:${id})`)] }),
+    context,
+  );
+  const readerOnly = { snapshot: harness.snapshot.bind(harness) } as DocumentReader;
+  const page = await listTicketMentions(readerOnly, root, projectId, id, {}, context);
+  assert.deepEqual(
+    page.mentions.map((item) => item.entryId),
+    [entry.id],
+  );
+  await f.close();
 });
 
 test("mentions honor the project in absolute references and ignore inline and fenced code", async (t) => {

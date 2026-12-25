@@ -27,7 +27,7 @@ import { ProjectError } from "./errors.ts";
 import type { MessageReceipt, StoredDraft } from "./submissions.ts";
 
 export type { QuestionId, QuestionItem, RouterQuestion } from "@eevee/protocol";
-export { DATE_ANCHOR_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND } from "@eevee/protocol";
+export { ROUTER_RETRY_ENTRY_KIND } from "@eevee/protocol";
 
 export const NoticeEntry = defineEntry<NoticeData>("eevee.notice");
 export const NOTICE_ENTRY_KIND = NoticeEntry.kind;
@@ -46,7 +46,6 @@ export type ProjectIndexState = {
   projectId?: ProjectId;
   pendingQuestionIds: QuestionId[];
   lastQuestion: number;
-  routerInputDate?: string;
   genuiCheckedThrough?: number;
 };
 
@@ -171,25 +170,17 @@ export const TicketDispatchesDoc = defineDocFamily<{ recent: TicketDispatch[] },
   checkpointWhen: () => true,
 });
 
-export type PendingAgentInput =
-  | {
-      kind: "input";
-      conversationId: ConversationId;
-      requestId: string;
-      content: string;
-      entry?: InputEntry;
-      assignmentPrompt?: string;
-    }
-  | {
-      kind: "answer";
-      conversationId: ConversationId;
-      questionTaskId: TaskId;
-      requestId: string;
-      text: string;
-    };
+export type WorkerWakeCandidate = {
+  conversationId: ConversationId;
+  requestId: string;
+  content: string;
+  entry?: InputEntry;
+  assignmentPrompt?: string;
+  answer?: { taskId: TaskId; text: string };
+};
 
-export const AgentInputQueueDoc = defineDoc<{ items: PendingAgentInput[] }>({
-  kind: "eevee.agent-input-queue",
+export const WorkerWakeQueueDoc = defineDoc<{ items: WorkerWakeCandidate[] }>({
+  kind: "eevee.worker-wake-queue",
   version: 1,
   scope: "session",
   initial: () => ({ items: [] }),
@@ -199,7 +190,6 @@ export const AgentInputQueueDoc = defineDoc<{ items: PendingAgentInput[] }>({
 export type WorkerRunState = {
   question?: { taskId: TaskId; text: string };
   assignmentEntryId?: EntryId;
-  today?: string;
   reportedFailureTaskId?: TaskId;
   stopping?: true;
 };

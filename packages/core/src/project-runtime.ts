@@ -26,7 +26,7 @@ import {
   type WorkerTarget,
 } from "@eevee/protocol";
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
-import { AgentInputQueueDoc, RouterSubmissionsDoc, type StoredWorker } from "./docs.ts";
+import { RouterSubmissionsDoc, type StoredWorker, WorkerWakeQueueDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { syncEvents } from "./history/projection.ts";
 import type { RouterHistoryAccess, RouterHistoryIndex } from "./history/records.ts";
@@ -49,6 +49,7 @@ import {
 import { deliverTaskCompletionInTx, recordTaskTransition } from "./task-events.ts";
 import { killConversationTasks, stopHeldTasks } from "./task-ops.ts";
 import { sendTicket } from "./ticket-dispatch.ts";
+import { TicketMentionIndexSync } from "./ticket-mentions.ts";
 import {
   type CreateTicketInput,
   closeTicket,
@@ -90,6 +91,7 @@ export class ProjectRuntime {
   #files: RouterFiles | undefined;
   #events: ProjectStateTracker | undefined;
   #scheduler: RunScheduler | undefined;
+  #mentions: TicketMentionIndexSync | undefined;
   #routerIndex: RouterHistoryIndex | undefined;
   #closePromise: Promise<void> | undefined;
 
@@ -231,6 +233,12 @@ export class ProjectRuntime {
         maxActiveWorkers: () => this.#config().limits.maxActiveWorkers,
         ...reportError,
       });
+      const mentionRoot = await harness.conversation(ROOT_CONVERSATION_ID, this.#livingContext);
+      if (mentionRoot)
+        this.#mentions = new TicketMentionIndexSync(harness, mentionRoot, this.projectId, {
+          context: this.#livingContext,
+          ...(this.#deps.onError ? { onError: this.#deps.onError } : {}),
+        });
 
       this.#applied = { config, generation };
       this.#configPass = durablePass(() => this.#applyConfigChanges(), {
@@ -262,7 +270,12 @@ export class ProjectRuntime {
   }
 
   async settled(): Promise<void> {
-    await Promise.all([this.#scheduler?.idle(), this.#events?.idle(), this.#files?.idle()]);
+    await Promise.all([
+      this.#scheduler?.idle(),
+      this.#events?.idle(),
+      this.#files?.idle(),
+      this.#mentions?.idle(),
+    ]);
   }
 
   get busy(): boolean {
@@ -278,7 +291,7 @@ export class ProjectRuntime {
     if (this.tasks.hasPendingWork()) return true;
     if (this.#events?.active || this.#files?.active) return true;
     const [queue, inspection] = await Promise.all([
-      harness.snapshot(AgentInputQueueDoc, context),
+      harness.snapshot(WorkerWakeQueueDoc, context),
       harness.inspect(context),
     ]);
     return (
@@ -342,7 +355,7 @@ export class ProjectRuntime {
     }
     const genui = this.#config().genui !== false;
     return admitRouterMessage(
-      harness,
+      this.#requireHarness(),
       this.#requireRoot(),
       content,
       { ...options, genui },
@@ -485,7 +498,8 @@ export class ProjectRuntime {
     this.#unsubscribeMcp?.();
     this.#configPass?.close();
     this.#scheduler?.close();
-    await Promise.all([this.#configPass?.idle(), this.#scheduler?.idle()]);
+    this.#mentions?.close();
+    await Promise.all([this.#configPass?.idle(), this.#scheduler?.idle(), this.#mentions?.idle()]);
     const harness = this.#harness;
     if (harness) await this.#stopHeldTasks(harness);
     this.#living.abort();

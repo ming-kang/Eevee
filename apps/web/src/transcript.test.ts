@@ -161,23 +161,21 @@ const report = (id: number, ...reports: [string, string][]) => ({
     })),
   },
 });
-test("a date divides the transcript once, however many runs start that day", () => {
-  const day = (id: number, date: string) => ({
-    ...e(id, [u(`[Date: ${date}]`)], "eevee.date-anchor"),
-    data: { date },
-  });
+test("a date divider appears once when the local day changes between user turns", () => {
+  const at1am = new Date(2026, 11, 23, 9).getTime();
+  const at1pm = new Date(2026, 11, 23, 15).getTime();
+  const at2am = new Date(2026, 11, 24, 9).getTime();
   const { finalItems } = settledOf([
-    day(1, "2026-12-23"),
-    e(2, [u0, reply]),
-    day(3, "2026-12-23"),
-    e(4, [u0, reply]),
-    day(5, "2026-12-24"),
-    e(6, [u0, reply]),
+    e(1, [u("first", { timestamp: at1am })], "pi.user"),
+    e(2, [a("answer 1", { timestamp: at1am + 1000 })], "pi.assistant"),
+    e(3, [u("second", { timestamp: at1pm })], "pi.user"),
+    e(4, [u("third", { timestamp: at2am })], "pi.user"),
   ]);
   assert.deepEqual(
     finalItems.flatMap((item) => (item.kind === "date" ? [item.date] : [])),
-    ["2026-12-23", "2026-12-24"],
+    ["2026-12-24"],
   );
+  assert.ok(!JSON.stringify(finalItems).includes("eevee.date-anchor"));
 });
 
 test("worker reply notices show durable text outside chat and stay silent in chat", () => {

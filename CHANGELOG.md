@@ -150,6 +150,9 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- `find` supports brace and character-class globs (such as `*.{ts,tsx}` and `[ab].ts`), keeps respecting `.gitignore`, and stops early once the limit is reached. `grep` with a `glob` filter also respects `.gitignore` again.
+- The file write guard now tracks `edit` changes, so editing a file and then writing it is no longer rejected as externally modified, and read versions survive an Engine restart within the same context.
+- MCP `tool_search` uses Pi's built-in deferred-tool search, the MCP extension tool list stays stable while servers connect or disconnect, and `read_mcp_resource` uses upstream content conversion with raw MCP `contents` in `structuredOutput`.
 - Older conversation history pages and gaps between loaded ranges are paged through Pi's native transcript paging instead of failing when an entry is hidden.
 - Tool diagnostic messages render as separate severity badges instead of leaving `[warn]` text in tool output. Tool durations use native measured durations, completed tool calls read their committed result, and nested Code Mode steps show full arguments while running and final call details when settled. Context token usage estimation uses Pi's native estimator.
 - Git status and diff processes stop promptly when the browser disconnects. Committed file previews read raw bytes without corrupting binary files through text decoding.

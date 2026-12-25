@@ -1,4 +1,4 @@
-import { LiveDoc, type LiveState, type Tx } from "@earendil-works/pi-durable";
+import { InboxDoc, LiveDoc, type LiveState, type Tx } from "@earendil-works/pi-durable";
 import {
   formatEeveeRef,
   isClosedTicket,
@@ -7,17 +7,17 @@ import {
   ticketTitle,
 } from "@eevee/protocol";
 import {
-  AgentInputQueueDoc,
   activeTaskCount,
   type StoredTicket,
   type StoredWorker,
   WorkerRunDoc,
   type WorkerRunState,
+  WorkerWakeQueueDoc,
 } from "./docs.ts";
 import { singleLine } from "./extensions/tool-result.ts";
 import { pendingQuestionsInTx, questionSubject } from "./question-ops.ts";
 import { workerConversationId } from "./ticket-workers.ts";
-import { isWaitingOnQuestion, workerActivityFromState } from "./views.ts";
+import { inboxHasPendingInput, isWaitingOnQuestion, workerActivityFromState } from "./views.ts";
 
 export function workerReplyLink(worker: Pick<StoredWorker, "id" | "reply">): string | undefined {
   return worker.reply
@@ -57,16 +57,18 @@ export function ticketLabel(
 
 export async function workerTextInTx(tx: Tx, worker: StoredWorker): Promise<string> {
   const conversationId = workerConversationId(worker.id);
-  const [live, state, queue] = await Promise.all([
+  const [live, state, queue, inbox] = await Promise.all([
     tx.doc(LiveDoc, conversationId),
     tx.doc(WorkerRunDoc, conversationId),
-    tx.doc(AgentInputQueueDoc),
+    tx.doc(WorkerWakeQueueDoc),
+    tx.doc(InboxDoc, conversationId),
   ]);
   return workerText(
     worker,
     live,
     state,
-    queue.items.some((item) => item.conversationId === conversationId),
+    queue.items.some((item) => item.conversationId === conversationId) ||
+      inboxHasPendingInput(inbox),
   );
 }
 
@@ -101,25 +103,24 @@ async function awaitingUserLinesInTx(tx: Tx, ticketId: StoredTicket["id"]): Prom
 }
 
 export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promise<string> {
-  const queue = await tx.doc(AgentInputQueueDoc);
+  const queue = await tx.doc(WorkerWakeQueueDoc);
   const states = await Promise.all(
     ticket.workers.map(async (worker) => {
       const conversationId = workerConversationId(worker.id);
-      const [live, state] = await Promise.all([
+      const [live, state, inbox] = await Promise.all([
         tx.doc(LiveDoc, conversationId),
         tx.doc(WorkerRunDoc, conversationId),
+        tx.doc(InboxDoc, conversationId),
       ]);
+      const hasPending =
+        queue.items.some((item) => item.conversationId === conversationId) ||
+        inboxHasPendingInput(inbox);
       return {
         worker,
         live,
         state,
-        hasPending: queue.items.some((item) => item.conversationId === conversationId),
-        activity: workerActivityFromState(
-          worker,
-          live,
-          state,
-          queue.items.some((item) => item.conversationId === conversationId),
-        ),
+        hasPending,
+        activity: workerActivityFromState(worker, live, state, hasPending),
       };
     }),
   );

@@ -1,16 +1,12 @@
 import type { Context } from "@earendil-works/chord/context";
-import type {
-  Conversation,
-  ConversationId,
-  Cursor,
-  EntryRecord,
-  Harness,
-} from "@earendil-works/pi-durable";
+import type { Conversation, Cursor, EntryRecord, Harness } from "@earendil-works/pi-durable";
 import {
   AgentDoc,
   type AgentState,
   AssistantEntry,
   type DocumentReader,
+  InboxDoc,
+  type InboxState,
   LiveDoc,
   type LiveState,
   ROOT_CONVERSATION_ID,
@@ -33,12 +29,12 @@ import {
   type WorkerId,
 } from "@eevee/protocol";
 import {
-  AgentInputQueueDoc,
   activeTaskCount,
   type StoredTicket,
   type StoredWorker,
   WorkerRunDoc,
   type WorkerRunState,
+  WorkerWakeQueueDoc,
 } from "./docs.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
@@ -78,10 +74,8 @@ export function workerActivityFromState(
   return "idle";
 }
 
-function pendingInputConversations(
-  queue: { items: readonly { conversationId: ConversationId }[] } | undefined,
-): Set<ConversationId> {
-  return new Set(queue?.items.map((item) => item.conversationId) ?? []);
+export function inboxHasPendingInput(inbox: InboxState | undefined): boolean {
+  return inbox?.items.some((item) => item.mode !== "write") ?? false;
 }
 
 export async function readWorkerActivities(
@@ -89,16 +83,20 @@ export async function readWorkerActivities(
   ticket: Readonly<StoredTicket>,
   context: Context,
 ): Promise<Map<WorkerId, TicketWorkerActivity>> {
-  const queue = await reader.snapshot(AgentInputQueueDoc, context);
-  const pending = pendingInputConversations(queue);
+  const queue = await reader.snapshot(WorkerWakeQueueDoc, context);
+  const waking = new Set(queue?.items.map((item) => item.conversationId));
   const entries = await Promise.all(
     ticket.workers.map(async (worker) => {
       const id = workerConversationId(worker.id);
-      const [live, state] = await Promise.all([
+      const [live, state, inbox] = await Promise.all([
         reader.snapshot(LiveDoc, id, context),
         reader.snapshot(WorkerRunDoc, id, context),
+        reader.snapshot(InboxDoc, id, context),
       ]);
-      return [worker.id, workerActivityFromState(worker, live, state, pending.has(id))] as const;
+      return [
+        worker.id,
+        workerActivityFromState(worker, live, state, waking.has(id) || inboxHasPendingInput(inbox)),
+      ] as const;
     }),
   );
   return new Map(entries);
@@ -108,12 +106,20 @@ export async function workerActivitiesInTx(
   tx: Tx,
   ticket: Readonly<StoredTicket>,
 ): Promise<Map<WorkerId, TicketWorkerActivity>> {
-  const pending = pendingInputConversations(await tx.doc(AgentInputQueueDoc));
+  const queue = await tx.doc(WorkerWakeQueueDoc);
+  const waking = new Set(queue.items.map((item) => item.conversationId));
   const entries = await Promise.all(
     ticket.workers.map(async (worker) => {
       const id = workerConversationId(worker.id);
-      const [live, state] = await Promise.all([tx.doc(LiveDoc, id), tx.doc(WorkerRunDoc, id)]);
-      return [worker.id, workerActivityFromState(worker, live, state, pending.has(id))] as const;
+      const [live, state, inbox] = await Promise.all([
+        tx.doc(LiveDoc, id),
+        tx.doc(WorkerRunDoc, id),
+        tx.doc(InboxDoc, id),
+      ]);
+      return [
+        worker.id,
+        workerActivityFromState(worker, live, state, waking.has(id) || inboxHasPendingInput(inbox)),
+      ] as const;
     }),
   );
   return new Map(entries);

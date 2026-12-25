@@ -1,6 +1,6 @@
 import { InboxDoc, type Tx } from "@earendil-works/pi-durable";
 import { isClosedTicket } from "@eevee/protocol";
-import { AgentInputQueueDoc, type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
+import { type StoredTicket, type StoredWorker, WorkerRunDoc, WorkerWakeQueueDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { setTicketClosed } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
@@ -35,7 +35,7 @@ export async function closeWorkerInTx(
   if (worker.closedAt !== undefined) return false;
   const conversationId = workerConversationId(worker.id);
   const state = await tx.doc(WorkerRunDoc, conversationId);
-  const queue = await tx.doc(AgentInputQueueDoc);
+  const queue = await tx.doc(WorkerWakeQueueDoc);
   const inbox = await tx.doc(InboxDoc, conversationId);
   const removedSubmissionIds = inbox.items.map((item) => item.id);
 

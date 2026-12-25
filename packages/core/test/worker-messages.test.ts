@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc } from "@earendil-works/pi-durable";
 import { parseNoticeData, type TicketId, WorkerId } from "@eevee/protocol";
-import { AgentInputQueueDoc } from "../src/docs.ts";
+import { WorkerWakeQueueDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -257,7 +257,7 @@ test("the first admitted Worker prompt uses the latest brief and preserves queue
     workerId = first.workerId;
     await waitFor(
       async () =>
-        ((await p.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
+        ((await p.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
           (item) => item.conversationId === workerConversationId(workerId),
         ),
       "queued",
@@ -278,7 +278,7 @@ test("the first admitted Worker prompt uses the latest brief and preserves queue
     await p.router.send("add guidance");
     await waitFor(
       async () =>
-        ((await p.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).filter(
+        ((await p.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).filter(
           (item) => item.conversationId === workerConversationId(workerId),
         ).length >= 2,
       "router guidance queued",

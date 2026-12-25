@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  DATE_ANCHOR_ENTRY_KIND,
   isFramingEntry,
   ROUTER_RETRY_ENTRY_KIND,
   readsOnly,
@@ -42,7 +41,7 @@ test("the latest message can be replaced until a reply changes something outside
   assert.equal(replaceableMessage([]), undefined);
   assert.equal(replaceableMessage([user(1)]), 1);
   assert.equal(replaceableMessage([user(1), reply(2), user(3), reply(4)]), 3);
-  assert.equal(replaceableMessage([user(1), reply(2), user(3, DATE_ANCHOR_ENTRY_KIND)]), 1);
+  assert.equal(replaceableMessage([user(1), reply(2), user(3, ROUTER_RETRY_ENTRY_KIND)]), 1);
   assert.equal(
     replaceableMessage([
       user(1),

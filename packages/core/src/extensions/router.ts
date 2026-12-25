@@ -18,6 +18,7 @@ import type {
   WorkerId,
   WorkerTarget,
 } from "@eevee/protocol";
+import { dateSection } from "../date-anchor.ts";
 import { guideIndex } from "../guides.ts";
 import type { RouterHistoryAccess } from "../history/records.ts";
 import { routerHistoryTool } from "../history/router.ts";
@@ -82,6 +83,7 @@ export function createRouterExtension(deps: RouterTicketDeps, getIndex?: RouterH
       ...(getIndex ? [routerHistoryTool(getIndex)] : []),
     ],
     sections: [
+      dateSection(),
       section("project", () => {
         const { title, workspaces } = config();
         return [`Project: ${title}`, "Workspaces:", ...workspaces.map((dir) => `- ${dir}`)].join(

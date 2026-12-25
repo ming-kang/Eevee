@@ -10,7 +10,7 @@ import {
   fauxToolCall,
   type Message,
 } from "@earendil-works/pi-ai";
-import { AgentInputQueueDoc, withdrawRouterQuestion } from "@eevee/core";
+import { withdrawRouterQuestion } from "@eevee/core";
 import {
   API_PREFIX,
   ApiErrorSchema,
@@ -996,18 +996,8 @@ test("Router steer to a held Worker is queued once and yields a single final rep
           const piQueued = selectQueuedInputs(
             inboxStateOf(JSON.parse(JSON.stringify(watch.value))),
           ).filter((item) => item.mode === "steer");
-          const queueDoc = await handle.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT);
-          const queuedItems = (queueDoc?.items ?? []).filter(
-            (item) => item.kind === "input" && item.content.includes("After that"),
-          );
-          assert.equal(piQueued.length + queuedItems.length, 1);
-          assert.match(
-            [
-              ...piQueued.map((item) => item.text),
-              ...queuedItems.map((item) => (item.kind === "input" ? item.content : "")),
-            ].join("\n"),
-            /After that/,
-          );
+          assert.equal(piQueued.length, 1);
+          assert.match(piQueued.map((item) => item.text).join("\n"), /After that/);
         } finally {
           await watch.stop();
         }

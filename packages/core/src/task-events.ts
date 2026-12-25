@@ -1,26 +1,39 @@
-import { type ConversationHandle, ROOT_CONVERSATION_ID, type Tx } from "@earendil-works/pi-durable";
+import {
+  type ConversationHandle,
+  LiveDoc,
+  ROOT_CONVERSATION_ID,
+  type Tx,
+} from "@earendil-works/pi-durable";
 import type { TaskCompletionNotice, TaskTransitionHook } from "@eevee/agent";
 import { FAILED_TASK_STATUSES, TASK_NOTIFICATION_ENTRY_KIND, WorkerId } from "@eevee/protocol";
 import { touchTicket, trackTicketTasks, workerInTx } from "./ticket-store.ts";
-import { enqueueAgentInputInTx } from "./worker-input.ts";
+import { enqueueWorkerWakeInTx, steerInputDraft } from "./worker-input.ts";
 
 export async function deliverTaskCompletionInTx(
   tx: Tx,
-  _conversation: ConversationHandle,
+  conversation: ConversationHandle,
   delivery: TaskCompletionNotice,
 ): Promise<void> {
   const { conversationId, content, data, requestId } = delivery;
-  if (conversationId !== ROOT_CONVERSATION_ID) {
+  const entry = { kind: TASK_NOTIFICATION_ENTRY_KIND, data };
+  const isRoot = conversationId === ROOT_CONVERSATION_ID;
+  if (!isRoot) {
     const owner = await workerInTx(tx, WorkerId.from(conversationId));
     if (!owner || owner.worker.closedAt !== undefined) return;
   }
-  await enqueueAgentInputInTx(tx, {
-    kind: "input",
-    conversationId,
-    requestId,
-    content,
-    entry: { kind: TASK_NOTIFICATION_ENTRY_KIND, data },
-  });
+  const live = await tx.doc(LiveDoc, conversationId);
+  if (isRoot || live.run !== undefined) {
+    await conversation.admit(tx, steerInputDraft({ content, requestId, entry }));
+    return;
+  }
+  if (live.runFailure !== undefined) {
+    await tx.appendEntry(conversationId, {
+      ...entry,
+      model: [{ role: "user", content, timestamp: Date.now() }],
+    });
+    return;
+  }
+  await enqueueWorkerWakeInTx(tx, { conversationId, requestId, content, entry });
 }
 
 export const recordTaskTransition: TaskTransitionHook = async (tx, transition) => {

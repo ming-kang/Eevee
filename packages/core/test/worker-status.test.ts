@@ -5,7 +5,7 @@ import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-w
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { TaskRecordDoc } from "@eevee/agent";
 import { BackgroundTaskId, deepEqualJson, type ProjectState, type TicketId } from "@eevee/protocol";
-import { AgentInputQueueDoc, WorkerRunDoc } from "../src/docs.ts";
+import { WorkerRunDoc, WorkerWakeQueueDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/index.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -160,7 +160,7 @@ test("queued Worker activity is running when steered, runs, then settles to idle
   );
   assert.deepEqual(await workerActivities(project, ticket.id), ["queued"]);
   assert.equal(
-    ((await project.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
+    ((await project.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
       (item) => item.conversationId === workerConversationId(receipt.workerId),
     ),
     true,
@@ -185,7 +185,7 @@ test("queued Worker activity is running when steered, runs, then settles to idle
   await waitFor(() => started, "queued Worker admitted");
   assert.deepEqual(await workerActivities(project, ticket.id), ["running"]);
   assert.equal(
-    ((await project.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).filter(
+    ((await project.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).filter(
       (item) => item.conversationId === workerConversationId(receipt.workerId),
     ).length,
     0,
@@ -450,7 +450,7 @@ test("mixed running, question-sleeping and queued Workers show derived running a
   );
   await waitFor(
     async () =>
-      ((await project.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
+      ((await project.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
         (item) => item.conversationId === workerConversationId(queued.workerId),
       ),
     "third Worker queued",

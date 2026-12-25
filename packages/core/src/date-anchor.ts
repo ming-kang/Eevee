@@ -1,3 +1,5 @@
+import { section } from "@earendil-works/pi-durable";
+
 const formatterCache = new Map<
   string,
   { readonly formatter: Intl.DateTimeFormat; readonly timeZone: string }
@@ -37,4 +39,11 @@ export function localCalendarDate(now: Date = new Date(), timeZone?: string) {
     weekday,
     timeZone: resolvedTimeZone,
   };
+}
+
+export function dateSection() {
+  return section("date", () => {
+    const { date, weekday, timeZone } = localCalendarDate();
+    return `[Date: ${date}${weekday ? ` ${weekday}` : ""}, ${timeZone}]`;
+  });
 }

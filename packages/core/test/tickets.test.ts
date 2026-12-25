@@ -6,11 +6,12 @@ import {
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
+  type SystemMessage,
 } from "@earendil-works/pi-ai";
 import { InboxDoc, SystemEntry } from "@earendil-works/pi-durable";
 import { type ProjectState, parseNoticeData, TicketId, ticketTodoProgress } from "@eevee/protocol";
 import { localCalendarDate } from "../src/date-anchor.ts";
-import { AgentInputQueueDoc, DATE_ANCHOR_ENTRY_KIND, NOTICE_ENTRY_KIND } from "../src/docs.ts";
+import { NOTICE_ENTRY_KIND, WorkerWakeQueueDoc } from "../src/docs.ts";
 import { admitNotice, workerReplyNotice } from "../src/notice.ts";
 import { withdrawRouterQuestion } from "../src/question-ops.ts";
 import { formatTicketBrief } from "../src/ticket-ops.ts";
@@ -64,7 +65,9 @@ test("Ticket pump admits FIFO up to its cap, batches replies, and keeps the proj
     assert.ok(
       context.messages.some(
         (item) =>
-          item.role === "user" && /^Today: \d{4}-\d{2}-\d{2} \([^)]+\)$/.test(messageText(item)),
+          item.role === "system" &&
+          typeof item.sections?.date === "string" &&
+          /\d{4}-\d{2}-\d{2}/.test(item.sections.date),
       ),
     );
     starts.push(id);
@@ -142,7 +145,7 @@ test("Ticket pump admits FIFO up to its cap, batches replies, and keeps the proj
     assert.match(allNoticeText, /Edited \(edit\/write\): a\.txt, z\.txt/);
     assert.match(allNoticeText, /Reply link: \[eevee:w-\d+\/m-\d+\]/);
     assert.deepEqual(
-      (await project.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT))?.items,
+      (await project.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items,
       [],
     );
   } finally {
@@ -154,16 +157,28 @@ test("Ticket pump admits FIFO up to its cap, batches replies, and keeps the proj
   }
 });
 
-test("Router anchors only the first user message of each local calendar day", async (t) => {
+test("date section updates only when local calendar day changes without user framing entries", async (t) => {
   const firstDay = new Date(2026, 11, 7, 12);
   const nextDay = new Date(2026, 11, 8, 12);
   t.mock.timers.enable({ apis: ["Date"], now: firstDay });
   const fixture = await openTestProject({
     prefix: "eevee-core-dates-",
-    config: { title: "Date anchors" },
-    responses: fauxResponses(() => fauxAssistantMessage("Acknowledged."), 5),
+    config: { title: "Date section" },
+    responses: fauxResponses(() => fauxAssistantMessage("Acknowledged."), 10),
   });
   const project = fixture.project;
+  const dateSections = async (id: typeof project.root.id) => {
+    const conv = await project.harness.conversation(id, BACKGROUND_CONTEXT);
+    assert.ok(conv);
+    return (await conversationEntries(conv))
+      .filter((entry) => SystemEntry.is(entry))
+      .flatMap((entry) => entry.model ?? [])
+      .filter(
+        (message): message is SystemMessage =>
+          message.role === "system" && message.sections?.date !== undefined,
+      )
+      .map((message) => message.sections?.date);
+  };
   try {
     for (const [message, now] of [
       ["first", firstDay],
@@ -175,39 +190,29 @@ test("Router anchors only the first user message of each local calendar day", as
       await project.root.waitForIdle(BACKGROUND_CONTEXT);
       await waitFor(() => isProjectQuiet(project), "Router reply");
     }
+    const dayOne = localCalendarDate(firstDay);
+    const dayTwo = localCalendarDate(nextDay);
+    const sections = await dateSections(project.root.id);
+    assert.equal(sections.length, 2);
+    assert.ok(sections[0]?.includes(dayOne.date));
+    assert.ok(sections[1]?.includes(dayTwo.date));
     const entries = await project.router.entries({ order: "ascending" }, 100);
-    const { timeZone } = localCalendarDate(firstDay);
-    const anchors = entries.items.filter((entry) => entry.kind === DATE_ANCHOR_ENTRY_KIND);
-    assert.deepEqual(
-      anchors.map((entry) => entry.data),
-      [
-        { date: "2026-12-07", weekday: "Mon", timeZone },
-        { date: "2026-12-08", weekday: "Tue", timeZone },
-      ],
-    );
+    assert.ok(!entries.items.some((entry) => entry.kind === "eevee.date-anchor"));
     const users = entries.items
       .flatMap((entry) => entry.model ?? [])
       .filter((message) => message.role === "user");
-    assert.deepEqual(users.map(messageText), [
-      `[Date: 2026-12-07 Mon, ${timeZone}]`,
-      "first",
-      "second",
-      `[Date: 2026-12-08 Tue, ${timeZone}]`,
-      "third",
-    ]);
+    assert.deepEqual(users.map(messageText), ["first", "second", "third"]);
+
     const ticket = await startTicket(project, { title: "Dates", prompt: "Check date entry" });
+    const workerConvId = workerConversationId(ticket.workerId);
     await waitFor(
-      async () =>
-        (
-          await project.tickets.entries(ticket.id, ticket.workerId, { order: "ascending" }, 20)
-        ).items.some((entry) => entry.kind === DATE_ANCHOR_ENTRY_KIND),
-      "Ticket date anchor entry",
+      async () => (await dateSections(workerConvId)).length === 1,
+      "Worker date section",
     );
-    assert.ok(
-      !entries.items
-        .filter((entry) => SystemEntry.is(entry))
-        .some((entry) => JSON.stringify(entry.model).includes("[Date:")),
-    );
+    const workerEntries = (
+      await project.tickets.entries(ticket.id, ticket.workerId, { order: "ascending" }, 50)
+    ).items;
+    assert.ok(!workerEntries.some((entry) => entry.kind === "eevee.date-anchor"));
     assert.equal(
       localCalendarDate(new Date("2026-12-06T16:05:00Z"), "Asia/Shanghai").date,
       "2026-12-07",

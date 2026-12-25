@@ -10,7 +10,7 @@ import {
 import { type ConversationId, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { TaskManager, TaskRecordDoc, TasksBoardDoc } from "@eevee/agent";
 import { BackgroundTaskId, TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
-import { AgentInputQueueDoc, WorkerRunDoc } from "../src/docs.ts";
+import { WorkerRunDoc, WorkerWakeQueueDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/project.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
@@ -280,7 +280,7 @@ test("stopTasks:true via user and router paths stops running and queued tasks, c
   assert.equal(routerForced.closed, true);
 
   assert.deepEqual(
-    (await p.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT))?.items.filter(
+    (await p.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items.filter(
       (item) =>
         item.conversationId === workerConversationId(a.workerId) ||
         item.conversationId === workerConversationId(bId),
@@ -565,15 +565,17 @@ test("interrupted notices wake an open creator in bounded turns but are dropped 
     undefined,
   );
   const closedQueue =
-    (await p.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT))?.items ?? [];
+    (await p.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? [];
   assert.equal(
     closedQueue.some((item) => item.conversationId === closedConvId),
     false,
   );
 
+  const openConversation = await p.harness.conversation(openConvId, BACKGROUND_CONTEXT);
+  assert.ok(openConversation);
   for (let i = 0; i < 3; i++) {
     await p.harness.commit(async (tx) => {
-      await deliverTaskCompletionInTx(tx, p.root, {
+      await deliverTaskCompletionInTx(tx, openConversation, {
         conversationId: openConvId,
         content: `Background task ${i + 10} interrupted`,
         data: { taskId: BackgroundTaskId.from(i + 10), command: "svc", status: "interrupted" },

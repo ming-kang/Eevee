@@ -8,6 +8,8 @@ import {
   type ConversationId,
   type EntryRecord,
   type Harness,
+  InboxDoc,
+  type InboxState,
   LiveDoc,
   type LiveState,
   ROOT_CONVERSATION_ID,
@@ -29,9 +31,7 @@ import {
   type WorkerId,
 } from "@eevee/protocol";
 import {
-  AgentInputQueueDoc,
   cloneRouterQuestion,
-  type PendingAgentInput,
   ProjectIndexDoc,
   type ProjectIndexState,
   RouterQuestionDoc,
@@ -43,11 +43,13 @@ import {
   type TicketIndexState,
   WorkerRunDoc,
   type WorkerRunState,
+  WorkerWakeQueueDoc,
 } from "./docs.ts";
 import { boardCounts, boardWindow, boundProjectView, loadProjectRows } from "./project-history.ts";
 import { listStoredTickets } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import {
+  inboxHasPendingInput,
   readRouterSummary,
   routerSummary,
   toTicket,
@@ -83,7 +85,8 @@ export class ProjectStateTracker {
   readonly #tickets = new Map<TicketId, StoredTicket>();
   readonly #workerRuns = new Map<ConversationId, WorkerRunState>();
   readonly #workerLive = new Map<ConversationId, LiveState>();
-  #pendingQueue: readonly PendingAgentInput[] = [];
+  readonly #inboxPending = new Set<ConversationId>();
+  #waking = new Set<ConversationId>();
   #workers = new Map<ConversationId, { ticketId: TicketId; worker: StoredWorker }>();
   readonly #activities = new Map<ConversationId, TicketWorkerActivity>();
   readonly #taskStatuses = new Map<string, BackgroundTaskStatus>();
@@ -95,7 +98,8 @@ export class ProjectStateTracker {
     stored: readonly StoredTicket[],
     runs: ReadonlyMap<ConversationId, WorkerRunState>,
     lives: ReadonlyMap<ConversationId, LiveState>,
-    queue: readonly PendingAgentInput[],
+    inboxes: ReadonlyMap<ConversationId, InboxState>,
+    waking: ReadonlySet<ConversationId>,
     options: TrackerOptions,
   ) {
     this.#window = rows.window;
@@ -104,7 +108,8 @@ export class ProjectStateTracker {
     for (const ticket of stored) this.#tickets.set(ticket.id, ticket);
     for (const [id, state] of runs) this.#workerRuns.set(id, state);
     for (const [id, live] of lives) this.#workerLive.set(id, live);
-    this.#pendingQueue = queue;
+    for (const [id, inbox] of inboxes) if (inboxHasPendingInput(inbox)) this.#inboxPending.add(id);
+    this.#waking = new Set(waking);
     this.#reindexWorkers();
     for (const id of this.#workers.keys()) this.#refreshActivity(id);
     this.#observation = harness.observeCommits({
@@ -122,17 +127,20 @@ export class ProjectStateTracker {
     ]);
     const runs = new Map<ConversationId, WorkerRunState>();
     const lives = new Map<ConversationId, LiveState>();
-    const queue = await harness.snapshot(AgentInputQueueDoc, context);
+    const inboxes = new Map<ConversationId, InboxState>();
+    const wakeQueue = await harness.snapshot(WorkerWakeQueueDoc, context);
     await Promise.all(
       stored.flatMap((ticket) =>
         ticket.workers.map(async (worker) => {
           const id = workerConversationId(worker.id);
-          const [state, live] = await Promise.all([
+          const [state, live, inbox] = await Promise.all([
             harness.snapshot(WorkerRunDoc, id, context),
             harness.snapshot(LiveDoc, id, context),
+            harness.snapshot(InboxDoc, id, context),
           ]);
           if (state) runs.set(id, state);
           if (live) lives.set(id, live);
+          if (inbox) inboxes.set(id, inbox);
         }),
       ),
     );
@@ -149,7 +157,8 @@ export class ProjectStateTracker {
       stored,
       runs,
       lives,
-      queue?.items ?? [],
+      inboxes,
+      new Set(wakeQueue?.items.map((item) => item.conversationId) ?? []),
       options,
     );
   }
@@ -212,7 +221,7 @@ export class ProjectStateTracker {
   }
 
   #hasPending(conversationId: ConversationId): boolean {
-    return this.#pendingQueue.some((item) => item.conversationId === conversationId);
+    return this.#inboxPending.has(conversationId) || this.#waking.has(conversationId);
   }
 
   #summarize(stored: StoredTicket) {
@@ -263,6 +272,9 @@ export class ProjectStateTracker {
         } else if (kind === LiveDoc.definition.kind && change.conversationId !== undefined) {
           this.#workerLive.delete(change.conversationId);
           touchedWorkers.add(change.conversationId);
+        } else if (kind === InboxDoc.definition.kind && change.conversationId !== undefined) {
+          this.#inboxPending.delete(change.conversationId);
+          touchedWorkers.add(change.conversationId);
         } else if (kind === TASK_RECORD_DOC_KIND) {
           this.#taskStatuses.delete(`${change.conversationId}/${key}`);
         }
@@ -300,11 +312,20 @@ export class ProjectStateTracker {
         const owner = this.#workers.get(change.conversationId);
         if (owner && this.#taskStatuses.get(task) !== status) touchedTickets.add(owner.ticketId);
         this.#taskStatuses.set(task, status);
-      } else if (kind === AgentInputQueueDoc.definition.kind) {
-        const previous = this.#pendingQueue;
-        this.#pendingQueue = (change.value as { items: PendingAgentInput[] }).items;
-        for (const item of [...previous, ...this.#pendingQueue])
-          touchedWorkers.add(item.conversationId);
+      } else if (kind === InboxDoc.definition.kind && change.conversationId !== undefined) {
+        const inbox = change.value as InboxState;
+        if (inboxHasPendingInput(inbox)) this.#inboxPending.add(change.conversationId);
+        else this.#inboxPending.delete(change.conversationId);
+        if (change.conversationId !== ROOT_CONVERSATION_ID)
+          touchedWorkers.add(change.conversationId);
+      } else if (kind === WorkerWakeQueueDoc.definition.kind) {
+        const next = new Set(
+          (change.value as { items: { conversationId: ConversationId }[] }).items.map(
+            (item) => item.conversationId,
+          ),
+        );
+        for (const id of [...this.#waking, ...next]) touchedWorkers.add(id);
+        this.#waking = next;
       } else if (kind === TicketIndexDoc.definition.kind) {
         const board = change.value as TicketIndexState;
         this.#window = boardWindow(board);

@@ -39,9 +39,9 @@ async function compactedPrompt(tx: Tx, conversationId: ConversationId, firstKept
     for (const entry of page.items) {
       if (entry.id === firstKept) continue;
       if (ResetEntry.is(entry)) return;
-      if (entry.head !== undefined || isFramingEntry(entry)) continue;
+      if (entry.head !== undefined || !UserEntry.is(entry)) continue;
       const messages = entry.model?.filter((message) => message.role === "user");
-      if (messages?.length) return UserEntry.is(entry) ? messages : undefined;
+      if (messages?.length) return messages;
     }
     cursor = page.next;
   } while (cursor !== undefined);

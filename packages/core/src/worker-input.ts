@@ -1,10 +1,10 @@
 import type { InputEntry, InputSubmissionDraft, Tx } from "@earendil-works/pi-durable";
 import { ASSIGNMENT_HEADING, ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
 import {
-  AgentInputQueueDoc,
-  type PendingAgentInput,
   RouterMessageEntry,
   type StoredTicket,
+  type WorkerWakeCandidate,
+  WorkerWakeQueueDoc,
 } from "./docs.ts";
 import { formatTicketBrief } from "./ticket-ops.ts";
 
@@ -44,8 +44,8 @@ export function routerMessageInput(text: string) {
   };
 }
 
-export async function enqueueAgentInputInTx(tx: Tx, item: PendingAgentInput): Promise<void> {
-  const doc = await tx.doc(AgentInputQueueDoc);
+export async function enqueueWorkerWakeInTx(tx: Tx, item: WorkerWakeCandidate): Promise<void> {
+  const doc = await tx.doc(WorkerWakeQueueDoc);
   if (!doc.items.some((existing) => existing.requestId === item.requestId)) {
     doc.items.push(item);
   }

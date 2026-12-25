@@ -1,5 +1,11 @@
 import type { Context } from "@earendil-works/chord/context";
-import { configure, type Harness, ROOT_CONVERSATION_ID, type Tx } from "@earendil-works/pi-durable";
+import {
+  configure,
+  type Harness,
+  LiveDoc,
+  ROOT_CONVERSATION_ID,
+  type Tx,
+} from "@earendil-works/pi-durable";
 import {
   isClosedTicket,
   type SendTicketResponse,
@@ -10,19 +16,19 @@ import {
   WorkerTargetSchema,
 } from "@eevee/protocol";
 import {
-  AgentInputQueueDoc,
   RouterDispatchEntry,
   type StoredTicket,
   type StoredWorker,
   TicketDispatchesDoc,
   WorkerBindingDoc,
   WorkerRunDoc,
+  WorkerWakeQueueDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { readStoredTicket, requireTicketInTx, touchTicket } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { readWorkerActivities, toTicket, workerActivitiesInTx } from "./views.ts";
-import { assignmentInputContent, routerMessageInput } from "./worker-input.ts";
+import { assignmentInputContent, routerMessageInput, steerInputDraft } from "./worker-input.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
 
 const REMEMBERED_DISPATCHES = 200;
@@ -102,6 +108,11 @@ export async function sendTicket(
     normalized.kind === "start"
       ? await launcher.planStart({ profile: normalized.profile ?? before.profile })
       : undefined;
+  const existingConversationId =
+    normalized.kind === "send" && existing ? workerConversationId(existing.id) : undefined;
+  const existingConversation = existingConversationId
+    ? await harness.conversation(existingConversationId, context)
+    : undefined;
   return harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, id);
     const dispatches = await tx.doc(TicketDispatchesDoc, id, null);
@@ -113,8 +124,9 @@ export async function sendTicket(
       };
     const now = Date.now();
     let worker: StoredWorker;
-    const queue = await tx.doc(AgentInputQueueDoc);
+    const queue = await tx.doc(WorkerWakeQueueDoc);
     const requestId = `eevee.worker-input:${taskId}`;
+    const hasQueued = queue.items.some((item) => item.requestId === requestId);
     if (normalized.kind === "start") {
       if (isClosedTicket(ticket))
         throw new ProjectError(
@@ -126,16 +138,14 @@ export async function sendTicket(
       worker = await startWorker(tx, ticket, normalized, plan, now);
       const conversationId = workerConversationId(worker.id);
       const initial = assignmentInputContent(ticket, content);
-      const item = {
-        kind: "input" as const,
-        conversationId,
-        requestId,
-        content: initial.content,
-        entry: initial.entry,
-        assignmentPrompt: content,
-      };
-      if (!queue.items.some((existingItem) => existingItem.requestId === requestId))
-        queue.items.push(item);
+      if (!hasQueued)
+        queue.items.push({
+          conversationId,
+          requestId,
+          content: initial.content,
+          entry: initial.entry,
+          assignmentPrompt: content,
+        });
     } else {
       const recipient = requireWorker(ticket, normalized.workerId);
       if (recipient.closedAt !== undefined)
@@ -145,25 +155,33 @@ export async function sendTicket(
         );
       worker = recipient;
       const conversationId = workerConversationId(worker.id);
-      const state = await tx.doc(WorkerRunDoc, conversationId);
-      if (state.question && !queue.items.some((item) => item.requestId === requestId)) {
-        queue.items.push({
-          kind: "answer",
-          conversationId,
-          questionTaskId: state.question.taskId,
-          requestId,
-          text: content,
-        });
+      const [state, live] = await Promise.all([
+        tx.doc(WorkerRunDoc, conversationId),
+        tx.doc(LiveDoc, conversationId),
+      ]);
+      if (state.question) {
+        if (!hasQueued)
+          queue.items.push({
+            conversationId,
+            requestId,
+            content,
+            answer: { taskId: state.question.taskId, text: content },
+          });
       } else {
         const message = routerMessageInput(content);
-        if (!queue.items.some((item) => item.requestId === requestId))
+        if (live.run !== undefined && existingConversation) {
+          await existingConversation.admit(
+            tx,
+            steerInputDraft({ content: message.content, entry: message.entry, requestId }),
+          );
+        } else if (!hasQueued) {
           queue.items.push({
-            kind: "input",
             conversationId,
             requestId,
             content: message.content,
             entry: message.entry,
           });
+        }
       }
     }
     touchTicket(ticket, now);

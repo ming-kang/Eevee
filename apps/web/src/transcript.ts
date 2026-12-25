@@ -179,7 +179,14 @@ type LoopState = {
   prefixUsed?: ReadonlySet<string>;
   turnStartedAt?: number;
   lastActivityAt?: number;
+  lastDate?: string;
 };
+
+function localDayLabel(at: number): string {
+  const d = new Date(at);
+  const part = (value: number) => String(value).padStart(2, "0");
+  return `${d.getFullYear()}-${part(d.getMonth() + 1)}-${part(d.getDate())}`;
+}
 
 function noticeSources(notice?: NoticeData): readonly TicketSource[] {
   if (notice?.type === "ticket_message") return [{ ticketId: notice.ticketId }];
@@ -213,9 +220,20 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
   let pendingNote: ThoughtStep | undefined;
   let turnStartedAt = state.turnStartedAt;
   let lastActivityAt = state.lastActivityAt;
+  let lastDate = state.lastDate;
   let workEndedAt: number | undefined;
   const used = new Set<string>();
-  const cursor = { msgIdx: 0, itemCount: 0, turnStartedAt, lastActivityAt };
+  const cursor = { msgIdx: 0, itemCount: 0, turnStartedAt, lastActivityAt, lastDate };
+
+  function pushDateDivider(timestamp: number | undefined) {
+    if (timestamp === undefined) return;
+    const date = localDayLabel(timestamp);
+    const changed = lastDate !== undefined && date !== lastDate;
+    lastDate = date;
+    if (!changed) return;
+    finishGroup(false);
+    items.push({ kind: "date", key: `date:${date}`, date });
+  }
   let openGroup: (typeof cursor & { addedIds: string[] }) | undefined;
 
   function appendStep(step: ToolStep, startedAt?: number, callId?: string) {
@@ -318,6 +336,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
     cursor.itemCount = items.length;
     cursor.turnStartedAt = turnStartedAt;
     cursor.lastActivityAt = lastActivityAt;
+    cursor.lastDate = lastDate;
 
     if (entry.replaced) {
       finishGroup(false);
@@ -336,21 +355,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
     }
     const text = extractContentText(message.content);
     const at = message.timestamp;
-    if (kind === "eevee.date-anchor") {
-      if (!first) continue;
-      finishGroup(false);
-      const { date, weekday } = asRecord(data);
-      const label = typeof date === "string" && date.trim() ? date.trim() : text.trim();
-      const shown = items.findLast((item) => item.kind === "date");
-      if (label && label !== shown?.date) {
-        items.push({
-          kind: "date",
-          key,
-          date: label,
-          ...(typeof weekday === "string" && weekday ? { weekday } : {}),
-        });
-      }
-    } else if (kind === GENUI_CHECK_ENTRY_KIND) {
+    if (kind === GENUI_CHECK_ENTRY_KIND) {
       if (!first || !text.trim()) continue;
       finishGroup(false);
       const { blocks } = asRecord(data);
@@ -446,6 +451,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
       }
     } else if (message.role === "user") {
       finishGroup(false);
+      if (first && kind === "pi.user") pushDateDivider(at);
       turnStartedAt = at;
       lastActivityAt = at;
       const images = messageImages(message.content);
@@ -616,6 +622,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
     used,
     endTurnStartedAt: turnStartedAt,
     endLastActivityAt: lastActivityAt,
+    endLastDate: lastDate,
   };
 }
 
@@ -630,6 +637,7 @@ export type SettledTranscript = {
   prefixUsed: ReadonlySet<string>;
   tailTurnStartedAt?: number;
   tailLastActivityAt?: number;
+  tailLastDate?: string;
   prefixUnpairedCallIds: Set<string>;
   prefixCodemodeIds: Set<string>;
   prefixUnpairedResultIds: Set<string>;
@@ -753,7 +761,7 @@ export function reduceSettledTranscript(
     }
   }
 
-  const { items, capturedOpenGroup, used, endTurnStartedAt, endLastActivityAt } =
+  const { items, capturedOpenGroup, used, endTurnStartedAt, endLastActivityAt, endLastDate } =
     reduceMessagesSlice(messages, { results, resultEntriesById, pairedResults });
   if (capturedOpenGroup) {
     for (const id of capturedOpenGroup.addedIds) used.delete(id);
@@ -797,6 +805,7 @@ export function reduceSettledTranscript(
     prefixUsed: used,
     tailTurnStartedAt: capturedOpenGroup ? capturedOpenGroup.turnStartedAt : endTurnStartedAt,
     tailLastActivityAt: capturedOpenGroup ? capturedOpenGroup.lastActivityAt : endLastActivityAt,
+    tailLastDate: capturedOpenGroup ? capturedOpenGroup.lastDate : endLastDate,
     prefixUnpairedCallIds,
     prefixCodemodeIds,
     prefixUnpairedResultIds,
@@ -845,6 +854,7 @@ export function splitLiveTranscript(
         prefixUsed: settled.prefixUsed,
         turnStartedAt: settled.tailTurnStartedAt,
         lastActivityAt: settled.tailLastActivityAt,
+        lastDate: settled.tailLastDate,
       }),
     },
     live,

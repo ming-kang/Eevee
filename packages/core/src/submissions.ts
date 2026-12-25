@@ -18,10 +18,7 @@ import {
   type RestoreRouterInputsResponse,
   type SendRouterMessageResponse,
 } from "@eevee/protocol";
-import { localCalendarDate } from "./date-anchor.ts";
 import {
-  DATE_ANCHOR_ENTRY_KIND,
-  ProjectIndexDoc,
   ROUTER_RETRY_ENTRY_KIND,
   type RouterSubmissionReceipt,
   RouterSubmissionsDoc,
@@ -54,26 +51,6 @@ export function replayRouterMessage(
   return { ok: true, requestId, submissionId, mode, deduplicated: true };
 }
 
-async function anchorRouterDate(harness: Harness, root: Conversation, context: Context) {
-  const { date, weekday, timeZone } = localCalendarDate();
-  if ((await harness.snapshot(ProjectIndexDoc, context))?.routerInputDate === date) return;
-  // Durable admits once per commit.
-  await harness.commit(async (tx) => {
-    const index = await tx.doc(ProjectIndexDoc);
-    if (index.routerInputDate === date) return;
-    const anchor = `[Date: ${date} ${weekday}, ${timeZone}]`;
-    await root.admit(tx, {
-      type: "write",
-      entry: {
-        kind: DATE_ANCHOR_ENTRY_KIND,
-        model: [{ role: "user", content: anchor, timestamp: Date.now() }],
-        data: { date, timeZone, ...(weekday === undefined ? {} : { weekday }) },
-      },
-    });
-    index.routerInputDate = date;
-  }, context);
-}
-
 export async function admitRouterMessage(
   harness: Harness,
   root: Conversation,
@@ -88,7 +65,6 @@ export async function admitRouterMessage(
   context: Context,
 ): Promise<SendRouterMessageResponse> {
   if (mode === "steer" && replaces === undefined) await yieldRouterNotice(harness, context);
-  await anchorRouterDate(harness, root, context);
   if (genui && replaces === undefined) await noteGenuiProblems(harness, root, context);
   const view = replaces === undefined ? undefined : await root.context(context);
   return harness.commit(async (tx): Promise<SendRouterMessageResponse> => {
