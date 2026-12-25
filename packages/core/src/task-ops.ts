@@ -274,7 +274,7 @@ export async function killConversationTasks(
   context: Context,
 ): Promise<number> {
   const tasks = await listConversationTasks(harness, conversationId, context);
-  const active = tasks.filter((task) => !task.detached && isTaskActiveStatus(task.status));
+  const active = tasks.filter((task) => isTaskActiveStatus(task.status));
   await Promise.all(
     active.map((task) =>
       killConversationTask(

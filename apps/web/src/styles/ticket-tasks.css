@@ -15,7 +15,6 @@
   .ticket-task-group .worker-task-open { margin-left: auto; }
   .ticket-task-group .worker-tasks-list { @apply max-h-none overflow-visible; }
   .worker-task-open { @apply size-6; }
-  .worker-task-service { @apply inline-flex shrink-0 rounded border border-line px-1 py-px text-[0.625rem] leading-4 font-medium text-muted; }
 
   .ticket-stop-dialog { @apply w-[min(32rem,calc(100vw-2rem))]; }
   .ticket-stop-dialog > .dialog-body { @apply pt-1; }

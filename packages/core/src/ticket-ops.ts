@@ -8,13 +8,18 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { lit } from "@earendil-works/pi-schema";
+import { pendingTasksInTx } from "@eevee/agent";
 import {
   type Actor,
+  type CloseTicketCascadeResponse,
+  type CloseWorkerResponse,
+  isClosedTicket,
   type Ticket,
   type TicketId,
   TicketId as TicketIdValue,
   type TicketTextEditRequest,
   ticketTitle,
+  type WorkerActiveTask,
   WorkerId,
 } from "@eevee/protocol";
 import {
@@ -156,6 +161,8 @@ export async function openTicket(
         tx,
         ticket.id,
         `User reopened Ticket ${ticketId}. This alone does not ask for new work.`,
+        Date.now(),
+        "passive",
       );
     return toTicket(ticket, await workerActivitiesInTx(tx, ticket));
   }, context);
@@ -177,6 +184,8 @@ export async function editTicket(
         tx,
         ticket.id,
         `User edited Ticket ${ticketId}. Read it before continuing. Workers get the new text with your next worker send; send to a running Worker if the change affects it.`,
+        Date.now(),
+        "passive",
       );
     return toTicket(ticket, await workerActivitiesInTx(tx, ticket));
   }, context);
@@ -199,6 +208,8 @@ export async function closeTicket(
           tx,
           ticket.id,
           `User closed Ticket ${ticketId}. Do not reopen it unless the user asks.`,
+          Date.now(),
+          "steer",
         );
     }
     return toTicket(ticket, await workerActivitiesInTx(tx, ticket));
@@ -210,15 +221,34 @@ export async function closeWorker(
   workerId: WorkerId,
   by: Actor,
   context: Context,
-  expectedTicketId?: TicketId,
-): Promise<Ticket> {
+  options?: { readonly expectedTicketId?: TicketId; readonly stopTasks?: boolean },
+): Promise<CloseWorkerResponse> {
+  const stopTasks = options?.stopTasks === true;
   return host.commit(async (tx) => {
     const owner = await workerInTx(tx, workerId);
-    if (!owner || (expectedTicketId !== undefined && owner.ticket.id !== expectedTicketId)) {
+    if (
+      !owner ||
+      (options?.expectedTicketId !== undefined && owner.ticket.id !== options.expectedTicketId)
+    ) {
       throw new ProjectError("ticket_not_found", `Unknown Worker ${workerId}.`);
     }
     const { ticket, worker } = owner;
-    const closed = await closeWorkerInTx(tx, worker, by, Date.now());
+    if (!stopTasks && worker.closedAt === undefined) {
+      const active = await pendingTasksInTx(tx, workerConversationId(worker.id));
+      if (active.length > 0) {
+        return {
+          closed: false,
+          reason: "background_tasks_active",
+          tasks: active.map((task) => ({
+            id: task.id,
+            status: task.status,
+            command: task.command,
+          })),
+          ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
+        } satisfies CloseWorkerResponse;
+      }
+    }
+    const closed = await closeWorkerInTx(tx, worker, by, Date.now(), { stopTasks });
     if (closed.closedNow) {
       await recordTicketRevision(tx, ticket, closed.events);
       if (by === "router") await withdrawTicketNoticesInTx(tx, ticket.id, { workerId });
@@ -227,9 +257,80 @@ export async function closeWorker(
           tx,
           ticket.id,
           `User closed Worker ${workerId} on ${ticket.id} from the Board. Do not restart or reopen it unless the user asks.`,
+          Date.now(),
+          "steer",
         );
     }
-    return toTicket(ticket, await workerActivitiesInTx(tx, ticket));
+    return {
+      closed: true,
+      ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
+    } satisfies CloseWorkerResponse;
+  }, context);
+}
+
+export async function closeTicketCascade(
+  host: TicketHost,
+  ticketId: TicketId,
+  by: Actor,
+  context: Context,
+  options?: { readonly stopTasks?: boolean },
+): Promise<CloseTicketCascadeResponse> {
+  const stopTasks = options?.stopTasks === true;
+  return host.commit(async (tx) => {
+    const ticket = await requireTicketInTx(tx, ticketId);
+    const open = ticket.workers.filter((worker) => worker.closedAt === undefined);
+    if (!stopTasks && !isClosedTicket(ticket)) {
+      const tasks: WorkerActiveTask[] = [];
+      for (const worker of open) {
+        const active = await pendingTasksInTx(tx, workerConversationId(worker.id));
+        for (const task of active) {
+          tasks.push({
+            id: task.id,
+            status: task.status,
+            command: task.command,
+            workerId: worker.id,
+          });
+        }
+      }
+      if (tasks.length > 0) {
+        return {
+          closed: false,
+          reason: "background_tasks_active",
+          tasks,
+          ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
+        } satisfies CloseTicketCascadeResponse;
+      }
+    }
+    if (isClosedTicket(ticket)) {
+      return {
+        closed: true,
+        ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
+      } satisfies CloseTicketCascadeResponse;
+    }
+    const now = Date.now();
+    const events: EventDraft[] = [];
+    for (const worker of open) {
+      const closed = await closeWorkerInTx(tx, worker, by, now, { stopTasks });
+      events.push(...closed.events);
+      if (by === "router") await withdrawTicketNoticesInTx(tx, ticket.id, { workerId: worker.id });
+    }
+    events.push(...(await closeTicketInTx(tx, ticket, by, now)));
+    if (events.length) {
+      await recordTicketRevision(tx, ticket, events);
+      await withdrawTicketMessagesInTx(tx, ticket.id, now, "all");
+      if (by === "user")
+        await enqueueTicketUpdateInTx(
+          tx,
+          ticket.id,
+          `User closed Ticket ${ticketId}. Do not reopen it unless the user asks.`,
+          now,
+          "steer",
+        );
+    }
+    return {
+      closed: true,
+      ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
+    } satisfies CloseTicketCascadeResponse;
   }, context);
 }
 
@@ -263,6 +364,8 @@ export async function deleteTicket(
       tx,
       ticket.id,
       `User deleted Ticket ${id}. Do not recreate it unless the user asks.`,
+      Date.now(),
+      "steer",
     );
     await retireTicket(tx, ticket);
     await tx.retireDoc(TicketDispatchesDoc, id);

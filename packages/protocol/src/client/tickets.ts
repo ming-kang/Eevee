@@ -3,6 +3,8 @@ import type { ListEntriesResponse } from "../schemas/conversation.ts";
 import { SearchTicketsResponseSchema, TicketEventsResponseSchema } from "../schemas/events.ts";
 import type { SearchTicketsQuery } from "../schemas/queries.ts";
 import {
+  CloseTicketCascadeResponseSchema,
+  CloseWorkerResponseSchema,
   DeleteTicketResponseSchema,
   TicketMentionsResponseSchema,
   TicketResponseSchema,
@@ -48,13 +50,24 @@ export function createTicketsClient(transport: HttpTransport) {
       projectId: ProjectId,
       ticketId: TicketId,
       workerId: WorkerId,
-      signal?: AbortSignal,
+      options?: { readonly stopTasks?: boolean; readonly signal?: AbortSignal },
     ) =>
       transport.post(
         `${workerPath(projectId, ticketId, workerId)}/close`,
-        TicketResponseSchema,
-        {},
-        signal,
+        CloseWorkerResponseSchema,
+        options?.stopTasks ? { stopTasks: true } : {},
+        options?.signal,
+      ),
+    closeTicketCascade: (
+      projectId: ProjectId,
+      ticketId: TicketId,
+      options?: { readonly stopTasks?: boolean; readonly signal?: AbortSignal },
+    ) =>
+      transport.post(
+        `${path(projectId, ticketId)}/close-cascade`,
+        CloseTicketCascadeResponseSchema,
+        options?.stopTasks ? { stopTasks: true } : {},
+        options?.signal,
       ),
     deleteTicket: (projectId: ProjectId, ticketId: TicketId, signal?: AbortSignal) =>
       transport.del(path(projectId, ticketId), DeleteTicketResponseSchema, signal),

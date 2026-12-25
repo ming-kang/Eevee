@@ -42,13 +42,15 @@ export async function closeWorkerInTx(
   worker: StoredWorker,
   by: Actor,
   at: number,
+  options?: { readonly stopTasks?: boolean },
 ): Promise<{ closedNow: boolean; events: EventDraft[] }> {
   if (worker.closedAt !== undefined) return { closedNow: false, events: [] };
   worker.closedAt = at;
   const conversationId = workerConversationId(worker.id);
   const state = await tx.doc(WorkerRunDoc, conversationId);
   const { run } = await tx.doc(LiveDoc, conversationId);
-  if (run !== undefined || state.runStartedAt !== undefined) state.stopping = true;
+  if (options?.stopTasks || run !== undefined || state.runStartedAt !== undefined)
+    state.stopping = true;
   delete state.queue;
   delete state.question;
   delete state.resumeTaskId;

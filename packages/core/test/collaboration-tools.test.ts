@@ -189,7 +189,7 @@ test("ProjectHandle.tickets user facade open, edit, closeWorker, close and delet
   assert.match(edited.content, /item two/);
   await assert.rejects(project.tickets.close(created.id), /Workers remain open/);
 
-  const closedWorker = await project.tickets.closeWorker(created.id, workerId);
+  const { ticket: closedWorker } = await project.tickets.closeWorker(created.id, workerId);
   const w = closedWorker.workers.find((worker) => worker.id === workerId);
   assert.ok(w && w.closedAt !== undefined);
   assert.equal(w.activity, "closed");

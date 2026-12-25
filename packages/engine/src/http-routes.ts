@@ -5,6 +5,7 @@ import {
   AnswerQuestionRequestSchema,
   API_PREFIX,
   BuiltinModelMatchRequestSchema,
+  CloseWorkerRequestSchema,
   CompactConversationRequestSchema,
   CreateDirectoryRequestSchema,
   CreateProjectRequestSchema,
@@ -711,11 +712,21 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       );
     }),
     route("POST", `${WORKER_PATH}/close`, async ({ req, res, params }) => {
-      await readOptionalJsonBody(req);
-      await sendTicket(res, params.projectId, ({ tickets }) =>
-        tickets.closeWorker(params.ticketId, params.workerId),
+      const input = await readOptionalBody(req, CloseWorkerRequestSchema, "CloseWorkerRequest");
+      await sendFrom(res, params.projectId, ({ tickets }) =>
+        tickets.closeWorker(params.ticketId, params.workerId, { stopTasks: input.stopTasks }),
       );
     }),
+    route(
+      "POST",
+      "/projects/:projectId/tickets/:ticketId/close-cascade",
+      async ({ req, res, params }) => {
+        const input = await readOptionalBody(req, CloseWorkerRequestSchema, "CloseWorkerRequest");
+        await sendFrom(res, params.projectId, ({ tickets }) =>
+          tickets.closeCascade(params.ticketId, { stopTasks: input.stopTasks }),
+        );
+      },
+    ),
     route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
       const id = await engine.withProject(params.projectId, ({ tickets }) =>
         tickets.delete(params.ticketId),

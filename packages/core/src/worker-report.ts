@@ -1,10 +1,8 @@
 import type { Tx } from "@earendil-works/pi-durable";
-import { pendingTasksInTx } from "@eevee/agent";
 import type { StoredTicket, StoredWorker, WorkerRunState } from "./docs.ts";
 import { nextRevision } from "./revision.ts";
 import { settleWorkerInTx, type WorkerEnd } from "./ticket-results.ts";
 import { recordTicketRevision } from "./ticket-store.ts";
-import { workerConversationId } from "./ticket-workers.ts";
 
 const MAX_EDITED_BYTES = 1024;
 const EDITED_PREFIX = "Edited (edit/write): ";
@@ -40,12 +38,9 @@ export async function finishWorkerRunInTx(
   worker: StoredWorker,
   state: WorkerRunState,
   end: RunEnd,
+  options?: { readonly releaseRun?: boolean },
 ): Promise<void> {
-  if (worker.closedAt !== undefined || state.runStartedAt === undefined) return;
-  const active =
-    worker.activeTasks > 0 ? await pendingTasksInTx(tx, workerConversationId(worker.id)) : [];
-  for (const task of active) task.detached = true;
-  const next = nextRevision(ticket);
+  if (worker.closedAt !== undefined) return;
   const settledEnd: WorkerEnd =
     end.outcome === "answered"
       ? end.truncated
@@ -63,6 +58,11 @@ export async function finishWorkerRunInTx(
             }
           : { outcome: "replied", text: end.text, entryId: end.entryId }
       : { outcome: "failed", failure: { ...end.failure } };
+  if (settledEnd.outcome === "replied" && state.reportedAnswerEntryId === settledEnd.entryId)
+    return;
+  state.runStartedAt ??= Date.now();
+  const next = nextRevision(ticket);
   const ended = await settleWorkerInTx(tx, ticket, worker, state, next.updatedAt, settledEnd);
+  if (options?.releaseRun) delete state.runStartedAt;
   await recordTicketRevision(tx, ticket, [ended], next);
 }

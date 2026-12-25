@@ -109,7 +109,8 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
     edit: (input: TicketTextEditRequest) => client.editTicket(projectId, ticketId, input),
     closeTicket: () => client.closeTicket(projectId, ticketId),
     openTicket: () => client.openTicket(projectId, ticketId),
-    closeWorker: (workerId: WorkerId) => client.closeWorker(projectId, ticketId, workerId),
+    closeWorker: (workerId: WorkerId, options?: { stopTasks?: boolean }) =>
+      client.closeWorker(projectId, ticketId, workerId, options),
     result: (workerId: WorkerId) => client.getWorkerResult(projectId, ticketId, workerId),
     summary: async () => (await client.getProjectState(projectId)).tickets[0],
   };
@@ -243,7 +244,7 @@ test("Markdown edits toggle Todos and update content without spec versions or re
   await p.checkProjection();
 });
 
-test("closing Workers leaves detached services running while open Workers block Ticket close", async (t) => {
+test("closing Workers requires task cleanup or stopTasks while open Workers block Ticket close", async (t) => {
   const p = await parallelTicket(t, 1);
   const a = await p.dispatch("launch service");
   const owner = { kind: "ticket", ticketId: p.ticketId, workerId: a.workerId } as const;
@@ -256,12 +257,19 @@ test("closing Workers leaves detached services running while open Workers block 
     async () =>
       (await p.ticket()).workers[0]?.reply?.summary === "Service ready." &&
       (await task()).status === "running",
-    "A replied and detached its persistent service",
+    "A replied with active background task",
   );
 
-  await p.closeWorker(a.workerId);
-  assert.equal((await p.ticket()).workers[0]?.activity, "closed");
+  const refused = await p.closeWorker(a.workerId);
+  assert.equal(refused.closed, false);
+  assert.equal(refused.reason, "background_tasks_active");
+  assert.equal((await p.ticket()).workers[0]?.activity, "idle");
   assert.equal((await task()).status, "running");
+
+  const forced = await p.closeWorker(a.workerId, { stopTasks: true });
+  assert.equal(forced.closed, true);
+  assert.equal((await p.ticket()).workers[0]?.activity, "closed");
+  await waitFor(async () => (await task()).status === "cancelled", "task cancelled by stopTasks");
 
   const b = await p.dispatch("B");
   await waitFor(() => p.entered.has("B"), "B active");
@@ -291,7 +299,7 @@ test("closing Workers leaves detached services running while open Workers block 
       ["closed", true],
     ],
   );
-  assert.equal((await task()).status, "running");
+  assert.equal((await task()).status, "cancelled");
   assert.equal((await p.result(a.workerId)).text, "Service ready.");
   await p.checkProjection();
 });

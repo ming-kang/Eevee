@@ -420,7 +420,7 @@ test("answerQuestion handles valid answers, 404, 400 count mismatch, duplicate d
   });
 });
 
-test("readTask supports head/tail/sinceBytes and killTask cancels a detached task without disturbing the Worker reply", async () => {
+test("readTask supports head/tail/sinceBytes and killTask cancels an active task without disturbing the Worker reply", async () => {
   await withTempDir(async (dir) => {
     const ws = join(dir, "ws");
     await mkdir(ws, { recursive: true });
@@ -516,7 +516,7 @@ test("readTask supports head/tail/sinceBytes and killTask cancels a detached tas
       const killed = await client.killTask(projectId, owner, taskId);
       assert.equal(killed.task.status, "cancelled");
       assert.equal(killed.task.cancelReason, "user");
-      assert.equal(killed.task.detached, true);
+      assert.equal("detached" in killed.task, false);
       await assert.rejects(
         client.killTask(projectId, owner, taskId),
         (err: unknown) =>

@@ -82,7 +82,7 @@ export async function pendingTasksInTx(tx: Tx, conversationId: ConversationId) {
   const tasks = await Promise.all(
     order.map((id) => tx.doc(TaskRecordDoc, conversationId, id, null)),
   );
-  return tasks.filter((task) => !task.detached && isTaskActiveStatus(task.status));
+  return tasks.filter((task) => isTaskActiveStatus(task.status));
 }
 
 export async function listConversationTasks(

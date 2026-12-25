@@ -18,7 +18,7 @@ import {
   type WorkerReplyNoticeData,
 } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND } from "./docs.ts";
-import { RouterOutboxDoc } from "./router-outbox.ts";
+import { isMergeableTicketUpdateBody, RouterOutboxDoc } from "./router-outbox.ts";
 import { formatEditedPaths } from "./worker-report.ts";
 
 type WorkerSource = Pick<WorkerReplyNoticeData, "ticketId" | "workerId">;
@@ -59,6 +59,37 @@ export function ticketUpdateNotice(ticketId: TicketId, body: string) {
     data: { type: "ticket_update" as const, ticketId, body },
     content: `[Ticket update: ${ticketId}]\n\n${body}`,
   };
+}
+
+function ticketUpdateWriteEntry(ticketId: TicketId, body: string, at: number) {
+  const notice = ticketUpdateNotice(ticketId, body);
+  return {
+    kind: NOTICE_ENTRY_KIND,
+    data: notice.data as unknown as JsonObject,
+    model: [{ role: "user" as const, content: notice.content, timestamp: at }],
+  };
+}
+
+async function mergeLastQueuedTicketUpdate(
+  tx: Tx,
+  conversationId: ConversationHandle["id"],
+  ticketId: TicketId,
+  body: string,
+  at: number,
+): Promise<boolean> {
+  if (!isMergeableTicketUpdateBody(body)) return false;
+  const inbox = await tx.doc(InboxDoc, conversationId);
+  const item = inbox.items.at(-1);
+  if (item?.mode !== "write" || item.entry.kind !== NOTICE_ENTRY_KIND) return false;
+  const notice = parseNoticeData(item.entry.data);
+  if (
+    notice?.type !== "ticket_update" ||
+    notice.ticketId !== ticketId ||
+    !isMergeableTicketUpdateBody(notice.body)
+  )
+    return false;
+  item.entry = ticketUpdateWriteEntry(ticketId, body, at) as unknown as JsonObject;
+  return true;
 }
 
 async function editQueuedNotices(
@@ -148,6 +179,44 @@ export async function yieldRouterNotice(harness: Harness, context: Context): Pro
   if (target !== undefined && (await harness.abortTask(target, context)) === "marked") {
     await harness.waitForTask(target, context);
   }
+}
+
+export async function admitTicketUpdate(
+  tx: Tx,
+  conversation: ConversationHandle,
+  input: {
+    readonly ticketId: TicketId;
+    readonly body: string;
+    readonly write: boolean;
+    readonly requestId: string;
+    readonly at: number;
+  },
+): Promise<boolean> {
+  if (input.write) {
+    const inbox = await tx.doc(InboxDoc, conversation.id);
+    if (inbox.items.some((item) => item.mode !== "write")) return false;
+    const merged = await mergeLastQueuedTicketUpdate(
+      tx,
+      conversation.id,
+      input.ticketId,
+      input.body,
+      input.at,
+    );
+    if (!merged)
+      await conversation.admit(tx, {
+        type: "write",
+        requestId: input.requestId,
+        entry: ticketUpdateWriteEntry(input.ticketId, input.body, input.at),
+      });
+    return true;
+  }
+  const notice = ticketUpdateNotice(input.ticketId, input.body);
+  await admitNotice(tx, conversation, {
+    content: notice.content,
+    data: notice.data,
+    requestId: input.requestId,
+  });
+  return true;
 }
 
 export async function admitNotice(

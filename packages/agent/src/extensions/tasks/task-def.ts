@@ -309,26 +309,36 @@ async function commitTerminalState(
   let evicted: EvictedTask[] = [];
   await runtime.commit(async (tx) => {
     const doc = await endTaskInTx(tx, manager, conversationId, taskId, completion, runtime.now());
-    if (doc !== undefined && !doc.detached && conv !== undefined) {
+    if (doc !== undefined && conv !== undefined) {
       const interrupted = outcome.status === "interrupted";
-      await conv.admit(tx, {
-        type: "input",
-        content: buildCompletionNotice(doc, completion.tail ?? "", logBytes),
-        whenBusy: conversationId === ROOT_CONVERSATION_ID ? "followUp" : "steer",
-        onAbort: "keep",
+      const data = {
+        taskId,
+        command: doc.command,
+        ...outcome,
+        ...(interrupted && doc.pid !== undefined ? { pid: doc.pid } : {}),
+        ...(interrupted && doc.logPath !== undefined ? { logPath: doc.logPath } : {}),
+        ...(logBytes === undefined ? {} : { logBytes }),
+      } satisfies TaskNotification;
+      const content = buildCompletionNotice(doc, completion.tail ?? "", logBytes);
+      const delivered = await manager.notifyCompletion(tx, conv, {
+        conversationId,
+        content,
+        data,
         requestId: `eevee.task.done:${taskId}`,
-        entry: {
-          kind: TASK_NOTIFICATION_ENTRY_KIND,
-          data: {
-            taskId,
-            command: doc.command,
-            ...outcome,
-            ...(interrupted && doc.pid !== undefined ? { pid: doc.pid } : {}),
-            ...(interrupted && doc.logPath !== undefined ? { logPath: doc.logPath } : {}),
-            ...(logBytes === undefined ? {} : { logBytes }),
-          } satisfies TaskNotification,
-        },
       });
+      if (!delivered) {
+        await conv.admit(tx, {
+          type: "input",
+          content,
+          whenBusy: conversationId === ROOT_CONVERSATION_ID ? "followUp" : "steer",
+          onAbort: "keep",
+          requestId: `eevee.task.done:${taskId}`,
+          entry: {
+            kind: TASK_NOTIFICATION_ENTRY_KIND,
+            data,
+          },
+        });
+      }
     }
     evicted = await evictFinishedTasks(tx, conversationId, manager.maxFinishedPerConversation);
     if (evicted.length === 0) return terminal;

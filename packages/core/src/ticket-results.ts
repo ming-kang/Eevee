@@ -45,8 +45,10 @@ export async function settleWorkerInTx(
   if (end.outcome === "replied") {
     const summary = summarizeReply(end.text);
     worker.reply = { entryId: end.entryId, ...(summary ? { summary } : {}) };
+    state.reportedAnswerEntryId = end.entryId as EntryId;
     delete worker.failure;
   } else {
+    delete state.reportedAnswerEntryId;
     worker.failure = { ...end.failure };
     if (state.runStartedAt !== undefined || state.editedPaths === undefined) {
       const conversationId = workerConversationId(worker.id);
@@ -71,9 +73,14 @@ export async function settleWorkerInTx(
     at,
     end.outcome === "failed",
   );
-  delete state.queue;
+  if (end.outcome === "replied") {
+    delete state.queue;
+  } else if (state.queue !== undefined) {
+    const explicit = state.queue.inputs.filter((item) => item.explicit === true);
+    if (explicit.length > 0) state.queue = { ...state.queue, inputs: explicit };
+    else delete state.queue;
+  }
   delete state.question;
-  delete state.runStartedAt;
   delete state.resumeTaskId;
   return {
     type: "run.ended",

@@ -9,8 +9,11 @@ import {
   opt,
   type Static,
   str,
+  union,
 } from "@earendil-works/pi-schema";
 import {
+  BackgroundTaskId,
+  BackgroundTaskStatusSchema,
   ModelChoiceSchema,
   RunFailureSummarySchema,
   TicketId,
@@ -138,5 +141,33 @@ export type SendTicketResponse = Static<typeof SendTicketResponseSchema>;
 
 export const TicketResponseSchema = obj({ ticket: TicketSchema });
 export type TicketResponse = Static<typeof TicketResponseSchema>;
+
+export const WorkerActiveTaskSchema = obj({
+  id: BackgroundTaskId.schema,
+  status: BackgroundTaskStatusSchema,
+  command: str(),
+  workerId: opt(WorkerId.schema),
+});
+export type WorkerActiveTask = Static<typeof WorkerActiveTaskSchema>;
+
+export const CloseWorkerRequestSchema = obj({ stopTasks: opt(bool()) });
+export type CloseWorkerRequest = Static<typeof CloseWorkerRequestSchema>;
+
+const ClosedTicketResultSchema = obj({ closed: lit(true), ticket: TicketSchema });
+const RefusedTasksResultSchema = obj({
+  closed: lit(false),
+  reason: oneOf(["background_tasks_active"]),
+  tasks: arr(WorkerActiveTaskSchema),
+  ticket: TicketSchema,
+});
+
+export const CloseWorkerResponseSchema = union([
+  ClosedTicketResultSchema,
+  RefusedTasksResultSchema,
+]);
+export type CloseWorkerResponse = Static<typeof CloseWorkerResponseSchema>;
+
+export const CloseTicketCascadeResponseSchema = CloseWorkerResponseSchema;
+export type CloseTicketCascadeResponse = CloseWorkerResponse;
 export const DeleteTicketResponseSchema = obj({ ok: lit(true), id: TicketId.schema });
 export type DeleteTicketResponse = Static<typeof DeleteTicketResponseSchema>;

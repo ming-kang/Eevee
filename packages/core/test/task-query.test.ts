@@ -104,8 +104,8 @@ const history = Array.from({ length: 100 }, (_, i) => ({
   closedAt: 5,
 }));
 
-test("active project queries read only the Router and Workers with live tasks, including services after delivery", async () => {
-  const service = task(20, { detached: true });
+test("active project queries read only the Router and Workers with live tasks", async () => {
+  const service = task(20);
   const { reader, reads } = source(
     [ticket(a, history.slice(0, 50)), ticket(b, [worker(10, 1), ...history.slice(50)])],
     { 10: [service] },
@@ -125,7 +125,7 @@ test("scope precedes sorting and limiting, and unfiltered history includes inact
     {
       1: [task(15)],
       11: [task(30)],
-      12: [task(5, { detached: true })],
+      12: [task(5)],
       13: [task(10, { status: "completed", endedAt: 40 })],
       21: [task(20)],
     },

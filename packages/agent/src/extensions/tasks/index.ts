@@ -68,7 +68,12 @@ export {
   TaskLogUnavailableError,
   utf8TailBytes,
 } from "./output.ts";
-export { TaskManager, type TaskTransitionHook } from "./runner.ts";
+export {
+  type TaskCompletionHook,
+  type TaskCompletionNotice,
+  TaskManager,
+  type TaskTransitionHook,
+} from "./runner.ts";
 export { DEFAULT_BACKGROUND_AFTER_MS } from "./shell-wrap.ts";
 export { observeConversationTask, type TaskStream, taskStatusPhase } from "./stream.ts";
 export { createBackgroundShellTask } from "./task-def.ts";

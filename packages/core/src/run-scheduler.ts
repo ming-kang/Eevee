@@ -89,6 +89,11 @@ export class RunScheduler extends DocumentPass {
     let available = this.#maxActiveWorkers();
     for (const candidate of candidates) {
       const { run, state } = candidate;
+      if (state?.runStartedAt !== undefined) {
+        if (state.question === undefined) available--;
+        active.push(this.#advanceActive(run));
+        continue;
+      }
       if (state?.queue) {
         queued.push({
           run,
@@ -97,13 +102,8 @@ export class RunScheduler extends DocumentPass {
         });
         continue;
       }
-      const activeRun =
-        state?.runStartedAt !== undefined ||
-        state?.question !== undefined ||
-        state?.resumeTaskId !== undefined;
-      if (!activeRun) continue;
-      if (state?.question === undefined) available--;
-      active.push(this.#advanceActive(run));
+      if (state?.question !== undefined || state?.resumeTaskId !== undefined)
+        active.push(this.#advanceActive(run));
     }
     await Promise.all(active);
     let position = 0;
@@ -164,6 +164,34 @@ export class RunScheduler extends DocumentPass {
     const { harness, context } = this;
     const conversation = await harness.conversation(run.conversationId, context);
     if (!conversation) return;
+    const live = await harness.snapshot(LiveDoc, conversation.id, context);
+    if (live?.runFailure !== undefined && live.run === undefined) {
+      await harness.commit(async (tx) => {
+        const owner = await scheduledWorker(tx, run, false);
+        if (!owner) return;
+        const { ticket, worker } = owner;
+        const state = await tx.doc(WorkerRunDoc, conversation.id);
+        const currentLive = await tx.doc(LiveDoc, conversation.id);
+        const failure = currentLive.runFailure;
+        if (currentLive.run || !failure || state.runStartedAt === undefined) return;
+        await finishWorkerRunInTx(
+          tx,
+          ticket,
+          worker,
+          state,
+          {
+            outcome: "failed",
+            failure: {
+              reason: failure.reason,
+              ...(failure.detail === undefined ? {} : { detail: failure.detail }),
+            },
+          },
+          { releaseRun: true },
+        );
+        delete currentLive.runFailure;
+      }, context);
+      return;
+    }
     const snapshot = await harness.snapshot(WorkerRunDoc, run.conversationId, context);
     if (snapshot?.resumeTaskId !== undefined) {
       await harness.commit(async (tx) => {
@@ -175,23 +203,27 @@ export class RunScheduler extends DocumentPass {
       }, context);
       return;
     }
-    const live = await harness.snapshot(LiveDoc, conversation.id, context);
-    if (live?.run || !live?.runFailure) return;
+    if (live?.run !== undefined) return;
+    if (snapshot?.queue !== undefined) {
+      await this.#admitQueued(run);
+      return;
+    }
     await harness.commit(async (tx) => {
       const owner = await scheduledWorker(tx, run, false);
       if (!owner) return;
-      const { ticket, worker } = owner;
       const state = await tx.doc(WorkerRunDoc, conversation.id);
       const currentLive = await tx.doc(LiveDoc, conversation.id);
-      const failure = currentLive.runFailure;
-      if (currentLive.run || !failure || state.runStartedAt === undefined) return;
-      await finishWorkerRunInTx(tx, ticket, worker, state, {
-        outcome: "failed",
-        failure: {
-          reason: failure.reason,
-          ...(failure.detail === undefined ? {} : { detail: failure.detail }),
-        },
-      });
+      if (
+        state.runStartedAt === undefined ||
+        state.queue !== undefined ||
+        state.question !== undefined ||
+        state.resumeTaskId !== undefined
+      )
+        return;
+      if (currentLive.run !== undefined || currentLive.runFailure !== undefined) return;
+      delete state.runStartedAt;
+      delete state.reportedAnswerEntryId;
+      await recordTicketRevision(tx, owner.ticket, []);
     }, context);
   }
 
@@ -203,7 +235,8 @@ export class RunScheduler extends DocumentPass {
       if (!(await scheduledWorker(tx, run, false))) return;
       const state = await tx.doc(WorkerRunDoc, conversation.id);
       if (!state.queue || state.today !== undefined) return;
-      if ((await tx.doc(LiveDoc, conversation.id)).run) return;
+      const live = await tx.doc(LiveDoc, conversation.id);
+      if (live.run || live.runFailure) return;
       const { date, weekday, timeZone } = localCalendarDate();
       await conversation.admit(tx, {
         type: "write",
@@ -221,7 +254,8 @@ export class RunScheduler extends DocumentPass {
       const { ticket, worker } = owner;
       const state = await tx.doc(WorkerRunDoc, conversation.id);
       if (!state.queue) return false;
-      if ((await tx.doc(LiveDoc, conversation.id)).run) return false;
+      const currentLive = await tx.doc(LiveDoc, conversation.id);
+      if (currentLive.run || currentLive.runFailure) return false;
       const initial = state.assignmentEntryId === undefined;
       const promptContext = initial
         ? formatTicketBrief(ticket)

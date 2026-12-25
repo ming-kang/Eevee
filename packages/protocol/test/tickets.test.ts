@@ -7,6 +7,8 @@ import {
   ASSIGNMENT_HEADING,
   annotationBlock,
   applyProjectChange,
+  BackgroundTaskId,
+  CloseWorkerResponseSchema,
   firstHttpUrl,
   isAnnotation,
   isClosedTicket,
@@ -41,6 +43,7 @@ import {
   ticketSearchText,
   ticketTitle,
   ticketTodoProgress,
+  validateWithSchema,
   WorkerId,
   WorkerResultSchema,
   WorkerTargetSchema,
@@ -476,6 +479,11 @@ test("ticket HTTP client uses pinned routes and bodies without legacy methods", 
       if (urlQueryOnly(String(input)))
         return Response.json({ tickets: [], matches: [], more: false });
       const isCloseRoute = String(input).endsWith("/close");
+      if (
+        (isCloseRoute && String(input).includes("/workers/")) ||
+        String(input).endsWith("/close-cascade")
+      )
+        return Response.json({ closed: true, ticket: closedTicket });
       return Response.json({ ticket: isCloseRoute ? closedTicket : ticket() });
     },
   });
@@ -536,11 +544,22 @@ test("ticket HTTP client uses pinned routes and bodies without legacy methods", 
     signal,
   });
 
-  await client.closeWorker(projectId, ticketId, WorkerId.from(3), signal);
+  await client.closeWorker(projectId, ticketId, WorkerId.from(3), { signal });
   assert.deepEqual(calls.at(-1), {
     method: "POST",
     url: `${base}/workers/w-3/close`,
     body: "{}",
+    contentType: "application/json",
+    signal,
+  });
+  await client.closeWorker(projectId, ticketId, WorkerId.from(3), { stopTasks: true });
+  assert.equal(calls.at(-1)?.body, JSON.stringify({ stopTasks: true }));
+
+  await client.closeTicketCascade(projectId, ticketId, { stopTasks: true, signal });
+  assert.deepEqual(calls.at(-1), {
+    method: "POST",
+    url: `${base}/close-cascade`,
+    body: JSON.stringify({ stopTasks: true }),
     contentType: "application/json",
     signal,
   });
@@ -569,4 +588,36 @@ test("only explicit HTTP addresses become links, without the Markdown around the
   assert.equal(firstHttpUrl("[Preview](https://example.com/demo)."), "https://example.com/demo");
   assert.equal(firstHttpUrl("See <http://localhost:3000>."), "http://localhost:3000/");
   assert.equal(firstHttpUrl("https://example.com/ready，然后继续"), "https://example.com/ready");
+});
+
+test("CloseWorkerResponseSchema is a closed discriminated union and rejects closed:false without reason", () => {
+  const ticket = {
+    id: TicketId.from(1),
+    content: "# T",
+    workers: [],
+    activeTasks: 0,
+    failedTasks: 0,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  assert.equal(validateWithSchema(CloseWorkerResponseSchema, { closed: true, ticket }).ok, true);
+  assert.equal(
+    validateWithSchema(CloseWorkerResponseSchema, {
+      closed: false,
+      reason: "background_tasks_active",
+      tasks: [{ id: BackgroundTaskId.from(1), status: "running", command: "echo hi" }],
+      ticket,
+    }).ok,
+    true,
+  );
+  assert.equal(validateWithSchema(CloseWorkerResponseSchema, { closed: false, ticket }).ok, false);
+  assert.equal(
+    validateWithSchema(CloseWorkerResponseSchema, {
+      closed: false,
+      reason: "other",
+      tasks: [],
+      ticket,
+    }).ok,
+    false,
+  );
 });

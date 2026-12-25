@@ -479,7 +479,7 @@ test("closing a queued Worker shows closed in snapshot and subscribed patches wh
     "Work.",
   );
   assert.deepEqual(await workerActivities(project, ticket.id), ["running"]);
-  const closed = await project.tickets.closeWorker(ticket.id, receipt.workerId);
+  const { ticket: closed } = await project.tickets.closeWorker(ticket.id, receipt.workerId);
   assert.ok(closed.workers[0]?.closedAt !== undefined);
   assert.equal(closed.closedAt, undefined);
   assert.deepEqual(await workerActivities(project, ticket.id), ["closed"]);

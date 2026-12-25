@@ -21,7 +21,6 @@ import {
   WorkerTargetSchema,
 } from "@eevee/protocol";
 import {
-  ProjectIndexDoc,
   RouterDispatchEntry,
   type StoredTicket,
   type StoredWorker,
@@ -36,7 +35,7 @@ import { formatTicketBrief } from "./ticket-ops.ts";
 import { readStoredTicket, recordTicketRevision, requireTicketInTx } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { readWorkerActivities, toTicket, workerActivitiesInTx } from "./views.ts";
-import { workerInput } from "./worker-input.ts";
+import { enqueueWorkerInput, workerInput } from "./worker-input.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
 
 const REMEMBERED_DISPATCHES = 200;
@@ -79,20 +78,6 @@ async function startWorker(
   return worker;
 }
 
-async function enqueueTicketInput(
-  tx: Tx,
-  state: { queue?: { seq: number; inputs: string[]; noticed?: true } },
-  input: string,
-) {
-  if (state.queue) {
-    state.queue.inputs.push(input);
-    return;
-  }
-  const index = await tx.doc(ProjectIndexDoc);
-  index.nextTicketQueueSeq = (index.nextTicketQueueSeq ?? 0) + 1;
-  state.queue = { seq: index.nextTicketQueueSeq, inputs: [input] };
-}
-
 async function deliver(
   tx: Tx,
   ticket: StoredTicket,
@@ -121,7 +106,7 @@ async function deliver(
     return;
   }
   delete state.question;
-  await enqueueTicketInput(tx, state, input);
+  await enqueueWorkerInput(tx, state, { text: input, explicit: true });
 }
 
 export async function sendTicket(
@@ -193,7 +178,7 @@ export async function sendTicket(
       worker = await startWorker(tx, ticket, normalized, plan, now);
       events.push({ type: "run.assigned", worker, data: { title: worker.title } });
       const state = await tx.doc(WorkerRunDoc, workerConversationId(worker.id));
-      await enqueueTicketInput(tx, state, content);
+      await enqueueWorkerInput(tx, state, { text: content });
     } else {
       const recipient = requireWorker(ticket, normalized.workerId);
       if (recipient.closedAt !== undefined)

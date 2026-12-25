@@ -235,7 +235,6 @@ export function RunTasks({
               <span className="status" data-status={task.status}>
                 {t(TASK_STATUS_LABELS[task.status])}
               </span>
-              {task.detached && <span className="worker-task-service">{t("Service")}</span>}
               {!!task.exitCode && !isActiveTask(task) && (
                 <span className="tabular-nums text-muted worker-task-exit">
                   {t("Exit code {code}", { code: task.exitCode })}

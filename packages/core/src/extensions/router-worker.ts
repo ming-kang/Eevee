@@ -1,8 +1,10 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-durable";
-import { bool, int, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
+import { arr, bool, int, lit, obj, oneOf, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
+  BackgroundTaskId,
+  BackgroundTaskStatusSchema,
   TicketId,
   TicketWorkerActivitySchema,
   validateWithSchema,
@@ -53,6 +55,12 @@ const workerParameters = obj({
         "send: guidance, an answer to its question, or follow-up for an idle or failed open Worker.",
     }),
   ),
+  stopTasks: opt(
+    bool({
+      description:
+        "close: atomically close the Worker at once (closedAt is set in the same commit) and schedule durable background teardown to abort the run and cancel all running and queued tasks without completion notices. Omit for graceful close.",
+    }),
+  ),
   turns: opt(
     int({
       minimum: 1,
@@ -77,7 +85,7 @@ const workerInput = union([
     profile: opt(str({ minLength: 1 })),
   }),
   obj({ action: lit("send"), workerId: WorkerId.schema, message: str({ minLength: 1 }) }),
-  obj({ action: lit("close"), workerId: WorkerId.schema }),
+  obj({ action: lit("close"), workerId: WorkerId.schema, stopTasks: opt(bool()) }),
   obj({ action: lit("read"), workerId: WorkerId.schema }),
   obj({
     action: lit("trace"),
@@ -93,6 +101,18 @@ const workerResult = obj({
   activity: opt(TicketWorkerActivitySchema),
   summary: opt(str()),
   reply: opt(str()),
+  closed: opt(bool()),
+  reason: opt(oneOf(["background_tasks_active"])),
+  tasks: opt(
+    arr(
+      obj({
+        id: BackgroundTaskId.schema,
+        status: BackgroundTaskStatusSchema,
+        command: str(),
+        workerId: opt(WorkerId.schema),
+      }),
+    ),
+  ),
   trace: opt(
     obj({
       totalTurns: int(),
@@ -108,8 +128,9 @@ function describeWorkerParameterError(args: Record<string, unknown>): string {
     case "start":
       return "start requires ticketId, title, and prompt (optional profile) without workerId, message, turns, or offset.";
     case "read":
+      return "read requires only workerId.";
     case "close":
-      return `${args.action} requires only workerId.`;
+      return "close requires workerId with optional stopTasks (boolean) and no other fields.";
     case "trace":
       return `trace requires workerId with optional turns (1-${MAX_TRACE_TURNS}) and offset (>= 0).`;
     case "send":
@@ -125,7 +146,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
       name: "worker",
       replay: "safe",
       description:
-        "Manage Workers on a Ticket. start assigns a new Worker on an open Ticket. send steers a running Worker, answers its question, or resumes an idle/failed open Worker in the same conversation. Workers stay open after replying or failing until closed. close permanently closes a Worker (it never reopens). read shows activity, failure, and full latest reply text with its eevee:w-N/m-M link, even when closed. trace shows recent turns without waking it.",
+        "Manage Workers on a Ticket. start assigns a new Worker on an open Ticket. send steers a running Worker, answers its question, or resumes an idle/failed open Worker in the same conversation. Workers stay open after replying or failing until closed. Background tasks belong to their creator conversation: Worker replies never detach them, and results return to the creator (to Router for Router tasks). close { workerId } permanently closes a Worker only when it has no active background tasks; otherwise it keeps the Worker open and returns closed: false with reason background_tasks_active and task details. close { workerId, stopTasks: true } closes the Worker atomically at once and schedules durable background teardown to abort the run and cancel all running and queued tasks without completion notices (cleanup may still be finishing after close returns). read shows activity, failure, and full latest reply text with its eevee:w-N/m-M link, even when closed. trace shows recent turns without waking it.",
       parameters: workerParameters,
       structuredOutputSchema: workerResult,
       execute: async (args, api, context) => {
@@ -191,10 +212,31 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
             });
           }
           if (input.action === "close") {
-            const ticket = await deps.closeWorker(input.workerId, "router", context);
+            const result = await deps.closeWorker(input.workerId, "router", context, {
+              ...(input.stopTasks === undefined ? {} : { stopTasks: input.stopTasks }),
+            });
+            const ticket = result.ticket;
+            if (!result.closed) {
+              const tasks = result.tasks ?? [];
+              const lines = [
+                `closed: false`,
+                `reason: background_tasks_active`,
+                `Worker ${input.workerId} on ${ticket.id} stays open with ${tasks.length} active background task(s):`,
+                ...tasks.map((task) => `- ${task.id} [${task.status}] ${task.command}`),
+                "Use worker send to ask the Worker to stop unnecessary tasks, wait for important tasks to finish, or explain why they must keep running. After it replies, retry worker close. To cancel all tasks without completion notices and close immediately, call worker close with stopTasks: true.",
+              ];
+              return toolResult(lines.join("\n"), {
+                workerId: input.workerId,
+                ticketId: ticket.id,
+                closed: false,
+                reason: "background_tasks_active",
+                tasks,
+              });
+            }
             return toolResult(`Closed Worker ${input.workerId} on ${ticket.id}.`, {
               workerId: input.workerId,
               ticketId: ticket.id,
+              closed: true,
             });
           }
           const owner = await workerForId(api, input.workerId, context);

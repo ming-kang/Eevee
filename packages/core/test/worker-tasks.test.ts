@@ -209,8 +209,7 @@ test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, 
 
     assert.equal((await p.backgroundTasks.list(ownerB, { status: "active" })).length, 1);
     await routerCloseWorker(p, a.workerId);
-    await routerCloseWorker(p, b.workerId);
-    await p.backgroundTasks.kill(ownerB, idB);
+    await routerCloseWorker(p, b.workerId, { stopTasks: true });
     await waitFor(
       async () => (await p.backgroundTasks.list(ownerB, { status: "active" })).length === 0,
       "service stopped after Worker close",
@@ -340,6 +339,12 @@ test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping oth
       "terminal",
     );
     await p.harness.abortTask(sleeperId, BACKGROUND_CONTEXT);
+    await p.harness.commit(async (tx) => {
+      const board = await tx.doc(TasksBoardDoc, conversationId);
+      board.order = board.order.filter((id) => id !== forgedId);
+      const forgedRecord = await tx.doc(TaskRecordDoc, conversationId, forgedId, null);
+      forgedRecord.status = "cancelled";
+    }, BACKGROUND_CONTEXT);
 
     const quick = await startTicket(p, { title: "Quick", prompt: "Run quick." });
     const quickOwner = {
@@ -377,8 +382,7 @@ test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping oth
 
     const activeBeforeClose = (await p.backgroundTasks.list(owner, { status: "active" }))[0];
     assert.ok(activeBeforeClose);
-    await routerCloseWorker(p, a.workerId);
-    await p.backgroundTasks.kill(owner, activeBeforeClose.id);
+    await routerCloseWorker(p, a.workerId, { stopTasks: true });
     await waitFor(async () => taskManager.activeCount() === 0, "service stopped cleanly");
     assert.equal(taskManager.activeCount(), 0);
   } finally {

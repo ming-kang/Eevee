@@ -71,7 +71,8 @@ export async function createRouterWork(
     open: (ticketId) => handle.router.work.open(ticketId, "router"),
     edit: (ticketId, input) => handle.router.work.edit(ticketId, input),
     close: (ticketId) => handle.router.work.close(ticketId, "router"),
-    closeWorker: (workerId) => handle.router.work.closeWorker(workerId, "router"),
+    closeWorker: (workerId) =>
+      handle.router.work.closeWorker(workerId, "router").then((result) => result.ticket),
     send: (ticketId, target, content) =>
       handle.router.work.send(ticketId, target, content, nextRouterTaskId++),
   };

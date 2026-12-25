@@ -111,12 +111,14 @@ export function ConfirmDialog({
   title,
   message,
   confirm,
+  cancel,
   onConfirm,
   onClose,
 }: {
   title: string;
-  message?: string;
+  message?: ReactNode;
   confirm: string;
+  cancel?: string;
   onConfirm: () => void;
   onClose: () => void;
 }) {
@@ -126,7 +128,7 @@ export function ConfirmDialog({
       {message && <p>{message}</p>}
       <div className="dialog-actions">
         <button type="button" className="button" data-autofocus onClick={onClose}>
-          {t("Cancel")}
+          {cancel ?? t("Cancel")}
         </button>
         <button type="button" className="button danger" onClick={onConfirm}>
           {confirm}

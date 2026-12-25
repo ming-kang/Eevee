@@ -68,6 +68,7 @@ import {
 import { listTicketMentions } from "./ticket-mentions.ts";
 import {
   closeTicket,
+  closeTicketCascade,
   closeWorker,
   deleteTicket,
   editTicket,
@@ -183,8 +184,13 @@ function projectOperations(
     close: (id: TicketId) => closeTicket(harness, id, "user", context),
     edit: (id: TicketId, input: TicketTextEditRequest) =>
       editTicket(harness, id, input, "user", context),
-    closeWorker: (id: TicketId, workerId: WorkerId) =>
-      closeWorker(harness, workerId, "user", context, id),
+    closeCascade: (id: TicketId, options?: { readonly stopTasks?: boolean }) =>
+      closeTicketCascade(harness, id, "user", context, options),
+    closeWorker: (id: TicketId, workerId: WorkerId, options?: { readonly stopTasks?: boolean }) =>
+      closeWorker(harness, workerId, "user", context, {
+        expectedTicketId: id,
+        ...(options?.stopTasks === undefined ? {} : { stopTasks: options.stopTasks }),
+      }),
     delete: (id: TicketId) => deleteTicket(harness, id, context),
     events: (id: TicketId, query: TicketEventsQuery = {}) =>
       readTicketEvents(harness, id, query, context),

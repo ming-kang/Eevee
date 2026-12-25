@@ -10,6 +10,7 @@ import { obj } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import type {
   Actor,
+  CloseWorkerResponse,
   SendTicketResponse,
   Ticket,
   TicketId,
@@ -40,7 +41,12 @@ export type RouterTicketDeps = {
   readonly open: (id: TicketId, by: Actor, context: Context) => Promise<Ticket>;
   readonly edit: (id: TicketId, input: TicketTextEditRequest, context: Context) => Promise<Ticket>;
   readonly close: (id: TicketId, by: Actor, context: Context) => Promise<Ticket>;
-  readonly closeWorker: (workerId: WorkerId, by: Actor, context: Context) => Promise<Ticket>;
+  readonly closeWorker: (
+    workerId: WorkerId,
+    by: Actor,
+    context: Context,
+    options?: { readonly stopTasks?: boolean },
+  ) => Promise<CloseWorkerResponse>;
   readonly send: (
     id: TicketId,
     target: WorkerTarget,

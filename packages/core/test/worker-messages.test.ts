@@ -194,7 +194,7 @@ test("a failed Worker stays open and recovers via send, while a closed Worker re
   assert.equal(afterRecovery.workers[0]?.failure, undefined);
   assert.equal(afterRecovery.workers[0]?.closedAt, undefined);
 
-  const closed = await tickets.closeWorker(openFailed.id, openFailed.workerId);
+  const { ticket: closed } = await tickets.closeWorker(openFailed.id, openFailed.workerId);
   const before = await tickets.get(openFailed.id);
   assert.ok(before.workers[0]?.closedAt !== undefined);
   await assert.rejects(

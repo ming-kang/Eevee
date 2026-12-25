@@ -55,7 +55,7 @@ function task(
 
 test("active task reads retain exact Ticket and Worker scope, including duplicate task ids", () => {
   const first = task("task-1", 11);
-  const second = task("task-1", 22, { startedAt: 200, detached: true });
+  const second = task("task-1", 22, { startedAt: 200 });
   const otherTicket = task("task-1", 33, { ticketId: TicketId.from(2) });
   const router = task("task-1", 1, { ticketId: undefined, workerId: undefined });
   const missingOwner = task("task-10", 1, { workerId: undefined });
@@ -70,12 +70,12 @@ test("active task reads retain exact Ticket and Worker scope, including duplicat
   });
 });
 
-test("service groups use current Worker titles without dropping an unlisted owner", () => {
+test("task groups use current Worker titles without dropping an unlisted owner", () => {
   const current = ticket([worker(11, "Work 1"), worker(22, "Work 2")]);
   const groups = groupTicketTasks(
     [
       task("task-1", 11, { startedAt: 100 }),
-      task("task-2", 22, { startedAt: 300, detached: true }),
+      task("task-2", 22, { startedAt: 300 }),
       task("task-3", 11, { startedAt: 200 }),
       task("task-4", 44, { startedAt: 400 }),
     ],

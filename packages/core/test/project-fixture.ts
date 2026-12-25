@@ -132,9 +132,11 @@ export function routerCloseTicket(
 export function routerCloseWorker(
   project: Pick<ProjectHandle, "router">,
   workerId: WorkerId,
-  context?: Context,
+  options?: { readonly stopTasks?: boolean },
 ): Promise<Ticket> {
-  return project.router.work.closeWorker(workerId, "router", context);
+  return project.router.work
+    .closeWorker(workerId, "router", BACKGROUND_CONTEXT, options)
+    .then((result) => result.ticket);
 }
 
 export function routerSendTicket(

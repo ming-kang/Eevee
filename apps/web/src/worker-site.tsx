@@ -25,6 +25,11 @@ import { useTaskList } from "./task-list.ts";
 import { RunProfile } from "./ticket-profile.tsx";
 import { replyRecordView } from "./ticket-results-core.ts";
 import { ConfirmDialog, ErrorLine } from "./ui.tsx";
+import {
+  type CloseDialogState,
+  closeDialogAfterResult,
+  startCloseConfirmation,
+} from "./worker-close-core.ts";
 import { canCloseWorker, workerDisplayName } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
@@ -153,7 +158,7 @@ function Execution({
 export function TicketSession(props: SessionProps) {
   const { projectId, ticket, panel, setPanel, inactive, quote, closePanel } = props;
   const { t } = useI18n();
-  const [confirmingClose, setConfirmingClose] = useState(false);
+  const [closeDialog, setCloseDialog] = useState<CloseDialogState>({ step: "idle" });
   const closeAction = useAction();
   const site = useRef<HTMLElement>(null);
   const back = useRef<HTMLButtonElement>(null);
@@ -184,7 +189,7 @@ export function TicketSession(props: SessionProps) {
       )
         return;
       event.preventDefault();
-      setConfirmingClose(true);
+      setCloseDialog(startCloseConfirmation());
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
@@ -248,24 +253,53 @@ export function TicketSession(props: SessionProps) {
             className="button"
             aria-label={t("Close Worker")}
             title={t("Close Worker")}
-            onClick={() => setConfirmingClose(true)}
+            onClick={() => setCloseDialog(startCloseConfirmation())}
           >
             {t("Close")}
           </button>
         )}
       </header>
       <ErrorLine message={closeAction.error} />
-      {worker && confirmingClose && (
+      {worker && closeDialog.step === "confirm_close" && (
         <ConfirmDialog
           title={t("Close {name}?", { name: workerDisplayName(worker) })}
           message={t("A closed Worker can’t be reopened.")}
           confirm={t("Close")}
-          onClose={() => setConfirmingClose(false)}
+          onClose={() => setCloseDialog({ step: "idle" })}
           onConfirm={() => {
-            const workerId = worker.id;
-            setConfirmingClose(false);
+            const closeId = worker.id;
             void closeAction.run(async () => {
-              await api.closeWorker(projectId, ticket.id, workerId);
+              const result = await api.closeWorker(projectId, ticket.id, closeId);
+              setCloseDialog(closeDialogAfterResult(result));
+            });
+          }}
+        />
+      )}
+      {worker && closeDialog.step === "confirm_stop_tasks" && (
+        <ConfirmDialog
+          title={t("Close {name}?", { name: workerDisplayName(worker) })}
+          message={
+            <>
+              {t("Active background tasks prevent closing this Worker:")}
+              <br />
+              {closeDialog.tasks.map((task, index) => (
+                <span key={task.id}>
+                  {index > 0 && <br />}
+                  <code>{task.id}</code> {task.status} — {task.command}
+                </span>
+              ))}
+              <br />
+              {t("A closed Worker can’t be reopened.")}
+            </>
+          }
+          confirm={t("Stop tasks and close")}
+          cancel={t("Keep Worker")}
+          onClose={() => setCloseDialog({ step: "idle" })}
+          onConfirm={() => {
+            const closeId = worker.id;
+            setCloseDialog({ step: "idle" });
+            void closeAction.run(async () => {
+              await api.closeWorker(projectId, ticket.id, closeId, { stopTasks: true });
             });
           }}
         />

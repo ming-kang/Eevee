@@ -41,6 +41,8 @@ export {
   sliceRetainedOutput,
   TASK_READ_MAX_BYTES,
   TASK_RECORD_DOC_KIND,
+  type TaskCompletionHook,
+  type TaskCompletionNotice,
   TaskLogUnavailableError,
   TaskManager,
   TaskRecordDoc,

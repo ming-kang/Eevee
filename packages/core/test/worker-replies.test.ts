@@ -204,7 +204,7 @@ test("real steering takes precedence over automatic reply recovery", async () =>
 
 const longCommand = `${JSON.stringify(process.execPath.replaceAll("\\", "/"))} -e 'setTimeout(()=>{},30000)'`;
 
-test("a normal reply with a running background task settles immediately, detaches the task and resumes via send", async () => {
+test("a normal reply with a running background task settles immediately and keeps task ownership for follow-up and user kill", async () => {
   let late = false;
   const f = await openTestProject({
     config: { limits: { maxActiveWorkers: 1 } },
@@ -243,7 +243,7 @@ test("a normal reply with a running background task settles immediately, detache
     assert.equal(ready.activeTasks, 1);
     const [activeService] = await p.backgroundTasks.list(owner, { status: "active" });
     assert.ok(activeService);
-    assert.equal(activeService.detached, true, "remaining active task is detached on reply settle");
+    assert.equal("detached" in activeService, false, "active task is not detached on reply settle");
 
     const b = await startTicket(p, { title: "Other", prompt: "Other work" });
     await waitFor(

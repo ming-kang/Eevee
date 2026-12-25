@@ -1,8 +1,8 @@
 import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { ConversationId, Tx } from "@earendil-works/pi-durable";
-import type { BackgroundTaskId } from "@eevee/protocol";
+import type { ConversationHandle, ConversationId, Tx } from "@earendil-works/pi-durable";
+import type { BackgroundTaskId, TaskNotification } from "@eevee/protocol";
 import { errorMessage } from "../../shared/guards.ts";
 import { alignUtf8End, alignUtf8Start, formatSize } from "../../shared/truncate.ts";
 import {
@@ -96,10 +96,22 @@ type TaskTransition =
       readonly exitCode?: number;
       readonly durationMs: number;
       readonly at: number;
-      readonly detached?: true;
     };
 
 export type TaskTransitionHook = (tx: Tx, transition: TaskTransition) => void | Promise<void>;
+
+export type TaskCompletionNotice = {
+  readonly conversationId: ConversationId;
+  readonly content: string;
+  readonly data: TaskNotification;
+  readonly requestId: string;
+};
+
+export type TaskCompletionHook = (
+  tx: Tx,
+  conversation: ConversationHandle,
+  notice: TaskCompletionNotice,
+) => void | Promise<void>;
 
 type ConversationLabeler = (
   conversationId: ConversationId,
@@ -324,6 +336,7 @@ export class TaskManager {
   readonly #pendingAdoptions = new Map<ConversationId, Set<Promise<void>>>();
   #describeConversation: ConversationLabeler | undefined;
   #transitionHook: TaskTransitionHook | undefined;
+  #completionHook: TaskCompletionHook | undefined;
 
   constructor(options: TaskManagerOptions = {}) {
     this.#logPath = options.logPath;
@@ -549,6 +562,20 @@ export class TaskManager {
     this.#transitionHook = hook;
   }
 
+  setCompletionHook(hook: TaskCompletionHook | undefined): void {
+    this.#completionHook = hook;
+  }
+
+  async notifyCompletion(
+    tx: Tx,
+    conversation: ConversationHandle,
+    notice: TaskCompletionNotice,
+  ): Promise<boolean> {
+    if (this.#completionHook === undefined) return false;
+    await this.#completionHook(tx, conversation, notice);
+    return true;
+  }
+
   async notifyStarted(
     tx: Tx,
     conversationId: ConversationId,
@@ -577,7 +604,6 @@ export class TaskManager {
       ...(record.exitCode === undefined ? {} : { exitCode: record.exitCode }),
       durationMs: Math.max(0, at - record.startedAt),
       at,
-      ...(record.detached ? { detached: true } : {}),
     });
   }
 

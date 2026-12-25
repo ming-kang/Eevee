@@ -140,13 +140,16 @@ test("worker.close is irreversible, preserves reply and history, and rejects lat
   const convId = workerConversationId(workerId);
 
   const closeViaRouter = await p.tickets.closeWorker(id, workerId);
-  const closedWorker = closeViaRouter.workers.find((w) => w.id === workerId);
+  const closedWorker = closeViaRouter.ticket.workers.find((w) => w.id === workerId);
   assert.ok(closedWorker?.closedAt !== undefined);
   assert.equal(closedWorker.reply?.entryId, replyEntryId, "close keeps worker.reply pointer");
 
   await routerOpenTicket(p, id);
   const closedAgain = await p.tickets.closeWorker(id, workerId);
-  assert.equal(closedAgain.workers.find((w) => w.id === workerId)?.closedAt, closedWorker.closedAt);
+  assert.equal(
+    closedAgain.ticket.workers.find((w) => w.id === workerId)?.closedAt,
+    closedWorker.closedAt,
+  );
 
   await assert.rejects(routerSendTicket(p, id, { kind: "send", workerId }, "Resume?"), /closed/);
   const result = await p.tickets.result(id, workerId);

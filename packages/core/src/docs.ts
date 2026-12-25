@@ -19,6 +19,7 @@ import {
   type QuestionItem,
   type RouterQuestion,
   type RunFailureSummary,
+  type TaskNotification,
   type TicketId,
   type WorkerId,
 } from "@eevee/protocol";
@@ -171,12 +172,15 @@ export const TicketDispatchesDoc = defineDocFamily<{ recent: TicketDispatch[] },
   checkpointWhen: () => true,
 });
 
+export type WorkerQueueInput = { text: string; notice?: TaskNotification; explicit?: true };
+
 export type WorkerRunState = {
-  queue?: { seq: number; inputs: string[]; noticed?: true };
+  queue?: { seq: number; inputs: WorkerQueueInput[]; noticed?: true };
   question?: { taskId: TaskId; text: string };
   assignmentEntryId?: EntryId;
   resumeTaskId?: TaskId;
   today?: string;
+  reportedAnswerEntryId?: EntryId;
   pendingTicketChange?: true;
   stopping?: true;
   editedPaths?: string[];

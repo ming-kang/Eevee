@@ -362,7 +362,17 @@ test("Worker usage survives deletion and restart whether or not daily usage was 
         assert.ok(worker && worker.totalTokens > 0);
         if (warm) await client.getProjectUsage(id);
         await client.deleteTicket(id, ticket.id);
-        await waitFor(async () => (await routerRuns()) > afterReply, "Router processed deletion");
+        await waitFor(async () => {
+          const outbox = await work.handle.harness.snapshot(RouterOutboxDoc, BACKGROUND_CONTEXT);
+          return !work.handle.busy && (outbox?.pending.length ?? 0) === 0;
+        }, "deletion notice delivered");
+        assert.equal(await routerRuns(), afterReply);
+        const context = await work.handle.root.context(BACKGROUND_CONTEXT);
+        assert.ok(
+          context.messages.some((message) =>
+            messageText(message).includes(`User deleted Ticket ${ticket.id}.`),
+          ),
+        );
         const before = await work.handle.harness.usage(BACKGROUND_CONTEXT);
         projects.push({ id, before, worker });
       }

@@ -1,14 +1,11 @@
-import type { Harness } from "@earendil-works/pi-durable";
-import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { type Harness, InboxDoc, LiveDoc, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { WorkerReplyNoticeData } from "@eevee/protocol";
-import { admitNotice, ticketUpdateNotice, workerReplyNotice } from "./notice.ts";
+import { admitNotice, admitTicketUpdate, workerReplyNotice } from "./notice.ts";
 import { RouterOutboxDoc } from "./router-outbox.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
 
 const MAX_REPLIES_PER_NOTICE = 8;
 const MAX_NOTICE_REPLY_CHARS = 16_000;
-
-const WATCHED_KINDS = new Set([RouterOutboxDoc.definition.kind]);
 
 function shareReplyChars(lengths: readonly number[]): number[] {
   const shares = lengths.map(() => 0);
@@ -30,7 +27,18 @@ function clipBody(reply: WorkerReplyNoticeData, limit: number): string {
 
 export class RouterFeed extends DocumentPass {
   constructor(harness: Harness, options: DurablePassOptions = {}) {
-    super(harness, options, (change) => WATCHED_KINDS.has(change.record.kind));
+    super(harness, options, (change) => {
+      if (change.record.kind === RouterOutboxDoc.definition.kind) return true;
+      if (
+        change.record.kind !== InboxDoc.definition.kind &&
+        change.record.kind !== LiveDoc.definition.kind
+      )
+        return false;
+      return (
+        change.record.scope.kind === "conversation" &&
+        change.record.scope.conversationId === ROOT_CONVERSATION_ID
+      );
+    });
   }
 
   protected override async run(): Promise<void> {
@@ -42,12 +50,25 @@ export class RouterFeed extends DocumentPass {
       const doc = await tx.doc(RouterOutboxDoc);
       const head = doc.pending[0];
       if (head === undefined) return;
+      const busy = (await tx.doc(LiveDoc, root.id)).run !== undefined;
       if ("update" in head) {
-        doc.pending.shift();
-        await admitNotice(tx, root, {
-          ...ticketUpdateNotice(head.update.ticketId, head.update.body),
+        const write = head.write === true || head.delivery === "passive" || !busy;
+        const delivered = await admitTicketUpdate(tx, root, {
+          ticketId: head.update.ticketId,
+          body: head.update.body,
+          write,
           requestId: `eevee.ticket-update:${head.id}`,
+          at: head.at,
         });
+        if (!delivered) {
+          head.write = true;
+          if (!busy && head.barrierFlushed !== true) {
+            await root.admit(tx, { type: "continue" });
+            head.barrierFlushed = true;
+          }
+          return;
+        }
+        doc.pending.shift();
         return;
       }
       const items: WorkerReplyNoticeData[] = [];

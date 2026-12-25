@@ -1,4 +1,4 @@
-import type { Ticket, WorkerId } from "@eevee/protocol";
+import type { Ticket, TicketWorker, WorkerId } from "@eevee/protocol";
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { api, useAction } from "./api.ts";
@@ -7,6 +7,11 @@ import { useI18n } from "./i18n.tsx";
 import { RelativeTime } from "./relative-time.tsx";
 import { failureSummary } from "./run-feedback.ts";
 import { ConfirmDialog, Empty, ErrorLine } from "./ui.tsx";
+import {
+  type CloseDialogState,
+  closeDialogAfterResult,
+  startCloseConfirmation,
+} from "./worker-close-core.ts";
 import { workerDisplayName } from "./worker-targets.ts";
 
 export function TicketWorkers({
@@ -26,7 +31,10 @@ export function TicketWorkers({
 }) {
   const { t } = useI18n();
   const action = useAction();
-  const [closing, setClosing] = useState<(typeof ticket.workers)[number]>();
+  const [closing, setClosing] = useState<{
+    worker: TicketWorker;
+    dialog: CloseDialogState;
+  }>();
   if (!ticket.workers.length) return <Empty>{t("No Workers yet.")}</Empty>;
   return (
     <>
@@ -68,7 +76,7 @@ export function TicketWorkers({
                     type="button"
                     className="button"
                     disabled={action.busy}
-                    onClick={() => setClosing(worker)}
+                    onClick={() => setClosing({ worker, dialog: startCloseConfirmation() })}
                   >
                     {t("Close")}
                   </button>
@@ -78,17 +86,51 @@ export function TicketWorkers({
           );
         })}
       </ul>
-      {closing && (
+      {closing?.dialog.step === "confirm_close" && (
         <ConfirmDialog
-          title={t("Close {name}?", { name: workerDisplayName(closing) })}
+          title={t("Close {name}?", { name: workerDisplayName(closing.worker) })}
           message={t("A closed Worker can’t be reopened.")}
           confirm={t("Close")}
           onClose={() => setClosing(undefined)}
           onConfirm={() => {
-            const workerId = closing.id;
+            const workerId = closing.worker.id;
+            void action.run(async () => {
+              const result = await api.closeWorker(projectId, ticket.id, workerId);
+              setClosing((current) =>
+                result.closed || !current
+                  ? undefined
+                  : { ...current, dialog: closeDialogAfterResult(result) },
+              );
+              if (result.closed) onClosed?.();
+            });
+          }}
+        />
+      )}
+      {closing?.dialog.step === "confirm_stop_tasks" && (
+        <ConfirmDialog
+          title={t("Close {name}?", { name: workerDisplayName(closing.worker) })}
+          message={
+            <>
+              {t("Active background tasks prevent closing this Worker:")}
+              <br />
+              {closing.dialog.tasks.map((task, index) => (
+                <span key={task.id}>
+                  {index > 0 && <br />}
+                  <code>{task.id}</code> {task.status} — {task.command}
+                </span>
+              ))}
+              <br />
+              {t("A closed Worker can’t be reopened.")}
+            </>
+          }
+          confirm={t("Stop tasks and close")}
+          cancel={t("Keep Worker")}
+          onClose={() => setClosing(undefined)}
+          onConfirm={() => {
+            const workerId = closing.worker.id;
             setClosing(undefined);
             void action.run(async () => {
-              await api.closeWorker(projectId, ticket.id, workerId);
+              await api.closeWorker(projectId, ticket.id, workerId, { stopTasks: true });
               onClosed?.();
             });
           }}

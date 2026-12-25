@@ -53,7 +53,7 @@ import {
   type RouterSendOptions,
   replayRouterMessage,
 } from "./submissions.ts";
-import { recordTaskTransition } from "./task-events.ts";
+import { deliverTaskCompletionInTx, recordTaskTransition } from "./task-events.ts";
 import { killConversationTasks } from "./task-ops.ts";
 import { sendTicket } from "./ticket-dispatch.ts";
 import {
@@ -199,6 +199,7 @@ export class ProjectRuntime {
         await readLatestSeq(harness, BACKGROUND_CONTEXT),
       );
       this.tasks.setTransitionHook(recordTaskTransition);
+      this.tasks.setCompletionHook(deliverTaskCompletionInTx);
       if (this.#ownsTaskManager)
         this.tasks.setConversationLabeler((conversationId) =>
           this.#labelConversation(harness, conversationId),
@@ -369,7 +370,8 @@ export class ProjectRuntime {
       workerId: WorkerId,
       by: Actor = "router",
       context: Context = BACKGROUND_CONTEXT,
-    ) => closeWorker(this.#requireHarness(), workerId, by, context),
+      options?: { readonly stopTasks?: boolean },
+    ) => closeWorker(this.#requireHarness(), workerId, by, context, options),
     send: (
       id: TicketId,
       target: WorkerTarget,

@@ -21,7 +21,6 @@ const BACKGROUND_TASK_RECORD_PROPERTIES = {
   logPath: opt(str()),
   logTruncated: opt(bool()),
   logError: opt(str()),
-  detached: opt(bool()),
   cancelReason: opt(TaskCancelReasonSchema),
   startedAt: num(),
   lastOutputAt: opt(num()),

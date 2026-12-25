@@ -163,7 +163,7 @@ test("closeWorkerInTx closes queued Worker permanently and Worker-scoped withdra
     const worker2 = doc2.workers.find((w) => w.id === w2);
     assert.ok(worker1 && worker2);
     const state1 = await tx.doc(WorkerRunDoc, workerConversationId(w1));
-    state1.queue = { seq: 1, inputs: ["Work."] };
+    state1.queue = { seq: 1, inputs: [{ text: "Work." }] };
     delete state1.runStartedAt;
 
     await closeWorkerInTx(tx, worker1, "router", 42);
