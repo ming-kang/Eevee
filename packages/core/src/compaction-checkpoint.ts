@@ -1,5 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import { contentText } from "@earendil-works/pi-ai";
+import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
   CompactionEntry,
   type Cursor,
@@ -8,11 +9,10 @@ import {
   type HookApi,
   ResetEntry,
   ROOT_CONVERSATION_ID,
-  type Storage,
   type TypedEntry,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { type CheckpointProvider, runningTasksNote } from "@eevee/agent";
+import { type CheckpointProvider, type ContextSnapshot, runningTasksNote } from "@eevee/agent";
 import {
   estimateTokens,
   formatEeveeRef,
@@ -43,15 +43,13 @@ What the user is waiting for, commitments and blockers. Distinguish Worker repli
 Where the conversation left off, including any unanswered request. Do not invent next steps or treat a discussion as authorization to act.`;
 
 function clip(text: string): string {
-  if (estimateTokens(text) <= MAX_MESSAGE_TOKENS) return text;
-  let low = 0;
-  let high = text.length;
-  while (low + 1 < high) {
-    const mid = Math.floor((low + high) / 2);
-    if (estimateTokens(text.slice(0, mid)) < MAX_MESSAGE_TOKENS) low = mid;
-    else high = mid;
-  }
-  const prefix = text.slice(0, low);
+  const budget = MAX_MESSAGE_TOKENS - 2;
+  const total = estimateTextTokens(text);
+  if (total <= budget) return text;
+  let chars = Math.max(32, Math.floor(text.length * (budget / total)));
+  while (chars > 32 && estimateTextTokens(text.slice(0, chars)) > budget)
+    chars = Math.floor(chars * 0.9);
+  const prefix = text.slice(0, chars);
   return `${(prefix.isWellFormed() ? prefix : prefix.slice(0, -1)).trimEnd()} …`;
 }
 
@@ -83,24 +81,41 @@ ${clip(original)}
 }
 
 type CompactedSlice = Parameters<CheckpointProvider>[0];
-type HeadLookup = Storage["findLatestHeadMarker"];
+
+async function hasResetBetween(
+  fromId: EntryId,
+  toId: EntryId,
+  api: HookApi,
+  context: Context,
+): Promise<boolean> {
+  let cursor: Cursor | undefined;
+  do {
+    const page = await api.entries(
+      {
+        minEntryId: (fromId + 1) as EntryId,
+        maxEntryId: toId,
+        order: "ascending",
+      },
+      SCAN_PAGE_SIZE,
+      cursor,
+      context,
+    );
+    if (page.items.some((entry) => ResetEntry.is(entry))) return true;
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return false;
+}
 
 async function storedAssignment(
   { firstKept, entries }: CompactedSlice,
   api: HookApi,
   context: Context,
-  findHead: HeadLookup,
 ) {
-  let head = entries[0] ?? (await findHead(api.conversationId, firstKept, context));
-  if (ResetEntry.is(head)) return;
+  if (entries[0] && ResetEntry.is(entries[0])) return;
   const run = await api.snapshot(WorkerRunDoc, api.conversationId, context);
   const id = run?.assignmentEntryId;
   if (id === undefined || id >= firstKept) return;
-  while (head?.head && head.head > id) {
-    const isReset = head.id === head.head;
-    if (isReset) return;
-    head = await findHead(api.conversationId, head.head, context);
-  }
+  if (await hasResetBetween(id, firstKept, api, context)) return;
   const entry = await api.entry(RouterMessageEntry, id, context);
   if (entry?.conversationId !== api.conversationId || entry.data?.assignmentStart === undefined)
     return;
@@ -109,15 +124,18 @@ async function storedAssignment(
 
 async function* directionPages(
   { firstKept, entries }: CompactedSlice,
+  snapshot: ContextSnapshot,
   api: HookApi,
   context: Context,
 ) {
-  const head = entries[0];
-  if (head) {
+  const head =
+    entries[0] ??
+    (await snapshot(api.conversationId, context, firstKept).catch(() => undefined))?.entries[0];
+  if (entries[0]) {
     yield entries.toReversed();
     if (!CompactionEntry.is(head)) return;
   }
-  const maxEntryId = head?.head ? head.head - 1 : firstKept;
+  const maxEntryId = head && "head" in head && head.head ? head.head - 1 : firstKept;
   if (maxEntryId < 1) return;
   let cursor: Cursor | undefined;
   do {
@@ -154,7 +172,7 @@ export async function directions(
   slice: CompactedSlice,
   api: HookApi,
   context: Context,
-  findHead: HeadLookup,
+  snapshot: ContextSnapshot,
 ) {
   const root = api.conversationId === ROOT_CONVERSATION_ID;
   let assignment: string | undefined;
@@ -162,7 +180,7 @@ export async function directions(
   const omission = "Earlier messages are omitted.";
   let budget = MAX_BLOCK_TOKENS - estimateTokens(`<directions>\n${omission}\n</directions>`);
   let omitted = false;
-  scan: for await (const page of directionPages(slice, api, context)) {
+  scan: for await (const page of directionPages(slice, snapshot, api, context)) {
     for (const entry of page) {
       if (ResetEntry.is(entry)) break scan;
       if (entry.id >= slice.firstKept) continue;
@@ -198,7 +216,7 @@ export async function directions(
       kept.unshift(text);
     }
   }
-  if (omitted && !root) assignment = await storedAssignment(slice, api, context, findHead);
+  if (omitted && !root) assignment = await storedAssignment(slice, api, context);
   if (kept.length === 0) return [assignment];
   const note = omitted ? [omission] : [];
   return [assignment, ["<directions>", ...note, kept.join("\n\n"), "</directions>"].join("\n")];
@@ -231,11 +249,11 @@ async function markedMessages(history: RouterHistoryAccess | undefined, context:
 }
 
 export function createCompactionCheckpoint(
-  findHead: HeadLookup,
+  snapshot: ContextSnapshot,
   history?: RouterHistoryAccess,
 ): CheckpointProvider {
   return async (slice, api, context) => {
-    const recent = directions(slice, api, context, findHead);
+    const recent = directions(slice, api, context, snapshot);
     if (api.conversationId === ROOT_CONVERSATION_ID) {
       const marked = await markedMessages(history, context);
       const [opening, recentDirections] = await Promise.all([

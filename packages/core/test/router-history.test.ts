@@ -28,6 +28,7 @@ import { NOTICE_ENTRY_KIND, RouterDispatchEntry } from "../src/docs.ts";
 import { resourceLines } from "../src/extensions/router-read.ts";
 import { browseHistory } from "../src/history/browse.ts";
 import { searchPreview } from "../src/history/excerpt.ts";
+import type { MarksState } from "../src/history/marks.ts";
 import { projectExchanges } from "../src/history/projection.ts";
 import { readRange } from "../src/history/read.ts";
 import {
@@ -228,65 +229,123 @@ test("message reads are line-based and bounded, with character paging for an ove
   assert.match(long.diagnostics[0]?.message ?? "", /history read/);
 });
 
-test("character paging keeps the message address and never splits a Unicode character", () => {
+test("character paging keeps the message address and never splits a Unicode character", async () => {
   const event: RouterHistoryEvent = { id: 0, source: "user", entryId: 27, at: now, text: "" };
   const header = eventHeader(event);
-  event.text = `${"a".repeat(15_999 - header.length)}🚀 end`;
-  const index = {
-    countBefore: (entryId: number) => (entryId > 27 ? 1 : 0),
-    read: (start: number, end: number) => [event].slice(start, end),
-    position: () => ({ count: 1, through: 27 }),
-  };
-  const first = readRange(index, "eevee:m-27", 0, 0);
+  const text = `${"a".repeat(15_999 - header.length)}🚀 end`;
+  const reader = eventReader([{ entryId: 27, source: "user", text }]);
+  const state: MarksState = { byEntry: {}, hidden: {}, resetFrom: 0 };
+  const first = await readRange(reader, state, "eevee:m-27", 0, 0);
   assert.ok(first.isWellFormed());
   const continuation = /\n\[Continue with range=(m-27) offset=(\d+)\]$/.exec(first);
   assert.ok(continuation?.[1]);
-  const second = readRange(index, continuation[1], 0, Number(continuation[2]));
-  assert.equal(first.slice(0, continuation.index) + second, header + event.text);
+  const second = await readRange(reader, state, continuation[1], 0, Number(continuation[2]));
+  assert.equal(first.slice(0, continuation.index) + second, header + text);
 });
 
-function eventIndex(events: readonly Pick<RouterHistoryEvent, "entryId" | "source" | "text">[]) {
-  const rows = events.map((event, id): RouterHistoryEvent => ({ id, at: now, ...event }));
+function eventReader(events: readonly Pick<RouterHistoryEvent, "entryId" | "source" | "text">[]) {
+  const byId = Map.groupBy(events, (event) => event.entryId);
+  const records = [...byId.entries()].map(([id, group]): EntryRecord => {
+    const first = group[0];
+    const source = first?.source ?? "user";
+    const base = {
+      id: id as EntryId,
+      conversationId: ROOT_CONVERSATION_ID,
+    };
+    if (source === "reply") {
+      return {
+        ...base,
+        kind: NOTICE_ENTRY_KIND,
+        model: [user("notice")],
+        data: {
+          type: "worker_replies",
+          replies: group.map((item) => ({
+            title: "T",
+            body: item.text,
+            editedPaths: [],
+            ticketId,
+            status: "replied",
+            workerId: WorkerId.from(2),
+          })),
+        },
+      } as EntryRecord;
+    }
+    if (source === "assistant") {
+      return {
+        ...base,
+        kind: AssistantEntry.kind,
+        model: [fauxAssistantMessage(first?.text ?? "", { timestamp: now })],
+      } as EntryRecord;
+    }
+    return {
+      ...base,
+      kind: UserEntry.kind,
+      model: [user(first?.text ?? "")],
+    } as EntryRecord;
+  });
   return {
-    countBefore: (entryId: number) => rows.filter((row) => row.entryId < entryId).length,
-    read: (start: number, end: number) => rows.slice(start, end),
-    position: () => ({ count: rows.length, through: rows.at(-1)?.entryId ?? 0 }),
-  };
+    scanEntries: async (
+      query: { minEntryId?: number; maxEntryId?: number; order?: string },
+      limit: number,
+      cursor?: Readonly<Record<string, unknown>>,
+    ) => {
+      const after = cursor?.after as number | undefined;
+      const descending = query.order === "descending";
+      const filtered = records.filter(
+        (entry) =>
+          (query.minEntryId === undefined || entry.id >= query.minEntryId) &&
+          (query.maxEntryId === undefined || entry.id <= query.maxEntryId) &&
+          (after === undefined || (descending ? entry.id < after : entry.id > after)),
+      );
+      filtered.sort((a, b) => (descending ? b.id - a.id : a.id - b.id));
+      const items = filtered.slice(0, limit);
+      const last = items.at(-1);
+      return {
+        items,
+        next:
+          last && filtered.length > limit
+            ? { after: last.id, order: query.order ?? "ascending" }
+            : undefined,
+      };
+    },
+  } as never;
 }
 
-test("history reads address messages by their own number, alone or as a range", () => {
-  const index = eventIndex([
+const emptyMarks: MarksState = { byEntry: {}, hidden: {}, resetFrom: 0 };
+
+test("history reads address messages by their own number, alone or as a range", async () => {
+  const index = eventReader([
     { entryId: 12, source: "user", text: "Pick a color" },
     { entryId: 16, source: "assistant", text: "Two options" },
     { entryId: 17, source: "user", text: "The second" },
     { entryId: 21, source: "reply", text: "Worker findings" },
     { entryId: 21, source: "reply", text: "More findings" },
   ]);
-  const read = (range: string, around = 0) => readRange(index, range, around, 0);
-  const pair = read("eevee:m-16..eevee:m-17");
+  const read = (range: string, around = 0) => readRange(index, emptyMarks, range, around, 0);
+  const pair = await read("eevee:m-16..eevee:m-17");
   assert.match(
     pair,
     /^\[eevee:m-16 .* assistant\]\nTwo options\n\n\[eevee:m-17 .* user\]\nThe second$/,
   );
   for (const range of ["m-16..m-17", "eevee:m-16..m-17", "16..17", "m-15..m-20"])
-    assert.equal(read(range), pair);
-  assert.match(read("m-21"), /^\[m-21 .*\]\nWorker findings\n\n\[m-21 .*\]\nMore findings$/);
-  assert.match(read("m-16", 1), /Pick a color[\s\S]*Two options[\s\S]*The second$/);
-  assert.throws(() => read("m-14"), /Nothing at m-14\. Nearest: m-12 and m-16\./);
-  assert.throws(() => read("m-99"), /Nothing at m-99\. Nearest: m-21\./);
-  assert.throws(() => read("m-17..m-16"), /start at its earliest/);
-  assert.throws(() => read("yesterday"), /such as m-42/);
+    assert.equal(await read(range), pair);
+  assert.match(await read("m-21"), /^\[m-21 .*\]\nWorker findings\n\n\[m-21 .*\]\nMore findings$/);
+  assert.match(await read("m-16", 1), /Pick a color[\s\S]*Two options[\s\S]*The second$/);
+  await assert.rejects(read("m-14"), /Nothing at m-14\. Nearest: m-12 and m-16\./);
+  await assert.rejects(read("m-99"), /Nothing at m-99\. Nearest: m-21\./);
+  await assert.rejects(read("m-17..m-16"), /start at its earliest/);
+  await assert.rejects(read("yesterday"), /such as m-42/);
 });
 
-test("nearby exchanges give way to the requested message, the farthest first", () => {
+test("nearby exchanges give way to the requested message, the farthest first", async () => {
   const essay = (name: string) => `${name} ${"字".repeat(9000)} ${name} ending`;
-  const index = eventIndex([
+  const index = eventReader([
     { entryId: 1, source: "user", text: "Earlier question" },
     { entryId: 2, source: "assistant", text: essay("before") },
     { entryId: 3, source: "user", text: "Explain book repair" },
     { entryId: 4, source: "assistant", text: essay("after") },
   ]);
-  const text = readRange(index, "m-3", 2, 0);
+  const text = await readRange(index, emptyMarks, "m-3", 2, 0);
   assert.match(text, /Earlier question/);
   assert.match(text, /before 字+… \[\+\d+ characters: range=m-2\]/);
   assert.match(text, /Explain book repair[\s\S]*after ending$/);
@@ -325,4 +384,41 @@ test("calendar summaries count raw replies without calling them reports", () => 
   const summary = browseHistory(index, "2026-12", { limit: 10, source: "reply" });
   assert.match(summary, /2026-12-14 {2}3 events \(1 user, 2 replies\) \| Check the layout/);
   assert.doesNotMatch(summary, /report/i);
+});
+
+test("router history index syncs lazily on dirty entries and shares clean reads", async (t) => {
+  let positionReads = 0;
+  const index = {
+    position: () => {
+      positionReads++;
+      return { through: 0, count: 0 };
+    },
+    replaceTail: () => {},
+    byEntry: () => [],
+    following: () => [],
+    calendar: () => [],
+    search: () => [],
+    tree: () => [],
+    close: () => {},
+  } satisfies RouterHistoryIndex;
+  const fixture = await openTestProject({
+    project: { openRouterIndex: () => index },
+    responses: fauxResponses(() => fauxAssistantMessage("ok")),
+  });
+  t.after(() => fixture.close());
+  await fixture.project.router.tree();
+  await fixture.project.router.tree();
+  assert.equal(positionReads, 1);
+
+  await fixture.project.harness.commit(
+    (tx) =>
+      tx.appendEntry(UserEntry, ROOT_CONVERSATION_ID, {
+        model: [{ role: "user", content: "dirty", timestamp: Date.now() }],
+      }),
+    BACKGROUND_CONTEXT,
+  );
+  await fixture.project.router.tree();
+  assert.equal(positionReads, 2);
+  await fixture.project.router.tree();
+  assert.equal(positionReads, 2);
 });

@@ -3,9 +3,11 @@ import type { JsonRepresentation } from "@earendil-works/chord/json";
 import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
 import {
   AssistantEntry,
+  type CommitObservation,
   type ConversationId,
   type Cursor,
   type EntryId,
+  type EntryRecord,
   type Harness,
   ReadOnlySession,
   UsageDoc,
@@ -16,29 +18,35 @@ import {
   CompactionTotalsDoc,
   type DailyUsageBucketStats,
   DailyUsageDoc,
-  type DailyUsageState,
   WorkerRunDoc,
 } from "./docs.ts";
 import { listStoredTickets } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
-type ScannedUsageTurn = DailyUsageBucketStats & {
+type UsageItem = DailyUsageBucketStats & {
+  readonly convKey: string;
   readonly entryId: number;
   readonly date: string;
 };
 
-type ConversationUsageDelta = {
-  readonly convKey: string;
-  readonly maxEntryId: number;
-  readonly items: readonly ScannedUsageTurn[];
-};
-
 const DAILY_ENTRY_PAGE_LIMIT = 500;
 
+function usageItems(entry: EntryRecord): UsageItem[] {
+  if (!AssistantEntry.is(entry)) return [];
+  const items: UsageItem[] = [];
+  for (const message of entry.model ?? []) {
+    if (message.role !== "assistant") continue;
+    const item = usageTurn(entry.conversationId, entry.id, message);
+    if (item) items.push(item);
+  }
+  return items;
+}
+
 function usageTurn(
+  conversationId: ConversationId,
   entryId: number,
   { timestamp, usage }: AssistantMessage,
-): ScannedUsageTurn | undefined {
+): UsageItem | undefined {
   if (!(timestamp > 0) || timestamp > 8.64e15 || !usage) return;
   const valid = (value: number) => (Number.isFinite(value) && value >= 0 ? value : 0);
   const input = valid(usage.input);
@@ -46,6 +54,7 @@ function usageTurn(
   const cacheRead = valid(usage.cacheRead);
   const cacheWrite = valid(usage.cacheWrite);
   return {
+    convKey: String(conversationId),
     entryId,
     date: new Date(timestamp).toISOString().slice(0, 10),
     input,
@@ -66,6 +75,168 @@ function formatDailyUsageBuckets(
     .map(([date, stats]) => ({ date, ...stats }));
 }
 
+function addDailyItem(
+  buckets: Record<string, DailyUsageBucketStats>,
+  { date, ...stats }: UsageItem,
+) {
+  const bucket = buckets[date];
+  if (!bucket) {
+    buckets[date] = {
+      input: stats.input,
+      output: stats.output,
+      cacheRead: stats.cacheRead,
+      cacheWrite: stats.cacheWrite,
+      totalTokens: stats.totalTokens,
+      cost: stats.cost,
+      turns: stats.turns,
+    };
+    return;
+  }
+  bucket.input += stats.input;
+  bucket.output += stats.output;
+  bucket.cacheRead += stats.cacheRead;
+  bucket.cacheWrite += stats.cacheWrite;
+  bucket.totalTokens += stats.totalTokens;
+  bucket.cost += stats.cost;
+  bucket.turns += stats.turns;
+}
+
+export class DailyUsageTracker {
+  readonly #harness: Harness;
+  readonly #context: Context;
+  readonly #onError: ((error: unknown) => void) | undefined;
+  readonly #observation: CommitObservation;
+  readonly #applied = new Set<number>();
+  readonly #pending: UsageItem[] = [];
+  #chain: Promise<void> = Promise.resolve();
+  readonly #ready: Promise<void>;
+  #scheduled = false;
+  #closed = false;
+
+  constructor(
+    harness: Harness,
+    routerConversationId: ConversationId,
+    context: Context,
+    onError?: (error: unknown) => void,
+  ) {
+    this.#harness = harness;
+    this.#context = context;
+    this.#onError = onError;
+    this.#observation = harness.observeCommits({
+      advance: ({ changes }) => {
+        if (this.#closed) return;
+        let added = false;
+        for (const change of changes) {
+          if (change.type !== "entry") continue;
+          for (const item of usageItems(change.value)) {
+            this.#pending.push(item);
+            added = true;
+          }
+        }
+        if (added) this.#schedule();
+      },
+      end: () => {},
+    });
+    this.#ready = this.#catchUp(routerConversationId).catch((error) => {
+      if (!this.#closed) this.#onError?.(error);
+    });
+  }
+
+  async #catchUp(routerConversationId: ConversationId): Promise<void> {
+    const snapshot = await this.#harness.snapshot(DailyUsageDoc, this.#context);
+    const convIds = [
+      ...new Set([
+        routerConversationId,
+        ...(await workerConversationIds(this.#harness, this.#context)),
+      ]),
+    ];
+    for (const convId of convIds) {
+      if (this.#closed) return;
+      const conversation = await this.#harness.conversation(convId, this.#context);
+      if (!conversation) continue;
+      const lastCursor = snapshot?.cursors[String(convId)] ?? 0;
+      let cursor: Cursor | undefined;
+      do {
+        const page = await conversation.entries(
+          { minEntryId: (lastCursor + 1) as EntryId, order: "ascending" },
+          DAILY_ENTRY_PAGE_LIMIT,
+          cursor,
+          this.#context,
+        );
+        for (const entry of page.items) {
+          for (const item of usageItems(entry)) this.#pending.push(item);
+        }
+        cursor = page.next;
+      } while (cursor !== undefined && !this.#closed);
+    }
+    this.#enqueue();
+    await this.#chain;
+  }
+
+  #schedule() {
+    if (this.#scheduled || this.#closed) return;
+    this.#scheduled = true;
+    queueMicrotask(() => this.#enqueue());
+  }
+
+  #enqueue(): Promise<void> {
+    this.#scheduled = false;
+    if (this.#closed || this.#pending.length === 0) return this.#chain;
+    const batch = this.#pending
+      .splice(0)
+      .sort((a, b) =>
+        a.convKey < b.convKey ? -1 : a.convKey > b.convKey ? 1 : a.entryId - b.entryId,
+      );
+    this.#chain = this.#chain.then(async () => {
+      if (this.#closed) return;
+      const seen = new Set<number>();
+      const fresh = batch.filter((item) => {
+        if (this.#applied.has(item.entryId) || seen.has(item.entryId)) return false;
+        seen.add(item.entryId);
+        return true;
+      });
+      if (fresh.length === 0) return;
+      const addedIds: number[] = [];
+      try {
+        await this.#harness.commit(async (tx) => {
+          const doc = await tx.doc(DailyUsageDoc);
+          for (const item of fresh) {
+            if (this.#applied.has(item.entryId)) continue;
+            addDailyItem(doc.buckets, item);
+            doc.cursors[item.convKey] = Math.max(doc.cursors[item.convKey] ?? 0, item.entryId);
+            addedIds.push(item.entryId);
+          }
+        }, this.#context);
+        for (const id of addedIds) this.#applied.add(id);
+      } catch (error) {
+        if (error instanceof ReadOnlySession) return;
+        this.#onError?.(error);
+      }
+    });
+    return this.#chain;
+  }
+
+  async flush(): Promise<void> {
+    await this.#ready;
+    do {
+      this.#enqueue();
+      await this.#chain;
+    } while (!this.#closed && this.#pending.length > 0);
+  }
+
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    this.#observation.detach();
+    await this.flush();
+    this.#closed = true;
+  }
+}
+
+function usageRoleTotals(buckets: Readonly<Record<string, JsonRepresentation<Usage>>>[]) {
+  const { totalTokens, cost } = sumUsageTotals(buckets);
+  return { totalTokens, cost };
+}
+
 async function workerConversationIds(
   harness: Harness,
   context: Context,
@@ -83,87 +254,6 @@ async function workerConversationIds(
     cursor = page.next;
   } while (cursor !== undefined);
   return ids;
-}
-
-async function dailyUsage(
-  reader: Harness,
-  convIds: ConversationId[],
-  context: Context,
-): Promise<DailyUsageBucket[]> {
-  const snapshot = await reader.snapshot(DailyUsageDoc, context);
-  const scannedDeltas = await Promise.all(
-    convIds.map(async (convId): Promise<ConversationUsageDelta | undefined> => {
-      const conv = await reader.conversation(convId, context);
-      if (!conv) return undefined;
-      const convKey = String(convId);
-      const lastCursor = snapshot?.cursors[convKey] ?? 0;
-      const minEntryId = (lastCursor + 1) as EntryId;
-      let maxEntryId = lastCursor;
-      const items: ScannedUsageTurn[] = [];
-      let pageCursor: Cursor | undefined;
-      do {
-        const page = await conv.entries(
-          { minEntryId, order: "ascending" },
-          DAILY_ENTRY_PAGE_LIMIT,
-          pageCursor,
-          context,
-        );
-        for (const entry of page.items) {
-          maxEntryId = entry.id;
-          if (!AssistantEntry.is(entry)) continue;
-          for (const msg of entry.model ?? []) {
-            if (msg.role !== "assistant") continue;
-            const turn = usageTurn(entry.id, msg);
-            if (turn) items.push(turn);
-          }
-        }
-        pageCursor = page.next;
-      } while (pageCursor !== undefined);
-      if (maxEntryId <= lastCursor) return undefined;
-      return { convKey, maxEntryId, items };
-    }),
-  );
-
-  const deltas = scannedDeltas.filter((delta) => delta !== undefined);
-  if (!deltas.length) return formatDailyUsageBuckets(snapshot?.buckets ?? {});
-  try {
-    return await reader.commit(
-      async (tx) => applyDailyDeltas(await tx.doc(DailyUsageDoc), deltas),
-      context,
-    );
-  } catch (error) {
-    if (!(error instanceof ReadOnlySession)) throw error;
-    return applyDailyDeltas(structuredClone(snapshot ?? { buckets: {}, cursors: {} }), deltas);
-  }
-}
-
-function applyDailyDeltas(doc: DailyUsageState, deltas: ConversationUsageDelta[]) {
-  for (const { convKey, items, maxEntryId } of deltas) {
-    const cursor = doc.cursors[convKey] ?? 0;
-    if (maxEntryId <= cursor) continue;
-    for (const { entryId, date, ...stats } of items) {
-      if (entryId <= cursor) continue;
-      const bucket = doc.buckets[date];
-      if (!bucket) {
-        doc.buckets[date] = stats;
-        continue;
-      }
-      bucket.input += stats.input;
-      bucket.output += stats.output;
-      bucket.cacheRead += stats.cacheRead;
-      bucket.cacheWrite += stats.cacheWrite;
-      bucket.totalTokens += stats.totalTokens;
-      bucket.cost += stats.cost;
-      bucket.turns += stats.turns;
-    }
-    doc.cursors[convKey] = maxEntryId;
-  }
-  return formatDailyUsageBuckets(doc.buckets);
-}
-
-function usageRoleTotals(buckets: Readonly<Record<string, JsonRepresentation<Usage>>>[]) {
-  const { totalTokens, cost } = sumUsageTotals(buckets);
-  return { totalTokens, cost };
 }
 
 function sumUsageTotals(
@@ -209,22 +299,23 @@ export async function projectUsage(
   routerConversationId: ConversationId,
   context: Context,
 ): Promise<{ usage: UsageState; byRole: ProjectUsageRoles; daily: DailyUsageBucket[] }> {
-  const workerIds = workerConversationIds(harness, context);
-  const [usage, router, workers, compactionTotals, daily] = await Promise.all([
+  const [usage, router, compactionTotals, daily] = await Promise.all([
     harness.usage(context),
     harness.snapshot(UsageDoc, routerConversationId, context),
-    workerIds.then((ids) => Promise.all(ids.map((id) => harness.snapshot(UsageDoc, id, context)))),
     harness.snapshot(CompactionTotalsDoc, context),
-    workerIds.then((ids) => dailyUsage(harness, [routerConversationId, ...ids], context)),
+    harness.snapshot(DailyUsageDoc, context),
   ]);
+  const routerTotals = usageRoleTotals([router?.models ?? {}, router?.tools ?? {}]);
+  const allTotals = usageRoleTotals([usage.models, usage.tools]);
   return {
     usage,
-    daily,
+    daily: formatDailyUsageBuckets(daily?.buckets ?? {}),
     byRole: {
-      router: usageRoleTotals([router?.models ?? {}, router?.tools ?? {}]),
-      worker: usageRoleTotals(
-        workers.flatMap((worker) => (worker ? [worker.models, worker.tools] : [])),
-      ),
+      router: routerTotals,
+      worker: {
+        totalTokens: allTotals.totalTokens - routerTotals.totalTokens,
+        cost: allTotals.cost - routerTotals.cost,
+      },
       compaction: {
         totalTokens: compactionTotals?.totalTokens ?? 0,
         cost: compactionTotals?.cost ?? 0,

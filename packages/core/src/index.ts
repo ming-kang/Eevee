@@ -2,6 +2,7 @@ export type { QuestionId, QuestionItem, RouterQuestion } from "./docs.ts";
 export { ProjectError } from "./errors.ts";
 export { createRouterExtension } from "./extensions/router.ts";
 export { createWorkerExtension } from "./extensions/worker.ts";
+export { MarksDoc, type MarksState, marksIndexView } from "./history/marks.ts";
 export type {
   HistoryHit,
   HistoryUpdate,

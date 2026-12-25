@@ -156,7 +156,7 @@ test("worker cached-compaction usage records into pi.usage once and reports comp
   }
 });
 
-test("daily usage persists watermarks in DailyUsageDoc, scans only unseen entries across multi-page logs, and is idempotent under concurrency", async () => {
+test("daily usage persists watermarks in DailyUsageDoc and reports are pure idempotent reads", async () => {
   const fixture = await openTestProject();
 
   const day1 = Date.UTC(2026, 3, 10, 12, 0, 0);
@@ -228,38 +228,13 @@ test("daily usage persists watermarks in DailyUsageDoc, scans only unseen entrie
     assert.ok(rootCursor1 > 0);
     assert.ok(workerCursor1 >= 520);
 
-    const recordedMinEntryIds: { convId: number; minEntryId: number | undefined }[] = [];
+    let commitCalls = 0;
+    let conversationCalls = 0;
     const countingHarness = new Proxy(fixture.project.harness, {
-      get(target, prop) {
-        if (prop === "conversation") {
-          return async (
-            id: Parameters<typeof target.conversation>[0],
-            ctx: Parameters<typeof target.conversation>[1],
-          ) => {
-            const conv = await target.conversation(id, ctx);
-            if (!conv) return undefined;
-            return new Proxy(conv, {
-              get(cTarget, cProp) {
-                if (cProp === "entries") {
-                  return async (
-                    query: Parameters<typeof cTarget.entries>[0],
-                    limit: Parameters<typeof cTarget.entries>[1],
-                    cursor: Parameters<typeof cTarget.entries>[2],
-                    eCtx: Parameters<typeof cTarget.entries>[3],
-                  ) => {
-                    if (cursor === undefined) {
-                      recordedMinEntryIds.push({ convId: id, minEntryId: query.minEntryId });
-                    }
-                    return cTarget.entries(query, limit, cursor, eCtx);
-                  };
-                }
-                const val = Reflect.get(cTarget, cProp, cTarget);
-                return typeof val === "function" ? val.bind(cTarget) : val;
-              },
-            });
-          };
-        }
-        const value = Reflect.get(target, prop, target);
+      get(target, prop, receiver) {
+        if (prop === "commit") commitCalls++;
+        if (prop === "conversation") conversationCalls++;
+        const value = Reflect.get(target, prop, receiver);
         return typeof value === "function" ? value.bind(target) : value;
       },
     });
@@ -270,13 +245,8 @@ test("daily usage persists watermarks in DailyUsageDoc, scans only unseen entrie
       BACKGROUND_CONTEXT,
     );
     assert.deepEqual(cached, first);
-    assert.deepEqual(
-      new Map(recordedMinEntryIds.map((r) => [r.convId, r.minEntryId])),
-      new Map([
-        [fixture.project.root.id, rootCursor1 + 1],
-        [workerConvId, workerCursor1 + 1],
-      ]),
-    );
+    assert.equal(commitCalls, 0);
+    assert.equal(conversationCalls, 0);
 
     await fixture.project.harness.commit(async (tx) => {
       await tx.appendEntry(AssistantEntry, fixture.project.root.id, {
@@ -436,7 +406,6 @@ test("deleting a Ticket before reading usage retains each Worker's UTC day and c
     await p.tickets.closeWorker(first.id, first.workerId);
     await p.tickets.closeWorker(first.id, second.workerId);
     await waitForTicketWorkerCleanup(p, await p.tickets.get(first.id));
-    assert.equal(await p.harness.snapshot(DailyUsageDoc, BACKGROUND_CONTEXT), undefined);
     await p.tickets.delete(first.id);
     const [report, other] = await Promise.all([p.usageReport(), p.usageReport()]);
     assert.deepEqual(other, report);

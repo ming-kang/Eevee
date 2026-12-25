@@ -242,7 +242,7 @@ test("previews show what a block says instead of nothing", async (t) => {
   );
 
   const entry = { entryId: 4, at: 1, source: "assistant", text: block } as const;
-  const index = { tree: () => [entry] } as unknown as RouterHistoryIndex;
+  const index = { tree: () => [[entry]] } as unknown as RouterHistoryIndex;
   const { rows } = readTree(index, {}, (text) => readableMarkdown(text));
   assert.equal(rows[0]?.preview, "**Cost**\n\nTotal: $12");
 });

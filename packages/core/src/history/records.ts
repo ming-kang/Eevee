@@ -1,10 +1,8 @@
 import type { Context } from "@earendil-works/chord/context";
 import {
-  type Actor,
   formatEeveeRef,
   type HistoryMark,
   isHistoryMessage,
-  type MarkRequest,
   type QuestionId,
   type RouterHistorySource,
   type TicketId,
@@ -37,21 +35,26 @@ export type HistoryActivity = {
 };
 
 export type HistoryUpdate = {
-  marks: (MarkRequest & { author: Actor })[];
   activity: HistoryActivity[];
   hidden: number[];
   reset: boolean;
 };
 
-export type TreeSlice = Pick<TreeQuery, "query" | "before" | "after"> & {
-  mode: NonNullable<TreeQuery["mode"]>;
-  from?: number;
-  until?: number;
-  limit: number;
+export type MarksFilter = {
+  markedIds?: readonly number[];
+  markNeedles?: readonly (readonly number[])[];
 };
+
+export type TreeSlice = Pick<TreeQuery, "query" | "before" | "after"> &
+  MarksFilter & {
+    mode: NonNullable<TreeQuery["mode"]>;
+    from?: number;
+    until?: number;
+    limit: number;
+  };
 export type TreeEntry = (RouterHistoryEvent | HistoryActivity) & { marks?: HistoryMark[] };
 
-export type RouterHistoryFilter = {
+export type RouterHistoryFilter = MarksFilter & {
   marked?: boolean;
   source?: RouterHistorySource;
   ticketId?: string;
@@ -84,11 +87,11 @@ export interface RouterHistoryIndex {
     through: number,
     update?: HistoryUpdate,
   ): void;
-  countBefore(entryId: number): number;
-  read(start: number, end: number): RouterHistoryEvent[];
+  byEntry(entryId: number): RouterHistoryEvent[];
+  following(id: number, limit: number): RouterHistoryEvent[];
   calendar(unit: "year" | "month" | "day", filter: RouterHistoryFilter): RouterHistoryPeriod[];
   search(query: RouterHistoryQuery): HistoryHit[];
-  tree(query: TreeSlice): TreeEntry[];
+  tree(query: TreeSlice): TreeEntry[][];
   close(): void;
 }
 

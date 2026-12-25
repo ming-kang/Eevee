@@ -16,6 +16,7 @@ import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import {
   abortActiveBackgroundTasks,
   BACKGROUND_SHELL_TASK_NAME,
+  type ContextSnapshot,
   createManagedExecutionEnv,
 } from "@eevee/agent";
 import { readableMarkdown } from "@eevee/genui";
@@ -33,6 +34,7 @@ import type {
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
 import { RouterSubmissionsDoc, WorkerWakeQueueDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { MarksDoc, marksIndexView } from "./history/marks.ts";
 import { syncEvents } from "./history/projection.ts";
 import type { RouterHistoryAccess, RouterHistoryIndex } from "./history/records.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
@@ -63,7 +65,7 @@ import {
 } from "./ticket-ops.ts";
 import { readStoredTicket } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
-import { projectUsage, ticketUsage } from "./usage.ts";
+import { DailyUsageTracker, projectUsage, ticketUsage } from "./usage.ts";
 import { createWorkerCleanupTask, type WorkerCleanupTask } from "./worker-cleanup.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
 import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
@@ -95,6 +97,10 @@ export class ProjectRuntime {
   #scheduler: RunScheduler | undefined;
   #mentions: TicketMentionIndexSync | undefined;
   #routerIndex: RouterHistoryIndex | undefined;
+  #routerIndexDirty = true;
+  #routerIndexSyncing: Promise<void> | undefined;
+  #routerIndexObservation: CommitObservation | undefined;
+  #usageTracker: DailyUsageTracker | undefined;
   #closePromise: Promise<void> | undefined;
 
   constructor(deps: OpenProjectDeps) {
@@ -102,14 +108,27 @@ export class ProjectRuntime {
     this.projectId = deps.projectId;
     const open = deps.openRouterIndex;
     if (open) {
-      let synced = Promise.resolve();
       this.historyIndex = async (context) => {
+        if (this.#routerIndexSyncing) await this.#routerIndexSyncing;
         this.#routerIndex ??= open();
-        const index = this.#routerIndex;
-        const sync = () => syncEvents(this.#requireRoot(), index, context);
-        synced = synced.then(sync, sync);
-        await synced;
-        return index;
+        if (this.#routerIndexDirty) {
+          const index = this.#routerIndex;
+          this.#routerIndexDirty = false;
+          this.#routerIndexSyncing = syncEvents(this.#requireRoot(), index, context)
+            .catch((error: unknown) => {
+              this.#routerIndexDirty = true;
+              throw error;
+            })
+            .finally(() => {
+              this.#routerIndexSyncing = undefined;
+            });
+          await this.#routerIndexSyncing;
+        }
+        const marks = await this.#requireHarness().snapshot(MarksDoc, context);
+        return marksIndexView(
+          this.#routerIndex,
+          marks ?? { byEntry: {}, hidden: {}, resetFrom: 0 },
+        );
       };
     }
     this.#livingContext = withAbortSignal(this.#living.signal, BACKGROUND_CONTEXT);
@@ -145,6 +164,8 @@ export class ProjectRuntime {
       };
       this.#unsubscribeConfig = this.#deps.config.subscribe(changed);
       this.#unsubscribeMcp = this.#deps.mcp?.subscribe(changed);
+      const snapshot: ContextSnapshot = async (id, context, at) =>
+        (await this.#harness?.conversation(id, context))?.context(context, { at });
       installProjectExtensions({
         registry: this.#registry,
         config: () => this.#config(),
@@ -153,12 +174,8 @@ export class ProjectRuntime {
         extensions: this.#deps.extensions,
         taskLogPath: this.#taskLogPath,
         ...(this.#deps.tasks === undefined ? {} : { tasks: this.#deps.tasks }),
-        checkpoint: createCompactionCheckpoint(
-          storage.findLatestHeadMarker.bind(storage),
-          this.historyIndex,
-        ),
-        snapshot: async (id, context, at) =>
-          (await this.#harness?.conversation(id, context))?.context(context, { at }),
+        checkpoint: createCompactionCheckpoint(snapshot, this.historyIndex),
+        snapshot,
         getHarness: () => this.#requireHarness(),
         signal: this.#living.signal,
         onError: this.#deps.onError,
@@ -199,6 +216,14 @@ export class ProjectRuntime {
         BACKGROUND_CONTEXT,
       );
       this.#harness = harness;
+      if (this.historyIndex) {
+        this.#routerIndexObservation = harness.observeCommits({
+          advance: ({ changes }) => {
+            if (changes.some((change) => change.type === "entry")) this.#routerIndexDirty = true;
+          },
+          end: () => {},
+        });
+      }
       await verifyProjectSession(harness, this.projectId, session);
       await this.#deps.onSessionVerified?.();
       this.#operations = observeProjectOperations(harness);
@@ -207,6 +232,12 @@ export class ProjectRuntime {
       const config = this.#config();
       const root = await this.#reconcileRoles(config);
       this.#root = root;
+      this.#usageTracker = new DailyUsageTracker(
+        harness,
+        root.id,
+        BACKGROUND_CONTEXT,
+        this.#deps.onError,
+      );
 
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
       const files = new RouterFiles(harness, () => this.#config().workspaces, this.#deps.onError);
@@ -401,7 +432,8 @@ export class ProjectRuntime {
     return conversation;
   }
 
-  usageReport() {
+  async usageReport() {
+    await this.#usageTracker?.flush();
     return projectUsage(this.#requireHarness(), this.#requireRoot().id, BACKGROUND_CONTEXT);
   }
 
@@ -487,9 +519,11 @@ export class ProjectRuntime {
         () => undefined,
       );
     }
+    await this.#usageTracker?.close().catch(() => undefined);
     this.#living.abort();
     await this.#events?.close();
     await this.#files?.idle();
+    this.#routerIndexObservation?.detach();
     try {
       await harness?.close(BACKGROUND_CONTEXT);
     } finally {

@@ -114,7 +114,6 @@ const workerResult = obj({
   ),
   trace: opt(
     obj({
-      totalTurns: int(),
       offset: int(),
       returned: int(),
       hasMore: bool(),

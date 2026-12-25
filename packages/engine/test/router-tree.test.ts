@@ -264,3 +264,24 @@ test("Tree previews keep line breaks so clients can recognize Markdown blocks", 
     { responseFactory: () => reply(answer) },
   );
 });
+
+test("placing a context reset clears all marks and pre-reset history", async () => {
+  await withTestEngine(async ({ client, engine, dir }) => {
+    const { id } = (await client.createProject({ workspaces: [dir] })).project;
+    using lease = await engine.acquireProject(id);
+    const project = lease.handle;
+    await talk(project, "Before reset request");
+    const marked = (await client.getRouterTree(id, { mode: "user" })).rows[0];
+    assert.ok(marked);
+    await client.markRouterMessage(id, { entryId: marked.entryId, text: "bookmark before reset" });
+    assert.equal((await client.getRouterTree(id, { mode: "marked" })).rows.length, 1);
+
+    await project.root.reset("After reset", context);
+    await project.root.waitForIdle(context);
+
+    assert.deepEqual((await client.getRouterTree(id, { mode: "marked" })).rows, []);
+    const all = await client.getRouterTree(id, { mode: "all" });
+    assert.ok(all.rows.every((row) => row.entryId > marked.entryId));
+    assert.equal((await client.getRouterTree(id, { query: "bookmark" })).rows.length, 0);
+  });
+});

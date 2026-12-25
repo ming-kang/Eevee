@@ -5,6 +5,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- Message marks are stored in a single project document with atomic updates instead of mark entries in the conversation history and a separate search-table mirror; resetting the conversation clears marks explicitly.
+- Router history ranges and Worker history search/continuation use native entry ranges and cursors, so branch-visible messages stay complete and continuation semantics are consistent.
+- Worker trace pages back through earlier turns without the fixed scan window, shows exact live tool states such as `sleeping` while awaiting a reply, and includes tool durations.
+- Daily usage is tracked incrementally in the background, so reading usage reports no longer scans history or writes to the database.
 - Tool usage guidance is carried in each tool's own description instead of a separate dynamic tool list and merged rules section in the system prompt.
 - Background tasks now run inside durable Pi tasks with a single raw-byte log file per task: `tasks read` and live task streams follow output by byte cursors (filters, truncation, and `sinceBytes` stay aligned), completed tasks stay in task history instead of being evicted automatically, and shell tools reuse the same foreground execution path and limits as direct bash/powershell tools.
 - Engine startup no longer reports a temporary "restoring projects" unavailable state or polls readiness while recovering; projects open on demand, while unfinished work (queued inputs, pending or running tasks, deferred Workers) resumes automatically in the background.

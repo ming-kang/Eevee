@@ -20,7 +20,7 @@ const concerns = (event: RouterHistoryEvent, { path, workspace }: FileThreadsQue
 const message = ({ entryId, at, text }: RouterHistoryEvent) => ({ entryId, at, text });
 
 function replies(index: RouterHistoryIndex, { id }: RouterHistoryEvent) {
-  const following = index.read(id + 1, id + 1 + REPLY_WINDOW);
+  const following = index.following(id, REPLY_WINDOW);
   const end = following.findIndex(({ source }) => source !== "assistant" && source !== "dispatch");
   return following
     .slice(0, end < 0 ? undefined : end)

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { RouterHistoryEvent } from "@eevee/core";
+import { type MarksState, marksIndexView, type RouterHistoryEvent } from "@eevee/core";
 import { TicketId } from "@eevee/protocol";
 import { openRouterIndex } from "../src/router-index.ts";
 import { withTempDir } from "./helpers.ts";
@@ -30,11 +30,9 @@ test("Router index persists events, cursor, ranges and entry counts", async () =
     assert.deepEqual(index.position(), { through: 0, count: 0 });
     index.replaceTail(0, events, 5);
     assert.deepEqual(index.position(), { through: 5, count: 3 });
-    assert.equal(index.countBefore(4), 0);
-    assert.equal(index.countBefore(5), 2);
-    assert.equal(index.countBefore(6), 3);
-    assert.deepEqual(index.read(1, 3), events.slice(1));
-    assert.deepEqual(index.read(1, 1), []);
+    assert.deepEqual(index.byEntry(4), events.slice(0, 2));
+    assert.deepEqual(index.following(0, 10), events.slice(1));
+    assert.deepEqual(index.following(2, 10), []);
     index.replaceTail(3, [], 8);
     assert.deepEqual(index.position(), { through: 8, count: 3 });
     index.close();
@@ -42,7 +40,7 @@ test("Router index persists events, cursor, ranges and entry counts", async () =
     const reopened = openRouterIndex(path);
     try {
       assert.deepEqual(reopened.position(), { through: 8, count: 3 });
-      assert.deepEqual(reopened.read(0, 3), events);
+      assert.deepEqual(reopened.following(-1, 10), events);
       assert.deepEqual(reopened.search({ query: "latest", limit: 10 }), [events[2]]);
     } finally {
       reopened.close();
@@ -65,21 +63,21 @@ test("replaceTail atomically replaces retries, truncates empty tails, and append
         3,
       );
       assert.deepEqual(
-        index.read(0, 10).map((item) => item.text),
+        index.following(-1, 10).map((item) => item.text),
         ["zero", "new one", "new two", "three"],
       );
       assert.deepEqual(index.position(), { through: 3, count: 4 });
 
       index.replaceTail(1, [event(1, 1, 20, "retry one")], 4);
       assert.deepEqual(
-        index.read(0, 10).map((item) => item.text),
+        index.following(-1, 10).map((item) => item.text),
         ["zero", "retry one"],
       );
       assert.deepEqual(index.position(), { through: 4, count: 2 });
 
       index.replaceTail(1, [], 5);
       assert.deepEqual(
-        index.read(0, 10).map((item) => item.id),
+        index.following(-1, 10).map((item) => item.id),
         [0],
       );
       assert.deepEqual(index.position(), { through: 5, count: 1 });
@@ -89,14 +87,14 @@ test("replaceTail atomically replaces retries, truncates empty tails, and append
       assert.throws(() => index.replaceTail(1, [event(2, 1, 20, "wrong id")], 7));
       assert.throws(() => index.replaceTail(3, [], 7));
       assert.deepEqual(index.position(), { through: 6, count: 1 });
-      assert.equal(index.read(0, 10)[0]?.text, "zero");
+      assert.equal(index.following(-1, 10)[0]?.text, "zero");
     } finally {
       index.close();
     }
   });
 });
 
-test("mixed activity pages by entry without consuming exchange numbers or exposing tool calls to recall", () => {
+test("mixed activity pages by entry without exposing tool calls to recall", () => {
   const index = openRouterIndex(":memory:");
   const prompt = event(0, 1, 10, "Original");
   const reply = event(1, 3, 30, "Checking", { source: "assistant" });
@@ -107,54 +105,78 @@ test("mixed activity pages by entry without consuming exchange numbers or exposi
     text: "readFile",
     toolCallId: "call",
   };
+  const state: MarksState = {
+    byEntry: { "3": { user: { text: "Review", references: [] } } },
+    hidden: {},
+    resetFrom: 0,
+  };
   try {
     index.replaceTail(0, [prompt, reply], 4, {
       reset: false,
       hidden: [],
-      marks: [{ entryId: 3, author: "user", text: "Review" }],
       activity: [
         { entryId: 2, at: 20, source: "task", text: "Background job" },
         mixed,
         { entryId: 4, at: 40, source: "compaction", text: "Compaction" },
       ],
     });
+    const markedIndex = marksIndexView(index, state);
     const all = { mode: "all", limit: 2 } as const;
     assert.deepEqual(
-      index.tree(all).map((row) => row.text),
+      markedIndex
+        .tree(all)
+        .flat()
+        .map((row) => row.text),
       ["Compaction", "[readFile] Checking"],
     );
     assert.deepEqual(
-      index.tree({ ...all, after: 1 }).map((row) => row.entryId),
+      markedIndex
+        .tree({ ...all, after: 1 })
+        .flat()
+        .map((row) => row.entryId),
       [2, 3],
     );
     assert.deepEqual(
-      index.tree({ ...all, before: 3 }).map((row) => row.entryId),
+      markedIndex
+        .tree({ ...all, before: 3 })
+        .flat()
+        .map((row) => row.entryId),
       [2, 1],
     );
-    assert.deepEqual(index.tree({ ...all, query: "readFile" }), [mixed]);
-    assert.equal(index.tree({ ...all, query: "Review" })[0]?.text, "Checking");
+    assert.deepEqual(markedIndex.tree({ ...all, query: "readFile" }).flat(), [{ ...mixed }]);
+    assert.equal(
+      markedIndex.tree({ ...all, query: "Review" }).flat()[0]?.text,
+      "[readFile] Checking",
+    );
+    assert.deepEqual(markedIndex.tree({ ...all, query: "Review" }).flat()[0]?.marks, [
+      { author: "user", text: "Review", references: [] },
+    ]);
     assert.deepEqual(
-      index.tree({ ...all, from: 12, until: 27 }).map((row) => row.entryId),
+      markedIndex
+        .tree({ ...all, from: 12, until: 27 })
+        .flat()
+        .map((row) => row.entryId),
       [2],
     );
-    assert.deepEqual(index.search({ query: "readFile", limit: 5 }), []);
-    assert.equal(index.calendar("year", {})[0]?.total, 2);
-    assert.equal(index.countBefore(3), 1);
-    assert.equal(index.countBefore(5), 2);
-    assert.deepEqual(index.read(0, 4), [prompt, reply]);
+    assert.deepEqual(markedIndex.search({ query: "readFile", limit: 5 }), []);
+    assert.equal(markedIndex.calendar("year", {})[0]?.total, 2);
+    assert.deepEqual(index.byEntry(3), [reply]);
+    assert.deepEqual(index.following(0, 5), [reply]);
 
     index.replaceTail(0, [event(0, 6, 60, "After reset")], 6, {
       reset: true,
       hidden: [],
-      marks: [],
       activity: [],
     });
     assert.deepEqual(
-      index.tree(all).map((row) => row.text),
+      markedIndex
+        .tree(all)
+        .flat()
+        .map((row) => row.text),
       ["After reset"],
     );
-    assert.deepEqual(index.tree({ ...all, query: "readFile" }), []);
-    assert.deepEqual(index.tree({ mode: "marked", limit: 5 }), []);
+    assert.deepEqual(markedIndex.tree({ ...all, query: "readFile" }), []);
+    assert.deepEqual(markedIndex.tree({ mode: "marked", limit: 5 }), []);
   } finally {
     index.close();
   }
@@ -189,18 +211,27 @@ test("every search word must match the message or its marks, and quotes keep a p
   const offer = event(0, 1, 10, "面包店 offers to sponsor the poster");
   const stall = event(1, 2, 20, "The poster names no sponsor; 面包店 stays outside");
   const colors = event(2, 3, 30, "Poster color is green");
-  const found = (query: string) => index.search({ query, limit: 10 }).map(({ entryId }) => entryId);
+  const state: MarksState = {
+    byEntry: {
+      "3": { user: { text: "赞助前先看", references: [] } },
+      "2": { router: { text: "备选颜色", references: [] } },
+    },
+    hidden: {},
+    resetFrom: 0,
+  };
+  const markedIndex = marksIndexView(index, state);
+  const found = (query: string) =>
+    markedIndex.search({ query, limit: 10 }).map(({ entryId }) => entryId);
   try {
-    index.replaceTail(0, [offer, stall, colors], 3, {
-      reset: false,
-      hidden: [],
-      activity: [],
-      marks: [{ entryId: 3, author: "user", text: "赞助前先看" }],
-    });
+    index.replaceTail(0, [offer, stall, colors], 3);
     assert.deepEqual(found("sponsor  面包店 poster"), [2, 1]);
     assert.deepEqual(found("面包店 green"), []);
     assert.deepEqual(found('"sponsor the poster"'), [1]);
     assert.deepEqual(found("green 赞助"), [3]);
+    assert.deepEqual(
+      markedIndex.search({ marked: true, limit: 10 }).map((h) => h.entryId),
+      [3, 2],
+    );
   } finally {
     index.close();
   }

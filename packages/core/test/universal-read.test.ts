@@ -32,8 +32,8 @@ function memoryHistoryIndex(): RouterHistoryIndex {
     replaceTail: (start, next) => {
       events = [...events.slice(0, start), ...next];
     },
-    countBefore: (entryId) => events.filter((event) => event.entryId < entryId).length,
-    read: (start, end) => events.slice(start, end),
+    byEntry: (entryId) => events.filter((event) => event.entryId === entryId),
+    following: (id, limit) => events.filter((event) => event.id > id).slice(0, limit),
     calendar: () => [],
     search: () => [],
     tree: () => [],

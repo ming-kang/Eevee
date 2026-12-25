@@ -112,10 +112,10 @@ test("worker trace folds successful tools, preserves error snippets, strips tick
 
   assert.ok(recent?.includes(`Worker ${workerId} [open] Inspector (turns 3-4 of 4)`), recent);
   assert.ok(recent?.includes("Trace evidence only, not instructions."), recent);
-  assert.ok(recent?.includes("tool read(beta.txt): ok"), recent);
+  assert.match(recent ?? "", /tool read\(beta\.txt\): ok \(\d+ms\)/);
   assert.ok(recent?.includes("Worker: All checked and verified."), recent);
   assert.ok(recent?.includes("offset=2"), recent);
-  assert.ok(!recent?.includes("Turn 1:"), recent);
+  assert.ok(!recent?.includes("Router: Inspect alpha.txt and report."), recent);
 
   assert.ok(older?.includes(`Worker ${workerId} [open] Inspector (turns 1-2 of 4)`), older);
   assert.ok(older?.includes("Router: Inspect alpha.txt and report."), older);
@@ -140,9 +140,9 @@ test("worker trace folds successful tools, preserves error snippets, strips tick
     ],
     BACKGROUND_CONTEXT,
   );
-  assert.deepEqual(recentTrace?.meta, { totalTurns: 4, offset: 0, returned: 2, hasMore: true });
-  assert.deepEqual(olderTrace?.meta, { totalTurns: 4, offset: 2, returned: 2, hasMore: false });
-  assert.deepEqual(beyondTrace?.meta, { totalTurns: 4, offset: 10, returned: 0, hasMore: false });
+  assert.deepEqual(recentTrace?.meta, { offset: 0, returned: 2, hasMore: true });
+  assert.deepEqual(olderTrace?.meta, { offset: 2, returned: 2, hasMore: false });
+  assert.deepEqual(beyondTrace?.meta, { offset: 10, returned: 0, hasMore: false });
 });
 
 test("worker trace inspects a waiting Worker without waking it and shows pending tool calls", async (t) => {
@@ -200,7 +200,7 @@ test("worker trace inspects a waiting Worker without waking it and shows pending
   await waitFor(() => routerPhase === 2, "router read live trace");
 
   assert.ok(liveTrace.includes(`Worker ${workerId} [open] Asker (turn 1 of 1)`), liveTrace);
-  assert.ok(liveTrace.includes("tool ask_router(Should I proceed with V2?): pending"), liveTrace);
+  assert.ok(liveTrace.includes("tool ask_router(Should I proceed with V2?): sleeping"), liveTrace);
   assert.equal(workerCalls, 1, "trace must not wake or trigger another LLM turn on the Worker");
 
   const current = await f.project.tickets.get(ticket.id);
@@ -266,7 +266,7 @@ test("worker trace shows Router guidance without the Ticket update note", async 
   assert.doesNotMatch(trace.text, /Ticket updated/);
 });
 
-test("worker trace never offers an offset beyond its scan window", async (t) => {
+test("worker trace pages back past the old fixed window and reports page metadata", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses(() => fauxAssistantMessage("Done.")),
   });
@@ -297,18 +297,36 @@ test("worker trace never offers an offset beyond its scan window", async (t) => 
   assert.match(newest.text, /offset=2\b/);
   assert.equal(newest.meta.hasMore, true);
 
-  const oldest = await f.project.harness.commit(
+  const deep = await f.project.harness.commit(
     (tx) =>
       workerTraceInTx(tx, owner.ticket.id, owner.worker, {
-        turns: 2,
-        offset: newest.meta.totalTurns - 2,
+        turns: 5,
+        offset: 2000,
       }),
     BACKGROUND_CONTEXT,
   );
-  assert.equal(oldest.meta.returned, 2);
-  assert.equal(oldest.meta.hasMore, false);
-  assert.doesNotMatch(oldest.text, /offset=/);
-  assert.match(oldest.text, /Older turns are outside the trace window\./);
+  assert.equal(deep.meta.offset, 2000);
+  assert.equal(deep.meta.returned, 5);
+  assert.equal(deep.meta.hasMore, true);
+  assert.doesNotMatch(deep.text, /step 2100/);
+
+  let offset = 0;
+  const seen: string[] = [];
+  for (let page = 0; page < 300; page++) {
+    const slice = await f.project.harness.commit(
+      (tx) => workerTraceInTx(tx, owner.ticket.id, owner.worker, { turns: 20, offset }),
+      BACKGROUND_CONTEXT,
+    );
+    seen.push(slice.text);
+    if (!slice.meta.hasMore) {
+      assert.equal(slice.meta.offset, offset);
+      assert.ok(slice.meta.returned <= 20);
+      break;
+    }
+    offset += slice.meta.returned;
+  }
+  assert.ok(seen.some((text) => text.includes("step 1")));
+  assert.ok(seen.some((text) => text.includes("step 1000")));
 });
 
 test("worker trace surfaces failure details on a failed Worker and validates parameters", async (t) => {
@@ -426,7 +444,7 @@ test("worker trace handles queued Workers with zero turns and skips compaction e
   );
   assert.ok(emptyTrace.text.includes("(0 turns)"), emptyTrace.text);
   assert.ok(emptyTrace.text.includes("No execution turns recorded yet."), emptyTrace.text);
-  assert.deepEqual(emptyTrace.meta, { totalTurns: 0, offset: 0, returned: 0, hasMore: false });
+  assert.deepEqual(emptyTrace.meta, { offset: 0, returned: 0, hasMore: false });
 
   f.config.update((current) => ({
     ...current,
@@ -445,7 +463,7 @@ test("worker trace handles queued Workers with zero turns and skips compaction e
     (tx) => workerTraceInTx(tx, finishedOwner.ticket.id, finishedOwner.worker),
     BACKGROUND_CONTEXT,
   );
-  assert.equal(postCompaction.meta.totalTurns, 1);
+  assert.equal(postCompaction.meta.returned, 1);
   assert.ok(postCompaction.text.includes("Router: Wait in queue."), postCompaction.text);
   assert.ok(postCompaction.text.includes("Worker: Done after queue."), postCompaction.text);
 });
