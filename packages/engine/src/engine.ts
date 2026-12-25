@@ -1,5 +1,5 @@
 import type { Models } from "@earendil-works/pi-ai";
-import { errorMessage, readOutputFileSlice } from "@eevee/agent";
+import { readOutputFileSlice } from "@eevee/agent";
 import type { ModelRuntime } from "@eevee/agent/models";
 import type { ProjectHandle } from "@eevee/core";
 import type {
@@ -25,7 +25,7 @@ import type { ProjectsHandle } from "./engine-projects.ts";
 import type { ProvidersHandle } from "./engine-providers-manage.ts";
 import type { SkillsHandle } from "./engine-skills.ts";
 import type { EngineMcpRuntime } from "./mcp-runtime.ts";
-import { computeReadinessReport, type EngineRecoveryState } from "./readiness.ts";
+import { computeReadinessReport } from "./readiness.ts";
 import type { EngineStore } from "./store.ts";
 import type { WorkspaceFileIndex } from "./workspace-files.ts";
 
@@ -58,7 +58,6 @@ export class Engine {
   readonly #ctx: EngineContext;
   readonly #state: EngineLifecycleState;
   readonly #startedAt: number;
-  #recovery: EngineRecoveryState = { status: "ready" };
   #closePromise: Promise<void> | undefined;
 
   private constructor(ctx: EngineContext, state: EngineLifecycleState) {
@@ -112,25 +111,14 @@ export class Engine {
     return this.#ctx.pool.snapshotAllSummaries();
   }
 
-  async recoverProjects(): Promise<void> {
+  recoverProjects(): Promise<void> {
     this.#ctx.assertOpen();
-    this.#recovery = { status: "pending" };
-    try {
-      await this.#ctx.pool.recoverProjects();
-      this.#recovery = { status: "ready" };
-    } catch (error) {
-      this.#recovery = {
-        status: "failed",
-        message: errorMessage(error),
-      };
-      throw error;
-    }
+    return this.#ctx.pool.recoverProjects();
   }
 
   async ready(): Promise<ReadinessReport> {
     this.#ctx.assertOpen();
     return computeReadinessReport({
-      recovery: this.#recovery,
       models: this.#ctx.models,
       knobs: this.#ctx.knobs,
       store: this.store,

@@ -31,6 +31,7 @@ import {
   FakeMcpServer,
   MODEL_ID,
   mcpTool,
+  seedWorkerProfile,
   startTestEngine,
   type TestEngineContext,
   waitFor,
@@ -642,26 +643,51 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
   });
 });
 
-test("Engine.recoverProjects opens dirty recovery candidates with bounded concurrency and aggregates failures", async () => {
+test("Engine.recoverProjects opens projects with unfinished work with bounded concurrency and aggregates failures", async () => {
   await withTempDir(async (dir) => {
-    const home = join(dir, "home");
     const ws = join(dir, "ws");
     await mkdir(ws, { recursive: true });
-    const setup = await Engine.open({ dataDir: home, userHomeDir: null });
-    const ids: ProjectId[] = [];
-    for (let i = 0; i < 4; i++) {
-      const id = (await setup.projects.create({ workspaces: [ws], title: `Proj${i}` })).id;
-      setup.store.markProjectActive(id);
-      ids.push(id);
-    }
-    const idleId = (await setup.projects.create({ workspaces: [ws], title: "Idle" })).id;
-    await setup.close();
+    const seedHome = async (home: string) => {
+      const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+      faux.setResponses(Array.from({ length: 20 }, () => () => fauxAssistantMessage("done")));
+      const models = createModels();
+      models.setProvider(faux.provider);
+      const slot = { provider: faux.provider.id, modelId: MODEL_ID };
+      seedWorkerProfile(home, slot);
+      const setup = await Engine.open({
+        dataDir: home,
+        userHomeDir: null,
+        models,
+        defaultModelSlots: { router: slot },
+        maxActiveWorkers: 0,
+      });
+      const ids: ProjectId[] = [];
+      for (let i = 0; i < 4; i++) {
+        const id = (await setup.projects.create({ workspaces: [ws], title: `Proj${i}` })).id;
+        using work = await createRouterWork(setup, id);
+        const ticket = await work.create({ content: `# Queued ${i}\n` });
+        await work.send(ticket.id, { kind: "start", title: `Worker${i}` }, "queued work");
+        ids.push(id);
+      }
+      const idleId = (await setup.projects.create({ workspaces: [ws], title: "Idle" })).id;
+      {
+        using idle = await setup.acquireProject(idleId);
+        await idle.handle.questions.create({ items: [{ question: "Idle?" }] });
+        await idle.handle.settled();
+      }
+      await setup.close();
+      return { ids, idleId, models, slot };
+    };
 
+    const homeA = join(dir, "homeA");
+    const seededA = await seedHome(homeA);
     let inFlight = 0;
     let maxInFlight = 0;
     const concurrentEngine = await Engine.open({
-      dataDir: home,
+      dataDir: homeA,
       userHomeDir: null,
+      models: seededA.models,
+      defaultModelSlots: { router: seededA.slot },
       openProjectStorage: async (sessionDbPath) => {
         inFlight += 1;
         maxInFlight = Math.max(maxInFlight, inFlight);
@@ -676,33 +702,35 @@ test("Engine.recoverProjects opens dirty recovery candidates with bounded concur
     try {
       await concurrentEngine.recoverProjects();
       assert.ok(maxInFlight > 1 && maxInFlight <= 4, `maxInFlight=${maxInFlight}`);
-      assert.ok(ids.every((id) => concurrentEngine.isProjectOpen(id)));
-      assert.equal(concurrentEngine.isProjectOpen(idleId), false);
+      assert.ok(seededA.ids.every((id) => concurrentEngine.isProjectOpen(id)));
+      assert.equal(concurrentEngine.isProjectOpen(seededA.idleId), false);
     } finally {
       await concurrentEngine.close();
     }
 
+    const homeB = join(dir, "homeB");
+    const seededB = await seedHome(homeB);
     const failingEngine = await Engine.open({
-      dataDir: home,
+      dataDir: homeB,
       userHomeDir: null,
+      models: seededB.models,
+      defaultModelSlots: { router: seededB.slot },
       openProjectStorage: async (sessionDbPath, project) => {
-        if (project.id === ids[1] || project.id === ids[3]) throw new Error(`boom-${project.id}`);
+        if (project.id === seededB.ids[1] || project.id === seededB.ids[3])
+          throw new Error(`boom-${project.id}`);
         return openNodeSqliteStorage(sessionDbPath);
       },
     });
     try {
-      for (const id of ids) {
-        failingEngine.store.markProjectActive(id);
-      }
       await assert.rejects(
         failingEngine.recoverProjects(),
         (err: unknown) => err instanceof AggregateError && err.errors.length === 2,
       );
       assert.deepEqual(
-        ids.map((id) => failingEngine.isProjectOpen(id)),
+        seededB.ids.map((id) => failingEngine.isProjectOpen(id)),
         [true, false, true, false],
       );
-      assert.equal(failingEngine.isProjectOpen(idleId), false);
+      assert.equal(failingEngine.isProjectOpen(seededB.idleId), false);
     } finally {
       await failingEngine.close();
     }

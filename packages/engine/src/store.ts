@@ -38,7 +38,6 @@ type ProjectRow = {
   readonly created_at: number;
   readonly updated_at: number;
   readonly activity_json: string;
-  readonly needs_recovery: number;
 };
 
 type CachedProjectEntry = {
@@ -47,7 +46,6 @@ type CachedProjectEntry = {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly activity: ProjectActivitySummary;
-  readonly needsRecovery: boolean;
 };
 
 type ProjectMcpEntry = {
@@ -71,7 +69,6 @@ function initializeSchema(db: DatabaseSync): void {
       updated_at INTEGER NOT NULL,
       deleting_at INTEGER,
       activity_json TEXT NOT NULL,
-      needs_recovery INTEGER NOT NULL DEFAULT 0,
       session_initialized INTEGER NOT NULL DEFAULT 0 CHECK (session_initialized IN (0, 1))
     );
     CREATE TABLE IF NOT EXISTS kv (
@@ -180,7 +177,6 @@ function rowToProjectEntry(row: ProjectRow): CachedProjectEntry | undefined {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     activity: activity ?? idleProjectActivity(row.id),
-    needsRecovery: activity === undefined || row.needs_recovery !== 0,
   };
 }
 
@@ -305,7 +301,7 @@ export class EngineStore {
   get #projects(): Map<ProjectId, CachedProjectEntry> {
     if (this.#projectCache) return this.#projectCache;
     const rows = this.#stmt(
-      `SELECT id, doc_json, created_at, updated_at, activity_json, needs_recovery
+      `SELECT id, doc_json, created_at, updated_at, activity_json
        FROM projects WHERE deleting_at IS NULL ORDER BY rowid`,
     ).all() as ProjectRow[];
     const projects = new Map<ProjectId, CachedProjectEntry>();
@@ -357,7 +353,7 @@ export class EngineStore {
     const activity = idleProjectActivity(id);
     return this.transaction(() => {
       this.#stmt(
-        "INSERT INTO projects (id, doc_json, created_at, updated_at, activity_json, needs_recovery) VALUES (?, ?, ?, ?, ?, 0)",
+        "INSERT INTO projects (id, doc_json, created_at, updated_at, activity_json) VALUES (?, ?, ?, ?, ?)",
       ).run(id, JSON.stringify(doc), now, now, JSON.stringify(activity));
       const entry: CachedProjectEntry = {
         id,
@@ -365,7 +361,6 @@ export class EngineStore {
         createdAt: now,
         updatedAt: now,
         activity,
-        needsRecovery: false,
       };
       this.#projectCache?.set(id, entry);
       this.#recordChange({ scope: "project", projectId: id });
@@ -382,12 +377,6 @@ export class EngineStore {
     return entry && { ...entry.activity };
   }
 
-  listRecoveryProjectIds(): ProjectId[] {
-    return [...this.#projects.values()]
-      .filter((entry) => entry.needsRecovery)
-      .map((entry) => entry.id);
-  }
-
   sessionInitialized(projectId: ProjectId): boolean {
     const row = this.#stmt(
       "SELECT session_initialized FROM projects WHERE id = ? AND deleting_at IS NULL",
@@ -398,31 +387,20 @@ export class EngineStore {
   }
 
   markSessionInitialized(projectId: ProjectId): void {
-    const result = this.#stmt(
-      "UPDATE projects SET session_initialized = 1 WHERE id = ? AND deleting_at IS NULL AND session_initialized = 0",
+    this.#stmt(
+      "UPDATE projects SET session_initialized = 1 WHERE id = ? AND deleting_at IS NULL",
     ).run(projectId);
-    if (result.changes !== 1) throw new Error(`Cannot initialize project session for ${projectId}`);
   }
 
-  markProjectActive(projectId: ProjectId): void {
-    const existing = this.#projects.get(projectId);
-    if (existing !== undefined) this.saveProjectActivity(existing.activity, true);
-  }
-
-  saveProjectActivity(activity: ProjectActivitySummary, needsRecovery: boolean): boolean {
+  saveProjectActivity(activity: ProjectActivitySummary): boolean {
     const id = activity.projectId;
     const existing = this.#projects.get(id);
     if (existing === undefined) return false;
     const json = JSON.stringify(activity);
-    const changed = JSON.stringify(existing.activity) !== json;
-    if (!changed && existing.needsRecovery === needsRecovery) return false;
-    this.#stmt("UPDATE projects SET activity_json = ?, needs_recovery = ? WHERE id = ?").run(
-      json,
-      needsRecovery ? 1 : 0,
-      id,
-    );
-    this.#projects.set(id, { ...existing, activity: { ...activity }, needsRecovery });
-    return changed;
+    if (JSON.stringify(existing.activity) === json) return false;
+    this.#stmt("UPDATE projects SET activity_json = ? WHERE id = ?").run(json, id);
+    this.#projects.set(id, { ...existing, activity: { ...activity } });
+    return true;
   }
 
   listProjectMcpEntries(): ProjectMcpEntry[] {

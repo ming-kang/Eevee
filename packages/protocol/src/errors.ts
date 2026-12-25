@@ -10,8 +10,6 @@ const API_ERRORS = {
   engine_closed: [503],
   not_ready: [503],
   config_pending: [503],
-  recovery_pending: [503],
-  recovery_failed: [500],
 
   project_not_found: [404],
   project_closed: [503],

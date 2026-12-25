@@ -215,7 +215,7 @@ test("EngineStore caches isolate callers, invalidate on writes/rollbacks, expose
   });
 });
 
-test("project activity persists outside config changes and marks unreadable rows for recovery", async () => {
+test("project activity persists outside config changes and falls back on unreadable rows", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "engine.sqlite");
     const store = EngineStore.open(file);
@@ -223,10 +223,6 @@ test("project activity persists outside config changes and marks unreadable rows
     const second = store.createProject({ workspaces: [dir], title: "Two" });
     const changes: unknown[] = [];
     store.subscribe((change) => changes.push(change));
-    assert.deepEqual(store.listRecoveryProjectIds(), []);
-
-    store.markProjectActive(first.id);
-    store.markProjectActive(second.id);
     const busy = {
       projectId: first.id,
       routerActivity: "running" as const,
@@ -234,24 +230,21 @@ test("project activity persists outside config changes and marks unreadable rows
       pendingQuestionCount: 1,
     };
     const input = { ...busy };
-    assert.equal(store.saveProjectActivity(input, false), true);
+    assert.equal(store.saveProjectActivity(input), true);
     input.runningTicketCount = 8;
     assert.deepEqual(store.getProjectActivity(first.id), busy);
-    assert.equal(store.saveProjectActivity(busy, false), false);
+    assert.equal(store.saveProjectActivity(busy), false);
     const activity = store.getProjectActivity(first.id);
     const [listed] = store.listProjectActivities();
     assert.ok(activity && listed);
     activity.runningTicketCount = 19;
     listed.pendingQuestionCount = 13;
     assert.deepEqual(store.getProjectActivity(first.id), busy);
-    assert.deepEqual(store.listRecoveryProjectIds(), [second.id]);
     assert.deepEqual(changes, []);
     store.close();
 
     const db = new DatabaseSync(file);
-    db.prepare("UPDATE projects SET activity_json = 'nope', needs_recovery = 0 WHERE id = ?").run(
-      second.id,
-    );
+    db.prepare("UPDATE projects SET activity_json = 'nope' WHERE id = ?").run(second.id);
     db.close();
 
     const reopened = EngineStore.open(file);
@@ -265,12 +258,28 @@ test("project activity persists outside config changes and marks unreadable rows
           pendingQuestionCount: 0,
         },
       ]);
-      assert.deepEqual(reopened.listRecoveryProjectIds(), [second.id]);
       reopened.markProjectDeleting(second.id);
-      assert.equal(reopened.saveProjectActivity({ ...busy, projectId: second.id }, true), false);
-      assert.deepEqual(reopened.listRecoveryProjectIds(), []);
+      assert.equal(reopened.saveProjectActivity({ ...busy, projectId: second.id }), false);
     } finally {
       reopened.close();
+    }
+  });
+});
+
+test("session initialization is a one-way idempotent flag", async () => {
+  await withTempDir(async (dir) => {
+    const store = EngineStore.open(join(dir, "engine.db"));
+    const project = store.createProject({ workspaces: [dir], title: "Init" });
+    try {
+      assert.equal(store.sessionInitialized(project.id), false);
+      store.markSessionInitialized(project.id);
+      assert.equal(store.sessionInitialized(project.id), true);
+      store.markSessionInitialized(project.id);
+      assert.equal(store.sessionInitialized(project.id), true);
+      store.markProjectDeleting(project.id);
+      store.markSessionInitialized(project.id);
+    } finally {
+      store.close();
     }
   });
 });

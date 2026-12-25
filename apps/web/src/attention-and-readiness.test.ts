@@ -122,7 +122,6 @@ test("Settings lists every problem with the place that fixes it", () => {
   const attention = readinessAttention({
     ready: false,
     issues: [
-      { code: "recovery_pending", area: "engine", message: "Recovering." },
       workerAuth,
       {
         area: "workspace",
@@ -149,12 +148,17 @@ test("the composer gets the Router's own sign-in even when the global warning is
   const attention = readinessAttention({
     ready: false,
     issues: [
-      { area: "engine", code: "recovery_failed", message: "Recovery failed." },
+      {
+        area: "workspace",
+        code: "workspace_missing",
+        message: "Gone.",
+        params: { path: "/code" },
+      },
       workerAuth,
       { ...workerAuth, role: "router", provider: "chat" },
     ],
   });
-  assert.equal(attention?.summary, "The engine could not recover a project.");
+  assert.equal(attention?.summary, "A project workspace is unavailable.");
   assert.deepEqual(attention?.router, {
     summary: "The model provider needs authentication.",
     section: "providers",
@@ -162,16 +166,9 @@ test("the composer gets the Router's own sign-in even when the global warning is
   });
 });
 
-test("readiness ignores a ready report and transient engine recovery", () => {
+test("readiness ignores a ready report", () => {
   assert.equal(readinessAttention(undefined), undefined);
   assert.equal(readinessAttention({ ready: true, issues: [] }), undefined);
-  assert.equal(
-    readinessAttention({
-      ready: false,
-      issues: [{ code: "recovery_pending", area: "engine", message: "Recovering." }],
-    }),
-    undefined,
-  );
 });
 
 test("Settings and a blocked draft point to providers only after confirming an empty catalog", () => {

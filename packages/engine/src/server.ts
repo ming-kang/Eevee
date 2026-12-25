@@ -145,7 +145,7 @@ async function startEngine(
     options.recoverProjects === false
       ? Promise.resolve()
       : engine.recoverProjects().catch((error: unknown) => {
-          logOperation("engine.recovery_failed");
+          logOperation("engine.recovery_error");
           options.onRecoveryError?.(error);
         });
   return {

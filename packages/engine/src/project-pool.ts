@@ -1,8 +1,9 @@
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
-import type { Report, Storage } from "@earendil-works/pi-durable";
+import type { Cursor, Report, Storage } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
   type AssertReadyFn,
@@ -15,11 +16,10 @@ import type {
   ProjectActivitySummary,
   ProjectDetail,
   ProjectId,
-  ProjectState,
   ProjectSummary,
 } from "@eevee/protocol";
 import { notify, type ProjectActivityEvent } from "./activity-events.ts";
-import { canInitializeSession, type DataDirLayout, prepareProjectDirectory } from "./data-dir.ts";
+import { type DataDirLayout, prepareProjectDirectory, projectPaths } from "./data-dir.ts";
 import type { EngineKnobs } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
 import type { EngineMcpRuntime, ProjectMcpBinding } from "./mcp-runtime.ts";
@@ -35,7 +35,35 @@ import { KeyedSerialQueue } from "./serial-queue.ts";
 import type { EngineStore, ProjectDeletion } from "./store.ts";
 
 const RECOVERY_CONCURRENCY = 4;
+const RECOVERY_SCAN_LIMIT = 20;
+const RECOVERY_TASK_STATUSES = ["pending", "running", "waiting", "completing"] as const;
+const TICKET_ANCHOR_TASK_KIND = "eevee.ticket-anchor";
+// Mirrors @eevee/core WorkerWakeQueueDoc; its kind is not exported across the package boundary.
+const WORKER_WAKE_QUEUE_KIND = "eevee.worker-wake-queue";
 const DEFAULT_PROJECT_IDLE_MS = 5 * 60_000;
+
+async function storageHasUnfinishedWork(storage: Storage, context: Context): Promise<boolean> {
+  for (const status of RECOVERY_TASK_STATUSES) {
+    let cursor: Cursor | undefined;
+    for (;;) {
+      const page = await storage.scanTasks({ status }, RECOVERY_SCAN_LIMIT, cursor, context);
+      if (page.items.some((task) => task.kind !== TICKET_ANCHOR_TASK_KIND)) return true;
+      cursor = page.next;
+      if (cursor === undefined) break;
+    }
+  }
+  const queued = await storage.scanSubmissions({ status: "queued" }, 1, undefined, context);
+  if (queued.items.length > 0) return true;
+  const wake = await storage.findDocument(
+    { scope: { kind: "session" }, kind: WORKER_WAKE_QUEUE_KIND },
+    "current",
+    context,
+  );
+  if (wake === undefined) return false;
+  const document = await storage.document(wake.id, "current", context);
+  const items = (document?.value as { readonly items?: unknown } | undefined)?.items;
+  return Array.isArray(items) && items.length > 0;
+}
 
 export type OpenProjectStorage = (
   sessionDbPath: string,
@@ -66,49 +94,10 @@ type OpenProject = {
   readonly handle: ProjectHandle;
   readonly config: EngineProjectConfigSource;
   readonly mcp: ProjectMcpBinding;
-  readonly activity: ActivityWriter;
   leases: number;
   usedAt: number;
   stopState?: () => void;
 };
-
-class ActivityWriter {
-  readonly #save: (summary: ProjectActivitySummary) => void;
-  readonly #report: (error: unknown) => void;
-  #pending?: ProjectActivitySummary;
-  #timer?: ReturnType<typeof setTimeout>;
-  #delay = 100;
-
-  constructor(save: (summary: ProjectActivitySummary) => void, report: (error: unknown) => void) {
-    this.#save = save;
-    this.#report = report;
-  }
-
-  update(state: ProjectState): void {
-    this.#pending = deriveProjectActivitySummary(state);
-    if (!this.#timer) this.#flush();
-  }
-
-  stop(): void {
-    clearTimeout(this.#timer);
-    this.#pending = undefined;
-  }
-
-  #flush(): void {
-    this.#timer = undefined;
-    if (!this.#pending) return;
-    try {
-      this.#save(this.#pending);
-      this.#pending = undefined;
-      this.#delay = 100;
-    } catch (error) {
-      this.#timer = setTimeout(() => this.#flush(), this.#delay);
-      this.#timer.unref?.();
-      this.#delay = Math.min(30_000, this.#delay * 2);
-      this.#report(error);
-    }
-  }
-}
 
 function lease(open: OpenProject): ProjectLease {
   open.leases += 1;
@@ -215,12 +204,16 @@ export class ProjectPool {
   }
 
   async recoverProjects(): Promise<void> {
-    const pending = this.#deps.store.listRecoveryProjectIds();
+    const pending = this.#deps.store.listProjects();
     const errors: unknown[] = [];
     const recoverNext = async (): Promise<void> => {
-      for (let id = pending.shift(); id !== undefined && !this.#closed; id = pending.shift()) {
+      for (
+        let project = pending.shift();
+        project !== undefined && !this.#closed;
+        project = pending.shift()
+      ) {
         try {
-          using _lease = await this.acquireProject(id);
+          await this.#recoverProject(project);
         } catch (error) {
           errors.push(error);
         }
@@ -230,6 +223,24 @@ export class ProjectPool {
     if (errors.length > 0) {
       throw new AggregateError(errors, `Failed to recover ${errors.length} project(s)`);
     }
+  }
+
+  async #recoverProject(project: ProjectSummary): Promise<void> {
+    const id = project.id;
+    if (this.#closed || this.#open.has(id) || this.#opening.has(id)) return;
+    const paths = projectPaths(this.#deps.layout, id);
+    if (!existsSync(paths.sessionDb)) return;
+    const storage = await this.#storageFactory()(paths.sessionDb, project);
+    let needsRecovery = false;
+    try {
+      needsRecovery = await storageHasUnfinishedWork(storage, BACKGROUND_CONTEXT);
+    } finally {
+      await storage.close(BACKGROUND_CONTEXT).catch(() => undefined);
+    }
+    if (!needsRecovery || this.#closed) return;
+    if (this.#open.has(id) || this.#opening.has(id)) return;
+    const recovered = await this.acquireProject(id);
+    recovered.release();
   }
 
   snapshotAllSummaries(): Record<string, ProjectActivitySummary> {
@@ -278,9 +289,13 @@ export class ProjectPool {
     }
   }
 
-  #saveActivity(summary: ProjectActivitySummary, needsRecovery: boolean): void {
-    if (this.#deps.store.saveProjectActivity(summary, needsRecovery)) {
-      notify(this.#activityListeners, { type: "summary", projectId: summary.projectId, summary });
+  #saveActivity(summary: ProjectActivitySummary): void {
+    try {
+      if (this.#deps.store.saveProjectActivity(summary)) {
+        notify(this.#activityListeners, { type: "summary", projectId: summary.projectId, summary });
+      }
+    } catch (error) {
+      this.#report(summary.projectId, error);
     }
   }
 
@@ -322,7 +337,7 @@ export class ProjectPool {
     open.stopState = open.handle.subscribe((state) => {
       if (this.#open.get(projectId) !== open) return;
       open.usedAt = Date.now();
-      open.activity.update(state);
+      this.#saveActivity(deriveProjectActivitySummary(state));
     });
     open.handle.harness.subscribeClose(() => {
       if (this.#open.get(projectId) !== open) return;
@@ -339,48 +354,39 @@ export class ProjectPool {
     const open = this.#open.get(projectId);
     this.#open.delete(projectId);
     open?.stopState?.();
-    open?.activity.stop();
     return open;
   }
 
   async #close(projectId: ProjectId): Promise<void> {
     const open = this.#retire(projectId);
     if (!open) return;
-    const [state, dirty] = await Promise.all([
-      open.handle.snapshot().catch(() => undefined),
-      open.handle.needsRecovery().catch(() => true),
-    ]);
-    let clean = false;
+    const state = await open.handle.snapshot().catch(() => undefined);
     try {
-      clean = await this.#dispose(open);
+      await this.#dispose(open);
     } finally {
-      if (state !== undefined) {
-        try {
-          this.#saveActivity(deriveProjectActivitySummary(state), dirty || !clean);
-        } catch (error) {
-          this.#report(projectId, error);
-        }
-      }
+      if (state !== undefined) this.#saveActivity(deriveProjectActivitySummary(state));
     }
   }
 
-  async #dispose(open: OpenProject): Promise<boolean> {
+  async #dispose(open: OpenProject): Promise<void> {
     open.config.close();
     try {
       await open.handle.close();
     } finally {
       await open.mcp.close();
     }
-    return (await open.handle.harness.closed).kind === "closed";
+  }
+
+  #storageFactory(): OpenProjectStorage {
+    return (
+      this.#deps.openProjectStorage ?? ((sessionDbPath) => openNodeSqliteStorage(sessionDbPath))
+    );
   }
 
   async #openNow(project: ProjectSummary): Promise<void> {
     const { layout, store, mcp, knobs } = this.#deps;
-    const paths = prepareProjectDirectory(layout, project.id, "open");
+    const paths = prepareProjectDirectory(layout, project.id);
     await mkdir(paths.logsDir, { recursive: true });
-
-    const openStorage: OpenProjectStorage =
-      this.#deps.openProjectStorage ?? ((sessionDbPath) => openNodeSqliteStorage(sessionDbPath));
 
     const config = createProjectConfigSource(store, knobs, project.id, this.#deps.subscribeModels);
     let storage: Storage | undefined;
@@ -389,20 +395,15 @@ export class ProjectPool {
     try {
       config.current();
       const initialized = store.sessionInitialized(project.id);
-      const allowSessionCreation = canInitializeSession(paths.sessionDb, initialized);
-      storage = await openStorage(paths.sessionDb, project);
+      if (initialized && !existsSync(paths.sessionDb)) {
+        throw new Error(`Missing project session: ${paths.sessionDb}`);
+      }
+      storage = await this.#storageFactory()(paths.sessionDb, project);
       this.#deps.requireProject(project.id);
       mcpBinding = mcp.bindProject(project.id, config);
       handle = await openCoreProject(storage, {
         projectId: project.id,
-        allowSessionCreation,
-        onSessionVerified: () => {
-          this.#deps.requireProject(project.id);
-          store.transaction(() => {
-            if (!initialized) store.markSessionInitialized(project.id);
-            store.markProjectActive(project.id);
-          });
-        },
+        allowSessionCreation: !initialized,
         config,
         models: this.#deps.models,
         openRouterIndex: () => openRouterIndex(paths.routerIndex),
@@ -422,16 +423,13 @@ export class ProjectPool {
           : { onError: (error) => this.#deps.onPumpError?.(project.id, error) }),
       });
       this.#deps.requireProject(project.id);
+      if (!initialized) store.markSessionInitialized(project.id);
       this.#attach(project.id, {
         handle,
         config,
         mcp: mcpBinding,
         leases: 0,
         usedAt: Date.now(),
-        activity: new ActivityWriter(
-          (summary) => this.#saveActivity(summary, true),
-          (error) => this.#report(project.id, error),
-        ),
       });
     } catch (error) {
       config.close();

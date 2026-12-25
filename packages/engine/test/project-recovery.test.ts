@@ -37,7 +37,7 @@ async function startHomeEngine(
   models.setProvider(faux.provider);
   const slot = { provider: faux.provider.id, modelId: MODEL_ID };
   seedWorkerProfile(home, slot);
-  const openedIds: string[] = [];
+  const storageOpens: string[] = [];
   const foreground = await startForegroundEngine({
     ...options,
     env: { EEVEE_HOME: home },
@@ -46,11 +46,11 @@ async function startHomeEngine(
     models,
     defaultModelSlots: { router: slot },
     openProjectStorage: async (sessionDbPath, project) => {
-      openedIds.push(project.id);
+      storageOpens.push(project.id);
       return openNodeSqliteStorage(sessionDbPath);
     },
   });
-  return { foreground, engine: foreground.engine, openedIds, prompts };
+  return { foreground, engine: foreground.engine, storageOpens, prompts };
 }
 
 test("cold projects remain lazy; initialized sessions cannot be recreated or exchanged", async () => {
@@ -83,34 +83,37 @@ test("cold projects remain lazy; initialized sessions cannot be recreated or exc
     }
     await first.close();
     await rm(path);
-    let opens = 0;
+    const opens: string[] = [];
     const engine = await Engine.open({
       ...options,
-      openProjectStorage: async (file) => {
-        opens++;
+      openProjectStorage: async (file, project) => {
+        opens.push(project.id);
         return openNodeSqliteStorage(file);
       },
     });
     try {
       await engine.recoverProjects();
-      assert.equal(opens, 0);
+      assert.deepEqual(opens, [other]);
+      assert.equal(engine.isProjectOpen(other), false);
       await assert.rejects(readFile(projectPaths(engine.layout, cold).sessionDb), {
         code: "ENOENT",
       });
       await assert.rejects(engine.acquireProject(id), /Missing project session/);
-      assert.equal(opens, 0);
+      assert.deepEqual(opens, [other]);
       await assert.rejects(readFile(path), { code: "ENOENT" });
       await writeFile(path, "");
-      await assert.rejects(engine.acquireProject(id));
-      assert.equal((await readFile(path)).length, 0);
+      await assert.rejects(engine.acquireProject(id), /Missing project session ownership/);
+      assert.deepEqual(opens, [other, id]);
       await rm(path);
       await (await openNodeSqliteStorage(path)).close(BACKGROUND_CONTEXT);
-      await assert.rejects(engine.acquireProject(id), /Empty project session/);
-      assert.equal(opens, 0);
+      await assert.rejects(engine.acquireProject(id), /Missing project session ownership/);
+      assert.deepEqual(opens, [other, id, id]);
       await copyFile(projectPaths(engine.layout, other).sessionDb, path);
-      await assert.rejects(engine.acquireProject(id), /ownership mismatch/);
+      await assert.rejects(engine.acquireProject(id), /Project session ownership mismatch/);
       assert.equal(engine.isProjectOpen(id), false);
+      assert.deepEqual(opens, [other, id, id, id]);
       (await engine.acquireProject(cold)).release();
+      assert.equal(engine.isProjectOpen(cold), true);
     } finally {
       await engine.close();
     }
@@ -132,7 +135,7 @@ test("project summaries come from persisted activity without opening projects", 
       runningTicketCount: 0,
       pendingQuestionCount: 2,
     };
-    setup.store.saveProjectActivity(broken, false);
+    setup.store.saveProjectActivity(broken);
     await writeFile(projectPaths(setup.layout, brokenId).sessionDb, "not a sqlite database");
     await setup.close();
 
@@ -152,7 +155,7 @@ test("project summaries come from persisted activity without opening projects", 
         summaries: ctx.engine.snapshotAllSummaries(),
       });
       assert.deepEqual(ctx.engine.snapshotAllSummaries()[brokenId], broken);
-      assert.deepEqual(ctx.openedIds, []);
+      assert.deepEqual(ctx.storageOpens, []);
 
       using liveLease = await ctx.engine.acquireProject(liveId);
       const live = liveLease.handle;
@@ -206,7 +209,10 @@ test("startup reopens only projects with unfinished work", async () => {
     const second = await startHomeEngine(home, { maxActiveWorkers: 1 });
     try {
       await second.foreground.recovery;
-      assert.deepEqual(second.openedIds, [queuedId]);
+      assert.ok(second.storageOpens.every((id) => id === queuedId || id === settledId));
+      assert.ok(second.storageOpens.includes(queuedId));
+      assert.equal(second.engine.isProjectOpen(queuedId), true);
+      assert.equal(second.engine.isProjectOpen(settledId), false);
       await waitFor(async () => {
         const current = await second.engine.withProject(queuedId, ({ tickets }) =>
           tickets.get(ticket.id),
@@ -247,8 +253,11 @@ test("startup recovers a queued Worker after an abrupt process exit", async () =
     try {
       await recovered.foreground.recovery;
       const queued = recovered.engine.projects.list().find((project) => project.title === "Queued");
-      assert.ok(queued);
-      assert.deepEqual(recovered.openedIds, [queued.id]);
+      const cold = recovered.engine.projects.list().find((project) => project.title === "Cold");
+      assert.ok(queued && cold);
+      assert.ok(recovered.storageOpens.every((id) => id === queued.id));
+      assert.equal(recovered.engine.isProjectOpen(queued.id), true);
+      assert.equal(recovered.engine.isProjectOpen(cold.id), false);
       await waitFor(
         () => recovered.prompts.some((prompt) => prompt.endsWith("run queued task")),
         "recovered Worker prompt without opening the project manually",
@@ -296,7 +305,7 @@ test("startup leaves projects with only resident sleeping anchors closed until d
     const second = await startHomeEngine(home, { maxActiveWorkers: 1 });
     try {
       await second.foreground.recovery;
-      assert.deepEqual(second.openedIds, []);
+      assert.deepEqual(second.storageOpens, [id]);
       assert.equal(second.engine.isProjectOpen(id), false);
 
       const lease = await second.engine.acquireProject(id);

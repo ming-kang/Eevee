@@ -285,7 +285,7 @@ test("project summary stream propagates visible Router replies and ticket mentio
   });
 });
 
-test("failed activity writes never interrupt live events and retry the latest summary without more events", async () => {
+test("failed activity writes never interrupt live events and the next state frame saves the latest summary", async () => {
   const errors: unknown[] = [];
   await withTestEngine(
     async ({ client, engine, dir }) => {
@@ -302,7 +302,6 @@ test("failed activity writes never interrupt live events and retry the latest su
         assert.ok(first?.type === "snapshot");
         void first;
         await summaries.expectPending(0);
-        assert.deepEqual(engine.store.listRecoveryProjectIds(), [id]);
         db.exec(
           "CREATE TRIGGER reject_activity BEFORE UPDATE OF activity_json ON projects BEGIN SELECT RAISE(ABORT, 'activity write rejected'); END",
         );
@@ -316,14 +315,17 @@ test("failed activity writes never interrupt live events and retry the latest su
         assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 0);
         assert.match(String(errors[0]), /activity write rejected/);
         db.exec("DROP TRIGGER reject_activity");
-        await summaries.expectPending(2);
-        assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 2);
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 0);
+        await project.questions.create({ items: [{ question: "Question 3?" }] });
+        await summaries.expectPending(3);
+        assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 3);
         const row = db
           .prepare(
             "SELECT json_extract(activity_json, '$.pendingQuestionCount') AS n FROM projects WHERE id = ?",
           )
           .get(id);
-        assert.equal(row?.n, 2);
+        assert.equal(row?.n, 3);
       } finally {
         db.exec("DROP TRIGGER IF EXISTS reject_activity");
         await stream.return?.(undefined);

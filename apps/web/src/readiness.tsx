@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { api, useModelCatalog, useQuery } from "./api.ts";
 import { readinessAttention } from "./readiness-core.ts";
 
@@ -19,11 +19,6 @@ export function refreshReadiness() {
 export function useReadiness() {
   const current = useSyncExternalStore(subscribe, () => revision);
   const { data } = useQuery(api.ready, current);
-  useEffect(() => {
-    if (!data?.issues.some(({ code }) => code === "recovery_pending")) return;
-    const timer = setTimeout(refreshReadiness, 1500);
-    return () => clearTimeout(timer);
-  }, [data]);
   const needsModel = data?.issues.some(
     ({ area }) => area === "router_model" || area === "worker_model",
   );

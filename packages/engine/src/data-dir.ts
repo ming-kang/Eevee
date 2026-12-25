@@ -1,8 +1,7 @@
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { ProjectId } from "@eevee/protocol";
 import type { ProjectDeletion } from "./store.ts";
 
@@ -71,25 +70,6 @@ export function projectPaths(layout: DataDirLayout, projectId: string): ProjectP
   };
 }
 
-export function canInitializeSession(path: string, initialized: boolean): boolean {
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (!stat) {
-    if (initialized) throw new Error(`Missing project session: ${path}`);
-    return true;
-  }
-  if (!stat.isFile() || stat.size === 0) throw new Error(`Invalid project session: ${path}`);
-  using reader = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
-  const metadata = reader
-    .prepare("SELECT next_seq FROM durable_metadata WHERE singleton = 1")
-    .get();
-  if (typeof metadata?.next_seq !== "number" || metadata.next_seq < 1) {
-    throw new Error(`Invalid project session metadata: ${path}`);
-  }
-  if (metadata.next_seq !== 1) return false;
-  if (initialized) throw new Error(`Empty project session: ${path}`);
-  return true;
-}
-
 function projectDirectoryExists(dir: string): boolean {
   const stat = lstatSync(dir, { throwIfNoEntry: false });
   if (stat === undefined) return false;
@@ -97,28 +77,9 @@ function projectDirectoryExists(dir: string): boolean {
   return true;
 }
 
-function checkProjectOwner(dir: string, id: string): void {
-  const owner = join(dir, ".owner");
-  const stat = lstatSync(owner, { throwIfNoEntry: false });
-  if (!stat?.isFile() || readFileSync(owner, "utf8") !== id) {
-    throw new Error(`Project storage ownership mismatch: ${dir}`);
-  }
-}
-
-export function prepareProjectDirectory(
-  layout: DataDirLayout,
-  id: string,
-  mode: "create" | "open",
-): ProjectPaths {
+export function prepareProjectDirectory(layout: DataDirLayout, id: string): ProjectPaths {
   const paths = projectPaths(layout, id);
-  if (mode === "create") {
-    mkdirSync(paths.dir);
-    writeFileSync(join(paths.dir, ".owner"), id, { flag: "wx" });
-  } else {
-    if (!projectDirectoryExists(paths.dir))
-      throw new Error(`Missing project directory: ${paths.dir}`);
-    checkProjectOwner(paths.dir, id);
-  }
+  mkdirSync(paths.dir, { recursive: true });
   return paths;
 }
 
@@ -129,7 +90,6 @@ export async function trashProjectDirectory(
   if (!Number.isSafeInteger(deletingAt)) throw new Error("Invalid project deletion timestamp");
   const { dir } = projectPaths(layout, id);
   if (!projectDirectoryExists(dir)) return undefined;
-  checkProjectOwner(dir, id);
   await mkdir(layout.trashDir, { recursive: true });
   const destination = join(layout.trashDir, `${id}-${deletingAt}`);
   await rename(dir, destination);

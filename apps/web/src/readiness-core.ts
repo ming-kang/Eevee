@@ -65,7 +65,7 @@ export function readinessAttention(
   );
   const issues = report.issues.filter(({ area, code }) => {
     const followsRouter = area === "worker_model" && code === "model_unconfigured";
-    return code !== "recovery_pending" && !(followsRouter && routerUnconfigured);
+    return !(followsRouter && routerUnconfigured);
   });
   const first = issues[0];
   if (!first) return undefined;

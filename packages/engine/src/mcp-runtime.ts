@@ -79,7 +79,7 @@ export class EngineMcpRuntime {
     if (!this.#store.getProject(projectId)) {
       throw new EngineError("project_not_found", `Unknown project ${projectId}`);
     }
-    const { logsDir } = prepareProjectDirectory(this.#layout, projectId, "open");
+    const { logsDir } = prepareProjectDirectory(this.#layout, projectId);
     return {
       scope: `project:${projectId}`,
       cwd: config.workspaces[0],

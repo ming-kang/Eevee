@@ -9,11 +9,6 @@ import { type EngineKnobs, readModelProfiles } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
 import type { EngineStore } from "./store.ts";
 
-export type EngineRecoveryState =
-  | { readonly status: "ready" }
-  | { readonly status: "pending" }
-  | { readonly status: "failed"; readonly message: string };
-
 type WorkspaceProblem = "workspace_missing" | "workspace_not_directory" | "workspace_unreadable";
 
 async function checkWorkspaceDir(
@@ -160,7 +155,6 @@ export function createProjectAssertReady(deps: ProjectAssertReadyDeps): AssertRe
 }
 
 type ReadinessReportDeps = {
-  readonly recovery: EngineRecoveryState;
   readonly models: () => Models;
   readonly knobs: EngineKnobs;
   readonly store: EngineStore;
@@ -168,21 +162,6 @@ type ReadinessReportDeps = {
 
 export async function computeReadinessReport(deps: ReadinessReportDeps): Promise<ReadinessReport> {
   const issues: ReadinessIssue[] = [];
-
-  if (deps.recovery.status === "pending") {
-    issues.push({
-      code: "recovery_pending",
-      message: "Engine project recovery is still in progress.",
-      area: "engine",
-    });
-  } else if (deps.recovery.status === "failed") {
-    issues.push({
-      code: "recovery_failed",
-      message: `Engine project recovery failed: ${deps.recovery.message}`,
-      area: "engine",
-    });
-  }
-
   const models = deps.models();
   const { router } = deps.knobs.current().modelSlots;
   const { profiles } = readModelProfiles(deps.store);

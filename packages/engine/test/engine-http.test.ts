@@ -112,7 +112,7 @@ test("startEngineHttpServer binds only to 127.0.0.1 and rejects cross-origin req
   });
 });
 
-test("GET ready and assertReady enforce workspace, router model/auth, worker model/auth, and recovery gates", async () => {
+test("GET ready and assertReady enforce workspace, router model/auth, and worker model gates", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -283,9 +283,7 @@ test("GET ready and assertReady enforce workspace, router model/auth, worker mod
     await withTestEngine(
       async ({ client, foreground }) => {
         await recoveryStartedPromise;
-        const whilePending = await client.ready();
-        assert.equal(whilePending.ready, false);
-        assert.ok(whilePending.issues.some((i) => i.area === "engine"));
+        assert.deepEqual(await client.ready(), { ready: true, issues: [] });
         releaseRecovery();
         await foreground.recovery;
         assert.deepEqual(await client.ready(), { ready: true, issues: [] });

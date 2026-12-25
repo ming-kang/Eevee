@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -115,7 +115,7 @@ test("concurrent readers share a failed open and a later request can retry", asy
   assert.equal(attempts, 2);
 });
 
-test("the first Pi commit can fail and retry without arming recovery", async (t) => {
+test("the first Pi commit can fail and retry without marking the session initialized", async (t) => {
   let fail = true;
   const { engine, id } = await openIdleEngine(t, {
     projectIdleMs: 0,
@@ -131,11 +131,10 @@ test("the first Pi commit can fail and retry without arming recovery", async (t)
   });
   await assert.rejects(engine.acquireProject(id), /first commit failed/);
   assert.equal(engine.store.sessionInitialized(id), false);
-  assert.deepEqual(engine.store.listRecoveryProjectIds(), []);
   fail = false;
-  (await engine.acquireProject(id)).release();
+  const lease = await engine.acquireProject(id);
   assert.equal(engine.store.sessionInitialized(id), true);
-  assert.deepEqual(engine.store.listRecoveryProjectIds(), [id]);
+  lease.release();
 });
 
 test("a committed namespace survives failure to mark the session initialized", async () => {
@@ -147,7 +146,6 @@ test("a committed namespace survives failure to mark the session initialized", a
     );
     await assert.rejects(engine.acquireProject(id), /init failed/);
     assert.equal(engine.isProjectOpen(id), false);
-    assert.deepEqual(engine.store.listRecoveryProjectIds(), []);
     db.exec("DROP TRIGGER fail_init");
     using lease = await engine.acquireProject(id);
     const { handle } = lease;
@@ -157,6 +155,44 @@ test("a committed namespace survives failure to mark the session initialized", a
     );
     assert.equal((await handle.router.work.create({ content: "# First\n" })).id, "t-1");
   });
+});
+
+test("a committed session self-heals when its initialization flag was never written", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-session-flag-"));
+  const home = join(dir, "home");
+  const workspace = join(dir, "workspace");
+  await mkdir(workspace, { recursive: true });
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10 }));
+  const first = await Engine.open({ dataDir: home, userHomeDir: null });
+  let id: ProjectId;
+  try {
+    id = (await first.projects.create({ workspaces: [workspace], title: "Heal" })).id;
+    using work = await createRouterWork(first, id);
+    const ticket = await work.create({ content: "# First\n" });
+    assert.equal(ticket.id, "t-1");
+    await work.handle.settled();
+  } finally {
+    await first.close();
+  }
+  using db = new DatabaseSync(join(home, "engine.sqlite"));
+  db.prepare("UPDATE projects SET session_initialized = 0 WHERE id = ?").run(id);
+  const reopened = await Engine.open({ dataDir: home, userHomeDir: null });
+  try {
+    using lease = await reopened.acquireProject(id);
+    const { handle } = lease;
+    assert.equal(
+      db.prepare("SELECT session_initialized FROM projects WHERE id = ?").get(id)
+        ?.session_initialized,
+      1,
+    );
+    assert.deepEqual(
+      (await handle.snapshot()).tickets.map((item) => item.title),
+      ["First"],
+    );
+    assert.equal((await handle.router.work.create({ content: "# Second\n" })).id, "t-2");
+  } finally {
+    await reopened.close();
+  }
 });
 
 test("a failed Session is evicted and reopens from the last durable commit", async (t) => {
@@ -213,7 +249,6 @@ for (const phase of ["marked", "renamed"] as const) {
       assert.ok(ProjectId.is(project.id));
       oldId = project.id;
       const oldPaths = projectPaths(layout, project.id);
-      assert.equal(await readFile(join(oldPaths.dir, ".owner"), "utf8"), project.id);
       using work = await createRouterWork(engine, project.id);
       await work.create({ content: `# Old project data\n` });
       assert.equal(
@@ -250,17 +285,38 @@ for (const phase of ["marked", "renamed"] as const) {
   });
 }
 
-test("opening a project refuses a directory with a mismatched owner", async () => {
-  await withEngine(async (engine, workspace) => {
-    const project = await engine.projects.create({ workspaces: [workspace] });
-    const layout = dataDirLayout(join(workspace, "..", "home"));
-    const paths = projectPaths(layout, project.id);
-    await writeFile(join(paths.dir, ".owner"), "another-project");
-    await assert.rejects(engine.acquireProject(project.id), /storage ownership mismatch/);
-    await assert.rejects(engine.projects.delete(project.id), /storage ownership mismatch/);
-    assert.equal(await readFile(join(paths.dir, ".owner"), "utf8"), "another-project");
-    await assert.rejects(readFile(paths.sessionDb), { code: "ENOENT" });
-  });
+test("opening a project refuses a session copied from another project", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-owner-"));
+  const home = join(dir, "home");
+  const workspace = join(dir, "workspace");
+  await mkdir(workspace, { recursive: true });
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10 }));
+  const seed = await Engine.open({ dataDir: home, userHomeDir: null });
+  let firstId: ProjectId;
+  let secondId: ProjectId;
+  try {
+    firstId = (await seed.projects.create({ workspaces: [workspace], title: "First" })).id;
+    secondId = (await seed.projects.create({ workspaces: [workspace], title: "Second" })).id;
+    using work = await createRouterWork(seed, firstId);
+    await work.create({ content: "# Owned\n" });
+    await work.handle.settled();
+  } finally {
+    await seed.close();
+  }
+  const layout = dataDirLayout(home);
+  const firstPaths = projectPaths(layout, firstId);
+  const secondPaths = projectPaths(layout, secondId);
+  await copyFile(firstPaths.sessionDb, secondPaths.sessionDb);
+  const copied = await readFile(secondPaths.sessionDb);
+  const engine = await Engine.open({ dataDir: home, userHomeDir: null });
+  try {
+    await assert.rejects(engine.acquireProject(secondId), /Project session ownership mismatch/);
+    assert.equal(engine.isProjectOpen(secondId), false);
+    assert.deepEqual(await readFile(secondPaths.sessionDb), copied);
+    assert.deepEqual(await engine.projects.delete(secondId), { ok: true, id: secondId });
+  } finally {
+    await engine.close();
+  }
 });
 
 test("unreadable project documents are isolated from listing, recovery and readiness", async (t) => {
@@ -368,17 +424,15 @@ test("idle projects release their runtime and MCP while leases keep them open", 
   await lease.handle.configApplied();
   await delay(150);
   assert.equal(engine.isProjectOpen(id), true);
-  assert.deepEqual(engine.store.listRecoveryProjectIds(), [id]);
 
   const closed = mcpServer.closeCount;
   lease.release();
   await waitFor(() => !engine.isProjectOpen(id), "idle project evicted");
   assert.equal(mcpServer.closeCount, closed + 1);
-  assert.deepEqual(engine.store.listRecoveryProjectIds(), []);
   assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 1);
 });
 
-test("failed final activity write leaves recovery armed until the next clean close", async (t) => {
+test("failed activity writes are reported without blocking state changes or retrying", async (t) => {
   const errors: unknown[] = [];
   const { engine, id } = await openIdleEngine(t, { onPumpError: (_, error) => errors.push(error) });
   const lease = await engine.acquireProject(id);
@@ -389,21 +443,21 @@ test("failed final activity write leaves recovery armed until the next clean clo
   await lease.handle.questions.create({ items: [{ question: "Recover?" }] });
   await lease.handle.settled();
   assert.match(String(errors[0]), /activity unavailable/);
+  assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 0);
   lease.release();
   await waitFor(
     () => !engine.isProjectOpen(id) && errors.length >= 2,
     "failed final activity write",
   );
-  assert.deepEqual(engine.store.listRecoveryProjectIds(), [id]);
   db.exec("DROP TRIGGER reject_activity");
+  await delay(150);
+  assert.equal(errors.length, 2);
+  assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 0);
   const next = await engine.acquireProject(id);
   assert.notEqual(lease.handle, next.handle);
   await next.handle.questions.create({ items: [{ question: "Next?" }] });
   next.release();
-  await waitFor(
-    () => !engine.isProjectOpen(id) && engine.store.listRecoveryProjectIds().length === 0,
-    "clean close",
-  );
+  await waitFor(() => !engine.isProjectOpen(id), "clean close");
   assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 2);
 });
 
@@ -474,7 +528,6 @@ test("pending Worker runs keep an unattended project open", async (t) => {
 
   gate.resolve();
   await waitFor(() => !engine.isProjectOpen(id), "evicted after the Worker finished");
-  assert.deepEqual(engine.store.listRecoveryProjectIds(), []);
 });
 
 test("idle projects with resident anchor tasks evict and restore sleeping anchors on reopen", async (t) => {
@@ -520,7 +573,6 @@ test("idle projects with resident anchor tasks evict and restore sleeping anchor
   }
 
   await waitFor(() => !engine.isProjectOpen(id), "idle project with resident anchor evicted");
-  assert.deepEqual(engine.store.listRecoveryProjectIds(), []);
 
   const next = await engine.acquireProject(id);
   try {

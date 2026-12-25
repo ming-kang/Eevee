@@ -31,8 +31,6 @@ export const API_ERROR_TEXT: Record<ApiErrorCode, LocaleKey> = {
   engine_closed: "Eevee is shutting down. Start it again, then retry.",
   not_ready: "Eevee is still getting ready. Try again in a moment.",
   config_pending: "Earlier settings are still being applied. Try again in a moment.",
-  recovery_pending: "Eevee is still restoring your projects. Try again in a moment.",
-  recovery_failed: "Some projects could not be restored. Restart Eevee to try again.",
   project_not_found: "This project no longer exists.",
   project_closed: "This project is being closed. Try again in a moment.",
   workspace_missing: "Can’t find {path}.",

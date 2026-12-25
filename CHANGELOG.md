@@ -5,6 +5,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- Engine startup no longer reports a temporary "restoring projects" unavailable state or polls readiness while recovering; projects open on demand, while unfinished work (queued inputs, pending or running tasks, deferred Workers) resumes automatically in the background.
+- Project session ownership and initialization are verified from the session database itself instead of `.owner` files.
 - Worker replies, failures, and usage are reported through Pi submission settlement instead of a separate reply task and periodic failure scanning; edited file lists are saved with the reply instead of rescanning history on every read.
 - Workers belong to a per-Ticket background anchor task, and projects that only hold idle anchors, sleeping timers, or no unfinished work can unload and stay closed until needed instead of being reopened at every startup.
 - MCP settings connection status streams live updates over WebSocket instead of polling every 1.5 seconds while a server is connecting.
@@ -148,6 +150,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Context Size and the network proxy in Settings save when you leave the field or press Enter. Collapsing, revealing and refreshing project files are in the file list’s menu. **Ask Router** is in an open Ticket’s toolbar.
 
 ### Removed
+- **Breaking:** Removed the `recovery_pending` and `recovery_failed` API error codes.
 - **Breaking:** Removed the default Worker model (`settings.models.worker`). Every Worker now starts from a profile, and the Router can no longer name a model directly. Choose a model for at least one profile, or no Worker can start.
 - **Breaking:** Removed Today and its tools and API.
 - **Breaking:** Removed the Dreamer role and its model slot in Settings → Models. Settings, config imports and provider affected-role reports no longer accept or report `settings.models.dreamer`, and Usage no longer shows a Dreamer breakdown.

@@ -182,7 +182,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
       const ready = { ...input, workspaces: await assertWorkspacesReady(input.workspaces) };
       const created = deps.store.transaction(() => {
         const project = deps.store.createProject(ready);
-        prepareProjectDirectory(deps.layout, project.id, "create");
+        prepareProjectDirectory(deps.layout, project.id);
         return project;
       });
       pool.notifyProjectCreated(created.id);
