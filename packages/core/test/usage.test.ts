@@ -26,6 +26,7 @@ import {
   routerSendTicket,
   startTicket,
   waitFor,
+  waitForTicketWorkerCleanup,
 } from "./project-fixture.ts";
 
 const MODEL_ID = "faux-1";
@@ -423,6 +424,7 @@ test("deleting a Ticket before reading usage retains each Worker's UTC day and c
     }, BACKGROUND_CONTEXT);
     await p.tickets.closeWorker(first.id, first.workerId);
     await p.tickets.closeWorker(first.id, second.workerId);
+    await waitForTicketWorkerCleanup(p, await p.tickets.get(first.id));
     assert.equal(await p.harness.snapshot(DailyUsageDoc, BACKGROUND_CONTEXT), undefined);
     await p.tickets.delete(first.id);
     const [report, other] = await Promise.all([p.usageReport(), p.usageReport()]);

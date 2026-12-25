@@ -32,7 +32,7 @@ import {
   type WorkerId,
   type WorkerTarget,
 } from "@eevee/protocol";
-import { AgentInputQueueDoc } from "../src/docs.ts";
+import { AgentInputQueueDoc, WorkerRunDoc } from "../src/docs.ts";
 import {
   openProject,
   type ProjectConfig,
@@ -227,6 +227,20 @@ export async function waitFor(
     assert.ok(Date.now() < deadline, `timed out waiting for ${label}`);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
+}
+
+export async function waitForTicketWorkerCleanup(
+  project: Pick<ProjectHandle, "harness">,
+  ticket: Pick<Ticket, "workers">,
+): Promise<void> {
+  await waitFor(async () => {
+    const states = await Promise.all(
+      ticket.workers.map((worker) =>
+        project.harness.snapshot(WorkerRunDoc, workerConversationId(worker.id), BACKGROUND_CONTEXT),
+      ),
+    );
+    return states.every((state) => state?.stopping === undefined);
+  }, "ticket Workers cleanup finished");
 }
 
 export function messageText(message: Message): string {

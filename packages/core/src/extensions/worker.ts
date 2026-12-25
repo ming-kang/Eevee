@@ -36,12 +36,16 @@ import {
 import { WorkerReply } from "../ticket-ops.ts";
 import { summarizeReplyText } from "../ticket-results.ts";
 import { touchTicket, workerInTx } from "../ticket-store.ts";
+import type { WorkerCleanupTask } from "../worker-cleanup.ts";
 import { readWorkerEdits } from "../worker-edits.ts";
 import { clipWorkerReportBody, failureNoticeBody } from "../worker-report.ts";
 import { wrapUniversalRead } from "./router-read.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
-export function createWorkerExtension(deps: { readonly config: () => ProjectConfig }) {
+export function createWorkerExtension(deps: {
+  readonly config: () => ProjectConfig;
+  readonly workerCleanupTask?: WorkerCleanupTask;
+}) {
   const askRouterTool = withToolPromptMeta(
     defineTool({
       name: "ask_router",
@@ -238,7 +242,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
       wrapUniversalRead(() => deps.config().genui !== false),
       wrapSection("preamble", (base) => ({ ...base, render: () => WORKER_PREAMBLE })),
     ],
-    tasks: [replyTask],
+    tasks: [replyTask, ...(deps.workerCleanupTask ? [deps.workerCleanupTask] : [])],
     hooks: [
       hook(GenerationTask, {
         afterRun: (run) => ({

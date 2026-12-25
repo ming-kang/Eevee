@@ -28,13 +28,7 @@ import { logOperation } from "./operational-log.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
 import { WorkerReply } from "./ticket-ops.ts";
-import {
-  listStoredTickets,
-  openTickets,
-  touchTicket,
-  workerForId,
-  workerInTx,
-} from "./ticket-store.ts";
+import { openTickets, touchTicket, workerForId, workerInTx } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
 import { steerInputDraft } from "./worker-input.ts";
@@ -46,13 +40,6 @@ const WATCHED_KINDS = new Set([
   LiveDoc.definition.kind,
   AgentInputQueueDoc.definition.kind,
 ]);
-
-const TEARDOWN_RETRY_MS = 1_000;
-
-type ScheduledRun = {
-  ticketId: TicketId;
-  conversationId: ConversationId;
-};
 
 function isTaskNotice(item: PendingAgentInput): boolean {
   return item.kind === "input" && item.entry?.kind === TASK_NOTIFICATION_ENTRY_KIND;
@@ -69,15 +56,11 @@ function inputDraftFor(item: PendingAgentInput, overrideText?: string) {
 
 export class RunScheduler extends DocumentPass {
   readonly #maxActiveWorkers: () => number;
-  readonly #stopTasks: (conversationId: ConversationId) => Promise<number>;
-  readonly #onError: DurablePassOptions["onError"];
-  readonly #stopping = new Set<ConversationId>();
 
   constructor(
     harness: Harness,
     options: DurablePassOptions & {
       maxActiveWorkers?: () => number;
-      stopTasks: (conversationId: ConversationId) => Promise<number>;
     },
   ) {
     super(harness, options, (change) => {
@@ -92,29 +75,14 @@ export class RunScheduler extends DocumentPass {
     });
     this.#maxActiveWorkers =
       options.maxActiveWorkers ?? (() => DEFAULT_PROJECT_LIMITS.maxActiveWorkers);
-    this.#stopTasks = options.stopTasks;
-    this.#onError = options.onError;
   }
 
   protected override async run(): Promise<void> {
     const context = this.context;
-    const [open, all, queueSnapshot] = await Promise.all([
+    const [open, queueSnapshot] = await Promise.all([
       openTickets(this.harness, context),
-      listStoredTickets(this.harness, context),
       this.harness.snapshot(AgentInputQueueDoc, context),
     ]);
-    if (this.pass.closed) return;
-
-    await Promise.all(
-      all.flatMap((ticket) =>
-        ticket.workers.map(async (worker) => {
-          if (worker.closedAt === undefined) return;
-          const conversationId = workerConversationId(worker.id);
-          const state = await this.harness.snapshot(WorkerRunDoc, conversationId, context);
-          if (state?.stopping) this.#teardown({ ticketId: ticket.id, conversationId });
-        }),
-      ),
-    );
     if (this.pass.closed) return;
 
     const openWorkers: {
@@ -428,35 +396,5 @@ export class RunScheduler extends DocumentPass {
         max,
       );
     }
-  }
-
-  #teardown(run: ScheduledRun): void {
-    const { conversationId } = run;
-    if (this.#stopping.has(conversationId)) return;
-    this.#stopping.add(conversationId);
-    void this.#stopClosed(run)
-      .then(() => this.#stopping.delete(conversationId))
-      .catch((error: unknown) => {
-        this.#stopping.delete(conversationId);
-        if (this.pass.closed) return;
-        this.#onError?.(error);
-        this.pass.requestAfter(TEARDOWN_RETRY_MS);
-      });
-  }
-
-  async #stopClosed(run: ScheduledRun): Promise<void> {
-    const { harness, context } = this;
-    const conversation = await harness.conversation(run.conversationId, context);
-    if (conversation) {
-      await Promise.all([conversation.abort(context), this.#stopTasks(conversation.id)]);
-      await this.#stopTasks(conversation.id);
-    }
-    await harness.commit(async (tx) => {
-      const owner = await workerInTx(tx, WorkerId.from(run.conversationId));
-      if (!owner || owner.ticket.id !== run.ticketId) return;
-      delete (await tx.doc(WorkerRunDoc, run.conversationId)).stopping;
-      const queue = await tx.doc(AgentInputQueueDoc);
-      queue.items = queue.items.filter((item) => item.conversationId !== run.conversationId);
-    }, context);
   }
 }

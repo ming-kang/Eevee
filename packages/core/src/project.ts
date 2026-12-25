@@ -180,6 +180,7 @@ function projectOperations(
     closeWorker: (id: TicketId, workerId: WorkerId, options?: { readonly stopTasks?: boolean }) =>
       closeWorker(harness, workerId, "user", context, {
         expectedTicketId: id,
+        cleanupTask: runtime.workerCleanupTask,
         ...(options?.stopTasks === undefined ? {} : { stopTasks: options.stopTasks }),
       }),
     delete: (id: TicketId) => deleteTicket(harness, id, context),

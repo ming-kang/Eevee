@@ -18,6 +18,7 @@ import {
   routerSendTicket,
   startTicket,
   waitFor,
+  waitForTicketWorkerCleanup,
   workerOf,
 } from "./project-fixture.ts";
 
@@ -68,6 +69,7 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
   assert.equal((await project.tickets.result(a.id, a.workerId)).text, "Worker reply body.");
 
   await project.tickets.closeWorker(b.id, b.workerId);
+  await waitForTicketWorkerCleanup(project, await project.tickets.get(b.id));
   await project.tickets.close(b.id);
   assert.ok((await project.tickets.get(b.id)).closedAt !== undefined);
   await project.tickets.delete(b.id);

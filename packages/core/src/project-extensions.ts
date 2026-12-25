@@ -20,6 +20,7 @@ import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { accumulateUsage } from "./usage.ts";
+import type { WorkerCleanupTask } from "./worker-cleanup.ts";
 
 export type CompactionUsageTracker = {
   record: NonNullable<CachedCompactionOptions["onUsage"]>;
@@ -85,6 +86,7 @@ type ProjectExtensionsOptions = {
   readonly snapshot: ContextSnapshot;
   readonly checkpoint: CheckpointProvider;
   readonly onCompactionUsage: CompactionUsageTracker["record"];
+  readonly workerCleanupTask?: WorkerCleanupTask;
 };
 
 export function installProjectExtensions(options: ProjectExtensionsOptions): void {
@@ -114,7 +116,10 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       },
       options.routerHistory,
     ),
-    createWorkerExtension({ config }),
+    createWorkerExtension({
+      config,
+      ...(options.workerCleanupTask ? { workerCleanupTask: options.workerCleanupTask } : {}),
+    }),
     ...(options.extensions ?? []),
   ];
   for (const extension of extensions) options.registry.install(extension);

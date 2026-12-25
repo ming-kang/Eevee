@@ -26,6 +26,7 @@ import {
   routerSendTicket,
   startTicket,
   waitFor,
+  waitForTicketWorkerCleanup,
 } from "./project-fixture.ts";
 
 test("queued Workers stay in AgentInputQueue until closed and closing them leaves the Ticket open", async (t) => {
@@ -122,6 +123,7 @@ test("only active Tickets survive in the work queue, with a durable owner per Wo
   );
   assert.equal((await f.project.tickets.get(id)).workers.length, 1);
   await routerCloseWorker(f.project, workerId);
+  await waitForTicketWorkerCleanup(f.project, await tickets.get(id));
   await tickets.close(id);
   assert.deepEqual((await harness.snapshot(AgentInputQueueDoc, context))?.items, []);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.openIds, []);

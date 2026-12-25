@@ -1,13 +1,27 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
   contentText,
   type FauxResponseFactory,
   fauxAssistantMessage,
   fauxToolCall,
+  getSystemMessageText,
 } from "@earendil-works/pi-ai";
-import { API_PREFIX } from "@eevee/protocol";
-import { createRouterWork, waitFor, withTempDir, withTestEngine } from "./helpers.ts";
+import {
+  API_PREFIX,
+  type ProjectId,
+  TASK_NOTIFICATION_ENTRY_KIND,
+  type TicketId,
+  type WorkerId,
+} from "@eevee/protocol";
+import {
+  createRouterWork,
+  startTestEngine,
+  waitFor,
+  withTempDir,
+  withTestEngine,
+} from "./helpers.ts";
 
 const nodeBin = JSON.stringify(process.execPath.replace(/\\/g, "/"));
 const longService = `${nodeBin} -e 'console.log("api-svc"); setInterval(()=>{},1000)'`;
@@ -193,5 +207,143 @@ test("strict HTTP close refuses without partial Worker closes and individual sto
       const deleted = await client.deleteTicket(projectId, ticket.id);
       assert.equal(deleted.id, ticket.id);
     });
+  });
+});
+
+test("normal Engine close cancels Worker and Router background tasks to cancelled and kills OS processes before restart", async () => {
+  await withTempDir(async (dir) => {
+    const home = `${dir}/home`;
+    const isProcessAlive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code !== "ESRCH";
+      }
+    };
+    const isRouter = (ctx: Parameters<FauxResponseFactory>[0]) => {
+      const system = ctx.messages[0];
+      return system?.role === "system" && getSystemMessageText(system).includes("Eevee's Router");
+    };
+    const service = (file: string) =>
+      `${nodeBin} -e 'require("fs").writeFileSync(${JSON.stringify(`${dir.replace(/\\/g, "/")}/${file}`)}, String(process.pid)); setInterval(()=>{},1000)'`;
+    const respond = (ctx: Parameters<FauxResponseFactory>[0]) => {
+      const last = ctx.messages.findLast((m) => m.role !== "system");
+      const text = last ? contentText(last.content) : "";
+      if (!isRouter(ctx) && text.includes("worker-start-engine-svc")) {
+        return fauxAssistantMessage(
+          [fauxToolCall("bash", { command: service("worker.pid"), background: true })],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (isRouter(ctx) && text.includes("router-start-engine-svc")) {
+        return fauxAssistantMessage(
+          [fauxToolCall("bash", { command: service("router.pid"), background: true })],
+          { stopReason: "toolUse" },
+        );
+      }
+      return fauxAssistantMessage(isRouter(ctx) ? "Router ok." : "Worker ready.");
+    };
+    const brain: FauxResponseFactory = (ctx) => respond(ctx);
+
+    let projectId: ProjectId;
+    let ticketId: TicketId;
+    let workerId: WorkerId;
+    let workerPid = 0;
+    let routerPid = 0;
+    const first = await startTestEngine({ dir, dataDir: home, responseFactory: brain });
+    try {
+      projectId = (await first.client.createProject({ workspaces: [dir], title: "EngineClose" }))
+        .project.id;
+      using work = await createRouterWork(first.engine, projectId);
+      const ticket = await work.create({ content: "# Engine close tasks\n" });
+      ticketId = ticket.id;
+      const started = await work.send(
+        ticket.id,
+        { kind: "start", title: "Svc" },
+        "worker-start-engine-svc",
+      );
+      workerId = started.workerId;
+      await first.client.sendRouterMessage(projectId, { text: "router-start-engine-svc" });
+      const owner = { kind: "ticket" as const, ticketId, workerId };
+      await waitFor(async () => {
+        const w = await first.client.getWorkerResult(projectId, ticket.id, workerId);
+        const wt = (await first.client.listTasks(projectId, owner, { status: "active" })).tasks;
+        const rt = (
+          await first.client.listTasks(projectId, { kind: "router" }, { status: "active" })
+        ).tasks;
+        return (
+          w.text === "Worker ready." &&
+          wt.some((t) => t.status === "running") &&
+          rt.some((t) => t.status === "running")
+        );
+      }, "Worker and Router background tasks running");
+      await waitFor(async () => {
+        const wp = Number(await readFile(`${dir}/worker.pid`, "utf8").catch(() => "0"));
+        const rp = Number(await readFile(`${dir}/router.pid`, "utf8").catch(() => "0"));
+        if (!wp || !rp) return false;
+        workerPid = wp;
+        routerPid = rp;
+        return true;
+      }, "service pid files written");
+      assert.ok(isProcessAlive(workerPid) && isProcessAlive(routerPid));
+    } finally {
+      await first.close();
+    }
+
+    assert.ok(
+      !isProcessAlive(workerPid),
+      `worker OS process ${workerPid} exited during Engine close`,
+    );
+    assert.ok(
+      !isProcessAlive(routerPid),
+      `router OS process ${routerPid} exited during Engine close`,
+    );
+
+    let recoveryModelCalls = 0;
+    const second = await startTestEngine({
+      dir,
+      dataDir: home,
+      responseFactory: (ctx) => {
+        recoveryModelCalls++;
+        return respond(ctx);
+      },
+    });
+    try {
+      await second.foreground.recovery;
+      if (!projectId || !ticketId || !workerId) throw new Error("project ids not initialized");
+      const owner = { kind: "ticket" as const, ticketId, workerId };
+      const workerTasks = await second.client.listTasks(projectId, owner, { status: "all" });
+      const routerTasks = await second.client.listTasks(
+        projectId,
+        { kind: "router" },
+        { status: "all" },
+      );
+      assert.deepEqual(
+        workerTasks.tasks.map((t) => t.status),
+        ["cancelled"],
+      );
+      assert.deepEqual(
+        routerTasks.tasks.map((t) => t.status),
+        ["cancelled"],
+      );
+      await waitFor(
+        async () => (await second.client.getTicket(projectId, ticketId)).ticket.activeTasks === 0,
+        "activeTasks zero",
+      );
+      const { entries } = await second.client.listWorkerEntries(projectId, ticketId, workerId);
+      assert.equal(
+        entries.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND).length,
+        0,
+      );
+      assert.equal(JSON.stringify(entries).includes('"interrupted"'), false);
+      assert.equal(
+        recoveryModelCalls,
+        0,
+        "no model turn triggered by task interruption on restart",
+      );
+    } finally {
+      await second.close();
+    }
   });
 });

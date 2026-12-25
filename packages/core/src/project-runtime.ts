@@ -61,15 +61,17 @@ import {
   editTicket,
   openTicket,
 } from "./ticket-ops.ts";
-import { readStoredTicket, ticketForConversation } from "./ticket-store.ts";
+import { listStoredTickets, readStoredTicket, ticketForConversation } from "./ticket-store.ts";
 import { requireWorker, verifyWorkerBindings, workerConversationId } from "./ticket-workers.ts";
 import { projectUsage, ticketUsage } from "./usage.ts";
+import { createWorkerCleanupTask, type WorkerCleanupTask } from "./worker-cleanup.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
 import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
 
 export class ProjectRuntime {
   readonly tasks: TaskManager;
   readonly projectId: ProjectId;
+  readonly workerCleanupTask: WorkerCleanupTask;
   readonly historyIndex?: RouterHistoryAccess;
   readonly #deps: OpenProjectDeps;
   readonly #living = new AbortController();
@@ -127,6 +129,17 @@ export class ProjectRuntime {
     this.tasks =
       deps.taskManager ??
       new TaskManager(deps.taskLogPath === undefined ? {} : { logPath: deps.taskLogPath });
+    this.workerCleanupTask = createWorkerCleanupTask({
+      stopTasks: async (id) => {
+        return killConversationTasks(
+          this.#requireHarness(),
+          this.tasks,
+          id,
+          "abort",
+          BACKGROUND_CONTEXT,
+        );
+      },
+    });
     this.#compactionUsage = createCompactionUsageTracker(
       () => this.#requireHarness(),
       this.#living.signal,
@@ -160,6 +173,7 @@ export class ProjectRuntime {
           (await this.#harness?.conversation(id, context))?.context(context, { at }),
         onCompactionUsage: this.#compactionUsage.record,
         routerHistory: this.historyIndex,
+        workerCleanupTask: this.workerCleanupTask,
       });
       this.#unbindMcp = this.#deps.mcp?.bindRegistry(this.#registry);
 
@@ -216,8 +230,6 @@ export class ProjectRuntime {
       this.#scheduler = new RunScheduler(harness, {
         context: this.#livingContext,
         maxActiveWorkers: () => this.#config().limits.maxActiveWorkers,
-        stopTasks: (id) =>
-          killConversationTasks(harness, this.tasks, id, "abort", this.#livingContext),
         ...reportError,
       });
 
@@ -356,7 +368,11 @@ export class ProjectRuntime {
       by: Actor = "router",
       context: Context = BACKGROUND_CONTEXT,
       options?: { readonly stopTasks?: boolean },
-    ) => closeWorker(this.#requireHarness(), workerId, by, context, options),
+    ) =>
+      closeWorker(this.#requireHarness(), workerId, by, context, {
+        ...options,
+        cleanupTask: this.workerCleanupTask,
+      }),
     send: (
       id: TicketId,
       target: WorkerTarget,
@@ -467,18 +483,19 @@ export class ProjectRuntime {
   }
 
   async #dispose(): Promise<void> {
-    this.#living.abort();
     this.#unsubscribeConfig?.();
     this.#unsubscribeMcp?.();
     this.#configPass?.close();
-    await this.#configPass?.idle();
+    this.#scheduler?.close();
+    await Promise.all([this.#configPass?.idle(), this.#scheduler?.idle()]);
+    const harness = this.#harness;
+    if (harness) await this.#cancelBackgroundTasksForClose(harness);
+    this.#living.abort();
     await this.#events?.close();
     await this.#files?.idle();
-    this.#scheduler?.close();
-    await this.#scheduler?.idle();
     await this.#compactionUsage.flushAndClose();
     try {
-      await this.#harness?.close(BACKGROUND_CONTEXT);
+      await harness?.close(BACKGROUND_CONTEXT);
     } finally {
       this.#routerIndex?.close();
       this.#operations?.detach();
@@ -489,6 +506,34 @@ export class ProjectRuntime {
           environment.cleanup(BACKGROUND_CONTEXT).catch(() => undefined),
         ),
       );
+    }
+  }
+
+  async #cancelBackgroundTasksForClose(harness: Harness): Promise<void> {
+    const tickets = await listStoredTickets(harness, BACKGROUND_CONTEXT).catch(() => []);
+    const conversationIds = [
+      ROOT_CONVERSATION_ID,
+      ...tickets.flatMap((ticket) =>
+        ticket.workers.map((worker) => workerConversationId(worker.id)),
+      ),
+    ];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.all(
+          conversationIds.map((id) =>
+            killConversationTasks(harness, this.tasks, id, "abort", BACKGROUND_CONTEXT).catch(
+              () => 0,
+            ),
+          ),
+        ),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 6_000);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }
 }

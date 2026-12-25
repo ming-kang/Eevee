@@ -16,6 +16,7 @@ import {
   routerSendTicket,
   startTicket,
   waitFor,
+  waitForTicketWorkerCleanup,
 } from "./project-fixture.ts";
 
 const nodeBin = JSON.stringify(process.execPath.replaceAll("\\", "/"));
@@ -391,6 +392,7 @@ test("user closeWorker with stopTasks stops only that Workers tasks and strict c
   assert.equal(afterStop.workers.find((w) => w.id === b.workerId)?.closedAt, undefined);
 
   await p.tickets.closeWorker(a.id, b.workerId);
+  await waitForTicketWorkerCleanup(p, await p.tickets.get(a.id));
   const closed = await p.tickets.close(a.id);
   assert.ok(closed.closedAt !== undefined);
   await waitFor(async () => {

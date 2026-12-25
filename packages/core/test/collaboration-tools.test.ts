@@ -14,6 +14,7 @@ import {
   routerEditTicket,
   routerSendTicket,
   waitFor,
+  waitForTicketWorkerCleanup,
 } from "./project-fixture.ts";
 
 test("ticket tool implements Markdown open, edit, close, list and read lifecycle", async (t) => {
@@ -206,6 +207,7 @@ test("ProjectHandle.tickets user facade open, closeWorker, close and delete work
   assert.equal(reopened.closedAt, undefined);
 
   await project.tickets.close(created.id);
+  await waitForTicketWorkerCleanup(project, await project.tickets.get(created.id));
   const deletedId = await project.tickets.delete(created.id);
   assert.equal(deletedId, created.id);
   await assert.rejects(project.tickets.get(created.id), { code: "ticket_not_found" });

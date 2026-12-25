@@ -43,6 +43,7 @@ import {
 } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import { readWorkerActivities, toTicket, workerActivitiesInTx } from "./views.ts";
+import type { WorkerCleanupTask } from "./worker-cleanup.ts";
 
 type TicketHost = DocumentReader & {
   conversation(id: ConversationId, context: Context): Promise<ConversationHandle | undefined>;
@@ -199,20 +200,25 @@ export async function closeWorker(
   workerId: WorkerId,
   by: Actor,
   context: Context,
-  options?: { readonly expectedTicketId?: TicketId; readonly stopTasks?: boolean },
+  options: {
+    readonly expectedTicketId?: TicketId;
+    readonly stopTasks?: boolean;
+    readonly cleanupTask: WorkerCleanupTask;
+  },
 ): Promise<CloseWorkerResponse> {
-  const stopTasks = options?.stopTasks === true;
+  const stopTasks = options.stopTasks === true;
   const root = by === "user" ? await requireRootHandle(host, context) : undefined;
   return host.commit(async (tx) => {
     const owner = await workerInTx(tx, workerId);
     if (
       !owner ||
-      (options?.expectedTicketId !== undefined && owner.ticket.id !== options.expectedTicketId)
+      (options.expectedTicketId !== undefined && owner.ticket.id !== options.expectedTicketId)
     ) {
       throw new ProjectError("ticket_not_found", `Unknown Worker ${workerId}.`);
     }
     const { ticket, worker } = owner;
-    if (!stopTasks && worker.closedAt === undefined) {
+    const isOpen = worker.closedAt === undefined;
+    if (isOpen && !stopTasks) {
       const active = await pendingTasksInTx(tx, workerConversationId(worker.id));
       if (active.length > 0) {
         return {
@@ -228,14 +234,16 @@ export async function closeWorker(
       }
     }
     const now = Date.now();
-    if (await closeWorkerInTx(tx, worker, now, { stopTasks })) {
+    const factBody = `User closed Worker ${workerId} on ${ticket.id} from the Board. Do not restart or reopen it unless the user asks. Any earlier unhandled messages or questions for this Worker are superseded by this closure.`;
+    const rootRunActive =
+      root && isOpen ? (await tx.doc(LiveDoc, root.id)).run !== undefined : false;
+    if (root && isOpen && rootRunActive)
+      await recordUserTicketFactInTx(tx, root, { ticketId: ticket.id, body: factBody });
+    if (await closeWorkerInTx(tx, worker, now, { cleanupTask: options.cleanupTask })) {
       touchTicket(ticket, now);
-      if (root)
-        await recordUserTicketFactInTx(tx, root, {
-          ticketId: ticket.id,
-          body: `User closed Worker ${workerId} on ${ticket.id} from the Board. Do not restart or reopen it unless the user asks. Any earlier unhandled messages or questions for this Worker are superseded by this closure.`,
-        });
     }
+    if (root && isOpen && !rootRunActive)
+      await recordUserTicketFactInTx(tx, root, { ticketId: ticket.id, body: factBody });
     return {
       closed: true,
       ticket: toTicket(ticket, await workerActivitiesInTx(tx, ticket)),
@@ -256,10 +264,16 @@ export async function deleteTicket(
       const conversationId = workerConversationId(worker.id);
       const state = await tx.doc(WorkerRunDoc, conversationId);
       const live = await tx.doc(LiveDoc, conversationId);
+      const active = await pendingTasksInTx(tx, conversationId);
       if (state.stopping || live.run !== undefined)
         throw new ProjectError(
           "ticket_busy",
-          `Close Workers and wait for active runs to stop before deleting Ticket ${id} (Worker ${worker.id}).`,
+          `Worker cleanup or active run is still in progress for Worker ${worker.id} on Ticket ${id}; wait for cleanup to finish before deleting.`,
+        );
+      if (active.length > 0)
+        throw new ProjectError(
+          "ticket_busy",
+          `Stop background tasks before deleting Ticket ${id} (Worker ${worker.id} has active background tasks).`,
         );
     }
     if (ticket.activeTasks > 0)

@@ -133,7 +133,7 @@ test("DocumentPass and RunScheduler never call Session APIs synchronously inside
   });
 
   const feed = new LocalFeedPass(harness, { context: CTX });
-  const scheduler = new RunScheduler(harness, { context: CTX, stopTasks: async () => 0 });
+  const scheduler = new RunScheduler(harness, { context: CTX });
   t.after(async () => {
     feed.close();
     scheduler.close();
@@ -417,7 +417,6 @@ test("RunScheduler retries a transient non-storage AgentInputQueueDoc failure an
     context: CTX,
     onError: (error) => errors.push(error),
     retry: { baseDelayMs: 20, maxDelayMs: 80, maxRetries: 3 },
-    stopTasks: async () => 0,
   });
   t.after(async () => {
     scheduler.close();
@@ -440,7 +439,6 @@ test("RunScheduler retries a transient non-storage AgentInputQueueDoc failure an
     context: CTX,
     onError: () => undefined,
     retry: { baseDelayMs: 5_000, maxDelayMs: 5_000, maxRetries: 3 },
-    stopTasks: async () => 0,
   });
   slowScheduler.request();
   await slowScheduler.idle();
@@ -473,7 +471,6 @@ test("DocumentPass and RunScheduler stop retrying immediately on real storage fa
     context: CTX,
     onError: (error) => schedulerErrors.push(error),
     retry: { baseDelayMs: 10, maxDelayMs: 40, maxRetries: 5 },
-    stopTasks: async () => 0,
   });
   t.after(async () => {
     feed.close();
@@ -544,7 +541,6 @@ test("DocumentPass and RunScheduler stop retrying immediately on real storage fa
   const roScheduler = new RunScheduler(roHarness, {
     context: withAbortSignal(controller.signal, CTX),
     retry: { baseDelayMs: 10, maxDelayMs: 40, maxRetries: 5 },
-    stopTasks: async () => 0,
   });
   t.after(async () => {
     roScheduler.close();

@@ -36,6 +36,7 @@ import {
   routerSendTicket,
   startTicket,
   waitFor,
+  waitForTicketWorkerCleanup,
   workerOf,
 } from "./project-fixture.ts";
 
@@ -481,6 +482,7 @@ test("Ticket Markdown lifecycle: open, brief, reply, close, Markdown checkbox ed
     const firstVerifyWorker = (await project.tickets.get(verify.id)).workers[0];
     assert.ok(firstVerifyWorker);
     await routerCloseWorker(project, firstVerifyWorker.id);
+    await waitForTicketWorkerCleanup(project, await project.tickets.get(outline.id));
     await project.tickets.delete(outline.id);
     assert.equal((await project.tickets.list()).length, 1);
     await waitFor(() => isProjectQuiet(project), "project quiet");
