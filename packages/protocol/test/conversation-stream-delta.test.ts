@@ -109,3 +109,20 @@ test("streamConversationView rejects malformed patch envelopes", async (t) => {
     }
   }, /Malformed conversation patch frame/);
 });
+
+test("streamConversationView stops at reset so the caller reconnects instead of stalling", async (t) => {
+  serveFrames(t, () => [
+    frame("snapshot", {
+      view: { conversation: { id: 1 }, entries: [], docs: {} },
+    }),
+    frame("reset", { reason: "too_large", bytes: 5, limit: 4 }),
+    frame("patch", { ops: [["s", ["docs"], {}]], retired: false }),
+  ]);
+  const client = createEeveeClient({ baseUrl: "http://127.0.0.1:4173" });
+  const events: ConversationStreamEvent[] = [];
+  for await (const event of client.streamRouter(demo)) events.push(event);
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ["snapshot", "reset"],
+  );
+});

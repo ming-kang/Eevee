@@ -17,11 +17,12 @@ import {
   annotationBlock,
   BackgroundTaskId,
   formatEeveeRef,
+  inboxStateOf,
   type ProjectId,
-  parseConversationView,
   parseFilePart,
   parseWithSchema,
   QuestionId,
+  selectQueuedInputs,
   TicketId,
   WorkerId,
 } from "@eevee/protocol";
@@ -103,9 +104,9 @@ test("withdraws a queued steer without stopping the Router, and restores remaini
       await client.sendRouterMessage(project.id, firstDraft);
       await client.sendRouterMessage(project.id, { ...secondDraft, requestId: "queue-2" });
       const watch = await handle.router.watch();
-      const [first, second] = parseConversationView(
-        JSON.parse(JSON.stringify(watch.value)),
-      ).queuedInputs;
+      const [first, second] = selectQueuedInputs(
+        inboxStateOf(JSON.parse(JSON.stringify(watch.value))),
+      );
       await watch.stop();
       assert.equal(first?.mode, "steer");
       assert.equal(second?.mode, "steer");
@@ -121,7 +122,7 @@ test("withdraws a queued steer without stopping the Router, and restores remaini
         const view = await handle.router.watch();
         try {
           return (
-            parseConversationView(JSON.parse(JSON.stringify(view.value))).queuedInputs.length === 0
+            selectQueuedInputs(inboxStateOf(JSON.parse(JSON.stringify(view.value)))).length === 0
           );
         } finally {
           await view.stop();
@@ -992,9 +993,9 @@ test("Router steer to a held Worker is queued once and yields a single final rep
         const { handle } = lease;
         const watch = await handle.tickets.watch(tid, workerId);
         try {
-          const piQueued = parseConversationView(
-            JSON.parse(JSON.stringify(watch.value)),
-          ).queuedInputs.filter((item) => item.mode === "steer");
+          const piQueued = selectQueuedInputs(
+            inboxStateOf(JSON.parse(JSON.stringify(watch.value))),
+          ).filter((item) => item.mode === "steer");
           const queueDoc = await handle.harness.snapshot(AgentInputQueueDoc, BACKGROUND_CONTEXT);
           const queuedItems = (queueDoc?.items ?? []).filter(
             (item) => item.kind === "input" && item.content.includes("After that"),

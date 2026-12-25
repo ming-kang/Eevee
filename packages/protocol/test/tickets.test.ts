@@ -6,15 +6,12 @@ import type { RouterQuestion } from "../src/index.ts";
 import {
   ASSIGNMENT_HEADING,
   annotationBlock,
-  applyProjectChange,
   BackgroundTaskId,
   CloseWorkerResponseSchema,
   firstHttpUrl,
   isAnnotation,
   isClosedTicket,
   ProjectActivitySummarySchema,
-  type ProjectChange,
-  ProjectChangeSchema,
   ProjectId,
   type ProjectState,
   ProjectStateSchema,
@@ -378,33 +375,15 @@ const emptyState: ProjectState = {
   questions: [],
 };
 
-test("commit patches replace authoritative summaries and project counts", () => {
+test("project state snapshots carry authoritative summaries and counts", () => {
   const row = summarizeTicket(ticket({ workers: [worker()] }));
-  const change: ProjectChange = {
-    previousSeq: 0,
-    seq: 1,
+  const state: ProjectState = {
+    ...emptyState,
     counts: { ...emptyState.counts, totalTickets: 1, openTickets: 1 },
     tickets: [row],
-    removedTicketIds: [],
-    questions: [],
-    routerTasks: false,
   };
-  ok(ProjectChangeSchema, change);
-  bad(ProjectChangeSchema, { ...change, timelines: [row.id] });
-  const next = applyProjectChange(emptyState, change);
-  assert.deepEqual(next.tickets, [row]);
-  assert.equal(next.counts.totalTickets, 1);
-  assert.throws(() => applyProjectChange(next, change));
-  const removed = applyProjectChange(next, {
-    ...change,
-    previousSeq: 1,
-    seq: 2,
-    counts: undefined,
-    tickets: [],
-    removedTicketIds: [row.id],
-  });
-  assert.deepEqual(removed.tickets, []);
-  assert.equal(removed.counts.totalTickets, 1);
+  ok(ProjectStateSchema, state);
+  bad(ProjectStateSchema, { ...state, tickets: [{ id: row.id }] });
 });
 
 test("annotations and router framing drop specVersion and independent-check markers", () => {

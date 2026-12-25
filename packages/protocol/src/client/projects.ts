@@ -6,7 +6,6 @@ import {
   type StreamEndEvent,
   StreamEndEventSchema,
 } from "../schemas/common.ts";
-import { type EventsResetFrame, EventsResetFrameSchema } from "../schemas/events.ts";
 import {
   type CreateProjectRequest,
   type CreateProjectResponse,
@@ -21,8 +20,6 @@ import {
   ListProjectsResponseSchema,
   type OpenWorkspaceFileRequest,
   type ProjectActivitySummary,
-  type ProjectChange,
-  ProjectChangeSchema,
   type ProjectFileTreeResponse,
   ProjectFileTreeResponseSchema,
   type ProjectGitStatusResponse,
@@ -53,9 +50,7 @@ import type { ProjectHistoryCursor, ResolveProjectFileQuery } from "../schemas/q
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
 export type ProjectEventsStreamEvent =
-  | { readonly type: "snapshot"; readonly seq: number; readonly state: ProjectState }
-  | { readonly type: "change"; readonly change: ProjectChange }
-  | { readonly type: "reset"; readonly reason: EventsResetFrame["reason"] }
+  | { readonly type: "snapshot"; readonly state: ProjectState }
   | { readonly type: "removed"; readonly projectId: ProjectId }
   | {
       readonly type: "end";
@@ -166,7 +161,7 @@ export function createProjectsClient(transport: HttpTransport) {
         path,
         {
           signal: opts?.signal,
-          isTerminal: ({ type }) => type === "end" || type === "removed" || type === "reset",
+          isTerminal: ({ type }) => type === "end" || type === "removed",
         },
         (event, data) => {
           switch (event) {
@@ -175,16 +170,8 @@ export function createProjectsClient(transport: HttpTransport) {
                 type: "snapshot",
                 ...parseWithSchema(ProjectSnapshotFrameSchema, data, "project snapshot"),
               };
-            case "change":
-              return {
-                type: "change",
-                change: parseWithSchema(ProjectChangeSchema, data, "project change"),
-              };
             case "reset":
-              return {
-                type: "reset",
-                reason: parseWithSchema(EventsResetFrameSchema, data, "project reset").reason,
-              };
+              return { type: "end", reason: "failed" };
             case "removed":
               return {
                 type: "removed",

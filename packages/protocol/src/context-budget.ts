@@ -1,3 +1,43 @@
+import type { Message, Usage } from "@earendil-works/pi-ai";
+import {
+  calculateContextTokens,
+  estimateContextTokens,
+} from "@earendil-works/pi-ai/utils/estimate";
+
+export type { Message, Usage } from "@earendil-works/pi-ai";
+export {
+  calculateContextTokens,
+  estimateContextTokens,
+  estimateMessageTokens,
+  estimateTextTokens,
+} from "@earendil-works/pi-ai/utils/estimate";
+
+export function contextTokensOfMessages(messages: readonly Message[]): number {
+  return estimateContextTokens(messages).tokens;
+}
+
+export function messageTotalTokens(
+  usage:
+    | {
+        readonly totalTokens?: number;
+        readonly input?: number;
+        readonly output?: number;
+        readonly cacheRead?: number;
+        readonly cacheWrite?: number;
+      }
+    | undefined,
+): number | undefined {
+  if (!usage) return undefined;
+  const total = calculateContextTokens({
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    ...usage,
+  } as Usage);
+  return total > 0 ? total : undefined;
+}
+
 export const DEFAULT_ROUTER_CONTEXT_TOKENS = 400_000;
 export const DEFAULT_WORKER_CONTEXT_TOKENS = 400_000;
 const MODEL_CONTEXT_FRACTION = 0.85;

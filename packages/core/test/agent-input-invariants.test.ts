@@ -686,7 +686,7 @@ test("7. deleted outbox symbols absent from source; user facts idle direct write
   await p.tickets.close(t1.id).catch(() => undefined);
 });
 
-test("8. five-state worker activity and ProjectEventFeed LiveDoc updates without WorkerRunDoc change", async (t) => {
+test("8. five-state worker activity and ProjectStateTracker LiveDoc updates without WorkerRunDoc change", async (t) => {
   const baseWorker = { closedAt: undefined };
   const liveIdle = { run: undefined } as never;
   const liveRunning = { run: { taskId: 1, inputs: [], turns: 0 } } as never;

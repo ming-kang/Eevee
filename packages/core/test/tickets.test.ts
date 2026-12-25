@@ -8,13 +8,7 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { InboxDoc, SystemEntry } from "@earendil-works/pi-durable";
-import {
-  applyProjectChange,
-  type ProjectChange,
-  parseNoticeData,
-  TicketId,
-  ticketTodoProgress,
-} from "@eevee/protocol";
+import { type ProjectState, parseNoticeData, TicketId, ticketTodoProgress } from "@eevee/protocol";
 import { localCalendarDate } from "../src/date-anchor.ts";
 import { AgentInputQueueDoc, DATE_ANCHOR_ENTRY_KIND, NOTICE_ENTRY_KIND } from "../src/docs.ts";
 import { admitNotice, workerReplyNotice } from "../src/notice.ts";
@@ -552,14 +546,14 @@ test("Ticket profile persists and chooses default Worker model while start profi
 test("Linked questions update the project feed without editing or closing the Ticket", async () => {
   const fixture = await openTestProject();
   const project = fixture.project;
-  const seen: ProjectChange[] = [];
+  const seen: ProjectState[] = [];
   let unsubscribe = () => {};
   try {
     const ticket = await routerCreateTicket(project, {
       content: "# Ship the release notes\n\n- [ ] Collect merged PRs\n",
     });
     await project.settled();
-    unsubscribe = project.subscribeEvents({ change: (change) => seen.push(change) });
+    unsubscribe = project.subscribe((state) => seen.push(state));
     const before = await project.snapshot();
     const question = await project.questions.create({
       ticketId: ticket.id,
@@ -568,24 +562,12 @@ test("Linked questions update the project feed without editing or closing the Ti
     await withdrawRouterQuestion(project.harness, question.id, BACKGROUND_CONTEXT);
     await project.settled();
     const after = await project.snapshot();
-    await waitFor(
-      () => (seen.at(-1)?.seq ?? before.seq) >= after.seq,
-      "project change feed to catch up",
-    );
-    const changes = seen.filter((change) => change.seq > before.seq && change.seq <= after.seq);
-    let expectedSeq = before.seq;
-    for (const change of changes) {
-      assert.equal(change.previousSeq, expectedSeq);
-      expectedSeq = change.seq;
-    }
-    assert.equal(expectedSeq, after.seq);
-    assert.ok(changes.length > 0);
-    assert.ok(changes.every((change) => !("timelines" in change)));
+    await waitFor(() => seen.at(-1)?.seq === after.seq, "project state feed to catch up");
+    assert.ok(seen.length > 0);
+    assert.deepEqual(seen.at(-1), after);
     const [shown] = before.tickets;
-    for (const row of changes.flatMap((change) => change.tickets))
+    for (const row of after.tickets)
       assert.deepEqual({ ...row, updatedAt: shown?.updatedAt }, shown);
-    const folded = changes.reduce(applyProjectChange, before);
-    assert.deepEqual(folded, after);
     assert.equal((await project.questions.get(question.id)).status, "withdrawn");
     const unchanged = await project.tickets.get(ticket.id);
     assert.equal(unchanged.closedAt, undefined);

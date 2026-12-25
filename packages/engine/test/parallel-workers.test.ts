@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import {
-  applyProjectChange,
   formatEeveeRef,
   type ProjectState,
   type TicketTextEditRequest,
@@ -72,7 +71,6 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
       signal: streamAbort.signal,
     })) {
       if (frame.type === "snapshot") state = frame.state;
-      if (frame.type === "change" && state) state = applyProjectChange(state, frame.change);
     }
   })();
   t.after(async () => {
@@ -86,9 +84,10 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
   });
   await waitFor(() => !!state, "initial live Project snapshot");
   async function checkProjection() {
-    const current = await client.getProjectState(projectId);
-    await waitFor(() => (state?.seq ?? -1) >= current.seq, "live Project catches up");
-    assert.deepEqual(state?.tickets[0], current.tickets[0]);
+    await waitFor(async () => {
+      const current = await client.getProjectState(projectId);
+      return JSON.stringify(state?.tickets) === JSON.stringify(current.tickets);
+    }, "live Project catches up");
   }
   const ticket = async () => (await client.getTicket(projectId, ticketId)).ticket;
   return {

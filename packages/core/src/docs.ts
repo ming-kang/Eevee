@@ -48,8 +48,6 @@ export type ProjectIndexState = {
   lastQuestion: number;
   routerInputDate?: string;
   genuiCheckedThrough?: number;
-  lastRouterReplyAt?: number;
-  lastRouterReply?: string;
 };
 
 export type TicketIndexState = {

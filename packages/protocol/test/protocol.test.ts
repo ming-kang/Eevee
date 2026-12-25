@@ -10,6 +10,7 @@ import {
 import {
   AnswerQuestionRequestSchema,
   API_PREFIX,
+  agentStateOf,
   assertProviderBaseUrl,
   buildTaskLineMatcher,
   ConfigBundleSchema,
@@ -22,9 +23,11 @@ import {
   extractContentText,
   extractContentThinking,
   extractContentToolCalls,
+  inboxStateOf,
   isMcpOverrideEntry,
   isSecretReference,
   isSensitiveHeaderName,
+  liveStateOf,
   MARK_REFERENCE_LIMIT,
   MARK_TEXT_LIMIT,
   MarkRequestSchema,
@@ -36,12 +39,11 @@ import {
   NoticeDataSchema,
   PROVIDER_BASE_URL_ERRORS,
   ProjectId,
-  parseAgentDocPayload,
   parseConfigBackup,
-  parseConversationView,
-  parseLiveDocPayload,
   parseNoticeData,
-  parseSubmissionQueuePayload,
+  partialTextOf,
+  partialThinkingOf,
+  partialToolCallsOf,
   providerBaseUrlPlaceholder,
   QuestionId,
   REDACTED_SECRET,
@@ -51,6 +53,7 @@ import {
   redactSecretValue,
   resolveRedactedSecret,
   SchemaValidationError,
+  selectQueuedInputs,
   TicketId,
   TicketUpdateNoticeDataSchema,
   TreeQuerySchema,
@@ -83,7 +86,7 @@ test("ids and answers enforce their formats", () => {
   bad(AnswerQuestionRequestSchema, { answers: [] });
 });
 
-test("parseConversationView and content helpers extract live, queued, agent, and usage", () => {
+test("content helpers and built-in doc selectors read live, inbox and agent state directly", () => {
   assert.equal(extractContentText("plain"), "plain");
   const blocks = [
     { type: "thinking", thinking: "step 1" },
@@ -105,154 +108,105 @@ test("parseConversationView and content helpers extract live, queued, agent, and
     { id: "c2", name: "ls", arguments: {} },
   ]);
   assert.deepEqual(extractContentToolCalls(undefined), []);
-  const emptyView = parseConversationView(undefined);
-  assert.equal(emptyView.live.busy, false);
-  assert.deepEqual(emptyView.queuedInputs, []);
-  assert.deepEqual(emptyView.agent, {});
-  const tool = { callId: "tc1", name: "bash", status: "running" };
+  assert.equal(liveStateOf(undefined), undefined);
+  assert.equal(liveStateOf({ docs: {} }), undefined);
+  assert.deepEqual(inboxStateOf(undefined), { items: [] });
+  assert.deepEqual(agentStateOf(undefined), {});
+
+  const tool = { callId: "tc1", name: "bash", status: "running" as const };
   const nested = {
     callId: "tc1/c1",
     parentCallId: "tc1",
     parentTaskId: 10,
     taskId: 11,
     name: "read",
-    status: "done",
+    status: "done" as const,
+    arguments: { path: "a" },
     summary: { isError: false, durationMs: 42 },
   };
-  const metric = (input: number, output: number, total: number, cost: number) => ({
-    input,
-    output,
-    cacheRead: 0,
-    cacheWrite: 0,
-    totalTokens: total,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
-  });
-  const gen = {
-    attempt: 2,
-    message: {
-      role: "assistant",
-      content: [
-        { type: "thinking", thinking: "Checking files" },
-        { type: "text", text: "Working on it" },
-        { type: "toolCall", id: "tc1", name: "bash", arguments: { command: "npm test" } },
-      ],
+  const liveDoc = {
+    run: { taskId: 7, inputs: [], turns: 3 },
+    generation: {
+      attempt: 2,
+      message: {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "Checking files" },
+          { type: "text", text: "Working on it" },
+          { type: "toolCall", id: "tc1", name: "bash", arguments: { command: "npm test" } },
+        ],
+      },
+      retry: { from: 400, at: 500, error: "rate limit" },
+      deferred: { pollAt: 600 },
     },
-    retry: { at: 500, error: "rate limit" },
-    deferred: { pollAt: 600 },
+    tools: [tool],
+    nestedTools: [nested],
+    compactions: [{ trigger: "manual" }],
+    runFailure: { taskId: 7, inputs: [], reason: "model_error", detail: "503" },
   };
-  const parsed = parseConversationView({
+  const inboxDoc = {
+    items: [
+      { id: 1, mode: "steer", content: "focus on tests" },
+      { id: 2, mode: "followUp", content: "handoff", entry: { kind: "eevee.notice" } },
+      { id: 3, mode: "write", entry: { kind: "pi.reset" } },
+    ],
+  };
+  const agentDoc = {
+    model: { provider: "anthropic", modelId: "m1" },
+    thinkingLevel: "high",
+    cwd: "/repo",
+  };
+  const view = {
     conversation: { id: 1 },
     entries: [],
     docs: {
-      "pi.live": {
-        run: { taskId: 7, turns: 3 },
-        generation: gen,
-        tools: [tool],
-        nestedTools: [nested],
-        compactions: [{ id: 1 }],
-        runFailure: { reason: "model_error", detail: "503" },
-      },
-      "pi.inbox": {
-        items: [
-          { id: 1, mode: "steer", content: "focus on tests" },
-          { id: 2, mode: "followUp", content: "handoff", entry: { kind: "eevee.notice" } },
-          { id: 3, mode: "write", entry: { kind: "pi.reset" } },
-        ],
-      },
-      "pi.agent": {
-        model: { provider: "anthropic", modelId: "m1" },
-        thinkingLevel: "high",
-        cwd: "/repo",
-      },
-      "pi.usage": {
-        models: { "anthropic/claude-opus-4-6": metric(100, 50, 180, 0.25) },
-        tools: { search: metric(10, 5, 15, 0.125) },
-      },
+      "pi.live": liveDoc,
+      "pi.inbox": inboxDoc,
+      "pi.agent": agentDoc,
     },
-  });
-  assert.equal(parsed.live.busy, true);
-  assert.equal(parsed.live.turns, 3);
-  assert.equal(parsed.live.attempt, 2);
-  assert.equal(parsed.live.partialText, "Working on it");
-  assert.equal(parsed.live.partialThinking, "Checking files");
-  assert.deepEqual(parsed.live.partialToolCalls, [
+  };
+  const live = liveStateOf(view);
+  assert.equal(live, liveDoc);
+  assert.equal(live?.run?.turns, 3);
+  assert.equal(live?.generation?.attempt, 2);
+  assert.equal(partialTextOf(live), "Working on it");
+  assert.equal(partialThinkingOf(live), "Checking files");
+  assert.deepEqual(partialToolCallsOf(live), [
     { id: "tc1", name: "bash", arguments: { command: "npm test" } },
   ]);
-  assert.deepEqual(parsed.live.activeTools, [tool]);
-  assert.deepEqual(parsed.live.nestedTools, [nested]);
-  assert.equal(parsed.live.compacting, true);
-  assert.equal(parsed.live.retryError, "rate limit");
-  assert.equal(parsed.live.retryAt, 500);
-  assert.equal(parsed.live.deferredPollAt, 600);
-  assert.deepEqual(parsed.live.runFailure, { reason: "model_error", detail: "503" });
-  assert.deepEqual(parsed.queuedInputs, [
+  assert.deepEqual(live?.tools, [tool]);
+  assert.deepEqual(live?.nestedTools, [nested]);
+  assert.equal(live?.generation?.retry?.error, "rate limit");
+  assert.equal(live?.generation?.retry?.at, 500);
+  assert.equal(live?.generation?.deferred?.pollAt, 600);
+  assert.deepEqual(selectQueuedInputs(inboxStateOf(view)), [
     { id: 1, mode: "steer", text: "focus on tests" },
     { id: 2, mode: "followUp", text: "handoff", entryKind: "eevee.notice" },
   ]);
-  assert.deepEqual(parsed.agent, {
-    model: { provider: "anthropic", modelId: "m1", thinkingLevel: "high" },
-    modelLabel: "anthropic/m1",
-    thinkingLevel: "high",
-    cwd: "/repo",
-  });
-  assert.deepEqual(parsed.usage, {
-    input: 110,
-    output: 55,
-    cacheRead: 0,
-    cacheWrite: 0,
-    totalTokens: 195,
-    cost: 0.375,
-  });
-  assert.throws(
-    () =>
-      parseConversationView({
-        conversation: { id: 2 },
-        entries: [],
-        docs: {
-          "pi.live": { tools: [{ callId: "x", name: "bash", status: "bogus" }] },
-          "pi.inbox": { items: [{ id: "bad", mode: "steer", content: "x" }] },
-        },
-      }),
-    /pi\.live/,
-  );
-  const malformed = parseConversationView({
-    conversation: { id: 2 },
-    entries: [],
-    docs: {
-      "pi.live": { run: { taskId: 7, turns: 1 } },
-      "pi.inbox": { items: [{ id: "bad", mode: "steer", content: "x" }] },
-      "pi.agent": { maxTurns: 0 },
-      "pi.usage": "broken",
-    },
-  });
-  assert.equal(malformed.live.busy, true);
-  assert.deepEqual(malformed.queuedInputs, []);
-  assert.deepEqual(malformed.agent, {});
-  assert.equal(malformed.usage, undefined);
+  assert.equal(agentStateOf(view), agentDoc);
 });
 
-test("streaming text keeps the same agent and queue while exposing the model budget", () => {
+test("streaming text keeps the same agent and inbox document references", () => {
   const agent = {
     model: { provider: "demo", modelId: "writer" },
     compaction: { reserveTokens: 20_000, enabled: true },
   };
   const inbox = { items: [{ id: 1, mode: "steer", content: "hello" }] };
-  const view = (text: string) =>
-    parseConversationView({
-      conversation: { id: 1 },
-      entries: [],
-      docs: {
-        "pi.agent": agent,
-        "pi.inbox": inbox,
-        "pi.live": { generation: { message: { role: "assistant", content: text } } },
-      },
-    });
+  const view = (text: string) => ({
+    conversation: { id: 1 },
+    entries: [],
+    docs: {
+      "pi.agent": agent,
+      "pi.inbox": inbox,
+      "pi.live": { generation: { attempt: 1, message: { role: "assistant", content: text } } },
+    },
+  });
   const before = view("A");
   const after = view("AB");
-  assert.equal(after.live.partialText, "AB");
-  assert.equal(after.queuedInputs, before.queuedInputs);
-  assert.equal(after.agent, before.agent);
-  assert.deepEqual(after.agent.compaction, agent.compaction);
+  assert.equal(partialTextOf(liveStateOf(after)), "AB");
+  assert.equal(inboxStateOf(after), inboxStateOf(before));
+  assert.equal(agentStateOf(after), agentStateOf(before));
+  assert.deepEqual(agentStateOf(after).compaction, agent.compaction);
 });
 
 test("EeveeClient maps ApiError and streams project events and router deltas", async (t) => {
@@ -270,14 +224,10 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
     tickets: [],
     questions: [],
   };
-  const change = {
-    previousSeq: 4,
+  const updatedState = {
+    ...state,
     seq: 5,
-    tickets: [],
-    removedTicketIds: [],
-    questions: [],
-    routerTasks: false,
-    router: { activity: "running" },
+    router: { activity: "running" as const },
   };
   const readiness = {
     ready: false,
@@ -308,10 +258,10 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
   const live = serveFrames(t, (url) => {
     if (url.includes(`/projects/${demo}/events`))
       return [
-        frame("snapshot", { seq: 4, state }),
-        frame("change", change),
+        frame("snapshot", { state }),
+        frame("snapshot", { state: updatedState }),
         frame("removed", { projectId: demo }),
-        frame("change", change),
+        frame("snapshot", { state }),
       ];
     if (url.includes(`/projects/${project(5)}/router/stream`))
       return [
@@ -378,8 +328,8 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
   const stateEvents: ProjectEventsStreamEvent[] = [];
   for await (const event of client.streamProjectEvents(demo)) stateEvents.push(event);
   assert.deepEqual(stateEvents, [
-    { type: "snapshot", seq: 4, state },
-    { type: "change", change },
+    { type: "snapshot", state },
+    { type: "snapshot", state: updatedState },
     { type: "removed", projectId: demo },
   ]);
   const convEvents: ConversationStreamEvent[] = [];
@@ -391,10 +341,10 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
     assert.equal(convEvents[0].view.entries.length, 1);
   }
   if (convEvents[2]?.type === "patch")
-    assert.equal(parseConversationView(convEvents[2].view).live.partialText, "Hello");
+    assert.equal(partialTextOf(liveStateOf(convEvents[2].view)), "Hello");
   if (convEvents[3]?.type === "patch") {
     assert.equal(convEvents[3].view.entries.length, 2);
-    assert.equal(parseConversationView(convEvents[3].view).live.partialText, "");
+    assert.equal(partialTextOf(liveStateOf(convEvents[3].view)), "");
   }
   assert.deepEqual(convEvents[4], { type: "failed", message: "temporary" });
   assert.deepEqual(convEvents[5], { type: "end", reason: "ended" });
@@ -465,13 +415,7 @@ test("MCP and skills requests use the selected scope and encode server names", a
   ]);
 });
 
-test("doc and Worker notice parsers and task line matchers", () => {
-  assert.ok(parseLiveDocPayload({ run: { turns: 1 } }));
-  assert.equal(parseLiveDocPayload(undefined), undefined);
-  assert.ok(parseSubmissionQueuePayload({ items: [{ id: 1, mode: "steer", content: "x" }] }));
-  assert.equal(parseSubmissionQueuePayload({ items: [{ id: "bad" }] }), undefined);
-  assert.ok(parseAgentDocPayload({ maxTurns: 1, cwd: "/ws" }));
-  assert.equal(parseAgentDocPayload({ maxTurns: 0 }), undefined);
+test("Worker notice parsers and task line matchers", () => {
   const reply = {
     ticketId: "t-17",
     status: "replied",

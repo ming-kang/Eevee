@@ -236,29 +236,53 @@ test("closing the Engine tells every open stream and releases it", async (t) => 
   assert.equal(unsubscribed, true);
 });
 
-test("a throwing unsubscribe cannot hide a failed snapshot or leak the project lease", async (t) => {
+test("a throwing unsubscribe still releases the project lease", async (t) => {
   const cleanup: string[] = [];
-  const { client } = await serve(t, {
+  let subscribed = false;
+  const { server } = await serve(t, {
+    subscribeActivity: () => () => {},
     acquireProject: async () => ({
       handle: {
-        snapshot: async () => {
-          throw new Error("snapshot failed");
+        subscribe: () => {
+          subscribed = true;
+          return () => {
+            cleanup.push("unsubscribe");
+            throw new Error("unsubscribe failed");
+          };
         },
+        harness: { closed: new Promise(() => {}) },
       },
       release: () => cleanup.push("release"),
     }),
-    subscribeProjectFrames: () => () => {
-      cleanup.push("unsubscribe");
-      throw new Error("unsubscribe failed");
-    },
+  });
+  const socket = new WebSocket(`${server.url}${API_PREFIX}/projects/${TEST_PROJECT_ID}/events`);
+  await waitFor(() => subscribed, "subscribed");
+  socket.close();
+  await waitFor(() => cleanup.length === 2, "cleanup");
+  assert.deepEqual(cleanup, ["unsubscribe", "release"]);
+});
+
+test("a project state stream subscription failure fails the stream without leaking the lease", async (t) => {
+  const cleanup: string[] = [];
+  const { client } = await serve(t, {
+    subscribeActivity: () => () => {},
+    acquireProject: async () => ({
+      handle: {
+        subscribe: () => {
+          throw new Error("snapshot failed");
+        },
+        harness: { closed: new Promise(() => {}) },
+      },
+      release: () => cleanup.push("release"),
+    }),
   });
   await assert.rejects(
     client.streamProjectEvents(TEST_PROJECT_ID).next(),
     (error: unknown) =>
       apiError(500, "internal_error")(error) && /snapshot failed/.test(`${error}`),
   );
-  await waitFor(() => cleanup.length === 2, "cleanup");
-  assert.deepEqual(cleanup, ["unsubscribe", "release"]);
+  await waitFor(() => cleanup.length === 1, "cleanup");
+  assert.deepEqual(cleanup, ["release"]);
 });
 
 test("an oversized conversation snapshot resets the stream instead of dropping it", async (t) => {

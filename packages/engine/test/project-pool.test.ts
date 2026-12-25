@@ -183,15 +183,12 @@ test("a failed Session is evicted and reopens from the last durable commit", asy
   const original = originalLease.handle;
   await original.router.work.create({ content: "# Persisted\n" });
   await original.settled();
-  const frames: string[] = [];
-  engine.subscribeProjectFrames(id, (frame) => frames.push(frame.type));
   fail = true;
   await assert.rejects(original.router.work.create({ content: "# Rejected\n" }), /storage offline/);
   assert.equal((await original.harness.closed).kind, "failed");
   using reopenedLease = await engine.acquireProject(id);
   const reopened = reopenedLease.handle;
   assert.notEqual(reopened, original);
-  assert.deepEqual(frames, ["reset"]);
   assert.deepEqual(
     (await reopened.snapshot()).tickets.map((t) => t.title),
     ["Persisted"],

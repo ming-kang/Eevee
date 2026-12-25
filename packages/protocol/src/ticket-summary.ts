@@ -1,7 +1,6 @@
 import { plainText } from "./markdown-text.ts";
 import type { RunFailureSummary } from "./schemas/common.ts";
 import { TICKET_PREVIEW_CHARS, type TicketSummary } from "./schemas/events.ts";
-import type { ProjectChange, ProjectState } from "./schemas/project.ts";
 import {
   isClosedTicket,
   type Ticket,
@@ -85,32 +84,5 @@ export function summarizeTicket(ticket: Ticket, context?: TicketSummaryContext):
     failedTasks: ticket.failedTasks,
     createdAt: ticket.createdAt,
     updatedAt: ticket.updatedAt,
-  };
-}
-
-function mergeRows<T>(
-  rows: T[],
-  changed: T[],
-  key: (row: T) => string,
-  removed: string[] = [],
-): T[] {
-  if (!changed.length && !removed.length) return rows;
-  const index = new Map(rows.map((row) => [key(row), row]));
-  for (const id of removed) index.delete(id);
-  for (const row of changed) index.set(key(row), row);
-  return [...index.values()];
-}
-
-export function applyProjectChange(state: ProjectState, change: ProjectChange): ProjectState {
-  if (state.seq !== change.previousSeq || change.seq <= change.previousSeq) {
-    throw new Error("Project change does not follow the current view");
-  }
-  return {
-    ...state,
-    ...(change.counts && { counts: change.counts }),
-    seq: change.seq,
-    router: change.router ?? state.router,
-    tickets: mergeRows(state.tickets, change.tickets, (t) => t.id, change.removedTicketIds),
-    questions: mergeRows(state.questions, change.questions, (q) => q.id),
   };
 }

@@ -1,7 +1,6 @@
 export type { QuestionId, QuestionItem, RouterQuestion } from "./docs.ts";
 export { AgentInputQueueDoc } from "./docs.ts";
 export { ProjectError } from "./errors.ts";
-export type { ProjectEventListener } from "./event-feed.ts";
 export { createRouterExtension } from "./extensions/router.ts";
 export { createWorkerExtension } from "./extensions/worker.ts";
 export type {

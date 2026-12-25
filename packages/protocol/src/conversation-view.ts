@@ -1,41 +1,20 @@
-import type {
-  ModelChoice,
-  RunFailureSummary,
-  ThinkingLevel,
-  UsageStatePayload,
-} from "./schemas/common.ts";
-import type { ConversationViewPayload } from "./schemas/conversation.ts";
-import {
-  type LiveNestedToolSlot,
-  type LiveToolSlot,
-  parseAgentDocPayload,
-  parseLiveDocPayload,
-  parseSubmissionQueuePayload,
-  parseUsageDocPayload,
-} from "./schemas/conversation-docs.ts";
+import type { AgentState, InboxState, LiveState } from "@earendil-works/pi-durable";
 
-type ExtractedToolCall = {
+export type {
+  AgentState,
+  InboxItem,
+  InboxState,
+  LiveState,
+  UsageState,
+} from "@earendil-works/pi-durable";
+export * from "./transcript-state.ts";
+
+export type ExtractedToolCall = {
   readonly id: string;
   readonly name: string;
   readonly arguments: Record<string, unknown>;
   readonly namespace?: string;
   readonly argumentsError?: string;
-};
-
-export type ParsedConversationLive = {
-  readonly busy: boolean;
-  readonly turns: number;
-  readonly attempt?: number;
-  readonly partialText: string;
-  readonly partialThinking: string;
-  readonly partialToolCalls: readonly ExtractedToolCall[];
-  readonly activeTools: readonly LiveToolSlot[];
-  readonly nestedTools: readonly LiveNestedToolSlot[];
-  readonly compacting: boolean;
-  readonly retryError?: string;
-  readonly retryAt?: number;
-  readonly deferredPollAt?: number;
-  readonly runFailure?: RunFailureSummary;
 };
 
 export type QueuedConversationInput = {
@@ -46,54 +25,38 @@ export type QueuedConversationInput = {
   readonly entryKind?: string;
 };
 
-export type ParsedConversationAgent = {
-  readonly compaction?: Readonly<Record<string, unknown>>;
-  readonly model?: ModelChoice;
-  readonly modelLabel?: string;
-  readonly thinkingLevel?: ThinkingLevel;
-  readonly cwd?: string;
-};
+const EMPTY_INBOX: InboxState = { items: [] };
+const EMPTY_AGENT: AgentState = {};
 
-type ConversationUsageSummary = {
-  readonly input: number;
-  readonly output: number;
-  readonly cacheRead: number;
-  readonly cacheWrite: number;
-  readonly totalTokens: number;
-  readonly cost: number;
-};
+type ViewDocs = { readonly docs: Readonly<Record<string, unknown>> };
 
-type ParsedConversationView = {
-  readonly live: ParsedConversationLive;
-  readonly queuedInputs: readonly QueuedConversationInput[];
-  readonly agent: ParsedConversationAgent;
-  readonly usage?: ConversationUsageSummary;
-};
+export function liveStateOf(view?: ViewDocs): LiveState | undefined {
+  return view?.docs["pi.live"] as LiveState | undefined;
+}
 
-const EMPTY_LIVE: ParsedConversationLive = {
-  busy: false,
-  turns: 0,
-  partialText: "",
-  partialThinking: "",
-  partialToolCalls: [],
-  activeTools: [],
-  nestedTools: [],
-  compacting: false,
-};
+export function inboxStateOf(view?: ViewDocs): InboxState {
+  return (view?.docs["pi.inbox"] as InboxState | undefined) ?? EMPTY_INBOX;
+}
 
-const EMPTY_QUEUED: readonly QueuedConversationInput[] = [];
-const EMPTY_AGENT: ParsedConversationAgent = {};
-const EMPTY_PARSED_VIEW: ParsedConversationView = {
-  live: EMPTY_LIVE,
-  queuedInputs: EMPTY_QUEUED,
-  agent: EMPTY_AGENT,
-};
+export function agentStateOf(view?: ViewDocs): AgentState {
+  return (view?.docs["pi.agent"] as AgentState | undefined) ?? EMPTY_AGENT;
+}
 
-const liveDocCache = new WeakMap<object, ParsedConversationLive>();
-const queuedDocCache = new WeakMap<object, readonly QueuedConversationInput[]>();
-const agentDocCache = new WeakMap<object, ParsedConversationAgent>();
-const usageDocCache = new WeakMap<object, ConversationUsageSummary | null>();
-const viewCache = new WeakMap<ConversationViewPayload, ParsedConversationView>();
+export function selectQueuedInputs(inbox: InboxState): readonly QueuedConversationInput[] {
+  const queued: QueuedConversationInput[] = [];
+  for (const item of inbox.items ?? []) {
+    if (item.mode === "write") continue;
+    const images = countImages(item.content);
+    queued.push({
+      id: Number(item.id),
+      mode: item.mode,
+      text: extractContentText(item.content),
+      ...(images > 0 ? { images } : {}),
+      ...(item.entry?.kind !== undefined ? { entryKind: item.entry.kind } : {}),
+    });
+  }
+  return queued;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -150,158 +113,14 @@ export function extractContentToolCalls(content: unknown): ExtractedToolCall[] {
   return content.flatMap((block) => toolCallFrom(block) ?? []);
 }
 
-function summarizeUsageState(
-  usage: UsageStatePayload | undefined,
-): ConversationUsageSummary | undefined {
-  if (!usage) return undefined;
-  let input = 0;
-  let output = 0;
-  let cacheRead = 0;
-  let cacheWrite = 0;
-  let totalTokens = 0;
-  let cost = 0;
-  let sawMetric = false;
-
-  for (const bucket of [usage.models, usage.tools]) {
-    for (const metric of Object.values(bucket)) {
-      sawMetric = true;
-      input += metric.input;
-      output += metric.output;
-      cacheRead += metric.cacheRead;
-      cacheWrite += metric.cacheWrite;
-      totalTokens += metric.totalTokens;
-      cost += metric.cost.total;
-    }
-  }
-
-  if (!sawMetric) return undefined;
-  return { input, output, cacheRead, cacheWrite, totalTokens, cost };
+export function partialTextOf(live: LiveState | undefined): string {
+  return extractContentText(live?.generation?.message?.content);
 }
 
-function parseLive(raw: unknown): ParsedConversationLive {
-  if (raw === undefined) return EMPTY_LIVE;
-  if (typeof raw === "object" && raw !== null) {
-    const cached = liveDocCache.get(raw);
-    if (cached !== undefined) return cached;
-  }
-  const doc = parseLiveDocPayload(raw);
-  if (!doc) {
-    throw new Error(
-      'Invalid "pi.live" document in conversation view payload: failed LiveDocPayloadSchema validation',
-    );
-  }
-  const content = doc.generation?.message?.content;
-  const parsed: ParsedConversationLive = {
-    busy: doc.run !== undefined,
-    turns: doc.run?.turns ?? 0,
-    ...(doc.generation?.attempt === undefined ? {} : { attempt: doc.generation.attempt }),
-    partialText: extractContentText(content),
-    partialThinking: extractContentThinking(content),
-    partialToolCalls: extractContentToolCalls(content),
-    activeTools: doc.tools ?? [],
-    nestedTools: doc.nestedTools ?? [],
-    compacting: (doc.compactions?.length ?? 0) > 0,
-    ...(doc.generation?.retry === undefined
-      ? {}
-      : {
-          retryError: doc.generation.retry.error,
-          ...(doc.generation.retry.at === undefined ? {} : { retryAt: doc.generation.retry.at }),
-        }),
-    ...(doc.generation?.deferred?.pollAt === undefined
-      ? {}
-      : { deferredPollAt: doc.generation.deferred.pollAt }),
-    ...(doc.runFailure === undefined
-      ? {}
-      : {
-          runFailure: {
-            reason: doc.runFailure.reason,
-            ...(doc.runFailure.detail === undefined ? {} : { detail: doc.runFailure.detail }),
-          },
-        }),
-  };
-  if (typeof raw === "object" && raw !== null) liveDocCache.set(raw, parsed);
-  return parsed;
+export function partialThinkingOf(live: LiveState | undefined): string {
+  return extractContentThinking(live?.generation?.message?.content);
 }
 
-function parseQueuedInputs(raw: unknown): readonly QueuedConversationInput[] {
-  if (typeof raw === "object" && raw !== null) {
-    const cached = queuedDocCache.get(raw);
-    if (cached !== undefined) return cached;
-  }
-  const doc = parseSubmissionQueuePayload(raw);
-  let queued: readonly QueuedConversationInput[];
-  if (!doc?.items || doc.items.length === 0) {
-    queued = EMPTY_QUEUED;
-  } else {
-    const list: QueuedConversationInput[] = [];
-    for (const item of doc.items) {
-      if (item.mode === "write") continue;
-      const images = countImages(item.content);
-      list.push({
-        id: item.id,
-        mode: item.mode,
-        text: extractContentText(item.content),
-        ...(images && { images }),
-        ...(item.entry?.kind === undefined ? {} : { entryKind: item.entry.kind }),
-      });
-    }
-    queued = list.length === 0 ? EMPTY_QUEUED : list;
-  }
-  if (typeof raw === "object" && raw !== null) queuedDocCache.set(raw, queued);
-  return queued;
-}
-
-function parseAgent(raw: unknown): ParsedConversationAgent {
-  if (typeof raw === "object" && raw !== null) {
-    const cached = agentDocCache.get(raw);
-    if (cached !== undefined) return cached;
-  }
-  const doc = parseAgentDocPayload(raw);
-  const parsed: ParsedConversationAgent = !doc
-    ? EMPTY_AGENT
-    : {
-        ...(doc.model === undefined
-          ? {}
-          : {
-              model: {
-                provider: doc.model.provider,
-                modelId: doc.model.modelId,
-                ...(doc.thinkingLevel === undefined ? {} : { thinkingLevel: doc.thinkingLevel }),
-              },
-              modelLabel: `${doc.model.provider}/${doc.model.modelId}`,
-            }),
-        ...(doc.thinkingLevel === undefined ? {} : { thinkingLevel: doc.thinkingLevel }),
-        ...(doc.cwd === undefined ? {} : { cwd: doc.cwd }),
-        ...(doc.compaction === undefined ? {} : { compaction: doc.compaction }),
-      };
-  if (typeof raw === "object" && raw !== null) agentDocCache.set(raw, parsed);
-  return parsed;
-}
-
-function parseUsage(raw: unknown): ConversationUsageSummary | undefined {
-  if (typeof raw === "object" && raw !== null) {
-    const cached = usageDocCache.get(raw);
-    if (cached !== undefined) return cached ?? undefined;
-  }
-  const usage = summarizeUsageState(parseUsageDocPayload(raw));
-  if (typeof raw === "object" && raw !== null) usageDocCache.set(raw, usage ?? null);
-  return usage;
-}
-
-export function parseConversationView(
-  view: ConversationViewPayload | undefined,
-): ParsedConversationView {
-  if (view === undefined) return EMPTY_PARSED_VIEW;
-  const cached = viewCache.get(view);
-  if (cached !== undefined) return cached;
-  const docs = view.docs;
-  const usage = parseUsage(docs["pi.usage"]);
-  const parsed: ParsedConversationView = {
-    live: parseLive(docs["pi.live"]),
-    queuedInputs: parseQueuedInputs(docs["pi.inbox"]),
-    agent: parseAgent(docs["pi.agent"]),
-    ...(usage === undefined ? {} : { usage }),
-  };
-  viewCache.set(view, parsed);
-  return parsed;
+export function partialToolCallsOf(live: LiveState | undefined): readonly ExtractedToolCall[] {
+  return extractContentToolCalls(live?.generation?.message?.content);
 }

@@ -4,6 +4,7 @@ import type { Report } from "@earendil-works/pi-durable";
 import { ModelRuntime } from "@eevee/agent/models";
 import type { McpTransportFactory } from "@eevee/mcp";
 import type { ProjectDetail, ProjectId } from "@eevee/protocol";
+import { notify } from "./activity-events.ts";
 import { type DataDirLayout, dataDirLayout, resolveDataDir } from "./data-dir.ts";
 import {
   createSettingsHandle,
@@ -25,7 +26,6 @@ import {
 import type { ProviderDeps } from "./engine-providers.ts";
 import { createProvidersHandle, type ProvidersHandle } from "./engine-providers-manage.ts";
 import { createSkillsHandle, type SkillsDeps, type SkillsHandle } from "./engine-skills.ts";
-import { notify } from "./event-hub.ts";
 import { EngineMcpRuntime } from "./mcp-runtime.ts";
 import { type ModelAutoRefresh, startModelAutoRefresh } from "./model-auto-refresh.ts";
 import { bindProcessNetworkProxy, type ProcessNetworkProxy } from "./network-proxy.ts";

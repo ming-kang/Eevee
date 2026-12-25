@@ -93,7 +93,7 @@ export function streamConversationView(
   let view: ConversationViewPayload | undefined;
   return transport.stream<ConversationStreamEvent>(
     `${streamPath}${query}`,
-    { signal: opts?.signal, isTerminal: (event) => event.type === "end" },
+    { signal: opts?.signal, isTerminal: (event) => event.type === "end" || event.type === "reset" },
     (event, data) => {
       switch (event) {
         case "snapshot":

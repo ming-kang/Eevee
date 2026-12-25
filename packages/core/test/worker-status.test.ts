@@ -4,13 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { TaskRecordDoc } from "@eevee/agent";
-import {
-  applyProjectChange,
-  BackgroundTaskId,
-  type ProjectChange,
-  type ProjectState,
-  type TicketId,
-} from "@eevee/protocol";
+import { BackgroundTaskId, deepEqualJson, type ProjectState, type TicketId } from "@eevee/protocol";
 import { AgentInputQueueDoc, WorkerRunDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/index.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
@@ -27,21 +21,21 @@ import {
 
 type StatusProject = Pick<
   ProjectHandle,
-  "tickets" | "settled" | "snapshot" | "subscribeEvents" | "harness"
+  "tickets" | "settled" | "snapshot" | "subscribe" | "harness"
 >;
 
 type StatusTracker = {
   readonly project: StatusProject;
   readonly initial: ProjectState;
-  readonly changes: ProjectChange[];
+  readonly snapshots: ProjectState[];
 };
 
 async function trackStatusProject(t: TestContext, project: StatusProject): Promise<StatusTracker> {
   await project.settled();
-  const changes: ProjectChange[] = [];
-  t.after(project.subscribeEvents({ change: (change) => changes.push(change) }));
   const initial = await project.snapshot();
-  return { project, initial, changes };
+  const snapshots: ProjectState[] = [];
+  t.after(project.subscribe((state) => snapshots.push(state)));
+  return { project, initial, snapshots };
 }
 
 test("streaming Worker output does not repeat unchanged Ticket updates", async (t) => {
@@ -72,7 +66,7 @@ test("streaming Worker output does not repeat unchanged Ticket updates", async (
   assert.ok(workerId);
   await entered.promise;
   const conversationId = workerConversationId(workerId);
-  const { changes } = await trackStatusProject(t, p);
+  const { snapshots } = await trackStatusProject(t, p);
 
   for (let turn = 0; turn < 3; turn++)
     await p.harness.commit(async (tx) => {
@@ -81,7 +75,7 @@ test("streaming Worker output does not repeat unchanged Ticket updates", async (
       live.run.turns++;
     }, BACKGROUND_CONTEXT);
   await p.settled();
-  assert.equal(changes.length, 0);
+  assert.equal(snapshots.length, 1);
 
   const taskId = BackgroundTaskId.from(9);
   const writeTask = (status: "queued" | "running", lastOutputAt?: number) =>
@@ -92,17 +86,17 @@ test("streaming Worker output does not repeat unchanged Ticket updates", async (
       if (lastOutputAt !== undefined) record.lastOutputAt = lastOutputAt;
     }, BACKGROUND_CONTEXT);
   await writeTask("queued");
-  await waitFor(() => changes.length === 1, "queued task refreshes its Ticket");
+  await waitFor(() => snapshots.length === 2, "queued task refreshes its Ticket");
   await writeTask("running");
-  await waitFor(() => changes.length === 2, "started task refreshes its Ticket");
+  await waitFor(() => snapshots.length === 3, "started task refreshes its Ticket");
   await writeTask("running", 2);
   await p.settled();
-  assert.equal(changes.length, 2);
-  assert.ok(changes.every((change) => change.tickets[0]?.id === created.id));
+  assert.equal(snapshots.length, 3);
+  assert.ok(snapshots.slice(1).every((state) => state.tickets[0]?.id === created.id));
 
   hold.resolve();
   await waitFor(
-    () => changes.some((change) => change.tickets[0]?.activity === "idle"),
+    () => snapshots.some((state) => state.tickets[0]?.activity === "idle"),
     "the finished run still updates the Ticket",
   );
 });
@@ -111,23 +105,15 @@ async function assertStatusParity(tracker: StatusTracker, ticketId: TicketId) {
   await tracker.project.settled();
   const snapshot = await tracker.project.snapshot();
   await waitFor(
-    () => (tracker.changes.at(-1)?.seq ?? tracker.initial.seq) >= snapshot.seq,
-    "project change feed",
+    () => tracker.snapshots.at(-1)?.seq === snapshot.seq,
+    "project state feed catches up",
   );
-  const applied = tracker.changes.filter(
-    (change) => change.seq > tracker.initial.seq && change.seq <= snapshot.seq,
-  );
-  let expectedSeq = tracker.initial.seq;
-  for (const change of applied) {
-    assert.equal(change.previousSeq, expectedSeq);
-    expectedSeq = change.seq;
-  }
-  assert.equal(expectedSeq, snapshot.seq);
-  const projected = applied.reduce(applyProjectChange, tracker.initial);
+  assert.ok(tracker.snapshots.length >= 1);
+  assert.deepEqual(tracker.snapshots.at(-1), snapshot);
   const snapshotTicket = snapshot.tickets.find((ticket) => ticket.id === ticketId);
-  const projectedTicket = projected.tickets.find((ticket) => ticket.id === ticketId);
-  assert.deepEqual(projectedTicket, snapshotTicket);
-  return { projectedTicket, snapshotTicket };
+  const notifiedTicket = tracker.snapshots.at(-1)?.tickets.find((ticket) => ticket.id === ticketId);
+  assert.ok(deepEqualJson(notifiedTicket, snapshotTicket));
+  return { projectedTicket: notifiedTicket, snapshotTicket };
 }
 
 async function workerActivities(project: StatusProject, ticketId: TicketId) {

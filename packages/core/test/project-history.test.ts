@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   MAX_QUESTION_BYTES,
-  type ProjectChange,
+  type ProjectState,
   QuestionId,
   TICKET_TITLE_CHARS,
 } from "@eevee/protocol";
@@ -69,8 +69,8 @@ test("Ticket and question summary rows carry Markdown-derived fields and stay sm
   const f = await openTestProject();
   t.after(() => f.close());
   const p = f.project;
-  const changes: ProjectChange[] = [];
-  p.subscribeEvents({ change: (patch) => changes.push(patch) });
+  const snapshots: ProjectState[] = [];
+  p.subscribe((state) => snapshots.push(state));
   const title = "长".repeat(TICKET_TITLE_CHARS);
   const ticket = await routerCreateTicket(p, {
     content: `# ${title}\n\n${"长".repeat(50_000)}\n\n- [ ] one\n- [x] two\n`,
@@ -87,14 +87,8 @@ test("Ticket and question summary rows carry Markdown-derived fields and stay sm
   assert.equal(typeof row.preview, "string");
   assert.deepEqual(state.questions, [question]);
   assert.ok(Buffer.byteLength(JSON.stringify(row)) < 64 * 1024);
-  assert.deepEqual(
-    changes.flatMap((change) => change.tickets),
-    state.tickets,
-  );
-  assert.deepEqual(
-    changes.flatMap((change) => change.questions),
-    state.questions,
-  );
+  assert.deepEqual(snapshots.at(-1)?.tickets, state.tickets);
+  assert.deepEqual(snapshots.at(-1)?.questions, state.questions);
   assert.equal(ticket.content.includes(title), true);
 });
 

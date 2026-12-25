@@ -24,6 +24,7 @@ import type {
   MarkRequest,
   ProjectHistoryCursor,
   ProjectId,
+  ProjectState,
   QuestionId,
   SearchTicketsQuery,
   TicketId,
@@ -33,7 +34,6 @@ import type {
 } from "@eevee/protocol";
 import { readRouterQuestion, readRouterQuestions } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import type { ProjectEventListener } from "./event-feed.ts";
 import { setMark } from "./history/marks.ts";
 import type { RouterHistoryIndex } from "./history/records.ts";
 import { readFileThreads } from "./history/threads.ts";
@@ -231,7 +231,7 @@ function projectOperations(
     questions,
     snapshot: () => runtime.snapshot(),
     history: (cursor: ProjectHistoryCursor) => readProjectHistory(harness, cursor, context),
-    subscribeEvents: (listener: ProjectEventListener) => runtime.subscribeEvents(listener),
+    subscribe: (listener: (state: ProjectState) => void) => runtime.subscribe(listener),
     settled: () => runtime.settled(),
     get busy() {
       return runtime.busy;

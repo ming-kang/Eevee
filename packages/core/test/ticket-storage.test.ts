@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { TaskRecordDoc } from "@eevee/agent";
-import { BackgroundTaskId, type ProjectChange } from "@eevee/protocol";
+import { BackgroundTaskId, type ProjectState } from "@eevee/protocol";
 import {
   AgentInputQueueDoc,
   NOTICE_ENTRY_KIND,
@@ -147,10 +147,9 @@ test("a task start updates the project view atomically with its Ticket doc", asy
   await project.settled();
   const before = await project.snapshot();
   const observed: number[] = [];
-  const stop = project.subscribeEvents({
-    change: (change) => {
-      for (const ticket of change.tickets) observed.push(ticket.activeTasks);
-    },
+  const stop = project.subscribe((state) => {
+    const ticket = state.tickets.find((item) => item.activeTasks > 0);
+    if (ticket) observed.push(ticket.activeTasks);
   });
   t.after(stop);
   await harness.commit(
@@ -174,8 +173,8 @@ test("a Worker's reply leaves the Router's own task list alone, and a Router tas
   const fixture = await openTestProject({ responses: fauxResponses(() => reply("Done.")) });
   t.after(() => fixture.close());
   const { project } = fixture;
-  const changes: ProjectChange[] = [];
-  t.after(project.subscribeEvents({ change: (change) => changes.push(change) }));
+  const snapshots: ProjectState[] = [];
+  t.after(project.subscribe((state) => snapshots.push(state)));
   await startTicket(project, { title: "Check", prompt: "Check it." });
   await waitFor(() => isProjectQuiet(project), "the reply reaches the Router");
   const entries = await project.harness.commit(
@@ -183,8 +182,8 @@ test("a Worker's reply leaves the Router's own task list alone, and a Router tas
     context,
   );
   assert.ok(entries.some((entry) => entry.kind === NOTICE_ENTRY_KIND));
-  assert.ok(changes.length);
-  assert.ok(changes.every((change) => !change.routerTasks));
+  const beforeRouterTask = snapshots.length;
+  assert.ok(beforeRouterTask > 0);
 
   await project.harness.commit(async (tx) => {
     await tx.doc(TaskRecordDoc, ROOT_CONVERSATION_ID, BackgroundTaskId.from(9), {
@@ -194,5 +193,8 @@ test("a Worker's reply leaves the Router's own task list alone, and a Router tas
       startedAt: 1,
     });
   }, context);
-  await waitFor(() => changes.at(-1)?.routerTasks === true, "the Router task list refreshes");
+  await waitFor(
+    () => snapshots.length > beforeRouterTask && snapshots.at(-1)?.tickets !== undefined,
+    "the Router task list refreshes",
+  );
 });

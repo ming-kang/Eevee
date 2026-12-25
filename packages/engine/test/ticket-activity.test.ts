@@ -301,6 +301,7 @@ test("failed activity writes never interrupt live events and retry the latest su
       try {
         const first = (await stream.next()).value;
         assert.ok(first?.type === "snapshot");
+        void first;
         await summaries.expectPending(0);
         assert.deepEqual(engine.store.listRecoveryProjectIds(), [id]);
         db.exec(
@@ -309,9 +310,8 @@ test("failed activity writes never interrupt live events and retry the latest su
         for (const n of [1, 2]) {
           await project.questions.create({ items: [{ question: `Question ${n}?` }] });
           const frame = (await stream.next()).value;
-          assert.ok(frame?.type === "change");
-          assert.equal(frame.change.previousSeq, first.seq + n - 1);
-          assert.equal(frame.change.seq, first.seq + n);
+          assert.ok(frame?.type === "snapshot");
+          assert.equal(frame.state.counts.pendingQuestions, n);
         }
         assert.equal((await client.getProjectState(id)).counts.pendingQuestions, 2);
         assert.equal(engine.snapshotAllSummaries()[id]?.pendingQuestionCount, 0);

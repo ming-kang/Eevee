@@ -18,10 +18,10 @@ import type {
   ProjectState,
   ProjectSummary,
 } from "@eevee/protocol";
+import { notify, type ProjectActivityEvent } from "./activity-events.ts";
 import { canInitializeSession, type DataDirLayout, prepareProjectDirectory } from "./data-dir.ts";
 import type { EngineKnobs } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
-import { EventHub, notify, type ProjectActivityEvent, type ProjectFrame } from "./event-hub.ts";
 import type { EngineMcpRuntime, ProjectMcpBinding } from "./mcp-runtime.ts";
 import {
   createProjectConfigSource,
@@ -69,6 +69,7 @@ type OpenProject = {
   readonly activity: ActivityWriter;
   leases: number;
   usedAt: number;
+  stopState?: () => void;
 };
 
 class ActivityWriter {
@@ -128,14 +129,12 @@ export class ProjectPool {
   readonly #open = new Map<ProjectId, OpenProject>();
   readonly #opening = new Map<ProjectId, Promise<void>>();
   readonly #lifecycle = new KeyedSerialQueue();
-  readonly #frames: EventHub;
   readonly #activityListeners = new Set<(event: ProjectActivityEvent) => void>();
   readonly #idleSweep: ReturnType<typeof setInterval> | undefined;
   #closed = false;
 
   constructor(deps: ProjectPoolDeps) {
     this.#deps = deps;
-    this.#frames = new EventHub((id, error) => this.#report(id, error));
     this.#assertReady = createProjectAssertReady({
       models: deps.models,
       knobs: deps.knobs,
@@ -158,13 +157,6 @@ export class ProjectPool {
     if (this.#closed) return () => {};
     this.#activityListeners.add(listener);
     return () => this.#activityListeners.delete(listener);
-  }
-
-  subscribeProjectFrames(
-    projectId: ProjectId,
-    listener: (frame: ProjectFrame) => void,
-  ): () => void {
-    return this.#frames.subscribeProject(projectId, listener);
   }
 
   isProjectOpen(projectId: ProjectId): boolean {
@@ -215,7 +207,6 @@ export class ProjectPool {
     const deletion = this.#deps.store.markProjectDeleting(projectId);
     if (!deletion) throw new EngineError("project_not_found", `Unknown project ${projectId}`);
     const open = this.#retire(projectId);
-    this.#frames.detach(projectId, "removed");
     notify(this.#activityListeners, { type: "removed", projectId });
     return this.#lifecycle.enqueue(projectId, async () => {
       if (open) await this.#dispose(open);
@@ -270,7 +261,6 @@ export class ProjectPool {
   async closeAll(): Promise<void> {
     this.#closed = true;
     clearInterval(this.#idleSweep);
-    this.#frames.close();
     this.#activityListeners.clear();
     for (const id of this.#open.keys()) {
       void this.#lifecycle
@@ -329,7 +319,7 @@ export class ProjectPool {
 
   #attach(projectId: ProjectId, open: OpenProject): void {
     this.#open.set(projectId, open);
-    this.#frames.attach(projectId, open.handle, (state) => {
+    open.stopState = open.handle.subscribe((state) => {
       if (this.#open.get(projectId) !== open) return;
       open.usedAt = Date.now();
       open.activity.update(state);
@@ -339,7 +329,6 @@ export class ProjectPool {
       this.#retire(projectId);
       void this.#lifecycle
         .enqueue(projectId, async () => {
-          this.#frames.detach(projectId, "reset");
           await this.#dispose(open);
         })
         .catch((error) => this.#report(projectId, error));
@@ -349,6 +338,7 @@ export class ProjectPool {
   #retire(projectId: ProjectId): OpenProject | undefined {
     const open = this.#open.get(projectId);
     this.#open.delete(projectId);
+    open?.stopState?.();
     open?.activity.stop();
     return open;
   }
@@ -356,7 +346,6 @@ export class ProjectPool {
   async #close(projectId: ProjectId): Promise<void> {
     const open = this.#retire(projectId);
     if (!open) return;
-    this.#frames.detach(projectId);
     const [state, dirty] = await Promise.all([
       open.handle.snapshot().catch(() => undefined),
       open.handle.needsRecovery().catch(() => true),

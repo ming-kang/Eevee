@@ -1,4 +1,4 @@
-import { LiveDoc, type Tx } from "@earendil-works/pi-durable";
+import { LiveDoc, type LiveState, type Tx } from "@earendil-works/pi-durable";
 import {
   formatEeveeRef,
   isClosedTicket,
@@ -12,6 +12,7 @@ import {
   type StoredTicket,
   type StoredWorker,
   WorkerRunDoc,
+  type WorkerRunState,
 } from "./docs.ts";
 import { singleLine } from "./extensions/tool-result.ts";
 import { pendingQuestionsInTx, questionSubject } from "./question-ops.ts";
@@ -61,12 +62,21 @@ export async function workerTextInTx(tx: Tx, worker: StoredWorker): Promise<stri
     tx.doc(WorkerRunDoc, conversationId),
     tx.doc(AgentInputQueueDoc),
   ]);
-  const activity = workerActivityFromState(
+  return workerText(
     worker,
     live,
     state,
     queue.items.some((item) => item.conversationId === conversationId),
   );
+}
+
+export function workerText(
+  worker: StoredWorker,
+  live: LiveState | undefined,
+  state: WorkerRunState | undefined,
+  hasPending: boolean,
+): string {
+  const activity = workerActivityFromState(worker, live, state, hasPending);
   const link = workerReplyLink(worker);
   return [
     `Worker ${worker.id} [${activity}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}`,
@@ -101,6 +111,9 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
       ]);
       return {
         worker,
+        live,
+        state,
+        hasPending: queue.items.some((item) => item.conversationId === conversationId),
         activity: workerActivityFromState(
           worker,
           live,
@@ -131,8 +144,8 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
         ]
       : shown;
   const deduped = [...new Map(visible.map((entry) => [entry.worker.id, entry])).values()];
-  for (const { worker } of deduped) {
-    lines.push(await workerTextInTx(tx, worker));
+  for (const { worker, live, state, hasPending } of deduped) {
+    lines.push(workerText(worker, live, state, hasPending));
   }
   if (deduped.length < states.length)
     lines.push(`${states.length - deduped.length} earlier closed Workers omitted.`);

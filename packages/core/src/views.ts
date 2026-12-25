@@ -1,8 +1,15 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { ConversationId } from "@earendil-works/pi-durable";
+import type {
+  Conversation,
+  ConversationId,
+  Cursor,
+  EntryRecord,
+  Harness,
+} from "@earendil-works/pi-durable";
 import {
   AgentDoc,
   type AgentState,
+  AssistantEntry,
   type DocumentReader,
   LiveDoc,
   type LiveState,
@@ -10,6 +17,7 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import {
+  extractContentText,
   type ModelChoice,
   type ProjectActivitySummary,
   type ProjectState,
@@ -27,7 +35,6 @@ import {
 import {
   AgentInputQueueDoc,
   activeTaskCount,
-  ProjectIndexDoc,
   type StoredTicket,
   type StoredWorker,
   WorkerRunDoc,
@@ -165,16 +172,60 @@ function deriveRouterActivity(live: Readonly<LiveState> | undefined): RouterActi
   return "idle";
 }
 
-export async function readRouterSummary(
-  reader: DocumentReader,
+export function visibleReply(
+  entry: EntryRecord,
+  readable: (reply: string) => string = (text) => text,
+): { at: number; text: string } | undefined {
+  let reply: { at: number; text: string } | undefined;
+  for (const message of entry.model ?? []) {
+    if (
+      message.role !== "assistant" ||
+      message.stopReason === "toolUse" ||
+      message.stopReason === "error" ||
+      message.stopReason === "aborted"
+    ) {
+      continue;
+    }
+    const text = extractContentText(message.content);
+    if (!text.trim()) continue;
+    const at = typeof message.timestamp === "number" ? message.timestamp : Date.now();
+    reply = { at: Math.max(reply?.at ?? 0, at), text: textSnippet(readable(text)) };
+  }
+  return reply;
+}
+
+export async function readLastRouterReply(
+  root: Conversation | undefined,
+  readable: ((reply: string) => string) | undefined,
   context: Context,
+): Promise<{ at: number; text: string } | undefined> {
+  if (!root) return undefined;
+  let cursor: Cursor | undefined;
+  for (let pageIndex = 0; pageIndex < 8; pageIndex++) {
+    const page = await root.entries({ order: "descending" }, 32, cursor, context);
+    for (const item of page.items) {
+      if (!AssistantEntry.is(item)) continue;
+      const reply = visibleReply(item, readable);
+      if (reply) return reply;
+    }
+    if (!page.next) return undefined;
+    cursor = page.next;
+  }
+  return undefined;
+}
+
+export async function readRouterSummary(
+  harness: Harness,
+  context: Context,
+  readable?: (reply: string) => string,
 ): Promise<RouterSummary> {
-  const [live, agentState, index] = await Promise.all([
-    reader.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context),
-    reader.snapshot(AgentDoc, ROOT_CONVERSATION_ID, context),
-    reader.snapshot(ProjectIndexDoc, context),
+  const [live, agentState, root] = await Promise.all([
+    harness.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context),
+    harness.snapshot(AgentDoc, ROOT_CONVERSATION_ID, context),
+    harness.conversation(ROOT_CONVERSATION_ID, context),
   ]);
-  return routerSummary(live, agentState, index?.lastRouterReplyAt, index?.lastRouterReply);
+  const reply = await readLastRouterReply(root, readable, context);
+  return routerSummary(live, agentState, reply?.at, reply?.text);
 }
 
 export function routerSummary(

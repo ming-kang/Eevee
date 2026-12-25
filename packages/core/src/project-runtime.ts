@@ -28,7 +28,6 @@ import {
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
 import { AgentInputQueueDoc, RouterSubmissionsDoc, type StoredWorker } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
 import { syncEvents } from "./history/projection.ts";
 import type { RouterHistoryAccess, RouterHistoryIndex } from "./history/records.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
@@ -36,6 +35,7 @@ import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { installProjectExtensions } from "./project-extensions.ts";
 import { inspectProjectSession, verifyProjectSession } from "./project-session.ts";
+import { ProjectStateTracker } from "./project-state.ts";
 import { reconcileRoles } from "./role-config.ts";
 import { RouterFiles } from "./router-files.ts";
 import { RunScheduler } from "./run-scheduler.ts";
@@ -88,7 +88,7 @@ export class ProjectRuntime {
   #unbindMcp: (() => void) | undefined;
   #unsubscribeMcp: (() => void) | undefined;
   #files: RouterFiles | undefined;
-  #events: ProjectEventFeed | undefined;
+  #events: ProjectStateTracker | undefined;
   #scheduler: RunScheduler | undefined;
   #routerIndex: RouterHistoryIndex | undefined;
   #closePromise: Promise<void> | undefined;
@@ -220,7 +220,7 @@ export class ProjectRuntime {
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
       const files = new RouterFiles(harness, () => this.#config().workspaces, this.#deps.onError);
       this.#files = files;
-      this.#events = await ProjectEventFeed.open(harness, this.projectId, {
+      this.#events = await ProjectStateTracker.open(harness, this.projectId, {
         onAssistantEntry: (entry) => files.capture(entry),
         readable: this.readable,
         context: this.#livingContext,
@@ -256,8 +256,8 @@ export class ProjectRuntime {
     return this.#events.snapshot();
   }
 
-  subscribeEvents(listener: ProjectEventListener): () => void {
-    if (this.#events === undefined) throw new Error("Project event feed is not open");
+  subscribe(listener: (state: ProjectState) => void): () => void {
+    if (this.#events === undefined) throw new Error("Project state tracker is not open");
     return this.#events.subscribe(listener);
   }
 

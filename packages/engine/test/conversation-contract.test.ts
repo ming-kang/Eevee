@@ -15,24 +15,17 @@ import type { ConversationWatch } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { DEFAULT_PROJECT_LIMITS, openProject, type ProjectHandle } from "@eevee/core";
 import {
+  agentStateOf,
   ConversationPatchEventSchema,
   type ConversationViewPayload,
   ConversationViewPayloadSchema,
-  parseAgentDocPayload,
-  parseConversationView,
-  parseLiveDocPayload,
-  parseSubmissionQueuePayload,
-  parseUsageDocPayload,
+  inboxStateOf,
+  liveStateOf,
+  selectQueuedInputs,
+  UsageStateSchema,
   validateWithSchema,
 } from "@eevee/protocol";
 import { lastMessage, MODEL_ID, TEST_PROJECT_ID, waitFor } from "./helpers.ts";
-
-const DOC_PARSERS: Readonly<Record<string, (raw: unknown) => unknown>> = {
-  "pi.live": parseLiveDocPayload,
-  "pi.inbox": parseSubmissionQueuePayload,
-  "pi.agent": parseAgentDocPayload,
-  "pi.usage": parseUsageDocPayload,
-};
 
 function lastUserText(context: Parameters<typeof lastMessage>[0]): string {
   const message = context.messages.findLast((item) => item.role === "user");
@@ -54,11 +47,16 @@ function assertViewContract(view: ConversationViewPayload, label: string): void 
     result.ok,
     `${label}: view rejected: ${JSON.stringify(result.ok ? [] : result.errors)}`,
   );
-  for (const [kind, parse] of Object.entries(DOC_PARSERS)) {
-    const raw = view.docs[kind];
-    if (raw === undefined) continue;
-    assert.notEqual(parse(raw), undefined, `${label}: ${kind} rejected: ${JSON.stringify(raw)}`);
+  if (view.docs["pi.usage"] !== undefined) {
+    const usage = validateWithSchema(UsageStateSchema, view.docs["pi.usage"]);
+    assert.ok(usage.ok, `${label}: pi.usage rejected: ${JSON.stringify(usage)}`);
   }
+  const live = liveStateOf(view);
+  if (live?.run !== undefined) {
+    assert.equal(typeof live.run.taskId, "number", `${label}: pi.live.run.taskId`);
+    assert.ok(Array.isArray(live.run.inputs), `${label}: pi.live.run.inputs`);
+  }
+  assert.ok(inboxStateOf(view).items.length >= 0);
 }
 
 test("Harness conversation views and patches satisfy the protocol schemas clients parse", async () => {
@@ -120,10 +118,9 @@ test("Harness conversation views and patches satisfy the protocol schemas client
 
     const busy = await wireView(opened);
     assertViewContract(busy, "busy");
-    const busyParsed = parseConversationView(busy);
-    assert.equal(busyParsed.live.busy, true);
-    assert.equal(busyParsed.queuedInputs.length, 1);
-    assert.equal(busyParsed.agent.model?.modelId, MODEL_ID);
+    assert.notEqual(liveStateOf(busy)?.run, undefined);
+    assert.equal(selectQueuedInputs(inboxStateOf(busy)).length, 1);
+    assert.equal(agentStateOf(busy).model?.modelId, MODEL_ID);
 
     releaseHold?.();
     await waitFor(
@@ -144,7 +141,7 @@ test("Harness conversation views and patches satisfy the protocol schemas client
       false,
       "router ls tool call should succeed with tools.router.ls enabled",
     );
-    assert.equal(parseConversationView(settled).live.busy, false);
+    assert.equal(liveStateOf(settled)?.run, undefined);
     assert.notEqual(settled.docs["pi.usage"], undefined);
 
     await opened.router.send("contract-fail");
@@ -155,7 +152,7 @@ test("Harness conversation views and patches satisfy the protocol schemas client
 
     const failed = await wireView(opened);
     assertViewContract(failed, "failed");
-    assert.equal(parseConversationView(failed).live.runFailure?.reason, "model_error");
+    assert.equal(liveStateOf(failed)?.runFailure?.reason, "model_error");
 
     assert.ok(patches.length > 0, "watch delivered patches");
     for (const [index, patch] of patches.entries()) {

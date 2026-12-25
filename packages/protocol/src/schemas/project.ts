@@ -21,7 +21,6 @@ import {
   QuestionId,
   RouterActivitySchema,
   RunFailureSummarySchema,
-  TicketId,
   ToolsSettingsSchema,
   UsageStateSchema,
 } from "./common.ts";
@@ -124,21 +123,8 @@ export const ProjectStateSchema = obj({
 export type ProjectState = Static<typeof ProjectStateSchema>;
 
 export const ProjectSnapshotFrameSchema = obj({
-  seq: int({ minimum: 0 }),
   state: ProjectStateSchema,
 });
-
-export const ProjectChangeSchema = obj({
-  previousSeq: int({ minimum: 0 }),
-  counts: opt(ProjectCountsSchema),
-  seq: int({ minimum: 1 }),
-  tickets: arr(TicketSummarySchema),
-  removedTicketIds: arr(TicketId.schema),
-  questions: arr(RouterQuestionSchema),
-  routerTasks: bool(),
-  router: opt(RouterSummarySchema),
-});
-export type ProjectChange = Static<typeof ProjectChangeSchema>;
 
 export const ProjectStateRemovedEventSchema = obj({
   projectId: ProjectId.schema,

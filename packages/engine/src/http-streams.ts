@@ -1,7 +1,7 @@
 import type { ConversationWatch, ConversationWindow } from "@earendil-works/pi-durable";
 import type { ProjectHandle } from "@eevee/core";
-import type { LiveFrame, ProjectId } from "@eevee/protocol";
-import type { Engine, LoginFrame, ProjectFrame } from "./engine.ts";
+import type { LiveFrame, ProjectId, ProjectState } from "@eevee/protocol";
+import type { Engine, LoginFrame } from "./engine.ts";
 import { EngineError } from "./engine-error.ts";
 import {
   parseStreamTaskQuery,
@@ -12,7 +12,6 @@ import {
 import { TASK_PREFIXES, taskOwner, WORKER_PATH } from "./http-routes.ts";
 import type { LiveStream } from "./live-stream.ts";
 
-const PROJECT_EVENTS_MAX_QUEUED = 2_000;
 const SEND_DRAIN_TIMEOUT_MS = 30_000;
 
 async function sendConversationFrame(
@@ -98,42 +97,44 @@ export function createStreamRoutes(engine: Engine): readonly StreamRoute[] {
 
   async function openProjectEvents(stream: LiveStream, projectId: ProjectId): Promise<void> {
     const project = await acquireProject(stream, projectId);
-    const queued: ProjectFrame[] = [];
-    let ready = false;
-    let lastSeq = 0;
+    let pending: ProjectState | undefined;
+    let sent: ProjectState | undefined;
+    let running = false;
 
-    const deliver = (frame: ProjectFrame) => {
-      if (stream.ended) return;
-      if (frame.type === "reset") {
-        void stream.finish({ event: "reset", data: { reason: "restart" } });
-        return;
-      }
-      if (frame.type === "removed") {
-        void stream.finish({ event: "removed", data: { projectId } });
-        return;
-      }
-      if (frame.change.seq <= lastSeq) return;
-      if (frame.change.previousSeq !== lastSeq) {
-        void stream.finish({ event: "reset", data: { reason: "gap" } });
-        return;
-      }
-      lastSeq = frame.change.seq;
-      stream.send("change", frame.change);
+    const kick = (next: ProjectState) => {
+      pending = next;
+      if (running || stream.ended) return;
+      running = true;
+      void (async () => {
+        try {
+          while (pending !== sent && !stream.ended) {
+            const target = pending;
+            if (target === undefined) break;
+            await sendConversationFrame(stream, "snapshot", { state: target });
+            sent = target;
+          }
+        } catch {
+          void stream.finish();
+        } finally {
+          running = false;
+        }
+      })();
     };
 
     stream.defer(
-      engine.subscribeProjectFrames(projectId, (frame) => {
-        if (ready) deliver(frame);
-        else if (queued.length < PROJECT_EVENTS_MAX_QUEUED) queued.push(frame);
-        else stream.disconnect();
+      engine.subscribeActivity((event) => {
+        if (event.type === "removed" && event.projectId === projectId)
+          void stream.finish({ event: "removed", data: { projectId } });
       }),
     );
-
-    const snapshot = await project.snapshot();
-    lastSeq = snapshot.seq;
-    stream.send("snapshot", { seq: snapshot.seq, state: snapshot });
-    ready = true;
-    for (const frame of queued.splice(0)) deliver(frame);
+    stream.defer(project.subscribe(kick));
+    void project.harness.closed.then((end) => {
+      if (stream.ended) return;
+      void stream.finish({
+        event: "end",
+        data: { reason: end.kind === "failed" ? "failed" : "closed" },
+      });
+    });
   }
 
   async function openConversation(

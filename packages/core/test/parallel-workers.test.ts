@@ -5,13 +5,7 @@ import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { LiveDoc } from "@earendil-works/pi-durable";
-import {
-  applyProjectChange,
-  type ProjectChange,
-  parseNoticeData,
-  TicketId,
-  WorkerId,
-} from "@eevee/protocol";
+import { type ProjectState, parseNoticeData, TicketId, WorkerId } from "@eevee/protocol";
 import { AgentInputQueueDoc, WorkerRunDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -65,8 +59,8 @@ async function parallelFixture(t: TestContext, maxActiveWorkers: number, writeFi
   const { tickets } = project;
   const { id } = await routerCreateTicket(project, { content: "# One job\n" });
   await project.settled();
-  const changes: ProjectChange[] = [];
-  t.after(project.subscribeEvents({ change: (change) => changes.push(change) }));
+  const snapshots: ProjectState[] = [];
+  t.after(project.subscribe((state) => snapshots.push(state)));
   const initial = await project.snapshot();
   const dispatch = (label: string, ticketId = id) => {
     gates.set(label, Promise.withResolvers<void>());
@@ -76,19 +70,9 @@ async function parallelFixture(t: TestContext, maxActiveWorkers: number, writeFi
   async function checkProjection() {
     await project.settled();
     const state = await project.snapshot();
-    await waitFor(() => (changes.at(-1)?.seq ?? initial.seq) >= state.seq, "project change feed");
-    const applied = changes.filter((change) => change.seq > initial.seq && change.seq <= state.seq);
-    let expectedSeq = initial.seq;
-    for (const change of applied) {
-      assert.equal(change.previousSeq, expectedSeq);
-      expectedSeq = change.seq;
-    }
-    assert.equal(expectedSeq, state.seq);
-    const projected = applied.reduce(applyProjectChange, initial);
-    assert.deepEqual(
-      projected.tickets.find((item) => item.id === id),
-      state.tickets.find((item) => item.id === id),
-    );
+    void initial;
+    await waitFor(() => snapshots.at(-1)?.seq === state.seq, "project state feed catches up");
+    assert.deepEqual(snapshots.at(-1), state);
   }
   return { project, tickets, id, dispatch, release, started, checkProjection };
 }

@@ -14,17 +14,17 @@ import {
 } from "@earendil-works/pi-durable";
 import { TASK_RECORD_DOC_KIND } from "@eevee/agent";
 import {
-  applyProjectChange,
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
   deepEqualJson,
-  extractContentText,
   isClosedTicket,
-  type ProjectChange,
   type ProjectId,
   type ProjectState,
+  type QuestionId,
+  type RouterQuestion,
   summarizeTicket,
   TicketId,
+  type TicketSummary,
   type TicketWorkerActivity,
   type WorkerId,
 } from "@eevee/protocol";
@@ -45,58 +45,41 @@ import {
   type WorkerRunState,
 } from "./docs.ts";
 import { boardCounts, boardWindow, boundProjectView, loadProjectRows } from "./project-history.ts";
-import { durablePass, type SerialPass } from "./serial-pass.ts";
 import { listStoredTickets } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import {
   readRouterSummary,
   routerSummary,
-  textSnippet,
   toTicket,
+  visibleReply,
   workerActivityFromState,
 } from "./views.ts";
 
-export type ProjectEventListener = {
-  readonly change?: (change: ProjectChange, state: ProjectState) => void;
-};
-
-type FeedOptions = {
+type TrackerOptions = {
   readonly context?: Context;
   readonly onError?: (error: unknown) => void;
   readonly onAssistantEntry?: (entry: EntryRecord) => void;
   readonly readable?: (reply: string) => string;
 };
 
-function visibleReply(
-  entry: EntryRecord,
-  readable: FeedOptions["readable"] = (text) => text,
-): { at: number; text: string } | undefined {
-  let reply: { at: number; text: string } | undefined;
-  for (const message of entry.model ?? []) {
-    if (
-      message.role !== "assistant" ||
-      message.stopReason === "toolUse" ||
-      message.stopReason === "error" ||
-      message.stopReason === "aborted"
-    ) {
-      continue;
-    }
-    const text = extractContentText(message.content);
-    if (!text.trim()) continue;
-    const at = typeof message.timestamp === "number" ? message.timestamp : Date.now();
-    reply = { at: Math.max(reply?.at ?? 0, at), text: textSnippet(readable(text)) };
-  }
-  return reply;
+function upsertRows<T>(
+  rows: readonly T[],
+  changed: readonly T[],
+  removed: ReadonlySet<string>,
+  key: (row: T) => string,
+): T[] {
+  const index = new Map(rows.map((row) => [key(row), row]));
+  for (const id of removed) index.delete(id);
+  for (const row of changed) index.set(key(row), row);
+  return [...index.values()];
 }
 
-export class ProjectEventFeed {
-  readonly #listeners = new Set<ProjectEventListener>();
+export class ProjectStateTracker {
+  readonly #listeners = new Set<(state: ProjectState) => void>();
   readonly #observation: CommitObservation;
-  readonly #replyPass: SerialPass;
-  readonly #options: FeedOptions;
+  readonly #options: TrackerOptions;
   #state: ProjectState;
   #window: ReturnType<typeof boardWindow>;
-  #pendingReply = { at: 0, text: "" };
   readonly #tickets = new Map<TicketId, StoredTicket>();
   readonly #workerRuns = new Map<ConversationId, WorkerRunState>();
   readonly #workerLive = new Map<ConversationId, LiveState>();
@@ -113,7 +96,7 @@ export class ProjectEventFeed {
     runs: ReadonlyMap<ConversationId, WorkerRunState>,
     lives: ReadonlyMap<ConversationId, LiveState>,
     queue: readonly PendingAgentInput[],
-    options: FeedOptions,
+    options: TrackerOptions,
   ) {
     this.#window = rows.window;
     this.#state = boundProjectView(initial, this.#window);
@@ -124,26 +107,16 @@ export class ProjectEventFeed {
     this.#pendingQueue = queue;
     this.#reindexWorkers();
     for (const id of this.#workers.keys()) this.#refreshActivity(id);
-    const context = options.context ?? BACKGROUND_CONTEXT;
-    this.#replyPass = durablePass(async () => {
-      const { at, text } = this.#pendingReply;
-      await harness.commit(async (tx) => {
-        const index = await tx.doc(ProjectIndexDoc);
-        if (at < (index.lastRouterReplyAt ?? 0)) return;
-        index.lastRouterReplyAt = at;
-        index.lastRouterReply = text;
-      }, context);
-    }, options);
     this.#observation = harness.observeCommits({
       advance: (publication) => this.#publish(publication),
-      end: () => this.#replyPass.close(),
+      end: () => {},
     });
   }
 
-  static async open(harness: Harness, projectId: ProjectId, options: FeedOptions = {}) {
+  static async open(harness: Harness, projectId: ProjectId, options: TrackerOptions = {}) {
     const context = options.context ?? BACKGROUND_CONTEXT;
     const [router, rows, stored] = await Promise.all([
-      readRouterSummary(harness, context),
+      readRouterSummary(harness, context, options.readable),
       loadProjectRows(harness, context),
       listStoredTickets(harness, context),
     ]);
@@ -163,7 +136,7 @@ export class ProjectEventFeed {
         }),
       ),
     );
-    return new ProjectEventFeed(
+    return new ProjectStateTracker(
       harness,
       {
         projectId,
@@ -182,27 +155,37 @@ export class ProjectEventFeed {
   }
 
   snapshot(): ProjectState {
-    return structuredClone(this.#state);
+    return this.#state;
   }
 
-  subscribe(listener: ProjectEventListener): () => void {
+  subscribe(listener: (state: ProjectState) => void): () => void {
     this.#listeners.add(listener);
-    return () => this.#listeners.delete(listener);
+    this.#notifyOne(listener, this.#state);
+    return () => {
+      this.#listeners.delete(listener);
+    };
   }
 
   get active(): boolean {
-    return this.#replyPass.active;
+    return false;
   }
 
   idle(): Promise<void> {
-    return this.#replyPass.idle();
+    return Promise.resolve();
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
     this.#observation.detach();
     this.#listeners.clear();
-    this.#replyPass.close();
-    await this.#replyPass.idle();
+    return Promise.resolve();
+  }
+
+  #notifyOne(listener: (state: ProjectState) => void, state: ProjectState): void {
+    try {
+      listener(state);
+    } catch (error) {
+      this.#options.onError?.(error);
+    }
   }
 
   #reindexWorkers(): void {
@@ -242,20 +225,17 @@ export class ProjectEventFeed {
   }
 
   #publish(publication: CommitPublication): void {
-    const { seq, router } = this.#state;
-    const patch: ProjectChange = {
-      previousSeq: seq,
-      seq: seq + 1,
-      tickets: [],
-      removedTicketIds: [],
-      questions: [],
-      routerTasks: false,
-    };
-    const counts = { ...this.#state.counts };
+    const { router, counts: prevCounts } = this.#state;
+    const counts = { ...prevCounts };
     let { activity, runFailure, model, lastReplyAt, lastReply } = router;
     const touchedTickets = new Set<TicketId>();
+    const removedTicketIds = new Set<TicketId>();
     const touchedWorkers = new Set<ConversationId>();
+    const changedQuestions = new Map<QuestionId, RouterQuestion>();
     let indexChanged = false;
+    let windowChanged = false;
+    let routerTasksChanged = false;
+
     for (const change of publication.changes) {
       if (
         change.type === "entry" &&
@@ -267,8 +247,6 @@ export class ProjectEventFeed {
         if (visible) {
           lastReplyAt = Math.max(visible.at, (lastReplyAt ?? 0) + 1);
           lastReply = visible.text;
-          this.#pendingReply = { at: lastReplyAt, text: lastReply };
-          this.#replyPass.request();
         }
       }
       if (change.type !== "document") continue;
@@ -276,7 +254,7 @@ export class ProjectEventFeed {
       if (change.kind === "retire") {
         if (kind === TicketDoc.definition.kind && key && TicketId.is(key)) {
           this.#tickets.delete(key);
-          patch.removedTicketIds.push(key);
+          removedTicketIds.add(key);
           touchedTickets.delete(key);
           indexChanged = true;
         } else if (kind === WorkerRunDoc.definition.kind && change.conversationId !== undefined) {
@@ -294,10 +272,11 @@ export class ProjectEventFeed {
         const { ticket } = change.value as { ticket?: StoredTicket };
         if (ticket) {
           this.#tickets.set(ticket.id, ticket);
+          removedTicketIds.delete(ticket.id);
           touchedTickets.add(ticket.id);
         } else if (key && TicketId.is(key)) {
           this.#tickets.delete(key);
-          patch.removedTicketIds.push(key);
+          removedTicketIds.add(key);
           touchedTickets.delete(key);
         }
         indexChanged = true;
@@ -329,6 +308,7 @@ export class ProjectEventFeed {
       } else if (kind === TicketIndexDoc.definition.kind) {
         const board = change.value as TicketIndexState;
         this.#window = boardWindow(board);
+        windowChanged = true;
         Object.assign(counts, boardCounts(board));
       } else if (kind === ProjectIndexDoc.definition.kind) {
         const index = change.value as ProjectIndexState;
@@ -336,14 +316,15 @@ export class ProjectEventFeed {
         if (Number.isSafeInteger(index.lastQuestion) && index.lastQuestion >= 0)
           counts.totalQuestions = index.lastQuestion;
       } else if (kind === RouterQuestionDoc.definition.kind) {
-        patch.questions.push(cloneRouterQuestion(change.value as StoredRouterQuestion));
+        const question = cloneRouterQuestion(change.value as StoredRouterQuestion);
+        changedQuestions.set(question.id, question);
       } else if (change.conversationId === ROOT_CONVERSATION_ID) {
         if (kind === LiveDoc.definition.kind) {
           ({ activity, runFailure } = routerSummary(change.value as LiveState, undefined));
         } else if (kind === AgentDoc.definition.kind) {
           model = routerSummary(undefined, change.value as AgentState).model;
         } else if (kind === TASK_RECORD_DOC_KIND) {
-          patch.routerTasks = true;
+          routerTasksChanged = true;
         }
       }
     }
@@ -357,53 +338,59 @@ export class ProjectEventFeed {
       const owner = this.#workers.get(id);
       if (changed && owner) touchedTickets.add(owner.ticketId);
     }
+
+    const changedTicketRows: TicketSummary[] = [];
     for (const id of touchedTickets) {
       const stored = this.#tickets.get(id);
-      if (stored && !patch.removedTicketIds.includes(id))
-        patch.tickets.push(this.#summarize(stored));
+      if (stored && !removedTicketIds.has(id)) changedTicketRows.push(this.#summarize(stored));
     }
-    const nextRouter = {
+    const tickets =
+      changedTicketRows.length || removedTicketIds.size
+        ? upsertRows(this.#state.tickets, changedTicketRows, removedTicketIds, (t) => t.id)
+        : this.#state.tickets;
+    const runningTickets = tickets.filter(
+      (ticket) => !isClosedTicket(ticket) && ticket.activity === "running",
+    ).length;
+    if (counts.runningTickets !== runningTickets) counts.runningTickets = runningTickets;
+    const nextCounts = deepEqualJson(counts, prevCounts) ? prevCounts : counts;
+    const questions = changedQuestions.size
+      ? upsertRows(
+          this.#state.questions,
+          [...changedQuestions.values()],
+          new Set(),
+          (question) => question.id,
+        )
+      : this.#state.questions;
+    const candidateRouter = {
       activity,
       ...(model && { model }),
       ...(runFailure && { runFailure }),
       ...(lastReplyAt !== undefined && { lastReplyAt }),
       ...(lastReply !== undefined && { lastReply }),
     };
-    if (!deepEqualJson(router, nextRouter)) patch.router = nextRouter;
-    if (!deepEqualJson(counts, this.#state.counts)) patch.counts = counts;
+    const nextRouter = deepEqualJson(router, candidateRouter) ? router : candidateRouter;
 
-    const candidate = applyProjectChange(this.#state, patch);
-    const runningTickets = candidate.tickets.filter(
-      (ticket) => !isClosedTicket(ticket) && ticket.activity === "running",
-    ).length;
-    if (counts.runningTickets !== runningTickets) {
-      counts.runningTickets = runningTickets;
-      patch.counts = counts;
-    }
     if (
-      !patch.counts &&
-      !patch.router &&
-      !patch.routerTasks &&
-      !patch.tickets.length &&
-      !patch.removedTicketIds.length &&
-      !patch.questions.length
+      tickets === this.#state.tickets &&
+      questions === this.#state.questions &&
+      nextCounts === prevCounts &&
+      nextRouter === router &&
+      !windowChanged &&
+      !routerTasksChanged
     )
       return;
-    const updated = applyProjectChange(this.#state, patch);
-    const state =
-      patch.tickets.length || patch.removedTicketIds.length || patch.questions.length
-        ? boundProjectView(updated, this.#window)
-        : updated;
-    this.#state = state;
-    for (const listener of this.#listeners) {
-      queueMicrotask(() => {
-        if (!this.#listeners.has(listener)) return;
-        try {
-          listener.change?.(patch, state);
-        } catch (error) {
-          this.#options.onError?.(error);
-        }
-      });
-    }
+
+    this.#state = boundProjectView(
+      {
+        ...this.#state,
+        seq: this.#state.seq + 1,
+        router: nextRouter,
+        counts: nextCounts,
+        tickets,
+        questions,
+      },
+      this.#window,
+    );
+    for (const listener of [...this.#listeners]) this.#notifyOne(listener, this.#state);
   }
 }

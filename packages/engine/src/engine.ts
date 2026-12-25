@@ -10,6 +10,7 @@ import type {
   ReadinessReport,
   SystemDiagnosticsResponse,
 } from "@eevee/protocol";
+import type { ProjectActivityEvent } from "./activity-events.ts";
 import type { DataDirLayout } from "./data-dir.ts";
 import type { SettingsHandle } from "./engine-config.ts";
 import {
@@ -23,14 +24,13 @@ import type { EngineMcpAccessor } from "./engine-mcp.ts";
 import type { ProjectsHandle } from "./engine-projects.ts";
 import type { ProvidersHandle } from "./engine-providers-manage.ts";
 import type { SkillsHandle } from "./engine-skills.ts";
-import type { ProjectActivityEvent, ProjectFrame } from "./event-hub.ts";
 import type { EngineMcpRuntime } from "./mcp-runtime.ts";
 import { computeReadinessReport, type EngineRecoveryState } from "./readiness.ts";
 import type { EngineStore } from "./store.ts";
 import type { WorkspaceFileIndex } from "./workspace-files.ts";
 
+export type { ProjectActivityEvent } from "./activity-events.ts";
 export type { ScopedMcpHandle } from "./engine-mcp.ts";
-export type { ProjectActivityEvent, ProjectFrame } from "./event-hub.ts";
 export type { OpenProjectStorage } from "./project-pool.ts";
 export type { LoginFrame } from "./provider-login.ts";
 
@@ -105,14 +105,6 @@ export class Engine {
   subscribeActivity(listener: (event: ProjectActivityEvent) => void): () => void {
     this.#ctx.assertOpen();
     return this.#ctx.pool.subscribeActivity(listener);
-  }
-
-  subscribeProjectFrames(
-    projectId: ProjectId,
-    listener: (frame: ProjectFrame) => void,
-  ): () => void {
-    this.#ctx.assertOpen();
-    return this.#ctx.pool.subscribeProjectFrames(projectId, listener);
   }
 
   snapshotAllSummaries(): Record<string, ProjectActivitySummary> {
