@@ -18,11 +18,17 @@ import {
   useRef,
   useState,
 } from "react";
-import { whereabouts } from "./address.ts";
+import { placeSubject, whereabouts } from "./address.ts";
 import { useAnnotations } from "./annotations.tsx";
 import { useAction } from "./api.ts";
 import { attentionBadge, attentionTitle } from "./attention.ts";
-import { activeBoardWork, type BoardSelection, ticketAnchor } from "./board.ts";
+import {
+  activeBoardWork,
+  type BoardSelection,
+  defaultBoardSelection,
+  isSplitBoard,
+  ticketAnchor,
+} from "./board.ts";
 import { BoardList } from "./board-list.tsx";
 import { CenterTabs } from "./center-tabs.tsx";
 import { Documents } from "./documents.tsx";
@@ -218,19 +224,20 @@ export function Workbench({
   useEffect(() => {
     const node = boardBox.current;
     if (!node) return;
-    const measure = () => setBoardWide(node.getBoundingClientRect().width >= 704);
-    measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(([entry]) => {
+      const { fontSize } = getComputedStyle(document.documentElement);
+      if (entry) setBoardWide(isSplitBoard(entry.contentRect.width, Number.parseFloat(fontSize)));
+    });
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const defaultSelection = useMemo(() => {
-    if (selection || !boardWide) return undefined;
-    if (rememberedTicket && tickets.some((ticket) => ticket.id === rememberedTicket.id))
-      return rememberedTicket;
-    const firstOpen = tickets.find((ticket) => ticket.closedAt === undefined);
-    return firstOpen ? { id: firstOpen.id } : undefined;
-  }, [selection, boardWide, rememberedTicket, tickets]);
+  const [shownByDefault, setShownByDefault] = useState<BoardSelection>();
+  const defaultSelection =
+    selection || !boardWide
+      ? undefined
+      : defaultBoardSelection(tickets, [rememberedTicket, shownByDefault]);
+  if (defaultSelection && defaultSelection.id !== shownByDefault?.id)
+    setShownByDefault(defaultSelection);
   const activeSelection = selection ?? defaultSelection;
   const detail = useMemo(
     () => activeSelection && tickets.find((ticket) => ticket.id === activeSelection.id),
@@ -344,7 +351,7 @@ export function Workbench({
     [enter, openNav, openChat, showBoard],
   );
 
-  const { applyBoardSelection, openBoardItem, openBoardRef } = useWorkbenchTickets({
+  const { applyBoardSelection, openBoardItem, openBoardRef, leaveWorker } = useWorkbenchTickets({
     projectId: project.id,
     projects,
     tickets,
@@ -460,16 +467,9 @@ export function Workbench({
     });
 
   const projectIcon = getProjectIcon(project.id);
-  const pageName = (() => {
-    switch (whereabouts(place)) {
-      case "files":
-        return place.file?.path.split("/").at(-1) ?? t("Documents");
-      case "board":
-        return t("Board");
-      default:
-        return undefined;
-    }
-  })();
+  const pageName =
+    placeSubject(place, tickets) ??
+    { files: t("Documents"), board: t("Board"), conversation: undefined }[whereabouts(place)];
   const pageTitle = attentionTitle(attentionBadge(activity), pageName, project.title);
   useEffect(() => {
     document.title = pageTitle;
@@ -745,7 +745,9 @@ export function Workbench({
                                     projectId={project.id}
                                     ticket={detail}
                                     selection={activeSelection}
+                                    opened={selection !== undefined}
                                     navigate={openBoardItem}
+                                    leaveWorker={() => leaveWorker(detail.id)}
                                     questions={questions}
                                     openQuestion={openQuestion}
                                     openSource={openQuoteAnchor}

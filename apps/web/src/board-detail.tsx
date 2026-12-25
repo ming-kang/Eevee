@@ -16,7 +16,7 @@ import {
   MessageSquareText,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useCallback, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { ActionMenu } from "./action-menu.tsx";
 import { ticketAddress, webLink } from "./address.ts";
 import { api, useAction, useQuery } from "./api.ts";
@@ -54,7 +54,9 @@ type BoardDetailProps = {
   projectId: ProjectId;
   ticket: TicketSummary;
   selection: BoardSelection;
+  opened: boolean;
   navigate: (next: BoardSelection, push?: boolean) => void;
+  leaveWorker: () => void;
   questions: readonly RouterQuestion[];
   openQuestion: (id: QuestionId) => void;
   openSource: OpenSource;
@@ -125,7 +127,9 @@ export function BoardDetail(props: BoardDetailProps) {
     projectId,
     ticket: summary,
     selection,
+    opened,
     navigate,
+    leaveWorker,
     questions,
     openQuestion,
     openSource,
@@ -156,7 +160,12 @@ export function BoardDetail(props: BoardDetailProps) {
   const title = ticket ? ticketTitle(ticket.content) || t("Untitled") : summary.title;
   const tabTitle = title || summary.id;
   const closed = shown.closedAt !== undefined;
-  const failedTasks = unseenFailedTasks(shown, reads);
+  const unseenFailures = unseenFailedTasks(summary, reads);
+  const [failedTasks, setFailedTasks] = useState(unseenFailures);
+  if (unseenFailures > failedTasks) setFailedTasks(unseenFailures);
+  useEffect(() => {
+    if (opened && !inactive) markTicketRead(projectId, summary);
+  }, [opened, inactive, projectId, summary]);
   const failedWorkers =
     ticket?.workers.filter((worker) => worker.closedAt === undefined && worker.failure).length ?? 0;
   const unreadFinish = isUnseenFinish(shown, reads);
@@ -169,7 +178,7 @@ export function BoardDetail(props: BoardDetailProps) {
   }
 
   function openWorker(workerId: WorkerId) {
-    navigate({ id: summary.id, tab: "workers", workerId }, false);
+    navigate({ id: summary.id, tab: "workers", workerId });
   }
 
   const name = title || summary.id;
@@ -268,12 +277,15 @@ export function BoardDetail(props: BoardDetailProps) {
                         },
                       ]
                     : []),
-                  ...(unreadFinish || failedTasks > 0
+                  ...(unreadFinish || unseenFailures > 0
                     ? [
                         {
                           label: "Mark as read" as const,
                           icon: <Check />,
-                          run: () => markTicketRead(projectId, summary),
+                          run: () => {
+                            markTicketRead(projectId, summary);
+                            setFailedTasks(0);
+                          },
                         },
                       ]
                     : []),
@@ -342,6 +354,7 @@ export function BoardDetail(props: BoardDetailProps) {
                 ticket={ticket}
                 selection={selection}
                 navigate={navigate}
+                leaveWorker={leaveWorker}
                 quote={quote}
                 openSettings={openSettings}
                 inactive={inactive}

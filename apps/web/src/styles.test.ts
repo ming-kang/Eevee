@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { BOARD_SPLIT_REM } from "./board.ts";
 
 const here = new URL("./", import.meta.url);
 const sources = ["", "styles/"].flatMap((folder) =>
@@ -58,7 +59,7 @@ test("ticket tabs are centered pills and the board uses a two-column split", () 
   assert.match(tabs, /border-radius: 9999px/);
   assert.match(tabs, /\[aria-selected="true"\][^{]*\{[^}]*background:/);
   assert.doesNotMatch(sheet, /\.board-detail\[data-panel\]/);
-  assert.match(board, /@container board-split \(min-width: 44rem\)/);
+  assert.ok(board.includes(`@container board-split (min-width: ${BOARD_SPLIT_REM}rem)`));
   assert.match(board, /clamp\(13rem, 24%, 17rem\) minmax\(0, 1fr\)/);
 });
 

@@ -114,23 +114,20 @@ export function WorkerDetail(props: {
   ticket: Ticket;
   selection: BoardSelection;
   navigate: (next: BoardSelection, push?: boolean) => void;
+  leaveWorker: () => void;
   quote: Quote;
   openSettings: (section?: SettingsSection, provider?: string) => void;
   inactive: boolean;
   onClosed: () => void;
 }) {
-  const { ticket, selection, navigate } = props;
+  const { ticket, selection, leaveWorker } = props;
   const { t } = useI18n();
   const worker = ticket.workers.find((item) => item.id === selection.workerId);
   if (!worker)
     return (
       <div className="worker-detail-unavailable">
         <Empty>{t("Unavailable Worker")}</Empty>
-        <button
-          type="button"
-          className="button"
-          onClick={() => navigate({ id: ticket.id, tab: "workers" }, false)}
-        >
+        <button type="button" className="button" onClick={leaveWorker}>
           {t("Back")}
         </button>
       </div>
@@ -144,6 +141,7 @@ function WorkerSession({
   worker,
   selection,
   navigate,
+  leaveWorker,
   quote,
   openSettings,
   inactive,
@@ -154,6 +152,7 @@ function WorkerSession({
   worker: TicketWorker;
   selection: BoardSelection;
   navigate: (next: BoardSelection, push?: boolean) => void;
+  leaveWorker: () => void;
   quote: Quote;
   openSettings: (section?: SettingsSection, provider?: string) => void;
   inactive: boolean;
@@ -212,7 +211,7 @@ function WorkerSession({
           className="icon"
           aria-label={t("Back")}
           title={t("Back")}
-          onClick={() => navigate({ id: ticket.id, tab: "workers" }, false)}
+          onClick={leaveWorker}
         >
           <ArrowLeft />
         </button>

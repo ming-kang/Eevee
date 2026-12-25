@@ -84,6 +84,11 @@ export function useWorkbenchTickets({
     [projects, projectId, openBoardItem, select],
   );
 
+  const leaveWorker = useCallback(
+    (id: TicketId) => navigation.leave({ ...UNPOINTED, ...ticketPlace({ id, tab: "workers" }) }),
+    [],
+  );
+
   const seenTicket = useRef<TicketId>(undefined);
   useEffect(() => {
     if (!loaded || removed || !selection) return;
@@ -126,5 +131,5 @@ export function useWorkbenchTickets({
     };
   }, [worker, projectId]);
 
-  return { applyBoardSelection, openBoardItem, openBoardRef };
+  return { applyBoardSelection, openBoardItem, openBoardRef, leaveWorker };
 }

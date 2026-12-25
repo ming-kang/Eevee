@@ -25,6 +25,21 @@ export type BoardSelection = {
   taskId?: BackgroundTaskId;
 };
 
+export const BOARD_SPLIT_REM = 44;
+
+export const isSplitBoard = (width: number, rootFontSize: number) =>
+  width >= BOARD_SPLIT_REM * rootFontSize;
+
+export function defaultBoardSelection(
+  tickets: readonly Pick<Ticket, "id" | "closedAt">[],
+  kept: readonly (BoardSelection | undefined)[],
+): BoardSelection | undefined {
+  const known = kept.find((item) => item && tickets.some((ticket) => ticket.id === item.id));
+  if (known) return known;
+  const open = tickets.find((ticket) => !isClosedTicket(ticket));
+  return open && { id: open.id };
+}
+
 export function nextTicketTab(key: string, current: TicketTab): TicketTab | undefined {
   const tabs = Object.keys(TICKET_TABS) as TicketTab[];
   const index = tabs.indexOf(current);

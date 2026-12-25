@@ -5,11 +5,20 @@ import { projectSlug } from "./address.ts";
 import { createOverlayStack } from "./escape-stack.ts";
 import type { LayoutKind } from "./layout.ts";
 import { createNavigation } from "./navigation-core.ts";
-import { centerView, chatPlace, mobileView, type Place, START, screenOf } from "./place.ts";
+import {
+  centerView,
+  chatPlace,
+  mobileView,
+  type Place,
+  START,
+  screenOf,
+  ticketPlace,
+} from "./place.ts";
 import { projectA, projectB } from "./test-projects.ts";
 
 const a = projectSlug(projectA);
 const b = projectSlug(projectB);
+const workerId = WorkerId.from(3);
 const inspect = (serial: number) => ({
   selection: { id: TicketId.from(serial) },
   center: "board" as const,
@@ -213,6 +222,23 @@ test("closing returns to the matching step below instead of stacking another one
   assert.equal(browser.at, 2);
 });
 
+test("leaving a Worker returns to the list it was opened from, and otherwise replaces it", () => {
+  const { browser, history } = opened(`#/${a}/t-1/workers`);
+  const list = ticketPlace({ id: TicketId.from(1), tab: "workers" });
+  const worker = ticketPlace({ id: TicketId.from(1), tab: "workers", workerId });
+  history.go(worker);
+  assert.equal(browser.at, 1);
+  history.leave(list);
+  browser.settle();
+  assert.equal(browser.at, 0);
+  history.go(inspect(2));
+  history.go(worker);
+  history.leave(list);
+  browser.settle();
+  assert.equal(browser.at, 2);
+  assert.equal(browser.trail[browser.at], "/t-1/workers");
+});
+
 test("a place that no longer exists collapses into the step below it", () => {
   const { browser, history } = opened(`#/${a}/board`);
   history.go(inspect(1));
@@ -347,6 +373,12 @@ test("a step is worth taking only when the screen of that layout changes", () =>
   assert.deepEqual(same(START, { ...START, surface: "sidebar" }), ["wide"]);
   assert.deepEqual(same(START, beside), ["wide", "drawer"]);
   assert.deepEqual(same(beside, { ...START, ...inspect(2) }), ["wide", "drawer"]);
+  const worker = ticketPlace({ ...inspect(1).selection, tab: "workers", workerId });
+  assert.deepEqual(same(beside, worker), []);
+  assert.deepEqual(
+    same(worker, ticketPlace({ ...worker.selection, id: TicketId.from(1), entryId: 7 })),
+    ["wide", "drawer", "compact", "mobile"],
+  );
   const file: Place = { ...START, center: "document", file: { path: "a.md" } };
   assert.deepEqual(same(file, { ...file, file: { path: "a.md", start: 3 } }), [
     "wide",

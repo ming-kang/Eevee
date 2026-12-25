@@ -40,6 +40,22 @@ export function whereabouts(place: Place): Whereabouts {
   return "board";
 }
 
+export function placeSubject(
+  place: Place,
+  tickets: readonly { readonly id: TicketId; readonly title: string }[],
+): string | undefined {
+  switch (whereabouts(place)) {
+    case "files":
+      return place.file?.path.split("/").at(-1);
+    case "board": {
+      const id = place.selection?.id;
+      return tickets.find((ticket) => ticket.id === id)?.title || id;
+    }
+    default:
+      return undefined;
+  }
+}
+
 function messageStep(message: RouterFocus | undefined) {
   if (!message) return ["chat"];
   if ("id" in message) return [QuestionId.parse(message.id)];

@@ -5,6 +5,7 @@ import {
   addressOf,
   formatAddress,
   parseAddress,
+  placeSubject,
   projectAddress,
   projectSlug,
   quoteWebLinks,
@@ -19,6 +20,16 @@ const project = projectSlug(projectA);
 const id = TicketId.from(17);
 const workerId = WorkerId.from(42);
 const board: Place = { ...START, center: "board" };
+
+test("the page is named after the open Ticket or file", () => {
+  const tickets = [{ id, title: "Export" }];
+  assert.equal(placeSubject(ticketPlace({ id, tab: "workers", workerId }), tickets), "Export");
+  assert.equal(placeSubject(ticketPlace({ id }), []), id);
+  assert.equal(placeSubject(board, tickets), undefined);
+  const file: Place = { ...START, center: "document", file: { path: "docs/export.md" } };
+  assert.equal(placeSubject(file, tickets), "export.md");
+  assert.equal(placeSubject({ ...ticketPlace({ id }), surface: "chat" }, tickets), undefined);
+});
 
 test("every main place has a short address that leads back to it", () => {
   const files: Place = { ...START, center: "document" };

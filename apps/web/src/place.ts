@@ -72,15 +72,15 @@ export function centerView({ center }: Pick<Place, "center">, hasDocument: boole
 }
 
 export function screenOf(place: Place, layout: LayoutKind): string {
-  const { file, surface } = place;
+  const { file, selection, surface } = place;
   if (layout === "mobile" && surface !== "center") return surface;
   const view = centerView(place, Boolean(file) || layout === "mobile");
   const subject =
     view === "document"
       ? [file?.workspace, file?.path]
       : layout === "wide" || layout === "drawer"
-        ? []
-        : [place.selection?.id];
+        ? [selection?.workerId]
+        : [selection?.id, selection?.workerId];
   const overlay =
     (surface === "sidebar" && layout !== "wide") || (surface === "chat" && layout === "compact");
   return JSON.stringify([view, subject, overlay ? surface : null]);
