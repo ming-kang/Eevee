@@ -226,21 +226,27 @@ export class ProjectPool {
   }
 
   async #recoverProject(project: ProjectSummary): Promise<void> {
-    const id = project.id;
-    if (this.#closed || this.#open.has(id) || this.#opening.has(id)) return;
-    const paths = projectPaths(this.#deps.layout, id);
-    if (!existsSync(paths.sessionDb)) return;
-    const storage = await this.#storageFactory()(paths.sessionDb, project);
-    let needsRecovery = false;
+    const { id } = project;
+    const unfinished = await this.#lifecycle.enqueue(id, () => this.#hasUnfinishedWork(project));
+    if (!unfinished || !this.#recoverable(id)) return;
+    const recovered = await this.acquireProject(id);
+    recovered.release();
+  }
+
+  #recoverable(id: ProjectId): boolean {
+    return !this.#closed && !this.#open.has(id) && this.#deps.store.getProject(id) !== undefined;
+  }
+
+  async #hasUnfinishedWork(project: ProjectSummary): Promise<boolean> {
+    if (!this.#recoverable(project.id)) return false;
+    const { sessionDb } = projectPaths(this.#deps.layout, project.id);
+    if (!existsSync(sessionDb)) return false;
+    const storage = await this.#storageFactory()(sessionDb, project);
     try {
-      needsRecovery = await storageHasUnfinishedWork(storage, BACKGROUND_CONTEXT);
+      return await storageHasUnfinishedWork(storage, BACKGROUND_CONTEXT);
     } finally {
       await storage.close(BACKGROUND_CONTEXT).catch(() => undefined);
     }
-    if (!needsRecovery || this.#closed) return;
-    if (this.#open.has(id) || this.#opening.has(id)) return;
-    const recovered = await this.acquireProject(id);
-    recovered.release();
   }
 
   snapshotAllSummaries(): Record<string, ProjectActivitySummary> {

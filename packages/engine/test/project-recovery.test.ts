@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -323,5 +324,81 @@ test("startup leaves projects with only resident sleeping anchors closed until d
     } finally {
       await second.foreground.close();
     }
+  });
+});
+
+async function holdRecovery(dir: string) {
+  const options = { dataDir: dir, userHomeDir: null };
+  const setup = await Engine.open(options);
+  const { id } = await setup.projects.create({ workspaces: [dir] });
+  (await setup.acquireProject(id)).release();
+  await setup.close();
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const storages = { open: 0, most: 0 };
+  let first = true;
+  const engine = await Engine.open({
+    ...options,
+    openProjectStorage: async (file) => {
+      const storage = await openNodeSqliteStorage(file);
+      storages.most = Math.max(storages.most, ++storages.open);
+      const close = storage.close.bind(storage);
+      storage.close = async (context) => {
+        await close(context);
+        storages.open--;
+      };
+      if (first) {
+        first = false;
+        entered.resolve();
+        await gate.promise;
+      }
+      return storage;
+    },
+  });
+  const recovery = engine.recoverProjects();
+  await entered.promise;
+  return { engine, id, storages, recovery, release: gate.resolve };
+}
+
+test("a project can be deleted while startup recovery is inspecting it", async () => {
+  await withTempDir(async (dir) => {
+    const { engine, id, recovery, release } = await holdRecovery(dir);
+    try {
+      const deleted = engine.projects.delete(id);
+      setTimeout(release, 50);
+      assert.deepEqual(await deleted, { ok: true, id });
+      await recovery;
+      assert.equal(existsSync(projectPaths(engine.layout, id).dir), false);
+    } finally {
+      release();
+      await engine.close();
+    }
+  });
+});
+
+test("opening a project waits for startup recovery to finish inspecting it", async () => {
+  await withTempDir(async (dir) => {
+    const { engine, id, storages, recovery, release } = await holdRecovery(dir);
+    try {
+      const opening = engine.acquireProject(id);
+      setTimeout(release, 50);
+      (await opening).release();
+      await recovery;
+      assert.deepEqual(storages, { open: 1, most: 1 });
+    } finally {
+      release();
+      await engine.close();
+    }
+  });
+});
+
+test("closing the Engine waits for startup recovery to release its storage", async () => {
+  await withTempDir(async (dir) => {
+    const { engine, storages, recovery, release } = await holdRecovery(dir);
+    const closed = engine.close();
+    setTimeout(release, 50);
+    await closed;
+    assert.equal(storages.open, 0);
+    await recovery;
   });
 });
