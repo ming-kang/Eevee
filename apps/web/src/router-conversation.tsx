@@ -23,7 +23,7 @@ export function RouterConversationProvider({
   children: ReactNode;
 }) {
   const connect = useCallback(
-    (signal: AbortSignal) => api.streamRouter(projectId, { signal }),
+    (signal: AbortSignal, from?: number) => api.streamRouter(projectId, { signal, from }),
     [projectId],
   );
   const { view, error } = useConversation(connect, enabled);

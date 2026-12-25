@@ -179,46 +179,46 @@ function summarizeUsageState(
 }
 
 function parseLive(raw: unknown): ParsedConversationLive {
+  if (raw === undefined) return EMPTY_LIVE;
   if (typeof raw === "object" && raw !== null) {
     const cached = liveDocCache.get(raw);
     if (cached !== undefined) return cached;
   }
   const doc = parseLiveDocPayload(raw);
-  const parsed: ParsedConversationLive = !doc
-    ? EMPTY_LIVE
-    : (() => {
-        const content = doc.generation?.message?.content;
-        return {
-          busy: doc.run !== undefined,
-          turns: doc.run?.turns ?? 0,
-          ...(doc.generation?.attempt === undefined ? {} : { attempt: doc.generation.attempt }),
-          partialText: extractContentText(content),
-          partialThinking: extractContentThinking(content),
-          partialToolCalls: extractContentToolCalls(content),
-          activeTools: doc.tools ?? [],
-          nestedTools: doc.nestedTools ?? [],
-          compacting: (doc.compactions?.length ?? 0) > 0,
-          ...(doc.generation?.retry === undefined
-            ? {}
-            : {
-                retryError: doc.generation.retry.error,
-                ...(doc.generation.retry.at === undefined
-                  ? {}
-                  : { retryAt: doc.generation.retry.at }),
-              }),
-          ...(doc.generation?.deferred?.pollAt === undefined
-            ? {}
-            : { deferredPollAt: doc.generation.deferred.pollAt }),
-          ...(doc.runFailure === undefined
-            ? {}
-            : {
-                runFailure: {
-                  reason: doc.runFailure.reason,
-                  ...(doc.runFailure.detail === undefined ? {} : { detail: doc.runFailure.detail }),
-                },
-              }),
-        };
-      })();
+  if (!doc) {
+    throw new Error(
+      'Invalid "pi.live" document in conversation view payload: failed LiveDocPayloadSchema validation',
+    );
+  }
+  const content = doc.generation?.message?.content;
+  const parsed: ParsedConversationLive = {
+    busy: doc.run !== undefined,
+    turns: doc.run?.turns ?? 0,
+    ...(doc.generation?.attempt === undefined ? {} : { attempt: doc.generation.attempt }),
+    partialText: extractContentText(content),
+    partialThinking: extractContentThinking(content),
+    partialToolCalls: extractContentToolCalls(content),
+    activeTools: doc.tools ?? [],
+    nestedTools: doc.nestedTools ?? [],
+    compacting: (doc.compactions?.length ?? 0) > 0,
+    ...(doc.generation?.retry === undefined
+      ? {}
+      : {
+          retryError: doc.generation.retry.error,
+          ...(doc.generation.retry.at === undefined ? {} : { retryAt: doc.generation.retry.at }),
+        }),
+    ...(doc.generation?.deferred?.pollAt === undefined
+      ? {}
+      : { deferredPollAt: doc.generation.deferred.pollAt }),
+    ...(doc.runFailure === undefined
+      ? {}
+      : {
+          runFailure: {
+            reason: doc.runFailure.reason,
+            ...(doc.runFailure.detail === undefined ? {} : { detail: doc.runFailure.detail }),
+          },
+        }),
+  };
   if (typeof raw === "object" && raw !== null) liveDocCache.set(raw, parsed);
   return parsed;
 }

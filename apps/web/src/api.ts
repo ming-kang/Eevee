@@ -177,7 +177,7 @@ export function subscribeToQuery(key: string, notify: () => void) {
 
 export function fetchQuery<T>(
   load: (signal: AbortSignal) => Promise<T>,
-  revision: number,
+  revision: number | string,
   cacheKey?: string,
 ) {
   const state = cacheKey ? getQueryKey(cacheKey) : undefined;
@@ -235,7 +235,7 @@ export function readQueryCache(key: string) {
 
 export function useQuery<T>(
   load: (signal: AbortSignal) => Promise<T>,
-  revision = 0,
+  revision: number | string = 0,
   enabled = true,
   options?: QueryCacheOptions,
 ) {

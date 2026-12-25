@@ -150,6 +150,15 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- MCP server `protocol` and `oauth` settings and per-request `timeout` are now saved and applied instead of being rejected by validation or silently ignored. `oauth.clientSecret` is redacted in API responses and kept when saving an untouched form.
+- Large, oversized or non-PNG/JPEG image attachments (such as BMP) are decoded, resized and converted to fit the model's image limits before sending. Tool-produced images from MCP servers and Code Mode are also fitted before entering the conversation, and images that cannot be prepared are explained in text instead of breaking later requests.
+- Model-level `headers` settings are applied to model requests through `Model.headers`, and custom model `compat` fields are validated instead of accepting invalid types or values silently.
+- Code Mode's default 30-second timeout is now a persistent deadline that does not restart after a script pauses, and the tool description documents it.
+- `grep` searches directly with ripgrep and stops once the requested match limit is reached.
+- Background task logs stream new output live instead of polling every two seconds. File thread views refresh when new messages arrive.
+- Slow conversation tabs apply backpressure instead of being disconnected once 4 MiB of frames queue up, and reconnecting a conversation stream resumes right after the latest received entry. Invalid live-state data no longer makes a running session look idle.
+- Sign-in failure pages keep the specific failure reason, and signing in to a provider uses the standard browser landing page while the in-app panel tracks progress.
+- Compaction summaries no longer run an extra default summary request after a failed custom summary, and summary calls are persisted per attempt so an Engine restart does not bill the same attempt twice.
 - Provider and MCP server pages in Settings no longer scroll sideways, and narrow windows switch to the stacked Settings layout sooner.
 - File links in Code Mode steps still work after a conversation reloads, even when the arguments are too long to show.
 - A custom Radius gateway now handles both sign-in and model refresh. Refresh models after upgrading if your cached catalog has no gateway recorded.

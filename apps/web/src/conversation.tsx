@@ -22,6 +22,7 @@ import {
   useState,
 } from "react";
 import { useStream } from "./api.ts";
+import { conversationResumeFrom } from "./conversation-resume.ts";
 import { type Problem, problemText } from "./error-messages.ts";
 import { selectionText } from "./genui/selection.ts";
 import { useReadReply } from "./genui/use-read-reply.ts";
@@ -60,12 +61,18 @@ import { TurnRail } from "./turn-rail.tsx";
 import { Empty } from "./ui.tsx";
 import { useEarlierMessages, useTranscriptHistory } from "./use-transcript-history.ts";
 
-type Connection = (signal: AbortSignal) => AsyncIterable<ConversationStreamEvent>;
+type Connection = (signal: AbortSignal, from?: number) => AsyncIterable<ConversationStreamEvent>;
 export function useConversation(connect: Connection, enabled = true) {
   const [view, setView] = useState<ConversationViewPayload>();
   const [failed, setFailed] = useState<Problem>();
   const pendingView = useRef<ConversationViewPayload | undefined>(undefined);
   const rafId = useRef<number | undefined>(undefined);
+  const resumeFrom = useRef<number | undefined>(undefined);
+  const lastConnect = useRef(connect);
+  if (lastConnect.current !== connect) {
+    lastConnect.current = connect;
+    resumeFrom.current = undefined;
+  }
 
   const cancelRaf = useCallback(() => {
     if (rafId.current !== undefined) {
@@ -81,9 +88,11 @@ export function useConversation(connect: Connection, enabled = true) {
       if (event.type === "snapshot") {
         cancelRaf();
         pendingView.current = undefined;
+        resumeFrom.current = conversationResumeFrom(event.view) ?? resumeFrom.current;
         setView(event.view);
         setFailed(undefined);
       } else if (event.type === "patch") {
+        resumeFrom.current = conversationResumeFrom(event.view) ?? resumeFrom.current;
         pendingView.current = event.view;
         if (rafId.current === undefined) {
           rafId.current = requestAnimationFrame(() => {
@@ -119,7 +128,11 @@ export function useConversation(connect: Connection, enabled = true) {
     [cancelRaf],
   );
 
-  const error = useStream(connect, receive, enabled);
+  const streamConnect = useCallback(
+    (signal: AbortSignal) => connect(signal, resumeFrom.current),
+    [connect],
+  );
+  const error = useStream(streamConnect, receive, enabled);
   return { view, error: failed || error };
 }
 

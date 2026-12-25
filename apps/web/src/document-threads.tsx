@@ -7,6 +7,7 @@ import { type FileFocus, holdPassagePosition } from "./document-quote.ts";
 import { routerDraftKey } from "./drafts.ts";
 import {
   type FileThread,
+  fileThreadsRevision,
   followUpItem,
   groupThreads,
   inFile,
@@ -39,7 +40,7 @@ function useFileThreads(
     (signal: AbortSignal) => api.listFileThreads(projectId, { path, workspace }, signal),
     [projectId, path, workspace],
   );
-  const revision = (view?.entries[0]?.id ?? 0) * 1000 + ((visit ?? 0) % 1000);
+  const revision = fileThreadsRevision(view, visit);
   const { data } = useQuery(load, revision, active);
   const threads = useMemo(
     () =>

@@ -102,6 +102,15 @@ export function groupThreads(
   return threads;
 }
 
+export function fileThreadsRevision(
+  view: ConversationViewPayload | undefined,
+  visit: number | undefined,
+): string {
+  const entries = view?.entries ?? [];
+  const lastId = entries.at(-1)?.id ?? 0;
+  return `${lastId}:${entries.length}:${visit ?? 0}`;
+}
+
 export function replyTarget({ turns }: FileThread): number | undefined {
   return turns.findLast(({ entryId }) => entryId !== undefined)?.entryId;
 }

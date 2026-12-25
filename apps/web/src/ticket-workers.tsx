@@ -175,9 +175,9 @@ function WorkerSession({
   const taskList = useTaskList({ projectId, owner, enabled: !inactive });
   const [attempt, setAttempt] = useState(0);
   const connect = useCallback(
-    (signal: AbortSignal) => {
+    (signal: AbortSignal, from?: number) => {
       void attempt;
-      return api.streamWorker(projectId, ticket.id, workerId, { signal });
+      return api.streamWorker(projectId, ticket.id, workerId, { signal, from });
     },
     [attempt, projectId, ticket.id, workerId],
   );

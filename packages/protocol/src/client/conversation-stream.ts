@@ -9,8 +9,6 @@ import {
 } from "../schemas/common.ts";
 import {
   ConversationFailedEventSchema,
-  type ConversationPatchEvent,
-  ConversationPatchEventSchema,
   ConversationSnapshotEventSchema,
   type ConversationViewPayload,
   type ListEntriesResponse,
@@ -18,74 +16,22 @@ import {
 } from "../schemas/conversation.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
-function isNonNegInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0;
-}
-
-function isSafePath(value: unknown, nonEmpty: boolean): boolean {
-  if (!Array.isArray(value)) return false;
-  if (nonEmpty && value.length === 0) return false;
-  for (let i = 0; i < value.length; i++) {
-    const seg = value[i];
-    if (typeof seg === "string") {
-      if (seg === "__proto__" || seg === "constructor" || seg === "prototype") return false;
-    } else if (!isNonNegInt(seg)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function isValidDeltaOp(op: unknown): op is Op {
-  if (!Array.isArray(op) || op.length < 2) return false;
-  switch (op[0]) {
-    case "r":
-      return op.length === 2;
-    case "s":
-      return op.length === 3 && isSafePath(op[1], true);
-    case "d":
-      return op.length === 2 && isSafePath(op[1], true);
-    case "a":
-      return op.length === 3 && isSafePath(op[1], true) && typeof op[2] === "string";
-    case "t":
-      return op.length === 3 && isSafePath(op[1], true) && isNonNegInt(op[2]);
-    case "p":
-      return (
-        op.length === 5 &&
-        isSafePath(op[1], false) &&
-        isNonNegInt(op[2]) &&
-        isNonNegInt(op[3]) &&
-        Array.isArray(op[4])
-      );
-    case "m": {
-      if (op.length !== 3 || !isSafePath(op[1], false) || !Array.isArray(op[2])) return false;
-      const seen = new Set<number>();
-      for (let i = 0; i < op[2].length; i++) {
-        const idx = op[2][i];
-        if (!isNonNegInt(idx) || seen.has(idx)) return false;
-        seen.add(idx);
-      }
-      return true;
-    }
-    default:
-      return false;
-  }
-}
-
-function parsePatch(value: unknown): ConversationPatchEvent {
+function parsePatchEnvelope(value: unknown): {
+  readonly ops: readonly Op[];
+  readonly retired: boolean;
+} {
   if (
     typeof value === "object" &&
     value !== null &&
     !Array.isArray(value) &&
     "ops" in value &&
-    "retired" in value &&
-    typeof value.retired === "boolean" &&
     Array.isArray(value.ops) &&
-    value.ops.every(isValidDeltaOp)
+    "retired" in value &&
+    typeof value.retired === "boolean"
   ) {
-    return value as ConversationPatchEvent;
+    return { ops: value.ops as readonly Op[], retired: value.retired };
   }
-  return parseWithSchema(ConversationPatchEventSchema, value, "conversation patch");
+  throw new Error("Malformed conversation patch frame");
 }
 
 export type ConversationStreamEvent =
@@ -161,7 +107,7 @@ export function streamConversationView(
           if (view === undefined) {
             throw new Error("Received conversation patch before initial snapshot");
           }
-          const { ops, retired } = parsePatch(data);
+          const { ops, retired } = parsePatchEnvelope(data);
           view = applyImmutable(view, ops);
           return { type: "patch", ops, retired, view };
         }

@@ -203,17 +203,29 @@ test("parseConversationView and content helpers extract live, queued, agent, and
     totalTokens: 195,
     cost: 0.375,
   });
+  assert.throws(
+    () =>
+      parseConversationView({
+        conversation: { id: 2 },
+        entries: [],
+        docs: {
+          "pi.live": { tools: [{ callId: "x", name: "bash", status: "bogus" }] },
+          "pi.inbox": { items: [{ id: "bad", mode: "steer", content: "x" }] },
+        },
+      }),
+    /pi\.live/,
+  );
   const malformed = parseConversationView({
     conversation: { id: 2 },
     entries: [],
     docs: {
-      "pi.live": { tools: [{ callId: "x", name: "bash", status: "bogus" }] },
+      "pi.live": { run: { taskId: 7, turns: 1 } },
       "pi.inbox": { items: [{ id: "bad", mode: "steer", content: "x" }] },
       "pi.agent": { maxTurns: 0 },
-      "pi.usage": { models: {}, tools: {} },
+      "pi.usage": "broken",
     },
   });
-  assert.equal(malformed.live.busy, false);
+  assert.equal(malformed.live.busy, true);
   assert.deepEqual(malformed.queuedInputs, []);
   assert.deepEqual(malformed.agent, {});
   assert.equal(malformed.usage, undefined);

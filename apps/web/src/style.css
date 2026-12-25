@@ -252,7 +252,8 @@
   .task-log .large-text-bar, .task-log .large-text-body { @apply px-5; }
   .task-log .large-text-body { @apply pb-5; }
   .task-log-head { @apply flex shrink-0 items-center justify-between gap-3 px-5 pb-3 text-xs; }
-  .task-log-head > .button { @apply flex shrink-0 items-center gap-1.5; }
+  .task-log-head .button { @apply flex shrink-0 items-center gap-1.5; }
+  .task-log-head .task-log-actions { @apply flex shrink-0 items-center gap-2; }
   .task-log-head svg { @apply size-3.5; }
   .worker-task-tail { @apply mx-1 my-1 min-h-16 max-h-56 overflow-auto rounded border border-line bg-surface p-2 text-xs; }
   .ev-dot { @apply inline-block size-1.5 shrink-0 rounded-full bg-current; }
