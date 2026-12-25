@@ -1,17 +1,20 @@
-import type { TicketId, TicketUsage } from "@eevee/protocol";
-import type { ProjectFeedSignal } from "./project-events-core.ts";
+import type { ProjectState, TicketId, TicketUsage } from "@eevee/protocol";
 
 export function ticketUsageStale(
-  signal: ProjectFeedSignal,
+  state: ProjectState | undefined,
   running: Map<TicketId, number>,
 ): boolean {
-  const { tickets } = signal.type === "snapshot" ? signal.state : signal.change;
-  let stale = signal.type === "snapshot" || signal.change.removedTicketIds.length > 0;
-  for (const { id, activity } of tickets) {
+  if (!state) return false;
+  const next = new Map<TicketId, number>();
+  let stale = running.size === 0;
+  for (const { id, activity } of state.tickets) {
     const count = activity === "running" ? 1 : 0;
-    if (count < (running.get(id) ?? Infinity)) stale = true;
-    running.set(id, count);
+    if (running.get(id) === 1 && count === 0) stale = true;
+    next.set(id, count);
   }
+  for (const [id, count] of running) if (count === 1 && !next.has(id)) stale = true;
+  running.clear();
+  for (const [id, count] of next) running.set(id, count);
   return stale;
 }
 

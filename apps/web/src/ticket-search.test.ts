@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { TicketId, type TicketSummary, WorkerId } from "@eevee/protocol";
 import {
   appendMatches,
-  forgetDeletedMatches,
   highlightParts,
   matchSelection,
   visibleSearch,
@@ -51,20 +50,4 @@ test("earlier results stay while a query narrows and go when it changes", () => 
   assert.equal(visibleSearch(held, "pos"), undefined);
   assert.equal(visibleSearch(held, ""), undefined);
   assert.equal(visibleSearch(undefined, "post"), undefined);
-});
-
-test("a Ticket deleted during a search leaves its results", () => {
-  const change = {
-    previousSeq: 1,
-    seq: 2,
-    tickets: [],
-    removedTicketIds: [TicketId.from(2)],
-    questions: [],
-    results: [],
-    routerTasks: false,
-  };
-  const held = result("a", 1, 2);
-  assert.deepEqual(forgetDeletedMatches(held, { type: "change", change })?.tickets, [row(1)]);
-  const other = { ...change, removedTicketIds: [TicketId.from(7)] };
-  assert.equal(forgetDeletedMatches(held, { type: "change", change: other }), held);
 });

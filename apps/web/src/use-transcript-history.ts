@@ -1,40 +1,42 @@
-import type { ConversationViewPayload, ProjectId } from "@eevee/protocol";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  asConversationView,
+  BACKGROUND_CONTEXT,
+  ConversationTranscript,
+  type ConversationViewPayload,
+  type TranscriptItem as DurableItem,
+  httpEntryLoader,
+  type ProjectId,
+  syntheticWindowView,
+  withAbortSignal,
+} from "@eevee/protocol";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import { api } from "./api.ts";
 import { onReconnect } from "./connection.ts";
 import { type Problem, toProblem } from "./error-messages.ts";
-import type { HistoryGap } from "./transcript.ts";
 import {
   entryIdFromKey,
-  type HistoryWindow,
-  mergeWindow,
+  gapItemKey,
   type ReadEntries,
   readAround,
-  readEarlier,
-  readGap,
+  reduceTranscriptItems,
 } from "./transcript-history.ts";
 import { questionIdFromKey, type TranscriptFocus } from "./transcript-position.ts";
 
-type Request =
-  | { kind: "earlier"; start: number }
-  | HistoryGap
-  | { kind: "reveal"; target: TranscriptFocus; end: number };
+const PAGE = 60;
+const EMPTY_ITEMS: readonly DurableItem[] = [];
 
-async function fetchPage(
-  projectId: ProjectId,
-  read: ReadEntries,
-  request: Request,
-  signal: AbortSignal,
-): Promise<HistoryWindow | undefined> {
-  if (request.kind === "earlier") return readEarlier(read, request.start, signal);
-  if (request.kind === "gap") return readGap(read, request, signal);
-  const { target, end } = request;
-  const id = questionIdFromKey(target.key);
-  const entryId = id
-    ? (await api.locateQuestion(projectId, id, signal)).entryId
-    : entryIdFromKey(target.key);
-  return entryId ? readAround(read, entryId, end, signal) : undefined;
-}
+export type TranscriptHistoryRequest =
+  | { kind: "earlier" }
+  | { kind: "gap"; key: string }
+  | { kind: "reveal"; target: TranscriptFocus; end: number };
 
 export function useTranscriptHistory(
   projectId: ProjectId,
@@ -43,18 +45,37 @@ export function useTranscriptHistory(
   hidden: boolean,
   target: TranscriptFocus | undefined,
 ) {
-  const { entries, before } = view ?? {};
-  const [held, setHeld] = useState<readonly HistoryWindow[]>([]);
-  const windows = useMemo(
-    () => (entries ? mergeWindow(held, { entries, before }) : held),
-    [held, entries, before],
-  );
-  function holdPosition() {
-    if (held !== windows) setHeld((current) => (current === held ? windows : current));
+  const conversationId = view?.conversation.id;
+  const holder = useRef<{
+    read: ReadEntries;
+    conversationId?: number;
+    transcript: ConversationTranscript;
+  }>(undefined);
+  if (
+    !holder.current ||
+    holder.current.read !== read ||
+    (holder.current.conversationId !== undefined &&
+      conversationId !== undefined &&
+      holder.current.conversationId !== conversationId)
+  ) {
+    holder.current = {
+      read,
+      conversationId,
+      transcript: new ConversationTranscript(httpEntryLoader(read), { pageSize: PAGE }),
+    };
+  } else if (conversationId !== undefined) {
+    holder.current.conversationId = conversationId;
   }
-  const [request, setRequest] = useState<Request>();
+  const transcript = holder.current.transcript;
+  const [, bumpRevision] = useReducer((value: number) => value + 1, 0);
+  const transcriptView = view ? transcript.merge(asConversationView(view)) : undefined;
+  const items = transcriptView?.items ?? EMPTY_ITEMS;
+  const reduced = useMemo(() => reduceTranscriptItems(items), [items]);
+  const canLoadEarlier = items[0]?.kind === "earlier";
+
+  const [request, setRequest] = useState<TranscriptHistoryRequest>();
   const [failure, setFailure] = useState<{
-    request: Request;
+    request: TranscriptHistoryRequest;
     problem: Problem;
     target?: TranscriptFocus;
   }>();
@@ -62,18 +83,37 @@ export function useTranscriptHistory(
   const inFlight = useRef<AbortController>(undefined);
 
   const load = useCallback(
-    (next: Request) => {
+    (next: TranscriptHistoryRequest) => {
       if (inFlight.current) return;
       const controller = new AbortController();
       inFlight.current = controller;
       const { signal } = controller;
+      const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
       setFailure(undefined);
       setRequest(next);
-      void fetchPage(projectId, read, next, signal)
-        .then((page) => {
-          if (signal.aborted) return;
-          if (page) setHeld((old) => mergeWindow(old, page));
-          if (next.kind === "reveal") setLocated(next.target);
+      void (async () => {
+        if (next.kind === "earlier") {
+          await transcript.loadEarlier(context);
+          return;
+        }
+        if (next.kind === "gap") {
+          const gap = items.find((item) => item.kind === "gap" && gapItemKey(item) === next.key);
+          if (gap?.kind === "gap") await transcript.fillGap(gap, context);
+          return;
+        }
+        const questionId = questionIdFromKey(next.target.key);
+        const entryId = questionId
+          ? (await api.locateQuestion(projectId, questionId, signal)).entryId
+          : entryIdFromKey(next.target.key);
+        if (!entryId || signal.aborted || !view) return;
+        const page = await readAround(read, entryId, next.end, signal);
+        if (page && !signal.aborted) {
+          transcript.merge(syntheticWindowView(view, page.entries, page.before));
+          setLocated(next.target);
+        }
+      })()
+        .then(() => {
+          if (!signal.aborted) bumpRevision();
         })
         .catch((cause) => {
           if (signal.aborted) return;
@@ -86,7 +126,7 @@ export function useTranscriptHistory(
           setRequest(undefined);
         });
     },
-    [projectId, read, target],
+    [projectId, read, transcript, target, view, items],
   );
 
   useEffect(
@@ -107,30 +147,27 @@ export function useTranscriptHistory(
     };
   }, [hidden, target]);
 
-  const start = windows[0]?.entries[0]?.id;
-  const canLoadEarlier = !!windows[0]?.before && !!start;
   const earlier = useCallback(() => {
-    if (start && canLoadEarlier) load({ kind: "earlier", start });
-  }, [start, canLoadEarlier, load]);
-  const end = windows.at(-1)?.entries.at(-1)?.id;
+    if (canLoadEarlier) load({ kind: "earlier" });
+  }, [canLoadEarlier, load]);
+
+  const end = reduced.latestEntryId;
   const entryId = target && entryIdFromKey(target.key);
   const resolved =
     !target ||
     target === located ||
-    target.conversationId !== view?.conversation.id ||
-    (!canLoadEarlier && windows.length <= 1) ||
+    target.conversationId !== conversationId ||
+    (!canLoadEarlier && !reduced.hasGaps) ||
     !end ||
-    (entryId !== undefined &&
-      windows.some(
-        (window) =>
-          entryId >= (window.entries[0]?.id ?? Infinity) &&
-          entryId <= (window.entries.at(-1)?.id ?? 0),
-      ));
+    (entryId !== undefined && reduced.entryIds.has(entryId));
 
   return {
-    windows,
-    holdPosition,
+    past: reduced.past,
+    current: reduced.current,
+    hasEntries: reduced.hasEntries,
+    latestEntryId: reduced.latestEntryId,
     canLoadEarlier,
+    holdPosition: noop,
     earlier,
     load,
     request,
@@ -142,6 +179,8 @@ export function useTranscriptHistory(
         : undefined,
   };
 }
+
+function noop() {}
 
 export function useEarlierMessages(
   history: ReturnType<typeof useTranscriptHistory>,

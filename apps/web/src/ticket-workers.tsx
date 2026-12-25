@@ -1,7 +1,7 @@
 import {
   type BackgroundTaskId,
+  liveStateOf,
   type ProjectId,
-  parseConversationView,
   type Ticket,
   type TicketWorker,
   WorkerId,
@@ -188,7 +188,7 @@ function WorkerSession({
   );
   const failure = useMemo(
     () =>
-      worker.failure && live.view && !parseConversationView(live.view).live.runFailure
+      worker.failure && live.view && !liveStateOf(live.view)?.runFailure
         ? failureSummary(worker.failure, t)
         : undefined,
     [live.view, worker.failure, t],

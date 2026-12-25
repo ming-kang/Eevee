@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ASSIGNMENT_HEADING, type EntryModelMessagePayload } from "@eevee/protocol";
+import { ASSIGNMENT_HEADING, type EntryModelMessagePayload, type LiveState } from "@eevee/protocol";
 import { parseUserReferences as parseRefs } from "./message-references.ts";
 import { stepTarget } from "./step-target.ts";
 import { projectA } from "./test-projects.ts";
@@ -30,7 +30,37 @@ import { cleanOutput, diffStats, toolAction, toolSummary } from "./transcript-to
 import { BREAK, visibleText } from "./visible-text.ts";
 import { lastLine, stepChanges, stepHeading, stepStatus, summarizeWork } from "./work-summary.ts";
 
-type Live = NonNullable<Parameters<typeof reduce>[1]>;
+type LiveSpec = {
+  busy?: boolean;
+  partialText?: string;
+  partialThinking?: string;
+  partialToolCalls?: { id: string; name: string; arguments?: Record<string, unknown> }[];
+  activeTools?: unknown[];
+  nestedTools?: unknown[];
+};
+const live = (p: LiveSpec = {}): LiveState => {
+  const content = [
+    ...(p.partialThinking ? [{ type: "thinking", thinking: p.partialThinking }] : []),
+    ...(p.partialText ? [{ type: "text", text: p.partialText }] : []),
+    ...(p.partialToolCalls ?? []).map((call) => ({
+      type: "toolCall",
+      id: call.id,
+      name: call.name,
+      arguments: call.arguments ?? {},
+    })),
+  ];
+  return {
+    ...(p.busy === false ? {} : { run: { taskId: 1, inputs: [], turns: 0 } }),
+    ...(content.length
+      ? { generation: { attempt: 1, message: { role: "assistant", content } } }
+      : {}),
+    ...(p.activeTools ? { tools: p.activeTools } : {}),
+    ...(p.nestedTools ? { nestedTools: p.nestedTools } : {}),
+  } as unknown as LiveState;
+};
+const abortedRun: LiveState = {
+  runFailure: { taskId: 1, inputs: [], reason: "aborted" },
+} as unknown as LiveState;
 type Msg = EntryModelMessagePayload;
 type P = Partial<Msg>;
 const e = (id: number, model: Msg[], kind = "message") => ({
@@ -52,13 +82,6 @@ const r = (id: string, c: unknown, x: P = {}): Msg => ({
   toolCallId: id,
   content: c,
   ...x,
-});
-const live = (p: Partial<Live> = {}): Live => ({
-  busy: true,
-  partialText: "",
-  partialToolCalls: [],
-  activeTools: [],
-  ...p,
 });
 const stepsOf = (item?: TranscriptItem): ToolStep[] =>
   item?.kind === "worked" ? item.steps.filter(isToolStep) : [];
@@ -426,13 +449,13 @@ test("retry only on latest completed/truncated/stopped reply or a stopped user-o
       e(3, [a(stopReason === "aborted" ? "" : reply.content, { stopReason })]),
       e(4, [u("Worker update")], "eevee.notice"),
     ]);
-    assert.equal(retryKey(settled, { busy: false }), "3:0");
-    assert.equal(retryKey(settled, { busy: true }), undefined);
+    assert.equal(retryKey(settled, undefined), "3:0");
+    assert.equal(retryKey(settled, live({ busy: true })), undefined);
   }
   const tail = settledOf([e(1, [u0, reply]), e(2, [u0])]);
-  assert.equal(retryKey(tail, { busy: false }), undefined);
-  assert.equal(retryKey(tail, { busy: false, runFailure: { reason: "aborted" } }), "2:0");
-  assert.equal(retryKey(tail, { busy: true, runFailure: { reason: "aborted" } }), undefined);
+  assert.equal(retryKey(tail, undefined), undefined);
+  assert.equal(retryKey(tail, abortedRun), "2:0");
+  assert.equal(retryKey(tail, live({ busy: true, ...abortedRun })), undefined);
 });
 
 test("compaction shows the body of native and cached summaries without their envelopes", () => {
@@ -900,13 +923,20 @@ test("codemode children group under their parent (live and settled)", () => {
     reduce([parent, e(2, [r("code", "", { toolName: "codemode", details })])]);
   const calls = {
     calls: [
-      { id: 1, name: "grep", args: '{"pattern":"needle"}', status: "error", error: "failed" },
+      {
+        id: 1,
+        name: "grep",
+        args: '{"pattern":"needle"}',
+        subject: { pattern: "needle" },
+        status: "error",
+        error: "failed",
+      },
     ],
   };
   const settled = settledWith(calls);
   assert.equal(stepsOf(settled[0])[0]?.children?.[0]?.status, "failed");
   assert.deepEqual(findMatches(settled, "needle"), [
-    { key: "code/c1", groupKey: settled[0]?.key, occurrence: 0 },
+    { key: "c1", groupKey: settled[0]?.key, occurrence: 0 },
   ]);
 });
 
@@ -919,7 +949,13 @@ test("settled Code Mode steps link to files even when the argument preview is tr
       args: '{"content":"long...',
       subject: { path: "/work/a.txt" },
     },
-    { id: 2, name: "read", status: "ok", args: '{"path":"b.txt","offset":5}' },
+    {
+      id: 2,
+      name: "read",
+      status: "ok",
+      args: '{"path":"b.txt","offset":5}',
+      subject: { path: "b.txt", offset: 5 },
+    },
   ];
   const [row] = reduce([
     e(1, [a([c("code", "codemode", { code: "…" })])]),
@@ -1230,10 +1266,7 @@ test("find matches the words on screen, across formatting and not the Markdown b
 
 test("a command's result is its last line, and writing a file counts as added lines", () => {
   assert.equal(lastLine("building…\nerror: port 80 is taken\n\n"), "error: port 80 is taken");
-  assert.equal(
-    cleanOutput("ok\n\n<harness>\n[error] Exited with code 1\n</harness>"),
-    "ok\n\n[error] Exited with code 1",
-  );
+  assert.equal(cleanOutput("\u001b[32mok\u001b[0m\r\n<harness>"), "ok\n<harness>");
   const step = (name: string, args: Record<string, unknown>): ToolStep => ({
     key: name,
     name,
@@ -1296,7 +1329,7 @@ test("a GenUI check is a small row of its own that doesn't take over the reply b
   const settled = settledOf(entries);
   const row = settled.finalItems.at(-1);
   assert.deepEqual(row, { kind: "genui-check", key: "2:0", text: note, blocks: 2 });
-  assert.equal(retryKey(settled, { busy: false }), "1:1");
+  assert.equal(retryKey(settled, undefined), "1:1");
   assert.equal(readableCount(settled.finalItems, false), 2);
   assert.deepEqual(findMatches(settled.finalItems, "GenUI check"), []);
 

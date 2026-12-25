@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { EntryRecordPayload } from "@eevee/protocol";
+import {
+  asConversationView,
+  BACKGROUND_CONTEXT,
+  ConversationTranscript,
+  type ConversationViewPayload,
+  type TranscriptItem as DurableItem,
+  type EntryId,
+  type EntryRecordPayload,
+  httpEntryLoader,
+  syntheticWindowView,
+  withAbortSignal,
+} from "@eevee/protocol";
 import {
   isToolStep,
   reduceTranscript,
@@ -10,62 +21,35 @@ import {
 } from "./transcript.ts";
 import {
   entryIdFromKey,
-  type HistoryWindow,
-  mergeWindow,
+  gapItemKey,
   type ReadEntries,
   readAround,
-  readEarlier,
-  readGap,
-  reduceWindows,
+  reduceTranscriptItems,
 } from "./transcript-history.ts";
 import { buildQuotedTargets, findMatches, focusRowKey } from "./transcript-targets.ts";
 import { turnPreviews } from "./turn-rail-core.ts";
 
 const signal = new AbortController().signal;
+const ctx = BACKGROUND_CONTEXT;
 const entry = (id: number, role = "user", content: unknown = `line ${id}`): EntryRecordPayload => ({
   id,
   conversationId: 1,
   kind: "message",
   model: [{ role, content }],
 });
-const windowOf = (before: number | undefined, ...ids: number[]): HistoryWindow => ({
-  before,
-  entries: ids.map((id) => entry(id)),
-});
-const ids = (windows: readonly HistoryWindow[]) =>
-  windows.map(({ entries }) => entries.map((row) => row.id));
-
-test("only the current response can be marked after a retry, even across loaded windows", () => {
-  const answer = (id: number) => ({ ...entry(id, "assistant"), kind: "pi.assistant" });
-  const { past, current } = reduceWindows([
-    { entries: [answer(2)] },
-    {
-      before: 6,
-      entries: [
-        answer(7),
-        {
-          id: 8,
-          conversationId: 1,
-          kind: "eevee.router-retry",
-          edits: [
-            { target: 2, action: "omit" },
-            { target: 7, action: "replace" },
-          ],
-        },
-        answer(9),
-      ],
-    },
-  ]);
-  assert.deepEqual(
-    [...past, ...current.finalItems].flatMap((row) =>
-      row.kind === "assistant" ? [row.markEntryId] : [],
-    ),
-    [undefined, undefined, 9],
-  );
+const viewOf = (
+  entries: readonly EntryRecordPayload[],
+  before?: number,
+  docs: Record<string, Record<string, unknown>> = {},
+): ConversationViewPayload => ({
+  conversation: { id: 1 },
+  entries: [...entries],
+  ...(before === undefined ? {} : { before }),
+  docs,
 });
 
-function fixture(n: number) {
-  const all = Array.from({ length: n }, (_, i) => entry(10 * (i + 1)));
+function fixture(n: number, step = 10) {
+  const all = Array.from({ length: n }, (_, i) => entry(step * (i + 1)));
   const calls: Parameters<ReadEntries>[0][] = [];
   const read: ReadEntries = async (options) => {
     calls.push(options);
@@ -73,86 +57,224 @@ function fixture(n: number) {
     const matches = all.filter(
       ({ id }) => id >= (options.minEntryId ?? 0) && id <= (options.maxEntryId ?? Infinity),
     );
-    if (options.order === "descending") matches.reverse();
-    const entries = matches.slice(0, options.limit);
-    return { entries, nextCursor: matches.length > entries.length ? "more" : undefined };
+    if (options.order !== "ascending") matches.reverse();
+    const limit = options.limit ?? 50;
+    const entries = matches.slice(0, limit);
+    return {
+      entries,
+      ...(matches.length > entries.length ? { nextCursor: `opaque:${matches[limit]?.id}` } : {}),
+    };
   };
-  return { read, calls };
+  return { all, read, calls };
 }
 
-test("a distant quote uses two concurrent bounded reads, keeps live messages and leaves an explicit gap", async () => {
+const entryIds = (items: readonly DurableItem[]) =>
+  items.flatMap((item) => (item.kind === "entry" ? [Number(item.entry.id)] : []));
+const gapsOf = (items: readonly DurableItem[]) =>
+  items.flatMap((item) => (item.kind === "gap" ? [item] : []));
+
+test("httpEntryLoader maps query, limit, abort signal and page boundary without touching entry ids", async () => {
+  const { read, calls } = fixture(20, 7);
+  const load = httpEntryLoader(read);
+  const controller = new AbortController();
+  const context = withAbortSignal(controller.signal, BACKGROUND_CONTEXT);
+  const page = await load(
+    { minEntryId: 21 as EntryId, maxEntryId: 63 as EntryId, order: "ascending" },
+    3,
+    context,
+  );
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], {
+    minEntryId: 21,
+    maxEntryId: 63,
+    order: "ascending",
+    limit: 3,
+    signal: controller.signal,
+  });
+  assert.deepEqual(
+    page.items.map((item) => Number(item.id)),
+    [21, 28, 35],
+  );
+  assert.notEqual(page.next, undefined);
+  const last = await load(
+    { maxEntryId: 14 as EntryId, order: "descending" },
+    2,
+    BACKGROUND_CONTEXT,
+  );
+  assert.deepEqual(
+    last.items.map((item) => Number(item.id)),
+    [14, 7],
+  );
+  assert.equal(last.next, undefined);
+});
+
+test("ConversationTranscript initial window, loadEarlier and resume keep exact order and stable references", async () => {
+  const { read, calls } = fixture(140);
+  const transcript = new ConversationTranscript(httpEntryLoader(read), { pageSize: 50 });
+  assert.equal(transcript.resume, undefined);
+
+  const initial = transcript.merge(asConversationView(viewOf([entry(1390), entry(1400)], 1380)));
+  assert.equal(initial.items[0]?.kind, "earlier");
+  assert.deepEqual(entryIds(initial.items), [1390, 1400]);
+  assert.deepEqual(transcript.resume, { from: 1401 });
+
+  const beforeDocMerge = initial;
+  const docOnly = transcript.merge(
+    asConversationView(
+      viewOf([entry(1390), entry(1400)], 1380, { "pi.live": { run: { turns: 1 } } }),
+    ),
+  );
+  assert.equal(docOnly.items, beforeDocMerge.items);
+  assert.equal(docOnly.items[1], beforeDocMerge.items[1]);
+
+  const [p1, p2] = [transcript.loadEarlier(ctx), transcript.loadEarlier(ctx)];
+  const older = await p1;
+  await p2;
+  assert.equal(calls.length, 1);
+  assert.deepEqual(
+    entryIds(older.items),
+    Array.from({ length: 52 }, (_, i) => 890 + i * 10),
+  );
+  assert.equal(entryIds(older.items).at(-1), 1400);
+  assert.ok(calls[0]?.order === "descending");
+  assert.equal(calls[0]?.maxEntryId, 1380);
+
+  const afterLoad = transcript.loadEarlier(ctx);
+  await afterLoad;
+  const resumed = transcript.merge(asConversationView(viewOf([entry(1410)], 1400)));
+  assert.deepEqual(entryIds(resumed.items).slice(-4), [1380, 1390, 1400, 1410]);
+
+  for (
+    let guard = 0;
+    guard < 10 && transcript.merge(asConversationView(viewOf([], 1))).items[0]?.kind !== "entry";
+    guard++
+  ) {
+    await transcript.loadEarlier(ctx);
+  }
+  const all = transcript.merge(asConversationView(viewOf([entry(1410)], 1400)));
+  assert.equal(all.items[0]?.kind, "entry");
+  assert.equal(entryIds(all.items).length, 141);
+});
+
+test("fillGap fills holes from a disconnected resume window, shares concurrent loads and tolerates holes", async () => {
+  const all = Array.from({ length: 120 }, (_, i) => entry(10 * (i + 1)));
+  const read: ReadEntries = async (options) => {
+    const matches = all.filter(
+      ({ id }) => id > (options.minEntryId ?? 0) - 1 && id <= (options.maxEntryId ?? Infinity),
+    );
+    if (options.order === "descending") matches.reverse();
+    const limit = options.limit ?? 50;
+    const entries = matches.slice(0, limit);
+    return { entries, ...(matches.length > entries.length ? { nextCursor: "next" } : {}) };
+  };
+  let calls = 0;
+  const countingRead: ReadEntries = async (options) => {
+    calls++;
+    return read(options);
+  };
+  const transcript = new ConversationTranscript(httpEntryLoader(countingRead), { pageSize: 40 });
+  transcript.merge(asConversationView(viewOf([entry(50)], 40)));
+  const later = transcript.merge(asConversationView(viewOf([entry(1010)], 1000)));
+  const gap = gapsOf(later.items)[0];
+  assert.ok(gap);
+  assert.deepEqual([gap.after, gap.upTo], [50, 1010]);
+
+  const first = transcript.fillGap(gap, ctx);
+  const second = transcript.fillGap(gap, ctx);
+  const [filled] = await Promise.all([first, second]);
+  assert.equal(calls, 1);
+  assert.deepEqual(entryIds(filled.items).slice(0, 6), [50, 60, 70, 80, 90, 100]);
+  assert.equal(entryIds(filled.items).at(-1), 1010);
+
+  let current = filled;
+  for (let i = 0; i < 20; i++) {
+    const nextGap = gapsOf(current.items)[0];
+    if (!nextGap) break;
+    current = await transcript.fillGap(nextGap, ctx);
+  }
+  assert.equal(gapsOf(current.items).length, 0);
+  assert.deepEqual(
+    entryIds(current.items),
+    all.map(({ id }) => id).filter((id) => id >= 50 && id <= 1010),
+  );
+  const earliest = await transcript.loadEarlier(ctx);
+  assert.deepEqual(entryIds(earliest.items).slice(0, 4), [10, 20, 30, 40]);
+});
+
+test("empty gap pages with non-contiguous entry ids close the gap instead of throwing", async () => {
+  const sparse = [entry(10), entry(50)];
+  const read: ReadEntries = async (options) => ({
+    entries: sparse.filter(
+      ({ id }) => id >= (options.minEntryId ?? 0) && id <= (options.maxEntryId ?? Infinity),
+    ),
+  });
+  const transcript = new ConversationTranscript(httpEntryLoader(read), { pageSize: 50 });
+  transcript.merge(asConversationView(viewOf([entry(10)], undefined)));
+  const later = transcript.merge(asConversationView(viewOf([entry(50)], 40)));
+  const gap = gapsOf(later.items)[0];
+  assert.ok(gap);
+  const filled = await transcript.fillGap(gap, ctx);
+  assert.equal(gapsOf(filled.items).length, 0);
+  assert.deepEqual(entryIds(filled.items), [10, 50]);
+});
+
+test("readAround locates distant targets with two bounded reads and merges via synthetic window", async () => {
   const { read, calls } = fixture(1300);
-  const latest = windowOf(12980, 12990, 13000);
+  const latest = viewOf([entry(12990), entry(13000)], 12980);
+  const transcript = new ConversationTranscript(httpEntryLoader(read), { pageSize: 60 });
+  transcript.merge(asConversationView(latest));
   const pending = readAround(read, 1010, 13000, signal);
   assert.equal(calls.length, 2);
-  assert.ok(calls.every((call) => call.signal === signal && (call.limit ?? Infinity) <= 32));
   const target = await pending;
   assert.ok(target);
   assert.equal(target.entries.length, 61);
   assert.equal(target.entries[30]?.id, 1010);
   assert.equal(target.before, 700);
-  const windows = mergeWindow([latest], target);
-  assert.equal(windows.length, 2);
-  assert.equal(windows.at(-1), latest);
-  const { past, current } = reduceWindows(windows);
-  const gap = past.at(-1);
-  assert.ok(gap?.kind === "gap");
+
+  const merged = transcript.merge(syntheticWindowView(latest, target.entries, target.before));
+  const gap = gapsOf(merged.items).at(-1);
+  assert.ok(gap);
   assert.equal(gap.after, 1310);
-  assert.equal(gap.before, 12980);
-  assert.equal(current.finalItems[0]?.key, "12990:0");
-  const page = await readGap(read, gap, signal);
-  assert.equal(calls.length, 3);
-  assert.equal(page.entries[0]?.id, 1320);
-  assert.equal(page.entries.length, 60);
-  assert.equal(mergeWindow(windows, page)[0]?.entries.at(-1)?.id, 1910);
-});
+  assert.equal(gap.upTo, 12990);
+  const reduced = reduceTranscriptItems(merged.items);
+  assert.ok(reduced.past.some((item) => item.kind === "gap"));
+  assert.equal(reduced.current.finalItems[0]?.key, "12990:0");
 
-test("real predecessors, not numeric distance, close gaps and preserve rolled-off live rows", async () => {
-  const { read } = fixture(140);
-  const latest = windowOf(1390, 1400);
-  const around = await readAround(read, 1070, 1400, signal);
-  assert.ok(around);
-  const split = mergeWindow([latest], around);
-  const gap = reduceWindows(split).past.at(-1);
-  assert.ok(gap?.kind === "gap");
-  const joined = mergeWindow(split, await readGap(read, gap, signal));
-  assert.equal(joined.length, 1);
-  assert.deepEqual(
-    joined[0]?.entries.slice(-4).map((row) => row.id),
-    [1370, 1380, 1390, 1400],
-  );
-  const older = await readEarlier(read, 770, signal);
-  assert.equal(older.entries.length, 60);
-  assert.equal(older.before, 160);
-  const first = await readEarlier(read, 170, signal);
-  assert.equal(first.before, undefined);
-  assert.equal(mergeWindow(mergeWindow(joined, older), first)[0]?.entries.length, 140);
-  const old = [windowOf(undefined, 11, 35, 62)];
-  assert.equal(mergeWindow(old, windowOf(11, 35, 62)), old);
-  assert.deepEqual(ids(mergeWindow(old, windowOf(35, 62, 78))), [[11, 35, 62, 78]]);
-  assert.deepEqual(ids(mergeWindow(old, windowOf(62, 92))), [[11, 35, 62, 92]]);
-  assert.deepEqual(ids(mergeWindow(old, windowOf(70, 92))), [[11, 35, 62], [92]]);
-});
-
-test("out-of-order overlapping windows bridge multiple gaps without duplicating entries", () => {
-  const old = [windowOf(undefined, 2, 4), windowOf(10, 12, 14), windowOf(20, 22)];
-  const result = mergeWindow(old, windowOf(2, 4, 6, 8, 10, 12, 14, 16, 18, 20));
-  assert.deepEqual(ids(result), [[2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22]]);
-  assert.equal(result[0]?.before, undefined);
-  assert.equal(mergeWindow(result, windowOf(10, 12, 14)), result);
-});
-
-test("never land on a neighbour, follow past a frozen record, or load cancelled pages", async () => {
-  const { read } = fixture(100);
   assert.equal(await readAround(read, 555, 700, signal), undefined);
   assert.equal((await readAround(read, 550, 700, signal))?.entries.at(-1)?.id, 700);
   assert.equal(await readAround(read, 710, 700, signal), undefined);
+  await assert.rejects(readAround(read, 550, 700, AbortSignal.abort()), { name: "AbortError" });
+});
+
+test("entryIdFromKey and reduceTranscriptItems preserve retry and UI item keys", () => {
   assert.equal(entryIdFromKey("110:2"), 110);
   assert.equal(entryIdFromKey("thought:89:0"), 89);
   assert.equal(entryIdFromKey("question:q-8"), undefined);
   assert.equal(entryIdFromKey("0:0"), undefined);
-  assert.equal(entryIdFromKey("1.5:0"), undefined);
-  await assert.rejects(readAround(read, 550, 700, AbortSignal.abort()), { name: "AbortError" });
+
+  const transcript = new ConversationTranscript(httpEntryLoader(fixture(20).read));
+  const merged = transcript.merge(
+    asConversationView(
+      viewOf([
+        { ...entry(2, "assistant"), kind: "pi.assistant" },
+        {
+          id: 8,
+          conversationId: 1,
+          kind: "eevee.router-retry",
+          edits: [{ target: 2, action: "omit" }],
+        },
+        { ...entry(9, "assistant"), kind: "pi.assistant" },
+      ]),
+    ),
+  );
+  const reduced = reduceTranscriptItems(merged.items);
+  assert.deepEqual(
+    reduced.current.finalItems.flatMap((row) =>
+      row.kind === "assistant" ? [row.markEntryId] : [],
+    ),
+    [undefined, 9],
+  );
+  assert.equal(gapItemKey({ after: 3, upTo: 9 }), "gap:3:9");
 });
 
 test("committed work carries its source even if an earlier page regroups its steps", () => {
@@ -169,23 +291,22 @@ test("committed work carries its source even if an earlier page regroups its ste
   assert.equal(focusRowKey(joined, "12:9"), undefined);
 });
 
-test("a gap cuts off tool pairing, origin, reply previews and unaddressed text quotes", () => {
-  const { past, current } = reduceWindows([
-    {
-      entries: [
-        entry(2, "user", "review this"),
-        entry(3, "assistant", [{ type: "toolCall", name: "read", id: "call", arguments: {} }]),
-      ],
-    },
-    {
-      before: 10,
-      entries: [
-        { ...entry(12), model: [{ role: "toolResult", toolCallId: "call", content: "secret" }] },
-        entry(14, "assistant", "new answer"),
-        entry(15, "user", "> review this"),
-      ],
-    },
-  ]);
+test("a gap cuts off tool pairing, origin, reply previews and unaddressed text quotes", async () => {
+  const all = [
+    entry(2, "user", "review this"),
+    entry(3, "assistant", [{ type: "toolCall", name: "read", id: "call", arguments: {} }]),
+    entry(12, "toolResult", "secret"),
+    entry(14, "assistant", "new answer"),
+    entry(15, "user", "> review this"),
+  ];
+  const read: ReadEntries = async (options) => ({
+    entries: all.filter(({ id }) => id <= (options.maxEntryId ?? Infinity)),
+  });
+  const transcript = new ConversationTranscript(httpEntryLoader(read));
+  transcript.merge(asConversationView(viewOf(all.slice(0, 2))));
+  const merged = transcript.merge(asConversationView(viewOf(all.slice(2), 10)));
+  const { past, current } = reduceTranscriptItems(merged.items);
+  assert.ok(gapsOf(merged.items).length === 1);
   const work = past[1];
   assert.ok(work?.kind === "worked");
   const step = work.steps[0];
@@ -198,7 +319,7 @@ test("a gap cuts off tool pairing, origin, reply previews and unaddressed text q
     1,
   );
   assert.equal(turnPreviews(rows)[0]?.answer, "");
-  assert.equal(
+  assert.deepEqual(
     buildQuotedTargets(rows, (text) => (text.startsWith("> ") ? text.slice(2) : undefined)).size,
     0,
   );

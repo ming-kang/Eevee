@@ -1,11 +1,10 @@
 import type { ProjectId, Ticket } from "@eevee/protocol";
 import { ChevronRight, MessageSquare } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { useViewState } from "./navigation.ts";
-import { useProjectSignal } from "./project-events.tsx";
-import { ticketMentionsStale } from "./project-events-core.ts";
+import { useProjectState } from "./project-events.tsx";
 import { ErrorLine } from "./ui.tsx";
 
 const NO_PAGES: readonly number[] = [];
@@ -22,11 +21,15 @@ export function TicketMentions({
   const { t, locale } = useI18n();
   const [pages, setPages] = useViewState<readonly number[]>(`mentions:${ticket.id}`, NO_PAGES);
   const [revision, setRevision] = useState(0);
-  const reload = () => setRevision((value) => value + 1);
+  const reload = useCallback(() => setRevision((value) => value + 1), []);
   const before = pages.at(-1);
-  useProjectSignal((signal) => {
-    if (ticketMentionsStale(signal, before)) reload();
-  });
+  const router = useProjectState()?.router;
+  const previousRouter = useRef(router);
+  useEffect(() => {
+    if (previousRouter.current === router) return;
+    previousRouter.current = router;
+    if (before === undefined) reload();
+  }, [router, before, reload]);
   const load = useCallback(
     (signal: AbortSignal) =>
       api.listTicketMentions(projectId, ticket.id, { limit: 20, before, signal }),

@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { type ProjectState, TicketId, type TicketSummary, WorkerId } from "@eevee/protocol";
-import { foldProjectHistoryFrame, mergeFetchedTicket } from "../project-events-core.ts";
+import {
+  applyFetchedTicket,
+  applyMissingTicket,
+  applyProjectSnapshot,
+  createProjectFeedModel,
+  type ProjectFeedModel,
+  selectProjectState,
+} from "../project-events-core.ts";
 import { projectA } from "../test-projects.ts";
 import {
   readsChanged,
@@ -23,41 +30,45 @@ const ticket = (n: number, state: "running" | "idle" | "closed", revision = 1): 
   createdAt: 1,
   updatedAt: revision,
 });
-const snapshot = (tickets: TicketSummary[], seq = 1) =>
-  ({ projectId: projectA, seq, tickets, questions: [] }) as unknown as ProjectState;
-const start = (tickets: TicketSummary[]) => ({
-  state: snapshot(tickets),
-  deletedTicketIds: new Set<TicketId>(),
+
+const snapshot = (tickets: TicketSummary[]): ProjectState => ({
+  projectId: projectA,
+  seq: 1,
+  router: { activity: "idle" },
+  counts: {
+    runningTickets: tickets.filter((item) => item.activity === "running").length,
+    totalTickets: tickets.length,
+    openTickets: tickets.filter((item) => !item.closedAt).length,
+    pendingQuestions: 0,
+    totalQuestions: 0,
+  },
+  tickets,
+  questions: [],
 });
-const source = (current: {
-  state?: ProjectState;
-  deletedTicketIds: ReadonlySet<TicketId>;
-}): TicketSource => ({
-  tickets: new Map((current.state?.tickets ?? []).map((item) => [item.id, item])),
-  gone: (id) => current.deletedTicketIds.has(id),
+
+const start = (tickets: TicketSummary[]): ProjectFeedModel =>
+  applyProjectSnapshot(createProjectFeedModel(), snapshot(tickets));
+
+const source = (model: ProjectFeedModel): TicketSource => ({
+  tickets: new Map((selectProjectState(model)?.tickets ?? []).map((item) => [item.id, item])),
+  gone: (id) => model.missingTicketIds.has(id),
 });
-const change = (previousSeq: number, tickets: TicketSummary[], removedTicketIds: TicketId[] = []) =>
-  ({
-    type: "change",
-    change: {
-      previousSeq,
-      seq: previousSeq + 1,
-      tickets,
-      removedTicketIds,
-      questions: [],
-      routerTasks: false,
-    },
-  }) as Parameters<typeof foldProjectHistoryFrame>[1];
 
 test("only a change to a ticket the block read asks for a new evaluation", () => {
-  const first = start([ticket(1, "running"), ticket(2, "running")]);
+  const row1 = ticket(1, "running");
+  const row2 = ticket(2, "running");
+  const first = start([row1, row2]);
   const tracked = trackTickets(source(first));
   assert.deepEqual(tracked.useTicket("t-1").todoProgress, { total: 2, completed: 1 });
   assert.equal(tracked.useTicket("t-1").activity, "running");
   assert.equal(tracked.useTicket("t-1").lastReply, "最新回复");
-  const other = foldProjectHistoryFrame(first, change(1, [ticket(2, "closed", 2)])).current;
+
+  const other = applyProjectSnapshot(first, snapshot([row1, ticket(2, "closed", 2)]));
   assert.equal(readsChanged(tracked.reads, source(other)), false);
-  const own = foldProjectHistoryFrame(other, change(2, [ticket(1, "closed", 2)])).current;
+  const own = applyProjectSnapshot(
+    other,
+    snapshot([ticket(1, "closed", 2), ticket(2, "closed", 2)]),
+  );
   assert.equal(readsChanged(tracked.reads, source(own)), true);
   assert.equal(ticketView(source(own), "t-1").status, "closed");
   assert.equal(ticketView(source(own), "t-1").activity, "");
@@ -76,20 +87,16 @@ test("absent tickets keep the full shape", () => {
   const tracked = trackTickets(source(first));
   tracked.useTicket("t-9");
   assert.equal(readsChanged(tracked.reads, source(first)), false);
-  const fetched = mergeFetchedTicket(first, ticket(9, "idle"));
+  const fetched = applyFetchedTicket(first, ticket(9, "idle"));
   assert.equal(readsChanged(tracked.reads, source(fetched)), true);
 });
 
-test("a deleted ticket becomes missing and a reconnect drops fetched tickets", () => {
-  const first = start([ticket(1, "closed")]);
+test("a ticket marked missing becomes missing while an unloaded window-out ticket stays loading", () => {
+  const first = start([]);
   const id = TicketId.from(1);
-  const deleted = foldProjectHistoryFrame(first, change(1, [], [id])).current;
-  assert.equal(ticketView(source(deleted), "t-1").state, "missing");
-  const again = foldProjectHistoryFrame(first, {
-    type: "snapshot",
-    state: snapshot([], 5),
-  } as Parameters<typeof foldProjectHistoryFrame>[1]).current;
-  assert.equal(ticketView(source(again), "t-1").state, "loading");
+  assert.equal(ticketView(source(first), "t-1").state, "loading");
+  const missing = applyMissingTicket(first, id);
+  assert.equal(ticketView(source(missing), "t-1").state, "missing");
 });
 
 test("an older Ticket that left the snapshot is fetched again without hiding what was shown", () => {
@@ -103,6 +110,6 @@ test("an older Ticket that left the snapshot is fetched again without hiding wha
     trackTickets(source(reconnected), first.reads).useTicket("t-1").todoProgress.total,
     2,
   );
-  const fetched = mergeFetchedTicket(reconnected, ticket(1, "closed", 2));
+  const fetched = applyFetchedTicket(reconnected, ticket(1, "closed", 2));
   assert.equal(readsChanged(first.reads, source(fetched)), true);
 });

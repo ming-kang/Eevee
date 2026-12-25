@@ -103,7 +103,7 @@ export const ToolView = memo(function ToolView({
   step: ToolStep;
   matchKey?: string;
 }) {
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
   const env = useRichMarkdown();
   const reveal = matchKey === step.key;
   const { label, detail, mono, command, code, given, diff } = stepContent(step, locale);
@@ -169,6 +169,27 @@ export const ToolView = memo(function ToolView({
       {open && diff && <Diff source={diff} />}
       {step.images && <MessageImages images={step.images} />}
       {open && output && <OutputText text={output} fromEnd={!!command} />}
+      {!!step.diagnostics?.length && (
+        <div className="mt-1 space-y-1 text-xs">
+          {step.diagnostics.map((diagnostic) => (
+            <div
+              key={`${diagnostic.severity}:${diagnostic.code ?? ""}:${diagnostic.message}`}
+              className="flex flex-wrap items-baseline gap-2"
+            >
+              <span className="status" data-failed={diagnostic.severity === "error" || undefined}>
+                {t(
+                  diagnostic.severity === "error"
+                    ? "Tool error"
+                    : diagnostic.severity === "warn"
+                      ? "Tool warning"
+                      : "Tool note",
+                )}
+              </span>
+              <span className="whitespace-pre-wrap">{diagnostic.message}</span>
+            </div>
+          ))}
+        </div>
+      )}
       {!!step.children?.length && (
         <div className="tool-children">
           {step.children.map((child) => (

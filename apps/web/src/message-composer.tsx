@@ -1,10 +1,10 @@
 import {
+  type AgentState,
   type CompactConversationRequest,
   type ConversationViewPayload,
   type InputMode,
   MAX_ATTACHMENT_BYTES,
   MAX_MESSAGE_ATTACHMENTS,
-  type ParsedConversationAgent,
   type ProjectId,
   type TicketSummary,
 } from "@eevee/protocol";
@@ -109,7 +109,7 @@ export type ComposerContext = {
   openModels: (section: "models" | "providers", provider?: string) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   showLatest: () => void;
-  agent: ParsedConversationAgent;
+  agent: Pick<AgentState, "compaction" | "model">;
   entries?: ConversationViewPayload["entries"];
   liveBusy: boolean;
   compacting: boolean;

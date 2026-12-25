@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
-import { type ConversationViewPayload, ProjectId } from "@eevee/protocol";
+import {
+  asConversationView,
+  ConversationTranscript,
+  type ConversationViewPayload,
+  ProjectId,
+} from "@eevee/protocol";
 import { type ConversationStreamEvent, createEeveeClient } from "@eevee/protocol/client";
-import { conversationResumeFrom } from "./conversation-resume.ts";
 
 type ScriptedSocket = {
   readonly url: string;
@@ -52,28 +56,34 @@ const frame = (event: string, data: unknown) => ({ event, data });
 const entry = (id: number) => ({ id, conversationId: 1, kind: "pi.user" });
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-test("conversationResumeFrom returns the position right after the newest entry", () => {
-  assert.equal(conversationResumeFrom(undefined), undefined);
-  assert.equal(
-    conversationResumeFrom({ conversation: { id: 1 }, entries: [], docs: {} }),
-    undefined,
+test("ConversationTranscript resume points right after the newest entry", () => {
+  const transcript = new ConversationTranscript(async () => ({ items: [] }));
+  const initialResume = transcript.resume;
+  assert.equal(initialResume, undefined);
+  transcript.merge(asConversationView({ conversation: { id: 1 }, entries: [], docs: {} }));
+  assert.equal(transcript.resume?.from, undefined);
+  transcript.merge(
+    asConversationView({
+      conversation: { id: 1 },
+      entries: [entry(4), entry(9)],
+      docs: {},
+    }),
   );
-  assert.equal(
-    conversationResumeFrom({ conversation: { id: 1 }, entries: [entry(4), entry(9)], docs: {} }),
-    10,
-  );
+  assert.equal(transcript.resume?.from, 10);
 });
 
 test("a dropped conversation stream reconnects with from and applies new ops on the fresh window", async (t) => {
   const sockets = serveScriptedWebSockets(t, () => {});
   const client = createEeveeClient({ baseUrl: "http://localhost:4320" });
 
+  const transcript = new ConversationTranscript(async () => ({ items: [] }));
   let resumeFrom: number | undefined;
   let view: ConversationViewPayload | undefined;
   const apply = (event: ConversationStreamEvent) => {
     if (event.type === "snapshot" || event.type === "patch") {
       view = event.view;
-      resumeFrom = conversationResumeFrom(view) ?? resumeFrom;
+      transcript.merge(asConversationView(view));
+      resumeFrom = transcript.resume?.from ?? resumeFrom;
     }
     return event.type === "end" && (event.reason === "completed" || event.reason === "terminal");
   };
@@ -155,4 +165,53 @@ test("a dropped conversation stream reconnects with from and applies new ops on 
   await run;
   assert.equal(controller.signal.aborted, false);
   assert.equal(sockets.length, 2);
+});
+
+test("a reset conversation frame ends the read loop so reconnect resumes from the latest entry", async (t) => {
+  const sockets = serveScriptedWebSockets(t, () => {});
+  const client = createEeveeClient({ baseUrl: "http://localhost:4320" });
+  const abort = new AbortController();
+  t.after(async () => {
+    abort.abort();
+    await run;
+  });
+
+  const seen: number[][] = [];
+  let resumeFrom: number | undefined;
+  const run = (async () => {
+    for (let round = 0; round < 2 && !abort.signal.aborted; round++) {
+      for await (const event of client.streamRouter(projectId, {
+        signal: abort.signal,
+        from: resumeFrom,
+      })) {
+        if (event.type === "snapshot") {
+          seen.push(event.view.entries.map((item) => item.id));
+          resumeFrom = Math.max(...event.view.entries.map((item) => item.id)) + 1;
+          if (round === 1) break;
+        } else if (event.type === "reset") {
+          break;
+        }
+      }
+    }
+  })();
+
+  await settle();
+  sockets[0]?.send(
+    frame("snapshot", {
+      view: { conversation: { id: 1 }, entries: [entry(1), entry(2)], docs: {} },
+    }),
+  );
+  await settle();
+  sockets[0]?.send(frame("reset", { reason: "too_large" }));
+  sockets[0]?.end(true);
+  await settle();
+  await settle();
+
+  assert.equal(sockets.length, 2);
+  assert.equal(new URL(sockets[1]?.url ?? "").searchParams.get("from"), "3");
+  sockets[1]?.send(
+    frame("snapshot", { view: { conversation: { id: 1 }, entries: [entry(3)], docs: {} } }),
+  );
+  await run;
+  assert.deepEqual(seen, [[1, 2], [3]]);
 });

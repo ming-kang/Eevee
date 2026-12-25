@@ -1,4 +1,10 @@
-import type { ConversationViewPayload, ParsedConversationLive } from "@eevee/protocol";
+import {
+  type ConversationViewPayload,
+  type LiveState,
+  partialTextOf,
+  partialThinkingOf,
+  partialToolCallsOf,
+} from "@eevee/protocol";
 import { ChevronRight } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
@@ -15,7 +21,7 @@ import { settledTps, TpsTracker } from "./tps.ts";
 import { ErrorLine } from "./ui.tsx";
 import { useShineGate } from "./use-shine-gate.ts";
 
-export function useTranscriptTps(view?: ConversationViewPayload, live?: ParsedConversationLive) {
+export function useTranscriptTps(view?: ConversationViewPayload, live?: LiveState) {
   const tracker = useRef(new TpsTracker());
   const lastEntry = useRef<number>(undefined);
   const [speed, setSpeed] = useState<number>();
@@ -63,16 +69,16 @@ export function useTranscriptTps(view?: ConversationViewPayload, live?: ParsedCo
       }
     }
     lastEntry.current = latest;
-    if (!live.busy || live.retryAt !== undefined) {
+    if (live.run === undefined || live.generation?.retry !== undefined) {
       tracker.current = new TpsTracker();
       setSpeed(undefined);
     } else {
       setSpeed(
         tracker.current.observe(
           [
-            live.partialThinking,
-            live.partialText,
-            ...live.partialToolCalls.map((call) => JSON.stringify(call.arguments)),
+            partialThinkingOf(live),
+            partialTextOf(live),
+            ...partialToolCallsOf(live).map((call) => JSON.stringify(call.arguments)),
           ],
           now,
         ),
@@ -135,7 +141,7 @@ export const Thoughts = memo(function Thoughts({
 
 const LIVE_PHASE_MIN_MS = 1200;
 
-export function useStableLivePhase(live: ParsedConversationLive): LocaleKey {
+export function useStableLivePhase(live?: LiveState): LocaleKey {
   const phase = livePhaseLabel(live);
   const [shown, setShown] = useState(phase);
   const shownAt = useRef(Date.now());
@@ -151,14 +157,16 @@ export function useStableLivePhase(live: ParsedConversationLive): LocaleKey {
   return shown;
 }
 
-function livePhaseLabel(live: ParsedConversationLive): LocaleKey {
-  return live.compacting
+function livePhaseLabel(live?: LiveState): LocaleKey {
+  const compacting = (live?.compactions?.length ?? 0) > 0;
+  const partialText = partialTextOf(live);
+  return compacting
     ? "Compacting"
-    : live.activeTools.some((tool) => tool.status !== "done") || live.partialToolCalls.length
+    : (live?.tools ?? []).some((tool) => tool.status !== "done") || partialToolCallsOf(live).length
       ? "Running tools"
-      : live.partialText
+      : partialText
         ? "Generating"
-        : live.partialThinking
+        : partialThinkingOf(live)
           ? "Thinking…"
           : "Waiting for model";
 }
@@ -167,7 +175,7 @@ export const LivePhase = memo(function LivePhase({
   live,
   speed,
 }: {
-  live: ParsedConversationLive;
+  live?: LiveState;
   speed?: number;
 }) {
   const { t } = useI18n();
@@ -176,12 +184,14 @@ export const LivePhase = memo(function LivePhase({
     <p className="activity tabular-nums" role="status">
       <span className="ev-dot" aria-hidden="true" />
       {t(phase)}
-      {speed !== undefined && !live.compacting && <span>· {t("{speed} tok/s", { speed })}</span>}
+      {speed !== undefined && !live?.compactions?.length && (
+        <span>· {t("{speed} tok/s", { speed })}</span>
+      )}
     </p>
   );
 });
 
-export const TypingDots = memo(function TypingDots({ live }: { live: ParsedConversationLive }) {
+export const TypingDots = memo(function TypingDots({ live }: { live?: LiveState }) {
   const { t } = useI18n();
   const phase = useStableLivePhase(live);
   return (

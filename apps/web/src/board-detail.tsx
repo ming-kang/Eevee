@@ -33,8 +33,7 @@ import { CopyButton } from "./copy-button.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { useReadingMemory } from "./navigation.ts";
-import { useProjectSignal } from "./project-events.tsx";
-import { ticketStale } from "./project-events-core.ts";
+import { useProjectState } from "./project-events.tsx";
 import type { Annotation, Quote, QuoteAnchor } from "./quote.ts";
 import { RelativeTime } from "./relative-time.tsx";
 import { SelectionQuote } from "./selection-quote.tsx";
@@ -75,9 +74,13 @@ function useTicketDetail(projectId: ProjectId, ticketId: TicketId) {
   );
   const [refresh, setRefresh] = useState(0);
   const reload = useCallback(() => setRefresh((value) => value + 1), []);
-  useProjectSignal((signal) => {
-    if (ticketStale(signal, ticketId)) reload();
-  });
+  const summary = useProjectState()?.tickets.find((item) => item.id === ticketId);
+  const previous = useRef(summary);
+  useEffect(() => {
+    if (previous.current === summary) return;
+    previous.current = summary;
+    reload();
+  }, [summary, reload]);
   const { data: ticket, error } = useQuery(load, refresh);
   return { ticket, error, retry: reload };
 }

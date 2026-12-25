@@ -62,7 +62,7 @@ import {
 } from "./place.ts";
 import { otherProjectsAttention, type ProjectActivity } from "./project-activity.ts";
 import { cleanupProjectClientState, getProjectIcon } from "./project-client.ts";
-import { ProjectSignalsProvider, useProjectFeed } from "./project-events.tsx";
+import { ProjectStateProvider, useProjectFeed } from "./project-events.tsx";
 import { ProjectList } from "./project-list.tsx";
 import { ProjectSwitcher } from "./project-switcher.tsx";
 import { ticketsWaitingForUser } from "./question-transcript.ts";
@@ -641,7 +641,7 @@ export function Workbench({
   );
 
   return (
-    <ProjectSignalsProvider value={feed.subscribe}>
+    <ProjectStateProvider value={state}>
       <ReadingProvider value={reading}>
         <ChangesContext value={findProjectChange}>
           <RichMarkdownProvider value={richMarkdown}>
@@ -891,6 +891,6 @@ export function Workbench({
           </RichMarkdownProvider>
         </ChangesContext>
       </ReadingProvider>
-    </ProjectSignalsProvider>
+    </ProjectStateProvider>
   );
 }

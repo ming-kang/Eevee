@@ -3,7 +3,6 @@ import { test } from "node:test";
 import {
   BackgroundTaskId,
   type BackgroundTaskRecord,
-  type ProjectChange,
   type ProjectHistoryPage,
   type ProjectState,
   QuestionId,
@@ -16,20 +15,20 @@ import {
   WorkerId,
 } from "@eevee/protocol";
 import {
-  EMPTY_PROJECT_HISTORY_STATE,
+  applyFetchedQuestion,
+  applyFetchedTicket,
+  applyMissingTicket,
+  applyProjectHistoryPage,
+  applyProjectSnapshot,
+  createInFlightMap,
+  createProjectFeedModel,
   eventTime,
-  foldProjectFrame,
-  foldProjectHistoryFrame,
-  mergeFetchedQuestion,
-  mergeFetchedTicket,
-  mergeProjectHistoryPage,
+  historyCursorOf,
   RECENT_TASK_MS,
   recentTasks,
   relativeTime,
+  selectProjectState,
   stripSummary,
-  taskListStale,
-  ticketMentionsStale,
-  ticketStale,
 } from "./project-events-core.ts";
 import { resolveSource } from "./source-resolver.ts";
 import { projectA } from "./test-projects.ts";
@@ -73,178 +72,54 @@ const base: ProjectState = {
   questions: [],
 };
 
-const emptyChange = (
-  previousSeq: number,
-  seq: number,
-  partial: Partial<ProjectChange> = {},
-): ProjectChange => ({
-  previousSeq,
-  seq,
-  tickets: [],
-  removedTicketIds: [],
-  questions: [],
-  routerTasks: false,
-  ...partial,
-});
+test("live snapshots replace state directly, including reconnect snapshots", () => {
+  let model = createProjectFeedModel();
+  assert.equal(selectProjectState(model), undefined);
 
-test("folds snapshots and contiguous project changes, skips stale patches, and reports gaps", () => {
-  const snap = foldProjectFrame(undefined, { type: "snapshot", seq: 4, state: base });
-  assert.equal(snap.state, base);
-  assert.deepEqual(snap.signal, { type: "snapshot", state: base });
+  const first = { ...base, seq: 1 };
+  model = applyProjectSnapshot(model, first);
+  assert.equal(model.live, first);
+  assert.deepEqual(selectProjectState(model), first);
+  assert.equal(selectProjectState(model)?.tickets[0], baseTicket);
 
-  const updatedTicket: TicketSummary = {
-    ...baseTicket,
-    title: "New login",
-    lastWorker: { workerId: WorkerId.from(22), title: "Login", text: "No access" },
-    activeTasks: 1,
-    updatedAt: 5000,
-  };
-  const change = emptyChange(4, 7, {
-    tickets: [updatedTicket],
+  const updated: ProjectState = {
+    ...base,
+    seq: 2,
+    tickets: [{ ...baseTicket, title: "Live title", updatedAt: 99 }],
     router: { activity: "running" },
-  });
-  const step = foldProjectFrame(base, { type: "change", change });
-  assert.equal(step.gap, undefined);
-  assert.equal(step.state?.seq, 7);
-  assert.equal(step.state?.tickets[0]?.updatedAt, 5000);
-  assert.equal(step.state?.tickets[0]?.title, "New login");
-  assert.equal(step.state?.tickets[0]?.lastWorker?.text, "No access");
-  assert.equal(step.state?.router.activity, "running");
-  assert.deepEqual(step.signal, { type: "change", change });
+  };
+  model = applyProjectSnapshot(model, updated);
+  assert.equal(selectProjectState(model)?.tickets[0]?.title, "Live title");
+  assert.equal(selectProjectState(model)?.router.activity, "running");
 
-  const duplicate = foldProjectFrame(step.state, { type: "change", change });
-  assert.equal(duplicate.state, step.state);
-  assert.equal(duplicate.signal, undefined);
-  assert.equal(duplicate.gap, undefined);
-
-  const older = foldProjectFrame(step.state, {
-    type: "change",
-    change: emptyChange(1, 3, { tickets: [baseTicket] }),
-  });
-  assert.equal(older.state, step.state);
-  assert.equal(older.signal, undefined);
-  assert.equal(older.gap, undefined);
-
-  for (const invalid of [
-    emptyChange(8, 9),
-    emptyChange(5, 9),
-    emptyChange(7, 7),
-    emptyChange(7, 6),
-  ]) {
-    const resync = foldProjectFrame(step.state, { type: "change", change: invalid });
-    assert.equal(resync.state, step.state);
-    assert.equal(resync.signal, undefined);
-    assert.equal(resync.gap, true);
-  }
-
-  const beforeSnapshot = foldProjectFrame(undefined, {
-    type: "change",
-    change: emptyChange(0, 1),
-  });
-  assert.equal(beforeSnapshot.state, undefined);
-  assert.equal(beforeSnapshot.signal, undefined);
-  assert.equal(beforeSnapshot.gap, true);
-
-  const removed = foldProjectFrame(step.state, {
-    type: "change",
-    change: emptyChange(7, 8, { removedTicketIds: [TICKET] }),
-  });
-  assert.equal(removed.state?.seq, 8);
-  assert.deepEqual(removed.state?.tickets, []);
-
-  assert.deepEqual(foldProjectFrame(step.state, { type: "reset", reason: "gap" }), {
-    state: step.state,
-  });
+  const reconnected: ProjectState = { ...base, seq: 50, tickets: [] };
+  model = applyProjectSnapshot(model, reconnected);
+  assert.equal(model.live, reconnected);
+  assert.deepEqual(selectProjectState(model), reconnected);
+  assert.deepEqual(selectProjectState(model)?.tickets, []);
 });
 
-test("ticket mentions refresh on Router summary updates and snapshots only on the newest page", () => {
-  for (const signal of [
-    { type: "change", change: emptyChange(4, 5, { router: { activity: "running" } }) },
-    {
-      type: "change",
-      change: emptyChange(5, 6, { router: { activity: "idle", lastReplyAt: 6000 } }),
-    },
-    { type: "snapshot", state: base },
-  ] as const) {
-    assert.equal(ticketMentionsStale(signal), true);
-    assert.equal(ticketMentionsStale(signal, 20), false);
-  }
-});
-
-test("non-Router project changes do not invalidate ticket mentions", () => {
-  for (const change of [
-    emptyChange(4, 5, { tickets: [baseTicket] }),
-    emptyChange(4, 5, { removedTicketIds: [TICKET] }),
-    emptyChange(4, 5, { routerTasks: true }),
-  ]) {
-    assert.equal(ticketMentionsStale({ type: "change", change }), false);
-  }
-});
-
-test("task and usage invalidation follow specific ProjectChange fields", () => {
-  const snapshot = { type: "snapshot", state: base } as const;
-  const ticketUpsert = {
-    type: "change",
-    change: emptyChange(4, 5, { tickets: [{ ...baseTicket, activeTasks: 1 }] }),
-  } as const;
-  const otherTicketUpsert = {
-    type: "change",
-    change: emptyChange(4, 5, { tickets: [{ ...baseTicket, id: OTHER_TICKET }] }),
-  } as const;
-  const routerTasksChange = {
-    type: "change",
-    change: emptyChange(4, 5, { routerTasks: true }),
-  } as const;
-  const deletedTicket = {
-    type: "change",
-    change: emptyChange(4, 5, { removedTicketIds: [TICKET] }),
-  } as const;
-  const routerActivity = {
-    type: "change",
-    change: emptyChange(4, 5, { router: { activity: "running" } }),
-  } as const;
-
-  const routerOwner = { kind: "router" } as const;
-  const workerOwner = { kind: "ticket", ticketId: TICKET, workerId: WorkerId.from(11) } as const;
-
-  assert.equal(taskListStale(snapshot, routerOwner), true);
-  assert.equal(taskListStale(routerTasksChange, routerOwner), true);
-  assert.equal(taskListStale(ticketUpsert, routerOwner), false);
-  assert.equal(taskListStale(routerActivity, routerOwner), false);
-
-  assert.equal(taskListStale(snapshot, workerOwner), true);
-  assert.equal(taskListStale(ticketUpsert, workerOwner), true);
-  assert.equal(taskListStale(otherTicketUpsert, workerOwner), false);
-  assert.equal(taskListStale(routerTasksChange, workerOwner), false);
-
-  assert.equal(ticketStale(snapshot, TICKET), true);
-  assert.equal(ticketStale(ticketUpsert, TICKET), true);
-  assert.equal(ticketStale(otherTicketUpsert, TICKET), false);
-  assert.equal(ticketStale(routerTasksChange, TICKET), false);
-
+test("ticket usage refreshes when running tickets settle or vanish, not on unrelated changes", () => {
   const running = new Map<TicketId, number>();
-  assert.equal(ticketUsageStale(snapshot, running), true);
-  assert.equal(ticketUsageStale(deletedTicket, running), true);
-  assert.equal(ticketUsageStale(ticketUpsert, running), false);
-  assert.equal(ticketUsageStale(routerTasksChange, running), false);
-  assert.equal(ticketUsageStale(routerActivity, running), false);
-});
-
-test("Ticket usage is read again whenever a Ticket stops running", () => {
-  const running = new Map<TicketId, number>();
-  const change = (activity?: "running" | "idle") => ({
-    type: "change" as const,
-    change: emptyChange(4, 5, {
-      tickets: [{ ...baseTicket, ...(activity ? { activity } : {}) }],
-    }),
+  const stateWith = (activity?: "running" | "idle", extra: TicketSummary[] = []): ProjectState => ({
+    ...base,
+    tickets: [{ ...baseTicket, ...(activity ? { activity } : {}) }, ...extra],
   });
-  assert.equal(ticketUsageStale(change("running"), running), true);
-  assert.equal(ticketUsageStale(change("running"), running), false);
-  assert.equal(ticketUsageStale(change("idle"), running), true);
-  assert.equal(ticketUsageStale(change("idle"), running), false);
-  assert.equal(ticketUsageStale(change(), running), false);
-  assert.equal(ticketUsageStale(change("running"), running), false);
-  assert.equal(ticketUsageStale(change(), running), true);
+
+  assert.equal(ticketUsageStale(stateWith("running"), running), true);
+  assert.equal(ticketUsageStale(stateWith("running"), running), false);
+  assert.equal(ticketUsageStale(stateWith("idle"), running), true);
+  assert.equal(ticketUsageStale(stateWith("idle"), running), false);
+  assert.equal(ticketUsageStale(stateWith("running"), running), false);
+  assert.equal(
+    ticketUsageStale(
+      stateWith("idle", [{ ...baseTicket, id: OTHER_TICKET, activity: "running" }]),
+      running,
+    ),
+    true,
+  );
+  assert.equal(ticketUsageStale(stateWith("idle"), running), true);
+  assert.equal(ticketUsageStale(undefined, running), false);
 });
 
 test("recent task strip filters and summarizes authoritative task records", () => {
@@ -393,122 +268,100 @@ test("running task rows show the last non-empty output line", () => {
   assert.equal(lastOutputLine("x".repeat(300)).startsWith("…"), true);
 });
 
-test("project history merging never overwrites live patches, never resurrects deleted tickets, and resets on snapshot", () => {
-  const deletedId = TicketId.from(3);
-  const oldTicket: TicketSummary = {
+test("loadMore history pages and local cursors survive later live snapshots with live rows winning", () => {
+  const olderId = TicketId.from(2);
+  const older: TicketSummary = {
     ...baseTicket,
-    id: OTHER_TICKET,
-    title: "Old ticket v1",
+    id: olderId,
+    title: "Old ticket",
     closedAt: 50,
     updatedAt: 50,
   };
-  const deletedTicket: TicketSummary = {
-    ...baseTicket,
-    id: deletedId,
-    title: "Deleted ticket",
-    closedAt: 40,
-    updatedAt: 40,
-  };
-  const initialSnapshot: ProjectState = {
-    ...base,
-    seq: 10,
-    history: { tickets: 200 },
-  };
-  let model = foldProjectHistoryFrame(EMPTY_PROJECT_HISTORY_STATE, {
-    type: "snapshot",
-    seq: 10,
-    state: initialSnapshot,
-  }).current;
-  assert.deepEqual(model.state?.history, { tickets: 200 });
+  const initial: ProjectState = { ...base, seq: 1, history: { tickets: 200 } };
+  let model = applyProjectSnapshot(createProjectFeedModel(), initial);
+  assert.equal(historyCursorOf(model), initial.history);
 
-  model = foldProjectHistoryFrame(model, {
-    type: "change",
-    change: emptyChange(10, 11, {
-      tickets: [{ ...baseTicket, title: "Live updated login", updatedAt: 5 }],
-      removedTicketIds: [deletedId],
-    }),
-  }).current;
-
-  const ticketPage: ProjectHistoryPage = {
-    tickets: [
-      { ...baseTicket, title: "Stale history login", updatedAt: 1 },
-      deletedTicket,
-      oldTicket,
-    ],
-    history: { tickets: 150 },
-  };
-  model = mergeProjectHistoryPage(model, { tickets: 200 }, ticketPage);
+  const page: ProjectHistoryPage = { tickets: [older], history: { tickets: 150 } };
+  model = applyProjectHistoryPage(model, page);
+  assert.equal(historyCursorOf(model)?.tickets, 150);
   assert.deepEqual(
-    model.state?.tickets.map((ticket) => [ticket.id, ticket.title]),
+    selectProjectState(model)?.tickets.map(({ id }) => id),
+    [TICKET, olderId],
+  );
+
+  const livePageRowUpdate: ProjectState = {
+    ...base,
+    seq: 2,
+    history: { tickets: 195 },
+    tickets: [{ ...baseTicket, title: "Fresh live ticket", updatedAt: 300 }],
+  };
+  model = applyProjectSnapshot(model, livePageRowUpdate);
+  const merged = selectProjectState(model);
+  assert.deepEqual(
+    merged?.tickets.map((row) => [row.id, row.title]),
     [
-      [TICKET, "Live updated login"],
-      [OTHER_TICKET, "Old ticket v1"],
+      [TICKET, "Fresh live ticket"],
+      [olderId, "Old ticket"],
     ],
   );
-  assert.deepEqual(model.state?.history, { tickets: 150 });
+  assert.deepEqual(merged?.history, { tickets: 150 });
 
-  const { closedAt: _, ...reopenedBase } = oldTicket;
-  const reopenedTicket = { ...reopenedBase, title: "Old ticket reopened" };
-  model = foldProjectHistoryFrame(model, {
-    type: "change",
-    change: emptyChange(11, 12, {
-      tickets: [reopenedTicket],
-    }),
-  }).current;
+  model = applyProjectHistoryPage(model, { tickets: [] });
+  assert.equal(selectProjectState(model)?.history, undefined);
   assert.equal(
-    model.state?.tickets.find((ticket) => ticket.id === OTHER_TICKET)?.title,
-    "Old ticket reopened",
-  );
-
-  assert.equal(mergeProjectHistoryPage(model, { tickets: 200 }, ticketPage), model);
-  model = mergeProjectHistoryPage(model, { tickets: 150 }, { tickets: [] });
-  assert.equal(model.state?.history, undefined);
-
-  assert.equal(mergeFetchedTicket(model, deletedTicket), model);
-
-  const resyncSnapshot: ProjectState = {
-    ...base,
-    seq: 20,
-    history: { tickets: 900 },
-  };
-  const reset = foldProjectHistoryFrame(model, {
-    type: "snapshot",
-    seq: 20,
-    state: resyncSnapshot,
-  }).current;
-  assert.deepEqual(reset.state?.history, { tickets: 900 });
-  assert.equal(reset.deletedTicketIds.size, 0);
-  assert.deepEqual(
-    reset.state?.tickets.map((ticket) => ticket.id),
-    [TICKET],
+    selectProjectState(model)?.tickets.some(({ id }) => id === olderId),
+    true,
   );
 });
 
-test("a fetched older question joins the list without replacing a newer row", () => {
-  const pending: RouterQuestion = {
-    id: QuestionId.from(1),
-    status: "pending",
-    items: [{ question: "Ship it?" }],
-    createdAt: 100,
-    updatedAt: 100,
+test("window-out tickets fetched by ensureTicket merge once, dedupe concurrent loads, and 404 marks gone only for that id", async () => {
+  const outsideId = TicketId.from(9);
+  const outside: TicketSummary = { ...baseTicket, id: outsideId, title: "Outside window" };
+  let model = applyProjectSnapshot(createProjectFeedModel(), {
+    ...base,
+    history: { tickets: 100 },
+  });
+  assert.equal(model.missingTicketIds.has(outsideId), false);
+
+  const flight = createInFlightMap();
+  let requests = 0;
+  const load = () => {
+    requests++;
+    return new Promise<TicketSummary>((resolve) => setTimeout(() => resolve(outside), 5));
   };
-  const answered: RouterQuestion = {
-    ...pending,
+  const [a, b] = await Promise.all([
+    flight.run(`t:${outsideId}`, load),
+    flight.run(`t:${outsideId}`, load),
+  ]);
+  assert.equal(requests, 1);
+  assert.equal(a, outside);
+  assert.equal(b, outside);
+  model = applyFetchedTicket(model, outside);
+  assert.equal(
+    selectProjectState(model)?.tickets.find(({ id }) => id === outsideId),
+    outside,
+  );
+  assert.equal(model.missingTicketIds.has(outsideId), false);
+
+  const missingId = TicketId.from(10);
+  model = applyMissingTicket(model, missingId);
+  assert.equal(model.missingTicketIds.has(missingId), true);
+  assert.equal(model.missingTicketIds.has(outsideId), false);
+
+  const fetchedQuestion: RouterQuestion = {
+    id: QuestionId.from(1),
     status: "answered",
+    items: [{ question: "Ship it?" }],
     answers: ["Yes"],
+    createdAt: 100,
     updatedAt: 200,
   };
-  const start = foldProjectHistoryFrame(EMPTY_PROJECT_HISTORY_STATE, {
-    type: "snapshot",
-    seq: 4,
-    state: base,
-  }).current;
-  assert.deepEqual(mergeFetchedQuestion(start, pending).state?.questions, [pending]);
-  const changed = foldProjectHistoryFrame(start, {
-    type: "change",
-    change: emptyChange(4, 5, { questions: [answered] }),
-  }).current;
-  assert.equal(mergeFetchedQuestion(changed, pending), changed);
+  model = applyFetchedQuestion(model, fetchedQuestion);
+  model = applyFetchedQuestion(model, fetchedQuestion);
+  assert.deepEqual(
+    selectProjectState(model)?.questions.map(({ id }) => id),
+    [fetchedQuestion.id],
+  );
 });
 
 test("a link to a folder opens the folder, and a heading survives resolving the file", async () => {
@@ -584,18 +437,13 @@ test("fetched old tickets merge via summarizeTicket and resolveSource falls back
     createdAt: 10,
     updatedAt: 20,
   };
-  let model = foldProjectHistoryFrame(EMPTY_PROJECT_HISTORY_STATE, {
-    type: "snapshot",
-    seq: 4,
-    state: base,
-  }).current;
+  let model = applyProjectSnapshot(createProjectFeedModel(), base);
   const summary = summarizeTicket(fullOldTicket);
-  model = mergeFetchedTicket(model, summary);
+  model = applyFetchedTicket(model, summary);
   assert.equal(
-    model.state?.tickets.find((item) => item.id === OTHER_TICKET)?.title,
+    selectProjectState(model)?.tickets.find((item) => item.id === OTHER_TICKET)?.title,
     "Archived fix",
   );
-  assert.equal(mergeFetchedTicket(model, { ...summary, title: "Older" }), model);
 
   const resolved = await resolveSource(
     { kind: "ticket", ticketId: OTHER_TICKET, title: "Archived fix" },

@@ -1,4 +1,4 @@
-import { parseConversationView } from "@eevee/protocol";
+import { liveStateOf } from "@eevee/protocol";
 import { MessageSquareText } from "lucide-react";
 import { type CSSProperties, useCallback, useLayoutEffect, useRef } from "react";
 import { useEscapeLayer } from "./escape-stack.ts";
@@ -159,9 +159,10 @@ export function ChatButton({
   open: () => void;
 }) {
   const { t } = useI18n();
-  const { live } = parseConversationView(useRouterConversation().view);
+  const live = liveStateOf(useRouterConversation().view);
   const phase = useStableLivePhase(live);
-  const presence = live.busy && live.retryAt === undefined ? t(phase) : undefined;
+  const presence =
+    live?.run !== undefined && live.generation?.retry === undefined ? t(phase) : undefined;
   const waiting = pendingQuestions
     ? t("{count} pending questions", { count: pendingQuestions })
     : undefined;

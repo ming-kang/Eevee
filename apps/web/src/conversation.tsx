@@ -1,8 +1,14 @@
 import {
+  agentStateOf,
+  asConversationView,
   type BackgroundTaskId,
+  ConversationTranscript,
   type ConversationViewPayload,
+  liveStateOf,
   type ProjectId,
-  parseConversationView,
+  partialTextOf,
+  partialThinkingOf,
+  partialToolCallsOf,
   type QuestionId,
   type RouterQuestion,
   type TicketId,
@@ -22,7 +28,6 @@ import {
   useState,
 } from "react";
 import { useStream } from "./api.ts";
-import { conversationResumeFrom } from "./conversation-resume.ts";
 import { type Problem, problemText } from "./error-messages.ts";
 import { selectionText } from "./genui/selection.ts";
 import { useReadReply } from "./genui/use-read-reply.ts";
@@ -45,7 +50,7 @@ import {
 } from "./transcript.ts";
 import { LivePhase, RunFeedback, TypingDots, useTranscriptTps } from "./transcript-awareness.tsx";
 import { useTranscriptFind } from "./transcript-find.tsx";
-import { type ReadEntries, reduceWindows } from "./transcript-history.ts";
+import type { ReadEntries } from "./transcript-history.ts";
 import { Message, ReplacedRow, type RetryAction } from "./transcript-message.tsx";
 import {
   positionKey,
@@ -67,11 +72,12 @@ export function useConversation(connect: Connection, enabled = true) {
   const [failed, setFailed] = useState<Problem>();
   const pendingView = useRef<ConversationViewPayload | undefined>(undefined);
   const rafId = useRef<number | undefined>(undefined);
-  const resumeFrom = useRef<number | undefined>(undefined);
-  const lastConnect = useRef(connect);
-  if (lastConnect.current !== connect) {
-    lastConnect.current = connect;
-    resumeFrom.current = undefined;
+  const holder = useRef<{ connect: Connection; transcript: ConversationTranscript }>(undefined);
+  if (!holder.current || holder.current.connect !== connect) {
+    holder.current = {
+      connect,
+      transcript: new ConversationTranscript(async () => ({ items: [] })),
+    };
   }
 
   const cancelRaf = useCallback(() => {
@@ -88,11 +94,11 @@ export function useConversation(connect: Connection, enabled = true) {
       if (event.type === "snapshot") {
         cancelRaf();
         pendingView.current = undefined;
-        resumeFrom.current = conversationResumeFrom(event.view) ?? resumeFrom.current;
+        holder.current?.transcript.merge(asConversationView(event.view));
         setView(event.view);
         setFailed(undefined);
       } else if (event.type === "patch") {
-        resumeFrom.current = conversationResumeFrom(event.view) ?? resumeFrom.current;
+        holder.current?.transcript.merge(asConversationView(event.view));
         pendingView.current = event.view;
         if (rafId.current === undefined) {
           rafId.current = requestAnimationFrame(() => {
@@ -129,7 +135,7 @@ export function useConversation(connect: Connection, enabled = true) {
   );
 
   const streamConnect = useCallback(
-    (signal: AbortSignal) => connect(signal, resumeFrom.current),
+    (signal: AbortSignal) => connect(signal, holder.current?.transcript.resume?.from),
     [connect],
   );
   const error = useStream(streamConnect, receive, enabled);
@@ -305,11 +311,9 @@ export const Transcript = memo(function Transcript({
       ? questionIdFromKey(target.key)
       : undefined;
   const history = useTranscriptHistory(projectId, view, readEntries, hidden, target);
-  const { live, agent } = useMemo(
-    () => (view ? parseConversationView(view) : { live: undefined, agent: undefined }),
-    [view],
-  );
-  const provider = agent?.model?.provider;
+  const live = liveStateOf(view);
+  const agent = agentStateOf(view);
+  const provider = agent.model?.provider;
   const openFailureSettings = useMemo(
     () =>
       openSettings &&
@@ -319,14 +323,26 @@ export const Transcript = memo(function Transcript({
   );
   const { speed, settled } = useTranscriptTps(view, live);
   const failure =
-    live?.busy || live?.runFailure?.reason === "aborted" || live?.runFailure?.reason === "reset"
+    live?.run !== undefined ||
+    live?.runFailure?.reason === "aborted" ||
+    live?.runFailure?.reason === "reset"
       ? undefined
       : live?.runFailure;
-  const failureDetail = failure?.detail ?? live?.retryError;
-  const { windows, canLoadEarlier, request, failure: loadError, load } = history;
-  const { past, current } = useMemo(() => reduceWindows(windows), [windows]);
+  const retryAt = live?.generation?.retry?.at;
+  const busy = live?.run !== undefined;
+  const failureDetail = failure?.detail ?? live?.generation?.retry?.error;
+  const {
+    past,
+    current,
+    hasEntries,
+    latestEntryId,
+    canLoadEarlier,
+    request,
+    failure: loadError,
+    load,
+  } = history;
   const retryKey = useMemo(
-    () => (retryTurn && live ? latestRouterRetryKey(current, live) : undefined),
+    () => (retryTurn ? latestRouterRetryKey(current, live) : undefined),
     [retryTurn, current, live],
   );
   const chat = mode === "chat";
@@ -397,7 +413,7 @@ export const Transcript = memo(function Transcript({
     hidden,
     chat,
     items: view ? visibleItems : undefined,
-    latestId: view?.entries.at(-1)?.id,
+    latestId: latestEntryId,
     projectId,
     focus: found,
     storageKey,
@@ -592,12 +608,12 @@ export const Transcript = memo(function Transcript({
     chat &&
     !background &&
     Boolean(
-      live?.busy &&
-        live.retryAt === undefined &&
-        !live.partialText &&
-        !live.partialThinking &&
-        !live.activeTools.length &&
-        !live.partialToolCalls.length,
+      busy &&
+        retryAt === undefined &&
+        !partialTextOf(live) &&
+        !partialThinkingOf(live) &&
+        !live?.tools?.length &&
+        !partialToolCallsOf(live).length,
     );
   return (
     <div className="transcript-frame" data-mode={mode} ref={frame}>
@@ -665,10 +681,10 @@ export const Transcript = memo(function Transcript({
               onClick={showEarlier}
             />
           )}
-          {!windows.length &&
+          {!hasEntries &&
             !prefix.length &&
             !tail.length &&
-            !live?.busy &&
+            !busy &&
             (view && empty !== undefined && typeof empty !== "string" ? (
               empty
             ) : view ? (
@@ -681,19 +697,17 @@ export const Transcript = memo(function Transcript({
               </div>
             ))}
           <TranscriptRows prefix={prefix} tail={tail} unreadKey={unreadKey} renderRow={renderRow} />
-          {showTypingDots && live ? (
+          {showTypingDots ? (
             <TypingDots live={live} />
           ) : (
-            !chat &&
-            live?.busy &&
-            live.retryAt === undefined && <LivePhase live={live} speed={speed} />
+            !chat && busy && retryAt === undefined && <LivePhase live={live} speed={speed} />
           )}
-          {(failure || live?.retryAt !== undefined || retry) && (
+          {(failure || retryAt !== undefined || retry) && (
             <RunFeedback
               reason={failure?.reason}
               detail={failureDetail}
-              retryAt={live?.retryAt}
-              attempt={live?.attempt}
+              retryAt={retryAt}
+              attempt={live?.generation?.attempt}
               retry={retry}
               openSettings={openFailureSettings}
             />
@@ -704,7 +718,7 @@ export const Transcript = memo(function Transcript({
         <button
           className="icon jump-latest"
           type="button"
-          data-busy={live?.busy || undefined}
+          data-busy={busy || undefined}
           aria-label={
             unreadCount > 0
               ? `${t("Jump to latest")} (${t("{count} unread", { count: unreadCount })})`

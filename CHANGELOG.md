@@ -5,7 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
-- **Breaking:** Live updates use WebSocket instead of Server-Sent Events, so Eevee keeps loading with many tabs open. Each message is `{event, data}`, or `{status, error}` when the stream cannot open.
+- **Breaking:** Project event streams now send full `ProjectState` snapshots with the `snapshot` event (`{ state }`) and a `removed` event before closing when a project is deleted, instead of `change` patches with `seq`/`previousSeq`. `ProjectChange` and `applyProjectChange` are removed from `@eevee/protocol`.
 - **Breaking:** Project event streams now start with a snapshot and send one `change` per visible commit. Reconnect for a fresh snapshot instead of replaying with `after`.
 - **Breaking:** Use `/api` without protocol-version negotiation; `/api/v2` is not retained. Start with a new `EEVEE_HOME` and fresh browser site data. If an initialized project loses its session database, the Engine reports the problem instead of starting over at `t-1`.
 - Projects now open on demand, recover selectively on startup, and release idle runtimes automatically.
@@ -150,6 +150,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- Older conversation history pages and gaps between loaded ranges are paged through Pi's native transcript paging instead of failing when an entry is hidden.
+- Tool diagnostic messages render as separate severity badges instead of leaving `[warn]` text in tool output. Tool durations use native measured durations, completed tool calls read their committed result, and nested Code Mode steps show full arguments while running and final call details when settled. Context token usage estimation uses Pi's native estimator.
+- Git status and diff processes stop promptly when the browser disconnects. Committed file previews read raw bytes without corrupting binary files through text decoding.
+- Rolling back project settings changes no longer emits change notifications for reverted writes, and stored settings reads do not reuse a cache entry validated against a different schema.
 - MCP server `protocol` and `oauth` settings and per-request `timeout` are now saved and applied instead of being rejected by validation or silently ignored. `oauth.clientSecret` is redacted in API responses and kept when saving an untouched form.
 - Large, oversized or non-PNG/JPEG image attachments (such as BMP) are decoded, resized and converted to fit the model's image limits before sending. Tool-produced images from MCP servers and Code Mode are also fitted before entering the conversation, and images that cannot be prepared are explained in text instead of breaking later requests.
 - Model-level `headers` settings are applied to model requests through `Model.headers`, and custom model `compat` fields are validated instead of accepting invalid types or values silently.

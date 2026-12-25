@@ -1,15 +1,18 @@
 import {
+  agentStateOf,
   type BackgroundTaskId,
   type InputMode,
+  inboxStateOf,
   isClosedTicket,
+  liveStateOf,
   type ProjectSummary,
-  parseConversationView,
   plainText,
   type QuestionId,
   type QueuedConversationInput,
   type RestoreRouterInputsResponse,
   type RouterQuestion,
   replaceableMessage,
+  selectQueuedInputs,
   type TicketSummary as Ticket,
 } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
@@ -255,11 +258,15 @@ export const Router = memo(function Router({
   const textarea = useRef<HTMLTextAreaElement>(null);
   const latestRef = useRef<() => void>(null);
   const showLatest = useCallback(() => latestRef.current?.(), []);
-  const parsed = parseConversationView(view);
-  const queued = useMemo(() => pendingUserInputs(parsed.queuedInputs), [parsed.queuedInputs]);
-  const stablePhase = useStableLivePhase(parsed.live);
-  const presence =
-    parsed.live.busy && parsed.live.retryAt === undefined ? t(stablePhase) : undefined;
+  const live = liveStateOf(view);
+  const agent = agentStateOf(view);
+  const inbox = inboxStateOf(view);
+  const queuedInputs = useMemo(() => selectQueuedInputs(inbox), [inbox]);
+  const queued = useMemo(() => pendingUserInputs(queuedInputs), [queuedInputs]);
+  const stablePhase = useStableLivePhase(live);
+  const liveBusy = live?.run !== undefined;
+  const compacting = (live?.compactions?.length ?? 0) > 0;
+  const presence = liveBusy && live?.generation?.retry === undefined ? t(stablePhase) : undefined;
   const restore = useCallback(
     (request: () => Promise<RestoreRouterInputsResponse>) => {
       const store = getDraftStore(draftKey);
@@ -311,7 +318,6 @@ export const Router = memo(function Router({
     () => restore(() => api.stopRouter(projectId)),
     [restore, projectId],
   );
-  const liveBusy = parsed.live.busy;
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (hidden || !enabled || !isStopShortcut(event) || document.querySelector("dialog[open]")) {
@@ -327,15 +333,15 @@ export const Router = memo(function Router({
   }, [hidden, enabled, running, liveBusy, stopRouter]);
   const retryAction = useMemo(
     () => ({
-      busy: busy || running || parsed.live.busy,
+      busy: busy || running || liveBusy,
       run: () => {
-        if (busy || running || parsed.live.busy) return;
+        if (busy || running || liveBusy) return;
         void run(async () => {
           await api.retryRouter(projectId);
         });
       },
     }),
-    [busy, running, parsed.live.busy, run, projectId],
+    [busy, running, liveBusy, run, projectId],
   );
   const continueTurn = useCallback(
     () =>
@@ -349,10 +355,10 @@ export const Router = memo(function Router({
   );
   const replaceable = useMemo(
     () =>
-      enabled && !running && !liveBusy && !parsed.live.compacting && !queued.length
+      enabled && !running && !liveBusy && !compacting && !queued.length
         ? replaceableMessage(view?.entries ?? [])
         : undefined,
-    [enabled, running, liveBusy, parsed.live.compacting, queued.length, view?.entries],
+    [enabled, running, liveBusy, compacting, queued.length, view?.entries],
   );
   const editMessage = useCallback(
     (entryId: number) => {
@@ -482,7 +488,7 @@ export const Router = memo(function Router({
             ))}
           </nav>
         )}
-        <TurnAnnouncement busy={liveBusy} failed={!!parsed.live.runFailure} />
+        <TurnAnnouncement busy={liveBusy} failed={!!live?.runFailure} />
         <NotificationOffer working={tickets.some(({ activity }) => activity === "running")} />
         <RouterTaskStrip key={projectId} projectId={projectId} focus={taskFocus} />
         <RouterComposer
@@ -494,10 +500,10 @@ export const Router = memo(function Router({
           resend={resendQueued}
           hidden={hidden}
           textarea={textarea}
-          agent={parsed.agent}
+          agent={agent}
           entries={view?.entries}
           liveBusy={liveBusy}
-          compacting={parsed.live.compacting}
+          compacting={compacting}
           stopping={busy}
           readiness={readiness}
           openModels={openModels}

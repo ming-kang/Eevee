@@ -3,8 +3,10 @@ import {
   extractContentText,
   type FileExchange,
   formatEeveeRef,
-  parseConversationView,
+  inboxStateOf,
+  liveStateOf,
   repliedEntry,
+  selectQueuedInputs,
 } from "@eevee/protocol";
 import { pendingUserInputs } from "./composer-queue.ts";
 import { resolveFileFocus } from "./document-quote.ts";
@@ -33,10 +35,11 @@ export function mergeExchanges(
   recorded: readonly FileExchange[],
   view: ConversationViewPayload | undefined,
 ): Exchange[] {
-  const { live, queuedInputs } = parseConversationView(view);
+  const busy = liveStateOf(view)?.run !== undefined;
+  const queuedInputs = selectQueuedInputs(inboxStateOf(view));
   const seen = retriedEntries(view ? [view] : []);
   const entries = view?.entries ?? [];
-  const latest = live.busy
+  const latest = busy
     ? entries.findLast(({ kind }) => kind === "pi.user" || kind === "eevee.notice")
     : undefined;
   const exchanges: Exchange[] = [];

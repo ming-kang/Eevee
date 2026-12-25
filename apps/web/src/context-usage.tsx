@@ -1,16 +1,21 @@
-import type { ConversationViewPayload, ModelInfo, ParsedConversationAgent } from "@eevee/protocol";
+import {
+  type AgentState,
+  type ConversationViewPayload,
+  contextTokensOfMessages,
+  type Message,
+  type ModelInfo,
+} from "@eevee/protocol";
 import { memo, useId, useMemo } from "react";
 import { contextMeterState } from "./context-meter.ts";
 import { useI18n } from "./i18n.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import { formatTokens } from "./ticket-usage-core.ts";
-import { asRecord } from "./transcript-tools.ts";
 
 type ContextUsageProps = {
   model?: ModelInfo;
   entries?: ConversationViewPayload["entries"];
   compacting: boolean;
-  compactionPolicy?: ParsedConversationAgent["compaction"];
+  compactionPolicy?: AgentState["compaction"];
 };
 
 export const ContextUsageMeter = memo(function ContextUsageMeter({
@@ -22,27 +27,10 @@ export const ContextUsageMeter = memo(function ContextUsageMeter({
   const { t } = useI18n();
   const { provider, id: modelId, contextWindow } = model ?? {};
   const used = useMemo(() => {
-    if (!entries || !provider || !modelId) return undefined;
-    for (let i = entries.length - 1; i >= 0; i--) {
-      if (entries[i]?.kind === "pi.compaction") return undefined;
-      const models = entries[i]?.model;
-      if (!models) continue;
-      for (let j = models.length - 1; j >= 0; j--) {
-        const message = models[j];
-        if (
-          message &&
-          message.role === "assistant" &&
-          message.stopReason !== "error" &&
-          message.stopReason !== "aborted" &&
-          asRecord(message).provider === provider &&
-          asRecord(message).model === modelId
-        ) {
-          return message.usage?.totalTokens;
-        }
-      }
-    }
-    return undefined;
-  }, [entries, provider, modelId]);
+    if (!entries) return undefined;
+    const messages = entries.flatMap((entry) => entry.model ?? []);
+    return messages.length ? contextTokensOfMessages(messages as unknown as Message[]) : undefined;
+  }, [entries]);
   if (!provider || !modelId || !contextWindow)
     return compacting ? (
       <span className="context-meter" data-warm="true">

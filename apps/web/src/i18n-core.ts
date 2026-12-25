@@ -3,6 +3,9 @@ export type Locale = "zh-CN" | "en";
 export const LOCALE_STORAGE_KEY = "eevee:locale";
 
 export const zhCN = {
+  "Tool note": "提示",
+  "Tool warning": "警告",
+  "Tool error": "错误",
   Router: "Router",
   "Ask Router": "问 Router",
   "Ask Router about this file": "就此文件问 Router",

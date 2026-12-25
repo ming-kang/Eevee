@@ -1,4 +1,9 @@
-import { guidePath, type ParsedConversationLive } from "@eevee/protocol";
+import {
+  type CodemodeToolDetails,
+  cleanOutputText,
+  guidePath,
+  type NestedToolSlot,
+} from "@eevee/protocol";
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import type { ToolStep } from "./transcript.ts";
 
@@ -8,63 +13,45 @@ export function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences contain control characters.
-const ansi = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-_])/g;
-export const cleanOutput = (text: string) =>
-  text
-    .replace(ansi, "")
-    .replace(/\r\n?/g, "\n")
-    .replace(/^<\/?harness>(?:\n|$)/gm, "")
-    .trimEnd();
+export const cleanOutput = cleanOutputText;
 
-export function nestedSteps(
-  parent: string,
-  details: unknown,
-  live: ParsedConversationLive["nestedTools"] | undefined,
+function liveNestedSteps(
+  parentCallId: string,
+  slots: readonly NestedToolSlot[] | undefined,
 ): ToolStep[] {
-  const record = asRecord(details);
-  const children = new Map<string, ToolStep>();
-  for (const raw of Array.isArray(record.calls) ? record.calls : []) {
-    const { id, name, args, status, error, subject } = asRecord(raw);
-    if (typeof id !== "number" || typeof name !== "string") continue;
-    const callId = `${parent}/c${id}`;
-    let parsed: unknown;
-    if (typeof args === "string" && args !== "") {
-      try {
-        parsed = JSON.parse(args);
-      } catch {
-        parsed = undefined;
-      }
-    }
-    const parameters = asRecord(parsed);
-    const { path } = asRecord(subject);
-    if (
-      typeof path === "string" &&
-      path &&
-      (name === "read" || name === "edit" || name === "write")
-    ) {
-      parameters.path = path;
-    }
-    children.set(callId, {
-      key: callId,
-      name,
-      args: parameters,
-      status: status === "ok" ? "done" : status === "running" ? "running" : "failed",
-      output: typeof error === "string" ? cleanOutput(error) : "",
-    });
-  }
-  for (const slot of live ?? []) {
-    if (slot.parentCallId !== parent) continue;
-    children.set(slot.callId, {
+  return (slots ?? [])
+    .filter((slot) => slot.parentCallId === parentCallId)
+    .map((slot) => ({
       key: slot.callId,
       name: slot.name,
-      args: slot.arguments ?? children.get(slot.callId)?.args,
+      args: slot.arguments,
       status: slot.summary?.isError ? "failed" : slot.status,
       output: cleanOutput(slot.output || slot.summary?.error || ""),
-      details: slot.details,
-    });
-  }
-  return [...children.values()];
+      ...(slot.details !== undefined ? { details: slot.details } : {}),
+      ...(slot.diagnostics?.length ? { diagnostics: slot.diagnostics } : {}),
+      ...(slot.summary?.durationMs !== undefined ? { durationMs: slot.summary.durationMs } : {}),
+    }));
+}
+
+function settledNestedSteps(details: unknown): ToolStep[] {
+  const calls = (details as CodemodeToolDetails).calls;
+  return calls.map((call) => ({
+    key: `c${call.id}`,
+    name: call.name,
+    ...(call.subject !== undefined ? { args: call.subject } : {}),
+    status: call.status === "ok" ? "done" : call.status === "running" ? "running" : "failed",
+    output: typeof call.error === "string" ? cleanOutput(call.error) : "",
+    ...(call.durationMs !== undefined ? { durationMs: call.durationMs } : {}),
+  }));
+}
+
+export function nestedSteps(
+  parentCallId: string,
+  details: unknown,
+  slots: readonly NestedToolSlot[] | undefined,
+): ToolStep[] {
+  if (Array.isArray(asRecord(details).calls)) return settledNestedSteps(details);
+  return liveNestedSteps(parentCallId, slots);
 }
 
 function argumentValue(value: unknown): string {

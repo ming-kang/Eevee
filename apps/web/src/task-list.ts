@@ -1,9 +1,8 @@
 import type { BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
 import type { TaskOwner } from "@eevee/protocol/client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, useQuery } from "./api.ts";
-import { useProjectSignal } from "./project-events.tsx";
-import { taskListStale } from "./project-events-core.ts";
+import { useProjectState } from "./project-events.tsx";
 import { replaceTaskList, updateTaskList } from "./worker-tasks-core.ts";
 
 export function useTaskList({
@@ -25,10 +24,13 @@ export function useTaskList({
   );
   const fetchOwner = enabled && providedTasks === undefined;
   const { data, error } = useQuery(load, refresh, fetchOwner);
-  useProjectSignal((signal) => {
-    if (!fetchOwner || !taskListStale(signal, owner)) return;
-    setRefresh((value) => value + 1);
-  });
+  const projectState = useProjectState();
+  const previousState = useRef(projectState);
+  useEffect(() => {
+    if (previousState.current === projectState) return;
+    previousState.current = projectState;
+    if (fetchOwner) setRefresh((value) => value + 1);
+  }, [projectState, fetchOwner]);
   useEffect(() => {
     if (providedTasks) setTasks((current) => replaceTaskList(current, providedTasks));
     else if (data) setTasks((current) => replaceTaskList(current, data.tasks));

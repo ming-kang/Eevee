@@ -162,11 +162,8 @@ test("recovery, the live tail and settled history use one question key", () => {
   const records = index(question);
   const settled = reduceSettledTranscript([ask]);
   const live = splitLiveTranscript(settled, {
-    busy: true,
-    partialText: "",
-    activeTools: [],
-    partialToolCalls: [],
-  });
+    run: { taskId: 1, inputs: [], turns: 0 },
+  } as unknown as import("@eevee/protocol").LiveState);
   const fallback = missingQuestion(records, new Set(), question.id);
   assert.ok(fallback);
   const prefix = questionRows(live.prefix, records);
@@ -184,19 +181,31 @@ test("recovery, the live tail and settled history use one question key", () => {
 
 test("a final ask leaves ongoing thinking visible after the question", () => {
   const live = {
-    busy: true,
-    partialText: "",
-    partialThinking: "Keep going",
-    partialToolCalls: [],
-    activeTools: [],
-  };
+    run: { taskId: 1, inputs: [], turns: 0 },
+    generation: {
+      attempt: 1,
+      message: {
+        role: "assistant",
+        content: [{ type: "thinking", thinking: "Keep going" }],
+      },
+    },
+  } as unknown as import("@eevee/protocol").LiveState;
   const { rows } = questionRows(reduceTranscript([ask], live), index(question));
   assert.deepEqual(
     rows.map((row) => row.kind),
     ["assistant", "question", "assistant"],
   );
   assert.deepEqual(rows.at(-1), reduceTranscript([], live).at(-1));
-  const following = { ...live, partialToolCalls: [call("next", "read")] };
+  const following = {
+    ...live,
+    generation: {
+      ...live.generation,
+      message: {
+        role: "assistant",
+        content: [{ type: "thinking", thinking: "Keep going" }, call("next", "read")],
+      },
+    },
+  } as unknown as import("@eevee/protocol").LiveState;
   const { rows: continued } = questionRows(reduceTranscript([ask], following), index(question));
   assert.deepEqual(
     continued.map((row) => row.kind),
@@ -204,7 +213,7 @@ test("a final ask leaves ongoing thinking visible after the question", () => {
   );
   const work = continued.at(-1);
   assert.ok(work?.kind === "worked");
-  assert.equal(work.liveThinking, live.partialThinking);
+  assert.equal(work.liveThinking, "Keep going");
 });
 
 test("search and quotes address the rendered question row, not the removed notice", () => {

@@ -10,7 +10,6 @@ import {
   ticketSearchText,
 } from "@eevee/protocol";
 import type { Problem } from "./error-messages.ts";
-import type { ProjectFeedSignal } from "./project-events-core.ts";
 
 export type TicketSearchResult = SearchTicketsResponse & {
   readonly query: string;
@@ -70,17 +69,6 @@ export function visibleSearch(
   query: string,
 ): TicketSearchResult | undefined {
   return result && query.startsWith(result.query) ? result : undefined;
-}
-
-export function forgetDeletedMatches(
-  result: TicketSearchResult | undefined,
-  signal: ProjectFeedSignal,
-): TicketSearchResult | undefined {
-  if (!result || signal.type !== "change") return result;
-  const removed = new Set(signal.change.removedTicketIds);
-  return result.tickets.some(({ id }) => removed.has(id))
-    ? { ...result, tickets: result.tickets.filter(({ id }) => !removed.has(id)) }
-    : result;
 }
 
 export function appendMatches<T>(

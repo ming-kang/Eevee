@@ -1,16 +1,20 @@
 import type { ProjectId, TicketId, TicketUsage } from "@eevee/protocol";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
-import { useProjectSignal } from "./project-events.tsx";
+import { useProjectState } from "./project-events.tsx";
 import { ticketUsageLabel, ticketUsageStale } from "./ticket-usage-core.ts";
 
 export function useTicketUsage(projectId: ProjectId): Readonly<Record<string, TicketUsage>> {
   const [revision, setRevision] = useState(0);
   const running = useRef(new Map<TicketId, number>());
-  useProjectSignal((signal) => {
-    if (ticketUsageStale(signal, running.current)) setRevision((value) => value + 1);
-  });
+  const state = useProjectState();
+  const previous = useRef(state);
+  useEffect(() => {
+    if (previous.current === state) return;
+    previous.current = state;
+    if (ticketUsageStale(state, running.current)) setRevision((value) => value + 1);
+  }, [state]);
   const load = useCallback(
     (signal: AbortSignal) => api.getProjectTicketUsage(projectId, signal),
     [projectId],

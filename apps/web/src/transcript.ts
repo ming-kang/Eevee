@@ -6,8 +6,9 @@ import {
   extractContentToolCalls,
   GENUI_CHECK_ENTRY_KIND,
   isFramingEntry,
+  type LiveState,
+  messageTotalTokens,
   type NoticeData,
-  type ParsedConversationLive,
   parseNoticeData,
   parseTaskNotification,
   QuestionId,
@@ -18,6 +19,10 @@ import {
   TASK_NOTIFICATION_ENTRY_KIND,
   type TaskNotification,
   type TicketId,
+  type ToolDiagnostic,
+  type ToolSlot,
+  toolResultDiagnostics,
+  toolResultOutputText,
   type WorkerId,
 } from "@eevee/protocol";
 import { parseUserReferences, type UserReference } from "./message-references.ts";
@@ -47,6 +52,7 @@ export type ToolStep = {
     | "unpaired";
   at?: number;
   durationMs?: number;
+  diagnostics?: readonly ToolDiagnostic[];
 };
 
 export type ThoughtStep = {
@@ -146,13 +152,13 @@ export type TranscriptItem =
   | QuestionRow
   | HistoryGap
   | ReplacedTurn;
-type Live = Pick<
-  ParsedConversationLive,
-  "busy" | "partialText" | "partialToolCalls" | "activeTools"
-> &
-  Partial<Pick<ParsedConversationLive, "partialThinking" | "nestedTools">>;
+type ResultMatch = {
+  entry: EntryRecordPayload;
+  message: EntryModelMessagePayload;
+};
 
 type FlatMessage = {
+  entry: EntryRecordPayload;
   markEntryId?: number;
   message: EntryModelMessagePayload;
   key: string;
@@ -167,7 +173,8 @@ type FlatMessage = {
 const isResultRole = (role: string) => role === "toolResult";
 
 type LoopState = {
-  results: Map<string, EntryModelMessagePayload>;
+  results: Map<string, ResultMatch>;
+  resultEntriesById: Map<number, ResultMatch>;
   pairedResults: Set<string>;
   prefixUsed?: ReadonlySet<string>;
   turnStartedAt?: number;
@@ -191,9 +198,15 @@ export function streamingThought(thinking: string, thinkingActive: boolean): Pro
   };
 }
 
-function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState, live?: Live) {
-  const active = live?.activeTools.length
-    ? new Map(live.activeTools.map((slot) => [slot.callId, slot]))
+function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState, live?: LiveState) {
+  const tools = live?.tools ?? [];
+  const nestedTools = live?.nestedTools ?? [];
+  const generationContent = live?.generation?.message?.content;
+  const partialText = extractContentText(generationContent);
+  const partialThinkingText = extractContentThinking(generationContent);
+  const partialToolCalls = extractContentToolCalls(generationContent);
+  const active = tools.length
+    ? new Map(tools.map((slot: ToolSlot) => [slot.callId, slot]))
     : undefined;
   const items: TranscriptItem[] = [];
   let group: Worked | undefined;
@@ -254,9 +267,18 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
     { at, entryKey, preparing }: { at?: number; entryKey?: string; preparing?: boolean } = {},
   ) {
     if (used.has(id) || state.prefixUsed?.has(id)) return;
-    const result = state.results.get(id);
     const slot = active?.get(id);
+    const found =
+      (slot?.entry === undefined ? undefined : state.resultEntriesById.get(Number(slot.entry))) ??
+      state.results.get(id);
+    const result = found?.message;
     const images = messageImages(result?.content);
+    const diagnostics = found ? toolResultDiagnostics(found.entry) : slot?.diagnostics;
+    const durationMs =
+      result?.durationMs ??
+      (result && at !== undefined && result.timestamp !== undefined && result.timestamp >= at
+        ? result.timestamp - at
+        : undefined);
     appendStep(
       {
         key: id,
@@ -268,19 +290,20 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
             ? "failed"
             : "done"
           : (slot?.status ?? (preparing ? "preparing" : "unpaired")),
-        output: cleanOutput(result ? extractContentText(result.content) : (slot?.output ?? "")),
+        output: found
+          ? toolResultOutputText(found.entry, found.message)
+          : cleanOutput(slot?.output ?? ""),
         ...(images.length && { images }),
-        details: result?.details ?? slot?.details,
+        details: result ? result.details : slot?.details,
+        ...(diagnostics?.length ? { diagnostics } : {}),
         ...(name === "codemode"
           ? {
               runsCode: typeof args?.code === "string",
-              children: nestedSteps(id, result?.details, live?.nestedTools),
+              children: nestedSteps(id, result?.details, nestedTools),
             }
           : {}),
         at: result?.timestamp ?? at,
-        ...(result && at !== undefined && result.timestamp !== undefined && result.timestamp >= at
-          ? { durationMs: result.timestamp - at }
-          : {}),
+        ...(durationMs !== undefined ? { durationMs } : {}),
       },
       at,
       id,
@@ -491,7 +514,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
           message.errorMessage || message.stopReason === "aborted"
             ? undefined
             : settledTps(message.usage?.output, message.durationMs);
-        const tokens = usageTokens(message.usage);
+        const tokens = messageTotalTokens(message.usage);
         items.push({
           kind: "assistant",
           key,
@@ -524,21 +547,24 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
       if (
         !message.toolCallId ||
         (!state.pairedResults.has(message.toolCallId) &&
-          !live?.partialToolCalls.some((call) => call.id === message.toolCallId))
+          !partialToolCalls.some((call) => call.id === message.toolCallId))
       ) {
         const images = messageImages(message.content);
+        const diagnostics = toolResultDiagnostics(entry.entry);
         appendStep(
           {
             key: message.toolCallId ?? key,
             entryKey: key,
             name: message.toolName ?? "Tool",
-            output: cleanOutput(text),
+            output: toolResultOutputText(entry.entry, message),
             ...(images.length ? { images } : {}),
             details: message.details,
+            ...(diagnostics.length ? { diagnostics } : {}),
+            ...(message.durationMs !== undefined ? { durationMs: message.durationMs } : {}),
             ...(message.toolName === "codemode" && message.toolCallId
               ? {
                   runsCode: Array.isArray(asRecord(message.details).calls),
-                  children: nestedSteps(message.toolCallId, message.details, live?.nestedTools),
+                  children: nestedSteps(message.toolCallId, message.details, nestedTools),
                 }
               : {}),
             status: message.isError ? "failed" : "done",
@@ -556,13 +582,13 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
 
   const capturedOpenGroup = openGroup;
 
-  const partialThinking = live?.partialThinking?.trim() ? live.partialThinking : undefined;
-  if (live?.partialText.trim()) {
+  const partialThinking = partialThinkingText.trim() ? partialThinkingText : undefined;
+  if (partialText.trim()) {
     finishGroup(true);
     items.push({
       kind: "assistant",
       key: "streaming",
-      text: live.partialText,
+      text: partialText,
       streaming: true,
       ...(partialThinking ? { thinking: partialThinking } : {}),
     });
@@ -572,16 +598,16 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
       items.push(
         streamingThought(
           partialThinking,
-          live.busy && !live.partialToolCalls.length && !live.activeTools.length,
+          live.run !== undefined && !partialToolCalls.length && !tools.length,
         ),
       );
   }
-  for (const call of live?.partialToolCalls ?? [])
+  for (const call of partialToolCalls)
     addCall(call.id, call.name, call.arguments, { preparing: true });
-  for (const slot of live?.activeTools ?? []) addCall(slot.callId, slot.name);
+  for (const slot of tools) addCall(slot.callId, slot.name);
   finishGroup(
     false,
-    Boolean(live?.busy || live?.activeTools.some((slot) => slot.status !== "done")),
+    Boolean(live?.run !== undefined || tools.some((slot) => slot.status !== "done")),
   );
 
   return {
@@ -593,12 +619,13 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
   };
 }
 
-type SettledTranscript = {
+export type SettledTranscript = {
   messages: readonly FlatMessage[];
   finalItems: readonly TranscriptItem[];
   prefixItems: readonly TranscriptItem[];
   tailMessages: readonly FlatMessage[];
-  results: Map<string, EntryModelMessagePayload>;
+  results: Map<string, ResultMatch>;
+  resultEntriesById: Map<number, ResultMatch>;
   pairedResults: Set<string>;
   prefixUsed: ReadonlySet<string>;
   tailTurnStartedAt?: number;
@@ -610,10 +637,10 @@ type SettledTranscript = {
 
 export function latestRouterRetryKey(
   settled: SettledTranscript,
-  live: Pick<ParsedConversationLive, "busy" | "runFailure">,
+  live?: LiveState,
 ): string | undefined {
-  if (live.busy) return undefined;
-  const failure = live.runFailure?.reason;
+  if (live?.run) return undefined;
+  const failure = live?.runFailure?.reason;
   if (failure && failure !== "aborted" && failure !== "nothing_to_answer" && failure !== "reset")
     return undefined;
 
@@ -657,7 +684,8 @@ export function reduceSettledTranscript(
   retried = retriedEntries([{ entries }]),
 ): SettledTranscript {
   const messages: FlatMessage[] = [];
-  const results = new Map<string, FlatMessage["message"]>();
+  const results = new Map<string, ResultMatch>();
+  const resultEntriesById = new Map<number, ResultMatch>();
   const pairedResults = new Set<string>();
   let replaced: EntryRecordPayload[] | undefined;
 
@@ -668,6 +696,7 @@ export function reduceSettledTranscript(
       replaced = retried.has(entry.id) ? [] : undefined;
       if (replaced)
         messages.push({
+          entry,
           message: { role: "" },
           key: `${entry.id}:0`,
           kind: entry.kind,
@@ -689,6 +718,7 @@ export function reduceSettledTranscript(
       const message = list[index];
       if (!message) continue;
       messages.push({
+        entry,
         message,
         key: `${entry.id}:${index}`,
         markEntryId:
@@ -711,7 +741,9 @@ export function reduceSettledTranscript(
       });
       if (!notice) {
         if (isResultRole(message.role) && message.toolCallId) {
-          results.set(message.toolCallId, message);
+          const match = { entry, message };
+          results.set(message.toolCallId, match);
+          resultEntriesById.set(entry.id, match);
         } else if (message.role === "assistant") {
           for (const call of extractContentToolCalls(message.content)) {
             pairedResults.add(call.id);
@@ -722,7 +754,7 @@ export function reduceSettledTranscript(
   }
 
   const { items, capturedOpenGroup, used, endTurnStartedAt, endLastActivityAt } =
-    reduceMessagesSlice(messages, { results, pairedResults });
+    reduceMessagesSlice(messages, { results, resultEntriesById, pairedResults });
   if (capturedOpenGroup) {
     for (const id of capturedOpenGroup.addedIds) used.delete(id);
   }
@@ -760,6 +792,7 @@ export function reduceSettledTranscript(
     prefixItems,
     tailMessages,
     results,
+    resultEntriesById,
     pairedResults,
     prefixUsed: used,
     tailTurnStartedAt: capturedOpenGroup ? capturedOpenGroup.turnStartedAt : endTurnStartedAt,
@@ -774,33 +807,39 @@ const NO_TAIL: readonly TranscriptItem[] = [];
 
 export function splitLiveTranscript(
   settled: SettledTranscript,
-  live?: Live,
+  live?: LiveState,
 ): { prefix: readonly TranscriptItem[]; tail: readonly TranscriptItem[] } {
+  const tools = live?.tools ?? [];
+  const nestedTools = live?.nestedTools ?? [];
+  const generationContent = live?.generation?.message?.content;
+  const partialText = extractContentText(generationContent);
+  const partialThinking = extractContentThinking(generationContent);
+  const partialToolCalls = extractContentToolCalls(generationContent);
   if (
     !live ||
-    (!live.busy &&
-      !live.partialText &&
-      !live.partialThinking &&
-      !live.partialToolCalls.length &&
-      !live.activeTools.length &&
-      !live.nestedTools?.length)
+    (live.run === undefined &&
+      !partialText &&
+      !partialThinking &&
+      !partialToolCalls.length &&
+      !tools.length &&
+      !nestedTools.length)
   ) {
     return { prefix: settled.finalItems, tail: NO_TAIL };
   }
 
   const touchesPrefix =
     (settled.prefixUnpairedCallIds.size > 0 &&
-      live.activeTools.some((slot) => settled.prefixUnpairedCallIds.has(slot.callId))) ||
+      tools.some((slot) => settled.prefixUnpairedCallIds.has(slot.callId))) ||
     (settled.prefixCodemodeIds.size > 0 &&
-      (live.nestedTools?.some((slot) => settled.prefixCodemodeIds.has(slot.parentCallId)) ??
-        false)) ||
+      nestedTools.some((slot) => settled.prefixCodemodeIds.has(slot.parentCallId))) ||
     (settled.prefixUnpairedResultIds.size > 0 &&
-      live.partialToolCalls.some((call) => settled.prefixUnpairedResultIds.has(call.id)));
+      partialToolCalls.some((call) => settled.prefixUnpairedResultIds.has(call.id)));
 
   const { items } = reduceMessagesSlice(
     touchesPrefix ? settled.messages : settled.tailMessages,
     {
       results: settled.results,
+      resultEntriesById: settled.resultEntriesById,
       pairedResults: settled.pairedResults,
       ...(!touchesPrefix && {
         prefixUsed: settled.prefixUsed,
@@ -813,7 +852,7 @@ export function splitLiveTranscript(
   return { prefix: touchesPrefix ? NO_TAIL : settled.prefixItems, tail: items };
 }
 
-export function reduceTranscript(entries: readonly EntryRecordPayload[], live?: Live) {
+export function reduceTranscript(entries: readonly EntryRecordPayload[], live?: LiveState) {
   const { prefix, tail } = splitLiveTranscript(reduceSettledTranscript(entries), live);
   return tail.length ? [...prefix, ...tail] : prefix;
 }
@@ -921,25 +960,6 @@ export const isMarginal = (
 
 export function readableCount(items: readonly TranscriptItem[], chat: boolean) {
   return items.filter((item) => (chat ? isConversationMessage(item) : !isMarginal(item))).length;
-}
-
-function usageTokens(
-  usage:
-    | {
-        readonly totalTokens?: number;
-        readonly input?: number;
-        readonly output?: number;
-        readonly cacheRead?: number;
-        readonly cacheWrite?: number;
-      }
-    | undefined,
-): number | undefined {
-  if (!usage) return undefined;
-  if (typeof usage.totalTokens === "number" && usage.totalTokens > 0) return usage.totalTokens;
-  const parts = [usage.input, usage.output, usage.cacheRead, usage.cacheWrite].filter(
-    (value): value is number => typeof value === "number" && value > 0,
-  );
-  return parts.length ? parts.reduce((sum, value) => sum + value, 0) : undefined;
 }
 
 export function workedOpen(item: Worked, userChoice?: boolean, revealingMatch = false): boolean {

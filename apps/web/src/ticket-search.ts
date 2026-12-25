@@ -2,12 +2,7 @@ import type { ProjectId, TicketMatch, TicketSummary } from "@eevee/protocol";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.ts";
 import { toProblem } from "./error-messages.ts";
-import { useProjectSignal } from "./project-events.tsx";
-import {
-  forgetDeletedMatches,
-  type TicketSearchResult,
-  visibleSearch,
-} from "./ticket-search-core.ts";
+import { type TicketSearchResult, visibleSearch } from "./ticket-search-core.ts";
 
 const DEBOUNCE_MS = 150;
 const NO_TICKETS: readonly TicketSummary[] = [];
@@ -50,11 +45,6 @@ export function useTicketSearch(projectId: ProjectId | undefined, input: string)
       controller.abort();
     };
   }, [projectId, query, attempt]);
-
-  useProjectSignal((signal) => {
-    if (signal.type === "snapshot") retry();
-    else setResult((held) => forgetDeletedMatches(held, signal));
-  });
 
   const held = visibleSearch(result, query);
   const settled = held?.query === query;

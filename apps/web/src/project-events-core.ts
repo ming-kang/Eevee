@@ -1,56 +1,17 @@
 import {
-  applyProjectChange,
   type BackgroundTaskRecord,
   FAILED_TASK_STATUSES,
   isActiveTaskStatus,
-  type ProjectChange,
   type ProjectHistoryCursor,
   type ProjectHistoryPage,
   type ProjectState,
+  QuestionId,
   type RouterQuestion,
   type TicketId,
   type TicketSummary,
 } from "@eevee/protocol";
-import type { ProjectEventsStreamEvent, TaskOwner } from "@eevee/protocol/client";
 
 export const RECENT_TASK_MS = 5 * 60 * 1000;
-
-export type ProjectFeedSignal =
-  | { readonly type: "change"; readonly change: ProjectChange }
-  | { readonly type: "snapshot"; readonly state: ProjectState };
-
-type FoldStep = {
-  readonly state: ProjectState | undefined;
-  readonly signal?: ProjectFeedSignal;
-  readonly gap?: true;
-};
-
-export function foldProjectFrame(
-  state: ProjectState | undefined,
-  frame: ProjectEventsStreamEvent,
-): FoldStep {
-  switch (frame.type) {
-    case "snapshot":
-      return { state: frame.state, signal: { type: "snapshot", state: frame.state } };
-    case "change": {
-      if (state === undefined) return { state, gap: true };
-      const { change } = frame;
-      if (!(change.seq > change.previousSeq)) return { state, gap: true };
-      if (change.seq <= state.seq) return { state };
-      if (change.previousSeq !== state.seq) return { state, gap: true };
-      try {
-        return {
-          state: applyProjectChange(state, change),
-          signal: { type: "change", change },
-        };
-      } catch {
-        return { state, gap: true };
-      }
-    }
-    default:
-      return { state };
-  }
-}
 
 const RELATIVE_DAYS = 7;
 
@@ -110,94 +71,111 @@ export function stripSummary(tasks: readonly BackgroundTaskRecord[]): StripSumma
   return { label: "{count} finished", count: tasks.length };
 }
 
-export function ticketMentionsStale(signal: ProjectFeedSignal, before?: number): boolean {
-  if (before !== undefined) return false;
-  return signal.type === "snapshot" || signal.change.router !== undefined;
-}
-
-export function ticketStale(signal: ProjectFeedSignal, ticketId: TicketId): boolean {
-  if (signal.type === "snapshot") return true;
-  return signal.change.tickets.some((ticket) => ticket.id === ticketId);
-}
-
-export function taskListStale(signal: ProjectFeedSignal, owner: TaskOwner): boolean {
-  if (signal.type === "snapshot") return true;
-  return owner.kind === "router" ? signal.change.routerTasks : ticketStale(signal, owner.ticketId);
-}
-
-export type ProjectHistoryState = {
-  readonly state: ProjectState | undefined;
-  readonly deletedTicketIds: ReadonlySet<TicketId>;
+export type ProjectFeedModel = {
+  readonly live: ProjectState | undefined;
+  readonly extraTickets: ReadonlyMap<TicketId, TicketSummary>;
+  readonly extraQuestions: ReadonlyMap<QuestionId, RouterQuestion>;
+  readonly historyCursor: ProjectHistoryCursor | undefined;
+  readonly historyLoaded: boolean;
+  readonly missingTicketIds: ReadonlySet<TicketId>;
 };
 
-export const EMPTY_PROJECT_HISTORY_STATE: ProjectHistoryState = {
-  state: undefined,
-  deletedTicketIds: new Set(),
-};
-
-type HistoryFoldStep = {
-  readonly current: ProjectHistoryState;
-  readonly signal?: ProjectFeedSignal;
-  readonly gap?: true;
-};
-
-export function foldProjectHistoryFrame(
-  current: ProjectHistoryState,
-  frame: ProjectEventsStreamEvent,
-): HistoryFoldStep {
-  const { state, signal, gap } = foldProjectFrame(current.state, frame);
-  if (gap) return { current, gap };
-  if (!state || !signal) return { current };
-  if (signal.type === "snapshot")
-    return { current: { state, deletedTicketIds: new Set() }, signal };
-  const { change } = signal;
-  let deletedTicketIds = current.deletedTicketIds;
-  if (change.removedTicketIds.length || (deletedTicketIds.size && change.tickets.length)) {
-    const ids = new Set(deletedTicketIds);
-    for (const id of change.removedTicketIds) ids.add(id);
-    for (const ticket of change.tickets) ids.delete(ticket.id);
-    deletedTicketIds = ids;
-  }
-  return { current: { state, deletedTicketIds }, signal };
-}
-
-export function mergeProjectHistoryPage(
-  current: ProjectHistoryState,
-  requested: ProjectHistoryCursor,
-  page: ProjectHistoryPage,
-): ProjectHistoryState {
-  if (current.state?.history?.tickets !== requested.tickets) return current;
-  const { history: _, ...state } = current.state;
-  const present = new Set(state.tickets.map(({ id }) => id));
-  const older = page.tickets.filter(
-    ({ id }) => !present.has(id) && !current.deletedTicketIds.has(id),
-  );
+export function createProjectFeedModel(): ProjectFeedModel {
   return {
-    ...current,
-    state: {
-      ...state,
-      tickets: [...state.tickets, ...older],
-      ...(page.history && { history: page.history }),
-    },
+    live: undefined,
+    extraTickets: new Map(),
+    extraQuestions: new Map(),
+    historyCursor: undefined,
+    historyLoaded: false,
+    missingTicketIds: new Set(),
   };
 }
 
-export function mergeFetchedQuestion(
-  current: ProjectHistoryState,
-  item: RouterQuestion,
-): ProjectHistoryState {
-  if (current.state === undefined) return current;
-  const { questions } = current.state;
-  if (questions.some(({ id }) => id === item.id)) return current;
-  return { ...current, state: { ...current.state, questions: [...questions, item] } };
+export function applyProjectSnapshot(
+  model: ProjectFeedModel,
+  state: ProjectState,
+): ProjectFeedModel {
+  const liveIds = new Set(state.tickets.map(({ id }) => id));
+  const missing = new Set([...model.missingTicketIds].filter((id) => !liveIds.has(id)));
+  return { ...model, live: state, missingTicketIds: missing };
 }
 
-export function mergeFetchedTicket(
-  current: ProjectHistoryState,
+export function applyProjectHistoryPage(
+  model: ProjectFeedModel,
+  page: ProjectHistoryPage,
+): ProjectFeedModel {
+  const extra = new Map(model.extraTickets);
+  for (const ticket of page.tickets) extra.set(ticket.id, ticket);
+  return {
+    ...model,
+    extraTickets: extra,
+    historyCursor: page.history,
+    historyLoaded: true,
+  };
+}
+
+export function applyFetchedTicket(
+  model: ProjectFeedModel,
   summary: TicketSummary,
-): ProjectHistoryState {
-  if (current.state === undefined || current.deletedTicketIds.has(summary.id)) return current;
-  const { tickets } = current.state;
-  if (tickets.some(({ id }) => id === summary.id)) return current;
-  return { ...current, state: { ...current.state, tickets: [...tickets, summary] } };
+): ProjectFeedModel {
+  const extra = new Map(model.extraTickets);
+  extra.set(summary.id, summary);
+  return { ...model, extraTickets: extra };
+}
+
+export function applyMissingTicket(model: ProjectFeedModel, id: TicketId): ProjectFeedModel {
+  const extra = new Map(model.extraTickets);
+  extra.delete(id);
+  return {
+    ...model,
+    extraTickets: extra,
+    missingTicketIds: new Set([...model.missingTicketIds, id]),
+  };
+}
+
+export function applyFetchedQuestion(
+  model: ProjectFeedModel,
+  item: RouterQuestion,
+): ProjectFeedModel {
+  const extra = new Map(model.extraQuestions);
+  extra.set(item.id, item);
+  return { ...model, extraQuestions: extra };
+}
+
+export function historyCursorOf(model: ProjectFeedModel): ProjectHistoryCursor | undefined {
+  return model.historyLoaded ? model.historyCursor : model.live?.history;
+}
+
+export function selectProjectState(model: ProjectFeedModel): ProjectState | undefined {
+  const { live } = model;
+  if (!live) return undefined;
+  const present = new Set(live.tickets.map(({ id }) => id));
+  const extraTickets = [...model.extraTickets.values()].filter(({ id }) => !present.has(id));
+  const questions = new Map(live.questions.map((question) => [question.id, question]));
+  for (const [id, question] of model.extraQuestions) {
+    if (!questions.has(id)) questions.set(id, question);
+  }
+  const cursor = historyCursorOf(model);
+  const { history: _, ...rest } = live;
+  return {
+    ...rest,
+    tickets: extraTickets.length ? [...live.tickets, ...extraTickets] : live.tickets,
+    questions: [...questions.values()].sort(
+      (a, b) => QuestionId.number(a.id) - QuestionId.number(b.id),
+    ),
+    ...(cursor && { history: cursor }),
+  };
+}
+
+export function createInFlightMap() {
+  const pending = new Map<string, Promise<unknown>>();
+  return {
+    run<T>(key: string, load: () => Promise<T>): Promise<T> {
+      const existing = pending.get(key);
+      if (existing) return existing as Promise<T>;
+      const request = load().finally(() => pending.delete(key));
+      pending.set(key, request);
+      return request;
+    },
+  };
 }

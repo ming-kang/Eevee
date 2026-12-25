@@ -1,4 +1,4 @@
-import type { ParsedConversationAgent } from "@eevee/protocol";
+import type { AgentState } from "@eevee/protocol";
 import { asRecord } from "./transcript-tools.ts";
 
 export function contextMeterState({
@@ -11,7 +11,7 @@ export function contextMeterState({
 }: {
   used: number;
   contextWindow: number;
-  compactionPolicy?: ParsedConversationAgent["compaction"];
+  compactionPolicy?: AgentState["compaction"];
   provider: string;
   modelId: string;
   compacting: boolean;
