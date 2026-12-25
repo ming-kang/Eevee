@@ -1,10 +1,18 @@
+import { ProviderCompatSchema } from "@earendil-works/pi-ai/providers/compat-schema";
+import {
+  ModelCostSchema,
+  ModelCostTierSchema,
+  ModelInputLimitsSchema,
+  ModelInputModalitySchema,
+  ModelPromptCacheSchema,
+  ThinkingLevelMapSchema,
+} from "@earendil-works/pi-ai/providers/model-schema";
 import {
   arr,
   bool,
   int,
   lit,
   map,
-  nullable,
   num,
   obj,
   oneOf,
@@ -15,28 +23,14 @@ import {
 } from "@earendil-works/pi-schema";
 import { ApiProblemSchema, ModelChoiceSchema, ThinkingLevelSchema } from "./common.ts";
 
-export const InputModalitiesSchema = arr(oneOf(["text", "image"]));
-type ModelInputModalityPayload = Static<typeof InputModalitiesSchema>[number];
+export { ModelCostSchema, ModelInputLimitsSchema, ModelPromptCacheSchema, ThinkingLevelMapSchema };
 
-const CompatConfigSchema = map(unknown());
+export const InputModalitiesSchema = arr(ModelInputModalitySchema);
+
+const CompatConfigSchema = ProviderCompatSchema;
 export type CompatConfig = Static<typeof CompatConfigSchema>;
 
 const SamplingParamsSchema = map(unknown());
-type SamplingParamsPayload = Static<typeof SamplingParamsSchema>;
-
-const ThinkingLevelTargetSchema = nullable(str());
-
-const ThinkingLevelMapSchema = obj({
-  off: opt(ThinkingLevelTargetSchema),
-  minimal: opt(ThinkingLevelTargetSchema),
-  low: opt(ThinkingLevelTargetSchema),
-  medium: opt(ThinkingLevelTargetSchema),
-  high: opt(ThinkingLevelTargetSchema),
-  xhigh: opt(ThinkingLevelTargetSchema),
-  max: opt(ThinkingLevelTargetSchema),
-});
-type ThinkingLevelMapPayload = Static<typeof ThinkingLevelMapSchema>;
-
 export const SamplingParamsByThinkingLevelSchema = obj({
   off: opt(SamplingParamsSchema),
   minimal: opt(SamplingParamsSchema),
@@ -46,44 +40,6 @@ export const SamplingParamsByThinkingLevelSchema = obj({
   xhigh: opt(SamplingParamsSchema),
   max: opt(SamplingParamsSchema),
 });
-type SamplingParamsByThinkingLevelPayload = Static<typeof SamplingParamsByThinkingLevelSchema>;
-
-export const ModelPromptCacheSchema = obj(
-  {
-    short: opt(num()),
-    long: opt(num()),
-  },
-  { open: true },
-);
-type ModelPromptCachePayload = Static<typeof ModelPromptCacheSchema>;
-
-const ModelImageResizeOptionsSchema = obj(
-  {
-    maxWidth: opt(num()),
-    maxHeight: opt(num()),
-    maxBytes: opt(num()),
-    jpegQuality: opt(num()),
-  },
-  { open: true },
-);
-
-const ModelImageInputLimitsSchema = obj(
-  {
-    resize: opt(ModelImageResizeOptionsSchema),
-    maxPerMessage: opt(num()),
-    maxPerRequest: opt(num()),
-  },
-  { open: true },
-);
-
-export const ModelInputLimitsSchema = obj(
-  {
-    maxRequestBytes: opt(num()),
-    images: opt(ModelImageInputLimitsSchema),
-  },
-  { open: true },
-);
-type ModelInputLimitsPayload = Static<typeof ModelInputLimitsSchema>;
 
 const ThinkingLevelRuleSchema = obj({
   enabled: bool(),
@@ -119,30 +75,11 @@ export const CompatFieldInfoSchema = obj({
 });
 export type CompatFieldInfo = Static<typeof CompatFieldInfoSchema>;
 
-const MODEL_COST_RATE_FIELDS = {
-  input: num(),
-  output: num(),
-  cacheRead: num(),
-  cacheWrite: num(),
-} as const;
-
-const ModelCostTierSchema = obj({
-  ...MODEL_COST_RATE_FIELDS,
-  inputTokensAbove: num(),
-});
-
-export const ModelCostSchema = obj({
-  ...MODEL_COST_RATE_FIELDS,
-  imageOutput: opt(num()),
-  tiers: opt(arr(ModelCostTierSchema)),
-});
-type ModelCostPayload = Static<typeof ModelCostSchema>;
-
 export const PartialModelCostSchema = obj({
-  input: opt(MODEL_COST_RATE_FIELDS.input),
-  output: opt(MODEL_COST_RATE_FIELDS.output),
-  cacheRead: opt(MODEL_COST_RATE_FIELDS.cacheRead),
-  cacheWrite: opt(MODEL_COST_RATE_FIELDS.cacheWrite),
+  input: opt(num()),
+  output: opt(num()),
+  cacheRead: opt(num()),
+  cacheWrite: opt(num()),
   imageOutput: opt(num()),
   tiers: opt(arr(ModelCostTierSchema)),
 });
@@ -211,41 +148,9 @@ export const ModelsConfigInputSchema = obj(
 );
 export type ModelsConfigInput = Static<typeof ModelsConfigInputSchema>;
 
-export type ModelEntryConfig = {
-  readonly id: string;
-  readonly name?: string;
-  readonly api?: string;
-  readonly baseUrl?: string;
-  readonly reasoning?: boolean;
-  readonly thinkingLevelMap?: ThinkingLevelMapPayload;
-  readonly input?: readonly ModelInputModalityPayload[];
-  readonly inputLimits?: ModelInputLimitsPayload;
-  readonly cost?: ModelCostPayload;
-  readonly promptCache?: ModelPromptCachePayload;
-  readonly contextWindow?: number;
-  readonly maxTokens?: number;
-  readonly samplingParams?: SamplingParamsPayload;
-  readonly samplingParamsByThinkingLevel?: SamplingParamsByThinkingLevelPayload;
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly compat?: CompatConfig;
-};
-
-export type ModelOverrideConfig = Omit<ModelEntryConfig, "id" | "api" | "baseUrl" | "cost"> & {
-  readonly cost?: PartialModelCostPayload;
-};
-
-export type ProviderConfig = {
-  readonly name?: string;
-  readonly baseUrl?: string;
-  readonly apiKey?: string;
-  readonly api?: string;
-  readonly oauth?: "radius";
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly compat?: CompatConfig;
-  readonly authHeader?: boolean;
-  readonly models?: readonly ModelEntryConfig[];
-  readonly modelOverrides?: Readonly<Record<string, ModelOverrideConfig>>;
-};
+export type ModelEntryConfig = Readonly<ModelEntryConfigPayload>;
+export type ModelOverrideConfig = Readonly<ModelOverrideConfigPayload>;
+export type ProviderConfig = Readonly<ProviderConfigPayload>;
 
 export type ModelsConfig = {
   readonly providers: Readonly<Record<string, ProviderConfig>>;

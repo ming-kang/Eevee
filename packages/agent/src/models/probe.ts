@@ -1,8 +1,10 @@
 import type { ModelAuth, ModelInputModality } from "@earendil-works/pi-ai";
+import { withCauseDetail } from "@earendil-works/pi-ai/utils/error-body";
+import { providerHeadersToRecord } from "@earendil-works/pi-ai/utils/headers";
 import { assertProviderBaseUrl, CodedError, modelCatalogUrl } from "@eevee/protocol";
 import { errorMessage, isRecord } from "../shared/guards.ts";
 import { AUTH_HEADERS } from "./auth-headers.ts";
-import { extractAuthSecrets, redactSecrets, withAbortTimeout } from "./sanitize.ts";
+import { extractAuthSecrets, raceWithSignal, redactSecrets, withAbortTimeout } from "./sanitize.ts";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -35,34 +37,25 @@ type ProbeProviderModelsOptions = {
   readonly timeoutMs?: number;
 };
 
-function setHeader(headers: Record<string, string>, name: string, value: string | null): void {
-  const existing = Object.keys(headers).find((key) => key.toLowerCase() === name.toLowerCase());
-  if (existing) delete headers[existing];
-  if (value !== null) headers[name] = value;
-}
-
 function requestHeaders(
   auth: ModelAuth | undefined,
   api: string | undefined,
   bearerFallback: boolean,
 ): Record<string, string> {
-  const headers: Record<string, string> = {};
+  const defaults: Record<string, string> = {};
   if (auth?.apiKey) {
     if (api === "anthropic-messages" && !bearerFallback) {
-      setHeader(headers, AUTH_HEADERS.anthropic, auth.apiKey);
-      setHeader(headers, "anthropic-version", "2023-06-01");
+      defaults[AUTH_HEADERS.anthropic] = auth.apiKey;
+      defaults["anthropic-version"] = "2023-06-01";
     } else if (api === "google-generative-ai" || api === "google-vertex") {
-      setHeader(headers, AUTH_HEADERS.google, auth.apiKey);
+      defaults[AUTH_HEADERS.google] = auth.apiKey;
     } else {
-      setHeader(headers, AUTH_HEADERS.authorization, `Bearer ${auth.apiKey}`);
+      defaults[AUTH_HEADERS.authorization] = `Bearer ${auth.apiKey}`;
     }
   } else if (api === "anthropic-messages" && !bearerFallback) {
-    setHeader(headers, "anthropic-version", "2023-06-01");
+    defaults["anthropic-version"] = "2023-06-01";
   }
-  for (const [name, value] of Object.entries(auth?.headers ?? {})) {
-    setHeader(headers, name, value);
-  }
-  return headers;
+  return providerHeadersToRecord(defaults, auth?.headers) ?? {};
 }
 
 async function readBoundedBody(
@@ -78,48 +71,32 @@ async function readBoundedBody(
     };
   }
   const reader = response.body.getReader();
-  const readNext = async (): ReturnType<typeof reader.read> => {
-    signal.throwIfAborted();
-    const { promise: aborted, reject: rejectAbort } = Promise.withResolvers<never>();
-    const abort = () => {
-      void reader.cancel().catch(() => {});
-      rejectAbort(signal.reason);
-    };
-    signal.addEventListener("abort", abort, { once: true });
-    try {
-      return await Promise.race([reader.read(), aborted]);
-    } finally {
-      signal.removeEventListener("abort", abort);
-    }
-  };
   const chunks: Uint8Array[] = [];
   let total = 0;
   let truncated = false;
   try {
     while (true) {
       signal.throwIfAborted();
-      const next = await readNext();
+      const next = await reader.read();
       if (next.done) break;
       const remaining = maxBytes - total;
       if (next.value.byteLength > remaining) {
         chunks.push(next.value.slice(0, Math.max(0, remaining)));
         total += Math.max(0, remaining);
         truncated = true;
-        await reader.cancel().catch(() => {});
         break;
       }
       chunks.push(next.value);
       total += next.value.byteLength;
       if (total === maxBytes) {
-        const lookahead = await readNext();
-        if (!lookahead.done) {
-          truncated = true;
-          await reader.cancel().catch(() => {});
-        }
+        signal.throwIfAborted();
+        const lookahead = await reader.read();
+        if (!lookahead.done) truncated = true;
         break;
       }
     }
   } finally {
+    await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
   const bytes = new Uint8Array(total);
@@ -247,10 +224,7 @@ function responseError(status: number, url: string, detail: string): CodedError 
 }
 
 function failureText(error: unknown): string {
-  const cause = error instanceof Error ? error.cause : undefined;
-  return cause === undefined
-    ? errorMessage(error)
-    : `${errorMessage(error)} (${errorMessage(cause)})`;
+  return withCauseDetail(error instanceof Error ? error : new Error(errorMessage(error)));
 }
 
 export async function probeProviderModels(
@@ -275,12 +249,18 @@ export async function probeProviderModels(
 
       for (let page = 0; page < MAX_PAGES; page++) {
         signal.throwIfAborted();
-        const response = await fetchImpl(current, {
-          headers: requestHeaders(options.auth, options.api, bearerFallback),
+        const response = await raceWithSignal(
+          fetchImpl(current, {
+            headers: requestHeaders(options.auth, options.api, bearerFallback),
+            signal,
+          }),
           signal,
-        });
+        );
         if (!response.ok) {
-          const body = await readBoundedBody(response, MAX_ERROR_BYTES, signal);
+          const body = await raceWithSignal(
+            readBoundedBody(response, MAX_ERROR_BYTES, signal),
+            signal,
+          );
           const canFallback =
             options.api === "anthropic-messages" &&
             !bearerFallback &&
@@ -300,7 +280,10 @@ export async function probeProviderModels(
           );
         }
 
-        const body = await readBoundedBody(response, MAX_BODY_BYTES, signal);
+        const body = await raceWithSignal(
+          readBoundedBody(response, MAX_BODY_BYTES, signal),
+          signal,
+        );
         if (body.truncated) throw new InvalidCatalog("Provider model catalog exceeded 8 MiB");
         const parsed = parsePage(parseCatalog(body.text), options.api);
         pageCount++;

@@ -6,7 +6,7 @@ import type {
   Tool,
 } from "@earendil-works/pi-ai";
 import { errorMessage } from "../shared/guards.ts";
-import { extractAuthSecrets, redactSecrets, withAbortTimeout } from "./sanitize.ts";
+import { extractAuthSecrets, raceWithSignal, redactSecrets, withAbortTimeout } from "./sanitize.ts";
 
 type ModelSmokeTestOptions = {
   readonly models: Models;
@@ -68,15 +68,12 @@ export async function runModelSmokeTest(
       signal.throwIfAborted();
       const model = options.models.getModel(options.providerId, options.modelId);
       if (!model) throw new Error(`Model not found: ${options.providerId}/${options.modelId}`);
-      const auth =
-        typeof options.models.getAuth === "function"
-          ? await options.models.getAuth(model, { signal })
-          : undefined;
+      const auth = await options.models.getAuth(model, { signal });
       signal.throwIfAborted();
-      if (typeof options.models.getAuth === "function" && !auth) {
+      if (!auth) {
         throw new Error(`Provider is not configured: ${options.providerId}`);
       }
-      secrets = extractAuthSecrets(auth?.auth);
+      secrets = extractAuthSecrets(auth.auth);
 
       const context: Context = {
         systemPrompt: "You are running a minimal connectivity test.",
@@ -92,43 +89,45 @@ export async function runModelSmokeTest(
       const streamOptions: ModelsSimpleStreamOptions = {
         maxTokens: 32,
         signal,
-        ...(auth?.auth.apiKey === undefined ? {} : { apiKey: auth.auth.apiKey }),
-        ...(auth?.auth.headers === undefined ? {} : { headers: auth.auth.headers }),
         ...(options.thinkingLevel !== undefined && options.thinkingLevel !== "off"
           ? { reasoning: options.thinkingLevel }
           : {}),
       };
-      const stream = options.models.streamSimple(model, context, streamOptions);
+      const stream = options.models.streamSimple(model, context, { ...streamOptions, signal });
       let failure: string | undefined;
 
-      for await (const event of stream) {
-        if (
-          (event.type === "text_delta" ||
-            event.type === "thinking_delta" ||
-            event.type === "toolcall_delta") &&
-          ttftMs === undefined
-        ) {
-          ttftMs = Date.now() - started;
+      const consume = async () => {
+        for await (const event of stream) {
+          if (
+            (event.type === "text_delta" ||
+              event.type === "thinking_delta" ||
+              event.type === "toolcall_delta") &&
+            ttftMs === undefined
+          ) {
+            ttftMs = Date.now() - started;
+          }
+          if (event.type === "text_delta") reply += event.delta;
+          if (event.type === "thinking_delta" || event.type === "thinking_start")
+            sawReasoning = true;
+          if (event.type.startsWith("toolcall_")) sawToolCall = true;
+          if (event.type === "done") {
+            reply = event.message.content
+              .filter((block) => block.type === "text")
+              .map((block) => block.text)
+              .join("");
+            sawReasoning ||= event.message.content.some((block) => block.type === "thinking");
+            sawToolCall ||= event.message.content.some((block) => block.type === "toolCall");
+            usage = {
+              input: event.message.usage.input,
+              output: event.message.usage.output,
+              totalTokens: event.message.usage.totalTokens,
+            };
+          } else if (event.type === "error") {
+            failure = event.error.errorMessage ?? `Model request ${event.reason}`;
+          }
         }
-        if (event.type === "text_delta") reply += event.delta;
-        if (event.type === "thinking_delta" || event.type === "thinking_start") sawReasoning = true;
-        if (event.type.startsWith("toolcall_")) sawToolCall = true;
-        if (event.type === "done") {
-          reply = event.message.content
-            .filter((block) => block.type === "text")
-            .map((block) => block.text)
-            .join("");
-          sawReasoning ||= event.message.content.some((block) => block.type === "thinking");
-          sawToolCall ||= event.message.content.some((block) => block.type === "toolCall");
-          usage = {
-            input: event.message.usage.input,
-            output: event.message.usage.output,
-            totalTokens: event.message.usage.totalTokens,
-          };
-        } else if (event.type === "error") {
-          failure = event.error.errorMessage ?? `Model request ${event.reason}`;
-        }
-      }
+      };
+      await raceWithSignal(consume(), signal);
 
       if (failure) throw new Error(failure);
       return { ok: true, ...observed() };

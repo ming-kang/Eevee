@@ -1,10 +1,5 @@
+import { sanitizeOutput } from "@earendil-works/chord/output";
 import type { ModelAuth } from "@earendil-works/pi-ai";
-
-const ANSI_ESCAPE = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, "g");
-
-function stripAnsi(value: string): string {
-  return value.replace(ANSI_ESCAPE, "");
-}
 
 export function extractAuthSecrets(auth: ModelAuth | undefined): string[] {
   if (!auth) return [];
@@ -19,11 +14,29 @@ export function redactSecrets(
   secrets: readonly string[],
   maxLength?: number,
 ): string {
-  let sanitized = stripAnsi(message);
+  let sanitized = sanitizeOutput(message);
   for (const secret of secrets) {
     if (secret) sanitized = sanitized.split(secret).join("[redacted]");
   }
   return maxLength === undefined ? sanitized : sanitized.slice(0, maxLength);
+}
+
+export function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 export async function withAbortTimeout<T>(
@@ -31,23 +44,8 @@ export async function withAbortTimeout<T>(
   externalSignal: AbortSignal | undefined,
   fn: (context: { readonly signal: AbortSignal; readonly timedOut: () => boolean }) => Promise<T>,
 ): Promise<T> {
-  const controller = new AbortController();
-  let expired = false;
-  const onAbort = () => controller.abort(externalSignal?.reason);
-  if (externalSignal?.aborted) {
-    onAbort();
-  } else {
-    externalSignal?.addEventListener("abort", onAbort, { once: true });
-  }
-  const timer = setTimeout(() => {
-    expired = true;
-    controller.abort(new Error("timeout"));
-  }, timeoutMs);
-  timer.unref?.();
-  try {
-    return await fn({ signal: controller.signal, timedOut: () => expired });
-  } finally {
-    clearTimeout(timer);
-    externalSignal?.removeEventListener("abort", onAbort);
-  }
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal =
+    externalSignal === undefined ? timeoutSignal : AbortSignal.any([externalSignal, timeoutSignal]);
+  return fn({ signal, timedOut: () => timeoutSignal.aborted });
 }

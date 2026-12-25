@@ -1,12 +1,14 @@
-import type {
-  AnyModel,
-  Api,
-  ClassifierApi,
-  ClassifierModel,
-  Model,
-  ModelInputLimits,
-  ProviderHeaders,
+import {
+  type AnyModel,
+  type Api,
+  type ClassifierApi,
+  type ClassifierModel,
+  type Model,
+  type ModelInputLimits,
+  mergeHeaders,
 } from "@earendil-works/pi-ai";
+import { providerHeadersToRecord } from "@earendil-works/pi-ai/utils/headers";
+import { resolveHeadersStrict } from "../shared/config-value.ts";
 import { isRecord } from "../shared/guards.ts";
 import {
   type CompatConfig,
@@ -32,28 +34,15 @@ export function isChatModel(model: AnyModel): model is Model<Api> {
   return model.type === undefined || model.type === "chat";
 }
 
-export function mergeHeaders(
-  base: Readonly<Record<string, string>> | undefined,
-  override: Readonly<Record<string, string>> | undefined,
-): Record<string, string> | undefined;
-export function mergeHeaders(
-  base: Readonly<ProviderHeaders> | undefined,
-  override: Readonly<ProviderHeaders> | undefined,
-): ProviderHeaders | undefined;
-export function mergeHeaders(
-  base: Readonly<ProviderHeaders> | undefined,
-  override: Readonly<ProviderHeaders> | undefined,
-): ProviderHeaders | undefined {
-  if (!base && !override) return undefined;
-  const merged: ProviderHeaders = { ...base };
-  for (const [name, value] of Object.entries(override ?? {})) {
-    const lower = name.toLowerCase();
-    for (const existing of Object.keys(merged)) {
-      if (existing.toLowerCase() === lower && existing !== name) delete merged[existing];
-    }
-    merged[name] = value;
-  }
-  return merged;
+type ModelHeadersEnv = Readonly<Record<string, string | undefined>>;
+
+function resolveModelHeaders(
+  base: Record<string, string> | undefined,
+  override: Record<string, string> | undefined,
+  env?: ModelHeadersEnv,
+): Record<string, string> | undefined {
+  const merged = providerHeadersToRecord(mergeHeaders(base, override));
+  return resolveHeadersStrict(merged, env);
 }
 
 function mergeCompat(
@@ -62,10 +51,12 @@ function mergeCompat(
 ): CompatConfig | undefined {
   if (!override) return base === undefined ? undefined : { ...base };
   if (!base) return { ...override };
-  const merged: CompatConfig = { ...base, ...override };
+  const merged: Record<string, unknown> = { ...base, ...override };
+  const baseRecord: Record<string, unknown> = base;
+  const overrideRecord: Record<string, unknown> = override;
   for (const key of COMPAT_NESTED_KEYS) {
-    const baseValue = base[key];
-    const overrideValue = override[key];
+    const baseValue = baseRecord[key];
+    const overrideValue = overrideRecord[key];
     if (isRecord(baseValue) || isRecord(overrideValue)) {
       merged[key] = {
         ...(isRecord(baseValue) ? baseValue : {}),
@@ -73,7 +64,7 @@ function mergeCompat(
       };
     }
   }
-  return merged;
+  return merged as CompatConfig;
 }
 
 function mergeDefined<T extends object>(
@@ -150,10 +141,12 @@ function buildEntryModel(
   config: ProviderConfig,
   providerId: string,
   replaced: AnyModel | undefined,
+  env?: ModelHeadersEnv,
 ): Model<Api> {
   const { api, baseUrl } = entryEndpoint(entry, config, providerId, replaced);
   const thinkingLevelMap = normalizeThinkingLevelMapForRuntime(undefined, entry.thinkingLevelMap);
   const compat = mergeCompat(config.compat, entry.compat);
+  const headers = resolveModelHeaders(undefined, entry.headers, env);
   return {
     id: entry.id,
     name: entry.name ?? entry.id,
@@ -172,11 +165,17 @@ function buildEntryModel(
     ...(entry.samplingParamsByThinkingLevel === undefined
       ? {}
       : { samplingParamsByThinkingLevel: entry.samplingParamsByThinkingLevel }),
+    ...(headers === undefined ? {} : { headers }),
     ...(compat === undefined ? {} : { compat: compat as Model<Api>["compat"] }),
   };
 }
 
-function applyModelOverride(model: AnyModel, override: ModelOverrideConfig): AnyModel {
+function applyModelOverride(
+  model: AnyModel,
+  override: ModelOverrideConfig,
+  env?: ModelHeadersEnv,
+): AnyModel {
+  const headers = resolveModelHeaders(model.headers, override.headers, env);
   const inputLimits =
     override.inputLimits === undefined
       ? model.inputLimits
@@ -188,6 +187,7 @@ function applyModelOverride(model: AnyModel, override: ModelOverrideConfig): Any
     ...(override.input === undefined ? {} : { input: [...override.input] }),
     ...(inputLimits === undefined ? {} : { inputLimits }),
     ...(cost === undefined ? {} : { cost }),
+    ...(headers === undefined ? {} : { headers }),
   };
   if (!isChatModel(base)) {
     if (base.type === "classifier") {
@@ -266,6 +266,7 @@ export function transformModels(
   baseModels: readonly AnyModel[],
   config: ProviderConfig,
   providerId: string,
+  env?: ModelHeadersEnv,
 ): AnyModel[] {
   const out: AnyModel[] = baseModels.map((model) => applyProviderModelDefaults(model, config));
 
@@ -287,7 +288,7 @@ export function transformModels(
     for (const entry of entries) {
       const index = chatIndexById.get(entry.id);
       const replaced = index !== undefined ? out[index] : undefined;
-      const built = buildEntryModel(entry, config, providerId, replaced);
+      const built = buildEntryModel(entry, config, providerId, replaced, env);
       if (index !== undefined) {
         out[index] = built;
       } else {
@@ -307,19 +308,10 @@ export function transformModels(
       const index = anyIndexById.get(modelId);
       if (index !== undefined) {
         const current = out[index];
-        if (current !== undefined) out[index] = applyModelOverride(current, override);
+        if (current !== undefined) out[index] = applyModelOverride(current, override, env);
       }
     }
   }
 
   return out;
-}
-
-export function sameModelArray(left: readonly AnyModel[], right: readonly AnyModel[]): boolean {
-  if (left === right) return true;
-  if (left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index++) {
-    if (left[index] !== right[index]) return false;
-  }
-  return true;
 }

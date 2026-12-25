@@ -4,13 +4,13 @@ import {
   createProvider,
   type Model,
   type Provider,
-  type ProviderHeaders,
   type ProviderStreams,
 } from "@earendil-works/pi-ai";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { azureOpenAIResponsesApi } from "@earendil-works/pi-ai/api/azure-openai-responses.lazy";
 import { bedrockConverseStreamApi } from "@earendil-works/pi-ai/api/bedrock-converse-stream.lazy";
 import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
+import { googleInteractionsApi } from "@earendil-works/pi-ai/api/google-interactions.lazy";
 import { googleVertexApi } from "@earendil-works/pi-ai/api/google-vertex.lazy";
 import { mistralConversationsApi } from "@earendil-works/pi-ai/api/mistral-conversations.lazy";
 import { openAICodexResponsesApi } from "@earendil-works/pi-ai/api/openai-codex-responses.lazy";
@@ -20,15 +20,13 @@ import { piMessagesApi } from "@earendil-works/pi-ai/api/pi-messages.lazy";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { radiusProvider } from "@earendil-works/pi-ai/providers/radius";
 import type { ModelsConfigDiagnostic } from "@eevee/protocol";
-import { resolveHeadersStrict } from "../shared/config-value.ts";
-import { isRecord } from "../shared/guards.ts";
 import {
   type ModelsConfig,
   ModelsConfigError,
   modelsConfigDiagnosticFor,
   type ProviderConfig,
 } from "./model-config.ts";
-import { isChatModel, mergeHeaders, sameModelArray, transformModels } from "./model-transform.ts";
+import { isChatModel, transformModels } from "./model-transform.ts";
 import {
   AUTH_HEADER_SUPPORTED_APIS,
   type ComposeEnvironment,
@@ -57,6 +55,7 @@ export const CHAT_API_STREAMS: Readonly<Record<string, () => ProviderStreams>> =
   "openai-codex-responses": openAICodexResponsesApi,
   "anthropic-messages": anthropicMessagesApi,
   "google-generative-ai": googleGenerativeAIApi,
+  "google-interactions": googleInteractionsApi,
   "google-vertex": googleVertexApi,
   "mistral-conversations": mistralConversationsApi,
   "bedrock-converse-stream": bedrockConverseStreamApi,
@@ -68,87 +67,37 @@ type WrapProviderOptions = {
   readonly transform?: boolean;
 };
 
-function resolveModelConfigHeaders(
-  config: ProviderConfig,
-  modelId: string,
-  env?: ComposeEnvironment,
-): Record<string, string> | undefined {
-  const entry = config.models?.find((candidate) => candidate.id === modelId);
-  const override = config.modelOverrides?.[modelId];
-  const raw = mergeHeaders(entry?.headers, override?.headers);
-  return resolveHeadersStrict(raw, env);
-}
-
 function wrapProvider(
   base: Provider,
   config: ProviderConfig,
   env?: ComposeEnvironment,
   options: WrapProviderOptions = {},
 ): Provider {
-  const inject = <TOptions>(model: AnyModel, streamOptions: TOptions): TOptions => {
-    const headers = resolveModelConfigHeaders(config, model.id, env);
-    if (!headers) return streamOptions;
-    const current = isRecord(streamOptions) ? streamOptions : undefined;
-    const existing = isRecord(current?.headers) ? (current.headers as ProviderHeaders) : undefined;
-    return { ...current, headers: mergeHeaders(headers, existing) } as TOptions;
-  };
   const baseUrl = config.baseUrl ?? base.baseUrl;
   const includeApiKey =
     (options.ensureApiKeyAuth ?? false) ||
     base.auth.apiKey !== undefined ||
     config.apiKey !== undefined ||
     hasRecognizedAuthHeader(config.headers);
-  const { getAllModels, fetchDeferred, cancelDeferred, generateImages, classify } = base;
+  const { getAllModels } = base;
 
-  let cachedAll:
+  let cached:
     | {
         readonly raw: readonly AnyModel[];
         readonly all: readonly AnyModel[];
-        readonly rawChat: readonly Model<Api>[];
         readonly chat: readonly Model<Api>[];
       }
     | undefined;
-  let cachedChat:
-    | {
-        readonly raw: readonly Model<Api>[];
-        readonly chat: readonly Model<Api>[];
-      }
-    | undefined;
+  const current = () => {
+    const raw = getAllModels?.call(base) ?? base.getModels();
+    if (cached === undefined || cached.raw !== raw) {
+      const all = transformModels(raw, config, base.id, env);
+      cached = { raw, all, chat: all.filter(isChatModel) };
+    }
+    return cached;
+  };
 
   const shouldTransform = options.transform ?? true;
-  const wrappedGetAllModels =
-    getAllModels === undefined || !shouldTransform
-      ? undefined
-      : (): readonly AnyModel[] => {
-          const raw = getAllModels.call(base);
-          if (cachedAll !== undefined && sameModelArray(raw, cachedAll.raw)) {
-            return cachedAll.all;
-          }
-          const all = transformModels(raw, config, base.id);
-          cachedAll = {
-            raw,
-            all,
-            rawChat: raw.filter(isChatModel),
-            chat: all.filter(isChatModel),
-          };
-          return all;
-        };
-  const wrappedGetModels = !shouldTransform
-    ? undefined
-    : (): readonly Model<Api>[] => {
-        const raw = base.getModels();
-        if (cachedChat !== undefined && sameModelArray(raw, cachedChat.raw)) {
-          return cachedChat.chat;
-        }
-        if (cachedAll !== undefined && sameModelArray(raw, cachedAll.rawChat)) {
-          cachedChat = { raw, chat: cachedAll.chat };
-          return cachedAll.chat;
-        }
-        const chat = transformModels(raw, config, base.id).filter(isChatModel);
-        cachedChat = { raw, chat };
-        return chat;
-      };
-
   return {
     ...base,
     name: config.name ?? base.name,
@@ -159,37 +108,10 @@ function wrapProvider(
         ? {}
         : { oauth: wrapOAuthAuth(base.auth.oauth, config, env) }),
     },
-    ...(wrappedGetModels === undefined ? {} : { getModels: wrappedGetModels }),
-    ...(wrappedGetAllModels === undefined ? {} : { getAllModels: wrappedGetAllModels }),
-    stream: (model, context, streamOptions) =>
-      base.stream(model, context, inject(model, streamOptions)),
-    streamSimple: (model, context, streamOptions) =>
-      base.streamSimple(model, context, inject(model, streamOptions)),
-    ...(fetchDeferred === undefined
+    ...(shouldTransform ? { getModels: () => current().chat } : {}),
+    ...(getAllModels === undefined || !shouldTransform
       ? {}
-      : {
-          fetchDeferred: (model, handle, streamOptions) =>
-            fetchDeferred(model, handle, inject(model, streamOptions)),
-        }),
-    ...(cancelDeferred === undefined
-      ? {}
-      : {
-          cancelDeferred: async (model, handle, streamOptions) => {
-            await cancelDeferred(model, handle, inject(model, streamOptions));
-          },
-        }),
-    ...(generateImages === undefined
-      ? {}
-      : {
-          generateImages: (model, context, streamOptions) =>
-            generateImages(model, context, inject(model, streamOptions)),
-        }),
-    ...(classify === undefined
-      ? {}
-      : {
-          classify: (model, context, streamOptions) =>
-            classify(model, context, inject(model, streamOptions)),
-        }),
+      : { getAllModels: () => current().all }),
   };
 }
 
@@ -220,7 +142,7 @@ function createCustomProvider(
   env?: ComposeEnvironment,
 ): Provider {
   requireEndpoint(config, id);
-  const models = transformModels([], config, id);
+  const models = transformModels([], config, id, env);
 
   const apis = new Set<string>();
   for (const model of models) {
@@ -290,7 +212,7 @@ function composeSingleProvider(
   validateAuthHeaderApis(
     providerId,
     providerConfig,
-    transformModels(shipped, providerConfig, base.id),
+    transformModels(shipped, providerConfig, base.id, env),
   );
   return wrapProvider(remoteCatalogs?.extend(base) ?? base, providerConfig, env);
 }

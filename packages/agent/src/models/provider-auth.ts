@@ -1,10 +1,11 @@
-import type {
-  AnyModel,
-  ApiKeyAuth,
-  AuthCheck,
-  AuthResult,
-  ModelAuth,
-  Provider,
+import {
+  type AnyModel,
+  type ApiKeyAuth,
+  type AuthCheck,
+  type AuthResult,
+  type ModelAuth,
+  mergeHeaders,
+  type Provider,
 } from "@earendil-works/pi-ai";
 import {
   isConfigValueConfigured,
@@ -13,7 +14,7 @@ import {
 } from "../shared/config-value.ts";
 import { AUTH_HEADERS, REQUEST_AUTH_HEADER_NAMES } from "./auth-headers.ts";
 import { ModelsConfigError, type ProviderConfig } from "./model-config.ts";
-import { isChatModel, mergeHeaders } from "./model-transform.ts";
+import { isChatModel } from "./model-transform.ts";
 
 export type ComposeEnvironment = Readonly<Record<string, string | undefined>>;
 

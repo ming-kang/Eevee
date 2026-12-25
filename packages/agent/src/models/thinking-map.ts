@@ -80,8 +80,8 @@ export function encodeThinkingLevelConfig(
 
     const requiresOverride =
       hasBaseline && (builtinValue === null || typeof builtinValue === "string");
-    if (!requiresOverride) continue;
-    encoded[level] = OPENAI_RESPONSES_APIS.has(opts?.api ?? "") ? "none" : "";
+    if (!requiresOverride || !OPENAI_RESPONSES_APIS.has(opts?.api ?? "")) continue;
+    encoded[level] = "none";
   }
 
   return Object.keys(encoded).length === 0 ? undefined : (encoded as ThinkingLevelMap);
@@ -92,14 +92,6 @@ export function normalizeThinkingLevelMapForRuntime(
   override: ThinkingLevelMap | undefined,
 ): ThinkingLevelMap | undefined {
   if (base === undefined && override === undefined) return undefined;
-  const merged: Record<string, string | null> = { ...base };
-  for (const [key, value] of Object.entries(override ?? {})) {
-    if (key === "off" && value === "") {
-      delete merged.off;
-    } else {
-      merged[key] = value;
-    }
-  }
-  if (merged.off === "") delete merged.off;
-  return Object.keys(merged).length === 0 ? undefined : (merged as ThinkingLevelMap);
+  const merged = { ...base, ...override } as ThinkingLevelMap;
+  return Object.keys(merged).length === 0 ? undefined : merged;
 }

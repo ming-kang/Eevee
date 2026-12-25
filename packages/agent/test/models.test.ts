@@ -503,9 +503,11 @@ test("custom providers support header-only auth on openai-completions, openai-re
     const openaiAuth = await runtime.models().getAuth(openaiModel);
     assert.equal(openaiAuth?.source, "models.json");
     assert.equal(openaiAuth?.auth.apiKey, undefined);
+    assert.deepEqual(openaiModel.headers, { "X-Model-Header": "model-hdr-secret" });
     assert.deepEqual(openaiAuth?.auth.headers, {
       Authorization: "Bearer hdr-secret",
       "X-Team": "alpha",
+      "X-Model-Header": "model-hdr-secret",
     });
     const summary = await runtime.getAuthSummary("hdrOpenai");
     assert.deepEqual(
@@ -965,7 +967,6 @@ test("encodeThinkingLevelConfig emits minimal maps, reverses builtin nulls, and 
   reversed.xhigh = { enabled: false };
   reversed.max = { enabled: true };
   assert.deepEqual(encodeThinkingLevelConfig(reversed, { builtinMap: builtin }), {
-    off: "",
     minimal: "minimal",
     low: null,
     medium: "medium",
@@ -984,34 +985,34 @@ test("encodeThinkingLevelConfig emits minimal maps, reverses builtin nulls, and 
   }
   const anthropic = configFromMap({ off: null });
   anthropic.off = { enabled: true };
-  assert.deepEqual(
+  assert.equal(
     encodeThinkingLevelConfig(anthropic, { builtinMap: { off: null }, api: "anthropic-messages" }),
-    {
-      off: "",
-    },
+    undefined,
   );
 });
 
-test("off empty sentinel clears builtin nulls and encode/compose/decode round-trips", async () => {
-  assert.deepEqual(normalizeThinkingLevelMapForRuntime({ off: null, high: "high" }, { off: "" }), {
-    high: "high",
-  });
+test("thinking level maps omit off override and merge without sentinel values", async () => {
+  assert.deepEqual(
+    normalizeThinkingLevelMapForRuntime({ off: null, high: "high" }, { low: "low" }),
+    { off: null, high: "high", low: "low" },
+  );
   await withTempDir(async (dir) => {
     const runtime = await runtimeFor(join(dir, "thinking"), {
       local: {
         baseUrl: "http://localhost:1/v1",
         api: "openai-completions",
         models: [{ id: "m", reasoning: true, thinkingLevelMap: { off: null } }],
-        modelOverrides: { m: { thinkingLevelMap: { off: "" } } },
+        modelOverrides: { m: { thinkingLevelMap: { high: "high" } } },
       },
     });
     const model = runtime.resolveModel({ provider: "local", modelId: "m" });
     assert.ok(model);
-    assert.equal(model.thinkingLevelMap?.off, undefined);
+    assert.equal(model.thinkingLevelMap?.off, null);
+    assert.notEqual(model.thinkingLevelMap?.off, "");
   });
 
   const builtin = {
-    off: null,
+    off: "off",
     minimal: "min",
     low: null,
     medium: "medium",

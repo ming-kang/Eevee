@@ -229,7 +229,7 @@ test("probe failures say which of address, key, provider or network to fix", asy
     {
       code: "probe_unreachable",
       params: { url },
-      detail: "fetch failed (connect ECONNREFUSED 127.0.0.1:1)",
+      detail: "fetch failed: connect ECONNREFUSED 127.0.0.1:1",
     },
   );
   const stalled: typeof fetch = (_input, init) =>
