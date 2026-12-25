@@ -1,13 +1,17 @@
 import {
   type CallToolResult,
+  type JsonRpcMessage,
   LATEST_PROTOCOL_VERSION,
   type ListResourcesResult,
   type ListResourceTemplatesResult,
   type Tool as McpTool,
   type McpTransport,
-  PipeTransport,
   type ReadResourceResult,
 } from "@earendil-works/pi-mcp";
+import {
+  createInMemoryTransportPair,
+  type InMemoryTransport,
+} from "@earendil-works/pi-mcp/testing";
 import {
   McpConnectionPool,
   type McpEnv,
@@ -25,11 +29,9 @@ export type FakeCallHandler = (
 
 export type FakeRequestHandler = (params: Record<string, unknown>) => unknown | Promise<unknown>;
 
-type Link = {
+type Conn = {
   readonly cwd: string;
-  readonly onStdout: (bytes: Uint8Array) => void;
-  readonly finish: () => void;
-  buffer: string;
+  readonly server: InMemoryTransport;
   closed: boolean;
   nextId: number;
   readonly pending: Map<
@@ -85,10 +87,8 @@ export class FakeMcpServer {
   onCloseStart: (() => void) | undefined;
   readonly calls: { name: string; args: Record<string, unknown> }[] = [];
   readonly openedCwds: string[] = [];
-  readonly #links = new Set<Link>();
+  readonly #conns = new Set<Conn>();
   #heldInitializes: (() => void)[] | undefined;
-  readonly #encoder = new TextEncoder();
-  readonly #decoder = new TextDecoder();
 
   constructor(
     tools: McpTool[] = [],
@@ -109,7 +109,7 @@ export class FakeMcpServer {
   }
 
   get liveCount(): number {
-    return this.#links.size;
+    return this.#conns.size;
   }
 
   holdInitialize(): () => void {
@@ -122,33 +122,22 @@ export class FakeMcpServer {
   }
 
   createTransport(cwd = ""): McpTransport {
-    const inner = new PipeTransport({
-      closeTimeoutMs: 20,
-      open: async (handlers) => {
-        let finish = () => {};
-        const exited = new Promise<void>((resolve) => {
-          finish = resolve;
-        });
-        const link: Link = {
-          cwd,
-          onStdout: handlers.onStdout,
-          finish,
-          buffer: "",
-          closed: false,
-          nextId: 10_000,
-          pending: new Map(),
-        };
-        this.openedCwds.push(cwd);
-        this.#links.add(link);
-        const close = () => this.#finish(link);
-        return {
-          write: (data) => this.#receive(link, data),
-          closeStdin: close,
-          close,
-          exited,
-        };
-      },
+    const pair = createInMemoryTransportPair();
+    const conn: Conn = {
+      cwd,
+      server: pair.server,
+      closed: false,
+      nextId: 10_000,
+      pending: new Map(),
+    };
+    void pair.server.start();
+    this.openedCwds.push(cwd);
+    this.#conns.add(conn);
+    pair.server.onClose(() => this.#finish(conn));
+    pair.server.onMessage((message) => {
+      void this.#handle(conn, message as unknown as Record<string, unknown>);
     });
+    const inner = pair.client;
     if (this.closeDelay === undefined && this.onCloseStart === undefined) return inner;
     return {
       start: () => inner.start(),
@@ -169,52 +158,39 @@ export class FakeMcpServer {
   }
 
   drop(): void {
-    for (const link of [...this.#links]) this.#finish(link);
+    for (const conn of [...this.#conns]) void conn.server.close();
   }
 
   async requestRoots(): Promise<{ roots: { uri: string; name?: string }[] }> {
-    const link = [...this.#links].at(-1);
-    if (link === undefined || link.closed) throw new Error("Not connected");
-    const id = link.nextId++;
+    const conn = [...this.#conns].at(-1);
+    if (conn === undefined || conn.closed) throw new Error("Not connected");
+    const id = conn.nextId++;
     const result = new Promise<unknown>((resolve, reject) => {
-      link.pending.set(id, { resolve: resolve as (value: never) => void, reject });
+      conn.pending.set(id, { resolve: resolve as (value: never) => void, reject });
     });
-    this.#send(link, { jsonrpc: "2.0", id, method: "roots/list" });
+    this.#send(conn, { jsonrpc: "2.0", id, method: "roots/list" });
     return (await result) as { roots: { uri: string; name?: string }[] };
   }
 
   #broadcast(message: Record<string, unknown>): void {
-    for (const link of this.#links) this.#send(link, message);
+    for (const conn of this.#conns) this.#send(conn, message);
   }
 
-  #finish(link: Link): void {
-    if (link.closed) return;
-    link.closed = true;
+  #finish(conn: Conn): void {
+    if (conn.closed) return;
+    conn.closed = true;
     this.closeCount += 1;
-    this.#links.delete(link);
-    for (const pending of link.pending.values()) pending.reject(new Error("closed"));
-    link.pending.clear();
-    queueMicrotask(link.finish);
+    this.#conns.delete(conn);
+    for (const pending of conn.pending.values()) pending.reject(new Error("closed"));
+    conn.pending.clear();
   }
 
-  #receive(link: Link, data: string | Uint8Array): void {
-    if (link.closed) return;
-    link.buffer += typeof data === "string" ? data : this.#decoder.decode(data, { stream: true });
-    for (;;) {
-      const newline = link.buffer.indexOf("\n");
-      if (newline < 0) return;
-      const raw = link.buffer.slice(0, newline).trim();
-      link.buffer = link.buffer.slice(newline + 1);
-      if (raw) void this.#handle(link, JSON.parse(raw) as Record<string, unknown>);
-    }
-  }
-
-  async #handle(link: Link, message: Record<string, unknown>): Promise<void> {
+  async #handle(conn: Conn, message: Record<string, unknown>): Promise<void> {
     if (!("method" in message)) {
       const id = message.id;
-      if ((typeof id === "string" || typeof id === "number") && link.pending.has(id)) {
-        const pending = link.pending.get(id);
-        link.pending.delete(id);
+      if ((typeof id === "string" || typeof id === "number") && conn.pending.has(id)) {
+        const pending = conn.pending.get(id);
+        conn.pending.delete(id);
         if ("error" in message) pending?.reject(new Error(JSON.stringify(message.error)));
         else pending?.resolve(message.result as never);
       }
@@ -227,9 +203,9 @@ export class FakeMcpServer {
     const id = message.id;
     const method = String(message.method);
     const params = recordOf(message.params);
-    const reply = (result: unknown) => this.#send(link, { jsonrpc: "2.0", id, result });
+    const reply = (result: unknown) => this.#send(conn, { jsonrpc: "2.0", id, result });
     const fail = (code: number, text: string) =>
-      this.#send(link, { jsonrpc: "2.0", id, error: { code, message: text } });
+      this.#send(conn, { jsonrpc: "2.0", id, error: { code, message: text } });
     try {
       switch (method) {
         case "initialize": {
@@ -269,7 +245,7 @@ export class FakeMcpServer {
               content: [
                 {
                   type: "text",
-                  text: link.cwd === "" ? `called:${name}` : `called from ${link.cwd}`,
+                  text: conn.cwd === "" ? `called:${name}` : `called from ${conn.cwd}`,
                 },
               ],
             });
@@ -306,8 +282,10 @@ export class FakeMcpServer {
     }
   }
 
-  #send(link: Link, message: Record<string, unknown>): void {
-    if (!link.closed) link.onStdout(this.#encoder.encode(`${JSON.stringify(message)}\n`));
+  #send(conn: Conn, message: Record<string, unknown>): void {
+    if (!conn.closed) {
+      void conn.server.send(message as unknown as JsonRpcMessage).catch(() => undefined);
+    }
   }
 }
 

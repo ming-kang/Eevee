@@ -16,10 +16,10 @@ import {
   type ReadResourceResult,
   type Resource,
   type ResourceTemplate,
+  toMcpModelContent,
 } from "@earendil-works/pi-mcp";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import { errorMessage, formatSize, withToolPromptMeta } from "@eevee/agent";
-import { resourceContentToLlm } from "./content.ts";
 
 export const LIST_MCP_RESOURCES_TOOL_NAME = "list_mcp_resources";
 export const LIST_MCP_RESOURCE_TEMPLATES_TOOL_NAME = "list_mcp_resource_templates";
@@ -35,13 +35,11 @@ export type McpResourceServerInfo = {
 
 export type McpResourceHost = {
   listResourceServers(): readonly McpResourceServerInfo[];
-  listResources(server: string, options?: McpRequestOptions): Promise<Resource[]>;
   listResourcesPage(
     server: string,
     cursor?: string,
     options?: McpRequestOptions,
   ): Promise<ListResourcesResult>;
-  listResourceTemplates(server: string, options?: McpRequestOptions): Promise<ResourceTemplate[]>;
   listResourceTemplatesPage(
     server: string,
     cursor?: string,
@@ -59,7 +57,6 @@ type McpResourceToolDetails = {
   readonly uri?: string;
   readonly count?: number;
   readonly nextCursor?: string;
-  readonly savedPaths?: string[];
   readonly fullOutputPath?: string;
 };
 
@@ -168,10 +165,7 @@ const READ_RESOURCE_RESULT_SCHEMA: Record<string, unknown> = {
           uri: { type: "string" },
           mimeType: { type: "string" },
           text: { type: "string" },
-          data: { type: "string" },
-          encoding: { type: "string" },
-          size: { type: "number" },
-          savedPath: { type: "string" },
+          blob: { type: "string" },
         },
         required: ["uri"],
         additionalProperties: true,
@@ -280,11 +274,6 @@ type ListToolSpec<TItem> = {
     cursor: string | undefined,
     options: McpRequestOptions,
   ) => Promise<{ readonly items: readonly TItem[]; readonly nextCursor?: string }>;
-  readonly fetchAll: (
-    host: McpResourceHost,
-    server: string,
-    options: McpRequestOptions,
-  ) => Promise<readonly TItem[]>;
 };
 
 function createMcpListTool<TItem>(
@@ -353,9 +342,17 @@ function createMcpListTool<TItem>(
           const items: JsonObject[] = [];
           const lines: string[] = [];
           const notes: string[] = [];
-          const settled = await Promise.allSettled(
-            ready.map((target) => spec.fetchAll(host, target.name, reqOptions)),
-          );
+          const fetchAll = async (target: McpResourceServerInfo): Promise<TItem[]> => {
+            const all: TItem[] = [];
+            let pageCursor: string | undefined;
+            do {
+              const page = await spec.fetchPage(host, target.name, pageCursor, reqOptions);
+              all.push(...page.items);
+              pageCursor = page.nextCursor;
+            } while (pageCursor !== undefined);
+            return all;
+          };
+          const settled = await Promise.allSettled(ready.map(fetchAll));
           for (let i = 0; i < settled.length; i += 1) {
             const result = settled[i];
             const target = ready[i];
@@ -430,7 +427,6 @@ export function createMcpResourceTools(options: CreateMcpResourceToolsOptions): 
       const page = await h.listResourcesPage(server, cursor, reqOptions);
       return { items: page.resources, nextCursor: page.nextCursor };
     },
-    fetchAll: (h, server, reqOptions) => h.listResources(server, reqOptions),
   });
 
   const listTemplatesTool = createMcpListTool<ResourceTemplate>(options, {
@@ -449,7 +445,6 @@ export function createMcpResourceTools(options: CreateMcpResourceToolsOptions): 
       const page = await h.listResourceTemplatesPage(server, cursor, reqOptions);
       return { items: page.resourceTemplates, nextCursor: page.nextCursor };
     },
-    fetchAll: (h, server, reqOptions) => h.listResourceTemplates(server, reqOptions),
   });
 
   const readResourceTool = withToolPromptMeta(
@@ -493,17 +488,15 @@ export function createMcpResourceTools(options: CreateMcpResourceToolsOptions): 
             );
           }
 
-          const modelBlocks: LlmContent[] = [];
-          const structuredContents: JsonObject[] = [];
-          const savedPaths: string[] = [];
-          for (const item of filtered) {
-            const converted = await resourceContentToLlm(item, { saveOutput });
-            modelBlocks.push(converted.modelBlock);
-            structuredContents.push(converted.structured);
-            if (converted.savedPath !== undefined) savedPaths.push(converted.savedPath);
-          }
-
-          const limited = await limitMcpContent(modelBlocks, saveOutput);
+          const modelContent = await toMcpModelContent(
+            target.name,
+            { content: filtered.map((resource) => ({ type: "resource" as const, resource })) },
+            {
+              ...(saveOutput === undefined ? {} : { saveOutput }),
+              readResourceTool: READ_MCP_RESOURCE_TOOL_NAME,
+            },
+          );
+          const limited = await limitMcpContent(modelContent, saveOutput);
           const output: LlmContent[] =
             limited.content.length > 0
               ? limited.content
@@ -514,7 +507,6 @@ export function createMcpResourceTools(options: CreateMcpResourceToolsOptions): 
             details: {
               server: target.name,
               uri,
-              ...(savedPaths.length > 0 ? { savedPaths } : {}),
               ...(limited.fullOutputPath === undefined
                 ? {}
                 : { fullOutputPath: limited.fullOutputPath }),
@@ -523,7 +515,11 @@ export function createMcpResourceTools(options: CreateMcpResourceToolsOptions): 
               server: target.name,
               namespace: target.namespace,
               uri,
-              contents: structuredContents,
+              contents: filtered.map((item) => ({
+                uri: item.uri,
+                ...(item.mimeType === undefined ? {} : { mimeType: item.mimeType }),
+                ...("text" in item ? { text: item.text } : { blob: item.blob }),
+              })),
             },
           };
         } catch (error) {

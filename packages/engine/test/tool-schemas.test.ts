@@ -103,9 +103,7 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
   const mcpResources = createMcpResourceTools({
     host: {
       listResourceServers: () => [],
-      listResources: async () => [],
       listResourcesPage: async () => ({ resources: [] }),
-      listResourceTemplates: async () => [],
       listResourceTemplatesPage: async () => ({ resourceTemplates: [] }),
       readResource: async () => ({ contents: [] }),
     },

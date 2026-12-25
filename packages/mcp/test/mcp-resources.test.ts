@@ -86,19 +86,23 @@ test("resource tools paginate, filter ui:// and profile=mcp-app, save binary blo
   const unbind = view.bindRegistry(th.registry);
 
   try {
-    assert.equal(th.registry.snapshot().extension(MCP_EXTENSION)?.tools, undefined);
+    const stableExtension = view.extension();
+    const expectedMcpToolNames = [
+      "tool_search",
+      LIST_MCP_RESOURCE_TEMPLATES_TOOL_NAME,
+      LIST_MCP_RESOURCES_TOOL_NAME,
+      READ_MCP_RESOURCE_TOOL_NAME,
+    ].sort();
+    assert.deepEqual((stableExtension.tools ?? []).map((t) => t.name).sort(), expectedMcpToolNames);
     await view.apply([{ name: "docs", config: { command: "fake" } }], {
       scope: "local",
       cwd: process.cwd(),
       env: process.env,
     });
     assert.equal(view.status()[0]?.hasResources, true);
+    assert.equal(view.extension(), stableExtension);
     const mcpTools = th.registry.snapshot().extension(MCP_EXTENSION)?.tools ?? [];
-    assert.deepEqual(mcpTools.map((t) => t.name).sort(), [
-      LIST_MCP_RESOURCE_TEMPLATES_TOOL_NAME,
-      LIST_MCP_RESOURCES_TOOL_NAME,
-      READ_MCP_RESOURCE_TOOL_NAME,
-    ]);
+    assert.deepEqual(mcpTools.map((t) => t.name).sort(), expectedMcpToolNames);
 
     th.faux.setResponses([
       toolCall(LIST_MCP_RESOURCES_TOOL_NAME),
@@ -145,6 +149,16 @@ test("resource tools paginate, filter ui:// and profile=mcp-app, save binary blo
     const binaryText = extractText(readCalls[0]?.content);
     assert.ok(binaryText.includes("saved to"), `unexpected binaryText: ${binaryText}`);
     assert.equal(await readFile(join(saveDir, "blob.bin"), "utf8"), "RAW-BYTES-123");
+    const readStructured = captured.get(READ_MCP_RESOURCE_TOOL_NAME)?.[0]?.structuredOutput as {
+      server: string;
+      contents: { uri: string; blob?: string; text?: string }[];
+    };
+    assert.equal(readStructured.server, "docs");
+    assert.equal(readStructured.contents[0]?.uri, "docs://archive.bin");
+    assert.equal(
+      Buffer.from(readStructured.contents[0]?.blob ?? "", "base64").toString("utf8"),
+      "RAW-BYTES-123",
+    );
     assert.equal(readCalls[1]?.isError, true);
     assert.equal(readCalls[2]?.isError, true);
   } finally {

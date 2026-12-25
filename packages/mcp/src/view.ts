@@ -8,14 +8,11 @@ import {
   type Tool as McpTool,
   mcpNamespace,
   type ReadResourceResult,
-  type Resource,
-  type ResourceTemplate,
 } from "@earendil-works/pi-mcp";
 import { deepEqualJson } from "@eevee/protocol";
 import { assertUniqueMcpNamespaces, type McpServerEntry, resolveMcpServerRoles } from "./config.ts";
 import type { McpServerConnection } from "./connection.ts";
 import {
-  configuredExposures,
   createMcpExtension,
   createMcpServerExtensionEntry,
   MCP_EXTENSION,
@@ -91,19 +88,19 @@ export class McpView implements McpResourceHost {
   readonly #extensionCache = new WeakMap<McpServerConnection, CachedServerExtension>();
   #bindings = new Map<string, ServerBinding>();
   #context: McpScopeContext | undefined;
-  #mcpExtension:
-    | {
-        readonly hasResourceServers: boolean;
-        readonly hasDeferredServers: boolean;
-        readonly extension: Extension;
-      }
-    | undefined;
+  readonly #mcpExtension: Extension;
   readonly #pendingAttempts = new Set<Promise<void>>();
   #closed = false;
 
   constructor(options: McpViewOptions) {
     this.#pool = options.pool;
     this.#saveOutput = options.saveOutput ?? createDefaultOutputSaver();
+    this.#mcpExtension = createMcpExtension({
+      getConnections: () => this.#sources(),
+      host: this,
+      saveOutput: this.#saveOutput,
+      timeoutMs: this.#pool.defaultTimeoutMs,
+    });
   }
 
   apply(servers: readonly McpServerEntry[], context: McpScopeContext): Promise<void> {
@@ -215,12 +212,6 @@ export class McpView implements McpResourceHost {
     );
   }
 
-  listResources(server: string, options: McpRequestOptions = {}): Promise<Resource[]> {
-    return this.#resourceRead(server, options, (client, reqOptions) =>
-      client.listResources(reqOptions),
-    );
-  }
-
   listResourcesPage(
     server: string,
     cursor?: string,
@@ -228,15 +219,6 @@ export class McpView implements McpResourceHost {
   ): Promise<ListResourcesResult> {
     return this.#resourceRead(server, options, (client, reqOptions) =>
       client.listResourcesPage(cursor, reqOptions),
-    );
-  }
-
-  listResourceTemplates(
-    server: string,
-    options: McpRequestOptions = {},
-  ): Promise<ResourceTemplate[]> {
-    return this.#resourceRead(server, options, (client, reqOptions) =>
-      client.listResourceTemplates(reqOptions),
     );
   }
 
@@ -261,27 +243,7 @@ export class McpView implements McpResourceHost {
   }
 
   extension(): Extension {
-    const hasResourceServers = this.#connections().some((connection) => connection.hasResources);
-    const hasDeferredServers = this.#sources().some(
-      (connection) =>
-        connection.enabled && configuredExposures(connection.configEntry).has("deferred"),
-    );
-    if (
-      this.#mcpExtension?.hasResourceServers === hasResourceServers &&
-      this.#mcpExtension.hasDeferredServers === hasDeferredServers
-    ) {
-      return this.#mcpExtension.extension;
-    }
-    const extension = createMcpExtension({
-      getConnections: () => this.#sources(),
-      host: this,
-      saveOutput: this.#saveOutput,
-      timeoutMs: this.#pool.defaultTimeoutMs,
-      hasResourceServers,
-      hasDeferredServers,
-    });
-    this.#mcpExtension = { hasResourceServers, hasDeferredServers, extension };
-    return extension;
+    return this.#mcpExtension;
   }
 
   serverExtensions(): Extension[] {

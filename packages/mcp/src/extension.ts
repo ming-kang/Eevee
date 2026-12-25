@@ -4,6 +4,7 @@ import {
   type PromptInput,
   type Registry,
 } from "@earendil-works/pi-durable";
+import { createToolSearchTool } from "@earendil-works/pi-durable/tool-search";
 import {
   type CallToolResult,
   type McpOutputSaver,
@@ -12,10 +13,10 @@ import {
   mcpNamespace,
   mcpServerSummary,
 } from "@earendil-works/pi-mcp";
+import { AGENT_EXTENSIONS } from "@eevee/agent";
 import { DEFAULT_MCP_EXPOSURE, MCP_EXPOSURES, type McpServerEntry } from "./config.ts";
 import { createMcpResourceTools, type McpResourceHost } from "./resources.ts";
 import type { McpServerStatus } from "./snapshot.ts";
-import { toolSearch } from "./tool-search.ts";
 import { adaptMcpTools } from "./tools.ts";
 
 export const MCP_EXTENSION = "eevee.mcp";
@@ -88,11 +89,16 @@ export function renderMcpServersSection(
     guidance.push("Use tool_search to discover deferred MCP tools.");
   }
 
+  const hasCodemode =
+    activeExtensions?.has(AGENT_EXTENSIONS.codemode) === true ||
+    activeExtensions?.has("codemode") === true;
   const lines = servers.map((conn) => {
     const entry = conn.configEntry;
     const namespace = mcpNamespace(entry.name);
     const exposure = exposureText(entry);
-    const summary = mcpServerSummary(entry.config.description, conn.instructions);
+    const summary = hasCodemode
+      ? ""
+      : mcpServerSummary(entry.config.description, conn.instructions);
     let state: string;
     if (conn.status === "connected" || conn.status === "degraded") {
       const resourceNote = conn.hasResources ? ", resources" : "";
@@ -121,30 +127,17 @@ export function createMcpExtension(options: {
   readonly host: McpResourceHost;
   readonly saveOutput: McpOutputSaver;
   readonly timeoutMs: number;
-  readonly hasResourceServers?: boolean;
-  readonly hasDeferredServers?: boolean;
 }): Extension {
-  const hasResourceServers =
-    options.hasResourceServers ??
-    options.getConnections().some((conn) => conn.enabled && conn.hasResources);
-  const hasDeferredServers =
-    options.hasDeferredServers ??
-    options
-      .getConnections()
-      .some((conn) => conn.enabled && configuredExposures(conn.configEntry).has("deferred"));
-  const tools = [
-    ...(hasDeferredServers ? [toolSearch] : []),
-    ...(hasResourceServers
-      ? createMcpResourceTools({
-          host: options.host,
-          saveOutput: options.saveOutput,
-          timeoutMs: options.timeoutMs,
-        })
-      : []),
-  ];
   return defineExtension({
     name: MCP_EXTENSION,
-    ...(tools.length > 0 ? { tools } : {}),
+    tools: [
+      createToolSearchTool(),
+      ...createMcpResourceTools({
+        host: options.host,
+        saveOutput: options.saveOutput,
+        timeoutMs: options.timeoutMs,
+      }),
+    ],
     sections: [
       {
         key: "mcp_servers",

@@ -7,10 +7,11 @@ import { fauxAssistantMessage, fauxToolCall, type Tool } from "@earendil-works/p
 import { makeStrictJsonSchema } from "@earendil-works/pi-ai/api/constrained-sampling";
 import {
   createRegistry,
+  type PromptInput,
   type ToolExecutionResult,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { createCodemodeExtension } from "@eevee/agent";
+import { AGENT_EXTENSIONS, createCodemodeExtension } from "@eevee/agent";
 import {
   getMcpToolExposure,
   type McpStdioServerConfig,
@@ -31,6 +32,7 @@ import {
   synthesizeOfflineMcpSnapshots,
   validateMcpServerEntry,
 } from "../src/index.ts";
+import { READ_MCP_RESOURCE_TOOL_NAME } from "../src/resources.ts";
 import {
   convertMcpResult,
   createMcpResultSchema,
@@ -549,7 +551,7 @@ test("undeclarable MCP tools are tools-only for direct and deferred exposure but
     const searchResults = await toolResults(conversation);
     assert.equal(
       resultText(required(searchResults.find((result) => result.toolName === "tool_search"))),
-      "No deferred tools matched.",
+      "No matching tools found.",
     );
 
     th.faux.setResponses([
@@ -659,7 +661,76 @@ test("MCP prompt index stays within its character budget", () => {
   assert.match(rendered ?? "", /index truncated/);
 });
 
-test("deferred MCP tools are discovered by CJK and namespace text, loaded only in that conversation", async () => {
+test("MCP servers section skips duplicate summaries when codemode is selected but keeps states", () => {
+  const base = {
+    enabled: true,
+    tools: [],
+    hasResources: false,
+    timeoutMs: () => 100,
+    callTool: async () => ({ content: [] }),
+  };
+  const connections = [
+    {
+      ...base,
+      name: "broken",
+      configEntry: stdioEntry("broken", { description: "Broken docs" }),
+      status: "failed" as const,
+      error: "boom",
+    },
+    {
+      ...base,
+      name: "authy",
+      configEntry: stdioEntry("authy", { description: "Auth docs" }),
+      status: "auth_required" as const,
+    },
+  ];
+  const full = renderMcpServersSection(connections);
+  assert.match(full ?? "", /Broken docs/);
+  const withCodemode = renderMcpServersSection(connections, {
+    agent: {
+      extensions: [
+        { name: AGENT_EXTENSIONS.codemode },
+        { name: mcpServerExtensionName("broken") },
+        { name: mcpServerExtensionName("authy") },
+      ],
+    },
+  } as unknown as PromptInput);
+  assert.doesNotMatch(withCodemode ?? "", /Broken docs|Auth docs/);
+  assert.match(withCodemode ?? "", /mcp__broken \(direct; failed: boom\)/);
+  assert.match(withCodemode ?? "", /mcp__authy \(direct; auth required\)/);
+});
+
+test("tool_search is statically offered without deferred servers and empty results omit control", async () => {
+  const server = new FakeMcpServer([tool("ping")]);
+  const view = createFakeView({ direct: server }, [stdioEntry("direct", { exposure: "direct" })]);
+  try {
+    await view.ready();
+    const extension = view.extension();
+    const tools = extension.tools ?? [];
+    const names = tools.map((t) => t.name);
+    assert.ok(names.includes("tool_search"));
+    assert.ok(names.includes(READ_MCP_RESOURCE_TOOL_NAME));
+
+    await view.apply([stdioEntry("direct", { exposure: "deferred" })], LOCAL_SCOPE);
+    await view.ready();
+    assert.equal(view.extension(), extension);
+    assert.equal(view.extension().tools, tools);
+
+    const searchTool = tools.find((t) => t.name === "tool_search");
+    assert.ok(searchTool);
+    const result = await searchTool.execute(
+      { query: "nothing-matches", limit: 3 },
+      { agent: async () => ({ deferred: [] }) } as never,
+      BACKGROUND_CONTEXT,
+    );
+    assert.equal("control" in result, false);
+    assert.deepEqual(result.details, { loaded: [] });
+  } finally {
+    await view.close();
+  }
+});
+
+test("deferred MCP tools are discovered by CJK and server name, loaded only in that conversation", async () => {
   const docs = new FakeMcpServer([tool("weather", "查询天气预报"), tool("notes", "保存笔记")]);
   const srv = new FakeMcpServer([tool("alpha", "Alpha tool")]);
   const view = createFakeView({ docs, srv }, [
@@ -672,13 +743,19 @@ test("deferred MCP tools are discovered by CJK and namespace text, loaded only i
     await view.ready();
     const conversation = await th.createConversation({ extensions: null });
     const before = await conversation.agent(BACKGROUND_CONTEXT);
+    const staticToolNames = [
+      "tool_search",
+      "list_mcp_resources",
+      "list_mcp_resource_templates",
+      "read_mcp_resource",
+    ];
     assert.deepEqual(
       before.tools.map((entry) => entry.name),
-      ["tool_search"],
+      staticToolNames,
     );
     assert.deepEqual(
       before.callable.map((entry) => entry.name),
-      ["mcp__docs__weather", "mcp__srv__alpha"],
+      [...staticToolNames.slice(1), "mcp__docs__weather", "mcp__srv__alpha"],
     );
 
     th.faux.setResponses([
@@ -696,7 +773,7 @@ test("deferred MCP tools are discovered by CJK and namespace text, loaded only i
     const results = await toolResults(conversation);
     assert.equal(
       resultText(required(results.find((result) => result.toolName === "tool_search"))),
-      "Loaded 1 tools:\n- mcp__docs__weather: 查询天气预报",
+      "Loaded 1 tool. They are available from your next call:\n- mcp__docs__weather: 查询天气预报",
     );
     assert.equal(
       results.find((result) => result.toolName === "mcp__docs__weather")?.isError,
@@ -704,16 +781,16 @@ test("deferred MCP tools are discovered by CJK and namespace text, loaded only i
     );
     assert.deepEqual(
       (await conversation.agent(BACKGROUND_CONTEXT)).tools.map((entry) => entry.name),
-      ["tool_search", "mcp__docs__weather"],
+      [...staticToolNames, "mcp__docs__weather"],
     );
     const other = await th.createConversation({ extensions: null });
     assert.deepEqual(
       (await other.agent(BACKGROUND_CONTEXT)).tools.map((entry) => entry.name),
-      ["tool_search"],
+      staticToolNames,
     );
 
     th.faux.setResponses([
-      fauxAssistantMessage([fauxToolCall("tool_search", { query: "zxqvarium", limit: 1 })], {
+      fauxAssistantMessage([fauxToolCall("tool_search", { query: "srv", limit: 1 })], {
         stopReason: "toolUse",
       }),
       fauxAssistantMessage([fauxToolCall("mcp__srv__alpha", {})], { stopReason: "toolUse" }),
@@ -725,7 +802,7 @@ test("deferred MCP tools are discovered by CJK and namespace text, loaded only i
     const searches = allResults.filter((result) => result.toolName === "tool_search");
     assert.equal(
       resultText(required(searches[1])),
-      "Loaded 1 tools:\n- mcp__srv__alpha: Alpha tool",
+      "Loaded 1 tool. They are available from your next call:\n- mcp__srv__alpha: Alpha tool",
     );
     assert.equal(
       allResults.find((result) => result.toolName === "mcp__srv__alpha")?.isError,
@@ -733,7 +810,7 @@ test("deferred MCP tools are discovered by CJK and namespace text, loaded only i
     );
     assert.deepEqual(
       (await conversation.agent(BACKGROUND_CONTEXT)).tools.map((entry) => entry.name),
-      ["tool_search", "mcp__docs__weather", "mcp__srv__alpha"],
+      [...staticToolNames, "mcp__docs__weather", "mcp__srv__alpha"],
     );
   } finally {
     unbind();
