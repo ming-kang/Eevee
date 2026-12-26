@@ -15,6 +15,7 @@ import {
   type TicketId,
   type WorkerReplyNoticeData,
 } from "@eevee/protocol";
+import { steerInputDraft } from "./agent-input.ts";
 import { NoticeEntry } from "./docs.ts";
 
 type WorkerSource = Pick<WorkerReplyNoticeData, "ticketId" | "workerId">;
@@ -127,17 +128,10 @@ export async function admitNotice(
     readonly requestId?: string;
   },
 ): Promise<SubmissionId> {
-  return conversation.admit(tx, {
-    type: "input",
-    content: input.content,
-    whenBusy: "steer",
-    onAbort: "keep",
-    ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
-    entry: {
-      kind: NoticeEntry.kind,
-      data: input.data,
-    },
-  });
+  return conversation.admit(
+    tx,
+    steerInputDraft(input.content, { kind: NoticeEntry.kind, data: input.data }, input.requestId),
+  );
 }
 
 export async function recordUserTicketFactInTx(

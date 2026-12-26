@@ -139,20 +139,27 @@ export const TicketIndexDoc = defineDoc<TicketIndexState>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 100,
 });
 
-export type WorkerWakeCandidate = {
+export type AgentInput = {
   conversationId: ConversationId;
   requestId: string;
   content: string;
-  entry?: InputEntry;
-  assignmentPrompt?: string;
-  answer?: { taskId: TaskId; text: string };
+} & (
+  | { kind: "assignment" }
+  | { kind: "message" }
+  | { kind: "answer"; taskId: TaskId }
+  | { kind: "task"; entry: InputEntry }
+);
+
+export type AgentSchedule = {
+  items: AgentInput[];
+  deliveryFrom: Record<string, EntryId>;
 };
 
-export const WorkerWakeQueueDoc = defineDoc<{ items: WorkerWakeCandidate[] }>({
-  kind: "eevee.worker-wake-queue",
+export const AgentScheduleDoc = defineDoc<AgentSchedule>({
+  kind: "eevee.agent-schedule",
   version: 1,
   scope: "session",
-  initial: () => ({ items: [] }),
+  initial: () => ({ items: [], deliveryFrom: {} }),
   checkpointWhen: () => true,
 });
 

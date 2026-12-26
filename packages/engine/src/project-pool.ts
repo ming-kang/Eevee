@@ -1,15 +1,16 @@
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
-import type { Cursor, Report, Storage } from "@earendil-works/pi-durable";
+import type { Report, Storage } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
   type AssertReadyFn,
   deriveProjectActivitySummary,
   openProject as openCoreProject,
   type ProjectHandle,
+  storageHasUnfinishedWork,
 } from "@eevee/core";
 import type { McpView } from "@eevee/mcp";
 import type {
@@ -35,35 +36,7 @@ import { KeyedSerialQueue } from "./serial-queue.ts";
 import type { EngineStore, ProjectDeletion } from "./store.ts";
 
 const RECOVERY_CONCURRENCY = 4;
-const RECOVERY_SCAN_LIMIT = 20;
-const RECOVERY_TASK_STATUSES = ["pending", "running", "waiting", "completing"] as const;
-const TICKET_ANCHOR_TASK_KIND = "eevee.ticket-anchor";
-// Mirrors @eevee/core WorkerWakeQueueDoc; its kind is not exported across the package boundary.
-const WORKER_WAKE_QUEUE_KIND = "eevee.worker-wake-queue";
 const DEFAULT_PROJECT_IDLE_MS = 5 * 60_000;
-
-async function storageHasUnfinishedWork(storage: Storage, context: Context): Promise<boolean> {
-  for (const status of RECOVERY_TASK_STATUSES) {
-    let cursor: Cursor | undefined;
-    for (;;) {
-      const page = await storage.scanTasks({ status }, RECOVERY_SCAN_LIMIT, cursor, context);
-      if (page.items.some((task) => task.kind !== TICKET_ANCHOR_TASK_KIND)) return true;
-      cursor = page.next;
-      if (cursor === undefined) break;
-    }
-  }
-  const queued = await storage.scanSubmissions({ status: "queued" }, 1, undefined, context);
-  if (queued.items.length > 0) return true;
-  const wake = await storage.findDocument(
-    { scope: { kind: "session" }, kind: WORKER_WAKE_QUEUE_KIND },
-    "current",
-    context,
-  );
-  if (wake === undefined) return false;
-  const document = await storage.document(wake.id, "current", context);
-  const items = (document?.value as { readonly items?: unknown } | undefined)?.items;
-  return Array.isArray(items) && items.length > 0;
-}
 
 export type OpenProjectStorage = (
   sessionDbPath: string,

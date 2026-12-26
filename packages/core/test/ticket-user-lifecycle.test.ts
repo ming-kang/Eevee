@@ -61,8 +61,9 @@ test("a Ticket with a running background task cannot be deleted until the task s
   await routerCloseWorker(p, workerId);
   await assert.rejects(p.tickets.delete(id), { code: "ticket_busy" });
   await p.backgroundTasks.kill(owner, task.id);
+  await waitFor(() => isProjectQuiet(p), "Worker processed the task cancellation");
   await p.tickets.delete(id);
-  assert.ok(workerId);
+  await assert.rejects(p.tickets.get(id), { code: "ticket_not_found" });
 });
 
 test("a task that outlives its Worker's reply reports back to that Worker, not as a Router ticket update", async (t) => {

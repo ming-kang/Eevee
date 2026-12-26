@@ -1,8 +1,47 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Harness, Storage } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import type { Cursor, Harness, Storage } from "@earendil-works/pi-durable";
 import { ProjectId, QuestionId, TicketId } from "@eevee/protocol";
-import { lastSerialCounter, ProjectIndexDoc, RouterQuestionDoc, TicketIndexDoc } from "./docs.ts";
+import {
+  type AgentSchedule,
+  AgentScheduleDoc,
+  lastSerialCounter,
+  ProjectIndexDoc,
+  RouterQuestionDoc,
+  TicketIndexDoc,
+} from "./docs.ts";
+import { TICKET_ANCHOR_TASK_NAME } from "./ticket-anchor.ts";
 import { indexedTicketIds } from "./ticket-store.ts";
+
+export function hasScheduledWork(schedule: AgentSchedule | undefined): boolean {
+  return (
+    schedule !== undefined &&
+    (schedule.items.length > 0 || Object.keys(schedule.deliveryFrom).length > 0)
+  );
+}
+
+export async function storageHasUnfinishedWork(
+  storage: Storage,
+  context: Context,
+): Promise<boolean> {
+  for (const status of ["pending", "running", "waiting", "completing"] as const) {
+    let cursor: Cursor | undefined;
+    do {
+      const page = await storage.scanTasks({ status }, 20, cursor, context);
+      if (page.items.some((task) => task.kind !== TICKET_ANCHOR_TASK_NAME)) return true;
+      cursor = page.next;
+    } while (cursor);
+  }
+  const queued = await storage.scanSubmissions({ status: "queued" }, 1, undefined, context);
+  if (queued.items.length > 0) return true;
+  const schedule = await storage.findDocument(
+    { scope: { kind: "session" }, kind: AgentScheduleDoc.definition.kind },
+    "current",
+    context,
+  );
+  if (!schedule) return false;
+  const document = await storage.document(schedule.id, "current", context);
+  return hasScheduledWork(document?.value as AgentSchedule | undefined);
+}
 
 // Harness.open writes task recovery to storage, so ownership is checked before it.
 export async function inspectProjectSession(

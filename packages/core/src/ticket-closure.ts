@@ -1,6 +1,6 @@
 import { ROOT_CONVERSATION_ID, type Tx } from "@earendil-works/pi-durable";
 import { isClosedTicket } from "@eevee/protocol";
-import { type StoredTicket, type StoredWorker, WorkerRunDoc, WorkerWakeQueueDoc } from "./docs.ts";
+import { AgentScheduleDoc, type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { setTicketClosed } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
@@ -35,11 +35,12 @@ export async function closeWorkerInTx(
   if (worker.closedAt !== undefined) return false;
   const conversationId = workerConversationId(worker.id);
   const state = await tx.doc(WorkerRunDoc, conversationId);
-  const queue = await tx.doc(WorkerWakeQueueDoc);
+  const queue = await tx.doc(AgentScheduleDoc);
 
   worker.closedAt = at;
   state.stopping = true;
   queue.items = queue.items.filter((item) => item.conversationId !== conversationId);
+  delete queue.deliveryFrom[conversationId];
 
   await tx.createTask(
     options.cleanupTask,

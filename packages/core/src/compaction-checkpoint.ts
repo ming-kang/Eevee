@@ -20,10 +20,10 @@ import {
   parseFilePart,
   type RouterMessageData,
 } from "@eevee/protocol";
+import { formatTicketBrief } from "./agent-input.ts";
 import { NoticeEntry, RouterMessageEntry, WorkerRunDoc } from "./docs.ts";
 import type { RouterHistoryAccess } from "./history/records.ts";
 import { LISTED_MARKS, routerOpening } from "./router-opening.ts";
-import { formatTicketBrief } from "./ticket-ops.ts";
 import { ticketForConversation } from "./ticket-store.ts";
 
 const MAX_BLOCK_TOKENS = 4096;

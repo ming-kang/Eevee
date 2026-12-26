@@ -1,11 +1,46 @@
 import assert from "node:assert/strict";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { getSystemMessageText, type TranscriptContext } from "@earendil-works/pi-ai";
-import type { ConversationId } from "@earendil-works/pi-durable";
+import {
+  type ConversationId,
+  defineExtension,
+  GenerationTask,
+  hook,
+} from "@earendil-works/pi-durable";
 import { BackgroundTaskId, parseNoticeData, type WorkerReplyNoticeData } from "@eevee/protocol";
 import type { ProjectHandle } from "../src/index.ts";
+import type { McpToolSource } from "../src/mcp-source.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { newRouterTask } from "./project-fixture.ts";
+
+export function holdWorkerAfterRun() {
+  const entered = Promise.withResolvers<ConversationId>();
+  const release = Promise.withResolvers<void>();
+  const extension = defineExtension({
+    name: "test.hold-after-run",
+    hooks: [
+      hook(GenerationTask, {
+        async afterRun(_summary, api, context) {
+          entered.resolve(api.conversationId);
+          const abort = () => release.resolve();
+          context.abortSignal?.addEventListener("abort", abort, { once: true });
+          await release.promise;
+          context.abortSignal?.removeEventListener("abort", abort);
+          return { tasks: [] };
+        },
+      }),
+    ],
+  });
+  const mcp: McpToolSource = {
+    bindRegistry(registry) {
+      registry.install(extension);
+      return () => {};
+    },
+    extensionNamesFor: (role) => (role === "worker" ? [extension.name] : []),
+    subscribe: () => () => {},
+  };
+  return { mcp, entered: entered.promise, release: release.resolve };
+}
 
 export function isWorkerCall(ctx: TranscriptContext): boolean {
   const system = ctx.messages[0];

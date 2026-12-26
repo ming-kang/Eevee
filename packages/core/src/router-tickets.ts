@@ -6,12 +6,13 @@ import {
   type TicketWorkerActivity,
   ticketTitle,
 } from "@eevee/protocol";
-import { type StoredTicket, type StoredWorker, WorkerWakeQueueDoc } from "./docs.ts";
+import { inboxHasPendingInput, pendingQuestionOf } from "./agent-state.ts";
+import { AgentScheduleDoc, type StoredTicket, type StoredWorker } from "./docs.ts";
 import { singleLine } from "./extensions/tool-result.ts";
 import { pendingQuestionsInTx, questionSubject } from "./question-ops.ts";
 import { conversationTaskCountsInTx, type TaskCounts } from "./task-events.ts";
 import { workerConversationId } from "./ticket-workers.ts";
-import { inboxHasPendingInput, pendingQuestionOf, workerActivityFromState } from "./views.ts";
+import { workerActivityFromState } from "./views.ts";
 
 export function workerReplyLink(worker: Pick<StoredWorker, "id" | "reply">): string | undefined {
   return worker.reply
@@ -53,7 +54,7 @@ export async function workerTextInTx(tx: Tx, worker: StoredWorker): Promise<stri
   const conversationId = workerConversationId(worker.id);
   const [live, queue, inbox, taskCounts] = await Promise.all([
     tx.doc(LiveDoc, conversationId),
-    tx.doc(WorkerWakeQueueDoc),
+    tx.doc(AgentScheduleDoc),
     tx.doc(InboxDoc, conversationId),
     conversationTaskCountsInTx(tx, conversationId),
   ]);
@@ -96,7 +97,7 @@ async function awaitingUserLinesInTx(tx: Tx, ticketId: StoredTicket["id"]): Prom
 }
 
 export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promise<string> {
-  const queue = await tx.doc(WorkerWakeQueueDoc);
+  const queue = await tx.doc(AgentScheduleDoc);
   const states = await Promise.all(
     ticket.workers.map(async (worker) => {
       const conversationId = workerConversationId(worker.id);

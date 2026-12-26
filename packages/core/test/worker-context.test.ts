@@ -13,12 +13,12 @@ import {
 import { CompactionEntry } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import type { TicketId } from "@eevee/protocol";
+import { formatTicketBrief } from "../src/agent-input.ts";
 import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
 import {
   resolveRouterCompactionSettings,
   resolveWorkerCompactionSettings,
 } from "../src/role-config.ts";
-import { formatTicketBrief } from "../src/ticket-ops.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   compactTicketWorker,

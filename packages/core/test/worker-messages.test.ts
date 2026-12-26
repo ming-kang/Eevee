@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc } from "@earendil-works/pi-durable";
 import { parseNoticeData, type TicketId, WorkerId } from "@eevee/protocol";
-import { WorkerWakeQueueDoc } from "../src/docs.ts";
+import { AgentScheduleDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -81,6 +81,7 @@ test("a Worker waits across restart for one reply and a late message identifies 
   await answer();
   await waitFor(() => isProjectQuiet(p), "one report after reply");
   assert.equal((await answer()).workerId, workerId);
+  await waitFor(() => isProjectQuiet(p), "answer replay");
   assert.equal((await p.tickets.result(id, workerId)).text, "Tested Edge.");
   assert.equal((await p.tickets.get(id)).workers[0]?.closedAt, undefined);
   assert.equal(questions, 1);
@@ -257,7 +258,7 @@ test("the first admitted Worker prompt uses the latest brief and preserves queue
     workerId = first.workerId;
     await waitFor(
       async () =>
-        ((await p.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
+        ((await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
           (item) => item.conversationId === workerConversationId(workerId),
         ),
       "queued",
@@ -278,7 +279,7 @@ test("the first admitted Worker prompt uses the latest brief and preserves queue
     await p.router.send("add guidance");
     await waitFor(
       async () =>
-        ((await p.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).filter(
+        ((await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items ?? []).filter(
           (item) => item.conversationId === workerConversationId(workerId),
         ).length >= 2,
       "router guidance queued",

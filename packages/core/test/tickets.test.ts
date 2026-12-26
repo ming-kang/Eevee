@@ -10,11 +10,11 @@ import {
 } from "@earendil-works/pi-ai";
 import { InboxDoc, SystemEntry } from "@earendil-works/pi-durable";
 import { type ProjectState, parseNoticeData, TicketId, ticketTodoProgress } from "@eevee/protocol";
+import { formatTicketBrief } from "../src/agent-input.ts";
 import { localCalendarDate } from "../src/date-anchor.ts";
-import { NOTICE_ENTRY_KIND, WorkerWakeQueueDoc } from "../src/docs.ts";
+import { AgentScheduleDoc, NOTICE_ENTRY_KIND } from "../src/docs.ts";
 import { admitNotice, formatEditedPaths, workerReplyNotice } from "../src/notice.ts";
 import { withdrawRouterQuestion } from "../src/question-ops.ts";
-import { formatTicketBrief } from "../src/ticket-ops.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   conversationEntries,
@@ -144,7 +144,7 @@ test("Ticket pump admits FIFO up to its cap, batches replies, and keeps the proj
     assert.match(allNoticeText, /Edited \(edit\/write\): a\.txt, z\.txt/);
     assert.match(allNoticeText, /Reply link: \[eevee:w-\d+\/m-\d+\]/);
     assert.deepEqual(
-      (await project.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items,
+      (await project.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items,
       [],
     );
   } finally {

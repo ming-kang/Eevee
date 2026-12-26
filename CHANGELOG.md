@@ -166,6 +166,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- Replaying an answer to a Worker question after a restart no longer starts another turn. When several Workers receive answers at once, they resume within the project's concurrency limit.
 - Deleting or opening a project while the Engine is still checking it for unfinished work at startup no longer fails or opens its session twice, and shutdown waits for that check to finish.
 - Reading a background task right after it starts no longer reports its log as unavailable.
 - Router instructions to a Worker appear exactly as written, even when they contain text such as `</ticket>` or `[Assignment]`.

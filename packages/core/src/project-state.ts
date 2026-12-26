@@ -35,7 +35,9 @@ import {
   type TicketWorkerActivity,
   type WorkerId,
 } from "@eevee/protocol";
+import { inboxHasPendingInput } from "./agent-state.ts";
 import {
+  AgentScheduleDoc,
   cloneRouterQuestion,
   ProjectIndexDoc,
   type ProjectIndexState,
@@ -46,14 +48,12 @@ import {
   TicketDoc,
   TicketIndexDoc,
   type TicketIndexState,
-  WorkerWakeQueueDoc,
 } from "./docs.ts";
 import { boardCounts, boardWindow, boundProjectView, loadProjectRows } from "./project-history.ts";
 import type { TaskCounts } from "./task-events.ts";
 import { listStoredTickets } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import {
-  inboxHasPendingInput,
   readRouterSummary,
   routerSummary,
   toTicket,
@@ -140,7 +140,7 @@ export class ProjectStateTracker {
       id: string;
       status: BackgroundTaskStatus;
     }[] = [];
-    const wakeQueue = await harness.snapshot(WorkerWakeQueueDoc, context);
+    const wakeQueue = await harness.snapshot(AgentScheduleDoc, context);
     await Promise.all(
       stored.flatMap((ticket) =>
         ticket.workers.map(async (worker) => {
@@ -360,7 +360,7 @@ export class ProjectStateTracker {
         else this.#inboxPending.delete(change.conversationId);
         if (change.conversationId !== ROOT_CONVERSATION_ID)
           touchedWorkers.add(change.conversationId);
-      } else if (kind === WorkerWakeQueueDoc.definition.kind) {
+      } else if (kind === AgentScheduleDoc.definition.kind) {
         const next = new Set(
           (change.value as { items: { conversationId: ConversationId }[] }).items.map(
             (item) => item.conversationId,

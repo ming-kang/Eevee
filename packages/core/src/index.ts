@@ -30,6 +30,7 @@ export {
   type ProjectLimits,
   resolveProjectLimits,
 } from "./project-config.ts";
+export { storageHasUnfinishedWork } from "./project-session.ts";
 export { questionSubject, withdrawRouterQuestion } from "./question-ops.ts";
 export { listTicketMentions } from "./ticket-mentions.ts";
 export { deriveProjectActivitySummary } from "./views.ts";

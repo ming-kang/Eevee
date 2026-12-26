@@ -32,7 +32,7 @@ import type {
   WorkerTarget,
 } from "@eevee/protocol";
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
-import { RouterSubmissionsDoc, WorkerWakeQueueDoc } from "./docs.ts";
+import { AgentScheduleDoc, RouterSubmissionsDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { MarksDoc, marksIndexView } from "./history/marks.ts";
 import { syncEvents } from "./history/projection.ts";
@@ -41,7 +41,11 @@ import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { installProjectExtensions } from "./project-extensions.ts";
-import { inspectProjectSession, verifyProjectSession } from "./project-session.ts";
+import {
+  hasScheduledWork,
+  inspectProjectSession,
+  verifyProjectSession,
+} from "./project-session.ts";
 import { ProjectStateTracker } from "./project-state.ts";
 import { reconcileRoles } from "./role-config.ts";
 import { RouterFiles } from "./router-files.ts";
@@ -193,7 +197,8 @@ export class ProjectRuntime {
 
       const settings: HarnessSettings = {
         ...(this.#deps.settings ?? {}),
-        steeringMode: this.#deps.settings?.steeringMode ?? "all",
+        steeringMode: "all",
+        afterFailedRun: "keep",
         followUpMode: this.#deps.settings?.followUpMode ?? "all",
       };
       const session = await inspectProjectSession(
@@ -248,7 +253,7 @@ export class ProjectRuntime {
         context: this.#livingContext,
         ...reportError,
       });
-      this.#scheduler = new RunScheduler(harness, {
+      this.#scheduler = new RunScheduler(harness, storage, {
         context: this.#livingContext,
         maxActiveWorkers: () => this.#config().limits.maxActiveWorkers,
         ...reportError,
@@ -309,11 +314,11 @@ export class ProjectRuntime {
     if (harness.wake().active) return true;
     if (this.#events?.active || this.#files?.active || this.busy) return true;
     const [queue, inspection] = await Promise.all([
-      harness.snapshot(WorkerWakeQueueDoc, context),
+      harness.snapshot(AgentScheduleDoc, context),
       harness.inspect(context),
     ]);
     return (
-      (queue?.items.length ?? 0) > 0 ||
+      hasScheduledWork(queue) ||
       inspection.submissions.length > 0 ||
       inspection.tasks.some(
         (task) =>

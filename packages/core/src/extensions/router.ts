@@ -32,7 +32,6 @@ import {
 } from "../roles.ts";
 import { TicketAnchorTask } from "../ticket-anchor.ts";
 import type { CreateTicketInput } from "../ticket-ops.ts";
-import { WorkerReportTask } from "../worker-report.ts";
 import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
 import { wrapUniversalRead } from "./router-read.ts";
 import { createRouterTicketTool } from "./router-ticket.ts";
@@ -68,7 +67,7 @@ export function createRouterExtension(
   const genui = () => config().genui !== false;
   return defineExtension<ToolRegistration>({
     name: ROUTER_EXTENSION,
-    tasks: [TicketAnchorTask, WorkerReportTask, ...extraTasks],
+    tasks: [TicketAnchorTask, ...extraTasks],
     tools: [
       createRouterTicketTool(deps),
       createRouterWorkerTool(deps),

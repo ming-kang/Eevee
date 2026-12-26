@@ -8,10 +8,9 @@ import {
   fauxAssistantMessage as reply,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { type ConversationId, InboxDoc, LiveDoc, type LiveState } from "@earendil-works/pi-durable";
+import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { TASK_NOTIFICATION_ENTRY_KIND, WorkerId } from "@eevee/protocol";
 import * as docs from "../src/docs.ts";
-import type { ProjectHandle } from "../src/index.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import { workerActivityFromState } from "../src/views.ts";
 import {
@@ -94,51 +93,28 @@ test("1. background task completion steers into the same Worker run before its f
   assert.equal(replies.filter((r) => r.body.includes("SAME-RUN-STEER-FINAL")).length, 1);
 });
 
-test("2. task result arriving in post-answer afterRun window never swallows the committed reply", async (t) => {
-  let projectRef: ProjectHandle | undefined;
-  let injected = false;
+test("2. a result queued during a final model response starts a second run without swallowing the first answer", async (t) => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   const f = await openTestProject({
-    responses: fauxResponses((ctx: TranscriptContext) => {
+    responses: fauxResponses(async (ctx) => {
       if (!isWorkerCall(ctx)) return reply("Router ack.");
       const last = lastNonSystem(ctx);
-      const text = last ? messageText(last) : "";
-      if (last?.role === "user" && text.includes("WINDOW-SECOND-INPUT"))
+      if (last && messageText(last).includes("WINDOW-SECOND-INPUT"))
         return reply("SECOND-COMMITTED-ANSWER");
-      if (text.endsWith("First window prompt.")) return reply("FIRST-COMMITTED-ANSWER");
-      return reply("Other reply.");
-    }, 40),
+      entered.resolve();
+      await release.promise;
+      return reply("FIRST-COMMITTED-ANSWER");
+    }),
   });
-  projectRef = f.project;
-  t.after(() => f.close());
-  let cid: ConversationId | undefined;
-  const observation = f.project.harness.observeCommits({
-    end: () => undefined,
-    advance: ({ changes }) => {
-      if (injected || !projectRef || !cid) return;
-      for (const change of changes) {
-        if (
-          change.type === "document" &&
-          change.kind === "change" &&
-          change.record.kind === LiveDoc.definition.kind &&
-          change.conversationId === cid &&
-          (change.value as LiveState).run !== undefined &&
-          (change.value as LiveState).run?.inputs.length === 0
-        ) {
-          injected = true;
-          void injectTaskResult(
-            projectRef,
-            change.conversationId,
-            "WINDOW-SECOND-INPUT",
-            "test.window.task-second",
-          );
-        }
-      }
-    },
+  t.after(() => {
+    release.resolve();
+    return f.close();
   });
-  t.after(() => observation.detach());
   const a = await startTicket(f.project, { title: "WindowKeep", prompt: "First window prompt." });
-  cid = workerConversationId(a.workerId);
-  await waitFor(() => injected, "window task injected", 10_000);
+  await entered.promise;
+  await injectTaskResult(f.project, workerConversationId(a.workerId), "WINDOW-SECOND-INPUT");
+  release.resolve();
   await waitFor(
     async () =>
       (await f.project.tickets.result(a.id, a.workerId)).text === "SECOND-COMMITTED-ANSWER",
@@ -146,7 +122,6 @@ test("2. task result arriving in post-answer afterRun window never swallows the 
     10_000,
   );
   await waitFor(() => isProjectQuiet(f.project), "quiet after two answers", 10_000);
-  observation.detach();
   const replies = await rootWorkerReplies(f.project);
   assert.equal(
     replies.filter((r) => r.body.includes("FIRST-COMMITTED-ANSWER")).length,
@@ -702,6 +677,10 @@ test("recoverable truncated first answer is not reported as a false failure befo
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (text.endsWith("Attempt truncated answer."))
+        return reply([call("write", { path: "before-recovery.md", content: "Done." })], {
+          stopReason: "toolUse",
+        });
+      if (last?.role === "toolResult" && last.toolName === "write")
         return reply("Cut off partial", { stopReason: "length" });
       if (text.includes("previous reply was truncated")) return reply("RECOVERED-CLEAN-REPORT");
       return reply("Fallback.");
@@ -720,6 +699,10 @@ test("recoverable truncated first answer is not reported as a false failure befo
   await waitFor(() => isProjectQuiet(f.project), "quiet after recovered answer");
   const replies = await rootWorkerReplies(f.project);
   const forWorker = replies.filter((r) => r.workerId === a.workerId);
+  assert.deepEqual(forWorker[0]?.editedPaths, ["before-recovery.md"]);
+  assert.deepEqual((await f.project.tickets.result(a.id, a.workerId)).editedPaths, [
+    "before-recovery.md",
+  ]);
   assert.equal(
     forWorker.filter((r) => r.status === "failed").length,
     0,

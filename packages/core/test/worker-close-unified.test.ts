@@ -15,11 +15,11 @@ import {
 } from "@earendil-works/pi-durable";
 import { listConversationTasks } from "@eevee/agent";
 import { BackgroundTaskId, TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
-import { WorkerRunDoc, WorkerWakeQueueDoc } from "../src/docs.ts";
+import { pendingQuestionOf } from "../src/agent-state.ts";
+import { AgentScheduleDoc, WorkerRunDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/project.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
-import { pendingQuestionOf } from "../src/views.ts";
 import {
   fauxResponses,
   lastNonSystem,
@@ -271,7 +271,7 @@ test("stopTasks:true via user and router paths stops running and queued tasks, c
   assert.equal(routerForced.closed, true);
 
   assert.deepEqual(
-    (await p.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items.filter(
+    (await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items.filter(
       (item) =>
         item.conversationId === workerConversationId(a.workerId) ||
         item.conversationId === workerConversationId(bId),
@@ -571,8 +571,7 @@ test("interrupted notices wake an open creator in bounded turns but are dropped 
     (await p.harness.snapshot(LiveDoc, closedConvId, BACKGROUND_CONTEXT))?.run,
     undefined,
   );
-  const closedQueue =
-    (await p.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? [];
+  const closedQueue = (await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items ?? [];
   assert.equal(
     closedQueue.some((item) => item.conversationId === closedConvId),
     false,

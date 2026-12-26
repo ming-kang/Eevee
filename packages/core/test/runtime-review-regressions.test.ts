@@ -10,11 +10,12 @@ import {
 import { LiveDoc, ROOT_CONVERSATION_ID, type TaskId } from "@earendil-works/pi-durable";
 import { getConversationTask } from "@eevee/agent";
 import { BackgroundTaskId, TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
+import { ROUTER_MESSAGE_PREFIX } from "../src/agent-input.ts";
+import { pendingQuestionOf } from "../src/agent-state.ts";
 import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
-import { pendingQuestionOf, workerActivityFromState } from "../src/views.ts";
-import { enqueueWorkerWakeInTx, ROUTER_MESSAGE_PREFIX } from "../src/worker-input.ts";
+import { workerActivityFromState } from "../src/views.ts";
 import {
   conversationEntries,
   fauxResponses,
@@ -89,18 +90,15 @@ test("a background task result stays in context without waking a failed Router u
 
   await p.harness.commit(
     (tx) =>
-      enqueueWorkerWakeInTx(tx, {
+      deliverTaskCompletionInTx(tx, p.root, {
         conversationId: ROOT_CONVERSATION_ID,
         requestId: "test:deferred-after-shutdown",
         content: "DEFERRED-SHUTDOWN",
-        entry: {
-          kind: TASK_NOTIFICATION_ENTRY_KIND,
-          data: {
-            taskId: BackgroundTaskId.from(1000),
-            command: "npm run watch",
-            status: "cancelled",
-            cancelReason: "shutdown",
-          },
+        data: {
+          taskId: BackgroundTaskId.from(1000),
+          command: "npm run watch",
+          status: "cancelled",
+          cancelReason: "shutdown",
         },
       }),
     CTX,

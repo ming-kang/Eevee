@@ -1,8 +1,6 @@
 import {
   defineExtension,
   defineTool,
-  GenerationTask,
-  hook,
   LiveDoc,
   ROOT_CONVERSATION_ID,
   section,
@@ -10,6 +8,8 @@ import {
 } from "@earendil-works/pi-durable";
 import { lit, obj, str } from "@earendil-works/pi-schema";
 import { WorkerId } from "@eevee/protocol";
+import { WorkerReply } from "../agent-input.ts";
+import { pendingQuestionOf } from "../agent-state.ts";
 import { dateSection } from "../date-anchor.ts";
 import { ProjectError } from "../errors.ts";
 import { workerHistoryTool } from "../history/worker.ts";
@@ -21,9 +21,7 @@ import {
   WORKER_EXTENSION,
   WORKER_PREAMBLE,
 } from "../roles.ts";
-import { WorkerReply } from "../ticket-ops.ts";
 import { touchTicket, workerInTx } from "../ticket-store.ts";
-import { pendingQuestionOf } from "../views.ts";
 import { wrapUniversalRead } from "./router-read.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
@@ -106,11 +104,6 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
     wraps: [
       wrapUniversalRead(() => deps.config().genui !== false),
       wrapSection("preamble", (base) => ({ ...base, render: () => WORKER_PREAMBLE })),
-    ],
-    hooks: [
-      hook(GenerationTask, {
-        afterRun: () => ({ tasks: [] }),
-      }),
     ],
   });
 }

@@ -8,7 +8,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { BackgroundTaskId, parseNoticeData } from "@eevee/protocol";
-import { WorkerWakeQueueDoc } from "../src/docs.ts";
+import { AgentScheduleDoc } from "../src/docs.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -92,7 +92,7 @@ test("unrecovered runFailure survives repeated task results and explicit send re
   assert.notEqual(live?.runFailure, undefined, "runFailure not deleted by failure notice");
   assert.equal(live?.run, undefined);
   assert.equal(taskDrivenRuns, 0);
-  assert.equal((await p.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items.length, 0);
+  assert.equal((await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items.length, 0);
 
   const rootItems = (
     await p.root.entries({ order: "ascending" }, 300, undefined, BACKGROUND_CONTEXT)

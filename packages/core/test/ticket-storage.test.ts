@@ -6,11 +6,11 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { createBackgroundShellTask } from "@eevee/agent";
 import type { ProjectState } from "@eevee/protocol";
 import {
+  AgentScheduleDoc,
   NOTICE_ENTRY_KIND,
   TicketDoc,
   TicketIndexDoc,
   WorkerRunDoc,
-  WorkerWakeQueueDoc,
 } from "../src/docs.ts";
 import { ProjectStateTracker } from "../src/project-state.ts";
 import { ticketForConversation } from "../src/ticket-store.ts";
@@ -41,7 +41,7 @@ test("queued Workers stay in WorkerWakeQueue until closed and closing them leave
   );
   const { id } = second.ticket;
   await project.settled();
-  const queued = (await project.harness.snapshot(WorkerWakeQueueDoc, context))?.items ?? [];
+  const queued = (await project.harness.snapshot(AgentScheduleDoc, context))?.items ?? [];
   assert.equal(queued.length > 0, true);
   for (const workerId of [first.workerId, second.workerId]) {
     assert.ok(queued.some((item) => item.conversationId === workerConversationId(workerId)));
@@ -52,7 +52,7 @@ test("queued Workers stay in WorkerWakeQueue until closed and closing them leave
   const closedTicket = await tickets.get(id);
   assert.equal(closedTicket.closedAt, undefined, "closing Workers does not close Ticket");
   assert.ok(closedTicket.workers.every((worker) => worker.closedAt !== undefined));
-  assert.deepEqual((await project.harness.snapshot(WorkerWakeQueueDoc, context))?.items, []);
+  assert.deepEqual((await project.harness.snapshot(AgentScheduleDoc, context))?.items, []);
 
   await tickets.close(id);
   assert.ok((await tickets.get(id)).closedAt !== undefined);
@@ -136,7 +136,7 @@ test("closing and deleting a Ticket keeps a durable owner per Worker", async (t)
   await routerCloseWorker(f.project, workerId);
   await waitForTicketWorkerCleanup(f.project, await tickets.get(id));
   await tickets.close(id);
-  assert.deepEqual((await harness.snapshot(WorkerWakeQueueDoc, context))?.items, []);
+  assert.deepEqual((await harness.snapshot(AgentScheduleDoc, context))?.items, []);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.openIds, []);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.closedIds, [id]);
   assert.ok((await tickets.get(id)).closedAt !== undefined);

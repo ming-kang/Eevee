@@ -1,287 +1,182 @@
+import type { Context } from "@earendil-works/chord/context";
 import { contentText } from "@earendil-works/pi-ai";
 import {
+  type ConversationHandle,
   type ConversationId,
-  defineTask,
+  type Cursor,
   type EntryId,
+  type Harness,
   LiveDoc,
+  type LiveState,
   ROOT_CONVERSATION_ID,
-  type SettledSubmissionRecord,
-  SubmissionSettled,
-  type TaskId,
-  type TaskRecord,
+  type Storage,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { ticketTitle, WorkerId, type WorkerReplyNoticeData } from "@eevee/protocol";
+import {
+  type RunFailureSummary,
+  ticketTitle,
+  WorkerId,
+  type WorkerReplyNoticeData,
+} from "@eevee/protocol";
+import { runFailureOf } from "./agent-state.ts";
+import { AgentScheduleDoc } from "./docs.ts";
 import { admitNotice, workerReplyNotice } from "./notice.ts";
 import { logOperation } from "./operational-log.ts";
 import { summarizeReplyText } from "./ticket-results.ts";
 import { touchTicket, workerInTx } from "./ticket-store.ts";
-import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
-
-export const WORKER_REPORT_SIGNAL_KEY = "settled";
-
-const REPORT_TIMEOUT_MS = 60_000;
-const REPORT_PRECHECK_MS = 250;
-
-const COMPLETED = {
-  status: "terminal",
-  outcome: { status: "completed", result: null },
-} as const;
-
-type WorkerReportCheckpoint = { phase: "wait"; fromEntryId?: EntryId };
-
-export function workerReportTaskInput(conversationId: ConversationId, requestId: string) {
-  return { workerConversationId: conversationId, requestId, until: Date.now() + REPORT_TIMEOUT_MS };
-}
-
-function answerOfOutcome(
-  task: TaskRecord<unknown, unknown, unknown> | undefined,
-): EntryId | undefined {
-  if (task?.state.status !== "terminal" || task.state.outcome.status !== "completed")
-    return undefined;
-  const result: unknown = task.state.outcome.result;
-  if (typeof result === "object" && result !== null && "entryId" in result) {
-    const entryId = (result as { entryId?: unknown }).entryId;
-    if (typeof entryId === "number") return entryId as EntryId;
-  }
-  return undefined;
-}
-
-async function segmentEdits(
-  tx: Tx,
-  conversationId: ConversationId,
-  minEntryId: EntryId | undefined,
-  maxEntryId: EntryId | undefined,
-): Promise<string[]> {
-  if (minEntryId === undefined || maxEntryId === undefined || minEntryId > maxEntryId) return [];
-  return readWorkerEdits((cursor) =>
-    tx.scanEntries({ conversationId, minEntryId, maxEntryId, order: "ascending" }, 64, cursor),
-  );
-}
-
-export const WorkerReportTask = defineTask<
-  ReturnType<typeof workerReportTaskInput>,
-  WorkerReportCheckpoint,
-  null
->({
-  name: "eevee.worker-report",
-  version: 1,
-  initial: () => ({ phase: "wait" }),
-  phases: {
-    wait: async (task, runtime, context) => {
-      const fromCheckpoint = task.state.checkpoint.fromEntryId;
-      let record: SettledSubmissionRecord | undefined;
-      let followAnswerId: EntryId | undefined;
-      let endedTaskId: TaskId | undefined;
-
-      if (task.state.wake?.reason === "tasks") {
-        endedTaskId = task.state.wake.ended[0];
-        if (endedTaskId !== undefined) {
-          const genTask = await runtime.getTask(endedTaskId, context);
-          followAnswerId = answerOfOutcome(genTask);
-        }
-      } else {
-        const signal = await runtime.readSignal(
-          SubmissionSettled,
-          WORKER_REPORT_SIGNAL_KEY,
-          context,
-        );
-        if (signal?.kind !== "value") {
-          await runtime.commit(async (tx) => {
-            const submission = await tx.submissionByRequest(
-              task.input.workerConversationId,
-              task.input.requestId,
-            );
-            if (submission) {
-              return {
-                status: "sleeping" as const,
-                checkpoint: { phase: "wait" as const },
-                signals: [SubmissionSettled.key(WORKER_REPORT_SIGNAL_KEY)],
-              };
-            }
-            const now = runtime.now();
-            if (now >= task.input.until) return COMPLETED;
-            return {
-              status: "sleeping" as const,
-              checkpoint: { phase: "wait" as const },
-              until: now + REPORT_PRECHECK_MS,
-            };
-          }, context);
-          return;
-        }
-        if (signal.value.type !== "input") {
-          await runtime.commit(() => COMPLETED, context);
-          return;
-        }
-        record = signal.value;
-      }
-
-      const root = await runtime.conversation(ROOT_CONVERSATION_ID, context);
-      if (!root) throw new Error("Router conversation is unavailable");
-      const logged: { ticketId: string; workerId: string; outcome: "replied" | "failed" }[] = [];
-      await runtime.commit(async (tx) => {
-        const workerConvId = task.input.workerConversationId;
-        const owner = await workerInTx(tx, WorkerId.from(workerConvId));
-        if (!owner || owner.worker.closedAt !== undefined) return COMPLETED;
-        const { ticket, worker } = owner;
-        const live = await tx.doc(LiveDoc, workerConvId);
-        const fromEntryId =
-          fromCheckpoint ??
-          (record?.type === "input" && record.entry !== undefined ? record.entry : undefined);
-
-        const answerId =
-          record?.type === "input" && record.status === "done" ? record.answer : followAnswerId;
-
-        if (answerId !== undefined) {
-          const entry = await tx.entry(answerId);
-          const message =
-            entry?.conversationId === workerConvId
-              ? entry.model?.find((item) => item.role === "assistant")
-              : undefined;
-          const report = message?.role === "assistant" ? contentText(message.content).trim() : "";
-          const failed =
-            message?.stopReason === "length"
-              ? {
-                  reason: "truncated_reply",
-                  detail: "The Worker response reached its output limit.",
-                }
-              : !report
-                ? { reason: "empty_reply", detail: "The Worker returned no reply text." }
-                : undefined;
-          if (failed && live.run !== undefined)
-            return {
-              status: "waiting" as const,
-              checkpoint: { phase: "wait" as const, fromEntryId: fromEntryId ?? answerId },
-              on: [live.run.taskId],
-              policy: "allSettled" as const,
-            };
-
-          const editedPaths = await segmentEdits(
-            tx,
-            workerConvId,
-            fromEntryId ?? answerId,
-            answerId,
-          );
-          const requestId = `eevee.worker-answer:${answerId}`;
-          const followNext = () =>
-            live.run !== undefined
-              ? ({
-                  status: "waiting" as const,
-                  checkpoint: { phase: "wait" as const, fromEntryId: fromEntryId ?? answerId },
-                  on: [live.run.taskId],
-                  policy: "allSettled" as const,
-                } as const)
-              : COMPLETED;
-
-          if (failed) {
-            if (await tx.submissionByRequest(root.id, requestId)) return followNext();
-            const noticeData: WorkerReplyNoticeData = {
-              body: clipWorkerReportBody(failureNoticeBody(failed.reason, failed.detail)),
-              ticketId: ticket.id,
-              status: "failed",
-              workerId: worker.id,
-              workerTitle: worker.title,
-              title: ticketTitle(ticket.content) || "Untitled",
-              editedPaths,
-            };
-            await admitNotice(tx, root, { ...workerReplyNotice([noticeData]), requestId });
-            worker.editedPaths = [
-              ...new Set([...(worker.editedPaths ?? []), ...editedPaths]),
-            ].sort();
-            worker.failure = { ...failed };
-            touchTicket(ticket);
-            logged.push({ ticketId: ticket.id, workerId: worker.id, outcome: "failed" });
-            return followNext();
-          }
-
-          if (
-            worker.reply?.entryId === answerId ||
-            (await tx.submissionByRequest(root.id, requestId))
-          )
-            return followNext();
-          const noticeData: WorkerReplyNoticeData = {
-            body: clipWorkerReportBody(report),
-            ticketId: ticket.id,
-            status: "replied",
-            workerId: worker.id,
-            workerTitle: worker.title,
-            title: ticketTitle(ticket.content) || "Untitled",
-            answerEntryId: answerId,
-            editedPaths,
-          };
-          await admitNotice(tx, root, { ...workerReplyNotice([noticeData]), requestId });
-          const summary = summarizeReplyText(report);
-          worker.editedPaths = [...new Set([...(worker.editedPaths ?? []), ...editedPaths])].sort();
-          worker.reply = {
-            entryId: answerId,
-            ...(summary ? { summary } : {}),
-          };
-          delete worker.failure;
-          touchTicket(ticket);
-          logged.push({ ticketId: ticket.id, workerId: worker.id, outcome: "replied" });
-          return followNext();
-        }
-
-        const liveFailure = live.runFailure;
-        const fallbackReason =
-          record?.type === "input" && record.status === "unanswered" ? record.reason : undefined;
-        const failureReason = liveFailure?.reason ?? fallbackReason;
-        if (!failureReason || DELIBERATE_FAILURE_REASONS.has(failureReason)) return COMPLETED;
-        const minEntryId = fromEntryId ?? liveFailure?.first;
-        const maxEntryId = await tx.latestEntryId(workerConvId);
-        const editedPaths = await segmentEdits(tx, workerConvId, minEntryId, maxEntryId);
-        if (editedPaths.length > 0)
-          worker.editedPaths = [...new Set([...(worker.editedPaths ?? []), ...editedPaths])].sort();
-        if (live.run !== undefined) return COMPLETED;
-
-        const detail =
-          liveFailure?.detail ??
-          (record?.status === "unanswered" && typeof record.detail === "string"
-            ? record.detail
-            : undefined);
-        const requestId = `eevee.worker-failed:${liveFailure?.taskId ?? endedTaskId ?? record?.id}`;
-        if (await tx.submissionByRequest(root.id, requestId)) return COMPLETED;
-        const noticeData: WorkerReplyNoticeData = {
-          body: `Worker ${worker.id} on ${ticket.id} failed: ${failureNoticeBody(failureReason, detail)}. Use worker read to inspect or worker send to retry.`,
-          ticketId: ticket.id,
-          status: "failed",
-          workerId: worker.id,
-          workerTitle: worker.title,
-          title: ticketTitle(ticket.content) || "Untitled",
-          editedPaths: [],
-        };
-        await admitNotice(tx, root, { ...workerReplyNotice([noticeData]), requestId });
-        worker.failure = { reason: failureReason, ...(detail === undefined ? {} : { detail }) };
-        touchTicket(ticket);
-        logged.push({ ticketId: ticket.id, workerId: worker.id, outcome: "failed" });
-        return COMPLETED;
-      }, context);
-      for (const entry of logged) {
-        logOperation(`worker.${entry.outcome}`, {
-          ticketId: entry.ticketId,
-          workerId: entry.workerId,
-        });
-      }
-    },
-  },
-  abort: async (_task, runtime, context) => {
-    await runtime.commit(
-      () => ({ status: "terminal", outcome: { status: "aborted" } }) as const,
-      context,
-    );
-  },
-});
 
 const NOTICE_BODY_CHARS = 16_000;
 
-export function clipWorkerReportBody(body: string): string {
+function clipWorkerReportBody(body: string): string {
   if (body.length <= NOTICE_BODY_CHARS) return body;
   const omitted = body.length - NOTICE_BODY_CHARS;
   return `${body.slice(0, NOTICE_BODY_CHARS)}\n\n[+${omitted} more characters omitted; open the reply link for the full text]`;
 }
 
-export function failureNoticeBody(reason: string, detail?: string): string {
+function failureNoticeBody({ reason, detail }: RunFailureSummary): string {
   const text = detail === undefined ? reason : `${reason} (${detail})`;
   return text.replace(/\s+/g, " ").slice(0, 800);
+}
+
+// Settled inputs survive even a cut afterRun. Several inputs can name the same answer.
+async function settledAnswers(
+  storage: Storage,
+  conversationId: ConversationId,
+  from: EntryId,
+  before: EntryId | undefined,
+  context: Context,
+): Promise<EntryId[]> {
+  const answers = new Set<EntryId>();
+  let cursor: Cursor | undefined;
+  do {
+    const page = await storage.scanSubmissions(
+      { conversationId, status: "done", order: "descending" },
+      32,
+      cursor,
+      context,
+    );
+    for (const record of page.items) {
+      if (record.type !== "input" || record.status !== "done") continue;
+      if (record.answer <= from) return [...answers].reverse();
+      if (before === undefined || record.answer < before) answers.add(record.answer);
+    }
+    cursor = page.next;
+  } while (cursor);
+  return [...answers].reverse();
+}
+
+type WorkerOutcome =
+  | { status: "replied"; answer: EntryId; text: string }
+  | { status: "failed"; failure: RunFailureSummary; answer?: EntryId };
+
+async function readAnswer(tx: Tx, id: ConversationId, answer: EntryId): Promise<WorkerOutcome> {
+  const entry = await tx.entry(answer);
+  const message = entry?.model?.find((m) => m.role === "assistant");
+  if (entry?.conversationId !== id || !message) throw new Error(`Missing Worker answer ${answer}`);
+  const text = contentText(message.content).trim();
+  if (message.stopReason !== "length" && text) return { status: "replied", answer, text };
+  const failure =
+    message.stopReason === "length"
+      ? { reason: "truncated_reply", detail: "The Worker response reached its output limit." }
+      : { reason: "empty_reply", detail: "The Worker returned no reply text." };
+  return { status: "failed", answer, failure };
+}
+
+async function deliver(
+  tx: Tx,
+  root: ConversationHandle,
+  id: ConversationId,
+  from: EntryId,
+  result: WorkerOutcome,
+  requestId: string,
+) {
+  const owner = await workerInTx(tx, WorkerId.from(id));
+  if (!owner || owner.worker.closedAt !== undefined) return;
+  const { ticket, worker } = owner;
+  const maxEntryId = result.answer ?? (await tx.latestEntryId(id));
+  const editedPaths = await readWorkerEdits((cursor) =>
+    tx.scanEntries(
+      { conversationId: id, minEntryId: from, maxEntryId, order: "ascending" },
+      64,
+      cursor,
+    ),
+  );
+  const body =
+    result.status === "replied"
+      ? clipWorkerReportBody(result.text)
+      : result.answer !== undefined
+        ? failureNoticeBody(result.failure)
+        : `Worker ${worker.id} on ${ticket.id} failed: ${failureNoticeBody(result.failure)}. Use worker read to inspect or worker send to retry.`;
+  const notice: WorkerReplyNoticeData = {
+    ticketId: ticket.id,
+    title: ticketTitle(ticket.content) || "Untitled",
+    workerId: worker.id,
+    workerTitle: worker.title,
+    status: result.status,
+    body,
+    editedPaths,
+    ...(result.status === "replied" && { answerEntryId: result.answer }),
+  };
+  await admitNotice(tx, root, { ...workerReplyNotice([notice]), requestId });
+  worker.editedPaths = [...new Set([...(worker.editedPaths ?? []), ...editedPaths])].sort();
+  if (result.status === "replied") {
+    const summary = summarizeReplyText(result.text);
+    worker.reply = { entryId: result.answer, ...(summary && { summary }) };
+    delete worker.failure;
+  } else {
+    worker.failure = result.failure;
+  }
+  touchTicket(ticket);
+  return { ticketId: ticket.id, workerId: worker.id, outcome: result.status };
+}
+
+export async function settleWorker(
+  harness: Harness,
+  storage: Storage,
+  id: ConversationId,
+  from: EntryId,
+  live: Readonly<LiveState> | undefined,
+  context: Context,
+): Promise<void> {
+  const before = live?.run?.first;
+  if (live?.run && (before === undefined || before <= from)) return;
+  const answers = await settledAnswers(storage, id, from, before, context);
+  const root = await harness.conversation(ROOT_CONVERSATION_ID, context);
+  if (!root) throw new Error("Router conversation is unavailable");
+  for (const answer of answers) {
+    const sent = await harness.commit(async (tx) => {
+      const schedule = await tx.doc(AgentScheduleDoc);
+      const start = schedule.deliveryFrom[id];
+      if (start === undefined || answer <= start) return;
+      const result = await readAnswer(tx, id, answer);
+      const final = !live?.run && !live?.runFailure && answer === answers.at(-1);
+      if (!final && result.status === "failed") return;
+      if (final) delete schedule.deliveryFrom[id];
+      else schedule.deliveryFrom[id] = answer;
+      return deliver(tx, root, id, start, result, `eevee.worker-answer:${answer}`);
+    }, context);
+    if (sent) logOperation(`worker.${sent.outcome}`, sent);
+  }
+  if (live?.run || (answers.length && !live?.runFailure)) return;
+  const sent = await harness.commit(async (tx) => {
+    const schedule = await tx.doc(AgentScheduleDoc);
+    const start = schedule.deliveryFrom[id];
+    if (start === undefined) return;
+    const current = await tx.doc(LiveDoc, id);
+    if (current.run) return;
+    delete schedule.deliveryFrom[id];
+    const runFailure = runFailureOf(current);
+    if (!runFailure) return;
+    const { reason, detail, taskId } = runFailure;
+    return deliver(
+      tx,
+      root,
+      id,
+      start,
+      { status: "failed", failure: { reason, ...(detail !== undefined && { detail }) } },
+      `eevee.worker-failed:${taskId}`,
+    );
+  }, context);
+  if (sent) logOperation(`worker.${sent.outcome}`, sent);
 }

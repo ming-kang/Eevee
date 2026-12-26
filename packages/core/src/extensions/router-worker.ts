@@ -10,12 +10,13 @@ import {
   WorkerId,
   WorkerTitleSchema,
 } from "@eevee/protocol";
-import { WorkerWakeQueueDoc } from "../docs.ts";
+import { inboxHasPendingInput } from "../agent-state.ts";
+import { AgentScheduleDoc } from "../docs.ts";
 import { workerReplyLink, workerTextInTx } from "../router-tickets.ts";
 import { workerResultInTx } from "../ticket-results.ts";
 import { workerForId, workerInTx } from "../ticket-store.ts";
 import { workerConversationId } from "../ticket-workers.ts";
-import { inboxHasPendingInput, workerActivityFromState } from "../views.ts";
+import { workerActivityFromState } from "../views.ts";
 import { DEFAULT_TRACE_TURNS, MAX_TRACE_TURNS, workerTraceInTx } from "../worker-trace.ts";
 import type { RouterTicketDeps } from "./router.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
@@ -189,7 +190,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
             const conversationId = workerConversationId(worker.id);
             const [live, queue, inbox] = await Promise.all([
               tx.doc(LiveDoc, conversationId),
-              tx.doc(WorkerWakeQueueDoc),
+              tx.doc(AgentScheduleDoc),
               tx.doc(InboxDoc, conversationId),
             ]);
             const activity = workerActivityFromState(

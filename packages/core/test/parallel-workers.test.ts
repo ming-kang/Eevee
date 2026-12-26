@@ -6,7 +6,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { type ProjectState, parseNoticeData, TicketId, WorkerId } from "@eevee/protocol";
-import { WorkerRunDoc, WorkerWakeQueueDoc } from "../src/docs.ts";
+import { AgentScheduleDoc, WorkerRunDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -270,7 +270,7 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
     );
     void states;
     const queueItems =
-      (await project.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? [];
+      (await project.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items ?? [];
     const workerConvs = new Set(current.workers.map((w) => workerConversationId(w.id)));
     return queueItems.filter((item) => workerConvs.has(item.conversationId)).length >= 2;
   }, "B and D queued");
@@ -393,7 +393,7 @@ test("the Router can open a Ticket and start, steer, read and close its Workers 
   );
   void layoutRun;
   const queueItems =
-    (await project.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? [];
+    (await project.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items ?? [];
   assert.ok(queueItems.some((input) => input.content.includes("Check keyboard too.")));
   const partial = await request("Close the copy check.");
   assert.match(listing, /Worker w-\d+ \[(?:running|queued)\] Check copy/);

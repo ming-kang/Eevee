@@ -10,7 +10,7 @@ import {
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { durableTaskIdOf } from "@eevee/agent";
 import { TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
-import { WorkerWakeQueueDoc } from "../src/docs.ts";
+import { AgentScheduleDoc } from "../src/docs.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -109,10 +109,10 @@ test("replied Worker keeps task ownership; idle Worker wakes via scheduler withi
     );
     const conversationId = workerConversationId(a.workerId);
     const queuedItems =
-      (await p.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? [];
+      (await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items ?? [];
     assert.ok(
       queuedItems.some((item) => item.conversationId === conversationId),
-      "idle creator task result in WorkerWakeQueueDoc",
+      "idle creator task result in AgentScheduleDoc",
     );
     assert.equal(await (await p.tickets.get(a.id)).workers[0]?.activity, "queued");
 

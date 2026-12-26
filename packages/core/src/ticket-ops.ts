@@ -3,12 +3,10 @@ import {
   type ConversationHandle,
   type ConversationId,
   type DocumentReader,
-  defineSignal,
   LiveDoc,
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { str } from "@earendil-works/pi-schema";
 import { pendingTasksInTx } from "@eevee/agent";
 import {
   type Actor,
@@ -17,10 +15,10 @@ import {
   type TicketId,
   TicketId as TicketIdValue,
   type TicketTextEditRequest,
-  ticketTitle,
   type WorkerId,
 } from "@eevee/protocol";
 import {
+  AgentScheduleDoc,
   nextSerialCounter,
   type StoredTicket,
   TicketDoc,
@@ -55,22 +53,6 @@ export type CreateTicketInput = {
   readonly content: string;
   readonly profile?: string;
 };
-
-const escapeAttribute = (text: string) =>
-  text
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-
-export function ticketBriefTitle({ content }: Pick<StoredTicket, "content">): string {
-  return ticketTitle(content) || "Ticket";
-}
-
-export function formatTicketBrief(ticket: Pick<StoredTicket, "id" | "content">): string {
-  const title = ticketBriefTitle(ticket);
-  return `<ticket id="${ticket.id}" title="${escapeAttribute(title)}">\n${ticket.content.trim()}\n</ticket>`;
-}
 
 export async function listTickets(reader: DocumentReader, context: Context): Promise<Ticket[]> {
   const stored = await listStoredTickets(reader, context);
@@ -300,8 +282,12 @@ export async function deleteTicket(
   return host.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
     const { id } = ticket;
+    const schedule = await tx.doc(AgentScheduleDoc);
+    const ids = new Set(ticket.workers.map((worker) => workerConversationId(worker.id)));
+    schedule.items = schedule.items.filter((item) => !ids.has(item.conversationId));
     for (const worker of ticket.workers) {
       const conversationId = workerConversationId(worker.id);
+      delete schedule.deliveryFrom[conversationId];
       const state = await tx.doc(WorkerRunDoc, conversationId);
       const live = await tx.doc(LiveDoc, conversationId);
       const active = await pendingTasksInTx(tx, conversationId);
@@ -326,9 +312,3 @@ export async function deleteTicket(
     return id;
   }, context);
 }
-
-export const WorkerReply = defineSignal({
-  name: "eevee.worker-reply",
-  version: 1,
-  schema: str(),
-});

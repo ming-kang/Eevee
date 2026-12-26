@@ -10,7 +10,7 @@ import {
   type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
 import { TicketId, WorkerId } from "@eevee/protocol";
-import { RouterDispatchEntry, WorkerWakeQueueDoc } from "../src/docs.ts";
+import { AgentScheduleDoc, RouterDispatchEntry } from "../src/docs.ts";
 import type { RouterTicketDeps } from "../src/extensions/router.ts";
 import { createRouterWorkerTool } from "../src/extensions/router-worker.ts";
 import { TICKET_ANCHOR_TASK_NAME } from "../src/ticket-anchor.ts";
@@ -188,7 +188,7 @@ test("same taskId replay deduplicates beyond the removed 200-entry window", asyn
   assert.equal(p2.workerId, first.workerId);
 
   assert.equal(await countDispatches(), dispatchCountBefore + 1);
-  const queue = (await project.harness.snapshot(WorkerWakeQueueDoc, context))?.items ?? [];
+  const queue = (await project.harness.snapshot(AgentScheduleDoc, context))?.items ?? [];
   assert.equal(queue.filter((item) => item.requestId === "eevee.worker-input:900001").length, 1);
 });
 

@@ -22,7 +22,7 @@ const MAX_TOOL_ARG_CHARS = 100;
 const MAX_TOOL_ERROR_CHARS = 300;
 const MAX_TOTAL_TRACE_CHARS = 12_000;
 
-const DELIBERATE_FAILURE_REASONS = new Set(["aborted", "reset"]);
+import { runFailureOf } from "./agent-state.ts";
 
 const OMITTED_ARG_KEYS = new Set([
   "content",
@@ -422,11 +422,10 @@ export async function workerTraceInTx(
   const turns = buildTurns(collected);
   const totalKnown = reachedEnd ? turns.length : undefined;
   const headerBase = `${ticketId} · Worker ${worker.id} [${worker.closedAt !== undefined ? "closed" : "open"}] ${worker.title}`;
-  const runFailure = live?.runFailure;
-  const failureLine =
-    runFailure && !DELIBERATE_FAILURE_REASONS.has(runFailure.reason)
-      ? `Failure: ${runFailure.reason}${runFailure.detail ? ` — ${clipInline(runFailure.detail, 240)}` : ""}`
-      : undefined;
+  const runFailure = runFailureOf(live);
+  const failureLine = runFailure
+    ? `Failure: ${runFailure.reason}${runFailure.detail ? ` — ${clipInline(runFailure.detail, 240)}` : ""}`
+    : undefined;
 
   if (turns.length === 0) {
     const lines = [

@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
-import { WorkerWakeQueueDoc } from "../src/docs.ts";
+import { AgentScheduleDoc } from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -61,7 +61,7 @@ test("task results for a busy Worker enter native steer inbox directly and batch
     2,
     "both results queued as native inbox steers",
   );
-  const queue = await p.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT);
+  const queue = await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT);
   assert.equal(
     queue?.items.some((item) => item.conversationId === convId) ?? false,
     false,
@@ -191,7 +191,7 @@ test("task results for a busy Router queue as native steers and are consumed tog
   for (const marker of ["ROOT-BUSY-MARK-1", "ROOT-BUSY-MARK-2"]) {
     await injectTaskResult(p, p.root.id, marker);
   }
-  const queue = await p.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT);
+  const queue = await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT);
   assert.equal(queue?.items.some((item) => item.conversationId === p.root.id) ?? false, false);
   routerGate.resolve();
   await waitFor(

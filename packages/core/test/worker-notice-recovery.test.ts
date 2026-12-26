@@ -5,7 +5,7 @@ import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import type { Storage } from "@earendil-works/pi-durable";
 import { parseNoticeData, type WorkerReplyNoticeData } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND } from "../src/docs.ts";
-import type { ProjectHandle } from "../src/index.ts";
+import { type ProjectHandle, storageHasUnfinishedWork } from "../src/index.ts";
 import { admitNotice } from "../src/notice.ts";
 import {
   fauxResponses,
@@ -79,7 +79,7 @@ test("root.admit requestId dedupes worker reply notices across commits and resta
   assert.equal(matching.length, 1, "same requestId produced exactly one root notice entry");
 });
 
-test("replyTask retries after storage failure and reports its committed answer exactly once on reopen", async (t) => {
+test("an unreported answer survives storage failure and is delivered exactly once on reopen", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses((ctx) =>
       JSON.stringify(ctx.messages[0]).includes("Worker")
@@ -126,6 +126,7 @@ test("replyTask retries after storage failure and reports its committed answer e
   const sessionEnd = await f.project.harness.closed;
   assert.equal(sessionEnd.kind, "failed");
   assert.equal(failedWrites, 1);
+  assert.equal(await storageHasUnfinishedWork(backingStorage, BACKGROUND_CONTEXT), true);
 
   const reopened = await f.restart();
   await waitFor(

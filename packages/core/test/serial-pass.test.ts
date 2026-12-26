@@ -10,8 +10,7 @@ import {
   SessionFailed,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { TicketId } from "@eevee/protocol";
-import { TicketDoc, WorkerWakeQueueDoc } from "../src/docs.ts";
+import { AgentScheduleDoc } from "../src/docs.ts";
 import { RunScheduler } from "../src/run-scheduler.ts";
 import { DocumentPass, type DurablePassOptions, SerialPass } from "../src/serial-pass.ts";
 
@@ -66,7 +65,7 @@ test("SerialPass.request inside observeCommits defers Session API calls until ad
   });
 
   const pass = new SerialPass(async () => {
-    await harness.snapshot(WorkerWakeQueueDoc, CTX);
+    await harness.snapshot(AgentScheduleDoc, CTX);
   });
   t.after(() => pass.close());
 
@@ -86,7 +85,7 @@ test("SerialPass.request inside observeCommits defers Session API calls until ad
   t.after(() => observation.detach());
 
   await harness.commit(async (tx) => {
-    await tx.doc(WorkerWakeQueueDoc);
+    await tx.doc(AgentScheduleDoc);
   }, CTX);
 
   await observed.promise;
@@ -101,7 +100,8 @@ test("SerialPass.request inside observeCommits defers Session API calls until ad
 });
 
 test("DocumentPass and RunScheduler never call Session APIs synchronously inside observeCommits.advance", async (t) => {
-  const harness = await openHarness();
+  const storage = new MemoryStorage();
+  const harness = await openHarness(storage);
   t.after(() => harness.close(CTX));
 
   let inAdvance = false;
@@ -133,7 +133,7 @@ test("DocumentPass and RunScheduler never call Session APIs synchronously inside
   });
 
   const feed = new LocalFeedPass(harness, { context: CTX });
-  const scheduler = new RunScheduler(harness, { context: CTX });
+  const scheduler = new RunScheduler(harness, storage, { context: CTX });
   t.after(async () => {
     feed.close();
     scheduler.close();
@@ -142,7 +142,7 @@ test("DocumentPass and RunScheduler never call Session APIs synchronously inside
 
   await harness.commit(async (tx) => {
     await tx.doc(LocalQueueDoc);
-    await tx.doc(TicketDoc, TicketId.from(1), null);
+    await tx.doc(AgentScheduleDoc);
   }, CTX);
 
   await bothObserved.promise;
@@ -394,15 +394,16 @@ test("opt-in retry applies bounded exponential backoff, resets on success, and s
   }
 });
 
-test("RunScheduler retries a transient non-storage WorkerWakeQueueDoc failure and cleans up promptly on close", async (t) => {
+test("RunScheduler retries a transient non-storage AgentScheduleDoc failure and cleans up promptly on close", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const harness = await openHarness();
+  const storage = new MemoryStorage();
+  const harness = await openHarness(storage);
   t.after(() => harness.close(CTX));
 
   let snapshotCalls = 0;
   let failTimes = 1;
   interceptSnapshot(harness, (args, next) => {
-    if (args[0] === WorkerWakeQueueDoc) {
+    if (args[0] === AgentScheduleDoc) {
       snapshotCalls += 1;
       if (failTimes > 0) {
         failTimes -= 1;
@@ -413,7 +414,7 @@ test("RunScheduler retries a transient non-storage WorkerWakeQueueDoc failure an
   });
 
   const errors: unknown[] = [];
-  const scheduler = new RunScheduler(harness, {
+  const scheduler = new RunScheduler(harness, storage, {
     context: CTX,
     onError: (error) => errors.push(error),
     retry: { baseDelayMs: 20, maxDelayMs: 80, maxRetries: 3 },
@@ -435,7 +436,7 @@ test("RunScheduler retries a transient non-storage WorkerWakeQueueDoc failure an
   assert.equal(scheduler.active, false);
 
   failTimes = 10;
-  const slowScheduler = new RunScheduler(harness, {
+  const slowScheduler = new RunScheduler(harness, storage, {
     context: CTX,
     onError: () => undefined,
     retry: { baseDelayMs: 5_000, maxDelayMs: 5_000, maxRetries: 3 },
@@ -467,7 +468,7 @@ test("DocumentPass and RunScheduler stop retrying immediately on real storage fa
     onError: (error) => feedErrors.push(error),
     retry: { baseDelayMs: 10, maxDelayMs: 40, maxRetries: 5 },
   });
-  const scheduler = new RunScheduler(harness, {
+  const scheduler = new RunScheduler(harness, storage, {
     context: CTX,
     onError: (error) => schedulerErrors.push(error),
     retry: { baseDelayMs: 10, maxDelayMs: 40, maxRetries: 5 },
@@ -529,7 +530,8 @@ test("DocumentPass and RunScheduler stop retrying immediately on real storage fa
   await flushMicrotasks();
   assert.equal(feedAttempts, 1, "direct harness.close must cancel pending retries");
 
-  const roHarness = await openHarness();
+  const roStorage = new MemoryStorage();
+  const roHarness = await openHarness(roStorage);
   t.after(() => roHarness.close(CTX));
   const controller = new AbortController();
   let readOnlyAttempts = 0;
@@ -538,7 +540,7 @@ test("DocumentPass and RunScheduler stop retrying immediately on real storage fa
     return Promise.reject(new ReadOnlySession("commit"));
   });
 
-  const roScheduler = new RunScheduler(roHarness, {
+  const roScheduler = new RunScheduler(roHarness, roStorage, {
     context: withAbortSignal(controller.signal, CTX),
     retry: { baseDelayMs: 10, maxDelayMs: 40, maxRetries: 5 },
   });

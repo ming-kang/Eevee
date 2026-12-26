@@ -1,18 +1,11 @@
 import type { Context } from "@earendil-works/chord/context";
-import type {
-  Conversation,
-  Cursor,
-  EntryRecord,
-  Harness,
-  TaskId,
-} from "@earendil-works/pi-durable";
+import type { Conversation, Cursor, EntryRecord, Harness } from "@earendil-works/pi-durable";
 import {
   AgentDoc,
   type AgentState,
   AssistantEntry,
   type DocumentReader,
   InboxDoc,
-  type InboxState,
   LiveDoc,
   type LiveState,
   ROOT_CONVERSATION_ID,
@@ -34,11 +27,10 @@ import {
   type TicketWorkerActivity,
   type WorkerId,
 } from "@eevee/protocol";
-import { type StoredTicket, type StoredWorker, WorkerWakeQueueDoc } from "./docs.ts";
+import { inboxHasPendingInput, isWaitingOnQuestion, runFailureOf } from "./agent-state.ts";
+import { AgentScheduleDoc, type StoredTicket, type StoredWorker } from "./docs.ts";
 import type { TaskCounts } from "./task-events.ts";
 import { workerConversationId } from "./ticket-workers.ts";
-
-export const DELIBERATE_FAILURE_REASONS = new Set(["aborted", "reset"]);
 
 const SNIPPET_CHARS = 160;
 
@@ -47,27 +39,6 @@ export function textSnippet(markdown: string) {
   return characters.length <= SNIPPET_CHARS
     ? characters.join("")
     : `${characters.slice(0, SNIPPET_CHARS - 1).join("")}…`;
-}
-
-export function pendingQuestionOf(
-  live: Pick<LiveState, "run" | "tools"> | undefined,
-): { taskId: TaskId; text: string } | undefined {
-  const slot = (live?.tools ?? []).find(
-    (item) =>
-      item.name === "ask_router" &&
-      item.taskId !== undefined &&
-      (item.status === "sleeping" || item.status === "waiting"),
-  );
-  if (slot?.taskId === undefined) return undefined;
-  const details = slot.details as { question?: unknown } | undefined;
-  return {
-    taskId: slot.taskId,
-    text: typeof details?.question === "string" ? details.question : "",
-  };
-}
-
-export function isWaitingOnQuestion(live: Pick<LiveState, "run" | "tools"> | undefined): boolean {
-  return pendingQuestionOf(live) !== undefined;
 }
 
 export function workerActivityFromState(
@@ -82,16 +53,12 @@ export function workerActivityFromState(
   return "idle";
 }
 
-export function inboxHasPendingInput(inbox: InboxState | undefined): boolean {
-  return inbox?.items.some((item) => item.mode !== "write") ?? false;
-}
-
 export async function readWorkerActivities(
   reader: DocumentReader,
   ticket: Readonly<StoredTicket>,
   context: Context,
 ): Promise<Map<WorkerId, TicketWorkerActivity>> {
-  const queue = await reader.snapshot(WorkerWakeQueueDoc, context);
+  const queue = await reader.snapshot(AgentScheduleDoc, context);
   const waking = new Set(queue?.items.map((item) => item.conversationId));
   const entries = await Promise.all(
     ticket.workers.map(async (worker) => {
@@ -113,7 +80,7 @@ export async function workerActivitiesInTx(
   tx: Tx,
   ticket: Readonly<StoredTicket>,
 ): Promise<Map<WorkerId, TicketWorkerActivity>> {
-  const queue = await tx.doc(WorkerWakeQueueDoc);
+  const queue = await tx.doc(AgentScheduleDoc);
   const waking = new Set(queue.items.map((item) => item.conversationId));
   const entries = await Promise.all(
     ticket.workers.map(async (worker) => {
@@ -165,9 +132,8 @@ export function toTicket(
 }
 
 function extractRunFailure(live: Readonly<LiveState> | undefined): RunFailureSummary | undefined {
-  const failure = live?.runFailure;
-  if (live?.run !== undefined || failure === undefined) return undefined;
-  if (DELIBERATE_FAILURE_REASONS.has(failure.reason)) return undefined;
+  const failure = runFailureOf(live);
+  if (!failure) return undefined;
   return {
     reason: failure.reason,
     ...(failure.detail === undefined ? {} : { detail: failure.detail.slice(0, 8192) }),
@@ -176,7 +142,7 @@ function extractRunFailure(live: Readonly<LiveState> | undefined): RunFailureSum
 
 function deriveRouterActivity(live: Readonly<LiveState> | undefined): RouterActivity {
   if (live?.run !== undefined) return "running";
-  if (live?.runFailure !== undefined && !DELIBERATE_FAILURE_REASONS.has(live.runFailure.reason)) {
+  if (runFailureOf(live)) {
     return "failed";
   }
   return "idle";

@@ -5,10 +5,10 @@ import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-w
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { createBackgroundShellTask } from "@eevee/agent";
 import { deepEqualJson, type ProjectState, type TicketId } from "@eevee/protocol";
-import { WorkerWakeQueueDoc } from "../src/docs.ts";
+import { pendingQuestionOf } from "../src/agent-state.ts";
+import { AgentScheduleDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/index.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
-import { pendingQuestionOf } from "../src/views.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -173,7 +173,7 @@ test("queued Worker activity is running when steered, runs, then settles to idle
   );
   assert.deepEqual(await workerActivities(project, ticket.id), ["queued"]);
   assert.equal(
-    ((await project.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
+    ((await project.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
       (item) => item.conversationId === workerConversationId(receipt.workerId),
     ),
     true,
@@ -198,7 +198,7 @@ test("queued Worker activity is running when steered, runs, then settles to idle
   await waitFor(() => started, "queued Worker admitted");
   assert.deepEqual(await workerActivities(project, ticket.id), ["running"]);
   assert.equal(
-    ((await project.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).filter(
+    ((await project.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items ?? []).filter(
       (item) => item.conversationId === workerConversationId(receipt.workerId),
     ).length,
     0,
@@ -363,6 +363,55 @@ test("two question-sleeping Workers keep their own question state until the Rout
   await assertStatusParity(tracker, ticket.id);
 });
 
+test("two queued question answers share one slot even while Pi is waking the first tool", async (t) => {
+  const gate = Promise.withResolvers<void>();
+  const resumed: string[] = [];
+  const f = await openTestProject({
+    config: { limits: { maxActiveWorkers: 1 } },
+    responses: fauxResponses(async (ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (text.endsWith("Ask."))
+        return reply([call("ask_router", { question: "Which one?" })], { stopReason: "toolUse" });
+      if (last?.role === "toolResult") {
+        resumed.push(text);
+        await gate.promise;
+      }
+      return reply("Noted.");
+    }),
+  });
+  t.after(async () => {
+    gate.resolve();
+    await f.close();
+  });
+  const p = f.project;
+  const ticket = await routerCreateTicket(p, { content: "# Questions" });
+  for (const title of ["A", "B"])
+    await routerSendTicket(p, ticket.id, { kind: "start", title }, "Ask.");
+  await waitFor(
+    async () => (await workerActivities(p, ticket.id)).join() === "waiting,waiting",
+    "both Workers parked",
+  );
+  const setLimit = async (maxActiveWorkers: number) => {
+    f.config.update((c) => ({ ...c, limits: { ...c.limits, maxActiveWorkers } }));
+    await p.configApplied();
+  };
+  await setLimit(0);
+  for (const { id, title } of (await p.tickets.get(ticket.id)).workers) {
+    await routerSendTicket(p, ticket.id, { kind: "send", workerId: id }, title);
+  }
+  await p.settled();
+  assert.deepEqual(resumed, []);
+  await setLimit(1);
+  await waitFor(() => resumed.length > 0, "first Worker resumed");
+  await p.settled();
+  assert.deepEqual(await workerActivities(p, ticket.id), ["running", "waiting"]);
+  assert.deepEqual(resumed, ["A"]);
+  gate.resolve();
+  await waitFor(() => isProjectQuiet(p), "both Workers completed");
+  assert.deepEqual(resumed, ["A", "B"]);
+});
+
 test("a question-sleeping Worker runs again when answered right after a restart", async (t) => {
   const gate = Promise.withResolvers<void>();
   let resumed = false;
@@ -463,7 +512,7 @@ test("mixed running, question-sleeping and queued Workers show derived running a
   );
   await waitFor(
     async () =>
-      ((await project.harness.snapshot(WorkerWakeQueueDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
+      ((await project.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items ?? []).some(
         (item) => item.conversationId === workerConversationId(queued.workerId),
       ),
     "third Worker queued",
