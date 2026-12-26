@@ -31,6 +31,7 @@ import type {
   WorkerId,
   WorkerTarget,
 } from "@eevee/protocol";
+import { isRetryTaskSleep } from "./agent-state.ts";
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
 import { AgentScheduleDoc, RouterSubmissionsDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -313,11 +314,11 @@ export class ProjectRuntime {
     ]);
     return (
       hasScheduledWork(queue) ||
-      inspection.submissions.length > 0 ||
       inspection.tasks.some(
         (task) =>
           task.state.kind === "running" ||
           task.state.kind === "pending" ||
+          isRetryTaskSleep(task.record) ||
           (isOwnedBackgroundShellTask(task.record, task.record.conversationId, task.record.id) &&
             task.state.kind !== "blocked"),
       )

@@ -8,8 +8,6 @@ import {
   type ConversationId,
   type EntryRecord,
   type Harness,
-  InboxDoc,
-  type InboxState,
   LiveDoc,
   type LiveState,
   ROOT_CONVERSATION_ID,
@@ -35,12 +33,7 @@ import {
   type TicketWorkerActivity,
   type WorkerId,
 } from "@eevee/protocol";
-import {
-  type AgentRunFacts,
-  agentRunFactsOf,
-  inboxHasPendingInput,
-  scheduledAgents,
-} from "./agent-state.ts";
+import { type AgentRunFacts, agentRunFactsOf, scheduledAgents } from "./agent-state.ts";
 import {
   type AgentSchedule,
   AgentScheduleDoc,
@@ -100,7 +93,6 @@ export class ProjectStateTracker {
   #window: ReturnType<typeof boardWindow>;
   readonly #tickets = new Map<TicketId, StoredTicket>();
   readonly #workerRuns: Map<ConversationId, AgentRunFacts>;
-  readonly #inboxPending: Set<ConversationId>;
   #scheduled: Set<ConversationId>;
   #workers = new Map<ConversationId, { ticketId: TicketId; worker: StoredWorker }>();
   readonly #activities = new Map<ConversationId, TicketWorkerActivity>();
@@ -115,7 +107,6 @@ export class ProjectStateTracker {
     },
     stored: readonly StoredTicket[],
     runs: Map<ConversationId, AgentRunFacts>,
-    inboxPending: Set<ConversationId>,
     taskCounts: Map<ConversationId, TaskCounts>,
     scheduled: Set<ConversationId>,
     options: TrackerOptions,
@@ -124,7 +115,6 @@ export class ProjectStateTracker {
     this.#window = rows.window;
     this.#options = options;
     this.#workerRuns = runs;
-    this.#inboxPending = inboxPending;
     this.#scheduled = scheduled;
     for (const ticket of stored) this.#tickets.set(ticket.id, ticket);
     this.#taskCounts = taskCounts;
@@ -166,7 +156,6 @@ export class ProjectStateTracker {
     const board = boardSnapshot ?? TicketIndexDoc.definition.initial();
     const stored = await readTicketsById(harness, indexedTicketIds(board), context);
     const runs = new Map<ConversationId, AgentRunFacts>();
-    const inboxPending = new Set<ConversationId>();
     const taskCounts = new Map<ConversationId, TaskCounts>();
     const stale: ConversationId[] = [];
     if ((routerTaskCounts?.activeTaskIds.length ?? 0) > 0) stale.push(ROOT_CONVERSATION_ID);
@@ -174,13 +163,11 @@ export class ProjectStateTracker {
       stored.flatMap((ticket) =>
         ticket.workers.map(async (worker) => {
           const id = workerConversationId(worker.id);
-          const [live, inbox, counts] = await Promise.all([
+          const [live, counts] = await Promise.all([
             worker.closedAt === undefined ? harness.snapshot(LiveDoc, id, context) : undefined,
-            worker.closedAt === undefined ? harness.snapshot(InboxDoc, id, context) : undefined,
             harness.snapshot(ShellTaskCountsDoc, id, context),
           ]);
           if (live?.run) runs.set(id, agentRunFactsOf(live));
-          if (inboxHasPendingInput(inbox)) inboxPending.add(id);
           taskCounts.set(id, shellTaskCountsOf(counts));
           if (counts && counts.activeTaskIds.length > 0) stale.push(id);
         }),
@@ -194,7 +181,6 @@ export class ProjectStateTracker {
       { projectId, router, rows },
       stored,
       runs,
-      inboxPending,
       taskCounts,
       scheduledAgents(schedule),
       options,
@@ -241,7 +227,7 @@ export class ProjectStateTracker {
     const activity = workerActivity(
       owner.worker,
       this.#workerRuns.get(conversationId),
-      this.#scheduled.has(conversationId) || this.#inboxPending.has(conversationId),
+      this.#scheduled.has(conversationId),
     );
     if (this.#activities.get(conversationId) === activity) return false;
     this.#activities.set(conversationId, activity);
@@ -317,14 +303,6 @@ export class ProjectStateTracker {
         }
       } else if (kind === AgentDoc.definition.kind && id === ROOT_CONVERSATION_ID) {
         model = routerModel(value as AgentState | undefined);
-      } else if (
-        kind === InboxDoc.definition.kind &&
-        id !== undefined &&
-        id !== ROOT_CONVERSATION_ID
-      ) {
-        if (inboxHasPendingInput(value as InboxState | undefined)) this.#inboxPending.add(id);
-        else this.#inboxPending.delete(id);
-        touchedWorkers.add(id);
       } else if (kind === AgentScheduleDoc.definition.kind) {
         const next = scheduledAgents(value as AgentSchedule | undefined);
         for (const worker of this.#scheduled) if (!next.has(worker)) touchedWorkers.add(worker);

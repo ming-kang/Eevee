@@ -12,12 +12,13 @@ const COMPLETED = {
 } as const;
 
 const RETRY_DELAY_MS = 1_000;
+export const WORKER_CLEANUP_TASK_NAME = "eevee.worker-cleanup";
 
 export function createWorkerCleanupTask(deps: {
   readonly abortSubmission: (conversationId: ConversationId, id: SubmissionId) => Promise<unknown>;
 }) {
   return defineTask<{ workerConversationId: ConversationId }, { phase: "cleanup" }, null>({
-    name: "eevee.worker-cleanup",
+    name: WORKER_CLEANUP_TASK_NAME,
     version: 1,
     initial: () => ({ phase: "cleanup" }),
     phases: {

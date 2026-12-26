@@ -1,5 +1,6 @@
-import type { InboxState, LiveState } from "@earendil-works/pi-durable";
+import { CompactionTask, GenerationTask, type LiveState } from "@earendil-works/pi-durable";
 import type { AgentSchedule } from "./docs.ts";
+import { WORKER_CLEANUP_TASK_NAME } from "./worker-cleanup.ts";
 
 export function runFailureOf(live: Pick<LiveState, "run" | "runFailure"> | undefined) {
   if (live?.run || !live?.runFailure) return undefined;
@@ -16,8 +17,18 @@ export function agentRunFactsOf(live: Pick<LiveState, "run" | "runFailure"> | un
 
 export type AgentRunFacts = ReturnType<typeof agentRunFactsOf>;
 
-export function inboxHasPendingInput(inbox: InboxState | undefined): boolean {
-  return inbox?.items.some((item) => item.mode !== "write") ?? false;
+// Only these timed sleeps are promises to act. Any other sleeping task lets the project close until it is next opened.
+export function isRetryTaskSleep(task: {
+  readonly kind: string;
+  readonly state: { readonly status: string; readonly until?: number };
+}): boolean {
+  return (
+    task.state.status === "sleeping" &&
+    task.state.until !== undefined &&
+    (task.kind === GenerationTask.definition.name ||
+      task.kind === CompactionTask.definition.name ||
+      task.kind === WORKER_CLEANUP_TASK_NAME)
+  );
 }
 
 export function scheduledAgents(schedule: Readonly<AgentSchedule> | undefined) {

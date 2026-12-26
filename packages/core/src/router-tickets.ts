@@ -1,4 +1,4 @@
-import { type ConversationId, InboxDoc, LiveDoc, type Tx } from "@earendil-works/pi-durable";
+import { type ConversationId, LiveDoc, type Tx } from "@earendil-works/pi-durable";
 import {
   formatEeveeRef,
   isClosedTicket,
@@ -6,7 +6,7 @@ import {
   type TicketWorkerActivity,
   ticketTitle,
 } from "@eevee/protocol";
-import { agentRunFactsOf, inboxHasPendingInput, scheduledAgents } from "./agent-state.ts";
+import { agentRunFactsOf, scheduledAgents } from "./agent-state.ts";
 import { AgentScheduleDoc, type StoredTicket, type StoredWorker } from "./docs.ts";
 import { singleLine } from "./extensions/tool-result.ts";
 import { pendingQuestionsInTx, questionSubject } from "./question-ops.ts";
@@ -56,15 +56,12 @@ export async function workerSummaryInTx(
   scheduled?: ReadonlySet<ConversationId>,
 ) {
   const id = workerConversationId(worker.id);
-  const [live, inbox, taskCounts] = await Promise.all([
+  const [live, taskCounts] = await Promise.all([
     tx.doc(LiveDoc, id),
-    tx.doc(InboxDoc, id),
     conversationTaskCountsInTx(tx, id),
   ]);
   const run = agentRunFactsOf(live);
-  const pending =
-    (scheduled ?? scheduledAgents(await tx.doc(AgentScheduleDoc))).has(id) ||
-    inboxHasPendingInput(inbox);
+  const pending = (scheduled ?? scheduledAgents(await tx.doc(AgentScheduleDoc))).has(id);
   const activity = workerActivity(worker, run, pending);
   return {
     worker,

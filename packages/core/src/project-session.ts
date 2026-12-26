@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Cursor, Harness, Storage } from "@earendil-works/pi-durable";
 import { ProjectId, QuestionId, TicketId } from "@eevee/protocol";
+import { isRetryTaskSleep } from "./agent-state.ts";
 import {
   type AgentSchedule,
   AgentScheduleDoc,
@@ -30,8 +31,12 @@ export async function storageHasUnfinishedWork(
       cursor = page.next;
     } while (cursor);
   }
-  const queued = await storage.scanSubmissions({ status: "queued" }, 1, undefined, context);
-  if (queued.items.length > 0) return true;
+  let sleepCursor: Cursor | undefined;
+  do {
+    const page = await storage.scanTasks({ status: "sleeping" }, 20, sleepCursor, context);
+    if (page.items.some(isRetryTaskSleep)) return true;
+    sleepCursor = page.next;
+  } while (sleepCursor);
   const schedule = await storage.findDocument(
     { scope: { kind: "session" }, kind: AgentScheduleDoc.definition.kind },
     "current",

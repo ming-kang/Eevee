@@ -1,13 +1,14 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { Conversation, Cursor, EntryRecord, Harness } from "@earendil-works/pi-durable";
 import {
   AgentDoc,
   type AgentState,
   AssistantEntry,
+  type Conversation,
   type ConversationId,
+  type Cursor,
   type DocumentReader,
-  InboxDoc,
-  type InboxState,
+  type EntryRecord,
+  type Harness,
   LiveDoc,
   type LiveState,
   ROOT_CONVERSATION_ID,
@@ -27,12 +28,7 @@ import {
   type TicketWorkerActivity,
   type WorkerId,
 } from "@eevee/protocol";
-import {
-  type AgentRunFacts,
-  agentRunFactsOf,
-  inboxHasPendingInput,
-  scheduledAgents,
-} from "./agent-state.ts";
+import { type AgentRunFacts, agentRunFactsOf, scheduledAgents } from "./agent-state.ts";
 import {
   type AgentSchedule,
   AgentScheduleDoc,
@@ -64,15 +60,14 @@ export function workerActivity(
 async function workerActivities(
   ticket: Readonly<StoredTicket>,
   schedule: Readonly<AgentSchedule> | undefined,
-  read: (id: ConversationId) => Promise<[LiveState | undefined, InboxState | undefined]>,
+  readLive: (id: ConversationId) => Promise<LiveState | undefined>,
 ) {
   const scheduled = scheduledAgents(schedule);
   const entries = await Promise.all(
     ticket.workers.map(async (worker) => {
       const id = workerConversationId(worker.id);
-      const [live, inbox] = await read(id);
-      const pending = scheduled.has(id) || inboxHasPendingInput(inbox);
-      return [worker.id, workerActivity(worker, agentRunFactsOf(live), pending)] as const;
+      const live = await readLive(id);
+      return [worker.id, workerActivity(worker, agentRunFactsOf(live), scheduled.has(id))] as const;
     }),
   );
   return new Map(entries);
@@ -84,7 +79,7 @@ export async function readWorkerActivities(
   context: Context,
 ): Promise<Map<WorkerId, TicketWorkerActivity>> {
   return workerActivities(ticket, await reader.snapshot(AgentScheduleDoc, context), (id) =>
-    Promise.all([reader.snapshot(LiveDoc, id, context), reader.snapshot(InboxDoc, id, context)]),
+    reader.snapshot(LiveDoc, id, context),
   );
 }
 
@@ -92,9 +87,7 @@ export async function workerActivitiesInTx(
   tx: Tx,
   ticket: Readonly<StoredTicket>,
 ): Promise<Map<WorkerId, TicketWorkerActivity>> {
-  return workerActivities(ticket, await tx.doc(AgentScheduleDoc), (id) =>
-    Promise.all([tx.doc(LiveDoc, id), tx.doc(InboxDoc, id)]),
-  );
+  return workerActivities(ticket, await tx.doc(AgentScheduleDoc), (id) => tx.doc(LiveDoc, id));
 }
 
 function toWorker(

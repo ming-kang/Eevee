@@ -13,10 +13,11 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Tool usage guidance is carried in each tool's own description instead of a separate dynamic tool list and merged rules section in the system prompt.
 - **Breaking:** Bash and PowerShell use `async: true` instead of `background: true` to return a task ID immediately. All commands share the same execution limits. Move a waiting command to the background from its tool card, or let Eevee do it after 30 seconds by default, even while queued. The command keeps its place, output and execution timeout. Code Mode waits for the result unless the script explicitly requests an async task.
 - Only commands started in or moved to the background appear in Tasks. Completed tasks stay in history, and live logs and `tasks read` use the same byte offsets for searching and resuming output.
-- Engine startup no longer reports a temporary "restoring projects" unavailable state or polls readiness while recovering; projects open on demand, while unfinished work (queued inputs, pending or running tasks, deferred Workers) resumes automatically in the background.
+- Engine startup no longer reports a temporary "restoring projects" unavailable state or polls readiness while recovering; projects open on demand, while unfinished work (running tasks, scheduled model retries, queued Workers and undelivered results) resumes automatically in the background.
 - Project session ownership and initialization are verified from the session database itself instead of `.owner` files.
 - Worker replies include the files changed during the work. A reply or failure that is ready when Eevee shuts down is delivered on restart.
 - Idle projects stay closed at startup, even with open Tickets and Workers.
+- A Worker that failed or was stopped shows as idle, not queued, while it keeps guidance for its next run, and no longer keeps its project open. That guidance still comes before your next instruction.
 - MCP settings connection status streams live updates over WebSocket instead of polling every 1.5 seconds while a server is connecting.
 - Listing and inspecting providers skips duplicate auth checks, and testing a draft provider connection reuses built-in auth definitions.
 - Skill and context file discovery is cached briefly across tool rounds in a turn instead of rescanning workspace directories on every tool call.
