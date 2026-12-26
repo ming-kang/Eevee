@@ -641,7 +641,7 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
     ],
     ["worker", { action: "close", workerId: "w-7" }, "Closed Worker", "w-7"],
     ["read", { path: "eevee:w-7" }, "Read Worker", "eevee:w-7"],
-    ["ask_router", { question: "Which build?" }, "Asked Router", "Which build?"],
+    ["message_router", { message: "Which build?" }, "Messaged Router", "Which build?"],
     [
       "ask_user",
       {
@@ -671,7 +671,7 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
     ["worker", { action: "close" }, "Closing Worker"],
     ["read", { path: "eevee:w-7" }, "Reading Worker"],
     ["worker", { action: "trace" }, "Tracing Worker"],
-    ["ask_router", {}, "Asking Router"],
+    ["message_router", {}, "Messaging Router"],
     ["ask_user", { kind: "question" }, "Asking you"],
   ] as const;
   for (const [name, args, label] of progressive) {
@@ -725,12 +725,12 @@ test("the transcript renders live actions, finished steps and grouped work in Ch
         closed,
         { ...closed, key: "2", args: { ...closed.args, workerId: "w-2" } },
         { ...closed, key: "3", name: "ticket", args: { action: "close", ticketId: "t-1" } },
-        { ...closed, key: "4", name: "ask_router", args: { question: "Are we done?" } },
+        { ...closed, key: "4", name: "message_router", args: { message: "Are we done?" } },
       ],
       3,
       "zh-CN",
     ),
-    "已关闭 2 位 Worker，已关闭 1 张工单，已向 Router 提问",
+    "已关闭 2 位 Worker，已关闭 1 张工单，已给 Router 发消息",
   );
 });
 test("work summaries distinguish model operations and count distinct subjects", () => {
@@ -790,12 +790,12 @@ test("work summaries distinguish model operations and count distinct subjects", 
       [
         step("a", "history", { action: "search", query: "review" }),
         step("b", "tasks", { action: "list" }),
-        step("c", "ask_router", { question: "Proceed?" }),
+        step("c", "message_router", { message: "Proceed?" }),
         step("d", "ask_user", { kind: "question", questions: [{ question: "Review this" }] }),
       ],
       4,
     ),
-    "Checked history, checked tasks, asked Router, asked you",
+    "Checked history, checked tasks, messaged Router, asked you",
   );
 });
 

@@ -12,7 +12,6 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
-  routerSendTicket,
   startTicket,
   waitFor,
   workerOf,
@@ -92,73 +91,84 @@ test("task results for a busy Worker enter native steer inbox directly and batch
   assert.equal(reports.length, 1, "Worker reply reported to Router once without duplicate answers");
 });
 
-test("task results never bypass a Worker parked on ask_router and batch after the answer", async (t) => {
+test("task results steer into a Worker continuing after message_router and batch into one model turn", async (t) => {
   let workerCalls = 0;
-  let resumedWithAnswerAndTasks = false;
+  let batchedFinal = false;
+  const nodeBin = JSON.stringify(process.execPath.replaceAll("\\", "/"));
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       if (!isWorkerCall(ctx)) return reply("Router noted.");
       workerCalls++;
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.endsWith("Ask first.")) {
-        return reply([call("ask_router", { question: "Which environment?" })], {
+      if (last?.role === "user" && text.endsWith("Ask then continue.")) {
+        return reply([call("message_router", { message: "Which environment?" })], {
+          stopReason: "toolUse",
+        });
+      }
+      if (last?.role === "toolResult" && last.toolName === "message_router") {
+        return reply([call("bash", { command: `${nodeBin} -e 'setTimeout(()=>{},600)'` })], {
           stopReason: "toolUse",
         });
       }
       const allText = ctx.messages.map(messageText).join("\n");
       if (
-        allText.includes("USE-STAGING-ENV") &&
-        allText.includes("PARKED-TASK-ALPHA") &&
-        allText.includes("PARKED-TASK-BETA")
+        ctx.messages.some(
+          (message) => message.role === "toolResult" && message.toolName === "bash",
+        ) &&
+        allText.includes("STEERED-TASK-ALPHA") &&
+        allText.includes("STEERED-TASK-BETA")
       ) {
-        resumedWithAnswerAndTasks = true;
-        return reply("PARKED-RESUMED-ONCE");
+        batchedFinal = true;
+        return reply("TASKS-BATCHED-AFTER-MESSAGE");
       }
       return reply("UNEXPECTED-PREMATURE-TURN");
     }, 20),
   });
   t.after(() => f.close());
   const p = f.project;
-  const a = await startTicket(p, { title: "Parked", prompt: "Ask first." });
+  const a = await startTicket(p, { title: "Nonblocking", prompt: "Ask then continue." });
   const convId = workerConversationId(a.workerId);
   await waitFor(
-    async () => (await workerOf(p, a.id, a.workerId)).activity === "waiting",
-    "Worker parked on ask_router",
+    async () =>
+      (await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT))?.tools?.some(
+        (slot) => slot.name === "bash" && slot.status === "running",
+      ) === true,
+    "Worker reached independent bash work after message_router",
   );
-  for (const marker of ["PARKED-TASK-ALPHA", "PARKED-TASK-BETA"]) {
+  for (const marker of ["STEERED-TASK-ALPHA", "STEERED-TASK-BETA"]) {
     await injectTaskResult(p, convId, marker);
   }
-  await p.settled();
 
-  assert.equal(workerCalls, 1, "no model call while ask_router awaits an answer");
+  assert.equal((await workerOf(p, a.id, a.workerId)).activity, "running");
   const live = await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT);
-  assert.notEqual(live?.run, undefined);
-  assert.ok(
+  assert.equal(
     live?.tools?.some(
       (slot) =>
-        slot.name === "ask_router" && (slot.status === "sleeping" || slot.status === "waiting"),
+        slot.name === "message_router" && (slot.status === "sleeping" || slot.status === "waiting"),
     ),
-    "ask_router tool slot stays parked",
+    false,
   );
-  assert.equal((await workerOf(p, a.id, a.workerId)).activity, "waiting");
   const inbox = await p.harness.snapshot(InboxDoc, convId, BACKGROUND_CONTEXT);
   assert.equal(
     inbox?.items.filter((item) => item.mode === "steer").length,
     2,
-    "task results wait in native steer inbox",
+    "both task results queued as steers into the active Worker run",
   );
 
-  await routerSendTicket(p, a.id, { kind: "send", workerId: a.workerId }, "USE-STAGING-ENV");
   await waitFor(
     async () =>
-      (await p.tickets.result(a.id, a.workerId)).text === "PARKED-RESUMED-ONCE" &&
+      (await p.tickets.result(a.id, a.workerId)).text === "TASKS-BATCHED-AFTER-MESSAGE" &&
       (await isProjectQuiet(p)),
-    "Worker resumes once with answer and both task results",
+    "Worker consumes steered task results together",
     15_000,
   );
-  assert.equal(resumedWithAnswerAndTasks, true);
-  assert.equal(workerCalls, 2, "answer and batched task results consumed in one resumed turn");
+  assert.equal(batchedFinal, true);
+  assert.equal(
+    workerCalls,
+    3,
+    "initial, post-receipt tool, and one batched task-result model call",
+  );
   const { items } = await p.agents.entries(
     { kind: "worker", ticketId: a.id, workerId: a.workerId },
     { order: "ascending" },

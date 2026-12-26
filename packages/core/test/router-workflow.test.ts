@@ -34,14 +34,15 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
 
       if (last?.role === "user") {
         if (text.endsWith("Compare Figure 6."))
-          return tool("ask_router", { question: "Which dataset?" });
-
+          return tool("message_router", { message: "Which dataset?" });
+        if (text.endsWith("Use the updated brief."))
+          return tool("read", { path: `eevee:${ticketId}` });
         if (text.endsWith("Verify correction.")) return reply("Figure 6 now matches.");
       }
 
       if (last?.role === "toolResult") {
-        if (last.toolName === "ask_router" && text.trim() === "Use the updated brief.")
-          return tool("read", { path: `eevee:${ticketId}` });
+        if (last.toolName === "message_router" && !last.isError)
+          return reply("Asked the Router; waiting for dataset guidance.");
         if (last.toolName === "read" && text.includes("Compare v3.")) {
           briefs.push(text);
           return reply("Figure 6 differs from v3. No data changed.");
@@ -50,8 +51,6 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
           errors.push(text);
           return reply("Tool failed.");
         }
-        if (last.toolName === "ask_router")
-          return reply("Figure 6 differs from v3. No data changed.");
         if (text.startsWith("Opened t-") && !text.includes("[closed]")) {
           ticketId = TicketId.parse(/t-\d+/.exec(text)?.[0]);
           if (!reopenedOnce) {
@@ -112,7 +111,7 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
           newText: note.feedback,
         });
       }
-      if (text.startsWith("[Worker question:") && text.includes("Which dataset?")) {
+      if (text.startsWith("[Worker message:") && text.includes("Which dataset?")) {
         asked = true;
         return tool("end_turn");
       }
@@ -138,15 +137,20 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
   const p = f.project;
   await p.router.send("Check my paper.");
   await waitFor(
-    async () => asked && (await p.snapshot()).router.activity === "idle",
-    "internal question",
+    async () =>
+      asked &&
+      (await p.snapshot()).router.activity === "idle" &&
+      (await p.tickets.result(ticketId, workerId)).text ===
+        "Asked the Router; waiting for dataset guidance.",
+    "Worker normal reply and Router notice handling",
   );
   const ticket = await p.tickets.get(ticketId);
   assert.equal(
     ticket.workers[0]?.activity,
-    "waiting",
-    "question-sleeping Worker is still open work",
+    "idle",
+    "Worker that replied normally is idle and open",
   );
+  assert.equal(ticket.workers[0]?.closedAt, undefined);
   assert.deepEqual(await p.questions.list(), []);
 
   await p.router.send(

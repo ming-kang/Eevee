@@ -136,10 +136,15 @@ test("a truncated Worker handoff declines compaction and a later retry carries T
         throw new Error("native summarizer must not run after cached compaction declines");
       }
       if (last?.role === "toolResult" && last.toolName === "write")
-        return reply([fauxToolCall("ask_router", { question: "Review now?" })], {
+        return reply([fauxToolCall("message_router", { message: "Review now?" })], {
           stopReason: "toolUse",
         });
-      if (text.endsWith("Review now?")) asked = true;
+      if (last?.role === "toolResult" && last.toolName === "message_router")
+        return reply("Paused for review.");
+      if (text.startsWith("[Worker message:") && text.includes("Review now?")) {
+        asked = true;
+        return reply("Noted review request.");
+      }
       if (text.endsWith("Continue here")) {
         resumed = ctx.messages.map(messageText).join("\n");
       }
@@ -162,7 +167,11 @@ test("a truncated Worker handoff declines compaction and a later retry carries T
     { kind: "start", title: "Small screen" },
     "Only edit documentation.",
   );
-  await waitFor(() => asked, "waiting for review");
+  await waitFor(() => asked, "Router received review message");
+  await waitFor(
+    async () => (await project.tickets.result(id, workerId)).text === "Paused for review.",
+    "Worker paused with normal reply",
+  );
   const cachedTokens = async () =>
     Object.values((await project.usageReport()).usage.models).reduce(
       (n, model) => n + model.cacheRead,

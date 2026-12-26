@@ -11,7 +11,6 @@ import {
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { TASK_NOTIFICATION_ENTRY_KIND, WorkerId } from "@eevee/protocol";
 import { agentRunFactsOf } from "../src/agent-state.ts";
-import * as docs from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import { workerActivity } from "../src/views.ts";
 import {
@@ -227,84 +226,84 @@ test("3. runFailure survives task results without auto rerun; failure reported o
   assert.equal(replies.filter((r) => r.status === "failed" && r.workerId === a.workerId).length, 1);
 });
 
-test("4a. ask_router signal answer returns text as toolResult and sets waiting activity", async (t) => {
-  let toolResultText = "";
-  const f = await openTestProject({
-    responses: fauxResponses((ctx: TranscriptContext) => {
-      if (!isWorkerCall(ctx)) {
-        const text = ctx.messages.map(messageText).join("\n");
-        if (text.includes("PG-CHOSEN-REPLY")) return reply("Router relayed DB answer.");
-        return reply("Router ack.");
-      }
-      const last = lastNonSystem(ctx);
-      const text = last ? messageText(last) : "";
-      if (last?.role === "user" && text.endsWith("Ask DB choice."))
-        return reply([call("ask_router", { question: "Which DB?" })], { stopReason: "toolUse" });
-      if (last?.role === "toolResult" && last.toolName === "ask_router") {
-        toolResultText = text;
-        return reply(`PG-CHOSEN-REPLY using ${text}`);
-      }
-      return reply("Done.");
-    }, 40),
-  });
-  t.after(() => f.close());
-  const a = await startTicket(f.project, { title: "AskDb", prompt: "Ask DB choice." });
-  await waitFor(async () => {
-    const w = await workerOf(f.project, a.id, a.workerId);
-    return w.activity === ("waiting" as never);
-  }, "worker activity waiting");
-
-  await routerSendTicket(f.project, a.id, { kind: "send", workerId: a.workerId }, "用 PostgreSQL");
-  await waitFor(
-    async () => toolResultText.includes("用 PostgreSQL"),
-    "tool result contains answer text",
-    8000,
-  );
-  await waitFor(
-    async () =>
-      Boolean((await f.project.tickets.result(a.id, a.workerId)).text?.includes("PG-CHOSEN-REPLY")),
-    "worker reply references answer",
-  );
-  const state = await f.project.harness.snapshot(
-    docs.WorkerRunDoc,
-    workerConversationId(a.workerId),
-    BACKGROUND_CONTEXT,
-  );
-  assert.ok(state && !("resumeTaskId" in state));
-  await waitFor(
-    async () =>
-      (await rootWorkerReplies(f.project)).some((r) => r.body.includes("PG-CHOSEN-REPLY")),
-    "Router receives answer-citing reply",
-  );
-});
-
-test("4b. two rapid worker.send answers both reach Worker context", async (t) => {
-  const seen = { first: false, second: false };
+test("4a. message_router returns a receipt, normal reply auto-delivers, and guidance returns as a Router message", async (t) => {
+  let receipt = "";
+  let guidanceRole = "";
   const f = await openTestProject({
     responses: fauxResponses((ctx: TranscriptContext) => {
       if (!isWorkerCall(ctx)) return reply("Router ack.");
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (last?.role === "user" && text.endsWith("Need two hints."))
-        return reply([call("ask_router", { question: "Hints?" })], { stopReason: "toolUse" });
-      if (last?.role === "toolResult" && last.toolName === "ask_router") {
-        const all = ctx.messages.map(messageText).join("\n");
-        seen.first = all.includes("HINT-ALPHA") || text.includes("HINT-ALPHA");
-        seen.second = all.includes("HINT-BETA");
-        if (seen.first && seen.second) return reply("BOTH-HINTS-APPLIED");
-        return reply([call("ask_router", { question: "Still need other hint?" })], {
-          stopReason: "toolUse",
-        });
+      if (last?.role === "user" && text.endsWith("Ask DB choice."))
+        return reply([call("message_router", { message: "Which DB?" })], { stopReason: "toolUse" });
+      if (last?.role === "toolResult" && last.toolName === "message_router") {
+        receipt = text;
+        return reply("Blocked until the Router chooses a database.");
       }
-      return reply("Both applied done.");
-    }, 60),
+      if (last?.role === "user" && text.endsWith("用 PostgreSQL")) {
+        guidanceRole = last.role;
+        return reply("PG-CHOSEN-REPLY using 用 PostgreSQL");
+      }
+      return reply("Unexpected continuation.");
+    }, 40),
   });
   t.after(() => f.close());
-  const a = await startTicket(f.project, { title: "TwoHints", prompt: "Need two hints." });
+  const a = await startTicket(f.project, { title: "AskDb", prompt: "Ask DB choice." });
   await waitFor(
-    async () => (await workerOf(f.project, a.id, a.workerId)).activity === ("waiting" as never),
-    "waiting",
+    async () =>
+      receipt !== "" &&
+      (await f.project.tickets.result(a.id, a.workerId)).text ===
+        "Blocked until the Router chooses a database.",
+    "message receipt and automatic normal reply delivery",
+    8000,
   );
+  await waitFor(() => isProjectQuiet(f.project), "Worker and Router idle", 8000);
+  assert.match(receipt, /Delivered to the Router/);
+  assert.equal((await workerOf(f.project, a.id, a.workerId)).activity, "idle");
+
+  await routerSendTicket(f.project, a.id, { kind: "send", workerId: a.workerId }, "用 PostgreSQL");
+  await waitFor(
+    async () =>
+      (await f.project.tickets.result(a.id, a.workerId)).text ===
+      "PG-CHOSEN-REPLY using 用 PostgreSQL",
+    "Worker applies later Router guidance",
+    8000,
+  );
+  assert.equal(guidanceRole, "user");
+  assert.ok(
+    (await rootWorkerReplies(f.project)).some((r) =>
+      r.body.includes("PG-CHOSEN-REPLY using 用 PostgreSQL"),
+    ),
+  );
+});
+
+test("4b. two rapid worker.send messages to a busy Worker both reach Worker context", async (t) => {
+  const gate = Promise.withResolvers<void>();
+  let entered = false;
+  const seen = { first: false, second: false };
+  const f = await openTestProject({
+    responses: fauxResponses(async (ctx: TranscriptContext) => {
+      if (!isWorkerCall(ctx)) return reply("Router ack.");
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (last?.role === "user" && text.endsWith("Need two hints.")) {
+        entered = true;
+        await gate.promise;
+        return reply("Initial pass done.");
+      }
+      const all = ctx.messages.map(messageText).join("\n");
+      seen.first = all.includes("HINT-ALPHA");
+      seen.second = all.includes("HINT-BETA");
+      if (seen.first && seen.second) return reply("BOTH-HINTS-APPLIED");
+      return reply("Noted.");
+    }, 60),
+  });
+  t.after(async () => {
+    gate.resolve();
+    await f.close();
+  });
+  const a = await startTicket(f.project, { title: "TwoHints", prompt: "Need two hints." });
+  await waitFor(() => entered, "Worker first turn running");
   await routerSendTicket(
     f.project,
     a.id,
@@ -319,10 +318,9 @@ test("4b. two rapid worker.send answers both reach Worker context", async (t) =>
     "HINT-BETA",
     newRouterTaskId(),
   );
+  gate.resolve();
   await waitFor(
-    async () =>
-      (await f.project.tickets.result(a.id, a.workerId)).text === "BOTH-HINTS-APPLIED" ||
-      (await f.project.tickets.result(a.id, a.workerId)).text === "Both applied done.",
+    async () => (await f.project.tickets.result(a.id, a.workerId)).text === "BOTH-HINTS-APPLIED",
     "worker finished with both hints",
     8000,
   );
@@ -335,10 +333,7 @@ test("4b. two rapid worker.send answers both reach Worker context", async (t) =>
     .flatMap((e) => e.model ?? [])
     .map(messageText)
     .join("\n");
-  assert.ok(
-    allText.includes("HINT-ALPHA") && allText.includes("HINT-BETA"),
-    `missing hint in context`,
-  );
+  assert.ok(allText.includes("HINT-ALPHA") && allText.includes("HINT-BETA"));
 });
 
 let seqForTest = 50_000;
@@ -346,11 +341,11 @@ function newRouterTaskId() {
   return ++seqForTest;
 }
 
-test("4c. maxActiveWorkers=1 caps ask_router signal resume while another Worker holds the slot", async (t) => {
+test("4c. maxActiveWorkers=1 caps idle Worker follow-up while another Worker holds the slot", async (t) => {
   const gateA = Promise.withResolvers<void>();
   let inFlight = 0;
   let maxInFlight = 0;
-  let bResumedWhileAHeld = false;
+  let bFollowUpStarted = false;
   const f = await openTestProject({
     config: { limits: { maxActiveWorkers: 1 } },
     responses: fauxResponses(async (ctx: TranscriptContext) => {
@@ -366,14 +361,11 @@ test("4c. maxActiveWorkers=1 caps ask_router signal resume while another Worker 
           await gateA.promise;
           return reply("A released.");
         }
-        if (w && text.endsWith("B asks question."))
-          return reply([call("ask_router", { question: "B needs ok?" })], {
-            stopReason: "toolUse",
-          });
-        if (w && lastNonSystem(ctx)?.role === "toolResult" && text.includes("B-GO-ANSWER")) {
-          return reply("B-RESUMED-WITH-ANSWER");
+        if (w && text.endsWith("B-GO-ANSWER")) {
+          bFollowUpStarted = true;
+          return reply("B-FOLLOWUP-DONE");
         }
-        return reply("Ack.");
+        return reply("B initial ready.");
       } finally {
         if (w) inFlight--;
       }
@@ -383,27 +375,26 @@ test("4c. maxActiveWorkers=1 caps ask_router signal resume while another Worker 
     gateA.resolve();
     await f.close();
   });
-  const b = await startTicket(f.project, { title: "BWait", prompt: "B asks question." });
+  const b = await startTicket(f.project, { title: "BIdle", prompt: "B initial prompt." });
   await waitFor(
-    async () => (await workerOf(f.project, b.id, b.workerId)).activity === ("waiting" as never),
-    "B waiting",
+    async () => (await workerOf(f.project, b.id, b.workerId)).activity === "idle",
+    "B idle before follow-up",
   );
   const a = await startTicket(f.project, { title: "AHold", prompt: "Hold A model." });
   await waitFor(async () => inFlight === 1, "A model in flight");
 
   await routerSendTicket(f.project, b.id, { kind: "send", workerId: b.workerId }, "B-GO-ANSWER");
   await new Promise((r) => setTimeout(r, 200));
-  bResumedWhileAHeld =
-    (await f.project.tickets.result(b.id, b.workerId)).text === "B-RESUMED-WITH-ANSWER";
-  assert.equal(maxInFlight <= 1, true, `maxInFlight=${maxInFlight}`);
-  assert.equal(bResumedWhileAHeld, false, "B did not resume model while A holds sole slot");
+  assert.equal(bFollowUpStarted, false, "B did not run while A holds the sole slot");
+  assert.equal(maxInFlight, 1);
 
   gateA.resolve();
   await waitFor(
-    async () => (await f.project.tickets.result(b.id, b.workerId)).text === "B-RESUMED-WITH-ANSWER",
-    "B resumes after A releases",
+    async () => (await f.project.tickets.result(b.id, b.workerId)).text === "B-FOLLOWUP-DONE",
+    "B runs after A releases",
     8000,
   );
+  assert.equal(bFollowUpStarted, true);
   assert.ok(maxInFlight <= 1, `peak model concurrency stayed <= 1, got ${maxInFlight}`);
   assert.ok(WorkerId.is(a.workerId));
 });
@@ -618,16 +609,11 @@ test("7. deleted outbox symbols absent from source; user facts idle direct write
   await p.tickets.close(t1.id).catch(() => undefined);
 });
 
-test("8. five-state worker activity and ProjectStateTracker LiveDoc updates without WorkerRunDoc change", async (t) => {
+test("8. four-state worker activity and ProjectStateTracker LiveDoc updates without WorkerRunDoc change", async (t) => {
   const baseWorker = { closedAt: undefined };
   const liveIdle = { run: undefined } as never;
   const liveRunning = { run: { taskId: 1, inputs: [], turns: 0 } } as never;
   assert.equal(workerActivity({ closedAt: 1 }, agentRunFactsOf(liveIdle), false), "closed");
-  const liveParked = {
-    run: { taskId: 1, inputs: [], turns: 0 },
-    tools: [{ callId: "ask", name: "ask_router", status: "sleeping", taskId: 1 }],
-  } as never;
-  assert.equal(workerActivity(baseWorker, agentRunFactsOf(liveParked), false), "waiting");
   assert.equal(workerActivity(baseWorker, agentRunFactsOf(liveRunning), true), "running");
   assert.equal(workerActivity(baseWorker, agentRunFactsOf(liveIdle), true), "queued");
   assert.equal(workerActivity(baseWorker, agentRunFactsOf(liveIdle), false), "idle");

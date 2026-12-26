@@ -15,7 +15,6 @@ import {
 } from "@earendil-works/pi-durable";
 import { listConversationTasks } from "@eevee/agent";
 import { BackgroundTaskId, TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
-import { pendingQuestionOf } from "../src/agent-state.ts";
 import { AgentScheduleDoc, WorkerRunDoc } from "../src/docs.ts";
 import type { ProjectHandle } from "../src/project.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
@@ -139,32 +138,38 @@ test("normal close on running model turns succeeds immediately via router and us
   }
 });
 
-test("normal close aborts ask_router wait and clears question and Inbox keep inputs without revival after restart", async (t) => {
+test("normal close clears Inbox keep inputs from a running Worker without revival after restart", async (t) => {
   let workerCallsAfterClose = 0;
   let closed = false;
+  let entered = false;
+  const hold = Promise.withResolvers<void>();
   const f = await openTestProject({
-    responses: fauxResponses((ctx) => {
+    responses: fauxResponses((ctx, options) => {
       if (!isWorkerCall(ctx)) return reply("Router ack.");
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (closed) workerCallsAfterClose++;
-      if (last?.role === "user" && text.includes("ask-question")) {
-        return reply([call("ask_router", { question: "Should I continue?" })], {
-          stopReason: "toolUse",
+      if (last?.role === "user" && text.includes("hold-keep-input")) {
+        entered = true;
+        return new Promise((resolve) => {
+          const finish = () => resolve(reply("Late continuation must not run."));
+          const signal = options?.signal;
+          if (signal?.aborted) return finish();
+          signal?.addEventListener("abort", finish, { once: true });
+          hold.promise.then(finish);
         });
       }
-      return reply("Unexpected continuation");
+      return reply("Initial reply.");
     }, 30),
   });
-  t.after(() => f.close());
+  t.after(async () => {
+    hold.resolve();
+    await f.close();
+  });
   const p = f.project;
-  const a = await startTicket(p, { title: "Ask", prompt: "ask-question" });
+  const a = await startTicket(p, { title: "KeepInputs", prompt: "hold-keep-input" });
   const convId = workerConversationId(a.workerId);
-  await waitFor(
-    async () => (await workerOf(p, a.id, a.workerId)).activity === "waiting",
-    "waiting",
-  );
-  assert.ok(pendingQuestionOf(await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT)));
+  await waitFor(() => entered, "Worker model held");
 
   const conversation = await p.harness.conversation(convId, BACKGROUND_CONTEXT);
   assert.ok(conversation);
@@ -184,18 +189,16 @@ test("normal close aborts ask_router wait and clears question and Inbox keep inp
   assert.equal(result.closed, true);
   assert.ok(result.ticket.workers[0]?.closedAt !== undefined);
   closed = true;
+  hold.resolve();
 
   await waitFor(async () => {
     const state = await p.harness.snapshot(WorkerRunDoc, convId, BACKGROUND_CONTEXT);
     const live = await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT);
     const inbox = await p.harness.snapshot(InboxDoc, convId, BACKGROUND_CONTEXT);
     return (
-      state?.stopping === undefined &&
-      pendingQuestionOf(live) === undefined &&
-      live?.run === undefined &&
-      (inbox?.items.length ?? 0) === 0
+      state?.stopping === undefined && live?.run === undefined && (inbox?.items.length ?? 0) === 0
     );
-  }, "question cleared, keep inputs removed and run stopped");
+  }, "keep inputs removed and run stopped");
 
   const reopened = await f.restart();
   await reopened.settled();
@@ -464,51 +467,43 @@ test("normal project close cancels open background tasks, kills OS processes, an
   assert.equal((await reopened.tickets.get(a.id)).activeTasks, 0);
 });
 
-test("normal close with tasks during ask_router wait is refused untouched, then closes cleanly once tasks are gone", async (t) => {
+test("normal close with active tasks on an idle Worker is refused untouched, then closes once tasks stop", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       if (!isWorkerCall(ctx)) return reply("Router ack.");
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.endsWith("svc then ask")) {
-        return reply([call("bash", { command: serviceCmd("ask-svc"), async: true })], {
+      if (last?.role === "user" && text.endsWith("svc then idle")) {
+        return reply([call("bash", { command: serviceCmd("idle-svc"), async: true })], {
           stopReason: "toolUse",
         });
       }
       if (last?.role === "toolResult" && last.toolName === "bash") {
-        return reply([call("ask_router", { question: "Continue while task runs?" })], {
-          stopReason: "toolUse",
-        });
+        return reply("Service is running.");
       }
-      return reply("Unexpected model turn after close");
+      return reply("Handled task update.");
     }, 20),
   });
   t.after(() => f.close());
   const p = f.project;
-  const a = await startTicket(p, { title: "AskBusy", prompt: "svc then ask" });
+  const a = await startTicket(p, { title: "IdleBusy", prompt: "svc then idle" });
   const convId = workerConversationId(a.workerId);
   const owner = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
   await waitFor(
     async () =>
-      (await workerOf(p, a.id, a.workerId)).activity === "waiting" &&
+      (await workerOf(p, a.id, a.workerId)).activity === "idle" &&
       (await taskStatuses(p.harness, convId))[0] === "running",
-    "Worker waiting with running service",
+    "Worker idle with running service",
   );
-  const questionBefore = pendingQuestionOf(
-    await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT),
-  );
-  assert.ok(questionBefore);
 
   const refused = await p.router.work.closeWorker(a.workerId, "router", BACKGROUND_CONTEXT);
   assert.equal(refused.closed, false);
   assert.equal(refused.reason, "background_tasks_active");
   assert.equal(refused.tasks?.length, 1);
   assert.equal((await workerOf(p, a.id, a.workerId)).closedAt, undefined);
-  const stateAfterRefusal = await p.harness.snapshot(WorkerRunDoc, convId, BACKGROUND_CONTEXT);
-  assert.equal(stateAfterRefusal?.stopping, undefined);
   assert.equal(
-    pendingQuestionOf(await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT))?.taskId,
-    questionBefore.taskId,
+    (await p.harness.snapshot(WorkerRunDoc, convId, BACKGROUND_CONTEXT))?.stopping,
+    undefined,
   );
   assert.deepEqual(await taskStatuses(p.harness, convId), ["running"]);
 
@@ -516,18 +511,18 @@ test("normal close with tasks during ask_router wait is refused untouched, then 
   const firstTask = active[0];
   assert.ok(firstTask);
   await p.backgroundTasks.kill(owner, firstTask.id);
+  await waitFor(
+    async () => (await p.backgroundTasks.list(owner, { status: "active" })).length === 0,
+    "active service stopped",
+  );
 
   const closed = await p.router.work.closeWorker(a.workerId, "router", BACKGROUND_CONTEXT);
   assert.equal(closed.closed, true);
   await waitFor(async () => {
     const state = await p.harness.snapshot(WorkerRunDoc, convId, BACKGROUND_CONTEXT);
     const live = await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT);
-    return (
-      state?.stopping === undefined &&
-      pendingQuestionOf(live) === undefined &&
-      live?.run === undefined
-    );
-  }, "cleanup cleared question and stopped ask_router without background refusal");
+    return state?.stopping === undefined && live?.run === undefined;
+  }, "cleanup finished after background task stopped");
 });
 
 test("interrupted notices wake an open creator in bounded turns but are dropped for a closed Worker", async (t) => {
@@ -567,10 +562,12 @@ test("interrupted notices wake an open creator in bounded turns but are dropped 
   const closedConvId = workerConversationId(closedTicket.workerId);
   const openConvId = workerConversationId(openTicket.workerId);
   const beforeClosedCalls = closedWorkerCalls;
+  const closedConversation = await p.harness.conversation(closedConvId, BACKGROUND_CONTEXT);
+  assert.ok(closedConversation);
 
   for (let i = 0; i < 3; i++) {
     await p.harness.commit(async (tx) => {
-      await deliverTaskCompletionInTx(tx, p.root, {
+      await deliverTaskCompletionInTx(tx, closedConversation, {
         conversationId: closedConvId,
         content: `Background task ${i} interrupted`,
         data: { taskId: BackgroundTaskId.from(i + 1), command: "svc", status: "interrupted" },

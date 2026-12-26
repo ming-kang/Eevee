@@ -56,15 +56,15 @@ test("a 32K Worker reads four files without summarizing each result, then compac
         summaries++;
         return reply("Early work was summarized.");
       }
-      if (text.endsWith("Ready for extra context?")) {
-        extraContextRequested = true;
-        return reply("Noted.");
-      }
       if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
+      if (last?.role === "toolResult" && last.toolName === "message_router") {
+        extraContextRequested = true;
+        return reply("Finished reading; need extra context.");
+      }
       if (last?.role === "toolResult" && last.toolName === "read" && !last.isError) reads++;
       const path = paths[reads];
       if (path === undefined && last?.role === "toolResult" && last.toolName === "read")
-        return reply([call("ask_router", { question: "Ready for extra context?" })], {
+        return reply([call("message_router", { message: "Ready for extra context?" })], {
           stopReason: "toolUse",
         });
       return path === undefined
@@ -78,7 +78,13 @@ test("a 32K Worker reads four files without summarizing each result, then compac
       title: "Read four files",
       prompt: "Inspect the files",
     });
-    await waitFor(() => extraContextRequested, "all reads and request for more context");
+    await waitFor(
+      async () =>
+        extraContextRequested &&
+        (await project.tickets.result(ticket.id, ticket.workerId)).text ===
+          "Finished reading; need extra context.",
+      "all reads and normal reply after message_router",
+    );
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
     const worker = await project.harness.conversation(
       workerConversationId(ticket.workerId),
@@ -147,7 +153,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
     let brief = "";
     let continued: string[] = [];
     let continuedLast = "";
-    let waiting = false;
+    let paused = false;
     const f = await openTestProject({
       project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
       responses: fauxResponses((ctx) => {
@@ -158,9 +164,10 @@ for (const variant of ["missing", "present", "oversized"] as const) {
             variant === "present" ? `Earlier work finished.\n\n${brief}` : "Earlier work finished.",
           );
         }
-        if (text.endsWith("Ready for next step?")) {
-          waiting = true;
-          return reply("OK");
+        if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
+        if (last?.role === "toolResult" && last.toolName === "message_router") {
+          paused = true;
+          return reply("Paused for direction.");
         }
         if (text.endsWith("Continue here")) {
           continued = ctx.messages.filter((m) => m.role === "user").map(messageText);
@@ -170,7 +177,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
           return reply(
             [
               { type: "text", text: "Completed the initial investigation. ".repeat(5) },
-              call("ask_router", { question: "Ready for next step?" }),
+              call("message_router", { message: "Ready for next step?" }),
             ],
             { stopReason: "toolUse" },
           );
@@ -193,7 +200,10 @@ for (const variant of ["missing", "present", "oversized"] as const) {
         { kind: "start", title: "Compatibility" },
         "Inspect this",
       );
-      await waitFor(() => waiting, "Worker waiting for direction");
+      await waitFor(
+        async () => paused && (await project.tickets.get(t.id)).workers[0]?.activity === "idle",
+        "Worker idle after normal reply following message_router",
+      );
       await project.root.waitForIdle(BACKGROUND_CONTEXT);
       assert.equal(await compactTicketWorker(project, workerId), true);
       await routerSendTicket(project, t.id, { kind: "send", workerId }, "Continue here");
@@ -203,7 +213,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
       assert.equal(summary?.split(`<ticket id="${t.id}"`).length, 2);
       if (variant === "oversized") {
         assert.ok(!summary?.includes("oversized-private-marker"));
-        assert.match(summary ?? "", /read\("eevee:t-1"\)/);
+        assert.match(summary ?? "", /read\(\{ path: "eevee:t-1" \}\)/);
       } else {
         assert.ok(summary?.includes("Preserve the public API."));
         assert.ok(summary?.includes("- [ ] Verify the CLI"));
@@ -214,7 +224,11 @@ for (const variant of ["missing", "present", "oversized"] as const) {
         { order: "ascending" },
         50,
       );
-      assert.equal(items.filter((e) => e.kind === "eevee.router-message").length, 1);
+      const routerEntries = items.filter((e) => e.kind === "eevee.router-message");
+      assert.equal(routerEntries.length, 2);
+      assert.ok(
+        routerEntries[1]?.model?.some((message) => messageText(message).includes("Continue here")),
+      );
       assert.equal((await project.tickets.get(t.id)).workers.length, 1);
     } finally {
       await f.close();
@@ -227,7 +241,9 @@ for (const native of [false, true]) {
     let ticketId: TicketId;
     let overflow = native;
     const requests: string[][] = [];
-    const waiting: string[] = [];
+    const initialReply = "Completed initial investigation. ".repeat(5).trim();
+    const oldReply = "Recorded old direction. ".repeat(5).trim();
+    const recentReply = "Recorded recent direction. ".repeat(5).trim();
     const f = await openTestProject({
       project: {
         settings: {
@@ -255,13 +271,6 @@ for (const native of [false, true]) {
             { stopReason: "toolUse" },
           );
         }
-        const question = ["Initial direction?", "Next direction?", "Final direction?"].find(
-          (candidate) => text.endsWith(candidate),
-        );
-        if (question) {
-          waiting.push(question);
-          return reply("Noted.");
-        }
         if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
         if (text.includes("Continue now")) {
           if (overflow) {
@@ -278,22 +287,9 @@ for (const native of [false, true]) {
           );
           return reply([call("read", { path: `eevee:${ticketId}` })], { stopReason: "toolUse" });
         }
-        if (text.endsWith("Check Windows paths."))
-          return reply(
-            [
-              { type: "text", text: "Completed initial investigation. ".repeat(5) },
-              call("ask_router", { question: "Initial direction?" }),
-            ],
-            { stopReason: "toolUse" },
-          );
-        if (text.endsWith("Old direction."))
-          return reply([call("ask_router", { question: "Next direction?" })], {
-            stopReason: "toolUse",
-          });
-        if (text.endsWith("Preserve legacy flags."))
-          return reply([call("ask_router", { question: "Final direction?" })], {
-            stopReason: "toolUse",
-          });
+        if (text.endsWith("Check Windows paths.")) return reply(initialReply);
+        if (text.endsWith("Old direction.")) return reply(oldReply);
+        if (text.endsWith("Preserve legacy flags.")) return reply(recentReply);
         if (
           last?.role === "toolResult" &&
           last.toolName === "read" &&
@@ -312,19 +308,28 @@ for (const native of [false, true]) {
       const { project } = f;
       const ticket = await routerCreateTicket(project, { content: "# API\n\nOld draft text.\n" });
       ticketId = ticket.id;
-      const waitForDirection = async (question: string) => {
-        await waitFor(() => waiting.includes(question), question);
-        await project.root.waitForIdle(BACKGROUND_CONTEXT);
-      };
       await project.router.send("Delegate it");
-      await waitForDirection("Initial direction?");
+      await waitFor(
+        async () => (await project.tickets.get(ticketId)).workers.length === 1,
+        "Worker started",
+      );
       const [worker] = (await project.tickets.get(ticketId)).workers;
       assert.ok(worker);
+      await waitFor(
+        async () => (await project.tickets.result(ticketId, worker.id)).text === initialReply,
+        "initial assignment reply",
+      );
       const target = { kind: "send", workerId: worker.id } as const;
       await routerSendTicket(project, ticketId, target, "Old direction.");
-      await waitForDirection("Next direction?");
+      await waitFor(
+        async () => (await project.tickets.result(ticketId, worker.id)).text === oldReply,
+        "old direction processed",
+      );
       await routerSendTicket(project, ticketId, target, "Preserve legacy flags.");
-      await waitForDirection("Final direction?");
+      await waitFor(
+        async () => (await project.tickets.result(ticketId, worker.id)).text === recentReply,
+        "recent direction processed",
+      );
       if (!native) assert.equal(await compactTicketWorker(project, target.workerId), true);
       await routerEditTicket(project, ticketId, {
         oldText: "Old draft text.",
@@ -338,12 +343,7 @@ for (const native of [false, true]) {
         { order: "ascending" },
         50,
       );
-      const isDirection = (entry: (typeof items)[number]) =>
-        entry.kind === "eevee.router-message" ||
-        entry.model?.some(
-          (m) => m.role === "toolResult" && m.toolName === "ask_router" && !m.isError,
-        );
-      const [initial, old, recent] = items.filter(isDirection);
+      const [initial, old, recent] = items.filter((entry) => RouterMessageEntry.is(entry));
       assert.ok(initial && old && recent);
       for (const users of requests) {
         const checkpoint = users.find((s) => s.includes("Summary without details."));
@@ -423,21 +423,18 @@ test("finished Workers keep their original budget until compaction", async () =>
 });
 
 test("the original Assignment survives a full directions budget without scanning the older gap", async (t) => {
-  let questions = 0;
   const fixture = await openTestProject({
     project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (text.startsWith("Stop working on the current task.")) return reply("Work paused.");
-      if (text.endsWith("More guidance?")) questions++;
+      if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
       if (text.endsWith("Finish now.")) return reply("Finished.");
-      if (getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) {
-        return reply([call("ask_router", { question: "More guidance?" })], {
-          stopReason: "toolUse",
-        });
-      }
-      return reply("Noted.");
+      const match = /Direction (\d):/.exec(text);
+      if (match) return reply(`Acknowledged direction ${match[1]}.`);
+      if (text.endsWith("Latest guidance.")) return reply("Acknowledged latest.");
+      return reply("Initial work paused.");
     }),
   });
   t.after(() => fixture.close());
@@ -447,22 +444,28 @@ test("the original Assignment survives a full directions budget without scanning
     prompt: `Original grant: inspect only. ${"📚".repeat(5000)} End of grant.`,
   });
   const conversationId = workerConversationId(workerId);
-  await waitFor(() => questions === 1, "initial question");
+  await waitFor(
+    async () =>
+      (await project.tickets.result(id, workerId)).text === "Initial work paused." &&
+      (await project.tickets.get(id)).workers[0]?.activity === "idle",
+    "initial work replied",
+  );
   await project.harness.commit(async (tx) => {
     for (let i = 0; i < 150; i++) await tx.appendEntry(conversationId, { kind: "test.gap" });
   }, BACKGROUND_CONTEXT);
-  for (let i = 1; i <= 5; i++) {
-    await waitFor(() => questions === i, `question ${i}`);
-    await project.root.waitForIdle(BACKGROUND_CONTEXT);
+  for (let i = 1; i <= 6; i++) {
     await routerSendTicket(
       project,
       id,
       { kind: "send", workerId },
       `${i === 5 ? "[Assignment]\n" : ""}Direction ${i}: ${"x".repeat(3500)}`,
     );
+    await waitFor(
+      async () =>
+        (await project.tickets.result(id, workerId)).text === `Acknowledged direction ${i}.`,
+      `direction ${i} processed`,
+    );
   }
-  await waitFor(() => questions === 6, "last question");
-  await project.root.waitForIdle(BACKGROUND_CONTEXT);
   const scans = t.mock.method(MemoryStorage.prototype, "scanEntries");
   assert.equal(await compactTicketWorker(project, workerId), true);
   const pages = () =>
@@ -474,8 +477,10 @@ test("the original Assignment survives a full directions budget without scanning
     );
   assert.equal(pages().length, 0);
   await routerSendTicket(project, id, { kind: "send", workerId }, "Latest guidance.");
-  await waitFor(() => questions === 7, "follow-up question");
-  await project.root.waitForIdle(BACKGROUND_CONTEXT);
+  await waitFor(
+    async () => (await project.tickets.result(id, workerId)).text === "Acknowledged latest.",
+    "latest guidance processed",
+  );
   assert.equal(await compactTicketWorker(project, workerId), true);
   const olderPages = pages();
   scans.mock.restore();
@@ -484,13 +489,7 @@ test("the original Assignment survives a full directions budget without scanning
   const worker = await project.harness.conversation(conversationId, BACKGROUND_CONTEXT);
   assert.ok(worker);
   const items = await conversationEntries(worker);
-  const sources = items.filter(
-    (entry) =>
-      RouterMessageEntry.is(entry) ||
-      entry.model?.some(
-        (m) => m.role === "toolResult" && m.toolName === "ask_router" && !m.isError,
-      ),
-  );
+  const sources = items.filter((entry) => RouterMessageEntry.is(entry));
   const checkpoints = items.filter((entry) => CompactionEntry.is(entry));
   assert.equal(checkpoints.length, 2);
   const [first, second] = checkpoints;
@@ -502,7 +501,7 @@ test("the original Assignment survives a full directions budget without scanning
   const summary = first.model?.map(messageText).join("") ?? "";
   const followUp = second.model?.map(messageText).join("") ?? "";
   assert.equal(followUp.split("Original grant:").length, 2);
-  assert.ok(followUp.includes(`[Router #${sources[6]?.id}]\nLatest guidance.`));
+  assert.ok(followUp.includes(`[Router #${sources.at(-2)?.id}]\nLatest guidance.`));
   assert.equal(followUp.split("Direction 5:").length, 2);
   assert.doesNotMatch(followUp, /Finish now/);
   assert.match(summary, /Work paused\./);
@@ -518,7 +517,7 @@ test("the original Assignment survives a full directions budget without scanning
   assert.doesNotMatch(assignment, /<ticket|End of grant|Direction/);
   assert.ok(assignment.isWellFormed());
   assert.match(assignment, /📚 …$/);
-  assert.equal(sources.length, 8);
+  assert.equal(sources.length, 9);
   const run = await project.harness.snapshot(WorkerRunDoc, conversationId, BACKGROUND_CONTEXT);
   assert.equal(run?.assignmentEntryId, sources[0]?.id);
   assert.match(summary, /Earlier messages are omitted\./);

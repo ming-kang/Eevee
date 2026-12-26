@@ -41,6 +41,7 @@ const PRIORITY_ARG_KEYS = [
   "command",
   "pattern",
   "query",
+  "message",
   "question",
   "section",
   "workerId",
@@ -146,10 +147,6 @@ function summarizeToolArgs(name: string, args: JsonObject): string {
   }
   if (name === "ls") {
     return clipInline(stringArg(args, "path") ?? ".", MAX_TOOL_ARG_CHARS);
-  }
-  if (name === "ask_router") {
-    const question = stringArg(args, "question");
-    return question ? clipInline(question, MAX_TOOL_ARG_CHARS) : "";
   }
   if (name === "ticket") {
     const action = stringArg(args, "action");
@@ -290,10 +287,6 @@ function buildTurns(entries: readonly EntryRecord[]): TraceTurn[] {
           } else {
             matched.status = "ok";
             matched.nestedSummary = summarizeNestedCalls(message.nestedCalls);
-            if (message.toolName === "ask_router") {
-              const answer = clipInline(contentText(message.content), MAX_INPUT_CHARS);
-              if (answer) pendingInputs.push({ source: "Router", text: answer });
-            }
           }
         } else {
           if (!currentTurn) {

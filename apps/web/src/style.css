@@ -216,13 +216,13 @@
   .markdown :is(th, td):first-child { @apply pl-0; }
   .markdown :is(th, td):last-child { @apply pr-0; }
   .ticket-status { @apply shrink-0 text-xs font-medium text-muted; }
-  .ticket-status:is([data-status="queued"], [data-status="waiting"], [data-status="running"], [data-status="stopping"], [data-status="replied"], [data-status="reported"]) { color: var(--ev-accent); }
+  .ticket-status:is([data-status="queued"], [data-status="running"], [data-status="stopping"], [data-status="replied"], [data-status="reported"]) { color: var(--ev-accent); }
   .ticket-status[data-status="blocked"] { color: var(--ev-warning-fg); }
   .ticket-status[data-status="failed"] { color: var(--ev-danger); }
   .ticket-status[data-status="question"] { @apply rounded-md px-1.5 py-0.5 text-accent; background: var(--ev-accent-soft); }
   .ticket-usage { @apply shrink-0 text-xs text-muted tabular-nums whitespace-nowrap; }
   .ticket-toggle { @apply rounded-full text-subtle; }
-  .ticket-toggle:is([data-status="queued"], [data-status="waiting"], [data-status="running"], [data-status="stopping"], [data-status="replied"], [data-status="reported"]) { color: var(--ev-accent); }
+  .ticket-toggle:is([data-status="queued"], [data-status="running"], [data-status="stopping"], [data-status="replied"], [data-status="reported"]) { color: var(--ev-accent); }
   .ticket-toggle[data-status="blocked"] { color: var(--ev-warning); }
   .ticket-toggle[data-status="failed"] { color: var(--ev-danger); }
   .ticket-toggle[data-status="question"] { color: var(--ev-accent); }

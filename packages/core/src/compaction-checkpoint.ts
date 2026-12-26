@@ -1,5 +1,4 @@
 import type { Context } from "@earendil-works/chord/context";
-import { contentText } from "@earendil-works/pi-ai";
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
   CompactionEntry,
@@ -52,13 +51,6 @@ function clip(text: string): string {
     chars = Math.floor(chars * 0.9);
   const prefix = text.slice(0, chars);
   return `${(prefix.isWellFormed() ? prefix : prefix.slice(0, -1)).trimEnd()} …`;
-}
-
-function askRouterAnswerText(entry: EntryRecord): string | undefined {
-  const message = entry.model?.find((m) => m.role === "toolResult");
-  if (message?.role !== "toolResult" || message.toolName !== "ask_router" || message.isError)
-    return undefined;
-  return contentText(message.content).trim() || undefined;
 }
 
 function inputText(entry: EntryRecord): string | undefined {
@@ -193,10 +185,7 @@ export async function directions(
       }
       const source = root ? formatEeveeRef({ kind: "message", entryId: entry.id }) : `#${entry.id}`;
       let text: string | undefined;
-      const askAnswer = askRouterAnswerText(entry);
-      if (askAnswer !== undefined) {
-        text = `[Router ${source}]\n${clip(askAnswer)}`;
-      } else if (NoticeEntry.is(entry)) {
+      if (NoticeEntry.is(entry)) {
         const noticeText = noticeDirectionText(entry, source);
         if (!noticeText) continue;
         text = clip(noticeText);
@@ -229,7 +218,7 @@ async function ticket(api: HookApi, context: Context): Promise<string | undefine
     ? brief
     : formatTicketBrief({
         id: current.ticket.id,
-        content: `The Ticket is too long to include here. Re-read it with read("eevee:${current.ticket.id}").`,
+        content: `The Ticket is too long to include here. Re-read it with read({ path: "eevee:${current.ticket.id}" }).`,
       });
 }
 

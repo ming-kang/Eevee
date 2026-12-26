@@ -11,11 +11,9 @@ import { LiveDoc, ROOT_CONVERSATION_ID, type TaskId } from "@earendil-works/pi-d
 import { getConversationTask } from "@eevee/agent";
 import { BackgroundTaskId, TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
 import { ROUTER_MESSAGE_PREFIX } from "../src/agent-input.ts";
-import { agentRunFactsOf, pendingQuestionOf } from "../src/agent-state.ts";
 import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
-import { workerActivity } from "../src/views.ts";
 import {
   conversationEntries,
   fauxResponses,
@@ -193,25 +191,19 @@ test("a harness that closes without aborting tasks reports them interrupted on r
   }
 });
 
-test("a second message to a Worker waiting on ask_router still reads as a Router message", async (t) => {
+test("both messages to a Worker resuming after a question are ordinary Router messages", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
       const last = lastNonSystem(ctx);
-      if (last && messageText(last).endsWith("Ask first."))
-        return reply([call("ask_router", { question: "Which database?" })], {
-          stopReason: "toolUse",
-        });
+      if (last && messageText(last).endsWith("Ask first.")) return reply("Which database?");
       return reply("Worker done.");
     }),
   });
   t.after(() => f.close());
   const p = f.project;
   const a = await startTicket(p, { title: "Ask", prompt: "Ask first." });
-  await waitFor(
-    async () => (await workerOf(p, a.id, a.workerId)).activity === "waiting",
-    "Worker waiting on the Router",
-  );
+  await waitFor(() => isProjectQuiet(p), "Worker returned the question");
   const target = { kind: "send" as const, workerId: a.workerId };
   await Promise.all([
     routerSendTicket(p, a.id, target, "Use Postgres."),
@@ -225,43 +217,15 @@ test("a second message to a Worker waiting on ask_router still reads as a Router
   );
   const texts = (entry: (typeof items)[number]) => (entry.model ?? []).map(messageText).join("\n");
   const answer = items.find((entry) => texts(entry).includes("Use Postgres."));
-  assert.equal(answer?.model?.[0]?.role, "toolResult");
+  assert.equal(answer?.kind, RouterMessageEntry.kind);
+  assert.equal(answer?.model?.[0]?.role, "user");
   const second = items.find((entry) => texts(entry).includes("Also add an index."));
   assert.ok(second);
   assert.equal(second.kind, RouterMessageEntry.kind);
   assert.equal(texts(second), `${ROUTER_MESSAGE_PREFIX}Also add an index.`);
 });
 
-test("Worker activity only reports waiting when ask_router is actually parked", () => {
-  const runningLive = {
-    run: { taskId: 1, inputs: [], turns: 2 },
-    tools: [{ callId: "other", name: "bash", status: "running", taskId: 50 }],
-  } as never;
-  assert.equal(
-    workerActivity({ closedAt: undefined }, agentRunFactsOf(runningLive), false),
-    "running",
-  );
-
-  const parkedLive = {
-    run: { taskId: 1, inputs: [], turns: 1 },
-    tools: [
-      {
-        callId: "ask",
-        name: "ask_router",
-        status: "sleeping",
-        taskId: 77,
-        details: { question: "Which database?" },
-      },
-    ],
-  } as never;
-  assert.equal(
-    workerActivity({ closedAt: undefined }, agentRunFactsOf(parkedLive), false),
-    "waiting",
-  );
-  assert.deepEqual(pendingQuestionOf(parkedLive), { taskId: 77, text: "Which database?" });
-});
-
-test("a running Worker with non-question sleeping slots neither shows waiting nor bypasses maxActiveWorkers", async (t) => {
+test("a Worker with a sleeping tool remains running and occupies its slot", async (t) => {
   let inFlight = 0;
   let maxInFlight = 0;
   const hold = Promise.withResolvers<void>();
@@ -311,7 +275,7 @@ test("a running Worker with non-question sleeping slots neither shows waiting no
   assert.equal(
     maxInFlight,
     1,
-    `stale question must not let a second Worker model run (peak ${maxInFlight})`,
+    `sleeping tools must not let a second Worker model run (peak ${maxInFlight})`,
   );
   assert.equal((await workerOf(p, a.id, a.workerId)).activity, "running");
   assert.equal(
@@ -322,77 +286,4 @@ test("a running Worker with non-question sleeping slots neither shows waiting no
 
   hold.resolve();
   await waitFor(() => isProjectQuiet(p), "both Workers finish after release", 15_000);
-});
-
-test("scheduler wakes when only LiveDoc tool slot transitions to sleeping after a question pass", async (t) => {
-  const hold = Promise.withResolvers<void>();
-  const entered = Promise.withResolvers<void>();
-  const isWorkerCall = (ctx: TranscriptContext) =>
-    getCurrentSystemPrompt(ctx.messages).includes("<worker-role>");
-  const f = await openTestProject({
-    config: { limits: { maxActiveWorkers: 1 } },
-    responses: fauxResponses(async (ctx) => {
-      if (!isWorkerCall(ctx)) return reply("Router ack.");
-      const last = lastNonSystem(ctx);
-      const text = last ? messageText(last) : "";
-      if (text.endsWith("Hold A model")) {
-        entered.resolve();
-        await hold.promise;
-        return reply("A model finished.");
-      }
-      if (text.endsWith("Run B model")) return reply("B model finished.");
-      return reply("Fallback worker reply.");
-    }, 30),
-  });
-  t.after(async () => {
-    hold.resolve();
-    await f.close();
-  });
-  const p = f.project;
-  const a = await startTicket(p, { title: "A", prompt: "Hold A model" });
-  await entered.promise;
-  const convA = workerConversationId(a.workerId);
-
-  let syntheticToolTaskId: TaskId | undefined;
-  await p.harness.commit(async (tx) => {
-    const live = await tx.doc(LiveDoc, convA);
-    const runTaskId = live.run?.taskId;
-    assert.ok(runTaskId !== undefined);
-    syntheticToolTaskId = runTaskId;
-    live.tools = [
-      {
-        callId: "ask-sim",
-        name: "ask_router",
-        status: "running",
-        taskId: runTaskId,
-      },
-    ];
-  }, CTX);
-
-  await routerSendTicket(p, a.id, { kind: "start", title: "B" }, "Run B model");
-  await new Promise((r) => setTimeout(r, 200));
-  const bModelRanEarly = async () =>
-    (await p.tickets.get(a.id)).workers.find((w) => w.title === "B")?.reply !== undefined;
-  assert.equal(await bModelRanEarly(), false, "B stays queued while slot is still running");
-
-  await p.harness.commit(async (tx) => {
-    const live = await tx.doc(LiveDoc, convA);
-    const slot = live.tools?.[0];
-    assert.ok(slot !== undefined && syntheticToolTaskId !== undefined);
-    slot.status = "sleeping";
-    slot.details = { question: "simulated pending question" };
-  }, CTX);
-
-  const bTicketWorker = () =>
-    p.tickets.get(a.id).then((t) => t.workers.find((w) => w.title === "B"));
-  await waitFor(
-    async () => (await bTicketWorker())?.reply !== undefined,
-    "B starts and replies after LiveDoc-only sleeping slot transition",
-    1500,
-  );
-  hold.resolve();
-  await waitFor(
-    async () => (await p.tickets.result(a.id, a.workerId)).text === "A model finished.",
-    "A finishes",
-  );
 });

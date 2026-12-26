@@ -168,8 +168,8 @@ export function toolSummary(step: ToolStep): string {
         text("ticketId"),
         text("title") ?? text("message"),
       );
-    case "ask_router":
-      return join(text("question"));
+    case "message_router":
+      return join(text("message"));
     case "ask_user": {
       const first = Array.isArray(args.questions) ? args.questions[0] : undefined;
       const firstQuestion = asRecord(first).question;
@@ -225,7 +225,7 @@ const toolActions = {
   ls: { doing: "Listing directory", done: "Listed directory" },
   ticket: "Manage tickets",
   worker: "Manage Workers",
-  ask_router: { doing: "Asking Router", done: "Asked Router" },
+  message_router: { doing: "Messaging Router", done: "Messaged Router" },
   tasks: "Manage background tasks",
   history: "Check history",
   tool_search: { doing: "Searching tools", done: "Searched tools" },

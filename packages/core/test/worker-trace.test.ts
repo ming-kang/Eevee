@@ -146,14 +146,17 @@ test("worker trace folds successful tools, preserves error snippets, strips tick
   assert.deepEqual(beyondTrace?.meta, { offset: 10, returned: 0, hasMore: false });
 });
 
-test("worker trace inspects a waiting Worker without waking it and shows pending tool calls", async (t) => {
+test("worker trace inspects a running Worker after message_router without waking it or treating the receipt as input", async (t) => {
   let workerId = "";
   let workerCalls = 0;
+  let workerCallsAtTrace = 0;
   let routerPhase = 0;
+  let toolReturned = false;
   let liveTrace = "";
+  const gate = Promise.withResolvers<void>();
 
   const f = await openTestProject({
-    responses: fauxResponses((ctx) => {
+    responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       const isWorker = ctx.messages.some(
@@ -164,14 +167,17 @@ test("worker trace inspects a waiting Worker without waking it and shows pending
         workerCalls += 1;
         if (workerCalls === 1) {
           return fauxAssistantMessage(
-            [fauxToolCall("ask_router", { question: "Should I proceed with V2?" })],
+            [fauxToolCall("message_router", { message: "Should I proceed with V2?" })],
             { stopReason: "toolUse" },
           );
         }
+        toolReturned = true;
+        await gate.promise;
         return fauxAssistantMessage("Proceeded with V2.");
       }
 
-      if (text.startsWith("[Worker question:") && routerPhase === 0) {
+      if (text.startsWith("[Worker message:") && routerPhase === 0) {
+        await waitFor(() => toolReturned, "Worker reached model after message_router");
         routerPhase = 1;
         return fauxAssistantMessage([fauxToolCall("worker", { action: "trace", workerId })], {
           stopReason: "toolUse",
@@ -179,13 +185,17 @@ test("worker trace inspects a waiting Worker without waking it and shows pending
       }
       if (last?.role === "toolResult" && last.toolName === "worker" && routerPhase === 1) {
         liveTrace = text;
+        workerCallsAtTrace = workerCalls;
         routerPhase = 2;
         return fauxAssistantMessage("Checked live trace without replying yet.");
       }
       return fauxAssistantMessage("Ack.");
     }),
   });
-  t.after(() => f.close());
+  t.after(async () => {
+    gate.resolve();
+    await f.close();
+  });
 
   const ticket = await routerCreateTicket(f.project, {
     content: "# Live trace\n\nBody\n",
@@ -199,44 +209,32 @@ test("worker trace inspects a waiting Worker without waking it and shows pending
   workerId = started.workerId;
 
   await waitFor(() => routerPhase === 2, "router read live trace");
-
   assert.ok(liveTrace.includes(`Worker ${workerId} [open] Asker (turn 1 of 1)`), liveTrace);
-  assert.ok(liveTrace.includes("tool ask_router(Should I proceed with V2?): sleeping"), liveTrace);
-  assert.equal(workerCalls, 1, "trace must not wake or trigger another LLM turn on the Worker");
+  assert.ok(liveTrace.includes("tool message_router(Should I proceed with V2?): ok"), liveTrace);
+  assert.doesNotMatch(liveTrace, /Delivered to the Router/);
+  assert.equal(workerCalls, 2);
+  assert.equal(workerCallsAtTrace, 2, "trace must not trigger another LLM turn on the Worker");
+  assert.equal((await f.project.tickets.get(ticket.id)).workers[0]?.activity, "running");
 
-  const current = await f.project.tickets.get(ticket.id);
-  const worker = current.workers.find((w) => w.id === workerId);
-  assert.equal(worker?.activity, "waiting");
-
-  await routerSendTicket(
-    f.project,
-    ticket.id,
-    { kind: "send", workerId: WorkerId.parse(workerId) },
-    "Yes, use V2.",
+  gate.resolve();
+  await waitFor(
+    async () =>
+      (await f.project.tickets.result(ticket.id, started.workerId)).text === "Proceeded with V2.",
+    "Worker finished held turn",
   );
-  await waitFor(async () => {
-    const done = await f.project.tickets.get(ticket.id);
-    return done.workers.find((w) => w.id === workerId)?.activity === "idle";
-  }, "worker finished after reply");
   await waitFor(() => isProjectQuiet(f.project), "project quiet");
+  assert.equal((await f.project.tickets.get(ticket.id)).workers[0]?.activity, "idle");
 });
 
 test("worker trace shows Router guidance without the Ticket update note", async (t) => {
-  let asked = false;
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.endsWith("Check the range.")) {
-        return fauxAssistantMessage([fauxToolCall("ask_router", { question: "Which range?" })], {
-          stopReason: "toolUse",
-        });
-      }
-      if (text.includes("Which range?")) {
-        asked = true;
-        return fauxAssistantMessage([fauxToolCall("end_turn", {})], { stopReason: "toolUse" });
-      }
-      return fauxAssistantMessage("Done.");
+      if (text.endsWith("Use rows 1-20.")) return fauxAssistantMessage("Done.");
+      if (text.endsWith("Check the range."))
+        return fauxAssistantMessage("Range checked before guidance.");
+      return fauxAssistantMessage("Ack.");
     }),
   });
   t.after(() => f.close());
@@ -247,7 +245,13 @@ test("worker trace shows Router guidance without the Ticket update note", async 
     { kind: "start", title: "Checker" },
     "Check the range.",
   );
-  await waitFor(() => asked, "worker waiting");
+  await waitFor(
+    async () =>
+      (await f.project.tickets.result(ticket.id, started.workerId)).text ===
+        "Range checked before guidance." &&
+      (await f.project.tickets.get(ticket.id)).workers[0]?.activity === "idle",
+    "initial Worker reply",
+  );
   await routerEditTicket(f.project, ticket.id, { oldText: "Rows 1-10.", newText: "Rows 1-20." });
   await routerSendTicket(
     f.project,

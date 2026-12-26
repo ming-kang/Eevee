@@ -1,13 +1,12 @@
 import {
   type ConversationHandle,
-  defineSignal,
+  type ConversationId,
   type InputEntry,
   type InputSubmissionDraft,
   LiveDoc,
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { str } from "@earendil-works/pi-schema";
 import { type RouterMessageData, ticketTitle, WorkerId } from "@eevee/protocol";
 import { agentRunFactsOf } from "./agent-state.ts";
 import {
@@ -18,12 +17,6 @@ import {
   WorkerRunDoc,
 } from "./docs.ts";
 import { touchTicket, workerInTx } from "./ticket-store.ts";
-
-export const WorkerReply = defineSignal({
-  name: "eevee.worker-reply",
-  version: 1,
-  schema: str(),
-});
 
 export const ROUTER_MESSAGE_PREFIX = "[Router]\n";
 
@@ -58,67 +51,41 @@ export function steerInputDraft(
   };
 }
 
-function inputDraft(input: AgentInput, ticket?: StoredTicket) {
-  const { content, requestId } = input;
-  if (input.kind === "task") return steerInputDraft(content, input.entry, requestId);
-  const data: RouterMessageData = { text: content };
-  let text = content;
+function inputParts(
+  input: AgentInput,
+  ticket?: StoredTicket,
+): { content: string; entry: InputEntry } {
+  if (input.kind === "task") return { content: input.content, entry: input.entry };
+  const data: RouterMessageData = { text: input.content };
+  let text = input.content;
   if (input.kind === "assignment" && ticket) {
-    text = `${formatTicketBrief(ticket)}\n\n[Assignment]\n${content}`;
+    text = `${formatTicketBrief(ticket)}\n\n[Assignment]\n${input.content}`;
     data.assignment = { ticketId: ticket.id, title: ticketBriefTitle(ticket) };
   }
-  return steerInputDraft(
-    ROUTER_MESSAGE_PREFIX + text,
-    { kind: RouterMessageEntry.kind, data },
-    requestId,
-  );
+  return {
+    content: ROUTER_MESSAGE_PREFIX + text,
+    entry: { kind: RouterMessageEntry.kind, data },
+  };
 }
 
-export async function admitInput(
-  tx: Tx,
-  conversation: ConversationHandle,
-  input: AgentInput,
-  permission: "direct" | "defer" | "start",
-) {
-  const id = input.conversationId;
-  const router = id === ROOT_CONVERSATION_ID;
-  const owner = router ? undefined : await workerInTx(tx, WorkerId.from(id));
-  if (!router && (!owner || owner.worker.closedAt !== undefined)) return "discarded";
-  if (conversation.id !== id) throw new Error("Agent input belongs to another conversation");
-  if (permission === "defer") return "deferred";
+function inputDraft(input: AgentInput, ticket?: StoredTicket): InputSubmissionDraft {
+  const { content, entry } = inputParts(input, ticket);
+  return steerInputDraft(content, entry, input.requestId);
+}
 
-  const { running, question, failure } = agentRunFactsOf(await tx.doc(LiveDoc, id));
-  if (input.kind === "task" && failure) {
-    await tx.appendEntry(id, {
-      ...input.entry,
-      model: [{ role: "user", content: input.content, timestamp: Date.now() }],
-    });
-    return "recorded";
-  }
-  if (owner && input.kind === "answer" && question?.taskId === input.taskId) {
-    if (permission !== "start") return "deferred";
-    if ((await tx.signal(input.taskId, WorkerReply, "answer", input.content)) === "delivered") {
-      touchTicket(owner.ticket);
-      return "resumed";
-    }
-  }
-  const draft = inputDraft(input, owner?.ticket);
-  if (!owner || running) {
-    await conversation.admit(tx, draft);
-    return "admitted";
-  }
-  if (permission !== "start") return "deferred";
-  const schedule = await tx.doc(AgentScheduleDoc);
-  if (schedule.deliveryFrom[id] !== undefined) return "deferred";
-  await conversation.admit(tx, draft);
-  const first = (await tx.doc(LiveDoc, id)).run?.first;
-  if (first === undefined) throw new Error(`Worker ${owner.worker.id} did not start`);
-  schedule.deliveryFrom[id] = first;
-  const state = await tx.doc(WorkerRunDoc, id);
-  state.assignmentEntryId ??= first;
-  delete owner.worker.failure;
-  touchTicket(owner.ticket);
-  return "started";
+async function writeInput(tx: Tx, input: AgentInput, ticket?: StoredTicket): Promise<void> {
+  const { content, entry } = inputParts(input, ticket);
+  const appended = await tx.appendEntry(input.conversationId, {
+    ...entry,
+    model: [{ role: "user", content, timestamp: Date.now() }],
+  });
+  await tx.createSubmission({
+    type: "write",
+    status: "done",
+    conversationId: input.conversationId,
+    requestId: input.requestId,
+    entry: appended.id,
+  });
 }
 
 export async function submitInput(
@@ -127,13 +94,84 @@ export async function submitInput(
   input: AgentInput,
   permission: "direct" | "defer" = "direct",
 ): Promise<void> {
+  const id = input.conversationId;
+  if (conversation.id !== id) throw new Error("Agent input belongs to another conversation");
+  const router = id === ROOT_CONVERSATION_ID;
+  const owner = router ? undefined : await workerInTx(tx, WorkerId.from(id));
+  if (!router && (!owner || owner.worker.closedAt !== undefined)) return;
+
   const schedule = await tx.doc(AgentScheduleDoc);
   if (
     schedule.items.some(
-      (item) => item.requestId === input.requestId && item.conversationId === input.conversationId,
-    )
+      (item) => item.conversationId === id && item.requestId === input.requestId,
+    ) ||
+    (await tx.submissionByRequest(id, input.requestId)) !== undefined
   )
     return;
-  if ((await admitInput(tx, conversation, input, permission)) === "deferred")
-    schedule.items.push(input);
+
+  const queued =
+    permission === "defer" || schedule.items.some((item) => item.conversationId === id);
+  if (!queued) {
+    const { running, failure } = agentRunFactsOf(await tx.doc(LiveDoc, id));
+    if (input.kind === "task" && failure) return writeInput(tx, input);
+    if (router || running) {
+      await conversation.admit(tx, inputDraft(input, owner?.ticket));
+      return;
+    }
+  }
+  schedule.items.push(input);
+}
+
+export async function activateInput(
+  tx: Tx,
+  id: ConversationId,
+  conversation: ConversationHandle | undefined,
+  available: boolean,
+): Promise<boolean> {
+  const schedule = await tx.doc(AgentScheduleDoc);
+  const [head, ...rest] = schedule.items.filter((item) => item.conversationId === id);
+  if (!head) return false;
+  const removeBatch = () => {
+    schedule.items = schedule.items.filter((item) => item.conversationId !== id);
+  };
+
+  const router = id === ROOT_CONVERSATION_ID;
+  const owner = router ? undefined : await workerInTx(tx, WorkerId.from(id));
+  if (!conversation || (!router && (!owner || owner.worker.closedAt !== undefined))) {
+    removeBatch();
+    return false;
+  }
+
+  const { running, failure } = agentRunFactsOf(await tx.doc(LiveDoc, id));
+  if (running) {
+    await conversation.admit(tx, inputDraft(head, owner?.ticket));
+    schedule.items.splice(
+      schedule.items.findIndex((item) => item.conversationId === id),
+      1,
+    );
+    return false;
+  }
+  if (schedule.deliveryFrom[id] !== undefined) return false;
+  if (failure && head.kind === "task" && rest.every((item) => item.kind === "task")) {
+    for (const item of [head, ...rest]) await writeInput(tx, item);
+    removeBatch();
+    return false;
+  }
+  if (!router && !available) return false;
+
+  await conversation.admit(tx, inputDraft(head, owner?.ticket));
+  const first = (await tx.doc(LiveDoc, id)).run?.first;
+  if (first === undefined) throw new Error(`Conversation ${id} did not start a run`);
+  // One native input starts and settles the run. Companions get recording receipts, not answers.
+  for (const item of rest) await writeInput(tx, item, owner?.ticket);
+  removeBatch();
+
+  if (!owner) return false;
+  schedule.deliveryFrom[id] = first;
+  if (head.kind === "assignment") {
+    (await tx.doc(WorkerRunDoc, id)).assignmentEntryId = first;
+  }
+  delete owner.worker.failure;
+  touchTicket(owner.ticket);
+  return true;
 }

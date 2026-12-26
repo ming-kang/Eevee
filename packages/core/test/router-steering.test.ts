@@ -27,22 +27,26 @@ for (const userFirst of [true, false]) {
         const text = last ? messageText(last) : "";
         if (!isRouterCall(ctx)) {
           if (text.endsWith("Ask."))
-            return reply([call("ask_router", { question: "<question>" })], {
+            return reply([call("message_router", { message: "<question>" })], {
               stopReason: "toolUse",
             });
+          if (last?.role === "toolResult" && last.toolName === "message_router")
+            return reply("Message sent without pausing.");
           if (text.endsWith("Fail."))
             return reply("", { stopReason: "error", errorMessage: "<failure>" });
           return reply("<result>");
         }
         const inputs = ctx.messages.filter((message) => message.role === "user").map(messageText);
-        const batch = inputs.slice(seen);
+        const batch = inputs
+          .slice(seen)
+          .filter((message) => /<(?:question|result|failure|task|user|later)>/.test(message));
         seen = inputs.length;
         if (text === "Start.") {
           entered.resolve();
           await release.promise;
           return reply([call("ticket", { action: "list" })], { stopReason: "toolUse" });
         }
-        batches.push(batch);
+        if (batch.length > 0) batches.push(batch);
         return reply("Noted.");
       }),
     });

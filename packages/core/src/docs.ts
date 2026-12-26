@@ -141,12 +141,7 @@ export type AgentInput = {
   conversationId: ConversationId;
   requestId: string;
   content: string;
-} & (
-  | { kind: "assignment" }
-  | { kind: "message" }
-  | { kind: "answer"; taskId: TaskId }
-  | { kind: "task"; entry: InputEntry }
-);
+} & ({ kind: "assignment" } | { kind: "message" } | { kind: "task"; entry: InputEntry });
 
 export type AgentSchedule = {
   items: AgentInput[];

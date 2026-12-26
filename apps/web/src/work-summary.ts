@@ -69,8 +69,8 @@ function stepActivity({ key, name, args }: ToolStep): Activity {
       if (action === "close") return counted("Closed 1 Worker", "Closed {count} Workers", id);
       return { label: "Checked Workers" };
     }
-    case "ask_router":
-      return { label: "Asked Router" };
+    case "message_router":
+      return { label: "Messaged Router" };
     case "tasks":
       return action === "kill"
         ? counted("Stopped 1 task", "Stopped {count} tasks", text(args, "taskId"))

@@ -21,73 +21,83 @@ import {
   waitFor,
 } from "./project-fixture.ts";
 
-test("a Worker waits across restart for one reply and a late message identifies its report", async (t) => {
-  let questions = 0;
-  let answers = 0;
-  let premature = 0;
-  let receipt: string | undefined;
+test("a Worker message notice and normal reply survive restart, inspection, and an idempotent follow-up", async (t) => {
+  let messageNotices = 0;
+  let followUps = 0;
+  let receipt = "";
   const pending: string[] = [];
-  const responses = fauxResponses((ctx) => {
-    const last = lastNonSystem(ctx);
-    const text = last ? messageText(last) : "";
-    if (text.endsWith("Ask first."))
-      return reply([call("ask_router", { question: "Which browser?" })], {
-        stopReason: "toolUse",
-      });
-    if (last?.role === "user" && text === "Inspect pending.")
-      return reply(
-        [
-          call("ticket", { action: "read", ticketId: id }),
-          call("worker", { action: "read", workerId }),
-        ],
-        { stopReason: "toolUse" },
-      );
-    if (last?.role === "toolResult" && last.toolName === "worker") {
-      for (const message of ctx.messages)
-        if (message.role === "toolResult" && ["ticket", "worker"].includes(message.toolName))
-          pending.push(messageText(message));
+  let inspected = false;
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (last?.role === "user" && text.endsWith("Ask first."))
+        return reply([call("message_router", { message: "Which browser?" })], {
+          stopReason: "toolUse",
+        });
+      if (last?.role === "toolResult" && last.toolName === "message_router") {
+        receipt = text;
+        return reply("Browser choice pending.");
+      }
+      if (last?.role === "user" && text.endsWith("Edge.")) {
+        followUps++;
+        return reply("Tested Edge.");
+      }
+      if (text.startsWith("[Worker message:") && text.includes("Which browser?")) messageNotices++;
+      if (last?.role === "user" && text === "Inspect pending.") {
+        return reply(
+          [call("read", { path: `eevee:${id}` }), call("read", { path: `eevee:${workerId}` })],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (last?.role === "toolResult" && last.toolName === "read" && !inspected) {
+        inspected = true;
+        for (const message of ctx.messages)
+          if (message.role === "toolResult" && message.toolName === "read")
+            pending.push(messageText(message));
+        return reply("Inspected pending.");
+      }
       return reply("Noted.");
-    }
-    if (text.endsWith("Which browser?")) questions++;
-    if (last?.role === "toolResult" && last.toolName !== "ask_router") premature++;
-    if (last?.role === "toolResult" && last.toolName === "ask_router" && text.trim() === "Edge.") {
-      answers++;
-      const result = ctx.messages.find((message) => message.role === "toolResult");
-      if (result?.role === "toolResult" && !result.isError) receipt = messageText(result);
-      return reply("Tested Edge.");
-    }
-    return reply("Noted.");
+    }),
   });
-  const f = await openTestProject({ responses });
   t.after(() => f.close());
   const { id, workerId } = await startTicket(f.project, {
     title: "Input",
     prompt: "Ask first.",
   });
   await waitFor(
-    async () => questions === 1 && (await f.project.snapshot()).router.activity !== "running",
-    "Router got question",
+    async () =>
+      receipt !== "" &&
+      (await f.project.tickets.result(id, workerId)).text === "Browser choice pending.",
+    "message_router receipt and normal reply",
   );
-  assert.equal(premature, 0);
-  assert.equal((await f.project.tickets.get(id)).workers[0]?.activity, "waiting");
+  await waitFor(() => isProjectQuiet(f.project), "initial notices handled");
+  assert.equal((await f.project.tickets.get(id)).workers[0]?.activity, "idle");
+
   const p = await f.restart();
   await p.router.send("Inspect pending.");
   await p.root.waitForIdle(BACKGROUND_CONTEXT);
   assert.equal(pending.length, 2);
-  for (const text of pending) assert.match(text, /Awaiting reply: Which browser\?/);
+  assert.ok(pending.some((text) => text.includes("# Input")));
+  assert.ok(
+    pending.some(
+      (text) => text.includes("Browser choice pending.") && text.includes(`eevee:${workerId}/m-`),
+    ),
+    pending.join("\n"),
+  );
+
   const target = { kind: "send", workerId } as const;
   const task = newRouterTask();
   const answer = () => routerSendTicket(p, id, target, "Edge.", task);
   await answer();
-  await waitFor(() => isProjectQuiet(p), "one report after reply");
+  await waitFor(() => isProjectQuiet(p), "one report after follow-up");
   assert.equal((await answer()).workerId, workerId);
-  await waitFor(() => isProjectQuiet(p), "answer replay");
+  await waitFor(() => isProjectQuiet(p), "idempotent follow-up replay");
   assert.equal((await p.tickets.result(id, workerId)).text, "Tested Edge.");
   assert.equal((await p.tickets.get(id)).workers[0]?.closedAt, undefined);
-  assert.equal(questions, 1);
-  assert.equal(answers, 1);
-  assert.equal(receipt, "Edge.");
-  assert.equal(premature, 0);
+  assert.equal(messageNotices, 1);
+  assert.equal(followUps, 1);
+  assert.match(receipt, /Delivered to the Router/);
   assert.equal((await p.tickets.get(id)).workers.length, 1);
 });
 
@@ -327,44 +337,50 @@ test("the first admitted Worker prompt uses the latest brief and preserves queue
   }
 });
 
-test("a Worker question and user guidance steer the same Router turn and yield one Worker reply", async () => {
+test("a Worker message notice and user guidance steer the same busy Router turn", async () => {
   const chat = Promise.withResolvers<void>();
+  const workerReplyGate = Promise.withResolvers<void>();
   let busy = false;
+  let workerFinishedModel = false;
+  let recorded = false;
   let id: TicketId;
   let workerId = WorkerId.from(1);
   const batches: string[][] = [];
   const f = await openTestProject({
     responses: fauxResponses(async (ctx) => {
+      const isWorker = ctx.messages.some(
+        (message) => message.role === "user" && messageText(message).includes("Ask while working."),
+      );
       const m = lastNonSystem(ctx);
       const text = m ? messageText(m) : "";
+      if (isWorker) {
+        if (text.endsWith("Ask while working.")) {
+          return reply([call("message_router", { message: "Keep the old API?" })], {
+            stopReason: "toolUse",
+          });
+        }
+        if (m?.role === "toolResult" && m.toolName === "message_router") {
+          await workerReplyGate.promise;
+          workerFinishedModel = true;
+          return reply("Kept API after follow-up.");
+        }
+        return reply("Worker done.");
+      }
       if (text === "chat") {
         busy = true;
         await chat.promise;
         return reply([call("ticket", { action: "list" })], { stopReason: "toolUse" });
       }
-      if (text.endsWith("Ask while working.")) {
-        return reply([call("ask_router", { question: "Keep the old API?" })], {
-          stopReason: "toolUse",
-        });
+      const users = ctx.messages.filter((message) => message.role === "user").map(messageText);
+      if (
+        !recorded &&
+        users.some((message) => message.endsWith("Keep the old API?")) &&
+        users.includes("user first")
+      ) {
+        recorded = true;
+        batches.push(users);
       }
-      if (text === "user first" || text.endsWith("Keep the old API?")) {
-        batches.push(ctx.messages.filter((message) => message.role === "user").map(messageText));
-        return reply(
-          [
-            call("worker", {
-              action: "send",
-              workerId,
-              message: "Keep it.",
-            }),
-          ],
-          {
-            stopReason: "toolUse",
-          },
-        );
-      }
-      if (m?.role === "toolResult" && m.toolName === "ask_router" && text.trim() === "Keep it.")
-        return reply("Kept API.");
-      return reply("Ack.");
+      return reply([call("end_turn", {})], { stopReason: "toolUse" });
     }),
   });
   const p = f.project;
@@ -376,10 +392,12 @@ test("a Worker question and user guidance steer the same Router turn and yield o
     workerId = b.workerId;
     await waitFor(
       async () =>
-        !!(await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT))?.items.length,
-      "worker question",
+        !!(await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT))?.items.some(
+          (item) => item.entry?.kind === "eevee.notice",
+        ),
+      "Worker message notice queued",
     );
-    assert.equal((await p.tickets.get(id)).workers[0]?.activity, "waiting");
+    assert.equal((await p.tickets.get(id)).workers[0]?.activity, "running");
     assert.deepEqual(await p.questions.list(), []);
     await p.router.send("user first");
     const pending = await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT);
@@ -388,11 +406,14 @@ test("a Worker question and user guidance steer the same Router turn and yield o
       ["steer", "steer"],
     );
     chat.resolve();
+    await waitFor(() => batches.length === 1, "Router consumed both steers together");
+    assert.equal(workerFinishedModel, false);
+    workerReplyGate.resolve();
     await waitFor(() => isProjectQuiet(p), "finished");
     assert.equal(batches.length, 1);
     assert.match(batches[0]?.at(-2) ?? "", /Keep the old API\?$/);
     assert.equal(batches[0]?.at(-1), "user first");
-    assert.equal((await p.tickets.result(id, workerId)).text, "Kept API.");
+    assert.equal((await p.tickets.result(id, workerId)).text, "Kept API after follow-up.");
     const entries = await p.agents.entries({ kind: "router" }, { order: "ascending" }, 100);
     assert.deepEqual(
       entries.items
@@ -402,42 +423,52 @@ test("a Worker question and user guidance steer the same Router turn and yield o
     );
   } finally {
     chat.resolve();
+    workerReplyGate.resolve();
     await f.close();
   }
 });
 
-test("a blank Worker question is rejected and closing Worker does not withdraw its queued question notice", async () => {
+test("a blank message_router call is rejected and closing Worker keeps its queued notice without a reply", async () => {
   const chat = Promise.withResolvers<void>();
+  const lateReply = Promise.withResolvers<void>();
   let busy = false;
   let invalid = false;
   const f = await openTestProject({
     responses: fauxResponses(async (ctx) => {
+      const isWorker = ctx.messages.some(
+        (message) => message.role === "user" && messageText(message).includes("Send two."),
+      );
       const m = lastNonSystem(ctx);
       const text = m ? messageText(m) : "";
+      if (isWorker) {
+        if (text.endsWith("Send two.")) {
+          return reply([call("message_router", { message: "   " })], { stopReason: "toolUse" });
+        }
+        if (m?.role === "toolResult" && m.toolName === "message_router" && m.isError) {
+          invalid = true;
+          return reply([call("message_router", { message: "Old message" })], {
+            stopReason: "toolUse",
+          });
+        }
+        if (m?.role === "toolResult" && m.toolName === "message_router" && !m.isError) {
+          await lateReply.promise;
+          return reply("Must not publish after close.");
+        }
+        return reply("Worker fallback.");
+      }
       if (text === "chat") {
         busy = true;
         await chat.promise;
         return reply("Done chatting.");
       }
-      if (text.endsWith("Ask twice.")) {
-        return reply([call("ask_router", { question: "   " })], { stopReason: "toolUse" });
-      }
-      if (m?.role === "toolResult" && m.toolName === "ask_router" && m.isError) {
-        invalid = true;
-        return reply([call("ask_router", { question: "Old question" })], { stopReason: "toolUse" });
-      }
-      if (text.startsWith("[Ticket ")) return toolEnd();
-      return reply("Ack.");
+      return reply("Noted.");
     }),
   });
-  function toolEnd() {
-    return reply([call("end_turn", {})], { stopReason: "toolUse" });
-  }
   const p = f.project;
   try {
     await p.router.send("chat");
     await waitFor(() => busy, "user chatting");
-    const b = await startTicket(p, { title: "Ask", prompt: "Ask twice." });
+    const b = await startTicket(p, { title: "Message", prompt: "Send two." });
     const id = b.id;
     await waitFor(
       async () =>
@@ -445,9 +476,11 @@ test("a blank Worker question is rejected and closing Worker does not withdraw i
         !!(await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT))?.items.some(
           (item) => item.entry?.kind === "eevee.notice",
         ),
-      "worker question notice queued",
+      "Worker message notice queued",
     );
+    assert.equal((await p.tickets.get(id)).workers[0]?.activity, "running");
     await routerCloseWorker(p, b.workerId);
+    lateReply.resolve();
     chat.resolve();
     await waitFor(() => isProjectQuiet(p), "settled");
     assert.equal((await p.tickets.get(id)).closedAt, undefined);
@@ -457,18 +490,12 @@ test("a blank Worker question is rejected and closing Worker does not withdraw i
     const types = entries.items
       .filter((e) => e.kind === "eevee.notice")
       .map((e) => parseNoticeData(e.data)?.type);
+    assert.deepEqual(types, ["ticket_message"]);
     assert.ok(
-      types.includes("ticket_message"),
-      "queued notice not withdrawn from pi Inbox on close",
-    );
-    assert.ok(
-      !types.includes("worker_replies"),
-      "Router close does not fabricate a stopped reply notice",
-    );
-    assert.ok(
-      entries.items.some((e) => e.model?.some((x) => messageText(x).includes("Old question"))),
+      entries.items.some((e) => e.model?.some((x) => messageText(x).includes("Old message"))),
     );
   } finally {
+    lateReply.resolve();
     chat.resolve();
     await f.close();
   }

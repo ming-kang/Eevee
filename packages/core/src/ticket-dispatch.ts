@@ -1,11 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import {
-  configure,
-  type Harness,
-  LiveDoc,
-  ROOT_CONVERSATION_ID,
-  type Tx,
-} from "@earendil-works/pi-durable";
+import { configure, type Harness, ROOT_CONVERSATION_ID, type Tx } from "@earendil-works/pi-durable";
 import {
   isClosedTicket,
   type SendTicketResponse,
@@ -16,7 +10,6 @@ import {
   WorkerTargetSchema,
 } from "@eevee/protocol";
 import { submitInput } from "./agent-input.ts";
-import { pendingQuestionOf } from "./agent-state.ts";
 import {
   AgentScheduleDoc,
   RouterDispatchEntry,
@@ -149,12 +142,11 @@ export async function sendTicket(
           "ticket_busy",
           `Worker ${worker.id} is closed and cannot receive messages. Start a new Worker instead.`,
         );
-      const question = pendingQuestionOf(await tx.doc(LiveDoc, conversation.id));
       await submitInput(tx, conversation, {
         conversationId: conversation.id,
         requestId,
         content,
-        ...(question ? { kind: "answer", taskId: question.taskId } : { kind: "message" }),
+        kind: "message",
       });
     }
     touchTicket(ticket, now);

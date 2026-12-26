@@ -57,7 +57,6 @@ export function workerActivity(
   pending: boolean,
 ): TicketWorkerActivity {
   if (worker.closedAt !== undefined) return "closed";
-  if (run?.question) return "waiting";
   if (run?.running) return "running";
   return pending ? "queued" : "idle";
 }

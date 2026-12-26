@@ -1,14 +1,11 @@
 import {
   defineExtension,
   defineTool,
-  LiveDoc,
   ROOT_CONVERSATION_ID,
   section,
 } from "@earendil-works/pi-durable";
 import { lit, obj, str } from "@earendil-works/pi-schema";
 import { WorkerId } from "@eevee/protocol";
-import { WorkerReply } from "../agent-input.ts";
-import { pendingQuestionOf } from "../agent-state.ts";
 import { ProjectError } from "../errors.ts";
 import { workerHistoryTool } from "../history/worker.ts";
 import { admitNotice } from "../notice.ts";
@@ -24,59 +21,50 @@ import { touchTicket, workerInTx } from "../ticket-store.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
 export function createWorkerExtension(deps: { readonly config: () => ProjectConfig }) {
-  const askRouterTool = defineTool({
-    name: "ask_router",
+  const messageRouterTool = defineTool({
+    name: "message_router",
     replay: "safe",
+    callers: ["model", "tools"],
     description:
-      "Ask the Router a question and pause until it replies in this conversation. Do not poll after calling.",
+      "Send a message to the Router without pausing and return a delivery receipt immediately. Use only when you have independent work to continue; if completely blocked, reply normally and end your turn so that reply is delivered automatically. A later Router answer arrives as a Router message, never as this tool's result. Callable directly or from codemode.",
     parameters: obj({
-      question: str({
+      message: str({
         minLength: 1,
-        description: "Question for the Router, with the context needed to answer.",
+        description: "Message for the Router, with the context needed to act on it.",
       }),
     }),
-    structuredOutputSchema: obj({ answered: lit(true) }),
-    execute: async ({ question }, api, context) => {
-      if (api.wake?.reason === "signal") {
-        const signal = await api.readSignal(WorkerReply, "answer", context);
-        if (signal?.kind === "value") return toolResult(signal.value, { answered: true });
-        return toolErrorResult("Router answer signal is missing.");
-      }
-      const trimmed = question.trim();
-      if (!trimmed) return toolErrorResult("Ask a non-empty question.");
+    structuredOutputSchema: obj({ delivered: lit(true) }),
+    execute: async ({ message }, api, context) => {
+      const trimmed = message.trim();
+      if (!trimmed) return toolErrorResult("Provide a non-empty message.");
       try {
         const root = await api.conversation(ROOT_CONVERSATION_ID, context);
         if (!root) throw new ProjectError("not_ready", "Router is not available.");
-        await api.commit(async (tx) => {
+        const delivered = await api.commit(async (tx) => {
           const owner = await workerInTx(tx, WorkerId.from(api.conversationId));
           if (!owner || owner.worker.closedAt !== undefined)
             throw new ProjectError(
               "invalid_request",
               "This Worker is closed or not bound to a Ticket.",
             );
-          const live = await tx.doc(LiveDoc, api.conversationId);
-          const pending = pendingQuestionOf(live);
-          if (pending && pending.taskId !== api.taskId)
-            throw new ProjectError(
-              "ticket_busy",
-              "Wait for the pending reply before asking another question.",
-            );
           const { ticket, worker } = owner;
-          const data = {
-            type: "ticket_message" as const,
-            body: trimmed,
-            ticketId: ticket.id,
-            workerId: worker.id,
-          };
           await admitNotice(tx, root, {
             requestId: `eevee.ticket.message:${api.taskId}`,
-            content: `[Worker question: ${worker.id} on ${ticket.id} · waiting for reply via worker send] ${worker.title}\n\n${trimmed}`,
-            data,
+            content: `[Worker message: ${worker.id} on ${ticket.id}] ${worker.title}\n\n${trimmed}`,
+            data: {
+              type: "ticket_message" as const,
+              body: trimmed,
+              ticketId: ticket.id,
+              workerId: worker.id,
+            },
           });
           touchTicket(ticket);
+          return { ticketId: ticket.id, workerId: worker.id };
         }, context);
-        await api.details({ question: trimmed }, context);
-        return { kind: "sleep" as const, signals: [WorkerReply.key("answer")] };
+        return toolResult(
+          `Delivered to the Router for ${delivered.ticketId} (${delivered.workerId}). This tool does not wait for a reply; continue independent work or end your turn with a normal reply.`,
+          { delivered: true },
+        );
       } catch (error) {
         return projectToolError(error, api, context);
       }
@@ -85,7 +73,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
 
   return defineExtension({
     name: WORKER_EXTENSION,
-    tools: [workerHistoryTool, askRouterTool],
+    tools: [workerHistoryTool, messageRouterTool],
     ...rolePromptParts({
       config: deps.config,
       preamble: WORKER_PREAMBLE,

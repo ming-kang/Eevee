@@ -84,7 +84,7 @@ test("Worker targets drop history and Worker records use activity, closedAt and 
 
   ok(TicketWorkerActivitySchema, "queued");
   ok(TicketWorkerActivitySchema, "running");
-  ok(TicketWorkerActivitySchema, "waiting");
+  bad(TicketWorkerActivitySchema, "waiting");
   ok(TicketWorkerActivitySchema, "idle");
   ok(TicketWorkerActivitySchema, "closed");
   bad(TicketWorkerActivitySchema, "reported");
@@ -261,10 +261,6 @@ test("summarizeTicket derives title, preview, todoProgress, activity and lastWor
   assert.equal(
     summarizeTicket(ticket({ workers: [worker({ activity: "queued" })] })).activity,
     "running",
-  );
-  assert.equal(
-    summarizeTicket(ticket({ workers: [worker({ activity: "waiting" })] })).activity,
-    "idle",
   );
   assert.equal(
     summarizeTicket(ticket({ workers: [idleOpen, running, closedRunning] })).activity,

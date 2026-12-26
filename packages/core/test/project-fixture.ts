@@ -212,12 +212,7 @@ export async function isProjectQuiet(
   for (const row of state.tickets) {
     const ticket = await project.tickets.get(row.id);
     if (
-      ticket.workers.some(
-        (worker) =>
-          worker.activity === "waiting" ||
-          worker.activity === "running" ||
-          worker.activity === "queued",
-      )
+      ticket.workers.some((worker) => worker.activity === "running" || worker.activity === "queued")
     )
       return false;
   }

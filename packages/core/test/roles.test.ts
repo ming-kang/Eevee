@@ -5,6 +5,9 @@ import { obj } from "@earendil-works/pi-schema";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, createCodemodeExtension } from "@eevee/agent";
 import {
   buildRoleAgent,
+  composeRoleInstructions,
+  DEFAULT_ROUTER_INSTRUCTIONS,
+  DEFAULT_WORKER_INSTRUCTIONS,
   ROUTER_EXTENSIONS,
   resolveRoleExtensions,
   resolveRoleToolFilters,
@@ -128,6 +131,18 @@ test("Router defaults enable read write edit bash while codemode serves searches
   });
   assert.deepEqual(removedToolNames(explicit.tools), ["powershell", "find"]);
   assert.deepEqual(removedToolNames(explicit.modelTools), ["ls"]);
+});
+
+test("composeRoleInstructions appends trimmed custom instructions and defaults omit stale protocols", () => {
+  assert.equal(composeRoleInstructions("Base"), "Base");
+  assert.equal(composeRoleInstructions("Base", "   "), "Base");
+  assert.equal(
+    composeRoleInstructions("Base", "  Custom rule.  "),
+    "Base\n\nAdditional instructions:\nCustom rule.",
+  );
+  for (const instructions of [DEFAULT_ROUTER_INSTRUCTIONS, DEFAULT_WORKER_INSTRUCTIONS]) {
+    assert.doesNotMatch(instructions, /ask_router|\breport tool\b|ticket read|worker read/);
+  }
 });
 
 test("role configuration keeps explicit clears distinct from Worker model snapshots", () => {

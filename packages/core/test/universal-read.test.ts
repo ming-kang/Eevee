@@ -61,7 +61,8 @@ test("role tool surface excludes report and Worker ticket tools and prompts excl
   assert.ok(workerConv);
   const workerAgent = await workerConv.agent(BACKGROUND_CONTEXT);
   const workerTools = workerAgent.tools.map((tool) => tool.name);
-  for (const name of ["read", "ask_router", "history"]) assert.ok(workerTools.includes(name));
+  for (const name of ["read", "message_router", "history"]) assert.ok(workerTools.includes(name));
+  assert.equal(workerTools.includes("ask_router"), false);
   assert.equal(workerTools.includes("ticket"), false);
   assert.equal(workerTools.includes("report"), false);
 });

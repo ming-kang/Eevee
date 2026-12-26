@@ -70,20 +70,18 @@ export async function workerSummaryInTx(
     worker,
     activity,
     taskCounts,
-    text: formatWorkerText(worker, activity, run.question, taskCounts),
+    text: formatWorkerText(worker, activity, taskCounts),
   };
 }
 
 function formatWorkerText(
   worker: StoredWorker,
   activity: TicketWorkerActivity,
-  question: { text: string } | undefined,
   taskCounts: TaskCounts,
 ): string {
   const link = workerReplyLink(worker);
   return [
     `Worker ${worker.id} [${activity}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}`,
-    question && `  Awaiting reply: ${question.text}`,
     taskCounts.activeTasks && `  Background tasks: ${taskCounts.activeTasks} running`,
     worker.failure &&
       `  Failure: ${worker.failure.reason}${worker.failure.detail ? ` — ${worker.failure.detail}` : ""}`,

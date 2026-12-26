@@ -26,66 +26,68 @@ async function renderSections(
   return parts.join("\n\n");
 }
 
-const ROUTER_RULES: Record<string, RegExp> = {
-  "Router works directly with the user": /Work directly with the user and use your tools/g,
-  "Workers help for context, parallelism or independence":
-    /separate context, parallel work, or an independent perspective/g,
-  "Ticket is Markdown plus open/closed":
-    /A Ticket is a Markdown document \(content\) plus open\/closed state/g,
-  "ticket open content or ticketId": /open with content \(or ticketId to reopen a closed Ticket\)/g,
-  "ticket edit unique oldText": /edit with oldText\/newText \(exact unique match/g,
-  "ticket close precondition": /requires every Worker on the Ticket to be closed first/g,
-  "todos and reports optional when helpful": /## Todos or ## Reports only when they help/g,
-  "Workers do not edit Ticket": /Workers do not edit the Ticket/g,
-  "worker start on open Ticket":
-    /start \{ ticketId, title, prompt, profile\? \} on an open Ticket/g,
-  "worker send resumes same conversation": /it resumes the same conversation/g,
-  "worker close permanent": /close \{ workerId \} to permanently close a Worker/g,
-  "Workers stay open after reply or failure": /Workers never auto-close on reply or failure/g,
-  "no report tool": /There is no report tool\./g,
-  "Reports example shows annotated message link":
-    /- \[API wiring result\]\(eevee:w-3\/m-18\): tests pass locally/g,
-  "user-closed Tickets and work stay closed":
-    /Never reopen a closed Ticket or restart\/replace work the user closed unless the user asks/g,
-  "user authorization": /current request and authorization/g,
-  "silence is not consent": /Silence is not consent/g,
-  "same open Worker follow-ups": /follow up with the same open Worker/g,
-  "self-contained Worker replies": /replies that stand on their own/g,
-  "shared workspace files": /Workspace files are shared with Workers/g,
-  "combined result verified": /verify the combined result/g,
-  "the user comes first": /latest message takes priority over internal notices/g,
+const ROUTER_TOPICS: Record<string, RegExp> = {
+  "user priority and authorization": /latest message and current authorization/,
+  "silence is not consent": /silence is not consent/,
+  "user-closed work stays closed": /user closed unless the user asks/,
+  "silent routine coordination": /end_turn/,
+  "Worker has no main chat": /not your conversation with the user/,
+  "shared background in Ticket": /design decisions.*background in the Ticket/,
+  "write boundaries": /write boundaries/,
+  "optional Ticket sections": /## Todos.*## Reports/,
+  "Workers read but do not edit Ticket": /Workers read the Ticket but do not edit it/,
+  "stable message links": /eevee:w-N\/m-M.*stays fixed/,
+  "edits announced via worker send": /edits do not reach Workers.*worker send/s,
+  "Ticket read URI": /eevee:t-N/,
+  "Worker read URI": /eevee:w-N/,
+  "history search": /history search/,
+  "normal close seals idle Workers": /closes idle Workers together/,
+  "normal close blocks undelivered work and cleanup": /undelivered messages[\s\S]*cleaning up/,
+  "reopen keeps closed Workers closed": /never revives closed Workers/,
+  "task results return to creator": /results go back to their creator/,
+  "async message or blocked reply answered with send":
+    /message_router[\s\S]*end its turn[\s\S]*worker send/,
+  "no waiting tasks": /just to wait or poll/,
+  "permanent close is explicit": /explicit permanent stop/,
+  "stopTasks reserved for escalation": /stopTasks: true/,
+  "combined result verified": /verify the combined result/,
 };
 
-const WORKER_RULES: Record<string, RegExp> = {
-  "assignment is part of Ticket": /your part of the Ticket/g,
-  "Ticket brief and link reads": /re-read current Ticket content anytime with read\("eevee:t-N"\)/g,
-  "self history tool": /Use history to search or read your own earlier conversation records/g,
-  "direction from Router":
-    /Use ask_router when you need direction or clarification from the Router/g,
-  "no outcome or report tool": /do not set an outcome or call a report tool/g,
-  "Worker stays open after replying":
-    /Your Worker stays open after replying so the Router can follow up/g,
-  "standalone reply for Markdown Reports": /standalone for inclusion in the Ticket's ## Reports/g,
-  "uncertainty stated": /note limits or remaining uncertainty/g,
-  "Ticket edits reviewed": /brings an updated <ticket> block, review it/g,
-  "shared workspace files": /Workspace files are shared with the Router and other Workers/g,
-  "unrelated work is preserved": /preserve unrelated work/g,
-  "out-of-scope issues are reported": /instead of fixing them/g,
+const WORKER_TOPICS: Record<string, RegExp> = {
+  "Worker has no main chat": /do not see the Router's conversation with the user/,
+  "brief refreshed on assignment and compaction":
+    /<ticket> brief on assignment and after compaction/,
+  "current Ticket read": /read\(\{ path: "eevee:t-N"/,
+  "own history": /Use history to search/,
+  "delivery receipt only": /returns only a delivery receipt/,
+  "mid-turn message for independent work": /independent work to continue/,
+  "no tasks created to wait": /start tasks just to wait/,
+  "blocked natural reply ends turn": /reply normally with what you need and end your turn/,
+  "Router answers via worker send": /worker send.*normal Router message/,
+  "Worker owns its background tasks": /Background tasks you start belong to you/,
+  "unverified work named": /not yet verified/,
+  "standalone reply for Reports": /standalone.*## Reports/,
+  "write boundaries": /respect your write boundaries/,
+  "out-of-scope issues reported": /outside your assignment instead of fixing them/,
 };
 
-function assertEachRuleOnce(text: string, rules: Record<string, RegExp>) {
-  const counts = Object.fromEntries(
-    Object.entries(rules).map(([rule, pattern]) => [rule, text.match(pattern)?.length ?? 0]),
-  );
-  assert.deepEqual(counts, Object.fromEntries(Object.keys(rules).map((rule) => [rule, 1])));
+const STALE_PROMPT_CONCEPTS =
+  /\bask_router\b|\breport tool\b|\breport save\b|\bticket read\b|\bworker read\b|business waiting|same commit|\bclosedAt\b|durable cleanup|\baction:\s*['"]read['"]/;
+
+function assertTopics(text: string, topics: Record<string, RegExp>) {
+  const missing = Object.entries(topics)
+    .filter(([, pattern]) => !pattern.test(text))
+    .map(([name]) => name);
+  assert.deepEqual(missing, []);
 }
 
-test("Router and Worker role guidance describes Markdown Tickets and open Worker lifecycle without report tools", async (t) => {
+test("model-visible role guidance covers collaboration decisions, permissions and non-blocking replies", async (t) => {
   const fixture = await openTestProject({
     config: { limits: { maxActiveWorkers: 0 } },
   });
   t.after(() => fixture.close());
   const { project } = fixture;
+  const routerAgent = await project.root.agent(BACKGROUND_CONTEXT);
   const routerRole = await renderSections(project, project.root, ["preamble", "router-role"]);
 
   const started = await startTicket(project, { title: "Guidance", prompt: "Worker part" });
@@ -94,19 +96,23 @@ test("Router and Worker role guidance describes Markdown Tickets and open Worker
     BACKGROUND_CONTEXT,
   );
   assert.ok(workerConversation);
+  const workerAgent = await workerConversation.agent(BACKGROUND_CONTEXT);
   const workerRole = await renderSections(project, workerConversation, ["preamble", "worker-role"]);
 
-  assertEachRuleOnce(routerRole, ROUTER_RULES);
-  assertEachRuleOnce(workerRole, WORKER_RULES);
+  assertTopics(routerRole, ROUTER_TOPICS);
+  assertTopics(workerRole, WORKER_TOPICS);
+  assert.doesNotMatch(routerRole, STALE_PROMPT_CONCEPTS);
+  assert.doesNotMatch(workerRole, STALE_PROMPT_CONCEPTS);
 
-  for (const text of [routerRole, workerRole]) {
-    assert.doesNotMatch(
-      text,
-      /report save|report save|ticket accept|ticket outcome|ticket progress|INDEPENDENT_CHECK|save useful replies as reports|specVersion|status: blocked/,
-    );
-  }
-  assert.match(routerRole, /start \{ ticketId, title, prompt, profile\? \}/);
-  assert.doesNotMatch(workerRole, /report save|ticket tool|save a report/);
+  const routerTools = routerAgent.tools.map((tool) => tool.name);
+  for (const name of ["ticket", "worker", "read"]) assert.ok(routerTools.includes(name));
+  for (const name of ["report", "ask_router", "message_router"])
+    assert.equal(routerTools.includes(name), false);
+
+  const workerTools = workerAgent.tools.map((tool) => tool.name);
+  for (const name of ["message_router", "read", "history"]) assert.ok(workerTools.includes(name));
+  for (const name of ["ticket", "worker", "report", "ask_router"])
+    assert.equal(workerTools.includes(name), false);
 });
 
 test("shared role prompt assembly keeps section order, live project/shared text, and role visibility", async (t) => {
