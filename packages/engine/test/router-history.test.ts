@@ -211,6 +211,8 @@ test("Router recall and links keep earlier turns through a failed-turn retry and
       if (last && messageText(last) === "Recall") return ask({ action: "read", range: "1..999" });
       if (last && messageText(last) === "Old link")
         return reply([fauxToolCall("read", { path: obsolete })], { stopReason: "toolUse" });
+      if (last && messageText(last) === "Missing link")
+        return reply([fauxToolCall("read", { path: "eevee:m-9999" })], { stopReason: "toolUse" });
       if (last && messageText(last) === "Search")
         return ask({ action: "search", query: "  项目伙伴  ", source: "user" });
       return reply("Noted.");
@@ -256,6 +258,8 @@ test("Router recall and links keep earlier turns through a failed-turn retry and
       await talk(lease.handle, "Old link");
       assert.match(recalls[3] ?? "", /Partial before failure/);
       assert.doesNotMatch(recalls[3] ?? "", /No such Router message/);
+      await talk(lease.handle, "Missing link");
+      assert.match(recalls[4] ?? "", /No such Router message: eevee:m-9999/);
     }, options);
   });
 });

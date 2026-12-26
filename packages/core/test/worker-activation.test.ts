@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { fauxAssistantMessage as reply, type TranscriptContext } from "@earendil-works/pi-ai";
+import {
+  fauxToolCall as call,
+  fauxAssistantMessage as reply,
+  type TranscriptContext,
+} from "@earendil-works/pi-ai";
 import { type ConversationId, type Harness, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
-import { TASK_NOTIFICATION_ENTRY_KIND, type TicketId, type WorkerId } from "@eevee/protocol";
+import {
+  parseNoticeData,
+  TASK_NOTIFICATION_ENTRY_KIND,
+  type TicketId,
+  type WorkerId,
+} from "@eevee/protocol";
 import { submitInput } from "../src/agent-input.ts";
 import { scheduledAgents } from "../src/agent-state.ts";
 import { AgentScheduleDoc, RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
@@ -69,6 +78,27 @@ function submissionFor(conversationId: ConversationId, requestId: string, harnes
   return harness.commit((tx) => tx.submissionByRequest(conversationId, requestId), CTX);
 }
 
+function observeActivation(harness: Harness, conversationId: ConversationId) {
+  const started = Promise.withResolvers<void>();
+  const observation = harness.observeCommits({
+    advance: ({ changes }) => {
+      if (
+        changes.some(
+          (change) =>
+            change.type === "document" &&
+            change.kind === "change" &&
+            change.record.kind === LiveDoc.definition.kind &&
+            change.conversationId === conversationId &&
+            (change.value as { run?: unknown }).run !== undefined,
+        )
+      )
+        started.resolve();
+    },
+    end: () => {},
+  });
+  return { started: started.promise, detach: () => observation.detach() };
+}
+
 test("activation batch keeps first model request ordered and leaves late steer behind the boundary", async (t) => {
   const workerRequests: string[][] = [];
   const lateSent = Promise.withResolvers<void>();
@@ -122,34 +152,11 @@ test("activation batch keeps first model request ordered and leaves late steer b
   assert.equal(queued?.items.length, 4);
   assert.deepEqual(await conversationEntries(conv), [], "no visible history before activation");
 
-  const activated = Promise.withResolvers<void>();
-  let observed = false;
-  const observation = p.harness.observeCommits({
-    advance: (publication) => {
-      if (observed) return;
-      const started = publication.changes.some(
-        (change) =>
-          change.type === "document" &&
-          change.kind === "change" &&
-          change.record.kind === LiveDoc.definition.kind &&
-          change.conversationId === convId &&
-          (change.value as { run?: unknown }).run !== undefined,
-      );
-      if (started) {
-        observed = true;
-        activated.resolve();
-      }
-    },
-    end: () => {},
-  });
-  t.after(() => {
-    observation.detach();
-    activated.resolve();
-  });
+  const activation = observeActivation(p.harness, convId);
+  t.after(activation.detach);
 
   setQuota(f.config, 1);
-  await activated.promise;
-  observation.detach();
+  await activation.started;
   const lateDispatch = sendText(
     p,
     created.id,
@@ -663,4 +670,103 @@ test("reopen preserves queued batch and admits router shutdown defer natively wi
   const taskReceipt = await submissionFor(convId, "test.reopen.task", reopened.harness);
   assert.equal(taskReceipt?.type === "write" && taskReceipt.status, "done");
   assert.deepEqual(await workerBodies(reopened, workerId), ["REOPENED-BATCH-ANSWER"]);
+});
+
+test("guidance queued behind busy Workers survives a restart and activates in order within quota", async (t) => {
+  const TAGS = ["HOLD-1", "HOLD-2", "GUIDED", "SECOND", "THIRD"];
+  const requests = new Map<string, string[][]>(TAGS.map((tag) => [tag, []]));
+  const releaseHolders = Promise.withResolvers<void>();
+  const releaseQueued = Promise.withResolvers<void>();
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const f = await openTestProject({
+    config: { limits: { maxActiveWorkers: 2 } },
+    responses: fauxResponses(async (ctx, options) => {
+      if (!isWorkerCall(ctx)) return reply("Router ack.");
+      const texts = userTexts(ctx);
+      const tag = TAGS.find((name) => texts.some((text) => text.includes(`${name}-ASSIGN`)));
+      assert.ok(tag);
+      const seen = requests.get(tag);
+      seen?.push(texts);
+      if (tag === "HOLD-1" && seen?.length === 1)
+        return reply([call("message_router", { message: "MID-RUN-NOTE" })], {
+          stopReason: "toolUse",
+        });
+      const answer = `${tag}-ANSWER-${seen?.length}`;
+      maxInFlight = Math.max(maxInFlight, ++inFlight);
+      const aborted = Promise.withResolvers<void>();
+      options?.signal?.addEventListener("abort", () => aborted.resolve(), { once: true });
+      const gate = tag.startsWith("HOLD") ? releaseHolders : releaseQueued;
+      await Promise.race([gate.promise, aborted.promise]);
+      inFlight--;
+      return options?.signal?.aborted ? reply("", { stopReason: "aborted" }) : reply(answer);
+    }),
+  });
+  t.after(async () => {
+    releaseHolders.resolve();
+    releaseQueued.resolve();
+    await f.close();
+  });
+  const count = (tag: string) => requests.get(tag)?.length ?? 0;
+  const start = (tag: string) =>
+    startTicket(f.project, { title: tag, prompt: `${tag}-ASSIGN` }).then(({ id, workerId }) => ({
+      id,
+      workerId,
+    }));
+  const holders = [await start("HOLD-1"), await start("HOLD-2")];
+  await waitFor(() => count("HOLD-1") === 2 && count("HOLD-2") === 1, "quota occupied");
+  const guided = await start("GUIDED");
+  await sendText(f.project, guided.id, guided.workerId, "GUIDE-2");
+  const others = [await start("SECOND"), await start("THIRD")];
+  await sendText(f.project, guided.id, guided.workerId, "GUIDE-3");
+  await f.project.settled();
+
+  const p = await f.restart();
+  await waitFor(
+    () => count("HOLD-1") === 3 && count("HOLD-2") === 2,
+    "interrupted holders resumed without repeating the finished tool call",
+  );
+  await p.settled();
+  assert.equal(count("GUIDED") + count("SECOND") + count("THIRD"), 0, "quota still occupied");
+
+  const activation = observeActivation(p.harness, workerConversationId(guided.workerId));
+  t.after(activation.detach);
+  releaseHolders.resolve();
+  await activation.started;
+  await sendText(p, guided.id, guided.workerId, "LATE-GUIDANCE");
+  await waitFor(() => count("GUIDED") + count("SECOND") === 2, "two queued Workers running");
+  await p.settled();
+  assert.equal(count("THIRD"), 0, "third Worker waits for quota");
+  releaseQueued.resolve();
+  await waitFor(() => isProjectQuiet(p), "all Workers settled");
+
+  const [first, second, ...rest] = requests.get("GUIDED") ?? [];
+  const early = ["GUIDED-ASSIGN", "GUIDE-2", "GUIDE-3"];
+  assertOrderedMarkers(first ?? [], early);
+  assert.equal(
+    first?.some((text) => text.includes("LATE-GUIDANCE")),
+    false,
+  );
+  assertOrderedMarkers(second ?? [], [...early, "LATE-GUIDANCE"]);
+  assert.equal(rest.length, 0);
+  assert.equal(maxInFlight, 2);
+
+  const assertDelivered = async (project: ProjectHandle) => {
+    assert.deepEqual(await workerBodies(project, guided.workerId), [
+      "GUIDED-ANSWER-1",
+      "GUIDED-ANSWER-2",
+    ]);
+    for (const { workerId } of [...holders, ...others])
+      assert.equal((await workerBodies(project, workerId)).length, 1);
+    const notes = (await conversationEntries(project.root)).filter((entry) => {
+      const notice = parseNoticeData(entry.data);
+      return notice?.type === "ticket_message" && notice.body === "MID-RUN-NOTE";
+    });
+    assert.equal(notes.length, 1);
+  };
+  await assertDelivered(p);
+  const reopened = await f.restart();
+  await reopened.settled();
+  await reopened.harness.waitForIdle(CTX);
+  await assertDelivered(reopened);
 });

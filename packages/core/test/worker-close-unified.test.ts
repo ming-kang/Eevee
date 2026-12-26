@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -208,6 +210,53 @@ test("normal close clears Inbox keep inputs from a running Worker without reviva
     (await reopened.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT))?.run,
     undefined,
   );
+});
+
+test("normal close during a foreground command stops it without another model turn after restart", async (t) => {
+  let workerCalls = 0;
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      if (!isWorkerCall(ctx)) return reply("Router ack.");
+      workerCalls++;
+      return workerCalls === 1
+        ? reply(
+            [
+              call("bash", {
+                command: `${nodeBin} -e 'require("fs").writeFileSync("pid.txt", process.pid + "\\n"); setInterval(()=>{},1000)'`,
+              }),
+            ],
+            { stopReason: "toolUse" },
+          )
+        : reply("Late continuation must not run.");
+    }),
+  });
+  t.after(() => f.close());
+  const p = f.project;
+  const a = await startTicket(p, { title: "Foreground", prompt: "Run it." });
+  let pid = 0;
+  await waitFor(async () => {
+    const text = await readFile(join(f.dir, "pid.txt"), "utf8").catch(() => "");
+    if (text.endsWith("\n")) pid = Number(text);
+    return pid > 0;
+  }, "foreground command running");
+  assert.equal((await workerOf(p, a.id, a.workerId)).activity, "running");
+
+  const result = await p.router.work.closeWorker(a.workerId, "router", BACKGROUND_CONTEXT);
+  assert.equal(result.closed, true);
+  await waitForTicketWorkerCleanup(p, result.ticket);
+  await waitFor(() => !isProcessAlive(pid), "foreground process stopped");
+
+  const reopened = await f.restart();
+  await reopened.settled();
+  await reopened.harness.waitForIdle(BACKGROUND_CONTEXT);
+  const live = await reopened.harness.snapshot(
+    LiveDoc,
+    workerConversationId(a.workerId),
+    BACKGROUND_CONTEXT,
+  );
+  assert.equal(live?.run, undefined);
+  assert.equal(workerCalls, 1);
+  assert.equal((await workerOf(reopened, a.id, a.workerId)).activity, "closed");
 });
 
 test("stopTasks:true via user and router paths stops running and queued tasks, cancels cleanly, and is idempotent", async (t) => {

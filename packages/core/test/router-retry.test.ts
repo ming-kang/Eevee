@@ -93,6 +93,43 @@ test("a failed retry uses Pi continue and keeps prior messages, tool results, an
   assert.ok(raw.some((entry) => entry.model?.some((m) => messageText(m) === "Recovered answer.")));
 });
 
+test("retry after compaction keeps the failed request and its completed write", async (t) => {
+  const requests: string[][] = [];
+  const answers = [
+    reply("Earlier answer."),
+    reply([fauxToolCall("write", { path: "note.txt", content: "v1" })], { stopReason: "toolUse" }),
+    reply("", { stopReason: "error", errorMessage: "fixture error" }),
+    reply("Compacted earlier work."),
+    reply("Recovered answer."),
+  ];
+  const fixture = await openTestProject({
+    project: { settings: { compaction: { keepRecentTokens: 1, backgroundTokens: 0 } } },
+    responses: answers.map((answer) => (ctx: TranscriptContext) => {
+      requests.push(ctx.messages.filter((m) => m.role !== "system").map(messageText));
+      return answer;
+    }),
+  });
+  t.after(() => fixture.close());
+  const { router, root } = fixture.project;
+  for (const prompt of ["Earlier prompt.", "Write note.txt once."]) {
+    await router.send(prompt);
+    await root.waitForIdle(context);
+  }
+  assert.equal((await router.compact()).compacted, true);
+  const notePath = join(fixture.dir, "note.txt");
+  await writeFile(notePath, "edited by the user");
+
+  await router.retry();
+  await root.waitForIdle(context);
+  assert.equal(requests.length, 5);
+  const request = requests[4]?.join("\n") ?? "";
+  assert.match(request, /Compacted earlier work\./);
+  assert.equal(request.split("Write note.txt once.").length, 2);
+  assert.match(request, /Successfully wrote to note\.txt/);
+  assert.equal(await readFile(notePath, "utf8"), "edited by the user");
+  assert.equal((await root.context(context)).messages.map(messageText).at(-1), "Recovered answer.");
+});
+
 test("retry rejects completed, nothing-to-answer, and post-reset turns without a model request", async (t) => {
   let calls = 0;
   const fixture = await openTestProject({

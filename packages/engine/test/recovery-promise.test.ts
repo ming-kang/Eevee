@@ -12,12 +12,26 @@ import {
   getSystemMessageText,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { type ConversationId, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
+import {
+  CompactionEntry,
+  type ConversationId,
+  InboxDoc,
+  LiveDoc,
+} from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { type ProjectId, type ProjectState, type TicketId, WorkerId } from "@eevee/protocol";
 import { projectPaths } from "../src/data-dir.ts";
 import { Engine } from "../src/engine.ts";
-import { createRouterWork, MODEL_ID, seedWorkerProfile, waitFor, withTempDir } from "./helpers.ts";
+import {
+  createRouterWork,
+  interruptEngine,
+  lastMessage,
+  MODEL_ID,
+  messageText,
+  seedWorkerProfile,
+  waitFor,
+  withTempDir,
+} from "./helpers.ts";
 
 const CTX = BACKGROUND_CONTEXT;
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -61,6 +75,51 @@ async function sleepingGenerationUntil(harness: {
   }, "generation sleeping for retry");
   assert.ok(until !== undefined);
   return until;
+}
+
+async function expectRecoveredRetry(home: string, prompt: string) {
+  const requests: string[][] = [];
+  const { models, slot } = makeModels((ctx) => {
+    requests.push(userTexts(ctx));
+    return fauxAssistantMessage("COLD-RETRY-ANSWER");
+  });
+  const engine = await Engine.open({
+    dataDir: home,
+    env: { EEVEE_HOME: home },
+    userHomeDir: null,
+    models,
+    defaultModelSlots: { router: slot },
+    projectIdleMs: 100,
+  });
+  try {
+    const projectId = engine.projects.list()[0]?.id;
+    assert.ok(projectId);
+    const db = await openNodeSqliteStorage(projectPaths(engine.layout, projectId).sessionDb);
+    let until: number | undefined;
+    try {
+      const sleeping = await db.scanTasks({ status: "sleeping" }, 10, undefined, CTX);
+      const state = sleeping.items.find((task) => task.kind === "pi.generation")?.state;
+      until = state?.status === "sleeping" ? state.until : undefined;
+      const liveSubs = await db.scanSubmissions({ status: "placed" }, 10, undefined, CTX);
+      assert.ok(liveSubs.items.length > 0, "input still placed for sleeping generation");
+    } finally {
+      await db.close(CTX);
+    }
+    assert.ok(until !== undefined, "generation persisted as sleeping");
+
+    await engine.recoverProjects();
+    await waitFor(() => requests.length > 0, "retry ran without project API access");
+    assert.ok(Date.now() >= until, "retry waited for its deadline");
+    await waitFor(
+      () => engine.snapshotAllSummaries()[projectId]?.lastRouterReply === "COLD-RETRY-ANSWER",
+      "retry delivered without project API access",
+    );
+    await waitFor(() => !engine.isProjectOpen(projectId), "idle after recovered retry");
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]?.filter((text) => text.includes(prompt)).length, 1);
+  } finally {
+    await engine.close();
+  }
 }
 
 test("hot Router 503 retry survives idle sweeps before backoff and evicts after answering without project access", async () => {
@@ -129,60 +188,52 @@ test("restarted SQLite Engine recovers a sleeping 503 retry at deadline without 
       models: firstModels.models,
       defaultModelSlots: { router: firstModels.slot },
     });
-    let projectId: ProjectId;
     try {
-      ({ id: projectId } = await first.projects.create({ workspaces: [ws], title: "Cold retry" }));
+      const { id: projectId } = await first.projects.create({
+        workspaces: [ws],
+        title: "Cold retry",
+      });
       const lease = await first.acquireProject(projectId);
       await lease.handle.router.send("Persist across restart during 503 backoff.");
       const until = await sleepingGenerationUntil(lease.handle.harness);
       assert.ok(until - Date.now() > 500, "closed with time left before retry deadline");
       lease.release();
       await first.close();
-
-      const db = await openNodeSqliteStorage(projectPaths(first.layout, projectId).sessionDb);
-      try {
-        const sleeping = await db.scanTasks({ status: "sleeping" }, 10, undefined, CTX);
-        assert.ok(sleeping.items.some((task) => task.kind === "pi.generation"));
-        const liveSubs = await db.scanSubmissions({ status: "placed" }, 10, undefined, CTX);
-        assert.ok(liveSubs.items.length > 0, "input still placed for sleeping generation");
-      } finally {
-        await db.close(CTX);
-      }
     } finally {
       await first.close().catch(() => undefined);
     }
 
-    let retryCalls = 0;
-    const secondModels = makeModels(() => {
-      retryCalls++;
-      return fauxAssistantMessage("COLD-RETRY-ANSWER");
-    });
-    const second = await Engine.open({
-      dataDir: home,
-      env: { EEVEE_HOME: home },
-      userHomeDir: null,
-      models: secondModels.models,
-      defaultModelSlots: { router: secondModels.slot },
-      projectIdleMs: 100,
-    });
-    try {
-      await second.recoverProjects();
-      assert.equal(
-        second.isProjectOpen(projectId),
-        true,
-        "cold recovery reopened project for promised model retry",
-      );
-      await waitFor(
-        () => second.snapshotAllSummaries()[projectId]?.lastRouterReply === "COLD-RETRY-ANSWER",
-        "model retry ran and delivered without project API access",
-        8_000,
-      );
-      assert.equal(retryCalls, 1);
-      await waitFor(() => !second.isProjectOpen(projectId), "idle after recovered retry", 5_000);
-      assert.equal(retryCalls, 1);
-    } finally {
-      await second.close();
-    }
+    await expectRecoveredRetry(home, "Persist across restart during 503 backoff.");
+  });
+});
+
+test("restarted Engine recovers a sleeping 503 retry after an abrupt process exit", async () => {
+  await withTempDir(async (home) => {
+    const helpers = new URL("./helpers.ts", import.meta.url);
+    interruptEngine(
+      home,
+      `
+      import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+      import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+      import { startTestEngine, waitFor } from ${JSON.stringify(helpers.href)};
+      const { engine } = await startTestEngine({
+        dir: process.env.EEVEE_HOME,
+        dataDir: process.env.EEVEE_HOME,
+        userHomeDir: null,
+        responseFactory: () =>
+          fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" }),
+      });
+      const { id } = await engine.projects.create({ workspaces: [process.env.EEVEE_HOME] });
+      const { handle } = await engine.acquireProject(id);
+      await handle.router.send("Survive a killed process.");
+      await waitFor(async () => {
+        const { tasks } = await handle.harness.inspect(BACKGROUND_CONTEXT);
+        return tasks.some((task) => task.state.kind === "sleeping");
+      });
+      process.exit(42);
+    `,
+    );
+    await expectRecoveredRetry(home, "Survive a killed process.");
   });
 });
 
@@ -281,6 +332,97 @@ test("cold recovery leaves failed Worker with retained guidance closed and match
         ),
       );
       assert.equal((await handle.harness.snapshot(LiveDoc, convId, CTX))?.run, undefined);
+    } finally {
+      await second.close();
+    }
+  });
+});
+
+async function withCompactionBackoff(
+  run: (setup: {
+    readonly open: () => Promise<Engine>;
+    readonly engine: Engine;
+    readonly projectId: ProjectId;
+    readonly attempts: number[];
+  }) => Promise<void>,
+) {
+  await withTempDir(async (home) => {
+    const attempts: number[] = [];
+    const { models, slot } = makeModels((ctx) => {
+      const last = lastMessage(ctx);
+      if (!last || !messageText(last).startsWith("Stop working on the current task."))
+        return fauxAssistantMessage("z".repeat(12_000));
+      attempts.push(Date.now());
+      return attempts.length === 1
+        ? fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" })
+        : fauxAssistantMessage("## Current State\nRecovered handoff.");
+    });
+    const open = () =>
+      Engine.open({
+        dataDir: home,
+        env: { EEVEE_HOME: home },
+        userHomeDir: null,
+        models,
+        defaultModelSlots: { router: slot },
+        projectIdleMs: 50,
+      });
+    const engine = await open();
+    try {
+      const { id: projectId } = await engine.projects.create({ workspaces: [home] });
+      {
+        using lease = await engine.acquireProject(projectId);
+        const { router, root, harness } = lease.handle;
+        await router.send("Summarize this later.");
+        await root.waitForIdle(CTX);
+        void (await router.startCompaction())().catch(() => undefined);
+        await waitFor(() => attempts.length === 1, "first summary attempt");
+        const { tasks } = await harness.inspect(CTX);
+        assert.equal(
+          tasks.find((task) => task.record.kind === "pi.compaction")?.state.kind,
+          "running",
+          "cached compaction backs off inside its running task",
+        );
+      }
+      await run({ open, engine, projectId, attempts });
+    } finally {
+      await engine.close();
+    }
+  });
+}
+
+async function expectCompactedOnce(engine: Engine, projectId: ProjectId) {
+  using lease = await engine.acquireProject(projectId);
+  const { items } = await lease.handle.root.entries({ order: "ascending" }, 50, undefined, CTX);
+  const summaries = items.filter((entry) => CompactionEntry.is(entry));
+  assert.equal(summaries.length, 1);
+  assert.match(JSON.stringify(summaries[0]?.model), /Recovered handoff/);
+}
+
+test("a compaction backing off after a 503 keeps its project open until the summary is placed", async () => {
+  await withCompactionBackoff(async ({ engine, projectId, attempts }) => {
+    await waitFor(() => {
+      const retried = attempts.length > 1;
+      assert.ok(retried || engine.isProjectOpen(projectId), "evicted during compaction backoff");
+      return retried;
+    }, "summary retried without project access");
+    assert.ok((attempts[1] ?? 0) - (attempts[0] ?? 0) > 1_000, "idle sweeps ran during backoff");
+    await waitFor(() => !engine.isProjectOpen(projectId), "idle after compaction");
+    await expectCompactedOnce(engine, projectId);
+    assert.equal(attempts.length, 2);
+  });
+});
+
+test("restarted SQLite Engine finishes a compaction closed during its 503 backoff without project access", async () => {
+  await withCompactionBackoff(async ({ open, engine, projectId, attempts }) => {
+    await engine.close();
+    assert.equal(attempts.length, 1, "closed before the summary retry");
+    const second = await open();
+    try {
+      await second.recoverProjects();
+      await waitFor(() => attempts.length === 2, "summary retried without project access");
+      await waitFor(() => !second.isProjectOpen(projectId), "idle after recovered compaction");
+      await expectCompactedOnce(second, projectId);
+      assert.equal(attempts.length, 2);
     } finally {
       await second.close();
     }

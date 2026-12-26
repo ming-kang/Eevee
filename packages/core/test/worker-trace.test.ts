@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { AssistantEntry } from "@earendil-works/pi-durable";
+import { AssistantEntry, LiveDoc } from "@earendil-works/pi-durable";
 import { WorkerId } from "@eevee/protocol";
 import { workerForId } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
@@ -224,6 +224,39 @@ test("worker trace inspects a running Worker after message_router without waking
   );
   await waitFor(() => isProjectQuiet(f.project), "project quiet");
   assert.equal((await f.project.tickets.get(ticket.id)).workers[0]?.activity, "idle");
+});
+
+test("worker trace shows a tool that is still running", async (t) => {
+  const command = `${JSON.stringify(process.execPath.replaceAll("\\", "/"))} -e 'setInterval(()=>{},1000)'`;
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      return last?.role === "user" && messageText(last).endsWith("Run the service.")
+        ? fauxAssistantMessage([fauxToolCall("bash", { command })], { stopReason: "toolUse" })
+        : fauxAssistantMessage("Ack.");
+    }),
+  });
+  t.after(() => f.close());
+  const { harness } = f.project;
+  const { id, workerId } = await startTicket(f.project, {
+    title: "Service",
+    prompt: "Run the service.",
+  });
+  await waitFor(async () => {
+    const live = await harness.snapshot(
+      LiveDoc,
+      workerConversationId(workerId),
+      BACKGROUND_CONTEXT,
+    );
+    return live?.tools?.some((tool) => tool.name === "bash" && tool.status === "running") === true;
+  }, "bash running");
+  const owner = await workerForId(harness, workerId, BACKGROUND_CONTEXT);
+  assert.ok(owner);
+  const { text } = await harness.commit(
+    (tx) => workerTraceInTx(tx, id, owner.worker),
+    BACKGROUND_CONTEXT,
+  );
+  assert.match(text, /- tool bash\(.+\): running/);
 });
 
 test("worker trace shows Router guidance without the Ticket update note", async (t) => {

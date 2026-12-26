@@ -145,6 +145,28 @@ test("a true model output limit does not trigger an identical expensive retry", 
   }
 });
 
+test("a truncated Router reply continues once automatically and leaves nothing to retry", async () => {
+  let attempts = 0;
+  const f = await openTestProject({
+    responses: fauxResponses(() =>
+      ++attempts === 1 ? reply("Partial", { stopReason: "length" }) : reply("Complete answer."),
+    ),
+  });
+  try {
+    const p = f.project;
+    await p.router.send("Tell me.");
+    await waitFor(() => isProjectQuiet(p), "Router recovery");
+    assert.equal(attempts, 2);
+    const { items } = await p.agents.entries({ kind: "router" }, { order: "ascending" }, 50);
+    assert.equal(items.filter((entry) => entry.kind === "eevee.reply-recovery").length, 1);
+    assert.equal(items.filter((entry) => entry.kind === "pi.user").length, 1);
+    await assert.rejects(p.router.retry(), { code: "nothing_to_retry" });
+    assert.equal(attempts, 2);
+  } finally {
+    await f.close();
+  }
+});
+
 test("manual retry after a failed Router turn keeps the real prompt once", async () => {
   const requests: string[][] = [];
   const f = await openTestProject({

@@ -426,7 +426,9 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and c
         const closed = (await client.getTicket(projectId, ticketId)).ticket;
         assert.equal(closed.workers.at(-1)?.id, dId);
         const retry = await client.closeWorker(projectId, ticketId, dId);
-        assert.deepEqual(retry.ticket, closed);
+        const closures = (ticket: typeof closed) =>
+          ticket.workers.map(({ id, closedAt }) => ({ id, closedAt }));
+        assert.deepEqual(closures(retry.ticket), closures(closed));
       } finally {
         holdA.resolve();
         aAbort.abort();

@@ -17,6 +17,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import {
   API_PREFIX,
   ApiErrorSchema,
+  extractContentText,
   HealthResponseSchema,
   ListProjectsResponseSchema,
   type ProjectState,
@@ -1092,6 +1093,42 @@ test("Router retry endpoint refuses completed, stopped, and running turns withou
         return fauxAssistantMessage("Busy answer");
       },
     },
+  );
+});
+
+test("stopping a streaming reply keeps its partial text as aborted and refuses a retry", async () => {
+  const faux = fauxProvider({ models: [{ id: MODEL_ID }], tokensPerSecond: 200 });
+  const full = "streamed words ".repeat(400);
+  await withTestEngine(
+    async ({ client, engine, dir }) => {
+      const {
+        project: { id },
+      } = await client.createProject({ workspaces: [dir] });
+      using lease = await engine.acquireProject(id);
+      const { harness, root } = lease.handle;
+      await client.sendRouterMessage(id, { text: "Write at length" });
+      await waitFor(async () => {
+        const live = await harness.snapshot(LiveDoc, root.id, BACKGROUND_CONTEXT);
+        return JSON.stringify(live?.generation?.message?.content ?? "").includes("streamed");
+      }, "part of the reply streamed");
+      assert.deepEqual(await client.stopRouter(id), { restored: [] });
+      await root.waitForIdle(BACKGROUND_CONTEXT);
+
+      const read = async () =>
+        (await client.listAgentEntries(id, { kind: "router" }, { limit: 200 })).entries;
+      const stopped = await read();
+      const [partial, ...others] = stopped
+        .flatMap(({ model }) => model ?? [])
+        .filter(({ role }) => role === "assistant");
+      assert.equal(others.length, 0);
+      assert.equal(partial?.stopReason, "aborted");
+      const text = extractContentText(partial?.content);
+      assert.ok(text.startsWith("streamed") && text.length < full.length);
+
+      await assert.rejects(client.retryRouter(id), apiError(409, "nothing_to_retry"));
+      assert.deepEqual(await read(), stopped);
+    },
+    { faux, responseFactory: () => fauxAssistantMessage(full) },
   );
 });
 
