@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Ticket, TicketId, type TicketWorker, WorkerId } from "@eevee/protocol";
-import {
-  canCloseTicket,
-  canCloseWorker,
-  canContinueTicket,
-  workerFailureSettings,
-} from "./worker-targets.ts";
+import { canCloseWorker, canContinueTicket, workerFailureSettings } from "./worker-targets.ts";
 
 const worker = (
   conversationId: number,
@@ -32,18 +27,13 @@ const ticket = (workers: TicketWorker[], closedAt?: number): Ticket => ({
   updatedAt: 1,
 });
 
-test("workers and tickets close from open state and stay closed irreversibly", () => {
+test("only open Workers can be closed", () => {
   const openIdle = worker(11, "Idle", { activity: "idle" });
   const openRunning = worker(12, "Running", { activity: "running" });
   const closed = worker(13, "Closed", { closedAt: 50, activity: "closed" });
   assert.equal(canCloseWorker(openIdle), true);
   assert.equal(canCloseWorker(openRunning), true);
   assert.equal(canCloseWorker(closed), false);
-
-  assert.equal(canCloseTicket(ticket([closed])), true);
-  assert.equal(canCloseTicket(ticket([openIdle, closed])), true);
-  assert.equal(canCloseTicket(ticket([openIdle, openRunning])), true);
-  assert.equal(canCloseTicket(ticket([closed], 60)), false);
 });
 
 test("open tickets can be continued and closed tickets cannot", () => {

@@ -1139,7 +1139,8 @@ export const zhCN = {
   "This changed while you were looking at it. Check the latest and try again.":
     "内容刚刚有更新，请查看最新状态后重试。",
   "This ticket no longer exists.": "这张工单已不存在。",
-  "This ticket still has work running. Stop it first.": "这张工单还有工作在进行，请先停止。",
+  "This ticket can’t be closed or deleted yet. The details show what is still unfinished.":
+    "这张工单暂时不能关闭或删除，详情中列出了尚未完成的事项。",
   "This Worker has already finished.": "这个 Worker 已经结束了。",
   "This question no longer exists.": "这个问题已不存在。",
   "This question was already answered or withdrawn.": "这个问题已经回答过或已撤回。",
@@ -1303,8 +1304,7 @@ export const zhCN = {
   "Close Worker": "关闭 Worker",
   "Close {name}?": "关闭 {name}？",
   "A closed Worker can’t be reopened.": "关闭后的 Worker 无法重新打开。",
-  "Closing also seals idle Workers. Running or queued work, active background tasks, or unfinished deliveries block closing.":
-    "同时封存此 Ticket 上的空闲 Workers。运行或排队中的工作、活跃后台任务或未完成交付会阻止关闭。",
+  "This also closes: {workers}.": "同时会关闭：{workers}。",
   "This Ticket changed while you were editing. Your draft is kept.":
     "编辑期间工单内容有更新，你的草稿已保留。",
   "Show the latest text": "查看最新内容",

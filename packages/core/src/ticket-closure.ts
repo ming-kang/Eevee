@@ -31,7 +31,10 @@ export async function closeTicketInTx(tx: Tx, ticket: StoredTicket, at: number):
       if (schedule.items.some((item) => item.conversationId === conversationId))
         reasons.push("queued work");
       if (schedule.deliveryFrom[conversationId] !== undefined) reasons.push("undelivered result");
-      if ((await tx.doc(InboxDoc, conversationId)).items.length > 0) reasons.push("queued input");
+      if ((await tx.doc(InboxDoc, conversationId)).items.length > 0)
+        reasons.push(
+          "unread guidance: another worker send makes it continue, worker close discards it",
+        );
     }
     if (reasons.length > 0) blocked.push(`${worker.id} (${reasons.join(", ")})`);
   }

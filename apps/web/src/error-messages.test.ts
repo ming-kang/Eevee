@@ -7,6 +7,7 @@ import {
   API_ERROR_TEXT,
   describeApiProblem,
   ProblemError,
+  problemDetail,
   problemText,
   toActionProblem,
   toProblem,
@@ -64,6 +65,13 @@ test("losing the Engine says whether something was being changed", () => {
   assert.equal(toProblem(lost).offline, true);
   assert.notEqual(toActionProblem(lost).text, toProblem(lost).text);
   assert.match(problemText(toActionProblem(lost), en), /may not have gone through/);
+});
+
+test("a busy Ticket keeps the Workers and reasons that block it", () => {
+  const message = "Cannot close Ticket t-1: w-2 (queued input).";
+  const problem = toActionProblem(apiError({ code: "ticket_busy", message }, 409));
+  assert.equal(problemDetail(problem), message);
+  assert.doesNotMatch(problemText(problem, en), /running/);
 });
 
 test("API errors land on the field that caused them", () => {

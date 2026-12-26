@@ -44,7 +44,7 @@ import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { TicketWorkers, WorkerDetail } from "./ticket-workers.tsx";
 import { ConfirmDialog, Dialog, ErrorLine } from "./ui.tsx";
 import { markTicketRead, useTicketReads } from "./use-ticket-reads.ts";
-import { canCloseTicket, canContinueTicket } from "./worker-targets.ts";
+import { canContinueTicket, workerDisplayName } from "./worker-targets.ts";
 
 type OpenSource = (source: QuoteAnchor, excerpt?: string, deliveredAt?: number) => void;
 
@@ -170,6 +170,7 @@ export function BoardDetail(props: BoardDetailProps) {
   }, [opened, inactive, projectId, summary]);
   const failedWorkers =
     ticket?.workers.filter((worker) => worker.closedAt === undefined && worker.failure).length ?? 0;
+  const openWorkers = ticket?.workers.filter((worker) => worker.closedAt === undefined) ?? [];
   const unreadFinish = isUnseenFinish(shown, reads);
   const singleWorker = tab === "workers" && selection.workerId !== undefined;
 
@@ -245,7 +246,7 @@ export function BoardDetail(props: BoardDetailProps) {
               {t("Reopen")}
             </button>
           )}
-          {ticket && canCloseTicket(ticket) && (
+          {ticket && !closed && (
             <button
               type="button"
               className="button"
@@ -406,9 +407,17 @@ export function BoardDetail(props: BoardDetailProps) {
       {confirmingClose && ticket && (
         <ConfirmDialog
           title={t("Close {name}?", { name })}
-          message={t(
-            "Closing also seals idle Workers. Running or queued work, active background tasks, or unfinished deliveries block closing.",
-          )}
+          message={
+            openWorkers.length > 0 && (
+              <>
+                {t("This also closes: {workers}.", {
+                  workers: openWorkers.map(workerDisplayName).join(", "),
+                })}
+                <br />
+                {t("A closed Worker can’t be reopened.")}
+              </>
+            )
+          }
           confirm={t("Close")}
           onClose={() => setConfirmingClose(false)}
           onConfirm={() => {

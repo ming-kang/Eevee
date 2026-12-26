@@ -62,7 +62,8 @@ export const API_ERROR_TEXT: Record<ApiErrorCode, LocaleKey> = {
   nothing_to_retry: "Only a failed reply can be retried.",
   revision_conflict: "This changed while you were looking at it. Check the latest and try again.",
   ticket_not_found: "This ticket no longer exists.",
-  ticket_busy: "This ticket still has work running. Stop it first.",
+  ticket_busy:
+    "This ticket can’t be closed or deleted yet. The details show what is still unfinished.",
   ticket_completed: "This ticket is already done.",
   worker_not_running: "This Worker has already finished.",
   question_not_found: "This question no longer exists.",
@@ -112,6 +113,7 @@ const DETAILS_IN_MESSAGE: ReadonlySet<string> = new Set([
   "invalid_request",
   "cross_origin",
   "internal_error",
+  "ticket_busy",
 ] satisfies ApiErrorCode[]);
 
 const OFFLINE: Problem = { text: "Can’t reach Eevee.", offline: true };

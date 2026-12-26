@@ -142,10 +142,21 @@ test("normal Ticket close refuses queued schedule items and preserves queue.item
   t.after(() => f.close());
   const p = f.project;
   const { id, workerId } = await startTicket(p, { title: "Queued", prompt: "Wait for quota." });
+  const second = await routerSendTicket(
+    p,
+    id,
+    { kind: "start", title: "Also queued" },
+    "Wait too.",
+  );
   const beforeItems = (await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items ?? [];
   assert.ok(beforeItems.some((item) => item.conversationId === workerConversationId(workerId)));
 
-  await assert.rejects(p.tickets.close(id), { code: "ticket_busy" });
+  await assert.rejects(p.tickets.close(id), (error: Error & { code?: string }) => {
+    assert.equal(error.code, "ticket_busy");
+    for (const blocked of [workerId, second.workerId])
+      assert.ok(error.message.includes(`${blocked} (queued work)`), error.message);
+    return true;
+  });
   assert.equal((await p.tickets.get(id)).closedAt, undefined);
   assert.equal((await workerOf(p, id, workerId)).closedAt, undefined);
   const afterItems = (await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items ?? [];
@@ -298,7 +309,10 @@ test("failed Worker with retained Inbox guidance blocks close without swallowing
     inboxBefore?.items.some((item) => JSON.stringify(item).includes("GUIDANCE_AFTER_FAILURE")),
   );
 
-  await assert.rejects(p.tickets.close(id), { code: "ticket_busy" });
+  await assert.rejects(p.tickets.close(id), {
+    code: "ticket_busy",
+    message: /unread guidance.*worker send.*worker close/,
+  });
   assert.equal((await p.tickets.get(id)).closedAt, undefined);
   assert.equal(
     (await workerOf(p, id, peer.workerId)).closedAt,

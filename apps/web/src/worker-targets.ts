@@ -5,10 +5,6 @@ export function canCloseWorker(worker: Pick<TicketWorker, "closedAt">) {
   return worker.closedAt === undefined;
 }
 
-export function canCloseTicket(ticket: Pick<Ticket, "closedAt">) {
-  return !isClosedTicket(ticket);
-}
-
 export function canContinueTicket(ticket: Ticket) {
   return !isClosedTicket(ticket);
 }
