@@ -130,7 +130,7 @@ test("find returns separator-normalized relative paths under subdirectory path a
     for (let i = 0; i < 30; i++) await put(env, `sub/nested/file${i}.ts`);
     await put(env, "sub/other.ts");
     const result = await findTool.execute(
-      { pattern: "*.ts", path: "sub\\nested", limit: 3 },
+      { pattern: "*.ts", path: join("sub", "nested"), limit: 3 },
       apiFor(env),
       BACKGROUND_CONTEXT,
     );
