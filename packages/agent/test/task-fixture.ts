@@ -22,7 +22,6 @@ import {
   createTasksExtension,
   getConversationTask,
   listConversationTasks,
-  observeShellTaskSettlement,
   type TasksExtensionOptions,
 } from "../src/extensions/tasks/index.ts";
 import type { CreateLogStream } from "../src/extensions/tasks/shell-run.ts";
@@ -232,7 +231,6 @@ export async function taskHarness(
       createTasksExtension(extensionOptions),
     ],
   });
-  observeShellTaskSettlement(th.harness);
   return { th, spawned, logPath };
 }
 

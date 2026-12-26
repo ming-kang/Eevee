@@ -16,7 +16,6 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   isOwnedBackgroundShellTask,
-  observeShellTaskSettlement,
   reconcileShellTaskCounts,
   ShellTaskCountsDoc,
   type ShellTaskCountsDocValue,
@@ -100,7 +99,6 @@ export class ProjectStateTracker {
   #state: ProjectState;
   #window: ReturnType<typeof boardWindow>;
   readonly #tickets = new Map<TicketId, StoredTicket>();
-  readonly #taskSettlement: CommitObservation;
   readonly #workerRuns: Map<ConversationId, AgentRunFacts>;
   readonly #inboxPending: Set<ConversationId>;
   #scheduled: Set<ConversationId>;
@@ -151,7 +149,6 @@ export class ProjectStateTracker {
       },
       this.#window,
     );
-    this.#taskSettlement = observeShellTaskSettlement(harness, options);
     this.#observation = harness.observeCommits({
       advance: (publication) => this.#publish(publication),
       end: () => {},
@@ -218,7 +215,6 @@ export class ProjectStateTracker {
 
   close(): void {
     this.#observation.detach();
-    this.#taskSettlement.detach();
     this.#listeners.clear();
   }
 

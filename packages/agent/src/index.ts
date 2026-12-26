@@ -52,7 +52,6 @@ export {
   type OutputReadOptions,
   type OutputSlice,
   observeConversationTask,
-  observeShellTaskSettlement,
   openTaskStream,
   pendingTasksInTx,
   readOutputFileSlice,

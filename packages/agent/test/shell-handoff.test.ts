@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type Conversation, LiveDoc } from "@earendil-works/pi-durable";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import {
   BackgroundTaskId,
   type ShellToolDetails,
@@ -13,12 +12,9 @@ import {
 } from "@eevee/protocol";
 import {
   createTasksExtension,
-  durableTaskIdOf,
   getConversationTask,
   killConversationTask,
   listConversationTasks,
-  observeConversationTask,
-  openTaskStream,
   readTaskOutput,
   ShellTaskCountsDoc,
 } from "../src/extensions/tasks/index.ts";
@@ -437,44 +433,64 @@ test("manual early handoff works while queued, advertises live details and is id
   });
 });
 
-test("a handed-off command stays visible and settles once when Pi faults without a shell result", async () => {
-  await withTempDir(async (dir) => {
-    const { env } = fakeEnv(dir);
-    const entered = Promise.withResolvers<void>();
-    const execution = Promise.withResolvers<never>();
-    env.exec = () => {
-      entered.resolve();
-      return execution.promise;
-    };
-    const { th } = await taskHarness(dir, { env, backgroundAfterMs: 0 });
-    try {
-      const conv = await th.createConversation();
-      const turn = runTurn(th, conv, [
-        toolMessage("bash", { command: "echo handoff" }),
-        textMessage("Backgrounded."),
-      ]);
-      await entered.promise;
-      const id = await attachedShellId(th, conv);
-      assert.ok(await handoffConversationTask(th.harness, conv.id, id, BACKGROUND_CONTEXT));
-      await turn;
-      execution.reject(new Error("injected execution failure"));
-      await th.harness.waitForTask(durableTaskIdOf(id), BACKGROUND_CONTEXT);
-      const raw = (await rawShellTasks(th, conv.id))[0];
-      assert.equal(raw?.state.outcome?.status, "faulted");
-      const record = await taskRecord(th, conv.id, id);
-      assert.equal(record?.status, "failed");
-      assert.match(record?.error ?? "", /injected execution failure/);
-      assert.deepEqual(await boardRecords(th, conv.id), [record]);
-      await waitFor(async () => {
+for (const mode of ["handed off", "async", "attached"] as const) {
+  test(`${mode} command whose execution throws reports one failure to its creator`, async () => {
+    await withTempDir(async (dir) => {
+      const { env } = fakeEnv(dir);
+      const entered = Promise.withResolvers<void>();
+      const execution = Promise.withResolvers<never>();
+      env.exec = () => {
+        entered.resolve();
+        return execution.promise;
+      };
+      const { th } = await taskHarness(dir, { env, backgroundAfterMs: 60_000 });
+      try {
+        const conv = await th.createConversation();
+        const turn = runTurn(th, conv, [
+          toolMessage("bash", { command: "echo broken", async: mode === "async" }),
+          textMessage("Noted."),
+          textMessage("Failure noted."),
+        ]);
+        await entered.promise;
+        if (mode === "handed off") {
+          const id = await attachedShellId(th, conv);
+          assert.ok(await handoffConversationTask(th.harness, conv.id, id, BACKGROUND_CONTEXT));
+        }
+        if (mode !== "attached") await turn;
+        execution.reject(new Error("injected execution failure"));
+        await turn;
+        const [raw] = await rawShellTasks(th, conv.id);
+        assert.ok(raw);
+        await th.harness.waitForTask(raw.id, BACKGROUND_CONTEXT);
+        await conv.waitForIdle(BACKGROUND_CONTEXT);
+
+        const records = await boardRecords(th, conv.id);
+        const notices = (await conversationEntries(conv)).filter(
+          (entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND,
+        );
+        if (mode === "attached") {
+          const [result] = await toolResults(conv);
+          assert.ok(result);
+          assert.match(resultText(result), /injected execution failure/);
+          assert.deepEqual(records, []);
+          assert.equal(notices.length, 0);
+          return;
+        }
+        assert.equal(records.length, 1);
+        assert.equal(records[0]?.status, "failed");
+        assert.match(records[0]?.error ?? "", /injected execution failure/);
+        assert.equal(notices.length, 1);
+        assert.match(JSON.stringify(notices[0]), /injected execution failure/);
         const counts = await th.harness.snapshot(ShellTaskCountsDoc, conv.id, BACKGROUND_CONTEXT);
-        return counts?.activeTaskIds.length === 0 && counts.failedTasks === 1;
-      }, "the handed-off task left the active set");
-    } finally {
-      execution.reject(new Error("cleanup"));
-      await th.cleanup();
-    }
+        assert.deepEqual(counts, { activeTaskIds: [], failedTasks: 1 });
+      } finally {
+        execution.promise.catch(() => {});
+        execution.reject(new Error("cleanup"));
+        await th.cleanup();
+      }
+    });
   });
-});
+}
 
 test("handoffConversationTask rejects inline-settled shells and pure visibility predicate holds", async () => {
   await withTempDir(async (dir) => {
@@ -549,175 +565,6 @@ test("manual handoff while running keeps a readable log and stops inline output 
       assert.ok(raw.text.includes("before-detach") && raw.text.includes("after-detach"), raw.text);
     } finally {
       await th.cleanup();
-    }
-  });
-});
-
-test("faulted handoff identity survives settle and reopen while un-handed-off faults stay hidden", async () => {
-  await withTempDir(async (dir) => {
-    const storage = new MemoryStorage();
-    storage.close = () => Promise.resolve();
-    const logPath = (c: number, t: BackgroundTaskId) => join(dir, `${c}-${t}.log`);
-    const firstEnv = fakeEnv(dir).env;
-    const execA = Promise.withResolvers<never>();
-    const execB = Promise.withResolvers<never>();
-    const enteredA = Promise.withResolvers<void>();
-    const enteredB = Promise.withResolvers<void>();
-    const inner = firstEnv.exec.bind(firstEnv);
-    firstEnv.exec = (command, opts, ctx) => {
-      const text = String(command);
-      if (text.includes("fault-handoff-cmd")) {
-        enteredA.resolve();
-        return execA.promise;
-      }
-      if (text.includes("fault-attached-cmd")) {
-        enteredB.resolve();
-        return execB.promise;
-      }
-      return inner(command, opts, ctx);
-    };
-    const first = await taskHarness(dir, {
-      env: firstEnv,
-      storage,
-      logPath,
-      backgroundAfterMs: 60_000,
-    });
-    const th1 = first.th;
-    let firstClosed = false;
-    try {
-      const convA = await th1.createConversation();
-      const convB = await th1.createConversation();
-      const turnA = runTurn(th1, convA, [
-        toolMessage("bash", { command: "echo fault-handoff-cmd" }),
-        textMessage("A handled."),
-      ]);
-      await enteredA.promise;
-      const idA = await attachedShellId(th1, convA);
-      assert.ok(await handoffConversationTask(th1.harness, convA.id, idA, BACKGROUND_CONTEXT));
-      const beforeRecord = await getConversationTask(
-        th1.harness,
-        convA.id,
-        idA,
-        BACKGROUND_CONTEXT,
-      );
-      assert.ok(beforeRecord);
-      const stream = await openTaskStream({
-        conversationId: convA.id,
-        record: beforeRecord,
-        readTask: () => getConversationTask(th1.harness, convA.id, idA, BACKGROUND_CONTEXT),
-        observeTask: (listener) =>
-          observeConversationTask(th1.harness, convA.id, idA, (record) => listener(record)),
-      });
-      const streamStatuses: string[] = [];
-      let streamEnded: string | undefined;
-      stream.start({
-        onChunk: () => {},
-        onStatus: (task) => {
-          streamStatuses.push(task.status);
-        },
-        onEnd: (reason) => {
-          streamEnded = reason;
-        },
-      });
-      await turnA;
-
-      const turnB = runTurn(th1, convB, [
-        toolMessage("bash", { command: "echo fault-attached-cmd" }),
-        textMessage("B done."),
-      ]);
-      await enteredB.promise;
-      const idB = await attachedShellId(th1, convB);
-
-      execA.reject(new Error("handoff exec boom"));
-      execB.reject(new Error("unhanded-off exec boom"));
-      await Promise.all([
-        turnB,
-        th1.harness.waitForTask(durableTaskIdOf(idA), BACKGROUND_CONTEXT),
-        th1.harness.waitForTask(durableTaskIdOf(idB), BACKGROUND_CONTEXT),
-      ]);
-
-      const rawA = (await rawShellTasks(th1, convA.id))[0];
-      const rawB = (await rawShellTasks(th1, convB.id))[0];
-      assert.equal(rawA?.state.outcome?.status, "faulted");
-      assert.equal(rawB?.state.outcome?.status, "faulted");
-
-      const recordA = await taskRecord(th1, convA.id, idA);
-      assert.equal(recordA?.status, "failed");
-      assert.match(recordA?.error ?? "", /handoff exec boom/);
-      assert.deepEqual(await boardRecords(th1, convA.id), [recordA]);
-      assert.equal(await taskRecord(th1, convB.id, idB), undefined);
-      assert.deepEqual(await boardRecords(th1, convB.id), []);
-      assert.equal(
-        await getConversationTask(th1.harness, convB.id, idA, BACKGROUND_CONTEXT),
-        undefined,
-      );
-
-      await waitFor(() => streamEnded !== undefined, "stream terminated on fault");
-      assert.equal(streamStatuses.at(-1), "failed");
-      assert.equal(streamEnded, "completed");
-
-      await waitFor(async () => {
-        const countsA = await th1.harness.snapshot(
-          ShellTaskCountsDoc,
-          convA.id,
-          BACKGROUND_CONTEXT,
-        );
-        return (
-          countsA?.activeTaskIds.length === 0 &&
-          countsA.failedTasks === 1 &&
-          countsA.faultedHandoffs.includes(durableTaskIdOf(idA))
-        );
-      }, "faulted handoff settled into faultedHandoffs evidence");
-
-      await th1.harness.close(BACKGROUND_CONTEXT);
-      await th1.cleanup();
-      firstClosed = true;
-
-      const second = await taskHarness(dir, {
-        env: fakeEnv(dir).env,
-        storage,
-        logPath,
-        backgroundAfterMs: 60_000,
-      });
-      try {
-        second.th.harness.resume();
-        const countsB = await second.th.harness.snapshot(
-          ShellTaskCountsDoc,
-          convB.id,
-          BACKGROUND_CONTEXT,
-        );
-        assert.equal(countsB?.failedTasks ?? 0, 0);
-        assert.equal(countsB?.faultedHandoffs.length ?? 0, 0);
-
-        const reopenedA = await taskRecord(second.th, convA.id, idA);
-        assert.equal(reopenedA?.status, "failed");
-        assert.deepEqual(await boardRecords(second.th, convA.id), [reopenedA]);
-        assert.equal(await taskRecord(second.th, convB.id, idB), undefined);
-        assert.deepEqual(await boardRecords(second.th, convB.id), []);
-        assert.equal(
-          await getConversationTask(second.th.harness, convB.id, idA, BACKGROUND_CONTEXT),
-          undefined,
-        );
-
-        assert.ok(reopenedA);
-        const reopenedStream = await openTaskStream({
-          conversationId: convA.id,
-          record: reopenedA,
-          readTask: () => getConversationTask(second.th.harness, convA.id, idA, BACKGROUND_CONTEXT),
-          observeTask: (listener) =>
-            observeConversationTask(second.th.harness, convA.id, idA, (record) => listener(record)),
-        });
-        assert.equal(reopenedStream.terminal, true);
-        assert.equal(reopenedStream.snapshot.task.status, "failed");
-      } finally {
-        execA.reject(new Error("cleanup"));
-        execB.reject(new Error("cleanup"));
-        await second.th.cleanup();
-      }
-    } finally {
-      execA.reject(new Error("cleanup"));
-      execB.reject(new Error("cleanup"));
-      if (!firstClosed) await th1.cleanup();
     }
   });
 });

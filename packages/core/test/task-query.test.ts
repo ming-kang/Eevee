@@ -14,7 +14,6 @@ import {
   BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
   durableTaskIdOf,
-  ShellTaskCountsDoc,
 } from "@eevee/agent";
 import { BackgroundTaskId, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
 import {
@@ -523,7 +522,7 @@ test("handoffTask validates owner and running Shell task before handing off", as
   );
 });
 
-test("project listing honors handoff evidence for result-less terminal tasks and skips deleted Tickets", async () => {
+test("project listing shows result-less Pi faults as failed and skips deleted Tickets", async () => {
   const faultedHandoff = {
     id: durableTaskIdOf(BackgroundTaskId.from(501)),
     conversationId: 10 as ConversationId,
@@ -563,7 +562,6 @@ test("project listing honors handoff evidence for result-less terminal tasks and
   };
   const c = TicketId.from(3);
   const allTasks = [faultedHandoff, faultedAttached, deletedOwnerTask];
-  const countsReads: number[] = [];
   const reader = {
     async commit<T>(change: (tx: unknown) => T): Promise<T> {
       return change({
@@ -578,14 +576,7 @@ test("project listing honors handoff evidence for result-less terminal tasks and
             if (key === a) return { ticket: ticket(a, [worker(11)]) };
             return { ticket: undefined };
           }
-          assert.equal(doc, ShellTaskCountsDoc);
-          countsReads.push(Number(key));
-          return {
-            activeTaskIds: [],
-            failedTasks: Number(key) === 10 ? 1 : 0,
-            faultedHandoffs:
-              Number(key) === 10 ? [durableTaskIdOf(BackgroundTaskId.from(501))] : [],
-          };
+          throw new Error("listing tasks needs only Ticket membership");
         },
         async scanTasks(query: { kind?: string; status?: string }) {
           if (query.kind !== BACKGROUND_SHELL_TASK_NAME) return { items: [] };
@@ -601,14 +592,9 @@ test("project listing honors handoff evidence for result-less terminal tasks and
   const all = await listProjectTasks(reader as never, { status: "all" }, context);
   assert.deepEqual(
     all.map((item) => item.id),
-    [BackgroundTaskId.from(501)],
+    [BackgroundTaskId.from(501), BackgroundTaskId.from(502)],
   );
-  assert.equal(all[0]?.status, "failed");
+  assert.ok(all.every((item) => item.status === "failed"));
   assert.equal(all[0]?.ticketId, b);
   assert.deepEqual(await listProjectTasks(reader as never, { status: "active" }, context), []);
-  assert.deepEqual(
-    countsReads,
-    [10, 11],
-    "handoff evidence doc is read once per task-bearing owner",
-  );
 });

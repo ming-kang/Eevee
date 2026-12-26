@@ -20,6 +20,7 @@ import {
   type TaskCancelReason,
   type TaskNotification,
 } from "@eevee/protocol";
+import { errorMessage } from "../../shared/guards.ts";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../../shared/truncate.ts";
 import {
   BACKGROUND_SHELL_TASK_NAME,
@@ -413,7 +414,7 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
           withAbortSignal(signal, context),
         ).catch((error: unknown): ShellResult => {
           if (signal.aborted) return cancelled;
-          throw error;
+          return { status: "failed", error: errorMessage(error) };
         });
         const disarm =
           waiter && input.handoffAt !== undefined

@@ -73,7 +73,6 @@ export type BackgroundShellCheckpoint =
 export type ShellTaskCountsDocValue = {
   activeTaskIds: TaskId[];
   failedTasks: number;
-  faultedHandoffs: TaskId[];
 };
 
 export const ShellTaskCountsDoc = defineDoc<ShellTaskCountsDocValue>({
@@ -82,19 +81,9 @@ export const ShellTaskCountsDoc = defineDoc<ShellTaskCountsDocValue>({
   scope: "conversation",
   history: "latest",
   fork: "initial",
-  initial: () => ({ activeTaskIds: [], failedTasks: 0, faultedHandoffs: [] }),
+  initial: () => ({ activeTaskIds: [], failedTasks: 0 }),
   checkpointWhen: () => true,
 });
-
-function hasShellHandoffEvidence(
-  value: ShellTaskCountsDocValue | undefined,
-  taskId: TaskId,
-): boolean {
-  return (
-    value?.activeTaskIds.includes(taskId) === true ||
-    value?.faultedHandoffs.includes(taskId) === true
-  );
-}
 
 export function shellTaskCountsOf(value?: ShellTaskCountsDocValue): {
   activeTasks: number;
@@ -148,12 +137,10 @@ export function isOwnedBackgroundShellTask(
 ): task is BackgroundShellTaskRecord {
   if (!isOwnedShellTask(task, conversationId, id)) return false;
   const { state, input } = task;
-  return (
-    !input.caller ||
-    input.caller.mode === "async" ||
-    state.checkpoint?.detached === true ||
-    state.outcome?.result?.detached === true
-  );
+  if (!input.caller || input.caller.mode === "async") return true;
+  // A Pi fault keeps neither the checkpoint nor a Shell result, so it stays visible either way.
+  if (state.outcome) return state.outcome.result?.detached ?? !state.outcome.result;
+  return state.checkpoint.detached;
 }
 
 export function backgroundTaskRecordFromTask(
@@ -199,19 +186,6 @@ export function backgroundTaskRecordFromTask(
   };
 }
 
-export function needsShellHandoffProof(
-  task: TaskRecord<JsonValue, JsonValue, unknown>,
-  conversationId: ConversationId,
-): boolean {
-  return (
-    isOwnedShellTask(task, conversationId, task.id) &&
-    task.input.caller !== undefined &&
-    task.input.caller.mode !== "async" &&
-    task.state.outcome !== undefined &&
-    task.state.outcome.result === undefined
-  );
-}
-
 const ACTIVE = ["pending", "running", "waiting", "sleeping"] as const;
 
 export async function backgroundTasksByConversationInTx(
@@ -220,7 +194,6 @@ export async function backgroundTasksByConversationInTx(
   conversationId?: ConversationId,
 ): Promise<Map<ConversationId, BackgroundTaskRecord[]>> {
   const records = new Map<ConversationId, BackgroundTaskRecord[]>();
-  const evidence = new Map<ConversationId, ShellTaskCountsDocValue>();
   for (const status of activeOnly ? ACTIVE : [undefined]) {
     let cursor: Cursor | undefined;
     do {
@@ -237,12 +210,7 @@ export async function backgroundTasksByConversationInTx(
       );
       for (const task of page.items) {
         const owner = conversationId ?? task.conversationId;
-        if (!isOwnedBackgroundShellTask(task, owner, task.id)) {
-          if (!needsShellHandoffProof(task, owner)) continue;
-          const counts = evidence.get(owner) ?? (await tx.doc(ShellTaskCountsDoc, owner));
-          evidence.set(owner, counts);
-          if (!hasShellHandoffEvidence(counts, task.id)) continue;
-        }
+        if (!isOwnedBackgroundShellTask(task, owner, task.id)) continue;
         const record = backgroundTaskRecordFromTask(task);
         const group = records.get(owner);
         if (group) group.push(record);
@@ -280,20 +248,16 @@ export function listConversationTasks(
 }
 
 export async function getConversationTask(
-  reader: Pick<Harness, "getTask" | "snapshot">,
+  reader: Pick<Harness, "getTask">,
   conversationId: ConversationId,
   taskId: BackgroundTaskId,
   context: Context,
 ): Promise<BackgroundTaskRecord | undefined> {
   const id = durableTaskIdOf(taskId);
   const task = await reader.getTask(id, context);
-  if (!task || !isOwnedShellTask(task, conversationId, id)) return undefined;
-  if (!isOwnedBackgroundShellTask(task, conversationId, id)) {
-    if (!needsShellHandoffProof(task, conversationId)) return undefined;
-    const counts = await reader.snapshot(ShellTaskCountsDoc, conversationId, context);
-    if (!hasShellHandoffEvidence(counts, id)) return undefined;
-  }
-  return backgroundTaskRecordFromTask(task);
+  return isOwnedBackgroundShellTask(task, conversationId, id)
+    ? backgroundTaskRecordFromTask(task)
+    : undefined;
 }
 
 export function describeTaskOutcome(record: BackgroundTaskRecord): string {

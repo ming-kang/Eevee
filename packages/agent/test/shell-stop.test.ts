@@ -423,7 +423,7 @@ for (const scenario of ["stop committed", "stop intent read failure"] as const) 
                 BACKGROUND_CONTEXT,
               );
               return counts?.activeTaskIds.length === 0 && counts.failedTasks === 1;
-            }, "a fault bypassing Shell finish is counted exactly once");
+            }, "the refused command is counted as failed exactly once");
           }
         } finally {
           session.commitWith = commit;

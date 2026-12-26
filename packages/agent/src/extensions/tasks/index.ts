@@ -142,10 +142,7 @@ export {
   type TaskStreamOptions,
   taskStatusPhase,
 } from "./stream.ts";
-export {
-  observeShellTaskSettlement,
-  reconcileShellTaskCounts,
-} from "./task-counts.ts";
+export { reconcileShellTaskCounts } from "./task-counts.ts";
 export {
   createTasksTool,
   formatTaskSummaryLine,

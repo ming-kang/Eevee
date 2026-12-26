@@ -113,7 +113,7 @@ test("cold tracker open with 38 closed worker Tickets performs no per-worker tas
   );
 });
 
-test("Pi fault bypassing finish converges counts across doc, detail, overview, and task facts and does not block close", async (t) => {
+test("a Pi fault stays visible, does not block close, and settles its count when the project next opens", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
@@ -139,25 +139,8 @@ test("Pi fault bypassing finish converges counts across doc, detail, overview, a
   assert.match(fact?.error ?? "", /injected path failure/);
   assert.deepEqual(await p.backgroundTasks.listProject({ status: "active" }), []);
 
-  await waitFor(async () => {
-    const [detail, doc, snapshot] = await Promise.all([
-      p.tickets.get(started.id),
-      p.harness.snapshot(ShellTaskCountsDoc, convId, BACKGROUND_CONTEXT),
-      p.snapshot(),
-    ]);
-    const row = snapshot.tickets.find((item) => item.id === started.id);
-    return (
-      detail.activeTasks === 0 &&
-      detail.failedTasks === 1 &&
-      doc?.activeTaskIds.length === 0 &&
-      doc.failedTasks === 1 &&
-      row?.activeTasks === 0 &&
-      row.failedTasks === 1
-    );
-  }, "counts converge to 0 active / 1 failed on detail, doc, and overview");
-
   const closed = await p.tickets.close(started.id);
-  assert.ok(closed.closedAt, "converged counts do not permanently block Ticket close");
+  assert.ok(closed.closedAt, "a faulted task does not block Ticket close");
 
   const reopened = await f.restart();
   const coldSnapshot = await reopened.snapshot();
@@ -167,6 +150,13 @@ test("Pi fault bypassing finish converges counts across doc, detail, overview, a
   const coldDetail = await reopened.tickets.get(started.id);
   assert.equal(coldDetail.activeTasks, 0);
   assert.equal(coldDetail.failedTasks, 1);
+  assert.deepEqual(
+    await reopened.harness.snapshot(ShellTaskCountsDoc, convId, BACKGROUND_CONTEXT),
+    {
+      activeTaskIds: [],
+      failedTasks: 1,
+    },
+  );
 
   const [before, , racing] = await Promise.all([
     reopened.backgroundTasks.listProject({ ticketId: started.id }),
