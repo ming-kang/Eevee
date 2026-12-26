@@ -232,7 +232,7 @@ test("Markdown edits toggle Todos and update content without spec versions or re
 test("closing Workers requires task cleanup or stopTasks while open Workers block Ticket close", async (t) => {
   const p = await parallelTicket(t, 1);
   const a = await p.dispatch("launch service");
-  const owner = { kind: "ticket", ticketId: p.ticketId, workerId: a.workerId } as const;
+  const owner = { kind: "worker", ticketId: p.ticketId, workerId: a.workerId } as const;
   const task = async () => {
     const [service] = (await p.client.listTasks(p.projectId, owner)).tasks;
     assert.ok(service);

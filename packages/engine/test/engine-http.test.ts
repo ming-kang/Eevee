@@ -354,7 +354,11 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState and the Rou
         }
       })();
       const convLoop = (async () => {
-        for await (const evt of client.streamRouter(projectId, { signal: convAbort.signal })) {
+        for await (const evt of client.streamAgent(
+          projectId,
+          { kind: "router" },
+          { signal: convAbort.signal },
+        )) {
           convEvents.push(evt);
         }
       })();
@@ -570,7 +574,9 @@ test("new delegations preserve the transcripts of failed and closed Workers", as
       const ticket = async () => (await client.getTicket(projectId, draft.id)).ticket;
       const routerText = async () =>
         JSON.stringify(
-          (await client.listRouterEntries(projectId)).entries.flatMap((entry) => entry.model ?? []),
+          (await client.listAgentEntries(projectId, { kind: "router" })).entries.flatMap(
+            (entry) => entry.model ?? [],
+          ),
         );
       const failed = await work.send(
         draft.id,
@@ -605,12 +611,24 @@ test("new delegations preserve the transcripts of failed and closed Workers", as
         "recovered report",
       );
       const failedTranscript = JSON.stringify(
-        (await client.listWorkerEntries(projectId, draft.id, failed.workerId)).entries,
+        (
+          await client.listAgentEntries(projectId, {
+            kind: "worker",
+            ticketId: draft.id,
+            workerId: failed.workerId,
+          })
+        ).entries,
       );
       assert.match(failedTranscript, /first attempt/);
       assert.doesNotMatch(failedTranscript, /recovered report/);
       const recoveredTranscript = JSON.stringify(
-        (await client.listWorkerEntries(projectId, draft.id, recovered.workerId)).entries,
+        (
+          await client.listAgentEntries(projectId, {
+            kind: "worker",
+            ticketId: draft.id,
+            workerId: recovered.workerId,
+          })
+        ).entries,
       );
       assert.match(recoveredTranscript, /follow up/);
       assert.match(recoveredTranscript, /recovered report/);
@@ -690,7 +708,7 @@ test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, Mark
         .id;
       for (const window of [{ from: 0 }, { min: 10, max: 5 }]) {
         await assert.rejects(
-          client.streamRouter(projectId, window).next(),
+          client.streamAgent(projectId, { kind: "router" }, window).next(),
           apiError(400, "invalid_request"),
         );
       }
@@ -730,7 +748,9 @@ test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, Mark
       using dedupeLease = await engine.acquireProject(dedupeProject);
       const dedupeHandle = dedupeLease.handle;
       const routerText = async () =>
-        JSON.stringify(await client.listRouterEntries(dedupeProject, { limit: 200 }));
+        JSON.stringify(
+          await client.listAgentEntries(dedupeProject, { kind: "router" }, { limit: 200 }),
+        );
       const first = await client.sendRouterMessage(dedupeProject, {
         text: "idempotent hello",
         requestId: "req-1",
@@ -997,7 +1017,7 @@ test("Router retries failed and aborted turns and regenerates completed turns wi
           assert.deepEqual(await client.stopRouter(projectId), { restored: [] });
         }
         await project.root.waitForIdle(BACKGROUND_CONTEXT);
-        const before = (await client.listRouterEntries(projectId)).entries;
+        const before = (await client.listAgentEntries(projectId, { kind: "router" })).entries;
         assert.equal(
           before.find((entry) => entry.model?.[0]?.role === "assistant")?.model?.[0]?.stopReason,
           stopReason,
@@ -1011,9 +1031,9 @@ test("Router retries failed and aborted turns and regenerates completed turns wi
           mode,
         );
         assert.ok(!retryMessages.some((message) => message.role === "assistant"), mode);
-        const after = (await client.listRouterEntries(projectId)).entries.flatMap(
-          (entry) => entry.model ?? [],
-        );
+        const after = (
+          await client.listAgentEntries(projectId, { kind: "router" })
+        ).entries.flatMap((entry) => entry.model ?? []);
         assert.equal(
           after.filter((message) => message.content === "Retry this turn").length,
           1,
@@ -1201,11 +1221,18 @@ test("Pi storage rejects invalid cursor scan fields and order mismatches with 40
       { after: 1, order: "sideways" },
     ].map((fields) => rawCursor({ ...fields, scope }));
     for (const cursor of invalidCursors) {
-      await assert.rejects(client.listRouterEntries(project.project.id, { cursor }), apiError(400));
+      await assert.rejects(
+        client.listAgentEntries(project.project.id, { kind: "router" }, { cursor }),
+        apiError(400),
+      );
     }
     const descending = rawCursor({ after: 1, order: "descending", scope });
     await assert.rejects(
-      client.listRouterEntries(project.project.id, { cursor: descending, order: "ascending" }),
+      client.listAgentEntries(
+        project.project.id,
+        { kind: "router" },
+        { cursor: descending, order: "ascending" },
+      ),
       apiError(400),
     );
   });

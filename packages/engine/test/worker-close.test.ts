@@ -273,7 +273,7 @@ test("normal Engine close cancels background tasks and tells their Worker and Ro
       );
       workerId = started.workerId;
       await first.client.sendRouterMessage(projectId, { text: "router-start-engine-svc" });
-      const owner = { kind: "ticket" as const, ticketId, workerId };
+      const owner = { kind: "worker" as const, ticketId, workerId };
       await waitFor(async () => {
         const w = await first.client.getWorkerResult(projectId, ticket.id, workerId);
         const wt = (await first.client.listTasks(projectId, owner, { status: "active" })).tasks;
@@ -323,7 +323,7 @@ test("normal Engine close cancels background tasks and tells their Worker and Ro
     try {
       await second.foreground.recovery;
       if (!projectId || !ticketId || !workerId) throw new Error("project ids not initialized");
-      const owner = { kind: "ticket" as const, ticketId, workerId };
+      const owner = { kind: "worker" as const, ticketId, workerId };
       const workerTasks = await second.client.listTasks(projectId, owner, { status: "all" });
       const routerTasks = await second.client.listTasks(
         projectId,
@@ -346,7 +346,11 @@ test("normal Engine close cancels background tasks and tells their Worker and Ro
         () => notified.router === 1 && notified.worker === 1,
         "Router and Worker each hear about their cancelled task",
       );
-      const { entries } = await second.client.listWorkerEntries(projectId, ticketId, workerId);
+      const { entries } = await second.client.listAgentEntries(projectId, {
+        kind: "worker",
+        ticketId,
+        workerId,
+      });
       const notices = entries.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND);
       assert.equal(notices.length, 1);
       assert.match(JSON.stringify(notices[0]), /"cancelReason":"shutdown"/);

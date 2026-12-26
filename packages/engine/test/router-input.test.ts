@@ -55,7 +55,11 @@ test("Router admits slow inputs in order, independently per project, and replays
     }
     await Promise.all([first, second]);
     await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-    const { entries } = await projects.listEntries(id, { order: "ascending", limit: 50 });
+    const { entries } = await projects.listEntries(
+      id,
+      { kind: "router" },
+      { order: "ascending", limit: 50 },
+    );
     assert.deepEqual(
       entries
         .filter((e) => e.kind === "pi.user")
@@ -186,7 +190,7 @@ test("an edited message replaces the sent one, keeping its attachments and dropp
       };
       await client.sendRouterMessage(project.id, { ...original, requestId: "sent" });
       await root.waitForIdle(BACKGROUND_CONTEXT);
-      const sent = (await client.listRouterEntries(project.id)).entries.find(
+      const sent = (await client.listAgentEntries(project.id, { kind: "router" })).entries.find(
         (entry) => entry.kind === "pi.user",
       );
       assert.ok(sent);

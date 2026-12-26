@@ -53,9 +53,13 @@ test("manual handoff moves a live foreground Shell call to the same background t
 
         const owner = { kind: "router" } as const;
         let attached: BackgroundTaskId | undefined;
-        for await (const event of client.streamRouter(projectId, {
-          signal: AbortSignal.timeout(10_000),
-        })) {
+        for await (const event of client.streamAgent(
+          projectId,
+          { kind: "router" },
+          {
+            signal: AbortSignal.timeout(10_000),
+          },
+        )) {
           if (event.type !== "snapshot" && event.type !== "patch") continue;
           const slot = liveStateOf(event.view)?.tools?.find((tool) => tool.name === "bash");
           const details = slot?.details as ShellToolDetails | undefined;
@@ -94,10 +98,14 @@ test("manual handoff moves a live foreground Shell call to the same background t
         assert.equal(finishedText.match(/line-0/g)?.length, 1);
 
         await waitFor(async () => {
-          const listed = await client.listRouterEntries(projectId, {
-            order: "ascending",
-            limit: 100,
-          });
+          const listed = await client.listAgentEntries(
+            projectId,
+            { kind: "router" },
+            {
+              order: "ascending",
+              limit: 100,
+            },
+          );
           const result = listed.entries
             .flatMap((entry) => entry.model ?? [])
             .find((message) => message.role === "toolResult" && message.toolName === "bash");

@@ -39,7 +39,11 @@ test("successful Code Mode writes reach both the Worker report and the handoff",
   await waitFor(() => isProjectQuiet(project), "Worker report");
   assert.deepEqual((await project.tickets.result(id, workerId)).editedPaths, ["layout.md"]);
   assert.equal(await compactTicketWorker(project, workerId), true);
-  const { items } = await project.tickets.entries(id, workerId, { order: "ascending" }, 50);
+  const { items } = await project.agents.entries(
+    { kind: "worker", ticketId: id, workerId },
+    { order: "ascending" },
+    50,
+  );
   const checkpoint = items.find((entry) => CompactionEntry.is(entry));
   assert.match(
     checkpoint?.model?.map(messageText).join("") ?? "",
@@ -95,7 +99,11 @@ test("Worker report keeps every real edited path independent of the bounded hand
   assert.deepEqual(report.editedPaths, expected);
 
   assert.equal(await compactTicketWorker(project, workerId), true);
-  const { items } = await project.tickets.entries(id, workerId, { order: "ascending" }, 50);
+  const { items } = await project.agents.entries(
+    { kind: "worker", ticketId: id, workerId },
+    { order: "ascending" },
+    50,
+  );
   const checkpoint = items.find((entry) => CompactionEntry.is(entry));
   const handoff = checkpoint?.model?.map(messageText).join("") ?? "";
   const start = handoff.indexOf("<read-files>");

@@ -398,7 +398,7 @@ export const Router = memo(function Router({
   const reminders = questionReminders(questions, visibleQuestions);
   const count = reminders.length;
   const readEntries = useCallback(
-    (options: ListEntriesOptions) => api.listRouterEntries(projectId, options),
+    (options: ListEntriesOptions) => api.listAgentEntries(projectId, { kind: "router" }, options),
     [projectId],
   );
   const startFromWelcome = useCallback(

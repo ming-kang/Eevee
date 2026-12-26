@@ -1,5 +1,5 @@
-import type { BackgroundTaskId, BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
-import type { TaskOwner, TaskStreamEvent } from "@eevee/protocol/client";
+import type { AgentRef, BackgroundTaskId, BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
+import type { TaskStreamEvent } from "@eevee/protocol/client";
 import { ArrowUpRight, ChevronRight, Square, Terminal } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, useAction, useStream } from "./api.ts";
@@ -27,7 +27,7 @@ import {
 
 type TaskStream = {
   projectId: ProjectId;
-  owner: TaskOwner;
+  owner: AgentRef;
   taskId: BackgroundTaskId;
   onStatus: (task: BackgroundTaskRecord) => void;
   enabled: boolean;
@@ -142,7 +142,7 @@ function TaskLastLine(stream: TaskStream) {
 
 type RunTasksProps = {
   readonly projectId: ProjectId;
-  readonly owner: TaskOwner;
+  readonly owner: AgentRef;
   readonly focusTask?: { readonly taskId: BackgroundTaskId };
   readonly enabled?: boolean;
   readonly taskList: TaskList;

@@ -12,16 +12,16 @@ import {
   readOutputFileSlice,
   TASK_READ_MAX_BYTES,
 } from "@eevee/agent";
-import { BackgroundTaskId, TicketId, WorkerId } from "@eevee/protocol";
-import { createEeveeClient, type TaskOwner, type TaskStreamEvent } from "@eevee/protocol/client";
+import { type AgentRef, BackgroundTaskId, TicketId, WorkerId } from "@eevee/protocol";
+import { createEeveeClient, type TaskStreamEvent } from "@eevee/protocol/client";
 import type { Engine } from "../src/engine.ts";
 import { startEngineHttpServer } from "../src/http.ts";
 import { TEST_PROJECT_ID, waitFor, withTempDir } from "./helpers.ts";
 
 const TASK_ID = BackgroundTaskId.from(1);
 
-const TICKET_OWNER: TaskOwner = {
-  kind: "ticket",
+const WORKER_OWNER: AgentRef = {
+  kind: "worker",
   ticketId: TicketId.from(1),
   workerId: WorkerId.from(1),
 };
@@ -128,7 +128,7 @@ test("the task stream forwards end reason='failed' and message to the client", a
         handle: {
           backgroundTasks: {
             subscribeStream: (
-              _owner: TaskOwner,
+              _owner: AgentRef,
               _taskId: BackgroundTaskId,
               opts?: OutputReadOptions,
             ) => subscribeStream(opts),
@@ -146,7 +146,7 @@ test("the task stream forwards end reason='failed' and message to the client", a
       const client = createEeveeClient({ baseUrl: server.url });
       const events: TaskStreamEvent[] = [];
       const loop = (async () => {
-        for await (const evt of client.streamTask(TEST_PROJECT_ID, TICKET_OWNER, TASK_ID)) {
+        for await (const evt of client.streamTask(TEST_PROJECT_ID, WORKER_OWNER, TASK_ID)) {
           events.push(evt);
           if (evt.type === "snapshot") {
             await rm(logPath, { force: true });

@@ -11,11 +11,11 @@ import { LiveDoc, ROOT_CONVERSATION_ID, type TaskId } from "@earendil-works/pi-d
 import { getConversationTask } from "@eevee/agent";
 import { BackgroundTaskId, TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
 import { ROUTER_MESSAGE_PREFIX } from "../src/agent-input.ts";
-import { pendingQuestionOf } from "../src/agent-state.ts";
+import { agentRunFactsOf, pendingQuestionOf } from "../src/agent-state.ts";
 import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
-import { workerActivityFromState } from "../src/views.ts";
+import { workerActivity } from "../src/views.ts";
 import {
   conversationEntries,
   fauxResponses,
@@ -158,7 +158,7 @@ test("a harness that closes without aborting tasks reports them interrupted on r
   t.after(() => f.close());
   const a = await startTicket(f.project, { title: "Service", prompt: "start-service" });
   const conversationId = workerConversationId(a.workerId);
-  const owner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
+  const owner = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
   await waitFor(async () => {
     const [task] = await f.project.backgroundTasks.list(owner, { status: "active" });
     if (task?.status !== "running" || !(await isProjectQuiet(f.project))) return false;
@@ -182,7 +182,11 @@ test("a harness that closes without aborting tasks reports them interrupted on r
       return record?.status === "interrupted";
     }, "task reported as interrupted");
     await waitFor(() => isProjectQuiet(reopened), "Worker handled the interruption");
-    const { items } = await reopened.tickets.entries(a.id, a.workerId, { order: "ascending" }, 100);
+    const { items } = await reopened.agents.entries(
+      { kind: "worker", ticketId: a.id, workerId: a.workerId },
+      { order: "ascending" },
+      100,
+    );
     assert.equal(items.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND).length, 1);
   } finally {
     await reopened.close();
@@ -214,7 +218,11 @@ test("a second message to a Worker waiting on ask_router still reads as a Router
     routerSendTicket(p, a.id, target, "Also add an index."),
   ]);
   await waitFor(() => isProjectQuiet(p), "Worker finished with both messages");
-  const { items } = await p.tickets.entries(a.id, a.workerId, { order: "ascending" }, 100);
+  const { items } = await p.agents.entries(
+    { kind: "worker", ticketId: a.id, workerId: a.workerId },
+    { order: "ascending" },
+    100,
+  );
   const texts = (entry: (typeof items)[number]) => (entry.model ?? []).map(messageText).join("\n");
   const answer = items.find((entry) => texts(entry).includes("Use Postgres."));
   assert.equal(answer?.model?.[0]?.role, "toolResult");
@@ -224,12 +232,15 @@ test("a second message to a Worker waiting on ask_router still reads as a Router
   assert.equal(texts(second), `${ROUTER_MESSAGE_PREFIX}Also add an index.`);
 });
 
-test("workerActivityFromState only reports waiting when ask_router is actually parked", () => {
+test("Worker activity only reports waiting when ask_router is actually parked", () => {
   const runningLive = {
     run: { taskId: 1, inputs: [], turns: 2 },
     tools: [{ callId: "other", name: "bash", status: "running", taskId: 50 }],
   } as never;
-  assert.equal(workerActivityFromState({ closedAt: undefined }, runningLive, false), "running");
+  assert.equal(
+    workerActivity({ closedAt: undefined }, agentRunFactsOf(runningLive), false),
+    "running",
+  );
 
   const parkedLive = {
     run: { taskId: 1, inputs: [], turns: 1 },
@@ -243,7 +254,10 @@ test("workerActivityFromState only reports waiting when ask_router is actually p
       },
     ],
   } as never;
-  assert.equal(workerActivityFromState({ closedAt: undefined }, parkedLive, false), "waiting");
+  assert.equal(
+    workerActivity({ closedAt: undefined }, agentRunFactsOf(parkedLive), false),
+    "waiting",
+  );
   assert.deepEqual(pendingQuestionOf(parkedLive), { taskId: 77, text: "Which database?" });
 });
 

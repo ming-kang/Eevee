@@ -57,7 +57,7 @@ test("normal close with running and queued tasks changes nothing and returns tas
   try {
     const p = f.project;
     const a = await startTicket(p, { title: "TwoTasks", prompt: "Start two tasks." });
-    const owner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
+    const owner = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
     await waitFor(async () => {
       const active = await p.backgroundTasks.list(owner, { status: "active" });
       return (
@@ -152,7 +152,7 @@ test("stopTasks:true stops running and idle Workers' tasks without completion no
   try {
     const p = f.project;
     const a = await startTicket(p, { title: "A", prompt: "Idle task prompt." });
-    const ownerA = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
+    const ownerA = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
     await waitFor(
       async () => (await p.tickets.result(a.id, a.workerId)).text === "Idle worker ready.",
       "A replied with active task",
@@ -165,12 +165,16 @@ test("stopTasks:true stops running and idle Workers' tasks without completion no
       "Busy task prompt.",
     );
     const bWorkerId = bSent.workerId;
-    const ownerB = { kind: "ticket" as const, ticketId: a.id, workerId: bWorkerId };
+    const ownerB = { kind: "worker" as const, ticketId: a.id, workerId: bWorkerId };
     await waitFor(
       async () =>
-        (await p.tickets.entries(a.id, bWorkerId, { order: "ascending" }, 50)).items.some((entry) =>
-          JSON.stringify(entry).includes("8000"),
-        ),
+        (
+          await p.agents.entries(
+            { kind: "worker", ticketId: a.id, workerId: bWorkerId },
+            { order: "ascending" },
+            50,
+          )
+        ).items.some((entry) => JSON.stringify(entry).includes("8000")),
       "B busy in foreground command after starting task",
     );
 
@@ -198,7 +202,11 @@ test("stopTasks:true stops running and idle Workers' tasks without completion no
       const runState = await p.harness.snapshot(WorkerRunDoc, convId, BACKGROUND_CONTEXT);
       assert.equal(runState?.stopping, undefined);
       assert.equal((await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT))?.run, undefined);
-      const { items } = await p.tickets.entries(a.id, wid, { order: "ascending" }, 100);
+      const { items } = await p.agents.entries(
+        { kind: "worker", ticketId: a.id, workerId: wid },
+        { order: "ascending" },
+        100,
+      );
       assert.equal(
         items.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND).length,
         0,
@@ -377,6 +385,6 @@ test("user closeWorker with stopTasks stops only that Workers tasks and strict c
   await waitFor(async () => {
     const queue = await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT);
     return queue?.items.length === 0;
-  }, "WorkerWakeQueue cleared");
+  }, "no scheduled inputs after Worker close");
   assert.equal(await p.tickets.delete(a.id), a.id);
 });

@@ -1,5 +1,4 @@
-import type { BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
-import type { TaskOwner } from "@eevee/protocol/client";
+import type { AgentRef, BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import { useProjectState } from "./project-events.tsx";
@@ -12,7 +11,7 @@ export function useTaskList({
   providedTasks,
 }: {
   projectId: ProjectId;
-  owner: TaskOwner;
+  owner: AgentRef;
   enabled?: boolean;
   providedTasks?: readonly BackgroundTaskRecord[];
 }) {

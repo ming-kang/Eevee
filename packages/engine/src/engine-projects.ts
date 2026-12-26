@@ -10,6 +10,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { canonicalJson, discoverPromptTemplates, expandPromptTemplate } from "@eevee/agent";
 import {
+  type AgentRef,
   annotationBlock,
   type CompactConversationRequest,
   type CompactConversationResponse,
@@ -32,9 +33,7 @@ import {
   type ResolveProjectFileResponse,
   type SendMessageRequest,
   splitAnnotations,
-  type TicketId,
   type UpdateProjectRequest,
-  type WorkerId,
 } from "@eevee/protocol";
 import { ProjectBlobStore } from "./conversation-blobs.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
@@ -313,15 +312,13 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
 
     listEntries: async (
       projectId: ProjectId,
+      ref: AgentRef,
       params: EntriesQuery,
-      worker?: { readonly ticketId: TicketId; readonly workerId: WorkerId },
     ): Promise<ListEntriesResponse> => {
-      const scope = JSON.stringify([projectId, worker?.workerId ?? "router"]);
+      const scope = JSON.stringify([projectId, ref.kind === "router" ? ref.kind : ref.workerId]);
       const { query, limit, cursor } = prepareEntriesQuery(params, scope);
-      return pool.withProject(projectId, async ({ router, tickets }) => {
-        const page = worker
-          ? await tickets.entries(worker.ticketId, worker.workerId, query, limit, cursor)
-          : await router.entries(query, limit, cursor);
+      return pool.withProject(projectId, async ({ agents }) => {
+        const page = await agents.entries(ref, query, limit, cursor);
         return conversationBlobs(projectId).project(toEntriesPage(page, scope));
       });
     },

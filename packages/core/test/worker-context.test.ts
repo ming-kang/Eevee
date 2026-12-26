@@ -15,10 +15,8 @@ import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import type { TicketId } from "@eevee/protocol";
 import { formatTicketBrief } from "../src/agent-input.ts";
 import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
-import {
-  resolveRouterCompactionSettings,
-  resolveWorkerCompactionSettings,
-} from "../src/role-config.ts";
+import { resolveProjectLimits } from "../src/project-config.ts";
+import { roleCompaction } from "../src/role-config.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   compactTicketWorker,
@@ -116,27 +114,30 @@ test("Router compaction keeps 2% of usable context up to 8K; background work can
   const models = createModels();
   const faux = fauxProvider({ models: [{ id: "wide", contextWindow: 1_000_000 }] });
   models.setProvider(faux.provider);
-  const base = { models, model: { provider: faux.provider.id, modelId: "wide" } };
-  const router = resolveRouterCompactionSettings({ ...base, routerContextTokens: 10_000 });
-  assert.deepEqual(router, { reserveTokens: 990_000, keepRecentTokens: 200, backgroundTokens: 0 });
+  const model = { provider: faux.provider.id, modelId: "wide" };
+  const target = (tokens: number) => ({
+    models,
+    config: {
+      title: "Budget",
+      workspaces: ["/ws"] as const,
+      limits: resolveProjectLimits({ routerContextTokens: tokens, workerContextTokens: tokens }),
+    },
+  });
+  assert.deepEqual(roleCompaction("router", target(10_000), model), {
+    reserveTokens: 990_000,
+    keepRecentTokens: 200,
+    backgroundTokens: 0,
+  });
+  assert.equal(roleCompaction("router", target(800_000), model)?.keepRecentTokens, 8_000);
+  assert.equal(roleCompaction("worker", target(400_000), model)?.backgroundTokens, 20_000);
+  assert.equal(roleCompaction("router", target(1), model)?.backgroundTokens, 0);
+  assert.equal(roleCompaction("worker", target(10_000), undefined), null);
   assert.equal(
-    resolveRouterCompactionSettings({ ...base, routerContextTokens: 800_000 })?.keepRecentTokens,
-    8_000,
-  );
-  assert.equal(
-    resolveWorkerCompactionSettings({ ...base, workerContextTokens: 400_000 })?.backgroundTokens,
-    20_000,
-  );
-  assert.equal(
-    resolveRouterCompactionSettings({ ...base, routerContextTokens: 1 })?.backgroundTokens,
-    0,
-  );
-  assert.equal(
-    resolveWorkerCompactionSettings({
-      ...base,
-      workerContextTokens: 10_000,
-      settingsCompaction: { backgroundTokens: 0 },
-    }),
+    roleCompaction(
+      "worker",
+      { ...target(10_000), settingsCompaction: { backgroundTokens: 0 } },
+      model,
+    ),
     undefined,
   );
 });
@@ -208,7 +209,11 @@ for (const variant of ["missing", "present", "oversized"] as const) {
         assert.ok(summary?.includes("- [ ] Verify the CLI"));
       }
       assert.equal(continued.filter((m) => m.includes("<ticket ")).length, 1);
-      const { items } = await project.tickets.entries(t.id, workerId, { order: "ascending" }, 50);
+      const { items } = await project.agents.entries(
+        { kind: "worker", ticketId: t.id, workerId },
+        { order: "ascending" },
+        50,
+      );
       assert.equal(items.filter((e) => e.kind === "eevee.router-message").length, 1);
       assert.equal((await project.tickets.get(t.id)).workers.length, 1);
     } finally {
@@ -328,9 +333,8 @@ for (const native of [false, true]) {
       await routerSendTicket(project, ticketId, target, "Continue now");
       await waitFor(() => isProjectQuiet(project), "continued after lossy summary");
       assert.equal(requests.length, 2);
-      const { items } = await project.tickets.entries(
-        ticketId,
-        worker.id,
+      const { items } = await project.agents.entries(
+        { kind: "worker", ticketId, workerId: worker.id },
         { order: "ascending" },
         50,
       );
@@ -398,11 +402,14 @@ test("finished Workers keep their original budget until compaction", async () =>
     assert.deepEqual(await policy(), expected);
     const models = createModels();
     models.setProvider(faux.provider);
-    const compaction = resolveWorkerCompactionSettings({
-      models,
-      model: { provider: faux.provider.id, modelId: "faux-1" },
-      workerContextTokens: 200_000,
-    });
+    const compaction = roleCompaction(
+      "worker",
+      { models, config: config.current() },
+      {
+        provider: faux.provider.id,
+        modelId: "faux-1",
+      },
+    );
     await worker.configure({ compaction }, BACKGROUND_CONTEXT);
     assert.equal(await compactTicketWorker(project, t.workerId), true);
     assert.deepEqual(await policy(), {

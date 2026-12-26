@@ -37,7 +37,9 @@ test("project task routes accept and validate the Ticket scope", async () => {
     ])
       assert.equal((await fetch(path)).status, 400, path);
     for (const error of [
-      client.streamWorker(projectId, ticketId, "w-01" as WorkerId).next(),
+      client
+        .streamAgent(projectId, { kind: "worker", ticketId, workerId: "w-01" as WorkerId })
+        .next(),
       client.streamTask(projectId, { kind: "router" }, "w-1" as BackgroundTaskId).next(),
     ])
       await assert.rejects(error, apiError(400, "invalid_request"));

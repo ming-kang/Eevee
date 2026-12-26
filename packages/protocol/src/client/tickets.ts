@@ -1,5 +1,4 @@
 import type { ProjectId, TicketId, WorkerId } from "../ids.ts";
-import type { ListEntriesResponse } from "../schemas/conversation.ts";
 import { SearchTicketsResponseSchema } from "../schemas/events.ts";
 import type { SearchTicketsQuery } from "../schemas/queries.ts";
 import {
@@ -10,13 +9,7 @@ import {
   WorkerResultSchema,
   WorkerTicketResponseSchema,
 } from "../schemas/ticket.ts";
-import {
-  type ConversationStreamEvent,
-  type ListEntriesOptions,
-  listConversationEntries,
-  type StreamConversationOptions,
-  streamConversationView,
-} from "./conversation-stream.ts";
+import { agentPath } from "./agent.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
 export function createTicketsClient(transport: HttpTransport) {
@@ -24,7 +17,7 @@ export function createTicketsClient(transport: HttpTransport) {
   const path = (projectId: ProjectId, ticketId: TicketId) =>
     `${base(projectId)}/${encodeURIComponent(ticketId)}`;
   const workerPath = (projectId: ProjectId, ticketId: TicketId, workerId: WorkerId) =>
-    `${path(projectId, ticketId)}/workers/${encodeURIComponent(workerId)}`;
+    agentPath(projectId, { kind: "worker", ticketId, workerId });
   return {
     searchTickets: (projectId: ProjectId, query: SearchTicketsQuery, signal?: AbortSignal) =>
       transport.get(
@@ -78,28 +71,6 @@ export function createTicketsClient(transport: HttpTransport) {
         `${workerPath(projectId, ticketId, workerId)}/result`,
         WorkerResultSchema,
         signal,
-      ),
-    listWorkerEntries: (
-      projectId: ProjectId,
-      ticketId: TicketId,
-      workerId: WorkerId,
-      opts?: ListEntriesOptions,
-    ): Promise<ListEntriesResponse> =>
-      listConversationEntries(
-        transport,
-        `${workerPath(projectId, ticketId, workerId)}/entries`,
-        opts,
-      ),
-    streamWorker: (
-      projectId: ProjectId,
-      ticketId: TicketId,
-      workerId: WorkerId,
-      opts?: StreamConversationOptions,
-    ): AsyncGenerator<ConversationStreamEvent> =>
-      streamConversationView(
-        transport,
-        `${workerPath(projectId, ticketId, workerId)}/stream`,
-        opts,
       ),
   };
 }

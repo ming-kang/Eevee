@@ -9,7 +9,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { str } from "@earendil-works/pi-schema";
 import { type RouterMessageData, ticketTitle, WorkerId } from "@eevee/protocol";
-import { pendingQuestionOf, runFailureOf } from "./agent-state.ts";
+import { agentRunFactsOf } from "./agent-state.ts";
 import {
   type AgentInput,
   AgentScheduleDoc,
@@ -87,15 +87,15 @@ export async function admitInput(
   if (conversation.id !== id) throw new Error("Agent input belongs to another conversation");
   if (permission === "defer") return "deferred";
 
-  const live = await tx.doc(LiveDoc, id);
-  if (input.kind === "task" && runFailureOf(live)) {
+  const { running, question, failure } = agentRunFactsOf(await tx.doc(LiveDoc, id));
+  if (input.kind === "task" && failure) {
     await tx.appendEntry(id, {
       ...input.entry,
       model: [{ role: "user", content: input.content, timestamp: Date.now() }],
     });
     return "recorded";
   }
-  if (owner && input.kind === "answer" && pendingQuestionOf(live)?.taskId === input.taskId) {
+  if (owner && input.kind === "answer" && question?.taskId === input.taskId) {
     if (permission !== "start") return "deferred";
     if ((await tx.signal(input.taskId, WorkerReply, "answer", input.content)) === "delivered") {
       touchTicket(owner.ticket);
@@ -103,7 +103,7 @@ export async function admitInput(
     }
   }
   const draft = inputDraft(input, owner?.ticket);
-  if (!owner || live.run) {
+  if (!owner || running) {
     await conversation.admit(tx, draft);
     return "admitted";
   }

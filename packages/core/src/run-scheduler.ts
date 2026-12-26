@@ -9,7 +9,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { WorkerId } from "@eevee/protocol";
 import { admitInput } from "./agent-input.ts";
-import { isWaitingOnQuestion, pendingQuestionOf } from "./agent-state.ts";
+import { agentRunFactsOf, pendingQuestionOf } from "./agent-state.ts";
 import { type AgentInput, AgentScheduleDoc } from "./docs.ts";
 import { logOperation } from "./operational-log.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
@@ -34,7 +34,11 @@ export class RunScheduler extends DocumentPass {
       )
         return false;
       const live = change.value as LiveState;
-      return !live.run || (live.run.turns === 0 && !live.generation) || isWaitingOnQuestion(live);
+      return (
+        !live.run ||
+        (live.run.turns === 0 && !live.generation) ||
+        pendingQuestionOf(live) !== undefined
+      );
     });
     this.#storage = storage;
     this.#maxActiveWorkers =
@@ -50,11 +54,9 @@ export class RunScheduler extends DocumentPass {
       if (this.pass.closed) return;
       const id = Number(key) as ConversationId;
       const live = await this.harness.snapshot(LiveDoc, id, this.context);
-      if (live?.run) {
-        occupied.add(id);
-        const question = pendingQuestionOf(live);
-        if (question) questions.set(question.taskId, id);
-      }
+      const { running, question } = agentRunFactsOf(live);
+      if (running) occupied.add(id);
+      if (question) questions.set(question.taskId, id);
       await settleWorker(this.harness, this.#storage, id, from, live, this.context);
     }
     if (!schedule.items.length) return;

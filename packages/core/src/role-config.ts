@@ -9,10 +9,10 @@ import {
   type Harness,
 } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
-import { effectiveContextTokens } from "@eevee/protocol";
+import { type AgentRole, effectiveContextTokens } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
 import type { ProjectConfig } from "./project-config.ts";
-import { type RoleSelection, roleTools } from "./roles.ts";
+import { buildRoleAgent, type RoleAgentOptions, type RoleSelection, roleTools } from "./roles.ts";
 import { listStoredTickets } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
@@ -30,32 +30,16 @@ function modelToolsChange(
   return undefined;
 }
 
-type RoleSettings = Pick<
-  AgentChange,
-  "cwd" | "model" | "thinkingLevel" | "compaction" | "instructions"
->;
-
 async function configureConversation(
   harness: Harness,
   conversation: Conversation,
   context: Context,
   desired: ReturnType<typeof roleTools>,
-  settings: RoleSettings,
+  settings: RoleAgentOptions,
 ): Promise<void> {
   const state = await harness.snapshot(AgentDoc, conversation.id, context);
-  await conversation.configure(
-    {
-      extensions: desired.extensions,
-      tools: desired.tools,
-      modelTools: modelToolsChange(desired, state),
-      cwd: settings.cwd,
-      model: settings.model,
-      thinkingLevel: settings.thinkingLevel,
-      compaction: settings.compaction,
-      instructions: settings.instructions,
-    },
-    context,
-  );
+  const agent = buildRoleAgent(desired, settings);
+  await conversation.configure({ ...agent, modelTools: modelToolsChange(desired, state) }, context);
 }
 
 type RoleConfig = {
@@ -64,16 +48,22 @@ type RoleConfig = {
   readonly settingsCompaction?: CompactionSettings;
 };
 
-export function workerCompaction(
+export function roleCompaction(
+  role: AgentRole,
   { config, models, settingsCompaction }: RoleConfig,
   model: ModelChoice | undefined,
-) {
-  return resolveWorkerCompactionSettings({
-    models,
-    model,
-    workerContextTokens: config.limits.workerContextTokens,
-    settingsCompaction,
-  });
+): CompactionSettings | null | undefined {
+  if (settingsCompaction !== undefined) return undefined;
+  const window = model && models.getModel(model.provider, model.modelId)?.contextWindow;
+  if (window === undefined || window <= 1) return null;
+  const limit =
+    role === "router" ? config.limits.routerContextTokens : config.limits.workerContextTokens;
+  const usable = effectiveContextTokens(window, limit);
+  return {
+    reserveTokens: window - usable,
+    keepRecentTokens: role === "router" ? Math.min(8_000, Math.floor(usable / 50)) : 0,
+    backgroundTokens: role === "worker" ? Math.floor(usable * 0.05) : 0,
+  };
 }
 
 export async function reconcileRoles(
@@ -82,32 +72,22 @@ export async function reconcileRoles(
   context: Context,
   root?: Conversation,
 ): Promise<Conversation> {
-  const { config, models, settingsCompaction } = target;
+  const { config } = target;
   const model = config.modelSlots?.router;
   const router = roleTools("router", target);
-  const settings: RoleSettings = {
+  const settings: RoleAgentOptions = {
     cwd: config.workspaces[0],
     ...(config.modelSlots !== undefined && {
-      model: model ? { provider: model.provider, modelId: model.modelId } : null,
+      model: model ?? null,
       thinkingLevel: model?.thinkingLevel ?? null,
     }),
-    compaction: resolveRouterCompactionSettings({
-      models,
-      model,
-      routerContextTokens: config.limits.routerContextTokens,
-      settingsCompaction,
-    }),
+    compaction: roleCompaction("router", target, model),
     instructions: null,
   };
   const conversation =
     root ??
     (await harness.root(context, {
-      agent: {
-        ...settings,
-        extensions: router.extensions,
-        tools: router.tools,
-        modelTools: router.modelTools,
-      },
+      agent: buildRoleAgent(router, settings),
     }));
   await configureConversation(harness, conversation, context, router, settings);
   const workers = (await listStoredTickets(harness, context)).flatMap((ticket) =>
@@ -120,47 +100,9 @@ export async function reconcileRoles(
       const handle = await harness.conversation(id, context);
       if (!handle) throw new ProjectError("internal_error", `Missing active Worker ${id}.`);
       await configureConversation(harness, handle, context, tools, {
-        compaction: workerCompaction(target, worker.model),
+        compaction: roleCompaction("worker", target, worker.model),
       });
     }
   }
   return conversation;
-}
-
-export function resolveRouterCompactionSettings(options: {
-  readonly models: Models;
-  readonly model: ModelChoice | undefined;
-  readonly routerContextTokens: number;
-  readonly settingsCompaction?: CompactionSettings;
-}): CompactionSettings | null | undefined {
-  if (options.settingsCompaction !== undefined) return undefined;
-  const ref = options.model;
-  const window = ref && options.models.getModel(ref.provider, ref.modelId)?.contextWindow;
-  if (window === undefined || window <= 1) return null;
-  const usable = effectiveContextTokens(window, options.routerContextTokens);
-  return {
-    reserveTokens: window - usable,
-    keepRecentTokens: Math.min(8_000, Math.floor(usable / 50)),
-    backgroundTokens: 0,
-  };
-}
-
-export function resolveWorkerCompactionSettings(options: {
-  readonly models: Models;
-  readonly model: ModelChoice | undefined;
-  readonly workerContextTokens: number;
-  readonly settingsCompaction?: CompactionSettings;
-}): CompactionSettings | null | undefined {
-  if (options.settingsCompaction !== undefined) return undefined;
-  const contextWindow =
-    options.model === undefined
-      ? undefined
-      : options.models.getModel(options.model.provider, options.model.modelId)?.contextWindow;
-  if (contextWindow === undefined || contextWindow <= 1) return null;
-  const usable = effectiveContextTokens(contextWindow, options.workerContextTokens);
-  return {
-    reserveTokens: contextWindow - usable,
-    keepRecentTokens: 0,
-    backgroundTokens: Math.floor(usable * 0.05),
-  };
 }

@@ -4,13 +4,11 @@ import {
   LiveDoc,
   ROOT_CONVERSATION_ID,
   section,
-  wrapSection,
 } from "@earendil-works/pi-durable";
 import { lit, obj, str } from "@earendil-works/pi-schema";
 import { WorkerId } from "@eevee/protocol";
 import { WorkerReply } from "../agent-input.ts";
 import { pendingQuestionOf } from "../agent-state.ts";
-import { dateSection } from "../date-anchor.ts";
 import { ProjectError } from "../errors.ts";
 import { workerHistoryTool } from "../history/worker.ts";
 import { admitNotice } from "../notice.ts";
@@ -18,11 +16,11 @@ import type { ProjectConfig } from "../project-config.ts";
 import {
   composeRoleInstructions,
   DEFAULT_WORKER_INSTRUCTIONS,
+  rolePromptParts,
   WORKER_EXTENSION,
   WORKER_PREAMBLE,
 } from "../roles.ts";
 import { touchTicket, workerInTx } from "../ticket-store.ts";
-import { wrapUniversalRead } from "./router-read.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
 export function createWorkerExtension(deps: { readonly config: () => ProjectConfig }) {
@@ -88,22 +86,14 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
   return defineExtension({
     name: WORKER_EXTENSION,
     tools: [workerHistoryTool, askRouterTool],
-    sections: [
-      dateSection(),
-      section("project", () => {
-        const { title, workspaces } = deps.config();
-        return [`Project: ${title}`, "Workspaces:", ...workspaces.map((dir) => `- ${dir}`)].join(
-          "\n",
-        );
-      }),
-      section("worker-role", () =>
-        composeRoleInstructions(DEFAULT_WORKER_INSTRUCTIONS, deps.config().workerInstructions),
-      ),
-      section("shared-instructions", () => deps.config().sharedInstructions?.trim() || undefined),
-    ],
-    wraps: [
-      wrapUniversalRead(() => deps.config().genui !== false),
-      wrapSection("preamble", (base) => ({ ...base, render: () => WORKER_PREAMBLE })),
-    ],
+    ...rolePromptParts({
+      config: deps.config,
+      preamble: WORKER_PREAMBLE,
+      roleSections: [
+        section("worker-role", () =>
+          composeRoleInstructions(DEFAULT_WORKER_INSTRUCTIONS, deps.config().workerInstructions),
+        ),
+      ],
+    }),
   });
 }

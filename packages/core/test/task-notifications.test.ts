@@ -78,7 +78,11 @@ test("task results for a busy Worker enter native steer inbox directly and batch
   );
   assert.equal(workerCalls, 2, "two results consumed in one model call rather than one call each");
 
-  const { items } = await p.tickets.entries(a.id, a.workerId, { order: "ascending" }, 200);
+  const { items } = await p.agents.entries(
+    { kind: "worker", ticketId: a.id, workerId: a.workerId },
+    { order: "ascending" },
+    200,
+  );
   const notices = items.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND);
   assert.equal(notices.length, 2, "each result keeps its own notification entry");
 
@@ -155,7 +159,11 @@ test("task results never bypass a Worker parked on ask_router and batch after th
   );
   assert.equal(resumedWithAnswerAndTasks, true);
   assert.equal(workerCalls, 2, "answer and batched task results consumed in one resumed turn");
-  const { items } = await p.tickets.entries(a.id, a.workerId, { order: "ascending" }, 200);
+  const { items } = await p.agents.entries(
+    { kind: "worker", ticketId: a.id, workerId: a.workerId },
+    { order: "ascending" },
+    200,
+  );
   assert.equal(items.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND).length, 2);
 });
 

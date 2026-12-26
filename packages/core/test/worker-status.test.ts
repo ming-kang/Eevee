@@ -208,7 +208,11 @@ test("queued Worker activity is running when steered, runs, then settles to idle
   gate.resolve();
   await waitFor(() => isProjectQuiet(project), "Worker reply");
   const workerEntries = (
-    await project.tickets.entries(ticket.id, receipt.workerId, { order: "ascending" }, 100)
+    await project.agents.entries(
+      { kind: "worker", ticketId: ticket.id, workerId: receipt.workerId },
+      { order: "ascending" },
+      100,
+    )
   ).items;
   assert.ok(
     workerEntries.some((e) =>

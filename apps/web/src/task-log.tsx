@@ -1,5 +1,10 @@
-import { API_PREFIX, type BackgroundTaskRecord, type ProjectId } from "@eevee/protocol";
-import { type TaskOwner, type TaskStreamEvent, taskLogPath } from "@eevee/protocol/client";
+import {
+  type AgentRef,
+  API_PREFIX,
+  type BackgroundTaskRecord,
+  type ProjectId,
+} from "@eevee/protocol";
+import { type TaskStreamEvent, taskLogPath } from "@eevee/protocol/client";
 import { Download, RefreshCw } from "lucide-react";
 import { Fragment, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { api, useStream } from "./api.ts";
@@ -38,7 +43,7 @@ function LiveTaskLogTail({
   taskId,
 }: {
   projectId: ProjectId;
-  owner: TaskOwner;
+  owner: AgentRef;
   taskId: BackgroundTaskRecord["id"];
 }) {
   const { t } = useI18n();
@@ -103,7 +108,7 @@ export function TaskLog({
   close,
 }: {
   projectId: ProjectId;
-  owner: TaskOwner;
+  owner: AgentRef;
   task: BackgroundTaskRecord;
   close: () => void;
 }) {

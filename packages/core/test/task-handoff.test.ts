@@ -45,7 +45,7 @@ test("short synchronous bash stays attached and never enters async listings or c
   t.after(() => f.close());
   const p = f.project;
   const a = await startTicket(p, { title: "SyncOnly", prompt: "Run short sync." });
-  const owner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
+  const owner = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
   await waitFor(
     async () =>
       (await p.tickets.result(a.id, a.workerId)).text === "Sync done." && (await isProjectQuiet(p)),
@@ -53,7 +53,11 @@ test("short synchronous bash stays attached and never enters async listings or c
     15_000,
   );
 
-  const { items } = await p.tickets.entries(a.id, a.workerId, { order: "ascending" }, 100);
+  const { items } = await p.agents.entries(
+    { kind: "worker", ticketId: a.id, workerId: a.workerId },
+    { order: "ascending" },
+    100,
+  );
   const bashResult = items
     .flatMap((entry) => entry.model ?? [])
     .find((message) => message.role === "toolResult" && message.toolName === "bash");
@@ -110,7 +114,7 @@ test("attached long command is invisible until handoff then visible with same id
   const p = f.project;
   const a = await startTicket(p, { title: "Attached", prompt: "Start attached service." });
   const convId = workerConversationId(a.workerId);
-  const owner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
+  const owner = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
 
   await waitFor(async () => {
     const live = await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT);
@@ -201,7 +205,11 @@ test("attached long command is invisible until handoff then visible with same id
   assert.equal((await p.tickets.get(a.id)).activeTasks, 0);
 
   await assert.rejects(p.backgroundTasks.handoff(owner, taskId), { code: "task_not_running" });
-  const { items } = await p.tickets.entries(a.id, a.workerId, { order: "ascending" }, 200);
+  const { items } = await p.agents.entries(
+    { kind: "worker", ticketId: a.id, workerId: a.workerId },
+    { order: "ascending" },
+    200,
+  );
   const killNotices = items.filter(
     (entry) =>
       entry.kind === TASK_NOTIFICATION_ENTRY_KIND &&
@@ -230,7 +238,7 @@ test("long synchronous command hands off after backgroundAfterMs and reports com
   t.after(() => f.close());
   const p = f.project;
   const a = await startTicket(p, { title: "Timed", prompt: "Run timed command." });
-  const owner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
+  const owner = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
 
   await waitFor(
     async () => (await p.backgroundTasks.list(owner, { status: "active" })).length === 1,

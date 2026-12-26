@@ -1,4 +1,5 @@
 import {
+  type AgentRef,
   agentStateOf,
   asConversationView,
   type BackgroundTaskId,
@@ -13,7 +14,7 @@ import {
   type RouterQuestion,
   type TicketId,
 } from "@eevee/protocol";
-import type { ConversationStreamEvent, TaskOwner } from "@eevee/protocol/client";
+import type { ConversationStreamEvent } from "@eevee/protocol/client";
 import { ArrowDown, ChevronsUpDown, ChevronUp, LoaderCircle, X } from "lucide-react";
 import {
   Fragment,
@@ -290,7 +291,7 @@ export const Transcript = memo(function Transcript({
   unavailableQuestions?: ReadonlySet<QuestionId>;
   messageFocus?: MessageFocus;
   ticketId?: TicketId;
-  taskOwner: TaskOwner;
+  taskOwner: AgentRef;
   onOpenTask: (taskId: BackgroundTaskId) => void;
   retry?: RetryAction;
   retryTurn?: RetryAction;

@@ -67,8 +67,6 @@ import {
   editTicket,
   openTicket,
 } from "./ticket-ops.ts";
-import { readStoredTicket } from "./ticket-store.ts";
-import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { DailyUsageTracker, projectUsage, ticketUsage } from "./usage.ts";
 import { createWorkerCleanupTask, type WorkerCleanupTask } from "./worker-cleanup.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
@@ -421,20 +419,6 @@ export class ProjectRuntime {
       context: Context = BACKGROUND_CONTEXT,
     ) => sendTicket(this.#requireHarness(), this.#launcher, id, target, content, taskId, context),
   };
-
-  async workerConversation(id: TicketId, workerId: WorkerId): Promise<Conversation> {
-    const context = BACKGROUND_CONTEXT;
-    const harness = this.#requireHarness();
-    const ticket = await readStoredTicket(harness, id, context);
-    const worker = requireWorker(ticket, workerId);
-    const conversation = await harness.conversation(workerConversationId(worker.id), context);
-    if (!conversation)
-      throw new ProjectError("ticket_not_found", `Worker ${workerId} is unavailable.`);
-    const record = await harness.commit((tx) => tx.conversation(conversation.id), context);
-    if (record?.owner?.taskId !== ticket.anchorTaskId)
-      throw new ProjectError("ticket_not_found", `Worker ${workerId} is unavailable.`);
-    return conversation;
-  }
 
   async usageReport() {
     await this.#usageTracker?.flush();

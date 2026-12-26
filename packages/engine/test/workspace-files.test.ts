@@ -833,7 +833,7 @@ test("Router file resolution uses the reply's workspace even before the first vi
         async () => (await client.getProjectState(project.id)).router.activity === "idle",
         "Router idle",
       );
-      const { entries } = await client.listRouterEntries(project.id);
+      const { entries } = await client.listAgentEntries(project.id, { kind: "router" });
       const reply = entries.findLast((entry) =>
         entry.model?.some((message) => message.role === "assistant"),
       );

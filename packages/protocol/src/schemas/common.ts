@@ -20,7 +20,7 @@ import {
   Validator,
 } from "@earendil-works/pi-schema";
 
-import { ProjectId } from "../ids.ts";
+import { ProjectId, type TicketId, type WorkerId } from "../ids.ts";
 
 export * from "../ids.ts";
 
@@ -28,6 +28,9 @@ export const API_PREFIX = "/api" as const;
 
 export const AGENT_ROLES = ["router", "worker"] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
+export type AgentRef =
+  | { readonly kind: "router" }
+  | { readonly kind: "worker"; readonly ticketId: TicketId; readonly workerId: WorkerId };
 
 export const ActorSchema = oneOf(["user", "router"]);
 export type Actor = Static<typeof ActorSchema>;

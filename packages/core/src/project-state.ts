@@ -35,8 +35,14 @@ import {
   type TicketWorkerActivity,
   type WorkerId,
 } from "@eevee/protocol";
-import { inboxHasPendingInput } from "./agent-state.ts";
 import {
+  type AgentRunFacts,
+  agentRunFactsOf,
+  inboxHasPendingInput,
+  scheduledAgents,
+} from "./agent-state.ts";
+import {
+  type AgentSchedule,
   AgentScheduleDoc,
   cloneRouterQuestion,
   ProjectIndexDoc,
@@ -55,10 +61,11 @@ import { listStoredTickets } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import {
   readRouterSummary,
-  routerSummary,
+  routerModel,
+  routerRunStatus,
   toTicket,
   visibleReply,
-  workerActivityFromState,
+  workerActivity,
 } from "./views.ts";
 
 type TrackerOptions = {
@@ -87,9 +94,9 @@ export class ProjectStateTracker {
   #state: ProjectState;
   #window: ReturnType<typeof boardWindow>;
   readonly #tickets = new Map<TicketId, StoredTicket>();
-  readonly #workerLive = new Map<ConversationId, LiveState>();
-  readonly #inboxPending = new Set<ConversationId>();
-  #waking = new Set<ConversationId>();
+  readonly #workerRuns: Map<ConversationId, AgentRunFacts>;
+  readonly #inboxPending: Set<ConversationId>;
+  #scheduled: Set<ConversationId>;
   #workers = new Map<ConversationId, { ticketId: TicketId; worker: StoredWorker }>();
   readonly #activities = new Map<ConversationId, TicketWorkerActivity>();
   readonly #taskStatuses = new Map<string, BackgroundTaskStatus>();
@@ -100,24 +107,24 @@ export class ProjectStateTracker {
     initial: ProjectState,
     rows: Awaited<ReturnType<typeof loadProjectRows>>,
     stored: readonly StoredTicket[],
-    lives: ReadonlyMap<ConversationId, LiveState>,
-    inboxes: ReadonlyMap<ConversationId, InboxState>,
+    runs: Map<ConversationId, AgentRunFacts>,
+    inboxPending: Set<ConversationId>,
     initialTasks: readonly {
       conversationId: ConversationId;
       id: string;
       status: BackgroundTaskStatus;
     }[],
-    waking: ReadonlySet<ConversationId>,
+    scheduled: Set<ConversationId>,
     options: TrackerOptions,
   ) {
     this.#window = rows.window;
     this.#state = boundProjectView(initial, this.#window);
     this.#options = options;
+    this.#workerRuns = runs;
+    this.#inboxPending = inboxPending;
+    this.#scheduled = scheduled;
     for (const ticket of stored) this.#tickets.set(ticket.id, ticket);
-    for (const [id, live] of lives) this.#workerLive.set(id, live);
     for (const task of initialTasks) this.#setTaskStatus(task.conversationId, task.id, task.status);
-    for (const [id, inbox] of inboxes) if (inboxHasPendingInput(inbox)) this.#inboxPending.add(id);
-    this.#waking = new Set(waking);
     this.#reindexWorkers();
     for (const id of this.#workers.keys()) this.#refreshActivity(id);
     this.#observation = harness.observeCommits({
@@ -128,19 +135,19 @@ export class ProjectStateTracker {
 
   static async open(harness: Harness, projectId: ProjectId, options: TrackerOptions = {}) {
     const context = options.context ?? BACKGROUND_CONTEXT;
-    const [router, rows, stored] = await Promise.all([
+    const [router, rows, stored, schedule] = await Promise.all([
       readRouterSummary(harness, context, options.readable),
       loadProjectRows(harness, context),
       listStoredTickets(harness, context),
+      harness.snapshot(AgentScheduleDoc, context),
     ]);
-    const lives = new Map<ConversationId, LiveState>();
-    const inboxes = new Map<ConversationId, InboxState>();
+    const runs = new Map<ConversationId, AgentRunFacts>();
+    const inboxPending = new Set<ConversationId>();
     const initialTasks: {
       conversationId: ConversationId;
       id: string;
       status: BackgroundTaskStatus;
     }[] = [];
-    const wakeQueue = await harness.snapshot(AgentScheduleDoc, context);
     await Promise.all(
       stored.flatMap((ticket) =>
         ticket.workers.map(async (worker) => {
@@ -150,8 +157,8 @@ export class ProjectStateTracker {
             harness.snapshot(InboxDoc, id, context),
             listConversationTasks(harness, id, context),
           ]);
-          if (live) lives.set(id, live);
-          if (inbox) inboxes.set(id, inbox);
+          if (live?.run) runs.set(id, agentRunFactsOf(live));
+          if (inboxHasPendingInput(inbox)) inboxPending.add(id);
           for (const task of tasks)
             initialTasks.push({ conversationId: id, id: task.id, status: task.status });
         }),
@@ -168,10 +175,10 @@ export class ProjectStateTracker {
       },
       rows,
       stored,
-      lives,
-      inboxes,
+      runs,
+      inboxPending,
       initialTasks,
-      new Set(wakeQueue?.items.map((item) => item.conversationId) ?? []),
+      scheduledAgents(schedule),
       options,
     );
   }
@@ -222,18 +229,14 @@ export class ProjectStateTracker {
   #refreshActivity(conversationId: ConversationId): boolean {
     const owner = this.#workers.get(conversationId);
     if (!owner) return false;
-    const activity = workerActivityFromState(
+    const activity = workerActivity(
       owner.worker,
-      this.#workerLive.get(conversationId),
-      this.#hasPending(conversationId),
+      this.#workerRuns.get(conversationId),
+      this.#scheduled.has(conversationId) || this.#inboxPending.has(conversationId),
     );
     if (this.#activities.get(conversationId) === activity) return false;
     this.#activities.set(conversationId, activity);
     return true;
-  }
-
-  #hasPending(conversationId: ConversationId): boolean {
-    return this.#inboxPending.has(conversationId) || this.#waking.has(conversationId);
   }
 
   #setTaskStatus(
@@ -320,23 +323,34 @@ export class ProjectStateTracker {
       }
       if (change.type !== "document") continue;
       const { kind, key } = change.record;
-      if (change.kind === "retire") {
-        if (kind === TicketDoc.definition.kind && key && TicketId.is(key)) {
-          this.#tickets.delete(key);
-          removedTicketIds.add(key);
-          touchedTickets.delete(key);
-          indexChanged = true;
-        } else if (kind === LiveDoc.definition.kind && change.conversationId !== undefined) {
-          this.#workerLive.delete(change.conversationId);
-          touchedWorkers.add(change.conversationId);
-        } else if (kind === InboxDoc.definition.kind && change.conversationId !== undefined) {
-          this.#inboxPending.delete(change.conversationId);
-          touchedWorkers.add(change.conversationId);
+      const id = change.conversationId;
+      const value = change.kind === "retire" ? undefined : change.value;
+      if (kind === LiveDoc.definition.kind && id !== undefined) {
+        const live = value as LiveState | undefined;
+        if (id === ROOT_CONVERSATION_ID) {
+          ({ activity, runFailure } = routerRunStatus(live));
+        } else {
+          if (live?.run) this.#workerRuns.set(id, agentRunFactsOf(live));
+          else this.#workerRuns.delete(id);
+          touchedWorkers.add(id);
         }
-        continue;
-      }
-      if (kind === TicketDoc.definition.kind) {
-        const { ticket } = change.value as { ticket?: StoredTicket };
+      } else if (kind === AgentDoc.definition.kind && id === ROOT_CONVERSATION_ID) {
+        model = routerModel(value as AgentState | undefined);
+      } else if (
+        kind === InboxDoc.definition.kind &&
+        id !== undefined &&
+        id !== ROOT_CONVERSATION_ID
+      ) {
+        if (inboxHasPendingInput(value as InboxState | undefined)) this.#inboxPending.add(id);
+        else this.#inboxPending.delete(id);
+        touchedWorkers.add(id);
+      } else if (kind === AgentScheduleDoc.definition.kind) {
+        const next = scheduledAgents(value as AgentSchedule | undefined);
+        for (const worker of this.#scheduled) if (!next.has(worker)) touchedWorkers.add(worker);
+        for (const worker of next) if (!this.#scheduled.has(worker)) touchedWorkers.add(worker);
+        this.#scheduled = next;
+      } else if (kind === TicketDoc.definition.kind) {
+        const ticket = (value as { ticket?: StoredTicket } | undefined)?.ticket;
         if (ticket) {
           this.#tickets.set(ticket.id, ticket);
           removedTicketIds.delete(ticket.id);
@@ -347,27 +361,7 @@ export class ProjectStateTracker {
           touchedTickets.delete(key);
         }
         indexChanged = true;
-      } else if (
-        kind === LiveDoc.definition.kind &&
-        change.conversationId !== undefined &&
-        change.conversationId !== ROOT_CONVERSATION_ID
-      ) {
-        this.#workerLive.set(change.conversationId, change.value as LiveState);
-        touchedWorkers.add(change.conversationId);
-      } else if (kind === InboxDoc.definition.kind && change.conversationId !== undefined) {
-        const inbox = change.value as InboxState;
-        if (inboxHasPendingInput(inbox)) this.#inboxPending.add(change.conversationId);
-        else this.#inboxPending.delete(change.conversationId);
-        if (change.conversationId !== ROOT_CONVERSATION_ID)
-          touchedWorkers.add(change.conversationId);
-      } else if (kind === AgentScheduleDoc.definition.kind) {
-        const next = new Set(
-          (change.value as { items: { conversationId: ConversationId }[] }).items.map(
-            (item) => item.conversationId,
-          ),
-        );
-        for (const id of [...this.#waking, ...next]) touchedWorkers.add(id);
-        this.#waking = next;
+      } else if (change.kind === "retire") {
       } else if (kind === TicketIndexDoc.definition.kind) {
         const board = change.value as TicketIndexState;
         this.#window = boardWindow(board);
@@ -381,12 +375,6 @@ export class ProjectStateTracker {
       } else if (kind === RouterQuestionDoc.definition.kind) {
         const question = cloneRouterQuestion(change.value as StoredRouterQuestion);
         changedQuestions.set(question.id, question);
-      } else if (change.conversationId === ROOT_CONVERSATION_ID) {
-        if (kind === LiveDoc.definition.kind) {
-          ({ activity, runFailure } = routerSummary(change.value as LiveState, undefined));
-        } else if (kind === AgentDoc.definition.kind) {
-          model = routerSummary(undefined, change.value as AgentState).model;
-        }
       }
     }
 

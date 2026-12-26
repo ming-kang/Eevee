@@ -1,3 +1,4 @@
+import { createAgentClient } from "./client/agent.ts";
 import { createScopedMcpClient, type ScopedMcpClient } from "./client/mcp.ts";
 import { createProjectsClient } from "./client/projects.ts";
 import { createProvidersClient } from "./client/providers.ts";
@@ -19,7 +20,7 @@ import {
 export type { ConversationStreamEvent, ListEntriesOptions } from "./client/conversation-stream.ts";
 export type { ProjectEventsStreamEvent, ProjectSummariesStreamEvent } from "./client/projects.ts";
 export type { LoginStreamEvent } from "./client/providers.ts";
-export { type TaskOwner, type TaskStreamEvent, taskLogPath } from "./client/tasks.ts";
+export { type TaskStreamEvent, taskLogPath } from "./client/tasks.ts";
 export {
   EeveeApiError,
   EeveeConnectionError,
@@ -47,6 +48,7 @@ export function createEeveeClient(options: EeveeClientOptions) {
     ...createSettingsClient(transport),
     ...createProjectsClient(transport),
     ...createRouterClient(transport),
+    ...createAgentClient(transport),
     ...createTicketsClient(transport),
     ...createTasksClient(transport),
     ...createQuestionClient(transport),

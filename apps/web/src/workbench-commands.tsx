@@ -129,10 +129,14 @@ export function workbenchCommands({
       label: t("Copy conversation as Markdown"),
       keywords: "copy conversation export markdown 复制 对话 导出",
       run: () =>
-        void copyConversation((options) => api.listRouterEntries(projectId, options), t, {
-          locale,
-          genui,
-        }),
+        void copyConversation(
+          (options) => api.listAgentEntries(projectId, { kind: "router" }, options),
+          t,
+          {
+            locale,
+            genui,
+          },
+        ),
     },
     {
       id: "project",

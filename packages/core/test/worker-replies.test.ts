@@ -59,7 +59,11 @@ for (const [kind, text, stopReason] of [
       );
       assert.ok(notices[0]?.includes("Complete report"));
       assert.doesNotMatch(notices.join("\n"), /Partial answer/);
-      const { items } = await p.tickets.entries(t.id, t.workerId, { order: "ascending" }, 50);
+      const { items } = await p.agents.entries(
+        { kind: "worker", ticketId: t.id, workerId: t.workerId },
+        { order: "ascending" },
+        50,
+      );
       assert.equal(items.filter((e) => e.kind === "eevee.router-message").length, 1);
       assert.equal(items.filter((e) => e.kind === "eevee.reply-recovery").length, 1);
     } finally {
@@ -196,9 +200,9 @@ test("real steering takes precedence over automatic reply recovery", async () =>
     await waitFor(() => isProjectQuiet(p), "steer");
     assert.equal((await p.tickets.result(t.id, steered.workerId)).text, "Corrected.");
     assert.ok(
-      !(await p.tickets.entries(t.id, t.workerId, {}, 30)).items.some(
-        (e) => e.kind === "eevee.reply-recovery",
-      ),
+      !(
+        await p.agents.entries({ kind: "worker", ticketId: t.id, workerId: t.workerId }, {}, 30)
+      ).items.some((e) => e.kind === "eevee.reply-recovery"),
     );
   } finally {
     held.resolve();
@@ -231,7 +235,7 @@ test("a normal reply with a running background task settles immediately and keep
     const p = f.project;
     const a = await startTicket(p, { title: "Service", prompt: "Run a service." });
     const owner = {
-      kind: "ticket" as const,
+      kind: "worker" as const,
       ticketId: a.id,
       workerId: a.workerId,
     };
@@ -337,7 +341,7 @@ test("Worker reads updated Ticket after explicit send and editedPaths keep succe
     assert.deepEqual(final.editedPaths, ["done.md"]);
     assert.equal((await workerOf(p, a.id, a.workerId)).closedAt, undefined);
 
-    const checksOwner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
+    const checksOwner = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
     const [checkTask] = await p.backgroundTasks.list(checksOwner, { status: "active" });
     assert.ok(checkTask);
     await p.backgroundTasks.kill(checksOwner, checkTask.id);

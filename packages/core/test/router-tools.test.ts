@@ -240,7 +240,7 @@ test("end_turn finishes silent coordination without inventing an assistant reply
   await f.project.router.send("Continue.");
   await f.project.root.waitForIdle(BACKGROUND_CONTEXT);
   assert.equal(calls, 2);
-  const entries = await f.project.router.entries({ order: "ascending" }, 100);
+  const entries = await f.project.agents.entries({ kind: "router" }, { order: "ascending" }, 100);
   assert.match(JSON.stringify(entries.items), /Ready\./);
   assert.doesNotMatch(JSON.stringify(entries.items), /Unwanted acknowledgement/);
 });
@@ -305,7 +305,7 @@ test("ask_user rejects mixed requests and withdraw_question removes a stale ques
   assert.equal(questions[0]?.status, "withdrawn");
   assert.equal(questions[0]?.answers, undefined);
   assert.deepEqual(questions[0]?.items, [{ question: "Port?", options: [{ label: "8080" }] }]);
-  const entries = await f.project.router.entries({ order: "ascending" }, 100);
+  const entries = await f.project.agents.entries({ kind: "router" }, { order: "ascending" }, 100);
   assert.equal(
     entries.items.filter((entry) => parseNoticeData(entry.data)?.type === "question_answered")
       .length,

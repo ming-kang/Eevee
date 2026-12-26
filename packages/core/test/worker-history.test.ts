@@ -60,9 +60,8 @@ function probeBrain(
       ...calls: ToolCall[]
     ) {
       await waitFor(() => isProjectQuiet(project), "Worker idle before probe");
-      const { items: beforeItems } = await project.tickets.entries(
-        ticketId,
-        workerId,
+      const { items: beforeItems } = await project.agents.entries(
+        { kind: "worker", ticketId, workerId },
         { order: "descending" },
         1,
       );
@@ -75,9 +74,8 @@ function probeBrain(
         `Run history probe ${Math.random()}`,
       );
       await waitFor(() => isProjectQuiet(project), "history probe results");
-      const { items } = await project.tickets.entries(
-        ticketId,
-        workerId,
+      const { items } = await project.agents.entries(
+        { kind: "worker", ticketId, workerId },
         { order: "ascending", minEntryId: (before + 1) as EntryId },
         500,
       );
@@ -159,7 +157,11 @@ test("self history follows its own conversation across compaction, later runs an
     prompt: "Run experiment one.",
   });
   await waitFor(() => isProjectQuiet(project), "first reply");
-  const { items } = await project.tickets.entries(id, workerId, { order: "ascending" }, 20);
+  const { items } = await project.agents.entries(
+    { kind: "worker", ticketId: id, workerId },
+    { order: "ascending" },
+    20,
+  );
   const log = items.find((entry) => entry.model?.[0]?.role === "toolResult");
   assert.ok(log);
 
@@ -206,7 +208,11 @@ test("long tool output is read from own history in order without splitting Unico
   const p = f.project;
   const { id, workerId } = await startTicket(p, { title: "Long log", prompt: "Read big log." });
   await waitFor(() => isProjectQuiet(p), "long experiment");
-  const { items } = await p.tickets.entries(id, workerId, { order: "ascending" }, 20);
+  const { items } = await p.agents.entries(
+    { kind: "worker", ticketId: id, workerId },
+    { order: "ascending" },
+    20,
+  );
   const entry = items.find((item) => item.model?.[0]?.role === "toolResult");
   assert.ok(entry);
 

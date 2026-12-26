@@ -33,7 +33,7 @@ function lastUserText(context: Parameters<typeof lastMessage>[0]): string {
 }
 
 async function wireView(project: ProjectHandle): Promise<ConversationViewPayload> {
-  const watch = await project.router.watch();
+  const watch = await project.agents.watch({ kind: "router" });
   try {
     return JSON.parse(JSON.stringify(watch.value)) as ConversationViewPayload;
   } finally {
@@ -105,7 +105,7 @@ test("Harness conversation views and patches satisfy the protocol schemas client
     });
     const opened = project;
 
-    patchWatch = await opened.router.watch();
+    patchWatch = await opened.agents.watch({ kind: "router" });
     patchWatch.start(async (call) => {
       if (call.kind === "value") {
         patches.push(JSON.parse(JSON.stringify({ ops: call.ops, retired: call.retired })));

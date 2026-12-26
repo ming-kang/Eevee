@@ -149,7 +149,9 @@ test("Ticket close rejects open Workers and user closes notify the Router", asyn
       assert.equal(closedEntry?.reply?.summary, "work finished");
 
       const routerHas = async (text: string) =>
-        JSON.stringify(await client.listRouterEntries(projectId, { limit: 200 })).includes(text);
+        JSON.stringify(
+          await client.listAgentEntries(projectId, { kind: "router" }, { limit: 200 }),
+        ).includes(text);
       await waitFor(
         () =>
           routerHas(

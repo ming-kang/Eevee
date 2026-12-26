@@ -1,5 +1,5 @@
 import { StringEnum } from "@earendil-works/pi-ai";
-import { defineTool, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
+import { defineTool } from "@earendil-works/pi-durable";
 import { arr, bool, int, lit, obj, oneOf, opt, str, union } from "@earendil-works/pi-schema";
 import {
   BackgroundTaskId,
@@ -10,13 +10,9 @@ import {
   WorkerId,
   WorkerTitleSchema,
 } from "@eevee/protocol";
-import { inboxHasPendingInput } from "../agent-state.ts";
-import { AgentScheduleDoc } from "../docs.ts";
-import { workerReplyLink, workerTextInTx } from "../router-tickets.ts";
+import { workerReplyLink, workerSummaryInTx } from "../router-tickets.ts";
 import { workerResultInTx } from "../ticket-results.ts";
 import { workerForId, workerInTx } from "../ticket-store.ts";
-import { workerConversationId } from "../ticket-workers.ts";
-import { workerActivityFromState } from "../views.ts";
 import { DEFAULT_TRACE_TURNS, MAX_TRACE_TURNS, workerTraceInTx } from "../worker-trace.ts";
 import type { RouterTicketDeps } from "./router.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
@@ -187,21 +183,11 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
             const current = await workerInTx(tx, input.workerId);
             if (!current) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
             const { ticket, worker } = current;
-            const conversationId = workerConversationId(worker.id);
-            const [live, queue, inbox] = await Promise.all([
-              tx.doc(LiveDoc, conversationId),
-              tx.doc(AgentScheduleDoc),
-              tx.doc(InboxDoc, conversationId),
+            const [{ activity, text: summary }, result] = await Promise.all([
+              workerSummaryInTx(tx, worker),
+              workerResultInTx(tx, worker),
             ]);
-            const activity = workerActivityFromState(
-              worker,
-              live,
-              queue.items.some((item) => item.conversationId === conversationId) ||
-                inboxHasPendingInput(inbox),
-            );
-            const result = await workerResultInTx(tx, worker);
             const link = workerReplyLink(worker);
-            const summary = await workerTextInTx(tx, worker);
             const replyText = result.text;
             const text = [
               summary,

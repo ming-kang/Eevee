@@ -1,5 +1,6 @@
 import type { BackgroundTaskId, ProjectId } from "../ids.ts";
 import {
+  type AgentRef,
   parseWithSchema,
   type StreamEndEvent,
   StreamEndEventSchema,
@@ -13,12 +14,12 @@ import {
   ListTasksResponseSchema,
   type ReadTaskResponse,
   ReadTaskResponseSchema,
-  type TaskOwner,
   type TaskResponse,
   TaskResponseSchema,
   type TaskStreamChunkEvent,
   TaskStreamChunkEventSchema,
 } from "../schemas/tasks.ts";
+import { agentPath } from "./agent.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
 type ListTasksOptions = ListTasksQuery & { readonly signal?: AbortSignal };
@@ -47,33 +48,24 @@ export type TaskStreamEvent =
   | ({ readonly type: "status" } & TaskResponse)
   | ({ readonly type: "end" } & StreamEndEvent);
 
-export type { TaskOwner };
-
-export function taskLogPath(
-  projectId: ProjectId,
-  owner: TaskOwner,
-  taskId: BackgroundTaskId,
-): string {
-  return `${taskOwnerPath(projectId, owner)}/${encodeURIComponent(taskId)}/log`;
+export function taskLogPath(projectId: ProjectId, ref: AgentRef, taskId: BackgroundTaskId): string {
+  return `${agentTaskPath(projectId, ref)}/${encodeURIComponent(taskId)}/log`;
 }
 
-function taskOwnerPath(projectId: ProjectId, owner: TaskOwner): string {
-  const project = `/projects/${encodeURIComponent(projectId)}`;
-  return owner.kind === "router"
-    ? `${project}/router/tasks`
-    : `${project}/tickets/${encodeURIComponent(owner.ticketId)}/workers/${encodeURIComponent(owner.workerId)}/tasks`;
+function agentTaskPath(projectId: ProjectId, ref: AgentRef): string {
+  return `${agentPath(projectId, ref)}/tasks`;
 }
 
 export function createTasksClient(transport: HttpTransport) {
   return {
     listTasks(
       projectId: ProjectId,
-      owner: TaskOwner,
+      ref: AgentRef,
       opts?: ListTasksOptions,
     ): Promise<ListTasksResponse> {
       const query = buildQuery({ status: opts?.status, limit: opts?.limit });
       return transport.get(
-        `${taskOwnerPath(projectId, owner)}${query}`,
+        `${agentTaskPath(projectId, ref)}${query}`,
         ListTasksResponseSchema,
         opts?.signal,
       );
@@ -81,7 +73,7 @@ export function createTasksClient(transport: HttpTransport) {
 
     readTask(
       projectId: ProjectId,
-      owner: TaskOwner,
+      ref: AgentRef,
       taskId: BackgroundTaskId,
       opts?: ReadTaskOptions,
     ): Promise<ReadTaskResponse> {
@@ -94,7 +86,7 @@ export function createTasksClient(transport: HttpTransport) {
         contextLines: opts?.contextLines,
       });
       return transport.get(
-        `${taskOwnerPath(projectId, owner)}/${encodeURIComponent(taskId)}${query}`,
+        `${agentTaskPath(projectId, ref)}/${encodeURIComponent(taskId)}${query}`,
         ReadTaskResponseSchema,
         opts?.signal,
       );
@@ -102,7 +94,7 @@ export function createTasksClient(transport: HttpTransport) {
 
     streamTask(
       projectId: ProjectId,
-      owner: TaskOwner,
+      ref: AgentRef,
       taskId: BackgroundTaskId,
       opts?: StreamTaskOptions,
     ): AsyncGenerator<TaskStreamEvent> {
@@ -111,7 +103,7 @@ export function createTasksClient(transport: HttpTransport) {
         bytes: opts?.bytes,
         sinceBytes: opts?.sinceBytes,
       });
-      const path = `${taskOwnerPath(projectId, owner)}/${encodeURIComponent(taskId)}/stream${query}`;
+      const path = `${agentTaskPath(projectId, ref)}/${encodeURIComponent(taskId)}/stream${query}`;
       return transport.stream<TaskStreamEvent>(
         path,
         { signal: opts?.signal, isTerminal: ({ type }) => type === "end" },
@@ -143,12 +135,12 @@ export function createTasksClient(transport: HttpTransport) {
 
     killTask(
       projectId: ProjectId,
-      owner: TaskOwner,
+      ref: AgentRef,
       taskId: BackgroundTaskId,
       signal?: AbortSignal,
     ): Promise<TaskResponse> {
       return transport.post(
-        `${taskOwnerPath(projectId, owner)}/${encodeURIComponent(taskId)}/kill`,
+        `${agentTaskPath(projectId, ref)}/${encodeURIComponent(taskId)}/kill`,
         TaskResponseSchema,
         undefined,
         signal,
@@ -157,12 +149,12 @@ export function createTasksClient(transport: HttpTransport) {
 
     handoffTask(
       projectId: ProjectId,
-      owner: TaskOwner,
+      ref: AgentRef,
       taskId: BackgroundTaskId,
       signal?: AbortSignal,
     ): Promise<TaskResponse> {
       return transport.post(
-        `${taskOwnerPath(projectId, owner)}/${encodeURIComponent(taskId)}/handoff`,
+        `${agentTaskPath(projectId, ref)}/${encodeURIComponent(taskId)}/handoff`,
         TaskResponseSchema,
         undefined,
         signal,

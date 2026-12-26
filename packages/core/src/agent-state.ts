@@ -1,4 +1,5 @@
 import type { InboxState, LiveState, TaskId } from "@earendil-works/pi-durable";
+import type { AgentSchedule } from "./docs.ts";
 
 export function runFailureOf(live: Pick<LiveState, "run" | "runFailure"> | undefined) {
   if (live?.run || !live?.runFailure) return undefined;
@@ -23,10 +24,20 @@ export function pendingQuestionOf(
   };
 }
 
-export function isWaitingOnQuestion(live: Pick<LiveState, "run" | "tools"> | undefined): boolean {
-  return pendingQuestionOf(live) !== undefined;
+export function agentRunFactsOf(live: Pick<LiveState, "run" | "runFailure" | "tools"> | undefined) {
+  return {
+    running: live?.run !== undefined,
+    question: pendingQuestionOf(live),
+    failure: runFailureOf(live),
+  };
 }
+
+export type AgentRunFacts = ReturnType<typeof agentRunFactsOf>;
 
 export function inboxHasPendingInput(inbox: InboxState | undefined): boolean {
   return inbox?.items.some((item) => item.mode !== "write") ?? false;
+}
+
+export function scheduledAgents(schedule: Readonly<AgentSchedule> | undefined) {
+  return new Set(schedule?.items.map(({ conversationId }) => conversationId));
 }

@@ -100,7 +100,7 @@ test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, 
     const p = fixture.project;
     const a = await startTicket(p, { title: "Worker A", prompt: "Start A service." });
     const ownerA = {
-      kind: "ticket" as const,
+      kind: "worker" as const,
       ticketId: a.id,
       workerId: a.workerId,
     };
@@ -118,7 +118,7 @@ test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, 
       "Start B service.",
     );
     const ownerB = {
-      kind: "ticket" as const,
+      kind: "worker" as const,
       ticketId: a.id,
       workerId: b.workerId,
     };
@@ -176,12 +176,12 @@ test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, 
       streamB.close();
     }
     await assert.rejects(
-      p.backgroundTasks.read({ kind: "ticket", ticketId: a.id, workerId: b.workerId }, idA),
+      p.backgroundTasks.read({ kind: "worker", ticketId: a.id, workerId: b.workerId }, idA),
       { code: "task_not_found" },
     );
     await assert.rejects(
       p.backgroundTasks.read(
-        { kind: "ticket", ticketId: a.id, workerId: WorkerId.from(999999) },
+        { kind: "worker", ticketId: a.id, workerId: WorkerId.from(999999) },
         idA,
       ),
       { code: "ticket_not_found" },
@@ -268,7 +268,7 @@ test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping oth
     const p = fixture.project;
     const a = await startTicket(p, { title: "Service", prompt: "Start service." });
     const owner = {
-      kind: "ticket" as const,
+      kind: "worker" as const,
       ticketId: a.id,
       workerId: a.workerId,
     };
@@ -315,7 +315,7 @@ test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping oth
 
     const quick = await startTicket(p, { title: "Quick", prompt: "Run quick." });
     const quickOwner = {
-      kind: "ticket" as const,
+      kind: "worker" as const,
       ticketId: quick.id,
       workerId: quick.workerId,
     };

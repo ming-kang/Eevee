@@ -134,7 +134,7 @@ test("Ticket pump admits FIFO up to its cap, batches replies, and keeps the proj
     assert.equal(await isProjectQuiet(project), false);
     router.resolve();
     await waitFor(() => isProjectQuiet(project), "confirmed idle");
-    const entries = await project.router.entries({ order: "ascending" }, 100);
+    const entries = await project.agents.entries({ kind: "router" }, { order: "ascending" }, 100);
     const batches = entries.items.filter((item) => item.kind === NOTICE_ENTRY_KIND);
     assert.ok(batches.length >= 2);
     assert.ok(batches.every((item) => parseNoticeData(item.data)?.type === "worker_replies"));
@@ -195,7 +195,7 @@ test("date section updates only when local calendar day changes without user fra
     assert.equal(sections.length, 2);
     assert.ok(sections[0]?.includes(dayOne.date));
     assert.ok(sections[1]?.includes(dayTwo.date));
-    const entries = await project.router.entries({ order: "ascending" }, 100);
+    const entries = await project.agents.entries({ kind: "router" }, { order: "ascending" }, 100);
     assert.ok(!entries.items.some((entry) => entry.kind === "eevee.date-anchor"));
     const users = entries.items
       .flatMap((entry) => entry.model ?? [])
@@ -209,7 +209,11 @@ test("date section updates only when local calendar day changes without user fra
       "Worker date section",
     );
     const workerEntries = (
-      await project.tickets.entries(ticket.id, ticket.workerId, { order: "ascending" }, 50)
+      await project.agents.entries(
+        { kind: "worker", ticketId: ticket.id, workerId: ticket.workerId },
+        { order: "ascending" },
+        50,
+      )
     ).items;
     assert.ok(!workerEntries.some((entry) => entry.kind === "eevee.date-anchor"));
     assert.equal(
@@ -339,7 +343,7 @@ test("closing a Ticket and Router-closing its Workers withdraw questions without
     releaseWorker.resolve();
     await waitFor(() => isProjectQuiet(project), "Router handles surviving notices");
 
-    const entries = await project.router.entries({ order: "ascending" }, 100);
+    const entries = await project.agents.entries({ kind: "router" }, { order: "ascending" }, 100);
     const transcript = entries.items
       .filter((entry) => entry.kind === NOTICE_ENTRY_KIND)
       .flatMap((entry) => entry.model ?? [])

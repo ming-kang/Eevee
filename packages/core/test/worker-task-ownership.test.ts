@@ -86,7 +86,7 @@ test("replied Worker keeps task ownership; idle Worker wakes via scheduler withi
   try {
     const p = f.project;
     const a = await startTicket(p, { title: "Owner", prompt: "Run owned task." });
-    const owner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
+    const owner = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
     await waitFor(
       async () =>
         (await p.tickets.result(a.id, a.workerId)).text === "Owner replied while task runs.",
@@ -182,7 +182,11 @@ test("task ending while Worker is running steers into same run before final answ
     );
     await waitFor(() => isProjectQuiet(p), "worker finished after steered task", 10_000);
     assert.equal(taskBeforeFinal, true, "task result steered into active run before final answer");
-    const { items } = await p.tickets.entries(a.id, a.workerId, { order: "ascending" }, 100);
+    const { items } = await p.agents.entries(
+      { kind: "worker", ticketId: a.id, workerId: a.workerId },
+      { order: "ascending" },
+      100,
+    );
     const taskNoticeIdx = items.findIndex((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND);
     const finalAnswerIdx = items.findIndex((entry) =>
       (entry.model ?? []).some(
@@ -242,12 +246,16 @@ test("model tasks kill cancels without any completion notification to Worker or 
     );
     await p.harness.waitForIdle(BACKGROUND_CONTEXT);
     await new Promise((resolve) => setTimeout(resolve, 150));
-    const owner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
+    const owner = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
     const finished = await p.backgroundTasks.list(owner, { status: "finished" });
     assert.equal(finished[0]?.status, "cancelled");
     assert.equal(finished[0]?.cancelReason, "tool");
     assert.equal(taskNotices.count, 0, "model kill produced no task notification turn");
-    const { items } = await p.tickets.entries(a.id, a.workerId, { order: "ascending" }, 100);
+    const { items } = await p.agents.entries(
+      { kind: "worker", ticketId: a.id, workerId: a.workerId },
+      { order: "ascending" },
+      100,
+    );
     assert.equal(items.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND).length, 0);
     assert.equal((await p.tickets.get(a.id)).activeTasks, 0);
   } finally {
@@ -282,7 +290,7 @@ test("user kill wakes its idle creator once; interrupted delivers one unknown-st
   try {
     const p = f.project;
     const a = await startTicket(p, { title: "KillOwner", prompt: "Start long service." });
-    const owner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
+    const owner = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
     await waitFor(
       async () =>
         (await p.tickets.result(a.id, a.workerId)).text === "Service running, replying now.",
@@ -299,9 +307,8 @@ test("user kill wakes its idle creator once; interrupted delivers one unknown-st
     );
     await waitFor(() => isProjectQuiet(p), "quiet after user kill turn");
     assert.equal((await workerOf(p, a.id, a.workerId)).activity, "idle");
-    const { items: entriesAfterKill } = await p.tickets.entries(
-      a.id,
-      a.workerId,
+    const { items: entriesAfterKill } = await p.agents.entries(
+      { kind: "worker", ticketId: a.id, workerId: a.workerId },
       { order: "ascending" },
       100,
     );
@@ -339,9 +346,8 @@ test("user kill wakes its idle creator once; interrupted delivers one unknown-st
     await p.settled();
     const live = await p.harness.snapshot(LiveDoc, conversationId, BACKGROUND_CONTEXT);
     assert.equal(live?.run, undefined);
-    const { items: finalEntries } = await p.tickets.entries(
-      a.id,
-      a.workerId,
+    const { items: finalEntries } = await p.agents.entries(
+      { kind: "worker", ticketId: a.id, workerId: a.workerId },
       { order: "ascending" },
       150,
     );

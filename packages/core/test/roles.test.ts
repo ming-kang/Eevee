@@ -3,7 +3,12 @@ import { test } from "node:test";
 import { createRegistry, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, createCodemodeExtension } from "@eevee/agent";
-import { ROUTER_EXTENSIONS, resolveRoleExtensions, resolveRoleToolFilters } from "../src/roles.ts";
+import {
+  buildRoleAgent,
+  ROUTER_EXTENSIONS,
+  resolveRoleExtensions,
+  resolveRoleToolFilters,
+} from "../src/roles.ts";
 
 function dummyTool(name: string) {
   return defineTool({
@@ -123,4 +128,37 @@ test("Router defaults enable read write edit bash while codemode serves searches
   });
   assert.deepEqual(removedToolNames(explicit.tools), ["powershell", "find"]);
   assert.deepEqual(removedToolNames(explicit.modelTools), ["ls"]);
+});
+
+test("role configuration keeps explicit clears distinct from Worker model snapshots", () => {
+  const model = { provider: "faux", modelId: "wide" };
+  const filters = {
+    extensions: [],
+    tools: null,
+    modelTools: null,
+    registered: new Map(),
+  };
+  const cleared = buildRoleAgent(filters, {
+    model: null,
+    thinkingLevel: null,
+    instructions: null,
+  });
+  assert.deepEqual(cleared, {
+    extensions: [],
+    tools: null,
+    modelTools: null,
+    model: null,
+    thinkingLevel: null,
+    instructions: null,
+  });
+
+  const snapshot = buildRoleAgent(filters, {
+    model: { ...model, thinkingLevel: "high" },
+    cwd: "/ws",
+  });
+  assert.deepEqual(snapshot.model, model);
+  assert.equal(snapshot.thinkingLevel, "high");
+  assert.equal(snapshot.cwd, "/ws");
+  assert.equal("compaction" in snapshot, false);
+  assert.equal("instructions" in snapshot, false);
 });

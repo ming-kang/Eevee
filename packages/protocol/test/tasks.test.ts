@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compile, type Schema } from "@earendil-works/pi-schema";
-import { createEeveeClient } from "../src/client.ts";
+import { createEeveeClient, taskLogPath } from "../src/client.ts";
 import {
   BackgroundTaskId,
   ListProjectTasksQuerySchema,
@@ -73,7 +73,7 @@ test("handoffTask posts to the Router and Worker handoff routes and parses the t
   const taskId = record.id;
   const router = { kind: "router" } as const;
   const worker = {
-    kind: "ticket",
+    kind: "worker",
     ticketId: TicketId.from(3),
     workerId: WorkerId.from(9),
   } as const;
@@ -92,4 +92,36 @@ test("handoffTask posts to the Router and Worker handoff routes and parses the t
       body: undefined,
     },
   ]);
+});
+
+test("task routes and log URLs share AgentRef worker addressing", async () => {
+  const requested: string[] = [];
+  const client = createEeveeClient({
+    baseUrl: "http://engine.test",
+    fetch: async (input) => {
+      requested.push(String(input));
+      return Response.json({ tasks: [] });
+    },
+  });
+  const projectId = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d479");
+  const ref = {
+    kind: "worker" as const,
+    ticketId: TicketId.from(3),
+    workerId: WorkerId.from(9),
+  };
+  const taskId = BackgroundTaskId.from(7);
+
+  await client.listTasks(projectId, ref, { status: "active", limit: 4 });
+
+  assert.deepEqual(requested, [
+    `http://engine.test/api/projects/${projectId}/tickets/t-3/workers/w-9/tasks?status=active&limit=4`,
+  ]);
+  assert.equal(
+    taskLogPath(projectId, ref, taskId),
+    `/projects/${projectId}/tickets/t-3/workers/w-9/tasks/${taskId}/log`,
+  );
+  assert.equal(
+    taskLogPath(projectId, { kind: "router" }, taskId),
+    `/projects/${projectId}/router/tasks/${taskId}/log`,
+  );
 });

@@ -173,7 +173,11 @@ test("worker.close is irreversible, preserves reply and history, and rejects lat
     toolTexts.join("\n"),
   );
 
-  const entries = await p.tickets.entries(id, workerId, { order: "ascending" }, 100);
+  const entries = await p.agents.entries(
+    { kind: "worker", ticketId: id, workerId },
+    { order: "ascending" },
+    100,
+  );
   const entry = entries.items.find((item) => item.id === replyEntryId);
   assert.ok(entry, "reply entry remains in Worker conversation History");
   assert.match(JSON.stringify(entry.model), /Original durable findings/);
@@ -222,9 +226,8 @@ test("worker.send to a replied open Worker appends to the same conversation and 
   assert.notEqual(secondReply.reply?.entryId, firstReply.reply?.entryId);
   assert.equal((await p.tickets.get(started.id)).workers.length, 1);
 
-  const entries = await p.tickets.entries(
-    started.id,
-    started.workerId,
+  const entries = await p.agents.entries(
+    { kind: "worker", ticketId: started.id, workerId: started.workerId },
     { order: "ascending" },
     100,
   );

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  type AgentRef,
   BackgroundTaskId,
   CodedError,
   type ProjectId,
-  type TaskOwner,
   TicketId,
   WorkerId,
 } from "@eevee/protocol";
@@ -15,9 +15,9 @@ import { TEST_PROJECT_ID } from "./helpers.ts";
 
 test("POST task handoff routes call project.backgroundTasks.handoff for Router and Worker owners and surface race errors", async () => {
   const taskId = BackgroundTaskId.from(42);
-  const calls: { owner: TaskOwner; taskId: BackgroundTaskId }[] = [];
+  const calls: { owner: AgentRef; taskId: BackgroundTaskId }[] = [];
   let failure: CodedError | undefined;
-  const handoff = async (owner: TaskOwner, id: BackgroundTaskId) => {
+  const handoff = async (owner: AgentRef, id: BackgroundTaskId) => {
     calls.push({ owner, taskId: id });
     if (failure) throw failure;
     return {
@@ -36,9 +36,9 @@ test("POST task handoff routes call project.backgroundTasks.handoff for Router a
   const server = await startEngineHttpServer(engine, { port: 0, webDistDir: false });
   try {
     const client = createEeveeClient({ baseUrl: server.url });
-    const router: TaskOwner = { kind: "router" };
-    const worker: TaskOwner = {
-      kind: "ticket",
+    const router: AgentRef = { kind: "router" };
+    const worker: AgentRef = {
+      kind: "worker",
       ticketId: TicketId.from(5),
       workerId: WorkerId.from(8),
     };

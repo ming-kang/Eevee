@@ -116,7 +116,7 @@ test("two Workers overlap, finish out of order and retain their own inputs, edit
   assert.deepEqual(second.editedPaths, ["B.ts"]);
   assert.ok((await tickets.get(id)).workers.every((w) => w.closedAt === undefined));
 
-  const entries = await project.router.entries({ order: "ascending" }, 100);
+  const entries = await project.agents.entries({ kind: "router" }, { order: "ascending" }, 100);
   const reports = entries.items.flatMap((entry) => {
     const notice = parseNoticeData(entry.data);
     return notice?.type === "worker_replies" ? notice.replies : [];

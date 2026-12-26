@@ -1,7 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Schema, Static } from "@earendil-works/pi-schema";
-import type { ProjectHandle, TaskOwner } from "@eevee/core";
+import type { ProjectHandle } from "@eevee/core";
 import {
+  type AgentRef,
   AnswerQuestionRequestSchema,
   API_PREFIX,
   BuiltinModelMatchRequestSchema,
@@ -188,12 +189,12 @@ function createScopedMcpRoutes<
   ];
 }
 
-export const WORKER_PATH = "/projects/:projectId/tickets/:ticketId/workers/:workerId";
-export const TASK_PREFIXES = ["/projects/:projectId/router/tasks", `${WORKER_PATH}/tasks`] as const;
+const WORKER_PATH = "/projects/:projectId/tickets/:ticketId/workers/:workerId";
+export const AGENT_PATHS = ["/projects/:projectId/router", WORKER_PATH] as const;
 
-export function taskOwner(params: PathParamsFor<(typeof TASK_PREFIXES)[number]>): TaskOwner {
+export function agentRef(params: PathParamsFor<(typeof AGENT_PATHS)[number]>): AgentRef {
   return "ticketId" in params
-    ? { kind: "ticket", ticketId: params.ticketId, workerId: params.workerId }
+    ? { kind: "worker", ticketId: params.ticketId, workerId: params.workerId }
     : { kind: "router" };
 }
 
@@ -661,10 +662,6 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       await engine.withProject(params.projectId, ({ router }) => router.mark(input));
       sendJson(res, 200, { ok: true });
     }),
-    route("GET", "/projects/:projectId/router/entries", async ({ res, url, params }) => {
-      const query = parseEntriesQuery(url);
-      sendJson(res, 200, await projects.listEntries(params.projectId, query));
-    }),
   ];
 
   const ticketRoutes: readonly Route[] = [
@@ -719,45 +716,43 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
     }),
   ];
 
-  const workerRoutes: readonly Route[] = [
-    route("GET", `${WORKER_PATH}/entries`, async ({ res, url, params }) => {
-      const query = parseEntriesQuery(url);
-      sendJson(res, 200, await projects.listEntries(params.projectId, query, params));
-    }),
-    ...TASK_PREFIXES.flatMap((prefix) => {
-      const taskRoute = prefixedRoutes(prefix);
-      return [
-        taskRoute("GET", "", async ({ res, url, params }) => {
-          const query = parseListTasksQuery(url);
-          await sendFrom<ListTasksResponse>(res, params.projectId, async ({ backgroundTasks }) => ({
-            tasks: [...(await backgroundTasks.list(taskOwner(params), query))],
-          }));
-        }),
-        taskRoute("GET", "/:taskId", async ({ res, url, params }) => {
-          const query = parseReadTaskQuery(url);
-          await sendFrom<ReadTaskResponse>(res, params.projectId, ({ backgroundTasks }) =>
-            backgroundTasks.read(taskOwner(params), params.taskId, query),
-          );
-        }),
-        taskRoute("GET", "/:taskId/log", async ({ req, res, params }) => {
-          const { task } = await engine.withProject(params.projectId, ({ backgroundTasks }) =>
-            backgroundTasks.read(taskOwner(params), params.taskId),
-          );
-          await serveTaskLog(res, task, req.headers.range);
-        }),
-        taskRoute("POST", "/:taskId/kill", async ({ res, params }) => {
-          await sendFrom<TaskResponse>(res, params.projectId, async ({ backgroundTasks }) => ({
-            task: await backgroundTasks.kill(taskOwner(params), params.taskId),
-          }));
-        }),
-        taskRoute("POST", "/:taskId/handoff", async ({ res, params }) => {
-          await sendFrom<TaskResponse>(res, params.projectId, async ({ backgroundTasks }) => ({
-            task: await backgroundTasks.handoff(taskOwner(params), params.taskId),
-          }));
-        }),
-      ];
-    }),
-  ];
+  const agentRoutes = AGENT_PATHS.flatMap((prefix) => {
+    const agentRoute = prefixedRoutes(prefix);
+    return [
+      agentRoute("GET", "/entries", async ({ res, url, params }) => {
+        const query = parseEntriesQuery(url);
+        sendJson(res, 200, await projects.listEntries(params.projectId, agentRef(params), query));
+      }),
+      agentRoute("GET", "/tasks", async ({ res, url, params }) => {
+        const query = parseListTasksQuery(url);
+        await sendFrom<ListTasksResponse>(res, params.projectId, async ({ backgroundTasks }) => ({
+          tasks: [...(await backgroundTasks.list(agentRef(params), query))],
+        }));
+      }),
+      agentRoute("GET", "/tasks/:taskId", async ({ res, url, params }) => {
+        const query = parseReadTaskQuery(url);
+        await sendFrom<ReadTaskResponse>(res, params.projectId, ({ backgroundTasks }) =>
+          backgroundTasks.read(agentRef(params), params.taskId, query),
+        );
+      }),
+      agentRoute("GET", "/tasks/:taskId/log", async ({ req, res, params }) => {
+        const { task } = await engine.withProject(params.projectId, ({ backgroundTasks }) =>
+          backgroundTasks.read(agentRef(params), params.taskId),
+        );
+        await serveTaskLog(res, task, req.headers.range);
+      }),
+      agentRoute("POST", "/tasks/:taskId/kill", async ({ res, params }) => {
+        await sendFrom<TaskResponse>(res, params.projectId, async ({ backgroundTasks }) => ({
+          task: await backgroundTasks.kill(agentRef(params), params.taskId),
+        }));
+      }),
+      agentRoute("POST", "/tasks/:taskId/handoff", async ({ res, params }) => {
+        await sendFrom<TaskResponse>(res, params.projectId, async ({ backgroundTasks }) => ({
+          task: await backgroundTasks.handoff(agentRef(params), params.taskId),
+        }));
+      }),
+    ];
+  });
 
   const questionRoutes: readonly Route[] = [
     route("GET", "/projects/:projectId/questions/:questionId", async ({ res, params }) => {
@@ -792,7 +787,7 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
     ...projectRoutes,
     ...routerRoutes,
     ...ticketRoutes,
-    ...workerRoutes,
+    ...agentRoutes,
     ...questionRoutes,
   ];
 }

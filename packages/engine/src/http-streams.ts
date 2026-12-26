@@ -4,7 +4,7 @@ import type {
   ConversationWindow,
 } from "@earendil-works/pi-durable";
 import type { ProjectHandle } from "@eevee/core";
-import type { LiveFrame, ProjectId, ProjectState } from "@eevee/protocol";
+import type { AgentRef, LiveFrame, ProjectId, ProjectState } from "@eevee/protocol";
 import type { Engine, LoginFrame, ScopedMcpHandle } from "./engine.ts";
 import { EngineError } from "./engine-error.ts";
 import {
@@ -13,7 +13,7 @@ import {
   type StreamRoute,
   streamRoute,
 } from "./http-io.ts";
-import { TASK_PREFIXES, taskOwner, WORKER_PATH } from "./http-routes.ts";
+import { AGENT_PATHS, agentRef } from "./http-routes.ts";
 import { type LiveStream, MAX_FRAME_BYTES } from "./live-stream.ts";
 
 const SEND_DRAIN_TIMEOUT_MS = 30_000;
@@ -160,12 +160,12 @@ export function createStreamRoutes(engine: Engine): readonly StreamRoute[] {
   async function openConversation(
     stream: LiveStream,
     projectId: ProjectId,
+    ref: AgentRef,
     window: ConversationWindow | undefined,
-    openWatch: (project: ProjectHandle, window?: ConversationWindow) => Promise<ConversationWatch>,
   ): Promise<void> {
     const project = await acquireProject(stream, projectId);
     const blobs = engine.projects.conversationBlobs(projectId);
-    let watch = await openWatch(project, window);
+    let watch = await project.agents.watch(ref, window);
     stream.defer(async () => {
       await watch.stop();
     });
@@ -174,7 +174,7 @@ export function createStreamRoutes(engine: Engine): readonly StreamRoute[] {
     if (view.entries.length > 1 && snapshotBytes(view) > MAX_FRAME_BYTES) {
       const min = newestEntriesWithin(view, SNAPSHOT_TARGET_BYTES);
       const oversized = watch;
-      watch = await openWatch(project, { min, max: min * 2 });
+      watch = await project.agents.watch(ref, { min, max: min * 2 });
       await oversized.stop().catch(() => undefined);
       view = blobs.project(watch.value);
     }
@@ -254,12 +254,15 @@ export function createStreamRoutes(engine: Engine): readonly StreamRoute[] {
     ),
   ];
 
-  const taskRoutes = TASK_PREFIXES.map((prefix) =>
-    streamRoute(`${prefix}/:taskId/stream`, async ({ stream, url, params }) => {
+  const agentRoutes = AGENT_PATHS.flatMap((prefix) => [
+    streamRoute(`${prefix}/stream`, ({ stream, url, params }) =>
+      openConversation(stream, params.projectId, agentRef(params), parseWindowParams(url)),
+    ),
+    streamRoute(`${prefix}/tasks/:taskId/stream`, async ({ stream, url, params }) => {
       const query = parseStreamTaskQuery(url);
       const project = await acquireProject(stream, params.projectId);
       const task = await project.backgroundTasks.subscribeStream(
-        taskOwner(params),
+        agentRef(params),
         params.taskId,
         query,
       );
@@ -281,25 +284,15 @@ export function createStreamRoutes(engine: Engine): readonly StreamRoute[] {
         },
       });
     }),
-  );
+  ]);
 
   return [
     ...mcpStateRoutes,
     ...loginRoutes,
-    ...taskRoutes,
+    ...agentRoutes,
     streamRoute("/projects/summary/stream", ({ stream }) => openSummaries(stream)),
     streamRoute("/projects/:projectId/events", ({ stream, params }) =>
       openProjectEvents(stream, params.projectId),
-    ),
-    streamRoute("/projects/:projectId/router/stream", ({ stream, url, params }) =>
-      openConversation(stream, params.projectId, parseWindowParams(url), (project, window) =>
-        project.router.watch(window),
-      ),
-    ),
-    streamRoute(`${WORKER_PATH}/stream`, ({ stream, url, params }) =>
-      openConversation(stream, params.projectId, parseWindowParams(url), (project, window) =>
-        project.tickets.watch(params.ticketId, params.workerId, window),
-      ),
     ),
   ];
 }

@@ -268,9 +268,9 @@ test("editing Ticket Markdown leaves queued reply notice intact and follow-up do
   gate.resolve();
   await waitFor(() => isProjectQuiet(p), "follow-up reply delivered");
 
-  const entries = (await p.router.entries({ order: "ascending" }, 100)).items.filter(
-    (e) => e.kind === "eevee.notice",
-  );
+  const entries = (
+    await p.agents.entries({ kind: "router" }, { order: "ascending" }, 100)
+  ).items.filter((e) => e.kind === "eevee.notice");
   const replyBodies = entries.flatMap((entry) => {
     const notice = parseNoticeData(entry.data);
     return notice?.type === "worker_replies" ? notice.replies.map((r) => r.body) : [];

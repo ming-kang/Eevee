@@ -1,5 +1,4 @@
-import type { BackgroundTaskId, ProjectId } from "@eevee/protocol";
-import type { TaskOwner } from "@eevee/protocol/client";
+import type { AgentRef, BackgroundTaskId, ProjectId } from "@eevee/protocol";
 import { ChevronRight, SquareTerminal } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useI18n } from "./i18n.tsx";
@@ -8,7 +7,7 @@ import { recentTasks, stripSummary } from "./project-events-core.ts";
 import { useTaskList } from "./task-list.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
-export const ROUTER_OWNER: TaskOwner = { kind: "router" };
+export const ROUTER_OWNER: AgentRef = { kind: "router" };
 const PRUNE_TICK_MS = 30_000;
 
 export function RouterTaskStrip({

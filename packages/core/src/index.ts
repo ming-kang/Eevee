@@ -20,7 +20,6 @@ export {
   type OutputReadOptions,
   openProject,
   type ProjectHandle,
-  type TaskOwner,
   type UserInput,
 } from "./project.ts";
 export {

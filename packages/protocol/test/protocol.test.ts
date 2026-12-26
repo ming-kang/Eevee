@@ -333,7 +333,8 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
     { type: "removed", projectId: demo },
   ]);
   const convEvents: ConversationStreamEvent[] = [];
-  for await (const e of client.streamRouter(demo, { from: 5 })) convEvents.push(e);
+  for await (const e of client.streamAgent(demo, { kind: "router" }, { from: 5 }))
+    convEvents.push(e);
   assert.equal(new URL(live.opened.at(-1) ?? "").searchParams.get("from"), "5");
   assert.equal(convEvents.length, 6);
   if (convEvents[0]?.type === "snapshot") {
@@ -349,7 +350,7 @@ test("EeveeClient maps ApiError and streams project events and router deltas", a
   assert.deepEqual(convEvents[4], { type: "failed", message: "temporary" });
   assert.deepEqual(convEvents[5], { type: "end", reason: "ended" });
   await assert.rejects(async () => {
-    for await (const _e of client.streamRouter(project(5))) {
+    for await (const _e of client.streamAgent(project(5), { kind: "router" })) {
     }
   }, /unsafe path segment|__proto__/);
   assert.equal(live.openCount(), 0);

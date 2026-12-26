@@ -55,7 +55,7 @@ test("a Ticket with a running background task cannot be deleted until the task s
   const p = f.project;
   const { id, workerId } = await startTicket(p, { title: "Service", prompt: "Start service." });
   await waitFor(async () => (await workerOf(p, id, workerId)).reply !== undefined, "reply");
-  const owner = { kind: "ticket" as const, ticketId: id, workerId };
+  const owner = { kind: "worker" as const, ticketId: id, workerId };
   const [task] = await p.backgroundTasks.list(owner, { status: "active" });
   assert.ok(task);
   await routerCloseWorker(p, workerId);

@@ -6,13 +6,14 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import {
+  type AgentRef,
   annotationBlock,
   type ProjectId,
   type TicketId,
   ticketTitle,
   WorkerId,
 } from "@eevee/protocol";
-import type { ConversationStreamEvent, EeveeClient, TaskOwner } from "@eevee/protocol/client";
+import type { ConversationStreamEvent, EeveeClient } from "@eevee/protocol/client";
 import {
   apiError,
   createRouterWork,
@@ -76,8 +77,8 @@ test("Ticket annotations address the Router, preserve the reference on retry and
   );
 });
 
-function owner(ticketId: TicketId, workerId: WorkerId): TaskOwner {
-  return { kind: "ticket", ticketId, workerId };
+function owner(ticketId: TicketId, workerId: WorkerId): AgentRef {
+  return { kind: "worker", ticketId, workerId };
 }
 
 function entriesTranscript(events: readonly ConversationStreamEvent[]): string {
@@ -98,7 +99,7 @@ async function readAllEntries(
   const entries: unknown[] = [];
   let cursor: string | undefined;
   do {
-    const page = await client.listWorkerEntries(projectId, ticketId, workerId, {
+    const page = await client.listAgentEntries(projectId, owner(ticketId, workerId), {
       order: "ascending",
       limit: 2,
       ...(cursor === undefined ? {} : { cursor }),
@@ -128,10 +129,10 @@ test("identical Worker ids in two projects do not share cursors or messages", as
       const a = await dispatch("Only in Alice");
       const b = await dispatch("Only in Bob");
       assert.equal(a[2], b[2]);
-      const page = await client.listWorkerEntries(...a, { limit: 1 });
+      const page = await client.listAgentEntries(a[0], owner(a[1], a[2]), { limit: 1 });
       assert.ok(page.nextCursor);
       await assert.rejects(
-        client.listWorkerEntries(...b, { limit: 1, cursor: page.nextCursor }),
+        client.listAgentEntries(b[0], owner(b[1], b[2]), { limit: 1, cursor: page.nextCursor }),
         apiError(400, "invalid_request"),
       );
       const text = await readAllEntries(client, ...b);
@@ -239,7 +240,7 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and c
 
         loops.push(
           (async () => {
-            for await (const event of client.streamWorker(projectId, ticketId, aId, {
+            for await (const event of client.streamAgent(projectId, owner(ticketId, aId), {
               signal: aAbort.signal,
             })) {
               aEvents.push(event);
@@ -263,7 +264,7 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and c
         );
         loops.push(
           (async () => {
-            for await (const event of client.streamWorker(projectId, ticketId, bId, {
+            for await (const event of client.streamAgent(projectId, owner(ticketId, bId), {
               signal: bAbort.signal,
             })) {
               bEvents.push(event);
@@ -310,13 +311,13 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and c
         assert.doesNotMatch(bEntries, /Alpha delivery|A3 task/);
         assert.match(cEntries, /A3 task|A3 report/);
         assert.doesNotMatch(cEntries, /Alpha delivery|Beta delivery/);
-        const aFirstPage = await client.listWorkerEntries(projectId, ticketId, aId, {
+        const aFirstPage = await client.listAgentEntries(projectId, owner(ticketId, aId), {
           order: "ascending",
           limit: 1,
         });
         assert.ok(aFirstPage.nextCursor);
         await assert.rejects(
-          client.listWorkerEntries(projectId, ticketId, bId, {
+          client.listAgentEntries(projectId, owner(ticketId, bId), {
             order: "ascending",
             limit: 1,
             cursor: aFirstPage.nextCursor,
@@ -326,7 +327,7 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and c
 
         loops.push(
           (async () => {
-            for await (const event of client.streamWorker(projectId, ticketId, cId, {
+            for await (const event of client.streamAgent(projectId, owner(ticketId, cId), {
               signal: cAbort.signal,
             })) {
               cEvents.push(event);
@@ -350,7 +351,7 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and c
 
         const otherTicketId = (await work.create({ content: `# Other\n` })).id;
         await assert.rejects(
-          client.listWorkerEntries(projectId, otherTicketId, aId),
+          client.listAgentEntries(projectId, owner(otherTicketId, aId)),
           apiError(404, "ticket_not_found"),
         );
         await assert.rejects(
@@ -359,7 +360,7 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and c
         );
         await assert.rejects(
           async () => {
-            for await (const _event of client.streamWorker(projectId, otherTicketId, aId)) {
+            for await (const _event of client.streamAgent(projectId, owner(otherTicketId, aId))) {
             }
           },
           apiError(404, "ticket_not_found"),

@@ -138,8 +138,15 @@ test("a steer admitted before reply is delivered once and the open Worker keeps 
   assert.equal(replay.workerId, workerId);
   assert.deepEqual(await tickets.get(id), ticket, "idempotent taskId replay does not touch Ticket");
 
-  const convId = (await tickets.entries(id, workerId, { order: "ascending" }, 1)).items[0]
-    ?.conversationId;
+  const firstEntry = async () =>
+    (
+      await f.project.agents.entries(
+        { kind: "worker", ticketId: id, workerId },
+        { order: "ascending" },
+        1,
+      )
+    ).items[0];
+  const convId = (await firstEntry())?.conversationId;
   const followUp = await send(after, "Also check Firefox.");
   assert.equal(followUp.workerId, workerId);
   await waitFor(
@@ -148,10 +155,7 @@ test("a steer admitted before reply is delivered once and the open Worker keeps 
   );
   assert.equal((await tickets.get(id)).workers.length, 1);
   assert.equal((await tickets.get(id)).workers[0]?.closedAt, undefined);
-  assert.equal(
-    (await tickets.entries(id, workerId, { order: "ascending" }, 1)).items[0]?.conversationId,
-    convId,
-  );
+  assert.equal((await firstEntry())?.conversationId, convId);
 });
 
 test("a failed Worker stays open and recovers via send, while a closed Worker rejects send", async (t) => {
@@ -306,7 +310,11 @@ test("the first admitted Worker prompt uses the latest brief and preserves queue
       JSON.stringify(combined),
     );
     assert.ok(!combined.some((text) => text.includes("Superseded.")));
-    const { items } = await p.tickets.entries(id, workerId, { order: "ascending" }, 30);
+    const { items } = await p.agents.entries(
+      { kind: "worker", ticketId: id, workerId },
+      { order: "ascending" },
+      30,
+    );
     assert.deepEqual(
       items
         .filter((e) => e.kind === "pi.user" || e.kind === "eevee.router-message")
@@ -385,7 +393,7 @@ test("a Worker question and user guidance steer the same Router turn and yield o
     assert.match(batches[0]?.at(-2) ?? "", /Keep the old API\?$/);
     assert.equal(batches[0]?.at(-1), "user first");
     assert.equal((await p.tickets.result(id, workerId)).text, "Kept API.");
-    const entries = await p.router.entries({ order: "ascending" }, 100);
+    const entries = await p.agents.entries({ kind: "router" }, { order: "ascending" }, 100);
     assert.deepEqual(
       entries.items
         .filter((e) => e.kind === "eevee.notice")
@@ -445,7 +453,7 @@ test("a blank Worker question is rejected and closing Worker does not withdraw i
     assert.equal((await p.tickets.get(id)).closedAt, undefined);
     const worker = (await p.tickets.get(id)).workers[0];
     assert.ok(worker && worker.closedAt !== undefined && worker.activity === "closed");
-    const entries = await p.router.entries({ order: "ascending" }, 100);
+    const entries = await p.agents.entries({ kind: "router" }, { order: "ascending" }, 100);
     const types = entries.items
       .filter((e) => e.kind === "eevee.notice")
       .map((e) => parseNoticeData(e.data)?.type);
@@ -517,9 +525,9 @@ test("a user steer takes over a notification-only Router generation and keeps th
     assert.equal(state().prior?.length, 1);
     assert.ok(state().prior?.[0]?.includes(b.id));
     await waitFor(() => isProjectQuiet(p), "quiet after interrupt");
-    const notices = (await p.router.entries({ order: "ascending" }, 50)).items.filter(
-      (e) => e.kind === "eevee.notice",
-    );
+    const notices = (
+      await p.agents.entries({ kind: "router" }, { order: "ascending" }, 50)
+    ).items.filter((e) => e.kind === "eevee.notice");
     assert.equal(notices.length, 1);
   } finally {
     hold.resolve();
@@ -537,9 +545,9 @@ test("a user follow-up waits for the Router's notification generation", async ()
     assert.equal(state().interrupted, false);
     hold.resolve();
     await waitFor(() => isProjectQuiet(p), "quiet");
-    const texts = (await p.router.entries({ order: "ascending" }, 50)).items.flatMap((e) =>
-      (e.model ?? []).map((m) => `${m.role}:${messageText(m)}`),
-    );
+    const texts = (
+      await p.agents.entries({ kind: "router" }, { order: "ascending" }, 50)
+    ).items.flatMap((e) => (e.model ?? []).map((m) => `${m.role}:${messageText(m)}`));
     const report = texts.findIndex((t) => t.includes("Background finding."));
     const answer = texts.indexOf("assistant:Uninterrupted.");
     const user = texts.indexOf("user:Afterwards");

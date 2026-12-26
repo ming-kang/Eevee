@@ -27,7 +27,7 @@ import {
   waitForTicketWorkerCleanup,
 } from "./project-fixture.ts";
 
-test("queued Workers stay in WorkerWakeQueue until closed and closing them leaves the Ticket open", async (t) => {
+test("queued assignments are removed on Worker close without closing the Ticket", async (t) => {
   const f = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
   t.after(() => f.close());
   const { project } = f;

@@ -1,14 +1,20 @@
-import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import type {
-  AgentChange,
-  CompactionSettings,
-  Extension,
-  RegistrySnapshot,
-  ToolRegistration,
+import {
+  type AgentChange,
+  type Extension,
+  type PromptSection,
+  type RegistrySnapshot,
+  section,
+  type ToolRegistration,
+  type Wrap,
+  wrapSection,
 } from "@earendil-works/pi-durable";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, type ModelChoice } from "@eevee/agent";
 import { type AgentRole, DEFAULT_DISABLED_TOOLS, type ToolsSettings } from "@eevee/protocol";
+import { dateSection } from "./date-anchor.ts";
+import { wrapUniversalRead } from "./extensions/router-read.ts";
+import type { RouterHistoryAccess } from "./history/records.ts";
 import type { McpToolSource } from "./mcp-source.ts";
+import type { ProjectConfig } from "./project-config.ts";
 
 export const ROUTER_EXTENSION = "eevee.router";
 export const WORKER_EXTENSION = "eevee.worker";
@@ -45,11 +51,11 @@ export type RoleSelection = {
   readonly mcp?: Pick<McpToolSource, "extensionNamesFor">;
 };
 
-type RoleAgentOptions = {
-  readonly model?: ModelChoice;
-  readonly thinkingLevel?: ModelThinkingLevel;
-  readonly cwd?: string;
-  readonly compaction?: CompactionSettings;
+export type RoleAgentOptions = Pick<
+  AgentChange,
+  "thinkingLevel" | "cwd" | "compaction" | "instructions"
+> & {
+  readonly model?: ModelChoice | null;
 };
 
 export const ROUTER_PREAMBLE = "You are Eevee's Router, the user's ongoing collaborator.";
@@ -170,16 +176,41 @@ export function buildRoleAgent(
   filters: ReturnType<typeof roleTools>,
   options: RoleAgentOptions,
 ): AgentChange {
-  const thinkingLevel = options.thinkingLevel ?? options.model?.thinkingLevel;
+  const { model, thinkingLevel = model?.thinkingLevel, ...settings } = options;
   return {
     extensions: filters.extensions,
     tools: filters.tools,
     modelTools: filters.modelTools,
-    ...(options.model === undefined
-      ? {}
-      : { model: { provider: options.model.provider, modelId: options.model.modelId } }),
-    ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
-    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-    ...(options.compaction === undefined ? {} : { compaction: options.compaction }),
+    ...settings,
+    ...(model !== undefined && {
+      model: model && { provider: model.provider, modelId: model.modelId },
+    }),
+    ...(thinkingLevel !== undefined && { thinkingLevel }),
+  };
+}
+
+export function rolePromptParts(options: {
+  readonly config: () => ProjectConfig;
+  readonly preamble: string;
+  readonly roleSections: readonly PromptSection[];
+  readonly getIndex?: RouterHistoryAccess;
+}): { readonly sections: PromptSection[]; readonly wraps: Wrap[] } {
+  const { config } = options;
+  return {
+    sections: [
+      dateSection(),
+      section("project", () => {
+        const { title, workspaces } = config();
+        return [`Project: ${title}`, "Workspaces:", ...workspaces.map((dir) => `- ${dir}`)].join(
+          "\n",
+        );
+      }),
+      ...options.roleSections,
+      section("shared-instructions", () => config().sharedInstructions?.trim() || undefined),
+    ],
+    wraps: [
+      wrapUniversalRead(() => config().genui !== false, options.getIndex),
+      wrapSection("preamble", (base) => ({ ...base, render: () => options.preamble })),
+    ],
   };
 }

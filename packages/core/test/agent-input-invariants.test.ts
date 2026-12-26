@@ -10,9 +10,10 @@ import {
 } from "@earendil-works/pi-ai";
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { TASK_NOTIFICATION_ENTRY_KIND, WorkerId } from "@eevee/protocol";
+import { agentRunFactsOf } from "../src/agent-state.ts";
 import * as docs from "../src/docs.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
-import { workerActivityFromState } from "../src/views.ts";
+import { workerActivity } from "../src/views.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -77,7 +78,11 @@ test("1. background task completion steers into the same Worker run before its f
   await waitFor(() => isProjectQuiet(f.project), "quiet after steer run", 15_000);
   assert.equal(sawTaskBeforeFirstFinal, true, "task result entered context before final answer");
   const workerEntries = (
-    await f.project.tickets.entries(a.id, a.workerId, { order: "ascending" }, 100)
+    await f.project.agents.entries(
+      { kind: "worker", ticketId: a.id, workerId: a.workerId },
+      { order: "ascending" },
+      100,
+    )
   ).items;
   assert.equal(
     workerEntries.some((e) =>
@@ -187,9 +192,8 @@ test("3. runFailure survives task results without auto rerun; failure reported o
     undefined,
     "worker.failure retained",
   );
-  const { items: entries } = await f.project.tickets.entries(
-    a.id,
-    a.workerId,
+  const { items: entries } = await f.project.agents.entries(
+    { kind: "worker", ticketId: a.id, workerId: a.workerId },
     { order: "ascending" },
     200,
   );
@@ -322,7 +326,11 @@ test("4b. two rapid worker.send answers both reach Worker context", async (t) =>
     "worker finished with both hints",
     8000,
   );
-  const { items } = await f.project.tickets.entries(a.id, a.workerId, { order: "ascending" }, 300);
+  const { items } = await f.project.agents.entries(
+    { kind: "worker", ticketId: a.id, workerId: a.workerId },
+    { order: "ascending" },
+    300,
+  );
   const allText = items
     .flatMap((e) => e.model ?? [])
     .map(messageText)
@@ -500,7 +508,7 @@ test("6. Router task completion uses steer in inbox; user kill wakes idle Worker
     async () => (await p.tickets.result(w.id, w.workerId)).text === "Worker svc running.",
     "svc started",
   );
-  const owner = { kind: "ticket" as const, ticketId: w.id, workerId: w.workerId };
+  const owner = { kind: "worker" as const, ticketId: w.id, workerId: w.workerId };
   const [task] = await p.backgroundTasks.list(owner, { status: "active" });
   assert.ok(task);
   await p.backgroundTasks.kill(owner, task.id);
@@ -510,7 +518,11 @@ test("6. Router task completion uses steer in inbox; user kill wakes idle Worker
   );
 
   const taskEntries = (
-    await p.tickets.entries(w.id, w.workerId, { order: "ascending" }, 200)
+    await p.agents.entries(
+      { kind: "worker", ticketId: w.id, workerId: w.workerId },
+      { order: "ascending" },
+      200,
+    )
   ).items.filter((e) => e.kind === TASK_NOTIFICATION_ENTRY_KIND);
   assert.equal(taskEntries.length, 1);
 });
@@ -610,15 +622,15 @@ test("8. five-state worker activity and ProjectStateTracker LiveDoc updates with
   const baseWorker = { closedAt: undefined };
   const liveIdle = { run: undefined } as never;
   const liveRunning = { run: { taskId: 1, inputs: [], turns: 0 } } as never;
-  assert.equal(workerActivityFromState({ closedAt: 1 }, liveIdle, false), "closed");
+  assert.equal(workerActivity({ closedAt: 1 }, agentRunFactsOf(liveIdle), false), "closed");
   const liveParked = {
     run: { taskId: 1, inputs: [], turns: 0 },
     tools: [{ callId: "ask", name: "ask_router", status: "sleeping", taskId: 1 }],
   } as never;
-  assert.equal(workerActivityFromState(baseWorker, liveParked, false), "waiting");
-  assert.equal(workerActivityFromState(baseWorker, liveRunning, true), "running");
-  assert.equal(workerActivityFromState(baseWorker, liveIdle, true), "queued");
-  assert.equal(workerActivityFromState(baseWorker, liveIdle, false), "idle");
+  assert.equal(workerActivity(baseWorker, agentRunFactsOf(liveParked), false), "waiting");
+  assert.equal(workerActivity(baseWorker, agentRunFactsOf(liveRunning), true), "running");
+  assert.equal(workerActivity(baseWorker, agentRunFactsOf(liveIdle), true), "queued");
+  assert.equal(workerActivity(baseWorker, agentRunFactsOf(liveIdle), false), "idle");
 
   const f = await openTestProject({
     config: { limits: { maxActiveWorkers: 1 } },

@@ -93,9 +93,12 @@ test("one Ticket can dispatch A, then B, then a fresh Worker after restart readi
     [a.workerId, b.workerId, followUp.workerId],
   );
   const other = await routerCreateTicket(reopened, { content: "# Other\n" });
-  await assert.rejects(reopened.tickets.entries(other.id, a.workerId, {}, 10), {
-    code: "ticket_not_found",
-  });
+  await assert.rejects(
+    reopened.agents.entries({ kind: "worker", ticketId: other.id, workerId: a.workerId }, {}, 10),
+    {
+      code: "ticket_not_found",
+    },
+  );
 });
 
 test("a queued second Worker keeps its prompt, messages, run and receipt across restart", async (t) => {

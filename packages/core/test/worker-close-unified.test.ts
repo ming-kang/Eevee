@@ -124,7 +124,11 @@ test("normal close on running model turns succeeds immediately via router and us
   for (const wid of [a.workerId, bId]) {
     const convId = workerConversationId(wid);
     assert.equal((await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT))?.run, undefined);
-    const { items } = await p.tickets.entries(a.id, wid, { order: "ascending" }, 100);
+    const { items } = await p.agents.entries(
+      { kind: "worker", ticketId: a.id, workerId: wid },
+      { order: "ascending" },
+      100,
+    );
     assert.equal(
       items.some((entry) =>
         entry.model?.some((m) => m.role === "assistant" && messageText(m).includes("Late reply")),
@@ -246,7 +250,7 @@ test("stopTasks:true via user and router paths stops running and queued tasks, c
   });
   const p = f.project;
   const a = await startTicket(p, { title: "ForcedA", prompt: "two tasks" });
-  const ownerA = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
+  const ownerA = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
   await waitFor(async () => {
     const active = await p.backgroundTasks.list(ownerA, { status: "active" });
     return active.length === 2 && active.some((task) => task.status === "queued");
@@ -254,7 +258,7 @@ test("stopTasks:true via user and router paths stops running and queued tasks, c
 
   const bSent = await routerSendTicket(p, a.id, { kind: "start", title: "ForcedB" }, "two tasks b");
   const bId = bSent.workerId;
-  const ownerB = { kind: "ticket" as const, ticketId: a.id, workerId: bId };
+  const ownerB = { kind: "worker" as const, ticketId: a.id, workerId: bId };
   await waitFor(async () => {
     const active = await p.backgroundTasks.list(ownerB, { status: "active" });
     return active.some((task) => task.status === "running");
@@ -307,7 +311,11 @@ test("stopTasks:true via user and router paths stops running and queued tasks, c
       statuses.every((s) => s === "cancelled"),
       `statuses ${statuses}`,
     );
-    const { items } = await p.tickets.entries(a.id, wid, { order: "ascending" }, 200);
+    const { items } = await p.agents.entries(
+      { kind: "worker", ticketId: a.id, workerId: wid },
+      { order: "ascending" },
+      200,
+    );
     assert.equal(items.filter((e) => e.kind === TASK_NOTIFICATION_ENTRY_KIND).length, 0);
     const listed = await p.backgroundTasks.list(owner, { status: "finished" });
     assert.ok(listed.every((r) => r.status === "cancelled"));
@@ -369,7 +377,13 @@ test("deleteTicket refuses while Worker cleanup marker is set and Ticket close s
     delete (await tx.doc(WorkerRunDoc, convA)).stopping;
   }, BACKGROUND_CONTEXT);
   assert.ok(
-    (await p.tickets.entries(a.id, a.workerId, { order: "ascending" }, 50)).items.length > 0,
+    (
+      await p.agents.entries(
+        { kind: "worker", ticketId: a.id, workerId: a.workerId },
+        { order: "ascending" },
+        50,
+      )
+    ).items.length > 0,
   );
   assert.equal(await p.tickets.delete(a.id), a.id);
   const conversation = await p.harness.conversation(convA, BACKGROUND_CONTEXT);
@@ -414,7 +428,7 @@ test("normal project close cancels open background tasks, kills OS processes, an
   const p = f.project;
   const a = await startTicket(p, { title: "Svc", prompt: "start-long-service" });
   const convId = workerConversationId(a.workerId);
-  const owner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
+  const owner = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
   const { readFile } = await import("node:fs/promises");
   await waitFor(async () => {
     const active = await p.backgroundTasks.list(owner, { status: "active" });
@@ -440,7 +454,11 @@ test("normal project close cancels open background tasks, kills OS processes, an
     async () => (await reopened.tickets.result(a.id, a.workerId)).text === "Restart handled.",
     "creator handles its cancelled task",
   );
-  const { items } = await reopened.tickets.entries(a.id, a.workerId, { order: "ascending" }, 200);
+  const { items } = await reopened.agents.entries(
+    { kind: "worker", ticketId: a.id, workerId: a.workerId },
+    { order: "ascending" },
+    200,
+  );
   const notices = items.filter((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND);
   assert.equal(notices.length, 1);
   assert.match(JSON.stringify(notices[0]?.data), /"cancelReason":"shutdown"/);
@@ -470,7 +488,7 @@ test("normal close with tasks during ask_router wait is refused untouched, then 
   const p = f.project;
   const a = await startTicket(p, { title: "AskBusy", prompt: "svc then ask" });
   const convId = workerConversationId(a.workerId);
-  const owner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
+  const owner = { kind: "worker" as const, ticketId: a.id, workerId: a.workerId };
   await waitFor(
     async () =>
       (await workerOf(p, a.id, a.workerId)).activity === "waiting" &&
@@ -590,9 +608,8 @@ test("interrupted notices wake an open creator in bounded turns but are dropped 
     }, BACKGROUND_CONTEXT);
   }
   await waitFor(async () => {
-    const { items } = await p.tickets.entries(
-      openTicket.id,
-      openTicket.workerId,
+    const { items } = await p.agents.entries(
+      { kind: "worker", ticketId: openTicket.id, workerId: openTicket.workerId },
       { order: "ascending" },
       100,
     );

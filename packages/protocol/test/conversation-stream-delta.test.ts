@@ -41,7 +41,7 @@ test("streamConversationView merges valid ops immutably without local op revalid
   ]);
   const client = createEeveeClient({ baseUrl: "http://localhost:4310" });
   const events: ConversationStreamEvent[] = [];
-  for await (const event of client.streamRouter(demo)) events.push(event);
+  for await (const event of client.streamAgent(demo, { kind: "router" })) events.push(event);
   assert.equal(events.length, 5);
   const [first, second, third, fourth] = events;
   assert.ok(first?.type === "snapshot");
@@ -84,7 +84,7 @@ for (const [name, ops, pattern] of [
     const client = createEeveeClient({ baseUrl: "http://localhost:4311" });
     const seen: ConversationStreamEvent[] = [];
     await assert.rejects(async () => {
-      for await (const event of client.streamRouter(demo)) {
+      for await (const event of client.streamAgent(demo, { kind: "router" })) {
         seen.push(event);
       }
     }, pattern);
@@ -105,7 +105,7 @@ test("streamConversationView rejects malformed patch envelopes", async (t) => {
   ]);
   const client = createEeveeClient({ baseUrl: "http://localhost:4312" });
   await assert.rejects(async () => {
-    for await (const _event of client.streamRouter(demo)) {
+    for await (const _event of client.streamAgent(demo, { kind: "router" })) {
     }
   }, /Malformed conversation patch frame/);
 });
@@ -120,7 +120,7 @@ test("streamConversationView stops at reset so the caller reconnects instead of 
   ]);
   const client = createEeveeClient({ baseUrl: "http://127.0.0.1:4173" });
   const events: ConversationStreamEvent[] = [];
-  for await (const event of client.streamRouter(demo)) events.push(event);
+  for await (const event of client.streamAgent(demo, { kind: "router" })) events.push(event);
   assert.deepEqual(
     events.map((event) => event.type),
     ["snapshot", "reset"],

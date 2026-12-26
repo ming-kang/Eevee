@@ -81,18 +81,18 @@ function idleWatch(value: unknown, stop = async () => {}): ConversationWatch {
 }
 
 function routerEngine(
-  watch: (...args: Parameters<ProjectHandle["router"]["watch"]>) => Promise<ConversationWatch>,
+  watch: (...args: Parameters<ProjectHandle["agents"]["watch"]>) => Promise<ConversationWatch>,
   blobs: object = { project: <T>(value: T) => value },
 ) {
   return {
     projects: { conversationBlobs: () => blobs },
-    acquireProject: async () => ({ handle: { router: { watch } }, release: () => {} }),
+    acquireProject: async () => ({ handle: { agents: { watch } }, release: () => {} }),
   };
 }
 
 async function firstRouterEvent(client: ReturnType<typeof createEeveeClient>) {
   let first: ConversationStreamEvent | undefined;
-  for await (const event of client.streamRouter(TEST_PROJECT_ID)) {
+  for await (const event of client.streamAgent(TEST_PROJECT_ID, { kind: "router" })) {
     first = event;
     break;
   }
@@ -305,7 +305,8 @@ test("an oversized multi-entry snapshot reopens a smaller window that fits the f
   let stopped = 0;
   const { client } = await serve(
     t,
-    routerEngine(async (window) => {
+    routerEngine(async (ref, window) => {
+      assert.deepEqual(ref, { kind: "router" });
       windows.push(window);
       const count = window?.min ?? 12;
       const entries = Array.from({ length: count }, (_, index) =>
@@ -349,7 +350,7 @@ test("conversation patches drain over a real WebSocket and keep streaming across
     t,
     routerEngine(async () => watch),
   );
-  const events = client.streamRouter(TEST_PROJECT_ID)[Symbol.asyncIterator]();
+  const events = client.streamAgent(TEST_PROJECT_ID, { kind: "router" })[Symbol.asyncIterator]();
   const first = await events.next();
   assert.equal(first.value?.type, "snapshot");
   assert.ok(deliver);

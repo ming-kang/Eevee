@@ -89,7 +89,11 @@ test("a dropped conversation stream reconnects with from and applies new ops on 
   };
   const readOnce = async (signal: AbortSignal): Promise<"done" | "dropped"> => {
     try {
-      for await (const event of client.streamRouter(projectId, { signal, from: resumeFrom })) {
+      for await (const event of client.streamAgent(
+        projectId,
+        { kind: "router" },
+        { signal, from: resumeFrom },
+      )) {
         if (apply(event)) return "done";
       }
     } catch {
@@ -180,10 +184,14 @@ test("a reset conversation frame ends the read loop so reconnect resumes from th
   let resumeFrom: number | undefined;
   const run = (async () => {
     for (let round = 0; round < 2 && !abort.signal.aborted; round++) {
-      for await (const event of client.streamRouter(projectId, {
-        signal: abort.signal,
-        from: resumeFrom,
-      })) {
+      for await (const event of client.streamAgent(
+        projectId,
+        { kind: "router" },
+        {
+          signal: abort.signal,
+          from: resumeFrom,
+        },
+      )) {
         if (event.type === "snapshot") {
           seen.push(event.view.entries.map((item) => item.id));
           resumeFrom = Math.max(...event.view.entries.map((item) => item.id)) + 1;

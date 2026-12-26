@@ -3,9 +3,6 @@ import type { Models } from "@earendil-works/pi-ai";
 import type {
   Conversation,
   ConversationId,
-  ConversationWindow,
-  Cursor,
-  EntryQuery,
   Extension,
   Harness,
   HarnessSettings,
@@ -15,6 +12,7 @@ import type {
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import type { OutputReadOptions, TasksExtensionOptions } from "@eevee/agent";
 import type {
+  AgentRef,
   AnswerQuestionRequest,
   BackgroundTaskId,
   CompactConversationResponse,
@@ -32,6 +30,7 @@ import type {
   TreeQuery,
   WorkerId,
 } from "@eevee/protocol";
+import { agentOperations } from "./agents.ts";
 import { readRouterQuestion, readRouterQuestions } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { setMark } from "./history/marks.ts";
@@ -62,7 +61,6 @@ import {
   listTasks,
   readTaskOutput,
   subscribeTaskStream,
-  type TaskOwner,
 } from "./task-ops.ts";
 import { listTicketMentions } from "./ticket-mentions.ts";
 import {
@@ -81,7 +79,6 @@ import type { WorkspaceFileRef } from "./workspace-paths.ts";
 
 export type { UserInput } from "@earendil-works/pi-durable";
 export type { OutputReadOptions } from "@eevee/agent";
-export type { TaskOwner } from "./task-ops.ts";
 
 type ProjectContextDirs = {
   readonly globalDir?: string;
@@ -165,9 +162,6 @@ function projectOperations(
     retry: () => retryRouter(harness, root, context),
     startCompaction,
     compact: async (instructions?: string) => (await startCompaction(instructions))(),
-    entries: (query: Omit<EntryQuery, "conversationId">, limit: number, cursor?: Cursor) =>
-      root.entries(query, limit, cursor, context),
-    watch: (window?: ConversationWindow) => root.watch(context, window),
   };
 
   const tickets = {
@@ -187,26 +181,17 @@ function projectOperations(
         ...(options?.stopTasks === undefined ? {} : { stopTasks: options.stopTasks }),
       }),
     delete: (id: TicketId) => deleteTicket(harness, id, context),
-    entries: async (
-      id: TicketId,
-      workerId: WorkerId,
-      query: Omit<EntryQuery, "conversationId">,
-      limit: number,
-      cursor?: Cursor,
-    ) => (await runtime.workerConversation(id, workerId)).entries(query, limit, cursor, context),
-    watch: async (id: TicketId, workerId: WorkerId, window?: ConversationWindow) =>
-      (await runtime.workerConversation(id, workerId)).watch(context, window),
   };
 
   const backgroundTasks = {
-    list: (owner: TaskOwner, query?: ListTasksQuery) => listTasks(harness, owner, query, context),
+    list: (owner: AgentRef, query?: ListTasksQuery) => listTasks(harness, owner, query, context),
     listProject: (query?: ListProjectTasksQuery) => listProjectTasks(harness, query, context),
-    read: (owner: TaskOwner, taskId: BackgroundTaskId, options?: OutputReadOptions) =>
+    read: (owner: AgentRef, taskId: BackgroundTaskId, options?: OutputReadOptions) =>
       readTaskOutput(harness, owner, taskId, options, context),
-    subscribeStream: (owner: TaskOwner, taskId: BackgroundTaskId, options?: OutputReadOptions) =>
+    subscribeStream: (owner: AgentRef, taskId: BackgroundTaskId, options?: OutputReadOptions) =>
       subscribeTaskStream(harness, owner, taskId, options, context),
-    kill: (owner: TaskOwner, taskId: BackgroundTaskId) => killTask(harness, owner, taskId, context),
-    handoff: (owner: TaskOwner, taskId: BackgroundTaskId) =>
+    kill: (owner: AgentRef, taskId: BackgroundTaskId) => killTask(harness, owner, taskId, context),
+    handoff: (owner: AgentRef, taskId: BackgroundTaskId) =>
       handoffTask(harness, owner, taskId, context),
   };
 
@@ -224,6 +209,7 @@ function projectOperations(
   };
 
   return {
+    agents: agentOperations(harness, root, context),
     router,
     tickets,
     backgroundTasks,

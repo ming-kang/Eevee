@@ -4,7 +4,6 @@ import {
   type CompactConversationRequest,
   type CompactConversationResponse,
   CompactConversationResponseSchema,
-  type ListEntriesResponse,
   type ListPromptTemplatesResponse,
   ListPromptTemplatesResponseSchema,
   type RestoreRouterInputsResponse,
@@ -26,13 +25,6 @@ import {
   TreePageSchema,
   type TreeQuery,
 } from "../schemas/tree.ts";
-import {
-  type ConversationStreamEvent,
-  type ListEntriesOptions,
-  listConversationEntries,
-  type StreamConversationOptions,
-  streamConversationView,
-} from "./conversation-stream.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
 export function createRouterClient(transport: HttpTransport) {
@@ -150,28 +142,6 @@ export function createRouterClient(transport: HttpTransport) {
         OkResponseSchema,
         input,
         signal,
-      );
-    },
-
-    listRouterEntries(
-      projectId: ProjectId,
-      opts?: ListEntriesOptions,
-    ): Promise<ListEntriesResponse> {
-      return listConversationEntries(
-        transport,
-        `/projects/${encodeURIComponent(projectId)}/router/entries`,
-        opts,
-      );
-    },
-
-    streamRouter(
-      projectId: ProjectId,
-      opts?: StreamConversationOptions,
-    ): AsyncGenerator<ConversationStreamEvent> {
-      return streamConversationView(
-        transport,
-        `/projects/${encodeURIComponent(projectId)}/router/stream`,
-        opts,
       );
     },
   };

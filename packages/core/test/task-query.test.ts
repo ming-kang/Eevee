@@ -108,6 +108,14 @@ function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRec
     },
     async commit<T>(change: (tx: unknown) => T): Promise<T> {
       return change({
+        async doc(doc: unknown, id: TicketId) {
+          assert.equal(doc, TicketDoc);
+          return { ticket: byId.get(id) };
+        },
+        async conversation(id: ConversationId) {
+          reads.push(`anchor:${id}`);
+          return { owner: { taskId: 1 } };
+        },
         async scanTasks(query: { kind?: string; conversationId?: number }) {
           const conversationId = query.conversationId;
           reads.push(conversationId === undefined ? "scan-tasks" : `scan:${conversationId}`);
@@ -139,14 +147,24 @@ test("active project queries read only the Router and Workers with live tasks", 
   assert.deepEqual(await listProjectTasks(reader, { status: "active" }, context), [
     { ...service, workerId: WorkerId.from(10), ticketId: b },
   ]);
-  assert.ok(reads.includes("scan-tasks"));
-  assert.ok(
-    !reads.some((entry) => entry.startsWith("scan:") && entry !== "scan:1" && entry !== "scan:10"),
-    `inactive worker tasks were not scanned: ${reads.join(", ")}`,
-  );
+  assert.deepEqual(reads, [
+    "ticket-index",
+    `ticket:${a}`,
+    `ticket:${b}`,
+    "scan-tasks",
+    "anchor:10",
+  ]);
   reads.length = 0;
   assert.deepEqual(await listProjectTasks(reader, { status: "active", ticketId: a }, context), []);
   assert.deepEqual(reads, [`ticket:${a}`, "scan-tasks"]);
+});
+
+test("project Tasks cannot attribute a live task to a Ticket with a mismatched Anchor", async () => {
+  const other = { ...ticket(a, [worker(10)]), anchorTaskId: 2 as TaskId };
+  const { reader } = source([other], { 10: [task(1)] });
+  await assert.rejects(listProjectTasks(reader, { ticketId: a, status: "active" }, context), {
+    code: "ticket_not_found",
+  });
 });
 
 test("scope precedes sorting and limiting, and unfiltered history includes inactive owners", async () => {
@@ -165,7 +183,7 @@ test("scope precedes sorting and limiting, and unfiltered history includes inact
       item.workerId === undefined ? "router" : WorkerId.number(item.workerId),
     );
   assert.deepEqual(await owners({ status: "active", ticketId: a }), [12, 11]);
-  assert.ok(!reads.includes("scan:13"), "worker without active Pi tasks is skipped");
+  assert.ok(!reads.includes("anchor:13"), "worker without active Pi tasks is skipped");
   assert.deepEqual(await owners({ status: "active", ticketId: a, limit: 1 }), [11]);
   assert.deepEqual(await owners({ status: "active" }), [12, "router", 21, 11]);
   assert.deepEqual(await owners({ status: "active", limit: 2 }), [21, 11]);
@@ -223,7 +241,7 @@ test("Router opening limits old Workers without hiding active work or reading cl
 });
 
 test("task operations require an exact board-visible ID of a shell Pi task owned by that conversation", async () => {
-  const owner = { kind: "ticket" as const, ticketId: a, workerId: WorkerId.from(10) };
+  const owner = { kind: "worker" as const, ticketId: a, workerId: WorkerId.from(10) };
   const id10 = BackgroundTaskId.from(10);
   const durable10 = durableTaskIdOf(id10);
   const shellTask: TaskRecord<JsonValue, JsonValue, unknown> = {
@@ -252,9 +270,6 @@ test("task operations require an exact board-visible ID of a shell Pi task owned
     waitForTask: async (id: TaskId) => {
       touched.push(id);
       return { status: "terminal", outcome: { status: "aborted" } };
-    },
-    commit: async () => {
-      throw new Error("unexpected commit");
     },
   });
   await assert.rejects(
@@ -347,7 +362,7 @@ test("project active listing ignores attached Shell tasks even while they run", 
 });
 
 test("handoffTask validates owner and running Shell task before handing off", async () => {
-  const owner = { kind: "ticket" as const, ticketId: a, workerId: WorkerId.from(10) };
+  const owner = { kind: "worker" as const, ticketId: a, workerId: WorkerId.from(10) };
   const id = BackgroundTaskId.from(55);
   const base = {
     id: durableTaskIdOf(id),
@@ -364,9 +379,6 @@ test("handoffTask validates owner and running Shell task before handing off", as
   const { reader } = source([ticket(a, [worker(10)])], {});
   const harness = Object.assign(reader, {
     getTask: async () => current,
-    commit: async () => {
-      throw new Error("unexpected commit");
-    },
   });
 
   current = undefined;

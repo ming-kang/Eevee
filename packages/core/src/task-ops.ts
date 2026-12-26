@@ -28,20 +28,17 @@ import {
   type TaskStream,
 } from "@eevee/agent";
 import type {
+  AgentRef,
   BackgroundTaskId,
   ListProjectTasksQuery,
   ListTasksQuery,
   ProjectTaskItem,
   TaskCancelReason,
-  TaskOwner,
-  TicketId,
-  WorkerId,
 } from "@eevee/protocol";
+import { resolveAgentId, resolveWorkerIdInTx } from "./agents.ts";
 import { ProjectError } from "./errors.ts";
-import { listStoredTickets, readStoredTicket, readTicketsById } from "./ticket-store.ts";
-import { requireWorker, workerConversationId } from "./ticket-workers.ts";
-
-export type { TaskOwner };
+import { listStoredTickets, readTicketsById } from "./ticket-store.ts";
+import { workerConversationId } from "./ticket-workers.ts";
 
 type ResolvedTask = {
   readonly label: string;
@@ -49,21 +46,15 @@ type ResolvedTask = {
   readonly record: BackgroundTaskRecord;
 };
 
-async function resolveOwner(
-  reader: DocumentReader,
-  owner: TaskOwner,
-  context: Context,
-): Promise<{ readonly label: string; readonly conversationId: ConversationId }> {
-  if (owner.kind === "router") return { label: "Router", conversationId: ROOT_CONVERSATION_ID };
-  const ticket = await readStoredTicket(reader, owner.ticketId, context);
-  const worker = requireWorker(ticket, owner.workerId);
+async function resolveOwner(reader: TaskCommitReader, owner: AgentRef, context: Context) {
   return {
-    label: `Ticket ${ticket.id}`,
-    conversationId: workerConversationId(worker.id),
+    label: owner.kind === "router" ? "Router" : `Ticket ${owner.ticketId}`,
+    conversationId: await resolveAgentId(reader, owner, context),
   };
 }
 
-type TaskSessionReader = DocumentReader & Pick<Harness, "getTask">;
+type TaskCommitReader = DocumentReader & Pick<Harness, "commit">;
+type TaskSessionReader = TaskCommitReader & Pick<Harness, "getTask">;
 type TaskCommitSource = TaskSessionReader & Pick<Session, "observeCommits">;
 type TaskKillSource = TaskSessionReader & Pick<Harness, "abortTask" | "waitForTask">;
 
@@ -91,7 +82,7 @@ function filterAndLimitTasks<T extends BackgroundTaskRecord>(
 
 async function resolveTask(
   reader: TaskSessionReader,
-  owner: TaskOwner,
+  owner: AgentRef,
   taskId: BackgroundTaskId,
   context: Context,
 ): Promise<ResolvedTask> {
@@ -104,70 +95,14 @@ async function resolveTask(
 }
 
 export async function listTasks(
-  reader: DocumentReader,
-  owner: TaskOwner,
+  reader: TaskCommitReader,
+  owner: AgentRef,
   options: ListTasksQuery | undefined,
   context: Context,
 ): Promise<readonly BackgroundTaskRecord[]> {
-  const { conversationId } = await resolveOwner(reader, owner, context);
+  const conversationId = await resolveAgentId(reader, owner, context);
   const tasks = await listConversationTasks(reader, conversationId, context);
   return filterAndLimitTasks(tasks, options);
-}
-
-type ProjectTaskOwner = {
-  conversationId: ConversationId;
-  ticketId?: TicketId;
-  workerId?: WorkerId;
-};
-
-type TaskCommitReader = DocumentReader & Pick<Harness, "commit">;
-
-async function activeShellConversations(
-  reader: TaskCommitReader,
-  context: Context,
-): Promise<ReadonlySet<ConversationId>> {
-  return reader.commit(async (tx) => {
-    const active = new Set<ConversationId>();
-    let cursor: Cursor | undefined;
-    do {
-      const page = await tx.scanTasks({ kind: BACKGROUND_SHELL_TASK_NAME }, 256, cursor);
-      for (const task of page.items)
-        if (
-          task.state.status !== "terminal" &&
-          task.state.status !== "completing" &&
-          isOwnedBackgroundShellTask(task, task.conversationId, task.id)
-        )
-          active.add(task.conversationId);
-      cursor = page.next;
-    } while (cursor !== undefined);
-    return active;
-  }, context);
-}
-
-async function projectTaskOwners(
-  reader: TaskCommitReader,
-  context: Context,
-  { ticketId, status }: ListProjectTasksQuery = {},
-): Promise<ProjectTaskOwner[]> {
-  const owners: ProjectTaskOwner[] =
-    ticketId === undefined ? [{ conversationId: ROOT_CONVERSATION_ID }] : [];
-  const tickets = ticketId
-    ? await readTicketsById(reader, [ticketId], context)
-    : await listStoredTickets(reader, context);
-  const activeConversations =
-    status === "active" ? await activeShellConversations(reader, context) : undefined;
-  for (const ticket of tickets) {
-    for (const worker of ticket.workers) {
-      const conversationId = workerConversationId(worker.id);
-      if (activeConversations && !activeConversations.has(conversationId)) continue;
-      owners.push({
-        conversationId,
-        ticketId: ticket.id,
-        workerId: worker.id,
-      });
-    }
-  }
-  return owners;
 }
 
 export async function listProjectTasks(
@@ -175,24 +110,58 @@ export async function listProjectTasks(
   options: ListProjectTasksQuery | undefined,
   context: Context,
 ): Promise<readonly ProjectTaskItem[]> {
-  const owners = await projectTaskOwners(reader, context, options);
-  const perOwner = await Promise.all(
-    owners.map(async (owner): Promise<readonly ProjectTaskItem[]> => {
-      const tasks = await listConversationTasks(reader, owner.conversationId, context);
-      return tasks.map((task) => ({
-        ...task,
-        ...(owner.ticketId === undefined ? {} : { ticketId: owner.ticketId }),
-        ...(owner.workerId === undefined ? {} : { workerId: owner.workerId }),
-      }));
-    }),
-  );
-  const all = perOwner.flat().sort((a, b) => a.startedAt - b.startedAt);
-  return filterAndLimitTasks(all, options);
+  const ticketId = options?.ticketId;
+  const tickets = ticketId
+    ? await readTicketsById(reader, [ticketId], context)
+    : await listStoredTickets(reader, context);
+  const agents = new Map<ConversationId, AgentRef>();
+  if (!ticketId) agents.set(ROOT_CONVERSATION_ID, { kind: "router" });
+  for (const ticket of tickets)
+    for (const worker of ticket.workers)
+      agents.set(workerConversationId(worker.id), {
+        kind: "worker",
+        ticketId: ticket.id,
+        workerId: worker.id,
+      });
+
+  return reader.commit(async (tx) => {
+    const tasks: ProjectTaskItem[] = [];
+    const checked = new Set<ConversationId>();
+    let cursor: Cursor | undefined;
+    do {
+      const page = await tx.scanTasks(
+        { kind: BACKGROUND_SHELL_TASK_NAME, order: "ascending" },
+        256,
+        cursor,
+      );
+      for (const task of page.items) {
+        const id = task.conversationId;
+        const owner = agents.get(id);
+        if (!owner || !isOwnedBackgroundShellTask(task, id, task.id)) continue;
+        if (
+          options?.status === "active" &&
+          (task.state.status === "terminal" || task.state.status === "completing")
+        )
+          continue;
+        if (owner.kind === "worker" && !checked.has(id)) {
+          await resolveWorkerIdInTx(tx, owner);
+          checked.add(id);
+        }
+        tasks.push({
+          ...backgroundTaskRecordFromTask(task),
+          ...(owner.kind === "worker" && { ticketId: owner.ticketId, workerId: owner.workerId }),
+        });
+      }
+      cursor = page.next;
+    } while (cursor !== undefined);
+    tasks.sort((a, b) => a.startedAt - b.startedAt);
+    return filterAndLimitTasks(tasks, options);
+  }, context);
 }
 
 export async function readTaskOutput(
   reader: TaskSessionReader,
-  owner: TaskOwner,
+  owner: AgentRef,
   taskId: BackgroundTaskId,
   options: OutputReadOptions | undefined,
   context: Context,
@@ -211,7 +180,7 @@ export async function readTaskOutput(
 
 export async function subscribeTaskStream(
   source: TaskCommitSource,
-  owner: TaskOwner,
+  owner: AgentRef,
   taskId: BackgroundTaskId,
   options: OutputReadOptions | undefined,
   context: Context,
@@ -236,7 +205,7 @@ export async function subscribeTaskStream(
 
 export async function killTask(
   harness: TaskKillSource,
-  owner: TaskOwner,
+  owner: AgentRef,
   taskId: BackgroundTaskId,
   context: Context,
 ): Promise<BackgroundTaskRecord> {
@@ -262,7 +231,7 @@ export async function killTask(
 
 export async function handoffTask(
   harness: Harness,
-  owner: TaskOwner,
+  owner: AgentRef,
   taskId: BackgroundTaskId,
   context: Context,
 ): Promise<BackgroundTaskRecord> {

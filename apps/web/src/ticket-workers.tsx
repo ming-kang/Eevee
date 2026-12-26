@@ -173,7 +173,7 @@ function WorkerSession({
   }, [selection.taskId]);
   const { id: workerId } = worker;
   const owner = useMemo(
-    () => ({ kind: "ticket" as const, ticketId: ticket.id, workerId }),
+    () => ({ kind: "worker" as const, ticketId: ticket.id, workerId }),
     [ticket.id, workerId],
   );
   const taskList = useTaskList({ projectId, owner, enabled: !inactive });
@@ -181,14 +181,14 @@ function WorkerSession({
   const connect = useCallback(
     (signal: AbortSignal, from?: number) => {
       void attempt;
-      return api.streamWorker(projectId, ticket.id, workerId, { signal, from });
+      return api.streamAgent(projectId, owner, { signal, from });
     },
-    [attempt, projectId, ticket.id, workerId],
+    [attempt, projectId, owner],
   );
   const live = useConversation(connect, !inactive);
   const entries = useCallback(
-    (options: ListEntriesOptions) => api.listWorkerEntries(projectId, ticket.id, workerId, options),
-    [projectId, ticket.id, workerId],
+    (options: ListEntriesOptions) => api.listAgentEntries(projectId, owner, options),
+    [projectId, owner],
   );
   const failure = useMemo(
     () =>

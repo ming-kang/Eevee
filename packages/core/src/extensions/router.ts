@@ -5,7 +5,6 @@ import {
   type Extension,
   section,
   type ToolRegistration,
-  wrapSection,
 } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
 import type {
@@ -18,7 +17,6 @@ import type {
   WorkerId,
   WorkerTarget,
 } from "@eevee/protocol";
-import { dateSection } from "../date-anchor.ts";
 import { guideIndex } from "../guides.ts";
 import type { RouterHistoryAccess } from "../history/records.ts";
 import { routerHistoryTool } from "../history/router.ts";
@@ -29,11 +27,11 @@ import {
   formatRouterReferences,
   ROUTER_EXTENSION,
   ROUTER_PREAMBLE,
+  rolePromptParts,
 } from "../roles.ts";
 import { TicketAnchorTask } from "../ticket-anchor.ts";
 import type { CreateTicketInput } from "../ticket-ops.ts";
 import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
-import { wrapUniversalRead } from "./router-read.ts";
 import { createRouterTicketTool } from "./router-ticket.ts";
 import { createRouterWorkerTool } from "./router-worker.ts";
 
@@ -85,25 +83,18 @@ export function createRouterExtension(
       }),
       ...(getIndex ? [routerHistoryTool(getIndex)] : []),
     ],
-    sections: [
-      dateSection(),
-      section("project", () => {
-        const { title, workspaces } = config();
-        return [`Project: ${title}`, "Workspaces:", ...workspaces.map((dir) => `- ${dir}`)].join(
-          "\n",
-        );
-      }),
-      section("router-role", () =>
-        composeRoleInstructions(DEFAULT_ROUTER_INSTRUCTIONS, config().routerInstructions),
-      ),
-      section("references", () => formatRouterReferences(config().workspaces.length)),
-      section("guides", ({ agent }) => (genui() ? guideIndex(agent.tools) : undefined)),
-      section("model-profiles", () => formatModelProfiles(config().modelProfiles)),
-      section("shared-instructions", () => config().sharedInstructions?.trim() || undefined),
-    ],
-    wraps: [
-      wrapUniversalRead(genui, getIndex),
-      wrapSection("preamble", (base) => ({ ...base, render: () => ROUTER_PREAMBLE })),
-    ],
+    ...rolePromptParts({
+      config,
+      preamble: ROUTER_PREAMBLE,
+      getIndex,
+      roleSections: [
+        section("router-role", () =>
+          composeRoleInstructions(DEFAULT_ROUTER_INSTRUCTIONS, config().routerInstructions),
+        ),
+        section("references", () => formatRouterReferences(config().workspaces.length)),
+        section("guides", ({ agent }) => (genui() ? guideIndex(agent.tools) : undefined)),
+        section("model-profiles", () => formatModelProfiles(config().modelProfiles)),
+      ],
+    }),
   });
 }

@@ -5,7 +5,7 @@ import type { ModelChoice } from "@eevee/agent";
 import type { AgentRole } from "@eevee/protocol";
 import type { McpToolSource } from "./mcp-source.ts";
 import type { ProjectConfig } from "./project-config.ts";
-import { workerCompaction } from "./role-config.ts";
+import { roleCompaction } from "./role-config.ts";
 import { buildRoleAgent, roleTools } from "./roles.ts";
 import { resolveWorkerProfile } from "./worker-profile.ts";
 
@@ -50,7 +50,8 @@ export class WorkerLauncher {
     );
     const cwd = resolve(config.workspaces[0]);
     await this.#deps.assertReady?.("worker", { cwd, profile: profileId, model });
-    const compaction = workerCompaction(
+    const compaction = roleCompaction(
+      "worker",
       {
         config,
         models: this.#deps.models(),

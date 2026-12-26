@@ -1,4 +1,4 @@
-import { InboxDoc, LiveDoc, type LiveState, type Tx } from "@earendil-works/pi-durable";
+import { type ConversationId, InboxDoc, LiveDoc, type Tx } from "@earendil-works/pi-durable";
 import {
   formatEeveeRef,
   isClosedTicket,
@@ -6,13 +6,13 @@ import {
   type TicketWorkerActivity,
   ticketTitle,
 } from "@eevee/protocol";
-import { inboxHasPendingInput, pendingQuestionOf } from "./agent-state.ts";
+import { agentRunFactsOf, inboxHasPendingInput, scheduledAgents } from "./agent-state.ts";
 import { AgentScheduleDoc, type StoredTicket, type StoredWorker } from "./docs.ts";
 import { singleLine } from "./extensions/tool-result.ts";
 import { pendingQuestionsInTx, questionSubject } from "./question-ops.ts";
 import { conversationTaskCountsInTx, type TaskCounts } from "./task-events.ts";
 import { workerConversationId } from "./ticket-workers.ts";
-import { workerActivityFromState } from "./views.ts";
+import { workerActivity } from "./views.ts";
 
 export function workerReplyLink(worker: Pick<StoredWorker, "id" | "reply">): string | undefined {
   return worker.reply
@@ -50,31 +50,36 @@ export function ticketLabel(
     .join(" | ");
 }
 
-export async function workerTextInTx(tx: Tx, worker: StoredWorker): Promise<string> {
-  const conversationId = workerConversationId(worker.id);
-  const [live, queue, inbox, taskCounts] = await Promise.all([
-    tx.doc(LiveDoc, conversationId),
-    tx.doc(AgentScheduleDoc),
-    tx.doc(InboxDoc, conversationId),
-    conversationTaskCountsInTx(tx, conversationId),
+export async function workerSummaryInTx(
+  tx: Tx,
+  worker: StoredWorker,
+  scheduled?: ReadonlySet<ConversationId>,
+) {
+  const id = workerConversationId(worker.id);
+  const [live, inbox, taskCounts] = await Promise.all([
+    tx.doc(LiveDoc, id),
+    tx.doc(InboxDoc, id),
+    conversationTaskCountsInTx(tx, id),
   ]);
-  return workerText(
+  const run = agentRunFactsOf(live);
+  const pending =
+    (scheduled ?? scheduledAgents(await tx.doc(AgentScheduleDoc))).has(id) ||
+    inboxHasPendingInput(inbox);
+  const activity = workerActivity(worker, run, pending);
+  return {
     worker,
-    live,
-    queue.items.some((item) => item.conversationId === conversationId) ||
-      inboxHasPendingInput(inbox),
+    activity,
     taskCounts,
-  );
+    text: formatWorkerText(worker, activity, run.question, taskCounts),
+  };
 }
 
-export function workerText(
+function formatWorkerText(
   worker: StoredWorker,
-  live: LiveState | undefined,
-  hasPending: boolean,
+  activity: TicketWorkerActivity,
+  question: { text: string } | undefined,
   taskCounts: TaskCounts,
 ): string {
-  const activity = workerActivityFromState(worker, live, hasPending);
-  const question = pendingQuestionOf(live);
   const link = workerReplyLink(worker);
   return [
     `Worker ${worker.id} [${activity}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}`,
@@ -97,26 +102,9 @@ async function awaitingUserLinesInTx(tx: Tx, ticketId: StoredTicket["id"]): Prom
 }
 
 export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promise<string> {
-  const queue = await tx.doc(AgentScheduleDoc);
+  const scheduled = scheduledAgents(await tx.doc(AgentScheduleDoc));
   const states = await Promise.all(
-    ticket.workers.map(async (worker) => {
-      const conversationId = workerConversationId(worker.id);
-      const [live, inbox, taskCounts] = await Promise.all([
-        tx.doc(LiveDoc, conversationId),
-        tx.doc(InboxDoc, conversationId),
-        conversationTaskCountsInTx(tx, conversationId),
-      ]);
-      const hasPending =
-        queue.items.some((item) => item.conversationId === conversationId) ||
-        inboxHasPendingInput(inbox);
-      return {
-        worker,
-        live,
-        taskCounts,
-        hasPending,
-        activity: workerActivityFromState(worker, live, hasPending),
-      };
-    }),
+    ticket.workers.map((worker) => workerSummaryInTx(tx, worker, scheduled)),
   );
   const open = states.filter(({ worker }) => worker.closedAt === undefined);
   const running = states.filter(({ activity }) => activity === "running").length;
@@ -146,9 +134,7 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
         ]
       : shown;
   const deduped = [...new Map(visible.map((entry) => [entry.worker.id, entry])).values()];
-  for (const { worker, live, taskCounts, hasPending } of deduped) {
-    lines.push(workerText(worker, live, hasPending, taskCounts));
-  }
+  for (const { text } of deduped) lines.push(text);
   if (deduped.length < states.length)
     lines.push(`${states.length - deduped.length} earlier closed Workers omitted.`);
   lines.push(...(await awaitingUserLinesInTx(tx, ticket.id)));

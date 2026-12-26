@@ -31,8 +31,9 @@ test("slow conversation drain serializes watch callbacks and Pi folds pending op
     projects: { conversationBlobs: () => ({ project: (value: unknown) => value }) },
     acquireProject: async () => ({
       handle: {
-        router: {
-          watch: async (window: unknown) => {
+        agents: {
+          watch: async (ref: unknown, window: unknown) => {
+            assert.deepEqual(ref, { kind: "router" });
             windows.push(window);
             return watch;
           },
@@ -171,10 +172,14 @@ test("router stream from query parameter reaches watch and opens at the requeste
           `router idle after turn ${turn}`,
         );
       }
-      const listed = await client.listRouterEntries(project.id, {
-        order: "ascending",
-        limit: 100,
-      });
+      const listed = await client.listAgentEntries(
+        project.id,
+        { kind: "router" },
+        {
+          order: "ascending",
+          limit: 100,
+        },
+      );
       assert.ok(
         listed.entries.length >= 4,
         `expected committed entries, got ${listed.entries.length}`,
@@ -184,10 +189,14 @@ test("router stream from query parameter reaches watch and opens at the requeste
       const expectedIds = listed.entries.filter((entry) => entry.id >= pivot.id).map((e) => e.id);
 
       let snapshotIds: number[] | undefined;
-      for await (const event of client.streamRouter(project.id, {
-        from: pivot.id,
-        signal: AbortSignal.timeout(10_000),
-      })) {
+      for await (const event of client.streamAgent(
+        project.id,
+        { kind: "router" },
+        {
+          from: pivot.id,
+          signal: AbortSignal.timeout(10_000),
+        },
+      )) {
         assert.equal(event.type, "snapshot");
         if (event.type === "snapshot") snapshotIds = event.view.entries.map((entry) => entry.id);
         break;

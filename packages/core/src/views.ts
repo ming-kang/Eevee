@@ -4,8 +4,10 @@ import {
   AgentDoc,
   type AgentState,
   AssistantEntry,
+  type ConversationId,
   type DocumentReader,
   InboxDoc,
+  type InboxState,
   LiveDoc,
   type LiveState,
   ROOT_CONVERSATION_ID,
@@ -18,17 +20,25 @@ import {
   type ProjectState,
   plainText,
   QuestionId,
-  type RouterActivity,
   type RouterQuestion,
   type RouterSummary,
-  type RunFailureSummary,
   type Ticket,
   type TicketWorker,
   type TicketWorkerActivity,
   type WorkerId,
 } from "@eevee/protocol";
-import { inboxHasPendingInput, isWaitingOnQuestion, runFailureOf } from "./agent-state.ts";
-import { AgentScheduleDoc, type StoredTicket, type StoredWorker } from "./docs.ts";
+import {
+  type AgentRunFacts,
+  agentRunFactsOf,
+  inboxHasPendingInput,
+  scheduledAgents,
+} from "./agent-state.ts";
+import {
+  type AgentSchedule,
+  AgentScheduleDoc,
+  type StoredTicket,
+  type StoredWorker,
+} from "./docs.ts";
 import type { TaskCounts } from "./task-events.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
@@ -41,16 +51,32 @@ export function textSnippet(markdown: string) {
     : `${characters.slice(0, SNIPPET_CHARS - 1).join("")}…`;
 }
 
-export function workerActivityFromState(
+export function workerActivity(
   worker: Pick<StoredWorker, "closedAt">,
-  live: Pick<LiveState, "run" | "tools"> | undefined,
-  hasPendingInput = false,
+  run: AgentRunFacts | undefined,
+  pending: boolean,
 ): TicketWorkerActivity {
   if (worker.closedAt !== undefined) return "closed";
-  if (isWaitingOnQuestion(live)) return "waiting";
-  if (live?.run !== undefined) return "running";
-  if (hasPendingInput) return "queued";
-  return "idle";
+  if (run?.question) return "waiting";
+  if (run?.running) return "running";
+  return pending ? "queued" : "idle";
+}
+
+async function workerActivities(
+  ticket: Readonly<StoredTicket>,
+  schedule: Readonly<AgentSchedule> | undefined,
+  read: (id: ConversationId) => Promise<[LiveState | undefined, InboxState | undefined]>,
+) {
+  const scheduled = scheduledAgents(schedule);
+  const entries = await Promise.all(
+    ticket.workers.map(async (worker) => {
+      const id = workerConversationId(worker.id);
+      const [live, inbox] = await read(id);
+      const pending = scheduled.has(id) || inboxHasPendingInput(inbox);
+      return [worker.id, workerActivity(worker, agentRunFactsOf(live), pending)] as const;
+    }),
+  );
+  return new Map(entries);
 }
 
 export async function readWorkerActivities(
@@ -58,41 +84,18 @@ export async function readWorkerActivities(
   ticket: Readonly<StoredTicket>,
   context: Context,
 ): Promise<Map<WorkerId, TicketWorkerActivity>> {
-  const queue = await reader.snapshot(AgentScheduleDoc, context);
-  const waking = new Set(queue?.items.map((item) => item.conversationId));
-  const entries = await Promise.all(
-    ticket.workers.map(async (worker) => {
-      const id = workerConversationId(worker.id);
-      const [live, inbox] = await Promise.all([
-        reader.snapshot(LiveDoc, id, context),
-        reader.snapshot(InboxDoc, id, context),
-      ]);
-      return [
-        worker.id,
-        workerActivityFromState(worker, live, waking.has(id) || inboxHasPendingInput(inbox)),
-      ] as const;
-    }),
+  return workerActivities(ticket, await reader.snapshot(AgentScheduleDoc, context), (id) =>
+    Promise.all([reader.snapshot(LiveDoc, id, context), reader.snapshot(InboxDoc, id, context)]),
   );
-  return new Map(entries);
 }
 
 export async function workerActivitiesInTx(
   tx: Tx,
   ticket: Readonly<StoredTicket>,
 ): Promise<Map<WorkerId, TicketWorkerActivity>> {
-  const queue = await tx.doc(AgentScheduleDoc);
-  const waking = new Set(queue.items.map((item) => item.conversationId));
-  const entries = await Promise.all(
-    ticket.workers.map(async (worker) => {
-      const id = workerConversationId(worker.id);
-      const [live, inbox] = await Promise.all([tx.doc(LiveDoc, id), tx.doc(InboxDoc, id)]);
-      return [
-        worker.id,
-        workerActivityFromState(worker, live, waking.has(id) || inboxHasPendingInput(inbox)),
-      ] as const;
-    }),
+  return workerActivities(ticket, await tx.doc(AgentScheduleDoc), (id) =>
+    Promise.all([tx.doc(LiveDoc, id), tx.doc(InboxDoc, id)]),
   );
-  return new Map(entries);
 }
 
 function toWorker(
@@ -131,21 +134,16 @@ export function toTicket(
   };
 }
 
-function extractRunFailure(live: Readonly<LiveState> | undefined): RunFailureSummary | undefined {
-  const failure = runFailureOf(live);
-  if (!failure) return undefined;
+export function routerRunStatus(
+  live: Readonly<LiveState> | undefined,
+): Pick<RouterSummary, "activity" | "runFailure"> {
+  const { running, failure } = agentRunFactsOf(live);
+  if (!failure) return { activity: running ? "running" : "idle" };
+  const { reason, detail } = failure;
   return {
-    reason: failure.reason,
-    ...(failure.detail === undefined ? {} : { detail: failure.detail.slice(0, 8192) }),
+    activity: "failed",
+    runFailure: { reason, ...(detail !== undefined && { detail: detail.slice(0, 8192) }) },
   };
-}
-
-function deriveRouterActivity(live: Readonly<LiveState> | undefined): RouterActivity {
-  if (live?.run !== undefined) return "running";
-  if (runFailureOf(live)) {
-    return "failed";
-  }
-  return "idle";
 }
 
 export function visibleReply(
@@ -170,7 +168,7 @@ export function visibleReply(
   return reply;
 }
 
-export async function readLastRouterReply(
+async function readLastRouterReply(
   root: Conversation | undefined,
   readable: ((reply: string) => string) | undefined,
   context: Context,
@@ -201,33 +199,20 @@ export async function readRouterSummary(
     harness.conversation(ROOT_CONVERSATION_ID, context),
   ]);
   const reply = await readLastRouterReply(root, readable, context);
-  return routerSummary(live, agentState, reply?.at, reply?.text);
+  const model = routerModel(agentState);
+  return {
+    ...routerRunStatus(live),
+    ...(model && { model }),
+    ...(reply && { lastReplyAt: reply.at, lastReply: reply.text }),
+  };
 }
 
-export function routerSummary(
-  live: Readonly<LiveState> | undefined,
-  agentState: Readonly<AgentState> | undefined,
-  lastReplyAt?: number,
-  lastReply?: string,
-): RouterSummary {
-  const activity = deriveRouterActivity(live);
-  const runFailure = activity === "failed" ? extractRunFailure(live) : undefined;
-  const model: ModelChoice | undefined =
-    agentState?.model === undefined
-      ? undefined
-      : {
-          provider: agentState.model.provider,
-          modelId: agentState.model.modelId,
-          ...(agentState.thinkingLevel === undefined
-            ? {}
-            : { thinkingLevel: agentState.thinkingLevel }),
-        };
+export function routerModel(agent: Readonly<AgentState> | undefined): ModelChoice | undefined {
+  if (!agent?.model) return undefined;
   return {
-    activity,
-    ...(model === undefined ? {} : { model }),
-    ...(runFailure === undefined ? {} : { runFailure }),
-    ...(lastReplyAt === undefined ? {} : { lastReplyAt }),
-    ...(lastReply === undefined ? {} : { lastReply }),
+    provider: agent.model.provider,
+    modelId: agent.model.modelId,
+    ...(agent.thinkingLevel !== undefined && { thinkingLevel: agent.thinkingLevel }),
   };
 }
 

@@ -93,8 +93,13 @@ test("ticket anchor task owns Worker conversations without waking the scheduler 
     [a.workerId, a2.workerId],
   );
   assert.equal(
-    (await project.tickets.entries(a.id, a.workerId, { order: "ascending" }, 1)).items[0]
-      ?.conversationId,
+    (
+      await project.agents.entries(
+        { kind: "worker", ticketId: a.id, workerId: a.workerId },
+        { order: "ascending" },
+        1,
+      )
+    ).items[0]?.conversationId,
     workerConversationId(a.workerId),
   );
 

@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { withdrawRouterQuestion } from "@eevee/core";
 import {
+  type AgentRef,
   API_PREFIX,
   ApiErrorSchema,
   annotationBlock,
@@ -26,12 +27,7 @@ import {
   TicketId,
   WorkerId,
 } from "@eevee/protocol";
-import {
-  EeveeApiError,
-  type TaskOwner,
-  type TaskStreamEvent,
-  taskLogPath,
-} from "@eevee/protocol/client";
+import { EeveeApiError, type TaskStreamEvent, taskLogPath } from "@eevee/protocol/client";
 import {
   apiError,
   createRouterWork,
@@ -62,7 +58,7 @@ async function startTicket(
   using work = await createRouterWork(engine, projectId);
   const ticket = await work.create({ content: `# ${title}\n` });
   const { workerId } = await work.send(ticket.id, { kind: "start", title }, content);
-  return { kind: "ticket", ticketId: ticket.id, workerId } as const;
+  return { kind: "worker", ticketId: ticket.id, workerId } as const;
 }
 
 test("withdraws a queued steer without stopping the Router, and restores remaining steers on Stop", async () => {
@@ -103,7 +99,7 @@ test("withdraws a queued steer without stopping the Router, and restores remaini
       await writeFile(join(ws, "review.txt"), "Original version");
       await client.sendRouterMessage(project.id, firstDraft);
       await client.sendRouterMessage(project.id, { ...secondDraft, requestId: "queue-2" });
-      const watch = await handle.router.watch();
+      const watch = await handle.agents.watch({ kind: "router" });
       const [first, second] = selectQueuedInputs(
         inboxStateOf(JSON.parse(JSON.stringify(watch.value))),
       );
@@ -119,7 +115,7 @@ test("withdraws a queued steer without stopping the Router, and restores remaini
       assert.equal((await client.getProjectState(project.id)).router.activity, "running");
       const stopping = client.stopRouter(project.id);
       await waitFor(async () => {
-        const view = await handle.router.watch();
+        const view = await handle.agents.watch({ kind: "router" });
         try {
           return (
             selectQueuedInputs(inboxStateOf(JSON.parse(JSON.stringify(view.value)))).length === 0
@@ -196,7 +192,7 @@ test("router, ticket, question, and task routes enforce representative 405 Allow
   });
 });
 
-test("listRouterEntries paginates ascending/descending, enforces min/max bounds, and rejects bad cursors", async () => {
+test("listAgentEntries paginates ascending/descending, enforces min/max bounds, and rejects bad cursors", async () => {
   await withTempDir(async (dir) => {
     const ws = join(dir, "ws");
     await mkdir(ws, { recursive: true });
@@ -221,11 +217,15 @@ test("listRouterEntries paginates ascending/descending, enforces min/max bounds,
         const ids: number[] = [];
         let cursor: string | undefined;
         do {
-          const page = await client.listRouterEntries(projectId, {
-            order,
-            limit: 2,
-            ...(cursor === undefined ? {} : { cursor }),
-          });
+          const page = await client.listAgentEntries(
+            projectId,
+            { kind: "router" },
+            {
+              order,
+              limit: 2,
+              ...(cursor === undefined ? {} : { cursor }),
+            },
+          );
           ids.push(...page.entries.map((entry) => entry.id));
           cursor = page.nextCursor;
         } while (cursor !== undefined);
@@ -242,27 +242,35 @@ test("listRouterEntries paginates ascending/descending, enforces min/max bounds,
       const lo = asc[1];
       const hi = asc[asc.length - 2];
       assert.ok(lo !== undefined && hi !== undefined);
-      const bounded = await client.listRouterEntries(projectId, {
-        order: "ascending",
-        minEntryId: lo,
-        maxEntryId: hi,
-        limit: 50,
-      });
+      const bounded = await client.listAgentEntries(
+        projectId,
+        { kind: "router" },
+        {
+          order: "ascending",
+          minEntryId: lo,
+          maxEntryId: hi,
+          limit: 50,
+        },
+      );
       assert.deepEqual(
         bounded.entries.map((entry) => entry.id),
         asc.slice(1, -1),
       );
 
-      const firstAscPage = await client.listRouterEntries(projectId, {
-        order: "ascending",
-        limit: 2,
-      });
+      const firstAscPage = await client.listAgentEntries(
+        projectId,
+        { kind: "router" },
+        {
+          order: "ascending",
+          limit: 2,
+        },
+      );
       for (const cursor of [
         Buffer.from(JSON.stringify([1, 2]), "utf8").toString("base64url"),
         Buffer.from("{not-json", "utf8").toString("base64url"),
       ]) {
         await assert.rejects(
-          client.listRouterEntries(projectId, { cursor }),
+          client.listAgentEntries(projectId, { kind: "router" }, { cursor }),
           (error: unknown) =>
             error instanceof EeveeApiError &&
             error.status === 400 &&
@@ -270,10 +278,14 @@ test("listRouterEntries paginates ascending/descending, enforces min/max bounds,
         );
       }
       await assert.rejects(
-        client.listRouterEntries(projectId, {
-          order: "descending",
-          cursor: firstAscPage.nextCursor,
-        }),
+        client.listAgentEntries(
+          projectId,
+          { kind: "router" },
+          {
+            order: "descending",
+            cursor: firstAscPage.nextCursor,
+          },
+        ),
         (error: unknown) =>
           error instanceof EeveeApiError &&
           error.status === 400 &&
@@ -356,10 +368,14 @@ test("answerQuestion handles valid answers, 404, 400 count mismatch, duplicate d
       await waitFor(async () => {
         const { entryId } = await client.locateQuestion(projectId, questionId);
         if (!entryId) return false;
-        const { entries } = await client.listRouterEntries(projectId, {
-          minEntryId: entryId,
-          maxEntryId: entryId,
-        });
+        const { entries } = await client.listAgentEntries(
+          projectId,
+          { kind: "router" },
+          {
+            minEntryId: entryId,
+            maxEntryId: entryId,
+          },
+        );
         return (
           entries[0]?.model?.some((m) => m.role === "toolResult" && m.toolName === "ask_user") ??
           false
@@ -396,7 +412,11 @@ test("answerQuestion handles valid answers, 404, 400 count mismatch, duplicate d
           err.error.code === "question_closed",
       );
       await waitFor(async () => {
-        const page = await client.listRouterEntries(projectId, { order: "descending" });
+        const page = await client.listAgentEntries(
+          projectId,
+          { kind: "router" },
+          { order: "descending" },
+        );
         return page.entries.some((entry) =>
           JSON.stringify(entry).includes("using port 8080 on localhost"),
         );
@@ -455,9 +475,13 @@ test("readTask supports head/tail/sinceBytes and killTask cancels an active task
       const taskId = (await client.listTasks(projectId, owner)).tasks[0]?.id;
       assert.ok(taskId);
       await waitFor(async () => {
-        const entries = await client.listWorkerEntries(projectId, owner.ticketId, owner.workerId, {
-          order: "ascending",
-        });
+        const entries = await client.listAgentEntries(
+          projectId,
+          { kind: "worker", ticketId: owner.ticketId, workerId: owner.workerId },
+          {
+            order: "ascending",
+          },
+        );
         return entries.entries.some((e) => JSON.stringify(e).includes("started background task"));
       }, "worker initial turn to settle");
 
@@ -498,7 +522,7 @@ test("readTask supports head/tail/sinceBytes and killTask cancels an active task
       await assert.rejects(
         client.readTask(
           projectId,
-          { kind: "ticket", ticketId: TicketId.from(99999999), workerId: WorkerId.from(999999) },
+          { kind: "worker", ticketId: TicketId.from(99999999), workerId: WorkerId.from(999999) },
           taskId,
         ),
         (err: unknown) =>
@@ -691,7 +715,7 @@ test("HTTP returns 410 log_unavailable when a finished worker task disk log is d
     };
 
     let projectId: ProjectId;
-    let quick: TaskOwner;
+    let quick: AgentRef;
     let quickId: BackgroundTaskId;
     let logPath = "";
     await withTestEngine(
@@ -911,7 +935,7 @@ test("Router messages share attachments, workspace mentions, templates and skill
         assert.match(messageText(openingSeen), /Inspect layout/);
         if (Array.isArray(openingSeen.content))
           assert.ok(!openingSeen.content.some((part) => part.type === "image"));
-        const page = await client.listRouterEntries(id);
+        const page = await client.listAgentEntries(id, { kind: "router" });
         const opening = page.entries.find((entry) => entry.kind === "pi.user");
         assert.match(JSON.stringify(opening), /blobUrl/);
         assert.ok(!JSON.stringify(opening).includes(image.data));
@@ -993,7 +1017,7 @@ test("Router steer to a held Worker is queued once and yields a single final rep
         await work.send(tid, { kind: "send", workerId }, "After that");
         using lease = await engine.acquireProject(id);
         const { handle } = lease;
-        const watch = await handle.tickets.watch(tid, workerId);
+        const watch = await handle.agents.watch({ kind: "worker", ticketId: tid, workerId });
         try {
           const piQueued = selectQueuedInputs(
             inboxStateOf(JSON.parse(JSON.stringify(watch.value))),

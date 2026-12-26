@@ -108,3 +108,81 @@ test("Router and Worker role guidance describes Markdown Tickets and open Worker
   assert.match(routerRole, /start \{ ticketId, title, prompt, profile\? \}/);
   assert.doesNotMatch(workerRole, /report save|ticket tool|save a report/);
 });
+
+test("shared role prompt assembly keeps section order, live project/shared text, and role visibility", async (t) => {
+  const fixture = await openTestProject({
+    config: {
+      limits: { maxActiveWorkers: 0 },
+      sharedInstructions: "  Shared rule from config.  ",
+      routerInstructions: "Router-only custom rule.",
+      workerInstructions: "Worker-only custom rule.",
+    },
+  });
+  t.after(() => fixture.close());
+  const { project, config } = fixture;
+
+  const started = await startTicket(project, { title: "Sections", prompt: "Worker part" });
+  const workerConversation = await project.harness.conversation(
+    workerConversationId(started.workerId),
+    BACKGROUND_CONTEXT,
+  );
+  assert.ok(workerConversation);
+
+  const routerAgent = await project.root.agent(BACKGROUND_CONTEXT);
+  const workerAgent = await workerConversation.agent(BACKGROUND_CONTEXT);
+  const routerKeys = routerAgent.sections.map((entry) => entry.key);
+  const workerKeys = workerAgent.sections.map((entry) => entry.key);
+  const routerStart = routerKeys.indexOf("date");
+  const workerStart = workerKeys.indexOf("date");
+  assert.ok(routerStart >= 0);
+  assert.ok(workerStart >= 0);
+  assert.deepEqual(routerKeys.slice(routerStart, routerStart + 7), [
+    "date",
+    "project",
+    "router-role",
+    "references",
+    "guides",
+    "model-profiles",
+    "shared-instructions",
+  ]);
+  assert.deepEqual(workerKeys.slice(workerStart, workerStart + 4), [
+    "date",
+    "project",
+    "worker-role",
+    "shared-instructions",
+  ]);
+  for (const routerOnly of ["references", "guides", "model-profiles"]) {
+    assert.equal(workerKeys.includes(routerOnly), false);
+  }
+
+  const renderOne = async (conversation: Conversation, key: string) => {
+    const agent = await conversation.agent(BACKGROUND_CONTEXT);
+    const entry = agent.sections.find((section) => section.key === key);
+    assert.ok(entry, `missing section ${key}`);
+    return entry.render(
+      { conversationId: conversation.id, agent, env: undefined, shown: {}, read: project.harness },
+      BACKGROUND_CONTEXT,
+    );
+  };
+
+  const routerProject = await renderOne(project.root, "project");
+  assert.equal(routerProject, await renderOne(workerConversation, "project"));
+  assert.match(routerProject ?? "", /^Project: .+\nWorkspaces:\n- /);
+  assert.equal(await renderOne(project.root, "shared-instructions"), "Shared rule from config.");
+  assert.equal(
+    await renderOne(workerConversation, "shared-instructions"),
+    "Shared rule from config.",
+  );
+
+  const routerRoleText = await renderSections(project, project.root, ["router-role"]);
+  const workerRoleText = await renderSections(project, workerConversation, ["worker-role"]);
+  assert.match(routerRoleText, /Additional instructions:\nRouter-only custom rule\./);
+  assert.doesNotMatch(routerRoleText, /Worker-only custom rule/);
+  assert.match(workerRoleText, /Additional instructions:\nWorker-only custom rule\./);
+  assert.doesNotMatch(workerRoleText, /Router-only custom rule/);
+
+  config.update((current) => ({ ...current, sharedInstructions: "   " }));
+  await project.configApplied();
+  assert.equal(await renderOne(project.root, "shared-instructions"), undefined);
+  assert.equal(await renderOne(workerConversation, "shared-instructions"), undefined);
+});
