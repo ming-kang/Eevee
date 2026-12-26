@@ -42,7 +42,7 @@ test("a block that can't be shown is found by its source, as on screen", () => {
 });
 
 test("copied and exported replies carry no source of a block", () => {
-  const copied = replyText(read, reply);
+  const copied = replyText(read, { text: reply });
   assert.match(copied, /^Budget first\.\n\n[\s\S]*42[\s\S]*\n\nThat was the budget\.$/);
   for (const text of [copied, conversationMarkdown(items(reply), t, read)])
     assert.doesNotMatch(text, /genui|<Card/);
@@ -55,15 +55,38 @@ test("a reply that is only a block still has a preview", () => {
 test("until the language is loaded a block reads as a placeholder; without it as code", () => {
   const waiting = replyReader(undefined, "en", t);
   assert.equal(
-    replyText(waiting, reply),
+    replyText(waiting, { text: reply }),
     "Budget first.\n\n[Interactive block]\n\nThat was the budget.",
   );
-  assert.equal(replyText(replyReader("failed", "en", t), reply), reply);
+  assert.equal(replyText(replyReader("failed", "en", t), { text: reply }), reply);
 });
 
 test("a quote taken from a block leads back to its reply", () => {
-  const quoting = { kind: "user", key: "e3", text: replyText(read, block) };
+  const quoting = { kind: "user", key: "e3", text: replyText(read, { text: block }) };
   const rows = [...items(block), quoting] as unknown as TranscriptItem[];
   const quoted = (text: string) => (text.includes("42") ? text : undefined);
   assert.deepEqual(buildQuotedTargets(rows, quoted, read).get("e3"), { key: "e2" });
+});
+
+test("a stopped reply reads, exports and is found by what stays on screen", () => {
+  const text =
+    'Try it:\n\n```genui\nconst [n, setN] = useState(5)\n<Slider label="Retries" value={n} onChange={setN} />\n<Text>{2 ** n - 1} seconds</Text>\nconst data = [';
+  const rows = (end?: "stopped" | "cut-off") =>
+    [
+      { kind: "user", key: "e1", text: "Why?" },
+      { kind: "assistant", key: "e2", text, end },
+    ] as unknown as TranscriptItem[];
+  const found = (query: string, end?: "stopped" | "cut-off", reader = read) =>
+    findMatches(rows(end), query, "en", reader).length;
+  for (let round = 0; round < 2; round += 1) {
+    assert.deepEqual([found("31 seconds", "stopped"), found("<Slider", "stopped")], [1, 0]);
+    for (const end of ["cut-off", undefined] as const)
+      assert.deepEqual([found("31 seconds", end), found("<Slider", end)], [0, 1], end);
+  }
+  assert.equal(found("<Slider", "stopped", plainReply), 1);
+  assert.match(conversationMarkdown(rows("stopped"), t, read), /Retries: 5\n\n31 seconds/);
+  assert.match(turnPreviews(rows("stopped"), read)[0]?.answer ?? "", /31 seconds/);
+  const waiting = replyReader(undefined, "en", t);
+  assert.equal(replyText(waiting, { text, end: "stopped" }), "Try it:\n\n[Interactive block]");
+  assert.equal(replyText(waiting, { text }), text);
 });

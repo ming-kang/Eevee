@@ -327,7 +327,11 @@ export const Markdown = memo(function Markdown({
   const activeMath = needsMath && katexReady;
   const activeCode = needsCode && hlReady;
 
-  const access = effectiveAccess(genui, { enabled: rich?.genui !== false, streaming });
+  const access = effectiveAccess(genui, {
+    enabled: rich?.genui !== false,
+    streaming,
+    end: message?.end,
+  });
   const { segments, sources } = useWorkspaceImages(source, richBlocks ? rich : undefined, {
     inline: !resolveImage,
     genui: access !== "none",

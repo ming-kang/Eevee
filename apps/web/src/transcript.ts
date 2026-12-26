@@ -1,3 +1,4 @@
+import type { ReplyEnd } from "@eevee/genui";
 import {
   type EntryModelMessagePayload,
   type EntryRecordPayload,
@@ -30,6 +31,12 @@ import { isConversationBlobUrl } from "./preview.ts";
 import { type Annotation, splitAnnotations } from "./quote.ts";
 import { settledTps } from "./tps.ts";
 import { asRecord, cleanOutput, nestedSteps } from "./transcript-tools.ts";
+
+const REPLY_ENDS: Readonly<Record<string, ReplyEnd>> = {
+  aborted: "stopped",
+  length: "cut-off",
+  error: "cut-off",
+};
 
 export type ToolStep = {
   key: string;
@@ -111,6 +118,8 @@ export type Prose = {
   speed?: number;
   tokens?: number;
   completion?: "length" | "aborted" | "empty";
+  /** How the reply this text belongs to ended, unless it was finished. */
+  end?: ReplyEnd;
 };
 
 type Compaction = { kind: "compaction"; key: string; text: string; delta?: number };
@@ -476,6 +485,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
               message.stopReason !== "toolUse"
             ? "empty"
             : undefined;
+      const end = REPLY_ENDS[message.stopReason ?? ""];
       if (calls.length) {
         if (text.trim()) {
           finishGroup(true);
@@ -484,7 +494,8 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
             key,
             text: text.trim(),
             ...(thinking ? { thinking } : {}),
-            interim: true,
+            ...(completion ? { completion } : { interim: true }),
+            ...(end && { end }),
             ...(at !== undefined ? { at } : {}),
           });
           turnStartedAt = at ?? turnStartedAt;
@@ -494,7 +505,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
             thinking,
             ...(at !== undefined ? { at } : {}),
           };
-        if (completion)
+        if (completion && !text.trim())
           items.push({
             kind: "assistant",
             key,
@@ -524,6 +535,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
           model,
           durationMs,
           ...(completion ? { completion } : {}),
+          ...(end && { end }),
           ...(at !== undefined ? { at } : {}),
           ...(thinking ? { thinking } : {}),
           ...(speed === undefined ? {} : { speed }),
@@ -821,6 +833,8 @@ export type Turn = {
   /** Undefined when the turn began before the loaded history. */
   asked: boolean | undefined;
   ended: boolean;
+  /** The stopped or truncated reply that ended it. */
+  endedBy?: string;
   sources: readonly TicketSource[];
 };
 
@@ -842,16 +856,22 @@ function nextTurn(turn: Turn, item: TranscriptItem): Turn {
         if (!sources.some(({ ticketId }) => ticketId === source.ticketId)) sources.push(source);
       return { ...open, asked: open.asked ?? false, sources };
     }
-    case "worked":
+    case "worked": {
+      const steps = item.steps.filter(isToolStep);
+      // A stopped reply's own calls follow it. Any others are new work, as after a retry.
+      const own = !!turn.endedBy && steps.every(({ entryKey }) => entryKey === turn.endedBy);
       return {
         ...turn,
-        ended: item.steps.some(
-          (step) => isToolStep(step) && step.name === "end_turn" && step.status !== "failed",
-        ),
+        ended:
+          (turn.ended && own) ||
+          steps.some(({ name, status }) => name === "end_turn" && status !== "failed"),
       };
-    case "assistant":
-      if (item.text.trim()) return { ...turn, sources: [], ended: !item.interim };
-      return item.completion ? { ...turn, ended: true } : turn;
+    }
+    case "assistant": {
+      const endedBy = item.completion && item.key;
+      if (item.text.trim()) return { ...turn, sources: [], ended: !item.interim, endedBy };
+      return item.completion ? { ...turn, ended: true, endedBy } : turn;
+    }
     case "error":
       return { ...turn, ended: true };
     default:

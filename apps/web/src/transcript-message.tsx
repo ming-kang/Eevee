@@ -131,9 +131,10 @@ export const Message = memo(function Message({
     () => ({
       key: item.key,
       at: item.at,
+      end: item.end,
       quote: onQuote && ((text) => onQuote(text, source(item.key))),
     }),
-    [item.key, item.at, onQuote, source],
+    [item.key, item.at, item.end, onQuote, source],
   );
   const time = chat ? formatMessageTime(item.at) : "";
   const sender = item.from && (
@@ -284,7 +285,7 @@ export const Message = memo(function Message({
       )}
       {showActions && (
         <footer className="message-meta">
-          <MessageActions text={replyText(read, item.text)} quote={quote} mark={mark} time={time} />
+          <MessageActions text={replyText(read, item)} quote={quote} mark={mark} time={time} />
           {showMeta && (
             <AssistantChatMeta
               model={item.model}

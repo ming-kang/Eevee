@@ -3,6 +3,12 @@ import { type GenuiFence, genuiFence, genuiFences, mayHoldGenui } from "./fence.
 
 export type ReplyPart = { readonly kind: "markdown" | "block"; readonly text: string };
 
+export type ReplyEnd = "finished" | "stopped" | "cut-off";
+
+/** Whether a block may be shown: the user keeps what they had when they stopped a reply. */
+export const isKept = ({ closed }: Pick<GenuiFence, "closed">, end: ReplyEnd = "finished") =>
+  closed || end === "stopped";
+
 const markdown = new Marked({ gfm: true });
 
 export const replyFences = (source: string): GenuiFence[] =>
@@ -11,7 +17,7 @@ export const replyFences = (source: string): GenuiFence[] =>
 /** Splits a reply at the blocks `write` has text for. Other fences stay in the Markdown around them. */
 export function splitReply(
   source: string,
-  write: (code: string) => string | undefined,
+  write: (fence: GenuiFence) => string | undefined,
 ): readonly ReplyPart[] {
   if (!mayHoldGenui(source)) return [{ kind: "markdown", text: source }];
   const parts: ReplyPart[] = [];
@@ -22,7 +28,7 @@ export function splitReply(
   };
   for (const token of markdown.lexer(source)) {
     const fence = genuiFence(token);
-    const text = fence?.closed ? write(fence.code) : undefined;
+    const text = fence && write(fence);
     if (text === undefined) prose += token.raw;
     else {
       endProse();

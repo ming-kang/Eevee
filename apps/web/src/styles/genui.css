@@ -318,9 +318,10 @@
   .genui-gap { @apply inline-flex w-fit max-w-full items-center text-(length:--genui-text-xs)/[1.4] text-subtle; }
   .genui-gap::before { @apply mr-1.5 h-px w-3 shrink-0; content: ""; background: var(--ev-faint); }
   .genui-host > span > .transcript-action { @apply ml-1 text-muted; }
+  .genui-host > span > .transcript-action:first-child { @apply -ml-2; }
   .genui-failed { @apply mt-4 -mb-2 flex flex-wrap items-center gap-x-2 text-xs text-muted; }
   .genui-problem { @apply mt-1 text-(length:--genui-text-xs)/[1.4]; color: var(--ev-danger); }
-  .genui-problem[data-passing] { @apply text-muted; }
+  .genui-problem[data-quiet] { @apply text-muted; }
 
   @media (pointer: coarse) {
     .genui :is(.genui-number, .select-trigger-compact, .genui-input) { @apply h-10; }

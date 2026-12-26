@@ -1,3 +1,4 @@
+import type { ComponentSpec } from "./catalog.ts";
 import { compile } from "./compile.ts";
 import { CATALOG } from "./components.ts";
 import { FAILED_TAG, type Host, isViewNode, render, UNKNOWN_TAG, type ViewNode } from "./render.ts";
@@ -232,13 +233,28 @@ function blocks(children: readonly ViewNode[]): string[] {
 export const viewMarkdown = (tree: ViewNode): string =>
   (typeof tree === "string" ? [tree] : blocks(tree.children)).join("\n\n");
 
+/** Nothing to read or use, as when a reply stops right after opening a Row. */
+export function isBlank(node: ViewNode): boolean {
+  if (typeof node === "string") return node.trim() === "";
+  const { tag, props, children } = node;
+  if (tag === FAILED_TAG || tag === UNKNOWN_TAG) return true;
+  if (children.some((child) => !isBlank(child))) return false;
+  const spec: ComponentSpec | undefined = Object.hasOwn(CATALOG, tag)
+    ? CATALOG[tag as keyof typeof CATALOG]
+    : undefined;
+  return spec?.children !== "none" && !props.title && !props.label;
+}
+
 /** A block as Markdown in its first state; undefined when only its source can be shown. */
-export function genuiMarkdown(source: string, locale?: string): string | undefined {
-  const { tree, shown } = render(compile(source), {
+export function genuiMarkdown(
+  source: string,
+  { locale, partial = false }: { readonly locale?: string; readonly partial?: boolean } = {},
+): string | undefined {
+  const { tree, shown } = render(compile(source, { partial }), {
     state: createStateStore(),
     host,
     catalog: CATALOG,
     locale,
   });
-  return shown === "source" ? undefined : viewMarkdown(tree);
+  return shown === "source" || (partial && isBlank(tree)) ? undefined : viewMarkdown(tree);
 }

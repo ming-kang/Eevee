@@ -859,6 +859,63 @@ test("settled truncation/stopped/empty completions and tool duration", () => {
   );
 });
 
+test("every part of a reply knows that the reply was not finished", () => {
+  const ends = (stopReason: string, content: Parameters<typeof a>[0] = "Partial") =>
+    reduce([e(1, [u0]), e(2, [a(content, { stopReason })])]).flatMap((item) =>
+      item.kind === "assistant" && item.text ? [item.end] : [],
+    );
+  assert.deepEqual(ends("stop"), [undefined]);
+  assert.deepEqual(ends("aborted"), ["stopped"]);
+  assert.deepEqual(ends("length"), ["cut-off"]);
+  assert.deepEqual(ends("error"), ["cut-off"]);
+  const beforeTool = [{ type: "text", text: "Partial" }, c("x", "read")];
+  assert.deepEqual(ends("aborted", beforeTool), ["stopped"]);
+  assert.deepEqual(ends("toolUse", beforeTool), [undefined]);
+});
+
+test("a reply stopped while it calls a tool stays one row, and ends its turn", () => {
+  const rows = (stopReason: string, content: unknown[]) =>
+    reduce([e(1, [u0]), e(2, [a(content, { stopReason })])]);
+  const text = { type: "text", text: "Partial" };
+  const seen = (items: readonly TranscriptItem[]) =>
+    items.flatMap((item) =>
+      item.kind === "assistant" ? [[item.key, item.text, item.completion, item.interim]] : [],
+    );
+  for (const stopReason of ["aborted", "length"]) {
+    const items = rows(stopReason, [text, c("x", "read")]);
+    assert.deepEqual(seen(items), [["2:0", "Partial", stopReason, undefined]]);
+    assert.equal(new Set(items.map(({ key }) => key)).size, items.length);
+    assert.ok(items.some((item) => item.kind === "worked"));
+    assert.equal(turnAfter(items).ended, true);
+    assert.deepEqual(seen(rows(stopReason, [c("x", "read")])), [
+      ["2:0", "", stopReason, undefined],
+    ]);
+  }
+  const calling = rows("toolUse", [text, c("x", "read")]);
+  assert.deepEqual(seen(calling), [["2:0", "Partial", undefined, true]]);
+  assert.equal(turnAfter(calling).ended, false);
+});
+
+test("a notice after a stop starts background work, but one during a retry does not", () => {
+  const work = (id: number, call: string) => e(id, [a([c(call, "read")]), r(call, "ok")]);
+  const notice = (id: number) => e(id, [u("Done.")], "eevee.notice");
+  const shown = (entries: Parameters<typeof reduce>[0]) =>
+    silenceBackgroundCoordination(reduce(entries)).flatMap((item) =>
+      stepsOf(item).map(({ key }) => key),
+    );
+  const partial = [{ type: "text", text: "Partial" }, c("own", "read")];
+  for (const stopReason of ["aborted", "length"])
+    for (const content of [partial, partial.slice(1)]) {
+      const stopped = [e(1, [u0]), e(2, [a(content, { stopReason }), r("own", "ok")])];
+      assert.deepEqual(shown([...stopped, notice(3), work(4, "background")]), ["own"]);
+    }
+  const failed = [e(1, [u0]), e(2, [a("", { stopReason: "error", errorMessage: "503" })])];
+  assert.deepEqual(shown([...failed, work(3, "retried"), notice(4), work(5, "more")]), [
+    "retried",
+    "more",
+  ]);
+});
+
 test("file and Ticket chips leave typed references intact, even with the same name", () => {
   const src =
     'See @"README.md" and @"Unrelated.md".\n<file name="README.md" path="docs/README.md" ' +

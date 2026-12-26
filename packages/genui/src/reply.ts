@@ -2,10 +2,16 @@ import { CATALOG, REPLACEMENTS } from "./components.ts";
 import { losesContent } from "./errors.ts";
 import type { GenuiFence } from "./fence.ts";
 import { genuiMarkdown } from "./markdown.ts";
-import { joinReply, type ReplyPart, replyFences, splitReply } from "./parts.ts";
+import {
+  isKept,
+  joinReply,
+  type ReplyEnd,
+  type ReplyPart,
+  replyFences,
+  splitReply,
+} from "./parts.ts";
 import { check } from "./render.ts";
 
-export type ReplyEnd = "finished" | "stopped" | "cut-off";
 export type BlockProblem = {
   readonly block: number;
   readonly shown: "partly" | "source";
@@ -40,12 +46,23 @@ export function replyProblems(source: string, end: ReplyEnd = "finished"): Block
   );
 }
 
+export type ReadOptions = { readonly locale?: string; readonly end?: ReplyEnd };
+
 const replies = new Map<string, readonly ReplyPart[]>();
 
 /** A block that can't be shown keeps its source, as on screen. */
-export function replyParts(source: string, locale?: string): readonly ReplyPart[] {
-  const key = `${locale ?? ""}\n${source}`;
-  const parts = replies.get(key) ?? splitReply(source, (code) => genuiMarkdown(code, locale));
+export function replyParts(
+  source: string,
+  { locale, end = "finished" }: ReadOptions = {},
+): readonly ReplyPart[] {
+  const key = JSON.stringify([locale, end, source]);
+  const parts =
+    replies.get(key) ??
+    splitReply(source, (fence) =>
+      isKept(fence, end)
+        ? genuiMarkdown(fence.code, { locale, partial: !fence.closed })
+        : undefined,
+    );
   if (parts.length === 1 && parts[0]?.kind === "markdown") return parts;
   replies.delete(key);
   replies.set(key, parts);
@@ -56,5 +73,5 @@ export function replyParts(source: string, locale?: string): readonly ReplyPart[
   return parts;
 }
 
-export const readableMarkdown = (source: string, locale?: string) =>
-  joinReply(replyParts(source, locale));
+export const readableMarkdown = (source: string, options?: ReadOptions) =>
+  joinReply(replyParts(source, options));

@@ -26,7 +26,7 @@ export function turnPreviews(
       continue;
     }
     if (!current || current.answer || item.kind !== "assistant" || item.interim) continue;
-    current.answer = plainText(replyText(read, item.text)).slice(0, ANSWER_CHARS);
+    current.answer = plainText(replyText(read, item)).slice(0, ANSWER_CHARS);
   }
   return turns;
 }

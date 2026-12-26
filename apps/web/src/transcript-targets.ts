@@ -66,7 +66,7 @@ export function findMatches(
   for (const item of items) {
     if (isMarginal(item)) continue;
     if (item.kind === "assistant") {
-      const parts = read(item.text).map(({ kind, text }) => ({ kind, text: visibleText(text) }));
+      const parts = read(item).map(({ kind, text }) => ({ kind, text: visibleText(text) }));
       collect(parts, { key: item.key });
     } else if (item.kind !== "worked") {
       for (const { text, target } of sections(item))
@@ -134,8 +134,7 @@ export function buildQuotedTargets(
         }
       }
     }
-    const quotable =
-      item.kind === "assistant" ? { ...item, text: replyText(read, item.text) } : item;
+    const quotable = item.kind === "assistant" ? { ...item, text: replyText(read, item) } : item;
     for (const { text, target } of sections(quotable))
       normalized.push({ target, text: normalizeForQuoteMatch(text) });
   }

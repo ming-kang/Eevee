@@ -11,8 +11,15 @@ export {
 } from "./fence.ts";
 export { GUIDE } from "./guide-text.ts";
 export { LIMITS } from "./limits.ts";
-export { controlValues, genuiMarkdown, viewMarkdown } from "./markdown.ts";
-export { joinReply, type ReplyPart, replyFences, splitReply } from "./parts.ts";
+export { controlValues, genuiMarkdown, isBlank, viewMarkdown } from "./markdown.ts";
+export {
+  isKept,
+  joinReply,
+  type ReplyEnd,
+  type ReplyPart,
+  replyFences,
+  splitReply,
+} from "./parts.ts";
 export {
   type Checked,
   check,
@@ -29,7 +36,6 @@ export {
 } from "./render.ts";
 export {
   type BlockProblem,
-  type ReplyEnd,
   readableMarkdown,
   replyParts,
   replyProblems,

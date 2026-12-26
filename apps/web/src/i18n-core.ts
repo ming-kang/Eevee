@@ -1271,6 +1271,8 @@ export const zhCN = {
   "Quote current values": "引用当前值",
   "This block can’t control Eevee.": "这个界面不能操作 Eevee。",
   "You can use this once the reply is finished.": "回复生成完成后，可以使用此操作。",
+  "This reply wasn’t finished, so its buttons can’t do this.":
+    "这条回复没有写完，它的按钮不能执行此操作。",
   "Part of this block has an error, so its buttons can’t do this.":
     "这个界面有一部分出错，它的按钮不能执行此操作。",
   "That didn’t work, so nothing changed.": "这次操作没有生效，内容保持原样。",

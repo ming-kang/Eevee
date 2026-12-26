@@ -6,11 +6,14 @@ import {
   controlValues,
   createStateStore,
   genuiMarkdown,
+  isBlank,
+  readableMarkdown,
   render,
+  replyProblems,
   viewMarkdown,
 } from "../src/index.ts";
 
-const text = (source: string) => genuiMarkdown(source, "en");
+const text = (source: string) => genuiMarkdown(source, { locale: "en" });
 
 test("computed rows, units and the initial selection become a Markdown table", () => {
   const source = `const ITEMS = [{ id: "a", name: "A|B", ms: 12 }, { id: "b", name: "C", ms: 7 }]
@@ -113,4 +116,53 @@ test("a view still reads as text after a click leaves a row empty", () => {
   assert.equal(draw(), "Folders");
   state.set("open", false);
   assert.equal(draw(), "Files");
+});
+
+test("an unclosed block is kept only when the user stopped the reply and it has content", () => {
+  const read = (code: string, end?: "finished" | "stopped" | "cut-off") =>
+    readableMarkdown(`\`\`\`genui\n${code}`, { end });
+  const slider =
+    'const [n, setN] = useState(5)\n<Slider label="Retries" value={n} onChange={setN} />\n';
+  const kept: [string, string][] = [
+    [`${slider}const data = [`, "Retries: 5"],
+    [`${slider}<Text>Sum {total}</Text>\nconst to`, "Retries: 5"],
+    [`${slider}<Card title="More">\n<Row>`, "Retries: 5\n\n**More**"],
+    [`${slider}const bad = new Date()\n<Text>{bad}</Text>\n<Text>On`, "Retries: 5\n\n[…]"],
+    ["<Row>\n<Button onClick={() => {}}>Go</Button>", ""],
+  ];
+  for (const [code, text] of kept) {
+    assert.ok(read(code, "stopped").startsWith(text), `${code}: ${read(code, "stopped")}`);
+    assert.doesNotMatch(read(code, "stopped"), /genui/, code);
+  }
+  const deep = `<Text>One</Text>\nconst a = ${"(".repeat(200)}`;
+  for (const code of ["", "const data = [", "<Row>", "<Card>\n<Row>\n<Column>", "<Gauge />", deep])
+    assert.match(read(code, "stopped"), /^```genui/, code);
+  for (const [code] of kept) {
+    for (const end of ["finished", "cut-off", undefined] as const)
+      assert.match(read(code, end), /^```genui/, `${end}: ${code}`);
+    const reply = `\`\`\`genui\n${code}`;
+    assert.deepEqual(replyProblems(reply, "stopped"), []);
+    assert.equal(replyProblems(reply, "cut-off").length, 1);
+  }
+});
+
+test("a view is blank only when nothing in it can be read or used", () => {
+  const host = { useTicket: () => undefined, draft() {}, open() {}, copy() {} };
+  const blank = (code: string) =>
+    isBlank(
+      render(compile(code, { partial: true }), {
+        state: createStateStore(),
+        host,
+        catalog: CATALOG,
+      }).tree,
+    );
+  for (const code of ["", "<Row>", "<Card>\n<Row>\n<Column>", "<Text>", "<Text>{null.x}</Text>"])
+    assert.equal(blank(code), true, code);
+  for (const code of [
+    "<Text>One",
+    "<Row>\n<Button onClick={() => {}}>Go</Button>",
+    '<Card title="Plan">',
+    '<Progress label="Done" value={1} />',
+  ])
+    assert.equal(blank(code), false, code);
 });

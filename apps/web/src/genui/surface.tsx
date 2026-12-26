@@ -4,6 +4,8 @@ import {
   controlValues,
   type Diagnostic,
   genuiMarkdown,
+  isBlank,
+  isKept,
   losesContent,
   type Program,
   REPLACEMENTS,
@@ -51,7 +53,9 @@ type Action = "draft" | "open" | "copy";
 type Problem = {
   readonly text: LocaleKey;
   readonly cause?: Diagnostic;
-  /** Says only that the reply isn't finished. */
+  /** Says what a block can't do, not that something is wrong. */
+  readonly quiet?: boolean;
+  /** Gone once the reply is no longer being written. */
   readonly passing?: boolean;
 };
 type Evaluation = Rendered & { readonly reads: TicketReads };
@@ -159,9 +163,10 @@ export function Surface({
 }: SurfaceProps) {
   const { t, locale } = useI18n();
   const { projectId } = env;
-  const live = access === "full" && message !== undefined;
+  const settled = !streaming && message !== undefined;
+  const mayAct = access === "full" && message !== undefined;
   const id = blockId(projectId, message?.key ?? "", index);
-  const store = useBlockState(id, live);
+  const store = useBlockState(id, settled);
   const [problem, setProblem] = useState<Problem>();
   const [sourceShown, setSourceShown] = useState(false);
   const pressed = useRef("");
@@ -190,18 +195,27 @@ export function Surface({
     if (by === "program")
       setProblem({ text: "Part of this block has an error, so its buttons can’t do this." });
     else if (streaming)
-      setProblem({ text: "You can use this once the reply is finished.", passing: true });
+      setProblem({
+        text: "You can use this once the reply is finished.",
+        quiet: true,
+        passing: true,
+      });
+    else if (message?.end)
+      setProblem({
+        text: "This reply wasn’t finished, so its buttons can’t do this.",
+        quiet: true,
+      });
     else setProblem({ text: "This block can’t control Eevee." });
   }
-  const latest = useRef({ act, refuse, live });
+  const latest = useRef({ act, refuse, mayAct });
   useLayoutEffect(() => {
-    latest.current = { act, refuse, live };
+    latest.current = { act, refuse, mayAct };
   });
   const runAction = useCallback(
     (action: Action, text: string) => latest.current.act(action, text),
     [],
   );
-  const accepts = useCallback(() => latest.current.live, []);
+  const accepts = useCallback(() => latest.current.mayAct, []);
   const refused = useCallback((by: Refusal) => latest.current.refuse(by), []);
   const eventFailed = useCallback(
     (cause: Diagnostic) => setProblem({ text: "That didn’t work, so nothing changed.", cause }),
@@ -220,7 +234,10 @@ export function Surface({
     refused,
     failed: eventFailed,
   });
-  const usable = evaluation.shown === "source" ? undefined : evaluation;
+  const cutShort = !streaming && !closed;
+  const kept = streaming || isKept({ closed }, message?.end);
+  const empty = evaluation.shown === "source" || (cutShort && isBlank(evaluation.tree));
+  const usable = kept && !empty ? evaluation : undefined;
   const [good, setGood] = useState(usable);
   if (streaming && usable && good !== usable) setGood(usable);
   const shown = usable ?? (streaming ? good : undefined);
@@ -245,11 +262,11 @@ export function Surface({
   useEffect(() => {
     if (section.current && tree)
       setBlockText(section.current, {
-        initial: () => genuiMarkdown(code, locale) ?? "",
+        initial: () => genuiMarkdown(code, { locale, partial: !closed }) ?? "",
         current: () => viewMarkdown(tree),
       });
-  }, [code, locale, tree]);
-  const changed = live && store.touched().length > 0;
+  }, [code, closed, locale, tree]);
+  const changed = settled && kept && store.touched().length > 0;
   const reset = changed && (
     <button
       type="button"
@@ -263,12 +280,12 @@ export function Surface({
     </button>
   );
 
-  if (!streaming && (!closed || !tree)) {
-    const reason = closed && evaluation.diagnostics[0];
+  if (!streaming && !tree) {
+    const [reason] = closed ? evaluation.diagnostics : [];
     return (
       <>
-        {closed && (
-          <p className="genui-failed" title={reason ? reason.message : undefined}>
+        {(closed || changed) && (
+          <p className="genui-failed" title={reason?.message}>
             {t("This block can’t be shown, so here is its source.")}
             {reset}
           </p>
@@ -308,7 +325,7 @@ export function Surface({
       )}
       {building && <Working />}
       {problem && (streaming || !problem.passing) && (
-        <p className="genui-problem" data-passing={problem.passing} role="alert">
+        <p className="genui-problem" data-quiet={problem.quiet} role="alert">
           {t(problem.text)}
           {problem.cause && message?.quote && (
             <button
@@ -321,14 +338,14 @@ export function Surface({
           )}
         </p>
       )}
-      {(tickets.length > 0 || gaps > 0 || changed) && (
+      {(tickets.length > 0 || gaps > 0 || cutShort || changed) && (
         <footer className="genui-host">
           {tickets.length > 0 && (
             <span>{t(updated ? "Live · changed since this reply" : "Live")}</span>
           )}
-          {gaps > 0 && (
+          {(gaps > 0 || cutShort) && (
             <span>
-              {t("{count} parts can’t be shown", { count: gaps })}
+              {gaps > 0 && <span>{t("{count} parts can’t be shown", { count: gaps })}</span>}
               <button
                 type="button"
                 className="transcript-action"
@@ -355,7 +372,7 @@ export function Surface({
           )}
         </footer>
       )}
-      {gaps > 0 && sourceShown && source}
+      {(gaps > 0 || cutShort) && sourceShown && source}
     </section>
   );
 }

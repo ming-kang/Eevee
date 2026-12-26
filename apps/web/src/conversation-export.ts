@@ -18,7 +18,7 @@ export function conversationMarkdown(
 ): string {
   const messages = items.flatMap((item) => {
     if (item.kind !== "user" && item.kind !== "assistant") return [];
-    const text = item.kind === "assistant" ? replyText(read, item.text) : item.text;
+    const text = item.kind === "assistant" ? replyText(read, item) : item.text;
     const body = [text.trim(), item.references?.map(({ label }) => `- ${label}`).join("\n")]
       .filter(Boolean)
       .join("\n\n");

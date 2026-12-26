@@ -16,7 +16,7 @@ describe("sample blocks", () => {
       const source = read(file);
       assert.deepEqual(problems(source), []);
       const expected = file.replace(/genui$/, "md");
-      const text = `${genuiMarkdown(source, "en")}\n`;
+      const text = `${genuiMarkdown(source, { locale: "en" })}\n`;
       if (process.env.UPDATE_CORPUS) writeFileSync(new URL(expected, corpus), text);
       assert.equal(text, read(expected));
     });
