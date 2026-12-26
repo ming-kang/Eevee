@@ -11,6 +11,7 @@ const LOADED_WITH_A_BLOCK = new Set([
   "chart.tsx",
   "runtime.ts",
   "surface.tsx",
+  "tickets.ts",
   "to-react.tsx",
 ]);
 const LIGHT = ["fence.ts", "parts.ts"];

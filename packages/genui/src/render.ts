@@ -22,10 +22,10 @@ import {
   toGenuiError,
 } from "./errors.ts";
 import { fileLinks } from "./image-ref.ts";
-import { failedElement, Interpreter } from "./interpreter.ts";
+import { failedElement, Interpreter, type Misreads } from "./interpreter.ts";
 import { LIMITS } from "./limits.ts";
-import { placeholderTicket } from "./placeholder.ts";
 import { createStateStore, type StateStore } from "./state.ts";
+import { isTicketId, placeholderTicket, unknownTicket } from "./ticket.ts";
 import {
   Builtin,
   Closure,
@@ -98,41 +98,57 @@ function hasContent(node: ViewNode): boolean {
 }
 
 export function render(program: Program, options: RenderOptions): Rendered {
-  return new Renderer(program, options).render();
+  const renderer = new Renderer(program, options);
+  const rendered = renderer.render();
+  const { catalog, replacements } = options;
+  if (rendered.shown !== "source" || renderer.lost || program.open || !catalog?.Ticket)
+    return rendered;
+  const ids = renderer.ticketIds();
+  if (!ids.length || !check(program.source, { catalog, replacements }).sound) return rendered;
+  return { ...rendered, tree: renderer.ticketCards(ids), shown: "whole" };
 }
 
-export type Checked = Pick<Rendered, "shown" | "diagnostics">;
+export type Checked = Pick<Rendered, "shown" | "diagnostics"> & {
+  /** False when something is wrong, even if the user misses nothing. */
+  readonly sound: boolean;
+};
 
 /**
- * Renders with every Ticket unknown, so both sides of a condition on one are checked. That also puts
- * things side by side that never are, so a clash counts only if a known Ticket leads to it too.
+ * Renders with the values of every Ticket unknown, so both sides of a condition on one are checked.
+ * That also puts things side by side that never are, so a clash counts only if a known Ticket leads
+ * to it too.
  */
 export function check(
   source: string,
   { catalog, replacements }: Pick<RenderOptions, "catalog" | "replacements"> = {},
 ): Checked {
   const program = compile(source);
-  const run = (useTicket: Host["useTicket"], clash: Clash) => {
+  const prepare = (useTicket: Host["useTicket"], clash: Clash, misreads?: Misreads) => {
     const host = { useTicket, draft() {}, open() {}, copy() {} };
     const options = { state: createStateStore(), host, catalog, replacements };
-    return new Renderer(program, options, clash).render();
+    return new Renderer(program, options, clash, misreads);
   };
   let certain: Set<string> | undefined;
-  const { shown, diagnostics } = run(
-    () => UNKNOWN,
-    (id) => {
-      if (!certain) {
-        const found = new Set<string>();
-        run(placeholderTicket, (other) => {
-          found.add(other);
-          return false;
-        });
-        certain = found;
-      }
-      return certain.has(id);
-    },
-  );
-  return { shown, diagnostics };
+  const clash: Clash = (id) => {
+    if (!certain) {
+      const found = new Set<string>();
+      prepare(placeholderTicket, (other) => {
+        found.add(other);
+        return false;
+      }).render();
+      certain = found;
+    }
+    return certain.has(id);
+  };
+  const checking = prepare(unknownTicket, clash, "report");
+  const { shown, diagnostics } = checking.render();
+  if (!checking.lost && (shown === "whole" || checking.ticketIds().length > 0))
+    return { shown: "whole", sound: true, diagnostics };
+  // The page goes on without the field, so only a run that does too tells what is left to see.
+  const seen = checking.vm.misread.size
+    ? prepare(unknownTicket, clash, "ignore").render().shown
+    : shown;
+  return { shown: seen, sound: false, diagnostics };
 }
 
 /** Shows its other children while one is still to come. */
@@ -165,6 +181,8 @@ class Renderer {
   waiting = false;
   /** What is shown here depends on an unknown value. */
   unsure = false;
+  /** The value may never be shown here, so it needn't be content. */
+  guessing = false;
   readonly given = new WeakMap<object, Rec>();
   cells = 0;
   chars = 0;
@@ -172,7 +190,12 @@ class Renderer {
   inspected = 0;
   readonly paths = new Set<string>();
 
-  constructor(program: Program, options: RenderOptions, clash: Clash = () => true) {
+  constructor(
+    program: Program,
+    options: RenderOptions,
+    clash: Clash = () => true,
+    misreads?: Misreads,
+  ) {
     this.clash = clash;
     this.program = program;
     this.options = options;
@@ -181,6 +204,8 @@ class Renderer {
     this.links = new Set(fileLinks(program.source));
     this.vm = new Interpreter(program.source, (error) => this.report(error));
     this.vm.locale = options.locale;
+    this.vm.fields = program.fields;
+    this.vm.misreads = misreads;
     this.vm.uses = program.names.uses;
   }
 
@@ -228,7 +253,9 @@ class Renderer {
         });
         const { unsure } = this;
         const maybe: ViewNode[] = [];
+        this.guessing = true;
         for (const value of this.vm.speculative) this.flatten(value, "?", maybe, 0);
+        this.guessing = false;
         this.unsure = unsure || maybe.some(hasContent);
         return out;
       });
@@ -331,13 +358,15 @@ class Renderer {
         this.tickets.add(id);
         if (this.tickets.size > LIMITS.tickets)
           return vm.fail(`One block can read at most ${LIMITS.tickets} Tickets.`);
-        let ticket: unknown;
+        let found: unknown;
         try {
-          ticket = host.useTicket(id);
+          found = host.useTicket(id);
         } catch {
           return vm.fail(`Ticket ${id} could not be read.`);
         }
-        return importValue(ticket, vm);
+        const ticket = importValue(found, vm);
+        if (vm.misreads && isRecord(ticket)) this.close(ticket);
+        return ticket;
       }),
     );
   }
@@ -351,6 +380,23 @@ class Renderer {
     const node = key === undefined ? { tag, props, children } : { tag, key, props, children };
     viewNodes.add(node);
     return node;
+  }
+
+  close(ticket: Rec): void {
+    this.vm.shapes.set(ticket, "A Ticket");
+    for (const [name, value] of Object.entries(ticket))
+      if (isRecord(value)) this.vm.shapes.set(value, name);
+  }
+
+  ticketIds(): string[] {
+    return [...this.tickets].filter(isTicketId);
+  }
+
+  ticketCards(ids: readonly string[]): ViewNode {
+    const cards = ids.map((id) =>
+      this.node("Ticket", id, Object.assign(record(), { href: `eevee:${id}` }), []),
+    );
+    return this.node(FRAGMENT, undefined, record(), cards);
   }
 
   emit(cells: number, chars: number): void {
@@ -437,13 +483,16 @@ class Renderer {
         this.flatten(item, `${path}.${key}`, out, depth + 1);
       });
     } else if (value instanceof Element) {
+      const { guessing } = this;
+      this.guessing = false;
       this.vm.at = value.offset;
       if (value.tag === FRAGMENT) this.children(value.children, path, out, depth);
       else {
         const node = this.element(value, path, depth);
         if (node !== undefined) out.push(node);
       }
-    } else {
+      this.guessing = guessing;
+    } else if (!this.guessing) {
       const fix = isRecord(value)
         ? "Show one of its fields, or JSON.stringify(record)."
         : "Call it, or pass it as a prop.";

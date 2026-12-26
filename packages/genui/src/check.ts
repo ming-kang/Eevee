@@ -31,6 +31,8 @@ export interface CheckedItem {
   declared: { name: string; offset: number }[];
   free: Reference[];
   tickets: string[];
+  /** The names of the fields its records are written with. */
+  fields: string[];
   errors: GenuiError[];
 }
 
@@ -144,6 +146,7 @@ class Checker {
     declared: [],
     free: [],
     tickets: [],
+    fields: [],
     errors: [],
   };
   depth = 0;
@@ -418,6 +421,7 @@ class Checker {
           if (property.kind !== "init")
             this.fail(property, "Getters and setters are not supported.");
           if (property.computed) this.expression(property.key, scope);
+          else this.item.fields.push(property.key.name ?? String(property.key.value));
           this.expression(property.value, scope);
         }
         return;
@@ -438,8 +442,10 @@ class Checker {
       case "UpdateExpression": {
         const target = node.type === "UpdateExpression" ? node.argument : node.left;
         if (target.type === "Identifier") this.reference(target, scope, "write");
-        else if (target.type === "MemberExpression") this.member(target, scope);
-        else this.fail(target, "Destructuring assignment is not supported. Use const.");
+        else if (target.type === "MemberExpression") {
+          if (!target.computed && target.property.name) this.item.fields.push(target.property.name);
+          this.member(target, scope);
+        } else this.fail(target, "Destructuring assignment is not supported. Use const.");
         if (node.right) this.expression(node.right, scope);
         return;
       }

@@ -114,21 +114,27 @@ export function Stat({ label, value, unit, note, tone }: GenuiProps<"Stat">) {
 export function Progress({ value, max = 100, label, tone = "neutral" }: GenuiProps<"Progress">) {
   const id = useId();
   const { quantity } = useFormat();
-  const share = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
+  const measured = max > 0;
+  const share = measured ? Math.max(0, Math.min(1, value / max)) : 0;
   return (
     <div className="genui-progress" data-tone={tone}>
       <div className="genui-field-head">
         <span id={id}>{label}</span>
         <output>
-          {max === 100 ? quantity(value, "%") : `${quantity(value)} / ${quantity(max)}`}
+          {!measured
+            ? "—"
+            : max === 100
+              ? quantity(value, "%")
+              : `${quantity(value)} / ${quantity(max)}`}
         </output>
       </div>
       <div
         role="progressbar"
         aria-labelledby={id}
         aria-valuemin={0}
-        aria-valuemax={max}
-        aria-valuenow={Math.min(max, Math.max(0, value))}
+        aria-valuemax={measured ? max : undefined}
+        aria-valuenow={measured ? Math.min(max, Math.max(0, value)) : undefined}
+        aria-valuetext={measured ? undefined : "—"}
       >
         <span style={{ width: `${share * 100}%` }} />
       </div>

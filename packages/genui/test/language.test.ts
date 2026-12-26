@@ -703,21 +703,49 @@ describe("catalog", () => {
   });
 });
 
+describe("callbacks that change the array they are given", () => {
+  const visited = (method: string, change: string, answer: boolean) =>
+    value(
+      `(() => { const list = [1, 2, 3]; const seen = []; list.${method}((x) => { seen.push(x ?? 0); ${change}; return ${answer} }); return seen })()`,
+    );
+  it("visits what JavaScript would for some and every", () => {
+    for (const [method, answer] of [
+      ["some", false],
+      ["every", true],
+    ] as const) {
+      assert.equal(visited(method, "if (seen.length < 3) list.push(9)", answer), "[1,2,3]", method);
+      assert.equal(visited(method, "list.pop()", answer), "[1,2]", method);
+    }
+  });
+
+  it("follows the array as it is for find", () => {
+    for (const method of ["find", "findIndex"]) {
+      assert.equal(visited(method, "if (seen.length < 3) list.push(9)", false), "[1,2,3,9,9]");
+      assert.equal(visited(method, "list.pop()", false), "[1,2]", method);
+    }
+  });
+});
+
 describe("checking without live tickets", () => {
   const source = `const t = useTicket("t-1")
-const [pick, setPick] = useState(t.assignments[0].id)
+const [pick, setPick] = useState(t.lastReply.split("\\n")[0].length)
 const TONE = { done: "success", open: "neutral" }
-const done = t.assignments.filter((a) => a.done).length
+const lines = t.lastReply.split("\\n").map((title) => ({ title, status: t.status }))
+const done = t.todoProgress.completed
 function Row2({ a }) { if (!a) { return <Text>none</Text> } return <Badge tone={TONE[a.status]}>{a.title.toUpperCase()}</Badge> }
 <Card title={t.title}>
-  <Slider value={done / t.assignments.length * 100} max={Math.max(1, t.count)} />
-  <Text tone={t.status === "done" ? "success" : "danger"}>{\`\${t.title}: \${done}\`}</Text>
-  {t.assignments.map((a) => <Row2 key={a.id} a={a} />)}
-  {t.report ? <Text>{t.report.summary}</Text> : <Alert tone="warning">none</Alert>}
+  <Slider value={done / t.todoProgress.total * 100} max={Math.max(1, t.todoProgress.total)} />
+  <Text tone={t.status === "closed" ? "success" : "danger"}>{\`\${t.title}: \${done}\`}</Text>
+  {lines.map((a) => <Row2 key={a.title} a={a} />)}
+  {t.preview ? <Text>{t.preview.trim()}</Text> : <Alert tone="warning">none</Alert>}
 </Card>`;
 
   it("has no false reports with UNKNOWN, unlike undefined or an empty record", () => {
-    assert.deepEqual(check(source, { catalog: CATALOG }), { shown: "whole", diagnostics: [] });
+    assert.deepEqual(check(source, { catalog: CATALOG }), {
+      shown: "whole",
+      sound: true,
+      diagnostics: [],
+    });
     assert.ok(setup(source, { catalog: CATALOG, ticket: undefined }).diagnostics.length > 0);
     assert.ok(setup(source, { catalog: CATALOG, ticket: {} }).diagnostics.length > 0);
   });
@@ -726,8 +754,8 @@ function Row2({ a }) { if (!a) { return <Text>none</Text> } return <Badge tone={
     const { diagnostics: found } = check(
       source
         .replace('<Alert tone="warning">', '<Alert tone="wrong">')
-        .replace("<Text>{t.report", "<Txt>{t.report")
-        .replace("summary}</Text>", "summary}</Txt>")
+        .replace("<Text>{t.preview", "<Txt>{t.preview")
+        .replace("trim()}</Text>", "trim()}</Txt>")
         .replace("<Badge tone", "<Badge size={1} tone"),
       { catalog: CATALOG },
     );

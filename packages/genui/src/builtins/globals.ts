@@ -145,12 +145,12 @@ function stringify(
   value: unknown,
   indent: string,
   margin: string,
-): string | undefined {
+): string | undefined | typeof UNKNOWN {
   vm.charge(1);
   if (value === null || typeof value === "number" || typeof value === "boolean")
     return JSON.stringify(value);
   if (typeof value === "string") return JSON.stringify(vm.string(value));
-  if (value === UNKNOWN) return '"?"';
+  if (value === UNKNOWN) return UNKNOWN;
   if (isCallable(value) || value instanceof Element || typeof value !== "object") return undefined;
   return vm.deeper(() => {
     const inner = margin + indent;
@@ -159,6 +159,7 @@ function stringify(
     let size = 0;
     for (const [key, item] of fields(vm, value)) {
       const text = stringify(vm, item, indent, inner);
+      if (text === UNKNOWN) return UNKNOWN;
       if (text === undefined && !list) continue;
       const part = list
         ? (text ?? "null")

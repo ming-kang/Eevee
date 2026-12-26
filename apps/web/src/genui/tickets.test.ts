@@ -11,7 +11,9 @@ import {
 } from "../project-events-core.ts";
 import { projectA } from "../test-projects.ts";
 import {
+  liveTickets,
   readsChanged,
+  type TicketReads,
   type TicketSource,
   ticketView,
   trackTickets,
@@ -112,4 +114,33 @@ test("an older Ticket that left the snapshot is fetched again without hiding wha
   );
   const fetched = applyFetchedTicket(reconnected, ticket(1, "closed", 2));
   assert.equal(readsChanged(first.reads, source(fetched)), true);
+});
+
+test("what is said about a block's Tickets follows what it read, from loading to missing", () => {
+  const id = TicketId.from(1);
+  const said = (reads: TicketReads, model: ProjectFeedModel, cards: TicketId[] = []) =>
+    liveTickets({ reads, cards, source: source(model), since: 5 });
+  const quiet = { live: false, changed: false, loading: [], missing: [] };
+  const read = (model: ProjectFeedModel, before?: TicketReads) => {
+    const tracked = trackTickets(source(model), before);
+    tracked.useTicket(id);
+    return tracked.reads;
+  };
+
+  const empty = start([]);
+  const loading = read(empty);
+  assert.deepEqual(said(loading, empty), { ...quiet, loading: [id] });
+  const first = applyFetchedTicket(empty, ticket(1, "running", 5));
+  const loaded = read(first, loading);
+  assert.deepEqual(said(loaded, first), { ...quiet, live: true });
+  const later = applyFetchedTicket(empty, ticket(1, "closed", 6));
+  const closed = read(later, loaded);
+  assert.deepEqual(said(closed, later), { ...quiet, live: true, changed: true });
+  assert.deepEqual(said(read(empty, closed), empty), { ...quiet, live: true, changed: true });
+  const deleted = applyMissingTicket(empty, id);
+  const missing = read(deleted, closed);
+  assert.deepEqual(said(missing, deleted), { ...quiet, missing: [id] });
+  assert.deepEqual(said(missing, deleted, [id]), quiet, "its card says so");
+  assert.deepEqual(said(new Map(), later, [id]), { ...quiet, live: true, changed: true });
+  assert.deepEqual(said(new Map(), deleted, [id]), quiet);
 });

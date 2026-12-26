@@ -512,7 +512,7 @@ describe("a check without Ticket data", () => {
       "{t.title}",
       "{t.waitingForUser && t.title}",
       "{t.lastReply.split(' ').map((word) => <Text key={word}>{word}</Text>)}",
-      "<Stat {...t} />",
+      '<Stat {...(t.waitingForUser ? { label: "A", value: 1 } : { label: "B", value: 2 })} />',
     ])
       assert.deepEqual(problems(source), [], source);
   });
@@ -522,6 +522,18 @@ describe("a check without Ticket data", () => {
       ["{t.waitingForUser ? <Text>One</Text> : <Gauge />}", "partly", /<Gauge> does not exist/],
       ["{t.title}\n<Gauge />", "partly", /<Gauge> does not exist/],
       ["<Stat value={t.title} />", "source", /needs the label prop/],
+      [
+        "{t.preview.split(' ').map((w) => <Text key={w}>{{ w }}</Text>)}",
+        "partly",
+        /Cannot show a record/,
+      ],
+      ["{t.preview.split(' ').map((w) => <>{{ w }}</>)}", "partly", /Cannot show a record/],
+      [
+        "function W({ w }) { return { w } }\n{t.preview.split(' ').map((w) => <W key={w} w={w} />)}",
+        "partly",
+        /Cannot show a record/,
+      ],
+      ["<Stat {...t} />", "source", /has no state prop/],
       ["<Gauge>{t.title}</Gauge>", "source", /<Gauge> does not exist/],
       ["<Gauge />", "source", /<Gauge> does not exist/],
     ];

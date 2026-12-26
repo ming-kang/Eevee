@@ -10,6 +10,11 @@ import { extractContentText, formatEeveeRef, GENUI_CHECK_ENTRY_KIND } from "@eev
 import { ProjectIndexDoc } from "./docs.ts";
 
 const MAX_PROBLEMS = 10;
+const SHOWN = {
+  whole: "shown, but it reads something that doesn't exist",
+  partly: "partly shown",
+  source: "shown as source",
+};
 const ENDS: Readonly<Record<string, ReplyEnd>> = {
   stop: "finished",
   toolUse: "finished",
@@ -38,14 +43,14 @@ function problemNote(problems: readonly ReplyProblem[]): string {
     ...problems.slice(0, MAX_PROBLEMS).map(({ entryId, block, shown, line, message }) => {
       const place = `${formatEeveeRef({ kind: "message", entryId })} block ${block}`;
       const at = line === undefined ? "" : `, line ${line}`;
-      return `- ${place} (${shown === "source" ? "shown as source" : "partly shown"})${at}: ${message}`;
+      return `- ${place} (${SHOWN[shown]})${at}: ${message}`;
     }),
     ...(more > 0 ? [`- And ${more} more.`] : []),
     "Fix or restate one only if it still helps with the user's message below.",
   ].join("\n");
 }
 
-/** Tells the Router about blocks the user couldn't see. Written ahead of a user message, so it starts no run. */
+/** Tells the Router about blocks the user couldn't see, or that are wrong. Written ahead of a user message, so it starts no run. */
 export async function noteGenuiProblems(harness: Harness, root: Conversation, context: Context) {
   const after = (await harness.snapshot(ProjectIndexDoc, context))?.genuiCheckedThrough ?? 0;
   const { entries } = await root.context(context);

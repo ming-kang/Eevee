@@ -19,6 +19,8 @@ export interface Program {
   view: AstNode[];
   states: string[];
   tickets: string[];
+  /** The names of the fields its own records are written with. */
+  fields: ReadonlySet<string>;
   /** Components whose elements are complete enough to run. */
   tags: ReadonlySet<string>;
   names: Pick<Names, "missing" | "declared" | "uses">;
@@ -118,6 +120,7 @@ function finish(
     view: items.flatMap((item) => item.view ?? []),
     states: statements.flatMap((statement) => (statement.kind === "state" ? statement.name : [])),
     tickets: [...new Set(items.flatMap((item) => item.tickets))],
+    fields: new Set(items.flatMap((item) => item.fields)),
     tags: new Set(
       items.flatMap(({ free }) =>
         free.flatMap(({ name, use }) => (use === "tag" && !names.declared.has(name) ? [name] : [])),

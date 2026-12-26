@@ -5,14 +5,14 @@ const docs = useTicket("t-44")
 const tickets = [storage, settings, exporting, docs]
 
 function shareOf(ticket) {
-  if (ticket.status === "done") return 1
-  if (ticket.todos.length === 0) return 0
-  return ticket.doneCount / ticket.todos.length
+  if (ticket.status === "closed") return 1
+  if (ticket.todoProgress.total === 0) return 0
+  return ticket.todoProgress.completed / ticket.todoProgress.total
 }
 
 const loading = tickets.some((ticket) => ticket.state === "loading")
 const missing = tickets.filter((ticket) => ticket.state === "missing").length
-const done = tickets.filter((ticket) => ticket.status === "done").length
+const done = tickets.filter((ticket) => ticket.status === "closed").length
 const waiting = tickets.filter((ticket) => ticket.waitingForUser).length
 const percent = Math.round((tickets.reduce((sum, ticket) => sum + shareOf(ticket), 0) / tickets.length) * 100)
 

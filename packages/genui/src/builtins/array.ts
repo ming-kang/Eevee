@@ -83,6 +83,19 @@ function find(vm: Interpreter, self: unknown[], fn: unknown, reverse = false): n
   return -1;
 }
 
+/** Whether an item settles it by its answer; UNKNOWN when only an unknown answer might. */
+function decide(vm: Interpreter, self: unknown[], fn: unknown, settling: boolean): unknown {
+  let unknown = false;
+  const settled = self.some((item, index) => {
+    const answer = each(vm, fn, item, index, self);
+    if (answer !== UNKNOWN) return truthy(answer) === settling;
+    unknown = true;
+    return false;
+  });
+  if (settled) return settling;
+  return unknown ? UNKNOWN : !settling;
+}
+
 function reduce(vm: Interpreter, self: unknown[], args: unknown[], reverse: boolean): unknown {
   const order = vm.array(self.map((_, index) => (reverse ? self.length - 1 - index : index)));
   if (args.length < 2 && order.length === 0)
@@ -133,8 +146,8 @@ export const arrayMethods = table<unknown[]>({
   findIndex: (vm, a, [fn]) => find(vm, a, fn),
   findLast: (vm, a, [fn]) => a[find(vm, a, fn, true)],
   findLastIndex: (vm, a, [fn]) => find(vm, a, fn, true),
-  some: (vm, a, [fn]) => a.some((item, i) => truthy(each(vm, fn, item, i, a))),
-  every: (vm, a, [fn]) => a.every((item, i) => truthy(each(vm, fn, item, i, a))),
+  some: (vm, a, [fn]) => decide(vm, a, fn, true),
+  every: (vm, a, [fn]) => decide(vm, a, fn, false),
   reduce: (vm, a, args) => reduce(vm, a, args, false),
   reduceRight: (vm, a, args) => reduce(vm, a, args, true),
   sort: (vm, a, [fn]) => overwrite(vm, a, sort(vm, a, fn)),

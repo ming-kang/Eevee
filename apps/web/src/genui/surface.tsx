@@ -41,6 +41,7 @@ import { BlockImages } from "./image.tsx";
 import { Body } from "./layout.tsx";
 import { blockId, savedStates } from "./saved-state.ts";
 import {
+  liveTickets,
   readsChanged,
   type TicketReads,
   type TicketSource,
@@ -145,10 +146,14 @@ function useEvaluation({
 const causeText = ({ line, message }: Diagnostic) =>
   `GenUI: ${line === undefined ? "" : `line ${line}: `}${message}`;
 
-function ticketCards(node: ViewNode): string[] {
+function ticketCards(node: ViewNode, projectId: string): string[] {
   if (typeof node === "string") return [];
   const ref = node.tag === "Ticket" ? parseEeveeRef(String(node.props.href)) : undefined;
-  return [...(ref?.kind === "ticket" ? [ref.ticketId] : []), ...node.children.flatMap(ticketCards)];
+  const own = ref?.kind === "ticket" && (!ref.projectId || ref.projectId === projectId);
+  return [
+    ...(own ? [ref.ticketId] : []),
+    ...node.children.flatMap((child) => ticketCards(child, projectId)),
+  ];
 }
 
 export function Surface({
@@ -297,11 +302,30 @@ export function Surface({
   }
 
   const gaps = streaming ? 0 : (shown?.diagnostics.filter(losesContent).length ?? 0) + crashes;
-  const tickets = streaming || !tree ? [] : [...(shown?.reads.keys() ?? []), ...ticketCards(tree)];
-  const updated = tickets.some(
-    (ticket) =>
-      (env.tickets.get(ticket)?.updatedAt ?? 0) > (message?.at ?? Number.POSITIVE_INFINITY),
-  );
+  const tickets =
+    !streaming && shown
+      ? liveTickets({
+          reads: shown.reads,
+          cards: ticketCards(shown.tree, projectId),
+          source: {
+            tickets: env.tickets,
+            waitingTickets: env.waitingTickets,
+            gone: env.isTicketGone,
+          },
+          since: message?.at ?? Number.POSITIVE_INFINITY,
+        })
+      : undefined;
+  const notes =
+    tickets &&
+    [
+      ...(tickets.live ? [t(tickets.changed ? "Live · changed since this reply" : "Live")] : []),
+      ...(tickets.loading.length
+        ? [t("Loading {tickets}…", { tickets: tickets.loading.join(", ") })]
+        : []),
+      ...(tickets.missing.length
+        ? [t("No longer exists: {tickets}", { tickets: tickets.missing.join(", ") })]
+        : []),
+    ].join(" · ");
   const values = changed && message.quote && tree ? controlValues(tree) : [];
   const building = streaming && (!tree || !closed);
 
@@ -341,11 +365,9 @@ export function Surface({
           )}
         </p>
       )}
-      {(tickets.length > 0 || gaps > 0 || cutShort || changed) && (
+      {(notes || gaps > 0 || cutShort || changed) && (
         <footer className="genui-host">
-          {tickets.length > 0 && (
-            <span>{t(updated ? "Live · changed since this reply" : "Live")}</span>
-          )}
+          {notes && <span>{notes}</span>}
           {(gaps > 0 || cutShort) && (
             <span>
               {gaps > 0 && <span>{t("{count} parts can’t be shown", { count: gaps })}</span>}

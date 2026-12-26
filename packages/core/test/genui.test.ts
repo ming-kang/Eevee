@@ -126,6 +126,21 @@ test("the next message carries one note about a block that failed, without a run
   assert.deepEqual(projectExchanges(note), []);
 });
 
+test("the note says what became of a block that reads a field no Ticket has", async (t) => {
+  const block = (view: string) =>
+    `\`\`\`genui\nconst t = useTicket("t-1")\n${view}{t.owner && <Text>{t.owner}</Text>}\n\`\`\``;
+  const reply = `${block("<Text>ok</Text>\n")}\n\n${block("")}`;
+  const { requests, send } = await open(t, [reply, "Second."]);
+  await send("one");
+  await send("two");
+  const note = requests[1]?.at(-2) ?? "";
+  assert.match(
+    note,
+    /block 1 \(shown, but it reads something that doesn't exist\), line 3: A Ticket has no owner\. Available: state, /,
+  );
+  assert.match(note, /block 2 \(shown as source\), line 2: A Ticket has no owner\./);
+});
+
 test("a failed turn keeps its GenUI note and earlier replies when retried", async (t) => {
   const { send, retry, notes, prompts } = await open(t, [
     BAD,

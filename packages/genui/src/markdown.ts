@@ -2,15 +2,14 @@ import { isBlank } from "./blank.ts";
 import { selectedRow } from "./chart-selection.ts";
 import { compile } from "./compile.ts";
 import { CATALOG } from "./components.ts";
-import { placeholderTicket } from "./placeholder.ts";
-import { type Host, isViewNode, render, type ViewNode } from "./render.ts";
+import { isViewNode, render, type ViewNode } from "./render.ts";
 import { createStateStore } from "./state.ts";
+import { isTicketId, placeholderTicket } from "./ticket.ts";
 import { FAILED_TAG, UNKNOWN_TAG } from "./values.ts";
 
 type Node = Exclude<ViewNode, string>;
 type Column = { key: string; label: string; unit?: string };
 
-const host: Host = { useTicket: placeholderTicket, draft() {}, open() {}, copy() {} };
 const INLINE = new Set(["Row", "Text", "Code", "Link", "Badge", "Ticket"]);
 const CONTROLS = new Set(["Select", "Slider", "Number", "Input"]);
 const MISSING = "[…]";
@@ -216,10 +215,12 @@ function block(node: Node): string[] {
       return [
         `${props.label}: ${withUnit(props.value, props.unit)}${props.note ? ` (${props.note})` : ""}`,
       ];
-    case "Progress":
+    case "Progress": {
+      const max = Number(props.max ?? 100);
       return [
-        `${props.label}: ${Math.round((Number(props.value) / Number(props.max ?? 100)) * 100)}%`,
+        `${props.label}: ${max > 0 ? `${Math.round((Number(props.value) / max) * 100)}%` : "—"}`,
       ];
+    }
     case "Select":
     case "Slider":
     case "Number":
@@ -300,16 +301,34 @@ function blocks(children: readonly ViewNode[]): string[] {
 export const viewMarkdown = (tree: ViewNode): string =>
   (typeof tree === "string" ? [tree] : blocks(tree.children)).join("\n\n");
 
-/** A block as Markdown in its first state; undefined when only its source can be shown. */
+/**
+ * A block as Markdown in its first state, with links to the Tickets it reads; undefined when only
+ * its source can be shown.
+ */
 export function genuiMarkdown(
   source: string,
   { locale, partial = false }: { readonly locale?: string; readonly partial?: boolean } = {},
 ): string | undefined {
+  const tickets = new Set<string>();
+  const host = {
+    useTicket(id: string) {
+      tickets.add(id);
+      return placeholderTicket(id);
+    },
+    draft() {},
+    open() {},
+    copy() {},
+  };
   const { tree, shown } = render(compile(source, { partial }), {
     state: createStateStore(),
     host,
     catalog: CATALOG,
     locale,
   });
-  return shown === "source" || (partial && isBlank(tree)) ? undefined : viewMarkdown(tree);
+  if (shown === "source" || (partial && isBlank(tree))) return undefined;
+  const text = viewMarkdown(tree);
+  const sources = [...tickets]
+    .filter((id) => isTicketId(id) && !text.includes(`](eevee:${id})`))
+    .map((id) => `[${id}](eevee:${id})`);
+  return [text, ...sources].filter(Boolean).join("\n\n");
 }

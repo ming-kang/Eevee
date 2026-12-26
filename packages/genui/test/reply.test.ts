@@ -28,7 +28,7 @@ test("a style that falls back to its default leaves nothing to report", () => {
 });
 
 test("live Tickets are not mistaken for problems", () => {
-  const code = `const ticket = useTicket("t-1")\n<Card>{ticket.todos.map((todo) => <Text key={todo.text}>{todo.text}</Text>)}</Card>`;
+  const code = `const ticket = useTicket("t-1")\n<Card>{ticket.lastReply.split("\\n").map((line) => <Text key={line}>{line}</Text>)}</Card>`;
   assert.deepEqual(replyProblems(fence(code)), []);
 });
 
@@ -59,4 +59,23 @@ test("a block that can't be shown keeps its source", () => {
   assert.equal(readableMarkdown(`A\n\n${broken}\n\nB`), `A\n\n${broken}\n\nB`);
   const listed = `- \`\`\`genui\n  <Card />\n  \`\`\``;
   assert.equal(readableMarkdown(listed), listed);
+});
+
+test("a problem says whether the user is missing anything", () => {
+  const shown = (code: string) =>
+    replyProblems(fence(`const t = useTicket("t-1")\n${code}`)).map((problem) => problem.shown);
+  for (const [code, expected] of [
+    ["<Text>A</Text>\n{t.owner && <Text>{t.owner}</Text>}", ["whole"]],
+    ["<Text>A</Text>\n{t.owner && <Gauge />}", ["whole", "whole"]],
+    ["<Text>A</Text>\n{t.todos.map((x) => <Text>{x}</Text>)}", ["partly"]],
+    ["<Card>{t.todos.map((x) => <Text>{x}</Text>)}</Card>", ["source"]],
+    ["<Text>{t.owner}</Text>\n<Gauge />", ["partly", "partly"]],
+    ["{t.owner && <Text>{t.owner}</Text>}", ["source"]],
+    ["{t.waitingForUser && t.owner && <Text>{t.owner}</Text>}", ["source"]],
+    ["{t.waitingForUser ? t.owner : null}", ["source"]],
+    ["{t.waitingForUser && <Text>A</Text>}\n{t.owner}", ["whole"]],
+    ["{t.title}\n{t.owner}", ["whole"]],
+    ['<Card title="A">{t.owner}</Card>', ["whole"]],
+  ] as const)
+    assert.deepEqual(shown(code), expected, code);
 });

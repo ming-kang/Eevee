@@ -45,4 +45,5 @@ export {
   replyProblems,
 } from "./reply.ts";
 export { createStateStore, type StateStore } from "./state.ts";
+export { absentTicket, TICKET_VALUES, type TicketView } from "./ticket.ts";
 export { UNKNOWN } from "./values.ts";

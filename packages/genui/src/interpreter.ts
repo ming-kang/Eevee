@@ -24,12 +24,21 @@ import {
 } from "./values.ts";
 
 export type Mode = "idle" | "render" | "event";
+/** For a field that no Ticket has: "report" it, or "ignore" it as the page does, to see what is left. */
+export type Misreads = "report" | "ignore";
 type Completion = undefined | "break" | "continue" | { value: unknown };
 
 export class Interpreter {
   readonly source: string;
   readonly report: (error: GenuiError) => void;
   readonly speculative: unknown[] = [];
+  /** Records that have no other fields than their own, with the name to report them by. */
+  readonly shapes = new WeakMap<object, string>();
+  misreads: Misreads | undefined;
+  /** The fields read of those records that they don't have. */
+  readonly misread = new Set<string>();
+  /** Fields that other records have: a program may tell the two apart by reading one of both. */
+  fields: ReadonlySet<string> = new Set();
   readonly formatters = new Map<string, Intl.NumberFormat | Intl.Collator>();
   mode: Mode = "idle";
   steps = 0;
@@ -216,8 +225,25 @@ export class Interpreter {
       if (target.members.has(name)) return target.members.get(name);
       return this.fail(`${target.name}.${name} is not available.`);
     }
-    if (isRecord(target)) return Object.hasOwn(target, name) ? target[name] : undefined;
+    if (isRecord(target)) {
+      if (Object.hasOwn(target, name)) return target[name];
+      const shape = this.shapes.get(target);
+      if (shape === undefined) return undefined;
+      return this.fields.has(name) ? UNKNOWN : this.misreadField(target, shape, name);
+    }
     return this.fail(`Cannot read ${name} of ${describe(target)}.`);
+  }
+
+  misreadField(target: Rec, shape: string, name: string): unknown {
+    if (this.misreads === "ignore") return undefined;
+    const problem = `${shape} has no ${name}.`;
+    if (!this.misread.has(problem)) {
+      this.misread.add(problem);
+      this.charge(ERROR_STEPS);
+      const available = Object.keys(target).join(", ");
+      this.report(new GenuiError("eval", `${problem} Available: ${available}.`, this.at));
+    }
+    return UNKNOWN;
   }
 
   set(target: unknown, key: unknown, value: unknown): void {
@@ -509,6 +535,7 @@ export class Interpreter {
   }
 
   either(first: unknown, second: unknown): unknown {
+    if (this.misreads === "ignore" && first == null && second == null) return second;
     if (first === UNKNOWN || first == null || typeof first === "boolean")
       return second instanceof Element || Array.isArray(second) ? second : UNKNOWN;
     if (first instanceof Element || Array.isArray(first)) {
@@ -520,7 +547,10 @@ export class Interpreter {
   }
 
   logical(operator: string, left: unknown, right: () => unknown): unknown {
-    if (left === UNKNOWN) return this.either(UNKNOWN, right());
+    if (left === UNKNOWN) {
+      const empty = this.misreads === "ignore" && operator === "&&";
+      return this.either(empty ? undefined : UNKNOWN, right());
+    }
     if (operator === "&&") return left ? right() : left;
     if (operator === "||") return left ? left : right();
     return left ?? right();

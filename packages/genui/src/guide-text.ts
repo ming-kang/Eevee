@@ -342,11 +342,11 @@ Use only ids and paths you have seen. Eevee looks up the object; if it no longer
 
 ## Live Ticket data
 
-\`const ticket = useTicket("t-1")\` at the top level returns the current Ticket summary and updates as it changes:
+\`const ticket = useTicket("t-1")\` at the top level returns the current Ticket summary and updates as it changes. These are all its fields; reading any other is a mistake:
 
 - \`state\`: \`ready\`, \`loading\`, or \`missing\`. The other fields always exist; until \`ready\`, \`title\` is the id, \`status\` is \`unknown\`, \`activity\` is empty, and the counts and strings are zero or empty.
 - \`id\`, \`title\`: strings
-- \`status\`: \`open\`, \`closed\`, or \`unknown\`
+- \`status\`: \`open\`, \`closed\`, or \`unknown\`. A finished Ticket is \`closed\`; comparing with any other word, such as \`done\`, is silently false
 - \`activity\`: \`running\`, \`idle\`, or empty (empty when closed or before \`ready\`)
 - \`waitingForUser\`: true when a pending question waits for the user on an open Ticket
 - \`todoProgress\`: \`{ total, completed }\`, counted from Markdown task-list lines in the Ticket content
@@ -355,14 +355,16 @@ Use only ids and paths you have seen. Eevee looks up the object; if it no longer
 
 The data is read-only. \`useTicket\` cannot open, close, edit, or start work, and Markdown checkboxes in a Ticket view are display-only until the Ticket is edited.
 
-Don't copy a status into a constant: the block stays in the conversation and the copy goes stale. For a status alone, \`Ticket\` is enough. Use \`useTicket\` only to compute something from the live summary.
+Don't copy a status into a constant: the block stays in the conversation and the copy goes stale. For a status alone, \`Ticket\` is enough. Use \`useTicket\` only to compute something from the live summary. To record how things stood when you replied, write it as plain text with the date.
+
+Compute only from a Ticket that is \`ready\`: the zeros of one that is loading or missing are not progress. When the text of a reply is searched, copied, or summarized, every Ticket reads as \`loading\`, and the ones a block reads are listed as links.
 
 \`\`\`genui
 const ticket = useTicket("t-1")
 const remaining = ticket.todoProgress.total - ticket.todoProgress.completed
 
 <Ticket href="eevee:t-1" />
-{ticket.todoProgress.total > 0 && (
+{ticket.state === "ready" && ticket.todoProgress.total > 0 && (
   <Progress label="Checklist" value={ticket.todoProgress.completed} max={ticket.todoProgress.total} />
 )}
 {ticket.status === "open" && remaining > 0 && (

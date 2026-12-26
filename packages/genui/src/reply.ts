@@ -12,11 +12,12 @@ import {
   replyFences,
   splitReply,
 } from "./parts.ts";
-import { check } from "./render.ts";
+import { check, type Shown } from "./render.ts";
 
 export type BlockProblem = {
   readonly block: number;
-  readonly shown: "partly" | "source";
+  /** What the user sees. A block can be "whole" and still wrong, as when it reads a field that doesn't exist. */
+  readonly shown: Shown;
   readonly line?: number;
   readonly message: string;
 };
@@ -33,8 +34,11 @@ function blockProblems({ code, closed }: GenuiFence, end: ReplyEnd): Omit<BlockP
         : "The closing fence is missing.";
     return [{ shown: "source", message }];
   }
-  const { shown, diagnostics } = check(code, { catalog: CATALOG, replacements: REPLACEMENTS });
-  if (shown === "whole") return [];
+  const { shown, sound, diagnostics } = check(code, {
+    catalog: CATALOG,
+    replacements: REPLACEMENTS,
+  });
+  if (sound) return [];
   if (!diagnostics.length) return [{ shown: "source", message: "The block renders nothing." }];
   return diagnostics
     .filter(losesContent)

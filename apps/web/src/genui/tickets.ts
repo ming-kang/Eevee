@@ -1,16 +1,5 @@
+import { absentTicket, type TicketView } from "@eevee/genui";
 import { TicketId, type TicketSummary } from "@eevee/protocol";
-
-export type TicketView = {
-  readonly state: "ready" | "loading" | "missing";
-  readonly id: string;
-  readonly title: string;
-  readonly status: "open" | "closed" | "unknown";
-  readonly activity: "running" | "idle" | "";
-  readonly waitingForUser: boolean;
-  readonly todoProgress: { readonly total: number; readonly completed: number };
-  readonly preview: string;
-  readonly lastReply: string;
-};
 
 export type TicketSource = {
   readonly tickets: ReadonlyMap<string, TicketSummary>;
@@ -19,18 +8,6 @@ export type TicketSource = {
 };
 
 export type TicketReads = ReadonlyMap<string, TicketView>;
-
-const absent = (id: string, state: "loading" | "missing"): TicketView => ({
-  state,
-  id,
-  title: id,
-  status: "unknown",
-  activity: "",
-  waitingForUser: false,
-  todoProgress: { total: 0, completed: 0 },
-  preview: "",
-  lastReply: "",
-});
 
 const ready = (ticket: TicketSummary, waitingForUser: boolean): TicketView => ({
   state: "ready",
@@ -45,16 +22,18 @@ const ready = (ticket: TicketSummary, waitingForUser: boolean): TicketView => ({
 });
 
 const views = new WeakMap<TicketSummary, Map<boolean, TicketView>>();
+const updates = new WeakMap<TicketView, number>();
 
 export function ticketView(source: TicketSource, id: string): TicketView {
-  if (!TicketId.is(id)) return absent(id, "missing");
+  if (!TicketId.is(id)) return absentTicket(id, "missing");
   const ticket = source.tickets.get(id);
-  if (!ticket) return absent(id, source.gone(id) ? "missing" : "loading");
+  if (!ticket) return absentTicket(id, source.gone(id) ? "missing" : "loading");
   const waiting = source.waitingTickets?.has(id) ?? false;
   const cached = views.get(ticket) ?? new Map<boolean, TicketView>();
   views.set(ticket, cached);
   const view = cached.get(waiting) ?? ready(ticket, waiting);
   cached.set(waiting, view);
+  updates.set(view, ticket.updatedAt);
   return view;
 }
 
@@ -85,3 +64,27 @@ export function readsChanged(reads: TicketReads, source: TicketSource): boolean 
 
 export const unresolvedTickets = (ids: Iterable<string>, source: TicketSource): TicketId[] =>
   [...ids].filter((id): id is TicketId => ticketView(source, id).state === "loading");
+
+/** What to say about the Tickets a block shows. A card says itself when its Ticket is missing. */
+export function liveTickets({
+  reads,
+  cards,
+  source,
+  since,
+}: {
+  readonly reads: TicketReads;
+  readonly cards: readonly string[];
+  readonly source: TicketSource;
+  readonly since: number;
+}) {
+  const shown = new Map([...cards.map((id) => [id, ticketView(source, id)] as const), ...reads]);
+  const ready = [...shown.values()].filter(({ state }) => state === "ready");
+  const readAs = (state: TicketView["state"]) =>
+    [...reads].flatMap(([id, view]) => (view.state === state ? [id] : []));
+  return {
+    live: ready.length > 0,
+    changed: ready.some((view) => (updates.get(view) ?? 0) > since),
+    loading: readAs("loading"),
+    missing: readAs("missing").filter((id) => !cards.includes(id)),
+  };
+}

@@ -1268,6 +1268,8 @@ export const zhCN = {
   "Hide source": "收起源码",
   Live: "实时",
   "Live · changed since this reply": "实时 · 回复后有更新",
+  "Loading {tickets}…": "正在读取 {tickets}…",
+  "No longer exists: {tickets}": "已不存在：{tickets}",
   "Quote current values": "引用当前值",
   "This block can’t control Eevee.": "这个界面不能操作 Eevee。",
   "You can use this once the reply is finished.": "回复生成完成后，可以使用此操作。",
