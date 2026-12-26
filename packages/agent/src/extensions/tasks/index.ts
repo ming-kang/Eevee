@@ -4,19 +4,19 @@ import { join } from "node:path";
 import {
   type ConversationId,
   defineExtension,
-  type Harness,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import type { BashToolOptions, PowerShellToolOptions } from "@earendil-works/pi-durable/tools";
 import type { BackgroundTaskId } from "@eevee/protocol";
 import { AGENT_EXTENSIONS } from "../index.ts";
+import type { CreateLogStream } from "./shell-run.ts";
 import {
   type BackgroundShellTask,
   createBackgroundShellTask,
   type TaskCompletionNotifier,
 } from "./shell-task.ts";
 import { createBackgroundShellTool, DEFAULT_BACKGROUND_AFTER_MS } from "./shell-tool.ts";
-import { createTasksTool } from "./tasks-tool.ts";
+import { createTasksTool, type KillConversationTaskOperations } from "./tasks-tool.ts";
 
 export type TasksExtensionOptions = {
   readonly backgroundAfterMs?: number | (() => number);
@@ -27,8 +27,10 @@ export type TasksExtensionOptions = {
   readonly maxActiveTotal?: number;
   readonly bash?: BashToolOptions;
   readonly powerShell?: boolean | PowerShellToolOptions;
-  readonly getHarness?: () => Pick<Harness, "getTask" | "abortTask" | "waitForTask">;
+  readonly getHarness?: () => KillConversationTaskOperations;
   readonly notifyCompletion?: TaskCompletionNotifier;
+  readonly closing?: AbortSignal;
+  readonly createLogStream?: CreateLogStream;
 };
 
 export function createTasksExtension(options: TasksExtensionOptions = {}) {
@@ -53,6 +55,7 @@ export function createTasksExtension(options: TasksExtensionOptions = {}) {
     backgroundShellTask,
     ...(options.getHarness === undefined ? {} : { getHarness: options.getHarness }),
     ...(options.env === undefined ? {} : { extraEnv: options.env }),
+    ...(options.closing === undefined ? {} : { closing: options.closing }),
   };
   const tools: ToolRegistration[] = [
     createBackgroundShellTool({
@@ -88,10 +91,12 @@ export {
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
   backgroundTaskRecordFromTask,
+  backgroundTasksByConversationInTx,
   describeTaskOutcome,
   durableTaskIdOf,
   getConversationTask,
   isOwnedBackgroundShellTask,
+  isOwnedShellTask,
   isTaskActiveStatus,
   isTaskTerminalStatus,
   LOST_TASK_HANDLE_DETAIL,
@@ -99,6 +104,8 @@ export {
   pendingTasksInTx,
   type ShellResult,
   ShellTaskCountsDoc,
+  type ShellTaskCountsDocValue,
+  shellTaskCountsOf,
   TASKS_TOOL_NAME,
 } from "./docs.ts";
 export {
@@ -117,7 +124,7 @@ export {
 } from "./output.ts";
 export { handoffConversationTask } from "./shell-handoff.ts";
 export {
-  abortActiveBackgroundTasks,
+  abortActiveShellTasks,
   abortBackgroundTask,
   type BackgroundShellTask,
   createBackgroundShellTask,
@@ -135,6 +142,10 @@ export {
   type TaskStreamOptions,
   taskStatusPhase,
 } from "./stream.ts";
+export {
+  observeShellTaskSettlement,
+  reconcileShellTaskCounts,
+} from "./task-counts.ts";
 export {
   createTasksTool,
   formatTaskSummaryLine,

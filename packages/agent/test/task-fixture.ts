@@ -16,15 +16,16 @@ import type { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import type { PowerShellToolOptions } from "@earendil-works/pi-durable/tools";
 import { BackgroundTaskId, TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
 import { createCodingToolsExtension } from "../src/extensions/coding-tools/index.ts";
-import { scanTaskRecords } from "../src/extensions/tasks/docs.ts";
 import {
   BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
   createTasksExtension,
   getConversationTask,
   listConversationTasks,
+  observeShellTaskSettlement,
   type TasksExtensionOptions,
 } from "../src/extensions/tasks/index.ts";
+import type { CreateLogStream } from "../src/extensions/tasks/shell-run.ts";
 import { conversationEntries, createTestHarness, type TestHarness, waitFor } from "./harness.ts";
 
 function stripQuotes(value: string): string {
@@ -190,6 +191,8 @@ type TaskHarnessOptions = {
   readonly logPath?: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
   readonly env?: NodeExecutionEnv;
   readonly storage?: MemoryStorage;
+  readonly closing?: AbortSignal;
+  readonly createLogStream?: CreateLogStream;
 };
 
 export async function taskHarness(
@@ -216,6 +219,8 @@ export async function taskHarness(
     ...(options.maxLogBytes === undefined ? {} : { maxLogBytes: options.maxLogBytes }),
     ...(options.powerShell === undefined ? {} : { powerShell: options.powerShell }),
     ...(options.extraEnv === undefined ? {} : { env: options.extraEnv }),
+    ...(options.closing === undefined ? {} : { closing: options.closing }),
+    ...(options.createLogStream === undefined ? {} : { createLogStream: options.createLogStream }),
   };
   th = await createTestHarness({
     env,
@@ -227,6 +232,7 @@ export async function taskHarness(
       createTasksExtension(extensionOptions),
     ],
   });
+  observeShellTaskSettlement(th.harness);
   return { th, spawned, logPath };
 }
 
@@ -243,12 +249,17 @@ export async function waitForRecord(
   conversationId: ConversationId,
   taskId: BackgroundTaskId,
   status: BackgroundTaskRecord["status"],
+  timeoutMs?: number,
 ): Promise<BackgroundTaskRecord> {
   let record: BackgroundTaskRecord | undefined;
-  await waitFor(async () => {
-    record = await taskRecord(th, conversationId, taskId);
-    return record?.status === status;
-  }, `task ${taskId} to be ${status}`);
+  await waitFor(
+    async () => {
+      record = await taskRecord(th, conversationId, taskId);
+      return record?.status === status;
+    },
+    `task ${taskId} to be ${status}`,
+    ...(timeoutMs === undefined ? [] : [timeoutMs]),
+  );
   assert.ok(record);
   return record;
 }
@@ -294,9 +305,14 @@ export async function notificationOf(conversation: Conversation): Promise<EntryR
 }
 
 export async function rawShellTasks(th: TestHarness, conversationId: ConversationId) {
-  return scanTaskRecords(
-    th.harness,
-    { conversationId, kind: BACKGROUND_SHELL_TASK_NAME, order: "ascending" },
-    BACKGROUND_CONTEXT,
-  );
+  return th.harness.commit(async (tx) => {
+    const query = { conversationId, kind: BACKGROUND_SHELL_TASK_NAME };
+    let page = await tx.scanTasks(query, 256);
+    const tasks = [...page.items];
+    while (page.next) {
+      page = await tx.scanTasks(query, 256, page.next);
+      tasks.push(...page.items);
+    }
+    return tasks;
+  }, BACKGROUND_CONTEXT);
 }

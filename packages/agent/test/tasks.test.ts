@@ -541,7 +541,7 @@ test("a compaction checkpoint lists background tasks still running", async () =>
         createTasksExtension({ logPath, getHarness: () => th.harness }),
         createCachedCompactionExtension({
           checkpoint: async (_compaction, api, context) => {
-            const note = await runningTasksNote(api, api.conversationId, context);
+            const note = await runningTasksNote(th.harness, api.conversationId, context);
             return {
               blocks:
                 note === undefined ? [] : [`<background-tasks>\n${note}\n</background-tasks>`],

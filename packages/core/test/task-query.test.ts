@@ -203,6 +203,9 @@ test("Router opening limits old Workers without hiding active work or reading cl
   const ticketReads: string[] = [];
   const questionReads: string[] = [];
   const reader = {
+    async commit<T>(change: (tx: unknown) => T) {
+      return change({ scanTasks: async () => ({ items: [] }) });
+    },
     async snapshot(doc: unknown, id: string) {
       if (doc === TicketIndexDoc) {
         return { openIds: [current.id], closedIds: [b], blockedCount: 0 };
@@ -227,7 +230,7 @@ test("Router opening limits old Workers without hiding active work or reading cl
         updatedAt: 1,
       };
     },
-  } as unknown as DocumentReader;
+  } as unknown as DocumentReader & Pick<Harness, "commit">;
   const opening = await routerOpening(reader, context);
   assert.deepEqual(ticketReads, [current.id, b]);
   assert.deepEqual(questionReads, ["q-999"]);

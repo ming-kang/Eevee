@@ -10,6 +10,12 @@ import type { TaskLogStatus } from "./output.ts";
 import { notifyTaskOutput } from "./stream.ts";
 
 export const DEFAULT_MAX_LOG_BYTES = 20 * 1024 * 1024;
+const LOG_IO_TIMEOUT_MS = 500;
+
+export type CreateLogStream = (
+  path: string,
+  options: { flags: string; highWaterMark: number },
+) => WriteStream;
 
 const POWERSHELL_UTF8 = "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}";
 const POWERSHELL_ARGS = [
@@ -20,140 +26,128 @@ const POWERSHELL_ARGS = [
   "-Command",
 ] as const;
 
+function streamEvent(stream: WriteStream, event: "open" | "drain" | "finish"): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const done = () => {
+      stream.off("error", fail);
+      resolve();
+    };
+    const fail = (error: Error) => {
+      stream.off(event, done);
+      reject(error);
+    };
+    stream.once(event, done);
+    stream.once("error", fail);
+  });
+}
+
 export class TaskLogWriter {
   readonly path: string;
   readonly maxBytes: number;
   #opening: Promise<void> | undefined;
   #stream: WriteStream | undefined;
-  #queue: Buffer[] = [];
-  #pumping = false;
+  #tail: Promise<void> = Promise.resolve();
   #closing = false;
-  #truncated = false;
+  #prefix: Buffer[] = [];
+  #fileReady = false;
   #error: string | undefined;
   #written = 0;
   #lines = 0;
-  #received = 0;
   #dropped = 0;
-  #waiters: Array<() => void> = [];
+  readonly #createStream: CreateLogStream;
 
-  constructor(path: string, maxBytes: number) {
+  constructor(
+    path: string,
+    maxBytes: number,
+    createStream: CreateLogStream = (file, opts) => createWriteStream(file, opts),
+  ) {
     this.path = path;
     this.maxBytes = maxBytes;
+    this.#createStream = createStream;
+  }
+
+  async #bounded(operation: Promise<void>, stage: string): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        operation,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Log ${stage} timed out`)), LOG_IO_TIMEOUT_MS);
+          timer.unref?.();
+        }),
+      ]);
+    } catch (error) {
+      this.#error ??= errorMessage(error);
+      this.#stream?.destroy();
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   open(): Promise<void> {
-    this.#opening ??= this.#open();
-    return this.#opening;
-  }
-
-  async #open(): Promise<void> {
-    try {
-      await mkdir(dirname(this.path), { recursive: true });
-      const stream = createWriteStream(this.path, { flags: "w", highWaterMark: 256 * 1024 });
-      stream.on("error", (error) => {
-        this.#error ??= errorMessage(error);
-      });
-      this.#stream = stream;
-      this.#pump();
-      await new Promise<void>((resolve) => {
-        stream.once("open", () => resolve());
-        stream.once("error", () => resolve());
-      });
-    } catch (error) {
-      this.#error ??= errorMessage(error);
-      this.#queue = [];
+    if (!this.#opening && !this.#closing) {
+      this.#opening = this.#bounded(this.#openStream(), "open");
+      this.#tail = this.#opening;
+      for (const chunk of this.#prefix) this.#enqueue(chunk);
+      this.#prefix = [];
     }
+    return this.#opening ?? Promise.resolve();
   }
 
-  get opened(): boolean {
-    return this.#opening !== undefined;
+  async #openStream(): Promise<void> {
+    await mkdir(dirname(this.path), { recursive: true });
+    if (this.#error) return;
+    const stream = this.#createStream(this.path, { flags: "w", highWaterMark: 256 * 1024 });
+    this.#stream = stream;
+    stream.on("error", (error) => {
+      this.#error ??= errorMessage(error);
+    });
+    await streamEvent(stream, "open");
+    if (!this.#error) this.#fileReady = true;
+  }
+
+  get ready(): boolean {
+    return this.#fileReady;
   }
 
   write(text: string, retain: { maxBytes: number; maxLines: number }): void {
-    if (text.length === 0) return;
+    if (!text || this.#closing || this.#error) return;
     const bytes = Buffer.from(text, "utf8");
-    if (!this.opened) {
+    const end = this.#dropped ? 0 : alignUtf8End(bytes, this.maxBytes - this.#written);
+    this.#written += end;
+    this.#dropped += bytes.length - end;
+    if (end) {
+      const chunk = bytes.subarray(0, end);
+      if (this.#opening) this.#enqueue(chunk);
+      else this.#prefix.push(chunk);
+    }
+    if (!this.#opening) {
       this.#lines += text.split("\n").length - 1;
-      this.#received += bytes.length;
-      if (this.#received >= retain.maxBytes || this.#lines >= retain.maxLines) {
+      if (this.#written + this.#dropped >= retain.maxBytes || this.#lines >= retain.maxLines) {
         void this.open();
       }
     }
-    if (this.#written + bytes.length <= this.maxBytes) {
-      this.#written += bytes.length;
-      this.#enqueue(bytes);
-      return;
-    }
-    const remaining = Math.max(0, this.maxBytes - this.#written);
-    if (remaining > 0) {
-      const end = alignUtf8End(bytes, remaining);
-      if (end > 0) {
-        const prefix = bytes.subarray(0, end);
-        this.#written += prefix.length;
-        this.#enqueue(prefix);
-      }
-    }
-    this.#truncated = true;
-    this.#dropped += bytes.length;
   }
 
-  #enqueue(chunk: Buffer): void {
-    if (this.#closing || this.#error !== undefined) return;
-    this.#queue.push(chunk);
-    if (this.#stream !== undefined) this.#pump();
-  }
-
-  #pump(): void {
-    if (this.#pumping) return;
-    this.#pumping = true;
-    void (async () => {
-      while (this.#queue.length > 0) {
-        const chunk = this.#queue.shift();
-        if (chunk === undefined) break;
+  #enqueue(bytes: Buffer): void {
+    this.#tail = this.#tail
+      .then(async () => {
         const stream = this.#stream;
-        if (stream === undefined || stream.destroyed) {
-          this.#queue = [];
-          break;
-        }
-        const flushed = stream.write(chunk, (error) => {
-          if (!error) notifyTaskOutput(this.path);
+        if (!stream || stream.destroyed || this.#error) return;
+        const flowing = stream.write(bytes, (error) => {
+          if (error) this.#error ??= errorMessage(error);
+          else notifyTaskOutput(this.path);
         });
-        if (!flushed) {
-          await new Promise<void>((resolve) => {
-            let done = false;
-            const finish = () => {
-              if (done) return;
-              done = true;
-              stream.off("drain", finish);
-              stream.off("error", finish);
-              stream.off("close", finish);
-              resolve();
-            };
-            stream.on("drain", finish);
-            stream.on("error", finish);
-            stream.on("close", finish);
-          });
-        }
-      }
-      this.#pumping = false;
-      if (this.#queue.length > 0) {
-        this.#pump();
-        return;
-      }
-      for (const waiter of this.#waiters.splice(0)) waiter();
-    })();
-  }
-
-  #drained(): Promise<void> {
-    if (!this.#pumping && this.#queue.length === 0) return Promise.resolve();
-    return new Promise((resolve) => {
-      this.#waiters.push(resolve);
-    });
+        if (!flowing) await streamEvent(stream, "drain");
+      })
+      .catch((error: unknown) => {
+        this.#error ??= errorMessage(error);
+      });
   }
 
   status(): TaskLogStatus {
     return {
-      logTruncated: this.#truncated,
+      logTruncated: this.#dropped > 0,
       ...(this.#error === undefined ? {} : { logError: this.#error }),
       ...(this.#dropped > 0 ? { droppedBytes: this.#dropped } : {}),
     };
@@ -161,37 +155,18 @@ export class TaskLogWriter {
 
   async close(): Promise<TaskLogStatus> {
     this.#closing = true;
-    if (this.#opening === undefined) this.#queue = [];
-    await this.#opening;
-    await this.#drained();
-    const stream = this.#stream;
-    this.#stream = undefined;
-    if (stream !== undefined && !stream.destroyed) {
-      await new Promise<void>((resolve) => {
-        let settled = false;
-        const done = () => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          stream.off("finish", done);
-          stream.off("error", onError);
-          resolve();
-        };
-        const onError = (error: unknown) => {
-          this.#error ??= errorMessage(error);
-          done();
-        };
-        const timer = setTimeout(() => {
-          stream.destroy();
-          done();
-        }, 500);
-        timer.unref?.();
-        stream.once("finish", done);
-        stream.once("error", onError);
-        stream.end();
-      });
-    }
+    this.#prefix = [];
+    if (this.#opening) await this.#bounded(this.#finish(), "write");
     return this.status();
+  }
+
+  async #finish(): Promise<void> {
+    await this.#tail;
+    const stream = this.#stream;
+    if (!stream || stream.destroyed) return;
+    const finished = streamEvent(stream, "finish");
+    stream.end();
+    await finished;
   }
 }
 

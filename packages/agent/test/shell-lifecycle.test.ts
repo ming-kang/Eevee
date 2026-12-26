@@ -8,7 +8,7 @@ import type { ConversationId } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { BackgroundTaskId, type ShellToolDetails } from "@eevee/protocol";
 import {
-  abortActiveBackgroundTasks,
+  abortActiveShellTasks,
   BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
   backgroundTaskRecordFromTask,
@@ -455,9 +455,7 @@ test("projects shutting down together keep their own cancel reasons", async () =
       );
       assert.equal(started[0]?.id, started[1]?.id);
       await Promise.all(
-        started.map(({ th }) =>
-          abortActiveBackgroundTasks(th.harness, "shutdown", BACKGROUND_CONTEXT),
-        ),
+        started.map(({ th }) => abortActiveShellTasks(th.harness, "shutdown", BACKGROUND_CONTEXT)),
       );
       for (const { th, conv, id } of started) {
         const record = await taskRecord(th, conv.id, id);
@@ -490,7 +488,8 @@ test("async submission publishes the active count in the same commit as the task
             change.kind !== "retire" &&
             change.record.kind === ShellTaskCountsDoc.definition.kind
           ) {
-            counts.push(Number(change.value.activeTasks));
+            if (Array.isArray(change.value.activeTaskIds))
+              counts.push(change.value.activeTaskIds.length);
           }
         }
       },
@@ -718,7 +717,7 @@ test("turn abort cancels an attached queued command without spawning it", async 
         [blocker.id],
       );
       const counts = await th.harness.snapshot(ShellTaskCountsDoc, conv.id, BACKGROUND_CONTEXT);
-      assert.equal(counts?.activeTasks, 1);
+      assert.equal(counts?.activeTaskIds.length, 1);
     } finally {
       await th.cleanup();
     }

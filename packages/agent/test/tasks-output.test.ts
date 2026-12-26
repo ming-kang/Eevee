@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ConversationId } from "@earendil-works/pi-durable";
@@ -21,7 +22,26 @@ import {
   TASK_READ_MAX_BYTES,
   TASK_READ_MIN_BYTES,
 } from "../src/extensions/tasks/output.ts";
+import { TaskLogWriter } from "../src/extensions/tasks/shell-run.ts";
 import { waitFor, withTempDir } from "./harness.ts";
+
+test("attached output stays in memory unless spilled, and a handoff retains the prefix", async () => {
+  await withTempDir(async (dir) => {
+    const limits = { maxBytes: 10, maxLines: 10 };
+    const short = new TaskLogWriter(join(dir, "short.log"), 20);
+    short.write("short", limits);
+    await short.close();
+    assert.equal(existsSync(short.path), false);
+
+    const log = new TaskLogWriter(join(dir, "spilled.log"), 12);
+    log.write("before", limits);
+    await log.open();
+    log.write(" after!", limits);
+    const status = await log.close();
+    assert.equal(await readFile(log.path, "utf8"), "before after");
+    assert.equal(status.droppedBytes, 1);
+  });
+});
 
 test("describeTaskOutcome names every status with its exit detail", () => {
   const base = { id: BackgroundTaskId.from(1), command: "cmd", startedAt: 1 };

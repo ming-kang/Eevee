@@ -18,7 +18,12 @@ import {
 import { bool, num, obj, opt, str } from "@earendil-works/pi-schema";
 import { BackgroundTaskId, type ShellToolDetails, type TaskShell } from "@eevee/protocol";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../../shared/truncate.ts";
-import { type BackgroundShellInput, type ShellResult, ShellTaskCountsDoc } from "./docs.ts";
+import {
+  type BackgroundShellInput,
+  type ShellResult,
+  ShellTaskCountsDoc,
+  trackActiveShellTask,
+} from "./docs.ts";
 import { ShellWaiter } from "./shell-handoff.ts";
 import type { BackgroundShellTask } from "./shell-task.ts";
 
@@ -45,6 +50,7 @@ export type BackgroundShellToolDeps = {
   readonly backgroundAfterMs: () => number | undefined;
   readonly backgroundShellTask: BackgroundShellTask;
   readonly getHarness?: () => object;
+  readonly closing?: AbortSignal;
 };
 
 function timeoutMessage(timeout: number | undefined): string | undefined {
@@ -165,6 +171,9 @@ async function inlineResult(
   };
 }
 
+const CLOSING_ABORT = Symbol("shell-closing");
+const CLOSING_MESSAGE = "Eevee is shutting down; new shell commands are not accepted.";
+
 export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRegistration {
   const { shell, baseOptions = {} } = deps;
   const base = shell === "bash" ? createBashTool(baseOptions) : createPowerShellTool(baseOptions);
@@ -262,6 +271,7 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
     ): Promise<ToolExecutionResult> => {
       const invalid = timeoutMessage(args.timeout);
       if (invalid !== undefined) return errorText(invalid, "invalid_timeout");
+      if (deps.closing?.aborted) return errorText(CLOSING_MESSAGE, "closing");
       const env = api.env;
       if (env === undefined) {
         return errorText(
@@ -302,16 +312,26 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
       const cancel = () => waiter?.close();
       context.abortSignal?.addEventListener("abort", cancel, { once: true });
       try {
-        const durableId = await api.commit(async (tx) => {
-          if (!waiter) {
-            const counts = await tx.doc(ShellTaskCountsDoc, api.conversationId);
-            counts.activeTasks++;
-          }
-          return tx.createTask(deps.backgroundShellTask, input, {
-            ownership: { kind: "conversation" },
-            background: true,
+        const durableId = await api
+          .commit(async (tx) => {
+            if (deps.closing?.aborted) throw CLOSING_ABORT;
+            const counts = waiter
+              ? undefined
+              : await tx.doc(ShellTaskCountsDoc, api.conversationId);
+            if (deps.closing?.aborted) throw CLOSING_ABORT;
+            const id = await tx.createTask(deps.backgroundShellTask, input, {
+              ownership: { kind: "conversation" },
+              background: true,
+            });
+            if (deps.closing?.aborted) throw CLOSING_ABORT;
+            if (counts) trackActiveShellTask(counts, id);
+            return id;
+          }, context)
+          .catch((error: unknown) => {
+            if (error === CLOSING_ABORT) return undefined;
+            throw error;
           });
-        }, context);
+        if (durableId === undefined) return errorText(CLOSING_MESSAGE, "closing");
         if (!waiter) return handleResult(meta, BackgroundTaskId.from(durableId));
         return await waitAttached(durableId, meta, waiter, api, context);
       } finally {

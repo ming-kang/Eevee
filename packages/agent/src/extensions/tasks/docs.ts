@@ -1,14 +1,12 @@
 import type { Context } from "@earendil-works/chord/context";
+import type { Draft } from "@earendil-works/chord/delta";
 import type { JsonValue } from "@earendil-works/chord/json";
 import {
   type ConversationId,
   type Cursor,
-  type DocumentReader,
   defineDoc,
   type Harness,
-  type Page,
   type TaskId,
-  type TaskQuery,
   type TaskRecord,
   type Tx,
 } from "@earendil-works/pi-durable";
@@ -16,6 +14,7 @@ import {
   BackgroundTaskId,
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
+  FAILED_TASK_STATUSES,
   isActiveTaskStatus as isTaskActiveStatus,
   isTerminalTaskStatus as isTaskTerminalStatus,
   type TaskCancelReason,
@@ -72,8 +71,9 @@ export type BackgroundShellCheckpoint =
   | { readonly phase: "run"; readonly detached: boolean; readonly logPath?: string };
 
 export type ShellTaskCountsDocValue = {
-  activeTasks: number;
+  activeTaskIds: TaskId[];
   failedTasks: number;
+  faultedHandoffs: TaskId[];
 };
 
 export const ShellTaskCountsDoc = defineDoc<ShellTaskCountsDocValue>({
@@ -82,9 +82,41 @@ export const ShellTaskCountsDoc = defineDoc<ShellTaskCountsDocValue>({
   scope: "conversation",
   history: "latest",
   fork: "initial",
-  initial: () => ({ activeTasks: 0, failedTasks: 0 }),
+  initial: () => ({ activeTaskIds: [], failedTasks: 0, faultedHandoffs: [] }),
   checkpointWhen: () => true,
 });
+
+function hasShellHandoffEvidence(
+  value: ShellTaskCountsDocValue | undefined,
+  taskId: TaskId,
+): boolean {
+  return (
+    value?.activeTaskIds.includes(taskId) === true ||
+    value?.faultedHandoffs.includes(taskId) === true
+  );
+}
+
+export function shellTaskCountsOf(value?: ShellTaskCountsDocValue): {
+  activeTasks: number;
+  failedTasks: number;
+} {
+  return { activeTasks: value?.activeTaskIds.length ?? 0, failedTasks: value?.failedTasks ?? 0 };
+}
+
+export function trackActiveShellTask(counts: Draft<ShellTaskCountsDocValue>, taskId: TaskId): void {
+  if (!counts.activeTaskIds.includes(taskId)) counts.activeTaskIds.push(taskId);
+}
+
+export function settleActiveShellTask(
+  counts: Draft<ShellTaskCountsDocValue>,
+  taskId: TaskId,
+  status: BackgroundTaskStatus,
+): void {
+  const index = counts.activeTaskIds.indexOf(taskId);
+  if (index === -1) return;
+  counts.activeTaskIds.splice(index, 1);
+  if (FAILED_TASK_STATUSES.has(status)) counts.failedTasks++;
+}
 
 export type BackgroundShellTaskRecord = TaskRecord<
   BackgroundShellInput,
@@ -167,99 +199,100 @@ export function backgroundTaskRecordFromTask(
   };
 }
 
-type TaskScanLike = {
-  scanTasks?: (
-    query: TaskQuery,
-    limit: number,
-    cursor: Cursor | undefined,
-    context: Context,
-  ) => Promise<Page<TaskRecord<JsonValue, JsonValue, JsonValue>, Cursor>>;
-  commit?: (change: (tx: Tx) => unknown, context: Context) => Promise<unknown>;
-};
-
-async function scanAllPages(
-  scan: (
-    query: TaskQuery,
-    limit: number,
-    cursor: Cursor | undefined,
-  ) => Promise<Page<TaskRecord<JsonValue, JsonValue, JsonValue>, Cursor>>,
-  query: TaskQuery,
-): Promise<TaskRecord<JsonValue, JsonValue, JsonValue>[]> {
-  const items: TaskRecord<JsonValue, JsonValue, JsonValue>[] = [];
-  let cursor: Cursor | undefined;
-  do {
-    const page = await scan(query, 256, cursor);
-    items.push(...page.items);
-    cursor = page.next;
-  } while (cursor !== undefined);
-  return items;
+export function needsShellHandoffProof(
+  task: TaskRecord<JsonValue, JsonValue, unknown>,
+  conversationId: ConversationId,
+): boolean {
+  return (
+    isOwnedShellTask(task, conversationId, task.id) &&
+    task.input.caller !== undefined &&
+    task.input.caller.mode !== "async" &&
+    task.state.outcome !== undefined &&
+    task.state.outcome.result === undefined
+  );
 }
 
-export async function scanTaskRecords(
-  source: DocumentReader,
-  query: TaskQuery,
-  context: Context,
-): Promise<TaskRecord<JsonValue, JsonValue, JsonValue>[]> {
-  const capable = source as unknown as TaskScanLike;
-  if (typeof capable.scanTasks === "function") {
-    const scan = capable.scanTasks.bind(capable);
-    return scanAllPages((q, limit, cursor) => scan(q, limit, cursor, context), query);
+const ACTIVE = ["pending", "running", "waiting", "sleeping"] as const;
+
+export async function backgroundTasksByConversationInTx(
+  tx: Tx,
+  activeOnly: boolean,
+  conversationId?: ConversationId,
+): Promise<Map<ConversationId, BackgroundTaskRecord[]>> {
+  const records = new Map<ConversationId, BackgroundTaskRecord[]>();
+  const evidence = new Map<ConversationId, ShellTaskCountsDocValue>();
+  for (const status of activeOnly ? ACTIVE : [undefined]) {
+    let cursor: Cursor | undefined;
+    do {
+      const page = await tx.scanTasks(
+        {
+          kind: BACKGROUND_SHELL_TASK_NAME,
+          background: true,
+          ...(conversationId !== undefined && { conversationId }),
+          ...(status !== undefined && { status }),
+          order: "ascending",
+        },
+        256,
+        cursor,
+      );
+      for (const task of page.items) {
+        const owner = conversationId ?? task.conversationId;
+        if (!isOwnedBackgroundShellTask(task, owner, task.id)) {
+          if (!needsShellHandoffProof(task, owner)) continue;
+          const counts = evidence.get(owner) ?? (await tx.doc(ShellTaskCountsDoc, owner));
+          evidence.set(owner, counts);
+          if (!hasShellHandoffEvidence(counts, task.id)) continue;
+        }
+        const record = backgroundTaskRecordFromTask(task);
+        const group = records.get(owner);
+        if (group) group.push(record);
+        else records.set(owner, [record]);
+      }
+      cursor = page.next;
+    } while (cursor !== undefined);
   }
-  if (typeof capable.commit === "function") {
-    const commit = capable.commit.bind(capable);
-    let items: TaskRecord<JsonValue, JsonValue, JsonValue>[] = [];
-    await commit(async (tx) => {
-      items = await scanAllPages((q, limit, cursor) => tx.scanTasks(q, limit, cursor), query);
-      return undefined;
-    }, context);
-    return items;
+  if (activeOnly) {
+    for (const group of records.values())
+      group.sort((a, b) => durableTaskIdOf(a.id) - durableTaskIdOf(b.id));
   }
-  return [];
+  return records;
 }
 
 export async function pendingTasksInTx(
   tx: Tx,
   conversationId: ConversationId,
 ): Promise<BackgroundTaskRecord[]> {
-  const items = await scanAllPages((q, limit, cursor) => tx.scanTasks(q, limit, cursor), {
-    conversationId,
-    kind: BACKGROUND_SHELL_TASK_NAME,
-    order: "ascending",
-  });
-  return items
-    .filter(
-      (task) =>
-        isOwnedBackgroundShellTask(task, conversationId, task.id) &&
-        task.state.status !== "terminal" &&
-        task.state.status !== "completing",
-    )
-    .map(backgroundTaskRecordFromTask);
+  return (
+    (await backgroundTasksByConversationInTx(tx, true, conversationId)).get(conversationId) ?? []
+  );
 }
 
-export async function listConversationTasks(
-  reader: DocumentReader,
+export function listConversationTasks(
+  reader: Pick<Harness, "commit">,
   conversationId: ConversationId,
   context: Context,
+  activeOnly = false,
 ): Promise<BackgroundTaskRecord[]> {
-  const items = await scanTaskRecords(
-    reader,
-    { conversationId, kind: BACKGROUND_SHELL_TASK_NAME, order: "ascending" },
-    context,
-  );
-  return items
-    .filter((task) => isOwnedBackgroundShellTask(task, conversationId, task.id))
-    .map(backgroundTaskRecordFromTask);
+  return reader.commit(async (tx) => {
+    const tasks = await backgroundTasksByConversationInTx(tx, activeOnly, conversationId);
+    return tasks.get(conversationId) ?? [];
+  }, context);
 }
 
 export async function getConversationTask(
-  reader: Pick<Harness, "getTask">,
+  reader: Pick<Harness, "getTask" | "snapshot">,
   conversationId: ConversationId,
   taskId: BackgroundTaskId,
   context: Context,
 ): Promise<BackgroundTaskRecord | undefined> {
   const id = durableTaskIdOf(taskId);
   const task = await reader.getTask(id, context);
-  if (!isOwnedBackgroundShellTask(task, conversationId, id)) return undefined;
+  if (!task || !isOwnedShellTask(task, conversationId, id)) return undefined;
+  if (!isOwnedBackgroundShellTask(task, conversationId, id)) {
+    if (!needsShellHandoffProof(task, conversationId)) return undefined;
+    const counts = await reader.snapshot(ShellTaskCountsDoc, conversationId, context);
+    if (!hasShellHandoffEvidence(counts, id)) return undefined;
+  }
   return backgroundTaskRecordFromTask(task);
 }
 

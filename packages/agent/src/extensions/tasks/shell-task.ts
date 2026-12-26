@@ -3,6 +3,7 @@ import { type Context, withAbortSignal } from "@earendil-works/chord/context";
 import {
   type ConversationHandle,
   type ConversationId,
+  defineDoc,
   defineTask,
   type Harness,
   type RunningTask,
@@ -19,7 +20,6 @@ import {
   type TaskCancelReason,
   type TaskNotification,
 } from "@eevee/protocol";
-import { errorMessage } from "../../shared/guards.ts";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../../shared/truncate.ts";
 import {
   BACKGROUND_SHELL_TASK_NAME,
@@ -27,16 +27,22 @@ import {
   type BackgroundShellInput,
   backgroundTaskRecordFromTask,
   describeTaskOutcome,
-  isOwnedBackgroundShellTask,
+  isOwnedShellTask,
   LOST_TASK_HANDLE_DETAIL,
   type ShellResult,
   ShellTaskCountsDoc,
-  scanTaskRecords,
+  settleActiveShellTask,
+  trackActiveShellTask,
 } from "./docs.ts";
 import { readOutputFileSlice } from "./output.ts";
 import { ShellAdmission } from "./shell-admission.ts";
 import { ShellWaiter } from "./shell-handoff.ts";
-import { DEFAULT_MAX_LOG_BYTES, runShell, TaskLogWriter } from "./shell-run.ts";
+import {
+  type CreateLogStream,
+  DEFAULT_MAX_LOG_BYTES,
+  runShell,
+  TaskLogWriter,
+} from "./shell-run.ts";
 
 const NOTIFICATION_TAIL_BYTES = 8192;
 
@@ -62,6 +68,8 @@ export type ShellTaskDeps = {
   readonly powerShell?: boolean | PowerShellToolOptions;
   readonly notifyCompletion?: TaskCompletionNotifier;
   readonly getHarness?: () => object;
+  readonly closing?: AbortSignal;
+  readonly createLogStream?: CreateLogStream;
 };
 
 export type BackgroundShellTask = Task<
@@ -76,43 +84,45 @@ function clampPositiveInt(value: number | undefined, fallback: number): number {
   return Math.max(1, Math.floor(value));
 }
 
-const abortReasons = new WeakMap<object, Map<number, TaskCancelReason>>();
+type ShellCancelReasonDocValue = { reason: TaskCancelReason | null };
 
-function takeAbortReason(harness: object | undefined, taskId: number): TaskCancelReason {
-  const reasons = harness === undefined ? undefined : abortReasons.get(harness);
-  const reason = reasons?.get(taskId) ?? "abort";
-  reasons?.delete(taskId);
-  return reason;
-}
+const ShellCancelReasonDoc = defineDoc<ShellCancelReasonDocValue>({
+  kind: "eevee.shell-cancel-reason",
+  version: 1,
+  scope: "task",
+  initial: () => ({ reason: null }),
+  checkpointWhen: () => false,
+});
 
 export async function abortBackgroundTask(
-  harness: { abortTask(id: TaskId, context: Context): Promise<unknown> },
+  harness: Pick<Harness, "commit" | "abortTask">,
   taskId: TaskId,
   reason: TaskCancelReason,
   context: Context,
 ): Promise<void> {
-  const reasons = abortReasons.get(harness) ?? new Map<number, TaskCancelReason>();
-  abortReasons.set(harness, reasons);
-  reasons.set(taskId, reason);
-  if ((await harness.abortTask(taskId, context)) === "terminal") reasons.delete(taskId);
+  await harness.commit(async (tx) => {
+    const task = await tx.task(taskId);
+    if (!task || task.state.status === "terminal") return;
+    const doc = await tx.doc(ShellCancelReasonDoc, taskId);
+    doc.reason ??= reason;
+  }, context);
+  await harness.abortTask(taskId, context);
 }
 
-export async function abortActiveBackgroundTasks(
+export async function abortActiveShellTasks(
   harness: Harness,
   reason: TaskCancelReason,
   context: Context,
 ): Promise<number> {
-  const tasks = await scanTaskRecords(
-    harness,
-    { kind: BACKGROUND_SHELL_TASK_NAME, order: "ascending" },
-    context,
-  );
-  const active = tasks.filter(
-    (task) =>
-      isOwnedBackgroundShellTask(task, task.conversationId, task.id) &&
-      task.state.status !== "terminal" &&
-      task.state.status !== "completing",
-  );
+  const { tasks } = await harness.inspect(context);
+  const active = tasks
+    .map((entry) => entry.record)
+    .filter(
+      (task) =>
+        isOwnedShellTask(task, task.conversationId, task.id) &&
+        task.state.status !== "terminal" &&
+        task.state.status !== "completing",
+    );
   await Promise.allSettled(
     active.map(async (task) => {
       await abortBackgroundTask(harness, task.id, reason, context);
@@ -163,6 +173,11 @@ function buildCompletionNotice(
   }
   if (record.logError !== undefined) {
     lines.push(`Warning: log write failed (${record.logError}).`);
+  }
+  if (record.status === "interrupted" && record.cancelReason !== undefined) {
+    lines.push(
+      `Stop requested before restart (${record.cancelReason}); process exit is unconfirmed.`,
+    );
   }
   if (tail !== "") {
     lines.push("", "Output (tail):", tail);
@@ -242,7 +257,7 @@ async function detach(
     const checkpoint = current.state.checkpoint;
     if (!checkpoint.detached) {
       const counts = await tx.doc(ShellTaskCountsDoc, current.conversationId);
-      counts.activeTasks++;
+      trackActiveShellTask(counts, current.id);
     }
     transferred = true;
     return {
@@ -250,14 +265,14 @@ async function detach(
       checkpoint: {
         ...checkpoint,
         detached: true,
-        ...(checkpoint.phase === "run" && log ? { logPath: log.path } : {}),
+        ...(checkpoint.phase === "run" && log?.ready ? { logPath: log.path } : {}),
       },
     };
   }, context);
   return transferred;
 }
 
-const cancelled: ShellResult = { status: "cancelled", cancelReason: "abort" };
+const cancelled: ShellResult = { status: "cancelled" };
 
 export function createBackgroundShellTask(options: ShellTaskDeps = {}): BackgroundShellTask {
   const admission = new ShellAdmission({
@@ -276,38 +291,36 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
     abort = false,
   ): Promise<void> => {
     if (runtime.signal.aborted) return;
-    const deliver =
-      result.status !== "cancelled" ||
-      result.cancelReason === "user" ||
-      result.cancelReason === "shutdown";
-    const [conversation, tail] = deliver
-      ? await Promise.all([
-          runtime.conversation(runtime.conversationId, context),
-          result.status === "interrupted" ? "" : readLogTail(result.logPath),
-        ])
-      : [undefined, ""];
+    const [conversation, tail] = await Promise.all([
+      runtime.conversation(runtime.conversationId, context),
+      result.status === "interrupted" ? "" : readLogTail(result.logPath),
+    ]);
     await runtime.commit(async (tx, current) => {
       const counted = current.state.checkpoint.detached;
       const detached = !current.input.caller || counted;
       const final = { ...result, detached };
+      if (result.status === "cancelled" || result.status === "interrupted") {
+        const { reason } = await tx.doc(ShellCancelReasonDoc, current.id);
+        if (reason) final.cancelReason = reason;
+        else if (result.status === "cancelled")
+          final.cancelReason = options.closing?.aborted ? "shutdown" : "abort";
+      }
       if (detached) {
         const counts = await tx.doc(ShellTaskCountsDoc, current.conversationId);
-        if (counted) counts.activeTasks--;
+        if (counted) settleActiveShellTask(counts, current.id, result.status);
         if (
-          result.status === "failed" ||
-          result.status === "timed_out" ||
-          result.status === "interrupted"
+          conversation &&
+          (!final.cancelReason ||
+            final.cancelReason === "user" ||
+            final.cancelReason === "shutdown")
         ) {
-          counts.failedTasks++;
-        }
-        if (conversation) {
           await publishCompletion(tx, conversation, current, final, tail, options.notifyCompletion);
         }
       }
       return {
         status: "terminal",
         outcome: abort
-          ? { status: "aborted", reason: result.cancelReason ?? "abort", result: final }
+          ? { status: "aborted", reason: final.cancelReason ?? "abort", result: final }
           : { status: "completed", result: final },
       };
     }, context);
@@ -326,17 +339,23 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
     try {
       if (signal.aborted) return cancelled;
       const env = await runtime.env(context);
+      if (signal.aborted) return cancelled;
       if (!env) return { status: "failed", error: "No execution environment is configured" };
       if (!task.input.caller || task.state.checkpoint.detached) await log?.open();
       if (signal.aborted) return cancelled;
       let authorized = false;
       await runtime.commit(async (tx, current) => {
-        if (!(await callerActive(tx, current))) return undefined;
+        const stop = await tx.doc(ShellCancelReasonDoc, current.id);
+        if (stop.reason || !(await callerActive(tx, current)) || signal.aborted) return undefined;
         authorized = true;
         const { detached } = current.state.checkpoint;
         return {
           status: "running",
-          checkpoint: { phase: "run", detached, ...(detached && log ? { logPath: log.path } : {}) },
+          checkpoint: {
+            phase: "run",
+            detached,
+            ...(detached && log?.ready ? { logPath: log.path } : {}),
+          },
         };
       }, context);
       if (!authorized || signal.aborted) return cancelled;
@@ -358,13 +377,16 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
           if (input.caller && input.caller.mode !== "async") {
             waiter = ShellWaiter.find(input.caller, options.getHarness?.());
             if (!waiter) return finish(runtime, cancelled, context);
-          } else {
+          } else if (!options.closing?.aborted) {
             await detach(runtime, undefined, context);
           }
         }
 
         const logPath = options.logPath?.(conversationId, BackgroundTaskId.from(id));
-        const log = logPath === undefined ? undefined : new TaskLogWriter(logPath, maxLogBytes);
+        const log =
+          logPath === undefined
+            ? undefined
+            : new TaskLogWriter(logPath, maxLogBytes, options.createLogStream);
         const limits = input.shell === "powershell" ? powerShell : options.bash;
         const retain = {
           maxBytes: limits?.maxBytes ?? DEFAULT_MAX_BYTES,
@@ -379,7 +401,9 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
         };
 
         const stop = new AbortController();
-        const signal = AbortSignal.any([runtime.signal, stop.signal]);
+        const signal = options.closing
+          ? AbortSignal.any([runtime.signal, stop.signal, options.closing])
+          : AbortSignal.any([runtime.signal, stop.signal]);
         const work = execute(
           task,
           runtime,
@@ -387,9 +411,10 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
           onOutput,
           signal,
           withAbortSignal(signal, context),
-        ).catch(
-          (error: unknown): ShellResult => ({ status: "failed", error: errorMessage(error) }),
-        );
+        ).catch((error: unknown): ShellResult => {
+          if (signal.aborted) return cancelled;
+          throw error;
+        });
         const disarm =
           waiter && input.handoffAt !== undefined
             ? runtime.setTimer(
@@ -403,12 +428,12 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
         try {
           if (waiter) {
             const first = await Promise.race([work, waiter.requested]);
-            if (first === "handoff" && !runtime.signal.aborted) {
+            if (first === "handoff" && !signal.aborted) {
               if (await detach(runtime, log, context)) {
                 waiter.completeHandoff();
                 waiter = undefined;
               } else stop.abort();
-            } else if (first === "cancel") stop.abort();
+            } else if (first === "cancel" || first === "handoff") stop.abort();
           }
           result = await work;
         } catch (error) {
@@ -424,7 +449,7 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
           runtime,
           {
             ...result,
-            ...(log?.opened ? { logPath: log.path } : {}),
+            ...(log?.ready ? { logPath: log.path } : {}),
             ...(status?.logTruncated ? { logTruncated: true } : {}),
             ...(status?.logError === undefined ? {} : { logError: status.logError }),
             ...(status?.droppedBytes === undefined ? {} : { droppedBytes: status.droppedBytes }),
@@ -454,8 +479,7 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
       await finish(
         runtime,
         {
-          status: "cancelled",
-          cancelReason: takeAbortReason(options.getHarness?.(), runtime.taskId),
+          ...cancelled,
           ...(logPath === undefined ? {} : { logPath }),
         },
         context,

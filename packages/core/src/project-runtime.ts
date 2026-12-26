@@ -14,7 +14,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import {
-  abortActiveBackgroundTasks,
+  abortActiveShellTasks,
   type ContextSnapshot,
   createManagedExecutionEnv,
   isOwnedBackgroundShellTask,
@@ -173,7 +173,11 @@ export class ProjectRuntime {
         extensions: this.#deps.extensions,
         taskLogPath: this.#taskLogPath,
         ...(this.#deps.tasks === undefined ? {} : { tasks: this.#deps.tasks }),
-        checkpoint: createCompactionCheckpoint(snapshot, this.historyIndex),
+        checkpoint: createCompactionCheckpoint(
+          snapshot,
+          () => this.#requireHarness(),
+          this.historyIndex,
+        ),
         snapshot,
         getHarness: () => this.#requireHarness(),
         signal: this.#living.signal,
@@ -290,12 +294,7 @@ export class ProjectRuntime {
   }
 
   async settled(): Promise<void> {
-    await Promise.all([
-      this.#scheduler?.idle(),
-      this.#events?.idle(),
-      this.#files?.idle(),
-      this.#mentions?.idle(),
-    ]);
+    await Promise.all([this.#scheduler?.idle(), this.#files?.idle(), this.#mentions?.idle()]);
   }
 
   get busy(): boolean {
@@ -307,7 +306,7 @@ export class ProjectRuntime {
     if (!harness) return false;
     const context = BACKGROUND_CONTEXT;
     if (harness.wake().active) return true;
-    if (this.#events?.active || this.#files?.active || this.busy) return true;
+    if (this.#files?.active || this.busy) return true;
     const [queue, inspection] = await Promise.all([
       harness.snapshot(AgentScheduleDoc, context),
       harness.inspect(context),
@@ -497,16 +496,14 @@ export class ProjectRuntime {
     this.#configPass?.close();
     this.#scheduler?.close();
     this.#mentions?.close();
+    this.#living.abort();
     await Promise.all([this.#configPass?.idle(), this.#scheduler?.idle(), this.#mentions?.idle()]);
     const harness = this.#harness;
     if (harness) {
-      await abortActiveBackgroundTasks(harness, "shutdown", BACKGROUND_CONTEXT).catch(
-        () => undefined,
-      );
+      await abortActiveShellTasks(harness, "shutdown", BACKGROUND_CONTEXT).catch(() => undefined);
     }
     await this.#usageTracker?.close().catch(() => undefined);
-    this.#living.abort();
-    await this.#events?.close();
+    this.#events?.close();
     await this.#files?.idle();
     this.#routerIndexObservation?.detach();
     try {

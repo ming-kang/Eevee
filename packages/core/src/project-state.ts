@@ -15,16 +15,17 @@ import {
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 import {
-  backgroundTaskRecordFromTask,
   isOwnedBackgroundShellTask,
-  isTaskActiveStatus,
-  listConversationTasks,
+  observeShellTaskSettlement,
+  reconcileShellTaskCounts,
+  ShellTaskCountsDoc,
+  type ShellTaskCountsDocValue,
+  shellTaskCountsOf,
 } from "@eevee/agent";
 import {
-  type BackgroundTaskStatus,
   deepEqualJson,
-  FAILED_TASK_STATUSES,
   isClosedTicket,
+  type ProjectCounts,
   type ProjectId,
   type ProjectState,
   type QuestionId,
@@ -57,7 +58,7 @@ import {
 } from "./docs.ts";
 import { boardCounts, boardWindow, boundProjectView, loadProjectRows } from "./project-history.ts";
 import type { TaskCounts } from "./task-events.ts";
-import { listStoredTickets } from "./ticket-store.ts";
+import { indexedTicketIds, readTicketsById } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import {
   readRouterSummary,
@@ -74,6 +75,11 @@ type TrackerOptions = {
   readonly onAssistantEntry?: (entry: EntryRecord) => void;
   readonly readable?: (reply: string) => string;
 };
+
+function countRunningTickets(tickets: readonly TicketSummary[]): number {
+  return tickets.filter((ticket) => !isClosedTicket(ticket) && ticket.activity === "running")
+    .length;
+}
 
 function upsertRows<T>(
   rows: readonly T[],
@@ -94,39 +100,58 @@ export class ProjectStateTracker {
   #state: ProjectState;
   #window: ReturnType<typeof boardWindow>;
   readonly #tickets = new Map<TicketId, StoredTicket>();
+  readonly #taskSettlement: CommitObservation;
   readonly #workerRuns: Map<ConversationId, AgentRunFacts>;
   readonly #inboxPending: Set<ConversationId>;
   #scheduled: Set<ConversationId>;
   #workers = new Map<ConversationId, { ticketId: TicketId; worker: StoredWorker }>();
   readonly #activities = new Map<ConversationId, TicketWorkerActivity>();
-  readonly #taskStatuses = new Map<string, BackgroundTaskStatus>();
-  readonly #taskCounts = new Map<ConversationId, TaskCounts>();
+  readonly #taskCounts: Map<ConversationId, TaskCounts>;
 
   private constructor(
     harness: Harness,
-    initial: ProjectState,
-    rows: Awaited<ReturnType<typeof loadProjectRows>>,
+    initial: {
+      projectId: ProjectId;
+      router: ProjectState["router"];
+      rows: Awaited<ReturnType<typeof loadProjectRows>>;
+    },
     stored: readonly StoredTicket[],
     runs: Map<ConversationId, AgentRunFacts>,
     inboxPending: Set<ConversationId>,
-    initialTasks: readonly {
-      conversationId: ConversationId;
-      id: string;
-      status: BackgroundTaskStatus;
-    }[],
+    taskCounts: Map<ConversationId, TaskCounts>,
     scheduled: Set<ConversationId>,
     options: TrackerOptions,
   ) {
+    const { rows } = initial;
     this.#window = rows.window;
-    this.#state = boundProjectView(initial, this.#window);
     this.#options = options;
     this.#workerRuns = runs;
     this.#inboxPending = inboxPending;
     this.#scheduled = scheduled;
     for (const ticket of stored) this.#tickets.set(ticket.id, ticket);
-    for (const task of initialTasks) this.#setTaskStatus(task.conversationId, task.id, task.status);
+    this.#taskCounts = taskCounts;
     this.#reindexWorkers();
     for (const id of this.#workers.keys()) this.#refreshActivity(id);
+    const tickets = rows.ticketIds.flatMap((id) => {
+      const storedTicket = this.#tickets.get(id);
+      return storedTicket ? [this.#summarize(storedTicket)] : [];
+    });
+    const counts: ProjectCounts = {
+      ...rows.counts,
+      runningTickets: countRunningTickets(tickets),
+    };
+    this.#state = boundProjectView(
+      {
+        projectId: initial.projectId,
+        seq: 0,
+        router: initial.router,
+        counts,
+        tickets,
+        questions: rows.questions,
+      },
+      this.#window,
+    );
+    this.#taskSettlement = observeShellTaskSettlement(harness, options);
     this.#observation = harness.observeCommits({
       advance: (publication) => this.#publish(publication),
       end: () => {},
@@ -135,49 +160,45 @@ export class ProjectStateTracker {
 
   static async open(harness: Harness, projectId: ProjectId, options: TrackerOptions = {}) {
     const context = options.context ?? BACKGROUND_CONTEXT;
-    const [router, rows, stored, schedule] = await Promise.all([
+    const [router, boardSnapshot, schedule, routerTaskCounts] = await Promise.all([
       readRouterSummary(harness, context, options.readable),
-      loadProjectRows(harness, context),
-      listStoredTickets(harness, context),
+      harness.snapshot(TicketIndexDoc, context),
       harness.snapshot(AgentScheduleDoc, context),
+      harness.snapshot(ShellTaskCountsDoc, ROOT_CONVERSATION_ID, context),
     ]);
+    const board = boardSnapshot ?? TicketIndexDoc.definition.initial();
+    const stored = await readTicketsById(harness, indexedTicketIds(board), context);
     const runs = new Map<ConversationId, AgentRunFacts>();
     const inboxPending = new Set<ConversationId>();
-    const initialTasks: {
-      conversationId: ConversationId;
-      id: string;
-      status: BackgroundTaskStatus;
-    }[] = [];
+    const taskCounts = new Map<ConversationId, TaskCounts>();
+    const stale: ConversationId[] = [];
+    if ((routerTaskCounts?.activeTaskIds.length ?? 0) > 0) stale.push(ROOT_CONVERSATION_ID);
     await Promise.all(
       stored.flatMap((ticket) =>
         ticket.workers.map(async (worker) => {
           const id = workerConversationId(worker.id);
-          const [live, inbox, tasks] = await Promise.all([
-            harness.snapshot(LiveDoc, id, context),
-            harness.snapshot(InboxDoc, id, context),
-            listConversationTasks(harness, id, context),
+          const [live, inbox, counts] = await Promise.all([
+            worker.closedAt === undefined ? harness.snapshot(LiveDoc, id, context) : undefined,
+            worker.closedAt === undefined ? harness.snapshot(InboxDoc, id, context) : undefined,
+            harness.snapshot(ShellTaskCountsDoc, id, context),
           ]);
           if (live?.run) runs.set(id, agentRunFactsOf(live));
           if (inboxHasPendingInput(inbox)) inboxPending.add(id);
-          for (const task of tasks)
-            initialTasks.push({ conversationId: id, id: task.id, status: task.status });
+          taskCounts.set(id, shellTaskCountsOf(counts));
+          if (counts && counts.activeTaskIds.length > 0) stale.push(id);
         }),
       ),
     );
+    for (const [id, counts] of await reconcileShellTaskCounts(harness, stale, context))
+      if (id !== ROOT_CONVERSATION_ID) taskCounts.set(id, counts);
+    const rows = await loadProjectRows(harness, context, board);
     return new ProjectStateTracker(
       harness,
-      {
-        projectId,
-        seq: 0,
-        router,
-        counts: rows.counts,
-        ...rows.page,
-      },
-      rows,
+      { projectId, router, rows },
       stored,
       runs,
       inboxPending,
-      initialTasks,
+      taskCounts,
       scheduledAgents(schedule),
       options,
     );
@@ -195,18 +216,10 @@ export class ProjectStateTracker {
     };
   }
 
-  get active(): boolean {
-    return false;
-  }
-
-  idle(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  close(): Promise<void> {
+  close(): void {
     this.#observation.detach();
+    this.#taskSettlement.detach();
     this.#listeners.clear();
-    return Promise.resolve();
   }
 
   #notifyOne(listener: (state: ProjectState) => void, state: ProjectState): void {
@@ -236,33 +249,6 @@ export class ProjectStateTracker {
     );
     if (this.#activities.get(conversationId) === activity) return false;
     this.#activities.set(conversationId, activity);
-    return true;
-  }
-
-  #setTaskStatus(
-    conversationId: ConversationId,
-    key: string,
-    status: BackgroundTaskStatus | undefined,
-  ): boolean {
-    const id = `${conversationId}/${key}`;
-    const previous = this.#taskStatuses.get(id);
-    if (previous === status) return false;
-    const counts = this.#taskCounts.get(conversationId) ?? {
-      activeTasks: 0,
-      failedTasks: 0,
-    };
-    if (previous !== undefined) {
-      if (isTaskActiveStatus(previous)) counts.activeTasks--;
-      if (FAILED_TASK_STATUSES.has(previous)) counts.failedTasks--;
-    }
-    if (status !== undefined) {
-      if (isTaskActiveStatus(status)) counts.activeTasks++;
-      if (FAILED_TASK_STATUSES.has(status)) counts.failedTasks++;
-      this.#taskStatuses.set(id, status);
-    } else {
-      this.#taskStatuses.delete(id);
-    }
-    this.#taskCounts.set(conversationId, counts);
     return true;
   }
 
@@ -311,10 +297,9 @@ export class ProjectStateTracker {
       if (change.type === "task") {
         const task = change.value;
         if (isOwnedBackgroundShellTask(task, task.conversationId, task.id)) {
-          const record = backgroundTaskRecordFromTask(task);
           if (task.conversationId === ROOT_CONVERSATION_ID) {
             routerTasksChanged = true;
-          } else if (this.#setTaskStatus(task.conversationId, record.id, record.status)) {
+          } else {
             const owner = this.#workers.get(task.conversationId);
             if (owner) touchedTickets.add(owner.ticketId);
           }
@@ -349,6 +334,21 @@ export class ProjectStateTracker {
         for (const worker of this.#scheduled) if (!next.has(worker)) touchedWorkers.add(worker);
         for (const worker of next) if (!this.#scheduled.has(worker)) touchedWorkers.add(worker);
         this.#scheduled = next;
+      } else if (kind === ShellTaskCountsDoc.definition.kind && id !== undefined) {
+        if (id === ROOT_CONVERSATION_ID) {
+          routerTasksChanged = true;
+          continue;
+        }
+        const next = shellTaskCountsOf(value as ShellTaskCountsDocValue | undefined);
+        const previous = this.#taskCounts.get(id);
+        if (
+          previous?.activeTasks !== next.activeTasks ||
+          previous?.failedTasks !== next.failedTasks
+        ) {
+          this.#taskCounts.set(id, next);
+          const owner = this.#workers.get(id);
+          if (owner) touchedTickets.add(owner.ticketId);
+        }
       } else if (kind === TicketDoc.definition.kind) {
         const ticket = (value as { ticket?: StoredTicket } | undefined)?.ticket;
         if (ticket) {
@@ -397,9 +397,7 @@ export class ProjectStateTracker {
       changedTicketRows.length || removedTicketIds.size
         ? upsertRows(this.#state.tickets, changedTicketRows, removedTicketIds, (t) => t.id)
         : this.#state.tickets;
-    const runningTickets = tickets.filter(
-      (ticket) => !isClosedTicket(ticket) && ticket.activity === "running",
-    ).length;
+    const runningTickets = countRunningTickets(tickets);
     if (counts.runningTickets !== runningTickets) counts.runningTickets = runningTickets;
     const nextCounts = deepEqualJson(counts, prevCounts) ? prevCounts : counts;
     const questions = changedQuestions.size

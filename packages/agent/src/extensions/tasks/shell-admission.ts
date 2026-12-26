@@ -4,6 +4,8 @@ type Release = () => void;
 type Request = {
   taskId: number;
   conversationId: ConversationId;
+  signal: AbortSignal;
+  cancel: () => void;
   grant: (release: Release) => void;
 };
 
@@ -30,19 +32,26 @@ export class ShellAdmission {
   ): Promise<Release | undefined> {
     if (signal.aborted) return Promise.resolve(undefined);
     const { promise, resolve } = Promise.withResolvers<Release | undefined>();
+    const cancel = () => {
+      signal.removeEventListener("abort", cancel);
+      this.#waiting.delete(request);
+      resolve(undefined);
+    };
     const request: Request = {
       taskId,
       conversationId,
+      signal,
+      cancel,
       grant: (release) => {
         signal.removeEventListener("abort", cancel);
         resolve(release);
       },
     };
-    const cancel = () => {
-      this.#waiting.delete(request);
-      resolve(undefined);
-    };
     signal.addEventListener("abort", cancel, { once: true });
+    if (signal.aborted) {
+      cancel();
+      return promise;
+    }
     this.#waiting.add(request);
     this.#admitNext();
     return promise;
@@ -52,6 +61,10 @@ export class ShellAdmission {
     if (this.#total >= this.#maxTotal) return;
     let next: Request | undefined;
     for (const request of this.#waiting) {
+      if (request.signal.aborted) {
+        request.cancel();
+        continue;
+      }
       if (next && next.taskId < request.taskId) continue;
       const count = this.#running.get(request.conversationId) ?? 0;
       if (count < this.#maxPerConversation) next = request;

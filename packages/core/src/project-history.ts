@@ -1,7 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { DocumentReader } from "@earendil-works/pi-durable";
 import {
-  type ProjectCounts,
   type ProjectHistoryCursor,
   type ProjectHistoryPage,
   type ProjectState,
@@ -97,11 +96,12 @@ export async function readProjectHistory(
   };
 }
 
-export async function loadProjectRows(reader: DocumentReader, context: Context) {
-  const [board = TicketIndexDoc.definition.initial(), project] = await Promise.all([
-    reader.snapshot(TicketIndexDoc, context),
-    reader.snapshot(ProjectIndexDoc, context),
-  ]);
+export async function loadProjectRows(
+  reader: DocumentReader,
+  context: Context,
+  board: TicketIndexState,
+) {
+  const project = await reader.snapshot(ProjectIndexDoc, context);
   const pending = project?.pendingQuestionIds ?? [];
   const totalQuestions = project ? lastSerialCounter(project.lastQuestion, "Question") : 0;
   const window = boardWindow(board);
@@ -112,19 +112,16 @@ export async function loadProjectRows(reader: DocumentReader, context: Context) 
     context,
   );
   const shown = new Set([...window.open, ...window.recent, ...waitingTicketIds(questions)]);
-  const tickets = await readTicketsById(
-    reader,
-    [...shown].sort((a, b) => TicketId.number(a) - TicketId.number(b)),
-    context,
-  );
-  const summaries = await summarizeStoredTickets(reader, tickets, context);
-  const counts: ProjectCounts = {
-    ...boardCounts(board),
-    runningTickets: summaries.filter((ticket) => ticket.activity === "running").length,
-    pendingQuestions: pending.length,
-    totalQuestions,
+  return {
+    ticketIds: [...shown].sort((a, b) => TicketId.number(a) - TicketId.number(b)),
+    questions,
+    counts: {
+      ...boardCounts(board),
+      pendingQuestions: pending.length,
+      totalQuestions,
+    },
+    window,
   };
-  return { page: { tickets: summaries, questions }, counts, window };
 }
 
 function waitingTicketIds(questions: readonly RouterQuestion[]): TicketId[] {

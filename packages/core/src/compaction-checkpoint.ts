@@ -6,6 +6,7 @@ import {
   type Cursor,
   type EntryId,
   type EntryRecord,
+  type Harness,
   type HookApi,
   ResetEntry,
   ROOT_CONVERSATION_ID,
@@ -232,8 +233,12 @@ async function ticket(api: HookApi, context: Context): Promise<string | undefine
       });
 }
 
-async function backgroundTasks(api: HookApi, context: Context): Promise<string | undefined> {
-  const note = await runningTasksNote(api, api.conversationId, context);
+async function backgroundTasks(
+  harness: Harness,
+  api: HookApi,
+  context: Context,
+): Promise<string | undefined> {
+  const note = await runningTasksNote(harness, api.conversationId, context);
   return note === undefined ? undefined : `<background-tasks>\n${note}\n</background-tasks>`;
 }
 
@@ -248,6 +253,7 @@ async function markedMessages(history: RouterHistoryAccess | undefined, context:
 
 export function createCompactionCheckpoint(
   snapshot: ContextSnapshot,
+  getHarness: () => Harness,
   history?: RouterHistoryAccess,
 ): CheckpointProvider {
   return async (slice, api, context) => {
@@ -255,7 +261,7 @@ export function createCompactionCheckpoint(
     if (api.conversationId === ROOT_CONVERSATION_ID) {
       const marked = await markedMessages(history, context);
       const [opening, recentDirections] = await Promise.all([
-        routerOpening(api, context, marked),
+        routerOpening(getHarness(), context, marked),
         recent,
       ]);
       return {
@@ -266,7 +272,7 @@ export function createCompactionCheckpoint(
     const [brief, messages, tasks] = await Promise.all([
       ticket(api, context),
       recent,
-      backgroundTasks(api, context),
+      backgroundTasks(getHarness(), api, context),
     ]);
     return { blocks: [brief, ...messages, tasks].filter((block) => block !== undefined) };
   };

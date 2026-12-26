@@ -111,6 +111,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       powerShell: true,
       ...(options.taskLogPath === undefined ? {} : { logPath: options.taskLogPath }),
       ...(options.tasks ?? {}),
+      closing: options.signal,
       getHarness: () => options.getHarness(),
       notifyCompletion: deliverTaskCompletionInTx,
     }),

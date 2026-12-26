@@ -5,20 +5,26 @@ import type {
   DocumentReader,
   Tx,
 } from "@earendil-works/pi-durable";
-import { ShellTaskCountsDoc, type TaskCompletionNotice } from "@eevee/agent";
+import { ShellTaskCountsDoc, shellTaskCountsOf, type TaskCompletionNotice } from "@eevee/agent";
 import { TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/protocol";
 import { submitInput } from "./agent-input.ts";
 import type { StoredTicket } from "./docs.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
-export type TaskCounts = { activeTasks: number; failedTasks: number };
+export type TaskCounts = ReturnType<typeof shellTaskCountsOf>;
+
+function sumCounts(tasks: TaskCounts[]): TaskCounts {
+  return {
+    activeTasks: tasks.reduce((sum, item) => sum + item.activeTasks, 0),
+    failedTasks: tasks.reduce((sum, item) => sum + item.failedTasks, 0),
+  };
+}
 
 export async function conversationTaskCountsInTx(
   tx: Tx,
   conversationId: ConversationId,
 ): Promise<TaskCounts> {
-  const counts = await tx.doc(ShellTaskCountsDoc, conversationId);
-  return { activeTasks: counts.activeTasks, failedTasks: counts.failedTasks };
+  return shellTaskCountsOf(await tx.doc(ShellTaskCountsDoc, conversationId));
 }
 
 export async function readTicketTaskCounts(
@@ -28,13 +34,12 @@ export async function readTicketTaskCounts(
 ): Promise<TaskCounts> {
   const perWorker = await Promise.all(
     ticket.workers.map(async (worker) =>
-      reader.snapshot(ShellTaskCountsDoc, workerConversationId(worker.id), context),
+      shellTaskCountsOf(
+        await reader.snapshot(ShellTaskCountsDoc, workerConversationId(worker.id), context),
+      ),
     ),
   );
-  return {
-    activeTasks: perWorker.reduce((sum, item) => sum + (item?.activeTasks ?? 0), 0),
-    failedTasks: perWorker.reduce((sum, item) => sum + (item?.failedTasks ?? 0), 0),
-  };
+  return sumCounts(perWorker);
 }
 
 export async function ticketTaskCountsInTx(
@@ -44,10 +49,7 @@ export async function ticketTaskCountsInTx(
   const perWorker = await Promise.all(
     ticket.workers.map((worker) => conversationTaskCountsInTx(tx, workerConversationId(worker.id))),
   );
-  return {
-    activeTasks: perWorker.reduce((sum, item) => sum + item.activeTasks, 0),
-    failedTasks: perWorker.reduce((sum, item) => sum + item.failedTasks, 0),
-  };
+  return sumCounts(perWorker);
 }
 
 export async function deliverTaskCompletionInTx(

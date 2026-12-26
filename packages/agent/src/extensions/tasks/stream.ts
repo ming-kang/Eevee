@@ -6,7 +6,7 @@ import {
   type BackgroundTaskStatus,
   backgroundTaskRecordFromTask,
   durableTaskIdOf,
-  isOwnedBackgroundShellTask,
+  isOwnedShellTask,
   isTaskTerminalStatus,
 } from "./docs.ts";
 import {
@@ -120,7 +120,7 @@ export function observeConversationTask(
         if (
           change.type === "task" &&
           change.value.id === durableId &&
-          isOwnedBackgroundShellTask(change.value, conversationId, durableId)
+          isOwnedShellTask(change.value, conversationId, durableId)
         ) {
           listener(backgroundTaskRecordFromTask(change.value));
         }

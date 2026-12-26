@@ -1,5 +1,9 @@
 import type { Context } from "@earendil-works/chord/context";
-import { type DocumentReader, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import {
+  type DocumentReader,
+  type Harness,
+  ROOT_CONVERSATION_ID,
+} from "@earendil-works/pi-durable";
 import { runningTasksNote } from "@eevee/agent";
 import { formatEeveeRef, ticketTitle } from "@eevee/protocol";
 import { readRouterQuestions, TicketIndexDoc } from "./docs.ts";
@@ -36,7 +40,7 @@ function markedMessages(marked: readonly HistoryHit[]): string[] {
 }
 
 export async function routerOpening(
-  reader: DocumentReader,
+  reader: DocumentReader & Pick<Harness, "commit">,
   context: Context,
   marked: readonly HistoryHit[] = [],
 ): Promise<string> {

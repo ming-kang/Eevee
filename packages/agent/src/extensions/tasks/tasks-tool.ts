@@ -2,7 +2,6 @@ import type { Context } from "@earendil-works/chord/context";
 import { StringEnum } from "@earendil-works/pi-ai";
 import {
   type ConversationId,
-  type DocumentReader,
   defineTool,
   type Harness,
   type ToolExecutionApi,
@@ -21,11 +20,9 @@ import { formatSize } from "../../shared/truncate.ts";
 import {
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
-  backgroundTaskRecordFromTask,
   describeTaskOutcome,
   durableTaskIdOf,
   getConversationTask,
-  isOwnedBackgroundShellTask,
   isTaskActiveStatus,
   isTaskTerminalStatus,
   listConversationTasks,
@@ -52,7 +49,10 @@ type TasksToolArgs = {
   readonly limit?: number;
 } & Omit<OutputReadOptions, "maxFilterScanBytes">;
 
-export type KillConversationTaskOperations = Pick<Harness, "getTask" | "abortTask" | "waitForTask">;
+export type KillConversationTaskOperations = Pick<
+  Harness,
+  "getTask" | "snapshot" | "abortTask" | "waitForTask" | "commit"
+>;
 
 type KillConversationTaskResult = {
   readonly status: BackgroundTaskStatus;
@@ -71,13 +71,11 @@ export function formatTaskSummaryLine(record: BackgroundTaskRecord): string {
 }
 
 export async function runningTasksNote(
-  reader: DocumentReader,
+  reader: Pick<Harness, "commit">,
   conversationId: ConversationId,
   context: Context,
 ): Promise<string | undefined> {
-  const running = (await listConversationTasks(reader, conversationId, context)).filter((record) =>
-    isTaskActiveStatus(record.status),
-  );
+  const running = await listConversationTasks(reader, conversationId, context, true);
   if (running.length === 0) return undefined;
   return [
     "Background tasks still running; do not restart them:",
@@ -111,10 +109,7 @@ function listTasksResult(
 
   let text: string;
   if (shown.length === 0) {
-    text =
-      statusFilter === "active" && finished.length > 0
-        ? `No active background tasks (${finished.length} finished).`
-        : "No background tasks.";
+    text = statusFilter === "active" ? "No active background tasks." : "No background tasks.";
   } else {
     const summary =
       omittedFinished > 0
@@ -211,13 +206,12 @@ export async function killConversationTask(
   context: Context,
 ): Promise<KillConversationTaskResult> {
   const durableId = durableTaskIdOf(taskId);
-  const task = await harness.getTask(durableId, context);
-  if (!isOwnedBackgroundShellTask(task, conversationId, durableId)) {
+  const current = await getConversationTask(harness, conversationId, taskId, context);
+  if (!current) {
     throw new Error(`Task ${taskId} is not a background shell task of this conversation`);
   }
-  if (task.state.status === "terminal") {
-    const record = backgroundTaskRecordFromTask(task);
-    return { status: record.status, record };
+  if (isTaskTerminalStatus(current.status)) {
+    return { status: current.status, record: current };
   }
   await abortBackgroundTask(harness, durableId, reason, context);
   await harness.waitForTask(durableId, context);
@@ -341,7 +335,12 @@ export function createTasksTool(
     execute: async (args, api, context): Promise<ToolExecutionResult> => {
       const { conversationId } = api;
       if (args.action === "list") {
-        const records = await listConversationTasks(api, conversationId, context);
+        const records = await listConversationTasks(
+          api,
+          conversationId,
+          context,
+          args.status === "active",
+        );
         return listTasksResult(records, args.status ?? "all", args.limit);
       }
       if (!args.taskId) return textResult(`tasks ${args.action} requires a taskId`, true);
