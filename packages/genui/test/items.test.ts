@@ -68,21 +68,19 @@ describe("items in props", () => {
     assert.match(messages[0] as string, /item 1 tone must be one of/);
   });
 
-  it("shows an id written as an element, and asks for text only when rows are picked by id", () => {
+  it("shows an id written as an element, and asks for another only when rows are picked by id", () => {
     const rows = "rows={[{ id: <Code>465f7ad</Code>, note: 'docs' }]}";
     const table = (rest: string) => open(`<Table columns={["id", "note"]} ${rest}/>`);
     const shown = table(rows);
     const cell = (view: typeof shown) => (view.root.props.rows as { id: Node }[])[0]?.id;
     assert.deepEqual([shown.messages, cell(shown)?.tag], [[], "Code"]);
 
+    const need =
+      "<Table>: onSelect needs an id on each row it can pick, text or a number, and id: null on the others.";
     const picked = table(`${rows} selected="" onSelect={() => 1}`);
     assert.equal(cell(picked)?.tag, "Code");
-    assert.deepEqual(picked.messages, [
-      "<Table>: onSelect needs a text id on each row it can pick, and id: null on the others.",
-    ]);
-    assert.deepEqual(table("rows={[{ note: 'docs' }]} onSelect={() => 1}").messages, [
-      "<Table>: onSelect needs a text id on each row it can pick, and id: null on the others.",
-    ]);
+    assert.deepEqual(picked.messages, [need]);
+    assert.deepEqual(table("rows={[{ note: 'docs' }]} onSelect={() => 1}").messages, [need]);
     const some = table('rows={[{ id: "a", note: 1 }, { note: 2 }]} onSelect={() => 1}');
     assert.deepEqual([some.messages, typeof some.root.props.onSelect], [[], "function"]);
   });
@@ -121,6 +119,35 @@ describe("keys", () => {
     assert.deepEqual(messages, [
       'Two elements in one list share the key "1". Give each its own key.',
     ]);
+  });
+});
+
+describe("long keys", () => {
+  const long = "k".repeat(150);
+  const list = (keys: string[]) =>
+    open(`<Column>{${JSON.stringify(keys)}.map((x) => <Text key={x}>a</Text>)}</Column>`);
+  const keysOf = ({ root }: ReturnType<typeof list>) =>
+    root.children.map((child) => (child as Node).key);
+
+  it("differ wherever they differ, and stay with their element when others leave", () => {
+    const keys = [`${long}1`, `${long}2`, `1${long}`, long, long.slice(0, 100)];
+    const all = list(keys);
+    assert.deepEqual(all.messages, []);
+    assert.equal(new Set(keysOf(all)).size, keys.length);
+    assert.deepEqual(keysOf(list(keys.toReversed())), keysOf(all).toReversed());
+    assert.deepEqual(keysOf(list(keys.slice(1))), keysOf(all).slice(1));
+  });
+
+  it("are still a mistake when they are the same", () => {
+    const { messages } = list([`${long}1`, `${long}2`, `${long}1`]);
+    assert.deepEqual(messages, [
+      `Two elements in one list share the key "${long.slice(0, 100)}…". Give each its own key.`,
+    ]);
+  });
+
+  it("stay short however long they are written", () => {
+    const [key = ""] = keysOf(list(["x".repeat(20_000)]));
+    assert.ok(key.length < 200, `${key.length}`);
   });
 });
 

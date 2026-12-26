@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import type { DocumentedComponent } from "../src/components.ts";
 import { CATALOG, check, GUIDE, genuiMarkdown, REPLACEMENTS } from "../src/index.ts";
 
 const corpus = new URL("./corpus/", import.meta.url);
@@ -36,6 +37,15 @@ describe("the guide", () => {
     ];
     assert.ok(examples.length >= 12);
     for (const [where, source = ""] of examples) assert.deepEqual(problems(source), [], where);
+  });
+
+  it("holds everything the catalog says about a prop", () => {
+    for (const [tag, spec] of Object.entries<DocumentedComponent>(CATALOG)) {
+      const page = spec.topic === undefined ? GUIDE.main : new Map(pages).get(spec.topic);
+      for (const [name, prop] of Object.entries(spec.props))
+        for (const { doc } of [prop, ...Object.values(prop.fields ?? {})])
+          if (doc !== undefined) assert.ok(page?.includes(doc), `${tag} ${name}: ${doc}`);
+    }
   });
 
   it("has a page for every topic a component points to, and links to no other", () => {

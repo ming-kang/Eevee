@@ -1,5 +1,5 @@
+import { withUnit } from "@eevee/genui";
 import { useI18n } from "../i18n.tsx";
-import { withUnit } from "./format.ts";
 import type { GenuiProps } from "./props.ts";
 import { layTimeline, type Span } from "./timeline-data.ts";
 import { useFormat } from "./use-format.ts";

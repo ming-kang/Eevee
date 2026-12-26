@@ -1,3 +1,4 @@
+import { type RowKey, rowKey } from "@eevee/genui";
 import { isValidElement, type ReactNode } from "react";
 import { textWidth } from "./format.ts";
 import type { GenuiProps, TableRow } from "./props.ts";
@@ -18,7 +19,7 @@ const MEDIUM_EM = 17;
 export const isPlain = (cell: ReactNode): cell is string | number =>
   typeof cell === "string" || typeof cell === "number";
 /** An id written as an element is only a cell; it doesn't name the row. */
-export const rowId = ({ id }: TableRow) => (typeof id === "string" ? id : undefined);
+export const rowId = (row: TableRow) => rowKey(row, "id");
 
 function cellText(cell: ReactNode): string {
   if (isPlain(cell)) return String(cell);
@@ -65,11 +66,11 @@ export function sortRows(
 }
 
 export function rowKeys(rows: readonly TableRow[]): string[] {
-  const used = new Set<string>();
+  const used = new Set<RowKey>();
   return rows.map((row, index) => {
     const id = rowId(row);
     if (id === undefined || used.has(id)) return `row:${index}`;
     used.add(id);
-    return `id:${id}`;
+    return `id:${JSON.stringify(id)}`;
   });
 }

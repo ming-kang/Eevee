@@ -166,3 +166,40 @@ test("a view is blank only when nothing in it can be read or used", () => {
   ])
     assert.equal(blank(code), false, code);
 });
+
+test("a unit is written in text as it is on the page", () => {
+  for (const [value, unit, expected] of [
+    ["{-5}", "$", "-$5"],
+    ['"-5"', "$", "-$5"],
+    ["{5}", "°", "5°"],
+    ["{5}", "°C", "5°C"],
+    ["{5}", "%", "5%"],
+    ["{1.5}", "×", "1.5×"],
+    ["{5}", "GB", "5 GB"],
+  ])
+    assert.equal(text(`<Stat label="n" value=${value} unit="${unit}" />`), `n: ${expected}`);
+  assert.equal(
+    text(
+      '<Table columns={["a", { key: "b", unit: "€" }]} rows={[{ a: "x", b: -2 }, { a: "y", b: "free" }]} />',
+    ),
+    "| a | b |\n| --- | --- |\n| x | -€2 |\n| y | free |",
+  );
+});
+
+test("a timeline uses its unit for positions only, not for dates", () => {
+  const timeline = (start: string) =>
+    text(`<Timeline unit="week" items={[{ label: "Build", start: ${start} }]} />`);
+  assert.equal(timeline("2"), "- Build: 2 week");
+  assert.equal(timeline('"2027-01-06"'), "- Build: 2027-01-06");
+});
+
+test("a series or column named by a number keeps its name in text", () => {
+  assert.equal(
+    text('<Table columns={[2024]} rows={[{ 2024: "v" }]} />'),
+    "| 2024 |\n| --- |\n| v |",
+  );
+  assert.match(
+    text('<Chart type="bar" title="T" data={[{ x: "a", 2024: 3 }]} x="x" y={[2024]} />') ?? "",
+    /\| {2}\| 2024 \|\n\| --- \| --- \|\n\| a \| 3 \|/,
+  );
+});

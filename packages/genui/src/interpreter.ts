@@ -14,6 +14,7 @@ import {
   Env,
   FAILED_TAG,
   FRAGMENT,
+  hash,
   isCallable,
   isRecord,
   Namespace,
@@ -127,6 +128,13 @@ export class Interpreter {
       this.charge(out.length / CHARS_PER_STEP);
       return out;
     });
+  }
+
+  /** Paths repeat the keys above them, so a long one is cut, and told apart by a hash of it all. */
+  shortKey(key: string): string {
+    if (key.length <= LIMITS.keyChars) return key;
+    this.charge(key.length / CHARS_PER_STEP);
+    return `${key.slice(0, LIMITS.keyChars)}…${key.length}-${hash(key)}`;
   }
 
   string(value: string, cost = value.length / CHARS_PER_STEP): string {
@@ -818,7 +826,7 @@ export class Interpreter {
     const key =
       props.key == null || typeof props.key === "object"
         ? undefined
-        : String(props.key === UNKNOWN ? "?" : props.key).slice(0, LIMITS.keyChars);
+        : this.shortKey(String(props.key === UNKNOWN ? "?" : props.key));
     delete props.key;
     const name = jsxName(opening.name);
     if (name === "Fragment" || name === "React.Fragment")

@@ -1,3 +1,4 @@
+import type { RowKey } from "@eevee/genui";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from "lucide-react";
 import {
   type KeyboardEvent,
@@ -44,7 +45,9 @@ function useScrolls() {
 function useSelection({ rows, selected, onSelect }: GenuiProps<"Table">) {
   const many = Array.isArray(selected) && onSelect !== undefined;
   const picks = new Set(
-    (Array.isArray(selected) ? selected : [selected]).filter((id) => typeof id === "string"),
+    (Array.isArray(selected) ? selected : [selected]).filter(
+      (id) => typeof id === "string" || typeof id === "number",
+    ),
   );
   const ids = rows.map(rowId).filter((id) => id !== undefined);
   const all = ids.length > 0 && ids.every((id) => picks.has(id));
@@ -55,7 +58,7 @@ function useSelection({ rows, selected, onSelect }: GenuiProps<"Table">) {
     picks,
     all,
     some: ids.some((id) => picks.has(id)),
-    pick(id: string) {
+    pick(id: RowKey) {
       if (!many) return onSelect?.(id);
       onSelect?.(picks.has(id) ? [...picks].filter((item) => item !== id) : [...picks, id]);
     },
@@ -101,7 +104,7 @@ export function Table(props: GenuiProps<"Table">) {
       ? { tabIndex: -1 }
       : {};
 
-  function choose(id: string) {
+  function choose(id: RowKey) {
     opened.current = leads;
     pick(id);
   }

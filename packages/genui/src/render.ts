@@ -437,14 +437,17 @@ class Renderer {
       this.paths.add(path);
       return path;
     }
-    if (element.key !== undefined && this.clash(`${element.offset}:key:${element.key}`))
+    const { key } = element;
+    if (key !== undefined && this.clash(`${element.offset}:key:${key}`)) {
+      const name = key.length > LIMITS.keyChars ? `${key.slice(0, LIMITS.keyChars)}…` : key;
       this.report(
         new GenuiError(
           "catalog",
-          `Two elements in one list share the key "${element.key}". Give each its own key.`,
+          `Two elements in one list share the key "${name}". Give each its own key.`,
           element.offset,
         ),
       );
+    }
     const next = `${path}~${this.nodes}`;
     this.paths.add(next);
     return next;

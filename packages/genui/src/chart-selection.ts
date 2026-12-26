@@ -1,9 +1,11 @@
 import type { Clash } from "./catalog.ts";
 import { UNKNOWN } from "./values.ts";
 
-export type ChartKey = string | number;
+export type RowKey = string | number;
 
-const isKey = (value: unknown): value is ChartKey =>
+const MOST_SERIES = 4;
+
+const isKey = (value: unknown): value is RowKey =>
   typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
 
 const valueAt = (row: unknown, x: unknown): unknown =>
@@ -11,10 +13,21 @@ const valueAt = (row: unknown, x: unknown): unknown =>
     ? (row as Record<string, unknown>)[x]
     : undefined;
 
-/** What a selection calls a row: its own x value, so 2 and "2" are different rows. */
-export function chartKey(row: unknown, x: unknown): ChartKey | undefined {
+/** What a selection calls a row: its own value under a name, so 2 and "2" are different rows. */
+export function rowKey(row: unknown, x: unknown): RowKey | undefined {
   const value = valueAt(row, x);
   return isKey(value) ? value : undefined;
+}
+
+/** The series a chart draws. */
+export function chartSeries(type: unknown, y: unknown): { key: string; label: string }[] {
+  const entries: unknown[] = Array.isArray(y) ? y : [y];
+  return entries.slice(0, type === "pie" ? 1 : MOST_SERIES).map((entry) => {
+    if (typeof entry !== "object" || entry === null)
+      return { key: String(entry), label: String(entry) };
+    const { key, label } = entry as { key?: unknown; label?: unknown };
+    return { key: String(key), label: String(label ?? key) };
+  });
 }
 
 /** The place of the selected row, if exactly one row has that key. */
@@ -24,8 +37,8 @@ export function selectedRow(
   selected: unknown,
 ): number | undefined {
   if (!isKey(selected)) return undefined;
-  const at = rows.findIndex((row) => chartKey(row, x) === selected);
-  const last = rows.findLastIndex((row) => chartKey(row, x) === selected);
+  const at = rows.findIndex((row) => rowKey(row, x) === selected);
+  const last = rows.findLastIndex((row) => rowKey(row, x) === selected);
   return at >= 0 && at === last ? at : undefined;
 }
 
@@ -35,10 +48,10 @@ export function chartKeyProblem(
   x: string,
   clash: Clash,
 ): string | undefined {
-  const seen = new Set<ChartKey>();
+  const seen = new Set<RowKey>();
   for (const [index, row] of rows.entries()) {
     if (valueAt(row, x) === UNKNOWN) continue;
-    const key = chartKey(row, x);
+    const key = rowKey(row, x);
     if (key === undefined)
       return `item ${index + 1} needs text or a number in ${JSON.stringify(x)} to be selected`;
     const name = JSON.stringify(key);

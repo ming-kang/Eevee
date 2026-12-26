@@ -1,5 +1,5 @@
 import { type ComponentSpec, type FieldSpec, isGiven, MAYBE, type PropSpec } from "./catalog.ts";
-import { chartKeyProblem } from "./chart-selection.ts";
+import { chartKeyProblem, type RowKey, rowKey } from "./chart-selection.ts";
 import { type Rec, UNKNOWN } from "./values.ts";
 
 type Documented = { readonly default?: unknown; readonly doc?: string };
@@ -75,7 +75,12 @@ export const CATALOG = {
     group: "layout",
     props: {
       label: { type: "string", doc: "What the tabs choose, for screen readers and quotes." },
-      value: { type: "id", awaited: true, nullable: true, doc: "The value of the open panel." },
+      value: {
+        type: "id",
+        awaited: true,
+        nullable: true,
+        doc: "The value of the open panel, always text.",
+      },
       onChange: {
         type: "function",
         awaited: true,
@@ -120,7 +125,7 @@ export const CATALOG = {
     group: "layout",
     props: {
       label: { type: "string", required: true, visible: true },
-      value: { type: "id", awaited: true, doc: "Names the panel for the value of Tabs." },
+      value: { type: "id", awaited: true, doc: "Text that names the panel for the value of Tabs." },
     },
     children: "any",
   },
@@ -183,8 +188,8 @@ export const CATALOG = {
         required: true,
         fields: {
           id: {
-            type: "string",
-            doc: "Text, different on each row. With onSelect, null marks a row that can't be picked.",
+            type: "key",
+            doc: "Text or a number, different on each row; a selection keeps its type. With onSelect, null marks a row that can't be picked.",
           },
         },
         shownBy: ["columns"],
@@ -204,12 +209,14 @@ export const CATALOG = {
     children: "none",
     check({ rows, selected, onSelect }, _, clash) {
       if ((!isGiven(selected) && !isGiven(onSelect)) || !Array.isArray(rows)) return undefined;
-      const seen = new Set<string>();
-      for (const { id } of rows as Rec[]) {
-        if (typeof id !== "string") continue;
-        if (seen.has(id) && clash(id))
+      const seen = new Set<RowKey>();
+      for (const row of rows as Rec[]) {
+        const id = rowKey(row, "id");
+        if (id === undefined) continue;
+        const name = JSON.stringify(id);
+        if (seen.has(id) && clash(name))
           return {
-            problem: `two rows have the id ${JSON.stringify(id.slice(0, 40))}, so a selection can't tell them apart; make each id different`,
+            problem: `two rows have the id ${name.slice(0, 40)}, so a selection can't tell them apart; make each id different`,
             drop: ["selected", "onSelect"],
           };
         seen.add(id);
@@ -218,7 +225,8 @@ export const CATALOG = {
       if (!isGiven(onSelect) || rows.length === 0 || seen.size > 0 || rows.some(says))
         return undefined;
       return {
-        problem: "onSelect needs a text id on each row it can pick, and id: null on the others",
+        problem:
+          "onSelect needs an id on each row it can pick, text or a number, and id: null on the others",
         drop: ["onSelect"],
       };
     },

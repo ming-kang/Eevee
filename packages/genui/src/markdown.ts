@@ -1,10 +1,11 @@
 import { isBlank } from "./blank.ts";
-import { selectedRow } from "./chart-selection.ts";
+import { chartSeries, rowKey, selectedRow } from "./chart-selection.ts";
 import { compile } from "./compile.ts";
 import { CATALOG } from "./components.ts";
 import { isViewNode, render, type ViewNode } from "./render.ts";
 import { createStateStore } from "./state.ts";
 import { isTicketId, placeholderTicket } from "./ticket.ts";
+import { withUnit } from "./units.ts";
 import { FAILED_TAG, UNKNOWN_TAG } from "./values.ts";
 
 type Node = Exclude<ViewNode, string>;
@@ -13,7 +14,6 @@ type Column = { key: string; label: string; unit?: string };
 const INLINE = new Set(["Row", "Text", "Code", "Link", "Badge", "Ticket"]);
 const CONTROLS = new Set(["Select", "Slider", "Number", "Input"]);
 const MISSING = "[…]";
-const PREFIX_UNIT = /^[$€£¥₹₩]$/;
 
 const literal = (text: unknown) =>
   tidy(String(text ?? "")).replace(/[\\`*[\]<~]|&(?=#?\w+;)|(?<!\w)_|_(?!\w)/g, "\\$&");
@@ -23,10 +23,8 @@ const image = ({ src, alt }: Node["props"]) =>
     : `![${literal(alt)}](${String(src).replace(/[()&]/g, (char) => (char === "(" ? "%28" : char === ")" ? "%29" : "%26"))})`;
 
 const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
-const withUnit = (value: unknown, unit: unknown) => {
-  if (typeof unit !== "string" || !unit) return String(value);
-  return PREFIX_UNIT.test(unit) ? `${unit}${value}` : `${value}${unit === "%" ? "" : " "}${unit}`;
-};
+const measure = (value: unknown, unit: unknown) =>
+  withUnit(String(value), typeof unit === "string" ? unit : undefined, " ");
 const field = (item: unknown, key: string) =>
   item && typeof item === "object" ? (item as Record<string, unknown>)[key] : undefined;
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
@@ -36,7 +34,7 @@ const table = (heads: string[], rows: string[][]) =>
 
 function columns(value: unknown): Column[] {
   return list(value).map((item) => {
-    if (typeof item === "string") return { key: item, label: item };
+    if (typeof item !== "object") return { key: String(item), label: String(item) };
     const key = String(field(item, "key") ?? "");
     const unit = field(item, "unit");
     return {
@@ -105,7 +103,7 @@ function control({ tag, props }: Node): string {
     (option) => (typeof option === "object" ? field(option, "value") : option) === props.value,
   );
   const shown =
-    tag === "Select" ? (field(chosen, "label") ?? props.value) : withUnit(props.value, props.unit);
+    tag === "Select" ? (field(chosen, "label") ?? props.value) : measure(props.value, props.unit);
   return shown === "" || shown === undefined ? "" : `${props.label}: ${shown}`;
 }
 
@@ -130,24 +128,20 @@ function nodesIn(value: unknown): Node[] {
   ];
 }
 
-/** The series a chart draws. */
-const chartSeries = ({ props }: Node) =>
-  columns(Array.isArray(props.y) ? props.y : [props.y]).slice(0, props.type === "pie" ? 1 : 4);
-
 /** Whether a row is picked, or undefined for a row that can't be. */
 function picked({ selected }: Node["props"], row: unknown): boolean | undefined {
-  const id = field(row, "id");
-  return typeof id === "string" ? [selected].flat().includes(id) : undefined;
+  const id = rowKey(row, "id");
+  return id !== undefined ? [selected].flat().includes(id) : undefined;
 }
 
 function chartSelection(node: Node): string[] {
-  const { title, data, x, selected, unit } = node.props;
+  const { type, title, data, x, y, selected, unit } = node.props;
   const row = list(data)[selectedRow(list(data), x, selected) ?? -1];
   if (row === undefined) return [];
-  const series = chartSeries(node);
+  const series = chartSeries(type, y);
   const values = series.map(({ key, label }) => {
     const value = field(row, key);
-    const shown = typeof value === "number" ? withUnit(value, unit) : "—";
+    const shown = typeof value === "number" ? measure(value, unit) : "—";
     return series.length > 1 ? `${label} ${shown}` : shown;
   });
   return [`${title}: ${[selected, ...values].join(", ")}`];
@@ -213,7 +207,7 @@ function block(node: Node): string[] {
       ];
     case "Stat":
       return [
-        `${props.label}: ${withUnit(props.value, props.unit)}${props.note ? ` (${props.note})` : ""}`,
+        `${props.label}: ${measure(props.value, props.unit)}${props.note ? ` (${props.note})` : ""}`,
       ];
     case "Progress": {
       const max = Number(props.max ?? 100);
@@ -235,7 +229,7 @@ function block(node: Node): string[] {
       const rows = list(props.rows).map((row) => {
         const cells = heads.map(({ key, unit }) => {
           const text = cell(field(row, key));
-          return typeof field(row, key) === "number" ? withUnit(text, unit) : text;
+          return typeof field(row, key) === "number" ? measure(text, unit) : text;
         });
         const mark = picked(props, row);
         return marks ? [mark === undefined ? " " : mark ? "☑" : "☐", ...cells] : cells;
@@ -243,7 +237,7 @@ function block(node: Node): string[] {
       return [table([...(marks ? [" "] : []), ...heads.map(({ label }) => label)], rows)];
     }
     case "Chart": {
-      const series = chartSeries(node);
+      const series = chartSeries(props.type, props.y);
       const x = String(props.x);
       const chosen = selectedRow(list(props.data), x, props.selected);
       const mark = (index: number) => (chosen === undefined ? [] : [index === chosen ? "☑" : "☐"]);
@@ -264,15 +258,18 @@ function block(node: Node): string[] {
         ),
       ];
     }
-    case "Timeline":
+    case "Timeline": {
+      const items = list(props.items);
+      const unit = typeof field(items[0], "start") === "number" ? props.unit : undefined;
       return [
-        list(props.items)
+        items
           .map((item) => {
             const [start, end] = [field(item, "start"), field(item, "end")];
-            return `- ${field(item, "label")}: ${withUnit(end === undefined ? start : `${start} – ${end}`, props.unit)}`;
+            return `- ${field(item, "label")}: ${measure(end === undefined ? start : `${start} – ${end}`, unit)}`;
           })
           .join("\n"),
       ];
+    }
     case "Mock":
       return [wireframe(node).join("\n")];
     case "Row":

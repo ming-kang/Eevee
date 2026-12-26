@@ -232,7 +232,7 @@ test("an id that comes out undefined is a mistake, unlike null", () => {
     ).diagnostics.map(({ message }) => message);
   assert.deepEqual(messages("null"), []);
   assert.deepEqual(messages("t.title"), []);
-  assert.match(messages("row.nme")[0] ?? "", /onSelect needs a text id/);
+  assert.match(messages("row.nme")[0] ?? "", /onSelect needs an id/);
 });
 
 test("only the series a chart draws are quoted", () => {
@@ -242,4 +242,64 @@ test("only the series a chart draws are quoted", () => {
     ).draw().tree;
   assert.deepEqual(controlValues(chart("line")), ["T: 1, a 1, b 2, c 3, d 4"]);
   assert.deepEqual(controlValues(chart("pie")), ["T: 1, 1"]);
+});
+
+const tableOf = (tree: ViewNode) =>
+  (tree as Node).children.find(
+    (child): child is Node => typeof child === "object" && child.tag === "Table",
+  )?.props as Record<string, unknown>;
+
+test("a row with a number for an id is marked, picked, read and quoted by that number", () => {
+  const { draw, state } =
+    open(`const R = [{ id: 1, name: "Alpha", d: "first" }, { id: 2, name: "Beta", d: "second" }]
+const [sel, setSel] = useState(1)
+<Table columns={["name"]} rows={R} selected={sel} onSelect={setSel} />
+const r = R.find((x) => x.id === sel)
+<Text>{r.d}</Text>`);
+  const rows = (marks: string) =>
+    `|   | name |\n| --- | --- |\n| ${marks[0]} | Alpha |\n| ${marks[1]} | Beta |`;
+  const first = draw();
+  assert.deepEqual([first.diagnostics, first.shown], [[], "whole"]);
+  assert.equal(viewMarkdown(first.tree), `${rows("☑☐")}\n\nfirst`);
+  assert.deepEqual(controlValues(first.tree), ["name: Alpha"]);
+
+  const { rows: shown, onSelect } = tableOf(first.tree);
+  const id = (shown as { id: unknown }[])[1]?.id;
+  assert.equal(id, 2);
+  (onSelect as (id: unknown) => void)(id);
+  assert.equal(state.get("sel"), 2);
+  assert.equal(viewMarkdown(draw().tree), `${rows("☐☑")}\n\nsecond`);
+  assert.deepEqual(controlValues(draw().tree), ["name: Beta"]);
+});
+
+test('1 and "1" are different rows, alone and among several picked', () => {
+  const table = (selected: string, rows = '{ id: 1, n: "number" }, { id: "1", n: "text" }') =>
+    open(
+      `<Table columns={["n"]} rows={[${rows}]} selected={${selected}} onSelect={() => {}} />`,
+    ).draw();
+  for (const [selected, expected] of [
+    ["1", "n: number"],
+    ['"1"', "n: text"],
+    ["[1]", "n: number"],
+    ['[1, "1"]', "n: number, text"],
+    ["[]", "n: —"],
+  ] as const) {
+    const { tree, diagnostics } = table(selected);
+    assert.deepEqual([diagnostics, controlValues(tree)], [[], [expected]], selected);
+  }
+  const twice = '{ id: 1, n: "a" }, { id: 1, n: "b" }';
+  assert.match(table("1", twice).diagnostics[0]?.message ?? "", /two rows have the id 1,/);
+});
+
+test("a table marks nothing for a selection of another type, as a chart does", () => {
+  for (const [ids, selected] of [
+    ["1, 2", '"1"'],
+    ['"1", "2"', "1"],
+  ]) {
+    const { tree, shown, diagnostics } = open(
+      `<Table columns={["n"]} rows={[${ids}].map((id) => ({ id, n: "row" }))} selected={${selected}} onSelect={() => {}} />`,
+    ).draw();
+    assert.deepEqual([shown, diagnostics], ["whole", []]);
+    assert.doesNotMatch(viewMarkdown(tree), /☑/);
+  }
 });

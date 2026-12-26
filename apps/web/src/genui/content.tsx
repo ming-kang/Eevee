@@ -1,5 +1,6 @@
+import { unitParts } from "@eevee/genui";
 import { ArrowUpRight, CircleCheck, Info, OctagonAlert, TriangleAlert } from "lucide-react";
-import { type ReactNode, useEffect, useId, useReducer } from "react";
+import { useEffect, useId, useReducer } from "react";
 import { addressOf } from "../address.ts";
 import { ticketState } from "../board.ts";
 import { TicketStateIcon, TicketStatus } from "../board-shared.tsx";
@@ -7,7 +8,6 @@ import { parseEeveeRef } from "../eevee-links.ts";
 import { useI18n } from "../i18n.tsx";
 import { useRichMarkdown } from "../rich-markdown.tsx";
 import { Flow, InlineFlow, useInline } from "./flow.tsx";
-import { withUnit } from "./format.ts";
 import type { GenuiProps } from "./props.ts";
 import { useFormat } from "./use-format.ts";
 
@@ -96,8 +96,10 @@ export function Alert({ tone = "warning", children }: GenuiProps<"Alert">) {
 
 export function Stat({ label, value, unit, note, tone }: GenuiProps<"Stat">) {
   const { quantity } = useFormat();
-  const shown: ReactNode = typeof value === "number" ? quantity(value) : String(value);
-  const [before, after] = withUnit("|", unit).split("|");
+  const [before, shown, after] = unitParts(
+    typeof value === "number" ? quantity(value) : String(value),
+    unit,
+  );
   return (
     <dl className="genui-stat" data-tone={tone}>
       <dt>{label}</dt>

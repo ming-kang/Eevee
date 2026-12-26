@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { chartSeries, unitParts, withUnit } from "@eevee/genui";
 import { createElement } from "react";
-import { chartPoints, chartSeries, liesFlat, nameSpots, niceTicks } from "./chart-data.ts";
-import { createFormat, segmentsFit, textWidth, withUnit } from "./format.ts";
-import { rowKeys, sortRows, tableColumns } from "./table-data.ts";
+import { chartPoints, liesFlat, nameSpots, niceTicks } from "./chart-data.ts";
+import { createFormat, segmentsFit, textWidth } from "./format.ts";
+import { rowId, rowKeys, sortRows, tableColumns } from "./table-data.ts";
 import { panelIds } from "./tabs-data.ts";
 import { layTimeline } from "./timeline-data.ts";
 
@@ -52,16 +53,24 @@ test("sorting is numeric, keeps blanks last and leaves the data alone", () => {
 
 test("rows that repeat an id still get their own key", () => {
   const rows = [{ id: "a" }, { id: "a" }, {}, { id: createElement("code", null, "a") }];
-  assert.deepEqual(rowKeys(rows), ["id:a", "row:1", "row:2", "row:3"]);
+  assert.deepEqual(rowKeys(rows), ['id:"a"', "row:1", "row:2", "row:3"]);
+});
+
+test('rows with the ids 1 and "1" keep their type and get different keys', () => {
+  const rows = [{ id: 1 }, { id: "1" }, { id: 1 }, { id: Number.NaN }, { id: true }];
+  assert.deepEqual(rows.map(rowId), [1, "1", 1, undefined, undefined]);
+  assert.equal(new Set(rowKeys(rows)).size, rows.length);
+  assert.deepEqual(rowKeys(rows.toReversed()).slice(-2).toReversed()[1], rowKeys(rows)[1]);
 });
 
 test("a series is a key or a labelled key, and a pie shows one", () => {
   const y = ["a", { key: "b", label: "B" }];
-  assert.deepEqual(chartSeries({ type: "line", y }), [
+  assert.deepEqual(chartSeries("line", y), [
     { key: "a", label: "a" },
     { key: "b", label: "B" },
   ]);
-  assert.equal(chartSeries({ type: "pie", y }).length, 1);
+  assert.equal(chartSeries("pie", y).length, 1);
+  assert.deepEqual(chartSeries("line", [{ key: "n", label: null }]), [{ key: "n", label: "n" }]);
 });
 
 test("bars lie flat only when their names do not fit under upright ones", () => {
@@ -81,7 +90,11 @@ test("ticks cover the data, including tiny and flat ranges", () => {
 
 test("units sit where the reader expects them", () => {
   assert.equal(withUnit("-3", "$"), "-$3");
+  assert.equal(withUnit("\u22123", "$"), "\u2212$3");
   assert.equal(withUnit("3", "%"), "3%");
+  assert.equal(withUnit("3", "°"), "3°");
+  assert.deepEqual(unitParts("-1,234", "$"), ["-$", "1,234", ""]);
+  assert.equal(createFormat("en").quantity(-1234.5, "$"), "-$1,234.5");
   assert.equal(withUnit("3", "天"), "3\u00a0天");
   assert.equal(createFormat("zh-CN").compact(123_456), "12.3万");
   assert.equal(createFormat("en").compact(123_456), "123.5K");

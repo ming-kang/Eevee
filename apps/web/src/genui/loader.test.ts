@@ -9,12 +9,13 @@ const language = fileURLToPath(new URL("../../../../packages/genui/src", import.
 const LOADED_WITH_A_BLOCK = new Set([
   "chart-data.ts",
   "chart.tsx",
+  "table-data.ts",
   "runtime.ts",
   "surface.tsx",
   "tickets.ts",
   "to-react.tsx",
 ]);
-const LIGHT = ["fence.ts", "parts.ts"];
+const LIGHT = ["fence.ts", "parts.ts", "units.ts"];
 
 test("the page starts without the block language: only its light modules are imported up front", () => {
   const light = LIGHT.map((file) => readFileSync(`${language}/${file}`, "utf8"));

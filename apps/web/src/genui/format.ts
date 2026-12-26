@@ -1,19 +1,7 @@
+import { withUnit } from "@eevee/genui";
 import type { Locale } from "../i18n-core.ts";
 
-const CURRENCY = /^[$¥€£₩₹]$/;
-const TIGHT = /^[%°‰×]/;
 const WIDE = /[\u2e80-\uffef]/;
-
-export const isCurrency = (unit?: string) => unit !== undefined && CURRENCY.test(unit);
-export const isTight = (unit?: string) =>
-  unit !== undefined && (CURRENCY.test(unit) || TIGHT.test(unit));
-
-export function withUnit(value: string, unit?: string) {
-  if (!unit) return value;
-  if (CURRENCY.test(unit))
-    return value.startsWith("-") ? `-${unit}${value.slice(1)}` : `${unit}${value}`;
-  return TIGHT.test(unit) ? value + unit : `${value}\u00a0${unit}`;
-}
 
 export function createFormat(locale: Locale) {
   const plain = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });

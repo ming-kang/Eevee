@@ -73,8 +73,13 @@ Layout:
 - \`Row justify?=start|between|end\`: Short items side by side. Wraps when narrow.
 - \`Column\`: Vertical stack inside a Row or Grid.
 - \`Grid cols?\`: Equal-width cells. Becomes one column when narrow.
+  - \`cols\`: 1 to 4. Default 2.
 - \`Tabs label? value? onChange?\`: Views of the same subject, one at a time. It needs no state, unless something outside follows the view.
+  - \`label\`: What the tabs choose, for screen readers and quotes.
+  - \`value\`: The value of the open panel, always text.
+  - \`onChange\`: Goes with value. Receives the value of the picked panel.
 - \`Tabs.Panel label value?\`: One tab.
+  - \`value\`: Text that names the panel for the value of Tabs.
 - \`Details title\`: Collapsed secondary content.
 
 Content:
@@ -85,10 +90,14 @@ Content:
 - \`List.Item\`: One entry.
 - \`Table columns rows sortable? selected? onSelect?\`: Rows that are computed, sortable, or selectable; up to 4 short columns fit. Otherwise use a Markdown table.
   - \`columns\`: Each is \`{ key, label?, unit? }\` or a plain string. \`label\`: Defaults to the key.
-  - \`rows\`: Each is \`{ id?, ... }\`. \`id\`: Text, different on each row. With onSelect, null marks a row that can't be picked. A cell is text, a number, or an element.
+  - \`rows\`: Each is \`{ id?, ... }\`. \`id\`: Text or a number, different on each row; a selection keeps its type. With onSelect, null marks a row that can't be picked. A cell is text, a number, or an element.
+  - \`selected\`: The id of the marked row, null for none, or an array of ids to let the user pick several. Leave it out when a click opens the row instead.
+  - \`onSelect\`: Receives the id of the row, or the new array for selected.
 - \`Badge tone?\`: A state in a word or two, such as Passed. Use Code for names.
 - \`Alert tone?\`: Notice that appears because of a control value, such as a limit exceeded.
 - \`Stat label value unit? note? tone?\`: One headline number, such as a total the controls change.
+  - \`value\`: Number or formatted string.
+  - \`unit\`: Shown with the number: a currency symbol goes before it, anything else after.
 - \`Progress value max? label tone?\`: Known share of a whole. Shows its own percentage.
 
 Inputs (topic: inputs):
@@ -191,7 +200,7 @@ const folder = FOLDERS.find((item) => item.name === open)
 />
 \`\`\`
 
-A row that can be picked needs its own text \`id\`. Give the others \`id: null\`, as above, also when a level has nothing further to open.
+Give rows that lead nowhere \`id: null\`, as above, also when a level has nothing further to open.
 
 Collect a choice for the next request. The review found two issues. Fix the lost draft first; it is the only one that loses user input.
 

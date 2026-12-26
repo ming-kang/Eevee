@@ -1,20 +1,11 @@
-import { type ChartKey, chartKey } from "@eevee/genui";
+import { type RowKey, rowKey } from "@eevee/genui";
 import { textWidth } from "./format.ts";
-import type { ChartRow, GenuiProps } from "./props.ts";
+import type { ChartRow } from "./props.ts";
 
 export type Series = { readonly key: string; readonly label: string };
 export type ChartBox = { readonly width: number; readonly text: number };
 
-const MOST_SERIES = 4;
 const BAR_VALUE_ROOM = 40;
-
-export function chartSeries({ type, y }: Pick<GenuiProps<"Chart">, "type" | "y">): Series[] {
-  const entries = Array.isArray(y) ? y : [y];
-  return entries.slice(0, type === "pie" ? 1 : MOST_SERIES).map((entry) => {
-    if (typeof entry !== "object") return { key: String(entry), label: String(entry) };
-    return { key: entry.key, label: entry.label ?? entry.key };
-  });
-}
 
 export function numberAt(row: ChartRow | undefined, key: string): number | undefined {
   const value = row?.[key];
@@ -27,7 +18,7 @@ export function nameAt(row: ChartRow, key: string): string {
 }
 
 export type ChartPoint = {
-  readonly key: ChartKey | undefined;
+  readonly key: RowKey | undefined;
   readonly name: string;
   readonly values: readonly (number | undefined)[];
 };
@@ -38,7 +29,7 @@ export const chartPoints = (
   series: readonly Series[],
 ): ChartPoint[] =>
   data.map((row) => ({
-    key: chartKey(row, x),
+    key: rowKey(row, x),
     name: nameAt(row, x),
     values: series.map(({ key }) => numberAt(row, key)),
   }));

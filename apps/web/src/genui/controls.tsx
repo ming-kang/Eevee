@@ -1,8 +1,9 @@
+import { isCurrency } from "@eevee/genui";
 import { Minus, Plus } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n.tsx";
 import { Select as EeveeSelect } from "../select.tsx";
-import { isCurrency, segmentsFit } from "./format.ts";
+import { segmentsFit } from "./format.ts";
 import type { GenuiProps } from "./props.ts";
 import { useFormat } from "./use-format.ts";
 

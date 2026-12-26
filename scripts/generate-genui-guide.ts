@@ -64,7 +64,7 @@ function componentIndex(): string {
         const line = `- ${signature(tag, spec)}: ${spec.summary}${own ? ` Topic: ${spec.topic}.` : ""}`;
         if (spec.topic) return [line];
         const shapes = Object.entries(spec.props).flatMap(([name, prop]) =>
-          prop.fields ? (describeProp(name, prop) ?? []) : [],
+          prop.fields || prop.doc ? (describeProp(name, prop) ?? []) : [],
         );
         return [line, ...shapes];
       });

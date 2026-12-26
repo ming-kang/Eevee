@@ -1,11 +1,10 @@
-import { selectedRow } from "@eevee/genui";
+import { chartSeries, isTight, selectedRow, withUnit } from "@eevee/genui";
 import { type MouseEvent, useLayoutEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n.tsx";
 import { Axes, seriesColor } from "./chart-axes.tsx";
 import { useBrowse } from "./chart-browse.ts";
-import { type ChartBox, chartPoints, chartSeries, liesFlat } from "./chart-data.ts";
+import { type ChartBox, chartPoints, liesFlat } from "./chart-data.ts";
 import { Bars, Pie } from "./chart-list.tsx";
-import { isTight, withUnit } from "./format.ts";
 import type { GenuiProps } from "./props.ts";
 import { useFormat } from "./use-format.ts";
 
@@ -29,7 +28,7 @@ function useChartBox(element: HTMLElement | null) {
 export function Chart({ type, title, data, x, y, unit, selected, onSelect }: GenuiProps<"Chart">) {
   const { t } = useI18n();
   const { quantity, compact } = useFormat();
-  const series = useMemo(() => chartSeries({ type, y }), [type, y]);
+  const series = useMemo(() => chartSeries(type, y), [type, y]);
   const points = useMemo(() => chartPoints(data, x, series), [data, x, series]);
   const chosen = useMemo(() => selectedRow(data, x, selected), [data, x, selected]);
   const choose =

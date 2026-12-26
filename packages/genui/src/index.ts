@@ -1,6 +1,6 @@
 export { isBlank } from "./blank.ts";
 export type { Catalog, ComponentSpec, PropSpec } from "./catalog.ts";
-export { type ChartKey, chartKey, selectedRow } from "./chart-selection.ts";
+export { chartSeries, type RowKey, rowKey, selectedRow } from "./chart-selection.ts";
 export { compile, type Program } from "./compile.ts";
 export { CATALOG, type ComponentName, REPLACEMENTS } from "./components.ts";
 export { type Diagnostic, losesContent, type Phase } from "./errors.ts";
@@ -46,4 +46,5 @@ export {
 } from "./reply.ts";
 export { createStateStore, type StateStore } from "./state.ts";
 export { absentTicket, TICKET_VALUES, type TicketView } from "./ticket.ts";
+export { isCurrency, isTight, unitParts, withUnit } from "./units.ts";
 export { UNKNOWN } from "./values.ts";

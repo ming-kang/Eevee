@@ -135,7 +135,7 @@ const folder = FOLDERS.find((item) => item.name === open)
 />
 ```
 
-A row that can be picked needs its own text `id`. Give the others `id: null`, as above, also when a level has nothing further to open.
+Give rows that lead nowhere `id: null`, as above, also when a level has nothing further to open.
 
 Collect a choice for the next request. The review found two issues. Fix the lost draft first; it is the only one that loses user input.
 
