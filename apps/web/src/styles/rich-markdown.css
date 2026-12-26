@@ -119,6 +119,6 @@
     text-underline-offset: 2px;
   }
 
-  .genui-pending { @apply my-4 flex min-h-24 items-center justify-center rounded-2xl border border-line-strong p-4; }
-  .genui-working { @apply flex items-center gap-2 text-xs text-muted; }
+  .genui-pending { @apply my-4; }
+  .genui-working { @apply flex min-h-6 items-center gap-2 font-sans text-xs text-muted; }
 }

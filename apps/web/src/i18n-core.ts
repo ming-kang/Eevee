@@ -1256,7 +1256,6 @@ export const zhCN = {
     "Router 生成的图表、表格和控件。关闭后显示为代码。",
   "Interactive block": "界面",
   "Interactive block by the Router": "Router 生成的交互界面",
-  "Made by the Router": "由 Router 生成",
   "Building the block…": "正在生成界面…",
   "Can’t be shown": "此处无法显示",
   "Told the Router about {count} blocks with problems": "已告诉 Router：{count} 个界面有问题",

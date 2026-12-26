@@ -31,17 +31,15 @@ const rows = CHECKS.filter(
     check.name.toLowerCase().includes(query.toLowerCase()),
 )
 
-<Card title="Checks">
-  <Row>
-    <Input label="Name" value={query} onChange={setQuery} />
-    <Select label="Result" value={result} onChange={setResult} options={["All", "Passed", "Failed"]} />
-  </Row>
-  {rows.length === 0 ? (
-    <Text muted>No checks match.</Text>
-  ) : (
-    <Table sortable columns={["name", "result", { key: "seconds", label: "Time", unit: "s" }]} rows={rows} />
-  )}
-</Card>
+<Row>
+  <Input label="Name" value={query} onChange={setQuery} />
+  <Select label="Result" value={result} onChange={setResult} options={["All", "Passed", "Failed"]} />
+</Row>
+{rows.length === 0 ? (
+  <Text muted>No checks match.</Text>
+) : (
+  <Table sortable columns={["name", "result", { key: "seconds", label: "Time", unit: "s" }]} rows={rows} />
+)}
 ```
 
 A list this short needs no filter in practice. Add one when the user can't scan the rows at a glance.

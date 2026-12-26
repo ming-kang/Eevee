@@ -10,10 +10,9 @@ const problems = (source: string) =>
     ({ message }) => message,
   );
 
-// Replies are stored as written, so blocks from every release must keep rendering. Add files; never edit or delete one.
-describe("blocks from earlier replies", () => {
+describe("sample blocks", () => {
   for (const file of readdirSync(corpus).filter((name) => name.endsWith(".genui")))
-    it(`${file} still renders the same content`, () => {
+    it(`${file} renders the expected content`, () => {
       const source = read(file);
       assert.deepEqual(problems(source), []);
       const expected = file.replace(/genui$/, "md");
@@ -24,7 +23,7 @@ describe("blocks from earlier replies", () => {
 });
 
 describe("the guide", () => {
-  const pages = Object.entries({ main: GUIDE.main, ...GUIDE.topics });
+  const pages = Object.entries({ index: GUIDE.index, main: GUIDE.main, ...GUIDE.topics });
 
   it("has examples that render without problems", () => {
     const examples = [

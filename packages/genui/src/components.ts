@@ -41,7 +41,8 @@ const mockPart = {
 
 export const CATALOG = {
   Card: {
-    summary: "Frame for one interactive tool. Stacks its children. Never nest Cards.",
+    summary:
+      "Bordered group that sets related content apart from the rest. Stacks its children. Never nest Cards.",
     group: "layout",
     props: { title: { type: "string" } },
     children: "any",

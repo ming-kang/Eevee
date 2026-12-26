@@ -12,7 +12,8 @@ import { flatten, Stack } from "./flow.tsx";
 import type { GenuiProps } from "./props.ts";
 
 const JOINS = new Set<unknown>([Code, Link, Badge]);
-const Body = ({ children }: { children?: ReactNode }) => (
+/** Lays out children as blocks, so loose text reads the same at the root as inside a container. */
+export const Body = ({ children }: { children?: ReactNode }) => (
   <Stack paragraph={Text} joins={JOINS}>
     {children}
   </Stack>
@@ -22,7 +23,7 @@ export function Card({ title, children }: GenuiProps<"Card">) {
   const id = useId();
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset would add form semantics and default styles.
-    <div className="genui-stack" role="group" aria-labelledby={title ? id : undefined}>
+    <div className="genui-card genui-stack" role="group" aria-labelledby={title ? id : undefined}>
       {title && (
         <h4 id={id} className="genui-title">
           {title}

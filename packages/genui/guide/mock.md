@@ -21,38 +21,36 @@ Keep the preview beside the conversation: the user can read the file while reply
 ```genui
 const [layout, setLayout] = useState("beside")
 
-<Card title="File preview position">
-  <Select
-    label="Layout"
-    value={layout}
-    onChange={setLayout}
-    options={[{ value: "beside", label: "Beside" }, { value: "below", label: "Below" }]}
-  />
-  {layout === "beside" ? (
-    <Mock>
-      <Mock.Row>
-        <Mock.Box label="Projects" />
-        <Mock.Col size={3}>
-          <Mock.Box label="Conversation" size={5} />
-          <Mock.Box label="Composer" />
-        </Mock.Col>
+<Select
+  label="Layout"
+  value={layout}
+  onChange={setLayout}
+  options={[{ value: "beside", label: "Beside" }, { value: "below", label: "Below" }]}
+/>
+{layout === "beside" ? (
+  <Mock>
+    <Mock.Row>
+      <Mock.Box label="Projects" />
+      <Mock.Col size={3}>
+        <Mock.Box label="Conversation" size={5} />
+        <Mock.Box label="Composer" />
+      </Mock.Col>
+      <Mock.Box label="File preview" size={3} tone="accent" />
+    </Mock.Row>
+  </Mock>
+) : (
+  <Mock>
+    <Mock.Row>
+      <Mock.Box label="Projects" />
+      <Mock.Col size={6}>
+        <Mock.Box label="Conversation" size={3} />
         <Mock.Box label="File preview" size={3} tone="accent" />
-      </Mock.Row>
-    </Mock>
-  ) : (
-    <Mock>
-      <Mock.Row>
-        <Mock.Box label="Projects" />
-        <Mock.Col size={6}>
-          <Mock.Box label="Conversation" size={3} />
-          <Mock.Box label="File preview" size={3} tone="accent" />
-          <Mock.Box label="Composer" />
-        </Mock.Col>
-      </Mock.Row>
-    </Mock>
-  )}
-  <Button onClick={() => eevee.draft(`Put the file preview ${layout} the conversation.`)}>
-    Draft this choice
-  </Button>
-</Card>
+        <Mock.Box label="Composer" />
+      </Mock.Col>
+    </Mock.Row>
+  </Mock>
+)}
+<Button onClick={() => eevee.draft(`Put the file preview ${layout} the conversation.`)}>
+  Draft this choice
+</Button>
 ```

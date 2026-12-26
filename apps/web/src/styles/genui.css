@@ -30,26 +30,36 @@
     font-size: var(--ev-reading-size-sm);
     line-height: calc(var(--ev-reading-size-sm) + 0.5rem);
   }
-  .genui-frame { @apply rounded-2xl border border-line-strong p-4; }
-  .genui[aria-busy] > .genui-frame { min-height: 6rem; }
-  .genui-host { @apply mt-1 flex min-h-6 flex-wrap items-center gap-x-1.5 px-4 text-(length:--genui-text-2xs) leading-4 text-subtle select-none; }
+  /* Sentences follow the reader's prose settings; controls, tables and figures stay in the UI face. */
+  .genui :where(.genui-text, .genui-list, .genui-title, .genui-alert > div) {
+    font-family: var(--ev-font-prose);
+    font-size: var(--ev-reading-size);
+    line-height: calc(var(--ev-reading-size) + 0.625rem);
+  }
+  .genui-table :is(.genui-text, .genui-list) { font: inherit; }
+  .genui :is(.genui-badge, .genui-button) { @apply font-sans; }
+
+  .genui-host { @apply mt-2 flex min-h-6 flex-wrap items-center gap-x-1.5 text-(length:--genui-text-2xs) leading-4 text-subtle select-none; }
   .genui-host > span + span:not(.genui-host-actions)::before { content: "·"; @apply mr-1.5; }
   .genui-host-actions { @apply -mr-2 ml-auto flex; }
   .genui-host .transcript-action { @apply text-(length:--genui-text-2xs); }
   .genui-host .transcript-action > svg { @apply size-3; }
 
   .genui-stack { @apply flex min-w-0 flex-col gap-3; }
+  .genui > .genui-stack { @apply gap-4; }
+  .genui-stack + .genui-working { @apply mt-2; }
+  .genui-card { @apply rounded-2xl border border-line-strong p-4; }
   .genui-stack > * { @apply max-w-full; }
   .genui-stack > :is(.genui-badge, .genui-button, .genui-link, .genui-code) { @apply self-start; }
   .genui-stack > :is(.genui-check, .genui-ticket, .genui-row:has(> .genui-check)) + :is(.genui-check, .genui-ticket, .genui-row:has(> .genui-check)) { margin-top: -0.375rem; }
   .genui-stack > * + .genui-text[data-strong] { @apply mt-1; }
   .genui-stack > .genui-text[data-strong] + * { @apply -mt-1; }
-  .genui-title { @apply font-semibold wrap-anywhere; font-size: var(--ev-reading-size); line-height: calc(var(--ev-reading-size) + 0.5rem); }
+  .genui-title { @apply font-semibold wrap-anywhere; }
   .genui-row { @apply flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2; }
   .genui-row[data-justify="between"] { @apply justify-between; }
   .genui-row[data-justify="end"] { @apply justify-end; }
   .genui-row > :is(.genui-field, .genui-progress) { flex: 1 1 9rem; }
-  .genui-row > :is(.genui-column, .genui-mock, .genui-chart, .genui-timeline) { flex: 1 1 12rem; }
+  .genui-row > :is(.genui-card, .genui-column, .genui-mock, .genui-chart, .genui-timeline) { flex: 1 1 12rem; }
   .genui-row > :is(.genui-check, .genui-ticket) { flex: 1 1 8rem; }
   .genui-row > .genui-mock[data-frame="phone"] { flex-basis: 7rem; }
   .genui-row > .genui-stat { @apply mr-3; }
@@ -69,6 +79,7 @@
   }
   .genui-grid:has(> :is(.genui-field, .genui-progress, .genui-check)) { --least: 9rem; }
   .genui-grid:has(> :is(.genui-column, .genui-mock, .genui-chart, .genui-timeline, .genui-ticket, .genui-tabs, .genui-alert)) { --least: 11rem; }
+  .genui-grid:has(> .genui-card) { --least: 10rem; }
   .genui-grid:has(> .genui-mock, > .genui-column > .genui-mock) { --least: 7rem; }
   .genui-grid > * { @apply min-w-0; }
 
@@ -304,13 +315,11 @@
   @container (max-width: 20rem) { .genui-ticket:not([data-missing]) > small { @apply hidden; } }
   .genui-ticket[data-missing] > span { @apply text-muted; }
 
-  .genui-host > .genui-working { font-size: inherit; }
-  .genui-frame[data-pending] { @apply flex min-h-24 items-center justify-center; }
   .genui-gap { @apply inline-flex w-fit max-w-full items-center text-(length:--genui-text-xs)/[1.4] text-subtle; }
   .genui-gap::before { @apply mr-1.5 h-px w-3 shrink-0; content: ""; background: var(--ev-faint); }
   .genui-host > span > .transcript-action { @apply ml-1 text-muted; }
   .genui-failed { @apply mt-4 -mb-2 flex flex-wrap items-center gap-x-2 text-xs text-muted; }
-  .genui-problem { @apply mt-1 px-4 text-(length:--genui-text-xs)/[1.4]; color: var(--ev-danger); }
+  .genui-problem { @apply mt-1 text-(length:--genui-text-xs)/[1.4]; color: var(--ev-danger); }
 
   @media (pointer: coarse) {
     .genui :is(.genui-number, .select-trigger-compact, .genui-input) { @apply h-10; }

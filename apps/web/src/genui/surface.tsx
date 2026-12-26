@@ -35,6 +35,7 @@ import type { SurfaceProps } from "./block.tsx";
 import { type BlockState, createBlockState } from "./block-state.ts";
 import { setBlockText } from "./block-text.ts";
 import { visibleText } from "./fill-draft.ts";
+import { Body } from "./layout.tsx";
 import { blockId, savedStates } from "./saved-state.ts";
 import {
   readsChanged,
@@ -273,6 +274,7 @@ export function Surface({
       (env.tickets.get(ticket)?.updatedAt ?? 0) > (message?.at ?? Number.POSITIVE_INFINITY),
   );
   const values = changed && message.quote && tree ? controlValues(tree) : [];
+  const building = streaming && (empty || !closed);
 
   function onKeyDown(event: KeyboardEvent) {
     const { key, target } = event;
@@ -288,9 +290,12 @@ export function Surface({
       aria-busy={streaming || undefined}
       onKeyDown={onKeyDown}
     >
-      <div className="genui-frame" data-pending={empty || undefined}>
-        {empty ? <Working /> : <div className="genui-stack">{content}</div>}
-      </div>
+      {!empty && (
+        <div className="genui-stack">
+          <Body>{content}</Body>
+        </div>
+      )}
+      {building && <Working />}
       {problem && (
         <p className="genui-problem" role="alert">
           {t(problem.text)}
@@ -305,39 +310,40 @@ export function Surface({
           )}
         </p>
       )}
-      <footer className="genui-host">
-        {streaming && !empty ? <Working /> : <span>{t("Made by the Router")}</span>}
-        {tickets.length > 0 && (
-          <span>{t(updated ? "Live · changed since this reply" : "Live")}</span>
-        )}
-        {gaps > 0 && (
-          <span>
-            {t("{count} parts can’t be shown", { count: gaps })}
-            <button
-              type="button"
-              className="transcript-action"
-              aria-expanded={sourceShown}
-              onClick={() => setSourceShown(!sourceShown)}
-            >
-              {t(sourceShown ? "Hide source" : "Show source")}
-            </button>
-          </span>
-        )}
-        {changed && (
-          <span className="genui-host-actions">
-            {reset}
-            {values.length > 0 && (
+      {(tickets.length > 0 || gaps > 0 || changed) && (
+        <footer className="genui-host">
+          {tickets.length > 0 && (
+            <span>{t(updated ? "Live · changed since this reply" : "Live")}</span>
+          )}
+          {gaps > 0 && (
+            <span>
+              {t("{count} parts can’t be shown", { count: gaps })}
               <button
                 type="button"
                 className="transcript-action"
-                onClick={() => message.quote?.(values.slice(0, QUOTED_VALUES).join("\n"))}
+                aria-expanded={sourceShown}
+                onClick={() => setSourceShown(!sourceShown)}
               >
-                <Quote /> {t("Quote current values")}
+                {t(sourceShown ? "Hide source" : "Show source")}
               </button>
-            )}
-          </span>
-        )}
-      </footer>
+            </span>
+          )}
+          {changed && (
+            <span className="genui-host-actions">
+              {reset}
+              {values.length > 0 && (
+                <button
+                  type="button"
+                  className="transcript-action"
+                  onClick={() => message.quote?.(values.slice(0, QUOTED_VALUES).join("\n"))}
+                >
+                  <Quote /> {t("Quote current values")}
+                </button>
+              )}
+            </span>
+          )}
+        </footer>
+      )}
       {gaps > 0 && sourceShown && source}
     </section>
   );

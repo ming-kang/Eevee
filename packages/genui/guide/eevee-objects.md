@@ -44,15 +44,13 @@ Don't copy a status into a constant: the block stays in the conversation and the
 const ticket = useTicket("t-1")
 const remaining = ticket.todoProgress.total - ticket.todoProgress.completed
 
-<Card title="Release checklist">
-  <Ticket href="eevee:t-1" />
-  {ticket.todoProgress.total > 0 && (
-    <Progress label="Checklist" value={ticket.todoProgress.completed} max={ticket.todoProgress.total} />
-  )}
-  {ticket.status === "open" && remaining > 0 && (
-    <Text>{remaining} checks still open</Text>
-  )}
-  {ticket.lastReply && <Text muted>{ticket.lastReply}</Text>}
-  <Link href="eevee:w-42/m-318">Worker result message</Link>
-</Card>
+<Ticket href="eevee:t-1" />
+{ticket.todoProgress.total > 0 && (
+  <Progress label="Checklist" value={ticket.todoProgress.completed} max={ticket.todoProgress.total} />
+)}
+{ticket.status === "open" && remaining > 0 && (
+  <Text>{remaining} checks still open</Text>
+)}
+{ticket.lastReply && <Text muted>{ticket.lastReply}</Text>}
+<Link href="eevee:w-42/m-318">Worker result message</Link>
 ```

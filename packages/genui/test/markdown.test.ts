@@ -7,6 +7,7 @@ import {
   createStateStore,
   genuiMarkdown,
   render,
+  viewMarkdown,
 } from "../src/index.ts";
 
 const text = (source: string) => genuiMarkdown(source, "en");
@@ -64,4 +65,28 @@ const ROWS = [{ id: "a", name: "Alpha" }, { id: "b", name: "Beta" }, { id: "c", 
   const host = { useTicket: () => undefined, draft() {}, open() {}, copy() {} };
   const { tree } = render(program, { state: createStateStore(), host, catalog: CATALOG });
   assert.deepEqual(controlValues(tree), ["Days: 30%", "Module: Beta, `x.ts`", "☑ Tests"]);
+});
+
+test("elements without a container share state and read in order, before and after a change", () => {
+  const program = compile(`const [n, setN] = useState(5)
+<Slider label="Retries" min={1} max={8} value={n} onChange={setN} />
+<Text>{2 ** n - 1} seconds in total.</Text>
+<Card title="Longest wait"><Stat label="Last retry" value={2 ** (n - 1)} unit="s" /></Card>
+{n > 4 && "More than half of it is the last wait."}`);
+  const state = createStateStore();
+  const host = { useTicket: () => undefined, draft() {}, open() {}, copy() {} };
+  const draw = () => render(program, { state, host, catalog: CATALOG }).tree;
+
+  const before = draw();
+  assert.equal(
+    viewMarkdown(before),
+    "Retries: 5\n\n31 seconds in total.\n\n**Longest wait**\n\nLast retry: 16 s\n\nMore than half of it is the last wait.",
+  );
+  const slider = typeof before === "string" ? undefined : before.children[0];
+  assert.ok(typeof slider === "object");
+  (slider.props.onChange as (next: number) => void)(4);
+  assert.equal(
+    viewMarkdown(draw()),
+    "Retries: 4\n\n15 seconds in total.\n\n**Longest wait**\n\nLast retry: 8 s",
+  );
 });
