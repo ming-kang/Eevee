@@ -1,4 +1,3 @@
-import { workspaceBaseName } from "@eevee/protocol";
 import { ImageOff } from "lucide-react";
 import {
   type CSSProperties,
@@ -10,17 +9,17 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { parseEeveeRef, splitDisplayPath } from "../eevee-links.ts";
+import {
+  type ImagePlace,
+  imageLocation,
+  parseEeveeRef,
+  samePlace,
+  splitDisplayPath,
+} from "../eevee-links.ts";
 import { useI18n } from "../i18n.tsx";
 import { type RichMarkdownEnv, useRichMarkdown } from "../rich-markdown.tsx";
 import type { SurfaceProps } from "./block.tsx";
-import {
-  createImageSources,
-  type ImagePlace,
-  type ImageSource,
-  type ImageSources,
-  samePlace,
-} from "./image-sources.ts";
+import { createImageSources, type ImageSource, type ImageSources } from "./image-sources.ts";
 import { Body } from "./layout.tsx";
 import type { GenuiProps } from "./props.ts";
 
@@ -74,7 +73,6 @@ function useSource(link: string | undefined) {
   return { frame, source, sources };
 }
 
-/** Names the file inside its workspace; never where that workspace is on the disk. */
 function placeOf(link: string | undefined, source: ImageSource, env: RichMarkdownEnv | undefined) {
   const ref = source?.ref ?? (link === undefined ? undefined : parseEeveeRef(link));
   if (ref?.kind !== "file") return { name: "", dir: "" };
@@ -82,8 +80,7 @@ function placeOf(link: string | undefined, source: ImageSource, env: RichMarkdow
     const hint = ref.workspace === undefined ? "" : `?workspace=${ref.workspace}`;
     return splitDisplayPath(ref.path + hint);
   }
-  const root = env && env.workspaces.length > 1 ? source.ref.workspace : undefined;
-  return splitDisplayPath(root ? `${workspaceBaseName(root)}/${ref.path}` : ref.path);
+  return splitDisplayPath(imageLocation(source.ref, env?.workspaces ?? []));
 }
 
 /** Drawings may have a shape but no size, and would collapse unless they are given one. */

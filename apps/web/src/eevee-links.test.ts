@@ -5,6 +5,8 @@ import {
   directWorkspaceImage,
   eeveeFileToQuoteAnchor,
   formatFileLineBadge,
+  type ImagePlace,
+  imageLocation,
   parseEeveeRef,
   resolveBoardRef,
   resolveRouterFocus,
@@ -15,6 +17,13 @@ import { renderMarkdown } from "./render-markdown.ts";
 import { segmentMarkdown } from "./segment-markdown.ts";
 import { projectA, projectB } from "./test-projects.ts";
 import { questionIdFromKey } from "./transcript-position.ts";
+
+const rawFile = (url: string | undefined) => {
+  assert.ok(url);
+  const { pathname, searchParams } = new URL(url, "http://localhost");
+  assert.equal(pathname, `/api/projects/${projectA}/files/raw`);
+  return [searchParams.get("workspace"), searchParams.get("relPath")];
+};
 
 test("Router message links render as conversation jumps, not Ticket cards or file links", () => {
   const source = "[Original request](eevee:m-27)";
@@ -178,10 +187,9 @@ test("resolves workspace hints and fast image URLs across POSIX and Windows root
 
   const byIndex = parseEeveeRef("eevee:file/figs/ber.png?workspace=0");
   assert.ok(byIndex?.kind === "file");
-  assert.deepEqual(directWorkspaceImage(projectA, workspaces, byIndex), {
-    url: `/api/projects/${projectA}/files/raw?workspace=0&relPath=figs%2Fber.png`,
-    ref: { ...byIndex, workspace: workspaces[0] },
-  });
+  const image = directWorkspaceImage(projectA, workspaces, byIndex);
+  assert.deepEqual(rawFile(image?.url), ["0", "figs/ber.png"]);
+  assert.deepEqual(image?.ref, { ...byIndex, workspace: workspaces[0] });
 
   const prefixed = parseEeveeRef("eevee:file/docs/figs/ber.png");
   assert.ok(prefixed?.kind === "file");
@@ -219,14 +227,11 @@ test("standalone and prose images share the Engine selection and pin the preview
       end: 7,
       diff: true,
     });
-    assert.equal(
-      resolved.url,
-      `/api/projects/${projectA}/files/raw?workspace=${file.workspace}&relPath=${encodeURIComponent(file.path)}`,
-    );
+    assert.deepEqual(rawFile(resolved.url), [String(file.workspace), file.path]);
     assert.ok(
       renderMarkdown(`see ${image}`, "en", (url) =>
         url === href ? resolved.url : undefined,
-      ).includes(`src="${resolved.url.replace("&", "&amp;")}"`),
+      ).includes(`src="${resolved.url.replaceAll("&", "&amp;")}"`),
     );
   }
   assert.equal(
@@ -235,14 +240,14 @@ test("standalone and prose images share the Engine selection and pin the preview
     }),
     undefined,
   );
-  assert.equal(
-    directWorkspaceImage(projectA, workspaces, { ...ref, workspace: "docs" })?.url,
-    `/api/projects/${projectA}/files/raw?workspace=1&relPath=docs%2Ffig.png`,
+  assert.deepEqual(
+    rawFile(directWorkspaceImage(projectA, workspaces, { ...ref, workspace: "docs" })?.url),
+    ["1", "docs/fig.png"],
   );
-  assert.equal(
-    directWorkspaceImage(projectA, ["/work/research"], ref)?.url,
-    `/api/projects/${projectA}/files/raw?workspace=0&relPath=docs%2Ffig.png`,
-  );
+  assert.deepEqual(rawFile(directWorkspaceImage(projectA, ["/work/research"], ref)?.url), [
+    "0",
+    "docs/fig.png",
+  ]);
 });
 
 test("settled Router references keep their printed hint until the Engine resolves the entry", async () => {
@@ -260,86 +265,74 @@ test("settled Router references keep their printed hint until the Engine resolve
     assert.deepEqual(query, { path: "fig.png", workspace: "0", routerEntryId: 12 });
     return { file: { path: "fig.png", workspace: 1 } };
   });
-  assert.deepEqual(image, {
-    url: `/api/projects/${projectA}/files/raw?workspace=1&relPath=fig.png`,
-    ref: { kind: "file", path: "fig.png", workspace: roots[1], start: 7 },
-  });
+  assert.deepEqual(rawFile(image?.url), ["1", "fig.png"]);
+  assert.deepEqual(image?.ref, { kind: "file", path: "fig.png", workspace: roots[1], start: 7 });
 });
 
-test("retainWorkspaceImages prevents loading flicker across streaming settle and workspace updates without leaking across entries or projects", () => {
+test("an image has another address when another folder takes its place in the list", async () => {
+  const ref = { kind: "file", path: "fig.png" } as const;
+  const roots = ["/work/app", "/work/docs"];
+  const url = (workspaces: string[]) => directWorkspaceImage(projectA, workspaces, ref)?.url;
+  assert.notEqual(url(roots), url(roots.toReversed()));
+  assert.equal(url(roots), url(["/work/app"]));
+  assert.doesNotMatch(url(roots) ?? "", /app|work\/|work%2F/i);
+  const asked = await resolveWorkspaceImage(
+    projectA,
+    roots,
+    { ...ref, routerEntryId: 7 },
+    async () => ({ file: { workspace: 0, path: "fig.png" } }),
+  );
+  assert.equal(asked?.url, url(roots));
+});
+
+test("an image's place names its folder only when there are several", () => {
+  const ref = { kind: "file", path: "figs/a.png", workspace: "/work/docs" } as const;
+  assert.equal(imageLocation(ref, ["/work/app", "/work/docs"]), "docs/figs/a.png");
+  assert.equal(imageLocation(ref, ["/work/docs"]), "figs/a.png");
+});
+
+test("images stay while the same reply looks up its files again, and go when the folders, project or entry change", () => {
   const fig = "eevee:file/fig.png";
-  const other = "eevee:file/other.png";
-  const missing = "eevee:file/missing.png";
-  const loading = "eevee:file/loading.png";
-  const resolvedFig = {
-    url: `/api/projects/${projectA}/files/raw?workspace=0&relPath=fig.png`,
-    ref: { kind: "file" as const, workspace: "/ws", path: "fig.png" },
-  };
-  const resolvedOther = {
-    url: `/api/projects/${projectA}/files/raw?workspace=0&relPath=other.png`,
-    ref: { kind: "file" as const, workspace: "/ws", path: "other.png" },
-  };
-  const prevSources = new Map([
-    [fig, resolvedFig],
-    [other, resolvedOther],
-    [missing, undefined],
-    [loading, null],
+  const gone = "eevee:file/gone.png";
+  const workspaces = ["/work/app", "/work/docs"];
+  const live = { projectId: projectA, workspaces };
+  const past = { ...live, routerEntryId: 14 };
+  const image = directWorkspaceImage(projectA, workspaces, { kind: "file", path: "fig.png" });
+  assert.ok(image);
+  const sources = new Map([
+    [fig, image],
+    [gone, undefined],
+    ["eevee:file/other.png", image],
   ]);
-
-  const nextPending = new Map<string, typeof resolvedFig | null | undefined>([
+  const pending = new Map([
     [fig, null],
-    [missing, null],
-    [loading, null],
+    [gone, null],
   ]);
-
-  const settled = retainWorkspaceImages(
-    nextPending,
-    { projectId: projectA, routerEntryId: undefined, sources: prevSources },
-    { projectId: projectA, routerEntryId: 14 },
+  const settled = retainWorkspaceImages(pending, past, { place: live, sources });
+  assert.deepEqual(
+    [...settled],
+    [
+      [fig, image],
+      [gone, null],
+    ],
   );
-  assert.equal(settled.get(fig), resolvedFig);
-  assert.equal(settled.has(other), false);
-  assert.equal(settled.get(missing), null);
-  assert.equal(settled.get(loading), null);
+  const kept = (now: ImagePlace, before: ImagePlace) =>
+    retainWorkspaceImages(pending, now, { place: before, sources }).get(fig) === image;
+  assert.ok(kept({ ...past, workspaces: [...workspaces] }, past));
+  assert.ok(!kept({ ...past, routerEntryId: 15 }, past));
+  assert.ok(!kept(live, past));
+  assert.ok(!kept({ ...past, projectId: projectB }, live));
+  for (const before of [live, past])
+    for (const changed of [workspaces.toReversed(), workspaces.slice(0, -1)])
+      assert.ok(!kept({ ...past, workspaces: changed }, before));
 
-  const refreshed = retainWorkspaceImages(
-    new Map([[fig, null]]),
-    { projectId: projectA, routerEntryId: 14, sources: prevSources },
-    { projectId: projectA, routerEntryId: 14 },
-  );
-  assert.equal(refreshed.get(fig), resolvedFig);
-
-  const otherEntry = retainWorkspaceImages(
-    new Map([[fig, null]]),
-    { projectId: projectA, routerEntryId: 14, sources: prevSources },
-    { projectId: projectA, routerEntryId: 15 },
-  );
-  assert.equal(otherEntry.get(fig), null);
-
-  const otherProject = retainWorkspaceImages(
-    new Map([[fig, null]]),
-    { projectId: projectA, routerEntryId: undefined, sources: prevSources },
-    { projectId: projectB, routerEntryId: 14 },
-  );
-  assert.equal(otherProject.get(fig), null);
-
-  const backToStreaming = retainWorkspaceImages(
-    new Map([[fig, null]]),
-    { projectId: projectA, routerEntryId: 14, sources: prevSources },
-    { projectId: projectA, routerEntryId: undefined },
-  );
-  assert.equal(backToStreaming.get(fig), null);
-
-  const freshFig = {
-    url: `/api/projects/${projectA}/files/raw?workspace=1&relPath=fig.png`,
-    ref: { kind: "file" as const, workspace: "/ws2", path: "fig.png" },
-  };
-  const keptFresh = retainWorkspaceImages(
-    new Map([[fig, freshFig]]),
-    { projectId: projectA, routerEntryId: undefined, sources: prevSources },
-    { projectId: projectA, routerEntryId: undefined },
-  );
-  assert.equal(keptFresh.get(fig), freshFig);
+  const fresh = directWorkspaceImage(projectA, workspaces, {
+    kind: "file",
+    path: "fig.png",
+    workspace: "docs",
+  });
+  const next = retainWorkspaceImages(new Map([[fig, fresh]]), live, { place: live, sources });
+  assert.equal(next.get(fig), fresh);
 });
 
 test("Invalid links stay inert and non-file images never resolve as files", () => {

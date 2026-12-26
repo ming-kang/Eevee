@@ -1,4 +1,3 @@
-import type { ProjectId } from "@eevee/protocol";
 import {
   type MouseEvent,
   memo,
@@ -15,11 +14,11 @@ import { AttachmentPreview } from "./attachment-preview.tsx";
 import { drawingsVersion, hasDiagram, requestDrawing, subscribeDrawings } from "./diagrams.ts";
 import {
   directWorkspaceImage,
+  type ImagePlace,
   parseEeveeRef,
   resolveWorkspaceImage,
   retainWorkspaceImages,
   type WorkspaceImage,
-  type WorkspaceImageSnapshot,
   type WorkspaceImageSources,
 } from "./eevee-links.ts";
 import { effectiveAccess, type GenuiAccess, type GenuiMessage } from "./genui/access.ts";
@@ -137,36 +136,10 @@ const MarkdownChunk = memo(function MarkdownChunk({
   return <div className="markdown-chunk" dangerouslySetInnerHTML={html} />;
 });
 
-type StreamingImageSnapshot = WorkspaceImageSnapshot & { readonly source: string };
-const streamingSnapshots = new Map<string, Set<StreamingImageSnapshot>>();
-
-function retainFromStreaming(
-  initial: WorkspaceImageSources,
-  projectId: ProjectId | undefined,
-  routerEntryId: number | undefined,
-  source: string,
-): WorkspaceImageSources {
-  if (!projectId || routerEntryId === undefined) return initial;
-  const snapshots = streamingSnapshots.get(projectId);
-  if (!snapshots) return initial;
-  let sources = initial;
-  for (const snapshot of snapshots) {
-    if (snapshot.source && source.startsWith(snapshot.source)) {
-      sources = retainWorkspaceImages(sources, snapshot, { projectId, routerEntryId });
-    }
-  }
-  return sources;
-}
-
 function useWorkspaceImages(
   source: string,
   env: RichMarkdownEnv | undefined,
-  {
-    inline,
-    genui,
-    routerEntryId,
-    streaming,
-  }: { inline: boolean; genui: boolean; routerEntryId?: number; streaming: boolean },
+  { inline, genui, routerEntryId }: { inline: boolean; genui: boolean; routerEntryId?: number },
 ) {
   const { projectId, workspaces, resolveFile } = env ?? {};
   const { segments, imageKey } = useMemo(() => {
@@ -197,49 +170,32 @@ function useWorkspaceImages(
           pending.set(href, () => resolveWorkspaceImage(projectId, workspaces, ref, resolveFile));
       }
     }
-    return { initial, pending };
+    const place: ImagePlace | undefined = projectId && {
+      projectId,
+      workspaces: workspaces ?? [],
+      routerEntryId,
+    };
+    return { place, initial, pending };
   }, [imageKey, projectId, workspaces, resolveFile, routerEntryId]);
   const [display, setDisplay] = useState<{
     images: typeof images;
-    projectId?: ProjectId;
-    routerEntryId?: number;
     sources: WorkspaceImageSources;
-  }>(() => ({
-    images,
-    projectId,
-    routerEntryId,
-    sources: retainFromStreaming(images.initial, projectId, routerEntryId, source),
-  }));
+  }>({ images, sources: images.initial });
+  const { place } = display.images;
   const currentDisplay =
     display.images === images
       ? display
       : {
           images,
-          projectId,
-          routerEntryId,
-          sources: retainWorkspaceImages(images.initial, display, { projectId, routerEntryId }),
+          sources:
+            images.place && place
+              ? retainWorkspaceImages(images.initial, images.place, {
+                  place,
+                  sources: display.sources,
+                })
+              : images.initial,
         };
   if (display !== currentDisplay) setDisplay(currentDisplay);
-  useLayoutEffect(() => {
-    if (!streaming || !projectId || routerEntryId !== undefined || !currentDisplay.sources.size)
-      return;
-    const snapshot: StreamingImageSnapshot = {
-      projectId,
-      routerEntryId: undefined,
-      source,
-      sources: currentDisplay.sources,
-    };
-    let set = streamingSnapshots.get(projectId);
-    if (!set) {
-      set = new Set();
-      streamingSnapshots.set(projectId, set);
-    }
-    set.add(snapshot);
-    return () => {
-      set.delete(snapshot);
-      if (set.size === 0) streamingSnapshots.delete(projectId);
-    };
-  }, [streaming, projectId, routerEntryId, source, currentDisplay.sources]);
   useEffect(() => {
     let active = true;
     for (const [href, load] of images.pending) {
@@ -336,7 +292,6 @@ export const Markdown = memo(function Markdown({
     inline: !resolveImage,
     genui: access !== "none",
     routerEntryId,
-    streaming,
   });
   const projectId = rich?.projectId;
   const workspaces = rich?.workspaces;

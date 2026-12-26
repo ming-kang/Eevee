@@ -119,37 +119,51 @@ export type WorkspaceImage = { readonly url: string; readonly ref: EeveeFileRef 
 
 export type WorkspaceImageSources = ReadonlyMap<string, WorkspaceImage | null | undefined>;
 
-export type WorkspaceImageSnapshot = {
-  readonly projectId?: ProjectId;
+export type ImagePlace = {
+  readonly projectId: ProjectId;
+  readonly workspaces: readonly string[];
+  /** Set once the reply is part of the history; its links then keep the files they were written for. */
   readonly routerEntryId?: number;
-  readonly sources: WorkspaceImageSources;
 };
 
+const sameFolders = (a: ImagePlace, b: ImagePlace) =>
+  a.projectId === b.projectId &&
+  a.workspaces.length === b.workspaces.length &&
+  a.workspaces.every((root, index) => root === b.workspaces[index]);
+
+export const samePlace = (a: ImagePlace, b: ImagePlace) =>
+  a.routerEntryId === b.routerEntryId && sameFolders(a, b);
+
+/** Whether a reply that was being written is now part of the history, with nothing else changed. */
+export const settles = (now: ImagePlace, before: ImagePlace) =>
+  before.routerEntryId === undefined && now.routerEntryId !== undefined && sameFolders(now, before);
+
 export function retainWorkspaceImages(
-  nextInitial: WorkspaceImageSources,
-  previous: WorkspaceImageSnapshot | undefined,
-  current: { readonly projectId?: ProjectId; readonly routerEntryId?: number },
+  next: WorkspaceImageSources,
+  place: ImagePlace,
+  previous: { readonly place: ImagePlace; readonly sources: WorkspaceImageSources },
 ): WorkspaceImageSources {
-  if (
-    !previous ||
-    !current.projectId ||
-    previous.projectId !== current.projectId ||
-    (previous.routerEntryId !== undefined && previous.routerEntryId !== current.routerEntryId)
-  ) {
-    return nextInitial;
-  }
-  let merged: Map<string, WorkspaceImage | null | undefined> | undefined;
-  for (const [href, value] of nextInitial) {
-    if (value !== null) continue;
-    const retained = previous.sources.get(href);
-    if (!retained) continue;
-    merged ??= new Map(nextInitial);
-    merged.set(href, retained);
-  }
-  return merged ?? nextInitial;
+  if (!samePlace(place, previous.place) && !settles(place, previous.place)) return next;
+  return new Map(
+    Array.from(next, ([href, image]) => [
+      href,
+      image === null ? (previous.sources.get(href) ?? null) : image,
+    ]),
+  );
 }
 
 type ImageFile = Pick<WorkspaceFile, "workspace" | "path">;
+
+const rootNumbers = new Map<string, number>();
+/**
+ * The Engine numbers workspaces by their place in a list that can change, and browsers reuse an image
+ * with the same address. So the address also tells the folder apart, without naming it.
+ */
+function rootNumber(root: string) {
+  const number = rootNumbers.get(root) ?? rootNumbers.size + 1;
+  rootNumbers.set(root, number);
+  return number;
+}
 
 function workspaceImage(
   projectId: ProjectId,
@@ -160,7 +174,10 @@ function workspaceImage(
   const workspace = workspaces[file.workspace];
   if (!workspace) return undefined;
   const { routerEntryId: _, ...source } = ref;
-  return { url: workspaceUrl(projectId, file), ref: { ...source, workspace, path: file.path } };
+  return {
+    url: `${workspaceUrl(projectId, file)}&root=${rootNumber(workspace)}`,
+    ref: { ...source, workspace, path: file.path },
+  };
 }
 
 export function directWorkspaceImage(
@@ -203,6 +220,16 @@ export async function resolveWorkspaceImage(
   } catch {
     return undefined;
   }
+}
+
+/** Names the file inside its workspace; never where that workspace is on the disk. */
+export function imageLocation(
+  { workspace, path }: EeveeFileRef,
+  workspaces: readonly string[],
+): string {
+  return workspace !== undefined && workspaces.length > 1
+    ? `${workspaceBaseName(workspace)}/${path}`
+    : path;
 }
 
 export function formatFileRefLocation(ref: EeveeFileRef): string {

@@ -19,6 +19,7 @@ import {
   externalHost,
   formatFileLineBadge,
   formatFileRefLocation,
+  imageLocation,
   type RichCardItem,
   type RichImageItem,
   splitDisplayPath,
@@ -236,6 +237,7 @@ const WorkspaceImageCard = memo(function WorkspaceImageCard({
   const [failed, setFailed] = useState(false);
   const { name } = splitDisplayPath(item.ref.path);
   const caption = item.alt || name;
+  const path = image ? imageLocation(image.ref, env.workspaces) : item.ref.path;
 
   if (image === null)
     return (
@@ -251,7 +253,7 @@ const WorkspaceImageCard = memo(function WorkspaceImageCard({
           <div className="eevee-image-missing-text">
             <span>{caption}</span>
             <small>
-              {t("Image unavailable")} · {item.ref.path}
+              {t("Image unavailable")} · {path}
             </small>
           </div>
         </div>
@@ -271,7 +273,7 @@ const WorkspaceImageCard = memo(function WorkspaceImageCard({
       </button>
       <figcaption className="eevee-image-caption">
         {item.alt && <span className="eevee-image-alt">{item.alt}</span>}
-        <span className="eevee-image-path">{item.ref.path}</span>
+        <span className="eevee-image-path">{path}</span>
       </figcaption>
     </figure>
   );

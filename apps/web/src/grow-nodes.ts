@@ -2,6 +2,13 @@ function sameKind(left: Node, right: Node) {
   return left.nodeType === right.nodeType && left.nodeName === right.nodeName;
 }
 
+/** An image that is given another file keeps showing the old one until the new one has loaded. */
+function isAnotherFile(before: Node, after: Node) {
+  if (!(before instanceof HTMLImageElement && after instanceof HTMLImageElement)) return false;
+  const src = after.getAttribute("src");
+  return before.getAttribute("src") !== src && !src?.startsWith("data:");
+}
+
 function growText(shown: CharacterData, before: string, after: string) {
   if (before === after) return;
   if (after.startsWith(before) && shown.data === before)
@@ -29,7 +36,8 @@ export function growNodes(shown: Element, before: ParentNode, after: ParentNode)
     const old = previous[index];
     const live = current[index];
     if (!old || !live) shown.append(fresh(node));
-    else if (!sameKind(old, node) || !sameKind(live, node)) live.replaceWith(fresh(node));
+    else if (!sameKind(old, node) || !sameKind(live, node) || isAnotherFile(old, node))
+      live.replaceWith(fresh(node));
     else if (node instanceof Element) {
       growAttributes(live as Element, old as Element, node);
       growNodes(live as Element, old as Element, node);
