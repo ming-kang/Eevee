@@ -190,7 +190,7 @@ test("sent history rejects replaces payloads and has no edit-only message endpoi
     const replace = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "Replacement text", replaces: sent.id, requestId: "edit" }),
+      body: JSON.stringify({ text: "REPLACED-PROMPT", replaces: sent.id, requestId: "edit" }),
     });
     assert.equal(replace.status, 400);
     assert.equal(((await replace.json()) as { code: string }).code, "invalid_request");
@@ -204,13 +204,13 @@ test("sent history rejects replaces payloads and has no edit-only message endpoi
     );
     const entries = (await client.listAgentEntries(project.id, { kind: "router" })).entries;
     assert.equal(entries.filter((entry) => entry.kind === "pi.user").length, 1);
-    assert.doesNotMatch(JSON.stringify(entries), /Replacement text/);
+    assert.doesNotMatch(JSON.stringify(entries), /REPLACED-PROMPT/);
     assert.equal(
       (await client.getRouterTree(project.id, { query: "Original prompt" })).rows.length,
       1,
     );
     assert.equal(
-      (await client.getRouterTree(project.id, { query: "Replacement text" })).rows.length,
+      (await client.getRouterTree(project.id, { query: "REPLACED-PROMPT" })).rows.length,
       0,
     );
   }, options);
