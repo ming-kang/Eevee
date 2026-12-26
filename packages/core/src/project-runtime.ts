@@ -11,13 +11,13 @@ import {
   type Registry,
   ROOT_CONVERSATION_ID,
   type Storage,
+  type TaskId,
 } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import {
   abortActiveShellTasks,
   type ContextSnapshot,
   createManagedExecutionEnv,
-  isOwnedBackgroundShellTask,
 } from "@eevee/agent";
 import { readableMarkdown } from "@eevee/genui";
 import type {
@@ -77,6 +77,7 @@ export class ProjectRuntime {
   readonly projectId: ProjectId;
   readonly workerCleanupTask: WorkerCleanupTask;
   readonly historyIndex?: RouterHistoryAccess;
+  readonly failedCompactions = new Set<TaskId>();
   readonly #deps: OpenProjectDeps;
   readonly #living = new AbortController();
   readonly #livingContext: Context;
@@ -174,6 +175,7 @@ export class ProjectRuntime {
         extensions: this.#deps.extensions,
         taskLogPath: this.#taskLogPath,
         ...(this.#deps.tasks === undefined ? {} : { tasks: this.#deps.tasks }),
+        onManualCompactionFailure: (taskId) => this.failedCompactions.add(taskId),
         checkpoint: createCompactionCheckpoint(
           snapshot,
           () => this.#requireHarness(),
@@ -318,9 +320,7 @@ export class ProjectRuntime {
         (task) =>
           task.state.kind === "running" ||
           task.state.kind === "pending" ||
-          isRetryTaskSleep(task.record) ||
-          (isOwnedBackgroundShellTask(task.record, task.record.conversationId, task.record.id) &&
-            task.state.kind !== "blocked"),
+          isRetryTaskSleep(task.record),
       )
     );
   }

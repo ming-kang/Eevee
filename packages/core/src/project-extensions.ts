@@ -81,6 +81,7 @@ type ProjectExtensionsOptions = {
   readonly tasks?: TasksExtensionOptions;
   readonly snapshot: ContextSnapshot;
   readonly checkpoint: CheckpointProvider;
+  readonly onManualCompactionFailure?: CachedCompactionOptions["onManualFailure"];
   readonly getHarness: () => Harness;
   readonly signal: AbortSignal;
   readonly onError?: (error: unknown) => void;
@@ -119,6 +120,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       onUsage,
       retry: options.retry,
       checkpoint: options.checkpoint,
+      onManualFailure: options.onManualCompactionFailure,
       snapshot: options.snapshot,
     }),
     createRouterExtension(

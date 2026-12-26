@@ -120,6 +120,7 @@ function projectOperations(
       const {
         state: { outcome },
       } = await harness.waitForTask(task, context);
+      const failed = runtime.failedCompactions.delete(task);
       if (outcome.status !== "completed") {
         return {
           ok: true,
@@ -129,7 +130,7 @@ function projectOperations(
         };
       }
       if (outcome.result.entryId === undefined && outcome.result.submissionId === undefined) {
-        return { ok: true, compacted: false, reason: "too_short" };
+        return { ok: true, compacted: false, reason: failed ? "failed" : "too_short" };
       }
       return { ok: true, compacted: true };
     };

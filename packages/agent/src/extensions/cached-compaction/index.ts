@@ -26,6 +26,7 @@ import {
   hook,
   type ModelRef,
   ProviderDoc,
+  type TaskId,
 } from "@earendil-works/pi-durable";
 import { AGENT_EXTENSIONS } from "../index.ts";
 import {
@@ -75,6 +76,7 @@ export type CachedCompactionOptions = {
     usage: Usage,
   ) => void | Promise<void>;
   readonly checkpoint?: CheckpointProvider;
+  readonly onManualFailure?: (taskId: TaskId) => void;
 };
 
 type Compaction = Parameters<CompactionHooks["beforeCompact"]>[0];
@@ -151,6 +153,11 @@ function responseOutcome(response: AssistantMessage, blocks: readonly string[]):
 export function createCachedCompactionExtension(options: CachedCompactionOptions = {}): Extension {
   const beforeCompact: CompactionHooks["beforeCompact"] = async (compaction, api, context) => {
     const startedAt = api.now();
+    const decline = () => {
+      if (compaction.reason === "manual" && !context.abortSignal?.aborted)
+        options.onManualFailure?.(api.taskId);
+      return { kind: "decline" } as const;
+    };
     const [agent, provider, prefix, facts] = await Promise.all([
       api.snapshot(AgentDoc, api.conversationId, context),
       api.snapshot(ProviderDoc, api.conversationId, context),
@@ -158,9 +165,9 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
       options.checkpoint?.(compaction, api, context),
     ]);
     const ref = agent?.model;
-    if (!ref) return { kind: "decline" };
+    if (!ref) return decline();
     const model = api.models.getModel(ref.provider, ref.modelId);
-    if (!model) return { kind: "decline" };
+    if (!model) return decline();
     const blocks = facts?.blocks ?? [];
     const carried = blocks.flatMap((block) => blockTag(block) ?? []);
     const { deferred: _deferred, ...forwarded } = options.streamOptions ?? {};
@@ -251,7 +258,7 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
             "older",
           )
         : undefined);
-    if (!result) return { kind: "decline" };
+    if (!result) return decline();
 
     const { text, usage } = result;
     const files = extractFileOps(compaction.entries);
