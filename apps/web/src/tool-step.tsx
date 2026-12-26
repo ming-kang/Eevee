@@ -9,10 +9,10 @@ import { toActionProblem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { MessageImages } from "./message-images.tsx";
 import { PlaceLink } from "./place-link.tsx";
-import { type RichMarkdownEnv, useRichMarkdown } from "./rich-markdown.tsx";
+import { openEeveeRef, type RichMarkdownEnv, useRichMarkdown } from "./rich-markdown.tsx";
 import { formatRunError } from "./run-feedback.ts";
 import { ShellHandoffContext, shellHandoffProblem, shellHandoffTaskId } from "./shell-handoff.ts";
-import { stepTarget } from "./step-target.ts";
+import { stepTarget, targetName } from "./step-target.ts";
 import { showError } from "./toast.ts";
 import { type ToolStep, toolAnchor } from "./transcript.ts";
 import { lastLine, stepChanges, stepContent, stepStatus } from "./work-summary.ts";
@@ -75,25 +75,14 @@ function Diff({ source }: { source: string }) {
 
 function StepLink({ target, env }: { target: EeveeRef; env: RichMarkdownEnv }) {
   const { t } = useI18n();
-  const name =
-    target.kind === "file"
-      ? target.path
-      : target.kind === "worker"
-        ? target.workerId
-        : target.kind === "ticket"
-          ? target.ticketId
-          : "";
-  const label = t("Open {name}", { name });
+  const label = t("Open {name}", { name: targetName(target) });
   return (
     <PlaceLink
       className="tool-open"
       href={addressOf(target, env.projectId, env.workspaces)}
       aria-label={label}
       title={label}
-      open={() => {
-        if (target.kind === "file") env.openFileRef(target);
-        else if (target.kind !== "message") env.openBoardRef(target);
-      }}
+      open={() => openEeveeRef(env, target)}
     >
       <ArrowUpRight />
     </PlaceLink>

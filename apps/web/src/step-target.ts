@@ -16,6 +16,19 @@ function workspaceFile(path: string, workspaces: readonly string[]) {
   return undefined;
 }
 
+export function targetName(target: EeveeRef): string {
+  switch (target.kind) {
+    case "file":
+      return target.path;
+    case "ticket":
+      return target.ticketId;
+    case "worker":
+      return target.workerId;
+    case "message":
+      return target.workerId ? `${target.workerId}/m-${target.entryId}` : `m-${target.entryId}`;
+  }
+}
+
 export function stepTarget(
   { name, args }: Pick<ToolStep, "name" | "args">,
   workspaces: readonly string[],

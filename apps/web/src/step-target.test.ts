@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { stepTarget } from "./step-target.ts";
+import { stepTarget, targetName } from "./step-target.ts";
 
 test("a tool step points at the file, Ticket or Worker it worked on", () => {
   const roots = ["C:\\work\\api", "C:\\work\\web"];
@@ -23,4 +23,17 @@ test("a tool step points at the file, Ticket or Worker it worked on", () => {
   assert.equal(target("read", { path: "eevee:w-7/m-9" })?.kind, "message");
   assert.equal(target("read", { path: "eevee:m-1" })?.kind, "message");
   assert.equal(target("bash", { command: "ls" }), undefined);
+});
+
+test("every step target has a name for its link", () => {
+  const name = (path: string) => {
+    const target = stepTarget({ name: "read", args: { path } }, []);
+    assert.ok(target);
+    return targetName(target);
+  };
+  assert.equal(name("src/a.ts"), "src/a.ts");
+  assert.equal(name("eevee:t-17"), "t-17");
+  assert.equal(name("eevee:w-7"), "w-7");
+  assert.equal(name("eevee:m-1"), "m-1");
+  assert.equal(name("eevee:w-7/m-9"), "w-7/m-9");
 });
