@@ -21,6 +21,7 @@ import {
   routerOpenTicket,
   routerSendTicket,
   waitFor,
+  waitForTicketWorkerCleanup,
   workerOf,
 } from "./project-fixture.ts";
 
@@ -275,7 +276,7 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
     return queueItems.filter((item) => workerConvs.has(item.conversationId)).length >= 2;
   }, "B and D queued");
   assert.deepEqual(started, ["A"]);
-  await assert.rejects(project.tickets.close(id), /Workers remain open/);
+  await assert.rejects(project.tickets.close(id), { code: "ticket_busy" });
   await assert.rejects(project.tickets.closeWorker(other.id, b.workerId), {
     code: "ticket_not_found",
   });
@@ -428,6 +429,7 @@ test("steering and individual Worker closes preserve Ticket-wide questions until
   assert.equal(await check(), "pending");
   await project.tickets.closeWorker(id, a.workerId);
   assert.equal(await check(), "pending");
+  await waitForTicketWorkerCleanup(project, await project.tickets.get(id));
   const closed = await project.tickets.close(id);
   assert.equal(await check(), "withdrawn");
   assert.deepEqual(await project.tickets.close(id), closed);
@@ -465,6 +467,7 @@ for (const scope of ["Ticket", "Ticket after closing its last Worker"]) {
     const pending = start("Original.");
     await waitFor(() => !block, "old dispatch preparing");
     if (first) await routerCloseWorker(project, first.workerId);
+    if (first) await waitForTicketWorkerCleanup(project, await tickets.get(id));
     const stopped = await routerCloseTicket(project, id);
     assert.ok(stopped.closedAt !== undefined);
     await assert.rejects(start("While closed."), { code: "ticket_busy" });
@@ -501,9 +504,6 @@ test("closing all Workers cancels active and queued runs without settling them a
     (await tickets.get(id)).workers.map(({ activity }) => activity),
     ["closed", "closed", "closed"],
   );
-  await project.tickets.close(id);
-  await assert.rejects(dispatch("D"), { code: "ticket_busy" });
-
   release("A");
   release("B");
   await waitFor(async () => {
@@ -513,6 +513,10 @@ test("closing all Workers cancels active and queued runs without settling them a
     ]);
     return la?.run === undefined && lb?.run === undefined;
   }, "closed runs torn down");
+  await waitForTicketWorkerCleanup(project, await tickets.get(id));
+  await project.tickets.close(id);
+  await assert.rejects(dispatch("D"), { code: "ticket_busy" });
+
   await waitFor(() => isProjectQuiet(project), "all closed and quiet");
   assert.equal(started.length, 2);
   assert.deepEqual(

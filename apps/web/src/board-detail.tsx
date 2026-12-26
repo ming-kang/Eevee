@@ -44,8 +44,7 @@ import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { TicketWorkers, WorkerDetail } from "./ticket-workers.tsx";
 import { ConfirmDialog, Dialog, ErrorLine } from "./ui.tsx";
 import { markTicketRead, useTicketReads } from "./use-ticket-reads.ts";
-import { openWorkersOf } from "./worker-close-core.ts";
-import { canContinueTicket, workerDisplayName } from "./worker-targets.ts";
+import { canCloseTicket, canContinueTicket } from "./worker-targets.ts";
 
 type OpenSource = (source: QuoteAnchor, excerpt?: string, deliveredAt?: number) => void;
 
@@ -173,7 +172,6 @@ export function BoardDetail(props: BoardDetailProps) {
     ticket?.workers.filter((worker) => worker.closedAt === undefined && worker.failure).length ?? 0;
   const unreadFinish = isUnseenFinish(shown, reads);
   const singleWorker = tab === "workers" && selection.workerId !== undefined;
-  const openWorkers = ticket ? openWorkersOf(ticket) : [];
 
   function selectTab(next: TicketTab) {
     if (next === tab) return;
@@ -232,31 +230,31 @@ export function BoardDetail(props: BoardDetailProps) {
               text={webLink(ticketAddress(projectId, { ...selection, id: ticket.id }))}
             />
           )}
-          {ticket &&
-            (closed ? (
-              <button
-                type="button"
-                className="button"
-                disabled={action.busy}
-                onClick={() =>
-                  void action.run(async () => {
-                    await api.openTicket(projectId, ticket.id);
-                    retry();
-                  })
-                }
-              >
-                {t("Reopen")}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="button"
-                disabled={action.busy}
-                onClick={() => setConfirmingClose(true)}
-              >
-                {t("Close")}
-              </button>
-            ))}
+          {ticket && closed && (
+            <button
+              type="button"
+              className="button"
+              disabled={action.busy}
+              onClick={() =>
+                void action.run(async () => {
+                  await api.openTicket(projectId, ticket.id);
+                  retry();
+                })
+              }
+            >
+              {t("Reopen")}
+            </button>
+          )}
+          {ticket && canCloseTicket(ticket) && (
+            <button
+              type="button"
+              className="button"
+              disabled={action.busy}
+              onClick={() => setConfirmingClose(true)}
+            >
+              {t("Close")}
+            </button>
+          )}
           {ticket && (
             <ActionMenu
               label={t("Ticket actions")}
@@ -408,23 +406,13 @@ export function BoardDetail(props: BoardDetailProps) {
       {confirmingClose && ticket && (
         <ConfirmDialog
           title={t("Close {name}?", { name })}
-          message={
-            openWorkers.length > 0 ? (
-              <>
-                {t("Close these Workers before closing the Ticket:")}
-                <br />
-                {openWorkers.map((worker) => workerDisplayName(worker)).join(", ")}
-              </>
-            ) : undefined
-          }
-          confirm={openWorkers.length > 0 ? t("Go to Workers") : t("Close")}
+          message={t(
+            "Closing also seals idle Workers. Running or queued work, active background tasks, or unfinished deliveries block closing.",
+          )}
+          confirm={t("Close")}
           onClose={() => setConfirmingClose(false)}
           onConfirm={() => {
             setConfirmingClose(false);
-            if (openWorkers.length > 0) {
-              navigate({ id: ticket.id, tab: "workers" }, false);
-              return;
-            }
             void action.run(async () => {
               await api.closeTicket(projectId, ticket.id);
               retry();

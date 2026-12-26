@@ -4,6 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { formatEeveeRef, parseEeveeRef, WorkerId } from "@eevee/protocol";
+import { WorkerRunDoc } from "../src/docs.ts";
 import { requireTicketInTx, workerForId } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -81,10 +82,14 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
   await project.tickets.delete(b.id);
   await assert.rejects(project.tickets.workerTicket(b.workerId), { code: "ticket_not_found" });
   assert.equal(await workerForId(project.harness, b.workerId, BACKGROUND_CONTEXT), undefined);
+  await assert.rejects(
+    project.agents.entries({ kind: "worker", ticketId: b.id, workerId: b.workerId }, {}, 10),
+    { code: "ticket_not_found" },
+  );
   assert.equal(await project.tickets.workerTicket(a.workerId), a.id);
 });
 
-test("history, watches and Tasks reject a Worker listed under a different Anchor", async (t) => {
+test("results, history, watches and tasks require consistent Worker membership", async (t) => {
   const f = await openTestProject({ responses: fauxResponses(() => reply("Ready.")) });
   t.after(() => f.close());
   const p = f.project;
@@ -92,14 +97,33 @@ test("history, watches and Tasks reject a Worker listed under a different Anchor
   const other = await routerCreateTicket(p, { content: "# Other" });
   await waitFor(() => isProjectQuiet(p), "initial reply");
   await p.harness.commit(async (tx) => {
-    const ticket = await requireTicketInTx(tx, id);
-    ticket.anchorTaskId = (await requireTicketInTx(tx, other.id)).anchorTaskId;
+    const source = await requireTicketInTx(tx, id);
+    const target = await requireTicketInTx(tx, other.id);
+    const member = source.workers.find((w) => w.id === workerId);
+    assert.ok(member);
+    target.workers.push({ ...member });
   }, BACKGROUND_CONTEXT);
   const missing = { code: "ticket_not_found" };
-  const ref = { kind: "worker", ticketId: id, workerId } as const;
-  await assert.rejects(p.agents.entries(ref, {}, 10), missing);
-  await assert.rejects(p.agents.watch(ref), missing);
-  await assert.rejects(p.backgroundTasks.list(ref), missing);
+  const spoofedRef = { kind: "worker", ticketId: other.id, workerId } as const;
+  await assert.rejects(p.tickets.result(other.id, workerId), missing);
+  await assert.rejects(p.agents.entries(spoofedRef, {}, 10), missing);
+  await assert.rejects(p.agents.watch(spoofedRef), missing);
+  await assert.rejects(p.backgroundTasks.list(spoofedRef), missing);
+  await assert.rejects(
+    routerSendTicket(p, other.id, { kind: "send", workerId }, "Cross membership"),
+    missing,
+  );
+  assert.ok(
+    (await p.agents.entries({ kind: "worker", ticketId: id, workerId }, {}, 10)).items.length > 0,
+  );
+
+  await p.harness.commit(async (tx) => {
+    (await tx.doc(WorkerRunDoc, workerConversationId(workerId))).ticketId = other.id;
+  }, BACKGROUND_CONTEXT);
+  await assert.rejects(
+    p.agents.entries({ kind: "worker", ticketId: id, workerId }, {}, 10),
+    missing,
+  );
 });
 
 test("out-of-order completion preserves dispatch order, exact Worker attribution and curated Markdown links", async (t) => {
@@ -159,6 +183,7 @@ test("out-of-order completion preserves dispatch order, exact Worker attribution
 
   await routerCloseWorker(project, first.workerId);
   await routerCloseWorker(project, second.workerId);
+  await waitForTicketWorkerCleanup(project, await project.tickets.get(id));
   const closed = await routerCloseTicket(project, id);
   assert.ok(closed.closedAt !== undefined);
   await assert.rejects(routerEditTicket(project, id, { oldText: curated, newText: "other" }), {

@@ -9,8 +9,8 @@ import {
   type WorkerResult,
 } from "@eevee/protocol";
 import type { StoredWorker } from "./docs.ts";
-import { requireTicketInTx } from "./ticket-store.ts";
-import { requireWorker, workerConversationId } from "./ticket-workers.ts";
+import { requireWorkerInTx } from "./ticket-store.ts";
+import { workerConversationId } from "./ticket-workers.ts";
 
 export function summarizeReplyText(text: string): string | undefined {
   const characters = Array.from(plainText(clipText(text, 4000)));
@@ -36,8 +36,7 @@ export function readWorkerResult(
   context: Context,
 ): Promise<WorkerResult> {
   return host.commit(
-    async (tx) =>
-      workerResultInTx(tx, requireWorker(await requireTicketInTx(tx, ticketId), workerId)),
+    async (tx) => workerResultInTx(tx, (await requireWorkerInTx(tx, workerId, ticketId)).worker),
     context,
   );
 }

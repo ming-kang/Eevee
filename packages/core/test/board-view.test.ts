@@ -14,6 +14,7 @@ import {
   routerSendTicket,
   startTicket,
   waitFor,
+  waitForTicketWorkerCleanup,
   workerOf,
 } from "./project-fixture.ts";
 
@@ -169,6 +170,7 @@ test("the project view shows open Worker activity, latest reply summary and fail
 
   await p.tickets.closeWorker(building.id, building.workerId);
   assert.equal((await workerOf(p, building.id, building.workerId)).activity, "closed");
+  await waitForTicketWorkerCleanup(p, await p.tickets.get(building.id));
   await routerCloseTicket(p, building.id);
   const closedRow = await row(building.id);
   assert.ok(typeof closedRow.closedAt === "number");

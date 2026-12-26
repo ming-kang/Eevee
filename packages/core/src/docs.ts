@@ -68,7 +68,6 @@ export type StoredWorker = {
 
 export type StoredTicket = {
   id: TicketId;
-  anchorTaskId: TaskId;
   content: string;
   closedAt?: number;
   profile?: string;

@@ -1,4 +1,4 @@
-import type { CloseWorkerResponse, Ticket, WorkerActiveTask } from "@eevee/protocol";
+import type { CloseWorkerResponse, WorkerActiveTask } from "@eevee/protocol";
 
 export type CloseDialogState =
   | { readonly step: "idle" }
@@ -23,8 +23,4 @@ export async function closeWorkerAttempt(
 ): Promise<{ closed: boolean; dialog: CloseDialogState }> {
   const result = await close(stopTasks ? { stopTasks: true } : undefined);
   return { closed: result.closed, dialog: closeDialogAfterResult(result) };
-}
-
-export function openWorkersOf(ticket: Pick<Ticket, "workers">) {
-  return ticket.workers.filter((worker) => worker.closedAt === undefined);
 }

@@ -41,7 +41,8 @@ test("workers and tickets close from open state and stay closed irreversibly", (
   assert.equal(canCloseWorker(closed), false);
 
   assert.equal(canCloseTicket(ticket([closed])), true);
-  assert.equal(canCloseTicket(ticket([openIdle, closed])), false);
+  assert.equal(canCloseTicket(ticket([openIdle, closed])), true);
+  assert.equal(canCloseTicket(ticket([openIdle, openRunning])), true);
   assert.equal(canCloseTicket(ticket([closed], 60)), false);
 });
 

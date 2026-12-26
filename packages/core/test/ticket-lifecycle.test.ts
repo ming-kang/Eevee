@@ -16,6 +16,7 @@ import {
   routerSendTicket,
   startTicket,
   waitFor,
+  waitForTicketWorkerCleanup,
   workerOf,
 } from "./project-fixture.ts";
 
@@ -74,6 +75,7 @@ test("Worker replies, failures and individual closes never close their Ticket; c
   assert.equal((await workerOf(p, id, workerId)).activity, "closed");
 
   await p.tickets.closeWorker(id, failed.workerId);
+  await waitForTicketWorkerCleanup(p, await p.tickets.get(id));
   ticket = await p.tickets.close(id);
   assert.ok(ticket.closedAt !== undefined);
   const closedAt = ticket.closedAt;

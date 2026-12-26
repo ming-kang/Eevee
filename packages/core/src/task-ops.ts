@@ -1,20 +1,19 @@
 import type { Context } from "@earendil-works/chord/context";
 import {
   type ConversationId,
-  type Cursor,
   type DocumentReader,
   type Harness,
   ROOT_CONVERSATION_ID,
   type Session,
 } from "@earendil-works/pi-durable";
 import {
-  BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
   backgroundTaskRecordFromTask,
+  backgroundTasksByConversationInTx,
   durableTaskIdOf,
   getConversationTask,
   handoffConversationTask,
-  isOwnedBackgroundShellTask,
+  isOwnedShellTask,
   isTaskActiveStatus,
   isTaskTerminalStatus,
   killConversationTask,
@@ -27,18 +26,20 @@ import {
   TaskLogUnavailableError,
   type TaskStream,
 } from "@eevee/agent";
-import type {
-  AgentRef,
-  BackgroundTaskId,
-  ListProjectTasksQuery,
-  ListTasksQuery,
-  ProjectTaskItem,
-  TaskCancelReason,
+import {
+  type AgentRef,
+  type BackgroundTaskId,
+  type ListProjectTasksQuery,
+  type ListTasksQuery,
+  type ProjectTaskItem,
+  type TaskCancelReason,
+  WorkerId,
 } from "@eevee/protocol";
-import { resolveAgentId, resolveWorkerIdInTx } from "./agents.ts";
+import { resolveAgentId } from "./agents.ts";
+import { TicketIndexDoc, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { listStoredTickets, readTicketsById } from "./ticket-store.ts";
-import { workerConversationId } from "./ticket-workers.ts";
+import { requireTicketInTx } from "./ticket-store.ts";
+import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 
 type ResolvedTask = {
   readonly label: string;
@@ -101,7 +102,12 @@ export async function listTasks(
   context: Context,
 ): Promise<readonly BackgroundTaskRecord[]> {
   const conversationId = await resolveAgentId(reader, owner, context);
-  const tasks = await listConversationTasks(reader, conversationId, context);
+  const tasks = await listConversationTasks(
+    reader,
+    conversationId,
+    context,
+    options?.status === "active",
+  );
   return filterAndLimitTasks(tasks, options);
 }
 
@@ -111,50 +117,37 @@ export async function listProjectTasks(
   context: Context,
 ): Promise<readonly ProjectTaskItem[]> {
   const ticketId = options?.ticketId;
-  const tickets = ticketId
-    ? await readTicketsById(reader, [ticketId], context)
-    : await listStoredTickets(reader, context);
-  const agents = new Map<ConversationId, AgentRef>();
-  if (!ticketId) agents.set(ROOT_CONVERSATION_ID, { kind: "router" });
-  for (const ticket of tickets)
-    for (const worker of ticket.workers)
-      agents.set(workerConversationId(worker.id), {
-        kind: "worker",
-        ticketId: ticket.id,
-        workerId: worker.id,
-      });
-
   return reader.commit(async (tx) => {
+    const { openIds, closedIds } = await tx.doc(TicketIndexDoc);
+    const indexed = new Set([...openIds, ...closedIds]);
+    if (ticketId && !indexed.has(ticketId)) return [];
+    const scope = ticketId ? await requireTicketInTx(tx, ticketId) : undefined;
+    const members = scope && new Set(scope.workers.map(({ id }) => workerConversationId(id)));
+    const byConversation = await backgroundTasksByConversationInTx(
+      tx,
+      options?.status === "active",
+    );
     const tasks: ProjectTaskItem[] = [];
-    const checked = new Set<ConversationId>();
-    let cursor: Cursor | undefined;
-    do {
-      const page = await tx.scanTasks(
-        { kind: BACKGROUND_SHELL_TASK_NAME, order: "ascending" },
-        256,
-        cursor,
-      );
-      for (const task of page.items) {
-        const id = task.conversationId;
-        const owner = agents.get(id);
-        if (!owner || !isOwnedBackgroundShellTask(task, id, task.id)) continue;
-        if (
-          options?.status === "active" &&
-          (task.state.status === "terminal" || task.state.status === "completing")
-        )
-          continue;
-        if (owner.kind === "worker" && !checked.has(id)) {
-          await resolveWorkerIdInTx(tx, owner);
-          checked.add(id);
-        }
-        tasks.push({
-          ...backgroundTaskRecordFromTask(task),
-          ...(owner.kind === "worker" && { ticketId: owner.ticketId, workerId: owner.workerId }),
-        });
+    for (const [id, records] of byConversation) {
+      if (members && !members.has(id)) continue;
+      if (id === ROOT_CONVERSATION_ID) {
+        if (!scope) tasks.push(...records);
+        continue;
       }
-      cursor = page.next;
-    } while (cursor !== undefined);
-    tasks.sort((a, b) => a.startedAt - b.startedAt);
+      const owner = (await tx.doc(WorkerRunDoc, id)).ticketId;
+      if (ticketId && owner !== ticketId)
+        throw new ProjectError(
+          "ticket_not_found",
+          `Unknown Worker ${WorkerId.from(id)} on Ticket ${ticketId}.`,
+        );
+      if (!owner || !indexed.has(owner)) continue;
+      const ticket = scope ?? (await requireTicketInTx(tx, owner));
+      const worker = requireWorker(ticket, WorkerId.from(id));
+      for (const record of records) tasks.push({ ...record, ticketId: owner, workerId: worker.id });
+    }
+    tasks.sort(
+      (a, b) => a.startedAt - b.startedAt || durableTaskIdOf(a.id) - durableTaskIdOf(b.id),
+    );
     return filterAndLimitTasks(tasks, options);
   }, context);
 }
@@ -242,10 +235,7 @@ export async function handoffTask(
   const durableId = durableTaskIdOf(taskId);
   const task = await harness.getTask(durableId, context);
   if (
-    task?.id === durableId &&
-    task.conversationId === conversationId &&
-    task.kind === BACKGROUND_SHELL_TASK_NAME &&
-    task.background &&
+    isOwnedShellTask(task, conversationId, durableId) &&
     (task.state.outcome || task.abortRequested)
   ) {
     const { status } = backgroundTaskRecordFromTask(task);
@@ -263,8 +253,7 @@ export async function killConversationTasks(
   reason: TaskCancelReason,
   context: Context,
 ): Promise<number> {
-  const tasks = await listConversationTasks(harness, conversationId, context);
-  const active = tasks.filter((task) => isTaskActiveStatus(task.status));
+  const active = await listConversationTasks(harness, conversationId, context, true);
   await Promise.all(
     active.map((task) => killConversationTask(harness, conversationId, task.id, reason, context)),
   );

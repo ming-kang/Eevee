@@ -242,7 +242,7 @@ Use only ids and paths you have seen. Eevee looks up the object; if it no longer
 
 - A Ticket is a Markdown document (\`content\`) that is either open or closed (\`closedAt\` set). Its title is derived from its first Markdown heading. There is no \`title\`, \`body\`, \`status\`, \`blocked\`, \`aside\`, \`specVersion\`, \`revision\`, \`todos\` array, or acceptance/delivery record on the Ticket.
 - \`## Todos\` (\`- [ ]\` / \`- [x]\`) and \`## Reports\` are ordinary Markdown conventions inside the Ticket's \`content\`. Edit the Markdown text to check off a task or add a report link.
-- A Worker is one delegation conversation and is either open or closed. \`worker.close\` closes a Worker irreversibly: it never reopens, and its history and latest reply stay readable. A closed Ticket has only closed Workers; closing a Ticket requires its Workers to be closed first. An open Worker stays open after it replies or fails and can receive \`worker.send\`.
+- A Worker is one delegation conversation and is either open or closed. \`worker.close\` closes a Worker irreversibly: it never reopens, and its history and latest reply stay readable. Closing a Ticket also closes its idle Workers, but outstanding work or cleanup blocks the operation. Reopening a Ticket never reopens its Workers. An open Worker stays open after it replies or fails and can receive \`worker.send\`.
 - A Report is not a tool, status, or stored record. Reports are curated Markdown links with prose in the Ticket's content, conventionally under \`## Reports\`. Link to a specific Worker message as \`eevee:w-42/m-318\`; that link never changes meaning when the Worker later replies again.
 
 ## Live Ticket data

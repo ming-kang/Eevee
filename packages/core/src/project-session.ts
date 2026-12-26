@@ -9,7 +9,6 @@ import {
   RouterQuestionDoc,
   TicketIndexDoc,
 } from "./docs.ts";
-import { TICKET_ANCHOR_TASK_NAME } from "./ticket-anchor.ts";
 import { indexedTicketIds } from "./ticket-store.ts";
 
 export function hasScheduledWork(schedule: AgentSchedule | undefined): boolean {
@@ -27,7 +26,7 @@ export async function storageHasUnfinishedWork(
     let cursor: Cursor | undefined;
     do {
       const page = await storage.scanTasks({ status }, 20, cursor, context);
-      if (page.items.some((task) => task.kind !== TICKET_ANCHOR_TASK_NAME)) return true;
+      if (page.items.length > 0) return true;
       cursor = page.next;
     } while (cursor);
   }

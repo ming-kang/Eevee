@@ -1,4 +1,5 @@
-import { ROOT_CONVERSATION_ID, type Tx } from "@earendil-works/pi-durable";
+import { InboxDoc, LiveDoc, ROOT_CONVERSATION_ID, type Tx } from "@earendil-works/pi-durable";
+import { pendingTasksInTx } from "@eevee/agent";
 import { isClosedTicket } from "@eevee/protocol";
 import { AgentScheduleDoc, type StoredTicket, type StoredWorker, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -14,13 +15,32 @@ export async function openTicketInTx(tx: Tx, ticket: StoredTicket): Promise<bool
 }
 
 export async function closeTicketInTx(tx: Tx, ticket: StoredTicket, at: number): Promise<boolean> {
-  const open = ticket.workers.filter((worker) => worker.closedAt === undefined);
-  if (open.length)
+  if (isClosedTicket(ticket)) return false;
+  const schedule = await tx.doc(AgentScheduleDoc);
+  const blocked: string[] = [];
+  for (const worker of ticket.workers) {
+    const conversationId = workerConversationId(worker.id);
+    const live = await tx.doc(LiveDoc, conversationId);
+    const state = await tx.doc(WorkerRunDoc, conversationId);
+    const reasons: string[] = [];
+    if (live.run !== undefined) reasons.push("running");
+    if (state.stopping) reasons.push("cleaning up");
+    if ((await pendingTasksInTx(tx, conversationId)).length > 0)
+      reasons.push("active background tasks");
+    if (worker.closedAt === undefined) {
+      if (schedule.items.some((item) => item.conversationId === conversationId))
+        reasons.push("queued work");
+      if (schedule.deliveryFrom[conversationId] !== undefined) reasons.push("undelivered result");
+      if ((await tx.doc(InboxDoc, conversationId)).items.length > 0) reasons.push("queued input");
+    }
+    if (reasons.length > 0) blocked.push(`${worker.id} (${reasons.join(", ")})`);
+  }
+  if (blocked.length > 0)
     throw new ProjectError(
       "ticket_busy",
-      `Cannot close Ticket ${ticket.id} while Workers remain open: ${open.map((worker) => worker.id).join(", ")}. Close them with worker close first.`,
+      `Cannot close Ticket ${ticket.id} while Workers are not ready to seal: ${blocked.join("; ")}. Finish their work or use worker close to stop them explicitly.`,
     );
-  if (isClosedTicket(ticket)) return false;
+  for (const worker of ticket.workers) worker.closedAt ??= at;
   await setTicketClosed(tx, ticket, true);
   ticket.closedAt = at;
   return true;

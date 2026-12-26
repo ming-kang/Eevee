@@ -29,16 +29,15 @@ import { ProjectError } from "./errors.ts";
 import { recordUserTicketFactInTx } from "./notice.ts";
 import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
 import { readTicketTaskCounts, ticketTaskCountsInTx } from "./task-events.ts";
-import { TicketAnchorTask } from "./ticket-anchor.ts";
 import { closeTicketInTx, closeWorkerInTx, openTicketInTx } from "./ticket-closure.ts";
 import { editTicketInTx } from "./ticket-edits.ts";
 import {
   listStoredTickets,
   readStoredTicket,
   requireTicketInTx,
+  requireWorkerInTx,
   retireTicket,
   touchTicket,
-  workerInTx,
 } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import { readWorkerActivities, toTicket, workerActivitiesInTx } from "./views.ts";
@@ -98,18 +97,8 @@ async function createTicketInTx(
       `Ticket ${id} already exists; refusing to overwrite it.`,
     );
   }
-  const anchorTaskId = await tx.createTask(
-    TicketAnchorTask,
-    { ticketId: id },
-    {
-      ownership: { kind: "conversation" },
-      conversationId: ROOT_CONVERSATION_ID,
-      background: true,
-    },
-  );
   const ticket: StoredTicket = {
     id,
-    anchorTaskId,
     content: input.content,
     workers: [],
     ...(profile ? { profile } : {}),
@@ -227,14 +216,7 @@ export async function closeWorker(
   const stopTasks = options.stopTasks === true;
   const root = by === "user" ? await requireRootHandle(host, context) : undefined;
   return host.commit(async (tx) => {
-    const owner = await workerInTx(tx, workerId);
-    if (
-      !owner ||
-      (options.expectedTicketId !== undefined && owner.ticket.id !== options.expectedTicketId)
-    ) {
-      throw new ProjectError("ticket_not_found", `Unknown Worker ${workerId}.`);
-    }
-    const { ticket, worker } = owner;
+    const { ticket, worker } = await requireWorkerInTx(tx, workerId, options.expectedTicketId);
     const isOpen = worker.closedAt === undefined;
     if (isOpen && !stopTasks) {
       const active = await pendingTasksInTx(tx, workerConversationId(worker.id));

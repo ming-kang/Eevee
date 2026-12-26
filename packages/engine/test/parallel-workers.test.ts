@@ -16,6 +16,22 @@ import {
   waitFor,
 } from "./helpers.ts";
 
+async function closeAfterCleanup<T>(close: () => Promise<T>): Promise<T> {
+  let result: T | undefined;
+  await waitFor(async () => {
+    try {
+      result = await close();
+      return true;
+    } catch (error) {
+      if (error && typeof error === "object" && "status" in error && error.status === 409)
+        return false;
+      throw error;
+    }
+  }, "Ticket closes once prior Worker cleanup settles");
+  assert.ok(result !== undefined);
+  return result;
+}
+
 async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
   const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
   const entered = new Set<string>();
@@ -270,7 +286,7 @@ test("closing Workers requires task cleanup or stopTasks while open Workers bloc
   await p.closeWorker(b.workerId);
   await waitFor(() => p.aborted.has("B"), "B run aborted after close");
   assert.equal(p.entered.has("C"), false);
-  const closed = await p.closeTicket();
+  const closed = await closeAfterCleanup(() => p.closeTicket());
   assert.equal(typeof closed.ticket.closedAt, "number");
   assert.deepEqual(
     closed.ticket.workers.map((w) => [w.activity, w.closedAt !== undefined]),
@@ -299,8 +315,6 @@ test("Ticket close and reopen keep curated Reports links and never reopen closed
         .every((w) => w.reply !== undefined),
     "both replies",
   );
-  await assert.rejects(p.closeTicket(), apiError(409, "ticket_busy"));
-
   const current = await p.ticket();
   const linkFor = (workerId: WorkerId) => {
     const entryId = current.workers.find((w) => w.id === workerId)?.reply?.entryId;
@@ -314,10 +328,9 @@ test("Ticket close and reopen keep curated Reports links and never reopen closed
     newText: `## Reports\n\n- [A](${linkA}): A report\n- [B](${linkB}): B report`,
   });
 
-  await p.closeWorker(a.workerId);
-  await p.closeWorker(b.workerId);
   const closed = await p.closeTicket();
   assert.equal(typeof closed.ticket.closedAt, "number");
+  assert.ok(closed.ticket.workers.every((w) => w.closedAt === closed.ticket.closedAt));
   assert.equal((await p.summary())?.activity, undefined);
   assert.equal((await p.summary())?.closedAt, closed.ticket.closedAt);
   await p.checkProjection();
@@ -335,7 +348,6 @@ test("Ticket close and reopen keep curated Reports links and never reopen closed
   await waitFor(() => p.entered.has("C"), "new Worker on reopened Ticket active");
   p.release("C");
   await waitFor(async () => (await p.result(c.workerId)).text === "C report", "new Worker replied");
-  await p.closeWorker(c.workerId);
   const closedAgain = await p.closeTicket();
   assert.equal(typeof closedAgain.ticket.closedAt, "number");
   assert.deepEqual(

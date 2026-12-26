@@ -53,6 +53,7 @@ test("queued assignments are removed on Worker close without closing the Ticket"
   assert.equal(closedTicket.closedAt, undefined, "closing Workers does not close Ticket");
   assert.ok(closedTicket.workers.every((worker) => worker.closedAt !== undefined));
   assert.deepEqual((await project.harness.snapshot(AgentScheduleDoc, context))?.items, []);
+  await waitForTicketWorkerCleanup(project, closedTicket);
 
   await tickets.close(id);
   assert.ok((await tickets.get(id)).closedAt !== undefined);
@@ -123,7 +124,7 @@ test("updating one Worker does not republish unrelated Tickets", async (t) => {
   await harness.waitForTask(taskId, context);
 });
 
-test("closing and deleting a Ticket keeps a durable owner per Worker", async (t) => {
+test("closing and deleting a Ticket keeps ownerless Worker membership until retirement", async (t) => {
   const f = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
   t.after(() => f.close());
   const { id, workerId } = await startTicket(f.project, { title: "First", prompt: "Do it" });
@@ -141,15 +142,10 @@ test("closing and deleting a Ticket keeps a durable owner per Worker", async (t)
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.closedIds, [id]);
   assert.ok((await tickets.get(id)).closedAt !== undefined);
   const conversationId = workerConversationId(workerId);
-  const owned = await harness.commit(async (tx) => {
-    const record = await tx.conversation(conversationId);
-    const page = record?.owner
-      ? await tx.scanConversations({ ownerTaskId: record.owner.taskId }, 50)
-      : { items: [] };
-    return { record, found: page.items.some((item) => item.id === conversationId) };
-  }, context);
-  assert.ok(owned.record?.owner);
-  assert.equal(owned.found, true);
+  const record = await harness.commit((tx) => tx.conversation(conversationId), context);
+  assert.ok(record);
+  assert.equal(record.owner, undefined, "Worker conversation stays ownerless");
+  assert.equal((await ticketForConversation(harness, conversationId, context))?.ticket.id, id);
   await tickets.delete(id);
   assert.equal(await ticketForConversation(harness, conversationId, context), undefined);
   assert.equal(await harness.snapshot(TicketDoc, id, context), undefined);

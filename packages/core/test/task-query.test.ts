@@ -14,6 +14,7 @@ import {
   BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
   durableTaskIdOf,
+  ShellTaskCountsDoc,
 } from "@eevee/agent";
 import { BackgroundTaskId, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
 import {
@@ -23,9 +24,16 @@ import {
   type StoredWorker,
   TicketDoc,
   TicketIndexDoc,
+  WorkerRunDoc,
 } from "../src/docs.ts";
 import { routerOpening } from "../src/router-opening.ts";
-import { handoffTask, killTask, listProjectTasks, readTaskOutput } from "../src/task-ops.ts";
+import {
+  handoffTask,
+  killTask,
+  listProjectTasks,
+  listTasks,
+  readTaskOutput,
+} from "../src/task-ops.ts";
 
 function worker(serial: number): StoredWorker {
   return {
@@ -39,7 +47,6 @@ function worker(serial: number): StoredWorker {
 function ticket(id: TicketId, workers: StoredWorker[]): StoredTicket {
   return {
     id,
-    anchorTaskId: 1 as TaskId,
     content: `# ${id}\n`,
     workers,
     createdAt: 1,
@@ -89,8 +96,17 @@ function piTask(conversationId: number, record: BackgroundTaskRecord) {
   };
 }
 
-function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRecord[]>) {
+function source(
+  tickets: StoredTicket[],
+  tasks: Record<number, BackgroundTaskRecord[]>,
+  reverseTicketByWorker?: Record<number, TicketId>,
+) {
   const byId = new Map(tickets.map((item) => [item.id, item]));
+  const reverse = new Map<number, TicketId>();
+  for (const item of tickets)
+    for (const member of item.workers) reverse.set(WorkerId.number(member.id), item.id);
+  for (const [worker, ticketId] of Object.entries(reverseTicketByWorker ?? {}))
+    reverse.set(Number(worker), ticketId);
   const reads: string[] = [];
   const reader = {
     async snapshot(doc: { definition: { kind: string } }, arg1: unknown) {
@@ -107,22 +123,46 @@ function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRec
       return undefined;
     },
     async commit<T>(change: (tx: unknown) => T): Promise<T> {
+      reads.push("commit");
       return change({
-        async doc(doc: unknown, id: TicketId) {
+        async doc(doc: unknown, id: unknown) {
+          if (doc === TicketIndexDoc) {
+            reads.push("ticket-index-tx");
+            return { openIds: tickets.map((item) => item.id), closedIds: [] };
+          }
+          if (doc === WorkerRunDoc) {
+            const convId = Number(id);
+            reads.push(`membership:${convId}`);
+            return { ticketId: reverse.get(convId) };
+          }
           assert.equal(doc, TicketDoc);
-          return { ticket: byId.get(id) };
+          reads.push(`ticket-tx:${String(id)}`);
+          return { ticket: byId.get(id as TicketId) };
         },
-        async conversation(id: ConversationId) {
-          reads.push(`anchor:${id}`);
-          return { owner: { taskId: 1 } };
-        },
-        async scanTasks(query: { kind?: string; conversationId?: number }) {
+        async scanTasks(query: {
+          kind?: string;
+          conversationId?: number;
+          status?: string;
+          background?: boolean;
+        }) {
           const conversationId = query.conversationId;
-          reads.push(conversationId === undefined ? "scan-tasks" : `scan:${conversationId}`);
+          reads.push(
+            conversationId === undefined
+              ? `scan:${query.status ?? "all"}`
+              : `scan-conv:${conversationId}`,
+          );
           if (query.kind !== BACKGROUND_SHELL_TASK_NAME) return { items: [] };
           const items = Object.entries(tasks)
             .filter(([conv]) => conversationId === undefined || Number(conv) === conversationId)
-            .flatMap(([conv, records]) => records.map((record) => piTask(Number(conv), record)));
+            .flatMap(([conv, records]) =>
+              records
+                .map((record) => piTask(Number(conv), record))
+                .filter(
+                  (item) =>
+                    (query.status === undefined || item.state.status === query.status) &&
+                    (query.background === undefined || item.background === query.background),
+                ),
+            );
           return { items };
         },
       });
@@ -138,6 +178,32 @@ const history = Array.from({ length: 100 }, (_, i) => ({
   closedAt: 5,
 }));
 
+test("active task limits choose the newest id across live Pi states", async () => {
+  const older = piTask(1, task(10));
+  const newer = {
+    ...piTask(1, task(20, { id: BackgroundTaskId.from(2) })),
+    state: { status: "pending", checkpoint: { phase: "queued", detached: true } },
+  };
+  const reader = {
+    commit: (change: (tx: unknown) => unknown) =>
+      change({
+        scanTasks: ({ status }: { status: string }) => ({
+          items: [older, newer].filter((item) => item.state.status === status),
+        }),
+      }),
+  };
+  const tasks = await listTasks(
+    reader as never,
+    { kind: "router" },
+    { status: "active", limit: 1 },
+    context,
+  );
+  assert.deepEqual(
+    tasks.map((t) => t.id),
+    [BackgroundTaskId.from(2)],
+  );
+});
+
 test("active project queries read only the Router and Workers with live tasks", async () => {
   const service = task(20);
   const { reader, reads } = source(
@@ -147,21 +213,34 @@ test("active project queries read only the Router and Workers with live tasks", 
   assert.deepEqual(await listProjectTasks(reader, { status: "active" }, context), [
     { ...service, workerId: WorkerId.from(10), ticketId: b },
   ]);
-  assert.deepEqual(reads, [
-    "ticket-index",
-    `ticket:${a}`,
-    `ticket:${b}`,
-    "scan-tasks",
-    "anchor:10",
-  ]);
+  assert.ok(!reads.includes("ticket-index"), "ticket index is read inside the task transaction");
+  assert.ok(
+    !reads.includes(`ticket-tx:${a}`),
+    "do not hydrate unrelated Ticket Markdown for active task lists",
+  );
+  assert.deepEqual(
+    reads.filter((entry) => entry.startsWith("scan")),
+    ["scan:pending", "scan:running", "scan:waiting", "scan:sleeping"],
+  );
+  assert.deepEqual(
+    reads.filter((entry) => entry.startsWith("membership")),
+    ["membership:10"],
+  );
+  assert.deepEqual(
+    reads.filter((entry) => entry === "commit"),
+    ["commit"],
+  );
   reads.length = 0;
   assert.deepEqual(await listProjectTasks(reader, { status: "active", ticketId: a }, context), []);
-  assert.deepEqual(reads, [`ticket:${a}`, "scan-tasks"]);
+  assert.deepEqual(
+    reads.filter((entry) => entry.startsWith("scan")),
+    ["scan:pending", "scan:running", "scan:waiting", "scan:sleeping"],
+  );
 });
 
-test("project Tasks cannot attribute a live task to a Ticket with a mismatched Anchor", async () => {
-  const other = { ...ticket(a, [worker(10)]), anchorTaskId: 2 as TaskId };
-  const { reader } = source([other], { 10: [task(1)] });
+test("project Tasks cannot attribute a live task to a Ticket with mismatched membership", async () => {
+  const other = ticket(a, [worker(10)]);
+  const { reader } = source([other, ticket(b, [])], { 10: [task(1)] }, { 10: b });
   await assert.rejects(listProjectTasks(reader, { ticketId: a, status: "active" }, context), {
     code: "ticket_not_found",
   });
@@ -171,11 +250,11 @@ test("scope precedes sorting and limiting, and unfiltered history includes inact
   const { reader, reads } = source(
     [ticket(a, [worker(11), worker(12), worker(13)]), ticket(b, [worker(21)])],
     {
-      1: [task(15)],
-      11: [task(30)],
-      12: [task(5)],
-      13: [task(10, { status: "completed", endedAt: 40 })],
-      21: [task(20)],
+      1: [task(15, { id: BackgroundTaskId.from(101) })],
+      11: [task(30, { id: BackgroundTaskId.from(130) })],
+      12: [task(5, { id: BackgroundTaskId.from(105) })],
+      13: [task(10, { id: BackgroundTaskId.from(110), status: "completed", endedAt: 40 })],
+      21: [task(20, { id: BackgroundTaskId.from(120) })],
     },
   );
   const owners = async (options: Parameters<typeof listProjectTasks>[1]) =>
@@ -183,14 +262,22 @@ test("scope precedes sorting and limiting, and unfiltered history includes inact
       item.workerId === undefined ? "router" : WorkerId.number(item.workerId),
     );
   assert.deepEqual(await owners({ status: "active", ticketId: a }), [12, 11]);
-  assert.ok(!reads.includes("anchor:13"), "worker without active Pi tasks is skipped");
+  assert.ok(!reads.includes("membership:13"), "worker without active Pi tasks is skipped");
   assert.deepEqual(await owners({ status: "active", ticketId: a, limit: 1 }), [11]);
   assert.deepEqual(await owners({ status: "active" }), [12, "router", 21, 11]);
   assert.deepEqual(await owners({ status: "active", limit: 2 }), [21, 11]);
   assert.deepEqual(await owners({ ticketId: a }), [12, 11, 13]);
   reads.length = 0;
   assert.deepEqual(await owners(undefined), [12, "router", 21, 11, 13]);
-  assert.deepEqual(reads.slice(0, 3), ["ticket-index", `ticket:${a}`, `ticket:${b}`]);
+  assert.equal(reads[0], "commit");
+  assert.ok(!reads.includes("ticket-index"));
+  assert.ok(!reads.some((entry) => entry.startsWith("scan-conv:")));
+  assert.deepEqual(reads.filter((entry) => entry.startsWith("membership:")).sort(), [
+    "membership:11",
+    "membership:12",
+    "membership:13",
+    "membership:21",
+  ]);
 });
 
 test("Router opening limits old Workers without hiding active work or reading closed questions", async () => {
@@ -322,6 +409,12 @@ test("project active listing ignores attached Shell tasks even while they run", 
     },
     async commit<T>(change: (tx: unknown) => T): Promise<T> {
       return change({
+        async doc(doc: unknown, arg1: unknown) {
+          if (doc === TicketIndexDoc) return { openIds: [a], closedIds: [] };
+          if (doc === TicketDoc && String(arg1) === String(a))
+            return { ticket: ticket(a, [worker(10)]) };
+          return undefined;
+        },
         async scanTasks(query: { kind?: string }) {
           if (query.kind !== BACKGROUND_SHELL_TASK_NAME) return { items: [] };
           const base = {
@@ -427,5 +520,95 @@ test("handoffTask validates owner and running Shell task before handing off", as
       code: "task_not_running",
     },
     "inline completion concurrent with handoff is not an unknown task",
+  );
+});
+
+test("project listing honors handoff evidence for result-less terminal tasks and skips deleted Tickets", async () => {
+  const faultedHandoff = {
+    id: durableTaskIdOf(BackgroundTaskId.from(501)),
+    conversationId: 10 as ConversationId,
+    kind: BACKGROUND_SHELL_TASK_NAME,
+    version: 1,
+    input: {
+      command: "handoff fault",
+      shell: "bash",
+      caller: { toolTaskId: 5 as TaskId, mode: "model", key: "k1" },
+    },
+    background: true,
+    abortRequested: false,
+    startedAt: 20,
+    endedAt: 30,
+    state: { status: "terminal", outcome: { status: "faulted", error: { message: "boom-h" } } },
+  };
+  const faultedAttached = {
+    ...faultedHandoff,
+    id: durableTaskIdOf(BackgroundTaskId.from(502)),
+    conversationId: 11 as ConversationId,
+    input: {
+      command: "attached fault",
+      shell: "bash",
+      caller: { toolTaskId: 6 as TaskId, mode: "model", key: "k2" },
+    },
+    startedAt: 21,
+  };
+  const deletedOwnerTask = {
+    ...faultedHandoff,
+    id: durableTaskIdOf(BackgroundTaskId.from(503)),
+    conversationId: 12 as ConversationId,
+    input: {
+      command: "deleted ticket async",
+      shell: "bash",
+      caller: { mode: "async", toolTaskId: 7 as TaskId },
+    },
+  };
+  const c = TicketId.from(3);
+  const allTasks = [faultedHandoff, faultedAttached, deletedOwnerTask];
+  const countsReads: number[] = [];
+  const reader = {
+    async commit<T>(change: (tx: unknown) => T): Promise<T> {
+      return change({
+        async doc(doc: unknown, key: unknown) {
+          if (doc === TicketIndexDoc) return { openIds: [a, b], closedIds: [] };
+          if (doc === WorkerRunDoc) {
+            const conv = Number(key);
+            return { ticketId: conv === 10 ? b : conv === 11 ? a : c };
+          }
+          if (doc === TicketDoc) {
+            if (key === b) return { ticket: ticket(b, [worker(10)]) };
+            if (key === a) return { ticket: ticket(a, [worker(11)]) };
+            return { ticket: undefined };
+          }
+          assert.equal(doc, ShellTaskCountsDoc);
+          countsReads.push(Number(key));
+          return {
+            activeTaskIds: [],
+            failedTasks: Number(key) === 10 ? 1 : 0,
+            faultedHandoffs:
+              Number(key) === 10 ? [durableTaskIdOf(BackgroundTaskId.from(501))] : [],
+          };
+        },
+        async scanTasks(query: { kind?: string; status?: string }) {
+          if (query.kind !== BACKGROUND_SHELL_TASK_NAME) return { items: [] };
+          const status = query.status;
+          const items = allTasks.filter((item) =>
+            status === undefined ? true : item.state.status === status,
+          );
+          return { items };
+        },
+      });
+    },
+  };
+  const all = await listProjectTasks(reader as never, { status: "all" }, context);
+  assert.deepEqual(
+    all.map((item) => item.id),
+    [BackgroundTaskId.from(501)],
+  );
+  assert.equal(all[0]?.status, "failed");
+  assert.equal(all[0]?.ticketId, b);
+  assert.deepEqual(await listProjectTasks(reader as never, { status: "active" }, context), []);
+  assert.deepEqual(
+    countsReads,
+    [10, 11],
+    "handoff evidence doc is read once per task-bearing owner",
   );
 });

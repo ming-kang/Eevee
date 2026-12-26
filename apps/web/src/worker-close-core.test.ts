@@ -10,7 +10,6 @@ import {
 import {
   closeDialogAfterResult,
   closeWorkerAttempt,
-  openWorkersOf,
   startCloseConfirmation,
 } from "./worker-close-core.ts";
 
@@ -68,11 +67,4 @@ test("Board close flow always pre-confirms before ordinary close, only shows sto
   assert.equal(second.closed, true);
   assert.deepEqual(second.dialog, { step: "idle" });
   assert.deepEqual(calls, [undefined, { stopTasks: true }]);
-});
-
-test("ticket close blockers list only open Workers and never imply a cascade", () => {
-  const [openWorker, closedWorker] = ticket.workers;
-  assert.ok(openWorker && closedWorker);
-  assert.deepEqual(openWorkersOf(ticket), [openWorker]);
-  assert.deepEqual(openWorkersOf({ workers: [closedWorker] }), []);
 });

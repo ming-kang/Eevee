@@ -22,6 +22,7 @@ import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
+  isProjectQuiet,
   lastNonSystem,
   messageText,
   openTestProject,
@@ -341,7 +342,7 @@ test("stopTasks:true via user and router paths stops running and queued tasks, c
   assert.equal(await p.tickets.delete(a.id), a.id);
 });
 
-test("deleteTicket refuses while Worker cleanup marker is set and Ticket close stays strict without partial close", async (t) => {
+test("deleteTicket refuses while Worker cleanup marker is set and Ticket close seals idle Workers", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses(() => reply("Ready."), 10),
   });
@@ -351,15 +352,13 @@ test("deleteTicket refuses while Worker cleanup marker is set and Ticket close s
   await waitFor(async () => (await workerOf(p, a.id, a.workerId)).reply !== undefined, "A replied");
   const b = await routerSendTicket(p, a.id, { kind: "start", title: "DelB" }, "go b");
   await waitFor(async () => (await workerOf(p, a.id, b.workerId)).reply !== undefined, "B replied");
+  await waitFor(() => isProjectQuiet(p), "both Workers and notices settled");
 
-  await assert.rejects(p.tickets.close(a.id), { code: "ticket_busy" });
-  assert.equal((await p.tickets.get(a.id)).closedAt, undefined);
-
-  await p.tickets.closeWorker(a.id, a.workerId);
-  await p.tickets.closeWorker(a.id, b.workerId);
-  await waitForTicketWorkerCleanup(p, await p.tickets.get(a.id));
   const closedTicket = await p.tickets.close(a.id);
   assert.ok(closedTicket.closedAt !== undefined);
+  assert.ok(closedTicket.workers.every((worker) => worker.closedAt !== undefined));
+  assert.ok(closedTicket.workers.every((worker) => worker.activity === "closed"));
+  await waitForTicketWorkerCleanup(p, closedTicket);
 
   const convA = workerConversationId(a.workerId);
   await p.harness.commit(async (tx) => {

@@ -11,19 +11,15 @@ import {
 } from "@earendil-works/pi-durable";
 import type { AgentRef } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
-import { requireTicketInTx } from "./ticket-store.ts";
-import { requireWorker, workerConversationId } from "./ticket-workers.ts";
+import { requireWorkerInTx } from "./ticket-store.ts";
+import { workerConversationId } from "./ticket-workers.ts";
 
 export async function resolveWorkerIdInTx(
   tx: Tx,
   ref: Extract<AgentRef, { kind: "worker" }>,
 ): Promise<ConversationId> {
-  const ticket = await requireTicketInTx(tx, ref.ticketId);
-  const id = workerConversationId(requireWorker(ticket, ref.workerId).id);
-  const conversation = await tx.conversation(id);
-  if (conversation?.owner?.taskId !== ticket.anchorTaskId)
-    throw new ProjectError("ticket_not_found", `Worker ${ref.workerId} is unavailable.`);
-  return id;
+  await requireWorkerInTx(tx, ref.workerId, ref.ticketId);
+  return workerConversationId(ref.workerId);
 }
 
 export async function resolveAgentId(

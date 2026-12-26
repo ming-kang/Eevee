@@ -230,7 +230,7 @@ test("closing a Ticket and Router-closing its Workers withdraw questions without
   const routerEntered = Promise.withResolvers<void>();
   const releaseWorker = Promise.withResolvers<void>();
   const workerEntered = Promise.withResolvers<void>();
-  const responder: FauxResponseFactory = async (context) => {
+  const responder: FauxResponseFactory = async (context, options) => {
     const last = lastNonSystem(context);
     if (last?.role === "user" && messageText(last) === "hold router") {
       routerEntered.resolve();
@@ -238,7 +238,13 @@ test("closing a Ticket and Router-closing its Workers withdraw questions without
     }
     if (last?.role === "user" && messageText(last).endsWith("hold worker")) {
       workerEntered.resolve();
-      await releaseWorker.promise;
+      await new Promise<void>((resolve) => {
+        const signal = options?.signal;
+        if (signal?.aborted) return resolve();
+        signal?.addEventListener("abort", () => resolve(), { once: true });
+        releaseWorker.promise.then(resolve);
+      });
+      if (options?.signal?.aborted) return fauxAssistantMessage("", { stopReason: "aborted" });
     }
     return fauxAssistantMessage("Acknowledged.");
   };
@@ -322,9 +328,10 @@ test("closing a Ticket and Router-closing its Workers withdraw questions without
       { kind: "start", title: "Follow-up" },
       "check the earlier result",
     );
-    await assert.rejects(project.tickets.close(stop.id), /Workers remain open/);
+    await assert.rejects(project.tickets.close(stop.id), { code: "ticket_busy" });
     await routerCloseWorker(project, stop.workerId);
     await routerCloseWorker(project, held.workerId);
+    await waitForTicketWorkerCleanup(project, await project.tickets.get(stop.id));
     await routerCloseTicket(project, stop.id);
 
     const questionsAfter = await project.questions.list();
@@ -430,6 +437,7 @@ test("Ticket Markdown lifecycle: open, brief, reply, close, Markdown checkbox ed
       "Follow-up check complete.",
     );
     await project.tickets.closeWorker(outline.id, sent.workerId);
+    await waitForTicketWorkerCleanup(project, await project.tickets.get(outline.id));
     const closedOutline = await project.tickets.close(outline.id);
     assert.ok(closedOutline.closedAt !== undefined);
     await assert.rejects(

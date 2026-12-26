@@ -26,7 +26,12 @@ import {
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { ticketTaskCountsInTx } from "./task-events.ts";
-import { readStoredTicket, requireTicketInTx, touchTicket } from "./ticket-store.ts";
+import {
+  readStoredTicket,
+  requireTicketInTx,
+  requireWorkerInTx,
+  touchTicket,
+} from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { toTicket, workerActivitiesInTx } from "./views.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
@@ -54,7 +59,7 @@ async function startWorker(
   now: number,
 ): Promise<StoredWorker> {
   const conversation = await tx.createConversation({
-    ownership: { kind: "task", taskId: ticket.anchorTaskId },
+    ownership: { kind: "ownerless" },
   });
   await configure(tx, conversation.id, plan.agent);
   const worker: StoredWorker = {
@@ -138,7 +143,7 @@ export async function sendTicket(
         content,
       });
     } else {
-      worker = requireWorker(ticket, normalized.workerId);
+      worker = (await requireWorkerInTx(tx, normalized.workerId, id)).worker;
       if (!conversation || worker.closedAt !== undefined)
         throw new ProjectError(
           "ticket_busy",

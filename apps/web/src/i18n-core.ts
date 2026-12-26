@@ -1303,8 +1303,8 @@ export const zhCN = {
   "Close Worker": "关闭 Worker",
   "Close {name}?": "关闭 {name}？",
   "A closed Worker can’t be reopened.": "关闭后的 Worker 无法重新打开。",
-  "This also closes its open Workers: {workers}. A closed Worker can’t be reopened.":
-    "这会同时关闭以下 Worker：{workers}。关闭后的 Worker 无法重新打开。",
+  "Closing also seals idle Workers. Running or queued work, active background tasks, or unfinished deliveries block closing.":
+    "同时封存此 Ticket 上的空闲 Workers。运行或排队中的工作、活跃后台任务或未完成交付会阻止关闭。",
   "This Ticket changed while you were editing. Your draft is kept.":
     "编辑期间工单内容有更新，你的草稿已保留。",
   "Show the latest text": "查看最新内容",
@@ -1327,8 +1327,6 @@ export const zhCN = {
   "Closed {count} Workers": "已关闭 {count} 位 Worker",
   "Ticket actions": "Ticket 操作",
   "Mark as read": "标为已读",
-  "Go to Workers": "前往 Workers",
-  "Close these Workers before closing the Ticket:": "请先关闭以下 Workers 再关闭 Ticket：",
   "Select a ticket from the list.": "从列表中选择一张 Ticket。",
 };
 

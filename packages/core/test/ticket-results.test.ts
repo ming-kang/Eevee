@@ -4,6 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { WorkerId } from "@eevee/protocol";
+import { WorkerRunDoc } from "../src/docs.ts";
 import { requireTicketInTx } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -192,7 +193,7 @@ test("closing a running Worker records closure once, never fabricates reply text
   assert.equal(second.closedAt, closed.workers.find((w) => w.id === secondWorker)?.closedAt);
 });
 
-test("Ticket close precondition blocks open Workers and closing each Worker once allows close", async (t) => {
+test("Ticket close blocks busy Workers and seals remaining idle open Worker", async (t) => {
   const gate = Promise.withResolvers<void>();
   let active = false;
   const f = await openTestProject({
@@ -223,8 +224,7 @@ test("Ticket close precondition blocks open Workers and closing each Worker once
 
   await project.tickets.closeWorker(first.id, other.workerId);
   await project.tickets.closeWorker(first.id, other.workerId);
-  await assert.rejects(project.tickets.close(first.id), /Workers remain open/);
-  await project.tickets.closeWorker(first.id, first.workerId);
+  await assert.rejects(project.tickets.close(first.id), { code: "ticket_busy" });
   gate.resolve();
   await waitFor(async () => {
     const live = await project.harness.snapshot(
@@ -232,8 +232,13 @@ test("Ticket close precondition blocks open Workers and closing each Worker once
       workerConversationId(first.workerId),
       BACKGROUND_CONTEXT,
     );
-    return live?.run === undefined;
-  }, "both runs torn down");
+    const state = await project.harness.snapshot(
+      WorkerRunDoc,
+      workerConversationId(other.workerId),
+      BACKGROUND_CONTEXT,
+    );
+    return live?.run === undefined && state?.stopping === undefined;
+  }, "run torn down and Worker close cleanup settled");
   const closedTicket = await project.tickets.close(first.id);
   assert.ok(closedTicket.closedAt !== undefined);
   for (const wid of [first.workerId, other.workerId]) {

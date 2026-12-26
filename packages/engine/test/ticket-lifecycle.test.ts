@@ -103,7 +103,7 @@ test("Ticket HTTP lifecycle routes are user read-only for edit, return 404 for r
   );
 });
 
-test("Ticket close rejects open Workers and user closes notify the Router", async () => {
+test("Ticket close seals idle open Workers and user closes notify the Router", async () => {
   const responseFactory: FauxResponseFactory = (context) => {
     const last = lastMessage(context);
     const text = last ? messageText(last) : "";
@@ -124,14 +124,6 @@ test("Ticket close rejects open Workers and user closes notify the Router", asyn
       assert.equal(openWorker?.closedAt, undefined);
       assert.equal(openWorker?.activity, "idle");
 
-      await assert.rejects(client.closeTicket(projectId, id), (error: unknown) => {
-        assert.ok(error && typeof error === "object" && "status" in error);
-        assert.equal(error.status, 409);
-        assert.ok(error instanceof Error);
-        assert.match(error.message, new RegExp(workerId));
-        return true;
-      });
-
       const other = await work.create({ content: "# Other Ticket\n" });
       await assert.rejects(
         client.closeWorker(projectId, other.id, workerId),
@@ -141,12 +133,21 @@ test("Ticket close rejects open Workers and user closes notify the Router", asyn
         client.closeWorker(projectId, id, WorkerId.from(999999)),
         apiError(404, "ticket_not_found"),
       );
-
-      const closedWorker = await client.closeWorker(projectId, id, workerId);
-      const closedEntry = closedWorker.ticket.workers.find((worker) => worker.id === workerId);
+      const extra = await work.send(id, { kind: "start", title: "Closer" }, "extra work");
+      await waitFor(async () => {
+        const { ticket } = await client.getTicket(projectId, id);
+        return ticket.workers.find((worker) => worker.id === extra.workerId)?.reply !== undefined;
+      }, "second Worker replied idle");
+      const closedWorker = await client.closeWorker(projectId, id, extra.workerId);
+      const closedEntry = closedWorker.ticket.workers.find(
+        (worker) => worker.id === extra.workerId,
+      );
       assert.equal(typeof closedEntry?.closedAt, "number");
       assert.equal(closedEntry?.activity, "closed");
-      assert.equal(closedEntry?.reply?.summary, "work finished");
+      assert.equal(
+        closedWorker.ticket.workers.find((worker) => worker.id === workerId)?.closedAt,
+        undefined,
+      );
 
       const routerHas = async (text: string) =>
         JSON.stringify(
@@ -155,23 +156,43 @@ test("Ticket close rejects open Workers and user closes notify the Router", asyn
       await waitFor(
         () =>
           routerHas(
-            `User closed Worker ${workerId} on ${id} from the Board. Do not restart or reopen it unless the user asks.`,
+            `User closed Worker ${extra.workerId} on ${id} from the Board. Do not restart or reopen it unless the user asks.`,
           ),
         "user worker-close notice delivered to Router",
       );
 
-      const closedTicket = await client.closeTicket(projectId, id);
+      let closedTicket: Awaited<ReturnType<typeof client.closeTicket>> | undefined;
+      await waitFor(async () => {
+        try {
+          closedTicket = await client.closeTicket(projectId, id);
+          return true;
+        } catch (error) {
+          if (error && typeof error === "object" && "status" in error && error.status === 409)
+            return false;
+          throw error;
+        }
+      }, "Ticket closes after explicit Worker cleanup");
+      assert.ok(closedTicket);
       assert.equal(typeof closedTicket.ticket.closedAt, "number");
+      assert.ok(closedTicket.ticket.workers.every((worker) => worker.closedAt !== undefined));
       await waitFor(
         () => routerHas(`User closed Ticket ${id}. Do not reopen it unless the user asks.`),
         "user ticket-close notice delivered to Router",
       );
 
-      const idempotentClose = await client.closeWorker(projectId, id, workerId);
-      assert.equal(idempotentClose.ticket.workers[0]?.closedAt, closedEntry?.closedAt);
+      const idempotentClose = await client.closeWorker(projectId, id, extra.workerId);
+      assert.equal(
+        idempotentClose.ticket.workers.find((worker) => worker.id === extra.workerId)?.closedAt,
+        closedEntry?.closedAt,
+      );
 
       const reopened = await client.openTicket(projectId, id);
       assert.equal(reopened.ticket.closedAt, undefined);
+      assert.equal(
+        reopened.ticket.workers.find((worker) => worker.id === extra.workerId)?.closedAt !==
+          undefined,
+        true,
+      );
       assert.equal(
         reopened.ticket.workers.find((worker) => worker.id === workerId)?.closedAt !== undefined,
         true,
@@ -235,7 +256,16 @@ test("closing a running Worker over HTTP sets closedAt before asynchronous run t
       assert.equal(worker?.activity, "closed");
       assert.equal(body.ticket.closedAt, undefined);
 
-      await client.closeTicket(projectId, id);
+      await waitFor(async () => {
+        try {
+          await client.closeTicket(projectId, id);
+          return true;
+        } catch (error) {
+          if (error && typeof error === "object" && "status" in error && error.status === 409)
+            return false;
+          throw error;
+        }
+      }, "Ticket closes after running Worker teardown");
       await waitFor(() => aborted, "running Worker aborted after close commit");
     },
     { responseFactory },

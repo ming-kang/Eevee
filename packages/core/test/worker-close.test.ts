@@ -292,7 +292,7 @@ test("Router worker close tool returns structured refusal guidance and stopTasks
     const refusedText = await invoke({ action: "close", workerId: a.workerId });
     assert.match(refusedText, /closed: false/);
     assert.match(refusedText, /background_tasks_active/);
-    assert.match(refusedText, /running/);
+    assert.match(refusedText, /\[(running|queued)\]/);
     assert.match(refusedText, /tool-close-svc/);
     assert.match(refusedText, /worker send/);
     assert.match(refusedText, /stopTasks: true/);
@@ -307,38 +307,30 @@ test("Router worker close tool returns structured refusal guidance and stopTasks
   }
 });
 
-test("strict Ticket close rejects with open Workers without closing any of them", async (t) => {
+test("normal Ticket close seals idle open Workers in one pass without closing them one by one", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses(() => reply("Ready."), 20),
   });
   t.after(() => f.close());
   const p = f.project;
   const a = await startTicket(p, { title: "First", prompt: "First work." });
-  const b = await routerSendTicket(p, a.id, { kind: "start", title: "Second" }, "Second work.");
+  await routerSendTicket(p, a.id, { kind: "start", title: "Second" }, "Second work.");
   await waitFor(() => isProjectQuiet(p), "both Workers replied");
-  const before = await p.tickets.get(a.id);
-  const firstClosedAt = before.workers.find((w) => w.id === a.workerId)?.closedAt;
-
-  await assert.rejects(p.tickets.close(a.id), { code: "ticket_busy" });
-  const afterRefusal = await p.tickets.get(a.id);
-  assert.equal(afterRefusal.closedAt, undefined);
-  assert.deepEqual(
-    afterRefusal.workers.map((w) => w.closedAt),
-    [firstClosedAt, undefined],
-  );
   assert.equal("closeCascade" in p.tickets, false);
 
-  await p.tickets.closeWorker(a.id, a.workerId);
-  await assert.rejects(p.tickets.close(a.id), { code: "ticket_busy" });
-  assert.equal((await p.tickets.get(a.id)).closedAt, undefined);
-  assert.ok(
-    (await p.tickets.get(a.id)).workers.find((w) => w.id === b.workerId)?.closedAt === undefined,
-  );
-
-  await p.tickets.closeWorker(a.id, b.workerId);
   const closed = await p.tickets.close(a.id);
   assert.ok(closed.closedAt !== undefined);
-  assert.ok(closed.workers.every((w) => w.closedAt !== undefined));
+  assert.ok(closed.workers.every((w) => w.closedAt === closed.closedAt));
+  const workerClosedAt = closed.workers.map((w) => w.closedAt);
+
+  const reopened = await p.tickets.open(a.id);
+  assert.ok(reopened.workers.every((w) => w.closedAt !== undefined && w.activity === "closed"));
+  const again = await p.tickets.close(a.id);
+  assert.ok(again.closedAt !== undefined);
+  assert.deepEqual(
+    again.workers.map((w) => w.closedAt),
+    workerClosedAt,
+  );
 });
 
 test("user closeWorker with stopTasks stops only that Workers tasks and strict close follows after cleanup", async (t) => {

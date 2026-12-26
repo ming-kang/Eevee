@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import type { TicketId } from "@eevee/protocol";
 import { createEeveeClient, type ProjectSummariesStreamEvent } from "@eevee/protocol/client";
 import { projectPaths } from "../src/data-dir.ts";
 import { Engine } from "../src/engine.ts";
@@ -70,11 +71,8 @@ test("cold projects remain lazy; initialized sessions cannot be recreated or exc
       await waitFor(async () => {
         if (await project.handle.needsRecovery()) return false;
         const tasks = (await project.handle.harness.inspect(BACKGROUND_CONTEXT)).tasks;
-        return (
-          tasks.some((task) => task.record.kind === "eevee.ticket-anchor") &&
-          tasks.every((task) => task.state.kind !== "running" && task.state.kind !== "pending")
-        );
-      }, "anchor invocation settled before close");
+        return tasks.length === 0;
+      }, "Ticket write settles with no live tasks before close");
     }
     {
       const otherLease = await first.acquireProject(other);
@@ -275,7 +273,7 @@ test("startup recovers a queued Worker after an abrupt process exit", async () =
   });
 });
 
-test("startup leaves projects with only resident sleeping anchors closed until demand", async () => {
+test("startup leaves projects with Tickets and idle open Workers closed until demand", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -283,10 +281,13 @@ test("startup leaves projects with only resident sleeping anchors closed until d
 
     const first = await startHomeEngine(home, { maxActiveWorkers: 1 });
     await first.foreground.recovery;
-    const id = (await first.engine.projects.create({ workspaces: [ws], title: "Anchored" })).id;
+    const id = (await first.engine.projects.create({ workspaces: [ws], title: "Document tickets" }))
+      .id;
+    let ticketId: TicketId | undefined;
     {
       using work = await createRouterWork(first.engine, id);
-      const ticket = await work.create({ content: "# Anchor only\n" });
+      const ticket = await work.create({ content: "# Worker stays open\n" });
+      ticketId = ticket.id;
       await work.send(ticket.id, { kind: "start", title: "Worker" }, "say hi once");
       await waitFor(
         async () =>
@@ -298,8 +299,10 @@ test("startup leaves projects with only resident sleeping anchors closed until d
       await work.handle.settled();
       await waitFor(
         async () => !(await work.handle.needsRecovery()) && (await work.handle.canEvict()),
-        "no recovery work with only sleeping anchor",
+        "no recovery work with idle open Worker",
       );
+      const tasks = (await work.handle.harness.inspect(BACKGROUND_CONTEXT)).tasks;
+      assert.equal(tasks.length, 0);
     }
     await first.foreground.close();
 
@@ -313,11 +316,12 @@ test("startup leaves projects with only resident sleeping anchors closed until d
       try {
         await lease.handle.settled();
         const tasks = (await lease.handle.harness.inspect(BACKGROUND_CONTEXT)).tasks;
-        const anchor = tasks.find((task) => task.record.kind === "eevee.ticket-anchor");
-        assert.ok(anchor);
-        assert.equal(anchor.state.kind, "sleeping");
-        assert.equal(anchor.state.until, undefined);
+        assert.equal(tasks.length, 0);
         assert.equal(lease.handle.harness.wake().active, false);
+        assert.ok(ticketId);
+        const ticket = await lease.handle.tickets.get(ticketId);
+        assert.equal(ticket.workers[0]?.closedAt, undefined);
+        assert.equal(ticket.workers[0]?.activity, "idle");
       } finally {
         lease.release();
       }

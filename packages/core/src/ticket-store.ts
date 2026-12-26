@@ -122,6 +122,13 @@ export async function workerInTx(tx: Tx, workerId: WorkerId) {
   return workerOwner((await tx.doc(TicketDoc, ticketId, null)).ticket, workerId);
 }
 
+export async function requireWorkerInTx(tx: Tx, workerId: WorkerId, ticketId?: TicketId) {
+  const owner = await workerInTx(tx, workerId);
+  if (!owner || (ticketId !== undefined && owner.ticket.id !== ticketId))
+    throw new ProjectError("ticket_not_found", `Unknown Worker ${workerId}.`);
+  return owner;
+}
+
 export async function workerForId(reader: DocumentReader, workerId: WorkerId, context: Context) {
   if (!WorkerId.is(workerId) || WorkerId.number(workerId) === ROOT_CONVERSATION_ID) return;
   const state = await reader.snapshot(WorkerRunDoc, workerConversationId(workerId), context);

@@ -17,11 +17,21 @@ import {
   waitForTicketWorkerCleanup,
 } from "./project-fixture.ts";
 
-test("ticket tool implements Markdown open, edit, close, list and read lifecycle", async (t) => {
+const nodeBin = JSON.stringify(process.execPath.replaceAll("\\", "/"));
+const serviceCmd = (label: string) =>
+  `${nodeBin} -e "console.log('${label}'); setInterval(()=>{},1000)"`;
+
+test("ticket tool implements Markdown open, edit, close, list and atomic idle close lifecycle", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
+      if (last?.role === "user" && text.endsWith("W2 task")) {
+        return fauxAssistantMessage(
+          [fauxToolCall("bash", { command: serviceCmd("w2-service"), async: true })],
+          { stopReason: "toolUse" },
+        );
+      }
       if (last?.role === "user" && text.startsWith("Invoke ")) {
         const calls = JSON.parse(text.slice(7)) as {
           name: string;
@@ -104,30 +114,43 @@ test("ticket tool implements Markdown open, edit, close, list and read lifecycle
       args: { action: "start", ticketId, title: "W2", prompt: "W2 task", profile: "Balanced" },
     },
   ]);
-  await waitFor(() => isProjectQuiet(project), "two Workers idle");
-  const initialWorkers = (await project.tickets.get(ticketId)).workers;
-  assert.equal(initialWorkers.length, 2);
-  const [w1, w2] = initialWorkers;
-  assert.ok(w1 && w2);
-  const w1Id = WorkerId.parse(w1.id);
-  const w2Id = WorkerId.parse(w2.id);
+  const w2Initial = (await project.tickets.get(ticketId)).workers.find((w) => w.title === "W2");
+  assert.ok(w2Initial);
+  const w2Id = WorkerId.parse(w2Initial.id);
+  const w2Owner = { kind: "worker" as const, ticketId, workerId: w2Id };
+  await waitFor(async () => {
+    const active = await project.backgroundTasks.list(w2Owner, { status: "active" });
+    const workers = (await project.tickets.get(ticketId)).workers;
+    return (
+      active.length > 0 &&
+      workers.length === 2 &&
+      workers.every((worker) => worker.activity === "idle")
+    );
+  }, "both Workers idle with W2 background task active");
+  await waitFor(() => isProjectQuiet(project), "quiet with active background task");
 
   const closeBlocked = await invoke([{ name: "ticket", args: { action: "close", ticketId } }]);
   assert.equal(closeBlocked[0]?.isError, true);
-  assert.match(closeBlocked[0]?.text ?? "", /Workers remain open/);
-  assert.match(closeBlocked[0]?.text ?? "", new RegExp(w1Id));
-  assert.match(closeBlocked[0]?.text ?? "", new RegExp(w2Id));
+  assert.equal((await project.tickets.get(ticketId)).closedAt, undefined);
+  const afterRefusal = await project.tickets.get(ticketId);
+  assert.ok(afterRefusal.workers.every((worker) => worker.closedAt === undefined));
 
-  const closedW1 = await invoke([{ name: "worker", args: { action: "close", workerId: w1Id } }]);
-  assert.equal(closedW1[0]?.isError, false);
-  const stillBlocked = await invoke([{ name: "ticket", args: { action: "close", ticketId } }]);
-  assert.equal(stillBlocked[0]?.isError, true);
-  assert.doesNotMatch(stillBlocked[0]?.text ?? "", new RegExp(`${w1Id}[,.]`));
+  const activeTasks = await project.backgroundTasks.list(w2Owner, { status: "active" });
+  for (const task of activeTasks) await project.backgroundTasks.kill(w2Owner, task.id);
+  await waitFor(async () => {
+    const workers = (await project.tickets.get(ticketId)).workers;
+    return (
+      (await project.tickets.get(ticketId)).activeTasks === 0 &&
+      workers.every((worker) => worker.activity === "idle")
+    );
+  }, "background tasks cleared and Workers idle");
+  await waitFor(() => isProjectQuiet(project), "quiet after killing tasks");
 
-  await invoke([{ name: "worker", args: { action: "close", workerId: w2Id } }]);
   const closedTicket = await invoke([{ name: "ticket", args: { action: "close", ticketId } }]);
   assert.equal(closedTicket[0]?.isError, false);
-  const firstClosedAt = (await project.tickets.get(ticketId)).closedAt;
+  const afterClose = await project.tickets.get(ticketId);
+  assert.ok(afterClose.workers.every((worker) => worker.closedAt !== undefined));
+  const firstClosedAt = afterClose.closedAt;
   assert.ok(firstClosedAt !== undefined);
   const closedAgain = await invoke([{ name: "ticket", args: { action: "close", ticketId } }]);
   assert.equal(closedAgain[0]?.isError, false);
@@ -192,7 +215,6 @@ test("ProjectHandle.tickets user facade open, closeWorker, close and delete work
     newText: "item two",
   });
   assert.match(edited.content, /item two/);
-  await assert.rejects(project.tickets.close(created.id), /Workers remain open/);
 
   const { ticket: closedWorker } = await project.tickets.closeWorker(created.id, workerId);
   const w = closedWorker.workers.find((worker) => worker.id === workerId);
@@ -200,11 +222,14 @@ test("ProjectHandle.tickets user facade open, closeWorker, close and delete work
   assert.equal(w.activity, "closed");
   assert.ok(w.reply?.entryId, "closing from Board keeps latest reply pointer");
   await project.tickets.closeWorker(created.id, workerId);
+  await waitForTicketWorkerCleanup(project, await project.tickets.get(created.id));
 
   const closed = await project.tickets.close(created.id);
   assert.ok(closed.closedAt !== undefined);
+  assert.ok(closed.workers.every((worker) => worker.closedAt !== undefined));
   const reopened = await project.tickets.open(created.id);
   assert.equal(reopened.closedAt, undefined);
+  assert.ok(reopened.workers.every((worker) => worker.closedAt !== undefined));
 
   await project.tickets.close(created.id);
   await waitForTicketWorkerCleanup(project, await project.tickets.get(created.id));

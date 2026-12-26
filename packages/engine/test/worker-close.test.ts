@@ -26,6 +26,22 @@ import {
 const nodeBin = JSON.stringify(process.execPath.replace(/\\/g, "/"));
 const longService = `${nodeBin} -e 'console.log("api-svc"); setInterval(()=>{},1000)'`;
 
+async function closeAfterCleanup<T>(close: () => Promise<T>): Promise<T> {
+  let result: T | undefined;
+  await waitFor(async () => {
+    try {
+      result = await close();
+      return true;
+    } catch (error) {
+      if (error && typeof error === "object" && "status" in error && error.status === 409)
+        return false;
+      throw error;
+    }
+  }, "Ticket closes once Worker cleanup settles");
+  assert.ok(result !== undefined);
+  return result;
+}
+
 test("HTTP Board close refuses active tasks without mutating Worker, then stopTasks closes and allows Ticket close/delete", async () => {
   await withTempDir(async (ws) => {
     await withTestEngine(async ({ client, engine, faux }) => {
@@ -73,7 +89,7 @@ test("HTTP Board close refuses active tasks without mutating Worker, then stopTa
         return current.ticket.activeTasks === 0 && current.ticket.workers[0]?.activity === "closed";
       }, "scheduler teardown stops tasks after stopTasks close");
 
-      const closed = await client.closeTicket(projectId, ticket.id);
+      const closed = await closeAfterCleanup(() => client.closeTicket(projectId, ticket.id));
       assert.ok(closed.ticket.closedAt !== undefined);
       const deleted = await client.deleteTicket(projectId, ticket.id);
       assert.equal(deleted.id, ticket.id);
@@ -196,7 +212,7 @@ test("strict HTTP close refuses without partial Worker closes and individual sto
       );
 
       await client.closeWorker(projectId, ticket.id, second.workerId, { stopTasks: true });
-      const closed = await client.closeTicket(projectId, ticket.id);
+      const closed = await closeAfterCleanup(() => client.closeTicket(projectId, ticket.id));
       assert.ok(closed.ticket.closedAt !== undefined);
       assert.ok(closed.ticket.workers.every((w) => w.closedAt !== undefined));
       await waitFor(async () => {

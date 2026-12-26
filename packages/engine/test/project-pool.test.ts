@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
-import type { TaskId } from "@earendil-works/pi-durable";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ProjectId, WorkerId } from "@eevee/protocol";
 import { dataDirLayout, ENGINE_STATE_FILE, projectPaths, resolveDataDir } from "../src/data-dir.ts";
@@ -221,7 +221,7 @@ test("a failed Session is evicted and reopens from the last durable commit", asy
   const original = originalLease.handle;
   await original.router.work.create({ content: "# Persisted\n" });
   await original.settled();
-  await waitFor(async () => !(await original.needsRecovery()), "anchor settled before failure");
+  await waitFor(async () => !(await original.needsRecovery()), "Ticket persisted before failure");
   fail = true;
   await assert.rejects(original.router.work.create({ content: "# Rejected\n" }), /storage offline/);
   assert.equal((await original.harness.closed).kind, "failed");
@@ -530,7 +530,7 @@ test("pending Worker runs keep an unattended project open", async (t) => {
   await waitFor(() => !engine.isProjectOpen(id), "evicted after the Worker finished");
 });
 
-test("idle projects with resident anchor tasks evict and restore sleeping anchors on reopen", async (t) => {
+test("idle projects with ownerless Worker conversations evict and reopen without resident tasks", async (t) => {
   const faux = fauxProvider({ models: [{ id: "faux-1" }] });
   faux.setResponses(Array.from({ length: 10 }, () => () => fauxAssistantMessage("done")));
   const models = createModels();
@@ -541,12 +541,15 @@ test("idle projects with resident anchor tasks evict and restore sleeping anchor
     defaultModelSlots: { router: slot },
   });
 
-  let anchorTaskId: TaskId | undefined;
   let workerConvId = 0;
+  let ticketId = "";
+  let workerId: WorkerId | undefined;
   {
     using work = await createRouterWork(engine, id);
-    const ticket = await work.create({ content: "# Resident anchor\n" });
-    await work.send(ticket.id, { kind: "start", title: "Resident Worker" }, "do anchor work");
+    const ticket = await work.create({ content: "# Ownerless workers\n" });
+    ticketId = ticket.id;
+    const sent = await work.send(ticket.id, { kind: "start", title: "Resident Worker" }, "do work");
+    workerId = sent.workerId;
     await waitFor(
       async () => (await work.handle.tickets.get(ticket.id)).workers[0]?.reply !== undefined,
       "Worker replied",
@@ -554,39 +557,38 @@ test("idle projects with resident anchor tasks evict and restore sleeping anchor
     await work.handle.settled();
     await waitFor(
       async () => (await work.handle.canEvict()) && !(await work.handle.needsRecovery()),
-      "anchor project evictable while open",
+      "project with ownerless Worker evictable while open",
     );
-    const anchor = (await work.handle.harness.inspect(BACKGROUND_CONTEXT)).tasks.find(
-      (task) => task.record.kind === "eevee.ticket-anchor",
-    );
-    assert.ok(anchor);
-    assert.equal(anchor.record.state.status, "sleeping");
-    assert.equal(anchor.state.kind, "sleeping");
-    assert.equal(anchor.state.until, undefined);
-    anchorTaskId = anchor.record.id;
+    const tasks = (await work.handle.harness.inspect(BACKGROUND_CONTEXT)).tasks;
+    assert.equal(tasks.length, 0, "no resident Anchor or Worker tasks remain");
     const worker = (await work.handle.tickets.get(ticket.id)).workers[0];
     assert.ok(worker);
     workerConvId = WorkerId.number(worker.id);
+    const record = await work.handle.harness.commit(
+      (tx) => tx.conversation(workerConvId as ConversationId),
+      BACKGROUND_CONTEXT,
+    );
+    assert.ok(record);
+    assert.equal(record.owner, undefined);
     const wake = work.handle.harness.wake();
     assert.equal(wake.active, false);
     assert.equal(wake.at, undefined);
   }
 
-  await waitFor(() => !engine.isProjectOpen(id), "idle project with resident anchor evicted");
+  await waitFor(() => !engine.isProjectOpen(id), "idle project evicted");
 
   const next = await engine.acquireProject(id);
   try {
     const inspection = await next.handle.harness.inspect(BACKGROUND_CONTEXT);
-    const restored = inspection.tasks.find((task) => task.record.id === anchorTaskId);
-    assert.ok(restored && anchorTaskId !== undefined, "anchor task survives Harness reopen");
-    assert.equal(restored.record.state.status, "sleeping");
-    assert.equal(restored.state.kind, "sleeping");
-    assert.equal(restored.state.until, undefined);
-    const conversations = await next.handle.harness.commit(
-      (tx) => tx.scanConversations({ ownerTaskId: anchorTaskId }, 20),
+    assert.equal(inspection.tasks.length, 0);
+    assert.ok(workerId);
+    assert.equal(await next.handle.tickets.workerTicket(workerId), ticketId);
+    const record = await next.handle.harness.commit(
+      (tx) => tx.conversation(workerConvId as ConversationId),
       BACKGROUND_CONTEXT,
     );
-    assert.ok(conversations.items.some((item) => item.id === workerConvId));
+    assert.equal(record?.id, workerConvId);
+    assert.equal(record?.owner, undefined);
     await next.handle.settled();
     assert.equal(next.handle.harness.wake().active, false);
   } finally {
