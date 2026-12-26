@@ -159,3 +159,49 @@ test("Unbound entries never re-resolve printed links against the current workspa
   assert.equal(await fileTarget(id, { path: "outside/fig.png" }), undefined);
   assert.equal(await fileTarget(id + 1, { path: "paper.md", workspace: "1" }), undefined);
 });
+
+test("Images in the blocks of a stopped reply stay bound to the files they showed", async (t) => {
+  const fixture = await setup();
+  t.after(() => fixture.close());
+  const [main, docs] = fixture.config.current().workspaces;
+  assert.ok(main && docs);
+  const text = [
+    "[paper](eevee:file/paper.md) ![plain](eevee:file/docs/fig.png)",
+    "```genui",
+    '<Image src="eevee:file/fig.png?workspace=1" alt="Figure" />',
+    '<Image src="eevee:file/gone.png" alt="Gone" />',
+    '<Image src="eevee:file/fig.png',
+  ].join("\n");
+  const { harness, root } = fixture.project;
+  const stop = (stopReason: "aborted" | "error") =>
+    harness.commit(
+      (tx) =>
+        tx.appendEntry(AssistantEntry, root.id, {
+          model: [fauxAssistantMessage(text, { stopReason })],
+        }),
+      BACKGROUND_CONTEXT,
+    );
+  const stopped = await stop("aborted");
+  const broken = await stop("error");
+  const image = { path: "fig.png", workspace: "1" };
+  const pinned = { workspace: docs, path: "fig.png" };
+  const target = (id: number, ref: { path: string; workspace?: string }) =>
+    fixture.project.router.fileTarget(id, ref);
+  assert.deepEqual(await target(stopped.id, image), pinned);
+  for (const ref of [{ path: "paper.md" }, { path: "docs/fig.png" }, { path: "fig.png" }])
+    assert.equal(await target(stopped.id, ref), undefined);
+  assert.equal(await target(broken.id, image), undefined);
+
+  await writeFile(join(main, "gone.png"), "too late");
+  await writeFile(join(main, "fig.png"), "same name");
+  fixture.config.update((config) => ({ ...config, workspaces: [docs, main] }));
+  await fixture.restart();
+  assert.deepEqual(await target(stopped.id, image), pinned);
+  assert.equal(await target(stopped.id, { path: "gone.png" }), undefined);
+  await rm(join(docs, "fig.png"));
+  assert.equal(await target(stopped.id, image), undefined);
+  await writeFile(join(docs, "fig.png"), "back");
+  fixture.config.update((config) => ({ ...config, workspaces: [main] }));
+  await fixture.restart();
+  assert.equal(await target(stopped.id, image), undefined);
+});

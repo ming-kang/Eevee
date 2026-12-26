@@ -22,6 +22,7 @@ Decide what the user should understand, compare, or try, then use the plainest f
 - Prose, short lists, static tables, and code: Markdown. Code blocks already have a copy button.
 - Flows, sequences, and other directed graphs: Mermaid.
 - A trend, a schedule, or a layout: a \`Chart\`, \`Timeline\`, or \`Mock\`, often alone in its block. It needs no controls.
+- One image that exists as a file: a Markdown image. \`Image\` is for images next to data, a layout, or a choice; \`Figure\` adds a remark on what is shown.
 - Options to weigh: the same facts about each, aligned side by side.
 - The effect of an input: a control next to what it changes.
 - A closer look at one of the items shown: let the user pick it in the \`Chart\` or \`Table\` itself. Don't repeat the items as buttons, or add a slider that only steps through them.
@@ -33,7 +34,7 @@ Place each block where it helps the reader; it can stand alone or sit between pa
 
 Put each fact in one place: what a sentence says needs no Badge, and what a Table shows needs no Stat. Leave out zeros and normal states, or cover them in one line of Text. Label every value; a bare branch name or number doesn't explain itself.
 
-Use only figures you have from the user, a report, or a source you read. Label assumptions and estimates as such. If data is missing, say so; don't fill it in.
+Use only numbers you have from the user, a report, or a source you read. Label assumptions and estimates as such. If data is missing, say so; don't fill it in.
 
 ## Language
 
@@ -99,6 +100,8 @@ Inputs (topic: inputs):
 - \`Input value onChange label placeholder?\`: Short text, such as a filter or a name.
 
 Visuals:
+- \`Image src alt\`: Image file from a workspace, shown whole. The user can click it to open the file. Use it when an image belongs in a layout or follows a choice; otherwise use a Markdown image. Topic: images.
+- \`Figure caption\`: Something to look at, such as an Image, Chart, or Mock, with a caption below it. Topic: images.
 - \`Chart type=bar|line|pie title data x y unit? selected? onSelect?\`: Bar, line, or pie chart. Topic: charts.
 - \`Timeline items unit?\`: Spans and moments on one time axis. Topic: charts.
 - \`Mock frame?=desktop|phone\`: Wireframe for discussing a layout. Topic: mock.
@@ -367,6 +370,75 @@ const remaining = ticket.todoProgress.total - ticket.todoProgress.completed
 )}
 {ticket.lastReply && <Text muted>{ticket.lastReply}</Text>}
 <Link href="eevee:w-42/m-318">Worker result message</Link>
+\`\`\``,
+    images: `# GenUI images and figures
+
+One image that already exists needs no block: \`![what it shows](eevee:file/shots/home.png)\` in Markdown. Use \`Image\` when it sits next to data or another image, or follows a choice. Use \`Figure\` when what is shown needs a remark: what changed, or what to look at.
+
+- \`Image src alt\`: Image file from a workspace, shown whole. The user can click it to open the file. Use it when an image belongs in a layout or follows a choice; otherwise use a Markdown image.
+  - \`src\`: eevee:file/path. Write each link out whole in the block; it can't be assembled.
+  - \`alt\`: What can be seen in it that matters here.
+- \`Figure caption\`: Something to look at, such as an Image, Chart, or Mock, with a caption below it.
+  - \`caption\`: Why it is worth a look; don't repeat alt or a chart's title.
+
+## Rules
+
+- Show only files you have seen: made or listed in this conversation, or named in a report. Never guess a path, or describe an image you haven't looked at.
+- \`alt\` says what is in the image. \`caption\` says why it matters. If they would say the same, leave out the Figure.
+- Links lead to image files in a workspace. Encode special characters, such as \`%20\` for a space. If several workspaces have the file, add \`?workspace=\` with a workspace's name or number.
+- A block can choose between links that are written out in it, but can't build one: \`eevee:file/shots/\${name}.png\` is refused.
+- Eevee sets the size, and opens the file on a click.
+
+## Compare two images
+
+Side by side, each with its own remark. The fix keeps the button in view.
+
+\`\`\`genui
+<Grid cols={2}>
+  <Figure caption="Before: half of the button can't be reached.">
+    <Image src="eevee:file/shots/before.png" alt="Checkout page with the navigation bar over the Pay button" />
+  </Figure>
+  <Figure caption="After: the button stays above the bar.">
+    <Image src="eevee:file/shots/after.png" alt="Checkout page with the Pay button above the navigation bar" />
+  </Figure>
+</Grid>
+\`\`\`
+
+## Follow a choice
+
+Keep the link with the data it belongs to. The candidate loads faster and looks the same.
+
+\`\`\`genui
+const BUILDS = [
+  { id: "current", build: "Current", ms: 840, shot: "eevee:file/shots/current.png" },
+  { id: "candidate", build: "Candidate", ms: 610, shot: "eevee:file/shots/candidate.png" },
+]
+const [id, setId] = useState("candidate")
+
+<Table
+  columns={["build", { key: "ms", label: "First paint", unit: "ms" }]}
+  rows={BUILDS}
+  selected={id}
+  onSelect={setId}
+/>
+
+const build = BUILDS.find((item) => item.id === id)
+<Image src={build.shot} alt={\`Home page of the \${build.build} build\`} />
+\`\`\`
+
+A Figure also goes around a \`Chart\` or \`Mock\` when the reader could miss the point:
+
+\`\`\`genui
+<Figure caption="From the third retry on, waiting takes longer than the request.">
+  <Chart
+    type="bar"
+    title="Wait before each retry"
+    data={[{ retry: 1, seconds: 1 }, { retry: 2, seconds: 2 }, { retry: 3, seconds: 4 }]}
+    x="retry"
+    y="seconds"
+    unit="s"
+  />
+</Figure>
 \`\`\``,
     inputs: `# GenUI inputs
 

@@ -338,6 +338,41 @@ export const CATALOG = {
     children: "none",
     topic: "inputs",
   },
+  Image: {
+    summary:
+      "Image file from a workspace, shown whole. The user can click it to open the file. Use it when an image belongs in a layout or follows a choice; otherwise use a Markdown image.",
+    group: "visual",
+    props: {
+      src: {
+        type: "image",
+        required: true,
+        doc: "eevee:file/path. Write each link out whole in the block; it can't be assembled.",
+      },
+      alt: {
+        type: "string",
+        required: true,
+        visible: true,
+        doc: "What can be seen in it that matters here.",
+      },
+    },
+    children: "none",
+    topic: "images",
+  },
+  Figure: {
+    summary: "Something to look at, such as an Image, Chart, or Mock, with a caption below it.",
+    group: "visual",
+    props: {
+      caption: {
+        type: "string",
+        required: true,
+        visible: true,
+        doc: "Why it is worth a look; don't repeat alt or a chart's title.",
+      },
+    },
+    children: "any",
+    remark: true,
+    topic: "images",
+  },
   Chart: {
     summary: "Bar, line, or pie chart.",
     group: "visual",
@@ -457,6 +492,7 @@ export type ComponentName = keyof typeof CATALOG;
 export const REPLACEMENTS = {
   Divider: "Remove it; Card and Column already space their children.",
   Heading: "Use <Card title> or <Text strong>.",
+  Img: "Use <Image>.",
   Icon: "Use words, or <Badge tone>.",
   Segmented: "Use <Select>; it shows a few short options as segments.",
   Switch: "Use <Checkbox>.",

@@ -1,3 +1,4 @@
+import { hasGap, isBlank } from "./blank.ts";
 import {
   type Catalog,
   type ChildRule,
@@ -20,6 +21,7 @@ import {
   type Phase,
   toGenuiError,
 } from "./errors.ts";
+import { fileLinks } from "./image-ref.ts";
 import { failedElement, Interpreter } from "./interpreter.ts";
 import { LIMITS } from "./limits.ts";
 import { placeholderTicket } from "./placeholder.ts";
@@ -41,6 +43,7 @@ import {
   record,
   toStateValue,
   UNKNOWN,
+  UNKNOWN_TAG,
 } from "./values.ts";
 
 export type ViewNode =
@@ -78,8 +81,8 @@ export type Rendered = {
   readonly shown: Shown;
 };
 
-export { FAILED_TAG };
-export const UNKNOWN_TAG = "#unknown";
+export { FAILED_TAG, UNKNOWN_TAG };
+
 const viewNodes = new WeakSet<object>();
 
 // Program records can imitate the shape of a view node; only nodes made here are genuine.
@@ -154,6 +157,9 @@ class Renderer {
   writes = new Map<string, unknown>();
   actions: (() => void)[] = [];
   readonly tickets = new Set<string>();
+  readonly images = new Set<string>();
+  /** The files its source names. What a block reads or is told can't ask for others. */
+  readonly links: ReadonlySet<string>;
   clicking = false;
   live = false;
   waiting = false;
@@ -172,6 +178,7 @@ class Renderer {
     this.options = options;
     this.lost = !program.ok;
     this.fatal = program.fatal;
+    this.links = new Set(fileLinks(program.source));
     this.vm = new Interpreter(program.source, (error) => this.report(error));
     this.vm.locale = options.locale;
     this.vm.uses = program.names.uses;
@@ -459,9 +466,12 @@ class Renderer {
     const outer = { waiting: this.waiting, unsure: this.unsure };
     this.waiting = false;
     this.unsure = false;
+    const before = this.images.size;
     const node = this.build(element, position, depth);
     const broken =
       typeof node === "object" && (node.tag === FAILED_TAG || node.tag === UNKNOWN_TAG);
+    if (broken || node === undefined)
+      for (const unseen of [...this.images].slice(before)) this.images.delete(unseen);
     this.waiting = outer.waiting || node === undefined;
     this.unsure = outer.unsure || (this.unsure && !broken);
     return node;
@@ -527,6 +537,7 @@ class Renderer {
     if (lacks) return lacks === "wait" ? undefined : this.failed(path);
     const props = record();
     const given = record();
+    let image: string | undefined;
     if (element.open) for (const name of Object.keys(spec?.props ?? {})) given[name] = MAYBE;
     for (const name of Object.keys(element.props)) {
       const raw = element.props[name];
@@ -558,6 +569,15 @@ class Renderer {
         continue;
       }
       if (checked.value === undefined) continue;
+      if (propSpec.type === "image") {
+        if (!this.links.has(String(checked.value))) {
+          problem(
+            `${name} on <${tag}> must be written out whole in the block, not put together or taken from an input or a Ticket.`,
+          );
+          continue;
+        }
+        image = String(checked.value);
+      }
       const items: ReturnType<typeof checkItems> = propSpec.fields
         ? checkItems(propSpec, checked.value, element.props, (count) => this.inspect(count))
         : { value: checked.value };
@@ -583,6 +603,10 @@ class Renderer {
       if (raw == null) problem(`<${tag}> needs the ${name} prop.`);
     }
     if (!usable) return this.failed(path);
+    if (image !== undefined && !this.hasRoomFor(image)) {
+      problem(`A block can show at most ${LIMITS.images} different images at a time.`);
+      return this.failed(path);
+    }
     const content = this.allowed(tag, rule, children, path, problem);
     const conflict = spec.check?.(
       given,
@@ -597,9 +621,24 @@ class Renderer {
         problem(`<${tag}> needs a label, as in <${tag} ...>Copy</${tag}>.`);
       return this.failed(path);
     }
+    if (spec.remark && content.every((child) => isBlank(child, catalog))) {
+      const written = element.children.length > 0;
+      if (this.program.open && (this.waiting || !written)) return undefined;
+      if (!written) problem(`<${tag}> needs something to show inside it.`);
+      return !written || content.some(hasGap)
+        ? this.failed(path)
+        : this.node(FRAGMENT, path, record(), []);
+    }
     const node = this.node(tag, path, props, content);
     this.given.set(node, given);
     return node;
+  }
+
+  hasRoomFor(image: string): boolean {
+    const full = !this.images.has(image) && this.images.size >= LIMITS.images;
+    if (full && this.clash("images")) return false;
+    this.images.add(image);
+    return true;
   }
 
   allowed(

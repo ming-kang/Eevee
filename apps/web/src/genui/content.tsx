@@ -12,9 +12,12 @@ import type { GenuiProps } from "./props.ts";
 import { useFormat } from "./use-format.ts";
 
 export function Text({ strong, muted, tone, children }: GenuiProps<"Text">) {
-  const Tag = useInline() ? "span" : "p";
+  const inline = useInline();
+  const Tag = inline ? "span" : "div";
   return (
     <Tag
+      // A <p> can't hold everything a Text may, such as a Figure.
+      role={inline ? undefined : "paragraph"}
       className="genui-text"
       data-strong={strong || undefined}
       data-muted={muted || undefined}

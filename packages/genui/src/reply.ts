@@ -1,6 +1,8 @@
+import { compile } from "./compile.ts";
 import { CATALOG, REPLACEMENTS } from "./components.ts";
 import { losesContent } from "./errors.ts";
 import type { GenuiFence } from "./fence.ts";
+import { fileLinks, imageProblem } from "./image-ref.ts";
 import { genuiMarkdown } from "./markdown.ts";
 import {
   isKept,
@@ -44,6 +46,13 @@ export function replyProblems(source: string, end: ReplyEnd = "finished"): Block
   return replyFences(source).flatMap((fence, index) =>
     blockProblems(fence, end).map((problem) => ({ block: index + 1, ...problem })),
   );
+}
+
+/** Links to every image a block may come to show, in its first state or a later one. */
+export function blockImages({ code, closed }: GenuiFence): string[] {
+  const { fatal, tags } = compile(code, { partial: !closed });
+  if (fatal || !tags.has("Image")) return [];
+  return fileLinks(code).filter((link) => imageProblem(link) === undefined);
 }
 
 export type ReadOptions = { readonly locale?: string; readonly end?: ReplyEnd };

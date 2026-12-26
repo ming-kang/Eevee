@@ -14,6 +14,7 @@ import {
   Ticket,
 } from "./content.tsx";
 import { Button, Checkbox, Input, NumberInput, Select, Slider } from "./controls.tsx";
+import { Figure, Image } from "./image.tsx";
 import { Card, Column, Details, Grid, Row } from "./layout.tsx";
 import { Mock, MockBox, MockCol, MockOverlay, MockRow } from "./mock.tsx";
 import type { GenuiProps } from "./props.ts";
@@ -45,6 +46,8 @@ export const REGISTRY = {
   Number: NumberInput,
   Checkbox,
   Input,
+  Image,
+  Figure,
   Chart,
   Timeline,
   Mock,

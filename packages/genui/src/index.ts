@@ -1,3 +1,4 @@
+export { isBlank } from "./blank.ts";
 export type { Catalog, ComponentSpec, PropSpec } from "./catalog.ts";
 export { type ChartKey, chartKey, selectedRow } from "./chart-selection.ts";
 export { compile, type Program } from "./compile.ts";
@@ -11,8 +12,9 @@ export {
   mayHoldGenui,
 } from "./fence.ts";
 export { GUIDE } from "./guide-text.ts";
+export { fileLinks, IMAGE_TYPES, imageProblem } from "./image-ref.ts";
 export { LIMITS } from "./limits.ts";
-export { controlValues, genuiMarkdown, isBlank, viewMarkdown } from "./markdown.ts";
+export { controlValues, genuiMarkdown, viewMarkdown } from "./markdown.ts";
 export {
   isKept,
   joinReply,
@@ -37,6 +39,7 @@ export {
 } from "./render.ts";
 export {
   type BlockProblem,
+  blockImages,
   readableMarkdown,
   replyParts,
   replyProblems,

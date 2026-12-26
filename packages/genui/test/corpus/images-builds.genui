@@ -1,0 +1,17 @@
+const builds = [
+  { id: "a", name: "当前版本", image: "eevee:file/shots/current%20(1).png" },
+  { id: "b", name: "候选版本", image: "eevee:file/shots/candidate.png?workspace=docs" },
+]
+const [selected, setSelected] = useState("a")
+const build = builds.find((item) => item.id === selected)
+
+<Table
+  columns={[{ key: "name", label: "构建" }, { key: "shot", label: "截图" }]}
+  rows={builds.map((item) => ({ ...item, shot: <Image src={item.image} alt={`${item.name} | 缩略图`} /> }))}
+  selected={selected}
+  onSelect={setSelected}
+/>
+
+<Figure caption={build.name}>
+  <Image src={build.image} alt={`${build.name}的[首页]布局`} />
+</Figure>

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveWorkspaceIndex } from "@eevee/protocol";
-import { extractBlockFileRefs, extractMarkdownRefs } from "../src/markdown-refs.ts";
+import { fileLinks, IMAGE_TYPES, imageProblem } from "@eevee/genui";
+import { knownFileType, parseEeveeRef, resolveWorkspaceIndex } from "@eevee/protocol";
+import {
+  extractBlockFileRefs,
+  extractBlockImageRefs,
+  extractMarkdownRefs,
+} from "../src/markdown-refs.ts";
 
 const ticketId = "t-17";
 const ticket = `eevee:${ticketId}`;
@@ -98,4 +103,71 @@ test("links written out in a genui block point at files, whatever holds them", (
     { kind: "file", path: "docs/b.md" },
   ]);
   assert.deepEqual(extractBlockFileRefs(block.replace("genui", "tsx")), []);
+});
+
+test("every link an Image accepts names one file, and is one that gets bound", () => {
+  const names = ["a.png", "b%20c.svg", "%E5%9B%BE.webp", "x/y.z/a%23b.jpg", "a%3Fb.gif"];
+  const queries = [
+    "",
+    "?workspace=1",
+    "?workspace=My%20Docs",
+    "?workspace=a%26b",
+    "?workspace=a+b",
+  ];
+  for (const link of names.flatMap((name) =>
+    queries.map((query) => `eevee:file/${name}${query}`),
+  )) {
+    assert.equal(imageProblem(link), undefined, link);
+    const ref = parseEeveeRef(link);
+    assert.ok(ref?.kind === "file", link);
+    assert.deepEqual(
+      Object.keys(ref).filter((key) => !["kind", "path", "workspace"].includes(key)),
+      [],
+      link,
+    );
+    assert.deepEqual(fileLinks(`"${link}"`), [link]);
+  }
+  for (const type of IMAGE_TYPES) assert.match(knownFileType(`a.${type}`) ?? "", /^image\//);
+});
+
+test("a stopped reply keeps the complete image links of the blocks that show images", () => {
+  const cut = [
+    "![outside](eevee:file/outside.png)",
+    "```genui",
+    '<Link href="eevee:file/other.png">Other</Link>',
+    "```",
+    "```genui",
+    'const A = "eevee:file/a.png"',
+    'const NOTES = "eevee:file/notes.md"',
+    '<Image src={A} alt="A" />',
+    '<Image src="eevee:file/b.png',
+  ].join("\n");
+  assert.deepEqual(extractBlockImageRefs(cut), [{ kind: "file", path: "a.png" }]);
+});
+
+test("only real Image elements keep the links of a stopped block", () => {
+  const paths = (code: string, close = "\n```") =>
+    extractBlockImageRefs(`\`\`\`genui\n${code}${close}`).map((ref) =>
+      ref.kind === "file" ? ref.path : ref.kind,
+    );
+  const link = '<Link href="eevee:file/linked.png">link</Link>';
+  for (const code of [
+    `const note = "<Image"\n${link}`,
+    `// <Image src="eevee:file/a.png" alt="A" />\n${link}`,
+    `<Text>{"<Image />"}</Text>${link}`,
+    `function Image() { return <Text>own</Text> }\n<Text>a</Text>${link}`,
+  ])
+    assert.deepEqual(paths(code), [], code);
+  assert.deepEqual(paths(`${link}\n<Image src="eevee:file/a.png" alt="A"`, ""), []);
+  assert.deepEqual(paths('< Image src="eevee:file/spaced.png" alt="A" />'), ["spaced.png"]);
+  assert.deepEqual(
+    paths(
+      `const SHOTS = ["eevee:file/a.png", "eevee:file/b.png"]
+const [at, setAt] = useState(0)
+const [on, setOn] = useState(false)
+<Card>{on && <Image src={SHOTS[at]} alt="A" />}<Text>cut he`,
+      "",
+    ),
+    ["a.png", "b.png"],
+  );
 });

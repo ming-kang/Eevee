@@ -1,0 +1,18 @@
+import type { Catalog } from "./catalog.ts";
+import { CATALOG } from "./components.ts";
+import type { ViewNode } from "./render.ts";
+import { FAILED_TAG, UNKNOWN_TAG } from "./values.ts";
+
+/** Nothing to read or use, as when a reply stops right after opening a Row. */
+export function isBlank(node: ViewNode, catalog: Catalog = CATALOG): boolean {
+  if (typeof node === "string") return node.trim() === "";
+  const { tag, props, children } = node;
+  if (tag === FAILED_TAG || tag === UNKNOWN_TAG) return true;
+  if (children.some((child) => !isBlank(child, catalog))) return false;
+  const spec = Object.hasOwn(catalog, tag) ? catalog[tag] : undefined;
+  return spec?.children !== "none" && !props.title && (tag === "Tabs" || !props.label);
+}
+
+export const hasGap = (node: ViewNode): boolean =>
+  typeof node === "object" &&
+  (node.tag === FAILED_TAG || node.tag === UNKNOWN_TAG || node.children.some(hasGap));

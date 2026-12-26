@@ -18,6 +18,7 @@ export const LIMITS = {
   hostText: 20_000,
   actionsPerClick: 1,
   tickets: 20,
+  images: 24,
   linkChars: 2_048,
   diagnostics: 20,
 } as const;

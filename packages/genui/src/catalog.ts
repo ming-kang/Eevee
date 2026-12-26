@@ -1,4 +1,5 @@
 import { isMoment } from "./dates.ts";
+import { imageProblem } from "./image-ref.ts";
 import { LIMITS } from "./limits.ts";
 import { describe, Element, isRecord, type Rec, record, UNKNOWN } from "./values.ts";
 
@@ -17,6 +18,7 @@ export type PropType =
   | "object"
   | "function"
   | "link"
+  | "image"
   | "any";
 
 export interface FieldSpec {
@@ -45,7 +47,7 @@ export const MAYBE = Symbol("maybe");
 export const isGiven = (value: unknown) =>
   value !== undefined && value !== null && value !== UNKNOWN && value !== MAYBE;
 
-/** Whether parts with this identity are certain to be shown at once. */
+/** Whether parts with this identity, or too many of a kind, are certain to be shown at once. */
 export type Clash = (id: string) => boolean;
 
 export type Conflict = { readonly problem?: string; readonly drop: readonly string[] };
@@ -55,6 +57,8 @@ export interface ComponentSpec {
   readonly children?: ChildRule;
   /** Its children say what it does, so it is not shown without any. */
   readonly labelled?: boolean;
+  /** It only says something about its children, so without any to see it is left out. */
+  readonly remark?: boolean;
   /**
    * Finds what is wrong with the props together, and which of them to leave out for it. Gets them,
    * and those of the children, as written: null when empty, MAYBE when an unknown spread may hold
@@ -141,12 +145,17 @@ export function checkProp(spec: FieldSpec, value: unknown, kind: string): Checke
       return {
         problem: `must be an http(s) URL or an eevee: link, not ${JSON.stringify(value.slice(0, 40))}`,
       };
+    case "image": {
+      if (typeof value !== "string") break;
+      const problem = imageProblem(value);
+      return problem === undefined ? { value } : { problem };
+    }
     case "function":
       if (kind === "a function") return { value };
       return { problem: `expects a function such as () => ..., but got ${kind}` };
   }
   return {
-    problem: `expects ${spec.type === "object" ? "a record" : spec.type === "array" ? "an array" : `a ${spec.type}`} but got ${kind}`,
+    problem: `expects ${spec.type === "object" ? "a record" : spec.type === "array" ? "an array" : spec.type === "image" ? "the link of an image file" : `a ${spec.type}`} but got ${kind}`,
   };
 }
 

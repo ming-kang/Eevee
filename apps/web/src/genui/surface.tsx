@@ -37,6 +37,7 @@ import type { SurfaceProps } from "./block.tsx";
 import { type BlockState, createBlockState } from "./block-state.ts";
 import { setBlockText } from "./block-text.ts";
 import { visibleText } from "./fill-draft.ts";
+import { BlockImages } from "./image.tsx";
 import { Body } from "./layout.tsx";
 import { blockId, savedStates } from "./saved-state.ts";
 import {
@@ -320,7 +321,9 @@ export function Surface({
     >
       {tree && (
         <div className="genui-stack">
-          <Body>{content}</Body>
+          <BlockImages env={env} routerEntryId={routerEntryId}>
+            <Body>{content}</Body>
+          </BlockImages>
         </div>
       )}
       {building && <Working />}

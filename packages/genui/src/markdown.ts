@@ -1,10 +1,11 @@
-import type { ComponentSpec } from "./catalog.ts";
+import { isBlank } from "./blank.ts";
 import { selectedRow } from "./chart-selection.ts";
 import { compile } from "./compile.ts";
 import { CATALOG } from "./components.ts";
 import { placeholderTicket } from "./placeholder.ts";
-import { FAILED_TAG, type Host, isViewNode, render, UNKNOWN_TAG, type ViewNode } from "./render.ts";
+import { type Host, isViewNode, render, type ViewNode } from "./render.ts";
 import { createStateStore } from "./state.ts";
+import { FAILED_TAG, UNKNOWN_TAG } from "./values.ts";
 
 type Node = Exclude<ViewNode, string>;
 type Column = { key: string; label: string; unit?: string };
@@ -14,6 +15,13 @@ const INLINE = new Set(["Row", "Text", "Code", "Link", "Badge", "Ticket"]);
 const CONTROLS = new Set(["Select", "Slider", "Number", "Input"]);
 const MISSING = "[…]";
 const PREFIX_UNIT = /^[$€£¥₹₩]$/;
+
+const literal = (text: unknown) =>
+  tidy(String(text ?? "")).replace(/[\\`*[\]<~]|&(?=#?\w+;)|(?<!\w)_|_(?!\w)/g, "\\$&");
+const image = ({ src, alt }: Node["props"]) =>
+  src === undefined
+    ? MISSING
+    : `![${literal(alt)}](${String(src).replace(/[()&]/g, (char) => (char === "(" ? "%28" : char === ")" ? "%29" : "%26"))})`;
 
 const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
 const withUnit = (value: unknown, unit: unknown) => {
@@ -74,6 +82,8 @@ function inline(value: unknown): string {
   if (tag === "Code") return `\`${text()}\``;
   if (tag === "Link") return `[${text() || props.href}](${props.href})`;
   if (tag === "Ticket") return `[${String(props.href).replace(/^eevee:/, "")}](${props.href})`;
+  if (tag === "Image") return image(props);
+  if (tag === "Figure") return [text(), literal(props.caption)].filter(Boolean).join(" – ");
   if (tag === "Checkbox") return `${props.checked ? "☑" : "☐"} ${props.label}`;
   if (tag === "Button") return "";
   if (tag === "Tabs")
@@ -187,6 +197,13 @@ function block(node: Node): string[] {
           ? [`**${panelName(node, child)}**`, ...blocks(child.children)]
           : blocks([child]),
       );
+    case "Image":
+      return [image(props)];
+    case "Figure":
+      return [
+        ...blocks(children),
+        literal(props.caption).replace(/^(?:\d{1,9}(?=[.)]\s)|(?=(?:[-+]|#{1,6})\s|>))/, "$&\\"),
+      ];
     case "Alert":
       return blocks(children).map((text) => `> ${text}`);
     case "List":
@@ -282,18 +299,6 @@ function blocks(children: readonly ViewNode[]): string[] {
 
 export const viewMarkdown = (tree: ViewNode): string =>
   (typeof tree === "string" ? [tree] : blocks(tree.children)).join("\n\n");
-
-/** Nothing to read or use, as when a reply stops right after opening a Row. */
-export function isBlank(node: ViewNode): boolean {
-  if (typeof node === "string") return node.trim() === "";
-  const { tag, props, children } = node;
-  if (tag === FAILED_TAG || tag === UNKNOWN_TAG) return true;
-  if (children.some((child) => !isBlank(child))) return false;
-  const spec: ComponentSpec | undefined = Object.hasOwn(CATALOG, tag)
-    ? CATALOG[tag as keyof typeof CATALOG]
-    : undefined;
-  return spec?.children !== "none" && !props.title && (tag === "Tabs" || !props.label);
-}
 
 /** A block as Markdown in its first state; undefined when only its source can be shown. */
 export function genuiMarkdown(

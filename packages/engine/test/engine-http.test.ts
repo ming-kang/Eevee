@@ -1132,6 +1132,66 @@ test("stopping a streaming reply keeps its partial text as aborted and refuses a
   );
 });
 
+test("an image in a stopped reply still opens the file it showed after workspaces are reordered", async () => {
+  const faux = fauxProvider({ models: [{ id: MODEL_ID }], tokensPerSecond: 400 });
+  const reply = [
+    "```genui",
+    'const note = "<Image"',
+    '<Link href="eevee:file/linked.png">Link</Link>',
+    "```",
+    "```genui",
+    '< Image src="eevee:file/shot.png" alt="Shot" />',
+    ..."<Text>streamed</Text>\n".repeat(400).split("\n"),
+    "```",
+  ].join("\n");
+  await withTestEngine(
+    async ({ client, engine, dir, url }) => {
+      const app = join(dir, "app");
+      const docs = join(dir, "docs");
+      for (const [root, text] of [
+        [app, "app"],
+        [docs, "docs"],
+      ] as const) {
+        await mkdir(root);
+        for (const name of ["shot.png", "linked.png"]) await writeFile(join(root, name), text);
+      }
+      const { id } = (await client.createProject({ workspaces: [app, docs] })).project;
+      using lease = await engine.acquireProject(id);
+      const { harness, root } = lease.handle;
+      await client.sendRouterMessage(id, { text: "Show the page" });
+      await waitFor(async () => {
+        const live = await harness.snapshot(LiveDoc, root.id, BACKGROUND_CONTEXT);
+        return JSON.stringify(live?.generation?.message?.content ?? "").includes("streamed");
+      }, "the image streamed");
+      await client.stopRouter(id);
+      await root.waitForIdle(BACKGROUND_CONTEXT);
+
+      const { entries } = await client.listAgentEntries(id, { kind: "router" }, { limit: 200 });
+      const stopped = entries.find(({ model }) =>
+        model?.some(({ role, stopReason }) => role === "assistant" && stopReason === "aborted"),
+      );
+      assert.ok(stopped);
+      const read = async (path: string) => {
+        const found = await client.resolveProjectFile(id, { path, routerEntryId: stopped.id });
+        assert.ok("file" in found);
+        const { workspace, path: relPath } = found.file;
+        const response = await fetch(
+          `${url}${API_PREFIX}/projects/${id}/files/raw?workspace=${workspace}&relPath=${encodeURIComponent(relPath)}`,
+        );
+        return [workspace, response.headers.get("content-type"), await response.text()];
+      };
+      assert.deepEqual(await read("shot.png"), [0, "image/png", "app"]);
+      await assert.rejects(read("linked.png"), apiError(404));
+
+      await client.updateProject(id, { workspaces: [docs, app] });
+      assert.deepEqual(await read("shot.png"), [1, "image/png", "app"]);
+      await client.updateProject(id, { workspaces: [docs] });
+      await assert.rejects(read("shot.png"), apiError(404));
+    },
+    { faux, responseFactory: () => fauxAssistantMessage(reply) },
+  );
+});
+
 test("operational logs record lifecycle and runtime events as JSON without sensitive data", async (t) => {
   const lines: string[] = [];
   t.mock.method(console, "error", (...args: unknown[]) => lines.push(args.map(String).join(" ")));

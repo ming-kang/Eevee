@@ -22,9 +22,9 @@ import {
 } from "./table-data.ts";
 import { useFormat } from "./use-format.ts";
 
-/** What handles its own clicks: controls in a cell, a chart to pick from, and the row itself. */
+/** What handles its own clicks: controls and images in a cell, a chart to pick from, and the row itself. */
 const OWN_CLICKS =
-  "a, input, select, textarea, label, summary, button:not([data-row-pick]), [data-selectable]";
+  "a, input, select, textarea, label, summary, button:not([data-row-pick]), .genui-image-frame, [data-selectable]";
 
 function useScrolls() {
   const frame = useRef<HTMLDivElement>(null);

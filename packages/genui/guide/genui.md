@@ -9,6 +9,7 @@ Decide what the user should understand, compare, or try, then use the plainest f
 - Prose, short lists, static tables, and code: Markdown. Code blocks already have a copy button.
 - Flows, sequences, and other directed graphs: Mermaid.
 - A trend, a schedule, or a layout: a `Chart`, `Timeline`, or `Mock`, often alone in its block. It needs no controls.
+- One image that exists as a file: a Markdown image. `Image` is for images next to data, a layout, or a choice; `Figure` adds a remark on what is shown.
 - Options to weigh: the same facts about each, aligned side by side.
 - The effect of an input: a control next to what it changes.
 - A closer look at one of the items shown: let the user pick it in the `Chart` or `Table` itself. Don't repeat the items as buttons, or add a slider that only steps through them.
@@ -20,7 +21,7 @@ Place each block where it helps the reader; it can stand alone or sit between pa
 
 Put each fact in one place: what a sentence says needs no Badge, and what a Table shows needs no Stat. Leave out zeros and normal states, or cover them in one line of Text. Label every value; a bare branch name or number doesn't explain itself.
 
-Use only figures you have from the user, a report, or a source you read. Label assumptions and estimates as such. If data is missing, say so; don't fill it in.
+Use only numbers you have from the user, a report, or a source you read. Label assumptions and estimates as such. If data is missing, say so; don't fill it in.
 
 ## Language
 

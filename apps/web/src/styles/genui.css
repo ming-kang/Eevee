@@ -59,7 +59,7 @@
   .genui-row[data-justify="between"] { @apply justify-between; }
   .genui-row[data-justify="end"] { @apply justify-end; }
   .genui-row > :is(.genui-field, .genui-progress) { flex: 1 1 9rem; }
-  .genui-row > :is(.genui-card, .genui-column, .genui-mock, .genui-chart, .genui-timeline) { flex: 1 1 12rem; }
+  .genui-row > :is(.genui-card, .genui-column, .genui-mock, .genui-chart, .genui-timeline, .genui-figure, .genui-image) { flex: 1 1 12rem; }
   .genui-row > :is(.genui-check, .genui-ticket) { flex: 1 1 8rem; }
   .genui-row > .genui-mock[data-frame="phone"] { flex-basis: 7rem; }
   .genui-row > .genui-stat { @apply mr-3; }
@@ -78,7 +78,7 @@
     --share: max((100% - 3 * var(--gap)) / 4, min(var(--half), (4 * var(--least) + 3 * var(--gap) - 100%) * 999));
   }
   .genui-grid:has(> :is(.genui-field, .genui-progress, .genui-check)) { --least: 9rem; }
-  .genui-grid:has(> :is(.genui-column, .genui-mock, .genui-chart, .genui-timeline, .genui-ticket, .genui-tabs, .genui-alert)) { --least: 11rem; }
+  .genui-grid:has(> :is(.genui-column, .genui-mock, .genui-chart, .genui-timeline, .genui-figure, .genui-image, .genui-ticket, .genui-tabs, .genui-alert)) { --least: 11rem; }
   .genui-grid:has(> .genui-card) { --least: 10rem; }
   .genui-grid:has(> .genui-mock, > .genui-column > .genui-mock) { --least: 7rem; }
   .genui-grid > * { @apply min-w-0; }
@@ -232,6 +232,29 @@
   .genui-legend > span { @apply inline-flex items-center gap-1.5; }
   .genui :is(.genui-legend, .genui-pie, .genui-tip) i { @apply block size-2 shrink-0 rounded-[2px]; }
   .genui .genui-legend i[data-line] { @apply h-0.5 w-3 rounded-full; }
+  .genui-figure { @apply m-0 flex min-w-0 flex-col gap-2; }
+  .genui-figure > figcaption { @apply wrap-anywhere; }
+  .genui-image { --tallest: 32rem; @apply flex min-w-0 flex-col items-start gap-1; }
+  .genui-image-frame { @apply grid max-w-full; }
+  .genui-image-frame > * { grid-area: 1 / 1; }
+  .genui-image:not([data-state="ready"]) > .genui-image-frame { @apply min-h-24 w-full rounded-lg; background: var(--ev-hover); }
+  .genui-image-frame > button { @apply block max-w-full cursor-pointer rounded-lg p-0; }
+  .genui-image:not([data-state="ready"]) button { @apply opacity-0; }
+  /* Shows through transparent parts, so that neither dark nor light drawings vanish on the page. */
+  .genui-image img { @apply m-0 block h-auto max-w-full rounded-lg; width: min(var(--width), var(--tallest) * var(--ratio)); background: repeating-conic-gradient(oklch(80% 0 0) 0 25%, oklch(87% 0 0) 0 50%) 0 0 / 1rem 1rem; outline: var(--ev-hairline) solid var(--ev-border); outline-offset: calc(-1 * var(--ev-hairline)); }
+  .genui-image-note { @apply flex min-w-0 items-center gap-2 px-3 py-2 text-muted; font-size: var(--genui-text-sm); }
+  .genui-image-note > svg { @apply size-4 shrink-0 text-subtle; }
+  .genui-image-note > span { @apply flex min-w-0 flex-col wrap-anywhere; }
+  .genui-image small { @apply text-subtle; font-size: var(--genui-text-2xs); line-height: 1.4; }
+  .genui-image-path { @apply flex max-w-full; }
+  .genui-image-path > span:not(:last-child) { @apply min-w-0 truncate; }
+  .genui-image-path > span:last-child { @apply shrink-0 truncate; max-width: 100%; }
+  .genui-table .genui-image-path { @apply hidden; }
+  .genui-table .genui-image > .genui-image-frame { @apply w-max; }
+  .genui-table .genui-image:not([data-state="ready"]) > .genui-image-frame { @apply min-h-12 w-auto; }
+  .genui-table .genui-image { --tallest: 5rem; }
+  .genui-table .genui-image img { max-width: 10rem; }
+
   .genui-plot { @apply relative min-w-0 rounded-md text-(length:--genui-text-2xs) leading-4 tabular-nums; }
   .genui-plot:focus-visible { outline-offset: 1px; }
   .genui-plot > svg { @apply block max-w-full; }

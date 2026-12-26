@@ -61,6 +61,7 @@ export class Namespace {
 }
 
 export const FAILED_TAG = "#failed";
+export const UNKNOWN_TAG = "#unknown";
 
 export class Element {
   readonly tag: string;
