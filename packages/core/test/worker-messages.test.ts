@@ -318,13 +318,12 @@ test("the first admitted Worker prompt uses the latest brief and preserves queue
   }
 });
 
-test("Worker can ask Router mid-run without interrupting the user, leaking ids, or producing a second reply", async () => {
+test("a Worker question and user guidance steer the same Router turn and yield one Worker reply", async () => {
   const chat = Promise.withResolvers<void>();
   let busy = false;
-  const premature = false;
   let id: TicketId;
   let workerId = WorkerId.from(1);
-  const order: string[] = [];
+  const batches: string[][] = [];
   const f = await openTestProject({
     responses: fauxResponses(async (ctx) => {
       const m = lastNonSystem(ctx);
@@ -339,12 +338,8 @@ test("Worker can ask Router mid-run without interrupting the user, leaking ids, 
           stopReason: "toolUse",
         });
       }
-      if (text === "user first") {
-        order.push("user");
-        return reply("Answer for user.");
-      }
-      if (text.endsWith("Keep the old API?")) {
-        order.push("worker");
+      if (text === "user first" || text.endsWith("Keep the old API?")) {
+        batches.push(ctx.messages.filter((message) => message.role === "user").map(messageText));
         return reply(
           [
             call("worker", {
@@ -375,19 +370,19 @@ test("Worker can ask Router mid-run without interrupting the user, leaking ids, 
         !!(await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT))?.items.length,
       "worker question",
     );
-    assert.equal(premature, false);
     assert.equal((await p.tickets.get(id)).workers[0]?.activity, "waiting");
     assert.deepEqual(await p.questions.list(), []);
     await p.router.send("user first");
     const pending = await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT);
     assert.deepEqual(
       pending?.items.map((item) => item.mode),
-      ["followUp", "steer"],
+      ["steer", "steer"],
     );
     chat.resolve();
     await waitFor(() => isProjectQuiet(p), "finished");
-    assert.equal(premature, false);
-    assert.deepEqual(order, ["user", "worker"]);
+    assert.equal(batches.length, 1);
+    assert.match(batches[0]?.at(-2) ?? "", /Keep the old API\?$/);
+    assert.equal(batches[0]?.at(-1), "user first");
     assert.equal((await p.tickets.result(id, workerId)).text, "Kept API.");
     const entries = await p.router.entries({ order: "ascending" }, 100);
     assert.deepEqual(

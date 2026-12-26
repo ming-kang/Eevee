@@ -16,10 +16,33 @@ import {
   type WorkerReplyNoticeData,
 } from "@eevee/protocol";
 import { NoticeEntry } from "./docs.ts";
-import { formatEditedPaths } from "./worker-report.ts";
 
 type WorkerSource = Pick<WorkerReplyNoticeData, "ticketId" | "workerId">;
 export type TicketNoticeScope = "all" | Pick<WorkerSource, "workerId">;
+
+const MAX_EDITED_BYTES = 1024;
+const EDITED_PREFIX = "Edited (edit/write): ";
+const EDITED_PREFIX_BYTES = Buffer.byteLength(EDITED_PREFIX);
+
+export function formatEditedPaths(paths: readonly string[]): string {
+  if (paths.length === 0) return "";
+  const included: string[] = [];
+  let includedBytes = EDITED_PREFIX_BYTES;
+  for (let i = 0; i < paths.length; i++) {
+    const path = paths[i] as string;
+    const singleLine = path.replace(/[\r\n]/g, (value) => JSON.stringify(value).slice(1, -1));
+    const singleLineBytes = Buffer.byteLength(singleLine);
+    const sepBytes = included.length > 0 ? 2 : 0;
+    const count = paths.length - included.length - 1;
+    const suffixBytes = count > 0 ? Buffer.byteLength(` (+${count} more)`) : 0;
+    if (includedBytes + sepBytes + singleLineBytes + suffixBytes > MAX_EDITED_BYTES) break;
+    included.push(singleLine);
+    includedBytes += sepBytes + singleLineBytes;
+  }
+  const remaining = paths.length - included.length;
+  const suffix = remaining === 0 ? "" : `${included.length === 0 ? "" : " "}(+${remaining} more)`;
+  return EDITED_PREFIX + included.join(", ") + suffix;
+}
 
 function formatReply(reply: WorkerReplyNoticeData): string {
   const { ticketId, status, title, workerId, workerTitle, body, closedBy } = reply;
@@ -102,14 +125,13 @@ export async function admitNotice(
     readonly content: UserMessage["content"];
     readonly data: NoticeData;
     readonly requestId?: string;
-    readonly onAbort?: "keep" | "withdraw";
   },
 ): Promise<SubmissionId> {
   return conversation.admit(tx, {
     type: "input",
     content: input.content,
-    whenBusy: backgroundNotice(input.data) ? "followUp" : "steer",
-    onAbort: input.onAbort ?? "keep",
+    whenBusy: "steer",
+    onAbort: "keep",
     ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
     entry: {
       kind: NoticeEntry.kind,

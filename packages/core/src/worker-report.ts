@@ -12,8 +12,7 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { ticketTitle, WorkerId, type WorkerReplyNoticeData } from "@eevee/protocol";
-import { NoticeEntry } from "./docs.ts";
-import { workerReplyNotice } from "./notice.ts";
+import { admitNotice, workerReplyNotice } from "./notice.ts";
 import { logOperation } from "./operational-log.ts";
 import { summarizeReplyText } from "./ticket-results.ts";
 import { touchTicket, workerInTx } from "./ticket-store.ts";
@@ -186,15 +185,7 @@ export const WorkerReportTask = defineTask<
               title: ticketTitle(ticket.content) || "Untitled",
               editedPaths,
             };
-            const notice = workerReplyNotice([noticeData]);
-            await root.admit(tx, {
-              type: "input",
-              whenBusy: "followUp",
-              onAbort: "keep",
-              requestId,
-              content: notice.content,
-              entry: { kind: NoticeEntry.kind, data: notice.data },
-            });
+            await admitNotice(tx, root, { ...workerReplyNotice([noticeData]), requestId });
             worker.editedPaths = [
               ...new Set([...(worker.editedPaths ?? []), ...editedPaths]),
             ].sort();
@@ -219,15 +210,7 @@ export const WorkerReportTask = defineTask<
             answerEntryId: answerId,
             editedPaths,
           };
-          const notice = workerReplyNotice([noticeData]);
-          await root.admit(tx, {
-            type: "input",
-            whenBusy: "followUp",
-            onAbort: "keep",
-            requestId,
-            content: notice.content,
-            entry: { kind: NoticeEntry.kind, data: notice.data },
-          });
+          await admitNotice(tx, root, { ...workerReplyNotice([noticeData]), requestId });
           const summary = summarizeReplyText(report);
           worker.editedPaths = [...new Set([...(worker.editedPaths ?? []), ...editedPaths])].sort();
           worker.reply = {
@@ -268,15 +251,7 @@ export const WorkerReportTask = defineTask<
           title: ticketTitle(ticket.content) || "Untitled",
           editedPaths: [],
         };
-        const notice = workerReplyNotice([noticeData]);
-        await root.admit(tx, {
-          type: "input",
-          whenBusy: "followUp",
-          onAbort: "keep",
-          requestId,
-          content: notice.content,
-          entry: { kind: NoticeEntry.kind, data: notice.data },
-        });
+        await admitNotice(tx, root, { ...workerReplyNotice([noticeData]), requestId });
         worker.failure = { reason: failureReason, ...(detail === undefined ? {} : { detail }) };
         touchTicket(ticket);
         logged.push({ ticketId: ticket.id, workerId: worker.id, outcome: "failed" });
@@ -298,30 +273,7 @@ export const WorkerReportTask = defineTask<
   },
 });
 
-const MAX_EDITED_BYTES = 1024;
-const EDITED_PREFIX = "Edited (edit/write): ";
-const EDITED_PREFIX_BYTES = Buffer.byteLength(EDITED_PREFIX);
 const NOTICE_BODY_CHARS = 16_000;
-
-export function formatEditedPaths(paths: readonly string[]): string {
-  if (paths.length === 0) return "";
-  const included: string[] = [];
-  let includedBytes = EDITED_PREFIX_BYTES;
-  for (let i = 0; i < paths.length; i++) {
-    const path = paths[i] as string;
-    const singleLine = path.replace(/[\r\n]/g, (value) => JSON.stringify(value).slice(1, -1));
-    const singleLineBytes = Buffer.byteLength(singleLine);
-    const sepBytes = included.length > 0 ? 2 : 0;
-    const count = paths.length - included.length - 1;
-    const suffixBytes = count > 0 ? Buffer.byteLength(` (+${count} more)`) : 0;
-    if (includedBytes + sepBytes + singleLineBytes + suffixBytes > MAX_EDITED_BYTES) break;
-    included.push(singleLine);
-    includedBytes += sepBytes + singleLineBytes;
-  }
-  const remaining = paths.length - included.length;
-  const suffix = remaining === 0 ? "" : `${included.length === 0 ? "" : " "}(+${remaining} more)`;
-  return EDITED_PREFIX + included.join(", ") + suffix;
-}
 
 export function clipWorkerReportBody(body: string): string {
   if (body.length <= NOTICE_BODY_CHARS) return body;

@@ -11,9 +11,9 @@ import {
 import { lit, obj, str } from "@earendil-works/pi-schema";
 import { WorkerId } from "@eevee/protocol";
 import { dateSection } from "../date-anchor.ts";
-import { NoticeEntry } from "../docs.ts";
 import { ProjectError } from "../errors.ts";
 import { workerHistoryTool } from "../history/worker.ts";
+import { admitNotice } from "../notice.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import {
   composeRoleInstructions,
@@ -72,13 +72,10 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
             ticketId: ticket.id,
             workerId: worker.id,
           };
-          await root.admit(tx, {
-            type: "input",
-            whenBusy: "followUp",
-            onAbort: "keep",
+          await admitNotice(tx, root, {
             requestId: `eevee.ticket.message:${api.taskId}`,
             content: `[Worker question: ${worker.id} on ${ticket.id} · waiting for reply via worker send] ${worker.title}\n\n${trimmed}`,
-            entry: { kind: NoticeEntry.kind, data },
+            data,
           });
           touchTicket(ticket);
         }, context);

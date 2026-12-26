@@ -405,11 +405,13 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
     const readAll = () => ask({ action: "read", range: "1..999" });
     const responseFactory: FauxResponseFactory = (ctx) => {
-      const last = lastMessage(ctx);
-      const text = last ? messageText(last) : "";
-      if (last?.role === "toolResult") {
+      const turn = ctx.messages.slice(
+        ctx.messages.findLastIndex((m) => m.role === "assistant") + 1,
+      );
+      const last = turn.find((m) => m.role === "toolResult");
+      if (last) {
         if (last.toolName === "history") {
-          recalls.push(text);
+          recalls.push(messageText(last));
           return reply("Recalled.");
         }
         if (last.toolName === "codemode" || (last.toolName === "worker" && !last.isError)) {
@@ -417,7 +419,8 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
         }
         return reply("Failed as expected.");
       }
-      if (text === "Fail a send") {
+      const inputs = turn.filter((m) => m.role === "user").map(messageText);
+      if (inputs.includes("Fail a send")) {
         return reply(
           [
             fauxToolCall("worker", {
@@ -431,7 +434,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
           { stopReason: "toolUse" },
         );
       }
-      if (text === "Dispatch directly") {
+      if (inputs.includes("Dispatch directly")) {
         return reply(
           [
             fauxToolCall("worker", {
@@ -445,7 +448,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
           { stopReason: "toolUse" },
         );
       }
-      if (text === "Dispatch through Code Mode") {
+      if (inputs.includes("Dispatch through Code Mode")) {
         return reply(
           [
             fauxToolCall("codemode", {
@@ -455,8 +458,9 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
           { stopReason: "toolUse" },
         );
       }
-      if (text === "Recall") return readAll();
-      if (text === direct || text === nested || text === userOnly) return reply("Worker finished.");
+      if (inputs.includes("Recall")) return readAll();
+      if (inputs.some((text) => text === direct || text === nested || text === userOnly))
+        return reply("Worker finished.");
       return reply("Okay.");
     };
     const options = { dir, faux, responseFactory };

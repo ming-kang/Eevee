@@ -12,11 +12,10 @@ import { InboxDoc, SystemEntry } from "@earendil-works/pi-durable";
 import { type ProjectState, parseNoticeData, TicketId, ticketTodoProgress } from "@eevee/protocol";
 import { localCalendarDate } from "../src/date-anchor.ts";
 import { NOTICE_ENTRY_KIND, WorkerWakeQueueDoc } from "../src/docs.ts";
-import { admitNotice, workerReplyNotice } from "../src/notice.ts";
+import { admitNotice, formatEditedPaths, workerReplyNotice } from "../src/notice.ts";
 import { withdrawRouterQuestion } from "../src/question-ops.ts";
 import { formatTicketBrief } from "../src/ticket-ops.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
-import { formatEditedPaths } from "../src/worker-report.ts";
 import {
   conversationEntries,
   fauxResponses,

@@ -5,6 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- Worker replies, questions, and failures now reach the Router alongside your guidance and task results after a tool round, without waiting for the Router to finish its turn. “Send after this turn” still waits.
 - Message marks are stored in a single project document with atomic updates instead of mark entries in the conversation history and a separate search-table mirror; resetting the conversation clears marks explicitly.
 - Router history ranges and Worker history search/continuation use native entry ranges and cursors, so branch-visible messages stay complete and continuation semantics are consistent.
 - Worker trace pages back through earlier turns without the fixed scan window, shows exact live tool states such as `sleeping` while awaiting a reply, and includes tool durations.
