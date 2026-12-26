@@ -11,6 +11,7 @@ Decide what the user should understand, compare, or try, then use the plainest f
 - A trend, a schedule, or a layout: a `Chart`, `Timeline`, or `Mock`, often alone in its block. It needs no controls.
 - Options to weigh: the same facts about each, aligned side by side.
 - The effect of an input: a control next to what it changes.
+- A closer look at one of the items shown: let the user pick it in the `Chart` or `Table` itself. Don't repeat the items as buttons, or add a slider that only steps through them.
 - A decision the work must wait for: `ask_user`. A click in a block doesn't reach you.
 - If the user asks for a block, write one even where Markdown would do.
 
@@ -96,6 +97,30 @@ Compare options on the same terms. Rebuilding nightly is simpler, and results up
   </Card>
 </Grid>
 ```
+
+Open one level at a time. Most of the 4.6 GB is dependencies, and they can be installed again.
+
+```genui
+const FOLDERS = [
+  { name: "node_modules", gb: 3.1, parts: [{ name: "vite", gb: 1.9 }, { name: "typescript", gb: 1.2 }] },
+  { name: "dist", gb: 1.5 },
+]
+const [open, setOpen] = useState("")
+const folder = FOLDERS.find((item) => item.name === open)
+{folder && <Button onClick={() => setOpen("")}>Back to all folders</Button>}
+
+<Table
+  columns={[{ key: "name", label: folder ? folder.name : "Folder" }, { key: "gb", label: "Size", unit: "GB" }]}
+  rows={(folder ? folder.parts : FOLDERS).map((item) => ({
+    id: item.parts ? item.name : null,
+    name: item.name,
+    gb: item.gb,
+  }))}
+  onSelect={setOpen}
+/>
+```
+
+A row that can be picked needs its own text `id`. Give the others `id: null`, as above, also when a level has nothing further to open.
 
 Collect a choice for the next request. The review found two issues. Fix the lost draft first; it is the only one that loses user input.
 

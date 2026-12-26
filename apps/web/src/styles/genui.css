@@ -156,6 +156,7 @@
   .genui-table tr[data-selectable] { @variant hover { background: var(--ev-hover); } }
   .genui-table tr[data-selected] { background: var(--ev-accent-soft); }
   .genui-table td > button { @apply rounded text-left; }
+  .genui-lead { @apply ml-1 inline size-3 align-[-0.125em] text-subtle; }
   .genui-table td > button[aria-pressed="true"] { @apply font-medium; }
 
   .genui-table .genui-pick { @apply sticky left-0 z-[1] w-8 min-w-8 p-0 align-top; background: var(--ev-canvas); }
@@ -239,6 +240,13 @@
   .genui-gridline { stroke: var(--ev-border); stroke-width: 1; shape-rendering: crispEdges; }
   .genui-gridline[data-zero] { stroke: var(--ev-border-strong); }
   .genui-band { fill: var(--ev-hover); }
+  .genui-plot[data-selectable] :is(svg, [data-point]) { @apply cursor-pointer; }
+  .genui-chosen > rect { fill: var(--ev-accent-soft); }
+  .genui-chosen > path { stroke: var(--ev-accent); stroke-width: 2; }
+  .genui-plot text[data-chosen] { @apply font-semibold; fill: var(--ev-fg); }
+  .genui-plot circle[data-chosen] { stroke: var(--ev-canvas); stroke-width: 2; }
+  .genui-plot div[data-point][data-chosen] { @apply relative isolate; }
+  .genui-plot div[data-point][data-chosen]::before { @apply absolute inset-y-0 right-0 -left-2 -z-1; content: ""; background: var(--ev-accent-soft); border-left: 2px solid var(--ev-accent); }
   .genui-tip { @apply pointer-events-none absolute top-2 z-10 grid gap-0.5 rounded-lg px-2 py-1 whitespace-nowrap text-ink; background: var(--ev-raised); box-shadow: var(--ev-shadow-panel); }
   .genui-tip strong { @apply font-medium; }
   .genui-tip > span { @apply grid grid-cols-[auto_1fr_auto] items-center gap-1.5; }

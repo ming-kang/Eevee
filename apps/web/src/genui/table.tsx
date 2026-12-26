@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from "lucide-react";
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -21,6 +21,10 @@ import {
   tableColumns,
 } from "./table-data.ts";
 import { useFormat } from "./use-format.ts";
+
+/** What handles its own clicks: controls in a cell, a chart to pick from, and the row itself. */
+const OWN_CLICKS =
+  "a, input, select, textarea, label, summary, button:not([data-row-pick]), [data-selectable]";
 
 function useScrolls() {
   const frame = useRef<HTMLDivElement>(null);
@@ -46,6 +50,8 @@ function useSelection({ rows, selected, onSelect }: GenuiProps<"Table">) {
   const all = ids.length > 0 && ids.every((id) => picks.has(id));
   return {
     many,
+    /** Nothing stays selected: picking a row opens it. */
+    leads: onSelect !== undefined && selected === undefined,
     picks,
     all,
     some: ids.some((id) => picks.has(id)),
@@ -66,10 +72,21 @@ export function Table(props: GenuiProps<"Table">) {
   const { quantity } = useFormat();
   const { frame, scrolls } = useScrolls();
   const [order, setOrder] = useState<TableOrder>();
-  const { many, picks, all, some, pick, pickAll } = useSelection(props);
+  const { many, leads, picks, all, some, pick, pickAll } = useSelection(props);
+  const lead = leads && <ChevronRight className="genui-lead" aria-hidden="true" />;
   const heads = useMemo(() => tableColumns({ columns, rows, sortable }), [columns, rows, sortable]);
   const sorted = useMemo(() => sortRows(rows, order, locale), [rows, order, locale]);
   const { rows: shown, more } = useFirstRows(sorted);
+  const opened = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the rows that were opened are replaced.
+  useEffect(() => {
+    if (!opened.current) return;
+    opened.current = false;
+    const focused = document.activeElement;
+    if (focused !== document.body && focused !== frame.current) return;
+    const next = frame.current?.querySelector<HTMLElement>("[data-row-pick], tr[tabindex]");
+    (next ?? frame.current)?.focus({ preventScroll: true });
+  }, [rows]);
   if (!rows.length) return <p className="genui-empty">{t("No data")}</p>;
 
   const show = (cell: ReactNode, unit?: string) => {
@@ -80,7 +97,14 @@ export function Table(props: GenuiProps<"Table">) {
   const firstKey = heads[0]?.key ?? "";
   const region = scrolls
     ? { tabIndex: 0, role: "region", "aria-label": t("Table, scrolls sideways") }
-    : {};
+    : leads
+      ? { tabIndex: -1 }
+      : {};
+
+  function choose(id: string) {
+    opened.current = leads;
+    pick(id);
+  }
 
   function rowProps(item: TableRow) {
     const id = rowId(item);
@@ -88,24 +112,22 @@ export function Table(props: GenuiProps<"Table">) {
     const picked = picks.has(id);
     const byRow = !many && !isPlain(item[firstKey]);
     return {
-      choose: () => pick(id),
+      choose: () => choose(id),
       row: {
         "data-selectable": true,
         "data-selected": picked || undefined,
         onClick: (event: MouseEvent) => {
-          const control =
-            event.target instanceof Element &&
-            event.target.closest("a, input, label, button:not([data-row-pick])");
-          if (!control) pick(id);
+          if (!(event.target instanceof Element)) return;
+          if (event.target.closest(OWN_CLICKS) === event.currentTarget) choose(id);
         },
         ...(byRow && {
-          "aria-selected": picked,
+          ...(!leads && { "aria-selected": picked }),
           tabIndex: 0,
           onKeyDown: (event: KeyboardEvent) => {
             if (event.target !== event.currentTarget) return;
             if (event.key !== "Enter" && event.key !== " ") return;
             event.preventDefault();
-            pick(id);
+            choose(id);
           },
         }),
       },
@@ -189,11 +211,19 @@ export function Table(props: GenuiProps<"Table">) {
                   {heads.map(({ key, unit, number, width }, column) => (
                     <td key={key} data-number={number || undefined} data-width={width}>
                       {column === 0 && choose && !many && isPlain(first) ? (
-                        <button type="button" data-row-pick="" aria-pressed={picked}>
+                        <button
+                          type="button"
+                          data-row-pick=""
+                          aria-pressed={leads ? undefined : picked}
+                        >
                           {show(first, unit)}
+                          {lead}
                         </button>
                       ) : (
-                        show(item[key], unit)
+                        <>
+                          {show(item[key], unit)}
+                          {column === 0 && choose && lead}
+                        </>
                       )}
                     </td>
                   ))}

@@ -1,4 +1,5 @@
 import type { ComponentSpec } from "./catalog.ts";
+import { selectedRow } from "./chart-selection.ts";
 import { compile } from "./compile.ts";
 import { CATALOG } from "./components.ts";
 import { FAILED_TAG, type Host, isViewNode, render, UNKNOWN_TAG, type ViewNode } from "./render.ts";
@@ -104,16 +105,39 @@ function nodesIn(value: unknown): Node[] {
   ];
 }
 
+/** The series a chart draws. */
+const chartSeries = ({ props }: Node) =>
+  columns(Array.isArray(props.y) ? props.y : [props.y]).slice(0, props.type === "pie" ? 1 : 4);
+
+/** Whether a row is picked, or undefined for a row that can't be. */
+function picked({ selected }: Node["props"], row: unknown): boolean | undefined {
+  const id = field(row, "id");
+  return typeof id === "string" ? [selected].flat().includes(id) : undefined;
+}
+
+function chartSelection(node: Node): string[] {
+  const { title, data, x, selected, unit } = node.props;
+  const row = list(data)[selectedRow(list(data), x, selected) ?? -1];
+  if (row === undefined) return [];
+  const series = chartSeries(node);
+  const values = series.map(({ key, label }) => {
+    const value = field(row, key);
+    const shown = typeof value === "number" ? withUnit(value, unit) : "—";
+    return series.length > 1 ? `${label} ${shown}` : shown;
+  });
+  return [`${title}: ${[selected, ...values].join(", ")}`];
+}
+
 export function controlValues(tree: ViewNode): string[] {
   return nodesIn(tree).flatMap((node) => {
     const { tag, props } = node;
     if (tag === "Checkbox") return [inline(node)];
     if (CONTROLS.has(tag)) return [control(node)].filter(Boolean);
+    if (tag === "Chart") return props.onSelect ? chartSelection(node) : [];
     if (tag !== "Table" || props.selected === undefined || !props.onSelect) return [];
     const [head] = columns(props.columns);
-    const chosen = list([props.selected].flat());
     const names = list(props.rows)
-      .filter((row) => chosen.includes(field(row, "id")))
+      .filter((row) => picked(props, row))
       .map((row) => (head && inline(field(row, head.key))) || String(field(row, "id")));
     return [`${head?.label}: ${names.join(", ") || "—"}`];
   });
@@ -168,28 +192,33 @@ function block(node: Node): string[] {
       return [];
     case "Table": {
       const heads = columns(props.columns);
-      const chosen = props.selected === undefined ? undefined : list([props.selected].flat());
+      const marks = props.selected !== undefined;
       const rows = list(props.rows).map((row) => {
         const cells = heads.map(({ key, unit }) => {
           const text = cell(field(row, key));
           return typeof field(row, key) === "number" ? withUnit(text, unit) : text;
         });
-        return chosen ? [chosen.includes(field(row, "id")) ? "☑" : "☐", ...cells] : cells;
+        const mark = picked(props, row);
+        return marks ? [mark === undefined ? " " : mark ? "☑" : "☐", ...cells] : cells;
       });
-      return [table([...(chosen ? [" "] : []), ...heads.map(({ label }) => label)], rows)];
+      return [table([...(marks ? [" "] : []), ...heads.map(({ label }) => label)], rows)];
     }
     case "Chart": {
-      const series = columns(Array.isArray(props.y) ? props.y : [props.y]);
+      const series = chartSeries(node);
+      const x = String(props.x);
+      const chosen = selectedRow(list(props.data), x, props.selected);
+      const mark = (index: number) => (chosen === undefined ? [] : [index === chosen ? "☑" : "☐"]);
       const heads = [
+        ...(chosen === undefined ? [] : [" "]),
         "",
         ...series.map(({ label }) => (props.unit ? `${label} (${props.unit})` : label)),
       ];
-      const x = String(props.x);
       return [
         `**${props.title}**`,
         table(
           heads,
-          list(props.data).map((row) => [
+          list(props.data).map((row, index) => [
+            ...mark(index),
             cell(field(row, x)),
             ...series.map(({ key }) => cell(field(row, key))),
           ]),

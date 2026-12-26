@@ -1,4 +1,4 @@
-import type { CATALOG, ComponentName } from "@eevee/genui";
+import type { CATALOG, ChartKey, ComponentName } from "@eevee/genui";
 import type { ReactNode } from "react";
 
 type Fields = Readonly<Record<string, { readonly type: string; readonly required?: boolean }>>;
@@ -21,11 +21,13 @@ type Value<Spec> = Spec extends { values: readonly (infer Option)[] }
                 ? boolean
                 : Spec extends { type: "moment" }
                   ? string | number
-                  : Spec extends { type: "scalar" }
-                    ? Scalar
-                    : Spec extends { type: "function" }
-                      ? (value: unknown) => void
-                      : unknown;
+                  : Spec extends { type: "key" }
+                    ? ChartKey
+                    : Spec extends { type: "scalar" }
+                      ? Scalar
+                      : Spec extends { type: "function" }
+                        ? (value: unknown) => void
+                        : unknown;
 
 type Item<Spec, Items extends Fields> =
   | Values<Items>

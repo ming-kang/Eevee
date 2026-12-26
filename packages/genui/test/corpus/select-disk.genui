@@ -1,0 +1,27 @@
+const ROOT = {
+  name: "项目",
+  gb: 6.4,
+  children: [
+    { name: "node_modules", gb: 3.1, children: [{ name: "vite", gb: 0.9 }, { name: "typescript", gb: 0.4 }, { name: "其余依赖", gb: 1.8 }] },
+    { name: "apps", gb: 1.8, children: [{ name: "web", gb: 1.4, children: [{ name: "dist", gb: 1.3 }, { name: "src", gb: 0.1 }] }, { name: "desktop", gb: 0.4 }] },
+    { name: "日志", gb: 1.5 },
+  ],
+}
+const [path, setPath] = useState([])
+const trail = path.reduce((nodes, name) => [...nodes, nodes.at(-1).children.find((item) => item.name === name)], [ROOT])
+const here = trail.at(-1)
+<Row>
+  <Text strong>{trail.map((item) => item.name).join(" / ")}</Text>
+  {path.length > 0 && <Button onClick={() => setPath(path.slice(0, -1))}>返回上一级</Button>}
+</Row>
+<Table
+  sortable
+  columns={[{ key: "name", label: "名称" }, { key: "gb", label: "大小", unit: "GB" }, { key: "share", label: "占本层", unit: "%" }]}
+  rows={here.children.map((item) => ({
+    id: item.children ? item.name : null,
+    name: item.name,
+    gb: item.gb,
+    share: Math.round((item.gb / here.gb) * 100),
+  }))}
+  onSelect={(name) => setPath([...path, name])}
+/>

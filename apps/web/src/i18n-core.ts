@@ -1293,6 +1293,9 @@ export const zhCN = {
   "Decrease {name}": "减少 {name}",
   "Increase {name}": "增加 {name}",
   "{title}. Use the arrow keys to read the data.": "{title}。用方向键查看数据。",
+  "{title}. Use the arrow keys to read the data and Enter to select.":
+    "{title}。用方向键查看数据，按 Enter 选择。",
+  selected: "已选择",
   "Wireframe: {names}": "线框图：{names}",
   "No longer exists": "已不存在",
   Workers: "Workers",

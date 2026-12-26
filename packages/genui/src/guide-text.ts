@@ -4,9 +4,10 @@ export const GUIDE = {
 
 \`\`\`genui
 const [n, setN] = useState(5)
-
 <Slider label="Retries" min={1} max={8} value={n} onChange={setN} />
-<Text>{n} retries wait {2 ** n - 1} seconds in total.</Text>
+
+const seconds = 2 ** n - 1
+<Text>{n} retries wait {seconds} seconds in total.</Text>
 \`\`\`
 
 A block of only these two components needs no guide. For anything else, such as a button, a chart, or a list, read \`eevee:guide/genui\` first unless it is already in your context; HTML tags and styles don't work. Use Mermaid for graphs and \`ask_user\` for decisions you must wait on.`,
@@ -23,6 +24,7 @@ Decide what the user should understand, compare, or try, then use the plainest f
 - A trend, a schedule, or a layout: a \`Chart\`, \`Timeline\`, or \`Mock\`, often alone in its block. It needs no controls.
 - Options to weigh: the same facts about each, aligned side by side.
 - The effect of an input: a control next to what it changes.
+- A closer look at one of the items shown: let the user pick it in the \`Chart\` or \`Table\` itself. Don't repeat the items as buttons, or add a slider that only steps through them.
 - A decision the work must wait for: \`ask_user\`. A click in a block doesn't reach you.
 - If the user asks for a block, write one even where Markdown would do.
 
@@ -81,7 +83,7 @@ Content:
 - \`List.Item\`: One entry.
 - \`Table columns rows sortable? selected? onSelect?\`: Rows that are computed, sortable, or selectable; up to 4 short columns fit. Otherwise use a Markdown table.
   - \`columns\`: Each is \`{ key, label?, unit? }\` or a plain string. \`label\`: Defaults to the key.
-  - \`rows\`: Each is \`{ id?, ... }\`. \`id\`: Text, required on every row when onSelect is set. A cell is text, a number, or an element.
+  - \`rows\`: Each is \`{ id?, ... }\`. \`id\`: Text, different on each row. With onSelect, null marks a row that can't be picked. A cell is text, a number, or an element.
 - \`Badge tone?\`: A state in a word or two, such as Passed. Use Code for names.
 - \`Alert tone?\`: Notice that appears because of a control value, such as a limit exceeded.
 - \`Stat label value unit? note? tone?\`: One headline number, such as a total the controls change.
@@ -96,7 +98,7 @@ Inputs (topic: inputs):
 - \`Input value onChange label placeholder?\`: Short text, such as a filter or a name.
 
 Visuals:
-- \`Chart type=bar|line|pie title data x y unit?\`: Bar, line, or pie chart. Topic: charts.
+- \`Chart type=bar|line|pie title data x y unit? selected? onSelect?\`: Bar, line, or pie chart. Topic: charts.
 - \`Timeline items unit?\`: Spans and moments on one time axis. Topic: charts.
 - \`Mock frame?=desktop|phone\`: Wireframe for discussing a layout. Topic: mock.
 - \`Mock.Row label? size?\`: Places its parts left to right.
@@ -150,6 +152,30 @@ Compare options on the same terms. Rebuilding nightly is simpler, and results up
 </Grid>
 \`\`\`
 
+Open one level at a time. Most of the 4.6 GB is dependencies, and they can be installed again.
+
+\`\`\`genui
+const FOLDERS = [
+  { name: "node_modules", gb: 3.1, parts: [{ name: "vite", gb: 1.9 }, { name: "typescript", gb: 1.2 }] },
+  { name: "dist", gb: 1.5 },
+]
+const [open, setOpen] = useState("")
+const folder = FOLDERS.find((item) => item.name === open)
+{folder && <Button onClick={() => setOpen("")}>Back to all folders</Button>}
+
+<Table
+  columns={[{ key: "name", label: folder ? folder.name : "Folder" }, { key: "gb", label: "Size", unit: "GB" }]}
+  rows={(folder ? folder.parts : FOLDERS).map((item) => ({
+    id: item.parts ? item.name : null,
+    name: item.name,
+    gb: item.gb,
+  }))}
+  onSelect={setOpen}
+/>
+\`\`\`
+
+A row that can be picked needs its own text \`id\`. Give the others \`id: null\`, as above, also when a level has nothing further to open.
+
 Collect a choice for the next request. The review found two issues. Fix the lost draft first; it is the only one that loses user input.
 
 \`\`\`genui
@@ -184,12 +210,14 @@ const chosen = ISSUES.filter((item) => picked.includes(item.id))
 
 Use a chart when the shape of the data is the point: a trend, a gap, an outlier. For two or three numbers, write a sentence. For exact lookup, use a table.
 
-- \`Chart type=bar|line|pie title data x y unit?\`: Bar, line, or pie chart.
+- \`Chart type=bar|line|pie title data x y unit? selected? onSelect?\`: Bar, line, or pie chart.
   - \`title\`: Says what is measured.
   - \`data\`: One flat record per category or point.
   - \`x\`: Key of the category, or of the slice name in a pie.
   - \`y\`: Each is \`{ key, label? }\` or a plain string. \`label\`: Defaults to the key. Key of a number, or an array of up to 4 series. A pie takes one key.
   - \`unit\`: Shown with the number: a currency symbol goes before it, anything else after.
+  - \`selected\`: The x value of the row to mark, unformatted.
+  - \`onSelect\`: Lets the user pick a row. Receives its x value, so pass the setter of selected.
 - \`Timeline items unit?\`: Spans and moments on one time axis.
   - \`items\`: Each is \`{ label, start, end?, tone? }\`. \`end\`: Omit for a single moment. An end date includes that whole day. One row each, in display order.
   - \`unit\`: For numeric positions, such as "week".
@@ -231,6 +259,22 @@ One series takes the key alone:
   y="ms"
   unit="ms"
 />
+\`\`\`
+
+Most charts only need to be read. When each point has more to say, let the user pick one: \`selected\` and \`onSelect\` use the row's own \`x\` value, with its type, so \`2\` and \`"2"\` differ. Every \`x\` must then be unique. Look the row up by that value and show what it means next to the chart:
+
+\`\`\`genui
+const RUNS = [
+  { date: "11-02", seconds: 1880, note: "First run after the break" },
+  { date: "11-23", seconds: 1775, note: "Even pace throughout" },
+  { date: "12-21", seconds: 1675, note: "Best time so far" },
+]
+const [date, setDate] = useState("12-21")
+<Chart type="line" title="5 km time" data={RUNS} x="date" y="seconds" unit="s" selected={date} onSelect={setDate} />
+
+const run = RUNS.find((item) => item.date === date)
+const gain = RUNS[0].seconds - run.seconds
+<Text>{run.date}: {run.note}{gain !== 0 && \`, \${Math.abs(gain)} s \${gain > 0 ? "faster" : "slower"} than the first run\`}.</Text>
 \`\`\`
 
 ## Timeline

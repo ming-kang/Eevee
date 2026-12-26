@@ -6,7 +6,13 @@ import { fileURLToPath } from "node:url";
 const web = fileURLToPath(new URL("..", import.meta.url));
 const language = fileURLToPath(new URL("../../../../packages/genui/src", import.meta.url));
 
-const LOADED_WITH_A_BLOCK = new Set(["runtime.ts", "surface.tsx", "to-react.tsx"]);
+const LOADED_WITH_A_BLOCK = new Set([
+  "chart-data.ts",
+  "chart.tsx",
+  "runtime.ts",
+  "surface.tsx",
+  "to-react.tsx",
+]);
 const LIGHT = ["fence.ts", "parts.ts"];
 
 test("the page starts without the block language: only its light modules are imported up front", () => {

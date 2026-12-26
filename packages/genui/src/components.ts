@@ -1,4 +1,6 @@
 import type { ComponentSpec, FieldSpec, PropSpec } from "./catalog.ts";
+import { chartKeyProblem } from "./chart-selection.ts";
+import { type Rec, UNKNOWN } from "./values.ts";
 
 type Documented = { readonly default?: unknown; readonly doc?: string };
 export type DocumentedField = FieldSpec & Documented;
@@ -143,21 +145,43 @@ export const CATALOG = {
         fields: {
           id: {
             type: "string",
-            neededBy: "onSelect",
-            doc: "Text, required on every row when onSelect is set.",
+            doc: "Text, different on each row. With onSelect, null marks a row that can't be picked.",
           },
         },
         shownBy: ["columns"],
         doc: "A cell is text, a number, or an element.",
       },
       sortable: { type: "boolean", default: false },
-      selected: { type: "any", doc: "A row id, or an array of ids to let the user pick several." },
+      selected: {
+        type: "any",
+        nullable: true,
+        doc: "The id of the marked row, null for none, or an array of ids to let the user pick several. Leave it out when a click opens the row instead.",
+      },
       onSelect: {
         type: "function",
-        doc: "Receives the new value for selected, so pass its setter.",
+        doc: "Receives the id of the row, or the new array for selected.",
       },
     },
     children: "none",
+    check({ rows, selected, onSelect }) {
+      if ((selected === undefined && !onSelect) || !Array.isArray(rows)) return undefined;
+      const seen = new Set<string>();
+      for (const { id } of rows as Rec[]) {
+        if (typeof id !== "string") continue;
+        if (seen.has(id))
+          return {
+            problem: `two rows have the id ${JSON.stringify(id.slice(0, 40))}, so a selection can't tell them apart; make each id different`,
+            drop: ["selected", "onSelect"],
+          };
+        seen.add(id);
+      }
+      const says = ({ id }: Rec) => id === null || id === UNKNOWN;
+      if (!onSelect || rows.length === 0 || seen.size > 0 || rows.some(says)) return undefined;
+      return {
+        problem: "onSelect needs a text id on each row it can pick, and id: null on the others",
+        drop: ["onSelect"],
+      };
+    },
     example: `<Table
   sortable
   columns={["package", { key: "size", label: "Bundle", unit: "kB" }]}
@@ -300,8 +324,19 @@ export const CATALOG = {
         doc: "Key of a number, or an array of up to 4 series. A pie takes one key.",
       },
       unit,
+      selected: { type: "key", doc: "The x value of the row to mark, unformatted." },
+      onSelect: {
+        type: "function",
+        doc: "Lets the user pick a row. Receives its x value, so pass the setter of selected.",
+      },
     },
     children: "none",
+    check({ data, x, selected, onSelect }) {
+      if ((selected === undefined && !onSelect) || !Array.isArray(data) || typeof x !== "string")
+        return undefined;
+      const problem = chartKeyProblem(data, x);
+      return problem === undefined ? undefined : { problem, drop: ["selected", "onSelect"] };
+    },
     topic: "charts",
   },
   Timeline: {

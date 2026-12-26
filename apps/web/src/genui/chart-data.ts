@@ -1,3 +1,4 @@
+import { type ChartKey, chartKey } from "@eevee/genui";
 import { textWidth } from "./format.ts";
 import type { ChartRow, GenuiProps } from "./props.ts";
 
@@ -23,6 +24,56 @@ export function numberAt(row: ChartRow | undefined, key: string): number | undef
 export function nameAt(row: ChartRow, key: string): string {
   const name = row[key];
   return typeof name === "string" || typeof name === "number" ? String(name) : "";
+}
+
+export type ChartPoint = {
+  readonly key: ChartKey | undefined;
+  readonly name: string;
+  readonly values: readonly (number | undefined)[];
+};
+
+export const chartPoints = (
+  data: readonly ChartRow[],
+  x: string,
+  series: readonly Series[],
+): ChartPoint[] =>
+  data.map((row) => ({
+    key: chartKey(row, x),
+    name: nameAt(row, x),
+    values: series.map(({ key }) => numberAt(row, key)),
+  }));
+
+/**
+ * The names that fit under their points, moved in from the edges where needed. The selected one is
+ * always written, in place of any it would run into.
+ */
+export function nameSpots(
+  names: readonly string[],
+  {
+    left,
+    right,
+    width,
+    text,
+    chosen,
+  }: { left: number; right: number; width: number; text: number; chosen?: number },
+): { index: number; x: number }[] {
+  const band = (right - left) / names.length;
+  const spots = names.map((name, index) => {
+    // The selected name is bold.
+    const half = (textWidth(name, text) * (index === chosen ? 1.1 : 1)) / 2;
+    const middle = left + band * (index + 0.5);
+    return { index, half, x: Math.max(half, Math.min(width - half, middle)) };
+  });
+  const widest = largest(names.map((name) => textWidth(name, text)));
+  const stride = Math.max(1, Math.ceil((widest + 8) / band));
+  const kept = spots.filter(({ index }) => index === chosen);
+  for (const spot of spots)
+    if (
+      spot.index % stride === 0 &&
+      kept.every(({ x, half }) => Math.abs(x - spot.x) >= half + spot.half + 6)
+    )
+      kept.push(spot);
+  return kept.sort((a, b) => a.index - b.index).map(({ index, x }) => ({ index, x }));
 }
 
 export const largest = (values: readonly number[]) =>

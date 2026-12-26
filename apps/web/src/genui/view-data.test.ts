@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
-import { chartSeries, liesFlat, niceTicks } from "./chart-data.ts";
-import { createFormat, segmentsFit, withUnit } from "./format.ts";
+import { chartPoints, chartSeries, liesFlat, nameSpots, niceTicks } from "./chart-data.ts";
+import { createFormat, segmentsFit, textWidth, withUnit } from "./format.ts";
 import { rowKeys, sortRows, tableColumns } from "./table-data.ts";
 import { layTimeline } from "./timeline-data.ts";
 
@@ -51,7 +51,7 @@ test("sorting is numeric, keeps blanks last and leaves the data alone", () => {
 
 test("rows that repeat an id still get their own key", () => {
   const rows = [{ id: "a" }, { id: "a" }, {}, { id: createElement("code", null, "a") }];
-  assert.deepEqual(rowKeys(rows), ["a", "#1", "#2", "#3"]);
+  assert.deepEqual(rowKeys(rows), ["id:a", "row:1", "row:2", "row:3"]);
 });
 
 test("a series is a key or a labelled key, and a pie shows one", () => {
@@ -120,4 +120,49 @@ test("times on one day leave the date out; numbers use their own format", () => 
     layTimeline([{ label: "a", start: 1, end: 3 }], (value) => `#${value}`).show(2),
     "#2",
   );
+});
+
+test("a chart point keeps the x value it is selected by", () => {
+  const rows = [{ x: 0, y: 1 }, { x: "0", y: null }, { y: 3 }];
+  assert.deepEqual(
+    chartPoints(rows, "x", [{ key: "y", label: "Y" }]).map(({ key, values }) => [key, ...values]),
+    [
+      [0, 1],
+      ["0", undefined],
+      [undefined, 3],
+    ],
+  );
+});
+
+test("the selected point is always named, inside the chart and clear of other names", () => {
+  const at = (names: string[], chosen?: number) =>
+    nameSpots(names, { left: 40, right: 340, width: 344, text: 10, chosen });
+  const days = Array.from(
+    { length: 26 },
+    (_, day) => `2026-12-${String(day + 1).padStart(2, "0")}`,
+  );
+  for (const chosen of [undefined, 0, 1, 12, 24, 25]) {
+    const spots = at(days, chosen);
+    if (chosen !== undefined) assert.ok(spots.some(({ index }) => index === chosen));
+    let end = 0;
+    for (const { index, x } of spots) {
+      const half = textWidth(days[index] as string, 10) / 2;
+      assert.ok(x - half >= end, `${chosen}: ${index}`);
+      end = x + half;
+    }
+    assert.ok(end <= 344, `${chosen}`);
+  }
+  assert.deepEqual(
+    at(["a", "b", "c"], 1).map(({ index, x }) => [index, x]),
+    [
+      [0, 90],
+      [1, 190],
+      [2, 290],
+    ],
+  );
+});
+
+test("an id can't be taken for a row that has none", () => {
+  const keys = rowKeys([{ id: "#1" }, { id: null }, { id: "row:1" }]);
+  assert.equal(new Set(keys).size, 3);
 });

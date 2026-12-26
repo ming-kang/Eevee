@@ -78,11 +78,13 @@ describe("items in props", () => {
     const picked = table(`${rows} selected="" onSelect={() => 1}`);
     assert.equal(cell(picked)?.tag, "Code");
     assert.deepEqual(picked.messages, [
-      "rows on <Table>: item 1 id expects a string but got a JSX element.",
+      "<Table>: onSelect needs a text id on each row it can pick, and id: null on the others.",
     ]);
     assert.deepEqual(table("rows={[{ note: 'docs' }]} onSelect={() => 1}").messages, [
-      "rows on <Table>: item 1 needs id.",
+      "<Table>: onSelect needs a text id on each row it can pick, and id: null on the others.",
     ]);
+    const some = table('rows={[{ id: "a", note: 1 }, { note: 2 }]} onSelect={() => 1}');
+    assert.deepEqual([some.messages, typeof some.root.props.onSelect], [[], "function"]);
   });
 });
 

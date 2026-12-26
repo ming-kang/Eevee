@@ -499,10 +499,14 @@ class Renderer {
     const lacks = spec && this.lacks(element, spec, rule);
     if (lacks) return lacks === "wait" ? undefined : this.failed(path);
     const props = record();
+    const given = record();
     for (const name of Object.keys(element.props)) {
       const raw = element.props[name];
       this.emit(1, name.length);
-      if (raw === undefined || raw === null || raw instanceof Poison) continue;
+      if (raw === undefined || raw === null || raw instanceof Poison) {
+        if (raw == null && spec?.props[name]?.nullable) props[name] = null;
+        continue;
+      }
       if (!spec) {
         this.vm.isolate(() => {
           props[name] = this.export(raw, name, `${path}.${name}`, depth);
@@ -530,6 +534,7 @@ class Renderer {
         : { value: checked.value };
       if (items.problem) problem(`${name} on <${tag}>: ${items.problem}.`);
       if (items.style) problem(`${name} on <${tag}>: ${items.style}.`, "style");
+      given[name] = items.value;
       if (items.value !== undefined)
         this.vm.isolate(() => {
           props[name] = this.export(items.value, name, `${path}.${name}`, depth);
@@ -537,6 +542,11 @@ class Renderer {
     }
     if (this.waiting && !isContainer(rule)) return undefined;
     if (!spec) return this.node(tag, path, props, children);
+    const conflict = spec.check?.(given);
+    if (conflict) {
+      problem(`<${tag}>: ${conflict.problem}.`);
+      for (const name of conflict.drop) delete props[name];
+    }
     let usable = true;
     for (const [name, propSpec] of Object.entries(spec.props)) {
       if (!propSpec.required || props[name] !== undefined) continue;

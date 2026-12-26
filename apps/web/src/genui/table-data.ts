@@ -68,8 +68,8 @@ export function rowKeys(rows: readonly TableRow[]): string[] {
   const used = new Set<string>();
   return rows.map((row, index) => {
     const id = rowId(row);
-    const key = id === undefined || used.has(id) ? `#${index}` : id;
-    used.add(key);
-    return key;
+    if (id === undefined || used.has(id)) return `row:${index}`;
+    used.add(id);
+    return `id:${id}`;
   });
 }

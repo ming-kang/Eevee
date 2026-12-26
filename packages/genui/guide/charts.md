@@ -43,6 +43,22 @@ One series takes the key alone:
 />
 ```
 
+Most charts only need to be read. When each point has more to say, let the user pick one: `selected` and `onSelect` use the row's own `x` value, with its type, so `2` and `"2"` differ. Every `x` must then be unique. Look the row up by that value and show what it means next to the chart:
+
+```genui
+const RUNS = [
+  { date: "11-02", seconds: 1880, note: "First run after the break" },
+  { date: "11-23", seconds: 1775, note: "Even pace throughout" },
+  { date: "12-21", seconds: 1675, note: "Best time so far" },
+]
+const [date, setDate] = useState("12-21")
+<Chart type="line" title="5 km time" data={RUNS} x="date" y="seconds" unit="s" selected={date} onSelect={setDate} />
+
+const run = RUNS.find((item) => item.date === date)
+const gain = RUNS[0].seconds - run.seconds
+<Text>{run.date}: {run.note}{gain !== 0 && `, ${Math.abs(gain)} s ${gain > 0 ? "faster" : "slower"} than the first run`}.</Text>
+```
+
 ## Timeline
 
 Use it when durations or overlaps matter. A plain sequence of events is a Markdown list; dependencies between steps are Mermaid.

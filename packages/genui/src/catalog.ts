@@ -10,6 +10,7 @@ export type PropType =
   | "boolean"
   | "enum"
   | "scalar"
+  | "key"
   | "moment"
   | "array"
   | "object"
@@ -21,8 +22,6 @@ export interface FieldSpec {
   readonly type: PropType;
   readonly values?: readonly string[];
   readonly required?: boolean;
-  // Sibling prop that makes an optional field required.
-  readonly neededBy?: string;
 }
 
 export interface PropSpec extends FieldSpec {
@@ -32,6 +31,8 @@ export interface PropSpec extends FieldSpec {
   readonly shownBy?: readonly string[];
   /** The default allows more than a wrong value may have meant, so the element fails instead. */
   readonly strict?: boolean;
+  /** An empty value says something other than leaving the prop out, and is passed on as null. */
+  readonly nullable?: boolean;
 }
 
 export interface ComponentSpec {
@@ -39,6 +40,11 @@ export interface ComponentSpec {
   readonly children?: ChildRule;
   /** Its children say what it does, so it is not shown without any. */
   readonly labelled?: boolean;
+  /**
+   * Finds what is wrong with the props together, and which of them to leave out for it.
+   * A prop that is empty or not known yet is absent; a value inside one may be UNKNOWN.
+   */
+  readonly check?: (props: Rec) => { problem: string; drop: readonly string[] } | undefined;
 }
 
 /** "flow" and "text" read as one sentence, so they are shown once every part is known. */
@@ -61,6 +67,12 @@ export function checkProp(spec: FieldSpec, value: unknown, kind: string): Checke
         typeof value === "boolean" ||
         (typeof value === "number" && Number.isFinite(value))
       )
+        return { value };
+      return {
+        problem: `expects text or a number but got ${typeof value === "number" ? value : kind}`,
+      };
+    case "key":
+      if (typeof value === "string" || (typeof value === "number" && Number.isFinite(value)))
         return { value };
       return {
         problem: `expects text or a number but got ${typeof value === "number" ? value : kind}`,
@@ -166,12 +178,10 @@ export function checkItems(
     const drop = (name: string) => delete own()[name];
     for (const [name, field] of Object.entries(spec.fields ?? {})) {
       const raw = Object.hasOwn(item, name) ? item[name] : undefined;
-      const needed =
-        field.required || (field.neededBy !== undefined && siblings[field.neededBy] != null);
       if (raw === undefined || raw === null || raw === UNKNOWN) {
-        if (!needed || raw === UNKNOWN) continue;
+        if (!field.required || raw === UNKNOWN) continue;
         problems.push(`${at}needs ${name}`);
-        if (field.required) usable = false;
+        usable = false;
         continue;
       }
       const checked = checkProp(field, raw, describe(raw));
@@ -180,7 +190,7 @@ export function checkItems(
         continue;
       }
       const cell = shown.has(name) && isContent(raw, inspect);
-      if (cell && !needed) continue;
+      if (cell && !field.required) continue;
       (isStyle(field) ? styles : problems).push(`${at}${name} ${checked.problem}`);
       if (field.required) usable = false;
       else if (!cell) drop(name);
