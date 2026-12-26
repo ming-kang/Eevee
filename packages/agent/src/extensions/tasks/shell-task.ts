@@ -453,7 +453,6 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
             ...(log?.ready ? { logPath: log.path } : {}),
             ...(status?.logTruncated ? { logTruncated: true } : {}),
             ...(status?.logError === undefined ? {} : { logError: status.logError }),
-            ...(status?.droppedBytes === undefined ? {} : { droppedBytes: status.droppedBytes }),
             ...(lastOutputAt === undefined ? {} : { lastOutputAt }),
           },
           context,

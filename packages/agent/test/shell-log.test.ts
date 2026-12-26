@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import type { WriteStream } from "node:fs";
+import { createWriteStream, type WriteStream } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -45,6 +46,43 @@ test("a stalled finish cannot report complete output", { timeout: 5000 }, async 
     assert.equal(stream.destroyed, true);
     stream.emit("finish");
     assert.deepEqual(log.status(), status);
+  });
+});
+
+test("a slow log that keeps making progress is written completely", async () => {
+  await withTempDir(async (dir) => {
+    const path = join(dir, "slow.log");
+    const log = new TaskLogWriter(path, 1024 * 1024, (file, options) => {
+      const stream = createWriteStream(file, { ...options, highWaterMark: 1 });
+      const write = stream._write.bind(stream);
+      stream._write = (chunk, encoding, done) => {
+        setTimeout(() => write(chunk, encoding, done), 150);
+      };
+      return stream;
+    });
+    await log.open();
+    const lines = Array.from({ length: 6 }, (_, i) => `line ${i}\n`);
+    for (const line of lines) log.write(line, { maxBytes: 50, maxLines: 100 });
+    assert.deepEqual(await log.close(), { logTruncated: false });
+    assert.equal(await readFile(path, "utf8"), lines.join(""));
+  });
+});
+
+test("a truncated reply says when its full output could not be saved", async () => {
+  await withTempDir(async (dir) => {
+    const { createLogStream } = stall("drain");
+    const { th } = await taskHarness(dir, { createLogStream });
+    try {
+      const conv = await th.createConversation();
+      const [result] = await runTurn(th, conv, [
+        toolMessage("bash", { command: `node -e "console.log('x\\n'.repeat(3000))"` }),
+        textMessage("done"),
+      ]);
+      const text = JSON.stringify(result);
+      assert.match(text, /Full output was not saved: Log write timed out/);
+    } finally {
+      await th.cleanup();
+    }
   });
 });
 

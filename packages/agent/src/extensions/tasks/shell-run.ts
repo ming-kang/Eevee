@@ -51,9 +51,10 @@ export class TaskLogWriter {
   #prefix: Buffer[] = [];
   #fileReady = false;
   #error: string | undefined;
-  #written = 0;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #received = 0;
   #lines = 0;
-  #dropped = 0;
+  #truncated = false;
   readonly #createStream: CreateLogStream;
 
   constructor(
@@ -74,6 +75,7 @@ export class TaskLogWriter {
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error(`Log ${stage} timed out`)), LOG_IO_TIMEOUT_MS);
           timer.unref?.();
+          this.#timer = timer;
         }),
       ]);
     } catch (error) {
@@ -81,6 +83,7 @@ export class TaskLogWriter {
       this.#stream?.destroy();
     } finally {
       clearTimeout(timer);
+      if (this.#timer === timer) this.#timer = undefined;
     }
   }
 
@@ -113,9 +116,9 @@ export class TaskLogWriter {
   write(text: string, retain: { maxBytes: number; maxLines: number }): void {
     if (!text || this.#closing || this.#error) return;
     const bytes = Buffer.from(text, "utf8");
-    const end = this.#dropped ? 0 : alignUtf8End(bytes, this.maxBytes - this.#written);
-    this.#written += end;
-    this.#dropped += bytes.length - end;
+    const end = this.#truncated ? 0 : alignUtf8End(bytes, this.maxBytes - this.#received);
+    this.#received += bytes.length;
+    if (end < bytes.length) this.#truncated = true;
     if (end) {
       const chunk = bytes.subarray(0, end);
       if (this.#opening) this.#enqueue(chunk);
@@ -123,7 +126,7 @@ export class TaskLogWriter {
     }
     if (!this.#opening) {
       this.#lines += text.split("\n").length - 1;
-      if (this.#written + this.#dropped >= retain.maxBytes || this.#lines >= retain.maxLines) {
+      if (this.#received >= retain.maxBytes || this.#lines >= retain.maxLines) {
         void this.open();
       }
     }
@@ -136,7 +139,10 @@ export class TaskLogWriter {
         if (!stream || stream.destroyed || this.#error) return;
         const flowing = stream.write(bytes, (error) => {
           if (error) this.#error ??= errorMessage(error);
-          else notifyTaskOutput(this.path);
+          else {
+            this.#timer?.refresh();
+            notifyTaskOutput(this.path);
+          }
         });
         if (!flowing) await streamEvent(stream, "drain");
       })
@@ -147,9 +153,8 @@ export class TaskLogWriter {
 
   status(): TaskLogStatus {
     return {
-      logTruncated: this.#dropped > 0,
+      logTruncated: this.#truncated,
       ...(this.#error === undefined ? {} : { logError: this.#error }),
-      ...(this.#dropped > 0 ? { droppedBytes: this.#dropped } : {}),
     };
   }
 

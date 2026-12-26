@@ -18,7 +18,6 @@ export const MAX_FILTER_SCAN_BYTES = 20 * 1024 * 1024;
 export type TaskLogStatus = {
   readonly logTruncated: boolean;
   readonly logError?: string;
-  readonly droppedBytes?: number;
 };
 
 export class TaskLogUnavailableError extends Error {

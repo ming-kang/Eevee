@@ -138,6 +138,12 @@ async function inlineResult(
         ? `Output up to the log size limit: ${spillPath}`
         : `Full output: ${spillPath}`,
     });
+  } else if (retained.truncated && result.logError !== undefined) {
+    api.diagnostic({
+      severity: "warn",
+      code: "full_output",
+      message: `Full output was not saved: ${result.logError}`,
+    });
   }
   const details: ShellToolDetails = {
     ...baseShellDetails(meta),

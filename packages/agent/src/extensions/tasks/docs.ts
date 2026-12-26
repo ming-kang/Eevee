@@ -60,7 +60,6 @@ export type ShellResult = {
   readonly logPath?: string;
   readonly logTruncated?: boolean;
   readonly logError?: string;
-  readonly droppedBytes?: number;
   readonly logBytes?: number;
   readonly lastOutputAt?: number;
   readonly detached?: boolean;

@@ -39,7 +39,15 @@ test("attached output stays in memory unless spilled, and a handoff retains the 
     log.write(" after!", limits);
     const status = await log.close();
     assert.equal(await readFile(log.path, "utf8"), "before after");
-    assert.equal(status.droppedBytes, 1);
+    assert.equal(status.logTruncated, true);
+
+    const clipped = new TaskLogWriter(join(dir, "clipped.log"), 4);
+    clipped.write("ab€", { maxBytes: 6, maxLines: 10 });
+    assert.equal(clipped.status().logTruncated, true);
+    assert.equal(existsSync(clipped.path), false);
+    clipped.write("c", { maxBytes: 6, maxLines: 10 });
+    await clipped.close();
+    assert.equal(await readFile(clipped.path, "utf8"), "ab");
   });
 });
 
