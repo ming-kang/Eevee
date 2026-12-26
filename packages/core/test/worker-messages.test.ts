@@ -536,26 +536,25 @@ async function routerReportRound() {
   return { f, hold, state: () => ({ started, interrupted, prior }) };
 }
 
-test("a user steer takes over a notification-only Router generation and keeps the report in context once", async () => {
+test("a user steer never interrupts the Router's notification generation and is answered next", async () => {
   const { f, hold, state } = await routerReportRound();
   try {
     const p = f.project;
     const b = await startTicket(p, { title: "Notes", prompt: "Start report." });
     await waitFor(() => state().started, "Router handling Worker report");
     await p.router.send("New direction");
-    await waitFor(
-      () => state().prior !== undefined,
-      "user gets the next request before the background answer",
-      2000,
-    );
-    assert.equal(state().interrupted, true);
+    assert.equal(state().interrupted, false);
+    hold.resolve();
+    await waitFor(() => state().prior !== undefined, "user gets the next request");
+    await waitFor(() => isProjectQuiet(p), "quiet");
     assert.equal(state().prior?.length, 1);
     assert.ok(state().prior?.[0]?.includes(b.id));
-    await waitFor(() => isProjectQuiet(p), "quiet after interrupt");
-    const notices = (
+    const texts = (
       await p.agents.entries({ kind: "router" }, { order: "ascending" }, 50)
-    ).items.filter((e) => e.kind === "eevee.notice");
-    assert.equal(notices.length, 1);
+    ).items.flatMap((e) => (e.model ?? []).map((m) => `${m.role}:${messageText(m)}`));
+    const answer = texts.indexOf("assistant:Uninterrupted.");
+    const user = texts.indexOf("user:New direction");
+    assert.ok(answer >= 0 && answer < user && user < texts.indexOf("assistant:User answered."));
   } finally {
     hold.resolve();
     await f.close();

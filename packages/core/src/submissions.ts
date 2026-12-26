@@ -20,7 +20,6 @@ import {
 import { type RouterSubmissionReceipt, RouterSubmissionsDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { noteGenuiProblems } from "./genui-check.ts";
-import { yieldRouterNotice } from "./notice.ts";
 
 export type SubmissionRequest = { requestId: string; fingerprint: string };
 export type RouterDraft = { text: string; attachments?: MessageAttachment[] };
@@ -51,7 +50,6 @@ export async function admitRouterMessage(
   { request, original, mode = "steer", genui }: RouterSendOptions & { readonly genui: boolean },
   context: Context,
 ): Promise<SendRouterMessageResponse> {
-  if (mode === "steer") await yieldRouterNotice(harness, context);
   if (genui) await noteGenuiProblems(harness, root, context);
   return harness.commit(async (tx): Promise<SendRouterMessageResponse> => {
     const submissions = await tx.doc(RouterSubmissionsDoc);

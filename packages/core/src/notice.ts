@@ -1,11 +1,8 @@
-import type { Context } from "@earendil-works/chord/context";
 import type { UserMessage } from "@earendil-works/pi-ai";
 import {
   type ConversationHandle,
-  type Harness,
   InboxDoc,
   LiveDoc,
-  ROOT_CONVERSATION_ID,
   type SubmissionId,
   type Tx,
 } from "@earendil-works/pi-durable";
@@ -89,34 +86,6 @@ function ticketUpdateWriteEntry(ticketId: TicketId, body: string, at: number) {
     data: notice.data,
     model: [{ role: "user" as const, content: notice.content, timestamp: at }],
   };
-}
-
-function backgroundNotice(data: NoticeData | undefined): boolean {
-  switch (data?.type) {
-    case "ticket_message":
-      return true;
-    case "worker_replies":
-      return data.replies.every((reply) => reply.status !== "stopped" && reply.closedBy !== "user");
-    default:
-      return false;
-  }
-}
-
-export async function yieldRouterNotice(harness: Harness, context: Context): Promise<void> {
-  const target = await harness.commit(async (tx) => {
-    const { run, generation, tools } = await tx.doc(LiveDoc, ROOT_CONVERSATION_ID);
-    if (!generation || tools || run?.turns !== 0 || run.inputs.length !== 1) return;
-    const id = run.inputs[0];
-    if (id === undefined) return;
-    const input = await tx.submission(id);
-    if (input?.type !== "input" || input.status !== "placed") return;
-    const entry = await tx.entry(input.entry);
-    if (!NoticeEntry.is(entry) || !backgroundNotice(entry.data)) return;
-    return run.taskId;
-  }, context);
-  if (target !== undefined && (await harness.abortTask(target, context)) === "marked") {
-    await harness.waitForTask(target, context);
-  }
 }
 
 export async function admitNotice(
