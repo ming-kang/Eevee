@@ -289,13 +289,7 @@ export function Surface({
       onKeyDown={onKeyDown}
     >
       <div className="genui-frame" data-pending={empty || undefined}>
-        {empty ? (
-          <Working />
-        ) : (
-          <div className="genui-stack" inert={access === "static"}>
-            {content}
-          </div>
-        )}
+        {empty ? <Working /> : <div className="genui-stack">{content}</div>}
       </div>
       {problem && (
         <p className="genui-problem" role="alert">

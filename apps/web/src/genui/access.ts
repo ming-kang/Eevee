@@ -1,4 +1,4 @@
-export type GenuiAccess = "none" | "static" | "local" | "full";
+export type GenuiAccess = "none" | "local" | "full";
 
 export type GenuiMessage = {
   readonly key: string;

@@ -68,14 +68,6 @@ export async function listStoredTickets(
   return readTicketsById(reader, index ? indexedTicketIds(index) : [], context);
 }
 
-export async function openTickets(
-  reader: DocumentReader,
-  context: Context,
-): Promise<StoredTicket[]> {
-  const index = await reader.snapshot(TicketIndexDoc, context);
-  return readTicketsById(reader, index?.openIds ?? [], context);
-}
-
 function requireTicket(ticket: StoredTicket | undefined, id: TicketId): StoredTicket {
   if (ticket?.id !== id) throw new ProjectError("ticket_not_found", `Unknown Ticket ${id}.`);
   return ticket;

@@ -15,9 +15,6 @@ import {
 import { steerInputDraft } from "./agent-input.ts";
 import { NoticeEntry } from "./docs.ts";
 
-type WorkerSource = Pick<WorkerReplyNoticeData, "ticketId" | "workerId">;
-export type TicketNoticeScope = "all" | Pick<WorkerSource, "workerId">;
-
 const MAX_EDITED_BYTES = 1024;
 const EDITED_PREFIX = "Edited (edit/write): ";
 const EDITED_PREFIX_BYTES = Buffer.byteLength(EDITED_PREFIX);

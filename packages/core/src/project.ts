@@ -147,7 +147,7 @@ function projectOperations(
       readTree(await historyIndex()(context), query, runtime.readable),
     fileThreads: async (query: FileThreadsQuery) =>
       readFileThreads(await historyIndex()(context), query),
-    mark: async (input: MarkRequest) => setMark(harness, historyIndex(), "user", input, context),
+    mark: async (input: MarkRequest) => setMark(harness, "user", input, context),
     send: (input: RouterInput, options?: RouterSendOptions) =>
       runtime.sendRouterMessage(input, options),
     fileTarget: (entryId: number, ref: WorkspaceFileRef) => runtime.routerFileTarget(entryId, ref),

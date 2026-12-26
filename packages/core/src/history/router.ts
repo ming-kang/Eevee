@@ -101,7 +101,6 @@ export function routerHistoryTool(getIndex: RouterHistoryAccess) {
           const entryId = messageId(target ?? "");
           await setMark(
             api,
-            getIndex,
             "router",
             {
               entryId,

@@ -187,7 +187,7 @@ export async function closeTicket(
     const now = Date.now();
     if (await closeTicketInTx(tx, ticket, now)) {
       touchTicket(ticket, now);
-      await invalidateTicketQuestionsInTx(tx, ticket.id, now, "all");
+      await invalidateTicketQuestionsInTx(tx, ticket.id, now);
       if (root)
         await recordUserTicketFactInTx(tx, root, {
           ticketId: ticket.id,
@@ -285,7 +285,7 @@ export async function deleteTicket(
         );
     }
     const now = Date.now();
-    await invalidateTicketQuestionsInTx(tx, id, now, "all");
+    await invalidateTicketQuestionsInTx(tx, id, now);
     await recordUserTicketFactInTx(tx, root, {
       ticketId: id,
       body: `User deleted Ticket ${id}. Do not recreate it unless the user asks. Any earlier unhandled messages or questions for this Ticket are superseded by its deletion.`,

@@ -66,7 +66,7 @@ async function workerActivities(
   const entries = await Promise.all(
     ticket.workers.map(async (worker) => {
       const id = workerConversationId(worker.id);
-      const live = await readLive(id);
+      const live = worker.closedAt === undefined ? await readLive(id) : undefined;
       return [worker.id, workerActivity(worker, agentRunFactsOf(live), scheduled.has(id))] as const;
     }),
   );

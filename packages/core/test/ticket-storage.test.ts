@@ -7,7 +7,7 @@ import { createBackgroundShellTask } from "@eevee/agent";
 import type { ProjectState } from "@eevee/protocol";
 import {
   AgentScheduleDoc,
-  NOTICE_ENTRY_KIND,
+  NoticeEntry,
   TicketDoc,
   TicketIndexDoc,
   WorkerRunDoc,
@@ -202,7 +202,7 @@ test("a Worker's reply leaves the Router's own task list alone, and a Router tas
     async (tx) => (await tx.scanEntries({ conversationId: ROOT_CONVERSATION_ID }, 50)).items,
     context,
   );
-  assert.ok(entries.some((entry) => entry.kind === NOTICE_ENTRY_KIND));
+  assert.ok(entries.some((entry) => entry.kind === NoticeEntry.kind));
   const beforeRouterTask = snapshots.length;
   assert.ok(beforeRouterTask > 0);
 

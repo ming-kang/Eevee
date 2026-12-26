@@ -93,7 +93,7 @@
   .composer-box textarea:focus-visible { box-shadow: none; }
   .composer-actions { @apply flex min-w-0 items-center justify-end gap-1; }
   .composer-actions > .icon { @apply size-8 shrink-0 rounded-full; }
-  .composer-actions > :is(.cancel-edit, .composer-send):not(.icon) { @apply min-h-8 shrink-0 rounded-full px-3 text-xs; }
+  .composer-actions > .cancel-edit { @apply min-h-8 shrink-0 rounded-full px-3 text-xs; }
   .composer-send.primary { background: var(--ev-accent); color: var(--ev-accent-fg); }
   .composer-send.primary:not(:disabled) { @variant can-hover-or-open { background: var(--ev-accent-hover); color: var(--ev-accent-fg); } }
   .composer-send.primary:disabled { @apply text-subtle opacity-100; background: var(--ev-fill); }

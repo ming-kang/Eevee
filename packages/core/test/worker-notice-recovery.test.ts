@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import type { Storage } from "@earendil-works/pi-durable";
 import { parseNoticeData, type WorkerReplyNoticeData } from "@eevee/protocol";
-import { NOTICE_ENTRY_KIND } from "../src/docs.ts";
+import { NoticeEntry } from "../src/docs.ts";
 import { type ProjectHandle, storageHasUnfinishedWork } from "../src/index.ts";
 import { admitNotice } from "../src/notice.ts";
 import {
@@ -73,7 +73,7 @@ test("root.admit requestId dedupes worker reply notices across commits and resta
   ).items;
   const matching = rootEntries.filter(
     (entry) =>
-      entry.kind === NOTICE_ENTRY_KIND &&
+      entry.kind === NoticeEntry.kind &&
       JSON.stringify(entry.model).includes("Duplicate guard check"),
   );
   assert.equal(matching.length, 1, "same requestId produced exactly one root notice entry");

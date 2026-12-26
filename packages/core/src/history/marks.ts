@@ -90,7 +90,6 @@ async function requireVisibleMessage(
 
 export async function setMark(
   host: Pick<Harness, "commit">,
-  _access: unknown,
   author: Actor,
   input: MarkRequest,
   context: Context,

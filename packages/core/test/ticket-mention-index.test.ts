@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { AssistantEntry, type DocumentReader, UserEntry } from "@earendil-works/pi-durable";
 import { annotationBlock, TicketId } from "@eevee/protocol";
-import { NOTICE_ENTRY_KIND } from "../src/docs.ts";
+import { NoticeEntry } from "../src/docs.ts";
 import { listTicketMentions } from "../src/ticket-mentions.ts";
 import { openTestProject, routerCreateTicket } from "./project-fixture.ts";
 
@@ -20,7 +20,7 @@ test("sparse ticket history is indexed across pages, tickets and restarts", asyn
       model: [reply(`${link} and [Second](eevee:${second.id})`)],
     });
     for (let i = 0; i < 2005; i++) await tx.appendEntry(root.id, { kind: "test.unrelated" });
-    const tail = await tx.appendEntry(root.id, { kind: NOTICE_ENTRY_KIND, model: [reply(link)] });
+    const tail = await tx.appendEntry(root.id, { kind: NoticeEntry.kind, model: [reply(link)] });
     return { old, tail };
   }, context);
   const page = await tickets.mentions(first.id);

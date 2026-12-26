@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { parseNoticeData, type WorkerId } from "@eevee/protocol";
-import { NOTICE_ENTRY_KIND } from "../src/docs.ts";
+import { NoticeEntry } from "../src/docs.ts";
 import { workerReplyNotice } from "../src/notice.ts";
 import {
   fauxResponses,
@@ -163,7 +163,7 @@ test("individual reply notices carry eevee:w-N/m-M links and bound long bodies w
         onAbort: "keep",
         requestId: `test.direct-reply:${i}`,
         content: notice.content,
-        entry: { kind: NOTICE_ENTRY_KIND, data: notice.data },
+        entry: { kind: NoticeEntry.kind, data: notice.data },
       });
     }, BACKGROUND_CONTEXT);
   }

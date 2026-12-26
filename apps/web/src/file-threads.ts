@@ -43,7 +43,7 @@ export function mergeExchanges(
     : undefined;
   const exchanges: Exchange[] = [];
   for (const entry of entries) {
-    if (entry.kind !== "pi.user" || seen.has(entry.id)) continue;
+    if (entry.kind !== "pi.user") continue;
     seen.add(entry.id);
     exchanges.push({
       entryId: entry.id,

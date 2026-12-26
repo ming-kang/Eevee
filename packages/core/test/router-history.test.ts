@@ -25,7 +25,7 @@ import {
   TicketId,
   WorkerId,
 } from "@eevee/protocol";
-import { NOTICE_ENTRY_KIND, RouterDispatchEntry } from "../src/docs.ts";
+import { NoticeEntry, RouterDispatchEntry } from "../src/docs.ts";
 import { resourceLines } from "../src/extensions/router-read.ts";
 import { browseHistory } from "../src/history/browse.ts";
 import { searchPreview } from "../src/history/excerpt.ts";
@@ -126,19 +126,19 @@ test("the six exchange types preserve attribution without tool noise, failed dis
     },
   });
   send(ToolResultEntry.kind, result("ok", "tool output", false, "worker"));
-  send(NOTICE_ENTRY_KIND, user("Router-facing prompt"), {
+  send(NoticeEntry.kind, user("Router-facing prompt"), {
     type: "ticket_message",
     body: "Which screen?",
     workerId: WorkerId.from(2),
     ticketId,
   });
-  send(NOTICE_ENTRY_KIND, user("Small screens"), {
+  send(NoticeEntry.kind, user("Small screens"), {
     type: "question_answered",
     questionId: QuestionId.from(1),
     questions: ["Which layouts?"],
     answers: ["Small screens"],
   });
-  send(NOTICE_ENTRY_KIND, user("One model message covering both worker replies"), {
+  send(NoticeEntry.kind, user("One model message covering both worker replies"), {
     type: "worker_replies",
     replies: [
       {
@@ -256,7 +256,7 @@ function eventReader(events: readonly Pick<RouterHistoryEvent, "entryId" | "sour
     if (source === "reply") {
       return {
         ...base,
-        kind: NOTICE_ENTRY_KIND,
+        kind: NoticeEntry.kind,
         model: [user("notice")],
         data: {
           type: "worker_replies",

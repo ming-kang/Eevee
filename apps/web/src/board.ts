@@ -92,9 +92,7 @@ export type WorkerActivityState = "queued" | "running" | "idle" | "closed";
 export function workerActivityState(
   worker: Pick<TicketWorker, "closedAt" | "activity">,
 ): WorkerActivityState {
-  if (isClosedTicket(worker) || worker.activity === "closed") return "closed";
-  if (worker.activity === "queued" || worker.activity === "running") return worker.activity;
-  return "idle";
+  return isClosedTicket(worker) ? "closed" : worker.activity;
 }
 
 export const WORKER_ACTIVITY_LABELS = {

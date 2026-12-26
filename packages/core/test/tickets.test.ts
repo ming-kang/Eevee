@@ -12,7 +12,7 @@ import { InboxDoc, SystemEntry } from "@earendil-works/pi-durable";
 import { type ProjectState, parseNoticeData, TicketId, ticketTodoProgress } from "@eevee/protocol";
 import { formatTicketBrief } from "../src/agent-input.ts";
 import { localCalendarDate } from "../src/date-anchor.ts";
-import { AgentScheduleDoc, NOTICE_ENTRY_KIND } from "../src/docs.ts";
+import { AgentScheduleDoc, NoticeEntry } from "../src/docs.ts";
 import { admitNotice, formatEditedPaths, workerReplyNotice } from "../src/notice.ts";
 import { withdrawRouterQuestion } from "../src/question-ops.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
@@ -135,7 +135,7 @@ test("Ticket pump admits FIFO up to its cap, batches replies, and keeps the proj
     router.resolve();
     await waitFor(() => isProjectQuiet(project), "confirmed idle");
     const entries = await project.agents.entries({ kind: "router" }, { order: "ascending" }, 100);
-    const batches = entries.items.filter((item) => item.kind === NOTICE_ENTRY_KIND);
+    const batches = entries.items.filter((item) => item.kind === NoticeEntry.kind);
     assert.ok(batches.length >= 2);
     assert.ok(batches.every((item) => parseNoticeData(item.data)?.type === "worker_replies"));
     const allNoticeText = batches.map((item) => JSON.stringify(item.model)).join("\n");
@@ -352,7 +352,7 @@ test("closing a Ticket and Router-closing its Workers withdraw questions without
 
     const entries = await project.agents.entries({ kind: "router" }, { order: "ascending" }, 100);
     const transcript = entries.items
-      .filter((entry) => entry.kind === NOTICE_ENTRY_KIND)
+      .filter((entry) => entry.kind === NoticeEntry.kind)
       .flatMap((entry) => entry.model ?? [])
       .map(messageText)
       .join("\n");
@@ -624,7 +624,7 @@ test("reply notices carry reply body and link without open-todo or progress boil
     await waitFor(() => isProjectQuiet(project), "second reply");
 
     const notices = (await conversationEntries(project.root)).filter(
-      (entry) => entry.kind === NOTICE_ENTRY_KIND,
+      (entry) => entry.kind === NoticeEntry.kind,
     );
     const data = notices.flatMap((entry) => {
       const parsed = parseNoticeData(entry.data);

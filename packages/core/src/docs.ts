@@ -31,7 +31,6 @@ import type { MessageReceipt, StoredDraft } from "./submissions.ts";
 export type { QuestionId, QuestionItem, RouterQuestion } from "@eevee/protocol";
 
 export const NoticeEntry = defineEntry<NoticeData>("eevee.notice");
-export const NOTICE_ENTRY_KIND = NoticeEntry.kind;
 export const RouterMessageEntry = defineEntry<RouterMessageData>(ROUTER_MESSAGE_ENTRY_KIND);
 export const RouterDispatchEntry = defineEntry<{
   ticketId: TicketId;

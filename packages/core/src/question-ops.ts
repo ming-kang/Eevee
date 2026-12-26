@@ -27,7 +27,7 @@ import {
   TicketDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { admitNotice, type TicketNoticeScope } from "./notice.ts";
+import { admitNotice } from "./notice.ts";
 
 type QuestionMutationHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
@@ -180,9 +180,7 @@ export async function invalidateTicketQuestionsInTx(
   tx: Tx,
   ticketId: TicketId,
   now: number,
-  scope: TicketNoticeScope,
 ): Promise<void> {
-  if (scope !== "all") return;
   const { index, items } = await pendingQuestionsInTx(tx);
   if (!items.length) return;
   const remaining: QuestionId[] = [];

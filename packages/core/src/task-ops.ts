@@ -19,7 +19,7 @@ import {
   TaskLogUnavailableError,
   type TaskStream,
 } from "@eevee/agent";
-import type { AgentRef, BackgroundTaskId, ListTasksQuery, TaskCancelReason } from "@eevee/protocol";
+import type { AgentRef, BackgroundTaskId, ListTasksQuery } from "@eevee/protocol";
 import { resolveAgentId } from "./agents.ts";
 import { ProjectError } from "./errors.ts";
 
@@ -186,17 +186,4 @@ export async function handoffTask(
     );
   }
   throw new ProjectError("task_not_found", `Unknown task ${taskId} on ${label}`);
-}
-
-export async function killConversationTasks(
-  harness: Harness,
-  conversationId: ConversationId,
-  reason: TaskCancelReason,
-  context: Context,
-): Promise<number> {
-  const active = await listConversationTasks(harness, conversationId, context, true);
-  await Promise.all(
-    active.map((task) => killConversationTask(harness, conversationId, task.id, reason, context)),
-  );
-  return active.length;
 }

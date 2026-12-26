@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { parseNoticeData, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
+import { parseNoticeData, QuestionId, TicketId } from "@eevee/protocol";
 import { ProjectIndexDoc, readRouterQuestion, TicketDoc, TicketIndexDoc } from "../src/docs.ts";
 import { ProjectError } from "../src/errors.ts";
 import {
@@ -211,16 +211,7 @@ test("Ticket invalidation withdraws its questions instead of recording a user di
   );
 
   await harness.commit(
-    (tx) => invalidateTicketQuestionsInTx(tx, ticketId, Date.now(), { workerId: WorkerId.from(9) }),
-    BACKGROUND_CONTEXT,
-  );
-  assert.equal(
-    (await readRouterQuestion(harness, question.id, BACKGROUND_CONTEXT))?.status,
-    "pending",
-  );
-
-  await harness.commit(
-    (tx) => invalidateTicketQuestionsInTx(tx, ticketId, Date.now(), "all"),
+    (tx) => invalidateTicketQuestionsInTx(tx, ticketId, Date.now()),
     BACKGROUND_CONTEXT,
   );
   const withdrawn = await readRouterQuestion(harness, question.id, BACKGROUND_CONTEXT);

@@ -51,7 +51,7 @@ type TasksToolArgs = {
 
 export type KillConversationTaskOperations = Pick<
   Harness,
-  "getTask" | "snapshot" | "abortTask" | "waitForTask" | "commit"
+  "getTask" | "abortTask" | "waitForTask" | "commit"
 >;
 
 type KillConversationTaskResult = {

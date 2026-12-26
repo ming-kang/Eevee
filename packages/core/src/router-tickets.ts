@@ -20,14 +20,6 @@ export function workerReplyLink(worker: Pick<StoredWorker, "id" | "reply">): str
     : undefined;
 }
 
-export function workerState(
-  worker: Pick<StoredWorker, "closedAt">,
-  activity?: TicketWorkerActivity,
-): TicketWorkerActivity {
-  if (worker.closedAt !== undefined) return "closed";
-  return activity ?? "idle";
-}
-
 export function ticketState(ticket: { readonly closedAt?: number }): "open" | "closed" {
   return isClosedTicket(ticket) ? "closed" : "open";
 }

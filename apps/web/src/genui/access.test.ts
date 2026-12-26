@@ -36,8 +36,8 @@ test("a reply gains its actions once it is finished, and loses everything when s
   const on = { enabled: true, streaming: false };
   assert.equal(effectiveAccess("full", on), "full");
   assert.equal(effectiveAccess("full", { ...on, streaming: true }), "local");
-  assert.equal(effectiveAccess("static", { ...on, streaming: true }), "static");
+  assert.equal(effectiveAccess("local", { ...on, streaming: true }), "local");
   assert.equal(effectiveAccess("none", on), "none");
-  for (const access of ["static", "local", "full"] as const)
+  for (const access of ["local", "full"] as const)
     assert.equal(effectiveAccess(access, { ...on, enabled: false }), "none");
 });
