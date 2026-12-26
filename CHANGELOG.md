@@ -61,7 +61,6 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** The Router manages Tickets with `ticket` (`open`, `edit`, `close`, `list`) and Workers with `worker` (`start`, `send`, `close`, `trace`). Use `read` with `eevee:t-N`, `eevee:w-N` or a message link to inspect them. Workers can send a nonblocking `message_router` while continuing other work. When blocked, they can finish their turn with a question and resume in the same conversation when the Router replies.
 - **Breaking:** `ask_user` takes structured questions and an optional Ticket reference. Answer with `POST /projects/:projectId/questions/:questionId/answer`. The Router can withdraw obsolete questions with `withdraw_question`.
 - Resolve a file or directory reference exactly with `GET /projects/:projectId/files/resolve`, which returns `file` or `directory`. Annotations and message links open that target or report it as unavailable, never one with a similar name.
-- Filter project tasks by `ticketId` to list one Ticket’s work, including services still running after a Worker replied.
 - **Breaking:** `GET /projects/:projectId/usage` now returns totals, `byRole` and `daily` together. The separate `/usage/daily` endpoint has been removed.
 - Press `Alt+3` to browse the history tree. Search messages and marks by one or more words, or by an exact phrase in quotes, filter by date, switch between dialogue, your messages, marked messages and all activity, and jump to the original without changing the Router’s work.
 - You and the Router can each mark the same message, optionally adding an explanation and links to related messages. The Router uses `history` to find or change its marks, and still sees the latest ones after its conversation is compacted. Reading a message still returns the original.
@@ -159,6 +158,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Context Size and the network proxy in Settings save when you leave the field or press Enter. Collapsing, revealing and refreshing project files are in the file list’s menu. **Ask Router** is in an open Ticket’s toolbar.
 
 ### Removed
+- **Breaking:** Removed `GET /projects/:projectId/tasks` and `listProjectTasks`. List background tasks for the Router or a specific Worker instead.
 - **Breaking:** Removed the `recovery_pending` and `recovery_failed` API error codes.
 - **Breaking:** Removed the default Worker model (`settings.models.worker`). Every Worker now starts from a profile, and the Router can no longer name a model directly. Choose a model for at least one profile, or no Worker can start.
 - **Breaking:** Removed Today and its tools and API.

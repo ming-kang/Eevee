@@ -28,7 +28,6 @@ export {
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
   backgroundTaskRecordFromTask,
-  backgroundTasksByConversationInTx,
   createBackgroundShellTask,
   createBackgroundShellTool,
   createTasksExtension,

@@ -4,9 +4,7 @@ import {
   BackgroundTaskStatusSchema,
   TaskCancelReasonSchema,
   TaskShellSchema,
-  TicketId,
   validateWithSchema,
-  WorkerId,
 } from "./common.ts";
 
 const BACKGROUND_TASK_RECORD_PROPERTIES = {
@@ -50,13 +48,6 @@ export function parseTaskNotification(raw: unknown): TaskNotification | undefine
   return result.ok ? result.value : undefined;
 }
 
-const ProjectTaskItemSchema = obj({
-  ...BACKGROUND_TASK_RECORD_PROPERTIES,
-  ticketId: opt(TicketId.schema),
-  workerId: opt(WorkerId.schema),
-});
-export type ProjectTaskItem = Static<typeof ProjectTaskItemSchema>;
-
 const TaskOutputSliceSchema = obj({
   text: str(),
   totalBytes: int({ minimum: 0 }),
@@ -76,11 +67,6 @@ export const TaskStreamChunkEventSchema = obj({
   totalBytes: int({ minimum: 0 }),
 });
 export type TaskStreamChunkEvent = Static<typeof TaskStreamChunkEventSchema>;
-
-export const ListProjectTasksResponseSchema = obj({
-  tasks: arr(ProjectTaskItemSchema),
-});
-export type ListProjectTasksResponse = Static<typeof ListProjectTasksResponseSchema>;
 
 export const ListTasksResponseSchema = obj({
   tasks: arr(BackgroundTaskRecordSchema),

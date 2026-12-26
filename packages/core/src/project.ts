@@ -17,7 +17,6 @@ import type {
   BackgroundTaskId,
   CompactConversationResponse,
   FileThreadsQuery,
-  ListProjectTasksQuery,
   ListTasksQuery,
   MarkRequest,
   ProjectHistoryCursor,
@@ -52,7 +51,6 @@ import { type RouterInput, type RouterSendOptions, restoreRouterInputs } from ".
 import {
   handoffTask,
   killTask,
-  listProjectTasks,
   listTasks,
   readTaskOutput,
   subscribeTaskStream,
@@ -179,7 +177,6 @@ function projectOperations(
 
   const backgroundTasks = {
     list: (owner: AgentRef, query?: ListTasksQuery) => listTasks(harness, owner, query, context),
-    listProject: (query?: ListProjectTasksQuery) => listProjectTasks(harness, query, context),
     read: (owner: AgentRef, taskId: BackgroundTaskId, options?: OutputReadOptions) =>
       readTaskOutput(harness, owner, taskId, options, context),
     subscribeStream: (owner: AgentRef, taskId: BackgroundTaskId, options?: OutputReadOptions) =>

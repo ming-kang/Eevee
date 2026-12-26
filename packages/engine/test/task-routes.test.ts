@@ -1,31 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  API_PREFIX,
-  ApiErrorSchema,
-  type BackgroundTaskId,
-  parseWithSchema,
-  type WorkerId,
-} from "@eevee/protocol";
+import { API_PREFIX, type BackgroundTaskId, type WorkerId } from "@eevee/protocol";
 import { apiError, createRouterWork, withTestEngine } from "./helpers.ts";
 
-test("project task routes accept and validate the Ticket scope", async () => {
+test("task routes reject malformed Ticket, Worker and task IDs", async () => {
   await withTestEngine(async ({ client, dir, engine, url }) => {
     const projectId = (await client.createProject({ title: "Tasks", workspaces: [dir] })).project
       .id;
     using work = await createRouterWork(engine, projectId);
     const ticketId = (await work.create({ content: `# Scoped\n` })).id;
 
-    assert.deepEqual(await client.listProjectTasks(projectId, { status: "active", ticketId }), {
-      tasks: [],
-    });
     const projects = `${url}${API_PREFIX}/projects`;
     const base = `${projects}/${projectId}`;
-    for (const value of ["not-a-ticket", "w-1", "t-01", "t-1&ticketId=t-2"]) {
-      const response = await fetch(`${base}/tasks?ticketId=${value}`);
-      assert.equal(response.status, 400);
-      assert.equal(parseWithSchema(ApiErrorSchema, await response.json()).code, "invalid_request");
-    }
     for (const path of [
       `${projects}/missing`,
       `${base}/tickets/t-0`,

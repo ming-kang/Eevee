@@ -188,12 +188,12 @@ export function backgroundTaskRecordFromTask(
 
 const ACTIVE = ["pending", "running", "waiting", "sleeping"] as const;
 
-export async function backgroundTasksByConversationInTx(
+async function backgroundTasksInTx(
   tx: Tx,
+  conversationId: ConversationId,
   activeOnly: boolean,
-  conversationId?: ConversationId,
-): Promise<Map<ConversationId, BackgroundTaskRecord[]>> {
-  const records = new Map<ConversationId, BackgroundTaskRecord[]>();
+): Promise<BackgroundTaskRecord[]> {
+  const records: BackgroundTaskRecord[] = [];
   for (const status of activeOnly ? ACTIVE : [undefined]) {
     let cursor: Cursor | undefined;
     do {
@@ -201,38 +201,29 @@ export async function backgroundTasksByConversationInTx(
         {
           kind: BACKGROUND_SHELL_TASK_NAME,
           background: true,
-          ...(conversationId !== undefined && { conversationId }),
+          conversationId,
           ...(status !== undefined && { status }),
           order: "ascending",
         },
         256,
         cursor,
       );
-      for (const task of page.items) {
-        const owner = conversationId ?? task.conversationId;
-        if (!isOwnedBackgroundShellTask(task, owner, task.id)) continue;
-        const record = backgroundTaskRecordFromTask(task);
-        const group = records.get(owner);
-        if (group) group.push(record);
-        else records.set(owner, [record]);
-      }
+      for (const task of page.items)
+        if (isOwnedBackgroundShellTask(task, conversationId, task.id))
+          records.push(backgroundTaskRecordFromTask(task));
       cursor = page.next;
     } while (cursor !== undefined);
   }
-  if (activeOnly) {
-    for (const group of records.values())
-      group.sort((a, b) => durableTaskIdOf(a.id) - durableTaskIdOf(b.id));
-  }
-  return records;
+  return activeOnly
+    ? records.sort((a, b) => durableTaskIdOf(a.id) - durableTaskIdOf(b.id))
+    : records;
 }
 
-export async function pendingTasksInTx(
+export function pendingTasksInTx(
   tx: Tx,
   conversationId: ConversationId,
 ): Promise<BackgroundTaskRecord[]> {
-  return (
-    (await backgroundTasksByConversationInTx(tx, true, conversationId)).get(conversationId) ?? []
-  );
+  return backgroundTasksInTx(tx, conversationId, true);
 }
 
 export function listConversationTasks(
@@ -241,10 +232,7 @@ export function listConversationTasks(
   context: Context,
   activeOnly = false,
 ): Promise<BackgroundTaskRecord[]> {
-  return reader.commit(async (tx) => {
-    const tasks = await backgroundTasksByConversationInTx(tx, activeOnly, conversationId);
-    return tasks.get(conversationId) ?? [];
-  }, context);
+  return reader.commit((tx) => backgroundTasksInTx(tx, conversationId, activeOnly), context);
 }
 
 export async function getConversationTask(

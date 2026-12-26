@@ -133,11 +133,12 @@ test("a Pi fault stays visible, does not block close, and settles its count when
   const p = f.project;
   const started = await startTicket(p, { title: "Fault counts", prompt: "Start target" });
   const convId = workerConversationId(started.workerId);
+  const owner = { kind: "worker" as const, ticketId: started.id, workerId: started.workerId };
   await waitFor(() => isProjectQuiet(p), "worker settles after a task fault");
-  const [fact] = await p.backgroundTasks.listProject({ ticketId: started.id });
+  const [fact] = await p.backgroundTasks.list(owner);
   assert.equal(fact?.status, "failed");
   assert.match(fact?.error ?? "", /injected path failure/);
-  assert.deepEqual(await p.backgroundTasks.listProject({ status: "active" }), []);
+  assert.deepEqual(await p.backgroundTasks.list(owner, { status: "active" }), []);
 
   const closed = await p.tickets.close(started.id);
   assert.ok(closed.closedAt, "a faulted task does not block Ticket close");
@@ -158,16 +159,9 @@ test("a Pi fault stays visible, does not block close, and settles its count when
     },
   );
 
-  const [before, , racing] = await Promise.all([
-    reopened.backgroundTasks.listProject({ ticketId: started.id }),
-    reopened.tickets.delete(started.id),
-    reopened.backgroundTasks.listProject({ ticketId: started.id }),
-  ]);
-  assert.deepEqual(before, [fact]);
-  assert.deepEqual(racing, racing.length === 0 ? [] : before);
-
-  assert.deepEqual(await reopened.backgroundTasks.listProject(), []);
-  assert.deepEqual(await reopened.backgroundTasks.listProject({ ticketId: started.id }), []);
+  assert.deepEqual(await reopened.backgroundTasks.list(owner), [fact]);
+  await reopened.tickets.delete(started.id);
+  await assert.rejects(reopened.backgroundTasks.list(owner), { code: "ticket_not_found" });
   assert.equal(
     await reopened.harness.snapshot(TicketDoc, started.id, BACKGROUND_CONTEXT),
     undefined,
@@ -212,11 +206,10 @@ test("counts, summaries, task lists, and close protection agree across async, ha
     const convId = workerConversationId(workerId);
     const owner = { kind: "worker" as const, ticketId, workerId };
     await waitFor(async () => {
-      const [snapshot, detail, doc, projectActive, workerActive, pending] = await Promise.all([
+      const [snapshot, detail, doc, workerActive, pending] = await Promise.all([
         p.snapshot(),
         p.tickets.get(ticketId),
         p.harness.snapshot(ShellTaskCountsDoc, convId, BACKGROUND_CONTEXT),
-        p.backgroundTasks.listProject({ status: "active", ticketId }),
         p.backgroundTasks.list(owner, { status: "active" }),
         p.harness.commit((tx) => pendingTasksInTx(tx, convId), BACKGROUND_CONTEXT),
       ]);
@@ -228,7 +221,6 @@ test("counts, summaries, task lists, and close protection agree across async, ha
         detail.failedTasks === failedTasks &&
         doc?.activeTaskIds.length === activeTasks &&
         doc.failedTasks === failedTasks &&
-        projectActive.length === activeTasks &&
         workerActive.length === activeTasks &&
         pending.length === activeTasks
       );

@@ -16,7 +16,6 @@ import {
   EngineSettingsSchema,
   type FileThreadsResponse,
   ImportProviderModelsRequestSchema,
-  type ListProjectTasksResponse,
   type ListTasksResponse,
   LoginInputRequestSchema,
   MAX_PREVIEW_BYTES,
@@ -69,7 +68,6 @@ import {
   parseExportConfigQuery,
   parseFileThreadsQuery,
   parseListDirectoriesQuery,
-  parseListProjectTasksQuery,
   parseListTasksQuery,
   parseModelsQuery,
   parseProjectFilesQuery,
@@ -571,16 +569,6 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
     route("GET", "/projects/:projectId/files", async ({ res, url, params }) => {
       const query = parseProjectFilesQuery(url);
       sendJson(res, 200, await projects.listFiles(params.projectId, query));
-    }),
-    route("GET", "/projects/:projectId/tasks", async ({ res, url, params }) => {
-      const query = parseListProjectTasksQuery(url);
-      await sendFrom<ListProjectTasksResponse>(
-        res,
-        params.projectId,
-        async ({ backgroundTasks }) => ({
-          tasks: [...(await backgroundTasks.listProject(query))],
-        }),
-      );
     }),
     route("GET", "/projects/:projectId/skills", async ({ res, params }) => {
       sendJson(res, 200, await skills.list(params.projectId));

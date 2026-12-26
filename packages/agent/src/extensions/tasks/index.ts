@@ -91,7 +91,6 @@ export {
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
   backgroundTaskRecordFromTask,
-  backgroundTasksByConversationInTx,
   describeTaskOutcome,
   durableTaskIdOf,
   getConversationTask,

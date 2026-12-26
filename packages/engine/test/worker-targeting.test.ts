@@ -368,10 +368,8 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and c
 
         const aOwner = owner(ticketId, cId);
         const bOwner = owner(ticketId, bId);
-        const projectTasks = await client.listProjectTasks(projectId, { limit: 100 });
-        const task = projectTasks.tasks.find((item) => item.workerId === cId);
+        const [task] = (await client.listTasks(projectId, aOwner, { limit: 100 })).tasks;
         assert.ok(task);
-        assert.equal(task.ticketId, ticketId);
         await assert.rejects(client.listTasks(projectId, owner(otherTicketId, cId)), apiError(404));
         await assert.rejects(
           client.readTask(projectId, owner(otherTicketId, cId), task.id),

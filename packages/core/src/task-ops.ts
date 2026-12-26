@@ -1,15 +1,8 @@
 import type { Context } from "@earendil-works/chord/context";
-import {
-  type ConversationId,
-  type DocumentReader,
-  type Harness,
-  ROOT_CONVERSATION_ID,
-  type Session,
-} from "@earendil-works/pi-durable";
+import type { ConversationId, DocumentReader, Harness, Session } from "@earendil-works/pi-durable";
 import {
   type BackgroundTaskRecord,
   backgroundTaskRecordFromTask,
-  backgroundTasksByConversationInTx,
   durableTaskIdOf,
   getConversationTask,
   handoffConversationTask,
@@ -26,20 +19,9 @@ import {
   TaskLogUnavailableError,
   type TaskStream,
 } from "@eevee/agent";
-import {
-  type AgentRef,
-  type BackgroundTaskId,
-  type ListProjectTasksQuery,
-  type ListTasksQuery,
-  type ProjectTaskItem,
-  type TaskCancelReason,
-  WorkerId,
-} from "@eevee/protocol";
+import type { AgentRef, BackgroundTaskId, ListTasksQuery, TaskCancelReason } from "@eevee/protocol";
 import { resolveAgentId } from "./agents.ts";
-import { TicketIndexDoc, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { requireTicketInTx } from "./ticket-store.ts";
-import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 
 type ResolvedTask = {
   readonly label: string;
@@ -109,47 +91,6 @@ export async function listTasks(
     options?.status === "active",
   );
   return filterAndLimitTasks(tasks, options);
-}
-
-export async function listProjectTasks(
-  reader: TaskCommitReader,
-  options: ListProjectTasksQuery | undefined,
-  context: Context,
-): Promise<readonly ProjectTaskItem[]> {
-  const ticketId = options?.ticketId;
-  return reader.commit(async (tx) => {
-    const { openIds, closedIds } = await tx.doc(TicketIndexDoc);
-    const indexed = new Set([...openIds, ...closedIds]);
-    if (ticketId && !indexed.has(ticketId)) return [];
-    const scope = ticketId ? await requireTicketInTx(tx, ticketId) : undefined;
-    const members = scope && new Set(scope.workers.map(({ id }) => workerConversationId(id)));
-    const byConversation = await backgroundTasksByConversationInTx(
-      tx,
-      options?.status === "active",
-    );
-    const tasks: ProjectTaskItem[] = [];
-    for (const [id, records] of byConversation) {
-      if (members && !members.has(id)) continue;
-      if (id === ROOT_CONVERSATION_ID) {
-        if (!scope) tasks.push(...records);
-        continue;
-      }
-      const owner = (await tx.doc(WorkerRunDoc, id)).ticketId;
-      if (ticketId && owner !== ticketId)
-        throw new ProjectError(
-          "ticket_not_found",
-          `Unknown Worker ${WorkerId.from(id)} on Ticket ${ticketId}.`,
-        );
-      if (!owner || !indexed.has(owner)) continue;
-      const ticket = scope ?? (await requireTicketInTx(tx, owner));
-      const worker = requireWorker(ticket, WorkerId.from(id));
-      for (const record of records) tasks.push({ ...record, ticketId: owner, workerId: worker.id });
-    }
-    tasks.sort(
-      (a, b) => a.startedAt - b.startedAt || durableTaskIdOf(a.id) - durableTaskIdOf(b.id),
-    );
-    return filterAndLimitTasks(tasks, options);
-  }, context);
 }
 
 export async function readTaskOutput(

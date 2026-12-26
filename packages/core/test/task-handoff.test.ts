@@ -64,7 +64,6 @@ test("short synchronous bash stays attached and never enters async listings or c
   assert.ok(bashResult && messageText(bashResult).includes("SYNC-ONLY-42"));
   assert.doesNotMatch(messageText(bashResult), /Submitted background task/);
   assert.deepEqual(await p.backgroundTasks.list(owner), []);
-  assert.deepEqual(await p.backgroundTasks.listProject(), []);
   const ticket = await p.tickets.get(a.id);
   assert.equal(ticket.activeTasks, 0);
   assert.equal(ticket.failedTasks, 0);
@@ -135,7 +134,6 @@ test("attached long command is invisible until handoff then visible with same id
   }, BACKGROUND_CONTEXT);
 
   assert.deepEqual(await p.backgroundTasks.list(owner, { status: "active" }), []);
-  assert.deepEqual(await p.backgroundTasks.listProject({ status: "active" }), []);
   assert.equal((await p.tickets.get(a.id)).activeTasks, 0);
   assert.equal(await runningTasksNote(p.harness, convId, BACKGROUND_CONTEXT), undefined);
   const pendingBefore = await p.harness.commit(
@@ -157,10 +155,6 @@ test("attached long command is invisible until handoff then visible with same id
       (await p.tickets.get(a.id)).activeTasks === 1
     );
   }, "handed-off task visible in async listings and counts");
-  const projectActive = await p.backgroundTasks.listProject({ status: "active" });
-  assert.equal(projectActive.length, 1);
-  assert.equal(projectActive[0]?.id, taskId);
-  assert.equal(projectActive[0]?.workerId, a.workerId);
   assert.ok((await runningTasksNote(p.harness, convId, BACKGROUND_CONTEXT))?.includes(taskId));
   const pendingAfter = await p.harness.commit(
     (tx) => pendingTasksInTx(tx, convId),

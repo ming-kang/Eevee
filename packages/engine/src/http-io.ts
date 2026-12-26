@@ -15,7 +15,6 @@ import {
   formatValidationErrors,
   type ListDirectoriesQuery,
   ListDirectoriesQuerySchema,
-  ListProjectTasksQuerySchema,
   ListTasksQuerySchema,
   ModelsQuerySchema,
   type ProjectFilesQuery,
@@ -229,20 +228,8 @@ export function parseEntriesQuery(url: URL): EntriesQuery {
   });
 }
 
-const TASK_LIST_FIELDS = { status: queryString, limit: queryInt };
-
 export function parseListTasksQuery(url: URL) {
-  return parseQueryWithSchema(url, ListTasksQuerySchema, TASK_LIST_FIELDS);
-}
-
-export function parseListProjectTasksQuery(url: URL) {
-  if (url.searchParams.getAll("ticketId").length > 1) {
-    throw new EngineError("invalid_request", "Duplicate ticketId");
-  }
-  return parseQueryWithSchema(url, ListProjectTasksQuerySchema, {
-    ...TASK_LIST_FIELDS,
-    ticketId: queryString,
-  });
+  return parseQueryWithSchema(url, ListTasksQuerySchema, { status: queryString, limit: queryInt });
 }
 
 export function parseSearchTicketsQuery(url: URL): SearchTicketsQuery {
