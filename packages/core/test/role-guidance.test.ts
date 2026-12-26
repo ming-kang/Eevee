@@ -28,6 +28,8 @@ async function renderSections(
 
 const ROUTER_TOPICS: Record<string, RegExp> = {
   "user priority and authorization": /latest message and current authorization/,
+  "annotation feedback is the request":
+    /In <annotations>, the user's feedback is the request; a quote alone changes nothing/,
   "silence is not consent": /silence is not consent/,
   "user-closed work stays closed": /user closed unless the user asks/,
   "silent routine coordination": /end_turn/,
@@ -68,6 +70,7 @@ const WORKER_TOPICS: Record<string, RegExp> = {
   "unverified work named": /not yet verified/,
   "standalone reply for Reports": /standalone.*## Reports/,
   "write boundaries": /respect your write boundaries/,
+  "unrelated work preserved": /preserve unrelated work/,
   "out-of-scope issues reported": /outside your assignment instead of fixing them/,
 };
 
