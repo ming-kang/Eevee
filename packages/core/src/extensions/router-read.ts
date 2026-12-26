@@ -8,20 +8,19 @@ import {
 import { createReadTool, type ReadToolInput } from "@earendil-works/pi-durable/tools";
 import { DEFAULT_MAX_BYTES, truncateHead, utf8HeadClip } from "@eevee/agent";
 import { guidePath, parseEeveeRef, WorkerId } from "@eevee/protocol";
-import { ProjectError } from "../errors.ts";
 import { guideText } from "../guides.ts";
 import { routerMessage } from "../history/read.ts";
 import type { RouterHistoryAccess } from "../history/records.ts";
-import { workerReplyLink } from "../router-tickets.ts";
+import { routerTicketViewInTx, workerReplyLink, workerSummaryInTx } from "../router-tickets.ts";
 import { workerResultInTx } from "../ticket-results.ts";
-import { requireTicketInTx, workerInTx } from "../ticket-store.ts";
+import { requireTicketInTx, requireWorkerInTx, workerInTx } from "../ticket-store.ts";
 import { workerConversationId } from "../ticket-workers.ts";
 import { toolErrorResult } from "./tool-result.ts";
 
 export function wrapUniversalRead(genui: () => boolean, getIndex?: RouterHistoryAccess) {
   return wrapTool(createReadTool(), (files) => ({
     ...files,
-    description: `${files.description} Read Eevee resources (eevee:m-42, eevee:w-3, eevee:w-3/m-42, eevee:t-1) using the URI as the path.`,
+    description: `${files.description} Also reads Eevee links by path: eevee:t-1 (Ticket), eevee:w-3 (Worker), eevee:w-3/m-42 or eevee:m-42 (message); offset/limit page lines. Router Ticket reads include live Worker and background task state; Router Worker reads include activity, tasks, failure, latest-reply link, and full reply, even when closed. Workers may read only their own Ticket and same-Ticket Workers; cross-Ticket resources and root messages (eevee:m-N) are denied.`,
     async execute(args, api, context) {
       try {
         return await executeUniversalRead(args, api, context, files, genui, getIndex);
@@ -77,17 +76,30 @@ async function executeUniversalRead(
         throw new Error(
           `Ticket ${ticket.id} belongs to another Ticket's context; you can only read your own Ticket ${caller?.ticket.id}.`,
         );
-      return resourceLines(ticket.content, args);
+      return resourceLines(
+        isRouter ? await routerTicketViewInTx(tx, ticket) : ticket.content,
+        args,
+      );
     }
 
     if (ref.kind === "worker") {
-      const owner = await workerInTx(tx, ref.workerId);
-      if (!owner) throw new ProjectError("ticket_not_found", `Unknown Worker ${ref.workerId}.`);
+      const owner = await requireWorkerInTx(tx, ref.workerId);
       if (caller && caller.ticket.id !== owner.ticket.id)
         throw new Error(
           `Worker ${owner.worker.id} belongs to another Ticket (${owner.ticket.id}); cross-Ticket Worker reads are not allowed.`,
         );
       const { text } = await workerResultInTx(tx, owner.worker);
+      if (isRouter) {
+        const { text: summary } = await workerSummaryInTx(tx, owner.worker);
+        return resourceLines(
+          [
+            summary,
+            `Link: ${workerReplyLink(owner.worker) ?? "none"}`,
+            text !== undefined ? `Latest reply:\n${text}` : "Latest reply: (none)",
+          ].join("\n"),
+          args,
+        );
+      }
       const link = workerReplyLink(owner.worker);
       const summary = [
         `Worker ${owner.worker.id} on ${owner.ticket.id} · ${owner.worker.title} (${owner.worker.closedAt !== undefined ? "closed" : "open"})`,
@@ -102,8 +114,7 @@ async function executeUniversalRead(
     }
 
     const targetWorkerId = ref.workerId as WorkerId;
-    const owner = await workerInTx(tx, targetWorkerId);
-    if (!owner) throw new ProjectError("ticket_not_found", `Unknown Worker ${targetWorkerId}.`);
+    const owner = await requireWorkerInTx(tx, targetWorkerId);
     if (caller && caller.ticket.id !== owner.ticket.id)
       throw new Error(
         `Worker ${targetWorkerId} belongs to another Ticket (${owner.ticket.id}); cross-Ticket Worker message reads are not allowed.`,

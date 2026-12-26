@@ -116,6 +116,8 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
       },
       { name: "worker", args: { action: "stop", workerId: "w-1" } },
       { name: "ticket", args: { action: "accept", ticketId: createdTicketId } },
+      { name: "ticket", args: { action: "read", ticketId: createdTicketId } },
+      { name: "worker", args: { action: "read", workerId: "w-1" } },
       { name: "report", args: { action: "save", reply: "w-1:1" } },
       {
         name: "worker",
@@ -128,9 +130,11 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
         },
       },
     ]);
-    assert.equal(invalid.length, 9);
+    assert.equal(invalid.length, 11);
     assert.ok(invalid.every((result) => result.isError));
     pick(invalid, "ticket", true, "open rejects content together with ticketId");
+    pick(invalid, "ticket", true, 'expected one of ["open","edit","close","list"]');
+    pick(invalid, "worker", true, 'expected one of ["start","send","close","trace"]');
     pick(invalid, "ticket", true, /edit requires ticketId/);
     pick(invalid, "ticket", true, "non-empty oldText");
     pick(invalid, "worker", true, "send requires only workerId and message.");
@@ -139,8 +143,8 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
 
     const lookup = await invoke([
       { name: "ticket", args: { action: "list" } },
-      { name: "ticket", args: { action: "read", ticketId: TicketId.from(999) } },
-      { name: "ticket", args: { action: "read", ticketId: createdTicketId } },
+      { name: "read", args: { path: "eevee:t-999" } },
+      { name: "read", args: { path: `eevee:${createdTicketId}` } },
       {
         name: "worker",
         args: {
@@ -154,8 +158,9 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
     ]);
     const list = pick(lookup, "ticket", false, `t-1 [open]`);
     assert.ok(list.text.includes("Audit") && !list.text.includes("Private ticket body"));
-    pick(lookup, "ticket", true, `Recent tickets: ${createdTicketId}`);
-    pick(lookup, "ticket", false, "Private ticket body");
+    pick(lookup, "read", true, /t-999/);
+    const ticketView = pick(lookup, "read", false, "Private ticket body");
+    assert.match(ticketView.text, /Open Workers: \d+/);
     const start = pick(lookup, "worker", false, "Started Worker");
     const workerId = WorkerId.parse(/Started Worker (w-\d+)/.exec(start.text)?.[1]);
     assert.ok(workerId, start.text);
@@ -173,11 +178,12 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
     assert.equal((await project.tickets.result(createdTicketId, workerId)).text, "worker-complete");
 
     const workerRead = pick(
-      await invoke([{ name: "worker", args: { action: "read", workerId } }]),
-      "worker",
+      await invoke([{ name: "read", args: { path: `eevee:${workerId}` } }]),
+      "read",
       false,
       "Latest reply:",
     );
+    assert.match(workerRead.text, new RegExp(`Worker ${workerId} \\[idle\\]`));
     assert.match(workerRead.text, new RegExp(`eevee:${workerId}/m-${pending?.reply?.entryId}`));
     assert.match(workerRead.text, /worker-complete/);
 

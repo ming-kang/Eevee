@@ -110,7 +110,7 @@ test("worker.close is irreversible, preserves reply and history, and rejects lat
       if (last?.role === "user" && text === "Inspect worker") {
         return reply(
           [
-            fauxToolCall("worker", { action: "read", workerId: targetWorker }),
+            fauxToolCall("read", { path: `eevee:${targetWorker}` }),
             fauxToolCall("read", {
               path: `eevee:${targetWorker}/m-${replyEntryForUri}`,
             }),
@@ -156,23 +156,19 @@ test("worker.close is irreversible, preserves reply and history, and rejects lat
   ).items
     .flatMap((entry) => entry.model ?? [])
     .filter((m) => m.role === "toolResult");
-  const toolTexts = rootResults
-    .filter((m) => m.role === "toolResult" && m.toolName === "worker")
-    .map((m) => messageText(m));
   const readTexts = rootResults
     .filter((m) => m.role === "toolResult" && m.toolName === "read")
     .map((m) => messageText(m));
-  assert.equal(toolTexts.length, 1);
-  assert.equal(readTexts.length, 1);
-  assert.ok(readTexts.some((text) => text.includes("Original durable findings.")));
+  assert.equal(readTexts.length, 2);
+  assert.ok(readTexts.every((text) => text.includes("Original durable findings.")));
   assert.ok(
-    toolTexts.some(
+    readTexts.some(
       (text) =>
         text.includes("Original durable findings.") &&
         text.includes(`eevee:${workerId}/m-${replyEntryId}`) &&
         text.includes("[closed]"),
     ),
-    toolTexts.join("\n"),
+    readTexts.join("\n"),
   );
 
   const entries = await p.agents.entries(

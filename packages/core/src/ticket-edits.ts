@@ -28,8 +28,8 @@ export function editTicketInTx(ticket: StoredTicket, input: TicketTextEditReques
     throw new ProjectError(
       "invalid_request",
       count === 0
-        ? `oldText was not found in Ticket ${ticket.id}. Re-read the Ticket with ticket read and retry with exact current text.`
-        : `oldText occurs ${count} times in Ticket ${ticket.id}; it must match exactly once. Re-read the Ticket with ticket read and retry with more context.`,
+        ? `oldText was not found in Ticket ${ticket.id}. Read eevee:${ticket.id} and retry with exact current text.`
+        : `oldText occurs ${count} times in Ticket ${ticket.id}; it must match exactly once. Read eevee:${ticket.id} and retry with more context.`,
     );
   const at = ticket.content.indexOf(input.oldText);
   const content =

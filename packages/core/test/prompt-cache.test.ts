@@ -13,6 +13,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { defineExtension } from "@earendil-works/pi-durable";
 import type { McpToolSource } from "../src/mcp-source.ts";
+import { DEFAULT_ROUTER_INSTRUCTIONS, DEFAULT_WORKER_INSTRUCTIONS } from "../src/roles.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   conversationEntries,
@@ -154,12 +155,10 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.equal(routerBaseline.sections?.references?.includes("?workspace="), false);
     const routerAgent = await project.root.agent(BACKGROUND_CONTEXT);
     const routerTool = (name: string) => routerAgent.tools.find((tool) => tool.name === name);
-    assert.ok(routerTool("ticket")?.description.includes("Manage Ticket Markdown documents"));
-    assert.ok(routerTool("worker")?.description.includes("Manage Workers on a Ticket"));
     assert.match(routerBaseline.sections?.["model-profiles"] ?? "", /`profile`.*`worker start`/);
     assert.equal(routerTool("history"), undefined);
     assert.ok(routerTool("ask_user")?.description.includes("final decisions"));
-    for (const name of ["read", "write", "edit", "bash", "tasks"]) {
+    for (const name of ["ticket", "worker", "read", "write", "edit", "bash", "tasks"]) {
       assert.ok(routerTool(name)?.description.length, `Router offers ${name}`);
     }
     for (const name of ["powershell", "codemode", "ls", "find", "grep"]) {
@@ -286,15 +285,17 @@ test("custom routerInstructions and workerInstructions append to core role guida
     await waitFor(async () => (await systemEntries(workerConv)).length >= 1, "worker system entry");
 
     const routerSys = (await systemEntries(project.root))[0]?.model?.[0] as SystemMessage;
-    assert.ok(routerSys.sections?.["router-role"]?.includes("Custom Router directive."));
-    assert.ok(routerSys.sections?.["router-role"]?.includes("Silence is not consent."));
+    assert.equal(
+      routerSys.sections?.["router-role"],
+      `<router-role>\n${DEFAULT_ROUTER_INSTRUCTIONS}\n\nAdditional instructions:\nCustom Router directive.\n</router-role>`,
+    );
     assert.ok(routerSys.sections?.references?.includes("?workspace="));
     assert.equal(routerSys.sections?.instructions, undefined);
 
     const workerSys = (await systemEntries(workerConv))[0]?.model?.[0] as SystemMessage;
-    assert.ok(workerSys.sections?.["worker-role"]?.includes("Custom Worker directive."));
-    assert.ok(
-      workerSys.sections?.["worker-role"]?.includes("Report issues outside your assignment"),
+    assert.equal(
+      workerSys.sections?.["worker-role"],
+      `<worker-role>\n${DEFAULT_WORKER_INSTRUCTIONS}\n\nAdditional instructions:\nCustom Worker directive.\n</worker-role>`,
     );
     assert.doesNotMatch(
       Object.values(workerSys.sections ?? {}).join("\n"),

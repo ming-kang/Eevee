@@ -171,9 +171,11 @@ test("ticket tool implements Markdown open, edit, close, list and atomic idle cl
     [true, true],
   );
 
-  const readView = await invoke([{ name: "ticket", args: { action: "read", ticketId } }]);
+  const readView = await invoke([{ name: "read", args: { path: `eevee:${ticketId}` } }]);
+  assert.equal(readView[0]?.isError, false);
   assert.match(readView[0]?.text ?? "", /# Plan/);
   assert.match(readView[0]?.text ?? "", /- \[x\] first/);
+  assert.match(readView[0]?.text ?? "", /Open Workers: 0/);
 
   for (let i = 0; i < 25; i++) {
     const extra = await routerCreateTicket(project, { content: `# Extra ${i}\n` });

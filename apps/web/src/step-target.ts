@@ -1,4 +1,3 @@
-import { guidePath } from "@eevee/protocol";
 import { type EeveeRef, parseEeveeRef } from "./eevee-links.ts";
 import type { ToolStep } from "./transcript.ts";
 
@@ -27,8 +26,8 @@ export function stepTarget(
   };
   if (name === "read" || name === "edit" || name === "write") {
     const path = text("path");
-    const file =
-      path && guidePath(path) === undefined ? workspaceFile(path, workspaces) : undefined;
+    if (name === "read" && path?.startsWith("eevee:")) return parseEeveeRef(path);
+    const file = path ? workspaceFile(path, workspaces) : undefined;
     if (!file?.path || file.path.startsWith("../")) return undefined;
     const start = name === "read" && typeof args?.offset === "number" ? args.offset : undefined;
     const count = typeof args?.limit === "number" ? args.limit : undefined;

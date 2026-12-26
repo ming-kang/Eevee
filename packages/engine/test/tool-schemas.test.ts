@@ -115,8 +115,15 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
     const description = (name: string) =>
       routerTools.find((tool) => tool.name === name)?.description ?? "";
     assert.match(description("ticket"), /oldText/);
-    assert.match(description("ticket"), /## Reports/);
+    assert.match(description("ticket"), /eevee:t-N/);
+    assert.match(description("ticket"), /idle Workers/);
+    assert.match(description("worker"), /eevee:w-N/);
+    assert.match(description("worker"), /background_tasks_active/);
+    assert.match(description("worker"), /history search/);
     assert.match(description("history"), /read the original before relying/);
+    for (const name of ["ticket", "worker"]) {
+      assert.doesNotMatch(description(name), /same commit|closedAt|precheck|durable cleanup/);
+    }
     assert.deepEqual(
       new Set(workerTools.map((tool) => tool.name)),
       new Set(["history", "ask_router"]),
@@ -129,8 +136,8 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
         return properties.action?.enum;
       });
     assert.deepEqual(routerActions, [
-      ["open", "edit", "close", "list", "read"],
-      ["start", "send", "close", "read", "trace"],
+      ["open", "edit", "close", "list"],
+      ["start", "send", "close", "trace"],
     ]);
     const allTools: ToolRegistration[] = [
       ...routerTools,

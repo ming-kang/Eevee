@@ -337,7 +337,7 @@ test("the Router can open a Ticket and start, steer, read and close its Workers 
             { stopReason: "toolUse" },
           );
         if (text === "Close the copy check.")
-          return reply([call("ticket", { action: "read", ticketId })], { stopReason: "toolUse" });
+          return reply([call("read", { path: `eevee:${ticketId}` })], { stopReason: "toolUse" });
         if (text === "Close layout too.")
           return reply([call("worker", { action: "close", workerId: layoutId })], {
             stopReason: "toolUse",
@@ -345,13 +345,13 @@ test("the Router can open a Ticket and start, steer, read and close its Workers 
         if (text === "Close the Ticket now.")
           return reply([call("ticket", { action: "close", ticketId })], { stopReason: "toolUse" });
         if (text === "Inspect layout after close.")
-          return reply([call("worker", { action: "read", workerId: layoutId })], {
+          return reply([call("read", { path: `eevee:${layoutId}` })], {
             stopReason: "toolUse",
           });
       }
       if (
         last?.role === "toolResult" &&
-        last.toolName === "ticket" &&
+        last.toolName === "read" &&
         text.startsWith(`${ticketId} [`)
       ) {
         listing = text;
@@ -363,7 +363,7 @@ test("the Router can open a Ticket and start, steer, read and close its Workers 
       }
       if (
         last?.role === "toolResult" &&
-        last.toolName === "worker" &&
+        last.toolName === "read" &&
         text.includes("Latest reply:")
       ) {
         readTexts.push(text);

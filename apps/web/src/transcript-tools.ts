@@ -3,6 +3,7 @@ import {
   cleanOutputText,
   guidePath,
   type NestedToolSlot,
+  parseEeveeRef,
 } from "@eevee/protocol";
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import type { ToolStep } from "./transcript.ts";
@@ -100,7 +101,6 @@ const manageActions = {
   ticket: {
     list: { doing: "Listing tickets", done: "Listed tickets" },
     open: { doing: "Opening ticket", done: "Opened ticket" },
-    read: { doing: "Reading ticket", done: "Read ticket" },
     edit: { doing: "Editing ticket", done: "Edited ticket" },
     close: { doing: "Closing ticket", done: "Closed ticket" },
   },
@@ -108,7 +108,6 @@ const manageActions = {
     start: { doing: "Starting Worker", done: "Started Worker" },
     send: { doing: "Sending to Worker", done: "Sent to Worker" },
     close: { doing: "Closing Worker", done: "Closed Worker" },
-    read: { doing: "Reading Worker", done: "Read Worker" },
     trace: { doing: "Tracing Worker", done: "Traced Worker" },
   },
   history: {
@@ -262,8 +261,18 @@ function toolOperandVerb(
   const args = step.args ?? {};
   const text = (key: string) => (typeof args[key] === "string" ? args[key] : undefined);
   const path = text("path");
-  if (name === "read" && path && guidePath(path) !== undefined)
-    return translate(locale, inProgress ? "Reading the GenUI guide" : "Read the GenUI guide");
+  if (name === "read" && path?.startsWith("eevee:")) {
+    if (guidePath(path) !== undefined)
+      return translate(locale, inProgress ? "Reading the GenUI guide" : "Read the GenUI guide");
+    switch (parseEeveeRef(path)?.kind) {
+      case "ticket":
+        return translate(locale, inProgress ? "Reading ticket" : "Read ticket");
+      case "worker":
+        return translate(locale, inProgress ? "Reading Worker" : "Read Worker");
+      case "message":
+        return translate(locale, inProgress ? "Reading history" : "Read history");
+    }
+  }
   const base = path?.split(/[\\/]/).pop();
   if (base && (name === "read" || name === "edit" || name === "write")) {
     const { doing, done } = fileActions[name];

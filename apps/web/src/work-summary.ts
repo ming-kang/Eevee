@@ -1,4 +1,4 @@
-import { guidePath } from "@eevee/protocol";
+import { guidePath, parseEeveeRef } from "@eevee/protocol";
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import { isThoughtStep, isToolStep, type ToolStep, type WorkedStep } from "./transcript.ts";
 import {
@@ -27,7 +27,17 @@ function stepActivity({ key, name, args }: ToolStep): Activity {
   const ticketId = text(args, "ticketId");
   switch (name) {
     case "read":
-      if (path && guidePath(path) !== undefined) return { label: "Read the GenUI guide" };
+      if (path?.startsWith("eevee:")) {
+        if (guidePath(path) !== undefined) return { label: "Read the GenUI guide" };
+        switch (parseEeveeRef(path)?.kind) {
+          case "ticket":
+            return { label: "Checked tickets" };
+          case "worker":
+            return { label: "Checked Workers" };
+          case "message":
+            return { label: "Read history" };
+        }
+      }
       return counted("Read 1 file", "Read {count} files", path);
     case "edit":
     case "write":
@@ -176,7 +186,7 @@ export function stepHeading(
   if (step.name === "read" && path && guidePath(path) !== undefined)
     return { label, detail: "", mono: false };
   if (path && (step.name === "read" || step.name === "edit" || step.name === "write")) {
-    const folder = path.replace(/[\\/]*[^\\/]*$/, "");
+    const folder = path.startsWith("eevee:") ? path : path.replace(/[\\/]*[^\\/]*$/, "");
     const offset = step.args?.offset;
     const limit = step.args?.limit;
     const start = typeof offset === "number" ? offset : 1;

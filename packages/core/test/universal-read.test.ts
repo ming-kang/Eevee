@@ -222,6 +222,19 @@ test("universal read enforces message, Worker message, Ticket and file permissio
   const peerWorkerSummary = (await runRead([{ path: `eevee:${a1.workerId}` }], peerScope))[0];
   assert.equal(peerWorkerSummary?.error, false);
   assert.match(peerWorkerSummary?.text ?? "", /A1 newer reply\./);
+  assert.doesNotMatch(peerWorkerSummary?.text ?? "", /\nLink: /);
+
+  const [routerWorker, pagedRouterWorker] = await runRead([
+    { path: `eevee:${a1.workerId}` },
+    { path: `eevee:${a1.workerId}`, offset: 1, limit: 2 },
+  ]);
+  assert.equal(routerWorker?.error, false);
+  assert.match(routerWorker?.text ?? "", new RegExp(`Worker ${a1.workerId} \\[idle\\]`));
+  assert.match(routerWorker?.text ?? "", new RegExp(`Link: eevee:${a1.workerId}/m-${m2}`));
+  assert.match(routerWorker?.text ?? "", /Latest reply:\nA1 newer reply\./);
+  assert.equal(pagedRouterWorker?.error, false);
+  assert.ok(pagedRouterWorker?.text.startsWith(`Worker ${a1.workerId} [idle]`));
+  assert.doesNotMatch(pagedRouterWorker?.text ?? "", /Latest reply:\n/);
 
   const [routerRootMsg, workerRootMsg] = [
     (await runRead([{ path: `eevee:m-${rootEntry.id}` }]))[0],
@@ -238,10 +251,15 @@ test("universal read enforces message, Worker message, Ticket and file permissio
   const crossTicket = (await runRead([{ path: `eevee:${a1.id}` }], bScope))[0];
   assert.equal(ownTicket?.error, false);
   assert.match(ownTicket?.text ?? "", /## Reports/);
+  assert.doesNotMatch(ownTicket?.text ?? "", /Open Workers: \d+/);
+  assert.equal(routerTicket?.error, false);
+  assert.match(routerTicket?.text ?? "", /## Reports/);
+  assert.match(routerTicket?.text ?? "", /Open Workers: 2/);
+  assert.match(routerTicket?.text ?? "", /Background tasks: \d+ running, \d+ failed/);
+  assert.match(routerTicket?.text ?? "", new RegExp(`Worker ${a1.workerId} \\[idle\\]`));
   assert.equal(pagedTicket?.error, false);
   assert.ok(pagedTicket?.text.startsWith("line alpha 1\nline alpha 2\n"));
   assert.doesNotMatch(pagedTicket?.text ?? "", /line alpha 3/);
-  assert.equal(routerTicket?.error, false);
   assert.equal(crossTicket?.error, true);
 
   const fileRead = (await runRead([{ path: "notes.txt", limit: 2 }], aScope))[0];

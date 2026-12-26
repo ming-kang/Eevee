@@ -8,33 +8,32 @@ import {
   type TicketTextEditRequest,
   validateWithSchema,
 } from "@eevee/protocol";
-import { routerTicketViewInTx, ticketLabel } from "../router-tickets.ts";
-import { listStoredTickets, requireTicketInTx } from "../ticket-store.ts";
+import { ticketLabel } from "../router-tickets.ts";
+import { listStoredTickets } from "../ticket-store.ts";
 import type { RouterTicketDeps } from "./router.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
 const ticketId = {
   ...TicketId.schema,
-  description: "Ticket ID, e.g. t-1.",
+  description: "Ticket ID (e.g. t-1). Used by open to reopen, edit, and close.",
 };
 const content = {
   ...str({
     minLength: 1,
     description:
-      "open: non-empty Markdown content for a new Ticket. Plain Markdown of your choosing — ## Todos (- [ ]) and ## Reports (annotated eevee:w-N/m-M links) are optional conventions, not required headings.",
+      "open (new): Markdown body. Free structure; ## Todos and ## Reports are optional conventions.",
   }),
 };
 const profile = opt(
   str({
     minLength: 1,
-    description: "open (new Ticket): default Worker model profile.",
+    description: "open (new): default model profile ID for Workers on this Ticket.",
   }),
 );
 
 const parameters = obj({
-  action: StringEnum(["open", "edit", "close", "list", "read"] as const, {
-    description:
-      "open takes content (new) or ticketId (reopen); edit takes ticketId, oldText, newText; close/read take ticketId; list takes optional query.",
+  action: StringEnum(["open", "edit", "close", "list"] as const, {
+    description: "open: create or reopen. edit: replace text. close: close. list: list Tickets.",
   }),
   ticketId: opt(ticketId),
   content: opt(content),
@@ -42,11 +41,11 @@ const parameters = obj({
   oldText: opt(
     str({
       minLength: 1,
-      description: "edit: exact substring of Ticket Markdown that occurs exactly once.",
+      description: "edit: exact substring of current Ticket Markdown; must occur once.",
     }),
   ),
-  newText: opt(str({ description: "edit: replacement Markdown for oldText." })),
-  query: opt(str({ description: "list: optional case-insensitive filter on title and content." })),
+  newText: opt(str({ description: "edit: replacement Markdown." })),
+  query: opt(str({ description: "list: case-insensitive filter on Ticket text or ID." })),
 });
 
 const inputSchema = union([
@@ -55,7 +54,6 @@ const inputSchema = union([
   obj({ action: lit("edit"), ticketId, oldText: str({ minLength: 1 }), newText: str() }),
   obj({ action: lit("close"), ticketId }),
   obj({ action: lit("list"), query: opt(str()) }),
-  obj({ action: lit("read"), ticketId }),
 ]);
 
 type TicketArgs = Static<typeof parameters>;
@@ -76,8 +74,8 @@ function describeTicketParameterError(args: TicketArgs): string {
       return "edit requires ticketId, non-empty oldText, and newText (strings) without other fields.";
     case "close":
       return "close takes only ticketId.";
-    case "read":
-      return "read takes only ticketId.";
+    default:
+      return "Use open, edit, close, or list with the fields for that action.";
   }
 }
 
@@ -91,7 +89,7 @@ export function createRouterTicketTool(
   return defineTool({
     name: "ticket",
     description:
-      "Manage Ticket Markdown documents. open creates a new Ticket from plain Markdown content (or reopens a closed Ticket by ticketId); no fixed headings are required. edit replaces oldText (unique match) in an open Ticket's Markdown, e.g. toggling - [ ] to - [x] under ## Todos or adding a bullet [label](eevee:w-2/m-5): one-line note under ## Reports to share a reply with future Workers. close closes a Ticket once all its Workers are closed. list shows open Tickets and recent closed ones. read returns the Markdown content and Worker states.",
+      'Manage a Ticket, the Markdown document shared with its Workers. open creates a Ticket from content or reopens a closed Ticket by ticketId (closed Workers stay closed). edit replaces oldText (unique match) in an open Ticket; editing does not notify Workers, so tell affected Workers with worker send when a change matters to their work. close closes the Ticket and its idle Workers together; it is refused while any Worker is running or queued, has undelivered messages or active background tasks, or is still cleaning up — handle those first rather than closing idle Workers one by one. list shows open Tickets and up to 20 recent closed ones. Read a Ticket\'s content and live Worker state with read({ path: "eevee:t-N" }).',
     parameters,
     structuredOutputSchema: union([
       obj({ ticketId, summary: str() }),
@@ -134,13 +132,6 @@ export function createRouterTicketTool(
               : await deps.open(input.ticketId, "router", context);
           const summary = ticketSummary(ticket);
           return toolResult(`Opened ${summary.summary}. Start work with worker start.`, summary);
-        }
-        if (input.action === "read") {
-          return await api.commit(async (tx) => {
-            const ticket = await requireTicketInTx(tx, input.ticketId);
-            const view = await routerTicketViewInTx(tx, ticket);
-            return toolResult(view, { ticketId: ticket.id, summary: view });
-          }, context);
         }
         let ticket: Ticket;
         if (input.action === "edit") {
