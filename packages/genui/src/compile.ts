@@ -1,37 +1,41 @@
-import {
-  type CheckedItem,
-  checkItem,
-  isBuiltinName,
-  type Statement,
-  unknownName,
-} from "./check.ts";
+import { type CheckedItem, checkItem, failedView, type Statement } from "./check.ts";
 import { type Diagnostic, GenuiError, locate, toGenuiError } from "./errors.ts";
 import { LIMITS } from "./limits.ts";
+import { type Names, resolveNames } from "./names.ts";
 import { type AstNode, parseItem, skipGap } from "./parser.ts";
 
 export interface Program {
+  /** Nothing is wrong with the source. */
   ok: boolean;
-  diagnostics: Diagnostic[];
+  /** Why the program can't be run at all. */
+  fatal: Diagnostic | undefined;
+  /** More source may follow. */
+  open: boolean;
+  /** A bounded sample for people to read; `ok` and `fatal` cover every problem. */
+  diagnostics: readonly Diagnostic[];
   pending: string;
   source: string;
   statements: Statement[];
   view: AstNode[];
   states: string[];
   tickets: string[];
+  names: Pick<Names, "missing" | "declared" | "uses">;
 }
+
+const NO_NAMES = resolveNames([], { open: false, cut: false });
 
 export function compile(source: string, options: { partial?: boolean } = {}): Program {
   try {
     return compileSource(source, options.partial === true);
   } catch (error) {
-    return finish(source, [], [toGenuiError(error)], source);
+    return finish(source, { errors: [toGenuiError(error)], pending: source });
   }
 }
 
 function compileSource(source: string, partial: boolean): Program {
   if (source.length > LIMITS.sourceChars) {
     const message = `The block has ${source.length} characters; the limit is ${LIMITS.sourceChars}. Shorten the data or split the block.`;
-    return finish(source, [], [new GenuiError("budget", message, 0)], source);
+    return finish(source, { errors: [new GenuiError("budget", message, 0)], pending: source });
   }
   const items: CheckedItem[] = [];
   const errors: GenuiError[] = [];
@@ -47,12 +51,12 @@ function compileSource(source: string, partial: boolean): Program {
     const parsed = parseItem(source, position, partial);
     if (parsed.node) {
       const item = checkItem(source, parsed.node);
-      if (sawView && item.declared.length > 0) {
-        item.errors.push(
-          new GenuiError("unsupported", "Move declarations above the first JSX element.", position),
-        );
+      // What was salvaged from a broken element is a preview, not a program to keep.
+      if (parsed.kind === "error" && !partial) {
+        item.view = failedView(parsed.node);
+        item.free = [];
       }
-      sawView ||= parsed.node.type.startsWith("JSX") || item.view !== undefined;
+      sawView ||= item.view !== undefined;
       items.push(item);
       errors.push(...item.errors);
     }
@@ -64,69 +68,54 @@ function compileSource(source: string, partial: boolean): Program {
     position = skipGap(source, parsed.end);
   }
 
-  errors.push(...checkNames(items, partial || pending !== ""));
+  const names = resolveNames(items, { open: partial, cut: pending !== "" });
+  errors.push(...names.errors);
   if (!partial && errors.length === 0 && !sawView) {
     errors.push(
       new GenuiError(
         "syntax",
-        "The block has no JSX. End it with a component such as <Card>...</Card>.",
+        "The block has no JSX, so it shows nothing. Add a component such as <Text>...</Text>.",
         source.length,
       ),
     );
   }
-  return finish(source, items, errors, pending);
-}
-
-function checkNames(items: CheckedItem[], incomplete: boolean): GenuiError[] {
-  const errors: GenuiError[] = [];
-  const declared = new Set<string>();
-  const setters = new Map<string, string | undefined>();
-  for (const item of items) {
-    for (const { name, offset } of item.declared) {
-      if (declared.has(name))
-        errors.push(
-          new GenuiError("state", `${name} is declared twice. Rename one of them.`, offset),
-        );
-      declared.add(name);
-    }
-    for (const statement of item.statements) {
-      if (statement.kind === "state") setters.set(statement.name, statement.setter);
-    }
-  }
-  const reported = new Set<string>();
-  for (const { name, offset, write } of items.flatMap((item) => item.free)) {
-    if (reported.has(name)) continue;
-    const known = declared.has(name) || isBuiltinName(name);
-    if (known && write) {
-      const setter = setters.get(name);
-      const fix = setter ? `Call ${setter}(next) instead.` : "Use useState for values that change.";
-      errors.push(new GenuiError("state", `${name} cannot be reassigned. ${fix}`, offset));
-    } else if (!known && !incomplete)
-      errors.push(new GenuiError("eval", unknownName(name), offset));
-    else continue;
-    reported.add(name);
-  }
-  return errors;
+  return finish(source, { items, errors, pending, names, open: partial });
 }
 
 function finish(
   source: string,
-  items: CheckedItem[],
-  errors: GenuiError[],
-  pending: string,
+  {
+    items = [],
+    errors,
+    pending,
+    names = NO_NAMES,
+    open = false,
+  }: {
+    items?: CheckedItem[];
+    errors: GenuiError[];
+    pending: string;
+    names?: Names;
+    open?: boolean;
+  },
 ): Program {
-  const statements = items.flatMap((item) => item.statements);
-  const diagnostics = errors
-    .slice(0, LIMITS.diagnostics)
-    .map(({ phase, message, offset }) => locate(source, { phase, message, offset }));
+  const statements = items
+    .filter(({ declared }) => !declared.some(({ name }) => names.missing.has(name)))
+    .flatMap((item) => item.statements);
+  const describe = ({ phase, message, offset }: GenuiError) =>
+    locate(source, { phase, message, offset });
+  const budget = errors.find(({ phase }) => phase === "budget");
+  const fatal = budget && describe(budget);
   return {
-    ok: diagnostics.length === 0,
-    diagnostics,
+    ok: errors.length === 0,
+    fatal,
+    open,
+    diagnostics: fatal ? [fatal] : errors.slice(0, LIMITS.diagnostics).map(describe),
     pending,
     source,
     statements,
     view: items.flatMap((item) => item.view ?? []),
     states: statements.flatMap((statement) => (statement.kind === "state" ? statement.name : [])),
     tickets: [...new Set(items.flatMap((item) => item.tickets))],
+    names,
   };
 }

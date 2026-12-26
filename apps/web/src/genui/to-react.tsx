@@ -25,9 +25,9 @@ const READ_BY_PARENT = new Set([
 ]);
 const registry: Readonly<Record<string, ComponentType<never>>> = REGISTRY;
 
-function Gap({ quiet }: { quiet: boolean }) {
+function Gap() {
   const { t } = useI18n();
-  return quiet ? null : <span className="genui-gap">{t("Can’t be shown")}</span>;
+  return <span className="genui-gap">{t("Can’t be shown")}</span>;
 }
 
 class Guard extends Component<
@@ -46,7 +46,9 @@ class Guard extends Component<
       this.setState({ failed: false });
   }
   override render() {
-    return this.state.failed ? <Gap quiet={this.props.options.streaming} /> : this.props.children;
+    if (!this.state.failed) return this.props.children;
+    // While a reply streams, a component may be missing children that are still to come.
+    return this.props.options.streaming ? null : <Gap />;
   }
 }
 
@@ -65,15 +67,13 @@ export function toReact(node: ViewNode, options: BuildOptions): ReactNode {
   const children = node.children.map((child) => toReact(child, options));
   if (tag === "#fragment") return createElement(Fragment, { key }, children);
   const View = Object.hasOwn(registry, tag) ? registry[tag] : undefined;
-  if (tag === UNKNOWN_TAG || tag === FAILED_TAG || !View)
-    return <Gap key={key} quiet={options.streaming} />;
+  if (tag === UNKNOWN_TAG || tag === FAILED_TAG || !View) return <Gap key={key} />;
   const props: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(node.props))
     props[name] =
       typeof value === "function"
         ? (...args: unknown[]) => options.run(tag, key, () => (value as Handler)(...args))
         : propValue(value, options);
-  if (tag === "Button" && options.streaming) props.disabled = true;
   if (children.length) props.children = children;
   const element = createElement(View as ComponentType<object>, { key, ...props });
   if (READ_BY_PARENT.has(tag)) return element;

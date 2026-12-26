@@ -90,3 +90,27 @@ test("elements without a container share state and read in order, before and aft
     "Retries: 4\n\n15 seconds in total.\n\n**Longest wait**\n\nLast retry: 8 s",
   );
 });
+
+test("a row reads as one line, as blocks, or as nothing when it has no elements", () => {
+  for (const [row, expected] of [
+    ["<Row>{false && <Text>Optional</Text>}</Row>", "Fine"],
+    ["<Row />", "Fine"],
+    ["<Row><Row /></Row>", "Fine"],
+    ["<Text><Row /></Text>", "Fine"],
+    ["<Row><Badge>A</Badge><Row><Badge>B</Badge></Row></Row>", "Fine\n\nA B"],
+    ['<Row><Stat label="n" value={1} /><Text>B</Text></Row>', "Fine\n\nn: 1\n\nB"],
+  ] as const)
+    assert.equal(text(`<Text>Fine</Text>\n${row}`), expected, row);
+});
+
+test("a view still reads as text after a click leaves a row empty", () => {
+  const program = compile(`const [open, setOpen] = useState(true)
+<Text>{open ? "Folders" : "Files"}</Text>
+<Row>{open && <Button onClick={() => setOpen(false)}>Next</Button>}</Row>`);
+  const state = createStateStore();
+  const host = { useTicket: () => undefined, draft() {}, open() {}, copy() {} };
+  const draw = () => viewMarkdown(render(program, { state, host, catalog: CATALOG }).tree);
+  assert.equal(draw(), "Folders");
+  state.set("open", false);
+  assert.equal(draw(), "Files");
+});

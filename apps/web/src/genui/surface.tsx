@@ -4,11 +4,11 @@ import {
   controlValues,
   type Diagnostic,
   genuiMarkdown,
-  isEmptyView,
-  isOverBudget,
   losesContent,
   type Program,
   REPLACEMENTS,
+  type Refusal,
+  type Rendered,
   render,
   type ViewNode,
   viewMarkdown,
@@ -48,13 +48,13 @@ import { toReact } from "./to-react.tsx";
 import { Working } from "./working.tsx";
 
 type Action = "draft" | "open" | "copy";
-type Problem = { readonly text: LocaleKey; readonly cause?: Diagnostic };
-type Evaluation = {
-  readonly program: Program;
-  readonly tree: ViewNode;
-  readonly diagnostics: readonly Diagnostic[];
-  readonly reads: TicketReads;
+type Problem = {
+  readonly text: LocaleKey;
+  readonly cause?: Diagnostic;
+  /** Says only that the reply isn't finished. */
+  readonly passing?: boolean;
 };
+type Evaluation = Rendered & { readonly reads: TicketReads };
 
 const QUOTED_VALUES = 12;
 const COPIED_CHARS = 24;
@@ -88,6 +88,8 @@ function useEvaluation({
   env,
   locale,
   act,
+  accepts,
+  refused,
   failed,
 }: {
   program: Program;
@@ -95,8 +97,10 @@ function useEvaluation({
   env: RichMarkdownEnv;
   locale: Locale;
   act: (action: Action, text: string) => void;
+  accepts: () => boolean;
+  refused: (by: Refusal) => void;
   failed: (cause: Diagnostic) => void;
-}): Evaluation | undefined {
+}): Evaluation {
   const version = useSyncExternalStore(store.subscribe, store.version);
   const { source: latest, refetched } = useTicketSource(env);
   const [source, setSource] = useState(latest);
@@ -104,9 +108,8 @@ function useEvaluation({
 
   const evaluation = useMemo(() => {
     void version;
-    if (!program.ok) return undefined;
     const { reads, useTicket } = trackTickets(source, last.current);
-    const { tree, diagnostics } = render(program, {
+    const rendered = render(program, {
       state: store,
       catalog: CATALOG,
       replacements: REPLACEMENTS,
@@ -116,19 +119,20 @@ function useEvaluation({
         draft: (text) => act("draft", text),
         open: (text) => act("open", text),
         copy: (text) => act("copy", text),
+        accepts,
       },
+      onRefused: refused,
       onDiagnostic: failed,
     });
-    return { program, tree, diagnostics, reads };
-  }, [program, version, source, store, locale, act, failed]);
+    return { ...rendered, reads };
+  }, [program, version, source, store, locale, act, accepts, refused, failed]);
 
-  const reads = evaluation?.reads;
-  if (reads && source !== latest && readsChanged(reads, latest)) setSource(latest);
+  const { reads } = evaluation;
+  if (source !== latest && readsChanged(reads, latest)) setSource(latest);
   const { ensureTicket } = env;
   useEffect(() => {
     last.current = reads;
-    for (const id of unresolvedTickets(reads?.keys() ?? [], latest))
-      void ensureTicket(id).then(refetched);
+    for (const id of unresolvedTickets(reads.keys(), latest)) void ensureTicket(id).then(refetched);
   }, [reads, latest, ensureTicket, refetched]);
   return evaluation;
 }
@@ -141,9 +145,6 @@ function ticketCards(node: ViewNode): string[] {
   const ref = node.tag === "Ticket" ? parseEeveeRef(String(node.props.href)) : undefined;
   return [...(ref?.kind === "ticket" ? [ref.ticketId] : []), ...node.children.flatMap(ticketCards)];
 }
-
-const isUsable = (evaluation: Evaluation | undefined): evaluation is Evaluation =>
-  evaluation !== undefined && !isOverBudget(evaluation.diagnostics);
 
 export function Surface({
   code,
@@ -167,7 +168,6 @@ export function Surface({
   const fills = useRef(new Map<string, string>());
 
   function act(action: Action, text: string) {
-    if (!live) return setProblem({ text: "This block can’t control Eevee." });
     if (action === "draft") {
       const fill = env.fillDraft(text, fills.current.get(pressed.current));
       if ("refused" in fill) return setProblem({ text: fill.refused });
@@ -186,14 +186,23 @@ export function Surface({
       openEeveeRef(env, ref);
     }
   }
-  const latestAct = useRef(act);
+  function refuse(by: Refusal) {
+    if (by === "program")
+      setProblem({ text: "Part of this block has an error, so its buttons can’t do this." });
+    else if (streaming)
+      setProblem({ text: "You can use this once the reply is finished.", passing: true });
+    else setProblem({ text: "This block can’t control Eevee." });
+  }
+  const latest = useRef({ act, refuse, live });
   useLayoutEffect(() => {
-    latestAct.current = act;
+    latest.current = { act, refuse, live };
   });
   const runAction = useCallback(
-    (action: Action, text: string) => latestAct.current(action, text),
+    (action: Action, text: string) => latest.current.act(action, text),
     [],
   );
+  const accepts = useCallback(() => latest.current.live, []);
+  const refused = useCallback((by: Refusal) => latest.current.refuse(by), []);
   const eventFailed = useCallback(
     (cause: Diagnostic) => setProblem({ text: "That didn’t work, so nothing changed.", cause }),
     [],
@@ -207,13 +216,15 @@ export function Surface({
     env,
     locale,
     act: runAction,
+    accepts,
+    refused,
     failed: eventFailed,
   });
-  const [good, setGood] = useState(evaluation);
-  if (streaming && isUsable(evaluation) && good !== evaluation) setGood(evaluation);
-  const shown = isUsable(evaluation) ? evaluation : streaming ? good : undefined;
+  const usable = evaluation.shown === "source" ? undefined : evaluation;
+  const [good, setGood] = useState(usable);
+  if (streaming && usable && good !== usable) setGood(usable);
+  const shown = usable ?? (streaming ? good : undefined);
   const tree = shown?.tree;
-  const empty = !tree || isEmptyView(tree);
 
   const content = useMemo<ReactNode>(
     () =>
@@ -252,8 +263,8 @@ export function Surface({
     </button>
   );
 
-  if (!streaming && (!closed || empty)) {
-    const reason = closed && (evaluation?.diagnostics ?? program.diagnostics)[0];
+  if (!streaming && (!closed || !tree)) {
+    const reason = closed && evaluation.diagnostics[0];
     return (
       <>
         {closed && (
@@ -274,7 +285,7 @@ export function Surface({
       (env.tickets.get(ticket)?.updatedAt ?? 0) > (message?.at ?? Number.POSITIVE_INFINITY),
   );
   const values = changed && message.quote && tree ? controlValues(tree) : [];
-  const building = streaming && (empty || !closed);
+  const building = streaming && (!tree || !closed);
 
   function onKeyDown(event: KeyboardEvent) {
     const { key, target } = event;
@@ -287,17 +298,17 @@ export function Surface({
       ref={section}
       className="genui"
       aria-label={t("Interactive block by the Router")}
-      aria-busy={streaming || undefined}
+      aria-busy={building || undefined}
       onKeyDown={onKeyDown}
     >
-      {!empty && (
+      {tree && (
         <div className="genui-stack">
           <Body>{content}</Body>
         </div>
       )}
       {building && <Working />}
-      {problem && (
-        <p className="genui-problem" role="alert">
+      {problem && (streaming || !problem.passing) && (
+        <p className="genui-problem" data-passing={problem.passing} role="alert">
           {t(problem.text)}
           {problem.cause && message?.quote && (
             <button

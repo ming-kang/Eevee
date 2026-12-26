@@ -292,7 +292,7 @@ class ItemParser extends Base {
     if (message !== "Unexpected token") return /[.?]$/.test(message) ? message : `${message}.`;
     if (offset >= this.input.length) return "The source ends in the middle of a statement or tag.";
     const near = this.input.slice(offset, offset + 24).split(/[\r\n]/)[0];
-    return `Unexpected \`${near}\`. Only const and function declarations followed by JSX are allowed; put text inside a component.`;
+    return `Unexpected \`${near}\`. Only const and function declarations and JSX are allowed here; put text inside a component.`;
   }
 }
 

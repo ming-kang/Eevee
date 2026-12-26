@@ -7,4 +7,4 @@ const [n, setN] = useState(5)
 <Text>{n} retries wait {2 ** n - 1} seconds in total.</Text>
 ```
 
-You can write a block this simple directly. For other components, read `eevee:guide/genui` first unless it is already in your context. Use Mermaid for graphs and `ask_user` for decisions you must wait on.
+A block of only these two components needs no guide. For anything else, such as a button, a chart, or a list, read `eevee:guide/genui` first unless it is already in your context; HTML tags and styles don't work. Use Mermaid for graphs and `ask_user` for decisions you must wait on.

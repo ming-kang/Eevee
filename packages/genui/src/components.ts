@@ -98,7 +98,7 @@ export const CATALOG = {
       muted: { type: "boolean", default: false },
       tone,
     },
-    children: "any",
+    children: "flow",
   },
   Code: {
     summary: "Inline identifier, path, or command.",
@@ -124,7 +124,7 @@ export const CATALOG = {
     summary: "One entry.",
     group: "content",
     props: {},
-    children: "any",
+    children: "flow",
   },
   Table: {
     summary:
@@ -174,7 +174,7 @@ export const CATALOG = {
     summary: "Notice that appears because of a control value, such as a limit exceeded.",
     group: "content",
     props: { tone: { ...tone, default: "warning" } },
-    children: "any",
+    children: "flow",
   },
   Stat: {
     summary: "One headline number, such as a total the controls change.",
@@ -205,9 +205,10 @@ export const CATALOG = {
     props: {
       onClick: { type: "function", required: true },
       variant: { type: "enum", values: ["secondary", "primary"], default: "secondary" },
-      disabled: { type: "boolean", default: false },
+      disabled: { type: "boolean", default: false, strict: true },
     },
     children: "text",
+    labelled: true,
     topic: "inputs",
   },
   Select: {

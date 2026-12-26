@@ -50,13 +50,13 @@ function all(node: ViewNode, tag: string): Node[] {
   ];
 }
 function value(expression: string): string {
-  const { tree, diagnostics, program } = setup(`<T>{JSON.stringify(${expression})}</T>`);
-  assert.deepEqual([...program.diagnostics, ...diagnostics], [], expression);
+  const { tree, diagnostics } = setup(`<T>{JSON.stringify(${expression})}</T>`);
+  assert.deepEqual(diagnostics, [], expression);
   return textOf(tree);
 }
 function problems(source: string): string[] {
-  const { program, diagnostics } = setup(source);
-  return [...program.diagnostics, ...diagnostics].map((d) => `${d.phase}: ${d.message}`);
+  const { diagnostics } = setup(source);
+  return diagnostics.map((d) => `${d.phase}: ${d.message}`);
 }
 function plain(node: unknown): unknown {
   return JSON.parse(
@@ -67,8 +67,8 @@ function plain(node: unknown): unknown {
 describe("syntax", () => {
   it("compiles and renders every sample without diagnostics", () => {
     for (const [name, source] of Object.entries(SAMPLES)) {
-      const { program, diagnostics } = setup(source, { catalog: CATALOG });
-      assert.deepEqual([...program.diagnostics, ...diagnostics], [], name);
+      const { diagnostics } = setup(source, { catalog: CATALOG });
+      assert.deepEqual(diagnostics, [], name);
     }
   });
 
@@ -135,7 +135,7 @@ describe("syntax", () => {
       ["function f(o) { delete o.a }\n<A/>", /rest/],
       ["<Table:Row/>", /<Table\.Row>/],
       ["function C() { const [a, b] = useState(1); return a }\n<C/>", /top level/],
-      ["const a = 1\n<A/>\nconst b = 2", /above the first JSX/],
+      ["<A/>\nconst b = 2\nconst b = 3", /declared twice/],
       ["return <A/>", /return is only/],
       ["const [a, setA] = useState(1)\n<B onClick={() => { a = 2 }}/>", /Call setA\(next\)/],
       ["<B onClick={() => window.close()}/>", /window is not available/],
@@ -341,7 +341,7 @@ describe("partial sources", () => {
           state: createStateStore(),
           host: { useTicket: () => undefined, draft() {}, open() {}, copy() {} },
         });
-        for (const d of [...program.diagnostics, ...result.diagnostics])
+        for (const d of result.diagnostics)
           assert.doesNotMatch(d.message, /Internal error/, mutated);
       }
     }
@@ -389,11 +389,12 @@ describe("state and events", () => {
   });
 
   it("unlocks host actions only inside event handlers", () => {
-    const { calls, diagnostics, tree } = setup(
-      "const f = () => eevee.draft('x')\n<B onClick={() => eevee.draft('ok')} format={() => eevee.copy('no')}>{f()}</B>",
+    const early = setup("const f = () => eevee.draft('x')\n<B>{f()}</B>");
+    assert.deepEqual(early.calls, []);
+    assert.match(early.diagnostics[0]?.message as string, /only be called from a Button's onClick/);
+    const { calls, tree } = setup(
+      "<B onClick={() => eevee.draft('ok')} format={() => eevee.copy('no')}/>",
     );
-    assert.deepEqual(calls, []);
-    assert.match(diagnostics[0]?.message as string, /only be called from a Button's onClick/);
     assert.equal((all(tree, "B")[0] as Node).props.format, undefined);
     click(tree);
     assert.deepEqual(calls, ["draft:ok"]);
@@ -647,10 +648,10 @@ describe("budgets", () => {
   it("stops hostile programs with a budget or eval diagnostic, quickly", () => {
     for (const [name, source] of Object.entries(hostile)) {
       const start = performance.now();
-      const { program, diagnostics } = setup(source, {
+      const { diagnostics } = setup(source, {
         catalog: { ...CATALOG, T: { props: { a: { type: "any" } } }, A: { props: {} } },
       });
-      const found = [...program.diagnostics, ...diagnostics].map((d) => `${d.phase}: ${d.message}`);
+      const found = diagnostics.map((d) => `${d.phase}: ${d.message}`);
       const elapsed = performance.now() - start;
       assert.ok(found.length > 0, name);
       assert.doesNotMatch(found.join(), /Internal error/, name);

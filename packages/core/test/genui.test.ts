@@ -23,7 +23,7 @@ import {
   waitFor,
 } from "./project-fixture.ts";
 
-const BAD = "Here:\n\n```genui\nconst a = 1\n\n<Gauge value={a} />\n```\n";
+const BAD = "Here:\n\n```genui\n<Text>ok</Text>\n\n<Gauge value={1} />\n```\n";
 const GOOD = "Here:\n\n```genui\n<Card><Text>ok</Text></Card>\n```\n";
 const NOTE = /^\[GenUI check\]/;
 

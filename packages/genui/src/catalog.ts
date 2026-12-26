@@ -30,12 +30,19 @@ export interface PropSpec extends FieldSpec {
   readonly shorthand?: "string";
   // Sibling props that name the fields a component shows, for records with free-form fields.
   readonly shownBy?: readonly string[];
+  /** The default allows more than a wrong value may have meant, so the element fails instead. */
+  readonly strict?: boolean;
 }
 
 export interface ComponentSpec {
   readonly props: Readonly<Record<string, PropSpec>>;
-  readonly children?: "none" | "text" | "any" | readonly string[];
+  readonly children?: ChildRule;
+  /** Its children say what it does, so it is not shown without any. */
+  readonly labelled?: boolean;
 }
+
+/** "flow" and "text" read as one sentence, so they are shown once every part is known. */
+export type ChildRule = "none" | "text" | "flow" | "any" | readonly string[];
 
 export type Catalog = Readonly<Record<string, ComponentSpec>>;
 

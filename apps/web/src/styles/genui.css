@@ -320,6 +320,7 @@
   .genui-host > span > .transcript-action { @apply ml-1 text-muted; }
   .genui-failed { @apply mt-4 -mb-2 flex flex-wrap items-center gap-x-2 text-xs text-muted; }
   .genui-problem { @apply mt-1 text-(length:--genui-text-xs)/[1.4]; color: var(--ev-danger); }
+  .genui-problem[data-passing] { @apply text-muted; }
 
   @media (pointer: coarse) {
     .genui :is(.genui-number, .select-trigger-compact, .genui-input) { @apply h-10; }

@@ -1,15 +1,6 @@
 import { compile } from "./compile.ts";
 import { CATALOG } from "./components.ts";
-import {
-  FAILED_TAG,
-  type Host,
-  isEmptyView,
-  isOverBudget,
-  isViewNode,
-  render,
-  UNKNOWN_TAG,
-  type ViewNode,
-} from "./render.ts";
+import { FAILED_TAG, type Host, isViewNode, render, UNKNOWN_TAG, type ViewNode } from "./render.ts";
 import { createStateStore } from "./state.ts";
 
 type Node = Exclude<ViewNode, string>;
@@ -30,7 +21,7 @@ const ticket = (id: string) => ({
   conclusion: "",
 });
 const host: Host = { useTicket: ticket, draft() {}, open() {}, copy() {} };
-const INLINE = new Set(["Text", "Code", "Link", "Badge", "Ticket"]);
+const INLINE = new Set(["Row", "Text", "Code", "Link", "Badge", "Ticket"]);
 const CONTROLS = new Set(["Select", "Slider", "Number", "Input"]);
 const MISSING = "[…]";
 const PREFIX_UNIT = /^[$€£¥₹₩]$/;
@@ -221,9 +212,7 @@ function block(node: Node): string[] {
     case "Link":
     case "Badge":
     case "Ticket":
-      return children.some(
-        (child) => typeof child !== "string" && !INLINE.has(child.tag) && child.tag !== "Row",
-      )
+      return children.some((child) => typeof child !== "string" && !INLINE.has(child.tag))
         ? blocks(children)
         : [inline(node)];
     default:
@@ -245,13 +234,11 @@ export const viewMarkdown = (tree: ViewNode): string =>
 
 /** A block as Markdown in its first state; undefined when only its source can be shown. */
 export function genuiMarkdown(source: string, locale?: string): string | undefined {
-  const program = compile(source);
-  if (!program.ok) return undefined;
-  const { tree, diagnostics } = render(program, {
+  const { tree, shown } = render(compile(source), {
     state: createStateStore(),
     host,
     catalog: CATALOG,
     locale,
   });
-  return isEmptyView(tree) || isOverBudget(diagnostics) ? undefined : viewMarkdown(tree);
+  return shown === "source" ? undefined : viewMarkdown(tree);
 }

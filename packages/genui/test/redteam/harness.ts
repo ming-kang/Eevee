@@ -45,7 +45,7 @@ export function open(
     state,
     draw,
     tree: view.tree as Node,
-    messages: [...program.diagnostics, ...view.diagnostics].map((d) => d.message),
+    messages: view.diagnostics.map((d) => d.message),
   };
 }
 

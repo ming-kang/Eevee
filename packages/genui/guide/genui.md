@@ -22,7 +22,20 @@ Use only figures you have from the user, a report, or a source you read. Label a
 
 ## Language
 
-Declarations first, then one or more elements, shown top to bottom. They share the state declared above them; separate blocks share nothing.
+Declarations and elements, in any order at the top level. Elements are shown top to bottom, and the user can read and use each one while you write the rest. So declare only what the next element needs, write that element, and go on:
+
+```genui
+const [count, setCount] = useState(5)
+<Slider label="Retries" value={count} onChange={setCount} min={1} max={8} />
+
+const waits = Array.from({ length: count }, (_, i) => ({ retry: i + 1, seconds: 2 ** i }))
+const total = waits.reduce((sum, wait) => sum + wait.seconds, 0)
+<Text>The retries wait {total} seconds in total.</Text>
+
+<Chart type="bar" title="Wait before each retry" data={waits} x="retry" y="seconds" unit="s" />
+```
+
+All elements in a block share its declarations; separate blocks share nothing. Inside an element, write expressions in braces, not declarations.
 
 - Top level: `const`, `function`, and `const [x, setX] = useState(initial)`. Values derived from state are plain `const`.
 - Function bodies may also use `let`, assignment, `if`, `for...of`, and `return`.
@@ -53,19 +66,18 @@ Drafted text must stand on its own in the conversation: name the object, the cho
 
 You don't see what the user does in a block unless they draft it or quote its values. Add a draft button when the block shapes a request or leads to a clear next step. A block that only explains needs none.
 
-If a block fails, you get the error with the next message. Fix it only if the user still needs the block.
+A mistake costs only the parts that depend on it, but it turns off the `eevee` actions of the whole block. You get the error with the next message. Fix it only if the user still needs the block.
 
 ## Examples
 
 Explain with a control. Logs grow by about 1.2 GB a day, so 30 days fits the 50 GB disk with room to spare.
 
 ```genui
-const DAILY_GB = 1.2
-const DISK_GB = 50
 const [days, setDays] = useState(30)
-const used = Math.round(days * DAILY_GB)
-
 <Slider label="Days kept" value={days} onChange={setDays} min={7} max={60} />
+
+const DISK_GB = 50
+const used = Math.round(days * 1.2)
 <Progress label={`${used} of ${DISK_GB} GB`} value={used} max={DISK_GB} />
 {used > DISK_GB && <Alert>{days} days need {used - DISK_GB} GB more than the disk has.</Alert>}
 ```
@@ -93,7 +105,6 @@ const ISSUES = [
   { id: "focus", issue: "Focus jumps after send", severity: "Medium", link: "eevee:file/src/composer.ts#L112" },
 ]
 const [picked, setPicked] = useState(["draft"])
-const chosen = ISSUES.filter((item) => picked.includes(item.id))
 
 <Table
   columns={["issue", "severity", "source"]}
@@ -106,6 +117,8 @@ const chosen = ISSUES.filter((item) => picked.includes(item.id))
   selected={picked}
   onSelect={setPicked}
 />
+
+const chosen = ISSUES.filter((item) => picked.includes(item.id))
 <Button
   disabled={chosen.length === 0}
   onClick={() => eevee.draft(`Fix these review issues: ${chosen.map((item) => item.issue).join("; ")}.`)}

@@ -4,6 +4,7 @@ import { numberMethods, stringMethods } from "./builtins/text.ts";
 import { isBuiltinName } from "./check.ts";
 import { GenuiError } from "./errors.ts";
 import { CHARS_PER_STEP, ERROR_STEPS, LIMITS } from "./limits.ts";
+import { type Names, within } from "./names.ts";
 import { type AstNode, jsxName } from "./parser.ts";
 import {
   Builtin,
@@ -37,6 +38,7 @@ export class Interpreter {
   elements = 0;
   at = 0;
   locale: string | undefined;
+  uses: Names["uses"] = { late: [], dead: [] };
 
   constructor(source: string, report: (error: GenuiError) => void) {
     this.source = source;
@@ -75,15 +77,21 @@ export class Interpreter {
     throw new GenuiError("eval", message, this.at);
   }
 
-  isolate<T>(action: () => T, failed?: T): T | undefined {
+  /**
+   * Keeps an error to one part of the view. What is still to come leaves a pending mark instead.
+   * An event has no parts: it happens whole or not at all.
+   */
+  isolate<T>(action: () => T, failed: T): T | Poison {
     const { depth, calls } = this;
     try {
       return action();
     } catch (error) {
-      if (!(error instanceof GenuiError) || error.phase === "budget") throw error;
+      if (this.mode === "event" || !(error instanceof GenuiError) || error.phase === "budget")
+        throw error;
       this.depth = depth;
       this.calls = calls;
       this.charge(ERROR_STEPS);
+      if (error.pending) return new Poison(true);
       if (!error.silent) this.report(error);
       return failed;
     }
@@ -429,6 +437,9 @@ export class Interpreter {
         return this.callExpression(node, env);
       case "ArrowFunctionExpression":
       case "FunctionExpression":
+        // A handler that would stop halfway must not be offered at all.
+        if (within(this.uses.dead, node.start, node.end)) throw missing(false, node.start);
+        if (within(this.uses.late, node.start, node.end)) throw missing(true, node.start);
         return new Closure(node, env);
       case "ConditionalExpression": {
         const test = this.eval(node.test, env);
@@ -482,8 +493,11 @@ export class Interpreter {
   lookup(node: AstNode, env: Env): unknown {
     const binding = env.find(node.name);
     if (binding) {
-      if (binding.value instanceof Poison) throw new GenuiError("eval", "", node.start, true);
-      return binding.value;
+      if (!(binding.value instanceof Poison)) return binding.value;
+      this.at = node.start;
+      if (this.mode === "event")
+        this.fail(`${node.name} has no value because of another problem in the block.`);
+      throw missing(binding.value.pending, node.start);
     }
     if (globals.has(node.name)) return globals.get(node.name);
     this.at = node.start;
@@ -752,19 +766,25 @@ export class Interpreter {
     const props = record();
     let open = false;
     for (const attribute of opening.attributes) {
-      this.isolate(() => {
-        if (attribute.type === "JSXSpreadAttribute") {
+      if (attribute.type === "JSXSpreadAttribute") {
+        const lost = this.isolate(() => {
           const value = this.eval(attribute.argument, env);
           this.at = attribute.start;
           if (value === UNKNOWN) open = true;
           else this.copy(props, value);
-          return;
-        }
-        const value = attribute.value ? this.eval(attribute.value, env) : true;
-        this.at = attribute.start;
-        this.setField(props, attribute.name.name, value);
-      });
+          return undefined;
+        }, FAILED);
+        if (lost) return lost.pending ? lost : failedElement(node.start);
+        continue;
+      }
+      const value = this.isolate(
+        () => (attribute.value ? this.eval(attribute.value, env) : true),
+        FAILED,
+      );
+      this.at = attribute.start;
+      this.setField(props, attribute.name.name, value);
     }
+    if (props.key instanceof Poison && props.key.pending) return props.key;
     const key =
       props.key == null || typeof props.key === "object"
         ? undefined
@@ -775,12 +795,16 @@ export class Interpreter {
       return new Element(FRAGMENT, record(), children, node.start, key);
 
     const component = opening.name.type === "JSXIdentifier" ? env.find(name)?.value : undefined;
-    if (component instanceof Poison) return failedElement(node.start);
+    if (component instanceof Poison && component.declared)
+      return this.isolate(() => this.lookup(opening.name, env), failedElement(node.start));
     if (!(component instanceof Closure)) {
       if (children.length === 0 && props.children !== undefined) children.push(props.children);
       delete props.children;
       return new Element(name, props, children, node.start, key, open);
     }
+    const lost = Object.values(props).filter((value) => value instanceof Poison);
+    if (lost.some(({ pending }) => !pending)) return failedElement(node.start);
+    if (lost[0]) return lost[0];
     if (children.length > 0) props.children = children.length === 1 ? children[0] : children;
     const result = this.isolate(() => {
       this.at = node.start;
@@ -792,7 +816,10 @@ export class Interpreter {
 
 export const failedElement = (offset: number) => new Element(FAILED_TAG, record(), [], offset);
 
-const SHORT_CIRCUIT = new GenuiError("eval", "", undefined, true);
+const FAILED = new Poison(false);
+const SHORT_CIRCUIT = new GenuiError("eval", "", undefined, { silent: true });
+const missing = (pending: boolean, offset: number) =>
+  new GenuiError("eval", "", offset, { silent: true, pending });
 
 function arithmetic(operator: string, left: number, right: number): unknown {
   switch (operator) {

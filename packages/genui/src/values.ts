@@ -86,7 +86,16 @@ export class Element {
   }
 }
 
-export class Poison {}
+/** Takes the place of a value that failed, or that a later part of the source may still provide. */
+export class Poison {
+  readonly pending: boolean;
+  /** False for a name the program uses as a value but never declares: a component may still have it. */
+  readonly declared: boolean;
+  constructor(pending: boolean, declared = true) {
+    this.pending = pending;
+    this.declared = declared;
+  }
+}
 
 export function isCallable(value: unknown): value is Closure | Builtin {
   return value instanceof Closure || value instanceof Builtin;
@@ -154,7 +163,12 @@ export function toStateValue(
     );
   }
   if (value === UNKNOWN || value === null || typeof value !== "object") return value;
-  if (isCallable(value) || value instanceof Element || value instanceof Namespace) {
+  if (
+    isCallable(value) ||
+    value instanceof Element ||
+    value instanceof Namespace ||
+    value instanceof Poison
+  ) {
     throw new GenuiError(
       "state",
       `State cannot hold ${describe(value)}. Store plain data and derive the rest.`,

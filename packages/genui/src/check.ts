@@ -16,11 +16,20 @@ export type Statement =
   | { kind: "const"; pattern: AstNode; init: AstNode; offset: number }
   | { kind: "function"; name: string; node: AstNode; offset: number };
 
+export interface Reference {
+  name: string;
+  offset: number;
+  use: "read" | "write" | "tag";
+}
+
+/** Stands where a view item was that can't be run. */
+export const FAILED_ITEM = "FailedItem";
+
 export interface CheckedItem {
   statements: Statement[];
   view: AstNode | undefined;
   declared: { name: string; offset: number }[];
-  free: { name: string; offset: number; write: boolean }[];
+  free: Reference[];
   tickets: string[];
   errors: GenuiError[];
 }
@@ -39,11 +48,10 @@ const HINTS: Record<string, string> = {
   ImportDeclaration:
     "Imports are not supported. Components and useState are built in; delete the import.",
   ImportExpression: "Imports are not supported. Components are built in.",
-  ExportNamedDeclaration: "Exports are not supported. Delete export and write the JSX at the end.",
-  ExportDefaultDeclaration:
-    "Exports are not supported. Write the JSX directly after the declarations.",
-  ReturnStatement:
-    "return is only allowed inside a function. Write the JSX directly after the declarations.",
+  ExportNamedDeclaration:
+    "Exports are not supported. Delete export and write the JSX at the top level.",
+  ExportDefaultDeclaration: "Exports are not supported. Write the JSX at the top level.",
+  ReturnStatement: "return is only allowed inside a function. Write the JSX at the top level.",
   ThisExpression: "this is not supported. Pass values as parameters.",
   Super: "super is not supported.",
   AwaitExpression: "await is not supported. All data must be in the block.",
@@ -84,13 +92,19 @@ const BUILTIN_NAMES = new Set(
   ),
 );
 const RESERVED = new Set(["eevee", "useTicket", "useState"]);
+const VIEW_EXPRESSIONS = new Set([
+  "JSXElement",
+  "JSXFragment",
+  "ConditionalExpression",
+  "LogicalExpression",
+]);
 const UNARY = new Set(["!", "-", "+", "~", "typeof"]);
 
 export function unknownName(name: string): string {
   const hint = NAME_HINTS[name];
   return hint && Object.hasOwn(NAME_HINTS, name)
     ? `${name} is not available. ${hint}`
-    : `${name} is not defined. Declare it with const above the JSX.`;
+    : `${name} is not defined. Declare it with const at the top level.`;
 }
 
 export function patternNames(
@@ -171,11 +185,7 @@ class Checker {
     } else if (node.type === "ExpressionStatement") {
       const inner = node.expression;
       this.expression(inner, scope);
-      if (
-        ["JSXElement", "JSXFragment", "ConditionalExpression", "LogicalExpression"].includes(
-          inner.type,
-        )
-      ) {
+      if (VIEW_EXPRESSIONS.has(inner.type)) {
         this.item.view = inner;
       } else {
         this.fail(
@@ -340,8 +350,8 @@ class Checker {
     });
   }
 
-  reference(node: AstNode, scope: Scope, write = false): void {
-    if (!scope.has(node.name)) this.item.free.push({ name: node.name, offset: node.start, write });
+  reference(node: AstNode, scope: Scope, use: Reference["use"] = "read"): void {
+    if (!scope.has(node.name)) this.item.free.push({ name: node.name, offset: node.start, use });
   }
 
   expression(node: AstNode, scope: Scope): void {
@@ -427,7 +437,7 @@ class Checker {
       case "AssignmentExpression":
       case "UpdateExpression": {
         const target = node.type === "UpdateExpression" ? node.argument : node.left;
-        if (target.type === "Identifier") this.reference(target, scope, true);
+        if (target.type === "Identifier") this.reference(target, scope, "write");
         else if (target.type === "MemberExpression") this.member(target, scope);
         else this.fail(target, "Destructuring assignment is not supported. Use const.");
         if (node.right) this.expression(node.right, scope);
@@ -490,6 +500,7 @@ class Checker {
     const opening = node.openingElement;
     if (opening) {
       const name = jsxName(opening.name);
+      if (opening.name.type === "JSXIdentifier") this.reference(opening.name, scope, "tag");
       if (name.includes(":"))
         this.fail(opening, `Write <${name.replaceAll(":", ".")}> instead of <${name}>.`);
       for (const attribute of opening.attributes) {
@@ -517,6 +528,12 @@ export function cleanText(raw: string): string {
   return trimmed.filter((line) => line !== "").join(" ");
 }
 
+export function failedView(node: AstNode): AstNode | undefined {
+  const inner = node.type === "ExpressionStatement" ? node.expression : node;
+  if (!inner.type.startsWith("JSX") && !VIEW_EXPRESSIONS.has(inner.type)) return undefined;
+  return { type: FAILED_ITEM, start: node.start, end: node.end };
+}
+
 export function checkItem(source: string, node: AstNode): CheckedItem {
   const checker = new Checker(source);
   try {
@@ -527,7 +544,8 @@ export function checkItem(source: string, node: AstNode): CheckedItem {
   }
   if (checker.item.errors.length > 0) {
     checker.item.statements = [];
-    checker.item.view = undefined;
+    checker.item.free = [];
+    checker.item.view = failedView(node);
   }
   return checker.item;
 }

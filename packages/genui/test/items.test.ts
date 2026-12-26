@@ -22,7 +22,7 @@ const open = (source: string, ticket?: () => unknown, state = createStateStore()
   });
   return {
     root: (view.tree as Node).children[0] as Node,
-    messages: [...program.diagnostics, ...view.diagnostics].map(({ message }) => message),
+    messages: view.diagnostics.map(({ message }) => message),
   };
 };
 

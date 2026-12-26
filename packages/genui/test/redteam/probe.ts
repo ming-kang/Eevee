@@ -60,7 +60,7 @@ function run(name: string, { source, clicks = 0, persist = false }: Case): Measu
   const [persistChars, persistMs] = persist
     ? timed(() => JSON.stringify(state.snapshot()).length)
     : [0, 0];
-  const messages = [...program.diagnostics, ...view.diagnostics].map(({ message }) => message);
+  const messages = view.diagnostics.map(({ message }) => message);
   return {
     name,
     compileMs,

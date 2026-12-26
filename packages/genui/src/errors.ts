@@ -17,8 +17,15 @@ export class GenuiError extends Error {
   readonly phase: Phase;
   readonly offset: number | undefined;
   readonly silent: boolean;
+  /** The missing piece may still arrive, so this is not a failure yet. */
+  readonly pending: boolean;
 
-  constructor(phase: Phase, message: string, offset?: number, silent = false) {
+  constructor(
+    phase: Phase,
+    message: string,
+    offset?: number,
+    { silent = false, pending = false }: { silent?: boolean; pending?: boolean } = {},
+  ) {
     super(
       message.length > LIMITS.messageChars
         ? `${message.slice(0, LIMITS.messageChars)}...`
@@ -27,6 +34,7 @@ export class GenuiError extends Error {
     this.phase = phase;
     this.offset = offset;
     this.silent = silent;
+    this.pending = pending;
   }
 }
 

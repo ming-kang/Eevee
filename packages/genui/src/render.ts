@@ -1,5 +1,13 @@
-import { type Catalog, checkItems, checkProp, closest, isStyle } from "./catalog.ts";
-import { patternNames } from "./check.ts";
+import {
+  type Catalog,
+  type ChildRule,
+  type ComponentSpec,
+  checkItems,
+  checkProp,
+  closest,
+  isStyle,
+} from "./catalog.ts";
+import { FAILED_ITEM, patternNames } from "./check.ts";
 import type { Program } from "./compile.ts";
 import { compile } from "./compile.ts";
 import {
@@ -41,7 +49,11 @@ export interface Host {
   draft(text: string): void;
   open(ref: string): void;
   copy(text: string): void;
+  /** Asked before an event with an action changes anything. Without it, actions are accepted. */
+  accepts?(): boolean;
 }
+
+export type Refusal = "host" | "program";
 
 export interface RenderOptions {
   state: StateStore;
@@ -50,7 +62,18 @@ export interface RenderOptions {
   replacements?: Readonly<Record<string, string>>;
   locale?: string;
   onDiagnostic?: (diagnostic: Diagnostic) => void;
+  /** An event was dropped whole: the host takes no actions now, or the program has mistakes. */
+  onRefused?: (by: Refusal) => void;
 }
+
+/** "source" means there is nothing useful to show in place of the program's text. */
+export type Shown = "whole" | "partly" | "source";
+export type Rendered = {
+  readonly tree: ViewNode;
+  /** Problems of the source and of this run. */
+  readonly diagnostics: readonly Diagnostic[];
+  readonly shown: Shown;
+};
 
 export { FAILED_TAG };
 export const UNKNOWN_TAG = "#unknown";
@@ -61,40 +84,36 @@ export function isViewNode(value: unknown): value is ViewNode {
   return typeof value === "object" && value !== null && viewNodes.has(value);
 }
 
-export function render(
-  program: Program,
-  options: RenderOptions,
-): { tree: ViewNode; diagnostics: Diagnostic[] } {
+function hasContent(node: ViewNode): boolean {
+  if (typeof node === "string") return node.trim() !== "";
+  if (node.tag === FAILED_TAG || node.tag === UNKNOWN_TAG) return false;
+  if (node.children.length > 0) return node.children.some(hasContent);
+  return node.tag !== FRAGMENT;
+}
+
+export function render(program: Program, options: RenderOptions): Rendered {
   return new Renderer(program, options).render();
 }
 
-export const isEmptyView = (tree: ViewNode) =>
-  typeof tree === "string" || tree.children.length === 0;
-export const isOverBudget = (diagnostics: readonly Diagnostic[]) =>
-  diagnostics.some(({ phase }) => phase === "budget");
-
-export type Checked = {
-  readonly shown: "whole" | "partly" | "source";
-  readonly diagnostics: readonly Diagnostic[];
-};
+export type Checked = Pick<Rendered, "shown" | "diagnostics">;
 
 /** Renders once with every Ticket unknown, so both sides of a condition on one are checked. */
 export function check(
   source: string,
   { catalog, replacements }: Pick<RenderOptions, "catalog" | "replacements"> = {},
 ): Checked {
-  const program = compile(source);
-  if (!program.ok) return { shown: "source", diagnostics: program.diagnostics };
   const host: Host = { useTicket: () => UNKNOWN, draft() {}, open() {}, copy() {} };
-  const { tree, diagnostics } = render(program, {
+  const { shown, diagnostics } = render(compile(source), {
     state: createStateStore(),
     host,
     catalog,
     replacements,
   });
-  if (isEmptyView(tree) || isOverBudget(diagnostics)) return { shown: "source", diagnostics };
-  return { shown: diagnostics.some(losesContent) ? "partly" : "whole", diagnostics };
+  return { shown, diagnostics };
 }
+
+/** Shows its other children while one is still to come. */
+const isContainer = (rule: ChildRule) => rule === "any" || typeof rule === "object";
 
 const textOf = (node: ViewNode): string =>
   typeof node === "string" ? node : node.children.map(textOf).join("");
@@ -103,8 +122,12 @@ class Renderer {
   readonly program: Program;
   readonly options: RenderOptions;
   readonly vm: Interpreter;
-  readonly diagnostics: Diagnostic[] = [];
-  readonly seen = new Set<string>();
+  /** Apart, so that many problems of style can't crowd out the ones that matter. */
+  readonly found = { content: [] as Diagnostic[], style: [] as Diagnostic[] };
+  readonly seen = { content: new Set<string>(), style: new Set<string>() };
+  /** Something the block should show is missing. Decides what is shown and what may use the host. */
+  lost: boolean;
+  fatal: Diagnostic | undefined;
   readonly problems = new Map<string, string>();
   readonly exporting = new Set<unknown>();
   writes = new Map<string, unknown>();
@@ -112,6 +135,9 @@ class Renderer {
   readonly tickets = new Set<string>();
   clicking = false;
   live = false;
+  waiting = false;
+  /** What is shown here depends on an unknown value. */
+  unsure = false;
   cells = 0;
   chars = 0;
   nodes = 0;
@@ -121,48 +147,74 @@ class Renderer {
   constructor(program: Program, options: RenderOptions) {
     this.program = program;
     this.options = options;
+    this.lost = !program.ok;
+    this.fatal = program.fatal;
     this.vm = new Interpreter(program.source, (error) => this.report(error));
     this.vm.locale = options.locale;
+    this.vm.uses = program.names.uses;
   }
 
   report({ phase, message, offset }: GenuiError): void {
+    const kind = losesContent({ phase }) ? "content" : "style";
+    const located = () => locate(this.program.source, { phase, message, offset });
+    if (!this.live) {
+      if (kind === "content") this.lost = true;
+      if (phase === "budget") this.fatal ??= located();
+    }
     const id = `${phase}:${offset}:${message}`;
-    if (this.seen.has(id) || this.seen.size >= LIMITS.diagnostics) return;
-    this.seen.add(id);
-    const diagnostic = locate(this.program.source, { phase, message, offset });
-    if (this.live) this.options.onDiagnostic?.(diagnostic);
-    else this.diagnostics.push(diagnostic);
+    const seen = this.seen[kind];
+    if (seen.has(id) || seen.size >= LIMITS.diagnostics) return;
+    seen.add(id);
+    if (this.live) this.options.onDiagnostic?.(located());
+    else this.found[kind].push(located());
   }
 
-  render(): { tree: ViewNode; diagnostics: Diagnostic[] } {
-    let children: ViewNode[] = [];
+  render(): Rendered {
+    const children = this.fatal ? [] : this.run();
+    this.live = true;
+    const tree = this.node(FRAGMENT, undefined, record(), children);
+    if (this.fatal) return { tree, diagnostics: [this.fatal], shown: "source" };
+    const { content, style } = this.found;
+    const diagnostics = [...this.program.diagnostics, ...content, ...style].slice(
+      0,
+      LIMITS.diagnostics,
+    );
+    if (!hasContent(tree) && !this.unsure) return { tree, diagnostics, shown: "source" };
+    return { tree, diagnostics, shown: this.lost ? "partly" : "whole" };
+  }
+
+  run(): ViewNode[] {
     try {
-      children = this.vm.run("render", LIMITS.renderSteps, () => {
+      return this.vm.run("render", LIMITS.renderSteps, () => {
         const env = this.environment();
         const roots = this.program.view.map((node) =>
-          this.vm.isolate(() => this.vm.eval(node, env), failedElement(node.start)),
+          node.type === FAILED_ITEM
+            ? failedElement(node.start)
+            : this.vm.isolate(() => this.vm.eval(node, env), failedElement(node.start)),
         );
         const out: ViewNode[] = [];
         roots.forEach((root, index) => {
           this.flatten(root, String(index), out, 0);
         });
-        for (const value of this.vm.speculative) this.flatten(value, "?", [], 0);
+        const { unsure } = this;
+        const maybe: ViewNode[] = [];
+        for (const value of this.vm.speculative) this.flatten(value, "?", maybe, 0);
+        this.unsure = unsure || maybe.some(hasContent);
         return out;
       });
     } catch (error) {
       this.report(toGenuiError(error));
+      return [];
     }
-    this.live = true;
-    return {
-      tree: this.node(FRAGMENT, undefined, record(), children),
-      diagnostics: this.diagnostics,
-    };
   }
 
   environment(): Env {
     const env = new Env();
     const { vm } = this;
     this.hostBindings(env);
+    const { missing, declared } = this.program.names;
+    for (const [name, availability] of missing)
+      env.declare(name, new Poison(availability === "late", declared.has(name)));
     for (const statement of this.program.statements) {
       if (statement.kind === "function")
         env.declare(statement.name, new Closure(statement.node, env));
@@ -184,13 +236,13 @@ class Renderer {
             env.declare(statement.setter, this.setter(statement.name, statement.setter));
         }
         done = true;
-      });
+      }, undefined);
       if (done) continue;
       const names =
         statement.kind === "const"
           ? patternNames(statement.pattern).map(({ name }) => name)
           : [statement.name, statement.setter];
-      for (const name of names) if (name) env.declare(name, new Poison());
+      for (const name of names) if (name) env.declare(name, new Poison(false));
     }
     return env;
   }
@@ -299,6 +351,7 @@ class Renderer {
   }
 
   failed(path: string): ViewNode {
+    this.lost = true;
     return this.node(FAILED_TAG, path, record(), []);
   }
 
@@ -323,6 +376,7 @@ class Renderer {
 
   flatten(value: unknown, path: string, out: ViewNode[], depth: number): void {
     this.emit(1, 0);
+    if (value === UNKNOWN) this.unsure = true;
     if (
       value === undefined ||
       value === null ||
@@ -331,6 +385,11 @@ class Renderer {
       value === ""
     )
       return;
+    if (value instanceof Poison) {
+      if (value.pending) this.waiting = true;
+      else out.push(this.failed(path));
+      return;
+    }
     if (depth > LIMITS.outputDepth)
       throw new GenuiError(
         "budget",
@@ -350,7 +409,10 @@ class Renderer {
     } else if (value instanceof Element) {
       this.vm.at = value.offset;
       if (value.tag === FRAGMENT) this.children(value.children, path, out, depth);
-      else out.push(this.element(value, path, depth));
+      else {
+        const node = this.element(value, path, depth);
+        if (node !== undefined) out.push(node);
+      }
     } else {
       const fix = isRecord(value)
         ? "Show one of its fields, or JSON.stringify(record)."
@@ -358,7 +420,7 @@ class Renderer {
       this.report(
         new GenuiError("eval", `Cannot show ${describe(value)} as content. ${fix}`, this.vm.at),
       );
-      out.push(this.element(failedElement(this.vm.at), path, depth));
+      out.push(this.failed(path));
     }
   }
 
@@ -369,7 +431,33 @@ class Renderer {
     });
   }
 
-  element(element: Element, position: string, depth: number): ViewNode {
+  /** Undefined while the element depends on source that is still to come. */
+  element(element: Element, position: string, depth: number): ViewNode | undefined {
+    const outer = { waiting: this.waiting, unsure: this.unsure };
+    this.waiting = false;
+    this.unsure = false;
+    const node = this.build(element, position, depth);
+    const broken =
+      typeof node === "object" && (node.tag === FAILED_TAG || node.tag === UNKNOWN_TAG);
+    this.waiting = outer.waiting || node === undefined;
+    this.unsure = outer.unsure || (this.unsure && !broken);
+    return node;
+  }
+
+  /** Whether an element can do without the props that have no value: "wait" and "fail" say why not. */
+  lacks({ props }: Element, spec: ComponentSpec, rule: ChildRule): "wait" | "fail" | undefined {
+    let waits = false;
+    for (const [name, value] of Object.entries(props)) {
+      if (!(value instanceof Poison)) continue;
+      const prop = Object.hasOwn(spec.props, name) ? spec.props[name] : undefined;
+      if (!prop || isStyle(prop) || (!prop.required && isContainer(rule))) continue;
+      if (!value.pending) return "fail";
+      waits = true;
+    }
+    return waits ? "wait" : undefined;
+  }
+
+  build(element: Element, position: string, depth: number): ViewNode | undefined {
     const { tag, offset } = element;
     const { catalog } = this.options;
     const spec = catalog && Object.hasOwn(catalog, tag) ? catalog[tag] : undefined;
@@ -387,7 +475,8 @@ class Renderer {
     const problem = (message: string, phase: Phase = "catalog") =>
       this.report(new GenuiError(phase, message, offset));
     const unknown = (name: string, message: () => string) => {
-      if (this.seen.size >= LIMITS.diagnostics) return;
+      this.lost = true;
+      if (this.seen.content.size >= LIMITS.diagnostics) return;
       const id = `${tag} ${name}`;
       const text = this.problems.get(id) ?? message();
       this.problems.set(id, text);
@@ -395,6 +484,7 @@ class Renderer {
     };
 
     if (catalog && !spec) {
+      if (this.program.open) return undefined;
       unknown("", () => {
         const { replacements = {} } = this.options;
         if (Object.hasOwn(replacements, tag))
@@ -405,15 +495,18 @@ class Renderer {
       return this.node(UNKNOWN_TAG, path, Object.assign(record(), { name: tag }), children);
     }
 
+    const rule = spec?.children ?? "any";
+    const lacks = spec && this.lacks(element, spec, rule);
+    if (lacks) return lacks === "wait" ? undefined : this.failed(path);
     const props = record();
     for (const name of Object.keys(element.props)) {
       const raw = element.props[name];
       this.emit(1, name.length);
-      if (raw === undefined || raw === null) continue;
+      if (raw === undefined || raw === null || raw instanceof Poison) continue;
       if (!spec) {
         this.vm.isolate(() => {
           props[name] = this.export(raw, name, `${path}.${name}`, depth);
-        });
+        }, undefined);
         continue;
       }
       const propSpec = Object.hasOwn(spec.props, name) ? spec.props[name] : undefined;
@@ -428,6 +521,7 @@ class Renderer {
       const checked = checkProp(propSpec, raw, describe(raw));
       if ("problem" in checked) {
         problem(`${name} on <${tag}> ${checked.problem}.`, isStyle(propSpec) ? "style" : "catalog");
+        if (propSpec.strict) return this.failed(path);
         continue;
       }
       if (checked.value === undefined) continue;
@@ -439,32 +533,40 @@ class Renderer {
       if (items.value !== undefined)
         this.vm.isolate(() => {
           props[name] = this.export(items.value, name, `${path}.${name}`, depth);
-        });
+        }, undefined);
     }
+    if (this.waiting && !isContainer(rule)) return undefined;
     if (!spec) return this.node(tag, path, props, children);
     let usable = true;
     for (const [name, propSpec] of Object.entries(spec.props)) {
       if (!propSpec.required || props[name] !== undefined) continue;
+      const raw = element.props[name];
+      if (raw === UNKNOWN || (raw == null && element.open)) {
+        this.unsure = true;
+        continue;
+      }
       usable = false;
-      if (element.props[name] == null && !element.open) problem(`<${tag}> needs the ${name} prop.`);
+      if (raw == null) problem(`<${tag}> needs the ${name} prop.`);
     }
     if (!usable) return this.failed(path);
-    return this.node(
-      tag,
-      path,
-      props,
-      this.allowed(tag, spec.children ?? "any", children, path, problem),
-    );
+    const content = this.allowed(tag, rule, children, path, problem);
+    if (spec.labelled && !this.unsure && !content.some(hasContent)) {
+      if (this.program.open) return undefined;
+      if (content.every((child) => typeof child === "string"))
+        problem(`<${tag}> needs a label, as in <${tag} ...>Copy</${tag}>.`);
+      return this.failed(path);
+    }
+    return this.node(tag, path, props, content);
   }
 
   allowed(
     tag: string,
-    rule: "none" | "text" | "any" | readonly string[],
+    rule: ChildRule,
     children: ViewNode[],
     path: string,
     problem: (message: string) => void,
   ): ViewNode[] {
-    if (rule === "any") return children;
+    if (rule === "any" || rule === "flow") return children;
     return children.flatMap((child, index) => {
       const fits =
         typeof child === "string"
@@ -540,6 +642,7 @@ class Renderer {
         } finally {
           Object.assign(this, saved);
         }
+        if (event.actions.length > 0 && !this.accepted()) return;
         this.commit("The change could not be shown.", () =>
           this.options.state.batch(() => {
             for (const [key, value] of event.writes) this.options.state.set(key, value);
@@ -548,6 +651,17 @@ class Renderer {
         for (const run of event.actions) this.commit("The action could not be completed.", run);
       });
     };
+  }
+
+  /** Decided before the event changes anything, so a click never half happens. */
+  accepted(): boolean {
+    const refusal = this.lost
+      ? "program"
+      : this.options.host.accepts?.() === false
+        ? "host"
+        : undefined;
+    if (refusal) this.options.onRefused?.(refusal);
+    return refusal === undefined;
   }
 
   commit(failure: string, run: () => void): void {
@@ -565,7 +679,8 @@ class Renderer {
       action();
     } catch (error) {
       const failure = toGenuiError(error);
-      this.seen.clear();
+      this.seen.content.clear();
+      this.seen.style.clear();
       if (!failure.silent) this.report(failure);
     }
   }
