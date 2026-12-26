@@ -962,92 +962,136 @@ test("HTTP controls: settings patch, project merge and context settings, env val
   );
 });
 
-test("Router retries failed and aborted turns and regenerates completed turns without another user entry", async () => {
-  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
-  const slowFaux = fauxProvider({
-    provider: "faux-slow",
-    models: [{ id: MODEL_ID }],
-    tokensPerSecond: 200,
-  });
-  const models = createModels();
-  models.setProvider(faux.provider);
-  models.setProvider(slowFaux.provider);
-  const normalSlot = { provider: faux.provider.id, modelId: MODEL_ID };
-  const slowSlot = { provider: slowFaux.provider.id, modelId: MODEL_ID };
-
+test("Router retries a real failure with Pi continue without duplicating input or dropping history", async () => {
+  let retryMessages: Message[] = [];
+  let calls = 0;
   await withTestEngine(
     async ({ client, engine, dir }) => {
-      const ws = join(dir, "workspace");
-      await mkdir(ws);
-      for (const mode of ["error", "aborted"] as const) {
-        const slow = mode === "aborted";
-        const stopReason = mode === "aborted" ? "aborted" : mode;
-        await client.patchSettings({ models: { router: slow ? slowSlot : normalSlot } });
-        const projectId = (await client.createProject({ workspaces: [ws], title: `Retry-${mode}` }))
-          .project.id;
-        using lease = await engine.acquireProject(projectId);
-        const project = lease.handle;
-        const original = slow
-          ? fauxAssistantMessage("interrupted old reply ".repeat(80))
-          : fauxAssistantMessage("old reply", {
-              stopReason,
-              errorMessage: "fixture error",
-            });
-        let retryMessages: Message[] = [];
-        (slow ? slowFaux : faux).setResponses([
-          original,
-          (context: TranscriptContext) => {
-            retryMessages = [...context.messages];
-            return fauxAssistantMessage("new reply");
-          },
-        ]);
-        await client.sendRouterMessage(projectId, { text: "Retry this turn" });
-        if (slow) {
-          await waitFor(async () => {
-            const live = await project.harness.snapshot(
-              LiveDoc,
-              project.root.id,
-              BACKGROUND_CONTEXT,
-            );
-            return (
-              live?.generation?.message?.content.length !== undefined &&
-              live.generation.message.content.length > 0
-            );
-          }, "a streamed partial to abort");
-          assert.deepEqual(await client.stopRouter(projectId), { restored: [] });
-        }
-        await project.root.waitForIdle(BACKGROUND_CONTEXT);
-        const before = (await client.listAgentEntries(projectId, { kind: "router" })).entries;
-        assert.equal(
-          before.find((entry) => entry.model?.[0]?.role === "assistant")?.model?.[0]?.stopReason,
-          stopReason,
-          mode,
-        );
-        assert.deepEqual(await client.retryRouter(projectId), { ok: true });
-        await project.root.waitForIdle(BACKGROUND_CONTEXT);
-        assert.deepEqual(
-          retryMessages.findLast((message) => message.role === "user")?.content,
-          "Retry this turn",
-          mode,
-        );
-        assert.ok(!retryMessages.some((message) => message.role === "assistant"), mode);
-        const after = (
-          await client.listAgentEntries(projectId, { kind: "router" })
-        ).entries.flatMap((entry) => entry.model ?? []);
-        assert.equal(
-          after.filter((message) => message.content === "Retry this turn").length,
-          1,
-          mode,
-        );
-        assert.equal(
-          after.find((message) => JSON.stringify(message.content)?.includes("new reply"))
-            ?.stopReason,
-          "stop",
-          mode,
-        );
-      }
+      const {
+        project: { id },
+      } = await client.createProject({ workspaces: [dir] });
+      using lease = await engine.acquireProject(id);
+      const project = lease.handle;
+      await client.sendRouterMessage(id, { text: "Retry this turn" });
+      await project.root.waitForIdle(BACKGROUND_CONTEXT);
+      assert.equal(
+        (await project.harness.snapshot(LiveDoc, project.root.id, BACKGROUND_CONTEXT))?.runFailure
+          ?.reason,
+        "model_error",
+      );
+      const before = (
+        await client.listAgentEntries(id, { kind: "router" }, { order: "ascending", limit: 200 })
+      ).entries;
+
+      assert.deepEqual(await client.retryRouter(id), { ok: true });
+      await project.root.waitForIdle(BACKGROUND_CONTEXT);
+
+      assert.equal(calls, 2);
+      assert.deepEqual(
+        retryMessages.findLast((message) => message.role === "user")?.content,
+        "Retry this turn",
+      );
+      assert.ok(!retryMessages.some((message) => message.role === "assistant"));
+      const after = (
+        await client.listAgentEntries(id, { kind: "router" }, { order: "ascending", limit: 200 })
+      ).entries;
+      assert.deepEqual(after.slice(0, before.length), before);
+      assert.equal(
+        after.some((entry) => (entry.edits?.length ?? 0) > 0),
+        false,
+      );
+      const messages = after.flatMap((entry) => entry.model ?? []);
+      assert.equal(messages.filter((message) => message.content === "Retry this turn").length, 1);
+      assert.equal(
+        messages.find((message) => JSON.stringify(message.content)?.includes("new reply"))
+          ?.stopReason,
+        "stop",
+      );
     },
-    { models, faux, defaultModelSlots: { router: normalSlot } },
+    {
+      responseFactory: (context) => {
+        calls += 1;
+        if (calls === 1)
+          return fauxAssistantMessage("failed answer", {
+            stopReason: "error",
+            errorMessage: "fixture error",
+          });
+        retryMessages = [...context.messages];
+        return fauxAssistantMessage("new reply");
+      },
+    },
+  );
+});
+
+test("Router retry endpoint refuses completed, stopped, and running turns without new answers", async () => {
+  const stopStarted = Promise.withResolvers<void>();
+  const busyStarted = Promise.withResolvers<void>();
+  const busyFinish = Promise.withResolvers<void>();
+  let calls = 0;
+  await withTestEngine(
+    async ({ client, engine, dir }) => {
+      const make = async (title: string) => {
+        const { project } = await client.createProject({ workspaces: [dir], title });
+        return project.id;
+      };
+      const completed = await make("completed");
+      await client.sendRouterMessage(completed, { text: "Finish normally" });
+      using completedLease = await engine.acquireProject(completed);
+      await completedLease.handle.root.waitForIdle(BACKGROUND_CONTEXT);
+      await assert.rejects(client.retryRouter(completed), apiError(409, "nothing_to_retry"));
+
+      const stopped = await make("stopped");
+      using stoppedLease = await engine.acquireProject(stopped);
+      await client.sendRouterMessage(stopped, { text: "Stop me" });
+      await stopStarted.promise;
+      await client.stopRouter(stopped);
+      await stoppedLease.handle.root.waitForIdle(BACKGROUND_CONTEXT);
+      const stoppedEntries = (
+        await client.listAgentEntries(stopped, { kind: "router" }, { limit: 200 })
+      ).entries;
+      await assert.rejects(client.retryRouter(stopped), apiError(409, "nothing_to_retry"));
+      assert.deepEqual(
+        (await client.listAgentEntries(stopped, { kind: "router" }, { limit: 200 })).entries,
+        stoppedEntries,
+      );
+
+      const busy = await make("busy");
+      using busyLease = await engine.acquireProject(busy);
+      await client.sendRouterMessage(busy, { text: "Busy work" });
+      await busyStarted.promise;
+      try {
+        await assert.rejects(client.retryRouter(busy), apiError(409, "router_busy"));
+      } finally {
+        busyFinish.resolve();
+      }
+      await busyLease.handle.root.waitForIdle(BACKGROUND_CONTEXT);
+      assert.ok(
+        (await client.listAgentEntries(busy, { kind: "router" }, { limit: 200 })).entries.some(
+          (entry) => JSON.stringify(entry.model ?? []).includes("Busy answer"),
+        ),
+      );
+      assert.equal(calls, 3);
+    },
+    {
+      responseFactory: async (context: TranscriptContext, options) => {
+        calls += 1;
+        const last = lastMessage(context);
+        const text = last ? messageText(last) : "";
+        if (text === "Finish normally") return fauxAssistantMessage("Completed answer");
+        if (text === "Stop me") {
+          stopStarted.resolve();
+          const signal = options?.signal;
+          if (signal && !signal.aborted)
+            await new Promise<void>((resolve) =>
+              signal.addEventListener("abort", () => resolve(), { once: true }),
+            );
+          return fauxAssistantMessage("", { stopReason: "aborted" });
+        }
+        busyStarted.resolve();
+        await busyFinish.promise;
+        return fauxAssistantMessage("Busy answer");
+      },
+    },
   );
 });
 

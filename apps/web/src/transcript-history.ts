@@ -4,7 +4,7 @@ import type {
   ListEntriesResponse,
 } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
-import { reduceSettledTranscript, retriedEntries, type TranscriptItem } from "./transcript.ts";
+import { reduceSettledTranscript, type TranscriptItem } from "./transcript.ts";
 
 const CONTEXT = 30;
 
@@ -46,7 +46,6 @@ export async function readAround(
 
 export function reduceTranscriptItems(items: readonly DurableItem[]) {
   const groups: { entries: EntryRecordPayload[]; gap?: DurableGap }[] = [];
-  const allEntries: EntryRecordPayload[] = [];
   const entryIds = new Set<number>();
   let latestEntryId: number | undefined;
   let run: EntryRecordPayload[] = [];
@@ -54,7 +53,6 @@ export function reduceTranscriptItems(items: readonly DurableItem[]) {
     if (item.kind === "entry") {
       const entry = item.entry as unknown as EntryRecordPayload;
       run.push(entry);
-      allEntries.push(entry);
       entryIds.add(entry.id);
       latestEntryId = entry.id;
     } else if (item.kind === "gap") {
@@ -64,13 +62,11 @@ export function reduceTranscriptItems(items: readonly DurableItem[]) {
   }
   groups.push({ entries: run });
 
-  const retried = retriedEntries([{ entries: allEntries }]);
   const past: TranscriptItem[] = [];
   for (let i = 0; i < groups.length - 1; i++) {
     const group = groups[i];
     if (!group) continue;
-    if (group.entries.length)
-      past.push(...reduceSettledTranscript(group.entries, retried).finalItems);
+    if (group.entries.length) past.push(...reduceSettledTranscript(group.entries).finalItems);
     if (group.gap) {
       past.push({
         kind: "gap",
@@ -83,7 +79,7 @@ export function reduceTranscriptItems(items: readonly DurableItem[]) {
   const last = groups.at(-1)?.entries ?? [];
   return {
     past,
-    current: reduceSettledTranscript(last, retried),
+    current: reduceSettledTranscript(last),
     hasGaps: groups.length > 1,
     entryIds,
     latestEntryId,

@@ -154,7 +154,6 @@ function useSlashCommands(projectId: ProjectId, query: string | undefined) {
 export function MessageComposer({
   projectId,
   input,
-  replacing,
   textarea,
   agent,
   entries,
@@ -171,7 +170,6 @@ export function MessageComposer({
   openQuoteAnchor,
 }: ComposerContext & {
   input: ReturnType<typeof useDraft>;
-  replacing: boolean;
   disabled: boolean;
   actions?: ReactNode;
   children?: ReactNode;
@@ -257,12 +255,8 @@ export function MessageComposer({
   const canFollowUp = liveBusy && gate.kind === "message" && !draft.requestId;
   const sending = useLasting(busy);
   const withdrawnMode = draft.withdrawn?.mode;
-  const resending = draft.replaces !== undefined && gate.kind !== "compact";
-  const sendLabel: LocaleKey = resending
-    ? replacing
-      ? "Replace and resend"
-      : "Send as a new message"
-    : !liveBusy || gate.kind === "compact"
+  const sendLabel: LocaleKey =
+    !liveBusy || gate.kind === "compact"
       ? "Send message"
       : withdrawnMode === "followUp"
         ? "Save and keep in the queue"
@@ -458,10 +452,7 @@ export function MessageComposer({
     if (!liveBusy) showLatest();
     void store.send(async (submitted) => {
       if (gate.kind === "compact") return compactRouter(projectId, gate.request);
-      return api.sendRouterMessage(projectId, {
-        ...draftMessage(submitted),
-        ...(replacing && { replaces: submitted.replaces }),
-      });
+      return api.sendRouterMessage(projectId, draftMessage(submitted));
     }, mode);
   }
 
@@ -638,19 +629,13 @@ export function MessageComposer({
             )}
             <button
               type="submit"
-              className={`primary composer-send ${resending ? "" : "icon"}`}
+              className="primary composer-send icon"
               aria-label={t(sendLabel)}
               aria-busy={sending}
               title={t(blocked?.summary ?? sendLabel)}
               disabled={sendDisabled}
             >
-              {sending ? (
-                <LoaderCircle className="animate-spin" />
-              ) : resending ? (
-                t(sendLabel)
-              ) : (
-                <ArrowUp />
-              )}
+              {sending ? <LoaderCircle className="animate-spin" /> : <ArrowUp />}
             </button>
           </div>
         </div>

@@ -21,13 +21,7 @@ import {
 import { useRichMarkdown } from "./rich-markdown.tsx";
 import { QuoteAnchorLabel } from "./selection-quote.tsx";
 import { TaskNotice } from "./task-notice.tsx";
-import {
-  formatMessageTime,
-  messageSpeaker,
-  type Prose,
-  type ReplacedTurn,
-  type TicketSource,
-} from "./transcript.ts";
+import { formatMessageTime, messageSpeaker, type Prose, type TicketSource } from "./transcript.ts";
 import { RunError, Thoughts } from "./transcript-awareness.tsx";
 import { entryIdFromKey } from "./transcript-history.ts";
 import type { TranscriptTarget } from "./transcript-targets.ts";
@@ -109,8 +103,6 @@ export const Message = memo(function Message({
   source,
   openQuoteAnchor,
   speed,
-  edit,
-  retry,
   continueReply,
 }: {
   item: Prose;
@@ -127,8 +119,6 @@ export const Message = memo(function Message({
   source: (key: string) => MessageFocus | undefined;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   speed?: number;
-  edit?: () => void;
-  retry?: RetryAction;
   continueReply?: () => void;
 }) {
   const { t } = useI18n();
@@ -153,7 +143,7 @@ export const Message = memo(function Message({
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
   const assistant = item.kind === "assistant" && !item.streaming;
   const hasReply = assistant && !!item.text.trim();
-  const showActions = chat && (hasReply || (assistant && !!retry));
+  const showActions = chat && hasReply;
   const showMeta = hasReply && !item.interim;
   const speaker = chat ? messageSpeaker(item) : undefined;
 
@@ -170,15 +160,8 @@ export const Message = memo(function Message({
       references.map(({ label }) => label).join(", ");
     return (
       <>
-        {chat && (copyText.trim() || mark || edit || retry || time) && (
-          <MessageActions
-            text={copyText}
-            quote={quote}
-            mark={mark}
-            edit={edit}
-            retry={retry}
-            time={time}
-          />
+        {chat && (copyText.trim() || mark || time) && (
+          <MessageActions text={copyText} quote={quote} mark={mark} time={time} />
         )}
         {item.images && <MessageImages images={item.images} />}
         {item.annotations && <SentAnnotations items={item.annotations} open={openQuoteAnchor} />}
@@ -283,7 +266,7 @@ export const Message = memo(function Message({
                 ? "Stopped"
                 : "Model returned an empty response.",
           )}
-          {item.completion === "length" && continueReply && (
+          {(item.completion === "length" || item.completion === "aborted") && continueReply && (
             <button type="button" className="button" onClick={continueReply}>
               {t("Continue writing")}
             </button>
@@ -301,13 +284,7 @@ export const Message = memo(function Message({
       )}
       {showActions && (
         <footer className="message-meta">
-          <MessageActions
-            text={replyText(read, item.text)}
-            quote={quote}
-            mark={mark}
-            retry={retry}
-            time={time}
-          />
+          <MessageActions text={replyText(read, item.text)} quote={quote} mark={mark} time={time} />
           {showMeta && (
             <AssistantChatMeta
               model={item.model}
@@ -331,35 +308,3 @@ export const Message = memo(function Message({
     </div>
   );
 });
-
-export function ReplacedRow({ item }: { item: ReplacedTurn }) {
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  return (
-    <details
-      className="replaced-turn"
-      data-transcript-key={item.key}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary>{t("Edited")}</summary>
-      {open &&
-        item.items.map((row) =>
-          row.kind === "user" ? (
-            <div key={row.key} className="message user-message">
-              {row.images && <MessageImages images={row.images} />}
-              {row.annotations && <SentAnnotations items={row.annotations} />}
-              {row.text && <SentText text={row.text} reveal={false} />}
-              {row.references?.map((reference) => (
-                <span key={userReferenceKey(reference)} title={reference.detail}>
-                  {reference.label}
-                </span>
-              ))}
-            </div>
-          ) : (
-            row.kind === "assistant" &&
-            row.text && <Markdown key={row.key} source={row.text} genui="static" />
-          ),
-        )}
-    </details>
-  );
-}

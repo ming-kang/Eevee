@@ -1,7 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import {
   type Conversation,
-  type EntryId,
   type Harness,
   InboxDoc,
   type InboxItem,
@@ -18,15 +17,10 @@ import {
   type RestoreRouterInputsResponse,
   type SendRouterMessageResponse,
 } from "@eevee/protocol";
-import {
-  ROUTER_RETRY_ENTRY_KIND,
-  type RouterSubmissionReceipt,
-  RouterSubmissionsDoc,
-} from "./docs.ts";
+import { type RouterSubmissionReceipt, RouterSubmissionsDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { noteGenuiProblems } from "./genui-check.ts";
 import { yieldRouterNotice } from "./notice.ts";
-import { replacementEdits } from "./router-retry.ts";
 
 export type SubmissionRequest = { requestId: string; fingerprint: string };
 export type RouterDraft = { text: string; attachments?: MessageAttachment[] };
@@ -37,7 +31,6 @@ export type RouterSendOptions = {
   readonly original?: RouterDraft;
   readonly mode?: InputMode;
   readonly request?: SubmissionRequest;
-  readonly replaces?: number;
 };
 export type MessageReceipt = SubmissionRequest & { createdAt: number };
 
@@ -55,31 +48,21 @@ export async function admitRouterMessage(
   harness: Harness,
   root: Conversation,
   content: UserInput,
-  {
-    request,
-    original,
-    mode = "steer",
-    replaces,
-    genui,
-  }: RouterSendOptions & { readonly genui: boolean },
+  { request, original, mode = "steer", genui }: RouterSendOptions & { readonly genui: boolean },
   context: Context,
 ): Promise<SendRouterMessageResponse> {
-  if (mode === "steer" && replaces === undefined) await yieldRouterNotice(harness, context);
-  if (genui && replaces === undefined) await noteGenuiProblems(harness, root, context);
-  const view = replaces === undefined ? undefined : await root.context(context);
+  if (mode === "steer") await yieldRouterNotice(harness, context);
+  if (genui) await noteGenuiProblems(harness, root, context);
   return harness.commit(async (tx): Promise<SendRouterMessageResponse> => {
     const submissions = await tx.doc(RouterSubmissionsDoc);
     const replay = request && replayRouterMessage(submissions.receipts, request);
     if (replay) return replay;
-    const edits =
-      view && replaces !== undefined ? await replacementEdits(tx, root, view, replaces) : [];
     const submissionId = await root.admit(tx, {
       type: "input",
       content,
       whenBusy: mode,
       ...(request && { requestId: request.requestId }),
     });
-    if (edits.length) await tx.appendEntry(root.id, { kind: ROUTER_RETRY_ENTRY_KIND, edits });
     const draft =
       original && original.text !== content ? storedDraft(original, content) : undefined;
     await keepDrafts(tx, submissions, { sent: { id: submissionId, draft } });
@@ -146,33 +129,9 @@ async function keepDrafts(
   const { items } = await tx.doc(InboxDoc, ROOT_CONVERSATION_ID);
   const queued = new Set<number>(items.map(({ id }) => id));
   const gone = new Set(withdrawn);
-  const placed =
-    sent && !queued.has(sent.id)
-      ? sent.id
-      : Math.max(...[...drafts.keys()].filter((id) => !queued.has(id) && !gone.has(id)));
-  const kept = [...drafts].filter(([id]) => queued.has(id) || id === placed);
+  const kept = [...drafts].filter(([id]) => queued.has(id) && !gone.has(id));
   if (kept.length) submissions.originals = Object.fromEntries(kept);
   else delete submissions.originals;
-}
-
-export async function readRouterMessage(
-  harness: Harness,
-  root: Conversation,
-  entryId: number,
-  context: Context,
-): Promise<RouterDraft> {
-  const id = entryId as EntryId;
-  const { items } = await root.entries({ minEntryId: id, maxEntryId: id }, 1, undefined, context);
-  const message = items[0]?.model?.[0];
-  if (!UserEntry.is(items[0]) || message?.role !== "user")
-    throw new ProjectError("message_not_editable", "This message can no longer be edited.");
-  const { originals = {} } = (await harness.snapshot(RouterSubmissionsDoc, context)) ?? {};
-  for (const [submissionId, draft] of Object.entries(originals)) {
-    const submission = await harness.submission(Number(submissionId) as SubmissionId, context);
-    const record = await submission?.status(context);
-    if (record?.entry === entryId) return writtenMessage(message.content, draft);
-  }
-  return writtenMessage(message.content, undefined);
 }
 
 type QueuedInput = Exclude<InboxItem, { mode: "write" }>;

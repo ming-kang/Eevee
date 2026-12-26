@@ -106,12 +106,6 @@ class SqliteRouterIndex implements RouterHistoryIndex {
       if (update?.reset) this.#db.exec("DELETE FROM events;");
       else if (start < count)
         this.#db.prepare("DELETE FROM events WHERE exchange_no >= ?").run(start);
-      if (update?.hidden.length) {
-        const hidden = JSON.stringify(update.hidden);
-        this.#db
-          .prepare("DELETE FROM events WHERE entry_id IN (SELECT value FROM json_each(?))")
-          .run(hidden);
-      }
       const insert = this.#db.prepare(
         "INSERT INTO events (exchange_no, entry_id, source, at, text, ticket_id, event_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
       );

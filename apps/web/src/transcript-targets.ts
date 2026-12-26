@@ -11,7 +11,6 @@ export function focusRowKey(items: readonly TranscriptItem[], key: string): stri
   return items.find(
     (item) =>
       item.key === key ||
-      (item.kind === "replaced" && focusRowKey(item.items, key) !== undefined) ||
       (item.kind === "question" && item.toolAnchor === key) ||
       (item.kind === "worked" &&
         key.startsWith("tool:") &&
@@ -22,7 +21,7 @@ export function focusRowKey(items: readonly TranscriptItem[], key: string): stri
 type Section = { text: string; target: TranscriptTarget };
 
 function sections(
-  row: Exclude<TranscriptItem, { kind: "worked" | "date" | "gap" | "genui-check" | "replaced" }>,
+  row: Exclude<TranscriptItem, { kind: "worked" | "date" | "gap" | "genui-check" }>,
 ): Section[] {
   const { key } = row;
   if (row.kind === "user" && row.annotations?.length) {
@@ -65,7 +64,7 @@ export function findMatches(
       matches.push({ ...target, groupKey, occurrence });
   }
   for (const item of items) {
-    if (isMarginal(item) || item.kind === "replaced") continue;
+    if (isMarginal(item)) continue;
     if (item.kind === "assistant") {
       const parts = read(item.text).map(({ kind, text }) => ({ kind, text: visibleText(text) }));
       collect(parts, { key: item.key });
@@ -116,7 +115,6 @@ export function buildQuotedTargets(
       isMarginal(item) ||
       item.kind === "worked" ||
       item.kind === "compaction" ||
-      item.kind === "replaced" ||
       item.kind === "error"
     ) {
       continue;

@@ -5,6 +5,7 @@ import { parseUserReferences as parseRefs } from "./message-references.ts";
 import { stepTarget } from "./step-target.ts";
 import { projectA } from "./test-projects.ts";
 import {
+  latestRouterContinueKey as continueKey,
   formatMessageTime,
   isGroupedMessage,
   isThoughtStep,
@@ -12,7 +13,6 @@ import {
   messageSpeaker,
   readableCount,
   reduceTranscript as reduce,
-  latestRouterRetryKey as retryKey,
   reduceSettledTranscript as settledOf,
   silenceBackgroundCoordination,
   splitLiveTranscript,
@@ -243,6 +243,31 @@ test("background coordination is silent in chat while user turns and real replie
   );
 });
 
+test("a notice arriving during a user turn does not turn mixed work into background", () => {
+  const mixed = reduce([
+    e(1, [u0], "pi.user"),
+    report(2, ["t-1", "Sample"]),
+    e(3, [a([c("read-mid", "read", { path: "README.md" })])], "pi.assistant"),
+    e(4, [r("read-mid", "ok")], "pi.tool-result"),
+    e(5, [a("Answer for the user")], "pi.assistant"),
+    report(6, ["t-2", "Later"]),
+  ]);
+  const trailing = mixed.at(-1);
+  assert.ok(trailing?.kind === "notice");
+  assert.equal(turnAfter(mixed.slice(0, -1)).origin, "user");
+  const visible = silenceBackgroundCoordination(mixed);
+  assert.deepEqual(
+    visible.map((item) => item.kind),
+    ["user", "worked", "assistant"],
+  );
+  assert.deepEqual(
+    visible.flatMap((item) => (item.kind === "worked" ? item.steps.map((step) => step.key) : [])),
+    ["read-mid"],
+  );
+  const answer = visible.findLast((item) => item.kind === "assistant");
+  assert.equal(answer?.kind === "assistant" ? answer.sources : undefined, undefined);
+});
+
 test("a reply to Worker reports names their tickets once, also while it streams in after them", () => {
   const question = {
     ...e(3, [u("Which model?")], "eevee.notice"),
@@ -439,21 +464,34 @@ test("a tool-only turn on a user message keeps its work; live background thinkin
   );
 });
 
-test("retry only on latest completed/truncated/stopped reply or a stopped user-only tail", () => {
-  for (const stopReason of ["stop", "length", "aborted"]) {
+test("user continuation targets only the latest stopped or truncated reply while idle", () => {
+  for (const stopReason of ["length", "aborted"]) {
     const settled = settledOf([
       e(1, [u0, reply]),
       e(2, [u("Again")]),
       e(3, [a(stopReason === "aborted" ? "" : reply.content, { stopReason })]),
       e(4, [u("Worker update")], "eevee.notice"),
     ]);
-    assert.equal(retryKey(settled, undefined), "3:0");
-    assert.equal(retryKey(settled, live({ busy: true })), undefined);
+    assert.equal(continueKey(settled, undefined), "3:0");
+    assert.equal(continueKey(settled, live({ busy: true })), undefined);
   }
+  const stopped = settledOf([e(1, [u0]), e(2, [a("Done", { stopReason: "stop" })])]);
+  assert.equal(continueKey(stopped, undefined), undefined);
   const tail = settledOf([e(1, [u0, reply]), e(2, [u0])]);
-  assert.equal(retryKey(tail, undefined), undefined);
-  assert.equal(retryKey(tail, abortedRun), "2:0");
-  assert.equal(retryKey(tail, live({ busy: true, ...abortedRun })), undefined);
+  assert.equal(continueKey(tail, undefined), undefined);
+  assert.equal(continueKey(tail, abortedRun), undefined);
+  const framed = settledOf([
+    e(1, [u0]),
+    e(2, [a("Partial", { stopReason: "length" })]),
+    e(3, [u("framing")], "eevee.genui-check"),
+  ]);
+  assert.equal(continueKey(framed, undefined), "2:0");
+  assert.equal(
+    continueKey(settledOf([e(1, [u0]), e(2, [a("Partial", { stopReason: "aborted" })])]), {
+      runFailure: { taskId: 1, inputs: [], reason: "provider_response" },
+    } as unknown as LiveState),
+    undefined,
+  );
 });
 
 test("compaction shows the body of native and cached summaries without their envelopes", () => {
@@ -1264,40 +1302,25 @@ test("a command's result is its last line, and writing a file counts as added li
   assert.deepEqual(stepChanges(step("bash", { command: "ls" })), { added: 0, removed: 0 });
 });
 
-test("messages replaced by an edit fold into one row that links to them still reach", () => {
-  const omit = (id: number, ...targets: number[]) => ({
-    ...e(id, [], "eevee.router-retry"),
-    edits: targets.map((target) => ({ target, action: "omit" })),
-  });
+test("append-only history keeps every user and assistant message without folding", () => {
   const rows = reduce([
-    e(1, [u("Fix the tpyo")], "pi.user"),
-    e(2, [a([c("look", "read")])], "pi.assistant"),
-    e(3, [r("look", "file")], "pi.tool-result"),
-    e(4, [a("First answer")], "pi.assistant"),
-    e(5, [u("Fix a typo")], "pi.user"),
-    omit(6, 1, 2, 3, 4),
-    e(7, [a("Second answer")], "pi.assistant"),
-    e(8, [u("Fix the typo")], "pi.user"),
-    omit(9, 5, 7),
-    e(10, [a("Final answer")], "pi.assistant"),
+    e(1, [u("First question")], "pi.user"),
+    e(2, [a("First answer")], "pi.assistant"),
+    e(3, [u("Second question")], "pi.user"),
+    e(4, [a("Second answer")], "pi.assistant"),
   ]);
   assert.deepEqual(
     rows.map((item) => [item.kind, item.key]),
     [
-      ["replaced", "1:0"],
-      ["user", "8:0"],
-      ["assistant", "10:0"],
+      ["user", "1:0"],
+      ["assistant", "2:0"],
+      ["user", "3:0"],
+      ["assistant", "4:0"],
     ],
   );
-  const [replaced] = rows;
-  assert.ok(replaced?.kind === "replaced");
-  assert.deepEqual(
-    replaced.items.map((item) => item.kind),
-    ["user", "worked", "assistant", "user", "assistant"],
-  );
-  assert.equal(focusRowKey(rows, "5:0"), "1:0");
-  assert.equal(findMatches(rows, "answer").length, 1);
-  assert.equal(readableCount(rows, true), 2);
+  assert.equal(focusRowKey(rows, "1:0"), "1:0");
+  assert.equal(findMatches(rows, "answer").length, 2);
+  assert.equal(readableCount(rows, true), 4);
 });
 
 test("a GenUI check is a small row of its own that doesn't take over the reply before it", () => {
@@ -1308,12 +1331,9 @@ test("a GenUI check is a small row of its own that doesn't take over the reply b
   const settled = settledOf(entries);
   const row = settled.finalItems.at(-1);
   assert.deepEqual(row, { kind: "genui-check", key: "2:0", text: note, blocks: 2 });
-  assert.equal(retryKey(settled, undefined), "1:1");
+  assert.equal(continueKey(settled, undefined), undefined);
   assert.equal(readableCount(settled.finalItems, false), 2);
   assert.deepEqual(findMatches(settled.finalItems, "GenUI check"), []);
-
-  const { finalItems } = settledOf(entries, new Set([2]));
-  assert.equal(finalItems.at(-1)?.kind, "assistant");
 });
 
 test("reading the GenUI guide is named for what it is, not shown as a file", () => {

@@ -9,7 +9,7 @@ const source = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Granting access lets text run as a program, so every <Markdown> that does is listed here on purpose.
 const GRANTED: Readonly<Record<string, readonly string[]>> = {
-  "transcript-message.tsx": ['{chat && item.kind === "assistant" ? "full" : "none"}', '"static"'],
+  "transcript-message.tsx": ['{chat && item.kind === "assistant" ? "full" : "none"}'],
 };
 
 test("only the Router's own replies are granted access to run blocks", () => {

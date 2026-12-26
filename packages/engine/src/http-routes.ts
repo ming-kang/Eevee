@@ -39,7 +39,6 @@ import {
   type ReadTaskResponse,
   ReconnectMcpRequestSchema,
   RefreshModelsRequestSchema,
-  type RouterMessageResponse,
   type RouterQuestionResponse,
   type SearchTicketsResponse,
   SendMessageRequestSchema,
@@ -618,11 +617,6 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       );
       const result = await projects.sendRouterMessage(params.projectId, input);
       sendJson(res, result.deduplicated ? 200 : 202, result);
-    }),
-    route("GET", "/projects/:projectId/router/messages/:entryId", async ({ res, params }) => {
-      await sendFrom<RouterMessageResponse>(res, params.projectId, ({ router }) =>
-        router.message(params.entryId),
-      );
     }),
     route("POST", "/projects/:projectId/router/stop", async ({ res, params }) => {
       sendJson(res, 200, await projects.restoreRouterInputs(params.projectId));

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import {
   type FauxResponseFactory,
   fauxProvider,
+  fauxText,
   fauxToolCall,
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
@@ -145,11 +147,24 @@ test("browsing and bookmarking while a response is running neither interrupts no
   );
 });
 
-test("mark targets are stable through retries and rebuilding the derived index", async () => {
+test("mark targets and references stay stable through failed-turn retries and index rebuilds", async () => {
   await withTempDir(async (dir) => {
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
-    let attempt = 0;
-    const opts = { dir, faux, responseFactory: () => reply(`Answer ${++attempt}`) };
+    let step = 0;
+    const responseFactory: FauxResponseFactory = () => {
+      step += 1;
+      if (step === 1)
+        return reply(
+          [fauxText("Checking before failure"), fauxToolCall("read", { path: "note.txt" })],
+          {
+            stopReason: "toolUse",
+          },
+        );
+      if (step === 2)
+        return reply("failed", { stopReason: "error", errorMessage: "fixture error" });
+      return reply("Recovered answer");
+    };
+    const opts = { dir, faux, responseFactory };
     let path = "";
     let id: ProjectId;
     let keep = 0;
@@ -159,34 +174,43 @@ test("mark targets are stable through retries and rebuilding the derived index",
       using lease = await engine.acquireProject(id);
       const project = lease.handle;
       path = projectPaths(engine.layout, id).routerIndex;
+      await writeFile(join(dir, "note.txt"), "body");
       await talk(project, "Question");
-      const [answer, user] = (await client.getRouterTree(id)).rows;
+      const rows = (await client.getRouterTree(id, { mode: "dialogue" })).rows;
+      const answer = rows.find((row) => row.source === "assistant");
+      const user = rows.find((row) => row.source === "user");
       assert.ok(answer && user);
       keep = user.entryId;
       old = answer.entryId;
-      await Promise.all([
-        client.markRouterMessage(id, { entryId: keep, text: "Keep", references: [old] }),
-        client.markRouterMessage(id, { entryId: old, text: "Discard" }),
-      ]);
-      assert.equal((await client.getRouterTree(id, { mode: "marked" })).rows.length, 2);
+      await client.markRouterMessage(id, { entryId: keep, text: "Keep", references: [old] });
+      await client.markRouterMessage(id, { entryId: old, text: "Earlier reply" });
+
       await project.router.retry();
       await project.root.waitForIdle(context);
-      const rows = (await client.getRouterTree(id)).rows;
-      assert.equal(rows[0]?.preview, "Answer 2");
-      assert.equal(rows[0]?.marks.length, 0);
-      assert.deepEqual(rows[1]?.marks, [{ author: "user", text: "Keep", references: [] }]);
+      const marked = (await client.getRouterTree(id, { mode: "marked" })).rows;
+      assert.deepEqual(
+        marked.map((row) => row.entryId),
+        [old, keep],
+      );
+      assert.deepEqual(marked[0]?.marks, [
+        { author: "user", text: "Earlier reply", references: [] },
+      ]);
+      assert.deepEqual(marked[1]?.marks, [{ author: "user", text: "Keep", references: [old] }]);
+      assert.ok(
+        (await client.getRouterTree(id)).rows.some((row) => row.preview === "Recovered answer"),
+      );
     }, opts);
     await rm(path);
     await withTestEngine(async ({ client }) => {
       const page = await client.getRouterTree(id, { mode: "marked" });
       assert.deepEqual(
         page.rows.map((r) => r.entryId),
-        [keep],
+        [old, keep],
       );
-      assert.deepEqual(page.rows[0]?.marks, [{ author: "user", text: "Keep", references: [] }]);
-      await assert.rejects(client.markRouterMessage(id, { entryId: old }), apiError(400));
+      assert.deepEqual(page.rows[1]?.marks, [{ author: "user", text: "Keep", references: [old] }]);
+      await client.markRouterMessage(id, { entryId: old, text: "Still valid" });
       await assert.rejects(
-        client.markRouterMessage(id, { entryId: keep, references: [old] }),
+        client.markRouterMessage(id, { entryId: keep, references: [old - 1] }),
         apiError(400),
       );
     }, opts);

@@ -28,11 +28,11 @@
   .history-button > svg, .history-progress > svg { @apply size-3.5 shrink-0; }
   @media (pointer: coarse) { .history-button, .history-progress { @apply min-h-11; } }
   .transcript-frame[data-mode="chat"] .transcript-inner { @apply gap-4 pt-6 pb-4; }
-  .transcript-inner > :is(.message, .worked, .notice, .date-divider, .compaction-row, .replaced-turn) {
+  .transcript-inner > :is(.message, .worked, .notice, .date-divider, .compaction-row) {
     animation: ev-row-in 250ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   @media (prefers-reduced-motion: reduce) {
-    .transcript-inner > :is(.message, .worked, .notice, .date-divider, .compaction-row, .replaced-turn) {
+    .transcript-inner > :is(.message, .worked, .notice, .date-divider, .compaction-row) {
       animation: none;
     }
   }
@@ -173,22 +173,20 @@
   @media (hover: hover) {
     .message-actions, .message-detail { @apply opacity-0 transition-opacity; }
     .message:is(:hover, :focus-within) :is(.message-actions, .message-detail),
-    .message:last-child .message-actions, .message-actions[data-retry] { @apply opacity-100; }
-    .user-message > .message-actions:not([data-retry]) { @apply absolute top-0 right-full z-10 pr-2; }
+    .message:last-child .message-actions { @apply opacity-100; }
+    .user-message > .message-actions { @apply absolute top-0 right-full z-10 pr-2; }
     @container (max-width: 560px) {
       .user-message { max-width: calc(100% - 6.5rem); }
-      .user-message:has(.message-actions[data-edit]) { max-width: calc(100% - 8.5rem); }
       .user-message > .message-actions > .row-time { display: none; }
     }
   }
-  .user-message:has(.message-actions[data-retry]) { @apply flex flex-col; }
   .user-message > .message-actions { @apply order-last mt-1 -mr-1.5 self-end; }
   @media (hover: none) {
     .user-message:has(.message-actions) { @apply flex flex-col; }
     .user-message > .message-actions { @apply mt-0 -mr-3 -mb-2; }
     .message-meta { @apply mt-0 mb-0 -ml-3; }
     .message-actions { @apply gap-0; }
-    .message:not(:last-child, :focus, :focus-within) .message-actions:not([data-retry]) {
+    .message:not(:last-child, :focus, :focus-within) .message-actions {
       @apply hidden;
       & + .message-detail { @apply pl-3; }
     }
@@ -263,11 +261,6 @@
   .transcript-frame[data-mode="chat"] .compaction-row[open] { @apply w-full rounded-xl p-3 text-left; }
   .transcript-frame[data-mode="chat"] .compaction-row > summary { @apply mx-auto; }
   .transcript-frame[data-mode="chat"] .compaction-row[open] > summary { @apply mx-0; }
-  .replaced-turn { @apply min-w-0 text-xs text-subtle; }
-  .replaced-turn > summary { @apply ml-auto w-fit cursor-pointer py-1 can-hover-or-open:text-ink pointer-coarse:py-3; }
-  .replaced-turn[open] { @apply rounded-xl border border-line px-3 py-2 text-[0.8125rem] text-muted; }
-  .replaced-turn > :not(summary) { @apply my-2; }
-  .replaced-turn > .user-message { @apply ml-auto w-fit; }
   .worked {
     @apply flex min-w-0 flex-col gap-1 text-[0.8125rem] leading-6;
     content-visibility: auto;

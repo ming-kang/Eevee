@@ -22,6 +22,7 @@ function apiError(error: ConstructorParameters<typeof EeveeApiError>[1], status 
 }
 
 test("every API error reads naturally in both languages and only uses the details it carries", () => {
+  assert.equal("message_not_editable" in API_ERROR_TEXT, false);
   for (const code of API_ERROR_CODES) {
     const names = new Set<string>(apiErrorParamNames(code));
     for (const t of [en, zh]) {

@@ -180,8 +180,6 @@ export const RestoreRouterInputsResponseSchema = obj({
   restored: arr(obj({ id: int({ minimum: 1 }), ...writtenMessage })),
 });
 export type RestoreRouterInputsResponse = Static<typeof RestoreRouterInputsResponseSchema>;
-export const RouterMessageResponseSchema = obj(writtenMessage);
-export type RouterMessageResponse = Static<typeof RouterMessageResponseSchema>;
 
 export const ListPromptTemplatesResponseSchema = obj({
   templates: arr(obj({ name: str(), description: str(), argumentHint: opt(str()) })),
@@ -196,7 +194,6 @@ const RequestIdSchema = str({ pattern: "^[A-Za-z0-9._:-]{1,128}$" });
 const submission = {
   requestId: opt(RequestIdSchema),
   mode: opt(InputModeSchema),
-  replaces: opt(int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
 } as const;
 const withText = {
   ...submission,

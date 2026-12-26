@@ -902,8 +902,6 @@ export const zhCN = {
   "Run interrupted": "运行已中断",
   "Technical details": "技术详情",
   Retry: "重试",
-  "Regenerate reply": "重新生成",
-  "Regenerating…": "正在重新生成…",
   Stopped: "已停止",
   "Response truncated (reached output length limit)": "回复因达到长度上限被截断",
   "Model returned an empty response.": "模型返回了空回复。",
@@ -978,11 +976,6 @@ export const zhCN = {
   "Send now": "现在发送",
   "Removed from the queue": "已从队列移除",
   "Draft removed": "已移除草稿",
-  "Edit message": "修改消息",
-  "Replace and resend": "替换并重发",
-  "Send as a new message": "作为新消息发送",
-  "Finish or cancel the current edit first.": "请先完成或取消当前的编辑。",
-  Edited: "已修改",
   Undo: "撤销",
   "Save and keep in the queue": "保存并继续排队",
   "Save and send at the next step": "保存并在下一步送达",
@@ -1142,9 +1135,7 @@ export const zhCN = {
     "这条消息已用别的内容发送过。请修改后再发送。",
   "The Router is replying. Wait for it to finish or stop it first.":
     "Router 正在回复，请等它结束或先停止它。",
-  "There is no reply to regenerate yet.": "还没有可以重新生成的回复。",
-  "This message can no longer be edited. Send a new one instead.":
-    "这条消息已经不能修改了，请另发一条。",
+  "Only a failed reply can be retried.": "只有失败的回复才能重试。",
   "This changed while you were looking at it. Check the latest and try again.":
     "内容刚刚有更新，请查看最新状态后重试。",
   "This ticket no longer exists.": "这张工单已不存在。",
@@ -1347,8 +1338,6 @@ export type Translate = (
   params?: Readonly<Record<string, string | number>>,
 ) => string;
 
-const englishLabels: Partial<Record<LocaleKey, string>> = { "Regenerate reply": "Retry" };
-
 const englishSingular: Partial<Record<LocaleKey, string>> = {
   "{count} parts can’t be shown": "{count} part can’t be shown",
   "Told the Router about {count} blocks with problems":
@@ -1402,7 +1391,7 @@ export function translate(
   params?: Readonly<Record<string, string | number>>,
 ) {
   const singular = params?.count === 1 ? englishSingular[key] : undefined;
-  const label = locale === "zh-CN" ? zhCN[key] : (singular ?? englishLabels[key] ?? key);
+  const label = locale === "zh-CN" ? zhCN[key] : (singular ?? key);
   return label.replace(/\{(\w+)\}/g, (match, name: string) =>
     params && Object.hasOwn(params, name) ? String(params[name]) : match,
   );

@@ -18,7 +18,6 @@ import type {
   createReadTool,
   createWriteTool,
 } from "@earendil-works/pi-durable/tools";
-import { ROUTER_RETRY_ENTRY_KIND } from "@eevee/protocol";
 
 type GuardDoc = {
   versions: Record<string, string>;
@@ -36,7 +35,7 @@ const WriteGuardDoc = defineDoc<GuardDoc>({
 });
 
 const MAX_TRACKED_PATHS = 512;
-const INVALIDATING_KINDS = new Set(["pi.compaction", "pi.reset", ROUTER_RETRY_ENTRY_KIND]);
+const INVALIDATING_KINDS = new Set(["pi.compaction", "pi.reset"]);
 
 async function canonicalKey(env: ExecutionEnv, path: string, context: Context): Promise<string> {
   const resolved = await env.canonicalPath(path, context);

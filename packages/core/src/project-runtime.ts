@@ -127,10 +127,7 @@ export class ProjectRuntime {
           await this.#routerIndexSyncing;
         }
         const marks = await this.#requireHarness().snapshot(MarksDoc, context);
-        return marksIndexView(
-          this.#routerIndex,
-          marks ?? { byEntry: {}, hidden: {}, resetFrom: 0 },
-        );
+        return marksIndexView(this.#routerIndex, marks ?? { byEntry: {}, resetFrom: 0 });
       };
     }
     this.#livingContext = withAbortSignal(this.#living.signal, BACKGROUND_CONTEXT);

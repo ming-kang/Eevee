@@ -1,4 +1,4 @@
-import { Bookmark, ChevronRight, Pencil, Reply, RotateCcw, Wrench } from "lucide-react";
+import { Bookmark, ChevronRight, Reply, Wrench } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { CopyButton } from "./copy-button.tsx";
 import { clock, duration } from "./duration.ts";
@@ -41,24 +41,16 @@ export const MessageActions = memo(function MessageActions({
   text,
   quote,
   mark,
-  edit,
-  retry,
   time,
 }: {
   text: string;
   quote?: (text: string) => void;
   mark?: () => void;
-  edit?: () => void;
-  retry?: { run: () => void; busy: boolean };
   time?: string;
 }) {
   const { t } = useI18n();
   return (
-    <div
-      className="message-actions"
-      data-edit={Boolean(edit) || undefined}
-      data-retry={Boolean(retry) || undefined}
-    >
+    <div className="message-actions">
       {quote && text.trim() && (
         <button
           type="button"
@@ -81,30 +73,6 @@ export const MessageActions = memo(function MessageActions({
           onClick={mark}
         >
           <Bookmark />
-        </button>
-      )}
-      {edit && (
-        <button
-          className="footer-icon-action"
-          type="button"
-          title={t("Edit message")}
-          aria-label={t("Edit message")}
-          onClick={edit}
-        >
-          <Pencil />
-        </button>
-      )}
-      {retry && (
-        <button
-          className="footer-icon-action"
-          type="button"
-          title={t(retry.busy ? "Regenerating…" : "Regenerate reply")}
-          aria-label={t(retry.busy ? "Regenerating…" : "Regenerate reply")}
-          aria-busy={retry.busy}
-          disabled={retry.busy}
-          onClick={retry.run}
-        >
-          <RotateCcw />
         </button>
       )}
       {time && (

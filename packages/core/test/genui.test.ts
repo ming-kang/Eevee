@@ -9,10 +9,9 @@ import {
   fauxAssistantMessage as reply,
   type SystemMessage,
 } from "@earendil-works/pi-ai";
-import { AssistantEntry, InboxDoc, LiveDoc, UserEntry } from "@earendil-works/pi-durable";
+import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { GUIDE, readableMarkdown } from "@eevee/genui";
-import { GENUI_CHECK_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND } from "@eevee/protocol";
-import { noteGenuiProblems } from "../src/genui-check.ts";
+import { GENUI_CHECK_ENTRY_KIND } from "@eevee/protocol";
 import { projectExchanges } from "../src/history/projection.ts";
 import type { RouterHistoryIndex } from "../src/history/records.ts";
 import { readTree } from "../src/history/tree.ts";
@@ -127,56 +126,33 @@ test("the next message carries one note about a block that failed, without a run
   assert.deepEqual(projectExchanges(note), []);
 });
 
-test("a regenerated reply takes its problems with it", async (t) => {
-  const { send, retry, notes } = await open(t, [BAD, GOOD, "Next."]);
-  await send("one");
-  await retry();
-  await send("two");
-  assert.equal((await notes()).length, 0);
-});
-
-test("a reply replaced by a compacted regeneration takes its problems with it", async (t) => {
-  const { fixture, root, notes } = await open(t, []);
-  const { harness } = fixture.project;
-  await harness.commit(async (tx) => {
-    const bad = await tx.appendEntry(AssistantEntry, root.id, { model: [reply(BAD)] });
-    await tx.appendEntry(root.id, {
-      kind: ROUTER_RETRY_ENTRY_KIND,
-      edits: [
-        {
-          target: bad.id,
-          action: "replace",
-          messages: [{ role: "user", content: "one", timestamp: 1 }],
-        },
-      ],
-    });
-  }, context);
-  await noteGenuiProblems(harness, root, context);
-  assert.equal((await notes()).length, 0);
-});
-
-test("a turn that began with a note can still be regenerated and edited", async (t) => {
-  const { root, send, retry, prompts } = await open(t, [BAD, "Second.", "Again.", "Edited."]);
+test("a failed turn keeps its GenUI note and earlier replies when retried", async (t) => {
+  const { send, retry, notes, prompts } = await open(t, [
+    BAD,
+    () => reply("failed", { stopReason: "error", errorMessage: "fixture error" }),
+    GOOD,
+  ]);
   await send("one");
   await send("two");
+  assert.equal((await notes()).length, 1);
+
   await retry();
-  assert.deepEqual((await prompts()).slice(-2), ["two", "Again."]);
-  const two = (await conversationEntries(root)).findLast((entry) => UserEntry.is(entry));
-  await send("two, edited", { replaces: two?.id });
-  assert.deepEqual((await prompts()).slice(-2), ["two, edited", "Edited."]);
+  const seen = await prompts();
+  assert.deepEqual(seen.slice(-5), ["one", BAD, seen[2], "two", GOOD]);
+  assert.equal(seen.filter((text) => NOTE.test(text)).length, 1);
+  assert.equal((await notes()).length, 1);
 });
 
-test("a message queued behind a failing reply is noted one turn later, and withdrawing it keeps the reply replaceable", async (t) => {
+test("a withdrawn queued message stays withdrawn and each earlier reply is noted once", async (t) => {
   const started = Promise.withResolvers<void>();
   const gate = Promise.withResolvers<void>();
-  const { fixture, router, root, requests, send, retry, notes, prompts } = await open(t, [
+  const { fixture, router, root, requests, send, notes } = await open(t, [
     BAD,
     async () => {
       started.resolve();
       await gate.promise;
       return reply(BAD);
     },
-    "Fresh.",
     "Last.",
   ]);
   await send("one");
@@ -191,23 +167,10 @@ test("a message queued behind a failing reply is noted one turn later, and withd
   await root.waitForIdle(context);
   assert.equal((await notes()).length, 1);
 
-  await retry();
-  assert.deepEqual((await prompts()).slice(-2), ["two", "Fresh."]);
+  await assert.rejects(router.retry(), { code: "nothing_to_retry" });
   await send("three");
-  assert.equal(requests.at(-1)?.filter((text) => NOTE.test(text)).length, 1);
-});
-
-test("a note left behind by a message that never arrived doesn't block regenerating or editing", async (t) => {
-  const { fixture, root, send, retry, notes, prompts } = await open(t, [BAD, "Fresh.", "Edited."]);
-  await send("one");
-  const { harness } = fixture.project;
-  await noteGenuiProblems(harness, root, context);
-  assert.equal((await notes()).length, 1);
-  await retry();
-  assert.deepEqual(await prompts(), ["one", "Fresh."]);
-  const one = (await conversationEntries(root)).findLast((entry) => UserEntry.is(entry));
-  await send("one, edited", { replaces: one?.id });
-  assert.deepEqual(await prompts(), ["one, edited", "Edited."]);
+  assert.equal(requests.at(-1)?.filter((text) => NOTE.test(text)).length, 2);
+  assert.equal((await notes()).length, 2);
 });
 
 test("a stopped reply is checked up to the block it was writing", async (t) => {

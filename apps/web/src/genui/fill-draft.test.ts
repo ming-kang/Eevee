@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { sendGate } from "../composer-gates.ts";
 import { compactInvocation } from "../composer-slash.ts";
-import { type Draft, draftMessage, editSentDraft, emptyDraft, routerDraftKey } from "../drafts.ts";
+import {
+  type Draft,
+  draftMessage,
+  editQueuedDraft,
+  emptyDraft,
+  routerDraftKey,
+} from "../drafts.ts";
 import { splitAnnotations } from "../quote.ts";
 import { projectA } from "../test-projects.ts";
 import { getDraftStore } from "../use-draft.ts";
@@ -61,7 +67,7 @@ test("attachments, annotations and queued rows survive", () => {
 
 test("refuses while sending or editing an earlier message", () => {
   assert.match(refused(fillDraft({ ...of(""), busy: true }, "采用 A")) ?? "", /busy/);
-  const editing = editSentDraft(emptyDraft(), { text: "旧消息" }, 12);
+  const editing = editQueuedDraft(emptyDraft(), { text: "旧消息", attachments: [] });
   assert.match(refused(fillDraft({ draft: editing, busy: false }, "采用 A")) ?? "", /editing/);
 });
 

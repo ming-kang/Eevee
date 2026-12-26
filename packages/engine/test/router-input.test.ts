@@ -6,8 +6,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ProjectHandle } from "@eevee/core";
-import { extractContentText } from "@eevee/protocol";
-import { apiError, withTestEngine } from "./helpers.ts";
+import { API_PREFIX, extractContentText } from "@eevee/protocol";
+import { withTestEngine } from "./helpers.ts";
 
 function holdPreparation(handle: ProjectHandle) {
   const entered = Promise.withResolvers<void>();
@@ -171,53 +171,123 @@ test("late preparation cannot start work after project deletion or Engine shutdo
   }, options);
 });
 
-test("an edited message replaces the sent one, keeping its attachments and dropping it from search", async () => {
-  const requests: string[] = [];
+test("sent history rejects replaces payloads and has no edit-only message endpoint", async () => {
+  await withTestEngine(async ({ client, dir, url }) => {
+    const { project } = await client.createProject({ workspaces: [dir] });
+    const sentResponse = await client.sendRouterMessage(project.id, {
+      text: "Original prompt",
+      requestId: "sent",
+    });
+    const sent = (await client.listAgentEntries(project.id, { kind: "router" })).entries.find(
+      (entry) => entry.kind === "pi.user",
+    );
+    assert.ok(sent);
+    const endpoint = `${url}${API_PREFIX}/projects/${project.id}/router/messages`;
+
+    const readEdit = await fetch(`${endpoint}/${sent.id}`);
+    assert.equal(readEdit.status, 404);
+    assert.equal(((await readEdit.json()) as { code: string }).code, "route_not_found");
+    const replace = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Replacement text", replaces: sent.id, requestId: "edit" }),
+    });
+    assert.equal(replace.status, 400);
+    assert.equal(((await replace.json()) as { code: string }).code, "invalid_request");
+
+    assert.deepEqual(
+      await client.sendRouterMessage(project.id, {
+        text: "Original prompt",
+        requestId: "sent",
+      }),
+      { ...sentResponse, deduplicated: true },
+    );
+    const entries = (await client.listAgentEntries(project.id, { kind: "router" })).entries;
+    assert.equal(entries.filter((entry) => entry.kind === "pi.user").length, 1);
+    assert.doesNotMatch(JSON.stringify(entries), /Replacement text/);
+    assert.equal(
+      (await client.getRouterTree(project.id, { query: "Original prompt" })).rows.length,
+      1,
+    );
+    assert.equal(
+      (await client.getRouterTree(project.id, { query: "Replacement text" })).rows.length,
+      0,
+    );
+  }, options);
+});
+
+test("queue withdrawal and stop restore original draft text and attachments without touching history", async () => {
+  const started = Promise.withResolvers<void>();
+  let calls = 0;
+  const attachments = [
+    { kind: "workspace" as const, workspace: 0, path: "note.txt" },
+    { kind: "inline" as const, name: "a.png", mimeType: "image/png", data: "QUFB" },
+  ];
   await withTestEngine(
-    async ({ engine, client, dir }) => {
-      await mkdir(join(engine.layout.root, "prompts"), { recursive: true });
-      await writeFile(join(engine.layout.root, "prompts", "tidy.md"), "Tidy up: $1");
+    async ({ client, engine, dir }) => {
       await writeFile(join(dir, "note.txt"), "note");
       const { project } = await client.createProject({ workspaces: [dir] });
       using lease = await engine.acquireProject(project.id);
       const { root } = lease.handle;
-      const original = {
+      await client.sendRouterMessage(project.id, { text: "First", requestId: "first" });
+      await started.promise;
+
+      const queued = await client.sendRouterMessage(project.id, {
         text: "/tidy hedaer",
-        attachments: [
-          { kind: "workspace" as const, workspace: 0, path: "note.txt" },
-          { kind: "inline" as const, name: "a.csv", mimeType: "text/csv", data: "YSxi" },
-        ],
-      };
-      await client.sendRouterMessage(project.id, { ...original, requestId: "sent" });
-      await root.waitForIdle(BACKGROUND_CONTEXT);
-      const sent = (await client.listAgentEntries(project.id, { kind: "router" })).entries.find(
-        (entry) => entry.kind === "pi.user",
-      );
-      assert.ok(sent);
-      assert.deepEqual(await client.getRouterMessage(project.id, sent.id), original);
+        attachments,
+        mode: "followUp",
+        requestId: "queued",
+      });
+      assert.ok(queued.submissionId);
+      assert.deepEqual(await client.withdrawRouterInput(project.id, queued.submissionId), {
+        restored: [{ id: queued.submissionId, text: "/tidy hedaer", attachments }],
+      });
 
-      const edit = { ...original, text: "/tidy header", requestId: "edit", replaces: sent.id };
-      await client.sendRouterMessage(project.id, edit);
+      const second = await client.sendRouterMessage(project.id, {
+        text: "/tidy second",
+        attachments,
+        mode: "followUp",
+        requestId: "queued-2",
+      });
+      assert.ok(second.submissionId);
+      assert.deepEqual(await client.stopRouter(project.id), {
+        restored: [{ id: second.submissionId, text: "/tidy second", attachments }],
+      });
       await root.waitForIdle(BACKGROUND_CONTEXT);
-      assert.match(requests.at(-1) ?? "", /Tidy up: header/);
-      assert.doesNotMatch(requests.at(-1) ?? "", /hedaer/);
-      const rows = async (query: string) =>
-        (await client.getRouterTree(project.id, { query })).rows.length;
-      assert.deepEqual([await rows("hedaer"), await rows("Tidy up: header")], [0, 1]);
 
-      const { replaces: _, ...retried } = edit;
-      assert.equal((await client.sendRouterMessage(project.id, retried)).deduplicated, true);
-      await assert.rejects(
-        client.sendRouterMessage(project.id, { text: "Again", replaces: sent.id }),
-        apiError(409, "message_not_editable"),
-      );
-      await assert.rejects(client.getRouterMessage(project.id, 0), apiError(400));
+      const texts = () =>
+        client
+          .listAgentEntries(project.id, { kind: "router" }, { limit: 100 })
+          .then(({ entries }) =>
+            entries
+              .filter((entry) => entry.kind === "pi.user")
+              .map((entry) => extractContentText(entry.model?.[0]?.content))
+              .sort(),
+          );
+      assert.deepEqual(await texts(), ["First"]);
+
+      await client.sendRouterMessage(project.id, {
+        text: "Tidy second",
+        attachments,
+        requestId: "after-stop",
+      });
+      await root.waitForIdle(BACKGROUND_CONTEXT);
+      const after = await texts();
+      assert.equal(after.length, 2);
+      assert.ok(after.includes("First") && after.some((text) => text.includes("Tidy second")));
     },
     {
-      userHomeDir: null,
-      responseFactory: (context) => {
-        requests.push(JSON.stringify(context.messages));
-        return fauxAssistantMessage("ok");
+      ...options,
+      responseFactory: async (_, opts) => {
+        calls += 1;
+        if (calls > 1) return fauxAssistantMessage("After stop.");
+        started.resolve();
+        const signal = opts?.signal;
+        if (signal && !signal.aborted)
+          await new Promise<void>((resolve) =>
+            signal.addEventListener("abort", () => resolve(), { once: true }),
+          );
+        return fauxAssistantMessage("", { stopReason: "aborted" });
       },
     },
   );

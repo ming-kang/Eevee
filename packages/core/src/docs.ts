@@ -29,7 +29,6 @@ import { ProjectError } from "./errors.ts";
 import type { MessageReceipt, StoredDraft } from "./submissions.ts";
 
 export type { QuestionId, QuestionItem, RouterQuestion } from "@eevee/protocol";
-export { ROUTER_RETRY_ENTRY_KIND } from "@eevee/protocol";
 
 export const NoticeEntry = defineEntry<NoticeData>("eevee.notice");
 export const NOTICE_ENTRY_KIND = NoticeEntry.kind;

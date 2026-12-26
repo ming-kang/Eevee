@@ -15,7 +15,7 @@ import {
   parseTaskNotification,
   TASK_NOTIFICATION_ENTRY_KIND,
 } from "@eevee/protocol";
-import { NoticeEntry, ROUTER_RETRY_ENTRY_KIND, RouterDispatchEntry } from "../docs.ts";
+import { NoticeEntry, RouterDispatchEntry } from "../docs.ts";
 import { cleanMarksForHistory } from "./marks.ts";
 import type {
   HistoryActivity,
@@ -137,21 +137,10 @@ export async function syncEvents(
     if (!last) break;
     const reset = page.items.findLastIndex((entry) => ResetEntry.is(entry));
     const entries = page.items.slice(reset + 1);
-    const hidden = new Set<number>();
-    for (const entry of entries) {
-      if (entry.kind === ROUTER_RETRY_ENTRY_KIND)
-        for (const edit of entry.edits ?? []) hidden.add(edit.target);
-    }
-
     const start = reset >= 0 ? 0 : count;
     const tail: Exchange[] = [];
-    const update: HistoryUpdate = {
-      reset: reset >= 0,
-      hidden: [...hidden],
-      activity: [],
-    };
+    const update: HistoryUpdate = { reset: reset >= 0, activity: [] };
     for (const entry of entries) {
-      if (hidden.has(entry.id)) continue;
       tail.push(...projectExchanges(entry));
       const activity = activityFor(entry);
       if (activity) update.activity.push(activity);
@@ -159,9 +148,9 @@ export async function syncEvents(
     const events = tail.map((event, i) => ({ ...event, id: start + i }));
     index.replaceTail(start, events, last.id, update);
     count = start + events.length;
-    if (reset >= 0 || hidden.size > 0) {
-      const resetFrom = reset >= 0 ? page.items[reset]?.id : undefined;
-      await root.commit((tx) => cleanMarksForHistory(tx, update.hidden, resetFrom), context);
+    const resetFrom = reset >= 0 ? page.items[reset]?.id : undefined;
+    if (resetFrom !== undefined) {
+      await root.commit((tx) => cleanMarksForHistory(tx, resetFrom), context);
     }
     cursor = page.next;
   } while (cursor !== undefined);

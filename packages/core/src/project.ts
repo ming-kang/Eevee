@@ -48,12 +48,7 @@ import {
   createRouterQuestion,
 } from "./question-ops.ts";
 import { retryRouter } from "./router-retry.ts";
-import {
-  type RouterInput,
-  type RouterSendOptions,
-  readRouterMessage,
-  restoreRouterInputs,
-} from "./submissions.ts";
+import { type RouterInput, type RouterSendOptions, restoreRouterInputs } from "./submissions.ts";
 import {
   handoffTask,
   killTask,
@@ -158,7 +153,6 @@ function projectOperations(
       runtime.sendRouterMessage(input, options),
     fileTarget: (entryId: number, ref: WorkspaceFileRef) => runtime.routerFileTarget(entryId, ref),
     restoreInputs: (id?: number) => restoreRouterInputs(harness, root, id, context),
-    message: (entryId: number) => readRouterMessage(harness, root, entryId, context),
     retry: () => retryRouter(harness, root, context),
     startCompaction,
     compact: async (instructions?: string) => (await startCompaction(instructions))(),

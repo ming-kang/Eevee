@@ -44,7 +44,7 @@ import { ShellHandoffContext } from "./shell-handoff.ts";
 import { showError } from "./toast.ts";
 import {
   isGroupedMessage,
-  latestRouterRetryKey,
+  latestRouterContinueKey,
   type Prose,
   readableCount,
   splitLiveTranscript,
@@ -53,7 +53,7 @@ import {
 import { LivePhase, RunFeedback, TypingDots, useTranscriptTps } from "./transcript-awareness.tsx";
 import { useTranscriptFind } from "./transcript-find.tsx";
 import type { ReadEntries } from "./transcript-history.ts";
-import { Message, ReplacedRow, type RetryAction } from "./transcript-message.tsx";
+import { Message, type RetryAction } from "./transcript-message.tsx";
 import {
   positionKey,
   questionIdFromKey,
@@ -267,10 +267,7 @@ export const Transcript = memo(function Transcript({
   taskOwner,
   onOpenTask,
   retry,
-  retryTurn,
   continueTurn,
-  editable,
-  editMessage,
   quote,
   markMessage,
   openQuoteAnchor,
@@ -294,10 +291,7 @@ export const Transcript = memo(function Transcript({
   taskOwner: AgentRef;
   onOpenTask: (taskId: BackgroundTaskId) => void;
   retry?: RetryAction;
-  retryTurn?: RetryAction;
   continueTurn?: () => void;
-  editable?: number;
-  editMessage?: (entryId: number) => void;
   quote?: Quote;
   markMessage?: (entryId: number) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
@@ -336,7 +330,8 @@ export const Transcript = memo(function Transcript({
   const failure =
     live?.run !== undefined ||
     live?.runFailure?.reason === "aborted" ||
-    live?.runFailure?.reason === "reset"
+    live?.runFailure?.reason === "reset" ||
+    live?.runFailure?.reason === "nothing_to_answer"
       ? undefined
       : live?.runFailure;
   const retryAt = live?.generation?.retry?.at;
@@ -352,9 +347,9 @@ export const Transcript = memo(function Transcript({
     failure: loadError,
     load,
   } = history;
-  const retryKey = useMemo(
-    () => (retryTurn ? latestRouterRetryKey(current, live) : undefined),
-    [retryTurn, current, live],
+  const continueKey = useMemo(
+    () => (continueTurn ? latestRouterContinueKey(current, live) : undefined),
+    [continueTurn, current, live],
   );
   const chat = mode === "chat";
   const rows = useMemo(() => splitLiveTranscript(current, live), [current, live]);
@@ -482,13 +477,7 @@ export const Transcript = memo(function Transcript({
         source={source}
         openQuoteAnchor={openQuoteAnchor}
         speed={settled.get(item.key)}
-        edit={
-          editMessage && editable !== undefined && item.key === `${editable}:0`
-            ? () => editMessage(editable)
-            : undefined
-        }
-        retry={retryKey === item.key ? retryTurn : undefined}
-        continueReply={retryKey === item.key ? continueTurn : undefined}
+        continueReply={continueKey === item.key ? continueTurn : undefined}
       />
     ),
     [
@@ -505,10 +494,7 @@ export const Transcript = memo(function Transcript({
       source,
       openQuoteAnchor,
       settled,
-      editMessage,
-      editable,
-      retryKey,
-      retryTurn,
+      continueKey,
       continueTurn,
     ],
   );
@@ -597,8 +583,6 @@ export const Transcript = memo(function Transcript({
               {item.text && <Markdown source={item.text} />}
             </details>
           );
-        case "replaced":
-          return <ReplacedRow item={item} />;
         case "error":
           if (item.text === failureDetail) return null;
       }
@@ -727,13 +711,13 @@ export const Transcript = memo(function Transcript({
           ) : (
             !chat && busy && retryAt === undefined && <LivePhase live={live} speed={speed} />
           )}
-          {(failure || retryAt !== undefined || retry) && (
+          {(failure || retryAt !== undefined) && (
             <RunFeedback
               reason={failure?.reason}
               detail={failureDetail}
               retryAt={retryAt}
               attempt={live?.generation?.attempt}
-              retry={retry}
+              retry={failure ? retry : undefined}
               openSettings={openFailureSettings}
             />
           )}

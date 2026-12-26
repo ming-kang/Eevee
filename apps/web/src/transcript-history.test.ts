@@ -246,7 +246,7 @@ test("readAround locates distant targets with two bounded reads and merges via s
   await assert.rejects(readAround(read, 550, 700, AbortSignal.abort()), { name: "AbortError" });
 });
 
-test("entryIdFromKey and reduceTranscriptItems preserve retry and UI item keys", () => {
+test("entryIdFromKey and reduceTranscriptItems preserve append-only and UI item keys", () => {
   assert.equal(entryIdFromKey("110:2"), 110);
   assert.equal(entryIdFromKey("thought:89:0"), 89);
   assert.equal(entryIdFromKey("question:q-8"), undefined);
@@ -257,12 +257,6 @@ test("entryIdFromKey and reduceTranscriptItems preserve retry and UI item keys",
     asConversationView(
       viewOf([
         { ...entry(2, "assistant"), kind: "pi.assistant" },
-        {
-          id: 8,
-          conversationId: 1,
-          kind: "eevee.router-retry",
-          edits: [{ target: 2, action: "omit" }],
-        },
         { ...entry(9, "assistant"), kind: "pi.assistant" },
       ]),
     ),
@@ -272,7 +266,7 @@ test("entryIdFromKey and reduceTranscriptItems preserve retry and UI item keys",
     reduced.current.finalItems.flatMap((row) =>
       row.kind === "assistant" ? [row.markEntryId] : [],
     ),
-    [undefined, 9],
+    [2, 9],
   );
   assert.equal(gapItemKey({ after: 3, upTo: 9 }), "gap:3:9");
 });

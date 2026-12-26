@@ -36,7 +36,6 @@ export type HistoryActivity = {
 
 export type HistoryUpdate = {
   activity: HistoryActivity[];
-  hidden: number[];
   reset: boolean;
 };
 

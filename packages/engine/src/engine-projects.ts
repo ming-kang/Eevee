@@ -103,9 +103,9 @@ function prepareEntriesQuery(
 }
 
 function routerSendOptions(input: SendMessageRequest) {
-  const { text = "", attachments = [], mode = "steer", requestId, replaces } = input;
+  const { text = "", attachments = [], mode = "steer", requestId } = input;
   const original = { text, ...(attachments.length && { attachments }) };
-  const options = { mode, original, ...(replaces !== undefined && { replaces }) };
+  const options = { mode, original };
   if (requestId === undefined) return options;
   const fingerprint = createHash("sha256")
     .update(canonicalJson({ text, attachments, mode }))

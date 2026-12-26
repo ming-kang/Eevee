@@ -38,8 +38,7 @@ const API_ERRORS = {
   images_unsupported: [400],
   idempotency_mismatch: [422],
   router_busy: [409],
-  nothing_to_regenerate: [409],
-  message_not_editable: [409],
+  nothing_to_retry: [409],
 
   revision_conflict: [409],
   ticket_not_found: [404],

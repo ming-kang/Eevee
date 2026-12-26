@@ -145,26 +145,29 @@ test("a true model output limit does not trigger an identical expensive retry", 
   }
 });
 
-test("automatic Router recovery preserves manual retry of the real prompt", async () => {
-  const inputs: string[] = [];
+test("manual retry after a failed Router turn keeps the real prompt once", async () => {
+  const requests: string[][] = [];
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
-      const last = lastNonSystem(ctx);
-      inputs.push(last ? messageText(last) : "");
-      return inputs.length === 1
-        ? reply("Short.", { stopReason: "length" })
-        : reply("Long enough.");
+      requests.push(ctx.messages.filter((m) => m.role !== "system").map(messageText));
+      return requests.length === 1
+        ? reply("provider failure", { stopReason: "error", errorMessage: "provider unavailable" })
+        : reply("Recovered after manual retry.");
     }),
   });
   try {
     const p = f.project;
     await p.router.send("Tell me.");
-    await waitFor(() => isProjectQuiet(p), "Router recovery");
-    assert.equal(inputs.length, 2);
+    await p.root.waitForIdle(BACKGROUND_CONTEXT);
     await p.router.retry();
     await waitFor(() => isProjectQuiet(p), "Router manual retry");
-    assert.equal(inputs.length, 3);
-    assert.equal(inputs[2], "Tell me.");
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1]?.filter((text) => text === "Tell me.").length, 1);
+    assert.ok(
+      (await p.root.context(BACKGROUND_CONTEXT)).messages.some(
+        (message) => messageText(message) === "Recovered after manual retry.",
+      ),
+    );
   } finally {
     await f.close();
   }

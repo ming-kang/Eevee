@@ -74,7 +74,7 @@ async function rangeBlocks(
       cursor,
     );
     for (const entry of page.items) {
-      if (entry.id <= state.resetFrom || state.hidden[String(entry.id)]) continue;
+      if (entry.id <= state.resetFrom) continue;
       const block = blockFor(projectExchanges(entry));
       if (block) blocks.push(block);
       if (blocks.length >= maxBlocks) break;

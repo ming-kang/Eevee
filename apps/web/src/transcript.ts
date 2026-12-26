@@ -15,7 +15,6 @@ import {
   QuestionId,
   REPLY_RECOVERY_ENTRY_KIND,
   ROUTER_MESSAGE_ENTRY_KIND,
-  ROUTER_RETRY_ENTRY_KIND,
   type RouterQuestion,
   TASK_NOTIFICATION_ENTRY_KIND,
   type TaskNotification,
@@ -143,7 +142,6 @@ export type QuestionRow = {
   toolAnchor?: string;
 };
 export type HistoryGap = { kind: "gap"; key: string; after: number; before: number };
-export type ReplacedTurn = { kind: "replaced"; key: string; items: readonly TranscriptItem[] };
 export type TranscriptItem =
   | Worked
   | Prose
@@ -151,8 +149,7 @@ export type TranscriptItem =
   | DateAnchor
   | GenuiCheck
   | QuestionRow
-  | HistoryGap
-  | ReplacedTurn;
+  | HistoryGap;
 type ResultMatch = {
   entry: EntryRecordPayload;
   message: EntryModelMessagePayload;
@@ -168,7 +165,6 @@ type FlatMessage = {
   compaction: boolean;
   first: boolean;
   data: unknown;
-  replaced?: readonly EntryRecordPayload[];
 };
 
 const isResultRole = (role: string) => role === "toolResult";
@@ -339,21 +335,6 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
     cursor.lastActivityAt = lastActivityAt;
     cursor.lastDate = lastDate;
 
-    if (entry.replaced) {
-      finishGroup(false);
-      const previous = items.at(-1);
-      const older = previous?.kind === "replaced" ? previous : undefined;
-      if (older) items.pop();
-      items.push({
-        kind: "replaced",
-        key: older?.key ?? key,
-        items: [
-          ...(older?.items ?? []),
-          ...reduceSettledTranscript(entry.replaced, new Set()).finalItems,
-        ],
-      });
-      continue;
-    }
     const text = extractContentText(message.content);
     const at = message.timestamp;
     if (kind === GENUI_CHECK_ENTRY_KIND) {
@@ -657,14 +638,13 @@ export type SettledTranscript = {
   prefixUnpairedResultIds: Set<string>;
 };
 
-export function latestRouterRetryKey(
+export function latestRouterContinueKey(
   settled: SettledTranscript,
   live?: LiveState,
 ): string | undefined {
-  if (live?.run) return undefined;
+  if (live?.run !== undefined) return undefined;
   const failure = live?.runFailure?.reason;
-  if (failure && failure !== "aborted" && failure !== "nothing_to_answer" && failure !== "reset")
-    return undefined;
+  if (failure && failure !== "aborted") return undefined;
 
   const current = settled.messages.findLastIndex(
     ({ kind, message, notice, compaction }) =>
@@ -674,65 +654,21 @@ export function latestRouterRetryKey(
       (message.role === "user" || message.role === "assistant"),
   );
   const latest = settled.messages[current];
-  if (!latest) return undefined;
-  const { role, stopReason, errorMessage } = latest.message;
-  const offered =
-    role === "assistant" &&
-    (stopReason === "stop" ||
-      stopReason === "length" ||
-      stopReason === "aborted" ||
-      (stopReason === undefined && !errorMessage));
-  if (offered) return latest.key;
-  if (failure !== "aborted") return undefined;
-  return settled.finalItems.findLast(({ kind }) => kind === "user")?.key;
+  if (latest?.message.role !== "assistant") return undefined;
+  const { stopReason, errorMessage } = latest.message;
+  return (stopReason === "length" || stopReason === "aborted") && !errorMessage
+    ? latest.key
+    : undefined;
 }
 
-export function retriedEntries(pages: readonly { entries: readonly EntryRecordPayload[] }[]) {
-  const hidden = new Set<number>();
-  for (const { entries } of pages) {
-    for (const entry of entries) {
-      if (entry.kind !== ROUTER_RETRY_ENTRY_KIND) continue;
-      for (const edit of entry.edits ?? []) {
-        const { target } = asRecord(edit);
-        if (typeof target === "number") hidden.add(target);
-      }
-    }
-  }
-  return hidden;
-}
-
-export function reduceSettledTranscript(
-  entries: readonly EntryRecordPayload[],
-  retried = retriedEntries([{ entries }]),
-): SettledTranscript {
+export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]): SettledTranscript {
   const messages: FlatMessage[] = [];
   const results = new Map<string, ResultMatch>();
   const resultEntriesById = new Map<number, ResultMatch>();
   const pairedResults = new Set<string>();
-  let replaced: EntryRecordPayload[] | undefined;
 
   for (const entry of entries) {
     if (entry.kind === REPLY_RECOVERY_ENTRY_KIND) continue;
-    if (entry.kind === GENUI_CHECK_ENTRY_KIND && retried.has(entry.id)) continue;
-    if (entry.kind === "pi.user") {
-      replaced = retried.has(entry.id) ? [] : undefined;
-      if (replaced)
-        messages.push({
-          entry,
-          message: { role: "" },
-          key: `${entry.id}:0`,
-          kind: entry.kind,
-          notice: false,
-          compaction: false,
-          first: true,
-          data: undefined,
-          replaced,
-        });
-    }
-    if (replaced && retried.has(entry.id)) {
-      replaced.push(entry);
-      continue;
-    }
     const notice = entry.kind === "eevee.notice" || entry.kind === TASK_NOTIFICATION_ENTRY_KIND;
     const compaction = entry.kind === "pi.compaction";
     const list = entry.model?.length ? entry.model : [{ role: "" }];
@@ -747,7 +683,6 @@ export function reduceSettledTranscript(
           list.length === 1 &&
           Number.isSafeInteger(entry.id) &&
           entry.id > 0 &&
-          !retried.has(entry.id) &&
           !message.isError &&
           !message.errorMessage &&
           (!message.stopReason || message.stopReason === "stop") &&
@@ -887,31 +822,53 @@ export type Turn = {
   origin: TurnOrigin;
   sources: readonly TicketSource[];
   started: boolean;
+  userActive: boolean;
 };
 
 export function startTurn(origin: TurnOrigin = "user"): Turn {
-  return { origin, sources: [], started: false };
+  return { origin, sources: [], started: false, userActive: false };
 }
 
 function nextTurn(turn: Turn, item: TranscriptItem): Turn {
   switch (item.kind) {
     case "user":
-      return startTurn();
+      return { ...startTurn(), userActive: true };
     case "gap":
       return startTurn("unknown");
     case "notice": {
+      if (turn.userActive) return turn;
       const waiting = turn.started ? [] : turn.sources;
       const added = item.sources?.filter(
         ({ ticketId }, index, all) =>
           !waiting.some((source) => source.ticketId === ticketId) &&
           all.findIndex((source) => source.ticketId === ticketId) === index,
       );
-      return { origin: "background", sources: [...waiting, ...(added ?? [])], started: false };
+      return {
+        origin: "background",
+        sources: [...waiting, ...(added ?? [])],
+        started: false,
+        userActive: false,
+      };
     }
     case "worked":
-      return { ...turn, started: true };
+      return {
+        ...turn,
+        started: true,
+        userActive:
+          turn.userActive &&
+          !item.steps.some(
+            (step) => isToolStep(step) && step.name === "end_turn" && step.status !== "failed",
+          ),
+      };
     case "assistant":
-      return item.text.trim() ? { ...turn, sources: [], started: true } : turn;
+      if (item.text.trim())
+        return {
+          ...turn,
+          sources: [],
+          started: true,
+          userActive: item.interim ? turn.userActive : false,
+        };
+      return item.completion ? { ...turn, started: true, userActive: false } : turn;
     default:
       return turn;
   }

@@ -11,7 +11,6 @@ import {
 import { pendingUserInputs } from "./composer-queue.ts";
 import { resolveFileFocus } from "./document-quote.ts";
 import { type Annotation, splitAnnotations } from "./quote.ts";
-import { retriedEntries } from "./transcript.ts";
 
 type ExchangeState = "queued" | "answering" | "settled";
 
@@ -37,7 +36,7 @@ export function mergeExchanges(
 ): Exchange[] {
   const busy = liveStateOf(view)?.run !== undefined;
   const queuedInputs = selectQueuedInputs(inboxStateOf(view));
-  const seen = retriedEntries(view ? [view] : []);
+  const seen = new Set<number>();
   const entries = view?.entries ?? [];
   const latest = busy
     ? entries.findLast(({ kind }) => kind === "pi.user" || kind === "eevee.notice")

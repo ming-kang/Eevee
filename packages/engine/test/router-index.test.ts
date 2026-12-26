@@ -48,7 +48,7 @@ test("Router index persists events, cursor, ranges and entry counts", async () =
   });
 });
 
-test("replaceTail atomically replaces retries, truncates empty tails, and appends", async () => {
+test("replaceTail atomically replaces stale tails, truncates empty tails, and appends", async () => {
   await withTempDir(async (dir) => {
     const index = openRouterIndex(join(dir, "router-index.sqlite"));
     try {
@@ -107,13 +107,11 @@ test("mixed activity pages by entry without exposing tool calls to recall", () =
   };
   const state: MarksState = {
     byEntry: { "3": { user: { text: "Review", references: [] } } },
-    hidden: {},
     resetFrom: 0,
   };
   try {
     index.replaceTail(0, [prompt, reply], 4, {
       reset: false,
-      hidden: [],
       activity: [
         { entryId: 2, at: 20, source: "task", text: "Background job" },
         mixed,
@@ -165,7 +163,6 @@ test("mixed activity pages by entry without exposing tool calls to recall", () =
 
     index.replaceTail(0, [event(0, 6, 60, "After reset")], 6, {
       reset: true,
-      hidden: [],
       activity: [],
     });
     assert.deepEqual(
@@ -216,7 +213,6 @@ test("every search word must match the message or its marks, and quotes keep a p
       "3": { user: { text: "赞助前先看", references: [] } },
       "2": { router: { text: "备选颜色", references: [] } },
     },
-    hidden: {},
     resetFrom: 0,
   };
   const markedIndex = marksIndexView(index, state);

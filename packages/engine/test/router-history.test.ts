@@ -177,45 +177,70 @@ test("raw worker reply notices stay replies with fixed provenance and never coun
   );
 });
 
-test("Router recall excludes a regenerated answer, including after rebuilding the index", async () => {
+test("Router recall and links keep earlier turns through a failed-turn retry and index rebuild", async () => {
   await withTempDir(async (dir) => {
     let projectId: ProjectId;
     let path = "";
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
     const recalls: string[] = [];
-    let attempt = 0;
+    let step = 0;
     let obsolete = "";
+    let retryLastRole: string | undefined;
     const responseFactory: FauxResponseFactory = (ctx) => {
+      if (step === 0) {
+        step += 1;
+        return reply(
+          [fauxText("Partial before failure"), fauxToolCall("read", { path: "notes.txt" })],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (step === 1) {
+        step += 1;
+        return reply("failed", { stopReason: "error", errorMessage: "fixture error" });
+      }
+      if (step === 2) {
+        step += 1;
+        retryLastRole = ctx.messages.findLast((m) => m.role !== "system")?.role;
+        return reply("Current answer");
+      }
       const last = lastMessage(ctx);
       if (last?.role === "toolResult") {
         recalls.push(messageText(last));
         return reply("Found.");
       }
-      if (last && messageText(last) === "Recall") return ask({ action: "read", range: "1..20" });
+      if (last && messageText(last) === "Recall") return ask({ action: "read", range: "1..999" });
       if (last && messageText(last) === "Old link")
         return reply([fauxToolCall("read", { path: obsolete })], { stopReason: "toolUse" });
       if (last && messageText(last) === "Search")
         return ask({ action: "search", query: "  项目伙伴  ", source: "user" });
-      return reply(++attempt === 1 ? "Obsolete answer" : "Current answer");
+      return reply("Noted.");
     };
     const options = { dir, faux, responseFactory };
     await withTestEngine(async ({ engine, client }) => {
       projectId = (await client.createProject({ title: "History", workspaces: [dir] })).project.id;
       using lease = await engine.acquireProject(projectId);
       const project = lease.handle;
+      await writeFile(join(dir, "notes.txt"), "note body");
       path = projectPaths(engine.layout, projectId).routerIndex;
       await talk(project, `${"甲".repeat(500)}项目伙伴\nKeep this exact line.${"乙".repeat(500)}`);
-      const previous = (await project.root.entries({}, 10, undefined, context)).items.find(
-        (entry) => entry.model?.[0]?.role === "assistant",
+      const previous = (
+        await project.root.entries({ order: "ascending" }, 20, undefined, context)
+      ).items.find(
+        (entry) =>
+          entry.model?.[0]?.role === "assistant" &&
+          messageText(entry.model[0]).includes("Partial before failure"),
       );
       assert.ok(previous);
       obsolete = `eevee:m-${previous.id}`;
       await project.router.retry();
       await project.root.waitForIdle(context);
+      assert.equal(retryLastRole, "toolResult");
       await talk(project, "Recall");
       await talk(project, "Search");
-      assert.match(recalls[0] ?? "", /项目伙伴\nKeep this exact line.[\s\S]*Current answer/);
-      assert.doesNotMatch(recalls[0] ?? "", /Obsolete answer/);
+      assert.match(
+        recalls[0] ?? "",
+        /项目伙伴\nKeep this exact line.[\s\S]*Partial before failure[\s\S]*Current answer/,
+      );
       assert.match(
         recalls[1] ?? "",
         /\[eevee:m-\d+ .* user\]\n…甲+项目伙伴\nKeep this exact line\.乙+…/,
@@ -226,10 +251,11 @@ test("Router recall excludes a regenerated answer, including after rebuilding th
       using lease = await engine.acquireProject(projectId);
       await talk(lease.handle, "Recall");
       assert.equal(recalls.length, 3);
-      assert.equal(recalls[2], recalls[0]);
+      assert.match(recalls[2] ?? "", /项目伙伴\nKeep this exact line/);
+      assert.match(recalls[2] ?? "", /Partial before failure[\s\S]*Current answer/);
       await talk(lease.handle, "Old link");
-      assert.match(recalls[3] ?? "", /No such Router message/);
-      assert.doesNotMatch(recalls[3] ?? "", /Current answer|Obsolete answer/);
+      assert.match(recalls[3] ?? "", /Partial before failure/);
+      assert.doesNotMatch(recalls[3] ?? "", /No such Router message/);
     }, options);
   });
 });
@@ -282,23 +308,11 @@ test("Worker history and file reads cannot access Router history, even with a me
   );
 });
 
-test("retry excludes already indexed tool-turn messages without reassigning their links", async () => {
-  let oldLink = "";
-  let first = true;
-  const results: string[] = [];
-  const responseFactory: FauxResponseFactory = (ctx) => {
-    const last = lastMessage(ctx);
-    if (last?.role === "toolResult") {
-      const text = messageText(last);
-      if (first) {
-        first = false;
-        oldLink = text.match(/eevee:m-\d+/)?.[0] ?? "";
-        return reply("Old conclusion");
-      }
-      results.push(text);
-      return reply("Done.");
-    }
-    if (first)
+test("retry appends after an indexed tool turn without removing its rows or changing links", async () => {
+  let step = 0;
+  const responseFactory: FauxResponseFactory = () => {
+    step += 1;
+    if (step === 1)
       return reply(
         [
           fauxText("Old reasoning in public"),
@@ -306,9 +320,7 @@ test("retry excludes already indexed tool-turn messages without reassigning thei
         ],
         { stopReason: "toolUse" },
       );
-    if (last && messageText(last) === "Old link") return ask({ action: "read", range: oldLink });
-    if (last && messageText(last) === "Current")
-      return ask({ action: "search", source: "assistant", query: "Replacement" });
+    if (step === 2) return reply("failed", { stopReason: "error", errorMessage: "fixture error" });
     return reply("Replacement");
   };
   await withTestEngine(
@@ -317,20 +329,34 @@ test("retry excludes already indexed tool-turn messages without reassigning thei
       using lease = await engine.acquireProject(id);
       const project = lease.handle;
       await talk(project, "Consider this.");
-      assert.match(oldLink, /^eevee:m-\d+$/);
-      const tools = () => client.getRouterTree(id, { mode: "all", query: "history" });
-      assert.equal((await tools()).rows.length, 1);
-      const all = (await client.getRouterTree(id, { mode: "all" })).rows;
-      assert.equal(all.length, 3);
-      assert.match(all[1]?.preview ?? "", /history.*Old reasoning in public/);
+      const before = await client.getRouterTree(id, { mode: "all" });
+      const earlier = before.rows.find((row) => row.source === "assistant");
+      assert.ok(earlier);
+      assert.match(earlier.preview, /history|Old reasoning in public/);
+      const entriesBefore = (
+        await project.root.entries({ order: "ascending" }, 50, undefined, context)
+      ).items;
+
       await project.router.retry();
       await project.root.waitForIdle(context);
-      assert.equal((await tools()).rows.length, 0);
-      await talk(project, "Old link");
-      await talk(project, "Current");
-      assert.match(results[0] ?? "", /Nothing at eevee:m-\d+/);
-      assert.match(results[1] ?? "", /\[eevee:m-\d+ .* assistant\]\nReplacement$/);
-      assert.ok(!results[1]?.includes(oldLink));
+
+      const after = (await client.getRouterTree(id, { mode: "all" })).rows;
+      assert.ok(
+        after.some((row) => row.entryId === earlier.entryId && row.preview === earlier.preview),
+      );
+      assert.ok(after.some((row) => row.source === "assistant" && row.preview === "Replacement"));
+      assert.equal(
+        (await client.getRouterTree(id, { mode: "all", query: "history" })).rows.length,
+        1,
+      );
+      const entriesAfter = (
+        await project.root.entries({ order: "ascending" }, 50, undefined, context)
+      ).items;
+      assert.deepEqual(entriesAfter.slice(0, entriesBefore.length), entriesBefore);
+      assert.equal(
+        entriesAfter.some((entry) => entry.edits?.length),
+        false,
+      );
     },
     { responseFactory },
   );

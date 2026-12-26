@@ -235,7 +235,7 @@ test("character paging keeps the message address and never splits a Unicode char
   const header = eventHeader(event);
   const text = `${"a".repeat(15_999 - header.length)}🚀 end`;
   const reader = eventReader([{ entryId: 27, source: "user", text }]);
-  const state: MarksState = { byEntry: {}, hidden: {}, resetFrom: 0 };
+  const state: MarksState = { byEntry: {}, resetFrom: 0 };
   const first = await readRange(reader, state, "eevee:m-27", 0, 0);
   assert.ok(first.isWellFormed());
   const continuation = /\n\[Continue with range=(m-27) offset=(\d+)\]$/.exec(first);
@@ -312,7 +312,7 @@ function eventReader(events: readonly Pick<RouterHistoryEvent, "entryId" | "sour
   } as never;
 }
 
-const emptyMarks: MarksState = { byEntry: {}, hidden: {}, resetFrom: 0 };
+const emptyMarks: MarksState = { byEntry: {}, resetFrom: 0 };
 
 test("history reads address messages by their own number, alone or as a range", async () => {
   const index = eventReader([
@@ -336,6 +336,18 @@ test("history reads address messages by their own number, alone or as a range", 
   await assert.rejects(read("m-99"), /Nothing at m-99\. Nearest: m-21\./);
   await assert.rejects(read("m-17..m-16"), /start at its earliest/);
   await assert.rejects(read("yesterday"), /such as m-42/);
+});
+
+test("history range reads stop at the reset boundary", async () => {
+  const index = eventReader([
+    { entryId: 12, source: "user", text: "Before reset" },
+    { entryId: 16, source: "user", text: "Still before" },
+    { entryId: 17, source: "user", text: "After reset" },
+  ]);
+  const text = await readRange(index, { byEntry: {}, resetFrom: 16 }, "m-12..m-17", 0, 0);
+  assert.equal(text.includes("Before reset"), false);
+  assert.equal(text.includes("Still before"), false);
+  assert.match(text, /After reset/);
 });
 
 test("nearby exchanges give way to the requested message, the farthest first", async () => {

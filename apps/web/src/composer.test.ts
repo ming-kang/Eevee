@@ -23,7 +23,6 @@ import { createCompositionGuard } from "./composition-guard.ts";
 import {
   draftMessage,
   editQueuedDraft,
-  editSentDraft,
   emptyDraft,
   hasDraft,
   isLongPaste,
@@ -35,7 +34,6 @@ import {
   writeDraft,
 } from "./drafts.ts";
 import { matchedCharacters } from "./matched-characters.ts";
-import { annotationBlock } from "./quote.ts";
 import { projectA, projectB } from "./test-projects.ts";
 import { clearProjectDrafts, getDraftStore } from "./use-draft.ts";
 
@@ -297,26 +295,6 @@ test("editing a queued message remembers its timing and gives the paused draft b
   writeDraft(s, "key", editing);
   assert.deepEqual(readDraft(s, "key"), editing);
   assert.deepEqual(leaveDraft({ ...editing, text: "Changed" }), typing);
-});
-
-test("editing a sent message sets the current draft aside and survives a reload", () => {
-  const annotation = {
-    source: { kind: "message", conversationId: 1, key: "3:0" },
-    excerpt: "Step 2",
-    feedback: "Why?",
-  } as const;
-  const waiting = { text: "Later", attachments: [] };
-  const typing = { text: "Half typed", attachments: [], detached: [waiting] };
-  const sent = { text: `${annotationBlock([annotation])}\n\nFix the tpyo`, attachments: [photo] };
-  const editing = editSentDraft(typing, sent, 42);
-  assert.equal(editing.text, "Fix the tpyo");
-  assert.equal(editing.annotations?.length, 1);
-  assert.deepEqual([editing.replaces, editing.attachments], [42, [photo]]);
-  assert.equal(editSentDraft(editing, sent, 43), editing);
-  const s = storage();
-  writeDraft(s, "key", editing);
-  assert.deepEqual(readDraft(s, "key"), editing);
-  assert.deepEqual(leaveDraft(editing), typing);
 });
 
 test("the Router issue shows before anything is typed and ahead of image compatibility", () => {
