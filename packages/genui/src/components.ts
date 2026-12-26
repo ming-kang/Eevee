@@ -11,7 +11,6 @@ export type DocumentedComponent = Omit<ComponentSpec, "props"> & {
   readonly group: "layout" | "content" | "input" | "visual" | "eevee";
   readonly props: Readonly<Record<string, DocumentedProp>>;
   readonly topic?: string;
-  readonly example?: string;
 };
 
 export const TONES = ["neutral", "success", "warning", "danger"] as const;
@@ -115,10 +114,6 @@ export const CATALOG = {
       const known = isGiven(value) && isGiven(onChange);
       return known && panels.every((panel) => isGiven(panel.value)) ? undefined : { drop };
     },
-    example: `<Tabs>
-  <Tabs.Panel label="Before"><Text>The Router polls every 5 seconds.</Text></Tabs.Panel>
-  <Tabs.Panel label="After"><Text>The Engine pushes each change.</Text></Tabs.Panel>
-</Tabs>`,
   },
   "Tabs.Panel": {
     summary: "One tab.",
@@ -158,7 +153,6 @@ export const CATALOG = {
     props: { href: { type: "link", required: true } },
     children: "text",
     topic: "eevee-objects",
-    example: `<Link href="eevee:w-42/report">Worker report</Link>`,
   },
   List: {
     summary: "Bulleted or numbered list.",
@@ -230,11 +224,6 @@ export const CATALOG = {
         drop: ["onSelect"],
       };
     },
-    example: `<Table
-  sortable
-  columns={["package", { key: "size", label: "Bundle", unit: "kB" }]}
-  rows={[{ package: "web", size: 812 }, { package: "cli", size: 96 }]}
-/>`,
   },
   Badge: {
     summary: "A state in a word or two, such as Passed. Use Code for names.",
@@ -491,7 +480,6 @@ export const CATALOG = {
     props: { href: { type: "link", required: true, doc: "eevee:t-1" } },
     children: "none",
     topic: "eevee-objects",
-    example: `<Ticket href="eevee:t-1" />`,
   },
 } as const satisfies Readonly<Record<string, DocumentedComponent>>;
 
@@ -507,5 +495,5 @@ export const REPLACEMENTS = {
   Textarea: "Use <Input> for short text; longer text belongs in the composer.",
   Worker: 'Use <Link href="eevee:w-42">.',
   File: 'Use <Link href="eevee:file/path">.',
-  Delivery: "Use <Link> with the delivery link returned by ticket accept.",
+  Delivery: 'Use <Link href="eevee:w-42/m-318"> to the Worker message that reports it.',
 } as const satisfies Readonly<Record<string, string>>;

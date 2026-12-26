@@ -30,7 +30,6 @@ export interface CheckedItem {
   view: AstNode | undefined;
   declared: { name: string; offset: number }[];
   free: Reference[];
-  tickets: string[];
   /** The names of the fields its records are written with. */
   fields: string[];
   errors: GenuiError[];
@@ -145,7 +144,6 @@ class Checker {
     view: undefined,
     declared: [],
     free: [],
-    tickets: [],
     fields: [],
     errors: [],
   };
@@ -492,9 +490,6 @@ class Checker {
         "Move useState to the top level: const [value, setValue] = useState(initial).",
         "state",
       );
-    }
-    if (callee.name === "useTicket" && typeof node.arguments[0]?.value === "string") {
-      this.item.tickets.push(node.arguments[0].value);
     }
     this.expression(callee, scope);
     for (const argument of node.arguments) {

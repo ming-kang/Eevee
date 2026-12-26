@@ -27,14 +27,9 @@ describe("the guide", () => {
   const pages = Object.entries({ index: GUIDE.index, main: GUIDE.main, ...GUIDE.topics });
 
   it("has examples that render without problems", () => {
-    const examples = [
-      ...pages.flatMap(([page, text]) =>
-        [...text.matchAll(/^```genui\n([\s\S]*?)^```$/gm)].map(([, source = ""]) => [page, source]),
-      ),
-      ...Object.entries(CATALOG).flatMap(([tag, spec]) =>
-        "example" in spec ? [[tag, spec.example]] : [],
-      ),
-    ];
+    const examples = pages.flatMap(([page, text]) =>
+      [...text.matchAll(/^```genui\n([\s\S]*?)^```$/gm)].map(([, source = ""]) => [page, source]),
+    );
     assert.ok(examples.length >= 12);
     for (const [where, source = ""] of examples) assert.deepEqual(problems(source), [], where);
   });

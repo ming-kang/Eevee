@@ -15,7 +15,6 @@ export type PropType =
   | "id"
   | "moment"
   | "array"
-  | "object"
   | "function"
   | "link"
   | "image"
@@ -136,9 +135,6 @@ export function checkProp(spec: FieldSpec, value: unknown, kind: string): Checke
     case "array":
       if (Array.isArray(value)) return { value };
       break;
-    case "object":
-      if (kind === "a record") return { value };
-      break;
     case "link":
       if (typeof value !== "string") break;
       if (LINK.test(value) && value.length <= LIMITS.linkChars) return { value };
@@ -155,7 +151,7 @@ export function checkProp(spec: FieldSpec, value: unknown, kind: string): Checke
       return { problem: `expects a function such as () => ..., but got ${kind}` };
   }
   return {
-    problem: `expects ${spec.type === "object" ? "a record" : spec.type === "array" ? "an array" : spec.type === "image" ? "the link of an image file" : `a ${spec.type}`} but got ${kind}`,
+    problem: `expects ${spec.type === "array" ? "an array" : spec.type === "image" ? "the link of an image file" : `a ${spec.type}`} but got ${kind}`,
   };
 }
 
