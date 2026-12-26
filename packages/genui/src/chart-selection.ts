@@ -1,3 +1,4 @@
+import type { Clash } from "./catalog.ts";
 import { UNKNOWN } from "./values.ts";
 
 export type ChartKey = string | number;
@@ -29,15 +30,20 @@ export function selectedRow(
 }
 
 /** Why the rows of a chart can't be told apart by their x values. */
-export function chartKeyProblem(rows: readonly unknown[], x: string): string | undefined {
+export function chartKeyProblem(
+  rows: readonly unknown[],
+  x: string,
+  clash: Clash,
+): string | undefined {
   const seen = new Set<ChartKey>();
   for (const [index, row] of rows.entries()) {
     if (valueAt(row, x) === UNKNOWN) continue;
     const key = chartKey(row, x);
     if (key === undefined)
       return `item ${index + 1} needs text or a number in ${JSON.stringify(x)} to be selected`;
-    if (seen.has(key))
-      return `${JSON.stringify(x)} has ${JSON.stringify(key).slice(0, 40)} twice, so a selection can't tell the rows apart; make each value different`;
+    const name = JSON.stringify(key);
+    if (seen.has(key) && clash(name))
+      return `${JSON.stringify(x)} has ${name.slice(0, 40)} twice, so a selection can't tell the rows apart; make each value different`;
     seen.add(key);
   }
   return undefined;

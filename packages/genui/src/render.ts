@@ -1,11 +1,13 @@
 import {
   type Catalog,
   type ChildRule,
+  type Clash,
   type ComponentSpec,
   checkItems,
   checkProp,
   closest,
   isStyle,
+  MAYBE,
 } from "./catalog.ts";
 import { FAILED_ITEM, patternNames } from "./check.ts";
 import type { Program } from "./compile.ts";
@@ -20,6 +22,7 @@ import {
 } from "./errors.ts";
 import { failedElement, Interpreter } from "./interpreter.ts";
 import { LIMITS } from "./limits.ts";
+import { placeholderTicket } from "./placeholder.ts";
 import { createStateStore, type StateStore } from "./state.ts";
 import {
   Builtin,
@@ -97,18 +100,35 @@ export function render(program: Program, options: RenderOptions): Rendered {
 
 export type Checked = Pick<Rendered, "shown" | "diagnostics">;
 
-/** Renders once with every Ticket unknown, so both sides of a condition on one are checked. */
+/**
+ * Renders with every Ticket unknown, so both sides of a condition on one are checked. That also puts
+ * things side by side that never are, so a clash counts only if a known Ticket leads to it too.
+ */
 export function check(
   source: string,
   { catalog, replacements }: Pick<RenderOptions, "catalog" | "replacements"> = {},
 ): Checked {
-  const host: Host = { useTicket: () => UNKNOWN, draft() {}, open() {}, copy() {} };
-  const { shown, diagnostics } = render(compile(source), {
-    state: createStateStore(),
-    host,
-    catalog,
-    replacements,
-  });
+  const program = compile(source);
+  const run = (useTicket: Host["useTicket"], clash: Clash) => {
+    const host = { useTicket, draft() {}, open() {}, copy() {} };
+    const options = { state: createStateStore(), host, catalog, replacements };
+    return new Renderer(program, options, clash).render();
+  };
+  let certain: Set<string> | undefined;
+  const { shown, diagnostics } = run(
+    () => UNKNOWN,
+    (id) => {
+      if (!certain) {
+        const found = new Set<string>();
+        run(placeholderTicket, (other) => {
+          found.add(other);
+          return false;
+        });
+        certain = found;
+      }
+      return certain.has(id);
+    },
+  );
   return { shown, diagnostics };
 }
 
@@ -121,6 +141,7 @@ const textOf = (node: ViewNode): string =>
 class Renderer {
   readonly program: Program;
   readonly options: RenderOptions;
+  readonly clash: Clash;
   readonly vm: Interpreter;
   /** Apart, so that many problems of style can't crowd out the ones that matter. */
   readonly found = { content: [] as Diagnostic[], style: [] as Diagnostic[] };
@@ -138,13 +159,15 @@ class Renderer {
   waiting = false;
   /** What is shown here depends on an unknown value. */
   unsure = false;
+  readonly given = new WeakMap<object, Rec>();
   cells = 0;
   chars = 0;
   nodes = 0;
   inspected = 0;
   readonly paths = new Set<string>();
 
-  constructor(program: Program, options: RenderOptions) {
+  constructor(program: Program, options: RenderOptions, clash: Clash = () => true) {
+    this.clash = clash;
     this.program = program;
     this.options = options;
     this.lost = !program.ok;
@@ -361,7 +384,7 @@ class Renderer {
       this.paths.add(path);
       return path;
     }
-    if (element.key !== undefined)
+    if (element.key !== undefined && this.clash(`${element.offset}:key:${element.key}`))
       this.report(
         new GenuiError(
           "catalog",
@@ -450,7 +473,11 @@ class Renderer {
     for (const [name, value] of Object.entries(props)) {
       if (!(value instanceof Poison)) continue;
       const prop = Object.hasOwn(spec.props, name) ? spec.props[name] : undefined;
-      if (!prop || isStyle(prop) || (!prop.required && isContainer(rule))) continue;
+      if (!prop || isStyle(prop)) continue;
+      if (!prop.required && isContainer(rule)) {
+        waits ||= value.pending && prop.awaited === true;
+        continue;
+      }
       if (!value.pending) return "fail";
       waits = true;
     }
@@ -500,9 +527,11 @@ class Renderer {
     if (lacks) return lacks === "wait" ? undefined : this.failed(path);
     const props = record();
     const given = record();
+    if (element.open) for (const name of Object.keys(spec?.props ?? {})) given[name] = MAYBE;
     for (const name of Object.keys(element.props)) {
       const raw = element.props[name];
       this.emit(1, name.length);
+      given[name] = raw == null ? null : UNKNOWN;
       if (raw === undefined || raw === null || raw instanceof Poison) {
         if (raw == null && spec?.props[name]?.nullable) props[name] = null;
         continue;
@@ -542,11 +571,6 @@ class Renderer {
     }
     if (this.waiting && !isContainer(rule)) return undefined;
     if (!spec) return this.node(tag, path, props, children);
-    const conflict = spec.check?.(given);
-    if (conflict) {
-      problem(`<${tag}>: ${conflict.problem}.`);
-      for (const name of conflict.drop) delete props[name];
-    }
     let usable = true;
     for (const [name, propSpec] of Object.entries(spec.props)) {
       if (!propSpec.required || props[name] !== undefined) continue;
@@ -560,13 +584,22 @@ class Renderer {
     }
     if (!usable) return this.failed(path);
     const content = this.allowed(tag, rule, children, path, problem);
+    const conflict = spec.check?.(
+      given,
+      content.flatMap<Rec>((child) => (typeof child === "object" && this.given.get(child)) || []),
+      (id) => this.clash(`${offset}:${id}`),
+    );
+    if (conflict?.problem) problem(`<${tag}>: ${conflict.problem}.`);
+    for (const name of conflict?.drop ?? []) delete props[name];
     if (spec.labelled && !this.unsure && !content.some(hasContent)) {
       if (this.program.open) return undefined;
       if (content.every((child) => typeof child === "string"))
         problem(`<${tag}> needs a label, as in <${tag} ...>Copy</${tag}>.`);
       return this.failed(path);
     }
-    return this.node(tag, path, props, content);
+    const node = this.node(tag, path, props, content);
+    this.given.set(node, given);
+    return node;
   }
 
   allowed(

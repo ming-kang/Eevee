@@ -1,0 +1,12 @@
+const [mode, setMode] = useState("monthly")
+<Tabs label="计费方式" value={mode} onChange={setMode}>
+  <Tabs.Panel value="monthly" label="按月">
+    <Text>每月支付 30 元，可随时停止。</Text>
+  </Tabs.Panel>
+  <Tabs.Panel value="annual" label="按年">
+    <Text>一次支付 288 元，折合每月 24 元。</Text>
+  </Tabs.Panel>
+</Tabs>
+
+const cost = mode === "monthly" ? 30 * 12 : 288
+<Text strong>连续使用一年，共 {cost} 元。</Text>

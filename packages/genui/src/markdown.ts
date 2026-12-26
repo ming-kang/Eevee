@@ -2,27 +2,14 @@ import type { ComponentSpec } from "./catalog.ts";
 import { selectedRow } from "./chart-selection.ts";
 import { compile } from "./compile.ts";
 import { CATALOG } from "./components.ts";
+import { placeholderTicket } from "./placeholder.ts";
 import { FAILED_TAG, type Host, isViewNode, render, UNKNOWN_TAG, type ViewNode } from "./render.ts";
 import { createStateStore } from "./state.ts";
 
 type Node = Exclude<ViewNode, string>;
 type Column = { key: string; label: string; unit?: string };
 
-// "loading" keeps the text free of claims about Tickets; an unknown value would take both sides of every condition.
-const ticket = (id: string) => ({
-  state: "loading",
-  id,
-  title: id,
-  status: "unknown",
-  blockedReason: "",
-  activity: "",
-  waitingForUser: false,
-  todos: [],
-  doneCount: 0,
-  workers: [],
-  conclusion: "",
-});
-const host: Host = { useTicket: ticket, draft() {}, open() {}, copy() {} };
+const host: Host = { useTicket: placeholderTicket, draft() {}, open() {}, copy() {} };
 const INLINE = new Set(["Row", "Text", "Code", "Link", "Badge", "Ticket"]);
 const CONTROLS = new Set(["Select", "Slider", "Number", "Input"]);
 const MISSING = "[…]";
@@ -53,6 +40,16 @@ function columns(value: unknown): Column[] {
   });
 }
 
+const isPanel = (child: ViewNode): child is Node =>
+  typeof child === "object" && child.tag === "Tabs.Panel";
+/** Whether the program chooses the panel of these Tabs; otherwise nothing here knows which is open. */
+const isLed = ({ tag, props }: Node) => tag === "Tabs" && typeof props.value === "string";
+const isOpen = (tabs: Node, panel: ViewNode) =>
+  isLed(tabs) && isPanel(panel) && panel.props.value === tabs.props.value;
+
+const panelName = (tabs: Node, panel: Node) =>
+  `${isOpen(tabs, panel) ? "☑ " : ""}${panel.props.label}`;
+
 function inline(value: unknown): string {
   if (
     value === undefined ||
@@ -79,6 +76,15 @@ function inline(value: unknown): string {
   if (tag === "Ticket") return `[${String(props.href).replace(/^eevee:/, "")}](${props.href})`;
   if (tag === "Checkbox") return `${props.checked ? "☑" : "☐"} ${props.label}`;
   if (tag === "Button") return "";
+  if (tag === "Tabs")
+    return children
+      .map((child) =>
+        isPanel(child)
+          ? [panelName(value, child), inline(child)].filter(Boolean).join(": ")
+          : inline(child),
+      )
+      .filter(Boolean)
+      .join("; ");
   if (tag === FAILED_TAG || tag === UNKNOWN_TAG) return MISSING;
   if (INLINE.has(tag) || children.length > 0) return text();
   return block(value).join(" ");
@@ -94,6 +100,14 @@ function control({ tag, props }: Node): string {
   return shown === "" || shown === undefined ? "" : `${props.label}: ${shown}`;
 }
 
+function openPanel(tabs: Node): string[] {
+  const open = tabs.children.find((child): child is Node => isOpen(tabs, child));
+  const { label } = tabs.props;
+  if (label) return [`${label}: ${open?.props.label ?? "—"}`];
+  return open ? [String(open.props.label)] : [];
+}
+
+/** Leaves out the panels that are known to be closed. */
 function nodesIn(value: unknown): Node[] {
   if (typeof value !== "object" || value === null) return [];
   if (Array.isArray(value)) return value.flatMap(nodesIn);
@@ -101,7 +115,9 @@ function nodesIn(value: unknown): Node[] {
   return [
     value,
     ...Object.values(value.props).flatMap(nodesIn),
-    ...value.children.flatMap(nodesIn),
+    ...value.children
+      .filter((child) => !isLed(value) || !isPanel(child) || isOpen(value, child))
+      .flatMap(nodesIn),
   ];
 }
 
@@ -132,6 +148,7 @@ export function controlValues(tree: ViewNode): string[] {
   return nodesIn(tree).flatMap((node) => {
     const { tag, props } = node;
     if (tag === "Checkbox") return [inline(node)];
+    if (isLed(node)) return openPanel(node);
     if (CONTROLS.has(tag)) return [control(node)].filter(Boolean);
     if (tag === "Chart") return props.onSelect ? chartSelection(node) : [];
     if (tag !== "Table" || props.selected === undefined || !props.onSelect) return [];
@@ -164,8 +181,12 @@ function block(node: Node): string[] {
     case "Card":
     case "Details":
       return titled(props.title);
-    case "Tabs.Panel":
-      return titled(props.label);
+    case "Tabs":
+      return children.flatMap((child) =>
+        isPanel(child)
+          ? [`**${panelName(node, child)}**`, ...blocks(child.children)]
+          : blocks([child]),
+      );
     case "Alert":
       return blocks(children).map((text) => `> ${text}`);
     case "List":
@@ -271,7 +292,7 @@ export function isBlank(node: ViewNode): boolean {
   const spec: ComponentSpec | undefined = Object.hasOwn(CATALOG, tag)
     ? CATALOG[tag as keyof typeof CATALOG]
     : undefined;
-  return spec?.children !== "none" && !props.title && !props.label;
+  return spec?.children !== "none" && !props.title && (tag === "Tabs" || !props.label);
 }
 
 /** A block as Markdown in its first state; undefined when only its source can be shown. */

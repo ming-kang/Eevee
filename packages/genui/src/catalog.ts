@@ -11,6 +11,7 @@ export type PropType =
   | "enum"
   | "scalar"
   | "key"
+  | "id"
   | "moment"
   | "array"
   | "object"
@@ -19,6 +20,8 @@ export type PropType =
   | "any";
 
 export interface FieldSpec {
+  /** For text: it is all there is to see, so it can't be blank. */
+  readonly visible?: boolean;
   readonly type: PropType;
   readonly values?: readonly string[];
   readonly required?: boolean;
@@ -33,7 +36,19 @@ export interface PropSpec extends FieldSpec {
   readonly strict?: boolean;
   /** An empty value says something other than leaving the prop out, and is passed on as null. */
   readonly nullable?: boolean;
+  /** Without it the element would show something else, so it waits even if this is optional. */
+  readonly awaited?: boolean;
 }
+
+export const MAYBE = Symbol("maybe");
+
+export const isGiven = (value: unknown) =>
+  value !== undefined && value !== null && value !== UNKNOWN && value !== MAYBE;
+
+/** Whether parts with this identity are certain to be shown at once. */
+export type Clash = (id: string) => boolean;
+
+export type Conflict = { readonly problem?: string; readonly drop: readonly string[] };
 
 export interface ComponentSpec {
   readonly props: Readonly<Record<string, PropSpec>>;
@@ -41,10 +56,12 @@ export interface ComponentSpec {
   /** Its children say what it does, so it is not shown without any. */
   readonly labelled?: boolean;
   /**
-   * Finds what is wrong with the props together, and which of them to leave out for it.
-   * A prop that is empty or not known yet is absent; a value inside one may be UNKNOWN.
+   * Finds what is wrong with the props together, and which of them to leave out for it. Gets them,
+   * and those of the children, as written: null when empty, MAYBE when an unknown spread may hold
+   * them, and UNKNOWN when the value is not known yet or was already reported. Two parts with one
+   * identity are a mistake only if `clash` says so.
    */
-  readonly check?: (props: Rec) => { problem: string; drop: readonly string[] } | undefined;
+  readonly check?: (props: Rec, children: readonly Rec[], clash: Clash) => Conflict | undefined;
 }
 
 /** "flow" and "text" read as one sentence, so they are shown once every part is known. */
@@ -77,6 +94,9 @@ export function checkProp(spec: FieldSpec, value: unknown, kind: string): Checke
       return {
         problem: `expects text or a number but got ${typeof value === "number" ? value : kind}`,
       };
+    case "id":
+      if (typeof value === "string" && value.trim() !== "") return { value };
+      return { problem: `expects text that isn't empty, but got ${value === "" ? '""' : kind}` };
     case "moment": {
       if (isMoment(value)) return { value };
       const got = typeof value === "string" ? JSON.stringify(value.slice(0, 40)) : kind;
@@ -85,6 +105,8 @@ export function checkProp(spec: FieldSpec, value: unknown, kind: string): Checke
       };
     }
     case "string":
+      if (spec.visible && typeof value === "string" && value.trim() === "")
+        return { problem: "expects text that can be seen, but it is blank" };
       if (typeof value === "string") return { value };
       if (typeof value === "number") return { value: String(value) };
       break;

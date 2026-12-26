@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { chartPoints, chartSeries, liesFlat, nameSpots, niceTicks } from "./chart-data.ts";
 import { createFormat, segmentsFit, textWidth, withUnit } from "./format.ts";
 import { rowKeys, sortRows, tableColumns } from "./table-data.ts";
+import { panelIds } from "./tabs-data.ts";
 import { layTimeline } from "./timeline-data.ts";
 
 const widths = (cells: string[]) =>
@@ -165,4 +166,9 @@ test("the selected point is always named, inside the chart and clear of other na
 test("an id can't be taken for a row that has none", () => {
   const keys = rowKeys([{ id: "#1" }, { id: null }, { id: "row:1" }]);
   assert.equal(new Set(keys).size, 3);
+});
+
+test("a panel is known by its value, or by its key when that says nothing", () => {
+  const panels = [{ key: "a" }, { key: "0", value: "a" }, { key: "1", value: "a" }, { key: "2" }];
+  assert.deepEqual(panelIds(panels), ["key:a", "value:a", "key:1", "key:2"]);
 });

@@ -13,7 +13,7 @@ type Value<Spec> = Spec extends { values: readonly (infer Option)[] }
         ? readonly Item<Spec, Items>[]
         : Spec extends { fields: infer Items extends Fields }
           ? Item<Spec, Items> | readonly Item<Spec, Items>[]
-          : Spec extends { type: "string" | "link" }
+          : Spec extends { type: "string" | "link" | "id" }
             ? string
             : Spec extends { type: "number" }
               ? number

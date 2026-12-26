@@ -14,10 +14,11 @@ import {
   Ticket,
 } from "./content.tsx";
 import { Button, Checkbox, Input, NumberInput, Select, Slider } from "./controls.tsx";
-import { Card, Column, Details, Grid, Row, Tabs, TabsPanel } from "./layout.tsx";
+import { Card, Column, Details, Grid, Row } from "./layout.tsx";
 import { Mock, MockBox, MockCol, MockOverlay, MockRow } from "./mock.tsx";
 import type { GenuiProps } from "./props.ts";
 import { Table } from "./table.tsx";
+import { Tabs, TabsPanel } from "./tabs.tsx";
 import { Timeline } from "./timeline.tsx";
 
 export const REGISTRY = {

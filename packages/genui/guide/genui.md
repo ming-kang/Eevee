@@ -12,6 +12,7 @@ Decide what the user should understand, compare, or try, then use the plainest f
 - Options to weigh: the same facts about each, aligned side by side.
 - The effect of an input: a control next to what it changes.
 - A closer look at one of the items shown: let the user pick it in the `Chart` or `Table` itself. Don't repeat the items as buttons, or add a slider that only steps through them.
+- Several views of one subject: `Tabs`. If something outside must follow the view, give them `value` and `onChange`; don't add buttons or a Select for the same choice. What the user should compare goes side by side, not behind tabs.
 - A decision the work must wait for: `ask_user`. A click in a block doesn't reach you.
 - If the user asks for a block, write one even where Markdown would do.
 
@@ -96,6 +97,19 @@ Compare options on the same terms. Rebuilding nightly is simpler, and results up
     <Text>Results are seconds old. A missed event needs a repair job.</Text>
   </Card>
 </Grid>
+```
+
+Let the rest follow the view. Paying yearly saves 72 over a year, but it is paid up front.
+
+```genui
+const [plan, setPlan] = useState("monthly")
+<Tabs label="Billing" value={plan} onChange={setPlan}>
+  <Tabs.Panel value="monthly" label="Monthly"><Text>Pay 30 each month and stop at any time.</Text></Tabs.Panel>
+  <Tabs.Panel value="yearly" label="Yearly"><Text>Pay 288 once, which is 24 a month.</Text></Tabs.Panel>
+</Tabs>
+
+const cost = plan === "monthly" ? 30 * 12 : 288
+<Text strong>A full year costs {cost}.</Text>
 ```
 
 Open one level at a time. Most of the 4.6 GB is dependencies, and they can be installed again.

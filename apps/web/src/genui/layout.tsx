@@ -1,14 +1,7 @@
 import { ChevronRight } from "lucide-react";
-import {
-  isValidElement,
-  type KeyboardEvent,
-  type ReactElement,
-  type ReactNode,
-  useId,
-  useState,
-} from "react";
+import { type ReactNode, useId } from "react";
 import { Badge, Code, Link, Text } from "./content.tsx";
-import { flatten, Stack } from "./flow.tsx";
+import { Stack } from "./flow.tsx";
 import type { GenuiProps } from "./props.ts";
 
 const JOINS = new Set<unknown>([Code, Link, Badge]);
@@ -55,61 +48,6 @@ export function Grid({ cols = 2, children }: GenuiProps<"Grid">) {
       style={{ "--cols": columns } as Record<string, number>}
     >
       {children}
-    </div>
-  );
-}
-
-export const TabsPanel = ({ children }: GenuiProps<"Tabs.Panel">) => <Body>{children}</Body>;
-
-export function Tabs({ children }: GenuiProps<"Tabs">) {
-  const id = useId();
-  const panels = flatten(children).filter(
-    (child): child is ReactElement<GenuiProps<"Tabs.Panel">> =>
-      isValidElement(child) && child.type === TabsPanel,
-  );
-  const [picked, setPicked] = useState(0);
-  const current = Math.min(picked, panels.length - 1);
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const steps: Record<string, number> = {
-      ArrowRight: current + 1,
-      ArrowLeft: current - 1 + panels.length,
-      Home: 0,
-      End: panels.length - 1,
-    };
-    const next = steps[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    const index = next % panels.length;
-    setPicked(index);
-    event.currentTarget.querySelectorAll<HTMLElement>("[role=tab]")[index]?.focus();
-  }
-  if (!panels.length) return null;
-  return (
-    <div className="genui-tabs">
-      <div role="tablist" onKeyDown={onKeyDown}>
-        {panels.map((panel, index) => (
-          <button
-            key={panel.key}
-            type="button"
-            role="tab"
-            id={`${id}-${index}`}
-            aria-controls={`${id}-panel`}
-            aria-selected={index === current}
-            tabIndex={index === current ? 0 : -1}
-            onClick={() => setPicked(index)}
-          >
-            {panel.props.label}
-          </button>
-        ))}
-      </div>
-      <div
-        role="tabpanel"
-        id={`${id}-panel`}
-        aria-labelledby={`${id}-${current}`}
-        className="genui-stack"
-      >
-        {panels[current]}
-      </div>
     </div>
   );
 }

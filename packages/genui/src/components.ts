@@ -1,4 +1,4 @@
-import type { ComponentSpec, FieldSpec, PropSpec } from "./catalog.ts";
+import { type ComponentSpec, type FieldSpec, isGiven, MAYBE, type PropSpec } from "./catalog.ts";
 import { chartKeyProblem } from "./chart-selection.ts";
 import { type Rec, UNKNOWN } from "./values.ts";
 
@@ -70,10 +70,46 @@ export const CATALOG = {
     children: "any",
   },
   Tabs: {
-    summary: "Alternative views of the same subject. Keeps its own selection.",
+    summary:
+      "Views of the same subject, one at a time. It needs no state, unless something outside follows the view.",
     group: "layout",
-    props: {},
+    props: {
+      label: { type: "string", doc: "What the tabs choose, for screen readers and quotes." },
+      value: { type: "id", awaited: true, nullable: true, doc: "The value of the open panel." },
+      onChange: {
+        type: "function",
+        awaited: true,
+        doc: "Goes with value. Receives the value of the picked panel.",
+      },
+    },
     children: ["Tabs.Panel"],
+    check(props, panels, clash) {
+      const drop = ["value", "onChange"];
+      const seen = new Set<string>();
+      for (const panel of panels) {
+        if (!isGiven(panel.value)) continue;
+        const id = String(panel.value);
+        if (seen.has(id) && clash(id))
+          return {
+            problem: `two panels have the value ${JSON.stringify(id.slice(0, 40))}; make each value different`,
+            drop,
+          };
+        seen.add(id);
+      }
+      const { value, onChange } = props;
+      const absent = (prop: unknown) => prop === undefined || prop === MAYBE;
+      if (absent(value) && absent(onChange)) return undefined;
+      if (value == null || onChange == null)
+        return {
+          problem:
+            "value and onChange go together, and value is the value of a panel; leave both out if nothing else follows the view",
+          drop,
+        };
+      if (panels.some((panel) => panel.value == null))
+        return { problem: "with value, each Tabs.Panel needs its own value", drop };
+      const known = isGiven(value) && isGiven(onChange);
+      return known && panels.every((panel) => isGiven(panel.value)) ? undefined : { drop };
+    },
     example: `<Tabs>
   <Tabs.Panel label="Before"><Text>The Router polls every 5 seconds.</Text></Tabs.Panel>
   <Tabs.Panel label="After"><Text>The Engine pushes each change.</Text></Tabs.Panel>
@@ -82,7 +118,10 @@ export const CATALOG = {
   "Tabs.Panel": {
     summary: "One tab.",
     group: "layout",
-    props: { label },
+    props: {
+      label: { type: "string", required: true, visible: true },
+      value: { type: "id", awaited: true, doc: "Names the panel for the value of Tabs." },
+    },
     children: "any",
   },
   Details: {
@@ -163,12 +202,12 @@ export const CATALOG = {
       },
     },
     children: "none",
-    check({ rows, selected, onSelect }) {
-      if ((selected === undefined && !onSelect) || !Array.isArray(rows)) return undefined;
+    check({ rows, selected, onSelect }, _, clash) {
+      if ((!isGiven(selected) && !isGiven(onSelect)) || !Array.isArray(rows)) return undefined;
       const seen = new Set<string>();
       for (const { id } of rows as Rec[]) {
         if (typeof id !== "string") continue;
-        if (seen.has(id))
+        if (seen.has(id) && clash(id))
           return {
             problem: `two rows have the id ${JSON.stringify(id.slice(0, 40))}, so a selection can't tell them apart; make each id different`,
             drop: ["selected", "onSelect"],
@@ -176,7 +215,8 @@ export const CATALOG = {
         seen.add(id);
       }
       const says = ({ id }: Rec) => id === null || id === UNKNOWN;
-      if (!onSelect || rows.length === 0 || seen.size > 0 || rows.some(says)) return undefined;
+      if (!isGiven(onSelect) || rows.length === 0 || seen.size > 0 || rows.some(says))
+        return undefined;
       return {
         problem: "onSelect needs a text id on each row it can pick, and id: null on the others",
         drop: ["onSelect"],
@@ -331,10 +371,10 @@ export const CATALOG = {
       },
     },
     children: "none",
-    check({ data, x, selected, onSelect }) {
-      if ((selected === undefined && !onSelect) || !Array.isArray(data) || typeof x !== "string")
-        return undefined;
-      const problem = chartKeyProblem(data, x);
+    check({ data, x, selected, onSelect }, _, clash) {
+      if (!isGiven(selected) && !isGiven(onSelect)) return undefined;
+      if (!Array.isArray(data) || typeof x !== "string") return undefined;
+      const problem = chartKeyProblem(data, x, clash);
       return problem === undefined ? undefined : { problem, drop: ["selected", "onSelect"] };
     },
     topic: "charts",
