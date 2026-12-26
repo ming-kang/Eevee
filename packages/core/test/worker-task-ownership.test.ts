@@ -54,11 +54,11 @@ test("replied Worker keeps task ownership; idle Worker wakes via scheduler withi
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (workerCall && text.endsWith("Run owned task.")) {
-        return reply([call("bash", { command: taskCommand, background: true })], {
+        return reply([call("bash", { command: taskCommand, async: true })], {
           stopReason: "toolUse",
         });
       }
-      if (workerCall && last?.role === "toolResult" && text.includes("Started background task")) {
+      if (workerCall && last?.role === "toolResult" && text.includes("Submitted background task")) {
         return reply("Owner replied while task runs.");
       }
       if (workerCall && text.startsWith("Background task ")) {
@@ -151,11 +151,15 @@ test("task ending while Worker is running steers into same run before final answ
       if (!isWorkerModelCall(ctx)) return reply("Router noted.");
       const toolResults = ctx.messages.filter((m) => m.role === "toolResult");
       if (last?.role === "user" && text.endsWith("Start task then block.")) {
-        return reply([call("bash", { command: slowBg, background: true })], {
+        return reply([call("bash", { command: slowBg, async: true })], {
           stopReason: "toolUse",
         });
       }
-      if (last?.role === "toolResult" && !holdIssued && text.includes("Started background task")) {
+      if (
+        last?.role === "toolResult" &&
+        !holdIssued &&
+        text.includes("Submitted background task")
+      ) {
         holdIssued = true;
         return reply([call("bash", { command: holdForeground })], { stopReason: "toolUse" });
       }
@@ -211,7 +215,7 @@ test("model tasks kill cancels without any completion notification to Worker or 
       const text = last ? messageText(last) : "";
       if (text.startsWith("Background task ")) taskNotices.count++;
       if (text.endsWith("Model kills task.")) {
-        return reply([call("bash", { command: longTaskCommand("MK"), background: true })], {
+        return reply([call("bash", { command: longTaskCommand("MK"), async: true })], {
           stopReason: "toolUse",
         });
       }
@@ -258,7 +262,7 @@ test("user kill wakes its idle creator once; interrupted delivers one unknown-st
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (text.endsWith("Start long service.")) {
-        return reply([call("bash", { command: longTaskCommand("SVC"), background: true })], {
+        return reply([call("bash", { command: longTaskCommand("SVC"), async: true })], {
           stopReason: "toolUse",
         });
       }

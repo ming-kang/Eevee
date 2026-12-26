@@ -15,9 +15,9 @@ import {
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import {
   abortActiveBackgroundTasks,
-  BACKGROUND_SHELL_TASK_NAME,
   type ContextSnapshot,
   createManagedExecutionEnv,
+  isOwnedBackgroundShellTask,
 } from "@eevee/agent";
 import { readableMarkdown } from "@eevee/genui";
 import type {
@@ -319,8 +319,7 @@ export class ProjectRuntime {
         (task) =>
           task.state.kind === "running" ||
           task.state.kind === "pending" ||
-          (task.record.kind === BACKGROUND_SHELL_TASK_NAME &&
-            task.record.background &&
+          (isOwnedBackgroundShellTask(task.record, task.record.conversationId, task.record.id) &&
             task.state.kind !== "blocked"),
       )
     );

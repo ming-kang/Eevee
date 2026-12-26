@@ -45,10 +45,9 @@ test("a Ticket with a running background task cannot be deleted until the task s
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       return last && messageText(last).endsWith("Start service.")
-        ? reply(
-            [call("bash", { command: nodeCommand("setTimeout(()=>{},30000)"), background: true })],
-            { stopReason: "toolUse" },
-          )
+        ? reply([call("bash", { command: nodeCommand("setTimeout(()=>{},30000)"), async: true })], {
+            stopReason: "toolUse",
+          })
         : reply("Ready.");
     }),
   });
@@ -76,7 +75,7 @@ test("a task that outlives its Worker's reply reports back to that Worker, not a
           [
             call("bash", {
               command: nodeCommand("setTimeout(()=>process.exit(3),500)"),
-              background: true,
+              async: true,
             }),
           ],
           { stopReason: "toolUse" },
@@ -466,7 +465,7 @@ test("a closed running Worker stays in the work queue until its run and tasks ha
       const last = lastNonSystem(ctx);
       if (last && messageText(last).endsWith("Go."))
         return reply(
-          [call("bash", { command: nodeCommand("setTimeout(()=>{},30000)"), background: true })],
+          [call("bash", { command: nodeCommand("setTimeout(()=>{},30000)"), async: true })],
           { stopReason: "toolUse" },
         );
       if (last?.role !== "toolResult") return reply("Noted.");

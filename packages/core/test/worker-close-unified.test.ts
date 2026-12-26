@@ -212,7 +212,7 @@ test("stopTasks:true via user and router paths stops running and queued tasks, c
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (text.endsWith("two tasks") || text.endsWith("two tasks b")) {
-        return reply([call("bash", { command: serviceCmd("svc-one"), background: true })], {
+        return reply([call("bash", { command: serviceCmd("svc-one"), async: true })], {
           stopReason: "toolUse",
         });
       }
@@ -225,7 +225,7 @@ test("stopTasks:true via user and router paths stops running and queued tasks, c
             [
               call("bash", {
                 command: `${nodeBin} -e 'setTimeout(()=>{},60000)'`,
-                background: true,
+                async: true,
               }),
             ],
             { stopReason: "toolUse" },
@@ -394,7 +394,7 @@ test("normal project close cancels open background tasks, kills OS processes, an
           [
             call("bash", {
               command: `${nodeBin} -e 'require("fs").writeFileSync(${JSON.stringify(pidPath)}, String(process.pid)); setInterval(()=>{},1000)'`,
-              background: true,
+              async: true,
             }),
           ],
           { stopReason: "toolUse" },
@@ -454,7 +454,7 @@ test("normal close with tasks during ask_router wait is refused untouched, then 
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (text.endsWith("svc then ask")) {
-        return reply([call("bash", { command: serviceCmd("ask-svc"), background: true })], {
+        return reply([call("bash", { command: serviceCmd("ask-svc"), async: true })], {
           stopReason: "toolUse",
         });
       }
@@ -472,8 +472,10 @@ test("normal close with tasks during ask_router wait is refused untouched, then 
   const convId = workerConversationId(a.workerId);
   const owner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
   await waitFor(
-    async () => (await workerOf(p, a.id, a.workerId)).activity === "waiting",
-    "waiting",
+    async () =>
+      (await workerOf(p, a.id, a.workerId)).activity === "waiting" &&
+      (await taskStatuses(p.harness, convId))[0] === "running",
+    "Worker waiting with running service",
   );
   const questionBefore = pendingQuestionOf(
     await p.harness.snapshot(LiveDoc, convId, BACKGROUND_CONTEXT),

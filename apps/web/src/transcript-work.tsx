@@ -346,7 +346,7 @@ export const WorkedGroup = memo(function WorkedGroup({
               isThoughtStep(step) ? (
                 <ThoughtNote key={step.key} step={step} reveal={matchKey === step.key} />
               ) : (
-                <ToolView key={step.key} step={step} matchKey={matchKey} />
+                <ToolView key={step.key} step={step} matchKey={matchKey} live={item.live} />
               ),
             )}
             {item.liveThinking && (

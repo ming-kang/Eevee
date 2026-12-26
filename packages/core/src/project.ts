@@ -56,6 +56,7 @@ import {
   restoreRouterInputs,
 } from "./submissions.ts";
 import {
+  handoffTask,
   killTask,
   listProjectTasks,
   listTasks,
@@ -205,6 +206,8 @@ function projectOperations(
     subscribeStream: (owner: TaskOwner, taskId: BackgroundTaskId, options?: OutputReadOptions) =>
       subscribeTaskStream(harness, owner, taskId, options, context),
     kill: (owner: TaskOwner, taskId: BackgroundTaskId) => killTask(harness, owner, taskId, context),
+    handoff: (owner: TaskOwner, taskId: BackgroundTaskId) =>
+      handoffTask(harness, owner, taskId, context),
   };
 
   const questions = {

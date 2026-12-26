@@ -150,6 +150,7 @@ test("router, ticket, question, and task routes enforce representative 405 Allow
         ["PUT", `/projects/${projectId}/tickets`, "GET"],
         ["POST", `/projects/${projectId}/tickets/t-1/workers/w-1/tasks/task-1`, "GET"],
         ["GET", `/projects/${projectId}/tickets/t-1/workers/w-1/tasks/task-1/kill`, "POST"],
+        ["GET", `/projects/${projectId}/tickets/t-1/workers/w-1/tasks/task-1/handoff`, "POST"],
         ["GET", `/projects/${projectId}/questions/q-1/answer`, "POST"],
       ] as const) {
         const res = await fetch(`${url}${API_PREFIX}${path}`, { method });
@@ -430,7 +431,7 @@ test("readTask supports head/tail/sinceBytes and killTask cancels an active task
         const text = messageText(last);
         if (text.includes("launch-bg-task")) {
           return fauxAssistantMessage(
-            [fauxToolCall("bash", { command: longTaskCmd, background: true })],
+            [fauxToolCall("bash", { command: longTaskCmd, async: true })],
             { stopReason: "toolUse" },
           );
         }
@@ -553,9 +554,9 @@ test("Worker tasks support paging, filtered reads and live output with exact tas
       if (last?.role === "user" && messageText(last).includes("launch-many")) {
         return fauxAssistantMessage(
           [
-            fauxToolCall("bash", { command: firstCmd, background: true }),
+            fauxToolCall("bash", { command: firstCmd, async: true }),
             ...Array.from({ length: 9 }, () =>
-              fauxToolCall("bash", { command: quickCmd, background: true }),
+              fauxToolCall("bash", { command: quickCmd, async: true }),
             ),
           ],
           { stopReason: "toolUse" },
@@ -628,6 +629,7 @@ test("Worker tasks support paging, filtered reads and live output with exact tas
       for (const [suffix, method] of [
         ["", "GET"],
         ["/kill", "POST"],
+        ["/handoff", "POST"],
       ] as const) {
         assert.equal((await fetch(`${base}${suffix}`, { method })).status, 400);
       }
@@ -665,7 +667,7 @@ test("HTTP returns 410 log_unavailable when a finished worker task disk log is d
           [
             fauxToolCall("bash", {
               command: `${nodeBin} -e 'console.log("steady"); setTimeout(() => {}, 15000);'`,
-              background: true,
+              async: true,
             }),
           ],
           { stopReason: "toolUse" },
@@ -676,7 +678,7 @@ test("HTTP returns 410 log_unavailable when a finished worker task disk log is d
           [
             fauxToolCall("bash", {
               command: `${nodeBin} -e 'console.log("finished-log-line");'`,
-              background: true,
+              async: true,
             }),
           ],
           { stopReason: "toolUse" },

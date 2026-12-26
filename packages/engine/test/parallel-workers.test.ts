@@ -32,7 +32,7 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
           [
             call("bash", {
               command: `${node} -e 'setInterval(() => {}, 1000);'`,
-              background: true,
+              async: true,
             }),
           ],
           { stopReason: "toolUse" },

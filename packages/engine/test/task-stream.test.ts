@@ -215,7 +215,7 @@ test("openTaskStream with head mode catches up live disk bytes in bounded contig
     const activeLiveChunk = "LIVE_AFTER_START\n";
     currentText += activeLiveChunk;
     await writeFile(logPath, currentText, "utf8");
-    notifyTaskOutput(1);
+    notifyTaskOutput(logPath);
 
     emitTask({ ...runningTask, status: "queued" });
     emitTask({ ...runningTask, status: "stopping" });
@@ -277,7 +277,7 @@ test("openTaskStream with head mode catches up disk bytes written after subscrip
     const liveChunk = "after-sub-live\n";
     currentFullText += liveChunk;
     await writeFile(logPath, currentFullText, "utf8");
-    notifyTaskOutput(1);
+    notifyTaskOutput(logPath);
     await waitFor(() => chunks.some((c) => c.text.includes("after-sub-live")), "catch-up + live");
     emitTask({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
     assert.equal(await ended, "completed");

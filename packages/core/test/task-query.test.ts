@@ -25,7 +25,7 @@ import {
   TicketIndexDoc,
 } from "../src/docs.ts";
 import { routerOpening } from "../src/router-opening.ts";
-import { killTask, listProjectTasks, readTaskOutput } from "../src/task-ops.ts";
+import { handoffTask, killTask, listProjectTasks, readTaskOutput } from "../src/task-ops.ts";
 
 function worker(serial: number): StoredWorker {
   return {
@@ -73,7 +73,7 @@ function piTask(conversationId: number, record: BackgroundTaskRecord) {
     startedAt: record.startedAt,
     ...(record.endedAt === undefined ? {} : { endedAt: record.endedAt }),
     state: active
-      ? { status: "running", checkpoint: { phase: "run", spawned: true } }
+      ? { status: "running", checkpoint: { phase: "run", detached: true } }
       : {
           status: "terminal",
           outcome: {
@@ -234,7 +234,7 @@ test("task operations require an exact board-visible ID of a shell Pi task owned
     input: { command: "build", shell: "bash" },
     background: true,
     abortRequested: false,
-    state: { status: "running", checkpoint: { phase: "run", spawned: true } },
+    state: { status: "running", checkpoint: { phase: "run", detached: true } },
   };
   const piTasks = new Map<number, TaskRecord<JsonValue, JsonValue, unknown>>([[10, shellTask]]);
   const boardTasks = [task(20, { id: id10 })];
@@ -292,4 +292,125 @@ test("task operations require an exact board-visible ID of a shell Pi task owned
     });
   }
   assert.deepEqual(touched, []);
+});
+
+test("project active listing ignores attached Shell tasks even while they run", async () => {
+  const reader = {
+    async snapshot(doc: unknown, arg1: unknown) {
+      if (doc === TicketIndexDoc) return { openIds: [a], closedIds: [] };
+      if (doc === TicketDoc && String(arg1) === String(a))
+        return { ticket: ticket(a, [worker(10)]) };
+      return undefined;
+    },
+    async commit<T>(change: (tx: unknown) => T): Promise<T> {
+      return change({
+        async scanTasks(query: { kind?: string }) {
+          if (query.kind !== BACKGROUND_SHELL_TASK_NAME) return { items: [] };
+          const base = {
+            conversationId: 10 as ConversationId,
+            kind: BACKGROUND_SHELL_TASK_NAME,
+            version: 1,
+            abortRequested: false,
+            startedAt: 5,
+          };
+          return {
+            items: [
+              {
+                ...base,
+                id: 77 as TaskId,
+                input: { command: "sleep 60", shell: "bash" },
+                background: false,
+                state: { status: "running", checkpoint: { phase: "run", detached: true } },
+              },
+              {
+                ...base,
+                id: 78 as TaskId,
+                input: {
+                  command: "sleep 60",
+                  shell: "bash",
+                  caller: { toolTaskId: 3, key: "i1", mode: "model" },
+                },
+                background: true,
+                state: {
+                  status: "running",
+                  checkpoint: { phase: "run", detached: false },
+                },
+              },
+            ],
+          };
+        },
+      });
+    },
+  } as unknown as DocumentReader & Pick<Harness, "commit">;
+  assert.deepEqual(await listProjectTasks(reader, { status: "active" }, context), []);
+  assert.deepEqual(await listProjectTasks(reader, { status: "active", ticketId: a }, context), []);
+});
+
+test("handoffTask validates owner and running Shell task before handing off", async () => {
+  const owner = { kind: "ticket" as const, ticketId: a, workerId: WorkerId.from(10) };
+  const id = BackgroundTaskId.from(55);
+  const base = {
+    id: durableTaskIdOf(id),
+    conversationId: 10 as ConversationId,
+    kind: BACKGROUND_SHELL_TASK_NAME,
+    version: 1,
+    input: { command: "sleep 60", shell: "bash" },
+    background: false,
+    abortRequested: false,
+    startedAt: 5,
+    state: { status: "running", checkpoint: { phase: "run", detached: true } },
+  } as TaskRecord<JsonValue, JsonValue, unknown>;
+  let current: TaskRecord<JsonValue, JsonValue, unknown> | undefined = base;
+  const { reader } = source([ticket(a, [worker(10)])], {});
+  const harness = Object.assign(reader, {
+    getTask: async () => current,
+    commit: async () => {
+      throw new Error("unexpected commit");
+    },
+  });
+
+  current = undefined;
+  await assert.rejects(handoffTask(harness as never, owner, id, context), {
+    code: "task_not_found",
+  });
+
+  current = { ...base, conversationId: 999 as ConversationId };
+  await assert.rejects(handoffTask(harness as never, owner, id, context), {
+    code: "task_not_found",
+  });
+
+  current = { ...base, kind: "pi.live.run" };
+  await assert.rejects(handoffTask(harness as never, owner, id, context), {
+    code: "task_not_found",
+  });
+
+  const active = {
+    ...base,
+    background: true,
+    input: {
+      command: "echo done",
+      shell: "bash",
+      caller: { toolTaskId: 9, mode: "model", key: "test" },
+    },
+    state: { status: "running", checkpoint: { phase: "run", detached: false } },
+  } as const;
+  current = {
+    ...active,
+    state: {
+      status: "terminal",
+      outcome: { status: "completed", result: { status: "completed", exitCode: 0 } },
+    },
+  } as TaskRecord<JsonValue, JsonValue, unknown>;
+  await assert.rejects(handoffTask(harness as never, owner, id, context), {
+    code: "task_not_running",
+  });
+  let reads = 0;
+  harness.getTask = async () => (reads++ === 0 ? active : current);
+  await assert.rejects(
+    handoffTask(harness as never, owner, id, context),
+    {
+      code: "task_not_running",
+    },
+    "inline completion concurrent with handoff is not an unknown task",
+  );
 });

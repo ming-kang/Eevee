@@ -1,15 +1,19 @@
-import { ArrowUpRight, ChevronRight, OctagonAlert } from "lucide-react";
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import type { BackgroundTaskId } from "@eevee/protocol";
+import { ArrowUpRight, ChevronRight, OctagonAlert, SquareTerminal } from "lucide-react";
+import { memo, useContext, useLayoutEffect, useRef, useState } from "react";
 import { addressOf } from "./address.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { duration } from "./duration.ts";
 import type { EeveeRef } from "./eevee-links.ts";
+import { toActionProblem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { MessageImages } from "./message-images.tsx";
 import { PlaceLink } from "./place-link.tsx";
 import { type RichMarkdownEnv, useRichMarkdown } from "./rich-markdown.tsx";
 import { formatRunError } from "./run-feedback.ts";
+import { ShellHandoffContext, shellHandoffProblem, shellHandoffTaskId } from "./shell-handoff.ts";
 import { stepTarget } from "./step-target.ts";
+import { showError } from "./toast.ts";
 import { type ToolStep, toolAnchor } from "./transcript.ts";
 import { lastLine, stepChanges, stepContent, stepStatus } from "./work-summary.ts";
 
@@ -96,15 +100,46 @@ function StepLink({ target, env }: { target: EeveeRef; env: RichMarkdownEnv }) {
   );
 }
 
+function ShellHandoffButton({ taskId }: { taskId: BackgroundTaskId }) {
+  const { t } = useI18n();
+  const handoff = useContext(ShellHandoffContext);
+  const [busy, setBusy] = useState(false);
+  if (!handoff) return null;
+  return (
+    <button
+      type="button"
+      className="tool-handoff"
+      disabled={busy}
+      aria-busy={busy || undefined}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await handoff(taskId);
+        } catch (error) {
+          showError("Action failed: {message}", shellHandoffProblem(toActionProblem(error)));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <SquareTerminal aria-hidden="true" />
+      <span>{t(busy ? "Moving to background…" : "Move to background")}</span>
+    </button>
+  );
+}
+
 export const ToolView = memo(function ToolView({
   step,
   matchKey,
+  live = false,
 }: {
   step: ToolStep;
   matchKey?: string;
+  live?: boolean;
 }) {
   const { t, locale } = useI18n();
   const env = useRichMarkdown();
+  const handoffTaskId = shellHandoffTaskId(step, live);
   const reveal = matchKey === step.key;
   const { label, detail, mono, command, code, given, diff } = stepContent(step, locale);
   const { output } = step;
@@ -161,6 +196,7 @@ export const ToolView = memo(function ToolView({
         ) : (
           <div className="tool-heading">{heading}</div>
         )}
+        {handoffTaskId && <ShellHandoffButton taskId={handoffTaskId} />}
         {target && <StepLink target={target} env={env} />}
       </div>
       {open && command && <CommandText text={command} />}

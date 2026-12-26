@@ -216,7 +216,7 @@ test("a normal reply with a running background task settles immediately and keep
       const m = lastNonSystem(ctx);
       const text = m ? messageText(m) : "";
       if (text.endsWith("Run a service.")) {
-        return reply([call("bash", { command: longCommand, background: true })], {
+        return reply([call("bash", { command: longCommand, async: true })], {
           stopReason: "toolUse",
         });
       }
@@ -306,7 +306,7 @@ test("Worker reads updated Ticket after explicit send and editedPaths keep succe
               path: "missing.md",
               edits: [{ oldText: "absent", newText: "new" }],
             }),
-            call("bash", { command: longCommand, background: true }),
+            call("bash", { command: longCommand, async: true }),
           ],
           { stopReason: "toolUse" },
         );

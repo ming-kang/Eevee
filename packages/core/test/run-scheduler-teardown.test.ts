@@ -28,13 +28,13 @@ test("force-closed running Worker with background tasks clears stopping and run 
           [
             fauxToolCall("bash", {
               command: `${JSON.stringify(process.execPath)} -e 'setInterval(()=>{},1000)'`,
-              background: true,
+              async: true,
             }),
           ],
           { stopReason: "toolUse" },
         );
       }
-      if (last?.role === "toolResult" && text.includes("Started background task")) {
+      if (last?.role === "toolResult" && text.includes("Submitted background task")) {
         modelEntered = true;
         await hold.promise;
       }
@@ -79,7 +79,7 @@ test("durable cleanup lives on Root and finishes after Engine restart without a 
           [
             fauxToolCall("bash", {
               command: `${JSON.stringify(process.execPath)} -e 'setInterval(()=>{},1000)'`,
-              background: true,
+              async: true,
             }),
           ],
           { stopReason: "toolUse" },

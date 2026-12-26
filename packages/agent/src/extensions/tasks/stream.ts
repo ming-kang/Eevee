@@ -1,13 +1,12 @@
-import type { JsonValue } from "@earendil-works/chord/json";
-import type { ConversationId, Session, TaskRecord } from "@earendil-works/pi-durable";
+import type { ConversationId, Session } from "@earendil-works/pi-durable";
 import type { BackgroundTaskId, TaskStreamChunkEvent } from "@eevee/protocol";
 import { errorMessage } from "../../shared/guards.ts";
 import {
-  BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
   backgroundTaskRecordFromTask,
   durableTaskIdOf,
+  isOwnedBackgroundShellTask,
   isTaskTerminalStatus,
 } from "./docs.ts";
 import {
@@ -17,7 +16,31 @@ import {
   TASK_READ_MAX_BYTES,
   validateOutputReadOptions,
 } from "./output.ts";
-import { subscribeTaskOutput } from "./shell-task.ts";
+
+const outputSubscribers = new Map<string, Set<() => void>>();
+
+export function subscribeTaskOutput(logPath: string, listener: () => void): () => void {
+  let listeners = outputSubscribers.get(logPath);
+  if (listeners === undefined) {
+    listeners = new Set();
+    outputSubscribers.set(logPath, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) outputSubscribers.delete(logPath);
+  };
+}
+
+export function notifyTaskOutput(logPath: string): void {
+  const listeners = outputSubscribers.get(logPath);
+  if (listeners === undefined) return;
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch {}
+  }
+}
 
 type TaskStreamCallbacks = {
   readonly onChunk: (chunk: TaskStreamChunkEvent) => void;
@@ -97,13 +120,9 @@ export function observeConversationTask(
         if (
           change.type === "task" &&
           change.value.id === durableId &&
-          change.value.conversationId === conversationId &&
-          change.value.kind === BACKGROUND_SHELL_TASK_NAME &&
-          change.value.background
+          isOwnedBackgroundShellTask(change.value, conversationId, durableId)
         ) {
-          listener(
-            backgroundTaskRecordFromTask(change.value as TaskRecord<JsonValue, JsonValue, unknown>),
-          );
+          listener(backgroundTaskRecordFromTask(change.value));
         }
       }
     },
@@ -159,20 +178,16 @@ export async function openTaskStream(options: TaskStreamOptions): Promise<TaskSt
     onEnd?.("failed", message || "Task stream failed");
   };
 
-  const drain = async (target: BackgroundTaskRecord, endLimit?: number): Promise<void> => {
+  const drain = async (target: BackgroundTaskRecord): Promise<void> => {
     while (!closed) {
       const previous = nextByte;
       const slice = await readOutput(target, {
         mode: "head",
         sinceBytes: previous,
-        ...(endLimit === undefined ? {} : { endByte: endLimit }),
         bytes: TASK_READ_MAX_BYTES,
       });
       if (closed) return;
-      if (slice.endByte <= previous) {
-        if (slice.endByte > nextByte) nextByte = slice.endByte;
-        return;
-      }
+      if (slice.endByte <= previous) return;
       nextByte = slice.endByte;
       if (slice.text !== "") {
         callbacks?.onChunk({
@@ -182,7 +197,6 @@ export async function openTaskStream(options: TaskStreamOptions): Promise<TaskSt
           totalBytes: slice.totalBytes,
         });
       }
-      if (endLimit !== undefined && slice.endByte >= endLimit) return;
       if (slice.endByte >= slice.totalBytes) return;
     }
   };
@@ -197,6 +211,11 @@ export async function openTaskStream(options: TaskStreamOptions): Promise<TaskSt
         await drain(lastTask);
       })
       .catch(failStream);
+  };
+
+  const followOutput = (record: BackgroundTaskRecord) => {
+    unsubOutput?.();
+    unsubOutput = record.logPath ? subscribeTaskOutput(record.logPath, scheduleDrain) : undefined;
   };
 
   const handleTaskUpdate = async (incoming?: BackgroundTaskRecord): Promise<void> => {
@@ -219,6 +238,10 @@ export async function openTaskStream(options: TaskStreamOptions): Promise<TaskSt
       return;
     }
     if (!sameTaskRecord(candidate, lastTask)) {
+      if (candidate.logPath !== lastTask.logPath) {
+        followOutput(candidate);
+        scheduleDrain();
+      }
       lastTask = candidate;
       callbacks?.onStatus(candidate);
     }
@@ -228,13 +251,6 @@ export async function openTaskStream(options: TaskStreamOptions): Promise<TaskSt
     pendingUpdates = pendingUpdates.then(() => handleTaskUpdate(next)).catch(failStream);
   };
 
-  unsubTask = options.observeTask((next) => {
-    if (closed) return;
-    enqueueTaskUpdate(next);
-  });
-  const durableNumber = durableTaskIdOf(lastTask.id) as number;
-  unsubOutput = subscribeTaskOutput(durableNumber, scheduleDrain);
-
   return {
     snapshot: { task: fresh, output: initialOutput },
     terminal: false,
@@ -242,10 +258,13 @@ export async function openTaskStream(options: TaskStreamOptions): Promise<TaskSt
       if (closed || started) return;
       started = true;
       callbacks = nextCallbacks;
+      unsubTask = options.observeTask(enqueueTaskUpdate);
+      followOutput(lastTask);
       pendingUpdates = pendingUpdates
         .then(async () => {
-          if (closed || !started) return;
-          await drain(lastTask);
+          if (closed) return;
+          const [current] = await Promise.all([options.readTask(), drain(lastTask)]);
+          if (current) await handleTaskUpdate(current);
         })
         .catch(failStream);
     },

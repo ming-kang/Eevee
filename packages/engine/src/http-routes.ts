@@ -750,6 +750,11 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
             task: await backgroundTasks.kill(taskOwner(params), params.taskId),
           }));
         }),
+        taskRoute("POST", "/:taskId/handoff", async ({ res, params }) => {
+          await sendFrom<TaskResponse>(res, params.projectId, async ({ backgroundTasks }) => ({
+            task: await backgroundTasks.handoff(taskOwner(params), params.taskId),
+          }));
+        }),
       ];
     }),
   ];

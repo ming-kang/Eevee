@@ -15,8 +15,8 @@ import {
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 import {
-  BACKGROUND_SHELL_TASK_NAME,
   backgroundTaskRecordFromTask,
+  isOwnedBackgroundShellTask,
   isTaskActiveStatus,
   listConversationTasks,
 } from "@eevee/agent";
@@ -307,7 +307,7 @@ export class ProjectStateTracker {
       }
       if (change.type === "task") {
         const task = change.value;
-        if (task.kind === BACKGROUND_SHELL_TASK_NAME && task.background) {
+        if (isOwnedBackgroundShellTask(task, task.conversationId, task.id)) {
           const record = backgroundTaskRecordFromTask(task);
           if (task.conversationId === ROOT_CONVERSATION_ID) {
             routerTasksChanged = true;

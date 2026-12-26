@@ -10,7 +10,6 @@ import {
   type TaskId,
   type TaskQuery,
   type TaskRecord,
-  type TaskState,
   type Tx,
 } from "@earendil-works/pi-durable";
 import {
@@ -35,6 +34,12 @@ export {
   isTaskTerminalStatus,
 };
 
+export type ShellWaiterRef = {
+  readonly toolTaskId: TaskId;
+  readonly key: string;
+  readonly mode: "model" | "nested";
+};
+
 export type BackgroundShellInput = {
   readonly command: string;
   readonly shell: TaskShell;
@@ -42,7 +47,8 @@ export type BackgroundShellInput = {
   readonly timeout?: number;
   readonly env?: Record<string, string>;
   readonly inheritEnv?: boolean;
-  readonly adopted?: { readonly toolTaskId: number; readonly logPath: string };
+  readonly caller?: ShellWaiterRef | { readonly mode: "async"; readonly toolTaskId: TaskId };
+  readonly handoffAt?: number;
 };
 
 export type ShellResultStatus = "completed" | "failed" | "timed_out" | "interrupted" | "cancelled";
@@ -58,11 +64,12 @@ export type ShellResult = {
   readonly droppedBytes?: number;
   readonly logBytes?: number;
   readonly lastOutputAt?: number;
+  readonly detached?: boolean;
 };
 
 export type BackgroundShellCheckpoint =
-  | { readonly phase: "queued"; readonly enqueuedAt: number }
-  | { readonly phase: "run"; readonly spawned: true; readonly logPath?: string };
+  | { readonly phase: "queued"; readonly detached: boolean }
+  | { readonly phase: "run"; readonly detached: boolean; readonly logPath?: string };
 
 export type ShellTaskCountsDocValue = {
   activeTasks: number;
@@ -89,98 +96,73 @@ export function durableTaskIdOf(taskId: BackgroundTaskId): TaskId {
   return BackgroundTaskId.number(taskId) as TaskId;
 }
 
-export function isOwnedBackgroundShellTask(
+export function isOwnedShellTask(
   task: TaskRecord<JsonValue, JsonValue, unknown> | undefined,
   conversationId: ConversationId,
   id: TaskId,
-): task is TaskRecord<JsonValue, JsonValue, unknown> {
+): task is BackgroundShellTaskRecord {
   return (
     task?.id === id &&
     task.conversationId === conversationId &&
     task.kind === BACKGROUND_SHELL_TASK_NAME &&
-    task.background === true
+    task.background
   );
 }
 
-const TERMINAL_STATUSES = new Set<TaskState<JsonValue, JsonValue>["status"]>([
-  "terminal",
-  "completing",
-]);
+export function isOwnedBackgroundShellTask(
+  task: TaskRecord<JsonValue, JsonValue, unknown> | undefined,
+  conversationId: ConversationId,
+  id: TaskId,
+): task is BackgroundShellTaskRecord {
+  if (!isOwnedShellTask(task, conversationId, id)) return false;
+  const { state, input } = task;
+  return (
+    !input.caller ||
+    input.caller.mode === "async" ||
+    state.checkpoint?.detached === true ||
+    state.outcome?.result?.detached === true
+  );
+}
 
 export function backgroundTaskRecordFromTask(
   task: TaskRecord<JsonValue, JsonValue, unknown>,
 ): BackgroundTaskRecord {
-  const input = (task.input ?? {}) as Partial<BackgroundShellInput>;
-  const state = task.state;
-  const checkpoint =
-    state.status === "terminal" || state.status === "completing"
-      ? undefined
-      : (state.checkpoint as BackgroundShellCheckpoint | undefined);
-  const outcome = TERMINAL_STATUSES.has(state.status)
-    ? (state as { readonly outcome: TaskState<BackgroundShellCheckpoint, ShellResult>["outcome"] })
-        .outcome
-    : undefined;
-  const rawResult =
-    outcome !== undefined && outcome.status === "completed" ? outcome.result : undefined;
-  const result =
-    rawResult !== undefined && typeof rawResult === "object"
-      ? (rawResult as ShellResult)
-      : outcome !== undefined && outcome.status === "failed" && outcome.result !== undefined
-        ? (outcome.result as ShellResult)
-        : outcome !== undefined && outcome.status === "aborted" && outcome.result !== undefined
-          ? (outcome.result as ShellResult)
-          : undefined;
-
+  const { input, state, startedAt, endedAt } = task as BackgroundShellTaskRecord;
+  const { outcome, checkpoint } = state;
+  const result = outcome?.result;
   let status: BackgroundTaskStatus;
-  let error: string | undefined;
-  let cancelReason: TaskCancelReason | undefined;
-  let exitCode: number | undefined;
-  if (outcome === undefined) {
-    if (task.abortRequested) status = "stopping";
-    else if (checkpoint?.phase === "queued") status = "queued";
-    else status = "running";
-  } else if (result !== undefined && typeof result.status === "string") {
+  let error = result?.error;
+  let cancelReason = result?.cancelReason;
+  if (result) {
     status = result.status;
-    exitCode = result.exitCode;
-    error = result.error;
-    cancelReason = result.cancelReason;
-  } else if (outcome.status === "completed") {
-    status = "completed";
+  } else if (!outcome) {
+    status = task.abortRequested
+      ? "stopping"
+      : checkpoint.phase === "queued"
+        ? "queued"
+        : "running";
   } else if (outcome.status === "aborted") {
     status = "cancelled";
     cancelReason = outcome.reason as TaskCancelReason | undefined;
-  } else if (outcome.status === "failed") {
-    status = "failed";
-    error = outcome.error.message;
-  } else if (outcome.status === "orphaned") {
-    status = "failed";
-    error = outcome.reason;
   } else {
     status = "failed";
-    error = outcome.error.message;
+    error = outcome.status === "orphaned" ? outcome.reason : outcome.error.message;
   }
-
   const logPath = result?.logPath ?? (checkpoint?.phase === "run" ? checkpoint.logPath : undefined);
-  const lastOutputAt = result?.lastOutputAt;
-  const logTruncated = result?.logTruncated;
-  const logError = result?.logError;
-  const startedAt = task.startedAt ?? 0;
-  const endedAt = task.endedAt;
-
   return {
     id: BackgroundTaskId.from(task.id),
     ...(input.shell === undefined ? {} : { shell: input.shell }),
-    command: input.command ?? "",
+    command: input.command,
     ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
     status,
-    ...(exitCode === undefined ? {} : { exitCode }),
+    ...(result?.exitCode === undefined ? {} : { exitCode: result.exitCode }),
     ...(error === undefined ? {} : { error }),
     ...(logPath === undefined ? {} : { logPath }),
-    ...(logTruncated === undefined ? {} : { logTruncated }),
-    ...(logError === undefined ? {} : { logError }),
+    ...(result?.logTruncated === undefined ? {} : { logTruncated: result.logTruncated }),
+    ...(result?.logError === undefined ? {} : { logError: result.logError }),
     ...(cancelReason === undefined ? {} : { cancelReason }),
-    startedAt,
-    ...(lastOutputAt === undefined ? {} : { lastOutputAt }),
+    startedAt: startedAt ?? 0,
+    ...(result?.lastOutputAt === undefined ? {} : { lastOutputAt: result.lastOutputAt }),
     ...(endedAt === undefined ? {} : { endedAt }),
   };
 }
@@ -247,9 +229,7 @@ export async function pendingTasksInTx(
   return items
     .filter(
       (task) =>
-        task.conversationId === conversationId &&
-        task.kind === BACKGROUND_SHELL_TASK_NAME &&
-        task.background &&
+        isOwnedBackgroundShellTask(task, conversationId, task.id) &&
         task.state.status !== "terminal" &&
         task.state.status !== "completing",
     )
@@ -267,12 +247,7 @@ export async function listConversationTasks(
     context,
   );
   return items
-    .filter(
-      (task) =>
-        task.conversationId === conversationId &&
-        task.kind === BACKGROUND_SHELL_TASK_NAME &&
-        task.background,
-    )
+    .filter((task) => isOwnedBackgroundShellTask(task, conversationId, task.id))
     .map(backgroundTaskRecordFromTask);
 }
 

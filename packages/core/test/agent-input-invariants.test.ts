@@ -5,27 +5,13 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   fauxToolCall as call,
-  getSystemMessageText,
   fauxAssistantMessage as reply,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import {
-  type ConversationHandle,
-  type ConversationId,
-  InboxDoc,
-  LiveDoc,
-  type LiveState,
-  type Tx,
-} from "@earendil-works/pi-durable";
-import {
-  parseNoticeData,
-  TASK_NOTIFICATION_ENTRY_KIND,
-  WorkerId,
-  type WorkerReplyNoticeData,
-} from "@eevee/protocol";
+import { type ConversationId, InboxDoc, LiveDoc, type LiveState } from "@earendil-works/pi-durable";
+import { TASK_NOTIFICATION_ENTRY_KIND, WorkerId } from "@eevee/protocol";
 import * as docs from "../src/docs.ts";
 import type { ProjectHandle } from "../src/index.ts";
-import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import { workerActivityFromState } from "../src/views.ts";
 import {
@@ -40,56 +26,11 @@ import {
   waitFor,
   workerOf,
 } from "./project-fixture.ts";
+import { injectTaskResult, isRouterCall, isWorkerCall, rootWorkerReplies } from "./task-fixture.ts";
 
 const nodeBin = JSON.stringify(process.execPath.replaceAll("\\", "/"));
 const shortTask = (marker: string, ms: number) =>
   `${nodeBin} -e 'setTimeout(()=>{console.log("${marker}");},${ms})'`;
-
-function isWorkerCall(ctx: TranscriptContext): boolean {
-  const system = ctx.messages[0];
-  return system?.role === "system" && getSystemMessageText(system).includes("Eevee Worker");
-}
-
-function isRouterCall(ctx: TranscriptContext): boolean {
-  const system = ctx.messages[0];
-  return system?.role === "system" && getSystemMessageText(system).includes("Eevee's Router");
-}
-
-async function rootWorkerReplies(project: ProjectHandle): Promise<WorkerReplyNoticeData[]> {
-  const { items } = await project.root.entries(
-    { order: "ascending" },
-    500,
-    undefined,
-    BACKGROUND_CONTEXT,
-  );
-  return items.flatMap((entry) => {
-    const data = parseNoticeData(entry.data);
-    return data?.type === "worker_replies" ? data.replies : [];
-  });
-}
-
-async function injectTaskResult(
-  project: ProjectHandle,
-  conversationId: ConversationHandle["id"],
-  marker: string,
-  requestId: string,
-) {
-  const conversation = await project.harness.conversation(conversationId, BACKGROUND_CONTEXT);
-  assert.ok(conversation);
-  await project.harness.commit(async (tx: Tx) => {
-    await deliverTaskCompletionInTx(tx, conversation, {
-      conversationId,
-      content: `Background task completed. ${marker}`,
-      requestId,
-      data: {
-        taskId: 1 as never,
-        command: `echo ${marker}`,
-        status: "completed",
-        exitCode: 0,
-      },
-    });
-  }, BACKGROUND_CONTEXT);
-}
 
 test("1. background task completion steers into the same Worker run before its final answer", async (t) => {
   const bgCommand = shortTask("STEER-TAIL-42", 200);
@@ -106,11 +47,15 @@ test("1. background task completion steers into the same Worker run before its f
       workerCalls++;
       const toolResults = ctx.messages.filter((m) => m.role === "toolResult");
       if (last?.role === "user" && text.endsWith("Start task then block.")) {
-        return reply([call("bash", { command: bgCommand, background: true })], {
+        return reply([call("bash", { command: bgCommand, async: true })], {
           stopReason: "toolUse",
         });
       }
-      if (last?.role === "toolResult" && !holdIssued && text.includes("Started background task")) {
+      if (
+        last?.role === "toolResult" &&
+        !holdIssued &&
+        text.includes("Submitted background task")
+      ) {
         holdIssued = true;
         return reply([call("bash", { command: holdCommand })], { stopReason: "toolUse" });
       }
@@ -530,7 +475,7 @@ test("6. Router task completion uses steer in inbox; user kill wakes idle Worker
       if (isRouterCall(ctx)) {
         if (text.endsWith("Router start bg.")) {
           const cmd = shortTask("ROUTER-BG-DONE", 150);
-          return reply([call("bash", { command: cmd, background: true })], {
+          return reply([call("bash", { command: cmd, async: true })], {
             stopReason: "toolUse",
           });
         }
@@ -541,11 +486,11 @@ test("6. Router task completion uses steer in inbox; user kill wakes idle Worker
       if (isWorkerCall(ctx)) {
         if (text.endsWith("Worker start svc.")) {
           const cmd = `${nodeBin} -e 'setInterval(()=>{},1000)'`;
-          return reply([call("bash", { command: cmd, background: true })], {
+          return reply([call("bash", { command: cmd, async: true })], {
             stopReason: "toolUse",
           });
         }
-        if (lastNonSystem(ctx)?.role === "toolResult" && text.includes("Started background task"))
+        if (lastNonSystem(ctx)?.role === "toolResult" && text.includes("Submitted background task"))
           return reply("Worker svc running.");
         if (text.includes("cancelled by the user")) return reply("Worker handled user kill.");
         return reply("Worker default.");

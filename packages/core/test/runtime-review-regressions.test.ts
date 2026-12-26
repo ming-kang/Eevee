@@ -14,7 +14,7 @@ import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
 import { deliverTaskCompletionInTx } from "../src/task-events.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import { pendingQuestionOf, workerActivityFromState } from "../src/views.ts";
-import { ROUTER_MESSAGE_PREFIX } from "../src/worker-input.ts";
+import { enqueueWorkerWakeInTx, ROUTER_MESSAGE_PREFIX } from "../src/worker-input.ts";
 import {
   conversationEntries,
   fauxResponses,
@@ -30,23 +30,55 @@ import {
 
 const CTX = BACKGROUND_CONTEXT;
 
-test("a background task result wakes a Router whose last run failed", async (t) => {
+test("stopping a turn does not stop the Router from handling a later async result", async (t) => {
+  const f = await openTestProject({ responses: fauxResponses(() => reply("Task handled."), 10) });
+  t.after(() => f.close());
+  const p = f.project;
+  await p.harness.commit(async (tx) => {
+    const live = await tx.doc(LiveDoc, ROOT_CONVERSATION_ID);
+    live.runFailure = { taskId: 42 as TaskId, inputs: [], reason: "aborted" };
+    await deliverTaskCompletionInTx(tx, p.root, {
+      conversationId: ROOT_CONVERSATION_ID,
+      requestId: "test:task-after-stop",
+      content: "Task finished after stop",
+      data: { taskId: BackgroundTaskId.from(123), command: "npm test", status: "completed" },
+    });
+  }, CTX);
+  await waitFor(() => isProjectQuiet(p), "Router idle after task result");
+  assert.equal(f.faux.state.callCount, 1);
+  assert.equal(
+    (await p.harness.snapshot(LiveDoc, ROOT_CONVERSATION_ID, CTX))?.runFailure,
+    undefined,
+  );
+});
+
+test("a background task result stays in context without waking a failed Router until explicit retry", async (t) => {
+  let sawTaskResultOnRetry = false;
   const f = await openTestProject({
-    responses: fauxResponses(() => reply("Router handled it."), 20),
+    responses: fauxResponses((ctx) => {
+      const messages = ctx.messages.map(messageText).join("\n");
+      sawTaskResultOnRetry ||=
+        messages.includes("ROOT-BACKGROUND-TASK-RESULT-AFTER-FAIL") &&
+        messages.includes("DEFERRED-SHUTDOWN");
+      return reply("Router handled it.");
+    }, 20),
   });
   t.after(() => f.close());
   const p = f.project;
   await p.router.send("Initial user message");
   await waitFor(() => isProjectQuiet(p), "initial Router reply");
-  const callsBefore = f.faux.state.callCount;
-
   await p.harness.commit(async (tx) => {
     const live = await tx.doc(LiveDoc, ROOT_CONVERSATION_ID);
     live.runFailure = {
       taskId: 999_991 as TaskId,
       inputs: [],
-      reason: "aborted",
+      reason: "model_error",
+      detail: "synthetic router failure",
     };
+  }, CTX);
+  const callsBefore = f.faux.state.callCount;
+
+  await p.harness.commit(async (tx) => {
     await deliverTaskCompletionInTx(tx, p.root, {
       conversationId: ROOT_CONVERSATION_ID,
       requestId: "test:root-task-while-failed",
@@ -55,12 +87,52 @@ test("a background task result wakes a Router whose last run failed", async (t) 
     });
   }, CTX);
 
-  await waitFor(() => f.faux.state.callCount > callsBefore, "Router woken by its task result");
-  await waitFor(() => isProjectQuiet(p), "Router turn finished");
-  assert.equal(f.faux.state.callCount, callsBefore + 1);
+  await p.harness.commit(
+    (tx) =>
+      enqueueWorkerWakeInTx(tx, {
+        conversationId: ROOT_CONVERSATION_ID,
+        requestId: "test:deferred-after-shutdown",
+        content: "DEFERRED-SHUTDOWN",
+        entry: {
+          kind: TASK_NOTIFICATION_ENTRY_KIND,
+          data: {
+            taskId: BackgroundTaskId.from(1000),
+            command: "npm run watch",
+            status: "cancelled",
+            cancelReason: "shutdown",
+          },
+        },
+      }),
+    CTX,
+  );
+  await waitFor(
+    async () =>
+      (await conversationEntries(p.root)).filter(
+        (entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND,
+      ).length === 2,
+    "both direct and deferred results retained",
+  );
+  await p.settled();
+  assert.equal(f.faux.state.callCount, callsBefore, "failed Router not auto-woken by task result");
+  const failedLive = await p.harness.snapshot(LiveDoc, ROOT_CONVERSATION_ID, CTX);
+  assert.equal(failedLive?.run, undefined);
+  assert.equal(failedLive?.runFailure?.detail, "synthetic router failure");
   const entries = await conversationEntries(p.root);
   const notice = entries.find((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND);
   assert.ok(notice, "task result keeps its notification entry");
+  assert.ok(
+    (notice.model ?? []).some(
+      (message) =>
+        message.role === "user" &&
+        messageText(message).includes("ROOT-BACKGROUND-TASK-RESULT-AFTER-FAIL"),
+    ),
+    "task result retained as model-visible context",
+  );
+
+  sawTaskResultOnRetry = false;
+  await p.router.retry();
+  await waitFor(() => isProjectQuiet(p), "Router retry finished");
+  assert.equal(sawTaskResultOnRetry, true, "explicit retry sees retained task result");
   assert.equal(
     (await p.harness.snapshot(LiveDoc, ROOT_CONVERSATION_ID, CTX))?.runFailure,
     undefined,
@@ -76,8 +148,8 @@ test("a harness that closes without aborting tasks reports them interrupted on r
         return reply(
           [
             call("bash", {
-              command: `${JSON.stringify(process.execPath.replaceAll("\\", "/"))} -e 'setInterval(()=>{},1000)'`,
-              background: true,
+              command: `${JSON.stringify(process.execPath.replaceAll("\\", "/"))} -e 'console.log("service-ready"); setInterval(()=>{},1000)'`,
+              async: true,
             }),
           ],
           { stopReason: "toolUse" },
@@ -89,12 +161,12 @@ test("a harness that closes without aborting tasks reports them interrupted on r
   const a = await startTicket(f.project, { title: "Service", prompt: "start-service" });
   const conversationId = workerConversationId(a.workerId);
   const owner = { kind: "ticket" as const, ticketId: a.id, workerId: a.workerId };
-  await waitFor(
-    async () =>
-      (await f.project.backgroundTasks.list(owner, { status: "active" })).length === 1 &&
-      (await isProjectQuiet(f.project)),
-    "service running and Worker idle",
-  );
+  await waitFor(async () => {
+    const [task] = await f.project.backgroundTasks.list(owner, { status: "active" });
+    if (task?.status !== "running" || !(await isProjectQuiet(f.project))) return false;
+    const { output } = await f.project.backgroundTasks.read(owner, task.id);
+    return output.text.includes("service-ready");
+  }, "service emitted its startup marker and Worker is idle");
   const [held] = await f.project.backgroundTasks.list(owner, { status: "active" });
   assert.ok(held);
   const storage = f.storage;

@@ -216,13 +216,12 @@ export async function killConversationTask(
     throw new Error(`Task ${taskId} is not a background shell task of this conversation`);
   }
   if (task.state.status === "terminal") {
-    const record = backgroundTaskRecordFromTask(task as never);
+    const record = backgroundTaskRecordFromTask(task);
     return { status: record.status, record };
   }
   await abortBackgroundTask(harness, durableId, reason, context);
   await harness.waitForTask(durableId, context);
-  const after = await harness.getTask(durableId, context);
-  const record = after === undefined ? undefined : backgroundTaskRecordFromTask(after as never);
+  const record = await getConversationTask(harness, conversationId, taskId, context);
   return { status: record?.status ?? "cancelled", record };
 }
 

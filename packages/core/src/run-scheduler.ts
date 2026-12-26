@@ -6,7 +6,7 @@ import {
   ROOT_CONVERSATION_ID,
   type TaskId,
 } from "@earendil-works/pi-durable";
-import { TASK_NOTIFICATION_ENTRY_KIND, WorkerId } from "@eevee/protocol";
+import { WorkerId } from "@eevee/protocol";
 import {
   type StoredTicket,
   type StoredWorker,
@@ -18,6 +18,7 @@ import {
 import { logOperation } from "./operational-log.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
+import { retainTaskResultIfFailed, shouldRetainTaskResult } from "./task-events.ts";
 import { WorkerReply } from "./ticket-ops.ts";
 import { openTickets, touchTicket, workerInTx } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
@@ -146,6 +147,8 @@ export class RunScheduler extends DocumentPass {
       );
       if (index === -1) return;
       doc.items.splice(index, 1);
+      const live = await tx.doc(LiveDoc, item.conversationId);
+      if (await retainTaskResultIfFailed(tx, item, live)) return;
       await conversation.admit(
         tx,
         steerInputDraft({
@@ -171,8 +174,7 @@ export class RunScheduler extends DocumentPass {
     }
 
     const liveBefore = await this.harness.snapshot(LiveDoc, conversationId, this.context);
-    const contextOnly =
-      item.entry?.kind === TASK_NOTIFICATION_ENTRY_KIND && liveBefore?.runFailure !== undefined;
+    const contextOnly = shouldRetainTaskResult(item, liveBefore);
     let reporterId: TaskId | undefined;
     if (
       !item.answer &&
@@ -258,12 +260,8 @@ export class RunScheduler extends DocumentPass {
         });
         return { kind: "steered" } as const;
       }
-      if (entry?.kind === TASK_NOTIFICATION_ENTRY_KIND && live.runFailure !== undefined) {
+      if (await retainTaskResultIfFailed(tx, item, live)) {
         doc.items.splice(index, 1);
-        await tx.appendEntry(conversationId, {
-          ...entry,
-          model: [{ role: "user", content, timestamp: Date.now() }],
-        });
         return { kind: "context-only" } as const;
       }
       if ((!occupied.has(conversationId) && occupied.size >= max) || reporterId === undefined)

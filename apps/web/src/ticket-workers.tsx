@@ -164,6 +164,10 @@ function WorkerSession({
   const [focusedTask, setFocusedTask] = useState<{ taskId: BackgroundTaskId } | undefined>(
     selection.taskId ? { taskId: selection.taskId } : undefined,
   );
+  const openTask = useCallback((taskId: BackgroundTaskId) => {
+    setTasksOpen(true);
+    setFocusedTask({ taskId });
+  }, []);
   useEffect(() => {
     setFocusedTask(selection.taskId ? { taskId: selection.taskId } : undefined);
   }, [selection.taskId]);
@@ -286,10 +290,8 @@ function WorkerSession({
             openSettings={openSettings}
             empty={t("No run messages yet.")}
             readEntries={entries}
-            onOpenTask={(taskId) => {
-              setTasksOpen(true);
-              setFocusedTask({ taskId });
-            }}
+            onOpenTask={openTask}
+            taskOwner={owner}
           />
         </PanelBoundary>
       </div>

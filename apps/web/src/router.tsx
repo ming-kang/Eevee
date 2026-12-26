@@ -60,7 +60,7 @@ import { QueueTray } from "./queue-tray.tsx";
 import type { Quote, QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRouterConversation } from "./router-conversation.tsx";
-import { RouterTaskStrip } from "./router-tasks.tsx";
+import { ROUTER_OWNER, RouterTaskStrip } from "./router-tasks.tsx";
 import { shortcutHint } from "./shortcuts.ts";
 import { showToast } from "./toast.ts";
 import { useStableLivePhase } from "./transcript-awareness.tsx";
@@ -466,6 +466,7 @@ export const Router = memo(function Router({
             unavailableQuestions={unavailableQuestions}
             messageFocus={messageFocus}
             onOpenTask={openRouterTask}
+            taskOwner={ROUTER_OWNER}
             empty={emptySurface}
             readEntries={readEntries}
             openSettings={openModels}

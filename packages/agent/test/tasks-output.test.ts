@@ -283,6 +283,87 @@ test("openTaskStream materializes a finished task from its saved log without sub
   });
 });
 
+test("a command finishing during the initial log read cannot leave the stream open", async () => {
+  const queued: BackgroundTaskRecord = {
+    id: BackgroundTaskId.from(4),
+    command: "echo done",
+    status: "queued",
+    startedAt: 1,
+  };
+  let current = queued;
+  const stream = await openTaskStream({
+    conversationId: 1 as ConversationId,
+    record: queued,
+    readTask: async () => current,
+    observeTask: () => () => {},
+    readOutput: async (task, options) => {
+      current = { ...queued, status: "completed", exitCode: 0 };
+      const bytes = Buffer.from(task.status === "completed" ? "done\n" : "");
+      return sliceOutputBytes(bytes, 0, bytes.length, options ?? {});
+    },
+  });
+  let ended = false;
+  let output = stream.snapshot.output.text;
+  try {
+    stream.start({
+      onChunk: (chunk) => {
+        output += chunk.text;
+      },
+      onStatus: () => {},
+      onEnd: () => {
+        ended = true;
+      },
+    });
+    await waitFor(() => ended || stream.terminal, "completion while subscribing", 1000);
+    assert.equal(output, "done\n");
+  } finally {
+    stream.close();
+  }
+});
+
+test("a queued stream catches up as soon as the command publishes its log", async () => {
+  await withTempDir(async (dir) => {
+    const queued: BackgroundTaskRecord = {
+      id: BackgroundTaskId.from(4),
+      command: "service",
+      status: "queued",
+      startedAt: 1,
+    };
+    let update: ((record?: BackgroundTaskRecord) => void) | undefined;
+    const stream = await openTaskStream({
+      conversationId: 1 as ConversationId,
+      record: queued,
+      readTask: async () => queued,
+      observeTask: (listener) => {
+        update = listener;
+        return () => {
+          update = undefined;
+        };
+      },
+    });
+    let output = "";
+    try {
+      stream.start({
+        onChunk: (chunk) => {
+          output += chunk.text;
+        },
+        onStatus: () => {},
+        onEnd: () => {},
+      });
+      const logPath = join(dir, "server.log");
+      await writeFile(logPath, "listening\n");
+      update?.({ ...queued, status: "running", logPath });
+      await waitFor(
+        () => output === "listening\n",
+        "first live output without another write",
+        1500,
+      );
+    } finally {
+      stream.close();
+    }
+  });
+});
+
 test("openTaskStream pulls new log bytes on notify and drains to terminal completion", async () => {
   await withTempDir(async (dir) => {
     const logPath = join(dir, "live.log");
@@ -318,12 +399,12 @@ test("openTaskStream pulls new log bytes on notify and drains to terminal comple
       });
     });
     await writeFile(logPath, "first\nsecond\n");
-    notifyTaskOutput(2);
+    notifyTaskOutput(logPath);
     await waitFor(() => chunks.some((c) => c.text === "second\n"), "live pull chunk");
     current = { ...current, status: "stopping" };
     observe?.(current);
     await writeFile(logPath, "first\nsecond\nthird\n");
-    notifyTaskOutput(2);
+    notifyTaskOutput(logPath);
     await waitFor(() => chunks.some((c) => c.text === "third\n"), "second live pull chunk");
     current = { ...current, status: "completed", exitCode: 0, endedAt: 3 };
     observe?.(current);

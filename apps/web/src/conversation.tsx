@@ -13,7 +13,7 @@ import {
   type RouterQuestion,
   type TicketId,
 } from "@eevee/protocol";
-import type { ConversationStreamEvent } from "@eevee/protocol/client";
+import type { ConversationStreamEvent, TaskOwner } from "@eevee/protocol/client";
 import { ArrowDown, ChevronsUpDown, ChevronUp, LoaderCircle, X } from "lucide-react";
 import {
   Fragment,
@@ -27,7 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useStream } from "./api.ts";
+import { api, useStream } from "./api.ts";
 import { type Problem, problemText } from "./error-messages.ts";
 import { selectionText } from "./genui/selection.ts";
 import { useReadReply } from "./genui/use-read-reply.ts";
@@ -39,6 +39,7 @@ import { type MessageFocus, type Quote, type QuoteAnchor, splitLeadingQuote } fr
 import { firstMissedKey } from "./reply-reads.ts";
 import { createRowKeys } from "./row-keys.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
+import { ShellHandoffContext } from "./shell-handoff.ts";
 import { showError } from "./toast.ts";
 import {
   isGroupedMessage,
@@ -262,6 +263,7 @@ export const Transcript = memo(function Transcript({
   unavailableQuestions,
   messageFocus,
   ticketId,
+  taskOwner,
   onOpenTask,
   retry,
   retryTurn,
@@ -288,7 +290,8 @@ export const Transcript = memo(function Transcript({
   unavailableQuestions?: ReadonlySet<QuestionId>;
   messageFocus?: MessageFocus;
   ticketId?: TicketId;
-  onOpenTask?: (taskId: BackgroundTaskId) => void;
+  taskOwner: TaskOwner;
+  onOpenTask: (taskId: BackgroundTaskId) => void;
   retry?: RetryAction;
   retryTurn?: RetryAction;
   continueTurn?: () => void;
@@ -508,6 +511,13 @@ export const Transcript = memo(function Transcript({
       continueTurn,
     ],
   );
+  const shellHandoff = useCallback(
+    async (taskId: BackgroundTaskId) => {
+      const { task } = await api.handoffTask(projectId, taskOwner, taskId);
+      onOpenTask(task.id);
+    },
+    [projectId, taskOwner, onOpenTask],
+  );
   const renderRow = useCallback(
     (item: TranscriptItem, grouped: boolean, groupedNext: boolean) => {
       switch (item.kind) {
@@ -703,7 +713,14 @@ export const Transcript = memo(function Transcript({
                 <span />
               </div>
             ))}
-          <TranscriptRows prefix={prefix} tail={tail} unreadKey={unreadKey} renderRow={renderRow} />
+          <ShellHandoffContext.Provider value={shellHandoff}>
+            <TranscriptRows
+              prefix={prefix}
+              tail={tail}
+              unreadKey={unreadKey}
+              renderRow={renderRow}
+            />
+          </ShellHandoffContext.Provider>
           {showTypingDots ? (
             <TypingDots live={live} />
           ) : (

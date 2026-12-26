@@ -268,7 +268,7 @@ test("extension tools carry their guidance in their native descriptions", async 
     assert.match(description("read"), /Use read rather than cat/);
     assert.match(description("edit"), /multiple disjoint edits/);
     assert.match(description("bash"), /POSIX shell/);
-    assert.match(description("bash"), /background: true/);
+    assert.match(description("bash"), /async: true/);
     assert.match(description("powershell"), /PowerShell syntax/);
     assert.match(description("tasks"), /Never poll tasks/);
     assert.match(description("codemode"), /batch independent calls/i);
@@ -287,7 +287,7 @@ test("extension tools carry their guidance in their native descriptions", async 
     assert.equal(rules?.includes("POSIX shell"), false);
     assert.equal(rules?.includes("PowerShell syntax"), false);
     assert.equal(rules?.includes("Never poll tasks"), false);
-    assert.equal(rules?.match(/background: true/g), null);
+    assert.equal(rules?.match(/async: true/g), null);
   } finally {
     await th.cleanup();
   }

@@ -1,14 +1,13 @@
 import { rm } from "node:fs/promises";
 import type { Context } from "@earendil-works/chord/context";
 import {
-  type ConversationId,
   defineTool,
   type TaskId,
   type ToolExecutionApi,
   type ToolExecutionResult,
   type ToolRegistration,
+  type ToolTaskInput,
 } from "@earendil-works/pi-durable";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import {
   type BashExecution,
   type BashToolOptions,
@@ -19,9 +18,9 @@ import {
 import { bool, num, obj, opt, str } from "@earendil-works/pi-schema";
 import { BackgroundTaskId, type ShellToolDetails, type TaskShell } from "@eevee/protocol";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../../shared/truncate.ts";
-import type { BackgroundShellCheckpoint, BackgroundShellInput, ShellResult } from "./docs.ts";
-import { DEFAULT_MAX_LOG_BYTES, ShellRun, TaskLogWriter } from "./shell-run.ts";
-import type { BackgroundShellTask, ShellSlotCoordinator } from "./shell-task.ts";
+import { type BackgroundShellInput, type ShellResult, ShellTaskCountsDoc } from "./docs.ts";
+import { ShellWaiter } from "./shell-handoff.ts";
+import type { BackgroundShellTask } from "./shell-task.ts";
 
 export const DEFAULT_BACKGROUND_AFTER_MS = 30_000;
 const MAX_TIMEOUT_SECONDS = 2_147_483_647 / 1000;
@@ -29,7 +28,7 @@ const MAX_TIMEOUT_SECONDS = 2_147_483_647 / 1000;
 type ShellArgs = {
   readonly command: string;
   readonly timeout?: number;
-  readonly background?: boolean;
+  readonly async?: boolean;
 };
 
 type ShellMeta = {
@@ -45,10 +44,7 @@ export type BackgroundShellToolDeps = {
   readonly extraEnv?: () => Record<string, string> | undefined;
   readonly backgroundAfterMs: () => number | undefined;
   readonly backgroundShellTask: BackgroundShellTask;
-  readonly slots: ShellSlotCoordinator;
-  readonly runs: Map<number, ShellRun>;
-  readonly logPath: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
-  readonly maxLogBytes?: number;
+  readonly getHarness?: () => object;
 };
 
 function timeoutMessage(timeout: number | undefined): string | undefined {
@@ -79,67 +75,26 @@ function baseShellDetails(meta: ShellMeta): ShellToolDetails {
   };
 }
 
-function backgroundStartedResult(
+function handleResult(
   meta: ShellMeta,
   taskId: BackgroundTaskId,
-  output: string,
-  truncated: boolean,
-  text: string,
-  status: "running" | "queued" = "running",
+  retained?: { text: string; truncated: boolean },
 ): ToolExecutionResult {
-  const details: ShellToolDetails = {
-    ...baseShellDetails(meta),
-    backgrounded: true,
-    taskId,
-    ...(truncated ? { truncated: true } : {}),
-  };
+  const output = retained?.text ?? "";
+  const truncated = retained?.truncated ?? false;
+  const notice = retained
+    ? `Background task ${taskId} detached from this tool call. You will be notified when it finishes.`
+    : `Submitted background task ${taskId}. You will be notified when it finishes.`;
   return {
-    output: [{ type: "text", text }],
-    structuredOutput: {
-      output,
-      truncated,
+    output: [{ type: "text", text: output ? `${output}\n${notice}` : notice }],
+    structuredOutput: { output, truncated, taskId },
+    details: {
+      ...baseShellDetails(meta),
+      backgrounded: true,
       taskId,
-      status,
+      ...(truncated ? { truncated: true } : {}),
     },
-    details,
   };
-}
-
-function launchStatusOf(task: {
-  readonly state: { readonly status: string; readonly checkpoint?: unknown };
-}): "running" | "queued" {
-  if (task.state.status === "sleeping") {
-    const checkpoint = task.state.checkpoint as BackgroundShellCheckpoint | undefined;
-    return checkpoint?.phase === "queued" ? "queued" : "running";
-  }
-  if (task.state.status === "running") {
-    const checkpoint = task.state.checkpoint as BackgroundShellCheckpoint | undefined;
-    if (checkpoint?.phase === "queued") return "queued";
-  }
-  return "running";
-}
-
-async function waitForLaunchStatus(
-  api: ToolExecutionApi,
-  durableId: TaskId,
-  context: Context,
-): Promise<"running" | "queued"> {
-  const deadline = api.now() + 2_000;
-  for (;;) {
-    const task = await api.getTask(durableId, context);
-    if (task === undefined) return "running";
-    if (task.state.status === "terminal" || task.state.status === "completing") return "running";
-    const status = task.state.status;
-    if (status === "sleeping") return launchStatusOf(task);
-    if (status === "running") {
-      const checkpoint = (task.state as { readonly checkpoint?: { readonly phase?: string } })
-        .checkpoint;
-      if (checkpoint?.phase === "run") return "running";
-      if (checkpoint?.phase === "queued" && api.now() >= deadline) return "queued";
-    }
-    if (api.now() >= deadline) return launchStatusOf(task);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
 }
 
 function failureOf(
@@ -160,7 +115,7 @@ function failureOf(
   }
 }
 
-async function foregroundResult(
+async function inlineResult(
   result: ShellResult,
   meta: ShellMeta,
   api: ToolExecutionApi,
@@ -193,8 +148,16 @@ async function foregroundResult(
     ...(result.exitCode === undefined ? {} : { exitCode: result.exitCode }),
   };
   const failure = failureOf(result, meta.timeout);
-  if (failure === undefined) return { structuredOutput, details };
+  if (failure === undefined)
+    return { output: [{ type: "text", text: retained.text }], structuredOutput, details };
   return {
+    output: [
+      {
+        type: "text",
+        text:
+          retained.text === "" && failure.code !== "exit_code" ? failure.message : retained.text,
+      },
+    ],
     structuredOutput,
     details,
     isError: true,
@@ -202,40 +165,9 @@ async function foregroundResult(
   };
 }
 
-async function settlesWithin(run: ShellRun, ms: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, ms);
-  });
-  await Promise.race([run.done, deadline]);
-  clearTimeout(timer);
-  return run.settled;
-}
-
-function effectiveOptions(
-  options: BashToolOptions | PowerShellToolOptions | undefined,
-  extraEnv: () => Record<string, string> | undefined,
-): BashToolOptions | PowerShellToolOptions {
-  const base = (options ?? {}) as BashToolOptions & PowerShellToolOptions;
-  const userPrepare = base.prepare;
-  return {
-    ...base,
-    prepare: async (execution, api, context) => {
-      const extra = extraEnv();
-      if (extra !== undefined) execution.env = { ...extra, ...execution.env };
-      await userPrepare?.(execution, api, context);
-    },
-  };
-}
-
 export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRegistration {
-  const { shell } = deps;
-  const effective = effectiveOptions(deps.baseOptions, () => deps.extraEnv?.());
-  const base: ToolRegistration =
-    shell === "bash"
-      ? (createBashTool(effective as BashToolOptions) as ToolRegistration)
-      : (createPowerShellTool(effective as PowerShellToolOptions) as ToolRegistration);
-  const baseOptions = effective as BashToolOptions & PowerShellToolOptions;
+  const { shell, baseOptions = {} } = deps;
+  const base = shell === "bash" ? createBashTool(baseOptions) : createPowerShellTool(baseOptions);
   const maxBytes = baseOptions.maxBytes ?? DEFAULT_MAX_BYTES;
   const maxLines = baseOptions.maxLines ?? DEFAULT_MAX_LINES;
   const label = shell === "bash" ? "Bash" : "PowerShell";
@@ -257,95 +189,52 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
           ? `${baseOptions.commandPrefix}\n${command}`
           : command,
       cwd: env.cwd,
-      env: {},
+      env: { ...deps.extraEnv?.() },
       inheritEnv: true,
     };
     await baseOptions.prepare?.(execution, api, context);
     return execution;
   };
 
-  const runForeground = async (
-    env: ExecutionEnv,
-    input: BackgroundShellInput,
+  const waitAttached = async (
+    durableId: TaskId<ShellResult>,
     meta: ShellMeta,
-    afterMs: number,
+    waiter: ShellWaiter,
     api: ToolExecutionApi,
     context: Context,
   ): Promise<ToolExecutionResult> => {
-    const { conversationId } = api;
-    const toolTaskId = api.taskId;
-    const logPath = deps.logPath(conversationId, BackgroundTaskId.from(toolTaskId));
-    const run = new ShellRun(
-      {
-        env,
-        input,
-        ...(baseOptions.programs === undefined ? {} : { programs: baseOptions.programs }),
-        log: new TaskLogWriter(logPath, deps.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES),
-        keepInMemory: { maxBytes, maxLines },
-        onOutput: (text) => api.output(text),
-      },
-      context,
-    );
-    const unfollow = run.follow(context.abortSignal);
-    try {
-      if (await settlesWithin(run, afterMs)) {
-        return await foregroundResult(await run.done, meta, api);
-      }
-      if (!deps.slots.tryAcquire(toolTaskId, conversationId)) {
-        api.diagnostic({
-          severity: "warn",
-          code: "background_handoff_skipped",
-          message: "Background slots full; continuing in foreground.",
-        });
-        return await foregroundResult(await run.done, meta, api);
-      }
-      void run.done.then(() => deps.slots.release(toolTaskId));
-      deps.runs.set(toolTaskId, run);
-      await run.openLog();
-      const taskId = BackgroundTaskId.from(
-        await api.createTask(
-          deps.backgroundShellTask,
-          { ...input, adopted: { toolTaskId, logPath } },
-          { ownership: { kind: "conversation" }, background: true },
-          context,
-        ),
-      );
-      await Promise.race([run.claimed, run.done]);
-      const { text, truncated } = api.retainedOutput();
-      const notice = `Still running after ${afterMs}ms; moved to background task ${taskId}. You will be notified when it finishes.`;
-      return backgroundStartedResult(
-        meta,
-        taskId,
-        text,
-        truncated,
-        text === "" ? notice : `${text}\n${notice}`,
-      );
-    } catch (error) {
-      run.abort();
-      await run.done;
-      deps.runs.delete(toolTaskId);
-      throw error;
-    } finally {
-      unfollow();
+    const taskId = BackgroundTaskId.from(durableId);
+    if (waiter.caller.mode === "model") {
+      await api.details({ ...baseShellDetails(meta), backgrounded: false, taskId }, context);
     }
+    const finished = api.waitForTask(durableId, context);
+    const first = await Promise.race([finished, waiter.detached]);
+    if (first === true) return handleResult(meta, taskId, api.retainedOutput());
+    if (first === false) return errorText("Command aborted", "aborted");
+    const { outcome } = first.state;
+    if (outcome.result?.detached) return handleResult(meta, taskId, api.retainedOutput());
+    if (outcome.result) return inlineResult(outcome.result, meta, api);
+    if (outcome.status === "aborted") return errorText("Command aborted", "aborted");
+    return errorText(outcome.error?.message ?? outcome.reason ?? "Command failed", "failed");
   };
 
   const tool = defineTool({
     name: shell,
-    description: `${base.description} Use background: true for long-running commands when you can continue other work, returning an exact taskId instead of waiting; long foreground commands may also move to the background and report completion automatically. ${shellGuidance}`,
-    parameters: obj(
-      {
-        command: str({ description: `${label} command to execute` }),
-        timeout: opt(num({ description: "Timeout in seconds (optional, no default timeout)" })),
-        background: opt(
-          bool({
-            description:
-              "Run in the background immediately and return an exact taskId (e.g. task-138) instead of waiting for the command",
-          }),
-        ),
-      },
-      { open: true },
-    ),
+    description: `${base.description} Runs synchronously by default, streaming output live; long-running foreground commands move to a background task after a short wait and report completion automatically. Use async: true to submit a background task immediately and get a taskId (e.g. task-138) without waiting. Code mode and nested calls run strictly synchronously unless async: true is passed. ${shellGuidance}`,
+    parameters: obj({
+      command: str({ description: `${label} command to execute` }),
+      timeout: opt(
+        num({
+          description: "Timeout in seconds from execution start (optional, no default timeout)",
+        }),
+      ),
+      async: opt(
+        bool({
+          description:
+            "Submit a background task immediately and return a taskId (e.g. task-138) without waiting for the command",
+        }),
+      ),
+    }),
     structuredOutputSchema: obj(
       {
         output: str({
@@ -359,10 +248,9 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
         taskId: opt(
           str({
             ...BackgroundTaskId.schema,
-            description: "Exact background task ID, when moved to background",
+            description: "Exact background task ID, when async or moved to background",
           }),
         ),
-        status: opt(str()),
       },
       { open: true },
     ),
@@ -381,14 +269,6 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
           "no_env",
         );
       }
-      const afterMs = deps.backgroundAfterMs();
-      if (args.background !== true && afterMs === undefined) {
-        return (await base.execute(
-          { command: args.command, timeout: args.timeout },
-          api,
-          context,
-        )) as ToolExecutionResult;
-      }
 
       const meta: ShellMeta = {
         shell,
@@ -397,31 +277,47 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
         ...(args.timeout === undefined ? {} : { timeout: args.timeout }),
       };
       const execution = await preparedExecution(args.command, api, context);
+      const self = args.async ? undefined : await api.getTask(api.taskId, context);
+      const mode = (self?.input as ToolTaskInput | undefined)?.kind;
+      const afterMs = mode === "model" ? deps.backgroundAfterMs() : undefined;
+      const waiter = args.async
+        ? undefined
+        : new ShellWaiter(
+            api.taskId,
+            mode ?? "nested",
+            (text) => api.output(text),
+            deps.getHarness?.(),
+          );
       const input: BackgroundShellInput = {
         command: execution.command,
         shell,
-        cwd: execution.cwd,
+        ...(execution.cwd === undefined ? {} : { cwd: execution.cwd }),
         ...(args.timeout === undefined ? {} : { timeout: args.timeout }),
         ...(Object.keys(execution.env).length === 0 ? {} : { env: execution.env }),
         inheritEnv: execution.inheritEnv,
+        caller: waiter?.caller ?? { mode: "async", toolTaskId: api.taskId },
+        ...(afterMs === undefined ? {} : { handoffAt: api.now() + afterMs }),
       };
-      if (args.background !== true && afterMs !== undefined) {
-        return runForeground(env, input, meta, afterMs, api, context);
-      }
 
-      const durableId = await api.createTask(
-        deps.backgroundShellTask,
-        input,
-        { ownership: { kind: "conversation" }, background: true },
-        context,
-      );
-      const taskId = BackgroundTaskId.from(durableId);
-      const status = await waitForLaunchStatus(api, durableId, context);
-      const text =
-        status === "queued"
-          ? `Queued background task ${taskId} (background slots are currently full). It will start automatically when a slot frees up and you will be notified when it finishes.`
-          : `Started background task ${taskId}. You will be notified when it finishes.`;
-      return backgroundStartedResult(meta, taskId, "", false, text, status);
+      const cancel = () => waiter?.close();
+      context.abortSignal?.addEventListener("abort", cancel, { once: true });
+      try {
+        const durableId = await api.commit(async (tx) => {
+          if (!waiter) {
+            const counts = await tx.doc(ShellTaskCountsDoc, api.conversationId);
+            counts.activeTasks++;
+          }
+          return tx.createTask(deps.backgroundShellTask, input, {
+            ownership: { kind: "conversation" },
+            background: true,
+          });
+        }, context);
+        if (!waiter) return handleResult(meta, BackgroundTaskId.from(durableId));
+        return await waitAttached(durableId, meta, waiter, api, context);
+      } finally {
+        context.abortSignal?.removeEventListener("abort", cancel);
+        waiter?.close();
+      }
     },
   });
 

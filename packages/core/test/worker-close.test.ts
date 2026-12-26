@@ -33,19 +33,16 @@ test("normal close with running and queued tasks changes nothing and returns tas
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (text.endsWith("Start two tasks.")) {
-        return reply([call("bash", { command: serviceCmd("first-service"), background: true })], {
+        return reply([call("bash", { command: serviceCmd("first-service"), async: true })], {
           stopReason: "toolUse",
         });
       }
       if (last?.role === "toolResult" && text.includes("background task")) {
         bashResults++;
         if (bashResults === 1) {
-          return reply(
-            [call("bash", { command: serviceCmd("second-service"), background: true })],
-            {
-              stopReason: "toolUse",
-            },
-          );
+          return reply([call("bash", { command: serviceCmd("second-service"), async: true })], {
+            stopReason: "toolUse",
+          });
         }
         return reply("Both tasks submitted.");
       }
@@ -66,6 +63,7 @@ test("normal close with running and queued tasks changes nothing and returns tas
       return (
         active.length === 2 &&
         active.some((task) => task.status === "queued") &&
+        active.some((task) => task.status === "running") &&
         (await p.tickets.result(a.id, a.workerId)).text === "Both tasks submitted."
       );
     }, "one running and one queued task on replied Worker");
@@ -132,16 +130,16 @@ test("stopTasks:true stops running and idle Workers' tasks without completion no
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (text.endsWith("Idle task prompt.")) {
-        return reply([call("bash", { command: serviceCmd("idle-svc"), background: true })], {
+        return reply([call("bash", { command: serviceCmd("idle-svc"), async: true })], {
           stopReason: "toolUse",
         });
       }
       if (text.endsWith("Busy task prompt.")) {
-        return reply([call("bash", { command: serviceCmd("busy-svc"), background: true })], {
+        return reply([call("bash", { command: serviceCmd("busy-svc"), async: true })], {
           stopReason: "toolUse",
         });
       }
-      if (last?.role === "toolResult" && text.includes("Started background task")) {
+      if (last?.role === "toolResult" && text.includes("Submitted background task")) {
         const isB = ctx.messages.some(
           (m) => m.role === "user" && messageText(m).includes("Busy task prompt."),
         );
@@ -237,7 +235,7 @@ test("Router worker close tool returns structured refusal guidance and stopTasks
         );
       }
       if (text.endsWith("Start svc for tool close.")) {
-        return reply([call("bash", { command: serviceCmd("tool-close-svc"), background: true })], {
+        return reply([call("bash", { command: serviceCmd("tool-close-svc"), async: true })], {
           stopReason: "toolUse",
         });
       }
@@ -341,7 +339,7 @@ test("user closeWorker with stopTasks stops only that Workers tasks and strict c
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (text.endsWith("Start svc.")) {
-        return reply([call("bash", { command: serviceCmd("target-svc"), background: true })], {
+        return reply([call("bash", { command: serviceCmd("target-svc"), async: true })], {
           stopReason: "toolUse",
         });
       }

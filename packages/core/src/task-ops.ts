@@ -10,7 +10,11 @@ import {
 import {
   BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
+  backgroundTaskRecordFromTask,
+  durableTaskIdOf,
   getConversationTask,
+  handoffConversationTask,
+  isOwnedBackgroundShellTask,
   isTaskActiveStatus,
   isTaskTerminalStatus,
   killConversationTask,
@@ -128,7 +132,12 @@ async function activeShellConversations(
     do {
       const page = await tx.scanTasks({ kind: BACKGROUND_SHELL_TASK_NAME }, 256, cursor);
       for (const task of page.items)
-        if (task.state.status !== "terminal") active.add(task.conversationId);
+        if (
+          task.state.status !== "terminal" &&
+          task.state.status !== "completing" &&
+          isOwnedBackgroundShellTask(task, task.conversationId, task.id)
+        )
+          active.add(task.conversationId);
       cursor = page.next;
     } while (cursor !== undefined);
     return active;
@@ -249,6 +258,34 @@ export async function killTask(
     throw new Error(`Task ${record.id} on ${label} disappeared after kill`);
   }
   return updated;
+}
+
+export async function handoffTask(
+  harness: Harness,
+  owner: TaskOwner,
+  taskId: BackgroundTaskId,
+  context: Context,
+): Promise<BackgroundTaskRecord> {
+  const { label, conversationId } = await resolveOwner(harness, owner, context);
+  const record = await handoffConversationTask(harness, conversationId, taskId, context);
+  if (record) return record;
+
+  const durableId = durableTaskIdOf(taskId);
+  const task = await harness.getTask(durableId, context);
+  if (
+    task?.id === durableId &&
+    task.conversationId === conversationId &&
+    task.kind === BACKGROUND_SHELL_TASK_NAME &&
+    task.background &&
+    (task.state.outcome || task.abortRequested)
+  ) {
+    const { status } = backgroundTaskRecordFromTask(task);
+    throw new ProjectError(
+      "task_not_running",
+      `Task ${taskId} on ${label} is not running (${status})`,
+    );
+  }
+  throw new ProjectError("task_not_found", `Unknown task ${taskId} on ${label}`);
 }
 
 export async function killConversationTasks(

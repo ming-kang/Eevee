@@ -42,5 +42,11 @@ test("project task routes accept and validate the Ticket scope", async () => {
     ])
       await assert.rejects(error, apiError(400, "invalid_request"));
     assert.equal((await fetch(`${base}/router/tasks/1/kill`, { method: "POST" })).status, 400);
+    assert.equal((await fetch(`${base}/router/tasks/1/handoff`, { method: "POST" })).status, 400);
+    assert.equal(
+      (await fetch(`${base}/tickets/${ticketId}/workers/w-1/tasks/1/handoff`, { method: "POST" }))
+        .status,
+      400,
+    );
   });
 });

@@ -1,44 +1,43 @@
 import { stat } from "node:fs/promises";
-import type { Context } from "@earendil-works/chord/context";
+import { type Context, withAbortSignal } from "@earendil-works/chord/context";
 import {
   type ConversationHandle,
   type ConversationId,
   defineTask,
-  type NextTaskState,
+  type Harness,
   type RunningTask,
   type Task,
   type TaskId,
   type TaskRuntime,
   type Tx,
 } from "@earendil-works/pi-durable";
-import type { PowerShellToolOptions } from "@earendil-works/pi-durable/tools";
+import type { BashToolOptions, PowerShellToolOptions } from "@earendil-works/pi-durable/tools";
 import {
   BackgroundTaskId,
   type BackgroundTaskRecord,
-  type BackgroundTaskStatus,
   TASK_NOTIFICATION_ENTRY_KIND,
   type TaskCancelReason,
   type TaskNotification,
 } from "@eevee/protocol";
+import { errorMessage } from "../../shared/guards.ts";
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../../shared/truncate.ts";
 import {
   BACKGROUND_SHELL_TASK_NAME,
   type BackgroundShellCheckpoint,
   type BackgroundShellInput,
   backgroundTaskRecordFromTask,
   describeTaskOutcome,
-  isTaskActiveStatus,
+  isOwnedBackgroundShellTask,
   LOST_TASK_HANDLE_DETAIL,
   type ShellResult,
   ShellTaskCountsDoc,
-  type ShellTaskCountsDocValue,
   scanTaskRecords,
 } from "./docs.ts";
 import { readOutputFileSlice } from "./output.ts";
-import { DEFAULT_MAX_LOG_BYTES, ShellRun, TaskLogWriter } from "./shell-run.ts";
+import { ShellAdmission } from "./shell-admission.ts";
+import { ShellWaiter } from "./shell-handoff.ts";
+import { DEFAULT_MAX_LOG_BYTES, runShell, TaskLogWriter } from "./shell-run.ts";
 
-const DEFAULT_MAX_ACTIVE_PER_CONVERSATION = 8;
-const DEFAULT_MAX_ACTIVE_TOTAL = 32;
-const QUEUE_RETRY_MS = 500;
 const NOTIFICATION_TAIL_BYTES = 8192;
 
 export type TaskCompletionNotice = {
@@ -57,12 +56,11 @@ export type TaskCompletionNotifier = (
 export type ShellTaskDeps = {
   readonly logPath?: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
   readonly maxLogBytes?: number;
+  readonly bash?: BashToolOptions;
   readonly maxActivePerConversation?: number;
   readonly maxActiveTotal?: number;
   readonly powerShell?: boolean | PowerShellToolOptions;
   readonly notifyCompletion?: TaskCompletionNotifier;
-  readonly slots?: ShellSlotCoordinator;
-  readonly runs?: Map<number, ShellRun>;
   readonly getHarness?: () => object;
 };
 
@@ -73,73 +71,9 @@ export type BackgroundShellTask = Task<
   object
 >;
 
-function clampPositiveInt(value: number | undefined, fallback: number, minimum = 1): number {
+function clampPositiveInt(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;
-  return Math.max(minimum, Math.floor(value));
-}
-
-export class ShellSlotCoordinator {
-  readonly maxPerConversation: number;
-  readonly maxTotal: number;
-  readonly #active = new Map<number, ConversationId>();
-
-  constructor(options: { readonly maxPerConversation?: number; readonly maxTotal?: number } = {}) {
-    this.maxPerConversation = clampPositiveInt(
-      options.maxPerConversation,
-      DEFAULT_MAX_ACTIVE_PER_CONVERSATION,
-    );
-    this.maxTotal = clampPositiveInt(options.maxTotal, DEFAULT_MAX_ACTIVE_TOTAL);
-  }
-
-  activeCount(conversationId?: ConversationId): number {
-    if (conversationId === undefined) return this.#active.size;
-    let count = 0;
-    for (const id of this.#active.values()) if (id === conversationId) count += 1;
-    return count;
-  }
-
-  hasCapacity(conversationId: ConversationId): boolean {
-    return (
-      this.activeCount(conversationId) < this.maxPerConversation &&
-      this.#active.size < this.maxTotal
-    );
-  }
-
-  tryAcquire(taskId: number, conversationId: ConversationId): boolean {
-    if (this.#active.has(taskId)) return true;
-    if (!this.hasCapacity(conversationId)) return false;
-    this.#active.set(taskId, conversationId);
-    return true;
-  }
-
-  release(taskId: number): void {
-    this.#active.delete(taskId);
-  }
-}
-
-const outputSubscribers = new Map<number, Set<() => void>>();
-
-export function subscribeTaskOutput(taskId: number, listener: () => void): () => void {
-  let listeners = outputSubscribers.get(taskId);
-  if (listeners === undefined) {
-    listeners = new Set();
-    outputSubscribers.set(taskId, listeners);
-  }
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) outputSubscribers.delete(taskId);
-  };
-}
-
-export function notifyTaskOutput(taskId: number): void {
-  const listeners = outputSubscribers.get(taskId);
-  if (listeners === undefined) return;
-  for (const listener of [...listeners]) {
-    try {
-      listener();
-    } catch {}
-  }
+  return Math.max(1, Math.floor(value));
 }
 
 const abortReasons = new WeakMap<object, Map<number, TaskCancelReason>>();
@@ -164,22 +98,18 @@ export async function abortBackgroundTask(
 }
 
 export async function abortActiveBackgroundTasks(
-  harness: {
-    abortTask(id: TaskId, context: Context): Promise<unknown>;
-    waitForTask(id: TaskId, context: Context): Promise<unknown>;
-  },
+  harness: Harness,
   reason: TaskCancelReason,
   context: Context,
 ): Promise<number> {
   const tasks = await scanTaskRecords(
-    harness as never,
+    harness,
     { kind: BACKGROUND_SHELL_TASK_NAME, order: "ascending" },
     context,
   );
   const active = tasks.filter(
     (task) =>
-      task.kind === BACKGROUND_SHELL_TASK_NAME &&
-      task.background &&
+      isOwnedBackgroundShellTask(task, task.conversationId, task.id) &&
       task.state.status !== "terminal" &&
       task.state.status !== "completing",
   );
@@ -240,110 +170,30 @@ function buildCompletionNotice(
   return lines.join("\n");
 }
 
-function previewRecord(
-  task: RunningTask<BackgroundShellInput, BackgroundShellCheckpoint, ShellResult>,
-  result: ShellResult,
-  now: number,
-): BackgroundTaskRecord {
-  return {
-    id: BackgroundTaskId.from(task.id),
-    shell: task.input.shell,
-    command: task.input.command,
-    ...(task.input.cwd === undefined ? {} : { cwd: task.input.cwd }),
-    status: result.status,
-    ...(result.exitCode === undefined ? {} : { exitCode: result.exitCode }),
-    ...(result.error === undefined ? {} : { error: result.error }),
-    ...(result.logPath === undefined ? {} : { logPath: result.logPath }),
-    ...(result.logTruncated === undefined ? {} : { logTruncated: result.logTruncated }),
-    ...(result.logError === undefined ? {} : { logError: result.logError }),
-    ...(result.cancelReason === undefined ? {} : { cancelReason: result.cancelReason }),
-    startedAt: task.startedAt ?? now,
-    ...(result.lastOutputAt === undefined ? {} : { lastOutputAt: result.lastOutputAt }),
-    endedAt: now,
-  };
-}
-
-const FAILED_TASK_STATUSES: ReadonlySet<string> = new Set(["failed", "timed_out", "interrupted"]);
-
-async function scanConversationTaskCounts(
-  tx: Tx,
-  conversationId: ConversationId,
-  current: { readonly id: number; readonly status: BackgroundTaskStatus },
-): Promise<ShellTaskCountsDocValue> {
-  let activeTasks = 0;
-  let failedTasks = 0;
-  let cursor: Parameters<typeof tx.scanTasks>[2];
-  do {
-    const page = await tx.scanTasks(
-      { conversationId, kind: BACKGROUND_SHELL_TASK_NAME, order: "ascending" },
-      256,
-      cursor,
-    );
-    for (const task of page.items) {
-      if (
-        task.conversationId !== conversationId ||
-        task.kind !== BACKGROUND_SHELL_TASK_NAME ||
-        !task.background
-      ) {
-        continue;
-      }
-      const status =
-        task.id === current.id ? current.status : backgroundTaskRecordFromTask(task).status;
-      if (isTaskActiveStatus(status)) activeTasks += 1;
-      if (FAILED_TASK_STATUSES.has(status)) failedTasks += 1;
-    }
-    cursor = page.next;
-  } while (cursor !== undefined);
-  return { activeTasks, failedTasks };
-}
-
-async function writeConversationTaskCounts(
-  tx: Tx,
-  conversationId: ConversationId,
-  counts: ShellTaskCountsDocValue,
-): Promise<void> {
-  const doc = await tx.doc(ShellTaskCountsDoc, conversationId);
-  doc.activeTasks = counts.activeTasks;
-  doc.failedTasks = counts.failedTasks;
-}
-
 type ShellRuntime = TaskRuntime<
   BackgroundShellInput,
   BackgroundShellCheckpoint,
   ShellResult,
   object
 >;
+type ShellTask = RunningTask<BackgroundShellInput, BackgroundShellCheckpoint, ShellResult>;
 
-function runKeyOf(input: BackgroundShellInput, taskId: TaskId): number {
-  return input.adopted?.toolTaskId ?? taskId;
-}
-
-type TerminalCommitOptions = {
-  readonly runtime: ShellRuntime;
-  readonly context: Context;
-  readonly task: RunningTask<BackgroundShellInput, BackgroundShellCheckpoint, ShellResult>;
-  readonly result: ShellResult;
-  readonly tail: string;
-  readonly logBytes?: number;
-  readonly abort: boolean;
-  readonly notifyCompletion?: TaskCompletionNotifier;
-};
-
-async function commitShellTerminal(options: TerminalCommitOptions): Promise<void> {
-  const { runtime, context, task, result, abort } = options;
-  const input = task.input;
-  const taskId = BackgroundTaskId.from(runtime.taskId);
-  const deliver =
-    result.status !== "cancelled" ||
-    result.cancelReason === "user" ||
-    result.cancelReason === "shutdown";
-  const record = previewRecord(task, result, runtime.now());
-  const conversation = deliver
-    ? await runtime.conversation(runtime.conversationId, context)
-    : undefined;
+async function publishCompletion(
+  tx: Tx,
+  conversation: ConversationHandle,
+  current: ShellTask,
+  result: ShellResult,
+  tail: string,
+  notify: TaskCompletionNotifier | undefined,
+): Promise<void> {
+  const record = backgroundTaskRecordFromTask({
+    ...current,
+    memos: undefined,
+    state: { status: "terminal", outcome: { status: "completed", result } },
+  });
   const data: TaskNotification = {
-    taskId,
-    command: input.command,
+    taskId: record.id,
+    command: current.input.command,
     status: result.status,
     ...(result.exitCode === undefined ? {} : { exitCode: result.exitCode }),
     ...(result.error === undefined ? {} : { error: result.error }),
@@ -351,229 +201,266 @@ async function commitShellTerminal(options: TerminalCommitOptions): Promise<void
     ...(result.status === "interrupted" && result.logPath !== undefined
       ? { logPath: result.logPath }
       : {}),
-    ...(result.status === "interrupted" && options.logBytes !== undefined
-      ? { logBytes: options.logBytes }
-      : {}),
+    ...(result.logBytes === undefined ? {} : { logBytes: result.logBytes }),
   };
-  const content = buildCompletionNotice(
-    record,
-    options.tail,
-    result.status === "interrupted" ? options.logBytes : undefined,
-  );
-  const requestId = `eevee.task.done:${taskId}`;
-  const terminalState: NextTaskState<BackgroundShellCheckpoint, ShellResult> = abort
-    ? {
-        status: "terminal",
-        outcome: {
-          status: "aborted",
-          ...(result.cancelReason === undefined ? {} : { reason: result.cancelReason }),
-          result,
-        },
-      }
-    : { status: "terminal", outcome: { status: "completed", result } };
-
-  await runtime.commit(async (tx) => {
-    const counts = await scanConversationTaskCounts(tx, runtime.conversationId, {
-      id: runtime.taskId as number,
-      status: result.status,
+  const content = buildCompletionNotice(record, tail, result.logBytes);
+  const requestId = `eevee.task.done:${record.id}`;
+  if (notify) {
+    await notify(tx, conversation, {
+      conversationId: current.conversationId,
+      content,
+      data,
+      requestId,
     });
-    if (conversation !== undefined) {
-      if (options.notifyCompletion !== undefined) {
-        await options.notifyCompletion(tx, conversation, {
-          conversationId: runtime.conversationId,
-          content,
-          data,
-          requestId,
-        });
-      } else {
-        await conversation.admit(tx, {
-          type: "input",
-          content,
-          whenBusy: "steer",
-          onAbort: "keep",
-          requestId,
-          entry: { kind: TASK_NOTIFICATION_ENTRY_KIND, data },
-        });
-      }
-    }
-    await writeConversationTaskCounts(tx, runtime.conversationId, counts);
-    return terminalState;
-  }, context);
+    return;
+  }
+  await conversation.admit(tx, {
+    type: "input",
+    content,
+    whenBusy: "steer",
+    onAbort: "keep",
+    requestId,
+    entry: { kind: TASK_NOTIFICATION_ENTRY_KIND, data },
+  });
 }
 
+async function callerActive(tx: Tx, task: ShellTask): Promise<boolean> {
+  if (!task.input.caller || task.state.checkpoint.detached) return true;
+  const caller = await tx.task(task.input.caller.toolTaskId);
+  return !!caller && !caller.abortRequested && !caller.state.outcome;
+}
+
+async function detach(
+  runtime: ShellRuntime,
+  log: TaskLogWriter | undefined,
+  context: Context,
+): Promise<boolean> {
+  await log?.open();
+  let transferred = false;
+  await runtime.commit(async (tx, current) => {
+    if (!(await callerActive(tx, current))) return undefined;
+    const checkpoint = current.state.checkpoint;
+    if (!checkpoint.detached) {
+      const counts = await tx.doc(ShellTaskCountsDoc, current.conversationId);
+      counts.activeTasks++;
+    }
+    transferred = true;
+    return {
+      status: "running",
+      checkpoint: {
+        ...checkpoint,
+        detached: true,
+        ...(checkpoint.phase === "run" && log ? { logPath: log.path } : {}),
+      },
+    };
+  }, context);
+  return transferred;
+}
+
+const cancelled: ShellResult = { status: "cancelled", cancelReason: "abort" };
+
 export function createBackgroundShellTask(options: ShellTaskDeps = {}): BackgroundShellTask {
-  const slots =
-    options.slots ??
-    new ShellSlotCoordinator({
-      ...(options.maxActivePerConversation === undefined
-        ? {}
-        : { maxPerConversation: options.maxActivePerConversation }),
-      ...(options.maxActiveTotal === undefined ? {} : { maxTotal: options.maxActiveTotal }),
-    });
+  const admission = new ShellAdmission({
+    ...(options.maxActivePerConversation === undefined
+      ? {}
+      : { maxPerConversation: options.maxActivePerConversation }),
+    ...(options.maxActiveTotal === undefined ? {} : { maxTotal: options.maxActiveTotal }),
+  });
   const maxLogBytes = clampPositiveInt(options.maxLogBytes, DEFAULT_MAX_LOG_BYTES);
-  const runs = options.runs ?? new Map<number, ShellRun>();
-  const programs = typeof options.powerShell === "object" ? options.powerShell.programs : undefined;
-  const notify =
-    options.notifyCompletion === undefined ? {} : { notifyCompletion: options.notifyCompletion };
-  const logPathOf = (conversationId: ConversationId, taskId: TaskId) =>
-    options.logPath?.(conversationId, BackgroundTaskId.from(taskId));
+  const powerShell = typeof options.powerShell === "object" ? options.powerShell : undefined;
 
-  const commitCounts = (
+  const finish = async (
     runtime: ShellRuntime,
-    status: BackgroundTaskStatus,
-    next: NextTaskState<BackgroundShellCheckpoint, ShellResult>,
+    result: ShellResult,
     context: Context,
-  ) =>
-    runtime.commit(async (tx) => {
-      const counts = await scanConversationTaskCounts(tx, runtime.conversationId, {
-        id: runtime.taskId,
-        status,
-      });
-      await writeConversationTaskCounts(tx, runtime.conversationId, counts);
-      return next;
-    }, context);
-
-  const supervise = async (
-    run: ShellRun,
-    task: RunningTask<BackgroundShellInput, BackgroundShellCheckpoint, ShellResult>,
-    runtime: ShellRuntime,
-    context: Context,
-  ) => {
-    const result = await run.done;
+    abort = false,
+  ): Promise<void> => {
     if (runtime.signal.aborted) return;
-    const tail = result.status === "cancelled" ? "" : await readLogTail(result.logPath);
-    await commitShellTerminal({ runtime, context, task, result, tail, abort: false, ...notify });
-    runs.delete(runKeyOf(task.input, runtime.taskId));
+    const deliver =
+      result.status !== "cancelled" ||
+      result.cancelReason === "user" ||
+      result.cancelReason === "shutdown";
+    const [conversation, tail] = deliver
+      ? await Promise.all([
+          runtime.conversation(runtime.conversationId, context),
+          result.status === "interrupted" ? "" : readLogTail(result.logPath),
+        ])
+      : [undefined, ""];
+    await runtime.commit(async (tx, current) => {
+      const counted = current.state.checkpoint.detached;
+      const detached = !current.input.caller || counted;
+      const final = { ...result, detached };
+      if (detached) {
+        const counts = await tx.doc(ShellTaskCountsDoc, current.conversationId);
+        if (counted) counts.activeTasks--;
+        if (
+          result.status === "failed" ||
+          result.status === "timed_out" ||
+          result.status === "interrupted"
+        ) {
+          counts.failedTasks++;
+        }
+        if (conversation) {
+          await publishCompletion(tx, conversation, current, final, tail, options.notifyCompletion);
+        }
+      }
+      return {
+        status: "terminal",
+        outcome: abort
+          ? { status: "aborted", reason: result.cancelReason ?? "abort", result: final }
+          : { status: "completed", result: final },
+      };
+    }, context);
+  };
+
+  const execute = async (
+    task: ShellTask,
+    runtime: ShellRuntime,
+    log: TaskLogWriter | undefined,
+    onOutput: (text: string) => void,
+    signal: AbortSignal,
+    context: Context,
+  ): Promise<ShellResult> => {
+    const release = await admission.acquire(task.id, task.conversationId, signal);
+    if (!release) return cancelled;
+    try {
+      if (signal.aborted) return cancelled;
+      const env = await runtime.env(context);
+      if (!env) return { status: "failed", error: "No execution environment is configured" };
+      if (!task.input.caller || task.state.checkpoint.detached) await log?.open();
+      if (signal.aborted) return cancelled;
+      let authorized = false;
+      await runtime.commit(async (tx, current) => {
+        if (!(await callerActive(tx, current))) return undefined;
+        authorized = true;
+        const { detached } = current.state.checkpoint;
+        return {
+          status: "running",
+          checkpoint: { phase: "run", detached, ...(detached && log ? { logPath: log.path } : {}) },
+        };
+      }, context);
+      if (!authorized || signal.aborted) return cancelled;
+      return await runShell(env, task.input, powerShell?.programs, onOutput, context);
+    } finally {
+      release();
+    }
   };
 
   return defineTask<BackgroundShellInput, BackgroundShellCheckpoint, ShellResult>({
     name: BACKGROUND_SHELL_TASK_NAME,
     version: 1,
-    initial: ({ adopted }) =>
-      adopted === undefined
-        ? { phase: "queued", enqueuedAt: Date.now() }
-        : { phase: "run", spawned: true, logPath: adopted.logPath },
+    initial: (input) => ({ phase: "queued", detached: input.caller?.mode === "async" }),
     phases: {
-      run: async (task, runtime, context) => {
-        const { checkpoint } = task.state;
-        const run = runs.get(runKeyOf(task.input, runtime.taskId));
-        if (run !== undefined) {
-          run.follow(runtime.signal);
-          run.claim(() => notifyTaskOutput(runtime.taskId));
-          await commitCounts(runtime, "running", { status: "running", checkpoint }, context);
-          await supervise(run, task, runtime, context);
-          return;
+      queued: async (task, runtime, context) => {
+        const { input, conversationId, id } = task;
+        let waiter: ShellWaiter | undefined;
+        if (!task.state.checkpoint.detached) {
+          if (input.caller && input.caller.mode !== "async") {
+            waiter = ShellWaiter.find(input.caller, options.getHarness?.());
+            if (!waiter) return finish(runtime, cancelled, context);
+          } else {
+            await detach(runtime, undefined, context);
+          }
         }
-        const logPath = checkpoint.logPath ?? logPathOf(runtime.conversationId, runtime.taskId);
-        const logBytes = await fileSize(logPath);
-        await commitShellTerminal({
-          runtime,
-          context,
+
+        const logPath = options.logPath?.(conversationId, BackgroundTaskId.from(id));
+        const log = logPath === undefined ? undefined : new TaskLogWriter(logPath, maxLogBytes);
+        const limits = input.shell === "powershell" ? powerShell : options.bash;
+        const retain = {
+          maxBytes: limits?.maxBytes ?? DEFAULT_MAX_BYTES,
+          maxLines: limits?.maxLines ?? DEFAULT_MAX_LINES,
+        };
+        let lastOutputAt: number | undefined;
+        const onOutput = (text: string) => {
+          if (!text) return;
+          lastOutputAt = runtime.now();
+          log?.write(text, retain);
+          waiter?.output(text);
+        };
+
+        const stop = new AbortController();
+        const signal = AbortSignal.any([runtime.signal, stop.signal]);
+        const work = execute(
           task,
-          result: {
+          runtime,
+          log,
+          onOutput,
+          signal,
+          withAbortSignal(signal, context),
+        ).catch(
+          (error: unknown): ShellResult => ({ status: "failed", error: errorMessage(error) }),
+        );
+        const disarm =
+          waiter && input.handoffAt !== undefined
+            ? runtime.setTimer(
+                () => {
+                  void waiter?.requestHandoff();
+                },
+                Math.max(0, input.handoffAt - runtime.now()),
+              )
+            : undefined;
+        let result: ShellResult;
+        try {
+          if (waiter) {
+            const first = await Promise.race([work, waiter.requested]);
+            if (first === "handoff" && !runtime.signal.aborted) {
+              if (await detach(runtime, log, context)) {
+                waiter.completeHandoff();
+                waiter = undefined;
+              } else stop.abort();
+            } else if (first === "cancel") stop.abort();
+          }
+          result = await work;
+        } catch (error) {
+          stop.abort();
+          await work;
+          throw error;
+        } finally {
+          disarm?.();
+          await log?.close();
+        }
+        const status = log?.status();
+        await finish(
+          runtime,
+          {
+            ...result,
+            ...(log?.opened ? { logPath: log.path } : {}),
+            ...(status?.logTruncated ? { logTruncated: true } : {}),
+            ...(status?.logError === undefined ? {} : { logError: status.logError }),
+            ...(status?.droppedBytes === undefined ? {} : { droppedBytes: status.droppedBytes }),
+            ...(lastOutputAt === undefined ? {} : { lastOutputAt }),
+          },
+          context,
+        );
+      },
+      run: async (task, runtime, context) => {
+        const { logPath } = task.state.checkpoint;
+        const logBytes = await fileSize(logPath);
+        await finish(
+          runtime,
+          {
             status: "interrupted",
             error: LOST_TASK_HANDLE_DETAIL,
             ...(logPath === undefined ? {} : { logPath }),
+            ...(logBytes === undefined ? {} : { logBytes }),
           },
-          tail: "",
-          ...(logBytes === undefined ? {} : { logBytes }),
-          abort: false,
-          ...notify,
-        });
-      },
-      queued: async (task, runtime, context) => {
-        const { conversationId, taskId } = runtime;
-        if (!slots.tryAcquire(taskId, conversationId)) {
-          await commitCounts(
-            runtime,
-            "queued",
-            {
-              status: "sleeping",
-              until: runtime.now() + QUEUE_RETRY_MS,
-              checkpoint: task.state.checkpoint,
-            },
-            context,
-          );
-          return;
-        }
-        const logPath = logPathOf(conversationId, taskId);
-        const log = logPath === undefined ? undefined : new TaskLogWriter(logPath, maxLogBytes);
-        let started = false;
-        try {
-          await log?.open();
-          await commitCounts(
-            runtime,
-            "running",
-            {
-              status: "running",
-              checkpoint: {
-                phase: "run",
-                spawned: true,
-                ...(logPath === undefined ? {} : { logPath }),
-              },
-            },
-            context,
-          );
-          const env = await runtime.env(context);
-          if (env === undefined) {
-            await commitShellTerminal({
-              runtime,
-              context,
-              task,
-              result: { status: "failed", error: "No execution environment is configured" },
-              tail: "",
-              abort: false,
-              ...notify,
-            });
-            return;
-          }
-          if (runtime.signal.aborted) return;
-          const run = new ShellRun(
-            {
-              env,
-              input: task.input,
-              ...(programs === undefined ? {} : { programs }),
-              ...(log === undefined ? {} : { log }),
-              onOutput: () => notifyTaskOutput(taskId),
-            },
-            context,
-          );
-          started = true;
-          runs.set(taskId, run);
-          run.follow(runtime.signal);
-          await supervise(run, task, runtime, context);
-        } finally {
-          if (!started) await log?.close();
-          slots.release(taskId);
-        }
+          context,
+        );
       },
     },
     abort: async (task, runtime, context) => {
-      const runKey = runKeyOf(task.input, runtime.taskId);
-      const run = runs.get(runKey);
-      run?.claim(() => notifyTaskOutput(runtime.taskId));
-      run?.abort();
-      const stopped = await run?.done;
-      runs.delete(runKey);
-      slots.release(runKey);
       const { checkpoint } = task.state;
-      const logPath =
-        stopped?.logPath ?? (checkpoint.phase === "run" ? checkpoint.logPath : undefined);
-      const { exitCode: _exitCode, error: _error, ...log } = stopped ?? {};
-      await commitShellTerminal({
+      const logPath = checkpoint.phase === "run" ? checkpoint.logPath : undefined;
+      await finish(
         runtime,
-        context,
-        task,
-        result: {
-          ...log,
+        {
           status: "cancelled",
           cancelReason: takeAbortReason(options.getHarness?.(), runtime.taskId),
           ...(logPath === undefined ? {} : { logPath }),
         },
-        tail: await readLogTail(logPath),
-        abort: true,
-        ...notify,
-      });
+        context,
+        true,
+      );
     },
   });
 }

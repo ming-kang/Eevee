@@ -81,12 +81,12 @@ test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, 
       const message = lastNonSystem(context);
       const text = message ? messageText(message) : "";
       if (text.endsWith("Start A service.")) {
-        return reply([call("bash", { command: aCommand, background: true })], {
+        return reply([call("bash", { command: aCommand, async: true })], {
           stopReason: "toolUse",
         });
       }
       if (text.endsWith("Start B service.")) {
-        return reply([call("bash", { command: bCommand, background: true })], {
+        return reply([call("bash", { command: bCommand, async: true })], {
           stopReason: "toolUse",
         });
       }
@@ -244,12 +244,12 @@ test("rejects lookalike, evicted, and non-shell Pi task IDs without stopping oth
         if (match) bashTaskIds.push(BackgroundTaskId.parse(match[0]));
       }
       if (text.endsWith("Start service.")) {
-        return reply([call("bash", { command: "sleep 60", background: true })], {
+        return reply([call("bash", { command: "sleep 60", async: true })], {
           stopReason: "toolUse",
         });
       }
       if (text.endsWith("Run quick.")) {
-        return reply([call("bash", { command: "echo quick-done", background: true })], {
+        return reply([call("bash", { command: "echo quick-done", async: true })], {
           stopReason: "toolUse",
         });
       }

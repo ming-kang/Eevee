@@ -35,7 +35,7 @@ test("HTTP Board close refuses active tasks without mutating Worker, then stopTa
         const text = last ? contentText(last.content) : "";
         if (text.includes("start-api-svc")) {
           return fauxAssistantMessage(
-            [fauxToolCall("bash", { command: longService, background: true })],
+            [fauxToolCall("bash", { command: longService, async: true })],
             { stopReason: "toolUse" },
           );
         }
@@ -111,10 +111,9 @@ test("strict HTTP close refuses without partial Worker closes and individual sto
         const last = ctx.messages.findLast((m) => m.role !== "system");
         const text = last ? contentText(last.content) : "";
         if (text.includes("start-two-cascade-svcs")) {
-          return fauxAssistantMessage(
-            [fauxToolCall("bash", { command: longTask, background: true })],
-            { stopReason: "toolUse" },
-          );
+          return fauxAssistantMessage([fauxToolCall("bash", { command: longTask, async: true })], {
+            stopReason: "toolUse",
+          });
         }
         if (last?.role === "toolResult") return fauxAssistantMessage("Service up.");
         return fauxAssistantMessage("Ack.");
@@ -232,13 +231,13 @@ test("normal Engine close cancels background tasks and tells their Worker and Ro
       const text = last ? contentText(last.content) : "";
       if (!isRouter(ctx) && text.includes("worker-start-engine-svc")) {
         return fauxAssistantMessage(
-          [fauxToolCall("bash", { command: service("worker.pid"), background: true })],
+          [fauxToolCall("bash", { command: service("worker.pid"), async: true })],
           { stopReason: "toolUse" },
         );
       }
       if (isRouter(ctx) && text.includes("router-start-engine-svc")) {
         return fauxAssistantMessage(
-          [fauxToolCall("bash", { command: service("router.pid"), background: true })],
+          [fauxToolCall("bash", { command: service("router.pid"), async: true })],
           { stopReason: "toolUse" },
         );
       }

@@ -340,6 +340,8 @@
   .tool-row { @apply flex min-w-0 items-center gap-1; }
   .tool-open { @apply grid size-6 shrink-0 place-items-center rounded-md text-faint opacity-0 transition can-hover-or-open:text-ink focus-visible:opacity-100 pointer-coarse:size-9 pointer-coarse:opacity-100; }
   .tool-row:hover > .tool-open { @apply opacity-100; }
+  .tool-handoff { @apply flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs whitespace-nowrap text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink disabled:pointer-events-none disabled:opacity-60; }
+  .tool-handoff > svg { @apply size-3 shrink-0; }
   .tool-open > svg { @apply size-3.5; }
   .tool-block { @apply relative min-w-0; }
   .tool-command { @apply whitespace-pre-wrap wrap-anywhere text-ink; }

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,12 +10,9 @@ import {
 import type { BashToolOptions, PowerShellToolOptions } from "@earendil-works/pi-durable/tools";
 import type { BackgroundTaskId } from "@eevee/protocol";
 import { AGENT_EXTENSIONS } from "../index.ts";
-import type { ShellRun } from "./shell-run.ts";
 import {
   type BackgroundShellTask,
   createBackgroundShellTask,
-  type ShellSlotCoordinator,
-  ShellSlotCoordinator as ShellSlotCoordinatorClass,
   type TaskCompletionNotifier,
 } from "./shell-task.ts";
 import { createBackgroundShellTool, DEFAULT_BACKGROUND_AFTER_MS } from "./shell-tool.ts";
@@ -34,27 +32,14 @@ export type TasksExtensionOptions = {
 };
 
 export function createTasksExtension(options: TasksExtensionOptions = {}) {
-  const slots: ShellSlotCoordinator = new ShellSlotCoordinatorClass({
-    ...(options.maxActivePerConversation === undefined
-      ? {}
-      : { maxPerConversation: options.maxActivePerConversation }),
-    ...(options.maxActiveTotal === undefined ? {} : { maxTotal: options.maxActiveTotal }),
-  });
-  const runs = new Map<number, ShellRun>();
+  const instanceId = randomUUID();
   const logPath =
     options.logPath ??
     ((conversationId: ConversationId, taskId: BackgroundTaskId) =>
-      join(tmpdir(), "eevee-tasks", `${conversationId}-${taskId}.log`));
+      join(tmpdir(), "eevee-tasks", instanceId, `${conversationId}-${taskId}.log`));
   const backgroundShellTask: BackgroundShellTask = createBackgroundShellTask({
+    ...options,
     logPath,
-    slots,
-    runs,
-    ...(options.maxLogBytes === undefined ? {} : { maxLogBytes: options.maxLogBytes }),
-    ...(options.getHarness === undefined ? {} : { getHarness: options.getHarness }),
-    ...(options.powerShell === undefined ? {} : { powerShell: options.powerShell }),
-    ...(options.notifyCompletion === undefined
-      ? {}
-      : { notifyCompletion: options.notifyCompletion }),
   });
   const backgroundAfterMs = (): number | undefined => {
     const configured = options.backgroundAfterMs;
@@ -66,10 +51,7 @@ export function createTasksExtension(options: TasksExtensionOptions = {}) {
   const shellDeps = {
     backgroundAfterMs,
     backgroundShellTask,
-    slots,
-    runs,
-    logPath,
-    ...(options.maxLogBytes === undefined ? {} : { maxLogBytes: options.maxLogBytes }),
+    ...(options.getHarness === undefined ? {} : { getHarness: options.getHarness }),
     ...(options.env === undefined ? {} : { extraEnv: options.env }),
   };
   const tools: ToolRegistration[] = [
@@ -133,22 +115,22 @@ export {
   TaskLogUnavailableError,
   utf8TailBytes,
 } from "./output.ts";
+export { handoffConversationTask } from "./shell-handoff.ts";
 export {
   abortActiveBackgroundTasks,
   abortBackgroundTask,
   type BackgroundShellTask,
   createBackgroundShellTask,
-  notifyTaskOutput,
-  ShellSlotCoordinator,
   type ShellTaskDeps,
-  subscribeTaskOutput,
   type TaskCompletionNotice,
   type TaskCompletionNotifier,
 } from "./shell-task.ts";
 export { createBackgroundShellTool, DEFAULT_BACKGROUND_AFTER_MS } from "./shell-tool.ts";
 export {
+  notifyTaskOutput,
   observeConversationTask,
   openTaskStream,
+  subscribeTaskOutput,
   type TaskStream,
   type TaskStreamOptions,
   taskStatusPhase,

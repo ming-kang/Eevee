@@ -172,7 +172,7 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and c
         [
           fauxToolCall("bash", {
             command: `${nodeBin} -e 'console.log("worker-a-task")'`,
-            background: true,
+            async: true,
           }),
         ],
         { stopReason: "toolUse" },

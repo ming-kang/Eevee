@@ -155,6 +155,20 @@ export function createTasksClient(transport: HttpTransport) {
       );
     },
 
+    handoffTask(
+      projectId: ProjectId,
+      owner: TaskOwner,
+      taskId: BackgroundTaskId,
+      signal?: AbortSignal,
+    ): Promise<TaskResponse> {
+      return transport.post(
+        `${taskOwnerPath(projectId, owner)}/${encodeURIComponent(taskId)}/handoff`,
+        TaskResponseSchema,
+        undefined,
+        signal,
+      );
+    },
+
     listProjectTasks(
       projectId: ProjectId,
       opts?: ListProjectTasksOptions,
