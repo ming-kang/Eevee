@@ -219,6 +219,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Errors stay on screen longer than other notices, and notices wait while you point at them.
 - Manual compaction reports whether it ran or why it was skipped, both from the command palette and from `/compact`. A summary that fails is reported as a failure, not as a conversation too short to compact.
 - Links on tool steps that read a message open that message.
+- Stopping the Router or a Worker while it runs a command shows **Stopped** in the conversation until the next run.
+- When your message and Worker messages are handled together, the conversation shows all the work and names the Tickets the reply answers.
 - Usage reports now accept models that report image output tokens.
 - A Worker sign-in issue no longer blocks Router messages. The Engine rejects images before queuing them for a text-only Router model.
 - Reopened projects can go idle and release resources even if a connection to the old session is still open.

@@ -29,7 +29,6 @@ export function useQuestionRows({
   selected,
   reveal,
   chat,
-  canLoadEarlier,
   locating,
   ensureQuestion,
 }: {
@@ -38,7 +37,6 @@ export function useQuestionRows({
   selected?: QuestionId;
   reveal?: string;
   chat: boolean;
-  canLoadEarlier: boolean;
   locating: boolean;
   ensureQuestion?: (id: QuestionId) => void;
 }) {
@@ -69,12 +67,12 @@ export function useQuestionRows({
     return fallback ? [fallback, ...prefix.rows] : prefix.rows;
   }, [index, prefix.rows, tail.seen, selected, locating]);
   const settled = useMemo(() => {
-    const initial = startTurn(canLoadEarlier ? "unknown" : "user");
+    const initial = startTurn();
     return {
       rows: chat ? silenceBackgroundCoordination(withFallback, initial, reveal) : withFallback,
       turn: turnAfter(withFallback, initial),
     };
-  }, [chat, withFallback, canLoadEarlier, reveal]);
+  }, [chat, withFallback, reveal]);
   const visibleTail = useMemo(
     () => (chat ? silenceBackgroundCoordination(tail.rows, settled.turn, reveal) : tail.rows),
     [chat, tail.rows, settled.turn, reveal],
@@ -82,7 +80,7 @@ export function useQuestionRows({
   return {
     prefix: settled.rows,
     tail: visibleTail,
-    background: chat && turnAfter(tail.rows, settled.turn).origin === "background",
+    background: chat && turnAfter(tail.rows, settled.turn).asked === false,
   };
 }
 

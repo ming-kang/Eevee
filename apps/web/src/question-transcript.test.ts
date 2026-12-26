@@ -19,7 +19,6 @@ import {
   reduceTranscript,
   silenceBackgroundCoordination,
   splitLiveTranscript,
-  startTurn,
 } from "./transcript.ts";
 import { buildQuotedTargets, findMatches, focusRowKey } from "./transcript-targets.ts";
 
@@ -268,15 +267,9 @@ test("paginated chat slices hide leading worked blocks whose turn origin is abov
     model: [{ role: "assistant", content: "All clear." }],
   };
   const raw = reduceTranscript([bgStep, userTurn, replyTurn]);
-  const paginated = silenceBackgroundCoordination(raw, startTurn("unknown"));
   assert.deepEqual(
-    paginated.map((item) => item.kind),
+    silenceBackgroundCoordination(raw).map((item) => item.kind),
     ["user", "assistant"],
-  );
-  const fromStart = silenceBackgroundCoordination(raw);
-  assert.deepEqual(
-    fromStart.map((item) => item.kind),
-    ["worked", "user", "assistant"],
   );
 });
 

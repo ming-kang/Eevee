@@ -816,59 +816,44 @@ export function reduceTranscript(entries: readonly EntryRecordPayload[], live?: 
   return tail.length ? [...prefix, ...tail] : prefix;
 }
 
-type TurnOrigin = "user" | "background" | "unknown";
-
 export type Turn = {
-  origin: TurnOrigin;
+  id: number;
+  /** Undefined when the turn began before the loaded history. */
+  asked: boolean | undefined;
+  ended: boolean;
   sources: readonly TicketSource[];
-  started: boolean;
-  userActive: boolean;
 };
 
-export function startTurn(origin: TurnOrigin = "user"): Turn {
-  return { origin, sources: [], started: false, userActive: false };
+export function startTurn(): Turn {
+  return { id: 0, asked: undefined, ended: false, sources: [] };
 }
 
 function nextTurn(turn: Turn, item: TranscriptItem): Turn {
+  const fresh = { ...startTurn(), id: turn.id + 1 };
   switch (item.kind) {
-    case "user":
-      return { ...startTurn(), userActive: true };
     case "gap":
-      return startTurn("unknown");
+      return fresh;
+    case "user":
+      return { ...(turn.ended ? fresh : turn), asked: true };
     case "notice": {
-      if (turn.userActive) return turn;
-      const waiting = turn.started ? [] : turn.sources;
-      const added = item.sources?.filter(
-        ({ ticketId }, index, all) =>
-          !waiting.some((source) => source.ticketId === ticketId) &&
-          all.findIndex((source) => source.ticketId === ticketId) === index,
-      );
-      return {
-        origin: "background",
-        sources: [...waiting, ...(added ?? [])],
-        started: false,
-        userActive: false,
-      };
+      const open = turn.ended ? fresh : turn;
+      const sources = [...open.sources];
+      for (const source of item.sources ?? [])
+        if (!sources.some(({ ticketId }) => ticketId === source.ticketId)) sources.push(source);
+      return { ...open, asked: open.asked ?? false, sources };
     }
     case "worked":
       return {
         ...turn,
-        started: true,
-        userActive:
-          turn.userActive &&
-          !item.steps.some(
-            (step) => isToolStep(step) && step.name === "end_turn" && step.status !== "failed",
-          ),
+        ended: item.steps.some(
+          (step) => isToolStep(step) && step.name === "end_turn" && step.status !== "failed",
+        ),
       };
     case "assistant":
-      if (item.text.trim())
-        return {
-          ...turn,
-          sources: [],
-          started: true,
-          userActive: item.interim ? turn.userActive : false,
-        };
-      return item.completion ? { ...turn, started: true, userActive: false } : turn;
+      if (item.text.trim()) return { ...turn, sources: [], ended: !item.interim };
+      return item.completion ? { ...turn, ended: true } : turn;
+    case "error":
+      return { ...turn, ended: true };
     default:
       return turn;
   }
@@ -883,42 +868,42 @@ export function silenceBackgroundCoordination(
   initial = startTurn(),
   reveal?: string,
 ): readonly TranscriptItem[] {
-  let turn = initial;
+  let last = initial;
+  const turns = items.map((item) => {
+    last = nextTurn(last, item);
+    return last;
+  });
+  const asked = new Set(turns.flatMap((turn) => (turn.asked ? [turn.id] : [])));
   const result: TranscriptItem[] = [];
   const attributed = (reply: Prose, { sources }: Turn): Prose =>
     sources.length ? { ...reply, sources } : reply;
-  for (const item of items) {
-    const before = turn;
-    turn = nextTurn(turn, item);
-    const { origin } = turn;
+  for (const [index, item] of items.entries()) {
+    const before = turns[index - 1] ?? initial;
+    const forUser = asked.has((turns[index] ?? initial).id);
     if (item.kind === "notice") {
       if (reveal === item.key) result.push(item);
       continue;
     }
     if (item.kind === "worked") {
-      if (origin !== "unknown" || reveal?.startsWith("tool:")) {
-        const steps = item.steps.filter((step) => {
-          if (reveal !== undefined && toolAnchor(step) === reveal) return true;
-          if (origin === "user")
-            return isThoughtStep(step) || step.name !== "end_turn" || step.status === "failed";
-          return (
-            origin === "background" &&
-            isToolStep(step) &&
-            (step.name === "edit" ||
-              step.name === "write" ||
-              step.name === "bash" ||
-              step.name === "powershell")
-          );
-        });
-        if (steps.some((step) => isToolStep(step)))
-          result.push({ ...item, steps, autoOpen: false, liveThinking: undefined });
-      }
+      const steps = item.steps.filter((step) => {
+        if (reveal !== undefined && toolAnchor(step) === reveal) return true;
+        if (forUser)
+          return isThoughtStep(step) || step.name !== "end_turn" || step.status === "failed";
+        return (
+          isToolStep(step) &&
+          (step.name === "edit" ||
+            step.name === "write" ||
+            step.name === "bash" ||
+            step.name === "powershell")
+        );
+      });
+      if (steps.some((step) => isToolStep(step)))
+        result.push({ ...item, steps, autoOpen: false, liveThinking: undefined });
       if (item.liveThinking)
         result.push(attributed(streamingThought(item.liveThinking, item.live), before));
       continue;
     }
-    if (origin !== "user" && item.kind === "assistant" && !item.text.trim() && !item.streaming)
-      continue;
+    if (!forUser && item.kind === "assistant" && !item.text.trim() && !item.streaming) continue;
     result.push(
       item.kind === "assistant" && (item.text.trim() || item.streaming)
         ? attributed(item, before)
@@ -926,6 +911,13 @@ export function silenceBackgroundCoordination(
     );
   }
   return result;
+}
+
+/** A stop between replies leaves no aborted message in the history to show it. */
+export function stoppedBetweenReplies(items: readonly TranscriptItem[], live?: LiveState) {
+  if (live?.run !== undefined || live?.runFailure?.reason !== "aborted") return false;
+  const last = items.findLast((item) => item.kind === "user" || item.kind === "assistant");
+  return !(last?.kind === "assistant" && last.completion === "aborted");
 }
 
 function isConversationMessage(item: TranscriptItem) {

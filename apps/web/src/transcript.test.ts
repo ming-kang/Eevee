@@ -16,6 +16,7 @@ import {
   reduceSettledTranscript as settledOf,
   silenceBackgroundCoordination,
   splitLiveTranscript,
+  stoppedBetweenReplies,
   type ToolStep,
   type TranscriptItem,
   turnAfter,
@@ -243,7 +244,7 @@ test("background coordination is silent in chat while user turns and real replie
   );
 });
 
-test("a notice arriving during a user turn does not turn mixed work into background", () => {
+test("a turn with a user message shows all its work and names the tickets it answers, in either order", () => {
   const mixed = reduce([
     e(1, [u0], "pi.user"),
     report(2, ["t-1", "Sample"]),
@@ -254,7 +255,6 @@ test("a notice arriving during a user turn does not turn mixed work into backgro
   ]);
   const trailing = mixed.at(-1);
   assert.ok(trailing?.kind === "notice");
-  assert.equal(turnAfter(mixed.slice(0, -1)).origin, "user");
   const visible = silenceBackgroundCoordination(mixed);
   assert.deepEqual(
     visible.map((item) => item.kind),
@@ -265,7 +265,52 @@ test("a notice arriving during a user turn does not turn mixed work into backgro
     ["read-mid"],
   );
   const answer = visible.findLast((item) => item.kind === "assistant");
-  assert.equal(answer?.kind === "assistant" ? answer.sources : undefined, undefined);
+  const ticketsOf = (item: typeof answer) =>
+    item?.kind === "assistant" ? item.sources?.map(({ ticketId }) => ticketId) : undefined;
+  assert.deepEqual(ticketsOf(answer), ["t-1"]);
+
+  const read = (id: number, key: string) => [
+    e(id, [a([c(key, "read", { path: "README.md" })])], "pi.assistant"),
+    e(id + 1, [r(key, "ok")], "pi.tool-result"),
+  ];
+  const workerFirst = silenceBackgroundCoordination(
+    reduce([
+      report(1, ["t-1", "Sample"]),
+      ...read(2, "read-early"),
+      e(4, [u0], "pi.user"),
+      ...read(5, "read-late"),
+      e(7, [a("Answer for both")], "pi.assistant"),
+    ]),
+  );
+  assert.deepEqual(
+    workerFirst.map((item) => item.kind),
+    ["worked", "user", "worked", "assistant"],
+  );
+  assert.deepEqual(ticketsOf(workerFirst.at(-1)), ["t-1"]);
+
+  const separate = silenceBackgroundCoordination(
+    reduce([
+      report(1, ["t-1", "Sample"]),
+      ...read(2, "read-quiet"),
+      e(4, [a([c("end", "end_turn")]), r("end", "ok")], "pi.assistant"),
+      e(5, [u0], "pi.user"),
+      e(6, [a("Only for the user")], "pi.assistant"),
+    ]),
+  );
+  assert.deepEqual(
+    separate.map((item) => item.kind),
+    ["user", "assistant"],
+  );
+  assert.equal(ticketsOf(separate.at(-1)), undefined);
+});
+
+test("a stop while a command runs is shown once, until the next run starts", () => {
+  const command = [e(1, [u0]), e(2, [a([c("run", "bash", { command: "npm test" })])])];
+  assert.equal(stoppedBetweenReplies(reduce(command), abortedRun), true);
+  assert.equal(stoppedBetweenReplies(reduce(command), undefined), false);
+  assert.equal(stoppedBetweenReplies(reduce(command), live({ busy: true })), false);
+  const partial = reduce([e(1, [u0]), e(2, [a("Partial", { stopReason: "aborted" })])]);
+  assert.equal(stoppedBetweenReplies(partial, abortedRun), false);
 });
 
 test("a reply to Worker reports names their tickets once, also while it streams in after them", () => {

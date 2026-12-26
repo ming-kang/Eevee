@@ -306,7 +306,7 @@ test("a gap cuts off tool pairing, origin, reply previews and unaddressed text q
   const step = work.steps[0];
   assert.ok(step && isToolStep(step));
   assert.equal(step.status, "unpaired");
-  assert.equal(turnAfter(past).origin, "unknown");
+  assert.equal(turnAfter(past).asked, undefined);
   const rows = [...past, ...current.finalItems];
   assert.equal(
     silenceBackgroundCoordination(rows).filter((item) => item.kind === "worked").length,

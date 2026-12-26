@@ -48,6 +48,7 @@ import {
   type Prose,
   readableCount,
   splitLiveTranscript,
+  stoppedBetweenReplies,
   type TranscriptItem,
 } from "./transcript.ts";
 import { LivePhase, RunFeedback, TypingDots, useTranscriptTps } from "./transcript-awareness.tsx";
@@ -363,7 +364,6 @@ export const Transcript = memo(function Transcript({
     selected,
     reveal: target?.conversationId === conversationId ? target?.key : undefined,
     chat,
-    canLoadEarlier,
     locating: !history.resolved,
     ensureQuestion: hidden ? undefined : ensureQuestion,
   });
@@ -606,6 +606,7 @@ export const Transcript = memo(function Transcript({
       renderMessage,
     ],
   );
+  const stopped = stoppedBetweenReplies(visibleItems, live);
   const showTypingDots =
     chat &&
     !background &&
@@ -710,6 +711,11 @@ export const Transcript = memo(function Transcript({
             <TypingDots live={live} />
           ) : (
             !chat && busy && retryAt === undefined && <LivePhase live={live} speed={speed} />
+          )}
+          {stopped && (
+            <p className="message-completion" role="status">
+              {t("Stopped")}
+            </p>
           )}
           {(failure || retryAt !== undefined) && (
             <RunFeedback
