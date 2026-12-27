@@ -29,9 +29,7 @@ export type BoardRef = EeveeTicketRef | EeveeWorkerRef | WorkerMessageRef;
 export type EeveeRef = BoardRef | EeveeFileRef | EeveeMessageRef;
 
 export type RouterFocus =
-  | MessageFocus
-  | EeveeMessageRef
-  | { readonly kind: "question"; readonly id: QuestionId };
+  MessageFocus | EeveeMessageRef | { readonly kind: "question"; readonly id: QuestionId };
 
 export function routerFocusKey(focus: RouterFocus): string {
   if ("key" in focus) return focus.key;

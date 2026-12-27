@@ -60,13 +60,7 @@ type TraceInput = {
 };
 
 type TraceToolStatus =
-  | "ok"
-  | "error"
-  | "pending"
-  | "running"
-  | "sleeping"
-  | "waiting"
-  | "unfinished";
+  "ok" | "error" | "pending" | "running" | "sleeping" | "waiting" | "unfinished";
 
 type TraceTool = {
   readonly id: string;

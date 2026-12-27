@@ -30,8 +30,7 @@ type Value<Spec> = Spec extends { values: readonly (infer Option)[] }
                         : unknown;
 
 type Item<Spec, Items extends Fields> =
-  | Values<Items>
-  | (Spec extends { shorthand: "string" } ? string | number : never);
+  Values<Items> | (Spec extends { shorthand: "string" } ? string | number : never);
 
 type Values<Props> = {
   readonly [Name in keyof Props as Props[Name] extends { required: true } ? Name : never]: Value<

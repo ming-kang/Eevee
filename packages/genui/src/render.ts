@@ -46,8 +46,7 @@ import {
 } from "./values.ts";
 
 export type ViewNode =
-  | string
-  | { tag: string; key?: string; props: Record<string, unknown>; children: ViewNode[] };
+  string | { tag: string; key?: string; props: Record<string, unknown>; children: ViewNode[] };
 
 export interface Host {
   useTicket(id: string): unknown;

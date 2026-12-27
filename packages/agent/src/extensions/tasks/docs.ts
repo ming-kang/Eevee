@@ -8,6 +8,7 @@ import {
   type Harness,
   type TaskId,
   type TaskRecord,
+  type ToolExecutionApi,
   type Tx,
 } from "@earendil-works/pi-durable";
 import {
@@ -36,7 +37,7 @@ export {
 export type ShellWaiterRef = {
   readonly toolTaskId: TaskId;
   readonly key: string;
-  readonly mode: "model" | "nested";
+  readonly mode: ToolExecutionApi["caller"];
 };
 
 export type BackgroundShellInput = {

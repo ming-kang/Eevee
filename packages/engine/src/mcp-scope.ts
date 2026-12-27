@@ -4,8 +4,7 @@ import type { EngineMcpDeps } from "./engine-mcp-deps.ts";
 import { globalMcpEntries } from "./mcp-config.ts";
 
 export type McpScope =
-  | { readonly kind: "global" }
-  | { readonly kind: "project"; readonly projectId: ProjectId };
+  { readonly kind: "global" } | { readonly kind: "project"; readonly projectId: ProjectId };
 
 export const GLOBAL_MCP_SCOPE: McpScope = { kind: "global" };
 

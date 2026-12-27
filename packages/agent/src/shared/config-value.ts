@@ -20,8 +20,7 @@ type ResolveConfigRecordStrictOptions = ResolveConfigValueOptions & {
 };
 
 type TemplatePart =
-  | { readonly type: "literal"; value: string }
-  | { readonly type: "env"; readonly name: string };
+  { readonly type: "literal"; value: string } | { readonly type: "env"; readonly name: string };
 type ConfigRef =
   | { readonly type: "command"; readonly command: string }
   | { readonly type: "template"; readonly parts: TemplatePart[] };

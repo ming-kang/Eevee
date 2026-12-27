@@ -94,6 +94,7 @@ export const LoginAuthEventSchema = union([
     type: lit("device_code"),
     userCode: str(),
     verificationUri: str(),
+    verificationUriComplete: opt(str()),
     openBrowserOnConfirm: opt(bool()),
     copyCodeOnConfirm: opt(bool()),
     intervalSeconds: opt(num()),

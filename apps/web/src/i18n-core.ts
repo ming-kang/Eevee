@@ -421,7 +421,7 @@ export const zhCN = {
   "Token counts must be positive integers.": "Token 数必须是正整数。",
   "Select at least one input type.": "请至少选择一种输入类型。",
   "Open authorization page": "打开授权页面",
-  "Enter this code on the verification page:": "在验证页面输入这个代码：",
+  "If prompted, enter this code:": "如需输入验证码，请使用：",
   "Open verification page": "打开验证页面",
   "Open link": "打开链接",
   "The login connection closed before completion.": "登录尚未完成，连接已关闭。",

@@ -6,7 +6,6 @@ import {
   type ToolExecutionApi,
   type ToolExecutionResult,
   type ToolRegistration,
-  type ToolTaskInput,
 } from "@earendil-works/pi-durable";
 import {
   type BashExecution,
@@ -293,17 +292,10 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
         ...(args.timeout === undefined ? {} : { timeout: args.timeout }),
       };
       const execution = await preparedExecution(args.command, api, context);
-      const self = args.async ? undefined : await api.getTask(api.taskId, context);
-      const mode = (self?.input as ToolTaskInput | undefined)?.kind;
-      const afterMs = mode === "model" ? deps.backgroundAfterMs() : undefined;
+      const afterMs = !args.async && api.caller === "model" ? deps.backgroundAfterMs() : undefined;
       const waiter = args.async
         ? undefined
-        : new ShellWaiter(
-            api.taskId,
-            mode ?? "nested",
-            (text) => api.output(text),
-            deps.getHarness?.(),
-          );
+        : new ShellWaiter(api.taskId, api.caller, (text) => api.output(text), deps.getHarness?.());
       const input: BackgroundShellInput = {
         command: execution.command,
         shell,

@@ -264,12 +264,7 @@ function RouterInstructionsForm({ instructions }: { instructions: string | undef
 }
 
 export type GeneralSetting =
-  | "appearance"
-  | "input"
-  | "router"
-  | "network"
-  | "backup"
-  | "diagnostics";
+  "appearance" | "input" | "router" | "network" | "backup" | "diagnostics";
 
 function Group({
   id,

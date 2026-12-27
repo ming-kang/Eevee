@@ -89,7 +89,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Error messages say what happened and what to do next in your language, beside the field they concern, with the original text under Technical details.
 - If the Engine stops, Eevee says so once, reconnects when it is back and keeps your drafts. If it comes back as a newer version, Eevee asks you to reload the page. If a project is deleted elsewhere, Eevee tells you and moves on.
 - A provider’s page lists its models first and keeps connection options under **Connection**.
-- Signing in to a provider is in your language from start to finish, and the device code has a copy button. After you sign in to a provider or an MCP server, the page your browser lands on says what to do next in Chinese and English.
+- Signing in to a provider is in your language from start to finish. The verification page opens with the device code filled in when the provider supports it. You can still copy the code. After you sign in to a provider or an MCP server, the page your browser lands on says what to do next in Chinese and English.
 - Settings → MCP can sign you out of a server, and its status updates by itself while the server connects. **Breaking:** MCP server status reports `signedIn` instead of `authRequired`.
 - Status labels, links, errors and code are easier to read in all four themes, light and dark. Code uses the theme’s own colors in files, diffs, messages and the editor, and stays readable on changed and selected lines.
 - When a background task ends, the Worker’s conversation shows the command, how it ended and a link to its output, instead of the text written for the model.
@@ -192,6 +192,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Background task logs stream new output live instead of polling every two seconds. File thread views refresh when new messages arrive.
 - Slow conversation tabs apply backpressure instead of being disconnected once 4 MiB of frames queue up, and reconnecting a conversation stream resumes right after the latest received entry. Invalid live-state data no longer makes a running session look idle.
 - Sign-in failure pages keep the specific failure reason, and signing in to a provider uses the standard browser landing page while the in-app panel tracks progress.
+- Compaction lets the provider size the summary request instead of cutting it off at 16,384 tokens, which could leave no room for the summary after a long reasoning step.
 - Compaction summaries no longer run an extra default summary request after a failed custom summary, and summary calls are persisted per attempt so an Engine restart does not bill the same attempt twice.
 - Provider and MCP server pages in Settings no longer scroll sideways, and narrow windows switch to the stacked Settings layout sooner.
 - File links in Code Mode steps still work after a conversation reloads, even when the arguments are too long to show.

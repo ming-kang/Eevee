@@ -15,8 +15,7 @@ type WalkEntry = {
 };
 
 type WalkResult =
-  | { ok: true; entries: WalkEntry[]; truncated: boolean }
-  | { ok: false; error: string };
+  { ok: true; entries: WalkEntry[]; truncated: boolean } | { ok: false; error: string };
 
 export const WALK_MAX_ENTRIES = 50000;
 

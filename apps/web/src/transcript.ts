@@ -154,13 +154,7 @@ export type QuestionRow = {
 };
 export type HistoryGap = { kind: "gap"; key: string; after: number; before: number };
 export type TranscriptItem =
-  | Worked
-  | Prose
-  | Compaction
-  | DateAnchor
-  | GenuiCheck
-  | QuestionRow
-  | HistoryGap;
+  Worked | Prose | Compaction | DateAnchor | GenuiCheck | QuestionRow | HistoryGap;
 type ResultMatch = {
   entry: EntryRecordPayload;
   message: EntryModelMessagePayload;

@@ -181,8 +181,7 @@ function rowToProjectEntry(row: ProjectRow): CachedProjectEntry | undefined {
 }
 
 type StoreChange =
-  | { readonly scope: "global" }
-  | { readonly scope: "project"; readonly projectId: ProjectId };
+  { readonly scope: "global" } | { readonly scope: "project"; readonly projectId: ProjectId };
 
 export class EngineStore {
   readonly #db: DatabaseSync;

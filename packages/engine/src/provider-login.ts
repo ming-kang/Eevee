@@ -63,6 +63,9 @@ function serializeAuthEvent(event: AuthEvent): LoginAuthEvent {
         type: "device_code",
         userCode: event.userCode,
         verificationUri: event.verificationUri,
+        ...(event.verificationUriComplete === undefined
+          ? {}
+          : { verificationUriComplete: event.verificationUriComplete }),
         ...(event.openBrowserOnConfirm === undefined
           ? {}
           : { openBrowserOnConfirm: event.openBrowserOnConfirm }),

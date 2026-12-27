@@ -426,6 +426,7 @@ test("manual compaction hits cached prefix with same sessionId, tracks file ops,
     assert.notEqual(compactCall.options?.sessionId, undefined);
     assert.notEqual(compactCall.options?.cacheRetention, "none");
     assert.equal(compactCall.options?.disableContinuation, true);
+    assert.equal(compactCall.options?.maxTokens, undefined);
     const instruction = compactCall.messages.at(-1);
     assert.equal(instruction?.role, "user");
     const instructionText = contentText(instruction.content);
@@ -544,6 +545,7 @@ test("a mismatched snapshot uses just the selected history and keeps the same ch
   const task = await conversation.compact("Keep the rationale", BACKGROUND_CONTEXT);
   await th.harness.waitForTask(task, BACKGROUND_CONTEXT);
   await conversation.waitForIdle(BACKGROUND_CONTEXT);
+  assert.equal(calls[0]?.options?.maxTokens, undefined);
   const input = JSON.stringify(calls[0]?.messages);
   assert.match(input, /Original intent/);
   assert.match(input, /Keep the rationale/);

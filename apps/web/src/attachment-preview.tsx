@@ -7,8 +7,7 @@ import { ImagePreview } from "./image-preview.tsx";
 import { isConversationBlobUrl, pictureIndex } from "./preview.ts";
 
 export type AttachmentPreviewContent =
-  | { name: string; src: string; text?: never }
-  | { name: string; text: string; src?: never };
+  { name: string; src: string; text?: never } | { name: string; text: string; src?: never };
 
 type ImageContent = AttachmentPreviewContent & { src: string };
 

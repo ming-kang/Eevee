@@ -15,12 +15,7 @@ export function modelCatalogUrl(base: URL, api?: string): URL {
 }
 
 type ProviderBaseUrlErrorCode =
-  | "required"
-  | "whitespace"
-  | "absolute"
-  | "protocol"
-  | "credentials"
-  | "query_or_fragment";
+  "required" | "whitespace" | "absolute" | "protocol" | "credentials" | "query_or_fragment";
 
 export const PROVIDER_BASE_URL_ERRORS: Readonly<Record<ProviderBaseUrlErrorCode, string>> = {
   required: "Base URL is required",

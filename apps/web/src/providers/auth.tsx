@@ -35,11 +35,14 @@ function LoginEvent({ event }: { event: LoginAuthEvent }) {
       return (
         <>
           <p className="flex flex-wrap items-center gap-2">
-            {t("Enter this code on the verification page:")}
+            {t("If prompted, enter this code:")}
             <code className="provider-device-code">{event.userCode}</code>
             <CopyButton label="Copy code" text={event.userCode} />
           </p>
-          <LoginLink url={event.verificationUri} label={t("Open verification page")} />
+          <LoginLink
+            url={event.verificationUriComplete ?? event.verificationUri}
+            label={t("Open verification page")}
+          />
         </>
       );
     case "info":

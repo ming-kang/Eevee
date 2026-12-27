@@ -88,7 +88,6 @@ const DEFAULT_RETRY: ConversationRetryPolicy = {
   maxRetries: 2,
   baseDelayMs: 200,
 };
-const SUMMARY_MAX_TOKENS = 16_384;
 const TOOL_RESULT_CHARS = 2_000;
 
 async function cachedPrefix(
@@ -188,10 +187,6 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
           timestamp: startedAt,
         },
       ];
-      const maxTokens = Math.min(
-        SUMMARY_MAX_TOKENS,
-        model.maxTokens > 0 ? model.maxTokens : SUMMARY_MAX_TOKENS,
-      );
       const maxAttempts = policy.enabled ? policy.maxRetries + 1 : 1;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         if (signal?.aborted) return;
@@ -208,7 +203,6 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
               { messages },
               {
                 ...forwarded,
-                maxTokens,
                 signal,
                 telemetry: context.telemetry,
                 disableContinuation: true,

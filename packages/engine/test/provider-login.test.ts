@@ -132,6 +132,23 @@ test("models.login auth_url, prompt, and completion flow over the login WebSocke
   assert.equal(signedIn, 1);
 });
 
+test("device login preserves the verification page and Pi's prefilled link", async (t) => {
+  const device = {
+    type: "device_code",
+    userCode: "ABC-123",
+    verificationUri: "https://example.test/verify",
+    verificationUriComplete: "https://example.test/verify?code=ABC-123",
+  } as const;
+  const { models } = oauthModels(async (interaction) => interaction.notify(device));
+  const { client, close } = await loginServer(new LoginSessionManager(), models);
+  t.after(close);
+
+  const { sessionId } = await client.startProviderLogin("oauth-test", { type: "oauth" });
+  const events: LoginStreamEvent[] = [];
+  for await (const event of client.streamLoginSession("oauth-test", sessionId)) events.push(event);
+  assert.deepEqual(events[0], { type: "auth", event: device });
+});
+
 test("Pi's own callback response is untouched and login failures keep their reason", async (t) => {
   const callbackServer = createServer((_req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
