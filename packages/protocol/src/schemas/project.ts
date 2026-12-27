@@ -116,6 +116,7 @@ export type ProjectCounts = Static<typeof ProjectCountsSchema>;
 export const ProjectStateSchema = obj({
   projectId: ProjectId.schema,
   seq: int({ minimum: 0 }),
+  revisions: opt(obj({ tickets: map(int({ minimum: 0 })), routerTasks: int({ minimum: 0 }) })),
   router: RouterSummarySchema,
   counts: ProjectCountsSchema,
   ...ticketPage,

@@ -42,6 +42,10 @@ test("recent closed rows page backwards while open work and pending questions st
   assert.equal(deriveProjectActivitySummary(state).pendingQuestionCount, 10);
   assert.ok(state.tickets.some((row) => row.id === worker.id));
   assert.equal(state.tickets.length, 33);
+  assert.deepEqual(
+    new Set(Object.keys(state.revisions?.tickets ?? {})),
+    new Set(state.tickets.map(({ id }) => id)),
+  );
   assert.equal(state.questions.length, 32);
   assert.deepEqual(state.history, { tickets: 38 });
   const { history, snapshot, questions, tickets } = await f.restart();

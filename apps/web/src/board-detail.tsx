@@ -29,6 +29,7 @@ import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { useReadingMemory } from "./navigation.ts";
 import { useProjectState } from "./project-events.tsx";
+import { projectQueryRevision } from "./project-events-core.ts";
 import type { Annotation, Quote, QuoteAnchor } from "./quote.ts";
 import { RelativeTime } from "./relative-time.tsx";
 import { SelectionQuote } from "./selection-quote.tsx";
@@ -67,14 +68,8 @@ function useTicketDetail(projectId: ProjectId, ticketId: TicketId) {
   );
   const [refresh, setRefresh] = useState(0);
   const reload = useCallback(() => setRefresh((value) => value + 1), []);
-  const summary = useProjectState()?.tickets.find((item) => item.id === ticketId);
-  const previous = useRef(summary);
-  useEffect(() => {
-    if (previous.current === summary) return;
-    previous.current = summary;
-    reload();
-  }, [summary, reload]);
-  const { data: ticket, error } = useQuery(load, refresh);
+  const revision = projectQueryRevision(useProjectState(), ticketId, refresh);
+  const { data: ticket, error } = useQuery(load, revision);
   return { ticket, error, retry: reload };
 }
 

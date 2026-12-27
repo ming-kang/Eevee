@@ -1,7 +1,8 @@
 import type { AgentRef, BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import { useProjectState } from "./project-events.tsx";
+import { projectQueryRevision } from "./project-events-core.ts";
 import { replaceTaskList, updateTaskList } from "./worker-tasks-core.ts";
 
 const TASK_LIST_LIMIT = 100;
@@ -23,15 +24,9 @@ export function useTaskList({
     (signal: AbortSignal) => api.listTasks(projectId, owner, { signal, limit: TASK_LIST_LIMIT }),
     [projectId, owner],
   );
-  const fetchOwner = enabled && providedTasks === undefined;
-  const { data, error } = useQuery(load, refresh, fetchOwner);
-  const projectState = useProjectState();
-  const previousState = useRef(projectState);
-  useEffect(() => {
-    if (previousState.current === projectState) return;
-    previousState.current = projectState;
-    if (fetchOwner) setRefresh((value) => value + 1);
-  }, [projectState, fetchOwner]);
+  const scope = owner.kind === "router" ? "router" : owner.ticketId;
+  const revision = projectQueryRevision(useProjectState(), scope, refresh);
+  const { data, error } = useQuery(load, revision, enabled && providedTasks === undefined);
   useEffect(() => {
     if (providedTasks) setTasks((current) => replaceTaskList(current, providedTasks));
     else if (data) setTasks((current) => replaceTaskList(current, data.tasks));

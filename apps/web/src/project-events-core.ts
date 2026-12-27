@@ -84,8 +84,21 @@ export function routerTaskIndicatorLabel(indicator: RouterTaskIndicator, t: Tran
   return base;
 }
 
+export type ProjectView = ProjectState & { readonly reconnects: number };
+
+export function projectQueryRevision(
+  state: ProjectView | undefined,
+  scope: TicketId | "router",
+  refresh: number,
+) {
+  const revisions = state?.revisions;
+  const changed = scope === "router" ? revisions?.routerTasks : revisions?.tickets[scope];
+  return `${state?.reconnects ?? 0}:${changed ?? 0}:${refresh}`;
+}
+
 export type ProjectFeedModel = {
   readonly live: ProjectState | undefined;
+  readonly reconnects: number;
   readonly extraTickets: ReadonlyMap<TicketId, TicketSummary>;
   readonly extraQuestions: ReadonlyMap<QuestionId, RouterQuestion>;
   readonly historyCursor: ProjectHistoryCursor | undefined;
@@ -96,6 +109,7 @@ export type ProjectFeedModel = {
 export function createProjectFeedModel(): ProjectFeedModel {
   return {
     live: undefined,
+    reconnects: 0,
     extraTickets: new Map(),
     extraQuestions: new Map(),
     historyCursor: undefined,
@@ -107,10 +121,16 @@ export function createProjectFeedModel(): ProjectFeedModel {
 export function applyProjectSnapshot(
   model: ProjectFeedModel,
   state: ProjectState,
+  firstFrame = false,
 ): ProjectFeedModel {
   const liveIds = new Set(state.tickets.map(({ id }) => id));
   const missing = new Set([...model.missingTicketIds].filter((id) => !liveIds.has(id)));
-  return { ...model, live: state, missingTicketIds: missing };
+  return {
+    ...model,
+    live: state,
+    reconnects: firstFrame && model.live ? model.reconnects + 1 : model.reconnects,
+    missingTicketIds: missing,
+  };
 }
 
 export function applyProjectHistoryPage(
@@ -159,7 +179,7 @@ export function historyCursorOf(model: ProjectFeedModel): ProjectHistoryCursor |
   return model.historyLoaded ? model.historyCursor : model.live?.history;
 }
 
-export function selectProjectState(model: ProjectFeedModel): ProjectState | undefined {
+export function selectProjectState(model: ProjectFeedModel): ProjectView | undefined {
   const { live } = model;
   if (!live) return undefined;
   const present = new Set(live.tickets.map(({ id }) => id));
@@ -172,6 +192,7 @@ export function selectProjectState(model: ProjectFeedModel): ProjectState | unde
   const { history: _, ...rest } = live;
   return {
     ...rest,
+    reconnects: model.reconnects,
     tickets: extraTickets.length ? [...live.tickets, ...extraTickets] : live.tickets,
     questions: [...questions.values()].sort(
       (a, b) => QuestionId.number(a.id) - QuestionId.number(b.id),

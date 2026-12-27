@@ -65,8 +65,9 @@ test("updating one Worker does not republish unrelated Tickets", async (t) => {
   const { project } = f;
   const { harness } = project;
   const worker = await startTicket(project, { title: "Running", prompt: "Wait" });
-  await routerCreateTicket(project, { content: `# Old\n\n${"x".repeat(8192)}` });
+  const other = await routerCreateTicket(project, { content: `# Old\n\n${"x".repeat(8192)}` });
   await project.settled();
+  const previous = await project.snapshot();
   const writes: string[] = [];
   const kinds: string[] = [];
   const watch = harness.observeCommits({
@@ -85,6 +86,10 @@ test("updating one Worker does not republish unrelated Tickets", async (t) => {
     { oldText: "# Running", newText: "# Running edited" },
     context,
   );
+  const next = await project.snapshot();
+  assert.equal(next.revisions?.tickets[worker.id], next.seq);
+  assert.equal(next.revisions?.tickets[other.id], previous.revisions?.tickets[other.id]);
+  assert.equal(next.revisions?.routerTasks, 0);
   assert.ok(kinds.includes(TicketDoc.definition.kind));
   for (const token of [TicketIndexDoc, WorkerRunDoc]) {
     assert.equal(kinds.includes(token.definition.kind), false);
@@ -205,6 +210,7 @@ test("a Worker's reply leaves the Router's own task list alone, and a Router tas
   assert.ok(entries.some((entry) => entry.kind === NoticeEntry.kind));
   const beforeRouterTask = snapshots.length;
   assert.ok(beforeRouterTask > 0);
+  assert.ok(snapshots.every((state) => !state.revisions?.routerTasks));
 
   const routerTaskId = await project.harness.commit(
     (tx) =>
@@ -223,7 +229,8 @@ test("a Worker's reply leaves the Router's own task list alone, and a Router tas
     context,
   );
   await waitFor(
-    () => snapshots.length > beforeRouterTask && snapshots.at(-1)?.tickets !== undefined,
+    () =>
+      snapshots.slice(beforeRouterTask).some((state) => state.revisions?.routerTasks === state.seq),
     "the Router task list refreshes",
   );
   await project.harness.abortTask(routerTaskId, context);

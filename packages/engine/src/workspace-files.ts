@@ -150,8 +150,8 @@ type IndexedWorkspaceFile = {
   readonly lowerName: string;
   readonly relDir: string;
   readonly depth: number;
-  readonly absPath: string;
-  readonly mimeType: string;
+  readonly absDir: string;
+  readonly symlinkTarget: string | undefined;
   size: number | undefined;
 };
 
@@ -342,7 +342,7 @@ async function buildWorkspaceSnapshot(
             scanCapped = true;
           }
         };
-        const addFile = (name: string, absPath: string, relPath: string) => {
+        const addFile = (name: string, relPath: string, symlinkTarget?: string) => {
           if (isIgnoredByRules(rules, relPath, false)) return;
           visibleChildCount += 1;
           files.push({
@@ -352,8 +352,8 @@ async function buildWorkspaceSnapshot(
             lowerName: name.toLowerCase(),
             relDir: current.relDir,
             depth: current.depth,
-            absPath,
-            mimeType: mimeForFilename(name),
+            absDir: current.dir,
+            symlinkTarget,
             size: undefined,
           });
         };
@@ -370,7 +370,7 @@ async function buildWorkspaceSnapshot(
             continue;
           }
           if (entry.isFile()) {
-            addFile(entry.name, join(current.dir, entry.name), relPath);
+            addFile(entry.name, relPath);
             continue;
           }
           if (entry.isSymbolicLink()) {
@@ -396,7 +396,7 @@ async function buildWorkspaceSnapshot(
             visitedRealDirs.add(absPath);
             addDirectory(absPath, relPath);
           } else if (info.isFile()) {
-            addFile(entry.name, absPath, relPath);
+            addFile(entry.name, relPath, absPath);
           }
         }
 
@@ -501,7 +501,8 @@ export class WorkspaceFileIndex {
       selected.map(async (hit) => {
         let size = hit.entry.size;
         if (size === undefined) {
-          size = await stat(hit.entry.absPath)
+          const path = hit.entry.symlinkTarget ?? join(hit.entry.absDir, hit.entry.name);
+          size = await stat(path)
             .then((info) => info.size)
             .catch(() => 0);
           hit.entry.size = size;
@@ -512,7 +513,7 @@ export class WorkspaceFileIndex {
           name: hit.entry.name,
           dir: prefixed ? hit.label.slice(0, -(hit.entry.name.length + 1)) : hit.entry.relDir,
           label: hit.label,
-          mimeType: hit.entry.mimeType,
+          mimeType: mimeForFilename(hit.entry.name),
           size,
         };
       }),

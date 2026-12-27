@@ -7,12 +7,13 @@ import fs, {
   rm,
   stat,
   symlink,
+  unlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
 import { IncomingMessage, request } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
-import { join } from "node:path";
+import paths, { join } from "node:path";
 import { Readable } from "node:stream";
 import { mock, test } from "node:test";
 import { deflateSync } from "node:zlib";
@@ -128,6 +129,66 @@ test("tree snapshots mark paths omitted by the depth limit", async () => {
     const { workspaces } = await new WorkspaceFileIndex().listTree([workspace]);
     assert.equal(workspaces[0]?.truncated, true);
     assert.deepEqual(workspaces[0]?.paths, []);
+  });
+});
+
+test("the workspace index builds absolute file paths only for selected search hits", async () => {
+  await withTempDir(async (workspace) => {
+    await writeFile(join(workspace, "one.txt"), "one");
+    await writeFile(join(workspace, "two.txt"), "two");
+    const index = new WorkspaceFileIndex();
+    const original = paths.join;
+    const joined: string[] = [];
+    const patch = mock.method(paths, "join", (...parts: string[]) => {
+      if (parts[0] === workspace && parts[1]?.endsWith(".txt")) joined.push(parts[1]);
+      return original(...parts);
+    });
+    syncBuiltinESMExports();
+    try {
+      await index.listTree([workspace]);
+      assert.deepEqual(joined, []);
+      const [hit] = await index.search([workspace], "two", 1);
+      assert.equal(hit?.size, 3);
+      await index.search([workspace], "two", 1);
+      assert.deepEqual(joined, ["two.txt"]);
+    } finally {
+      patch.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+});
+
+test("indexed symlinks keep their resolved targets and displayed file types", async (t) => {
+  await withTempDir(async (workspace) => {
+    const links = join(workspace, "links");
+    const source = join(workspace, "source");
+    await mkdir(links);
+    await mkdir(source);
+    const file = join(source, "note.txt");
+    await writeFile(file, "hello");
+    const alias = join(links, "alias.ts");
+    const folder = join(links, "folder");
+    try {
+      await symlink(file, alias);
+    } catch (error) {
+      if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") {
+        return t.skip("Creating file symlinks requires permission");
+      }
+      throw error;
+    }
+    await symlink(source, folder, process.platform === "win32" ? "junction" : "dir");
+    const index = new WorkspaceFileIndex();
+    await index.listTree([workspace]);
+    await unlink(alias);
+    await unlink(folder);
+    const hits = await index.search([workspace], "links/");
+    assert.deepEqual(
+      hits.map(({ path, size, mimeType }) => [path, size, mimeType]),
+      [
+        ["links/alias.ts", 5, "text/typescript"],
+        ["links/folder/note.txt", 5, "text/plain"],
+      ],
+    );
   });
 });
 

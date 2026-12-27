@@ -401,10 +401,12 @@ export class ProjectStateTracker {
     )
       return;
 
-    this.#state = boundProjectView(
+    const seq = this.#state.seq + 1;
+    const previous = this.#state.revisions;
+    const next = boundProjectView(
       {
         ...this.#state,
-        seq: this.#state.seq + 1,
+        seq,
         router: nextRouter,
         counts: nextCounts,
         tickets,
@@ -412,6 +414,17 @@ export class ProjectStateTracker {
       },
       this.#window,
     );
+    // A slow subscriber can skip snapshots, including changes invisible in the summary.
+    const revisions = {
+      routerTasks: routerTasksChanged ? seq : (previous?.routerTasks ?? 0),
+      tickets: Object.fromEntries(
+        next.tickets.map(({ id }) => [
+          id,
+          touchedTickets.has(id) ? seq : (previous?.tickets[id] ?? 0),
+        ]),
+      ),
+    };
+    this.#state = { ...next, revisions };
     for (const listener of [...this.#listeners]) this.#notifyOne(listener, this.#state);
   }
 }

@@ -1,6 +1,5 @@
 import {
   type ProjectId,
-  type ProjectState,
   type QuestionId,
   summarizeTicket,
   type TicketId,
@@ -30,6 +29,7 @@ import {
   createTicketWatch,
   historyCursorOf,
   type ProjectFeedModel,
+  type ProjectView,
   selectProjectState,
 } from "./project-events-core.ts";
 
@@ -41,7 +41,7 @@ export type ProjectHistoryLoader = {
 };
 
 type ProjectFeed = {
-  readonly state: ProjectState | undefined;
+  readonly state: ProjectView | undefined;
   readonly error: Problem | undefined;
   readonly removed: boolean;
   readonly ticketsHistory: ProjectHistoryLoader;
@@ -56,10 +56,10 @@ type ProjectFeed = {
 const IDLE: Pick<ProjectHistoryLoader, "loading" | "error"> = { loading: false };
 const NO_QUESTIONS: ReadonlySet<QuestionId> = new Set();
 
-const ProjectStateContext = createContext<ProjectState | undefined>(undefined);
+const ProjectStateContext = createContext<ProjectView | undefined>(undefined);
 export const ProjectStateProvider = ProjectStateContext.Provider;
 
-export function useProjectState(): ProjectState | undefined {
+export function useProjectState(): ProjectView | undefined {
   return useContext(ProjectStateContext);
 }
 
@@ -123,6 +123,7 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
     };
 
     const stop = keepStreaming(async ({ signal, alive }) => {
+      let firstFrame = true;
       try {
         for await (const frame of api.streamProjectEvents(projectId, { signal })) {
           if (signal.aborted) return "done";
@@ -131,7 +132,8 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
           if (frame.type === "snapshot") {
             if (frame.state.projectId !== projectId)
               throw new Error("Project snapshot identity mismatch");
-            update((current) => applyProjectSnapshot(current, frame.state));
+            update((current) => applyProjectSnapshot(current, frame.state, firstFrame));
+            firstFrame = false;
           }
         }
         return "dropped";

@@ -16,6 +16,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Scrollbars appear only in the area you scroll or when you interact with a thumb.
 - The side turn index fades toward edges with more turns and keeps the current tick clear as you scroll. Resize handles now sit between the rounded panes instead of running to the screen edges.
 - Opening a project makes fewer requests. Long conversations do less work during tool calls, streaming and keyboard navigation.
+- Large file trees refresh faster and use less memory. Unrelated activity no longer reloads the Ticket you’re reading or the Router’s task list.
 
 ### Fixed
 - History previews show your words separately from quoted passages and marks instead of displaying annotation data.

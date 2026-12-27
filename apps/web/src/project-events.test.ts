@@ -27,6 +27,7 @@ import {
   createTicketWatch,
   eventTime,
   historyCursorOf,
+  projectQueryRevision,
   RECENT_TASK_MS,
   relativeTime,
   routerTaskIndicator,
@@ -82,7 +83,7 @@ test("live snapshots replace state directly, including reconnect snapshots", () 
   const first = { ...base, seq: 1 };
   model = applyProjectSnapshot(model, first);
   assert.equal(model.live, first);
-  assert.deepEqual(selectProjectState(model), first);
+  assert.deepEqual(selectProjectState(model), { ...first, reconnects: 0 });
   assert.equal(selectProjectState(model)?.tickets[0], baseTicket);
 
   const updated: ProjectState = {
@@ -98,8 +99,39 @@ test("live snapshots replace state directly, including reconnect snapshots", () 
   const reconnected: ProjectState = { ...base, seq: 50, tickets: [] };
   model = applyProjectSnapshot(model, reconnected);
   assert.equal(model.live, reconnected);
-  assert.deepEqual(selectProjectState(model), reconnected);
+  assert.deepEqual(selectProjectState(model), { ...reconnected, reconnects: 0 });
   assert.deepEqual(selectProjectState(model)?.tickets, []);
+});
+
+test("coalesced snapshots refresh only the affected Ticket or task list even when summaries look identical", () => {
+  const state = (seq: number, other: number, routerTasks: number) => ({
+    ...base,
+    seq,
+    reconnects: 0,
+    tickets: [baseTicket, { ...baseTicket, id: OTHER_TICKET }],
+    revisions: { tickets: { [TICKET]: 1, [OTHER_TICKET]: other }, routerTasks },
+  });
+  const initial = state(4, 2, 0);
+  const worker = state(9, 6, 0);
+  const task = state(15, 6, 12);
+  const key = projectQueryRevision;
+  assert.equal(key(undefined, "router", 0), key(initial, "router", 0));
+  assert.equal(key(initial, TICKET, 0), key(worker, TICKET, 0));
+  assert.notEqual(key(initial, OTHER_TICKET, 0), key(worker, OTHER_TICKET, 0));
+  assert.equal(key(initial, "router", 0), key(worker, "router", 0));
+  assert.equal(key(worker, OTHER_TICKET, 0), key(task, OTHER_TICKET, 0));
+  assert.notEqual(key(worker, "router", 0), key(task, "router", 0));
+  assert.notEqual(key(task, "router", 0), key(task, "router", 1));
+});
+
+test("a reconnect refreshes Router tasks and live and historical Worker details, not just live summaries", () => {
+  const first = applyProjectSnapshot(createProjectFeedModel(), base, true);
+  const history = applyFetchedTicket(first, { ...baseTicket, id: OTHER_TICKET, closedAt: 4 });
+  const before = selectProjectState(history);
+  const next = selectProjectState(applyProjectSnapshot(history, { ...base, seq: 5 }, true));
+  for (const scope of [TICKET, OTHER_TICKET, "router"] as const) {
+    assert.notEqual(projectQueryRevision(before, scope, 0), projectQueryRevision(next, scope, 0));
+  }
 });
 
 test("ticket usage refreshes when running tickets settle or vanish, not on unrelated changes", () => {
