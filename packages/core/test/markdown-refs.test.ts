@@ -4,7 +4,7 @@ import { fileLinks, IMAGE_TYPES, imageProblem } from "@eevee/genui";
 import { knownFileType, parseEeveeRef, resolveWorkspaceIndex } from "@eevee/protocol";
 import {
   extractBlockFileRefs,
-  extractBlockImageRefs,
+  extractImageRefs,
   extractMarkdownRefs,
 } from "../src/markdown-refs.ts";
 
@@ -130,9 +130,13 @@ test("every link an Image accepts names one file, and is one that gets bound", (
   for (const type of IMAGE_TYPES) assert.match(knownFileType(`a.${type}`) ?? "", /^image\//);
 });
 
-test("a stopped reply keeps the complete image links of the blocks that show images", () => {
+test("a stopped reply keeps the complete links of its images and of the blocks that show images", () => {
   const cut = [
-    "![outside](eevee:file/outside.png)",
+    "![Page](eevee:file/page.png)",
+    "",
+    "See ![Inline](eevee:file/inline.png), [notes](eevee:file/notes.md) and `![Code](eevee:file/code.png)`.",
+    "[![Linked](eevee:file/linked.png)](https://example.com) ![Web](https://example.com/a.png)",
+    "",
     "```genui",
     '<Link href="eevee:file/other.png">Other</Link>',
     "```",
@@ -142,12 +146,15 @@ test("a stopped reply keeps the complete image links of the blocks that show ima
     '<Image src={A} alt="A" />',
     '<Image src="eevee:file/b.png',
   ].join("\n");
-  assert.deepEqual(extractBlockImageRefs(cut), [{ kind: "file", path: "a.png" }]);
+  const paths = (source: string) =>
+    extractImageRefs(source).map((ref) => (ref.kind === "file" ? ref.path : ref.kind));
+  assert.deepEqual(paths(cut), ["a.png", "page.png", "inline.png", "linked.png"]);
+  assert.deepEqual(paths("![Page](eevee:file/page.png) and ![Cut](eevee:file/cut.p"), ["page.png"]);
 });
 
 test("only real Image elements keep the links of a stopped block", () => {
   const paths = (code: string, close = "\n```") =>
-    extractBlockImageRefs(`\`\`\`genui\n${code}${close}`).map((ref) =>
+    extractImageRefs(`\`\`\`genui\n${code}${close}`).map((ref) =>
       ref.kind === "file" ? ref.path : ref.kind,
     );
   const link = '<Link href="eevee:file/linked.png">link</Link>';

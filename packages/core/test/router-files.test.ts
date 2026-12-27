@@ -160,20 +160,20 @@ test("Unbound entries never re-resolve printed links against the current workspa
   assert.equal(await fileTarget(id + 1, { path: "paper.md", workspace: "1" }), undefined);
 });
 
-test("Images in the blocks of a stopped reply stay bound to the files they showed", async (t) => {
+test("Images in a stopped reply stay bound to the files they showed", async (t) => {
   const fixture = await setup();
   t.after(() => fixture.close());
   const [main, docs] = fixture.config.current().workspaces;
   assert.ok(main && docs);
   const text = [
-    "[paper](eevee:file/paper.md) ![plain](eevee:file/docs/fig.png)",
+    "[paper](eevee:file/paper.md) [![wrapped](eevee:file/docs/fig.png)](https://example.com)",
     "```genui",
     '<Image src="eevee:file/fig.png?workspace=1" alt="Figure" />',
     '<Image src="eevee:file/gone.png" alt="Gone" />',
     '<Image src="eevee:file/fig.png',
   ].join("\n");
   const { harness, root } = fixture.project;
-  const stop = (stopReason: "aborted" | "error") =>
+  const stop = (stopReason: "aborted" | "error" | "stop") =>
     harness.commit(
       (tx) =>
         tx.appendEntry(AssistantEntry, root.id, {
@@ -183,12 +183,15 @@ test("Images in the blocks of a stopped reply stay bound to the files they showe
     );
   const stopped = await stop("aborted");
   const broken = await stop("error");
+  const finished = await stop("stop");
   const image = { path: "fig.png", workspace: "1" };
   const pinned = { workspace: docs, path: "fig.png" };
   const target = (id: number, ref: { path: string; workspace?: string }) =>
     fixture.project.router.fileTarget(id, ref);
   assert.deepEqual(await target(stopped.id, image), pinned);
-  for (const ref of [{ path: "paper.md" }, { path: "docs/fig.png" }, { path: "fig.png" }])
+  for (const entry of [stopped, finished])
+    assert.deepEqual(await target(entry.id, { path: "docs/fig.png" }), pinned);
+  for (const ref of [{ path: "paper.md" }, { path: "fig.png" }])
     assert.equal(await target(stopped.id, ref), undefined);
   assert.equal(await target(broken.id, image), undefined);
 

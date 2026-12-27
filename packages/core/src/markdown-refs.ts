@@ -30,11 +30,15 @@ export const extractBlockFileRefs = (source: string): EeveeRef[] =>
     fileLinks(code).flatMap((href) => parseEeveeRef(href) ?? []),
   );
 
-/** Images that the blocks of a stopped reply may still show. */
-export const extractBlockImageRefs = (source: string): EeveeRef[] =>
-  replyFences(source).flatMap((fence) =>
-    blockImages(fence).flatMap((href) => parseEeveeRef(href) ?? []),
-  );
+/** Images a reply shows or may come to show, even when it was stopped. */
+export function extractImageRefs(source: string): EeveeRef[] {
+  const links = replyFences(source).flatMap(blockImages);
+  if (source.includes("!["))
+    markdown.walkTokens(markdown.lexer(source), (token) => {
+      if (token.type === "image") links.push(token.href);
+    });
+  return links.flatMap((href) => parseEeveeRef(href) ?? []);
+}
 
 function skipLabelRefs(link: { tokens?: Token[] }): void {
   link.tokens = [];

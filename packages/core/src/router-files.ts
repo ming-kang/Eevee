@@ -1,11 +1,7 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { defineDocFamily, type EntryRecord, type Harness } from "@earendil-works/pi-durable";
 import { extractContentText, resolveWorkspaceIndex } from "@eevee/protocol";
-import {
-  extractBlockFileRefs,
-  extractBlockImageRefs,
-  extractMarkdownRefs,
-} from "./markdown-refs.ts";
+import { extractBlockFileRefs, extractImageRefs, extractMarkdownRefs } from "./markdown-refs.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { pinWorkspacePath, type WorkspaceFileRef, type WorkspacePath } from "./workspace-paths.ts";
 
@@ -27,10 +23,9 @@ function fileRefs(entry: EntryRecord): Map<string, WorkspaceFileRef> {
   for (const message of entry.model ?? []) {
     if (message.role !== "assistant" || message.stopReason === "error") continue;
     const text = extractContentText(message.content);
-    const found =
-      message.stopReason === "aborted"
-        ? extractBlockImageRefs(text)
-        : [...extractMarkdownRefs(text), ...extractBlockFileRefs(text)];
+    const found = extractImageRefs(text);
+    if (message.stopReason !== "aborted")
+      found.push(...extractMarkdownRefs(text), ...extractBlockFileRefs(text));
     for (const ref of found) {
       if (ref.kind === "file") refs.set(keyOf(ref), ref);
     }
