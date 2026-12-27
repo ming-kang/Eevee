@@ -23,6 +23,7 @@ import {
   createInFlightMap,
   createProjectFeedModel,
   eventTime,
+  createTicketWatch,
   historyCursorOf,
   RECENT_TASK_MS,
   recentTasks,
@@ -365,6 +366,95 @@ test("window-out tickets fetched by ensureTicket merge once, dedupe concurrent l
 });
 
 test("a link to a folder opens the folder, and a heading survives resolving the file", async () => {
+test("a Ticket that can't be fetched is asked for less and less often, and only while it is shown", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const id = TicketId.from(9);
+  let asked = 0;
+  let final = false;
+  const watching = createTicketWatch(async () => {
+    asked += 1;
+    return final;
+  });
+  const settle = async () => {
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+  };
+  const wait = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await settle();
+  };
+  const heard: string[] = [];
+  let end = watching.watch(id, () => heard.push("first"));
+  const other = watching.watch(id, () => heard.push("second"));
+  await settle();
+  assert.equal(asked, 1);
+
+  const gaps: number[] = [];
+  for (let gap = 0; gaps.length < 8; ) {
+    const count: number = asked;
+    await wait(500);
+    gap += 500;
+    end();
+    end = watching.watch(id, () => heard.push("first"));
+    await settle();
+    if (asked === count) continue;
+    gaps.push(gap);
+    gap = 0;
+  }
+  assert.deepEqual(gaps, [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000, 30_000]);
+  assert.equal(heard.length, 0);
+
+  end();
+  other();
+  let before = asked;
+  await wait(120_000);
+  assert.equal(asked, before, "nothing shows it");
+  end = watching.watch(id, () => heard.push("first"));
+  await settle();
+  assert.equal(asked, before + 1, "shown again after its wait");
+
+  before = asked;
+  watching.retry();
+  await settle();
+  assert.equal(asked, before + 1, "the connection is back");
+  await wait(1000);
+  assert.equal(asked, before + 2, "the waits start over");
+
+  final = true;
+  await wait(2000);
+  assert.deepEqual(heard, ["first"]);
+  before = asked;
+  await wait(120_000);
+  assert.equal(asked, before, "the answer is final");
+});
+
+test("a missing Ticket is known at once, and leaving the project ends every retry", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const [gone, failing, slow] = [9, 10, 11].map((n) => TicketId.from(n)) as [
+    TicketId,
+    TicketId,
+    TicketId,
+  ];
+  const asked: TicketId[] = [];
+  const late = Promise.withResolvers<boolean>();
+  const watching = createTicketWatch((id) => {
+    asked.push(id);
+    return id === slow ? late.promise : Promise.resolve(id === gone);
+  });
+  const heard: TicketId[] = [];
+  for (const id of [gone, failing, slow]) watching.watch(id, () => heard.push(id));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(heard, [gone]);
+
+  watching.stop();
+  late.resolve(true);
+  await late.promise;
+  watching.watch(failing, () => heard.push(failing));
+  watching.retry();
+  t.mock.timers.tick(120_000);
+  assert.deepEqual([heard, asked], [[gone], [gone, failing, slow]]);
+});
+
   const context = {
     tickets: [],
     resolveWorker: async () => assert.fail(),

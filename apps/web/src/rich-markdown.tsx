@@ -42,7 +42,7 @@ export type RichMarkdownEnv = {
   readonly resolveFile: (ref: ResolveProjectFileQuery) => Promise<ResolveProjectFileResponse>;
   /** Unknown until the settings have loaded. */
   readonly genui: boolean | undefined;
-  readonly ensureTicket: (id: TicketId) => Promise<unknown>;
+  readonly watchTicket: (id: TicketId, changed: () => void) => () => void;
   readonly isTicketGone: (id: TicketId) => boolean;
   readonly fillDraft: (text: string, previous?: string) => Fill | Refusal;
 };

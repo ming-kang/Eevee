@@ -65,7 +65,7 @@ export function readsChanged(reads: TicketReads, source: TicketSource): boolean 
 export const unresolvedTickets = (ids: Iterable<string>, source: TicketSource): TicketId[] =>
   [...ids].filter((id): id is TicketId => ticketView(source, id).state === "loading");
 
-/** What to say about the Tickets a block shows. A card says itself when its Ticket is missing. */
+/** What to say about the Tickets a block shows. */
 export function liveTickets({
   reads,
   cards,
@@ -85,6 +85,6 @@ export function liveTickets({
     live: ready.length > 0,
     changed: ready.some((view) => (updates.get(view) ?? 0) > since),
     loading: readAs("loading"),
-    missing: readAs("missing").filter((id) => !cards.includes(id)),
+    missing: readAs("missing"),
   };
 }

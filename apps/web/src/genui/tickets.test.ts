@@ -140,7 +140,11 @@ test("what is said about a block's Tickets follows what it read, from loading to
   const deleted = applyMissingTicket(empty, id);
   const missing = read(deleted, closed);
   assert.deepEqual(said(missing, deleted), { ...quiet, missing: [id] });
-  assert.deepEqual(said(missing, deleted, [id]), quiet, "its card says so");
+  assert.deepEqual(
+    said(missing, deleted, [id]),
+    { ...quiet, missing: [id] },
+    "its card may be in a part that isn't open",
+  );
   assert.deepEqual(said(new Map(), later, [id]), { ...quiet, live: true, changed: true });
   assert.deepEqual(said(new Map(), deleted, [id]), quiet);
 });

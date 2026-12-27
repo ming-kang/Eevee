@@ -167,6 +167,67 @@ export function selectProjectState(model: ProjectFeedModel): ProjectState | unde
   };
 }
 
+const FIRST_RETRY_MS = 1000;
+const LONGEST_RETRY_MS = 30_000;
+
+type Watch = {
+  readonly listeners: Set<() => void>;
+  failures: number;
+  due: boolean;
+  timer?: ReturnType<typeof setTimeout> | undefined;
+};
+
+/** Looks Tickets up for as long as something shows them. `load` tells whether the answer is final. */
+export function createTicketWatch(load: (id: TicketId) => Promise<boolean>) {
+  const watches = new Map<TicketId, Watch>();
+  let stopped = false;
+
+  async function attempt(id: TicketId, watch: Watch) {
+    watch.due = false;
+    const final = await load(id);
+    if (stopped) return;
+    if (final) {
+      watches.delete(id);
+      for (const listener of watch.listeners) listener();
+      return;
+    }
+    const delay = Math.min(LONGEST_RETRY_MS, FIRST_RETRY_MS * 2 ** watch.failures);
+    watch.failures += 1;
+    watch.timer = setTimeout(() => ready(id, watch), delay);
+  }
+  function ready(id: TicketId, watch: Watch) {
+    clearTimeout(watch.timer);
+    watch.timer = undefined;
+    watch.due = true;
+    if (watch.listeners.size) void attempt(id, watch);
+  }
+
+  return {
+    /** Calls the listener once the Ticket is found or known to be missing. */
+    watch(id: TicketId, listener: () => void): () => void {
+      if (stopped) return () => {};
+      const watch: Watch = watches.get(id) ?? { listeners: new Set(), failures: 0, due: true };
+      watches.set(id, watch);
+      const entry = () => listener();
+      watch.listeners.add(entry);
+      if (watch.due) void attempt(id, watch);
+      return () => void watch.listeners.delete(entry);
+    },
+    /** The connection is back, so what failed is worth another try now. */
+    retry() {
+      for (const [id, watch] of watches) {
+        watch.failures = 0;
+        if (watch.timer !== undefined) ready(id, watch);
+      }
+    },
+    stop() {
+      stopped = true;
+      for (const { timer } of watches.values()) clearTimeout(timer);
+      watches.clear();
+    },
+  };
+}
+
 export function createInFlightMap() {
   const pending = new Map<string, Promise<unknown>>();
   return {

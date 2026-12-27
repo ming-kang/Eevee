@@ -185,6 +185,7 @@ export function Workbench({
     ensureTicket,
     ensureQuestion,
     unavailableQuestions,
+    watchTicket,
     isTicketGone,
   } = feed;
   const {
@@ -575,7 +576,7 @@ export function Workbench({
       openFileRef,
       resolveFile,
       genui,
-      ensureTicket,
+      watchTicket,
       isTicketGone,
       fillDraft,
     }),
@@ -590,7 +591,7 @@ export function Workbench({
       openFileRef,
       resolveFile,
       genui,
-      ensureTicket,
+      watchTicket,
       isTicketGone,
       fillDraft,
     ],

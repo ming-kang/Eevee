@@ -135,11 +135,14 @@ function useEvaluation({
 
   const { reads } = evaluation;
   if (source !== latest && readsChanged(reads, latest)) setSource(latest);
-  const { ensureTicket } = env;
+  const { watchTicket } = env;
   useEffect(() => {
     last.current = reads;
-    for (const id of unresolvedTickets(reads.keys(), latest)) void ensureTicket(id).then(refetched);
-  }, [reads, latest, ensureTicket, refetched]);
+    const watches = unresolvedTickets(reads.keys(), latest).map((id) => watchTicket(id, refetched));
+    return () => {
+      for (const end of watches) end();
+    };
+  }, [reads, latest, watchTicket, refetched]);
   return evaluation;
 }
 

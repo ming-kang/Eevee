@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 import { api, keepStreaming } from "./api.ts";
+import { isOffline, watchConnection } from "./connection.ts";
 import { type Problem, toProblem } from "./error-messages.ts";
 import {
   applyFetchedQuestion,
@@ -26,6 +27,7 @@ import {
   applyProjectSnapshot,
   createInFlightMap,
   createProjectFeedModel,
+  createTicketWatch,
   historyCursorOf,
   type ProjectFeedModel,
   selectProjectState,
@@ -44,6 +46,8 @@ type ProjectFeed = {
   readonly removed: boolean;
   readonly ticketsHistory: ProjectHistoryLoader;
   readonly ensureTicket: (ticketId: TicketId) => Promise<TicketSummary | undefined>;
+  /** Keeps looking for a Ticket until it is found or known to be missing, or the watch is ended. */
+  readonly watchTicket: (ticketId: TicketId, changed: () => void) => () => void;
   readonly ensureQuestion: (questionId: QuestionId) => Promise<void>;
   readonly unavailableQuestions: ReadonlySet<QuestionId>;
   readonly isTicketGone: (ticketId: TicketId) => boolean;
@@ -63,6 +67,7 @@ type Session = {
   readonly projectId: ProjectId;
   readonly controller: AbortController;
   readonly reads: ReturnType<typeof createInFlightMap>;
+  watch?: ReturnType<typeof createTicketWatch>;
   loadingHistory: boolean;
 };
 
@@ -198,6 +203,28 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
     [projectId, sessionFor, update],
   );
 
+  const watchTicket = useCallback(
+    (id: TicketId, changed: () => void) => {
+      const session = sessionFor(projectId);
+      if (!session.watch) {
+        const watch = createTicketWatch(
+          async (wanted) =>
+            !!(await ensureTicket(wanted)) || modelRef.current.missingTicketIds.has(wanted),
+        );
+        const unsubscribe = watchConnection(() => {
+          if (!isOffline()) watch.retry();
+        });
+        session.controller.signal.addEventListener("abort", () => {
+          unsubscribe();
+          watch.stop();
+        });
+        session.watch = watch;
+      }
+      return session.watch.watch(id, changed);
+    },
+    [projectId, sessionFor, ensureTicket],
+  );
+
   const ensureQuestion = useCallback(
     async (id: QuestionId) => {
       const session = sessionFor(projectId);
@@ -233,6 +260,7 @@ export function useProjectFeed(projectId: ProjectId, onRemoved: () => void): Pro
     removed,
     ticketsHistory,
     ensureTicket,
+    watchTicket,
     ensureQuestion,
     unavailableQuestions,
     isTicketGone,

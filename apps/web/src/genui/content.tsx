@@ -155,10 +155,8 @@ export function Ticket({ href }: GenuiProps<"Ticket">) {
       : undefined;
   const ticket = id && env?.tickets.get(id);
   const wanted = ticket ? undefined : id;
-  const ensureTicket = env?.ensureTicket;
-  useEffect(() => {
-    if (wanted) void ensureTicket?.(wanted).then(refresh);
-  }, [wanted, ensureTicket]);
+  const watchTicket = env?.watchTicket;
+  useEffect(() => (wanted ? watchTicket?.(wanted, refresh) : undefined), [wanted, watchTicket]);
 
   if (!env || ref?.kind !== "ticket" || (id && !ticket && env.isTicketGone(id)))
     return (
