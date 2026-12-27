@@ -405,6 +405,12 @@ test("a stopped reply names the images a block writes, unless Image is a compone
     `function Shot() { const Image = "${SHOT}"; return ${use} }\n<Shot />`,
     `{(() => { for (const Image of ["${SHOT}"]) return ${use} })()}`,
     `function Image() { return null }\n{["${SHOT}"].map((Image) => ${use})}`,
+    `function Shot() { const photo = <Image src="${SHOT}" alt="A" />; const Image = () => null; return photo }\n<Shot />`,
+    `function Shot() { let Image = () => null; Image = "${SHOT}"; return ${use} }\n<Shot />`,
+    `function Shot() { let Image = () => null; const set = () => { Image = "${SHOT}" }; set(); return ${use} }\n<Shot />`,
+    `function Shot() { let Image = () => null; const draw = () => ${use}; Image = "${SHOT}"; return draw() }\n<Shot />`,
+    `function Shot() { let Image = () => null; if (1) { Image &&= "${SHOT}" } return ${use} }\n<Shot />`,
+    `function Shot() { let Image = () => null; for (const x of ["${SHOT}"]) Image = x; return ${use} }\n<Shot />`,
   ]) {
     assert.deepEqual(images(source), [SHOT], source);
     if (!source.startsWith("function Image"))
@@ -415,9 +421,17 @@ test("a stopped reply names the images a block writes, unless Image is a compone
     `const Image = ({ src }) => <Text>{src}</Text>\n<Image src="${SHOT}" />`,
     `function View() { const Image = () => <Text>A</Text>; return <Image src="${SHOT}" /> }\n<View />`,
     `function View() { function Image() { return <Text>A</Text> } return <Image src="${SHOT}" /> }\n<View />`,
+    `function View() { let Image = () => <Text>A</Text>; return <Image src="${SHOT}" /> }\n<View />`,
+    `function View() { let Image = () => <Text>A</Text>; { let Image = () => <Text>B</Text>; Image = "${SHOT}" } return <Image src="${SHOT}" /> }\n<View />`,
     `// <Image src="${SHOT}" alt="A" />\n<Text>A</Text>`,
     `const text = '<Image src="${SHOT}" alt="A" />'\n<Text>{text}</Text>`,
   ])
     assert.deepEqual(images(source), [], source);
+  assert.deepEqual(
+    images(
+      `function Shot() { function Image() { return null } Image = "${SHOT}"; return ${use} }\n<Shot />`,
+    ),
+    [SHOT],
+  );
   assert.deepEqual(images(`<Text>A</Text>\n<Image src="${SHOT}" al`, false), []);
 });

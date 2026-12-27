@@ -141,21 +141,25 @@ function copiesField(value: AstNode, name: string): boolean {
   return name === (value.computed ? value.property.value : value.property.name);
 }
 
+type Local = { functionFrom?: number };
+
 class Scope {
-  /** With whether each is sure to be a function. */
-  readonly names = new Map<string, boolean>();
+  readonly names = new Map<string, Local>();
   readonly parent: Scope | undefined;
   constructor(parent?: Scope) {
     this.parent = parent;
   }
-  find(name: string): boolean | undefined {
+  find(name: string): Local | undefined {
     return this.names.get(name) ?? this.parent?.find(name);
   }
   has(name: string): boolean {
     return this.find(name) !== undefined;
   }
-  declare(pattern: AstNode, fn = false): void {
-    for (const { name } of patternNames(pattern)) this.names.set(name, fn);
+  declare(pattern: AstNode, fn = false, from = 0): void {
+    for (const { name } of patternNames(pattern))
+      this.names.set(name, {
+        functionFrom: fn && pattern.type === "Identifier" ? from : undefined,
+      });
   }
 }
 
@@ -170,6 +174,8 @@ class Checker {
     fields: [],
     errors: [],
   };
+  /** Judged at the end, as an assignment may come after them. */
+  readonly tags: { name: string; local: Local; offset: number }[] = [];
   depth = 0;
 
   constructor(source: string) {
@@ -320,7 +326,8 @@ class Checker {
     for (const statement of body) {
       if (statement.type === "FunctionDeclaration") scope.declare(statement.id, true);
       if (statement.type === "VariableDeclaration") {
-        for (const { id, init } of statement.declarations) scope.declare(id, isFunction(init));
+        for (const { id, init } of statement.declarations)
+          scope.declare(id, isFunction(init), init?.end);
       }
     }
     for (const statement of body) this.statement(statement, scope);
@@ -376,7 +383,11 @@ class Checker {
   }
 
   reference(node: AstNode, scope: Scope, use: Reference["use"] = "read"): void {
-    if (!scope.has(node.name)) this.item.free.push({ name: node.name, offset: node.start, use });
+    const { name, start: offset } = node;
+    const local = scope.find(name);
+    if (!local) this.item.free.push({ name, offset, use });
+    else if (use === "write") local.functionFrom = undefined;
+    else if (use === "tag") this.tags.push({ name, local, offset });
   }
 
   expression(node: AstNode, scope: Scope): void {
@@ -526,10 +537,7 @@ class Checker {
     const opening = node.openingElement;
     if (opening) {
       const name = jsxName(opening.name);
-      if (opening.name.type === "JSXIdentifier") {
-        if (scope.find(name) === false) this.item.tags.push(name);
-        this.reference(opening.name, scope, "tag");
-      }
+      if (opening.name.type === "JSXIdentifier") this.reference(opening.name, scope, "tag");
       if (name.includes(":"))
         this.fail(opening, `Write <${name.replaceAll(":", ".")}> instead of <${name}>.`);
       for (const attribute of opening.attributes) {
@@ -567,6 +575,9 @@ export function checkItem(source: string, node: AstNode): CheckedItem {
   const checker = new Checker(source);
   try {
     checker.top(node);
+    for (const { name, local, offset } of checker.tags)
+      if (local.functionFrom === undefined || offset < local.functionFrom)
+        checker.item.tags.push(name);
   } catch (error) {
     if (!(error instanceof GenuiError)) throw error;
     checker.item.errors.push(error);
