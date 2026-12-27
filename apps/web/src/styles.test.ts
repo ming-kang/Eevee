@@ -56,6 +56,22 @@ test("work records scale with the reader instead of staying at a fixed UI size",
   }
 });
 
+test("every scroll container gets quiet scrollbars instead of native or always-on thumbs", () => {
+  const workbench = readFileSync(new URL("styles/workbench.css", here), "utf8");
+  assert.match(workbench, /\*\s*\{\s*scrollbar-width: thin/);
+  assert.match(workbench, /::-webkit-scrollbar-button\s*\{[^}]*display:\s*none/);
+  assert.match(workbench, /\*:hover::-webkit-scrollbar-thumb\s*\{[^}]*var\(--ev-scrollbar\)/);
+  for (const name of ["transcript.css", "history-tree.css", "task-reader.css"]) {
+    const css = readFileSync(new URL(`styles/${name}`, here), "utf8");
+    assert.doesNotMatch(css, /::-webkit-scrollbar/, name);
+  }
+  const history = readFileSync(new URL("styles/history-tree.css", here), "utf8");
+  assert.doesNotMatch(
+    /\.history-modes\s*\{[^}]*overflow-x-auto/.exec(history)?.[0] ?? "",
+    /overflow/,
+  );
+});
+
 test("document tabs show the close affordance without hover or selection", () => {
   const css = readFileSync(new URL("style.css", here), "utf8");
   const close = /\.document-tab-close\s*\{([^}]+)\}/.exec(css)?.[1];

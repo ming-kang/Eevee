@@ -22,6 +22,7 @@ import {
   Map as MapIcon,
   MessageSquareText,
   Square,
+  Undo2,
 } from "lucide-react";
 import {
   type ComponentProps,
@@ -62,6 +63,7 @@ import { ROUTER_OWNER, RouterTasksButton } from "./router-tasks.tsx";
 import { shortcutHint } from "./shortcuts.ts";
 import { showToast } from "./toast.ts";
 import { useStableLivePhase } from "./transcript-awareness.tsx";
+import type { ReturnToReading } from "./transcript-viewport.ts";
 import { ErrorLine } from "./ui.tsx";
 import { getDraftStore, useDraft } from "./use-draft.ts";
 
@@ -205,6 +207,10 @@ export const Router = memo(function Router({
   openQuestion,
   quote,
   markMessage,
+  currentTurnRef,
+  openRecord,
+  openTasks,
+  searchHistory,
   openQuoteAnchor,
   hidden,
   header,
@@ -228,6 +234,10 @@ export const Router = memo(function Router({
   openQuestion: (id: QuestionId) => void;
   quote: Quote;
   markMessage: (entryId: number) => void;
+  currentTurnRef: RefObject<string | undefined>;
+  openRecord: (entryId: number, toolCallId?: string) => void;
+  openTasks: (taskId?: BackgroundTaskId) => void;
+  searchHistory: (search: string) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   hidden: boolean;
   header: ReactNode;
@@ -248,6 +258,7 @@ export const Router = memo(function Router({
   );
   const { run, busy, error: actionError } = useAction();
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const [resume, setResume] = useState<ReturnToReading>();
   const latestRef = useRef<() => void>(null);
   const showLatest = useCallback(() => latestRef.current?.(), []);
   const live = liveStateOf(view);
@@ -345,11 +356,6 @@ export const Router = memo(function Router({
       }),
     [run, projectId, t],
   );
-  const [taskFocus, setTaskFocus] = useState<{ taskId: BackgroundTaskId; at: number }>();
-  const openRouterTask = useCallback(
-    (taskId: BackgroundTaskId) => setTaskFocus({ taskId, at: Date.now() }),
-    [],
-  );
   const [visibleQuestions, setVisibleQuestions] = useState<ReadonlySet<QuestionId>>(
     () => new Set(),
   );
@@ -400,18 +406,30 @@ export const Router = memo(function Router({
               {t("Router")}
             </h2>
           )}
-          {presence && (
-            <span className="router-presence" role="status">
-              <span className="ev-dot" aria-hidden="true" />
-              <span className="truncate">{presence}</span>
-            </span>
+          {resume ? (
+            <button
+              type="button"
+              className="router-resume"
+              onClick={resume.restore}
+              title={t("Back to reading")}
+              aria-label={t("Back to reading")}
+            >
+              <Undo2 aria-hidden="true" /> <span>{t("Back to reading")}</span>
+            </button>
+          ) : (
+            presence && (
+              <span className="router-presence" role="status">
+                <span className="ev-dot" aria-hidden="true" />
+                <span className="truncate">{presence}</span>
+              </span>
+            )
           )}
         </div>
         <div className="header-actions">
           <RouterTasksButton
             key={projectId}
             projectId={projectId}
-            focus={taskFocus}
+            openTasks={openTasks}
             hidden={hidden}
           />
           {header}
@@ -428,6 +446,7 @@ export const Router = memo(function Router({
             mode="chat"
             findRef={findRef}
             latestRef={latestRef}
+            onReturn={setResume}
             quote={quote}
             markMessage={enabled ? markMessage : undefined}
             openQuoteAnchor={openQuoteAnchor}
@@ -437,7 +456,10 @@ export const Router = memo(function Router({
             ensureQuestion={ensureQuestion}
             unavailableQuestions={unavailableQuestions}
             messageFocus={messageFocus}
-            onOpenTask={openRouterTask}
+            currentTurnRef={currentTurnRef}
+            openRecord={enabled ? openRecord : undefined}
+            searchHistory={enabled ? searchHistory : undefined}
+            onOpenTask={openTasks}
             taskOwner={ROUTER_OWNER}
             empty={emptySurface}
             readEntries={readEntries}

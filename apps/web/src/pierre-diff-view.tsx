@@ -130,16 +130,14 @@ const EEVEE_DIFFS_UNSAFE_CSS = `
     --diffs-bg-selection-number-override: color-mix(in oklab, var(--ev-accent) 48%, var(--ev-canvas));
     --diffs-scrollbar-gutter-override: 6px;
   }
+  [data-code]::-webkit-scrollbar { width: 6px; height: 6px; }
   [data-code]::-webkit-scrollbar-thumb {
-    background-color: var(--ev-scrollbar);
-    border-radius: 3px;
+    background-color: transparent;
+    border-radius: 999px;
   }
-  [data-code]::-webkit-scrollbar-thumb:hover {
-    background-color: var(--ev-scrollbar-hover);
-  }
-  [data-code]::-webkit-scrollbar-track {
-    background: var(--ev-surface);
-  }
+  :host(:hover) [data-code]::-webkit-scrollbar-thumb { background-color: var(--ev-scrollbar); }
+  [data-code]::-webkit-scrollbar-thumb:hover { background-color: var(--ev-scrollbar-hover); }
+  [data-code]::-webkit-scrollbar-track { background: transparent; }
   [data-no-newline],
   [data-gutter-buffer="metadata"] {
     background: var(--ev-canvas);

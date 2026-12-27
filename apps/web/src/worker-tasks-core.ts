@@ -69,10 +69,37 @@ export function isFailedTask(task: { readonly status: string }): boolean {
   return FAILED_TASK_STATUSES.has(task.status);
 }
 
+function byTaskId(a: BackgroundTaskRecord, b: BackgroundTaskRecord): number {
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+function compareActiveTasks(a: BackgroundTaskRecord, b: BackgroundTaskRecord): number {
+  return b.startedAt - a.startedAt || byTaskId(a, b);
+}
+
+function comparePastTasks(a: BackgroundTaskRecord, b: BackgroundTaskRecord): number {
+  return (
+    (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt) ||
+    b.startedAt - a.startedAt ||
+    byTaskId(a, b)
+  );
+}
+
+export function partitionTasks(tasks: readonly BackgroundTaskRecord[]): {
+  active: BackgroundTaskRecord[];
+  past: BackgroundTaskRecord[];
+} {
+  const active: BackgroundTaskRecord[] = [];
+  const past: BackgroundTaskRecord[] = [];
+  for (const task of tasks) (isActiveTask(task) ? active : past).push(task);
+  active.sort(compareActiveTasks);
+  past.sort(comparePastTasks);
+  return { active, past };
+}
+
 export function orderTasks(tasks: readonly BackgroundTaskRecord[]): BackgroundTaskRecord[] {
-  const rank = (task: BackgroundTaskRecord) =>
-    isFailedTask(task) ? 0 : isActiveTask(task) ? 1 : 2;
-  return [...tasks].sort((a, b) => rank(a) - rank(b) || b.startedAt - a.startedAt);
+  const { active, past } = partitionTasks(tasks);
+  return [...active, ...past];
 }
 
 export function replaceTaskList(

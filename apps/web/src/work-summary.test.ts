@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { TicketId, WorkerId } from "@eevee/protocol";
 import type { ToolStep } from "./transcript.ts";
-import { dispatchedWorkers } from "./work-summary.ts";
+import {
+  defaultWorkedOpen,
+  dispatchedWorkers,
+  failureOutcome,
+  hasToolMatch,
+  isWorkerDelegation,
+  workedGroupOpen,
+  workRecordTarget,
+} from "./work-summary.ts";
 
 const tool = (partial: Partial<ToolStep> & Pick<ToolStep, "key" | "name">): ToolStep => ({
   args: {},
@@ -114,4 +122,159 @@ test("dispatchedWorkers deduplicates repeated worker IDs", () => {
       title: "First",
     },
   ]);
+});
+
+test("workRecordTarget resolves the latest settled tool via entryKey and toolAnchor, never live guesses", () => {
+  const steps = [
+    tool({ key: "call-early", entryKey: "40:0", name: "read" }),
+    tool({ key: "call-later", entryKey: "52:2", name: "bash" }),
+    tool({ key: "call-live", name: "bash" }),
+    { key: "thought:53:0", thinking: "next" },
+  ];
+  assert.deepEqual(workRecordTarget(steps), {
+    entryId: 52,
+    toolCallId: "call-later",
+    anchor: "tool:52:2:call-later",
+  });
+});
+
+test("workRecordTarget returns undefined without a valid persisted entryKey", () => {
+  assert.equal(workRecordTarget([]), undefined);
+  assert.equal(workRecordTarget([{ key: "t1", thinking: "only thoughts" }]), undefined);
+  assert.equal(workRecordTarget([tool({ key: "live", name: "read" })]), undefined);
+  assert.equal(
+    workRecordTarget([
+      tool({ key: "bad", entryKey: "not-an-entry:0", name: "read" }),
+      tool({ key: "zero", entryKey: "0:0", name: "read" }),
+      tool({ key: "nan", entryKey: "abc:2", name: "read" }),
+    ]),
+    undefined,
+  );
+  const orphan = workRecordTarget([tool({ key: "result-call-9", entryKey: "88:1", name: "read" })]);
+  assert.equal(orphan?.entryId, 88);
+  assert.equal(orphan?.toolCallId, "result-call-9");
+});
+
+test("completed work folds despite earlier recovered failures while live or ending failures stay visible", () => {
+  const recovered = {
+    live: false,
+    autoOpen: true,
+    steps: [
+      tool({ key: "a", name: "bash", status: "failed" }),
+      tool({ key: "b", name: "bash", status: "done" }),
+    ],
+  };
+  assert.equal(defaultWorkedOpen(recovered), false);
+  assert.equal(workedGroupOpen(recovered), false);
+  assert.equal(workedGroupOpen(recovered, true), true);
+  assert.equal(workedGroupOpen(recovered, undefined, true), true);
+
+  assert.equal(
+    defaultWorkedOpen({
+      live: false,
+      autoOpen: true,
+      steps: [
+        tool({ key: "a", name: "bash", status: "done" }),
+        tool({ key: "b", name: "bash", status: "failed" }),
+      ],
+    }),
+    true,
+  );
+  assert.equal(
+    defaultWorkedOpen({
+      live: false,
+      autoOpen: true,
+      steps: [tool({ key: "w", name: "ask_user", status: "waiting" })],
+    }),
+    true,
+  );
+  assert.equal(
+    defaultWorkedOpen({
+      live: false,
+      autoOpen: false,
+      steps: [tool({ key: "a", name: "read", status: "done" })],
+    }),
+    false,
+  );
+  assert.equal(
+    defaultWorkedOpen({
+      live: true,
+      autoOpen: false,
+      steps: [tool({ key: "a", name: "read", status: "running" })],
+    }),
+    true,
+  );
+});
+
+test("hasToolMatch finds nested codemode matches at any depth and ignores undefined keys", () => {
+  const tree = tool({
+    key: "outer",
+    name: "codemode",
+    children: [
+      tool({
+        key: "mid",
+        name: "codemode",
+        children: [tool({ key: "deep", name: "read" })],
+      }),
+    ],
+  });
+  assert.equal(hasToolMatch(tree, "deep"), true);
+  assert.equal(hasToolMatch(tree, "outer"), false);
+  assert.equal(hasToolMatch(tree, undefined), false);
+});
+
+test("isWorkerDelegation marks only Router assignment notices carrying the ticket reference, not follow-ups", () => {
+  assert.equal(
+    isWorkerDelegation({
+      kind: "notice" as const,
+      from: "router" as const,
+      references: [{ kind: "ticket" as const, label: "工单阅读位置", detail: "t-7" }],
+    }),
+    true,
+  );
+  assert.equal(isWorkerDelegation({ kind: "notice", from: "router", references: [] }), false);
+  assert.equal(
+    isWorkerDelegation({
+      kind: "notice",
+      from: "router",
+      references: [{ kind: "file", label: "a.ts", detail: "src/a.ts" }],
+    }),
+    false,
+  );
+  assert.equal(isWorkerDelegation({ kind: "notice", from: WorkerId.parse("w-3") }), false);
+  assert.equal(isWorkerDelegation({ kind: "user" }), false);
+});
+
+test("failureOutcome shows exit code and error line once without repeating harness noise or stack frames", () => {
+  assert.deepEqual(
+    failureOutcome({
+      name: "bash",
+      status: "failed",
+      details: { exitCode: 1 },
+      output: "<harness>\n[error] Error: Assertion failed\n    at check (a.ts:10:1)\n</harness>",
+    }),
+    { status: "Exit code 1", line: "Error: Assertion failed" },
+  );
+  assert.deepEqual(
+    failureOutcome({
+      name: "bash",
+      status: "failed",
+      details: { exitCode: 2 },
+      output: "Exit code 2\n",
+    }),
+    { status: "Exit code 2", line: "" },
+  );
+  assert.deepEqual(
+    failureOutcome({
+      name: "bash",
+      status: "failed",
+      details: { exitCode: 1 },
+      output: "Process exited with code 1",
+    }),
+    { status: "Exit code 1", line: "" },
+  );
+  assert.deepEqual(
+    failureOutcome({ name: "read", status: "failed", output: "ENOENT: missing file" }, "zh-CN"),
+    { status: "失败", line: "ENOENT: missing file" },
+  );
 });

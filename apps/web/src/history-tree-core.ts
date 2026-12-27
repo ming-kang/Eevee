@@ -8,6 +8,16 @@ import {
 } from "@eevee/protocol";
 import type { MessageFocus } from "./quote.ts";
 
+export const HISTORY_PAGE_LIMIT = 40;
+
+export type HistoryRequest = {
+  mode?: TreeQuery["mode"];
+  around?: number;
+  toolCallId?: string;
+  editEntryId?: number;
+  search?: string;
+};
+
 export type MarkDraft = {
   target: TreeRow;
   text: string;
@@ -37,9 +47,25 @@ export function toggleReference(draft: MarkDraft, row: TreeRow): MarkDraft {
   };
 }
 
+export function historyContext(row: TreeRow, mode: TreeQuery["mode"], query: string) {
+  const terms = query
+    .toLowerCase()
+    .split(/[\s"]+/)
+    .filter(Boolean);
+  const matches = (text: string) => terms.some((term) => text.toLowerCase().includes(term));
+  return {
+    quote: !!row.quote && (!row.preview || matches(row.quote)),
+    marks: mode === "marked" || row.marks.some((mark) => matches(mark.text)),
+  };
+}
+
 export function treePreview({ source, preview }: Pick<TreeRow, "source" | "preview">) {
   if (source === "tool" || source === "task") return preview;
   return plainText(preview) || preview;
+}
+
+export function treeRowKey(row: Pick<TreeRow, "entryId" | "source" | "workerId" | "questionId">) {
+  return `${row.entryId}:${row.workerId ?? row.source}:${row.questionId ?? ""}`;
 }
 
 export function treeFocus(row: TreeRow, conversationId: number): MessageFocus {
@@ -56,25 +82,22 @@ function treeDate(at: number) {
     .join("-");
 }
 
-export function treeGroups(rows: TreeRow[], folded: ReadonlySet<string>) {
-  const visible: TreeRow[] = [];
-  const months = Array.from(
-    Map.groupBy(rows, (row) => treeDate(row.at).slice(0, 7)),
-    ([month, entries]) => {
-      const days = Array.from(
-        Map.groupBy(entries, (row) => treeDate(row.at)),
-        ([date, items]) => {
-          if (!folded.has(month) && !folded.has(date)) visible.push(...items);
-          return { date, items };
-        },
-      );
-      return { month, days };
-    },
-  );
-  return { months, visible };
+export function treeDays(rows: readonly TreeRow[]) {
+  const groups: { date: string; items: TreeRow[] }[] = [];
+  for (const row of rows) {
+    const date = treeDate(row.at);
+    const last = groups.at(-1);
+    if (last?.date === date) last.items.push(row);
+    else groups.push({ date, items: [row] });
+  }
+  return groups;
 }
 
-export function treeSelection(rows: TreeRow[], anchor?: number, workerId?: TreeRow["workerId"]) {
+export function treeSelection(
+  rows: readonly TreeRow[],
+  anchor?: number,
+  workerId?: TreeRow["workerId"],
+) {
   if (anchor === undefined) return rows[0];
   if (workerId) {
     const match = rows.find((row) => row.entryId === anchor && row.workerId === workerId);
@@ -83,18 +106,64 @@ export function treeSelection(rows: TreeRow[], anchor?: number, workerId?: TreeR
   return rows.find((row) => row.entryId <= anchor) ?? rows.at(-1);
 }
 
+export function moveTreeSelection<T>(
+  rows: readonly T[],
+  current: T | undefined,
+  delta: number,
+): T | undefined {
+  if (!rows.length) return undefined;
+  const index = current ? rows.indexOf(current) : -1;
+  const next = index < 0 ? (delta > 0 ? 0 : rows.length - 1) : index + delta;
+  return rows[Math.max(0, Math.min(rows.length - 1, next))];
+}
+
 export function pageQuery(
   query: TreeQuery,
   page: TreePage,
   direction: "older" | "newer",
 ): TreeQuery {
   const { mode, date, query: text } = query;
+  const cursor = direction === "older" ? page.rows.at(-1)?.entryId : page.rows[0]?.entryId;
   return {
     mode,
-    date,
-    query: text,
-    ...(direction === "older"
-      ? { before: page.rows.at(-1)?.entryId }
-      : { after: page.rows[0]?.entryId }),
+    limit: HISTORY_PAGE_LIMIT,
+    ...(date ? { date } : {}),
+    ...(text ? { query: text } : {}),
+    ...(cursor !== undefined
+      ? direction === "older"
+        ? { before: cursor }
+        : { after: cursor }
+      : {}),
   };
+}
+
+export function latestQuery(query: TreeQuery): TreeQuery {
+  return {
+    mode: query.mode,
+    limit: HISTORY_PAGE_LIMIT,
+    ...(query.date ? { date: query.date } : {}),
+    ...(query.query ? { query: query.query } : {}),
+  };
+}
+
+export function requestToQuery(request: HistoryRequest): TreeQuery {
+  const locate =
+    request.around !== undefined ||
+    request.toolCallId !== undefined ||
+    request.editEntryId !== undefined;
+  const mode = request.mode ?? (locate ? "all" : "dialogue");
+  const text = request.search?.trim() || undefined;
+  const around = request.around ?? request.editEntryId;
+  return {
+    mode,
+    limit: HISTORY_PAGE_LIMIT,
+    ...(text ? { query: text } : {}),
+    ...(around !== undefined ? { around } : {}),
+  };
+}
+
+export function findToolRow(rows: readonly TreeRow[], callId: string) {
+  return rows.find(
+    (row) => row.toolCallId === callId || row.tools?.some((tool) => tool.id === callId),
+  );
 }

@@ -4,12 +4,11 @@ import {
   type ProjectState,
   type ProjectSummary,
   type QuestionId,
-  type TicketId,
   type WorkspaceFile,
   workspaceKey,
   workspaceRoot,
 } from "@eevee/protocol";
-import { ListTree, PanelLeftOpen, PanelRightClose, Plus, Search } from "lucide-react";
+import { History, ListTree, PanelLeftOpen, PanelRightClose, Plus, Search } from "lucide-react";
 import {
   Activity,
   Suspense,
@@ -28,6 +27,7 @@ import { attentionBadge, attentionTitle } from "./attention.ts";
 import { activeBoardWork, type BoardSelection, ticketAnchor } from "./board.ts";
 import { BoardList } from "./board-list.tsx";
 import { CenterTabs } from "./center-tabs.tsx";
+import { ConversationReaders, useConversationReaders } from "./conversation-readers.tsx";
 import { Documents } from "./documents.tsx";
 import { type RouterFocus, routerFocusKey } from "./eevee-links.ts";
 import { FILE_SEARCH_ID, FileExplorer } from "./file-explorer.tsx";
@@ -78,7 +78,6 @@ import { useWorkbenchTickets } from "./workbench-tickets.ts";
 import { listChanges } from "./workspace-changes.ts";
 import { useWorkspaceGit, useWorkspacePulse } from "./workspace-git.ts";
 
-const HistoryTree = lazyPart(() => import("./history-tree.tsx"));
 const BoardDetail = lazyPart(() =>
   import("./board-detail.tsx").then((m) => ({ default: m.BoardDetail })),
 );
@@ -117,10 +116,6 @@ export function Workbench({
   appearance: Command[];
 }) {
   const { t, locale } = useI18n();
-  const [tree, setTree] = useState<{ editEntryId?: number; search?: string }>();
-  const openTree = useCallback(() => setTree({}), []);
-  const markMessage = useCallback((editEntryId: number) => setTree({ editEntryId }), []);
-  const closeTree = useCallback(() => setTree(undefined), []);
   const [routerFocus, setRouterFocus] = useState<RouterFocus>();
   const { entry, place } = useVisit();
   const { selection, center, surface, fileFocus } = place;
@@ -208,6 +203,8 @@ export function Workbench({
     enter,
     leave,
   });
+  const readers = useConversationReaders(enter, tabs);
+  const { openHistory, openRecord, openTasks, markMessage, searchHistory, currentTurn } = readers;
   const questions = removed ? EMPTY_QUESTIONS : (state?.questions ?? EMPTY_QUESTIONS);
   const waitingTickets = useMemo(() => ticketsWaitingForUser(questions), [questions]);
   const activeWork = useMemo(
@@ -342,19 +339,20 @@ export function Workbench({
       files: browseFiles,
       board: showBoard,
       router: visitDraft,
-      history: openTree,
+      history: openHistory,
+      tasks: openTasks,
       focusMode,
     }),
-    [toggleNav, toggleChat, browseFiles, showBoard, visitDraft, openTree, focusMode],
+    [toggleNav, toggleChat, browseFiles, showBoard, visitDraft, openHistory, openTasks, focusMode],
   );
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (document.querySelector("dialog[open]")) return;
-      runShortcut(event, { ...shortcuts, composer: askHere, history: !removed && openTree });
+      runShortcut(event, { ...shortcuts, composer: askHere, history: !removed && openHistory });
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [shortcuts, askHere, removed, openTree]);
+  }, [shortcuts, askHere, removed, openHistory]);
 
   const { openFile, openFolder, folder, resolveFile, revisitFile } = useWorkbenchFiles({
     project,
@@ -428,6 +426,7 @@ export function Workbench({
       waitingTickets,
       commandForTicket,
       shortcuts,
+      openRecord: () => openRecord(),
       reopen,
       appearance,
       compact: () => {
@@ -445,7 +444,13 @@ export function Workbench({
   const projectIcon = getProjectIcon(project.id);
   const pageName =
     placeSubject(place, tickets) ??
-    { files: t("Documents"), board: t("Board"), conversation: undefined }[whereabouts(place)];
+    {
+      files: t("Documents"),
+      board: t("Board"),
+      conversation: undefined,
+      history: t("Conversation history"),
+      tasks: t("Background tasks"),
+    }[whereabouts(place)];
   const pageTitle = attentionTitle(attentionBadge(activity), pageName, project.title);
   useEffect(() => {
     document.title = pageTitle;
@@ -477,17 +482,27 @@ export function Workbench({
           <Search />
         </button>
         {!removed && (
-          <button
-            type="button"
-            className="icon"
-            aria-haspopup="dialog"
-            aria-keyshortcuts={ariaShortcut("history")}
-            aria-label={t("Open history tree")}
-            title={shortcutHint(t("Open history tree"), "history")}
-            onClick={openTree}
-          >
-            <ListTree />
-          </button>
+          <>
+            <button
+              type="button"
+              className="icon"
+              aria-keyshortcuts={ariaShortcut("history")}
+              aria-label={t("Conversation history")}
+              title={shortcutHint(t("Conversation history"), "history")}
+              onClick={openHistory}
+            >
+              <History />
+            </button>
+            <button
+              type="button"
+              className="icon"
+              aria-label={t("Full record")}
+              title={t("View full record")}
+              onClick={() => openRecord()}
+            >
+              <ListTree />
+            </button>
+          </>
         )}
         {!layout.mobile && (
           <button
@@ -504,7 +519,7 @@ export function Workbench({
         )}
       </>
     ),
-    [openTree, removed, t, layout.mobile, dismissChat],
+    [openHistory, openRecord, removed, t, layout.mobile, dismissChat],
   );
   const activeFile = useMemo(
     () =>
@@ -584,7 +599,9 @@ export function Workbench({
     </PanelBoundary>
   );
   const showTabs =
-    !layout.mobile || (surface === "center" && (shown !== "board" || openTickets.length > 0));
+    !layout.mobile ||
+    (surface === "center" &&
+      (shown !== "board" || openTickets.length > 0 || readers.historyOpen || readers.tasksOpen));
   const tabStrip = showTabs && (
     <CenterTabs
       project={project}
@@ -619,7 +636,11 @@ export function Workbench({
     <ProjectStateProvider value={state}>
       <ReadingProvider value={reading}>
         <RichMarkdownProvider value={richMarkdown}>
-          <RouterConversationProvider projectId={project.id} enabled={!removed}>
+          <RouterConversationProvider
+            projectId={project.id}
+            enabled={!removed}
+            tasksVisible={!chatClosed || shown === "tasks"}
+          >
             <SelectionProvider enabled={routerSeen}>
               <main
                 ref={shell}
@@ -708,6 +729,16 @@ export function Workbench({
                       )}
                     </PanelBoundary>
                   </section>
+                  {!removed && (
+                    <ConversationReaders
+                      projectId={project.id}
+                      readers={readers}
+                      shown={shown}
+                      covered={covered}
+                      openMessage={openMessageRef}
+                      openTicket={(id, workerId) => applyBoardSelection({ id, workerId })}
+                    />
+                  )}
                   {openTickets.map((id) => {
                     const ticket = ticketIndex.get(id);
                     if (!ticket) return null;
@@ -779,6 +810,10 @@ export function Workbench({
                       openQuestion={openQuestion}
                       quote={quote}
                       markMessage={markMessage}
+                      currentTurnRef={currentTurn}
+                      openRecord={openRecord}
+                      openTasks={openTasks}
+                      searchHistory={searchHistory}
                       openQuoteAnchor={openQuoteAnchor}
                       hidden={chatClosed}
                       header={routerActions}
@@ -817,23 +852,11 @@ export function Workbench({
               />
             )}
             {confirmLeave}
-            {tree && !removed && (
-              <Suspense fallback={null}>
-                <HistoryTree
-                  projectId={project.id}
-                  editEntryId={tree.editEntryId}
-                  search={tree.search}
-                  close={closeTree}
-                  openMessage={openMessageRef}
-                  openTicket={(id: TicketId) => applyBoardSelection({ id })}
-                />
-              </Suspense>
-            )}
             {overlay === "palette" && (
               <CommandPalette
                 items={buildCommands()}
                 tickets={{ projectId: project.id, command: commandForTicket }}
-                searchHistory={removed ? undefined : (search) => setTree({ search })}
+                searchHistory={removed ? undefined : searchHistory}
                 close={() => setOverlay(undefined)}
               />
             )}

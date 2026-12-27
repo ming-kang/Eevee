@@ -1,7 +1,7 @@
 import { FileText, FolderKanban, KanbanSquare, MessageSquare } from "lucide-react";
 import type { ReactNode } from "react";
 import { useI18n } from "./i18n.tsx";
-import type { MobileView } from "./place.ts";
+import type { MobileView, ReaderView } from "./place.ts";
 import type { OtherProjectsAttention } from "./project-activity.ts";
 
 const views = [
@@ -20,7 +20,7 @@ export function MobileNav({
   runningTickets,
   otherProjects,
 }: {
-  view: MobileView;
+  view: MobileView | ReaderView;
   open: (view: MobileView) => void;
   unread: boolean;
   pendingQuestions: number;

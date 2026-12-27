@@ -5,7 +5,10 @@ import {
   type CenterView,
   documentPlace,
   type FileSpot,
+  isReader,
   type Place,
+  type ReaderView,
+  readerPlace,
   START,
   ticketPlace,
 } from "./place.ts";
@@ -23,7 +26,8 @@ export type TabPlace = {
   readonly documentId?: string;
 };
 
-export type CenterTab = DocumentTab | { readonly ticketId: TicketId };
+export type CenterTab =
+  DocumentTab | { readonly ticketId: TicketId } | { readonly reader: ReaderView };
 
 export type SavedTabs = {
   readonly items: readonly CenterTab[];
@@ -41,9 +45,14 @@ export const openTabsKey = (projectId: ProjectId) => `eevee:open-tabs:${projectI
 const documentId = (workspaceId: string, path: string) =>
   `${encodeURIComponent(workspaceId)}:${path}`;
 export const documentTabId = (tab: DocumentTab) => documentId(tab.workspaceId, tab.file.path);
-export const tabId = (tab: CenterTab) => ("ticketId" in tab ? tab.ticketId : documentTabId(tab));
-export const tabPlace = (tab: CenterTab) =>
-  "ticketId" in tab ? ticketPlace({ id: tab.ticketId }) : documentPlace(tabSpot(tab));
+export function tabId(tab: CenterTab) {
+  if ("reader" in tab) return tab.reader;
+  return "ticketId" in tab ? tab.ticketId : documentTabId(tab);
+}
+export function tabPlace(tab: CenterTab) {
+  if ("reader" in tab) return readerPlace(tab.reader);
+  return "ticketId" in tab ? ticketPlace({ id: tab.ticketId }) : documentPlace(tabSpot(tab));
+}
 
 /** The project's workspaces, then those only an open tab still belongs to. */
 export const openRoots = (workspaces: readonly string[], documents: readonly DocumentTab[]) => [
@@ -72,13 +81,15 @@ export function restoreTabs({ items, active }: SavedTabs, place: TabPlace): Open
 }
 
 export function followPlace(tabs: OpenTabs, { center, selection, documentId }: TabPlace): OpenTabs {
-  const ticketId = center === "ticket" ? selection?.id : undefined;
-  const active = center === "document" ? (documentId ?? tabs.lastDocumentId) : ticketId;
+  const page = isReader(center)
+    ? { reader: center }
+    : center === "ticket" && selection
+      ? { ticketId: selection.id }
+      : undefined;
+  const active = center === "document" ? (documentId ?? tabs.lastDocumentId) : page && tabId(page);
   if (tabs.active === active) return tabs;
   const items =
-    ticketId && !tabs.items.some((tab) => tabId(tab) === ticketId)
-      ? [...tabs.items, { ticketId }]
-      : tabs.items;
+    page && !tabs.items.some((tab) => tabId(tab) === active) ? [...tabs.items, page] : tabs.items;
   return { ...tabs, items, active, lastDocumentId: documentId ?? tabs.lastDocumentId };
 }
 
@@ -152,7 +163,7 @@ export function lastClosedTab(
 ): CenterTab | undefined {
   const open = new Set(items.map(tabId));
   return closed.find(
-    (tab) => !open.has(tabId(tab)) && ("ticketId" in tab || workspaces.includes(tab.workspaceId)),
+    (tab) => !open.has(tabId(tab)) && (!("file" in tab) || workspaces.includes(tab.workspaceId)),
   );
 }
 
@@ -186,8 +197,7 @@ export function pruneDocumentTabs(
   dirty: ReadonlySet<string>,
 ): OpenTabs {
   const items = tabs.items.filter(
-    (tab) =>
-      "ticketId" in tab || workspaceIds.has(tab.workspaceId) || dirty.has(documentTabId(tab)),
+    (tab) => !("file" in tab) || workspaceIds.has(tab.workspaceId) || dirty.has(documentTabId(tab)),
   );
   return items.length === tabs.items.length ? tabs : { ...tabs, items };
 }
@@ -223,8 +233,12 @@ export function parseSavedTabs(raw: string | null): SavedTabs {
     const { items, active } = asRecord(JSON.parse(raw));
     const tabs = new Map<string, CenterTab>();
     for (const value of Array.isArray(items) ? items : []) {
-      const { ticketId } = asRecord(value);
-      const tab = TicketId.is(ticketId) ? { ticketId } : parseDocumentTab(value);
+      const { ticketId, reader } = asRecord(value);
+      const tab = isReader(reader)
+        ? { reader }
+        : TicketId.is(ticketId)
+          ? { ticketId }
+          : parseDocumentTab(value);
       if (tab && !tabs.has(tabId(tab))) tabs.set(tabId(tab), tab);
     }
     return {

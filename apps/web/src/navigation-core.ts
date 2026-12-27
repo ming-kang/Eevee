@@ -1,6 +1,6 @@
 import { formatAddress, isAddress, parseAddress } from "./address.ts";
 import type { OverlayStack } from "./escape-stack.ts";
-import { type Place, START, UNPOINTED } from "./place.ts";
+import { isReader, type Place, START, UNPOINTED } from "./place.ts";
 
 export type ReadingEntry<Frame> = {
   readonly views: Map<string, unknown>;
@@ -45,7 +45,7 @@ function readMark(state: unknown, hash: string): Mark | undefined {
   try {
     if (
       place &&
-      ["board", "ticket", "document"].includes(place.center) &&
+      (isReader(place.center) || ["board", "ticket", "document"].includes(place.center)) &&
       ["sidebar", "center", "chat"].includes(place.surface) &&
       formatAddress(project, place) === hash
     )

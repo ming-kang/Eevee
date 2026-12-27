@@ -87,8 +87,11 @@ function findTarget(panel: HTMLElement, key: string, questionIndex?: number) {
     : (row?.querySelector<HTMLElement>(`[data-question-index="${questionIndex}"]`) ?? row);
 }
 
+export type ReturnToReading = { restore: () => void };
+
 export function useTranscriptViewport({
   hidden,
+  onReturn,
   chat,
   items,
   latestId,
@@ -101,6 +104,7 @@ export function useTranscriptViewport({
   query,
 }: {
   hidden: boolean;
+  onReturn?: (back?: ReturnToReading) => void;
   chat: boolean;
   items?: readonly TranscriptItem[];
   latestId?: number;
@@ -251,7 +255,36 @@ export function useTranscriptViewport({
     setShowJump(true);
   }, []);
 
+  const returning = useRef(false);
+  const clearReturn = useCallback(() => {
+    if (!returning.current) return;
+    returning.current = false;
+    onReturn?.();
+  }, [onReturn]);
+  useEffect(() => clearReturn, [clearReturn]);
+  const rememberOrigin = useCallback(
+    (panel: HTMLElement) => {
+      if (!onReturn || returning.current) return;
+      const pinned = isPinnedToBottom(panel);
+      const origin = pinned ? undefined : readingAnchor(panel);
+      const top = panel.scrollTop;
+      returning.current = true;
+      onReturn({
+        restore() {
+          clearReturn();
+          held.current = undefined;
+          if (pinned) panel.scrollTop = panel.scrollHeight;
+          else if (!origin || !placeAnchor(panel, origin)) panel.scrollTop = top;
+          setFlashingKey(undefined);
+          rememberPosition(panel);
+        },
+      });
+    },
+    [onReturn, clearReturn, rememberPosition],
+  );
+
   function jumpToLatest() {
+    clearReturn();
     held.current = undefined;
     inner.current?.style.removeProperty("min-height");
     nearEnd.current = true;
@@ -271,6 +304,7 @@ export function useTranscriptViewport({
       if (!panel) return;
       const target = findTarget(panel, matchKey, questionIndex);
       if (!target?.clientHeight) return;
+      rememberOrigin(panel);
       target.scrollIntoView({ block: "nearest", behavior: "instant" });
       rememberPosition(panel);
       clear = highlightMatch(target, query, occurrence);
@@ -279,7 +313,7 @@ export function useTranscriptViewport({
       cancelAnimationFrame(frame);
       clear?.();
     };
-  }, [matchKey, questionIndex, occurrence, query, hidden, rememberPosition]);
+  }, [matchKey, questionIndex, occurrence, query, hidden, rememberPosition, rememberOrigin]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: new rows and an opened match change what is on screen.
   useEffect(() => {
@@ -314,6 +348,7 @@ export function useTranscriptViewport({
       if (!panel) return;
       const target = findTarget(panel, jump.key, jump.questionIndex);
       if (!target) return;
+      rememberOrigin(panel);
       const direct = jump === focus;
       if (direct) target.focus({ preventScroll: true });
       const instant = direct || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -328,7 +363,7 @@ export function useTranscriptViewport({
       flashTimer.current = window.setTimeout(() => setFlashingKey(undefined), 1500);
     });
     return () => cancelAnimationFrame(frame);
-  }, [jump, focus, loaded, hidden, rememberPosition]);
+  }, [jump, focus, loaded, hidden, rememberPosition, rememberOrigin]);
 
   const events: HTMLAttributes<HTMLDivElement> = {
     onWheel(event) {

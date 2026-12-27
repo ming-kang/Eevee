@@ -67,78 +67,65 @@
   summary > svg, button > svg, a > svg, h1 > svg, h2 > svg { @apply size-4 shrink-0; }
   [hidden] { display: none !important; }
   ::selection { background: var(--ev-accent-soft); }
-  :is(
-    .scroll,
-    pre,
-    textarea,
-    .tool-preview,
-    .tool-arguments,
-    .markdown .markdown-table,
-    .markdown .katex-display,
-    .modal,
-    .palette-results,
-    .document-tab-strip,
-    .suggestions,
-    .worker-tasks-list,
-    .worker-task-tail,
-    .composer-queue,
-    .sheet-strip,
-    .directory-crumbs,
-    .directory-shortcuts,
-    .directory-entries,
-    .provider-discovery-list,
-    .settings-split-page,
-    .settings-tabs,
-    .cm-scroller
-  ) {
+  * {
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
-    @media (hover: hover) {
-      &:hover {
-        scrollbar-color: var(--ev-scrollbar) transparent;
-      }
-    }
-    @supports selector(::-webkit-scrollbar) {
-      --ev-scrollbar-thumb: transparent;
-      scrollbar-width: auto;
-      scrollbar-color: auto;
-      &:hover {
-        scrollbar-color: auto;
-      }
-      &::-webkit-scrollbar {
-        width: 5px;
-        height: 5px;
-      }
-      &::-webkit-scrollbar-track {
-        background: transparent;
-      }
-      &::-webkit-scrollbar-thumb {
-        background: var(--ev-scrollbar-thumb);
-        border-radius: 999px;
-      }
-      @media (hover: hover) {
-        &:hover {
-          --ev-scrollbar-thumb: var(--ev-scrollbar);
-        }
-        &::-webkit-scrollbar-thumb:hover {
-          background: var(--ev-scrollbar-hover);
-        }
-      }
+  }
+  @media (hover: hover) {
+    *:hover {
+      scrollbar-color: var(--ev-scrollbar) transparent;
     }
   }
-}
-
-@property --ev-scrollbar-thumb {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: transparent;
+  @supports selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+      background: transparent;
+    }
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-button {
+      display: none;
+      width: 0;
+      height: 0;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: transparent;
+      border-radius: 999px;
+    }
+    *:hover::-webkit-scrollbar-thumb {
+      background: var(--ev-scrollbar);
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: var(--ev-scrollbar-hover);
+    }
+  }
+  :is(
+    .document-tab-strip,
+    .history-modes,
+    .sheet-strip,
+    .directory-crumbs,
+    .genui-tabs [role="tablist"],
+    .turn-rail > nav
+  ) {
+    scrollbar-width: none;
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
 }
 
 @layer components {
   .pane { @apply flex min-h-0 min-w-0 flex-1 flex-col outline-none; }
   .scroll {
     @apply min-h-0 overflow-auto;
-    transition: scrollbar-color var(--ev-fast) var(--ev-ease-out), --ev-scrollbar-thumb var(--ev-fast) var(--ev-ease-out);
+    transition: scrollbar-color var(--ev-fast) var(--ev-ease-out);
   }
   .stack { @apply flex flex-col gap-3; }
   .inset { @apply px-4 py-4; }
@@ -256,6 +243,15 @@
     container: chat / inline-size;
   }
   .chat .router { --ev-gutter: clamp(1rem, 4cqi, 2rem); }
+  .router-resume { @apply inline-flex w-fit shrink-0 items-center gap-1 rounded-md px-1 py-0.5 text-xs text-accent can-hover-or-open:bg-fill; }
+  .router-resume svg { @apply size-3.5 shrink-0; }
+  @container chat (max-width: 410px) {
+    .router-resume span { display: none; }
+    .router-resume { @apply size-7 justify-center; }
+    .router-resume svg { @apply size-4; }
+    :root[data-layout="mobile"] .router-contact-info:has(.router-resume) { @apply flex items-center gap-1; }
+  }
+  .conversation-reader { @apply overflow-hidden; }
   .workbench > .sidebar { grid-area: 1 / 1; }
   .workbench > .workbench-center { grid-area: 1 / 2; }
   .workbench > .chat { grid-area: 1 / 3; }

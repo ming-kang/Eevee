@@ -39,6 +39,7 @@ export function workbenchCommands({
   waitingTickets,
   commandForTicket,
   shortcuts,
+  openRecord,
   reopen,
   appearance,
   compact,
@@ -56,9 +57,13 @@ export function workbenchCommands({
   tickets: readonly TicketSummary[];
   waitingTickets: ReadonlySet<TicketId>;
   commandForTicket: (ticket: TicketSummary) => Command;
-  shortcuts: Record<"router" | "files" | "board" | "history" | "sidebar" | "chat", () => void> & {
+  shortcuts: Record<
+    "router" | "files" | "board" | "history" | "tasks" | "sidebar" | "chat",
+    () => void
+  > & {
     focusMode: false | (() => void);
   };
+  openRecord: () => void;
   reopen?: { readonly name: string; readonly run: () => void };
   appearance: readonly Command[];
   compact: () => void;
@@ -92,12 +97,27 @@ export function workbenchCommands({
       run: shortcuts[shortcut],
     })),
     {
-      id: "history-tree",
+      id: "history",
       group: t("Navigate"),
-      label: t("History tree"),
+      label: t("Conversation history"),
       shortcut: "history",
-      keywords: "open history tree mark bookmark 历史树 标记",
+      keywords: "open history mark bookmark 记录 标记",
       run: shortcuts.history,
+    },
+    {
+      id: "full-record",
+      group: t("Navigate"),
+      label: t("Full record"),
+      keywords: "tool calls transcript history 工具调用 历史",
+      run: openRecord,
+    },
+    {
+      id: "background-tasks",
+      group: t("Navigate"),
+      label: t("Background tasks"),
+      keywords: "tasks commands logs 命令 日志",
+      shortcut: "tasks" as const,
+      run: shortcuts.tasks,
     },
     ...(reopen
       ? [

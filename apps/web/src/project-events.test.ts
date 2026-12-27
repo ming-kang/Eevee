@@ -213,7 +213,7 @@ test("event times show the clock, with the date once the day has passed", () => 
   assert.equal(eventTime(new Date(2026, 11, 11, 23, 5).getTime(), now, "zh-CN"), "12月11日 23:05");
 });
 
-test("worker tasks: timers, bounded tail, failed-first ordering, and refresh never un-ends", () => {
+test("worker tasks: timers, bounded tail, active-first time ordering, and refresh never un-ends", () => {
   const task = {
     id: BackgroundTaskId.from(6),
     command: "echo ok",
@@ -241,7 +241,7 @@ test("worker tasks: timers, bounded tail, failed-first ordering, and refresh nev
       make("running", "running", 2),
       make("timeout", "timed_out", 0),
     ]).map(({ command }) => command),
-    ["timeout", "running", "done"],
+    ["running", "done", "timeout"],
   );
   assert.equal(isFailedTask({ status: "interrupted" }), true);
   const ended = {

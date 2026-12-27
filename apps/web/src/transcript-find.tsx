@@ -23,6 +23,7 @@ export function useTranscriptFind(
   read: ReadReply,
   prefix: readonly TranscriptItem[],
   tail: readonly TranscriptItem[],
+  searchHistory?: (search: string) => void,
 ) {
   const { t, locale } = useI18n();
   const frame = useRef<HTMLDivElement>(null);
@@ -113,6 +114,13 @@ export function useTranscriptFind(
       current={currentIndex}
       count={matchCount}
       move={moveMatch}
+      searchHistory={
+        searchHistory &&
+        (() => {
+          closeFind();
+          searchHistory(query.trim());
+        })
+      }
       close={closeFind}
     />
   ) : null;

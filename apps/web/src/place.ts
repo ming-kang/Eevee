@@ -5,7 +5,12 @@ import type { RouterFocus } from "./eevee-links.ts";
 import type { LayoutKind } from "./layout.ts";
 
 type Surface = "sidebar" | "center" | "chat";
-export type CenterView = "board" | "ticket" | "document";
+export type ReaderView = "history" | "tasks";
+export type CenterView = "board" | "ticket" | "document" | ReaderView;
+export const isReader = (value: unknown): value is ReaderView =>
+  value === "history" || value === "tasks";
+export const readerTitle = (view: ReaderView) =>
+  view === "history" ? "Conversation history" : "Background tasks";
 export type WorkerSpot = {
   readonly workerId: EeveeWorkerRef["workerId"];
   readonly entryId?: number;
@@ -50,6 +55,13 @@ export const ticketPlace = (selection: BoardSelection): Place => ({
   selection,
 });
 
+export const readerPlace = (center: ReaderView): Place => ({
+  center,
+  surface: "center",
+  selection: undefined,
+  worker: undefined,
+});
+
 export const documentPlace = (file?: FileSpot): Place => ({
   center: "document",
   surface: "center",
@@ -67,7 +79,7 @@ export type LeavePlace = (patch: Partial<Place>, inside?: (place: Place) => bool
 
 export type MobileView = "conversation" | "board" | "document" | "projects";
 
-export function mobileView({ surface, center }: Place): MobileView {
+export function mobileView({ surface, center }: Place): MobileView | ReaderView {
   if (surface === "sidebar") return "projects";
   if (surface === "chat") return "conversation";
   return center === "ticket" ? "board" : center;

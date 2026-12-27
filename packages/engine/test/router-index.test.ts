@@ -98,12 +98,19 @@ test("mixed activity pages by entry without exposing tool calls to recall", () =
   const index = openRouterIndex(":memory:");
   const prompt = event(0, 1, 10, "Original");
   const reply = event(1, 3, 30, "Checking", { source: "assistant" });
+  const tools = [{ id: "call", name: "readFile", preview: "src/a.ts" }];
   const mixed = {
     entryId: 3,
     at: 30,
     source: "tool" as const,
     text: "readFile",
     toolCallId: "call",
+    tools,
+  };
+  const mixedRow = {
+    ...reply,
+    tools,
+    marks: [{ author: "user" as const, text: "Review", references: [] }],
   };
   const state: MarksState = {
     byEntry: { "3": { user: { text: "Review", references: [] } } },
@@ -125,7 +132,7 @@ test("mixed activity pages by entry without exposing tool calls to recall", () =
         .tree(all)
         .flat()
         .map((row) => row.text),
-      ["Compaction", "[readFile] Checking"],
+      ["Compaction", "Checking"],
     );
     assert.deepEqual(
       markedIndex
@@ -141,11 +148,8 @@ test("mixed activity pages by entry without exposing tool calls to recall", () =
         .map((row) => row.entryId),
       [2, 1],
     );
-    assert.deepEqual(markedIndex.tree({ ...all, query: "readFile" }).flat(), [{ ...mixed }]);
-    assert.equal(
-      markedIndex.tree({ ...all, query: "Review" }).flat()[0]?.text,
-      "[readFile] Checking",
-    );
+    assert.deepEqual(markedIndex.tree({ ...all, query: "readFile" }).flat(), [mixedRow]);
+    assert.equal(markedIndex.tree({ ...all, query: "Review" }).flat()[0]?.text, "Checking");
     assert.deepEqual(markedIndex.tree({ ...all, query: "Review" }).flat()[0]?.marks, [
       { author: "user", text: "Review", references: [] },
     ]);
@@ -358,6 +362,95 @@ test("history pages break timestamp ties in both directions and skip newer arriv
       events[0],
     ]);
     assert.deepEqual(index.search({ oldestFirst: true, limit: 2, cursor: 0 }), events.slice(1));
+  } finally {
+    index.close();
+  }
+});
+
+test("all view keeps one mixed row per entry with ordered tools and searches tool arguments", () => {
+  const index = openRouterIndex(":memory:");
+  const prompt = event(0, 1, 10, "Inspect everything");
+  const mixedReply = event(1, 3, 30, "Checking the files.", { source: "assistant" });
+  const longCommand = `node scripts/verify.mjs ${"--flag=value ".repeat(20)}--tail=UNIQUE-ARGUMENT-TAIL`;
+  const tools = [
+    { id: "c1", name: "read", preview: "packages/core/src/a.ts:5+12" },
+    { id: "c2", name: "bash", preview: `${longCommand.slice(0, 130)}…` },
+  ];
+  try {
+    index.replaceTail(0, [prompt, mixedReply], 4, {
+      reset: false,
+      activity: [
+        {
+          entryId: 3,
+          at: 30,
+          source: "tool",
+          text: "read, bash",
+          toolCallId: "c1",
+          tools,
+          searchText: `read bash packages/core/src/a.ts:5+12 ${longCommand}`,
+        },
+        {
+          entryId: 4,
+          at: 40,
+          source: "tool",
+          text: "read",
+          toolCallId: "c3",
+          tools: [{ id: "c3", name: "read", preview: "other.txt" }],
+          searchText: "read other.txt",
+        },
+      ],
+    });
+
+    const all = index.tree({ mode: "all", limit: 10 }).flat();
+    assert.equal(all.filter((row) => row.entryId === 3).length, 1);
+    const mixed = all.find((row) => row.entryId === 3);
+    assert.equal(mixed?.source, "assistant");
+    assert.equal(mixed?.text, "Checking the files.");
+    assert.deepEqual(mixed?.tools, tools);
+
+    assert.equal(JSON.stringify(mixed?.tools).includes("UNIQUE-ARGUMENT-TAIL"), false);
+    for (const query of [
+      "Checking the files",
+      "bash",
+      "packages/core/src/a.ts",
+      "UNIQUE-ARGUMENT-TAIL",
+    ]) {
+      const hits = index.tree({ mode: "all", query, limit: 10 }).flat();
+      assert.equal(hits.length, 1, query);
+      assert.equal(hits[0]?.entryId, 3);
+      assert.equal(hits[0]?.text, "Checking the files.");
+      assert.deepEqual(hits[0]?.tools, tools);
+    }
+
+    assert.deepEqual(
+      index
+        .tree({ mode: "dialogue", limit: 10 })
+        .flat()
+        .map((row) => row.entryId),
+      [3, 1],
+    );
+    assert.deepEqual(
+      index
+        .tree({ mode: "user", limit: 10 })
+        .flat()
+        .map((row) => row.entryId),
+      [1],
+    );
+    assert.deepEqual(index.tree({ mode: "marked", markedIds: [4], limit: 10 }), []);
+    assert.deepEqual(
+      index
+        .tree({ mode: "all", before: 4, limit: 1 })
+        .flat()
+        .map((row) => row.entryId),
+      [3],
+    );
+    assert.deepEqual(
+      index
+        .tree({ mode: "all", from: 35, limit: 10 })
+        .flat()
+        .map((row) => row.entryId),
+      [4],
+    );
   } finally {
     index.close();
   }

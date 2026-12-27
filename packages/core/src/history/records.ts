@@ -7,6 +7,7 @@ import {
   type RouterHistorySource,
   type TicketId,
   type TreeQuery,
+  type TreeToolSummary,
   type WorkerId,
   type WorkerReplyNoticeData,
 } from "@eevee/protocol";
@@ -32,6 +33,8 @@ export type HistoryActivity = {
   source: "tool" | "task" | "compaction";
   text: string;
   toolCallId?: string;
+  tools?: TreeToolSummary[];
+  searchText?: string;
 };
 
 export type HistoryUpdate = {
@@ -51,7 +54,10 @@ export type TreeSlice = Pick<TreeQuery, "query" | "before" | "after"> &
     until?: number;
     limit: number;
   };
-export type TreeEntry = (RouterHistoryEvent | HistoryActivity) & { marks?: HistoryMark[] };
+export type TreeEntry = (RouterHistoryEvent | HistoryActivity) & {
+  marks?: HistoryMark[];
+  tools?: TreeToolSummary[];
+};
 
 export type RouterHistoryFilter = MarksFilter & {
   marked?: boolean;

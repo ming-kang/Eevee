@@ -1,8 +1,10 @@
 import type { AgentRef, BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import { useProjectState } from "./project-events.tsx";
 import { replaceTaskList, updateTaskList } from "./worker-tasks-core.ts";
+
+const TASK_LIST_LIMIT = 100;
 
 export function useTaskList({
   projectId,
@@ -18,7 +20,7 @@ export function useTaskList({
   const [tasks, setTasks] = useState<readonly BackgroundTaskRecord[]>(providedTasks ?? []);
   const [refresh, setRefresh] = useState(0);
   const load = useCallback(
-    (signal: AbortSignal) => api.listTasks(projectId, owner, { signal }),
+    (signal: AbortSignal) => api.listTasks(projectId, owner, { signal, limit: TASK_LIST_LIMIT }),
     [projectId, owner],
   );
   const fetchOwner = enabled && providedTasks === undefined;
@@ -37,7 +39,14 @@ export function useTaskList({
   const update = useCallback((task: BackgroundTaskRecord) => {
     setTasks((current) => updateTaskList(current, task));
   }, []);
-  return { tasks, error, update };
+  const reload = useCallback(() => {
+    if (providedTasks === undefined) setRefresh((value) => value + 1);
+  }, [providedTasks]);
+  const loaded = providedTasks !== undefined || data !== undefined || tasks.length > 0;
+  return useMemo(
+    () => ({ tasks, error, update, reload, loaded }),
+    [tasks, error, update, reload, loaded],
+  );
 }
 
 export type TaskList = ReturnType<typeof useTaskList>;

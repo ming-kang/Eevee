@@ -1,6 +1,16 @@
 import { guidePath, parseEeveeRef, TicketId, WorkerId } from "@eevee/protocol";
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
-import { isThoughtStep, isToolStep, type ToolStep, type WorkedStep } from "./transcript.ts";
+import { formatRunError } from "./run-feedback.ts";
+import {
+  isThoughtStep,
+  isToolStep,
+  type Prose,
+  type ToolStep,
+  toolAnchor,
+  type Worked,
+  type WorkedStep,
+} from "./transcript.ts";
+import { entryIdFromKey } from "./transcript-history.ts";
 import {
   asRecord,
   diffStats,
@@ -115,6 +125,55 @@ export function failedSteps(steps: readonly WorkedStep[]): number {
   return steps.filter((step) => isToolStep(step) && step.status === "failed").length;
 }
 
+export type WorkRecordTarget = {
+  readonly entryId: number;
+  readonly toolCallId?: string;
+  readonly anchor: string;
+};
+
+export function workRecordTarget(steps: readonly WorkedStep[]): WorkRecordTarget | undefined {
+  for (let index = steps.length - 1; index >= 0; index--) {
+    const step = steps[index];
+    if (!step || !isToolStep(step)) continue;
+    const anchor = toolAnchor(step);
+    if (!anchor) continue;
+    const entryId = entryIdFromKey(anchor);
+    if (entryId === undefined) continue;
+    return { entryId, ...(step.key && { toolCallId: step.key }), anchor };
+  }
+  return undefined;
+}
+
+export function hasToolMatch(step: ToolStep, matchKey?: string): boolean {
+  if (!matchKey) return false;
+  return (step.children ?? []).some(
+    (child) => child.key === matchKey || hasToolMatch(child, matchKey),
+  );
+}
+
+export function isWorkerDelegation(item: Pick<Prose, "kind" | "from" | "references">): boolean {
+  if (item.kind !== "notice" || item.from !== "router") return false;
+  const first = item.references?.[0];
+  return first?.kind === "ticket" && TicketId.is(first.detail);
+}
+
+export function defaultWorkedOpen(item: Pick<Worked, "live" | "autoOpen" | "steps">): boolean {
+  if (item.live) return true;
+  if (!item.autoOpen) return false;
+  if (item.steps.some((step) => isToolStep(step) && step.status === "waiting")) return true;
+  const lastTool = item.steps.findLast(isToolStep);
+  return lastTool?.status === "failed" || lastTool?.status === "unpaired";
+}
+
+export function workedGroupOpen(
+  item: Pick<Worked, "live" | "autoOpen" | "steps">,
+  userChoice?: boolean,
+  revealingMatch = false,
+): boolean {
+  if (revealingMatch) return true;
+  return userChoice ?? defaultWorkedOpen(item);
+}
+
 export type DispatchedWorker = {
   readonly key: string;
   readonly workerId: WorkerId;
@@ -179,6 +238,28 @@ export function stepChanges(step: ToolStep): { added: number; removed: number } 
 }
 
 export const lastLine = (output: string) => output.trimEnd().split("\n").at(-1)?.trim() ?? "";
+
+const EXIT_LINE = /exit(?:ed)?(?: with)?(?: code)?\s*[:=-]?\s*(\d+)/i;
+
+export function failureOutcome(
+  step: Pick<ToolStep, "name" | "status" | "output" | "details">,
+  locale: Locale = "en",
+): { status?: string; line: string } {
+  const status = stepStatus(step, locale);
+  const lines = formatRunError(step.output)
+    .message.split("\n")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const preferred = lines.find((part) => !part.startsWith("at ")) ?? "";
+  const code = step.name === "bash" ? asRecord(step.details).exitCode : undefined;
+  const exitLineCode = EXIT_LINE.exec(preferred)?.[1];
+  const repeatsExit =
+    typeof code === "number" && exitLineCode !== undefined && Number(exitLineCode) === code;
+  return {
+    status,
+    line: preferred && preferred !== status && !repeatsExit ? preferred : "",
+  };
+}
 
 export function stepHeading(
   step: ToolStep,

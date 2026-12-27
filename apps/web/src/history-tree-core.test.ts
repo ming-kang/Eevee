@@ -8,11 +8,18 @@ import {
   WorkerId,
 } from "@eevee/protocol";
 import {
+  canLink,
   editMark,
+  findToolRow,
+  HISTORY_PAGE_LIMIT,
+  historyContext,
+  latestQuery,
+  moveTreeSelection,
   pageQuery,
+  requestToQuery,
   toggleReference,
+  treeDays,
   treeFocus,
-  treeGroups,
   treePreview,
   treeSelection,
 } from "./history-tree-core.ts";
@@ -29,21 +36,39 @@ function row(entryId: number, day = "2026-07-01", source: TreeRow["source"] = "u
   };
 }
 
-test("folding time branches skips their rows without losing the selected original", () => {
-  const rows = [row(21, "2026-07-02"), row(19), row(18), row(10, "2026-06-30")];
-  const { months, visible } = treeGroups(rows, new Set(["2026-07-01"]));
+test("a history row leads with the user's words and reveals only relevant context", () => {
+  const message = row(14);
+  message.quote = "You were reading the guide";
+  message.marks.push({ author: "router", text: "Important decision", references: [] });
+  assert.deepEqual(historyContext(message, "user", ""), { quote: false, marks: false });
+  assert.deepEqual(historyContext(message, "marked", ""), { quote: false, marks: true });
+  assert.deepEqual(historyContext(message, "dialogue", "GUIDE"), { quote: true, marks: false });
+  assert.deepEqual(historyContext(message, "all", "guide decision"), { quote: true, marks: true });
+  assert.equal(historyContext({ ...message, preview: "" }, "user", "").quote, true);
+});
+
+test("history groups consecutive rows by local day in order", () => {
+  const rows = [row(21, "2026-07-02"), row(20, "2026-07-02"), row(19), row(10, "2026-06-30")];
+  const days = treeDays(rows);
   assert.deepEqual(
-    months.map(({ month, days }) => [month, days.length]),
+    days.map(({ date, items }) => [date, items.map((item) => item.entryId)]),
     [
-      ["2026-07", 2],
-      ["2026-06", 1],
+      ["2026-07-02", [21, 20]],
+      ["2026-07-01", [19]],
+      ["2026-06-30", [10]],
     ],
   );
-  assert.deepEqual(visible, [rows[0], rows[3]]);
-  assert.equal(treeSelection(visible, 19), rows[3]);
-  assert.equal(treeSelection(rows, 19), rows[1]);
-  assert.deepEqual(treeGroups(rows, new Set(["2026-07"])).visible, [rows[3]]);
+  assert.equal(treeSelection(days[1]?.items ?? [], 19)?.entryId, 19);
   assert.equal(treeSelection([], 19), undefined);
+});
+
+test("keyboard movement wraps or clamps to the visible bounds", () => {
+  const rows = [row(3), row(2), row(1)];
+  assert.equal(moveTreeSelection(rows, undefined, 1)?.entryId, 3);
+  assert.equal(moveTreeSelection(rows, rows[0], -1)?.entryId, 3);
+  assert.equal(moveTreeSelection(rows, rows[1], 1)?.entryId, 1);
+  assert.equal(moveTreeSelection(rows, rows[2], 1)?.entryId, 1);
+  assert.equal(moveTreeSelection([], undefined, 1), undefined);
 });
 
 test("the history tree can select identical replies in one notice individually", () => {
@@ -52,12 +77,59 @@ test("the history tree can select identical replies in one notice individually",
   assert.equal(treeSelection([first, second, row(8)], 9, second.workerId), second);
 });
 
-test("Tree pagination retains filters and replaces the previous cursor", () => {
+test("Tree pagination keeps filters and replaces cursors with a bounded page size", () => {
   const page: TreePage = { conversationId: 1, older: true, newer: true, rows: [row(25), row(17)] };
-  const filters = { mode: "user", date: "2026-07", query: "find" } as const;
-  const older = pageQuery({ ...filters, around: 20 }, page, "older");
+  const filters = {
+    mode: "user",
+    date: "2026-07",
+    query: "find",
+    limit: HISTORY_PAGE_LIMIT,
+  } as const;
+  const older = pageQuery({ ...filters, around: 20, after: 30 }, page, "older");
   assert.deepEqual(older, { ...filters, before: 17 });
   assert.deepEqual(pageQuery(older, page, "newer"), { ...filters, after: 25 });
+  assert.deepEqual(latestQuery({ ...older, around: 17, before: 17 }), filters);
+});
+
+test("locating a request clears stale filters and chooses a mode that contains the target", () => {
+  assert.deepEqual(requestToQuery({ around: 12, toolCallId: "call-9" }), {
+    mode: "all",
+    limit: HISTORY_PAGE_LIMIT,
+    around: 12,
+  });
+  assert.deepEqual(requestToQuery({ mode: "dialogue", around: 12 }), {
+    mode: "dialogue",
+    limit: HISTORY_PAGE_LIMIT,
+    around: 12,
+  });
+  assert.deepEqual(requestToQuery({ editEntryId: 8 }), {
+    mode: "all",
+    limit: HISTORY_PAGE_LIMIT,
+    around: 8,
+  });
+  assert.deepEqual(requestToQuery({ search: " needle " }), {
+    mode: "dialogue",
+    limit: HISTORY_PAGE_LIMIT,
+    query: "needle",
+  });
+  assert.deepEqual(requestToQuery({ mode: "marked" }), {
+    mode: "marked",
+    limit: HISTORY_PAGE_LIMIT,
+  });
+});
+
+test("locating a tool call finds either multi-tool summaries or single tool rows", () => {
+  const multi = {
+    ...row(10, undefined, "assistant"),
+    tools: [
+      { id: "call-a", name: "read", preview: "a.ts" },
+      { id: "call-b", name: "bash", preview: "npm test" },
+    ],
+  };
+  assert.equal(findToolRow([row(9), multi], "call-b"), multi);
+  assert.equal(findToolRow([multi], "missing"), undefined);
+  const single = { ...row(11, undefined, "tool"), toolCallId: "call-c" };
+  assert.equal(findToolRow([single], "call-c"), single);
 });
 
 test("mark editing only changes user annotations and accepts other messages, not activity", () => {
@@ -67,6 +139,7 @@ test("mark editing only changes user annotations and accepts other messages, not
   target.marks.push({ author: "user", text: "Mine", references: [2] });
   const draft = editMark(target);
   assert.equal(draft.text, "Mine");
+  assert.equal(canLink(draft, row(3)), true);
   assert.deepEqual(toggleReference(draft, row(2)).references, []);
   assert.deepEqual(toggleReference(draft, row(3)).references, [2, 3]);
   assert.equal(toggleReference(draft, target), draft);
@@ -129,14 +202,6 @@ test("previews drop Markdown syntax from messages but keep commands verbatim", (
         "Two paths.\n\n| Format | State |\n| --- | :-: |\n| CSV | slow |\n\n---\n\n### Next\n\n- Fix CSV\n- [ ] Add tests\n\nSee [csv.ts](eevee:file/src/c…",
     }),
     "Two paths. Format State CSV slow Next: Fix CSV · Add tests See csv.ts…",
-  );
-  assert.equal(
-    treePreview({ source: "assistant", preview: "…### Next\n1. Fix CSV\n| --- | -…" }),
-    "…Next · Fix CSV",
-  );
-  assert.equal(
-    treePreview({ source: "assistant", preview: "See [csv.ts, lines…" }),
-    "See csv.ts, lines…",
   );
   assert.equal(treePreview({ source: "tool", preview: "ls *.ts | wc -l" }), "ls *.ts | wc -l");
 });

@@ -3,6 +3,7 @@ import { createContext, type ReactNode, useCallback, useContext, useMemo } from 
 import { api } from "./api.ts";
 import { useConversation } from "./conversation.tsx";
 import type { Problem } from "./error-messages.ts";
+import { RouterTasksProvider } from "./router-tasks.tsx";
 
 type RouterConversation = {
   readonly view?: ConversationViewPayload;
@@ -16,10 +17,12 @@ export const useRouterConversation = () => useContext(RouterConversationContext)
 export function RouterConversationProvider({
   projectId,
   enabled,
+  tasksVisible,
   children,
 }: {
   projectId: ProjectId;
   enabled: boolean;
+  tasksVisible: boolean;
   children: ReactNode;
 }) {
   const connect = useCallback(
@@ -31,7 +34,9 @@ export function RouterConversationProvider({
   const value = useMemo(() => ({ view, error }), [view, error]);
   return (
     <RouterConversationContext.Provider value={value}>
-      {children}
+      <RouterTasksProvider projectId={projectId} enabled={enabled && tasksVisible}>
+        {children}
+      </RouterTasksProvider>
     </RouterConversationContext.Provider>
   );
 }

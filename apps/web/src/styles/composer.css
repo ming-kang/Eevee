@@ -29,21 +29,44 @@
   .router-tasks-head .icon { @apply size-7; }
   .router-tasks-head .icon svg { @apply size-4; }
   .router-tasks-body { @apply min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-2.5; }
-  .router-tasks-empty { @apply m-0 px-3 py-3 text-xs text-muted; }
-  .router-tasks-popover .worker-tasks { @apply border-b-0 p-0; }
-  .router-tasks-popover .worker-tasks-list { max-height: none; overflow: visible; }
-  .router-tasks-popover .worker-task-row { @apply min-h-9 gap-1.5 rounded-lg px-1.5 py-1 text-xs; }
-  .router-tasks-popover .worker-task-toggle { @apply gap-1.5 px-1 py-1 rounded-md; }
-  .router-tasks-popover .worker-task-toggle code { font-size: var(--ev-reading-detail); }
-  .router-tasks-popover .status[data-status="running"] { color: var(--ev-accent); }
-  .router-tasks-popover .status[data-status="completed"] { color: var(--ev-positive); }
-  .router-tasks-popover .worker-task-stop { @apply min-h-7 rounded-full px-2 py-0.5; }
-  .router-tasks-popover .worker-task-last { @apply pb-1.5 pl-7; }
-  .router-tasks-popover .worker-task-tail {
-    max-width: calc(100% - 0.5rem);
-    @apply mx-1 mt-1 mb-1.5;
+  .router-tasks-empty, .router-tasks-note { @apply m-0 px-2.5 py-2 text-muted; font-size: var(--ev-reading-meta); }
+  .router-tasks-note { @apply pb-1; }
+  .router-task-live {
+    @apply mx-0.5 mb-1.5 rounded-[0.625rem] px-2 pt-1 pb-1.5;
     background: var(--ev-code-bg);
   }
+  .router-task-live .router-task-jump { @apply px-0 py-1; }
+  .router-task-jump {
+    @apply flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-lg bg-transparent px-2 py-1.5 text-left text-ink;
+  }
+  .router-task-jump { @variant can-hover-or-open { background: var(--ev-hover); } }
+  .router-task-live .router-task-jump { @variant can-hover-or-open { background: transparent; } }
+  .router-task-jump > .task-status-icon { @apply size-4 shrink-0; }
+  .router-task-jump > code {
+    @apply min-w-0 flex-1 truncate text-ink;
+    font-size: var(--ev-reading-detail);
+  }
+  .router-task-jump > time {
+    @apply shrink-0 text-muted tabular-nums;
+    font-size: var(--ev-reading-meta);
+  }
+  .router-task-live .task-reader-last {
+    display: block;
+    @apply mt-0.5 overflow-hidden text-ellipsis whitespace-nowrap text-muted;
+    padding-left: 1.625rem;
+    font-size: var(--ev-reading-meta);
+  }
+  .router-tasks-caption {
+    @apply m-0 px-2.5 pt-2.5 pb-1 text-muted;
+    font-size: var(--ev-reading-meta);
+  }
+  .router-tasks-foot { @apply shrink-0 border-t border-line px-2 py-1.5; }
+  .router-tasks-all {
+    @apply flex min-h-8 w-full items-center justify-between gap-2 rounded-lg bg-transparent px-2.5 text-left text-ink;
+    font-size: var(--ev-reading-detail);
+  }
+  .router-tasks-all { @variant can-hover-or-open { background: var(--ev-hover); } }
+  .router-tasks-all > svg { @apply size-3.5 text-muted; }
   .composer-dock[data-has-messages="true"]:not(:has(.composer-queue, .question-reminders, .notification-offer)) .composer::before {
     content: "";
     position: absolute;

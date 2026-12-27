@@ -6,6 +6,7 @@ export const SHORTCUTS = {
   router: ["Alt+1"],
   board: ["Alt+2", "Mod+Shift+B"],
   history: ["Alt+3"],
+  tasks: ["Alt+4"],
   files: ["Mod+Shift+E"],
   find: ["Mod+F"],
   settings: ["Mod+,"],
@@ -34,7 +35,8 @@ export const SHORTCUT_SHEET: ReadonlyArray<{
       ["quickOpen", "Quick open file"],
       ["router", "Router"],
       ["board", "Board"],
-      ["history", "History tree"],
+      ["history", "Conversation history"],
+      ["tasks", "Background tasks"],
       ["files", "Search files"],
       ["find", "Find"],
       ["settings", "Settings"],
@@ -104,7 +106,7 @@ export function runShortcut(
   actions: Partial<Record<ShortcutName, false | (() => void)>>,
 ) {
   if (event.defaultPrevented || event.repeat || event.isComposing) return;
-  for (const name of Object.keys(actions) as ShortcutName[]) {
+  for (const name of Object.keys(SHORTCUTS) as ShortcutName[]) {
     const run = actions[name];
     if (!run || !matchesShortcut(event, name)) continue;
     event.preventDefault();

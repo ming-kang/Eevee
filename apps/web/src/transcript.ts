@@ -160,6 +160,41 @@ type ResultMatch = {
   message: EntryModelMessagePayload;
 };
 
+export function toolCallStep(
+  call: Pick<ToolStep, "key" | "entryKey" | "name" | "args" | "at">,
+  found?: ResultMatch,
+  pending: ToolStep["status"] = "unpaired",
+  slot?: ToolSlot,
+  nestedTools?: LiveState["nestedTools"],
+): ToolStep {
+  const result = found?.message;
+  const images = messageImages(result?.content);
+  const diagnostics = found ? toolResultDiagnostics(found.entry) : slot?.diagnostics;
+  const durationMs =
+    result?.durationMs ??
+    (call.at !== undefined && result?.timestamp !== undefined && result.timestamp >= call.at
+      ? result.timestamp - call.at
+      : undefined);
+  return {
+    ...call,
+    status: result ? (result.isError ? "failed" : "done") : (slot?.status ?? pending),
+    output: found
+      ? toolResultOutputText(found.entry, found.message)
+      : cleanOutput(slot?.output ?? ""),
+    ...(images.length && { images }),
+    details: result ? result.details : slot?.details,
+    ...(diagnostics?.length ? { diagnostics } : {}),
+    ...(call.name === "codemode"
+      ? {
+          runsCode: typeof call.args?.code === "string",
+          children: nestedSteps(call.key, result?.details, nestedTools),
+        }
+      : {}),
+    at: result?.timestamp ?? call.at,
+    ...(durationMs !== undefined ? { durationMs } : {}),
+  };
+}
+
 type FlatMessage = {
   entry: EntryRecordPayload;
   markEntryId?: number;
@@ -291,40 +326,14 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
     const found =
       (slot?.entry === undefined ? undefined : state.resultEntriesById.get(Number(slot.entry))) ??
       state.results.get(id);
-    const result = found?.message;
-    const images = messageImages(result?.content);
-    const diagnostics = found ? toolResultDiagnostics(found.entry) : slot?.diagnostics;
-    const durationMs =
-      result?.durationMs ??
-      (result && at !== undefined && result.timestamp !== undefined && result.timestamp >= at
-        ? result.timestamp - at
-        : undefined);
     appendStep(
-      {
-        key: id,
-        ...(entryKey && { entryKey }),
-        name,
-        args,
-        status: result
-          ? result.isError
-            ? "failed"
-            : "done"
-          : (slot?.status ?? (preparing ? "preparing" : "unpaired")),
-        output: found
-          ? toolResultOutputText(found.entry, found.message)
-          : cleanOutput(slot?.output ?? ""),
-        ...(images.length && { images }),
-        details: result ? result.details : slot?.details,
-        ...(diagnostics?.length ? { diagnostics } : {}),
-        ...(name === "codemode"
-          ? {
-              runsCode: typeof args?.code === "string",
-              children: nestedSteps(id, result?.details, nestedTools),
-            }
-          : {}),
-        at: result?.timestamp ?? at,
-        ...(durationMs !== undefined ? { durationMs } : {}),
-      },
+      toolCallStep(
+        { key: id, ...(entryKey && { entryKey }), name, args, at },
+        found,
+        preparing ? "preparing" : "unpaired",
+        slot,
+        nestedTools,
+      ),
       at,
       id,
     );
@@ -953,10 +962,6 @@ export const isMarginal = (
 
 export function readableCount(items: readonly TranscriptItem[], chat: boolean) {
   return items.filter((item) => (chat ? isConversationMessage(item) : !isMarginal(item))).length;
-}
-
-export function workedOpen(item: Worked, userChoice?: boolean, revealingMatch = false): boolean {
-  return revealingMatch || (userChoice ?? item.autoOpen);
 }
 
 const GROUP_WINDOW_MS = 3 * 60_000;

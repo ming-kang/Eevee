@@ -23,6 +23,7 @@ import type {
   RouterHistoryEvent,
   RouterHistoryIndex,
 } from "./records.ts";
+import { summarizeToolCalls } from "./tool-summary.ts";
 
 type Exchange = Omit<RouterHistoryEvent, "id">;
 
@@ -106,19 +107,17 @@ function activityFor(entry: EntryRecord): HistoryActivity | undefined {
   const task =
     entry.kind === TASK_NOTIFICATION_ENTRY_KIND ? parseTaskNotification(entry.data) : undefined;
   if (task) return { ...base, source: "task", text: task.command };
-  if (
-    message.role !== "assistant" ||
-    message.stopReason === "error" ||
-    message.stopReason === "aborted"
-  )
-    return;
+  if (message.role !== "assistant") return;
   const calls = message.content.filter((part) => part.type === "toolCall");
   if (!calls[0]) return;
+  const { tools, searchText } = summarizeToolCalls(calls);
   return {
     ...base,
     source: "tool",
     text: calls.map((call) => call.name).join(", "),
     toolCallId: calls[0].id,
+    tools,
+    searchText,
   };
 }
 

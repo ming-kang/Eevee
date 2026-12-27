@@ -21,6 +21,7 @@ import {
   memo,
   type ReactNode,
   type Ref,
+  type RefObject,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -63,7 +64,7 @@ import {
   type TranscriptFocus,
 } from "./transcript-position.ts";
 import { buildQuotedTargets, focusRowKey } from "./transcript-targets.ts";
-import { useTranscriptViewport } from "./transcript-viewport.ts";
+import { type ReturnToReading, useTranscriptViewport } from "./transcript-viewport.ts";
 import { WorkedGroup } from "./transcript-work.tsx";
 import { TurnRail } from "./turn-rail.tsx";
 import { Empty } from "./ui.tsx";
@@ -260,6 +261,10 @@ export const Transcript = memo(function Transcript({
   mode = "log",
   findRef,
   latestRef,
+  currentTurnRef,
+  openRecord,
+  searchHistory,
+  onReturn,
   questions,
   ensureQuestion,
   unavailableQuestions,
@@ -284,6 +289,10 @@ export const Transcript = memo(function Transcript({
   mode?: "chat" | "log";
   findRef?: Ref<() => void>;
   latestRef?: Ref<() => void>;
+  currentTurnRef?: RefObject<string | undefined>;
+  openRecord?: (entryId: number, toolCallId?: string) => void;
+  searchHistory?: (search: string) => void;
+  onReturn?: (back?: ReturnToReading) => void;
   questions?: readonly RouterQuestion[];
   ensureQuestion?: (id: QuestionId) => void;
   unavailableQuestions?: ReadonlySet<QuestionId>;
@@ -383,6 +392,7 @@ export const Transcript = memo(function Transcript({
     readReply,
     prefix,
     tail,
+    searchHistory,
   );
   const matchKey = match?.key;
   const visibleItems = useMemo(() => (tail.length ? [...prefix, ...tail] : prefix), [prefix, tail]);
@@ -417,6 +427,7 @@ export const Transcript = memo(function Transcript({
   const showEarlier = useEarlierMessages(history, hidden, readable, !!target);
   const viewport = useTranscriptViewport({
     hidden,
+    onReturn,
     chat,
     items: view ? visibleItems : undefined,
     latestId: latestEntryId,
@@ -541,6 +552,7 @@ export const Transcript = memo(function Transcript({
               flashing={flashingKey === item.key}
               foldKey={JSON.stringify([projectId, conversationId, item.key])}
               matchKey={match?.groupKey === item.key ? matchKey : undefined}
+              openRecord={openRecord}
               onExpand={handleWorkedExpand}
             />
           );
@@ -599,6 +611,7 @@ export const Transcript = memo(function Transcript({
       flashingKey,
       conversationId,
       handleWorkedExpand,
+      openRecord,
       chat,
       locale,
       t,
@@ -746,7 +759,13 @@ export const Transcript = memo(function Transcript({
           <ArrowDown />
         </button>
       )}
-      <TurnRail items={navigationRows} read={readReply} scrollRef={ref} onJump={jumpTurn} />
+      <TurnRail
+        items={navigationRows}
+        read={readReply}
+        scrollRef={ref}
+        onJump={jumpTurn}
+        currentTurnRef={currentTurnRef}
+      />
     </div>
   );
 });

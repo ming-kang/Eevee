@@ -90,7 +90,8 @@ test("Tree and history share attributed marks but keep original messages and mod
       const all = await client.getRouterTree(id, { mode: "all" });
       const call = all.rows.find((row) => row.source === "tool");
       assert.ok(call?.toolCallId);
-      assert.equal(call.preview, "history");
+      assert.match(call.preview, /^history\b/);
+      assert.equal(call.tools?.length, 1);
       await assert.rejects(client.markRouterMessage(id, { entryId: call.entryId }), apiError(400));
       await talk(project, "browse");
       assert.match(results[2] ?? "", /1 events \(0 user, 0 replies\)/);
@@ -286,6 +287,104 @@ test("Tree previews keep line breaks so clients can recognize Markdown blocks", 
       );
     },
     { responseFactory: () => reply(answer) },
+  );
+});
+
+test("all view pages mixed tool calls and failed or interrupted calls with safe summaries", async () => {
+  let step = 0;
+  const responseFactory: FauxResponseFactory = (ctx) => {
+    const last = lastMessage(ctx);
+    if (last?.role === "toolResult") return reply("Finished after tools.");
+    const prompt = last ? messageText(last) : "";
+    if (prompt.startsWith("Normal tools"))
+      return reply(
+        [
+          fauxText("Reading and checking now."),
+          fauxToolCall("read", { path: "notes/alpha.txt" }, { id: "call-read" }),
+          fauxToolCall(
+            "bash",
+            { command: "node scripts/verify.mjs --tag=UNIQUE-TAIL-ARGUMENT" },
+            { id: "call-bash" },
+          ),
+        ],
+        { stopReason: "toolUse" },
+      );
+    if (prompt.startsWith("Abort tools"))
+      return reply(
+        [fauxToolCall("read", { path: "notes/interrupted.txt" }, { id: "call-aborted" })],
+        { stopReason: "aborted" },
+      );
+    if (prompt.startsWith("Error tools"))
+      return reply(
+        [fauxToolCall("grep", { pattern: "needle", path: "packages/core" }, { id: "call-error" })],
+        { stopReason: "error", errorMessage: "400 invalid request" },
+      );
+    step++;
+    return reply(`Acknowledged ${step}.`);
+  };
+  await withTestEngine(
+    async ({ client, engine, dir }) => {
+      const { id } = (await client.createProject({ workspaces: [dir] })).project;
+      using lease = await engine.acquireProject(id);
+      await talk(lease.handle, "Normal tools please");
+      await talk(lease.handle, "Abort tools now");
+      await talk(lease.handle, "Error tools now");
+
+      const all = await client.getRouterTree(id, { mode: "all", limit: 100 });
+      const mixed = all.rows.filter((row) => row.tools?.some((tool) => tool.id === "call-read"));
+      assert.equal(mixed.length, 1);
+      assert.equal(mixed[0]?.source, "assistant");
+      assert.equal(mixed[0]?.preview, "Reading and checking now.");
+      assert.deepEqual(mixed[0]?.tools, [
+        { id: "call-read", name: "read", preview: "notes/alpha.txt" },
+        {
+          id: "call-bash",
+          name: "bash",
+          preview: "node scripts/verify.mjs --tag=UNIQUE-TAIL-ARGUMENT",
+        },
+      ]);
+      assert.deepEqual(mixed[0]?.tools?.map(Object.keys), [
+        ["id", "name", "preview"],
+        ["id", "name", "preview"],
+      ]);
+
+      for (const query of ["alpha.txt", "UNIQUE-TAIL-ARGUMENT"]) {
+        const found = await client.getRouterTree(id, { mode: "all", query });
+        assert.equal(found.rows.length, 1);
+        assert.equal(found.rows[0]?.entryId, mixed[0]?.entryId);
+        assert.equal(found.rows[0]?.tools?.length, 2);
+      }
+
+      const aborted = all.rows.find((row) => row.tools?.some((tool) => tool.id === "call-aborted"));
+      const failed = all.rows.find((row) => row.tools?.some((tool) => tool.id === "call-error"));
+      assert.ok(aborted);
+      assert.equal(aborted.source, "tool");
+      assert.equal(aborted.tools?.length, 1);
+      assert.ok(failed);
+      assert.deepEqual(failed.tools, [
+        { id: "call-error", name: "grep", preview: "needle in packages/core" },
+      ]);
+
+      const dialogue = await client.getRouterTree(id, { mode: "dialogue", limit: 100 });
+      assert.ok(dialogue.rows.every((row) => row.tools === undefined));
+      assert.ok(
+        !dialogue.rows.some(
+          (row) => row.entryId === aborted.entryId || row.entryId === failed.entryId,
+        ),
+      );
+
+      const longQuote = "quoted line ".repeat(80);
+      await client.sendRouterMessage(id, {
+        text: `<annotations>\n{"excerpt":${JSON.stringify(longQuote)},"feedback":"用户批注原话"}\n</annotations>\n\nUser own words stay visible`,
+      });
+      await lease.handle.root.waitForIdle(context);
+      const userRows = await client.getRouterTree(id, { mode: "user", limit: 1 });
+      assert.match(userRows.rows[0]?.preview ?? "", /用户批注原话/);
+      assert.match(userRows.rows[0]?.preview ?? "", /User own words stay visible/);
+      assert.doesNotMatch(userRows.rows[0]?.preview ?? "", /<annotations>|quoted line/);
+      assert.match(userRows.rows[0]?.quote ?? "", /quoted line/);
+    },
+    { responseFactory },
   );
 });
 

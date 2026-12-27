@@ -1,10 +1,12 @@
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import {
   parseWithSchema,
+  splitAnnotations,
   type TreePage,
   type TreeQuery,
   TreeQuerySchema,
   type TreeRow,
+  type TreeToolSummary,
 } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
 import { periodRange } from "./browse.ts";
@@ -13,13 +15,40 @@ import type { RouterHistoryIndex, TreeEntry } from "./records.ts";
 
 type Readable = (reply: string) => string;
 
+function userTextForPreview(text: string): { body: string; quote?: string } {
+  const { annotations, body } = splitAnnotations(text);
+  const feedback = annotations.flatMap((item) =>
+    item.feedback?.trim() ? [item.feedback.trim()] : [],
+  );
+  const own = [...feedback, body.trim()].filter(Boolean).join("\n");
+  const excerpts = annotations.flatMap((item) =>
+    item.excerpt?.trim() ? [item.excerpt.trim()] : [],
+  );
+  return { body: own, ...(excerpts.length ? { quote: excerpts.join("\n") } : {}) };
+}
+
+function toolPreview(tools: readonly TreeToolSummary[], query?: string): string {
+  const text = tools
+    .map((tool) => (tool.preview ? `${tool.name} ${tool.preview}` : tool.name))
+    .join("\n");
+  return centeredExcerpt(text, query, 240).trim();
+}
+
 function treeRow(entry: TreeEntry, readable: Readable, query?: string): TreeRow {
-  const text = entry.source === "assistant" ? readable(entry.text) : entry.text;
+  const user = entry.source === "user" ? userTextForPreview(entry.text) : undefined;
+  const text = entry.source === "assistant" ? readable(entry.text) : (user?.body ?? entry.text);
+  const preview =
+    entry.source === "tool" && entry.tools?.length
+      ? toolPreview(entry.tools, query)
+      : centeredExcerpt(text, query, 240).trim();
+  const quote = user?.quote ? centeredExcerpt(user.quote, query, 240).trim() : undefined;
   return {
     entryId: entry.entryId,
     at: entry.at,
     source: entry.source,
-    preview: centeredExcerpt(text, query, 240).trim(),
+    preview,
+    ...(quote ? { quote } : {}),
+    ...(entry.tools?.length ? { tools: entry.tools } : {}),
     marks: entry.marks ?? [],
     ...("ticketId" in entry && { ticketId: entry.ticketId }),
     ...("workerId" in entry && { workerId: entry.workerId }),

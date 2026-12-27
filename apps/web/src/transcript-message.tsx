@@ -26,6 +26,7 @@ import { RunError, Thoughts } from "./transcript-awareness.tsx";
 import { entryIdFromKey } from "./transcript-history.ts";
 import type { TranscriptTarget } from "./transcript-targets.ts";
 import { AssistantChatMeta, AssistantFooter, MessageActions } from "./transcript-work.tsx";
+import { isWorkerDelegation } from "./work-summary.ts";
 
 export type RetryAction = { run: () => void; busy: boolean };
 
@@ -140,8 +141,14 @@ export const Message = memo(function Message({
   const sender = item.from && (
     <span className="notice-from">{item.from === "router" ? "Router" : item.from}</span>
   );
-  const className =
-    item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
+  const delegation = !chat && isWorkerDelegation(item);
+  const routerNoticeHead = !chat && item.kind === "notice" && item.from === "router";
+  const className = [
+    item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message",
+    delegation ? "worker-delegation" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const assistant = item.kind === "assistant" && !item.streaming;
   const hasReply = assistant && !!item.text.trim();
   const showActions = chat && hasReply;
@@ -161,7 +168,7 @@ export const Message = memo(function Message({
       references.map(({ label }) => label).join(", ");
     return (
       <>
-        {chat && (copyText.trim() || mark || time) && (
+        {(copyText.trim() || mark || time) && (
           <MessageActions text={copyText} quote={quote} mark={mark} time={time} />
         )}
         {item.images && <MessageImages images={item.images} />}
@@ -212,7 +219,7 @@ export const Message = memo(function Message({
       data-flash={flashing || undefined}
     >
       {speaker && <h2 className="sr-only" aria-label={t(speaker)} />}
-      {time && item.kind !== "user" && !showActions && (
+      {time && item.kind !== "user" && !showActions && !routerNoticeHead && (
         <span className="row-time tabular-nums" aria-hidden="true">
           {time}
         </span>
@@ -223,7 +230,12 @@ export const Message = memo(function Message({
         <RunError detail={item.text} />
       ) : (
         <>
-          {sender && item.kind === "notice" && chat ? (
+          {routerNoticeHead ? (
+            <header className="notice-header worker-delegation-head">
+              <span>{delegation ? t("Router's delegation") : "Router"}</span>
+              {time && <span className="worker-delegation-time tabular-nums">{time}</span>}
+            </header>
+          ) : sender && item.kind === "notice" && chat ? (
             <header className="notice-header">{sender}</header>
           ) : (
             sender

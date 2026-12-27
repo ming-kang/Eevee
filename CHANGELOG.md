@@ -9,8 +9,12 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - The Board now uses the full center pane to show work in progress, open Tickets and recent history. Open Tickets from the Board or a conversation in tabs alongside files. Closing a tab leaves the Ticket untouched.
 - Read and quote the Ticket document directly, including interactive GenUI previews. Jump to Worker reports and return to the same reading position.
 - The reading size now scales work records and their details. The composer gives the draft its own full-width row.
+- Open conversation history and background tasks in center tabs without leaving the Router. Jump from a work summary to the full record, inspect individual tool calls, or search by command or file name. Return to your reading position after following a message.
+- Running tasks come first. Recent commands open inline with their output, with longer logs available on demand. Open conversation history with Alt+3 and background tasks with Alt+4.
+- Scrollbars stay slim and appear on hover across panes, tabs, code and diffs instead of native bar buttons.
 
 ### Fixed
+- History previews show your words separately from quoted passages and marks instead of displaying annotation data.
 - Reaching the shared ChatGPT subscription limit no longer looks like a sign-in failure, even when the provider suggests using an API key.
 
 ## [26.1227.1] - 2026-12-27

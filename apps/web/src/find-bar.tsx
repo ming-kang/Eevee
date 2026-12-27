@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
+import { ChevronDown, ChevronUp, History, Search, X } from "lucide-react";
 import type { Ref } from "react";
 import { useI18n } from "./i18n.tsx";
 
@@ -12,6 +12,7 @@ export function FindBar({
   current,
   count,
   move,
+  searchHistory,
   close,
 }: {
   input: Ref<HTMLInputElement>;
@@ -23,6 +24,7 @@ export function FindBar({
   current: number;
   count: number;
   move: (direction: 1 | -1) => void;
+  searchHistory?: () => void;
   close: () => void;
 }) {
   const { t } = useI18n();
@@ -66,6 +68,17 @@ export function FindBar({
       >
         <ChevronDown />
       </button>
+      {searchHistory && (
+        <button
+          type="button"
+          className="transcript-action"
+          onClick={searchHistory}
+          title={t("Search messages and marks")}
+          aria-label={t("Search messages and marks")}
+        >
+          <History />
+        </button>
+      )}
       <button
         className="transcript-action"
         type="button"

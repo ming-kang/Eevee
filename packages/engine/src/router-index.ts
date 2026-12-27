@@ -17,6 +17,25 @@ type EventRow = {
   readonly event_json: string;
 };
 
+function assembleTreeGroup(
+  items: readonly { event: TreeEntry; exchange: boolean }[],
+  all: boolean,
+): TreeEntry[] {
+  const exchanges = items.filter((item) => item.exchange).map((item) => item.event);
+  if (!all) return exchanges;
+  const activities = items.filter((item) => !item.exchange).map((item) => item.event);
+  if (exchanges.some((event) => event.source === "reply")) return exchanges;
+  const tools = activities.flatMap((activity) =>
+    "tools" in activity && activity.tools ? activity.tools : [],
+  );
+  const first = exchanges[0];
+  if (first) {
+    if (first.source === "assistant" && tools.length > 0) return [{ ...first, tools }];
+    return [first];
+  }
+  return activities;
+}
+
 function eventFromRow(row: EventRow): RouterHistoryEvent {
   return JSON.parse(row.event_json) as RouterHistoryEvent;
 }
@@ -109,15 +128,27 @@ class SqliteRouterIndex implements RouterHistoryIndex {
       const insert = this.#db.prepare(
         "INSERT INTO events (exchange_no, entry_id, source, at, text, ticket_id, event_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
       );
-      for (const event of [...events, ...(update?.activity ?? [])]) {
+      for (const event of events) {
         insert.run(
-          "id" in event ? event.id : null,
+          event.id,
           event.entryId,
           event.source,
           event.at,
           event.text.toLowerCase(),
-          "ticketId" in event ? (event.ticketId ?? null) : null,
+          event.ticketId ?? null,
           JSON.stringify(event),
+        );
+      }
+      for (const activity of update?.activity ?? []) {
+        const { searchText, ...stored } = activity;
+        insert.run(
+          null,
+          activity.entryId,
+          activity.source,
+          activity.at,
+          (searchText ?? activity.text).toLowerCase(),
+          null,
+          JSON.stringify(stored),
         );
       }
       this.#db.prepare("UPDATE position SET through = ? WHERE id = 1").run(through);
@@ -224,21 +255,29 @@ class SqliteRouterIndex implements RouterHistoryIndex {
       filter.sql += ` AND e.entry_id ${after === undefined ? "<" : ">"} ?`;
       filter.parameters.push(cursor);
     }
+    const exchangeOnly = query.mode === "all" ? "" : " AND outer_event.exchange_no IS NOT NULL";
     const rows = this.#db
       .prepare(`
-      SELECT e.event_json, min(e.exchange_no),
-             json_group_array(json(e.event_json) ORDER BY e.exchange_no DESC) FILTER (WHERE e.source = 'reply') AS replies,
-             group_concat(json_extract(e.event_json, '$.text')) FILTER (WHERE e.source = 'tool') AS tools
-      FROM events e WHERE 1 ${filter.sql}
-      GROUP BY e.entry_id ORDER BY e.entry_id ${order} LIMIT ?
+      SELECT outer_event.event_json, outer_event.exchange_no
+      FROM events AS outer_event
+      WHERE outer_event.entry_id IN (
+        SELECT e.entry_id FROM events AS e WHERE 1 ${filter.sql}
+        GROUP BY e.entry_id ORDER BY e.entry_id ${order} LIMIT ?
+      )${exchangeOnly}
+      ORDER BY outer_event.entry_id ${order}, outer_event.exchange_no DESC
     `)
-      .all(...filter.parameters, limit);
-    return rows.map((row) => {
-      if (row.replies !== "[]") return JSON.parse(String(row.replies)) as TreeEntry[];
-      const event = JSON.parse(String(row.event_json)) as TreeEntry;
-      if (event.source === "assistant" && row.tools) event.text = `[${row.tools}] ${event.text}`;
-      return [event];
-    });
+      .all(...filter.parameters, limit) as (EventRow & { exchange_no: number | null })[];
+    const groups = new Map<number, { event: TreeEntry; exchange: boolean }[]>();
+    for (const row of rows) {
+      const event = JSON.parse(row.event_json) as TreeEntry;
+      let group = groups.get(event.entryId);
+      if (!group) {
+        group = [];
+        groups.set(event.entryId, group);
+      }
+      group.push({ event, exchange: row.exchange_no !== null });
+    }
+    return [...groups.values()].map((group) => assembleTreeGroup(group, query.mode === "all"));
   }
 
   search(query: RouterHistoryQuery): HistoryHit[] {

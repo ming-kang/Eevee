@@ -1,12 +1,21 @@
 import type { ProjectSummary, TicketId, TicketSummary } from "@eevee/protocol";
-import { ChevronDown, Folder, History, KanbanSquare, NotepadText, SquareX, X } from "lucide-react";
+import {
+  ChevronDown,
+  Folder,
+  History,
+  KanbanSquare,
+  NotepadText,
+  SquareTerminal,
+  SquareX,
+  X,
+} from "lucide-react";
 import { type MouseEvent, memo, type ReactNode, useCallback, useMemo } from "react";
 import { ActionMenu, type MenuAction, useContextMenu } from "./action-menu.tsx";
 import { type CenterTab, documentTabLabels, tabId } from "./document-tabs.ts";
 import { fileActions } from "./file-actions.tsx";
 import { FileIcon } from "./file-icon.tsx";
 import { useI18n } from "./i18n.tsx";
-import type { CenterView } from "./place.ts";
+import { type CenterView, readerTitle } from "./place.ts";
 import { shortcutHint } from "./shortcuts.ts";
 
 function ClosableTab({
@@ -111,12 +120,25 @@ export const CenterTabs = memo(function CenterTabs({
 }) {
   const { t } = useI18n();
   const labels = useMemo(() => documentTabLabels(tabs.filter((tab) => "file" in tab)), [tabs]);
-  const title = (tab: CenterTab) =>
-    "ticketId" in tab
+  const title = (tab: CenterTab) => {
+    if ("reader" in tab) return t(readerTitle(tab.reader));
+    return "ticketId" in tab
       ? tickets.get(tab.ticketId)?.title || tab.ticketId
       : (labels.get(tabId(tab)) ?? tab.file.name);
-  const icon = (tab: CenterTab) =>
-    "ticketId" in tab ? <NotepadText aria-hidden="true" /> : <FileIcon path={tab.file.path} />;
+  };
+  const icon = (tab: CenterTab) => {
+    if ("reader" in tab)
+      return tab.reader === "history" ? (
+        <History aria-hidden="true" />
+      ) : (
+        <SquareTerminal aria-hidden="true" />
+      );
+    return "ticketId" in tab ? (
+      <NotepadText aria-hidden="true" />
+    ) : (
+      <FileIcon path={tab.file.path} />
+    );
+  };
   const { show, menu } = useContextMenu();
   const closing = (kept?: string): MenuAction[] =>
     tabs.length > 1
@@ -168,7 +190,13 @@ export const CenterTabs = memo(function CenterTabs({
               <ClosableTab
                 key={id}
                 title={name}
-                hint={"file" in tab ? tab.file.label : `${name} · ${tab.ticketId}`}
+                hint={
+                  "file" in tab
+                    ? tab.file.label
+                    : "ticketId" in tab
+                      ? `${name} · ${tab.ticketId}`
+                      : name
+                }
                 icon={icon(tab)}
                 selected={active === id}
                 dirty={dirty.has(id)}

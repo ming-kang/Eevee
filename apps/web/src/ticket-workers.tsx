@@ -145,7 +145,7 @@ function WorkerSession({
 }) {
   const { t } = useI18n();
   const [closing, setClosing] = useState(false);
-  const [tasksOpen, setTasksOpen] = useState(true);
+  const [tasksOpen, setTasksOpen] = useState(false);
   const [focusedTask, setFocusedTask] = useState<{ taskId: BackgroundTaskId } | undefined>(
     selection.taskId ? { taskId: selection.taskId } : undefined,
   );
@@ -253,15 +253,16 @@ function WorkerSession({
           open={tasksOpen}
           onToggle={(event) => setTasksOpen(event.currentTarget.open)}
         >
-          <summary>{t("Background tasks")}</summary>
+          <summary>
+            {t("Background tasks")}{" "}
+            <span className="tabular-nums text-subtle">{taskList.tasks.length}</span>
+          </summary>
           <RunTasks
             projectId={projectId}
             owner={owner}
             taskList={taskList}
             focusTask={focusedTask}
-            enabled={!inactive}
-            hideLabel
-            onOpenTask={(task) => setFocusedTask({ taskId: task.id })}
+            enabled={!inactive && tasksOpen}
           />
         </details>
       )}
@@ -281,6 +282,7 @@ function WorkerSession({
             key={workerId}
             projectId={projectId}
             remember
+            mode="log"
             ticketId={ticket.id}
             messageFocus={focus}
             view={live.view}

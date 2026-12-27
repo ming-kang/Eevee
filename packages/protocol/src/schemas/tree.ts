@@ -41,11 +41,20 @@ export const TreeQuerySchema = obj({
 });
 export type TreeQuery = Static<typeof TreeQuerySchema>;
 
+export const TreeToolSummarySchema = obj({
+  id: str(),
+  name: str(),
+  preview: str(),
+});
+export type TreeToolSummary = Static<typeof TreeToolSummarySchema>;
+
 const TreeRowSchema = obj({
   entryId,
   at: num(),
   source: oneOf([...ROUTER_HISTORY_SOURCES, "tool", "compaction", "task"]),
   preview: str(),
+  quote: opt(str()),
+  tools: opt(arr(TreeToolSummarySchema)),
   marks: arr(HistoryMarkSchema),
   ticketId: opt(TicketId.schema),
   workerId: opt(WorkerId.schema),

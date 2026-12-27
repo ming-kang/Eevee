@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   ariaShortcut,
   matchesShortcut,
+  runShortcut,
   SHORTCUT_SHEET,
   SHORTCUTS,
   type ShortcutName,
@@ -67,4 +68,26 @@ test("labels and hints spell the same keys for the platform", () => {
   assert.equal(shortcutLabel("Mod+Alt+B", true), "⌘⌥B");
   assert.match(shortcutHint("Find", "find"), /^Find · /);
   assert.equal(ariaShortcut("board", false), "Alt+2 Control+Shift+B");
+});
+
+test("pressing any unrelated key never throws when extra actions are passed", () => {
+  const actions = {
+    history: () => {},
+    fullRecord: () => {},
+  } as unknown as Parameters<typeof runShortcut>[1];
+  assert.doesNotThrow(() =>
+    runShortcut(
+      Object.assign(new Event("keydown"), {
+        key: "Escape",
+        code: "Escape",
+        repeat: false,
+        isComposing: false,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+      }) as unknown as KeyboardEvent,
+      actions,
+    ),
+  );
 });

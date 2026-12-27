@@ -20,7 +20,6 @@ import {
   type ToolStep,
   type TranscriptItem,
   turnAfter,
-  workedOpen,
 } from "./transcript.ts";
 import {
   findMatches,
@@ -29,7 +28,14 @@ import {
 } from "./transcript-targets.ts";
 import { cleanOutput, diffStats, toolAction, toolSummary } from "./transcript-tools.ts";
 import { BREAK, visibleText } from "./visible-text.ts";
-import { lastLine, stepChanges, stepHeading, stepStatus, summarizeWork } from "./work-summary.ts";
+import {
+  lastLine,
+  stepChanges,
+  stepHeading,
+  stepStatus,
+  summarizeWork,
+  workedGroupOpen as workedOpen,
+} from "./work-summary.ts";
 
 type LiveSpec = {
   busy?: boolean;

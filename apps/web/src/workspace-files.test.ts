@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type GitFileStatusCode, TicketId, WorkerId, type WorkspaceKey } from "@eevee/protocol";
+import { formatAddress, parseAddress } from "./address.ts";
 import { directoryBreadcrumbs, filterDirectories } from "./directory-browser-core.ts";
 import {
   closeOtherTabs,
@@ -27,7 +28,7 @@ import {
   tabSpot,
 } from "./document-tabs.ts";
 import { ancestorDirPaths, buildPierreTreeData, type WorkspaceGitInfo } from "./file-tree.ts";
-import { START, ticketPlace } from "./place.ts";
+import { mobileView, readerPlace, START, ticketPlace } from "./place.ts";
 
 function treeData(
   snaps: { workspace: WorkspaceKey; rootName: string; paths: string[] }[],
@@ -43,7 +44,7 @@ function treeData(
 }
 const empty = restoreTabs({ items: [] }, START);
 const paths = ({ items }: OpenTabs) =>
-  items.map((tab) => ("file" in tab ? tab.file.path : tab.ticketId));
+  items.map((tab) => ("file" in tab ? tab.file.path : tabId(tab)));
 const git = (entries: [string, GitFileStatusCode][]): WorkspaceGitInfo => ({
   isGitRepo: true,
   statusByPath: new Map(entries),
@@ -60,6 +61,29 @@ const openTab = (path: string, workspaceId = "/work/app"): DocumentTab => ({
     mimeType: "a/b",
     size: 1,
   },
+});
+
+test("history and task readers each reuse one independent, addressable tab", () => {
+  const history = readerPlace("history");
+  const tasks = readerPlace("tasks");
+  let tabs = openDocumentTab(empty, openTab("README.md"));
+  tabs = followPlace(tabs, ticketPlace({ id: TicketId.parse("t-1") }));
+  for (const place of [history, tasks, history]) {
+    tabs = followPlace(tabs, place);
+    assert.equal(tabs.active, place.center);
+    assert.equal(mobileView(place), place.center);
+    const hash = formatAddress("p-01234567", place);
+    assert.equal(hash, `#/p-01234567/${place.center}`);
+    assert.equal(parseAddress(hash).place.center, place.center);
+  }
+  assert.deepEqual(paths(tabs), ["README.md", "t-1", "history", "tasks"]);
+  const saved = parseSavedTabs(serializeTabs(tabs));
+  assert.deepEqual(rememberedPlace(saved, []), history);
+  const { next, tabs: closed } = closeTab(pruneDocumentTabs(tabs, new Set(), new Set()), "history");
+  assert.ok(next);
+  assert.deepEqual(tabPlace(next), tasks);
+  assert.deepEqual(paths(closed), ["t-1", "tasks"]);
+  assert.deepEqual(lastClosedTab(closed, []), { reader: "history" });
 });
 
 test("tabs with the same file name show just enough of the folder to tell them apart", () => {

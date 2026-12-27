@@ -1,0 +1,298 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+  AssistantEntry,
+  type Conversation,
+  type EntryId,
+  type EntryRecord,
+  ROOT_CONVERSATION_ID,
+  UserEntry,
+} from "@earendil-works/pi-durable";
+import { annotationBlock, filePartText } from "@eevee/protocol";
+import { projectExchanges, syncEvents } from "../src/history/projection.ts";
+import type {
+  HistoryUpdate,
+  RouterHistoryEvent,
+  RouterHistoryIndex,
+  TreeEntry,
+} from "../src/history/records.ts";
+import { summarizeToolCalls } from "../src/history/tool-summary.ts";
+import { readTree } from "../src/history/tree.ts";
+
+function treeIndex(groups: TreeEntry[][]): RouterHistoryIndex {
+  return {
+    tree: () => groups,
+  } as unknown as RouterHistoryIndex;
+}
+
+test("user tree previews unwrap valid annotations before clipping and separate quotes", () => {
+  const longExcerpt = `quoted opening ${"quoted English passage ".repeat(30)}quoted ending`;
+  const annotations = [
+    {
+      source: { kind: "file", path: "docs/plan.md", start: 3 } as const,
+      excerpt: longExcerpt,
+      feedback: "保留这个结论，但别照抄引用",
+    },
+    { excerpt: "Second cited line", feedback: "Check English wording too." },
+  ];
+  const raw = [
+    annotationBlock(annotations),
+    "",
+    "[file: notes.md]",
+    "[image]",
+    "",
+    "My ordinary English sentence stays intact, including <angle-brackets> and /skill:literal.",
+  ].join("\n");
+  const entry = { id: 0, entryId: 7, at: 10, source: "user" as const, text: raw };
+  const page = readTree(treeIndex([[entry]]), { mode: "user" });
+  const row = page.rows[0];
+  assert.ok(row);
+  assert.match(row.preview, /保留这个结论，但别照抄引用/);
+  assert.match(row.preview, /Check English wording too\./);
+  assert.match(
+    row.preview,
+    /My ordinary English sentence stays intact, including <angle-brackets> and \/skill:literal\./,
+  );
+  assert.match(row.preview, /\[file: notes\.md\]/);
+  assert.match(row.preview, /\[image\]/);
+  assert.doesNotMatch(row.preview, /<annotations>|"excerpt"|quoted English passage/);
+  assert.ok((row.quote?.length ?? 0) < 250);
+  assert.match(row.quote ?? "", /quoted opening/);
+  assert.doesNotMatch(row.quote ?? "", /Second cited line/);
+  const quoteHit = readTree(treeIndex([[entry]]), { mode: "user", query: "quoted ending" }).rows[0];
+  assert.match(quoteHit?.quote ?? "", /quoted ending/);
+  assert.ok((quoteHit?.quote?.length ?? 0) < 250);
+  assert.doesNotMatch(row.quote ?? "", /保留这个结论/);
+  assert.equal(entry.text, raw);
+});
+
+test("user tree previews only unwrap valid annotation envelopes and keep attachment user text", () => {
+  const invalid = `<annotations>\n{"excerpt":42}\n</annotations>\n\nKeep literal English <b>markup</b>`;
+  const invalidRow = readTree(
+    treeIndex([[{ id: 0, entryId: 1, at: 1, source: "user", text: invalid }]]),
+    { mode: "user" },
+  ).rows[0];
+  assert.equal(invalidRow?.preview, invalid);
+  assert.equal(invalidRow?.quote, undefined);
+
+  const body = "Keep [image] and [file: literal] and References are relative to my English notes.";
+  const raw = `${annotationBlock([{ excerpt: "布局摘录", feedback: "只看布局" }])}\n\n${body}`;
+  const row = readTree(treeIndex([[{ id: 0, entryId: 2, at: 2, source: "user", text: raw }]]), {})
+    .rows[0];
+  assert.equal(row?.preview, `只看布局\n${body}`);
+  assert.equal(row?.quote, "布局摘录");
+
+  const [projected] = projectExchanges({
+    id: 5 as EntryId,
+    conversationId: ROOT_CONVERSATION_ID,
+    kind: UserEntry.kind,
+    model: [
+      {
+        role: "user",
+        timestamp: 5,
+        content: [
+          { type: "text", text: annotationBlock([{ excerpt: "图 2", feedback: "检查这张截图" }]) },
+          { type: "image", data: "aGVsbG8=", mimeType: "image/png" },
+          {
+            type: "text",
+            text: filePartText({
+              name: "notes.md",
+              path: "notes.md",
+              mimeType: "text/plain",
+              data: "aGVsbG8=",
+              size: 5,
+            }),
+          },
+          { type: "text", text: "Attachment English words survive intact." },
+        ],
+      },
+    ],
+  });
+  assert.ok(projected);
+  const attachmentRow = readTree(treeIndex([[{ ...projected, id: 0 }]]), { mode: "user" }).rows[0];
+  assert.equal(
+    attachmentRow?.preview,
+    "检查这张截图\n[image]\n[file: notes.md]\nAttachment English words survive intact.",
+  );
+  assert.equal(attachmentRow?.quote, "图 2");
+
+  const quoteOnly = readTree(
+    treeIndex([
+      [
+        {
+          id: 0,
+          entryId: 3,
+          at: 3,
+          source: "user",
+          text: annotationBlock([{ excerpt: "Only quote" }]),
+        },
+      ],
+    ]),
+    { mode: "user" },
+  ).rows[0];
+  assert.equal(quoteOnly?.preview, "");
+  assert.equal(quoteOnly?.quote, "Only quote");
+});
+
+test("syncEvents indexes every ordered tool call including persisted failed and aborted calls", async () => {
+  const entries: EntryRecord[] = [
+    {
+      id: 1 as EntryId,
+      conversationId: ROOT_CONVERSATION_ID,
+      kind: UserEntry.kind,
+      model: [{ role: "user", content: "Go", timestamp: 10 }],
+    },
+    {
+      id: 2 as EntryId,
+      conversationId: ROOT_CONVERSATION_ID,
+      kind: AssistantEntry.kind,
+      model: [
+        fauxAssistantMessage(
+          [
+            fauxText("Checking both files."),
+            fauxToolCall("read", { path: "src/one.ts", offset: 5, limit: 20 }, { id: "call-1" }),
+            fauxToolCall(
+              "bash",
+              { command: "npm run check --workspace=packages/core" },
+              { id: "call-2" },
+            ),
+          ],
+          { stopReason: "toolUse", timestamp: 20 },
+        ),
+      ],
+    },
+    {
+      id: 3 as EntryId,
+      conversationId: ROOT_CONVERSATION_ID,
+      kind: AssistantEntry.kind,
+      model: [
+        fauxAssistantMessage([fauxToolCall("read", { path: "src/aborted.ts" }, { id: "call-3" })], {
+          stopReason: "aborted",
+          timestamp: 30,
+        }),
+      ],
+    },
+    {
+      id: 4 as EntryId,
+      conversationId: ROOT_CONVERSATION_ID,
+      kind: AssistantEntry.kind,
+      model: [
+        fauxAssistantMessage(
+          [
+            fauxText("Partial failed text"),
+            fauxToolCall(
+              "write",
+              { path: "src/failed.ts", content: "PRIVATE-BODY" },
+              { id: "call-4" },
+            ),
+            fauxToolCall("grep", { pattern: "needle", path: "packages/core" }, { id: "call-5" }),
+          ],
+          { stopReason: "error", errorMessage: "provider failed", timestamp: 40 },
+        ),
+      ],
+    },
+  ];
+  let captured: readonly RouterHistoryEvent[] = [];
+  let capturedUpdate: HistoryUpdate | undefined;
+  const index = {
+    position: () => ({ through: 0, count: 0 }),
+    replaceTail: (
+      _start: number,
+      events: readonly RouterHistoryEvent[],
+      _through: number,
+      update?: HistoryUpdate,
+    ) => {
+      captured = events;
+      capturedUpdate = update;
+    },
+  } as unknown as RouterHistoryIndex;
+  const root = {
+    entries: async () => ({ items: entries, next: undefined }),
+  } as unknown as Conversation;
+  await syncEvents(root, index, context);
+
+  assert.deepEqual(
+    captured.map((event) => event.entryId),
+    [1, 2],
+  );
+  const abortedEntry = entries[2];
+  const failedEntry = entries[3];
+  assert.ok(abortedEntry && failedEntry);
+  assert.equal(projectExchanges(abortedEntry).length, 0);
+  assert.equal(projectExchanges(failedEntry).length, 0);
+  const activities = capturedUpdate?.activity ?? [];
+  assert.deepEqual(
+    activities.map((item) => item.entryId),
+    [2, 3, 4],
+  );
+  assert.deepEqual(
+    activities[0]?.tools?.map((tool) => tool.id),
+    ["call-1", "call-2"],
+  );
+  assert.equal(activities[0]?.toolCallId, "call-1");
+  assert.equal(activities[1]?.tools?.[0]?.id, "call-3");
+  assert.deepEqual(
+    activities[2]?.tools?.map((tool) => tool.id),
+    ["call-4", "call-5"],
+  );
+  assert.equal(activities[2]?.tools?.[0]?.preview.includes("PRIVATE-BODY"), false);
+});
+
+test("tool summaries expose safe searchable arguments without sensitive payloads", () => {
+  const secret = "SECRET-DOCUMENT-CONTENT";
+  const tail = "--unique-tail-option";
+  const longCommand = `${"echo segment && ".repeat(20)}${tail}`;
+  const { tools, searchText } = summarizeToolCalls([
+    { id: "w", name: "write", arguments: { path: "src/out.ts", content: secret } },
+    { id: "b", name: "bash", arguments: { command: longCommand } },
+  ]);
+  assert.deepEqual(
+    tools.map((tool) => Object.keys(tool)),
+    [
+      ["id", "name", "preview"],
+      ["id", "name", "preview"],
+    ],
+  );
+  assert.ok(tools[0]?.preview.includes("src/out.ts"));
+  assert.ok(!tools[0]?.preview.includes(secret));
+  assert.ok(!tools[1]?.preview.includes(tail));
+  assert.ok(searchText.includes(tail));
+  assert.ok(!searchText.includes(secret));
+});
+
+test("readTree exposes tool summaries once per entry while keeping dialogue clean", () => {
+  const assistant: TreeEntry = {
+    id: 1,
+    entryId: 10,
+    at: 10,
+    source: "assistant",
+    text: "I will read and verify.",
+    tools: [
+      { id: "c1", name: "read", preview: "src/a.ts:2+4" },
+      { id: "c2", name: "bash", preview: "npm test" },
+    ],
+  };
+  const toolOnly: TreeEntry = {
+    entryId: 11,
+    at: 11,
+    source: "tool",
+    text: "read, grep",
+    toolCallId: "c3",
+    tools: [
+      { id: "c3", name: "read", preview: "src/b.ts" },
+      { id: "c4", name: "grep", preview: "needle in packages" },
+    ],
+  };
+  const page = readTree(treeIndex([[toolOnly, assistant]]), { mode: "all" });
+  assert.deepEqual(
+    page.rows.map((row) => [row.entryId, row.source, row.preview, row.tools]),
+    [
+      [11, "tool", "read src/b.ts\ngrep needle in packages", toolOnly.tools],
+      [10, "assistant", "I will read and verify.", assistant.tools],
+    ],
+  );
+  const dialogue = readTree(treeIndex([[assistant]]), { mode: "dialogue" });
+  assert.equal(dialogue.rows[0]?.preview, "I will read and verify.");
+});

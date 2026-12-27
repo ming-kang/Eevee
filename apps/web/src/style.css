@@ -8,6 +8,8 @@
 @import "./styles/welcome.css";
 @import "./styles/global-commands.css";
 @import "./styles/history-tree.css";
+@import "./styles/history-tool-detail.css";
+@import "./styles/task-reader.css";
 @import "./styles/pickers.css";
 @import "./styles/workbench.css";
 @import "./styles/transcript.css";
@@ -226,19 +228,7 @@
   .ticket-toggle:is([data-status="running"], [data-status="stopping"]) > .ticket-state { animation: ev-spin 1.6s linear infinite; }
   .board-detail { @apply overflow-hidden bg-canvas; }
   .worker-tasks { @apply shrink-0 border-b border-line px-3 py-2; }
-  .worker-tasks-heading { @apply flex items-center gap-2 pb-1 text-xs font-medium text-muted; }
-  .worker-tasks-heading svg, .worker-task-row svg { @apply size-3.5 shrink-0; }
-  .worker-tasks-list { @apply max-h-[min(16rem,32dvh)] overflow-auto; }
-  .worker-task-row { @apply flex min-h-8 items-center gap-2 text-xs; }
-  .worker-task-toggle { @apply flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left can-hover-or-open:bg-fill; }
-  .worker-task-stop { @apply flex min-h-0 items-center gap-1 px-1.5 py-1; }
-  .worker-tasks-list > li[data-failed="true"] .worker-task-toggle code { color: var(--ev-danger); }
-  .worker-task-copy { @apply size-6; }
-  .worker-task-last { @apply truncate pb-1 pl-6 font-mono text-xs text-muted; }
-  :where(.worker-tasks-list):has(.worker-task-tail) { @apply max-h-[min(28rem,50dvh)]; }
-  .worker-task-output-tools { @apply mx-1 mb-1 flex flex-wrap items-center justify-end gap-1 text-xs text-muted; }
-  .worker-task-output-tools > span { @apply mr-auto; }
-  .worker-task-tail a, .task-log pre a { @apply underline underline-offset-2; }
+  .task-log pre a { @apply underline underline-offset-2; }
   .task-log.modal { @apply h-[min(52rem,88dvh)] w-[min(72rem,calc(100vw-2rem))]; }
   .task-log.modal[open] { @apply flex flex-col overflow-hidden; }
   .task-log > .bar { @apply shrink-0; }
@@ -249,7 +239,6 @@
   .task-log-head .button { @apply flex shrink-0 items-center gap-1.5; }
   .task-log-head .task-log-actions { @apply flex shrink-0 items-center gap-2; }
   .task-log-head svg { @apply size-3.5; }
-  .worker-task-tail { @apply mx-1 my-1 min-h-16 max-h-56 overflow-auto rounded border border-line bg-surface p-2 text-xs; }
   .ev-dot { @apply inline-block size-1.5 shrink-0 rounded-full bg-current; }
   .activity .ev-dot { @apply size-2 text-accent; }
   [data-status="running"] .ev-dot { @apply size-2.5 bg-transparent; border: 1.5px solid var(--ev-accent-soft); border-top-color: currentColor; animation: ev-spin 0.9s linear infinite; }

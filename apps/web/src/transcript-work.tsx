@@ -1,5 +1,5 @@
 import type { TicketId } from "@eevee/protocol";
-import { Bookmark, ChevronRight, KanbanSquare, Reply, Wrench } from "lucide-react";
+import { ArrowUpRight, Bookmark, ChevronRight, KanbanSquare, Reply, Wrench } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { ticketAddress } from "./address.ts";
 import { CopyButton } from "./copy-button.tsx";
@@ -16,7 +16,6 @@ import {
   type ToolStep,
   toolAnchor,
   type Worked,
-  workedOpen,
 } from "./transcript.ts";
 import { Thoughts } from "./transcript-awareness.tsx";
 import { useShineGate } from "./use-shine-gate.ts";
@@ -27,6 +26,8 @@ import {
   stepChanges,
   stepHeading,
   summarizeWork,
+  workedGroupOpen,
+  workRecordTarget,
 } from "./work-summary.ts";
 import { storeWorkedFold, workedFold } from "./worked-folds.ts";
 
@@ -264,16 +265,19 @@ export const WorkedGroup = memo(function WorkedGroup({
   matchKey,
   flashing,
   onExpand,
+  openRecord,
 }: {
   item: Worked;
   foldKey: string;
   matchKey?: string;
   flashing: boolean;
   onExpand: () => void;
+  openRecord?: (entryId: number, toolCallId?: string) => void;
 }) {
   const { t, locale } = useI18n();
   const [choice, setChoice] = useState(() => workedFold(foldKey));
-  const open = workedOpen(item, choice, matchKey !== undefined);
+  const open = workedGroupOpen(item, choice, matchKey !== undefined);
+  const record = openRecord ? workRecordTarget(item.steps) : undefined;
   const stepsRef = useRef<HTMLDivElement>(null);
   const shineRef = useShineGate<HTMLElement>();
   const pinnedRef = useRef(true);
@@ -325,47 +329,60 @@ export const WorkedGroup = memo(function WorkedGroup({
       data-transcript-key={item.key}
       data-match={matchKey === item.key || undefined}
     >
-      <button type="button" className="worked-toggle" aria-expanded={open} onClick={toggle}>
-        <span className="worked-icon-swap" aria-hidden="true">
-          {open ? (
-            <ChevronRight className="rotate-90" />
-          ) : (
+      <div className="worked-head">
+        <button type="button" className="worked-toggle" aria-expanded={open} onClick={toggle}>
+          <span className="worked-icon-swap" aria-hidden="true">
+            {open ? (
+              <ChevronRight className="rotate-90" />
+            ) : (
+              <>
+                <Wrench className="worked-icon-default" />
+                <ChevronRight className="worked-icon-chevron" />
+              </>
+            )}
+          </span>
+          <span className="worked-title" data-live={item.live || undefined}>
+            {item.live
+              ? (liveAction ?? t(item.liveThinking ? "Thinking" : "Working"))
+              : summary || t("Worked")}
+          </span>
+          {(item.live || item.durationMs !== undefined) && (
             <>
-              <Wrench className="worked-icon-default" />
-              <ChevronRight className="worked-icon-chevron" />
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                {item.live ? (
+                  <LiveDuration startedAt={item.startedAt} />
+                ) : (
+                  duration(item.durationMs ?? 0)
+                )}
+              </span>
+              {item.live && <QuietNote key={activity} />}
             </>
           )}
-        </span>
-        <span className="worked-title" data-live={item.live || undefined}>
-          {item.live
-            ? (liveAction ?? t(item.liveThinking ? "Thinking" : "Working"))
-            : summary || t("Worked")}
-        </span>
-        {(item.live || item.durationMs !== undefined) && (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">
-              {item.live ? (
-                <LiveDuration startedAt={item.startedAt} />
-              ) : (
-                duration(item.durationMs ?? 0)
-              )}
+          {diff.added + diff.removed > 0 && (
+            <span className="worked-diff" aria-hidden="true">
+              <span data-added>+{diff.added}</span> <span data-removed>−{diff.removed}</span>
             </span>
-            {item.live && <QuietNote key={activity} />}
-          </>
-        )}
-        {diff.added + diff.removed > 0 && (
-          <span className="worked-diff" aria-hidden="true">
-            <span data-added>+{diff.added}</span> <span data-removed>−{diff.removed}</span>
+          )}
+          {failed > 0 && (
+            <span className="worked-failed">{t("{count} failed", { count: failed })}</span>
+          )}
+          <span className="row-time" aria-hidden="true">
+            {formatMessageTime(item.startedAt)}
           </span>
+        </button>
+        {record && openRecord && (
+          <button
+            type="button"
+            className="worked-record"
+            title={t("View full record")}
+            aria-label={t("View full record")}
+            onClick={() => openRecord(record.entryId, record.toolCallId)}
+          >
+            <ArrowUpRight aria-hidden="true" />
+          </button>
         )}
-        {failed > 0 && (
-          <span className="worked-failed">{t("{count} failed", { count: failed })}</span>
-        )}
-        <span className="row-time" aria-hidden="true">
-          {formatMessageTime(item.startedAt)}
-        </span>
-      </button>
+      </div>
       {open && (
         <div className="worked-body">
           <div className="worked-rail" role="presentation" aria-hidden="true" onClick={toggle}>

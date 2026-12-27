@@ -1,0 +1,210 @@
+@layer components {
+  .task-status-icon { @apply size-4 shrink-0; }
+  .task-status-icon[data-tone="running"] { color: var(--ev-accent); }
+  .task-status-icon[data-tone="failed"] { color: var(--ev-danger); }
+  .task-status-icon[data-tone="done"] { color: var(--ev-positive); opacity: 0.85; }
+  .task-status-icon[data-tone="muted"] { color: var(--ev-subtle); }
+
+  .task-reader {
+    container-type: inline-size;
+    @apply flex min-h-0 min-w-0 flex-1 flex-col bg-canvas text-ink;
+  }
+  .task-reader[hidden] { display: none; }
+  .task-reader-head {
+    @apply mx-auto flex w-full shrink-0 flex-col px-6 pt-6;
+    max-width: 54rem;
+  }
+  .task-reader-head-top { @apply flex flex-wrap items-center justify-between gap-3 pb-4; }
+  .task-reader-title {
+    @apply m-0 font-medium text-ink;
+    font-size: calc(var(--ev-reading-size) * 1.5);
+    line-height: 1.25;
+  }
+  .task-reader-search {
+    @apply relative flex min-w-0 items-center;
+    width: min(100%, 15rem);
+  }
+  .task-reader-search > svg {
+    position: absolute;
+    left: 0.75rem;
+    @apply pointer-events-none size-3.5 text-subtle;
+  }
+  .task-reader-search input {
+    @apply h-9 rounded-full border-0 py-1.5 pr-8 font-normal shadow-none;
+    padding-left: 2.25rem;
+    font-size: var(--ev-ui-size);
+    background: var(--ev-fill);
+  }
+  .task-reader-search input:focus-visible { background: var(--ev-surface); }
+  .task-reader .task-reader-search-clear {
+    position: absolute;
+    right: 0.25rem;
+    @apply size-6 rounded-full;
+  }
+  .task-reader .task-reader-search-clear > svg { @apply size-3.5; }
+  .task-reader-filters {
+    @apply flex items-center gap-5 border-b border-line pb-0;
+  }
+  .task-reader-filter {
+    @apply -mb-px flex items-center gap-1.5 border-b-2 border-transparent bg-transparent px-0.5 pt-1 pb-2.5 text-muted;
+    font-size: var(--ev-ui-size);
+  }
+  .task-reader-filter { @variant can-hover-or-open { color: var(--ev-fg); } }
+  .task-reader-filter[aria-pressed="true"] {
+    border-bottom-color: var(--ev-accent);
+    @apply font-medium text-ink;
+  }
+  .task-reader-filter > small {
+    @apply tabular-nums text-muted;
+    font-size: var(--ev-reading-meta);
+  }
+  .task-reader .task-reader-reload { @apply mb-1.5 ml-auto size-7; }
+  .task-reader .task-reader-reload > svg { @apply size-3.5; }
+  .task-reader-scroll { @apply min-h-0 flex-1 overflow-y-auto overscroll-contain; }
+  .task-reader-measure {
+    @apply mx-auto w-full px-6 pt-1 pb-12;
+    max-width: 54rem;
+  }
+  .task-reader-group { @apply mt-5; }
+  .task-reader-group-title {
+    @apply m-0 pb-1.5 text-muted;
+    font-size: var(--ev-ui-size);
+    font-weight: 400;
+  }
+  .task-reader-list { @apply m-0 flex list-none flex-col p-0; }
+  .task-reader-item { @apply border-b border-line; }
+  .task-reader-item:last-child { border-bottom-color: transparent; }
+  .task-reader-row {
+    @apply grid w-full min-w-0 items-center gap-x-3 rounded-lg bg-transparent px-2 py-3 text-left;
+    grid-template-columns: 1.25rem minmax(0, 1fr) auto 3.25rem 1rem;
+  }
+  .task-reader-row { @variant can-hover-or-open { background: var(--ev-hover); } }
+  .task-reader-row > .task-status-icon { justify-self: center; }
+  .task-reader-names { @apply grid min-w-0 gap-1; }
+  .task-reader-summary {
+    @apply truncate font-medium text-ink;
+    font-size: var(--ev-reading-detail);
+    line-height: 1.4;
+  }
+  .task-reader-last {
+    @apply truncate text-muted;
+    font-size: var(--ev-reading-meta);
+    line-height: 1.35;
+  }
+  .task-reader-start {
+    display: none;
+    @apply text-muted tabular-nums;
+    font-size: var(--ev-reading-meta);
+  }
+  .task-reader .task-reader-status {
+    @apply whitespace-nowrap;
+    font-size: var(--ev-reading-meta);
+  }
+  .task-reader .task-reader-status[data-status="running"], .task-reader .task-reader-status[data-status="stopping"] {
+    color: var(--ev-accent);
+  }
+  .task-reader .task-reader-item[data-failed="true"] .task-reader-status { color: var(--ev-danger); }
+  .task-reader-duration {
+    @apply justify-self-end text-muted tabular-nums;
+    font-size: var(--ev-reading-meta);
+  }
+  .task-reader-chevron { @apply size-4 text-subtle transition-transform; }
+  .task-reader-row[aria-expanded="true"] .task-reader-chevron { transform: rotate(90deg); }
+
+  .task-reader-detail { @apply pb-4 pl-8; }
+  .task-reader-log {
+    @apply overflow-hidden rounded-xl border border-line;
+    background: var(--ev-code-bg);
+    border-color: var(--ev-border-faint);
+  }
+  .task-reader-log-cmd { @apply flex items-start gap-2.5 px-3 py-2.5; }
+  .task-reader-log-cmd > svg { @apply mt-0.5 size-3.5 shrink-0 text-subtle; }
+  .task-reader-log-cmd > code {
+    @apply min-w-0 flex-1 text-ink wrap-anywhere whitespace-pre-wrap;
+    font-size: var(--ev-reading-detail);
+    line-height: 1.5;
+  }
+  .task-reader .task-reader-copy-cmd { @apply -mt-1 -mr-1 size-7 shrink-0; }
+  .task-reader .task-reader-copy-cmd > svg { @apply size-3.5; }
+  .task-reader-more-lines {
+    @apply flex w-full items-center gap-1.5 border-t border-line bg-transparent px-3 py-1.5 text-left text-muted;
+    border-bottom-color: var(--ev-border-faint);
+    font-size: var(--ev-reading-meta);
+  }
+  .task-reader-more-lines { @variant can-hover-or-open { background: var(--ev-hover); color: var(--ev-fg); } }
+  .task-reader-more-lines > svg { @apply size-3 transition-transform; }
+  .task-reader-more-lines[aria-expanded="true"] > svg { transform: rotate(90deg); }
+  .task-reader-pre {
+    @apply m-0 max-h-64 overflow-auto px-3 py-2.5 wrap-anywhere whitespace-pre-wrap;
+    font-size: var(--ev-code-size);
+    line-height: 1.6;
+  }
+  .task-reader-pre a { @apply underline underline-offset-2; }
+  .task-reader-log-foot { @apply flex flex-wrap items-center justify-between gap-2 px-3 py-2; }
+  .task-reader-log-state {
+    @apply text-muted;
+    font-size: var(--ev-reading-meta);
+  }
+  .task-reader-log-state[data-failed="true"] { color: var(--ev-danger); }
+  .task-reader-log-actions { @apply flex flex-wrap items-center gap-1.5; }
+  .task-reader-log-actions .button {
+    @apply min-h-7 rounded-lg border-0 px-2 py-0.5 font-normal text-muted;
+    font-size: var(--ev-reading-meta);
+  }
+  .task-reader-log-actions .button:not(:disabled) { @variant can-hover-or-open { color: var(--ev-fg); } }
+  .task-reader-log-actions .button > svg { @apply size-3.5; }
+
+  .task-reader-detail-foot {
+    @apply flex flex-wrap items-center justify-between gap-2 pt-2 text-muted;
+    font-size: var(--ev-reading-meta);
+  }
+  .task-reader-detail-actions { @apply flex flex-wrap items-center gap-2; }
+  .task-reader-detail-actions .button {
+    @apply min-h-7 px-2.5 py-0.5 font-normal;
+    font-size: var(--ev-reading-meta);
+  }
+  .task-reader-detail-actions .button > svg { @apply size-3.5; }
+  .task-reader-stop-box { @apply inline-flex flex-col items-end gap-1; }
+  .task-reader-stop { color: var(--ev-danger); }
+  .task-reader-meta { @apply tabular-nums; }
+
+  .task-reader-earlier {
+    @apply mt-3 flex items-center gap-2 rounded-lg bg-transparent px-2 py-2 text-left text-muted;
+    font-size: var(--ev-ui-size);
+  }
+  .task-reader-earlier { @variant can-hover-or-open { background: var(--ev-hover); color: var(--ev-fg); } }
+  .task-reader-earlier > svg { @apply size-3.5 transition-transform; }
+  .task-reader-earlier[aria-expanded="true"] > svg { transform: rotate(90deg); }
+  .task-reader-earlier > small { @apply tabular-nums text-subtle; }
+  .task-reader-empty {
+    @apply m-0 py-16 text-center text-muted;
+    font-size: var(--ev-ui-size);
+  }
+
+  .worker-tasks.task-reader-embedded { @apply px-3 py-2; }
+  .task-reader-embedded-list {
+    max-height: min(26rem, 44dvh);
+    overflow-y: auto;
+  }
+  .task-reader-embedded .task-reader-row {
+    @apply px-1 py-2;
+    grid-template-columns: 1.25rem minmax(0, 1fr) auto 3.25rem 1rem;
+    @apply gap-x-2;
+  }
+  .task-reader-embedded .task-reader-detail { margin-left: 0; }
+
+  @container (max-width: 36rem) {
+    .task-reader-head, .task-reader-measure { @apply px-3; }
+    .task-reader-head { @apply pt-4; }
+    .task-reader-search { width: min(100%, 12rem); }
+    .task-reader-filters { @apply gap-4; }
+    .task-reader-row {
+      grid-template-columns: 1rem minmax(0, 1fr) auto 1rem;
+      @apply gap-x-2.5 px-1.5 py-2.5;
+    }
+    .task-reader-duration { display: none; }
+    .task-reader-start { display: block; }
+    .task-reader-detail { margin-left: 0; }
+    .task-reader-embedded .task-reader-row { grid-template-columns: 1rem minmax(0, 1fr) auto 1rem; }
+  }
+}
