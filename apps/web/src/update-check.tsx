@@ -6,18 +6,22 @@ import { CopyButton } from "./copy-button.tsx";
 import { useI18n } from "./i18n.tsx";
 import { ErrorLine } from "./ui.tsx";
 
-const UPDATE_COMMAND = "ev update";
-const RELEASE_NOTES_URL = "https://github.com/ming-kang/Eevee/blob/main/CHANGELOG.md";
+const commands = {
+  restart: "ev restart",
+  confirm: "ev update --allow-breaking",
+  update: "ev update",
+};
 
 export function UpdateCheck({ version }: { version: string }) {
   const { t } = useI18n();
   const [found, setFound] = useState<UpdateCheckResponse>();
   const action = useAction();
+  if (version.startsWith("dev")) return <span>{version}</span>;
   return (
     <div className="update-check">
       <div>
         <span>{version}</span>
-        {found && !found.updateAvailable ? (
+        {found?.action === "none" ? (
           <span className="text-muted" role="status">
             {t("Up to date")}
           </span>
@@ -34,17 +38,29 @@ export function UpdateCheck({ version }: { version: string }) {
           )
         )}
       </div>
-      {found?.updateAvailable && (
+      {found && found.action !== "none" && (
         <div className="update-found" role="status">
           <p>
-            {t("To install version {version}, run this in a terminal:", {
-              version: found.latestVersion,
-            })}
+            {t(
+              found.action === "restart"
+                ? "Version {version} is ready. Restart when your work is finished:"
+                : found.action === "confirm"
+                  ? "Version {version} may require a fresh data directory. Read the release notes before confirming:"
+                  : "To install version {version}, run this in a terminal:",
+              {
+                version: found.latestVersion,
+              },
+            )}
           </p>
           <div>
-            <code>{UPDATE_COMMAND}</code>
-            <CopyButton label="Copy command" text={UPDATE_COMMAND} />
-            <a href={RELEASE_NOTES_URL} target="_blank" rel="noreferrer" className="tab">
+            <code>{commands[found.action]}</code>
+            <CopyButton label="Copy command" text={commands[found.action]} />
+            <a
+              href={`https://github.com/ming-kang/Eevee/releases/tag/v${found.latestVersion}`}
+              target="_blank"
+              rel="noreferrer"
+              className="tab"
+            >
               <ExternalLink /> {t("What’s new")}
             </a>
           </div>

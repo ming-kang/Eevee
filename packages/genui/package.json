@@ -1,6 +1,6 @@
 {
   "name": "@eevee/genui",
-  "version": "0.0.4",
+  "version": "0.0.0",
   "private": true,
   "description": "Language, component catalog, and guides for interactive blocks in replies.",
   "type": "module",

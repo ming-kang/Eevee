@@ -1,6 +1,7 @@
 {
   "name": "@astralyn/eevee",
-  "version": "0.0.4",
+  "version": "0.0.0",
+  "private": true,
   "description": "A proactive agent that delegates long-running work to background Workers you can watch and steer, and only interrupts you when it matters.",
   "author": "Astralyn",
   "license": "MIT",
@@ -21,16 +22,6 @@
     "url": "https://github.com/ming-kang/Eevee/issues"
   },
   "type": "module",
-  "bin": {
-    "ev": "dist/cli.js"
-  },
-  "files": [
-    "dist",
-    "CHANGELOG.md",
-    "LICENSE",
-    "README.md",
-    "README.zh-CN.md"
-  ],
   "workspaces": [
     "packages/*",
     "apps/*"
@@ -52,12 +43,9 @@
     "check:boundaries": "node scripts/check-boundaries.ts",
     "test": "node scripts/test.ts",
     "check": "npm run check:deps && npm run check:boundaries && npm run typecheck && npm run lint && npm test",
-    "verify:package-install": "node scripts/verify-package-install.ts",
-    "release:wait": "node scripts/wait-npm-release.ts",
-    "prepublishOnly": "npm run clean && npm run build",
-    "version:patch": "npm version patch --workspaces --no-git-tag-version --no-workspaces-update && node scripts/sync-versions.ts && npm install --package-lock-only --ignore-scripts",
-    "version:minor": "npm version minor --workspaces --no-git-tag-version --no-workspaces-update && node scripts/sync-versions.ts && npm install --package-lock-only --ignore-scripts",
-    "version:major": "npm version major --workspaces --no-git-tag-version --no-workspaces-update && node scripts/sync-versions.ts && npm install --package-lock-only --ignore-scripts"
+    "release:pack": "node scripts/package-release.ts",
+    "release:sign": "node scripts/sign-release.ts",
+    "release:verify": "node scripts/verify-release.ts"
   },
   "dependencies": {
     "@earendil-works/chord": "1.12.0",
@@ -73,6 +61,7 @@
     "ignore": "7.0.18",
     "jsonc-parser": "3.3.1",
     "marked": "18.4.4",
+    "tar": "8.1.5",
     "ws": "8.23.4",
     "yaml": "2.9.1"
   },

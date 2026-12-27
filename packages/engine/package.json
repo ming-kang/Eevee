@@ -1,6 +1,6 @@
 {
   "name": "@eevee/engine",
-  "version": "0.0.4",
+  "version": "0.0.0",
   "private": true,
   "description": "Local Eevee daemon: multi-project hosting, MCP connections, auth/models store, and HTTP/WebSocket API.",
   "type": "module",
@@ -9,6 +9,11 @@
       "eevee-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./release": {
+      "eevee-source": "./src/release.ts",
+      "types": "./dist/release.d.ts",
+      "import": "./dist/release.js"
     },
     "./runtime": {
       "eevee-source": "./src/runtime.ts",
@@ -26,10 +31,10 @@
     "@earendil-works/pi-durable": "1.12.0",
     "@earendil-works/pi-mcp": "1.12.0",
     "@earendil-works/pi-schema": "1.12.0",
-    "@eevee/agent": "0.0.4",
-    "@eevee/core": "0.0.4",
-    "@eevee/mcp": "0.0.4",
-    "@eevee/protocol": "0.0.4",
+    "@eevee/agent": "0.0.0",
+    "@eevee/core": "0.0.0",
+    "@eevee/mcp": "0.0.0",
+    "@eevee/protocol": "0.0.0",
     "ws": "8.23.4"
   }
 }

@@ -1,17 +1,24 @@
 name: CI
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_call:
 
+permissions:
+  contents: read
+
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 jobs:
   build-check-test:
     runs-on: ubuntu-latest
+    env:
+      EEVEE_VERSION: "26.0101.1"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -21,7 +28,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 26
+          node-version: 26.15.1
           cache: npm
 
       - name: Install npm
@@ -42,23 +49,9 @@ jobs:
       - name: Verify generated and formatted files
         run: git diff --exit-code
 
-      - name: Pack npm artifact
-        id: pack
+      - name: Test standalone installation
         run: |
-          package_dir="$RUNNER_TEMP/eevee-package"
-          package_version="$(node -p "require('./package.json').version")"
-          tarball="$package_dir/astralyn-eevee-$package_version.tgz"
-          mkdir -p "$package_dir"
-          npm pack --ignore-scripts --silent --pack-destination "$package_dir" >/dev/null
-          test -f "$tarball"
-          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
-
-      - name: Verify packed package installation
-        run: npm run verify:package-install -- "${{ steps.pack.outputs.tarball }}"
-
-      - name: Upload npm artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: npm-package
-          path: ${{ steps.pack.outputs.tarball }}
-          if-no-files-found: error
+          npm run release:pack -- .artifacts/release
+          EEVEE_VERSION=26.0101.2 npm run build:pkg
+          npm run release:pack -- .artifacts/update
+          npm run release:verify -- .artifacts/release .artifacts/update 26.0101.2

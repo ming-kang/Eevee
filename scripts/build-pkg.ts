@@ -1,8 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "rolldown";
+import { assertVersion } from "../packages/engine/src/release.ts";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const cliEntry = join(root, "apps", "cli", "dist", "index.js");
@@ -31,7 +33,26 @@ function isExternalSpecifier(id: string): boolean {
   return true;
 }
 
+function buildVersion(): string {
+  const version = process.env.EEVEE_VERSION;
+  if (version) {
+    assertVersion(version);
+    return version;
+  }
+  try {
+    const revision = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return `dev-${revision.trim()}`;
+  } catch {
+    return "dev";
+  }
+}
+
 const result = await build({
+  transform: { define: { __EEVEE_VERSION__: JSON.stringify(buildVersion()) } },
   input: { "cli-runtime": cliEntry },
   platform: "node",
   cwd: root,

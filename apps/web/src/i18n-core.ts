@@ -709,8 +709,12 @@ export const zhCN = {
   "Checking…": "正在检查…",
   "Check for updates": "检查更新",
   "What’s new": "更新内容",
-  "Couldn’t reach the npm registry. Check the network or proxy, then try again.":
-    "连不上 npm 仓库。请检查网络或代理，然后重试。",
+  "Couldn’t verify the GitHub release. Check the network or proxy, then try again.":
+    "无法验证 GitHub 发布版本。请检查网络或代理，然后重试。",
+  "Version {version} is ready. Restart when your work is finished:":
+    "版本 {version} 已就绪，工作结束后可重启：",
+  "Version {version} may require a fresh data directory. Read the release notes before confirming:":
+    "版本 {version} 可能需要使用新的数据目录。请先阅读更新内容，再确认安装：",
   "Connect {provider}": "连接 {provider}",
   "Copy diagnostics": "复制诊断信息",
   Refresh: "刷新",

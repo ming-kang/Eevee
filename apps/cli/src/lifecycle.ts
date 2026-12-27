@@ -179,7 +179,7 @@ async function readAppendedLog(filePath: string, offset: number): Promise<string
 export async function runForegroundEngine(
   env: NodeJS.ProcessEnv,
   port: number,
-  options: StartOptions = {},
+  options: StartOptions & { entry?: string } = {},
 ): Promise<void> {
   const background = env.EEVEE_BACKGROUND === "1";
   const openUrl = options.openBrowser ?? openBrowser;
@@ -198,6 +198,7 @@ export async function runForegroundEngine(
   const onRejection = () => fatal("unhandledRejection");
   process.on("uncaughtException", onException);
   process.on("unhandledRejection", onRejection);
+  const unpin = (await import("./retention.ts")).pinEngineVersion();
   const shutdown = () => stop.resolve();
   try {
     const { startForegroundEngine } = await import("@eevee/engine");
@@ -214,9 +215,14 @@ export async function runForegroundEngine(
       showCrashNotices(env);
       if (options.open !== false) openUrl(handle.url);
     }
+    const stopUpdates = options.entry
+      ? (await import("./update.ts")).startAutomaticUpdates(options.entry, env)
+      : undefined;
     await stop.promise;
+    stopUpdates?.();
     await handle.close();
   } finally {
+    unpin();
     process.off("SIGINT", shutdown);
     process.off("SIGTERM", shutdown);
     process.off("uncaughtException", onException);

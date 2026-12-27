@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -7,13 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import {
-  compareVersions,
-  dataDirLayout,
-  ENGINE_VERSION,
-  type EngineRuntimeState,
-  NPM_PACKAGE_NAME,
-} from "@eevee/engine/runtime";
+import { dataDirLayout, ENGINE_VERSION, type EngineRuntimeState } from "@eevee/engine/runtime";
 import { CommanderError } from "commander";
 import { parseLineCount, parsePort, resolveDefaultPort, withDefaultCommand } from "../src/args.ts";
 import { listRecentCrashes, recordCrash, takeCrashNotices } from "../src/crashes.ts";
@@ -28,21 +22,7 @@ import {
   startEngine,
 } from "../src/lifecycle.ts";
 import { formatLogLine, showLogs, tailLines } from "../src/logs.ts";
-import { resolveUpdateCommand, update } from "../src/update.ts";
-
-function updateHarness(runningPid: number, restartedPid: number) {
-  const commands: string[] = [];
-  const restarts: Array<{ open?: boolean }> = [];
-  const options = {
-    runCommand: (c: string, a: readonly string[]) => commands.push(`${c} ${a.join(" ")}`),
-    getStatus: async () => ({ pid: runningPid, url: "http://127.0.0.1:4173" }),
-    restart: async (_e: string, _v: NodeJS.ProcessEnv, o?: { open?: boolean }) => {
-      restarts.push({ open: o?.open });
-      return { pid: restartedPid, url: "http://127.0.0.1:4173" };
-    },
-  };
-  return { options, commands, restarts };
-}
+import { update } from "../src/update.ts";
 
 test("bare ev and leading start options route to start; typos get a suggestion; -v prints the version", async (t) => {
   assert.deepEqual(withDefaultCommand([]), ["start"]);
@@ -415,86 +395,9 @@ test("doctor checks Node version, dataDir, engine, non-destructive crashes, and 
   }
 });
 
-test("update supports semver comparison, npm mode (--check and install + no-open restart), and git mode", async (t) => {
-  t.mock.method(console, "log", () => {});
-  const winCmd = resolveUpdateCommand("npm", ["install", "-g", "@astralyn/eevee"], "win32", {
-    ComSpec: "C:\\Windows\\System32\\cmd.exe",
-  });
-  assert.equal(winCmd.file, "C:\\Windows\\System32\\cmd.exe");
-  assert.equal(winCmd.args.join(" "), "/d /c npm install -g @astralyn/eevee");
-  const linuxCmd = resolveUpdateCommand("npm", ["install", "-g", "@astralyn/eevee"], "linux", {});
-  assert.equal(linuxCmd.file, "npm");
-  assert.deepEqual(linuxCmd.args, ["install", "-g", "@astralyn/eevee"]);
-  assert.equal(compareVersions("0.0.1", "0.0.2"), -1);
-  assert.equal(compareVersions("0.10.0", "0.2.0"), 1);
-  assert.equal(compareVersions("1.0.0-alpha.1", "1.0.0"), -1);
-  assert.equal(compareVersions("1.2.3", "1.2.3"), 0);
-
-  const nonGitDir = await mkdtemp(join(tmpdir(), "eevee-update-npm-"));
-  const gitDir = await mkdtemp(join(tmpdir(), "eevee-update-git-"));
-  await mkdir(join(gitDir, ".git"));
-  try {
-    const checkResult = await update({
-      check: true,
-      repoRoot: nonGitDir,
-      currentVersion: "0.0.1",
-      fetch: async () => Response.json({ version: "0.0.2" }),
-    });
-    assert.equal(checkResult.mode, "npm");
-    if (checkResult.mode === "npm") {
-      assert.equal(checkResult.checkedOnly, true);
-      assert.equal(checkResult.updateAvailable, true);
-      assert.equal(checkResult.updated, false);
-    }
-
-    const upToDateHarness = updateHarness(321, 654);
-    const upToDate = await update({
-      repoRoot: nonGitDir,
-      currentVersion: "0.0.2",
-      fetch: async () => Response.json({ version: "0.0.2" }),
-      ...upToDateHarness.options,
-    });
-    assert.deepEqual(upToDateHarness.commands, []);
-    assert.equal(upToDate.updated, false);
-
-    const npmHarness = updateHarness(321, 654);
-    const npmUpdated = await update({
-      repoRoot: nonGitDir,
-      currentVersion: "0.0.1",
-      fetch: async () => Response.json({ version: "0.1.0" }),
-      ...npmHarness.options,
-    });
-    assert.deepEqual(npmHarness.commands, [
-      `npm install -g ${NPM_PACKAGE_NAME}@latest --ignore-scripts`,
-    ]);
-    assert.deepEqual(npmHarness.restarts, [{ open: false }]);
-    assert.equal(npmUpdated.updated, true);
-    assert.equal(npmUpdated.restarted, true);
-
-    const gitCheck = await update({
-      check: true,
-      repoRoot: gitDir,
-      currentVersion: "0.0.1",
-    });
-    assert.equal(gitCheck.mode, "git");
-    assert.equal(gitCheck.checkedOnly, true);
-    assert.equal(gitCheck.updated, false);
-
-    const gitHarness = updateHarness(111, 222);
-    const gitUpdated = await update({
-      repoRoot: gitDir,
-      currentVersion: "0.0.1",
-      ...gitHarness.options,
-    });
-    assert.deepEqual(gitHarness.commands, ["npm ci --ignore-scripts", "npm run build"]);
-    assert.deepEqual(gitHarness.restarts, [{ open: false }]);
-    assert.equal(gitUpdated.mode, "git");
-    assert.equal(gitUpdated.updated, true);
-    assert.equal(gitUpdated.restarted, true);
-  } finally {
-    await rm(nonGitDir, { recursive: true, force: true });
-    await rm(gitDir, { recursive: true, force: true });
-  }
+test("a development checkout never installs global packages or releases", async () => {
+  await assert.rejects(update({}), /Development build/);
+  await assert.rejects(update({ check: true }), /Development build/);
 });
 
 test("extractStartupFailureDetail and startEngine startup failure surfacing", async () => {

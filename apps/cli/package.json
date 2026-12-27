@@ -1,6 +1,6 @@
 {
   "name": "@eevee/cli",
-  "version": "0.0.4",
+  "version": "0.0.0",
   "private": true,
   "description": "Command-line client for Eevee.",
   "type": "module",
@@ -19,8 +19,9 @@
     "test": "node ../../scripts/test.ts apps/cli"
   },
   "dependencies": {
-    "@eevee/engine": "0.0.4",
-    "@eevee/protocol": "0.0.4",
-    "commander": "15.1.0"
+    "@eevee/engine": "0.0.0",
+    "@eevee/protocol": "0.0.0",
+    "commander": "15.1.0",
+    "tar": "8.1.5"
   }
 }

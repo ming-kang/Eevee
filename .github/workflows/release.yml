@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      automatic_from:
+        description: Earliest compatible installed version (YY.MMDD.N). Leave empty to require confirmation.
+        type: string
+        required: false
+      notes:
+        description: Highlights and any steps users should take before updating (Markdown).
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: 26.15.1
+
+jobs:
+  ci:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.calver.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - id: calver
+        run: echo "version=$(node scripts/release-version.ts)" >> "$GITHUB_OUTPUT"
+
+  pack:
+    needs: [ci, plan]
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    env:
+      EEVEE_VERSION: ${{ needs.plan.outputs.version }}
+      NODE_LICENSE_FILE: .artifacts/LICENSE.node
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Include Node license
+        shell: bash
+        run: |
+          mkdir -p .artifacts
+          curl -fsSL "https://raw.githubusercontent.com/nodejs/node/v$NODE_VERSION/LICENSE" -o "$NODE_LICENSE_FILE"
+      - run: npm run release:pack -- .artifacts/release
+      - run: npm run release:verify -- .artifacts/release
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: layers-${{ matrix.runner }}
+          path: .artifacts/release/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [plan, pack]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      EEVEE_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: layers-*
+          merge-multiple: true
+          path: .artifacts/release
+      - name: Sign manifest and pin bootstrap downloads
+        env:
+          EEVEE_SIGNING_KEY: ${{ secrets.EEVEE_SIGNING_KEY }}
+          EEVEE_AUTOMATIC_FROM: ${{ inputs.automatic_from }}
+        run: npm run release:sign -- .artifacts/release
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          notes=$(printf '%s\n\n[Changelog](https://github.com/%s/blob/v%s/CHANGELOG.md)' "$RELEASE_NOTES" "$GITHUB_REPOSITORY" "$EEVEE_VERSION")
+          gh release create "v$EEVEE_VERSION" .artifacts/release/* --target "$GITHUB_SHA" \
+            --title "Eevee $EEVEE_VERSION" --latest --generate-notes \
+            --notes "$notes"

@@ -48,7 +48,7 @@ export const API_ERROR_TEXT: Record<ApiErrorCode, LocaleKey> = {
   not_a_file: "{path} is not a file.",
   path_outside_workspace: "{path} is outside this project’s directories.",
   update_check_failed:
-    "Couldn’t reach the npm registry. Check the network or proxy, then try again.",
+    "Couldn’t verify the GitHub release. Check the network or proxy, then try again.",
   native_open_failed:
     "The system couldn’t open it. Check that an app is set for this type of file.",
   message_empty: "Write something or attach a file first.",

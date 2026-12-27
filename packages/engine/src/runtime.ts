@@ -1,7 +1,7 @@
-export const ENGINE_VERSION = "0.0.4";
+declare const __EEVEE_VERSION__: string;
+export const ENGINE_VERSION = typeof __EEVEE_VERSION__ === "string" ? __EEVEE_VERSION__ : "dev";
 export { isProcessAlive } from "@eevee/agent";
 export { dataDirLayout, resolveDataDir } from "./data-dir.ts";
-export { compareVersions, fetchLatestVersion, NPM_PACKAGE_NAME } from "./release.ts";
 export {
   type EngineRuntimeState,
   readEnginePid,

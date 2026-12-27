@@ -115,7 +115,7 @@ export type ProjectDiagnostic = Static<typeof ProjectDiagnosticSchema>;
 export const UpdateCheckResponseSchema = obj({
   currentVersion: str({ minLength: 1 }),
   latestVersion: str({ minLength: 1 }),
-  updateAvailable: bool(),
+  action: oneOf(["none", "restart", "confirm", "update"]),
 });
 export type UpdateCheckResponse = Static<typeof UpdateCheckResponseSchema>;
 

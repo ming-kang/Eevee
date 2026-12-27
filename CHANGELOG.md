@@ -1,10 +1,13 @@
 # CHANGELOG
 
-Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+Releases use `YY.MMDD.N` (UTC date and daily release number).
 
-## [Unreleased]
+## [26.1227.1] - 2026-12-27
+
+**Upgrading from npm?** Stop the old Engine and uninstall the npm package before using the [standalone installer](README.md#getting-started). Back up your data and start with a new `EEVEE_HOME` and fresh browser site data. This release does not migrate older installations.
 
 ### Changed
+- Eevee now installs from signed GitHub Releases with its own Node.js runtime. Compatible updates download only changed layers without interrupting the running Engine. Use `ev restart` when ready or set `EEVEE_NO_AUTO_UPDATE=1` to opt out.
 - In setup and Settings, choose **OpenAI → Sign in with ChatGPT** to use a ChatGPT subscription, or enter an API key. The provider picker now shows sign-in options directly, labels OpenAI Codex as legacy, and only lists available integrations.
 - Worker messages, replies and failures reach the Router alongside your guidance and task results after a tool round. “Send after this turn” still waits. Sending a message never interrupts the Router; use **Stop** for that.
 - Message marks are stored in a single project document with atomic updates instead of mark entries in the conversation history and a separate search-table mirror; resetting the conversation clears marks explicitly.

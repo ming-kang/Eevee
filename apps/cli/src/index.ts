@@ -2,7 +2,7 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ENGINE_VERSION } from "@eevee/engine/runtime";
-import { Command, CommanderError } from "commander";
+import { Command, CommanderError, Option } from "commander";
 import {
   DEFAULT_PORT,
   parseLineCount,
@@ -30,7 +30,8 @@ export function createProgram(
 Environment:
   EEVEE_HOME  Data directory (default: ~/.eevee)
   EEVEE_PORT  Default port (default: ${DEFAULT_PORT})
-  PI_OFFLINE  Set to 1 to stop checking for new models automatically`,
+  EEVEE_NO_AUTO_UPDATE  Set to 1 to disable background application updates
+  PI_OFFLINE  Set to 1 to disable automatic model and application updates`,
     );
 
   program
@@ -53,7 +54,7 @@ Environment:
         lifecycle.warnUnsupportedNode();
         const targetPort = port ?? resolveDefaultPort(env);
         if (foreground) {
-          await lifecycle.runForegroundEngine(env, targetPort, { open });
+          await lifecycle.runForegroundEngine(env, targetPort, { open, entry });
         } else {
           await lifecycle.startEngine(entry, env, targetPort, { open });
         }
@@ -121,17 +122,13 @@ Environment:
 
   program
     .command("update")
-    .description("Update Eevee or rebuild a source checkout")
+    .description("Install an update for the next start without interrupting the Engine")
     .option("--check", "Check for updates without installing")
-    .option("--npm", "Use npm instead of the local Git checkout")
-    .action(async ({ check, npm }: { check?: boolean; npm?: boolean }) => {
+    .option("--allow-breaking", "Confirm an update that may require a fresh data directory")
+    .addOption(new Option("--automatic").hideHelp())
+    .action(async (options: import("./update.ts").UpdateOptions) => {
       const { update } = await import("./update.ts");
-      await update({
-        check: check === true,
-        npm: npm === true,
-        entry,
-        env,
-      });
+      await update(options);
     });
 
   return program;

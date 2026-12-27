@@ -1,171 +1,52 @@
-import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
 import {
   compareVersions,
-  ENGINE_VERSION,
-  type EngineRuntimeState,
-  fetchLatestVersion,
-  NPM_PACKAGE_NAME,
-} from "@eevee/engine/runtime";
-import { getEngineStatus, restartEngine } from "./lifecycle.ts";
+  fetchRelease,
+  installation,
+  installedVersion,
+} from "@eevee/engine/release";
+import { installRelease } from "./installation.ts";
 
-type CommandRunner = (command: string, args: readonly string[], cwd?: string) => void;
+export type UpdateOptions = { check?: boolean; automatic?: boolean; allowBreaking?: boolean };
 
-export function resolveUpdateCommand(
-  command: string,
-  args: readonly string[],
-  platform: NodeJS.Platform = process.platform,
-  env: NodeJS.ProcessEnv = process.env,
-): { readonly file: string; readonly args: readonly string[] } {
-  if (platform === "win32") {
-    return {
-      file: env.ComSpec || "cmd.exe",
-      args: ["/d", "/c", command, ...args],
-    };
+export async function update(options: UpdateOptions) {
+  const install = installation();
+  if (!install)
+    throw new Error(
+      "Development build. Update the checkout and run npm ci --ignore-scripts and npm run build.",
+    );
+  const current = installedVersion(install.root);
+  const release = await fetchRelease(install.feed);
+  if (compareVersions(current, release.version) >= 0) {
+    if (!options.automatic) console.log(`Eevee is up to date (${current}).`);
+    return;
   }
-  return { file: command, args };
-}
-
-function defaultRunCommand(command: string, args: readonly string[], cwd?: string): void {
-  const resolved = resolveUpdateCommand(command, args);
-  const result = spawnSync(resolved.file, resolved.args, {
-    cwd,
-    stdio: "inherit",
-    windowsHide: true,
-  });
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error(`Update failed: ${[command, ...args].join(" ")}`);
-  }
-}
-
-type UpdateOptions = {
-  readonly check?: boolean;
-  readonly npm?: boolean;
-  readonly entry?: string;
-  readonly env?: NodeJS.ProcessEnv;
-  readonly repoRoot?: string;
-  readonly currentVersion?: string;
-  readonly registryUrl?: string;
-  readonly fetch?: typeof globalThis.fetch;
-  readonly runCommand?: CommandRunner;
-  readonly getStatus?: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined>;
-  readonly restart?: typeof restartEngine;
-};
-
-type UpdateResult =
-  | {
-      readonly mode: "git";
-      readonly checkedOnly: boolean;
-      readonly updated: boolean;
-      readonly restarted: boolean;
-      readonly currentVersion: string;
-    }
-  | {
-      readonly mode: "npm";
-      readonly checkedOnly: boolean;
-      readonly updated: boolean;
-      readonly updateAvailable: boolean;
-      readonly restarted: boolean;
-      readonly currentVersion: string;
-      readonly latestVersion: string;
-    };
-
-export async function update(options: UpdateOptions = {}): Promise<UpdateResult> {
-  const env = options.env ?? process.env;
-  const entry = options.entry ?? fileURLToPath(new URL("./index.ts", import.meta.url));
-  const explicitRepoRoot = options.repoRoot !== undefined;
-  const repoRoot = options.repoRoot ?? fileURLToPath(new URL("../../../", import.meta.url));
-  const currentVersion = options.currentVersion ?? ENGINE_VERSION;
-  const runCommand = options.runCommand ?? defaultRunCommand;
-  const getStatus = options.getStatus ?? getEngineStatus;
-  const restart = options.restart ?? restartEngine;
-  const isGitCheckout =
-    options.npm !== true &&
-    existsSync(join(repoRoot, ".git")) &&
-    (explicitRepoRoot || existsSync(join(repoRoot, "apps", "cli", "src", "index.ts")));
-
-  if (isGitCheckout) {
-    if (options.check) {
-      console.log(
-        `Git source checkout detected (v${currentVersion}). Pull newer commits and run "ev update" to rebuild.`,
-      );
-      return {
-        mode: "git",
-        checkedOnly: true,
-        updated: false,
-        restarted: false,
-        currentVersion,
-      };
-    }
-    const running = await getStatus(env);
-    console.log("Rebuilding the current checkout. Pull newer source first if needed.");
-    runCommand("npm", ["ci", "--ignore-scripts"], repoRoot);
-    runCommand("npm", ["run", "build"], repoRoot);
-    let restarted = false;
-    if (running !== undefined) {
-      await restart(entry, env, { open: false });
-      restarted = true;
-    }
-    return {
-      mode: "git",
-      checkedOnly: false,
-      updated: true,
-      restarted,
-      currentVersion,
-    };
-  }
-
-  const latestVersion = await fetchLatestVersion(options.registryUrl, options.fetch);
-  const updateAvailable = compareVersions(currentVersion, latestVersion) < 0;
-
   if (options.check) {
-    if (updateAvailable) {
-      console.log(`Update available: ${currentVersion} -> ${latestVersion}`);
-    } else {
-      console.log(`Eevee is up to date (${currentVersion}, latest ${latestVersion})`);
-    }
-    return {
-      mode: "npm",
-      checkedOnly: true,
-      updated: false,
-      updateAvailable,
-      restarted: false,
-      currentVersion,
-      latestVersion,
-    };
+    console.log(`Update available: ${current} -> ${release.version}`);
+    if (compareVersions(current, release.automaticFrom) < 0)
+      console.log("Manual confirmation required. Read the release notes before updating.");
+    return;
   }
+  if (await installRelease(install, release, options)) {
+    console.log(
+      `Installed Eevee ${release.version}. Running work was not interrupted. Use ev restart to switch a running Engine.`,
+    );
+  }
+}
 
-  if (!updateAvailable) {
-    console.log(`Eevee is already up to date (${currentVersion})`);
-    return {
-      mode: "npm",
-      checkedOnly: false,
-      updated: false,
-      updateAvailable: false,
-      restarted: false,
-      currentVersion,
-      latestVersion,
-    };
-  }
-
-  const running = await getStatus(env);
-  console.log(`Updating ${NPM_PACKAGE_NAME} from ${currentVersion} to ${latestVersion}...`);
-  runCommand("npm", ["install", "-g", `${NPM_PACKAGE_NAME}@latest`, "--ignore-scripts"]);
-  let restarted = false;
-  if (running !== undefined) {
-    await restart(entry, env, { open: false });
-    restarted = true;
-  }
-  return {
-    mode: "npm",
-    checkedOnly: false,
-    updated: true,
-    updateAvailable: true,
-    restarted,
-    currentVersion,
-    latestVersion,
+export function startAutomaticUpdates(entry: string, env: NodeJS.ProcessEnv): () => void {
+  if (env.PI_OFFLINE || env.EEVEE_NO_AUTO_UPDATE === "1" || !installation()) return () => {};
+  const check = () => {
+    const child = spawn(process.execPath, [entry, "update", "--automatic"], {
+      env,
+      detached: true,
+      windowsHide: true,
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    child.on("error", (error) => console.warn(`Could not check for updates: ${error.message}`));
+    child.unref();
   };
+  check();
+  const timer = setInterval(check, 6 * 60 * 60_000).unref();
+  return () => clearInterval(timer);
 }
