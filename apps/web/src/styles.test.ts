@@ -109,6 +109,21 @@ test("only the scrolled area or a directly hovered thumb lights up", () => {
   );
 });
 
+test("resize feedback clears the card corners without shrinking the sash hit area", () => {
+  const css = readFileSync(new URL("styles/workbench.css", here), "utf8");
+  const sash = /\.sash\s*\{([^}]+)\}/.exec(css)?.[1] ?? "";
+  const indicator = /\.sash::after\s*\{([^}]+)\}/.exec(css)?.[1] ?? "";
+  assert.match(sash, /width: 8px/);
+  assert.match(sash, /height: auto/);
+  assert.match(sash, /overflow: visible/);
+  assert.match(indicator, /pointer-events-none/);
+  assert.match(indicator, /inset-y-6/);
+  assert.match(indicator, /rounded-full/);
+  assert.match(css, /\.sash\[data-side="left"\]::after\s*\{[^}]*-translate-x-1/);
+  assert.match(css, /@media \(hover: hover\)\s*\{\s*\.sash:hover::after/);
+  assert.match(css, /@media \(forced-colors: active\)\s*\{\s*\.sash::after\s*\{[^}]*CanvasText/);
+});
+
 test("document tabs show the close affordance without hover or selection", () => {
   const css = readFileSync(new URL("style.css", here), "utf8");
   const close = /\.document-tab-close\s*\{([^}]+)\}/.exec(css)?.[1];

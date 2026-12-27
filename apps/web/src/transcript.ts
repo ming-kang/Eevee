@@ -972,8 +972,8 @@ export const isMarginal = (
 ): item is Extract<TranscriptItem, { kind: "date" | "gap" | "genui-check" }> =>
   item.kind === "date" || item.kind === "gap" || item.kind === "genui-check";
 
-export function readableCount(items: readonly TranscriptItem[], chat: boolean) {
-  return items.filter((item) => (chat ? isConversationMessage(item) : !isMarginal(item))).length;
+export function firstReadableKey(items: readonly TranscriptItem[], chat: boolean) {
+  return items.find((item) => (chat ? isConversationMessage(item) : !isMarginal(item)))?.key;
 }
 
 const GROUP_WINDOW_MS = 3 * 60_000;

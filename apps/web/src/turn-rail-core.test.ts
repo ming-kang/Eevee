@@ -4,6 +4,7 @@ import type { ReadReply } from "./genui/readable.ts";
 import type { TranscriptItem } from "./transcript.ts";
 import {
   locateTurnPosition,
+  prependedTicks,
   RAIL_FADE_LENGTH_PX,
   RAIL_FADE_RAMP_PX,
   railEdgeFades,
@@ -13,6 +14,7 @@ import {
   TurnPositionIndex,
   tickIndicesToUpdate,
   tickStateAt,
+  turnDestination,
   turnPreviews,
 } from "./turn-rail-core.ts";
 
@@ -119,10 +121,65 @@ test("turn lookup picks the last tick at a shared top", () => {
   assert.equal(at(2000), 4);
 });
 
-test("revealScrollTop leaves visible ticks alone and centers off-screen ticks", () => {
-  assert.equal(revealScrollTop(100, 200, 120, 24), 100);
-  assert.equal(revealScrollTop(100, 200, 10, 24), Math.max(0, 10 - (200 - 24) / 2));
-  assert.equal(revealScrollTop(500, 200, 100, 24), 12);
+test("the current turn stays clear of faded edges without jumping to the middle", () => {
+  assert.equal(revealScrollTop(100, 200, 155, 24), 100);
+  assert.equal(revealScrollTop(100, 200, 120, 24), 76);
+  assert.equal(revealScrollTop(100, 200, 250, 24), 118);
+  assert.equal(revealScrollTop(100, 200, 10, 24), 0);
+  assert.equal(revealScrollTop(500, 200, 100, 24), 56);
+  assert.equal(revealScrollTop(100, 60, 130, 24), 112);
+});
+
+test("a chosen question lands on the reading line even when several short turns fit above it", () => {
+  const { panel, rows } = makePanel(30, { clientHeight: 780, stride: 120 });
+  const index = new TurnPositionIndex();
+  index.setKeys(rows.map(({ key }) => key));
+  for (const position of [7, 13, 4, 24]) {
+    const row = rows[position];
+    assert.ok(row);
+    const jump = turnDestination(row.top, 44, panel);
+    assert.equal(jump.clamped, false);
+    panel.scrollTop = jump.top;
+    assert.equal(index.active(asPanel(panel)), position);
+  }
+  assert.deepEqual(turnDestination(100, 44, panel), { top: 0, clamped: true, instant: true });
+  assert.equal(turnDestination(1234, 880, panel).top, 1234);
+});
+
+test("long jumps reach their turn before the highlight expires; nearby turns scroll smoothly", () => {
+  const panel = { scrollTop: 900, clientHeight: 800, scrollHeight: 24000 };
+  assert.equal(turnDestination(1460, 48, panel).instant, false);
+  assert.equal(turnDestination(9500, 48, panel).instant, true);
+  assert.equal(turnDestination(1460, 48, { ...panel, scrollTop: 15000 }).instant, true);
+});
+
+test("adjacent short turns at the end can be chosen separately until the reader scrolls", () => {
+  const { panel, rows } = makePanel(30, { clientHeight: 850, stride: 80 });
+  const index = new TurnPositionIndex();
+  index.setKeys(rows.map(({ key }) => key));
+  const row = rows[28];
+  assert.ok(row);
+  panel.scrollHeight = row.top + 270;
+  const destination = turnDestination(row.top, 44, panel);
+  assert.equal(destination.clamped, true);
+  const choice = { key: row.key, top: destination.top };
+  panel.scrollTop = destination.top;
+  assert.equal(index.active(asPanel(panel)), 29);
+  assert.equal(index.active(asPanel(panel), choice), 28);
+  panel.scrollTop -= 50;
+  assert.equal(index.active(asPanel(panel), choice), expectedActive(rows, panel));
+});
+
+test("prepending a page keeps the same turn in the same place in the index", () => {
+  const before = [{ key: "q21" }, { key: "q22" }];
+  const after = [{ key: "q19" }, { key: "q20" }, ...before];
+  assert.equal(prependedTicks(before, after), 2);
+  assert.equal(prependedTicks(before, [...before, { key: "q23" }]), 0);
+  assert.equal(prependedTicks([], after), 0);
+  assert.equal(prependedTicks(before, [{ key: "q1" }]), 0);
+  const prior = 20;
+  const shift = prependedTicks(before, after) * 24;
+  assert.equal(revealScrollTop(prior + shift, 180, 90 + shift, 24) - shift, prior);
 });
 
 test("locateTurnPosition matches linear search on monotonic tops within bounded probes", () => {

@@ -547,9 +547,10 @@
   }
   .turn-rail { display: none; }
   @container (min-width: 280px) {
-    .turn-rail { @apply absolute top-1/2 left-0.5 z-10 block -translate-y-1/2; }
+    .turn-rail { @apply absolute top-1/2 left-0.5 z-10 flex max-h-[calc(100%-2rem)] -translate-y-1/2 flex-col; }
     .turn-rail > nav {
       @apply flex max-h-[62vh] w-8 flex-col items-start overflow-y-auto overscroll-contain py-3;
+      overflow-anchor: none;
       scrollbar-width: none;
       --rail-fade-top: 0px;
       --rail-fade-bottom: 0px;

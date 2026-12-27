@@ -6,10 +6,22 @@ const LIVE_KEY = "streaming";
 export function createRowKeys() {
   const adopted = new Map<string, string>();
   let live: { readonly key: string; readonly text: string; readonly after: number } | undefined;
+  let leadingWork: string | undefined;
   let count = 0;
 
   return (prefix: readonly TranscriptItem[], tail: readonly TranscriptItem[]) => {
     const rows = [...prefix, ...tail];
+    const first = rows[0];
+    if (leadingWork && first?.key !== leadingWork) {
+      const previous = leadingWork;
+      const joined = rows.find(
+        (row) =>
+          row.kind === "worked" && row.steps.some((step) => `worked:${step.key}` === previous),
+      );
+      if (joined && joined.key !== previous)
+        adopted.set(joined.key, adopted.get(previous) ?? previous);
+    }
+    leadingWork = first?.kind === "worked" ? first.key : undefined;
     const streaming = tail.findLast((item) => item.key === LIVE_KEY);
     const text = streaming?.kind === "assistant" ? streaming.text.trimStart() : undefined;
     if (live) {

@@ -346,6 +346,7 @@
     width: 8px;
     height: auto;
     margin-left: -4px;
+    overflow: visible;
     border: 0;
     cursor: col-resize;
     touch-action: none;
@@ -353,13 +354,20 @@
   .sash[data-side="left"] { grid-area: 1 / 2; }
   .sash[data-side="right"] { grid-area: 1 / 3; }
   .sash::after {
+    @apply pointer-events-none absolute inset-y-6 rounded-full;
     content: "";
-    position: absolute;
-    inset: 0 3px;
-    background: var(--ev-accent);
+    inset-inline: 3px;
+    background: var(--ev-focus);
     opacity: 0;
     transition: opacity var(--ev-fast) var(--ev-ease-out);
   }
-  .sash:is(:hover, :focus-visible, [data-active="true"])::after { opacity: 1; }
+  .sash[data-side="left"]::after { @apply -translate-x-1; }
+  @media (hover: hover) {
+    .sash:hover::after { opacity: 0.55; }
+  }
+  .sash:is(:focus-visible, [data-active="true"])::after { inset-inline: 2px; opacity: 1; }
   .sash:focus-visible { outline: none; }
+  @media (forced-colors: active) {
+    .sash::after { background: CanvasText; }
+  }
 }

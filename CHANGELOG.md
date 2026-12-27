@@ -14,7 +14,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Open conversation history and background tasks in center tabs without leaving the Router. Jump from a work summary to the full record, inspect individual tool calls, or search by command or file name. Return to your reading position after following a message.
 - Running tasks come first. Recent commands open inline with their output, with longer logs available on demand. Open conversation history with Alt+3 and background tasks with Alt+4.
 - Scrollbars appear only in the area you scroll or when you interact with a thumb.
-- The side turn index softly fades toward edges that still have more turns and stays fully clear at whichever end you have already reached.
+- The side turn index fades toward edges with more turns and keeps the current tick clear as you scroll. Resize handles now sit between the rounded panes instead of running to the screen edges.
 - Opening a project makes fewer requests. Long conversations do less work during tool calls, streaming and keyboard navigation.
 
 ### Fixed
@@ -23,6 +23,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Ctrl+K ranks matches across groups. Suggestions respect send and newline shortcuts, and moving between keyboard and mouse leaves only one menu item highlighted.
 - Active tabs and their close buttons stay in view when narrowing the workspace. Markdown checklists no longer show duplicate bullets, and copying a table doesn’t cover its last heading.
 - Confirmations prevent duplicate submissions and stay open on failure so you can retry.
+- Loading earlier messages preserves your reading position, expanded work and turn previews even when a tool group spans multiple pages. Clicking a tick highlights the turn you chose.
 - Searching large projects keeps the file tree mounted and preserves keyboard navigation as results arrive.
 - Quoted code blocks now get syntax highlighting. Shell variables in code no longer trigger a math renderer download.
 - Reaching the shared ChatGPT subscription limit no longer looks like a sign-in failure, even when the provider suggests using an API key.

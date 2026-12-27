@@ -6,12 +6,12 @@ import { stepTarget } from "./step-target.ts";
 import { projectA } from "./test-projects.ts";
 import {
   latestRouterContinueKey as continueKey,
+  firstReadableKey,
   formatMessageTime,
   isGroupedMessage,
   isThoughtStep,
   isToolStep,
   messageSpeaker,
-  readableCount,
   reduceTranscript as reduce,
   reduceSettledTranscript as settledOf,
   silenceBackgroundCoordination,
@@ -371,6 +371,18 @@ test("a screen reader can tell your messages and the Router's replies apart", ()
   assert.deepEqual(speakers(reduce([], live({ partialText: "Rea" }))), [undefined]);
 });
 
+test("earlier-message requests track the oldest readable row, not a changing streaming tail", () => {
+  const notes = [e(3, [a([c("tool", "read")])]), e(4, [r("tool", "ok")])];
+  const old = e(1, [u("Old question")]);
+  const current = e(5, [u("New question")]);
+  const thought = live({ partialThinking: "Checking" });
+  const start = reduce([current], thought);
+  assert.equal(firstReadableKey(start, true), "5:0");
+  assert.equal(firstReadableKey(reduce([...notes, current]), true), "5:0");
+  assert.equal(firstReadableKey(reduce([old, ...notes, current], thought), true), "1:0");
+  assert.equal(firstReadableKey(reduce([old, ...notes, current]), true), "1:0");
+});
+
 test("silent coordination is not readable in chat, so the Router transcript needs earlier history", () => {
   const coordination = [
     e(10, [u("Ticket t-1 [review] (Worker 2, w-1):\n\nDone.")], "eevee.notice"),
@@ -382,10 +394,10 @@ test("silent coordination is not readable in chat, so the Router transcript need
     e(31, [r("end", "ok")]),
   ];
   const page = reduce(coordination.slice(1));
-  assert.equal(readableCount(silenceBackgroundCoordination(page), true), 0);
-  assert.ok(readableCount(page, false) > 0);
+  assert.equal(firstReadableKey(silenceBackgroundCoordination(page), true), undefined);
+  assert.equal(firstReadableKey(page, false), page[0]?.key);
   const earlier = reduce([e(1, [u0]), e(2, [reply]), ...coordination]);
-  assert.equal(readableCount(silenceBackgroundCoordination(earlier), true), 2);
+  assert.equal(firstReadableKey(silenceBackgroundCoordination(earlier), true), "1:0");
 });
 
 test("annotation pairs are searchable alongside attached files without leaking source JSON into the chat", () => {
@@ -1515,7 +1527,7 @@ test("append-only history keeps every user and assistant message without folding
   );
   assert.equal(focusRowKey(rows, "1:0"), "1:0");
   assert.equal(findMatches(rows, "answer").length, 2);
-  assert.equal(readableCount(rows, true), 4);
+  assert.equal(firstReadableKey(rows, true), "1:0");
 });
 
 test("a GenUI check is a small row of its own that doesn't take over the reply before it", () => {
@@ -1527,7 +1539,7 @@ test("a GenUI check is a small row of its own that doesn't take over the reply b
   const row = settled.finalItems.at(-1);
   assert.deepEqual(row, { kind: "genui-check", key: "2:0", text: note, blocks: 2 });
   assert.equal(continueKey(settled, undefined), undefined);
-  assert.equal(readableCount(settled.finalItems, false), 2);
+  assert.equal(firstReadableKey([row], false), undefined);
   assert.deepEqual(findMatches(settled.finalItems, "GenUI check"), []);
 });
 

@@ -72,14 +72,45 @@ export function railEdgeFades(
   };
 }
 
+export type EdgeTurn = { readonly key: string; readonly top: number };
+
+export function turnDestination(
+  rowTop: number,
+  height: number,
+  {
+    clientHeight,
+    scrollHeight,
+    scrollTop,
+  }: Pick<RailPanel, "clientHeight" | "scrollHeight" | "scrollTop">,
+) {
+  const end = Math.max(0, scrollHeight - clientHeight);
+  const offset = Math.max(0, clientHeight * READING_ANCHOR - height / 2);
+  const top = Math.min(end, Math.max(0, rowTop - offset));
+  const clamped = top <= START_SLACK_PX || end - top < END_SLACK_PX;
+  return { top, clamped, instant: clamped || Math.abs(top - scrollTop) > clientHeight * 2 };
+}
+
 export function revealScrollTop(
   scrollTop: number,
   viewHeight: number,
   top: number,
   height: number,
 ) {
-  if (top >= scrollTop && top + height <= scrollTop + viewHeight) return scrollTop;
-  return Math.max(0, top - (viewHeight - height) / 2);
+  const margin = Math.min(RAIL_FADE_LENGTH_PX, Math.max(0, (viewHeight - height) / 2));
+  if (top < scrollTop + margin) return Math.max(0, top - margin);
+  return Math.max(scrollTop, top + height + margin - viewHeight);
+}
+
+export function prependedTicks(
+  previous: readonly { key: string }[],
+  next: readonly { key: string }[],
+): number {
+  const first = previous[0]?.key;
+  if (!first || next[0]?.key === first) return 0;
+  return Math.max(
+    0,
+    next.findIndex((tick) => tick.key === first),
+  );
 }
 
 export function sameKeys(previous: readonly string[], next: readonly string[]): boolean {
@@ -182,10 +213,14 @@ export class TurnPositionIndex {
     return index >= 0 ? this.keys[index] : undefined;
   }
 
-  active(panel: RailPanel): number {
+  active(panel: RailPanel, edgeTurn?: EdgeTurn): number {
     const count = this.keys.length;
     if (count === 0) return -1;
     const { scrollTop, clientHeight, scrollHeight } = panel;
+    if (edgeTurn && Math.abs(scrollTop - edgeTurn.top) < 1) {
+      const chosen = this.keys.indexOf(edgeTurn.key);
+      if (chosen >= 0) return chosen;
+    }
     if (clientHeight <= 0) {
       return Math.min(Math.max(this.hint, 0), count - 1);
     }

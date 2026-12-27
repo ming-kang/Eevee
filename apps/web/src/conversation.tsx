@@ -44,10 +44,10 @@ import { SelectionQuote } from "./selection-quote.tsx";
 import { ShellHandoffContext } from "./shell-handoff.ts";
 import { showError } from "./toast.ts";
 import {
+  firstReadableKey,
   isGroupedMessage,
   latestRouterContinueKey,
   type Prose,
-  readableCount,
   splitLiveTranscript,
   stoppedBetweenReplies,
   type TranscriptItem,
@@ -64,7 +64,11 @@ import {
   type TranscriptFocus,
 } from "./transcript-position.ts";
 import { buildQuotedTargets, focusRowKey } from "./transcript-targets.ts";
-import { type ReturnToReading, useTranscriptViewport } from "./transcript-viewport.ts";
+import {
+  type ReturnToReading,
+  TranscriptPage,
+  useTranscriptViewport,
+} from "./transcript-viewport.ts";
 import { WorkedGroup } from "./transcript-work.tsx";
 import { TurnRail } from "./turn-rail.tsx";
 import { Empty } from "./ui.tsx";
@@ -423,8 +427,12 @@ export const Transcript = memo(function Transcript({
     }
     handled.current = target;
   });
-  const readable = readableCount(visibleItems, chat);
-  const showEarlier = useEarlierMessages(history, hidden, readable, !!target);
+  const showEarlier = useEarlierMessages(
+    history,
+    hidden,
+    firstReadableKey(visibleItems, chat),
+    !!target,
+  );
   const viewport = useTranscriptViewport({
     hidden,
     onReturn,
@@ -434,7 +442,6 @@ export const Transcript = memo(function Transcript({
     projectId,
     focus: found,
     storageKey,
-    holdPosition: history.holdPosition,
     onEarlier: canLoadEarlier && !request && !loadError ? showEarlier : undefined,
     match,
     query,
@@ -470,7 +477,7 @@ export const Transcript = memo(function Transcript({
     },
     [conversationId, ticketId],
   );
-  const jumpTurn = useCallback((key: string) => jumpTo({ key }), [jumpTo]);
+  const jumpTurn = useCallback((key: string) => jumpTo({ key, turn: true }), [jumpTo]);
   const renderMessage = useCallback(
     ({ key, ...prose }: Prose, grouped: boolean, groupedNext: boolean) => (
       <Message
@@ -713,14 +720,20 @@ export const Transcript = memo(function Transcript({
                 <span />
               </div>
             ))}
-          <ShellHandoffContext.Provider value={shellHandoff}>
-            <TranscriptRows
-              prefix={prefix}
-              tail={tail}
-              unreadKey={unreadKey}
-              renderRow={renderRow}
-            />
-          </ShellHandoffContext.Provider>
+          <TranscriptPage
+            firstEntryId={history.firstEntryId}
+            panel={ref}
+            remember={viewport.rememberPosition}
+          >
+            <ShellHandoffContext.Provider value={shellHandoff}>
+              <TranscriptRows
+                prefix={prefix}
+                tail={tail}
+                unreadKey={unreadKey}
+                renderRow={renderRow}
+              />
+            </ShellHandoffContext.Provider>
+          </TranscriptPage>
           {showTypingDots ? (
             <TypingDots live={live} />
           ) : (
@@ -765,6 +778,7 @@ export const Transcript = memo(function Transcript({
         read={readReply}
         scrollRef={ref}
         onJump={jumpTurn}
+        edgeTurn={viewport.edgeTurn}
         currentTurnRef={currentTurnRef}
       />
     </div>

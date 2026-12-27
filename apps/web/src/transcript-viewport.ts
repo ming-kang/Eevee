@@ -1,6 +1,9 @@
 import type { ProjectId } from "@eevee/protocol";
 import {
+  Component,
   type HTMLAttributes,
+  type ReactNode,
+  type RefObject,
   type SyntheticEvent,
   useCallback,
   useEffect,
@@ -10,6 +13,7 @@ import {
 } from "react";
 import { isRetiredProject } from "./api.ts";
 import {
+  beforePrepend,
   followCooledDown,
   grewWhilePinned,
   isPinnedToBottom,
@@ -26,6 +30,7 @@ import {
   type TranscriptFocus,
 } from "./transcript-position.ts";
 import type { FindMatch, TranscriptTarget } from "./transcript-targets.ts";
+import { type EdgeTurn, turnDestination } from "./turn-rail-core.ts";
 
 const CURRENT_MATCH = "transcript-find";
 const ALL_MATCHES = "transcript-find-all";
@@ -87,6 +92,33 @@ function findTarget(panel: HTMLElement, key: string, questionIndex?: number) {
     : (row?.querySelector<HTMLElement>(`[data-question-index="${questionIndex}"]`) ?? row);
 }
 
+type PageProps = {
+  firstEntryId?: number;
+  panel: RefObject<HTMLElement | null>;
+  remember: (panel: HTMLElement) => void;
+  children: ReactNode;
+};
+
+export class TranscriptPage extends Component<PageProps, unknown, () => void> {
+  override getSnapshotBeforeUpdate(previous: PageProps) {
+    const { firstEntryId, panel } = this.props;
+    if (!firstEntryId || !previous.firstEntryId || firstEntryId >= previous.firstEntryId)
+      return null;
+    return panel.current?.clientHeight ? beforePrepend(panel.current) : null;
+  }
+
+  override componentDidUpdate(_props: PageProps, _state: unknown, restore?: () => void) {
+    const panel = this.props.panel.current;
+    if (!restore || !panel) return;
+    restore();
+    this.props.remember(panel);
+  }
+
+  override render() {
+    return this.props.children;
+  }
+}
+
 export type ReturnToReading = { restore: () => void };
 
 export function useTranscriptViewport({
@@ -97,7 +129,6 @@ export function useTranscriptViewport({
   latestId,
   projectId,
   storageKey,
-  holdPosition,
   onEarlier,
   focus,
   match,
@@ -110,7 +141,6 @@ export function useTranscriptViewport({
   latestId?: number;
   projectId: ProjectId;
   storageKey?: string;
-  holdPosition: () => void;
   onEarlier?: () => void;
   focus?: TranscriptFocus;
   match?: FindMatch;
@@ -132,7 +162,8 @@ export function useTranscriptViewport({
   const scrollIdleTimer = useRef<number>(undefined);
   const scrollRaf = useRef<number | undefined>(undefined);
   const newest = useRef(latestId);
-  const [jump, jumpTo] = useState<TranscriptTarget>();
+  const [jump, jumpTo] = useState<TranscriptTarget & { turn?: boolean }>();
+  const [edgeTurn, setEdgeTurn] = useState<EdgeTurn>();
   const anchor = useRef<ReadingAnchor>(undefined);
   const dirty = useRef(false);
   const persistTimer = useRef<number>(undefined);
@@ -271,6 +302,7 @@ export function useTranscriptViewport({
       returning.current = true;
       onReturn({
         restore() {
+          setEdgeTurn(undefined);
           clearReturn();
           held.current = undefined;
           if (pinned) panel.scrollTop = panel.scrollHeight;
@@ -284,6 +316,7 @@ export function useTranscriptViewport({
   );
 
   function jumpToLatest() {
+    setEdgeTurn(undefined);
     clearReturn();
     held.current = undefined;
     inner.current?.style.removeProperty("min-height");
@@ -351,13 +384,23 @@ export function useTranscriptViewport({
       rememberOrigin(panel);
       const direct = jump === focus;
       if (direct) target.focus({ preventScroll: true });
-      const instant = direct || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (!instant) nearEnd.current = false;
-      target.scrollIntoView({
-        block: target.clientHeight > panel.clientHeight ? "start" : "center",
-        behavior: instant ? "instant" : "smooth",
-      });
+      let instant = direct || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (jump.turn) {
+        const y =
+          panel.scrollTop + target.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+        const dest = turnDestination(y, target.offsetHeight, panel);
+        instant ||= dest.instant;
+        setEdgeTurn(dest.clamped ? { key: jump.key, top: dest.top } : undefined);
+        panel.scrollTo({ top: dest.top, behavior: instant ? "instant" : "smooth" });
+      } else {
+        setEdgeTurn(undefined);
+        target.scrollIntoView({
+          block: target.clientHeight > panel.clientHeight ? "start" : "center",
+          behavior: instant ? "instant" : "smooth",
+        });
+      }
       if (instant) rememberPosition(panel);
+      else nearEnd.current = false;
       setFlashingKey(jump.key);
       window.clearTimeout(flashTimer.current);
       flashTimer.current = window.setTimeout(() => setFlashingKey(undefined), 1500);
@@ -392,6 +435,7 @@ export function useTranscriptViewport({
         scrollRaf.current = undefined;
         const panel = ref.current;
         if (!panel?.clientHeight || hidden) return;
+        if (edgeTurn && Math.abs(panel.scrollTop - edgeTurn.top) >= 1) setEdgeTurn(undefined);
         if (!held.current && inner.current) trimHeldRoom(panel, inner.current);
         if (grewWhilePinned(panel, nearEnd.current, savedScroll.current)) {
           follow();
@@ -402,7 +446,6 @@ export function useTranscriptViewport({
           panel.scrollTop < panel.clientHeight * 0.6 &&
           !followCooledDown(lastScrollUpAt.current, performance.now());
         rememberPosition(panel);
-        if (!nearEnd.current) holdPosition();
         if (approachingStart) onEarlier?.();
         if (chat) {
           const top = panel.getBoundingClientRect().top;
@@ -431,6 +474,8 @@ export function useTranscriptViewport({
   return {
     ref,
     inner,
+    rememberPosition,
+    edgeTurn,
     events,
     floatingDate,
     showJump,

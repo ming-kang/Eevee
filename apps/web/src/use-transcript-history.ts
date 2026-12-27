@@ -72,6 +72,7 @@ export function useTranscriptHistory(
   const items = transcriptView?.items ?? EMPTY_ITEMS;
   const reduced = useMemo(() => reduceTranscriptItems(items), [items]);
   const canLoadEarlier = items[0]?.kind === "earlier";
+  const first = items[canLoadEarlier ? 1 : 0];
 
   const [request, setRequest] = useState<TranscriptHistoryRequest>();
   const [failure, setFailure] = useState<{
@@ -167,7 +168,7 @@ export function useTranscriptHistory(
     hasEntries: reduced.hasEntries,
     latestEntryId: reduced.latestEntryId,
     canLoadEarlier,
-    holdPosition: noop,
+    firstEntryId: first?.kind === "entry" ? Number(first.entry.id) : undefined,
     earlier,
     load,
     request,
@@ -180,28 +181,24 @@ export function useTranscriptHistory(
   };
 }
 
-function noop() {}
-
 export function useEarlierMessages(
   history: ReturnType<typeof useTranscriptHistory>,
   hidden: boolean,
-  readable: number,
+  firstReadable: string | undefined,
   addressed: boolean,
 ) {
-  const [wanted, setWanted] = useState(0);
+  const [before, setBefore] = useState<string>();
   const { canLoadEarlier, request, failure, earlier } = history;
   useEffect(() => {
-    if (
-      !hidden &&
-      canLoadEarlier &&
-      !request &&
-      !failure &&
-      readable < (wanted || (addressed ? 0 : 1))
-    )
-      earlier();
-  }, [hidden, canLoadEarlier, request, failure, readable, wanted, addressed, earlier]);
+    if (before !== undefined && (before !== firstReadable || hidden || !canLoadEarlier)) {
+      setBefore(undefined);
+      return;
+    }
+    if (hidden || !canLoadEarlier || request || failure) return;
+    if (before !== undefined || (!firstReadable && !addressed)) earlier();
+  }, [hidden, canLoadEarlier, request, failure, firstReadable, before, addressed, earlier]);
   return useCallback(() => {
-    setWanted(readable + 1);
+    setBefore(firstReadable);
     earlier();
-  }, [readable, earlier]);
+  }, [firstReadable, earlier]);
 }
