@@ -28,6 +28,7 @@ import {
   stepChanges,
   stepContent,
   stepStatus,
+  toolNotes,
 } from "./work-summary.ts";
 
 const RUNNING_STATUSES = new Set<ToolStep["status"]>(["preparing", "pending", "running"]);
@@ -147,6 +148,29 @@ function ShellHandoffButton({ taskId }: { taskId: BackgroundTaskId }) {
   );
 }
 
+export function ToolNotes({
+  step,
+}: {
+  step: Pick<ToolStep, "output" | "details" | "diagnostics">;
+}) {
+  const { t } = useI18n();
+  const notes = toolNotes(step);
+  if (!notes.partial && !notes.warnings.length && !notes.errors.length) return null;
+  return (
+    <div className="tool-notes">
+      {notes.partial && <span>{t("Partial output shown")}</span>}
+      {notes.warnings.map((message) => (
+        <span key={message}>{message}</span>
+      ))}
+      {notes.errors.map((message) => (
+        <span key={message} data-tone="error">
+          {message}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export const ToolView = memo(function ToolView({
   step,
   matchKey,
@@ -156,7 +180,7 @@ export const ToolView = memo(function ToolView({
   matchKey?: string;
   live?: boolean;
 }) {
-  const { t, locale } = useI18n();
+  const { locale } = useI18n();
   const env = useRichMarkdown();
   const handoffTaskId = shellHandoffTaskId(step, live);
   const reveal = matchKey === step.key;
@@ -165,7 +189,11 @@ export const ToolView = memo(function ToolView({
   const { added, removed } = stepChanges(step);
   const failed = step.status === "failed";
   const failure = failed ? failureOutcome(step, locale) : undefined;
-  const expandable = Boolean(command || code || given || diff || output || step.images?.length);
+  const notes = toolNotes(step);
+  const outcomeLine = failure ? failure.line || notes.errors[0] || "" : "";
+  const expandable = Boolean(
+    command || code || given || diff || output || step.images?.length || notes.errors.length,
+  );
   const [expanded, setExpanded] = useState(false);
   const open = expandable && (reveal || expanded);
   const showChildren = Boolean(step.children?.length) && (open || hasToolMatch(step, matchKey));
@@ -191,7 +219,7 @@ export const ToolView = memo(function ToolView({
         {step.durationMs !== undefined && step.durationMs >= 1000 && (
           <span className="tool-duration tabular-nums">{duration(step.durationMs)}</span>
         )}
-        {status && (!failed || open || !failure?.line) && (
+        {status && (!failed || open || !outcomeLine) && (
           <span className="status tool-status" data-failed={failed || undefined}>
             {status}
           </span>
@@ -227,28 +255,8 @@ export const ToolView = memo(function ToolView({
         {diff && <Diff source={diff} />}
         {step.images && <MessageImages images={step.images} />}
         {output && <OutputText text={output} fromEnd={!!command} />}
+        <ToolNotes step={step} />
       </DeferredBody>
-      {!!step.diagnostics?.length && (
-        <div className="tool-diagnostics">
-          {step.diagnostics.map((diagnostic) => (
-            <div
-              key={`${diagnostic.severity}:${diagnostic.code ?? ""}:${diagnostic.message}`}
-              className="flex flex-wrap items-baseline gap-2"
-            >
-              <span className="status" data-failed={diagnostic.severity === "error" || undefined}>
-                {t(
-                  diagnostic.severity === "error"
-                    ? "Tool error"
-                    : diagnostic.severity === "warn"
-                      ? "Tool warning"
-                      : "Tool note",
-                )}
-              </span>
-              <span className="whitespace-pre-wrap">{diagnostic.message}</span>
-            </div>
-          ))}
-        </div>
-      )}
       {showChildren && (
         <div className="tool-children">
           {step.children?.map((child) => (
@@ -256,16 +264,16 @@ export const ToolView = memo(function ToolView({
           ))}
         </div>
       )}
-      {failed && !open && failure?.line && (
+      {failed && !open && outcomeLine && (
         <button
           type="button"
           className="tool-outcome"
           data-outcome="failed"
           onClick={toggle}
-          title={[failure.status, failure.line].filter(Boolean).join("\n") || undefined}
+          title={[failure?.status, outcomeLine].filter(Boolean).join("\n") || undefined}
         >
           <OctagonAlert aria-hidden="true" />
-          <span>{failure.line}</span>
+          <span>{outcomeLine}</span>
         </button>
       )}
     </article>

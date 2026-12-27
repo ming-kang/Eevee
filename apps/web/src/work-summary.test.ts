@@ -8,6 +8,7 @@ import {
   failureOutcome,
   hasToolMatch,
   isWorkerDelegation,
+  toolNotes,
   workedGroupOpen,
   workRecordTarget,
 } from "./work-summary.ts";
@@ -243,6 +244,64 @@ test("isWorkerDelegation marks only Router assignment notices carrying the ticke
   );
   assert.equal(isWorkerDelegation({ kind: "notice", from: WorkerId.parse("w-3") }), false);
   assert.equal(isWorkerDelegation({ kind: "user" }), false);
+});
+
+test("toolNotes hides model instructions and duplicate exit codes while keeping unique human errors", () => {
+  const notes = toolNotes({
+    output: "EV_INLINE_FAIL_CMD\nEV_INLINE_FAIL_ERR 预期失败\n",
+    details: { exitCode: 7 },
+    diagnostics: [
+      { severity: "info", message: "Read image file shots/a.webp [image/webp].", code: "image" },
+      { severity: "info", message: "3 more lines in file. Use offset=216 to continue." },
+      {
+        severity: "info",
+        code: "truncated",
+        message: "Showing lines 270-331 of 553. Use offset=332 to continue.",
+      },
+      { severity: "error", code: "exit_code", message: "Command exited with code 7" },
+    ],
+  });
+  assert.deepEqual(notes, { errors: [], warnings: [], partial: true });
+
+  const failed = toolNotes({
+    output: "",
+    diagnostics: [
+      {
+        severity: "error",
+        code: "tool_error",
+        message: "Offset 99 is beyond end of file (12 lines total)",
+      },
+      {
+        severity: "error",
+        code: "tool_error",
+        message: "Offset 99 is beyond end of file (12 lines total)",
+      },
+    ],
+  });
+  assert.deepEqual(failed.errors, ["Offset 99 is beyond end of file (12 lines total)"]);
+
+  const inBody = toolNotes({
+    output: "ENOENT: missing file\n",
+    diagnostics: [{ severity: "error", message: "ENOENT: missing file" }],
+  });
+  assert.deepEqual(inBody.errors, []);
+
+  const longLine = toolNotes({
+    output: "abc",
+    diagnostics: [
+      {
+        severity: "warn",
+        code: "truncated",
+        message: "Line 1 is 2 MB, exceeds the 50 KB limit. Use bash: sed -n '1p' a.ts",
+      },
+      { severity: "warn", code: "full_output", message: "Full output was not saved: disk full" },
+    ],
+  });
+  assert.deepEqual(longLine, {
+    errors: [],
+    warnings: ["Full output was not saved: disk full"],
+    partial: true,
+  });
 });
 
 test("failureOutcome shows exit code and error line once without repeating harness noise or stack frames", () => {

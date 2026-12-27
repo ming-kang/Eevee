@@ -34,9 +34,6 @@
     color: var(--ev-danger);
     background: var(--ev-danger-soft);
   }
-  .history-tool-diagnostics { @apply grid min-w-0 gap-1; }
-  .history-tool-diagnostic { @apply flex flex-wrap items-baseline gap-x-2 gap-y-1; }
-  .history-tool-diagnostic-text { @apply min-w-0 whitespace-pre-wrap wrap-anywhere; }
   .history-tool-nested { @apply grid min-w-0 gap-1.5; }
   .history-tool-children { @apply ml-0; }
   .history-tool-detail .error { margin-inline: 0; font-size: var(--ev-reading-detail); }

@@ -15,6 +15,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 
 ### Fixed
 - History previews show your words separately from quoted passages and marks instead of displaying annotation data.
+- Tool steps no longer show model-facing paging notes or repeat exit codes and error output.
 - Reaching the shared ChatGPT subscription limit no longer looks like a sign-in failure, even when the provider suggests using an API key.
 
 ## [26.1227.1] - 2026-12-27

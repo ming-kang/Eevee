@@ -261,6 +261,37 @@ export function failureOutcome(
   };
 }
 
+export function toolNotes(step: Pick<ToolStep, "output" | "details" | "diagnostics">): {
+  errors: string[];
+  warnings: string[];
+  partial: boolean;
+} {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  let partial = false;
+  const hasExit = typeof asRecord(step.details).exitCode === "number";
+  for (const diagnostic of step.diagnostics ?? []) {
+    const message = diagnostic.message.trim();
+    if (!message) continue;
+    if (diagnostic.severity === "info") {
+      if (diagnostic.code === "truncated") partial = true;
+      continue;
+    }
+    if (diagnostic.code === "truncated" || diagnostic.code === "nested_output_truncated") {
+      partial = true;
+      continue;
+    }
+    if (diagnostic.code === "exit_code" || (hasExit && EXIT_LINE.test(message))) continue;
+    if (step.output.includes(message)) continue;
+    if (diagnostic.severity === "error") {
+      if (!errors.includes(message)) errors.push(message);
+    } else if (!warnings.includes(message)) {
+      warnings.push(message);
+    }
+  }
+  return { errors, warnings, partial };
+}
+
 export function stepHeading(
   step: ToolStep,
   locale: Locale = "en",

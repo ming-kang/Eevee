@@ -15,7 +15,7 @@ import {
 } from "./history-tool-lookup.ts";
 import { useI18n } from "./i18n.tsx";
 import { MessageImages } from "./message-images.tsx";
-import { ToolView } from "./tool-step.tsx";
+import { ToolNotes, ToolView } from "./tool-step.tsx";
 import { ErrorLine, Loading } from "./ui.tsx";
 import { stepStatus } from "./work-summary.ts";
 
@@ -231,30 +231,7 @@ export function HistoryToolDetail({
         </p>
       )}
 
-      {!!step.diagnostics?.length && (
-        <div className="history-tool-diagnostics">
-          {step.diagnostics.map((diagnostic) => (
-            <div
-              key={`${diagnostic.severity}:${diagnostic.code ?? ""}:${diagnostic.message}`}
-              className="history-tool-diagnostic"
-            >
-              <span
-                className="status tool-status"
-                data-failed={diagnostic.severity === "error" || undefined}
-              >
-                {t(
-                  diagnostic.severity === "error"
-                    ? "Tool error"
-                    : diagnostic.severity === "warn"
-                      ? "Tool warning"
-                      : "Tool note",
-                )}
-              </span>
-              <span className="history-tool-diagnostic-text">{diagnostic.message}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      <ToolNotes step={step} />
 
       {!!step.children?.length && (
         <section className="history-tool-nested">

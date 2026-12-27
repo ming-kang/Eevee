@@ -445,7 +445,8 @@
     box-shadow: inset 0 0 0 var(--ev-hairline) var(--ev-border-faint);
     opacity: 0.6;
   }
-  .tool-diagnostics { @apply mt-1 space-y-1; font-size: var(--ev-reading-meta); line-height: 1.5; color: var(--ev-muted); }
+  .tool-notes { @apply mt-1 grid min-w-0 gap-1 whitespace-pre-wrap wrap-anywhere; font-size: var(--ev-reading-meta); line-height: 1.5; color: var(--ev-muted); }
+  .tool-notes [data-tone="error"] { color: var(--ev-danger); }
   .tool-preview {
     @apply my-1 min-w-0 max-h-60 overflow-auto rounded-xl px-3.5 py-2.5 text-muted;
     font-family: var(--ev-font-mono);
