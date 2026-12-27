@@ -5,7 +5,7 @@ import type { RouterFocus } from "./eevee-links.ts";
 import type { LayoutKind } from "./layout.ts";
 
 type Surface = "sidebar" | "center" | "chat";
-export type CenterView = "board" | "document";
+export type CenterView = "board" | "ticket" | "document";
 export type WorkerSpot = {
   readonly workerId: EeveeWorkerRef["workerId"];
   readonly entryId?: number;
@@ -45,7 +45,8 @@ export const chatPlace = ({ fileFocus }: Place, message?: RouterFocus): Partial<
 });
 
 export const ticketPlace = (selection: BoardSelection): Place => ({
-  ...START,
+  center: "ticket",
+  surface: "center",
   selection,
 });
 
@@ -69,11 +70,11 @@ export type MobileView = "conversation" | "board" | "document" | "projects";
 export function mobileView({ surface, center }: Place): MobileView {
   if (surface === "sidebar") return "projects";
   if (surface === "chat") return "conversation";
-  return center;
+  return center === "ticket" ? "board" : center;
 }
 
 export function centerView({ center }: Pick<Place, "center">, hasDocument: boolean): CenterView {
-  return center === "document" && hasDocument ? "document" : "board";
+  return center === "document" && !hasDocument ? "board" : center;
 }
 
 export function screenOf(place: Place, layout: LayoutKind): string {
@@ -83,9 +84,7 @@ export function screenOf(place: Place, layout: LayoutKind): string {
   const subject =
     view === "document"
       ? [file?.key ?? file?.workspace, file?.path, file?.routerSource]
-      : layout === "wide" || layout === "drawer"
-        ? [selection?.workerId]
-        : [selection?.id, selection?.workerId];
+      : [selection?.id, selection?.workerId];
   const overlay =
     (surface === "sidebar" && layout !== "wide") || (surface === "chat" && layout === "compact");
   return JSON.stringify([view, subject, overlay ? surface : null]);

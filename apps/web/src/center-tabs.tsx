@@ -1,8 +1,8 @@
-import type { ProjectSummary } from "@eevee/protocol";
-import { ChevronDown, Folder, History, KanbanSquare, SquareX, X } from "lucide-react";
+import type { ProjectSummary, TicketId, TicketSummary } from "@eevee/protocol";
+import { ChevronDown, Folder, History, KanbanSquare, NotepadText, SquareX, X } from "lucide-react";
 import { type MouseEvent, memo, type ReactNode, useCallback, useMemo } from "react";
 import { ActionMenu, type MenuAction, useContextMenu } from "./action-menu.tsx";
-import { type DocumentTab, documentTabId, documentTabLabels } from "./document-tabs.ts";
+import { type CenterTab, documentTabLabels, tabId } from "./document-tabs.ts";
 import { fileActions } from "./file-actions.tsx";
 import { FileIcon } from "./file-icon.tsx";
 import { useI18n } from "./i18n.tsx";
@@ -63,8 +63,8 @@ function ClosableTab({
       <button
         type="button"
         className="document-tab-close"
-        aria-label={t("Close {name}", { name: title })}
-        title={t("Close {name}", { name: title })}
+        aria-label={t("Close tab: {name}", { name: title })}
+        title={t("Close tab")}
         onClick={close}
         onContextMenu={showMenu}
       >
@@ -78,12 +78,13 @@ export const CenterTabs = memo(function CenterTabs({
   project,
   shown,
   openBoard,
-  documents,
+  tabs,
+  tickets,
   active,
   dirty,
   browse,
-  openDocument,
-  closeDocument,
+  openTab,
+  closeTab,
   closeOthers,
   reopen,
   inert,
@@ -94,12 +95,13 @@ export const CenterTabs = memo(function CenterTabs({
   project: ProjectSummary;
   shown: CenterView;
   openBoard?: () => void;
-  documents: readonly DocumentTab[];
+  tabs: readonly CenterTab[];
+  tickets: ReadonlyMap<TicketId, TicketSummary>;
   active?: string;
   dirty: ReadonlySet<string>;
   browse?: () => void;
-  openDocument: (tab: DocumentTab) => void;
-  closeDocument: (id: string, name: string) => void;
+  openTab: (tab: CenterTab) => void;
+  closeTab: (id: string, name: string) => void;
   closeOthers: (kept?: string) => void;
   reopen?: () => void;
   inert: boolean;
@@ -108,11 +110,16 @@ export const CenterTabs = memo(function CenterTabs({
   end?: ReactNode;
 }) {
   const { t } = useI18n();
-  const labels = useMemo(() => documentTabLabels(documents), [documents]);
-  const current = shown === "document" ? active : undefined;
+  const labels = useMemo(() => documentTabLabels(tabs.filter((tab) => "file" in tab)), [tabs]);
+  const title = (tab: CenterTab) =>
+    "ticketId" in tab
+      ? tickets.get(tab.ticketId)?.title || tab.ticketId
+      : (labels.get(tabId(tab)) ?? tab.file.name);
+  const icon = (tab: CenterTab) =>
+    "ticketId" in tab ? <NotepadText aria-hidden="true" /> : <FileIcon path={tab.file.path} />;
   const { show, menu } = useContextMenu();
   const closing = (kept?: string): MenuAction[] =>
-    documents.length > 1
+    tabs.length > 1
       ? [
           ...(kept
             ? [
@@ -153,56 +160,53 @@ export const CenterTabs = memo(function CenterTabs({
           </button>
         )}
         <div className="document-tab-strip">
-          {documents.map((tab) => {
-            const id = documentTabId(tab);
+          {tabs.map((tab) => {
+            const id = tabId(tab);
+            const name = title(tab);
+            const close = () => closeTab(id, name);
             return (
               <ClosableTab
                 key={id}
-                title={labels.get(id) ?? tab.file.name}
-                hint={tab.file.label}
-                icon={<FileIcon path={tab.file.path} />}
-                selected={shown === "document" && active === id}
+                title={name}
+                hint={"file" in tab ? tab.file.label : `${name} · ${tab.ticketId}`}
+                icon={icon(tab)}
+                selected={active === id}
                 dirty={dirty.has(id)}
-                open={() => openDocument(tab)}
-                close={() => closeDocument(id, tab.file.name)}
+                open={() => openTab(tab)}
+                close={close}
                 showMenu={(event) =>
-                  show(event, tab.file.name, [
-                    [
-                      {
-                        label: "Close",
-                        icon: <X />,
-                        run: () => closeDocument(id, tab.file.name),
-                      },
-                      ...closing(id),
-                    ],
-                    fileActions({
-                      projectId: project.id,
-                      directory: tab.workspaceId,
-                      file: tab.file,
-                    }),
+                  show(event, name, [
+                    [{ label: "Close tab", icon: <X />, run: close }, ...closing(id)],
+                    "file" in tab
+                      ? fileActions({
+                          projectId: project.id,
+                          directory: tab.workspaceId,
+                          file: tab.file,
+                        })
+                      : [],
                   ])
                 }
               />
             );
           })}
         </div>
-        {(documents.length > 1 || reopen) && (
+        {(tabs.length > 1 || reopen) && (
           <ActionMenu
             className="tabs-menu"
             label={t("Tab actions")}
             icon={ChevronDown}
             width={260}
             groups={[
-              documents.length > 1
-                ? documents.map((tab) => ({
+              tabs.length > 1
+                ? tabs.map((tab) => ({
                     label: "Open tabs" as const,
-                    text: labels.get(documentTabId(tab)) ?? tab.file.name,
-                    icon: <FileIcon path={tab.file.path} />,
-                    run: () => openDocument(tab),
+                    text: title(tab),
+                    icon: icon(tab),
+                    run: () => openTab(tab),
                   }))
                 : [],
               [
-                ...closing(current),
+                ...closing(active),
                 ...(reopen
                   ? [{ label: "Reopen closed tab" as const, icon: <History />, run: reopen }]
                   : []),

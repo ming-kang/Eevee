@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { BOARD_SPLIT_REM } from "./board.ts";
 
 const here = new URL("./", import.meta.url);
 const sources = ["", "styles/"].flatMap((folder) =>
@@ -62,12 +61,6 @@ test("document tabs show the close affordance without hover or selection", () =>
   const close = /\.document-tab-close\s*\{([^}]+)\}/.exec(css)?.[1];
   assert.ok(close);
   assert.doesNotMatch(close, /opacity-0|invisible|hidden/);
-});
-
-test("the board splits only when there is room for both list and detail", () => {
-  const board = readFileSync(new URL("styles/board-list.css", here), "utf8");
-  assert.ok(board.includes(`@container board-split (min-width: ${BOARD_SPLIT_REM}rem)`));
-  assert.match(board, /clamp\(13rem, 24%, 17rem\) minmax\(0, 1fr\)/);
 });
 
 test("empty checkboxes, radio buttons and switches stand out from every theme", () => {

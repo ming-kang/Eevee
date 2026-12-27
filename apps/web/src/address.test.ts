@@ -40,13 +40,10 @@ test("every main place has a short address that leads back to it", () => {
     ["/q-4", { ...START, surface: "chat", message: { kind: "question", id: QuestionId.from(4) } }],
     ["/chat", { ...START, surface: "chat" }],
     ["/w-42", { ...board, worker: { workerId } }],
-    ["/t-17", { ...board, selection: { id } }],
-    ["/t-17/w-42", { ...board, selection: { id, workerId } }],
-    [
-      "/t-17/w-42/task-5",
-      { ...board, selection: { id, workerId, taskId: BackgroundTaskId.from(5) } },
-    ],
-    ["/t-17/w-42/m-318", { ...board, selection: { id, workerId, entryId: 318 } }],
+    ["/t-17", ticketPlace({ id })],
+    ["/t-17/w-42", ticketPlace({ id, workerId })],
+    ["/t-17/w-42/task-5", ticketPlace({ id, workerId, taskId: BackgroundTaskId.from(5) })],
+    ["/t-17/w-42/m-318", ticketPlace({ id, workerId, entryId: 318 })],
     ["/files", files],
     ["/files/docs/export.md", { ...files, file: { path: "docs/export.md" } }],
     [
@@ -67,7 +64,7 @@ test("every main place has a short address that leads back to it", () => {
     assert.deepEqual(parseAddress(address), { project, place });
   }
   assert.deepEqual(ticketPlace({ id, workerId }), {
-    center: "board",
+    center: "ticket",
     surface: "center",
     selection: { id, workerId },
   });
@@ -75,7 +72,7 @@ test("every main place has a short address that leads back to it", () => {
 });
 
 test("the address follows what the reader is looking at", () => {
-  const beside: Place = { ...board, selection: { id } };
+  const beside = ticketPlace({ id });
   assert.deepEqual(parseAddress(`#/${project}`), { project, place: board });
   assert.equal(formatAddress(project, board), `#/${project}`);
   assert.equal(formatAddress(project, beside), `#/${project}/t-17`);

@@ -9,10 +9,11 @@ const source = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Granting access lets text run as a program, so every <Markdown> that does is listed here on purpose.
 const GRANTED: Readonly<Record<string, readonly string[]>> = {
+  "board-detail.tsx": ['"local"'],
   "transcript-message.tsx": ['{chat && item.kind === "assistant" ? "full" : "none"}'],
 };
 
-test("only the Router's own replies are granted access to run blocks", () => {
+test("only Router replies can run actions; Ticket bodies can render local controls", () => {
   const granted: Record<string, string[]> = {};
   let calls = 0;
   for (const entry of readdirSync(source, { recursive: true, encoding: "utf8" })) {
@@ -37,6 +38,7 @@ test("a reply gains its actions once it is finished, and loses everything when s
   assert.equal(effectiveAccess("full", on), "full");
   assert.equal(effectiveAccess("full", { ...on, streaming: true }), "local");
   assert.equal(effectiveAccess("local", { ...on, streaming: true }), "local");
+  assert.equal(effectiveAccess("local", on), "local");
   for (const end of ["stopped", "cut-off"] as const)
     assert.equal(effectiveAccess("full", { ...on, end }), "local");
   assert.equal(effectiveAccess("full", { ...on, end: "finished" }), "full");

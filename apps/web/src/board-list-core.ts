@@ -86,6 +86,10 @@ function pendingBoardQuestion(
     )[0];
 }
 
+export function boardListTimestamp(ticket: Pick<Ticket, "closedAt" | "updatedAt">): number {
+  return ticket.closedAt ?? ticket.updatedAt;
+}
+
 export function routerQuestions(questions: readonly RouterQuestion[]) {
   return questions
     .filter(({ status, ticketId }) => status === "pending" && !ticketId)
@@ -132,8 +136,7 @@ export function boardListContent(
     if (href) actions.push({ kind: "link", href });
     return { message: { kind: "reply", title, text }, actions };
   }
-  const text =
-    ticket.activity === "running" ? undefined : plainText(ticket.preview ?? "") || undefined;
+  const text = plainText(ticket.preview ?? "");
   return {
     message: { kind: "preview", ...(text && { text }) },
     actions,

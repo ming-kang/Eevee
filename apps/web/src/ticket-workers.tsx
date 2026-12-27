@@ -81,7 +81,11 @@ export function TicketWorkers({
                 {t(WORKER_ACTIVITY_LABELS[status])}
               </span>
               <ChevronRight aria-hidden="true" />
-              {note && <span className="ticket-worker-note">{note}</span>}
+              {note && (
+                <span className="ticket-worker-note" title={note}>
+                  {note}
+                </span>
+              )}
             </button>
           </li>
         );

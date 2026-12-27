@@ -11,6 +11,7 @@ import {
 } from "@eevee/protocol";
 import { ListTree, PanelLeftOpen, PanelRightClose, Plus, Search } from "lucide-react";
 import {
+  Activity,
   Suspense,
   useCallback,
   useEffect,
@@ -24,13 +25,7 @@ import { placeSubject, whereabouts } from "./address.ts";
 import { useAnnotations } from "./annotations.tsx";
 import { useAction } from "./api.ts";
 import { attentionBadge, attentionTitle } from "./attention.ts";
-import {
-  activeBoardWork,
-  type BoardSelection,
-  defaultBoardSelection,
-  isSplitBoard,
-  ticketAnchor,
-} from "./board.ts";
+import { activeBoardWork, type BoardSelection, ticketAnchor } from "./board.ts";
 import { BoardList } from "./board-list.tsx";
 import { CenterTabs } from "./center-tabs.tsx";
 import { Documents } from "./documents.tsx";
@@ -184,18 +179,20 @@ export function Workbench({
     unavailableQuestions,
     isTicketGone,
   } = feed;
+  const tickets = state?.tickets ?? EMPTY_TICKETS;
+  const ticketIndex = useMemo(() => new Map(tickets.map((item) => [item.id, item])), [tickets]);
   const {
+    items: tabs,
     documents,
     roots,
     openIds,
     dirty,
     activeTab,
     activeId,
-    rememberedTicket,
     openDocument,
-    showDocument,
+    showTab,
     openChange,
-    closeDocument,
+    close: closeTab,
     closeOthers,
     reopen,
     forgetTicket,
@@ -203,6 +200,7 @@ export function Workbench({
     confirmLeave,
   } = useWorkbenchTabs({
     project,
+    tickets: ticketIndex,
     place,
     layout: kind,
     loaded: state !== undefined,
@@ -211,35 +209,14 @@ export function Workbench({
     leave,
   });
   const questions = removed ? EMPTY_QUESTIONS : (state?.questions ?? EMPTY_QUESTIONS);
-  const tickets = state?.tickets ?? EMPTY_TICKETS;
   const waitingTickets = useMemo(() => ticketsWaitingForUser(questions), [questions]);
   const activeWork = useMemo(
     () => activeBoardWork(tickets, waitingTickets),
     [tickets, waitingTickets],
   );
-  const boardBox = useRef<HTMLElement>(null);
-  const [boardWide, setBoardWide] = useState(false);
-  useEffect(() => {
-    const node = boardBox.current;
-    if (!node) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const { fontSize } = getComputedStyle(document.documentElement);
-      if (entry) setBoardWide(isSplitBoard(entry.contentRect.width, Number.parseFloat(fontSize)));
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-  const [shownByDefault, setShownByDefault] = useState<BoardSelection>();
-  const defaultSelection =
-    shown !== "board" || selection || !boardWide
-      ? undefined
-      : defaultBoardSelection(tickets, [rememberedTicket, shownByDefault]);
-  if (defaultSelection && defaultSelection.id !== shownByDefault?.id)
-    setShownByDefault(defaultSelection);
-  const activeSelection = selection ?? defaultSelection;
-  const detail = useMemo(
-    () => activeSelection && tickets.find((ticket) => ticket.id === activeSelection.id),
-    [activeSelection, tickets],
+  const openTickets = useMemo(
+    () => tabs.flatMap((tab) => ("ticketId" in tab ? [tab.ticketId] : [])),
+    [tabs],
   );
   const covered = !!drawer || (layout.mobile && surface !== "center");
   const routerSeen = !chatClosed && drawer !== "left";
@@ -265,9 +242,6 @@ export function Workbench({
   const back = useCallback(() => {
     if (goBack()) return;
     update({ selection: undefined, fileFocus: undefined });
-  }, []);
-  const closeBoardSelection = useCallback(() => {
-    update({ center: "board", selection: undefined });
   }, []);
 
   const visitDraft = useCallback(() => {
@@ -353,6 +327,7 @@ export function Workbench({
     projects,
     tickets,
     feed,
+    openTickets,
     place,
     enter,
     select,
@@ -560,7 +535,6 @@ export function Workbench({
     );
   }, [navClosed, toggleNav, otherProjects, layout.mobile, t]);
 
-  const ticketIndex = useMemo(() => new Map(tickets.map((item) => [item.id, item])), [tickets]);
   const richMarkdown = useMemo(
     () => ({
       projectId: project.id,
@@ -609,18 +583,20 @@ export function Workbench({
       />
     </PanelBoundary>
   );
-  const showTabs = !layout.mobile || (surface === "center" && shown === "document");
+  const showTabs =
+    !layout.mobile || (surface === "center" && (shown !== "board" || openTickets.length > 0));
   const tabStrip = showTabs && (
     <CenterTabs
       project={project}
       shown={shown}
-      openBoard={layout.mobile ? undefined : showBoard}
-      documents={documents}
+      openBoard={layout.mobile && shown === "document" ? undefined : showBoard}
+      tabs={tabs}
+      tickets={ticketIndex}
       active={activeId}
       dirty={dirty}
-      browse={layout.mobile ? browseFiles : undefined}
-      openDocument={showDocument}
-      closeDocument={closeDocument}
+      browse={layout.mobile && shown === "document" ? browseFiles : undefined}
+      openTab={showTab}
+      closeTab={closeTab}
       closeOthers={closeOthers}
       reopen={reopen?.run}
       inert={covered}
@@ -711,64 +687,59 @@ export function Workbench({
                 <div className="workbench-center pane">
                   {tabStrip}
                   <section
-                    ref={boardBox}
-                    className="board board-split pane"
-                    data-has-selection={activeSelection !== undefined || undefined}
+                    className="board pane"
                     hidden={shown !== "board"}
                     inert={covered}
                     aria-label={t("Board")}
                   >
                     <PanelBoundary resetKeys={[project.id]} hidden={shown !== "board"}>
                       {state && (
-                        <div className="board-split-grid">
-                          <div className="board-split-list">
-                            <BoardList
-                              projectId={project.id}
-                              tickets={tickets}
-                              total={state.counts.totalTickets}
-                              questions={questions}
-                              ticketsHistory={ticketsHistory}
-                              activeTicketId={activeSelection?.id}
-                              openQuestion={openQuestion}
-                              askAbout={(ticket) => quote(ticket.title, ticketAnchor(ticket))}
-                              visitDraft={visitDraft}
-                              open={openBoardItem}
-                            />
-                          </div>
-                          <div className="board-split-detail">
-                            {activeSelection && detail && (
-                              <PanelBoundary resetKeys={[project.id, detail.id]} hidden={covered}>
-                                <Suspense fallback={null}>
-                                  <BoardDetail
-                                    key={detail.id}
-                                    projectId={project.id}
-                                    ticket={detail}
-                                    selection={activeSelection}
-                                    opened={selection !== undefined}
-                                    navigate={openBoardItem}
-                                    leaveWorker={() => leaveWorker(detail.id)}
-                                    questions={questions}
-                                    openQuestion={openQuestion}
-                                    openSource={openQuoteAnchor}
-                                    continueWork={ask}
-                                    openSettings={settings}
-                                    inactive={covered}
-                                    close={closeBoardSelection}
-                                    forget={() => forgetTicket(detail.id)}
-                                    quote={quote}
-                                  />
-                                </Suspense>
-                              </PanelBoundary>
-                            )}
-                          </div>
-                        </div>
+                        <BoardList
+                          projectId={project.id}
+                          tickets={tickets}
+                          total={state.counts.totalTickets}
+                          questions={questions}
+                          ticketsHistory={ticketsHistory}
+                          openQuestion={openQuestion}
+                          askAbout={(ticket) => quote(ticket.title, ticketAnchor(ticket))}
+                          visitDraft={visitDraft}
+                          open={openBoardItem}
+                        />
                       )}
                     </PanelBoundary>
                   </section>
+                  {openTickets.map((id) => {
+                    const ticket = ticketIndex.get(id);
+                    if (!ticket) return null;
+                    const selected = shown === "ticket" && selection?.id === id;
+                    return (
+                      <Activity key={id} mode={selected ? "visible" : "hidden"}>
+                        <PanelBoundary resetKeys={[project.id, id]} hidden={covered || !selected}>
+                          <Suspense fallback={null}>
+                            <BoardDetail
+                              projectId={project.id}
+                              ticket={ticket}
+                              selection={selected ? selection : { id }}
+                              navigate={openBoardItem}
+                              leaveWorker={() => leaveWorker(id)}
+                              questions={questions}
+                              openQuestion={openQuestion}
+                              openSource={openQuoteAnchor}
+                              continueWork={ask}
+                              openSettings={settings}
+                              inactive={covered || !selected}
+                              forget={() => forgetTicket(id)}
+                              quote={quote}
+                            />
+                          </Suspense>
+                        </PanelBoundary>
+                      </Activity>
+                    );
+                  })}
                   <Documents
                     project={project}
                     tabs={documents}
-                    active={activeId}
+                    active={shown === "document" ? activeId : undefined}
                     dirty={dirty}
                     git={git}
                     pulse={pulse}
@@ -777,7 +748,7 @@ export function Workbench({
                     hidden={shown !== "document"}
                     inert={covered}
                     leave={leaveDocument}
-                    close={closeDocument}
+                    close={closeTab}
                     back={back}
                     quote={quote}
                     ask={ask}

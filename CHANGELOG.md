@@ -6,7 +6,8 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 
 ### Changed
 - The file tree stays in the sidebar, with the Board and documents in the center. Document tabs always show a close button. Collapse the Router on the right and reopen it from the chat icon without leaving your document. Background tasks now open from the Router header.
-- Open dispatched work directly from the conversation. Tickets show Worker progress and replies before the brief, and the Board keeps running status consistent when details load.
+- The Board now uses the full center pane to show work in progress, open Tickets and recent history. Open Tickets from the Board or a conversation in tabs alongside files. Closing a tab leaves the Ticket untouched.
+- Read and quote the Ticket document directly, including interactive GenUI previews. Jump to Worker reports and return to the same reading position.
 - The reading size now scales work records and their details. The composer gives the draft its own full-width row.
 
 ### Fixed

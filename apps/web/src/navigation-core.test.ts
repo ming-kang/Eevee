@@ -21,7 +21,7 @@ const b = projectSlug(projectB);
 const workerId = WorkerId.from(3);
 const inspect = (serial: number) => ({
   selection: { id: TicketId.from(serial) },
-  center: "board" as const,
+  center: "ticket" as const,
   surface: "center" as const,
 });
 
@@ -161,7 +161,7 @@ test("after a reload the trail still works from the addresses alone", () => {
   assert.equal(reloaded.current.entry.landing, true);
   reloaded.back();
   browser.settle();
-  assert.equal(reloaded.current.place.center, "board");
+  assert.equal(reloaded.current.place.center, "ticket");
   assert.deepEqual(reloaded.current.place.selection, { id: TicketId.from(1) });
   assert.equal(reloaded.current.entry.returning, undefined);
   browser.travel(1);
@@ -375,8 +375,8 @@ test("a step is worth taking only when the screen of that layout changes", () =>
   const beside = { ...START, ...inspect(1) };
   assert.deepEqual(same(beside, { ...beside, surface: "chat" }), ["wide", "drawer"]);
   assert.deepEqual(same(START, { ...START, surface: "sidebar" }), ["wide"]);
-  assert.deepEqual(same(START, beside), ["wide", "drawer"]);
-  assert.deepEqual(same(beside, { ...START, ...inspect(2) }), ["wide", "drawer"]);
+  assert.deepEqual(same(START, beside), []);
+  assert.deepEqual(same(beside, { ...START, ...inspect(2) }), []);
   const worker = ticketPlace({ ...inspect(1).selection, workerId });
   assert.deepEqual(same(beside, worker), []);
   assert.deepEqual(
@@ -406,7 +406,7 @@ test("jumping to chat keeps the source tab, its location and the ticket being re
   assert.deepEqual(history.current.place.fileFocus, fileFocus);
   history.go(inspect(1));
   history.go(chatPlace(history.current.place));
-  assert.equal(history.current.place.center, "board");
+  assert.equal(history.current.place.center, "ticket");
   assert.deepEqual(history.current.place.selection, inspect(1).selection);
   browser.travel(-1);
   assert.equal(history.current.place.surface, "center");
@@ -424,7 +424,7 @@ test("the mobile bar highlights the view on screen", () => {
 
 test("the Board owns the center on entry and after the last document closes", () => {
   assert.equal(centerView(START, true), "board");
-  assert.equal(centerView(inspect(1), false), "board");
+  assert.equal(centerView(inspect(1), false), "ticket");
   assert.equal(centerView({ center: "board" }, true), "board");
   assert.equal(centerView({ center: "document" }, true), "document");
   assert.equal(centerView({ center: "document" }, false), "board");

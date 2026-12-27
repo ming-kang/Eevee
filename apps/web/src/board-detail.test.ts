@@ -14,6 +14,7 @@ import {
   WORKER_ACTIVITY_LABELS,
   workerActivityState,
 } from "./board.ts";
+import { ticketWorkStats } from "./ticket-reading.ts";
 
 const worker = (serial: number, overrides: Partial<TicketWorker> = {}): TicketWorker => ({
   id: WorkerId.from(serial),
@@ -113,4 +114,28 @@ test("worker failures are visible until closed", () => {
     "closed",
   );
   assert.equal(WORKER_ACTIVITY_LABELS.replied, "Replied");
+});
+
+test("work progress stats separate open, running, failed and closed workers", () => {
+  const workers = [
+    worker(1, { activity: "running" }),
+    worker(2, { activity: "queued" }),
+    worker(3, { activity: "running", failure: { reason: "rateLimit", detail: "429" } }),
+    worker(4, { activity: "idle", reply: { entryId: 1, summary: "Done" } }),
+    worker(5, { activity: "idle", closedAt: 60 }),
+  ];
+  assert.deepEqual(ticketWorkStats(workers), {
+    total: 5,
+    open: 4,
+    active: 2,
+    failed: 1,
+    closed: 1,
+  });
+  assert.deepEqual(ticketWorkStats([]), {
+    total: 0,
+    open: 0,
+    active: 0,
+    failed: 0,
+    closed: 0,
+  });
 });

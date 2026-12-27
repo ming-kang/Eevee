@@ -18,21 +18,6 @@ export type BoardSelection = {
   taskId?: BackgroundTaskId;
 };
 
-export const BOARD_SPLIT_REM = 44;
-
-export const isSplitBoard = (width: number, rootFontSize: number) =>
-  width >= BOARD_SPLIT_REM * rootFontSize;
-
-export function defaultBoardSelection(
-  tickets: readonly Pick<TicketSummary, "id" | "closedAt">[],
-  kept: readonly (BoardSelection | undefined)[],
-): BoardSelection | undefined {
-  const known = kept.find((item) => item && tickets.some((ticket) => ticket.id === item.id));
-  if (known) return known;
-  const open = tickets.find((ticket) => !isClosedTicket(ticket));
-  return open && { id: open.id };
-}
-
 export function ticketAnchor(ticket: {
   id: TicketId;
   title?: string;
@@ -56,7 +41,7 @@ export function ticketState(ticket: TicketSummary, waitingForUser = false): Tick
 export const TICKET_STATE_LABELS = {
   question: "Waiting for you",
   running: "Running",
-  open: "Open",
+  open: "To do",
   closed: "Closed",
 } as const satisfies Record<TicketState, LocaleKey>;
 

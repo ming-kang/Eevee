@@ -1,7 +1,14 @@
 import { type ProjectId, TicketId, type WorkspaceFile, workspaceKey } from "@eevee/protocol";
 import { spotRoot } from "./address.ts";
 import type { BoardSelection } from "./board.ts";
-import { type CenterView, type FileSpot, type Place, START } from "./place.ts";
+import {
+  type CenterView,
+  documentPlace,
+  type FileSpot,
+  type Place,
+  START,
+  ticketPlace,
+} from "./place.ts";
 import { asRecord } from "./transcript-tools.ts";
 
 export type DocumentTab = {
@@ -16,20 +23,17 @@ export type TabPlace = {
   readonly documentId?: string;
 };
 
-export type OpenTabs = {
-  readonly documents: readonly DocumentTab[];
-  readonly closed: readonly DocumentTab[];
-  readonly ticket?: BoardSelection;
-  readonly lastDocumentId?: string;
-  readonly walkedId?: string;
-  readonly followed?: TabPlace;
-};
+export type CenterTab = DocumentTab | { readonly ticketId: TicketId };
 
 export type SavedTabs = {
-  readonly documents: readonly DocumentTab[];
-  readonly ticket?: BoardSelection;
-  readonly shown?: CenterView;
-  readonly file?: string;
+  readonly items: readonly CenterTab[];
+  readonly active?: string;
+};
+
+export type OpenTabs = SavedTabs & {
+  readonly closed: readonly CenterTab[];
+  readonly lastDocumentId?: string;
+  readonly walkedId?: string;
 };
 
 export const openTabsKey = (projectId: ProjectId) => `eevee:open-tabs:${projectId}`;
@@ -37,6 +41,9 @@ export const openTabsKey = (projectId: ProjectId) => `eevee:open-tabs:${projectI
 const documentId = (workspaceId: string, path: string) =>
   `${encodeURIComponent(workspaceId)}:${path}`;
 export const documentTabId = (tab: DocumentTab) => documentId(tab.workspaceId, tab.file.path);
+export const tabId = (tab: CenterTab) => ("ticketId" in tab ? tab.ticketId : documentTabId(tab));
+export const tabPlace = (tab: CenterTab) =>
+  "ticketId" in tab ? ticketPlace({ id: tab.ticketId }) : documentPlace(tabSpot(tab));
 
 /** The project's workspaces, then those only an open tab still belongs to. */
 export const openRoots = (workspaces: readonly string[], documents: readonly DocumentTab[]) => [
@@ -57,39 +64,40 @@ export function fileSpot({ workspace, path }: Pick<WorkspaceFile, "workspace" | 
   return { path, key: workspace };
 }
 
-export const restoreTabs = ({ documents, ticket, file }: SavedTabs, place: TabPlace): OpenTabs =>
-  followPlace({ documents, closed: [], ticket, lastDocumentId: file }, place);
-
-export function followPlace(tabs: OpenTabs, place: TabPlace): OpenTabs {
-  const { followed } = tabs;
-  const { center, selection, documentId } = place;
-  if (
-    followed?.center === center &&
-    followed.selection === selection &&
-    followed.documentId === documentId
-  )
-    return tabs;
-  return {
-    ...tabs,
-    followed: place,
-    lastDocumentId: documentId ?? tabs.lastDocumentId,
-    ...(center === "board" && selection ? { ticket: selection } : {}),
-  };
+export function restoreTabs({ items, active }: SavedTabs, place: TabPlace): OpenTabs {
+  const lastDocumentId = items.some((tab) => "file" in tab && documentTabId(tab) === active)
+    ? active
+    : undefined;
+  return followPlace({ items, closed: [], lastDocumentId }, place);
 }
 
-export function forgetTicketTab(tabs: OpenTabs, id = tabs.ticket?.id): OpenTabs {
-  return tabs.ticket && tabs.ticket.id === id ? { ...tabs, ticket: undefined } : tabs;
+export function followPlace(tabs: OpenTabs, { center, selection, documentId }: TabPlace): OpenTabs {
+  const ticketId = center === "ticket" ? selection?.id : undefined;
+  const active = center === "document" ? (documentId ?? tabs.lastDocumentId) : ticketId;
+  if (tabs.active === active) return tabs;
+  const items =
+    ticketId && !tabs.items.some((tab) => tabId(tab) === ticketId)
+      ? [...tabs.items, { ticketId }]
+      : tabs.items;
+  return { ...tabs, items, active, lastDocumentId: documentId ?? tabs.lastDocumentId };
+}
+
+export function forgetTicketTab(tabs: OpenTabs, id: TicketId): OpenTabs {
+  const keep = (tab: CenterTab) => tabId(tab) !== id;
+  return { ...tabs, items: tabs.items.filter(keep), closed: tabs.closed.filter(keep) };
 }
 
 export function openDocumentTab(tabs: OpenTabs, tab: DocumentTab): OpenTabs {
   const id = documentTabId(tab);
-  const known = tabs.documents.find((item) => documentTabId(item) === id);
+  const known = tabs.items.find(
+    (item): item is DocumentTab => "file" in item && documentTabId(item) === id,
+  );
   const opened = { ...tab, visit: (known?.visit ?? 0) + 1 };
   return {
     ...tabs,
-    documents: known
-      ? tabs.documents.map((item) => (item === known ? opened : item))
-      : [...tabs.documents, opened],
+    items: known
+      ? tabs.items.map((item) => (item === known ? opened : item))
+      : [...tabs.items, opened],
   };
 }
 
@@ -100,13 +108,12 @@ export function stepToChange(
   from?: string,
 ): OpenTabs {
   const id = documentTabId(tab);
-  const isNew = !tabs.documents.some((item) => documentTabId(item) === id);
+  const isNew = !tabs.items.some((item) => tabId(item) === id);
   const passed = from !== undefined && from === tabs.walkedId && !dirty.has(from);
-  const { documents } = openDocumentTab(tabs, tab);
+  const { items } = openDocumentTab(tabs, tab);
   return {
     ...tabs,
-    documents:
-      passed && from !== id ? documents.filter((item) => documentTabId(item) !== from) : documents,
+    items: passed && from !== id ? items.filter((item) => tabId(item) !== from) : items,
     walkedId: isNew ? id : passed ? undefined : tabs.walkedId,
   };
 }
@@ -114,41 +121,38 @@ export function stepToChange(
 const CLOSED_LIMIT = 10;
 
 export function rememberClosed(
-  closed: readonly DocumentTab[],
-  tabs: readonly DocumentTab[],
-): DocumentTab[] {
-  const ids = new Set(tabs.map(documentTabId));
-  return [...tabs, ...closed.filter((tab) => !ids.has(documentTabId(tab)))].slice(0, CLOSED_LIMIT);
+  closed: readonly CenterTab[],
+  tabs: readonly CenterTab[],
+): CenterTab[] {
+  const ids = new Set(tabs.map(tabId));
+  return [...tabs, ...closed.filter((tab) => !ids.has(tabId(tab)))].slice(0, CLOSED_LIMIT);
 }
 
-export function closeDocumentTab(
-  tabs: OpenTabs,
-  id: string,
-): { tabs: OpenTabs; next?: DocumentTab } {
-  const index = tabs.documents.findIndex((tab) => documentTabId(tab) === id);
-  const closing = tabs.documents[index];
+export function closeTab(tabs: OpenTabs, id: string): { tabs: OpenTabs; next?: CenterTab } {
+  const index = tabs.items.findIndex((tab) => tabId(tab) === id);
+  const closing = tabs.items[index];
   if (!closing) return { tabs };
-  const documents = tabs.documents.filter((tab) => tab !== closing);
+  const items = tabs.items.filter((tab) => tab !== closing);
   return {
-    tabs: { ...tabs, documents, closed: rememberClosed(tabs.closed, [closing]) },
-    next: documents[index] ?? documents[index - 1],
+    tabs: { ...tabs, items, closed: rememberClosed(tabs.closed, [closing]) },
+    next: items[index] ?? items[index - 1],
   };
 }
 
 export function closeOtherTabs(tabs: OpenTabs, kept: ReadonlySet<string>): OpenTabs {
-  const { keep = [], close = [] } = Object.groupBy(tabs.documents, (tab) =>
-    kept.has(documentTabId(tab)) ? "keep" : "close",
+  const { keep = [], close = [] } = Object.groupBy(tabs.items, (tab) =>
+    kept.has(tabId(tab)) ? "keep" : "close",
   );
-  return { ...tabs, documents: keep, closed: rememberClosed(tabs.closed, close) };
+  return { ...tabs, items: keep, closed: rememberClosed(tabs.closed, close) };
 }
 
 export function lastClosedTab(
-  { documents, closed }: OpenTabs,
+  { items, closed }: OpenTabs,
   workspaces: readonly string[],
-): DocumentTab | undefined {
-  const open = new Set(documents.map(documentTabId));
+): CenterTab | undefined {
+  const open = new Set(items.map(tabId));
   return closed.find(
-    (tab) => !open.has(documentTabId(tab)) && workspaces.includes(tab.workspaceId),
+    (tab) => !open.has(tabId(tab)) && ("ticketId" in tab || workspaces.includes(tab.workspaceId)),
   );
 }
 
@@ -181,16 +185,17 @@ export function pruneDocumentTabs(
   workspaceIds: ReadonlySet<string>,
   dirty: ReadonlySet<string>,
 ): OpenTabs {
-  const documents = tabs.documents.filter(
-    (tab) => workspaceIds.has(tab.workspaceId) || dirty.has(documentTabId(tab)),
+  const items = tabs.items.filter(
+    (tab) =>
+      "ticketId" in tab || workspaceIds.has(tab.workspaceId) || dirty.has(documentTabId(tab)),
   );
-  return documents.length === tabs.documents.length ? tabs : { ...tabs, documents };
+  return items.length === tabs.items.length ? tabs : { ...tabs, items };
 }
 
 export function rememberedPlace(saved: SavedTabs, workspaces: readonly string[]): Place {
-  const tab = saved.documents.find((item) => documentTabId(item) === saved.file);
-  if (saved.shown !== "document" || !tab || !workspaces.includes(tab.workspaceId)) return START;
-  return { ...START, center: "document", file: tabSpot(tab) };
+  const tab = saved.items.find((item) => tabId(item) === saved.active);
+  if (!tab || ("file" in tab && !workspaces.includes(tab.workspaceId))) return START;
+  return tabPlace(tab);
 }
 
 function parseDocumentTab(value: unknown): DocumentTab | undefined {
@@ -213,34 +218,24 @@ function parseDocumentTab(value: unknown): DocumentTab | undefined {
 }
 
 export function parseSavedTabs(raw: string | null): SavedTabs {
-  if (!raw) return { documents: [] };
+  if (!raw) return { items: [] };
   try {
-    const { documents, ticket, shown, file } = asRecord(JSON.parse(raw));
-    const tabs = new Map<string, DocumentTab>();
-    for (const value of Array.isArray(documents) ? documents : []) {
-      const tab = parseDocumentTab(value);
-      if (tab && !tabs.has(documentTabId(tab))) tabs.set(documentTabId(tab), tab);
+    const { items, active } = asRecord(JSON.parse(raw));
+    const tabs = new Map<string, CenterTab>();
+    for (const value of Array.isArray(items) ? items : []) {
+      const { ticketId } = asRecord(value);
+      const tab = TicketId.is(ticketId) ? { ticketId } : parseDocumentTab(value);
+      if (tab && !tabs.has(tabId(tab))) tabs.set(tabId(tab), tab);
     }
-    const { id } = asRecord(ticket);
     return {
-      documents: [...tabs.values()],
-      ...(TicketId.is(id) && { ticket: { id } }),
-      ...((shown === "board" || shown === "document") && { shown }),
-      ...(typeof file === "string" && { file }),
+      items: [...tabs.values()],
+      ...(typeof active === "string" && tabs.has(active) && { active }),
     };
   } catch {
-    return { documents: [] };
+    return { items: [] };
   }
 }
 
-export function serializeTabs(
-  { documents, ticket, lastDocumentId }: Pick<OpenTabs, "documents" | "ticket" | "lastDocumentId">,
-  { center, documentId }: TabPlace,
-) {
-  return JSON.stringify({
-    documents,
-    ...(ticket && { ticket: { id: ticket.id } }),
-    shown: center,
-    file: documentId ?? lastDocumentId,
-  });
+export function serializeTabs({ items, active }: SavedTabs) {
+  return JSON.stringify({ items, active });
 }

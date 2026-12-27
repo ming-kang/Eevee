@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type GitFileStatusCode, TicketId, type WorkspaceKey } from "@eevee/protocol";
+import { type GitFileStatusCode, TicketId, WorkerId, type WorkspaceKey } from "@eevee/protocol";
 import { directoryBreadcrumbs, filterDirectories } from "./directory-browser-core.ts";
 import {
-  closeDocumentTab,
   closeOtherTabs,
+  closeTab,
   type DocumentTab,
   documentTabId,
   documentTabLabels,
@@ -19,15 +19,15 @@ import {
   rememberClosed,
   rememberedPlace,
   restoreTabs,
-  type SavedTabs,
   serializeTabs,
   spotId,
   stepToChange,
-  type TabPlace,
+  tabId,
+  tabPlace,
   tabSpot,
 } from "./document-tabs.ts";
 import { ancestorDirPaths, buildPierreTreeData, type WorkspaceGitInfo } from "./file-tree.ts";
-import { START } from "./place.ts";
+import { START, ticketPlace } from "./place.ts";
 
 function treeData(
   snaps: { workspace: WorkspaceKey; rootName: string; paths: string[] }[],
@@ -41,8 +41,9 @@ function treeData(
     changedOnly,
   });
 }
-const empty = restoreTabs({ documents: [] }, { center: "board" });
-const paths = ({ documents }: OpenTabs) => documents.map(({ file }) => file.path);
+const empty = restoreTabs({ items: [] }, START);
+const paths = ({ items }: OpenTabs) =>
+  items.map((tab) => ("file" in tab ? tab.file.path : tab.ticketId));
 const git = (entries: [string, GitFileStatusCode][]): WorkspaceGitInfo => ({
   isGitRepo: true,
   statusByPath: new Map(entries),
@@ -83,8 +84,8 @@ test("tabs with the same file name show just enough of the folder to tell them a
 
 test("closing other tabs keeps the ones named, and the newest closed tabs can come back", () => {
   const [a, b, c] = [openTab("a.md"), openTab("b.md"), openTab("c.md")];
-  const kept = closeOtherTabs({ ...empty, documents: [a, b, c] }, new Set([documentTabId(b)]));
-  assert.deepEqual(kept.documents, [b]);
+  const kept = closeOtherTabs({ ...empty, items: [a, b, c] }, new Set([documentTabId(b)]));
+  assert.deepEqual(kept.items, [b]);
   assert.equal(lastClosedTab(kept, [a.workspaceId]), a);
   assert.equal(lastClosedTab(openDocumentTab(kept, a), [a.workspaceId]), c);
   assert.equal(lastClosedTab(kept, []), undefined);
@@ -164,7 +165,7 @@ const otherFile = { ...file, workspaceId: "workspace-b" };
 test("document tabs open in order, and reopening a file asks its preview to revalidate", () => {
   const docs = [file, otherFile].reduce(openDocumentTab, empty);
   const updated = { ...file, file: { ...file.file, size: 304 } };
-  assert.deepEqual(openDocumentTab(docs, updated).documents, [
+  assert.deepEqual(openDocumentTab(docs, updated).items, [
     { ...updated, visit: 2 },
     { ...otherFile, visit: 1 },
   ]);
@@ -173,19 +174,19 @@ test("document tabs open in order, and reopening a file asks its preview to reva
 test("closing a tab offers its neighbor, and tabs of removed workspaces go away", () => {
   const docs = [file, otherFile].reduce(openDocumentTab, empty);
   const first = openDocumentTab(empty, file);
-  const [opened] = first.documents;
-  const closed = closeDocumentTab(docs, documentTabId(otherFile));
-  assert.deepEqual(closed.tabs.documents, [opened]);
-  assert.equal(closed.next, docs.documents[0]);
-  assert.equal(closeDocumentTab(docs, documentTabId(file)).next, docs.documents[1]);
-  assert.equal(closeDocumentTab(first, documentTabId(file)).next, undefined);
+  const [opened] = first.items;
+  const closed = closeTab(docs, documentTabId(otherFile));
+  assert.deepEqual(closed.tabs.items, [opened]);
+  assert.equal(closed.next, docs.items[0]);
+  assert.equal(closeTab(docs, documentTabId(file)).next, docs.items[1]);
+  assert.equal(closeTab(first, documentTabId(file)).next, undefined);
   assert.deepEqual(pruneDocumentTabs(docs, new Set(["workspace-a"]), new Set()), first);
 });
 
 test("a tab with unsaved changes outlives its workspace and keeps its own address", () => {
   const docs = [file, otherFile].reduce(openDocumentTab, empty);
   const unsaved = new Set([documentTabId(otherFile)]);
-  assert.deepEqual(pruneDocumentTabs(docs, new Set(), unsaved).documents, [docs.documents[1]]);
+  assert.deepEqual(pruneDocumentTabs(docs, new Set(), unsaved).items, [docs.items[1]]);
   for (const workspaces of [["workspace-a"], ["workspace-c", "workspace-a"], ["workspace-c"]]) {
     const roots = openRoots(workspaces, [otherFile]);
     assert.equal(spotId(roots, tabSpot(otherFile)), documentTabId(otherFile));
@@ -193,53 +194,55 @@ test("a tab with unsaved changes outlives its workspace and keeps its own addres
   }
 });
 
-test("a project comes back to the tab that was open", () => {
+test("project restore remembers the visible tab, without selecting a Ticket on the Board", () => {
   const workspaces = [file.workspaceId, otherFile.workspaceId];
-  const ticket = { id: TicketId.from(3) };
-  const saved = (place: TabPlace, tabs: Partial<SavedTabs> = {}) =>
-    parseSavedTabs(
-      serializeTabs(restoreTabs({ documents: [file, otherFile], ...tabs }, place), place),
-    );
-  const reading = saved({ center: "document", documentId: documentTabId(otherFile) });
-  const place = rememberedPlace(reading, workspaces);
+  const id = TicketId.from(3);
+  const reading = restoreTabs(
+    { items: [file, { ticketId: id }, otherFile] },
+    { center: "document", documentId: documentTabId(otherFile) },
+  );
+  const saved = (tabs: OpenTabs) => parseSavedTabs(serializeTabs(tabs));
+  const place = rememberedPlace(saved(reading), workspaces);
   assert.equal(place.center, "document");
   assert.equal(spotId(workspaces, place.file), documentTabId(otherFile));
-  assert.deepEqual(rememberedPlace(reading, [file.workspaceId]), START);
-  const home = saved(START, { ticket, file: reading.file });
-  assert.equal(home.shown, "board");
+  assert.deepEqual(rememberedPlace(saved(reading), [file.workspaceId]), START);
+  const home = saved(followPlace(reading, START));
   assert.deepEqual(rememberedPlace(home, workspaces), START);
-  assert.equal(home.file, reading.file);
-  assert.deepEqual(home.ticket, ticket);
+  assert.deepEqual(home.items, reading.items);
+  const ticket = saved(followPlace(reading, ticketPlace({ id, workerId: WorkerId.from(3) })));
+  assert.deepEqual(rememberedPlace(ticket, []), ticketPlace({ id }));
+  assert.deepEqual(restoreTabs(ticket, START).items, reading.items);
 });
 
-test("saved tabs keep their stored form, and the last document outlives the file list", () => {
-  const stored = {
-    documents: [file, otherFile],
-    ticket: { id: TicketId.from(3) },
-    shown: "document",
-    file: documentTabId(otherFile),
-  };
+test("the mobile file list remembers the last document", () => {
+  const stored = { items: [file, otherFile], active: documentTabId(otherFile) };
   const raw = JSON.stringify(stored);
-  const fileList: TabPlace = { center: "document" };
-  assert.equal(serializeTabs(restoreTabs(parseSavedTabs(raw), fileList), fileList), raw);
+  assert.equal(serializeTabs(restoreTabs(parseSavedTabs(raw), { center: "document" })), raw);
 });
 
-test("board ticket memory stays separate from document tabs", () => {
-  const selection = { id: TicketId.from(1) };
-  const onBoard: TabPlace = { center: "board", selection };
-  const reviewing = followPlace(empty, onBoard);
-  const reading = followPlace(reviewing, {
-    center: "document",
-    documentId: documentTabId(file),
-  });
-  assert.equal(reading.ticket, selection);
-  assert.deepEqual(reading.documents, []);
-  assert.equal(forgetTicketTab(reading, TicketId.from(2)).ticket, selection);
-  const cleared = forgetTicketTab(reading);
-  assert.equal(cleared.ticket, undefined);
-  const back = followPlace(cleared, { center: "board" });
-  assert.equal(back.ticket, undefined);
-  assert.equal(back.documents, reading.documents);
+test("Tickets, files and Worker links share an ordered tab strip keyed by the Ticket", () => {
+  const id = TicketId.from(1);
+  const other = TicketId.from(2);
+  const first = followPlace(empty, ticketPlace({ id }));
+  const docs = openDocumentTab(first, file);
+  const both = followPlace(docs, ticketPlace({ id: other }));
+  const back = followPlace(both, ticketPlace({ id, workerId: WorkerId.from(7), entryId: 10 }));
+  assert.deepEqual(back.items.map(tabId), [id, documentTabId(file), other]);
+  assert.equal(followPlace(back, ticketPlace({ id })), back);
+  assert.equal(followPlace(back, START).items, back.items);
+  const closed = closeTab(back, id);
+  assert.equal(closed.next, back.items[1]);
+  const reopen = lastClosedTab(closed.tabs, []);
+  assert.ok(reopen);
+  assert.deepEqual(tabPlace(reopen), ticketPlace({ id }));
+  const restored = followPlace(followPlace(closed.tabs, START), tabPlace(reopen));
+  assert.deepEqual(restored.items.map(tabId), [documentTabId(file), other, id]);
+  assert.equal(lastClosedTab(restored, []), undefined);
+  const remaining = closeOtherTabs(restored, new Set([other, documentTabId(file)]));
+  assert.deepEqual(remaining.items.map(tabId), [documentTabId(file), other]);
+  assert.deepEqual(pruneDocumentTabs(remaining, new Set(), new Set()).items, [{ ticketId: other }]);
+  assert.equal(lastClosedTab(forgetTicketTab(remaining, id), []), undefined);
+  assert.deepEqual(forgetTicketTab(remaining, other).items.map(tabId), [documentTabId(file)]);
 });
 
 test("stepping through changes replaces only the clean tab the last step opened", () => {
@@ -258,10 +261,11 @@ test("stepping through changes replaces only the clean tab the last step opened"
 });
 
 test("restoring tabs drops duplicate and invalid ones", () => {
-  for (const raw of [null, "{", "[]"]) assert.deepEqual(parseSavedTabs(raw), { documents: [] });
-  const documents = [file, file, null, { workspaceId: 1 }];
-  assert.deepEqual(parseSavedTabs(JSON.stringify({ documents, ticket: { id: "nope" } })), {
-    documents: [file],
+  for (const raw of [null, "{", "[]"]) assert.deepEqual(parseSavedTabs(raw), { items: [] });
+  const ticket = { ticketId: TicketId.from(3) };
+  const items = [file, ticket, file, null, { workspaceId: 1 }, { ticketId: "nope" }, ticket];
+  assert.deepEqual(parseSavedTabs(JSON.stringify({ items, active: "t-7" })), {
+    items: [file, ticket],
   });
 });
 

@@ -12,6 +12,7 @@ import { TICKET_STATE_LABELS, ticketState } from "./board.ts";
 import {
   boardListContent,
   boardListSummaryText,
+  boardListTimestamp,
   boardTicketGroups,
   questionSubject,
   routerQuestions,
@@ -330,29 +331,97 @@ test("preview text drops a repeated leading title instead of duplicating the row
   );
 });
 
-test("list rows give the title a fluid track and keep touch menu and time in one tail", () => {
+test("running work previews the brief rather than an earlier reply or its links", () => {
+  const running = ticket(33, "Navigation", {
+    activity: "running",
+    preview: "Navigation: Keep the reading position across tabs.",
+    lastWorker: {
+      workerId: WorkerId.from(4),
+      title: "Earlier",
+      text: "See https://example.com/old",
+    },
+  });
+  const content = boardListContent(running, []);
+  assert.equal(
+    boardListSummaryText(content.message, running.title, t),
+    "Keep the reading position across tabs.",
+  );
+  assert.deepEqual(content.actions, []);
+});
+
+test("closed rows report closing time while open rows report update time", () => {
+  const open = ticket(30, "open", { activity: "running" }, 120);
+  const closed = { ...ticket(31, "closed", { closedAt: 95 }, 80) };
+  assert.equal(boardListTimestamp(open), 120);
+  assert.equal(boardListTimestamp(closed), 95);
+});
+
+test("the full-width board drops the split, active selection and session-scoped view state", () => {
+  const source = readFileSync(new URL("./board-list.tsx", import.meta.url), "utf8");
+  const props = source.slice(
+    source.indexOf("export function BoardList"),
+    source.indexOf("}) {", source.indexOf("export function BoardList")),
+  );
+  assert.doesNotMatch(props, /activeTicketId/);
+  assert.doesNotMatch(source, /aria-current|useViewState/);
+  assert.match(source, /className="board-list-title">\{t\("Board"\)\}/);
+  assert.match(source, /ticketGroup\(t\("In progress"\), active, \{ active: true \}\)/);
+  assert.match(source, /ticketGroup\(t\("To do"\), idle\)/);
+  assert.match(source, /ticketGroup\(t\("Recently closed"\), recent, \{ closed: true \}\)/);
+  assert.match(source, /aria-label=\{t\("Earlier closed"\)\}/);
+  assert.match(source, /t\("Needs attention"\)/);
+  assert.match(source, /t\("Answer"\)/);
+  assert.match(source, /matchSelection\(match\)/);
+});
+
+test("board overview rows use a centered 56rem measure, fluid tracks and one line of progress", () => {
   const css = readFileSync(new URL("./styles/board-list.css", import.meta.url), "utf8");
-  const rowBase = css.match(/\.ticket-row\s*\{([^}]*)\}/)?.[1] ?? "";
-  assert.match(rowBase, /grid-template-columns:\s*1rem minmax\(0, 1fr\) auto/);
+  assert.doesNotMatch(css, /board-split/);
+
+  const measure = css.match(/--board-measure:\s*min\(calc\(100% - [^)]+\),\s*([\d.]+)rem\)/)?.[1];
+  assert.ok(measure);
+  assert.ok(Number(measure) >= 54 && Number(measure) <= 60);
+
+  const rowBase = css.match(/\.board-list \.ticket-row\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(rowBase, /grid-template-columns:\s*1\.25rem minmax\(0, 1fr\) auto/);
   assert.doesNotMatch(rowBase, /border-line|\bborder:\s*1px/);
+
+  const titleRule = css.match(/\.board-list \.ticket-title\s*\{([^}]*)\}/)?.[1] ?? "";
+  const previewRule = css.match(/\.board-list \.ticket-preview\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(titleRule, /var\(--ev-reading-size\)/);
+  assert.match(previewRule, /var\(--ev-reading-size\)/);
+  assert.match(previewRule, /line-clamp-1/);
+
+  assert.doesNotMatch(css, /\.ticket-age[^{}]*\{[^}]*opacity:\s*0/);
 
   const touchBlocks = Array.from(
     css.matchAll(/@media\s*\(hover:\s*none\)\s*\{([\s\S]*?)\n {2}\}/g),
     (match) => match[1] ?? "",
   ).join("\n");
   assert.ok(touchBlocks.length > 0);
-  assert.doesNotMatch(touchBlocks, /\.ticket-age[^{}]*\{[^}]*opacity:\s*0/);
-  assert.match(
-    touchBlocks,
-    /\.ticket-menu[^{}]*\{[^}]*opacity-100|\.ticket-menu[^{}]*\{[^}]*opacity:\s*1/,
-  );
+  assert.match(touchBlocks, /\.ticket-menu[^{}]*\{[^}]*opacity:\s*1/);
+  assert.match(touchBlocks, /\.ticket-grip[^{}]*\{[^}]*display:\s*none/);
+});
+
+test("row grid and typography stay scoped to BoardList so TicketDetail keeps its own styles", () => {
+  const css = readFileSync(new URL("./styles/board-list.css", import.meta.url), "utf8");
+  for (const name of [
+    "ticket-row",
+    "ticket-open",
+    "ticket-title",
+    "ticket-summary",
+    "ticket-preview",
+  ]) {
+    assert.doesNotMatch(css, new RegExp(`(?:^|[{}])\\s*\\.${name}\\s*\\{`, "m"));
+  }
+  assert.match(css, /\.ticket-todo-count\s*\{/);
 });
 
 test("ticket states and labels are question, running, open and closed", () => {
   const open = ticket(3, "Terms", { activity: "idle" });
   const running = ticket(4, "Run", { activity: "running" });
   const closed = ticket(5, "Closed", { closedAt: 5, activity: "running" });
-  assert.equal(TICKET_STATE_LABELS[ticketState(open)], "Open");
+  assert.equal(TICKET_STATE_LABELS[ticketState(open)], "To do");
   assert.equal(TICKET_STATE_LABELS[ticketState(running)], "Running");
   assert.equal(TICKET_STATE_LABELS[ticketState(closed)], "Closed");
   assert.equal(ticketState(running, true), "question");

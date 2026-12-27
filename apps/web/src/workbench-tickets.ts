@@ -20,7 +20,8 @@ export function useWorkbenchTickets({
   projectId,
   projects,
   tickets,
-  feed: { state, removed, ensureTicket, isTicketGone },
+  feed: { state, removed, ensureTicket, isTicketGone, watchTicket },
+  openTickets,
   place: { selection, worker },
   enter,
   select,
@@ -30,6 +31,7 @@ export function useWorkbenchTickets({
   projects: readonly ProjectSummary[];
   tickets: readonly TicketSummary[];
   feed: ReturnType<typeof useProjectFeed>;
+  openTickets: readonly TicketId[];
   place: Place;
   enter: EnterPlace;
   select: (id: ProjectId, selection?: BoardSelection) => void;
@@ -91,23 +93,25 @@ export function useWorkbenchTickets({
 
   const seenTicket = useRef<TicketId>(undefined);
   useEffect(() => {
-    if (!loaded || removed || !selection) return;
-    const { id } = selection;
-    if (tickets.some((ticket) => ticket.id === id)) {
-      seenTicket.current = id;
-      return;
-    }
-    let active = true;
-    void ensureTicket(id).then((found) => {
-      if (!active || found || !isTicketGone(id)) return;
-      if (seenTicket.current === id) showToast("Ticket deleted");
-      else showError("Ticket {message} no longer exists", id);
-      forgetTicket(id);
-    });
+    if (!loaded || removed || !openTickets.length) return;
+    const visible = new Set(tickets.map((ticket) => ticket.id));
+    if (selection && visible.has(selection.id)) seenTicket.current = selection.id;
+    const stop = openTickets
+      .filter((id) => !visible.has(id))
+      .map((id) =>
+        watchTicket(id, () => {
+          if (!isTicketGone(id)) return;
+          if (navigation.current.place.selection?.id === id) {
+            if (seenTicket.current === id) showToast("Ticket deleted");
+            else showError("Ticket {message} no longer exists", id);
+          }
+          forgetTicket(id);
+        }),
+      );
     return () => {
-      active = false;
+      for (const unsubscribe of stop) unsubscribe();
     };
-  }, [loaded, removed, selection, tickets, isTicketGone, ensureTicket, forgetTicket]);
+  }, [loaded, removed, selection, tickets, openTickets, isTicketGone, watchTicket, forgetTicket]);
 
   useEffect(() => {
     if (!worker) return;

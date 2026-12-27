@@ -1,15 +1,16 @@
 import {
   type ProjectSummary,
-  type TicketId,
+  TicketId,
+  type TicketSummary,
   type WorkspaceFile,
   workspaceRoot,
 } from "@eevee/protocol";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useDirtyDocuments, useDocumentLeave } from "./document-leave.tsx";
 import {
-  closeDocumentTab,
+  type CenterTab,
   closeOtherTabs,
-  type DocumentTab,
+  closeTab,
   documentTabId,
   followPlace,
   forgetTicketTab,
@@ -23,25 +24,19 @@ import {
   serializeTabs,
   spotId,
   stepToChange,
-  type TabPlace,
-  tabSpot,
+  tabId,
+  tabPlace,
 } from "./document-tabs.ts";
 import type { LayoutKind } from "./layout.ts";
 import { navigation } from "./navigation.ts";
-import {
-  documentPlace,
-  type EnterPlace,
-  type LeavePlace,
-  type Place,
-  START,
-  withoutFile,
-} from "./place.ts";
+import { documentPlace, type EnterPlace, type LeavePlace, type Place, START } from "./place.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 import { showToast } from "./toast.ts";
 
 export function useWorkbenchTabs({
   project: { id: projectId, workspaces },
   place,
+  tickets,
   layout,
   loaded,
   removed,
@@ -50,6 +45,7 @@ export function useWorkbenchTabs({
 }: {
   project: ProjectSummary;
   place: Place;
+  tickets: ReadonlyMap<TicketId, TicketSummary>;
   layout: LayoutKind;
   loaded: boolean;
   removed: boolean;
@@ -58,13 +54,14 @@ export function useWorkbenchTabs({
 }) {
   const { center, selection, file } = place;
   const [tabs, setTabs] = useState(() =>
-    restoreTabs(parseSavedTabs(readStorage(openTabsKey(projectId))), { center, selection }),
+    restoreTabs(parseSavedTabs(readStorage(openTabsKey(projectId))), place),
   );
-  const { documents, ticket: rememberedTicket, lastDocumentId } = tabs;
+  const { items, active } = tabs;
+  const documents = useMemo(() => items.filter((tab) => "file" in tab), [items]);
   const roots = useMemo(() => openRoots(workspaces, documents), [workspaces, documents]);
-  const placeId = center === "document" ? spotId(roots, file) : undefined;
-  const here: TabPlace = { center, selection, documentId: placeId };
-  if (followPlace(tabs, here) !== tabs) setTabs((current) => followPlace(current, here));
+  const documentId = center === "document" ? spotId(roots, file) : undefined;
+  const following = followPlace(tabs, { center, selection, documentId });
+  if (following !== tabs) setTabs(following);
 
   const dirty = useDirtyDocuments(projectId);
   const prune = useEffectEvent((known: ReadonlySet<string>) =>
@@ -74,19 +71,13 @@ export function useWorkbenchTabs({
     if (loaded) prune(new Set(workspaces));
   }, [loaded, workspaces]);
   useEffect(() => {
-    if (removed) return;
-    writeStorage(
-      openTabsKey(projectId),
-      serializeTabs(
-        { documents, ticket: rememberedTicket, lastDocumentId },
-        { center, documentId: placeId },
-      ),
-    );
-  }, [projectId, removed, documents, rememberedTicket, lastDocumentId, center, placeId]);
+    if (!removed) writeStorage(openTabsKey(projectId), serializeTabs({ items, active }));
+  }, [projectId, removed, items, active]);
 
   const openIds = useMemo(() => new Set(documents.map(documentTabId)), [documents]);
   const { leave: leaveDocument, confirm: confirmLeave } = useDocumentLeave(projectId, openIds);
-  const activeTab = documents.find((tab) => documentTabId(tab) === placeId);
+  const activeTab = documents.find((tab) => documentTabId(tab) === documentId);
+  const activeId = center === "ticket" ? selection?.id : activeTab && documentId;
 
   const openDocument = useCallback(
     ({ workspace, ...file }: WorkspaceFile) => {
@@ -97,10 +88,7 @@ export function useWorkbenchTabs({
     },
     [workspaces],
   );
-  const showDocument = useCallback(
-    (tab: DocumentTab) => enter(documentPlace(tabSpot(tab))),
-    [enter],
-  );
+  const showTab = useCallback((tab: CenterTab) => enter(tabPlace(tab)), [enter]);
   const openChange = useCallback(
     ({ workspace, ...file }: WorkspaceFile, from?: string) => {
       const workspaceId = workspaceRoot(workspaces, workspace);
@@ -117,28 +105,37 @@ export function useWorkbenchTabs({
     [workspaces, dirty, enter],
   );
 
-  const closeDocumentNow = useRef<(id: string) => void>(() => {});
-  closeDocumentNow.current = (id) => {
-    const { next } = closeDocumentTab(tabs, id);
-    const inside = ({ center, file }: Place) => center === "document" && spotId(roots, file) === id;
-    if (inside(navigation.current.place))
-      leave(
-        next ? documentPlace(tabSpot(next)) : { ...withoutFile(layout), surface: "center" },
-        inside,
-      );
-    setTabs((current) => closeDocumentTab(current, id).tabs);
+  const closeNow = useRef<(id: string) => void>(() => {});
+  closeNow.current = (id) => {
+    const { next } = closeTab(tabs, id);
+    const inside = ({ center, file, selection }: Place) =>
+      center === "ticket"
+        ? selection?.id === id
+        : center === "document" && spotId(roots, file) === id;
+    if (inside(navigation.current.place)) {
+      const fallback =
+        layout === "mobile" && !TicketId.is(id)
+          ? documentPlace()
+          : { ...START, selection: undefined, file: undefined };
+      leave(next ? tabPlace(next) : fallback, inside);
+    } else if (spotId(roots, navigation.current.place.file) === id) {
+      navigation.update({ file: undefined });
+    }
+    setTabs((current) => closeTab(current, id).tabs);
   };
-  const closeDocument = useCallback(
-    (id: string, name: string) =>
-      leaveDocument({ id, name, proceed: () => closeDocumentNow.current(id) }),
+  const close = useCallback(
+    (id: string, name: string) => {
+      if (TicketId.is(id)) closeNow.current(id);
+      else leaveDocument({ id, name, proceed: () => closeNow.current(id) });
+    },
     [leaveDocument],
   );
   const closeOthers = (kept?: string) => {
     const keep = new Set([...dirty, ...(kept ? [kept] : [])]);
-    if (placeId && !keep.has(placeId)) {
-      const next = documents.find((tab) => documentTabId(tab) === kept);
-      if (next) showDocument(next);
-      else enter({ ...START, file: undefined });
+    if (activeId && !keep.has(activeId)) {
+      const next = items.find((tab) => tabId(tab) === kept);
+      if (next) showTab(next);
+      else enter({ ...START, selection: undefined, file: undefined });
     }
     setTabs((current) => closeOtherTabs(current, keep));
     if ([...openIds].some((id) => id !== kept && dirty.has(id)))
@@ -146,10 +143,13 @@ export function useWorkbenchTabs({
   };
   const lastClosed = lastClosedTab(tabs, workspaces);
   const reopen = lastClosed && {
-    name: lastClosed.file.name,
+    name:
+      "ticketId" in lastClosed
+        ? (tickets.get(lastClosed.ticketId)?.title ?? lastClosed.ticketId)
+        : lastClosed.file.name,
     run: () => {
-      setTabs((current) => openDocumentTab(current, lastClosed));
-      showDocument(lastClosed);
+      if ("file" in lastClosed) setTabs((current) => openDocumentTab(current, lastClosed));
+      showTab(lastClosed);
     },
   };
 
@@ -160,17 +160,17 @@ export function useWorkbenchTabs({
   }, []);
 
   return {
+    items,
     documents,
     roots,
     openIds,
     dirty,
     activeTab,
-    activeId: activeTab && placeId,
-    rememberedTicket,
+    activeId,
     openDocument,
-    showDocument,
+    showTab,
     openChange,
-    closeDocument,
+    close,
     closeOthers,
     reopen,
     forgetTicket,

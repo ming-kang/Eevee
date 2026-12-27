@@ -33,7 +33,6 @@
   }
   .document-tab { @apply max-w-48; }
   .document-tab > button:first-child { @apply flex h-full min-w-0 items-center gap-1.5 rounded-lg pl-2.5 pr-1; }
-  .document-tab .ticket-state { @apply size-3.5 shrink-0; }
   .document-tab-close {
     @apply mr-1 grid size-5 shrink-0 place-items-center rounded-md text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink;
   }
@@ -226,9 +225,6 @@
   .ticket-toggle[data-status="question"] { color: var(--ev-accent); }
   .ticket-toggle:is([data-status="running"], [data-status="stopping"]) > .ticket-state { animation: ev-spin 1.6s linear infinite; }
   .board-detail { @apply overflow-hidden bg-canvas; }
-  .board-detail-heading { @apply grid min-w-0 flex-1 gap-1.5; }
-  .board-detail-meta { @apply flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-subtle empty:hidden; }
-  .board-detail-meta > .ticket-usage { @apply text-subtle; }
   .worker-tasks { @apply shrink-0 border-b border-line px-3 py-2; }
   .worker-tasks-heading { @apply flex items-center gap-2 pb-1 text-xs font-medium text-muted; }
   .worker-tasks-heading svg, .worker-task-row svg { @apply size-3.5 shrink-0; }
@@ -258,7 +254,6 @@
   .activity .ev-dot { @apply size-2 text-accent; }
   [data-status="running"] .ev-dot { @apply size-2.5 bg-transparent; border: 1.5px solid var(--ev-accent-soft); border-top-color: currentColor; animation: ev-spin 0.9s linear infinite; }
   .ticket-result-loading { @apply text-xs text-subtle; }
-  .board-context > .empty { @apply rounded-lg border border-dashed border-line-strong bg-surface; }
 
   .modal { @apply fixed overflow-auto border-0 text-ink; background: var(--ev-raised); box-shadow: var(--ev-shadow-prominent); }
   .modal[open] { animation: ev-modal-fade 200ms var(--ev-ease-out); }
@@ -345,8 +340,6 @@
   .markdown h3 { font-size: calc(var(--ev-reading-size) + 0.25rem); line-height: calc(var(--ev-reading-size) + 0.75rem); }
   .markdown :is(h4, h5, h6) { @apply my-4 font-semibold; font-size: var(--ev-reading-size); }
   .markdown :is(h4, h5, h6):has(+ :is(ul, ol)) { @apply mb-2; }
-  .ticket-context-body .markdown :is(h1, h2, h3) { @apply mb-2 font-semibold; font-size: inherit; line-height: inherit; }
-  .ticket-context-body .markdown > :is(h1, h2, h3):not(:first-child) { @apply mt-5; }
   .markdown :is(ul, ol) { padding-left: 18px; }
   .markdown ul { @apply list-disc; }
   .markdown ol { @apply list-decimal; }

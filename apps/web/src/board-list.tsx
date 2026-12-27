@@ -30,6 +30,7 @@ import {
   type BoardListAction,
   boardListContent,
   boardListSummaryText,
+  boardListTimestamp,
   boardTicketGroups,
   questionSubject,
   routerQuestions,
@@ -47,7 +48,7 @@ import { problemText } from "./error-messages.ts";
 import { TICKET_DRAG } from "./file-drop.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
-import { useReadingMemory, useViewState } from "./navigation.ts";
+import { useReadingMemory } from "./navigation.ts";
 import { PlaceLink } from "./place-link.tsx";
 import type { ProjectHistoryLoader } from "./project-events.tsx";
 import { RelativeTime } from "./relative-time.tsx";
@@ -89,23 +90,21 @@ export function BoardList({
   openQuestion,
   askAbout,
   visitDraft,
-  activeTicketId,
 }: {
   projectId: ProjectId;
   tickets: Ticket[];
   total: number;
   questions: readonly RouterQuestion[];
   ticketsHistory?: ProjectHistoryLoader;
-  activeTicketId?: TicketId;
   open: (selection: BoardSelection) => void;
   openQuestion: (id: QuestionId) => void;
   askAbout: (ticket: Ticket) => void;
   visitDraft: () => void;
 }) {
   const { t } = useI18n();
-  const [earlierOpen, setEarlierOpen] = useViewState("board:earlier", false);
+  const [earlierOpen, setEarlierOpen] = useState(false);
   const ticketReads = useTicketReads(projectId);
-  const [query, setQuery] = useViewState("board:query", "");
+  const [query, setQuery] = useState("");
   const reader = useReadingMemory<HTMLElement>("board");
   const searchInput = useRef<HTMLInputElement>(null);
   const rowId = useId();
@@ -249,7 +248,8 @@ export function BoardList({
   function ticketCard(ticket: Ticket, match?: TicketMatch) {
     const { message, actions } = boardListContent(ticket, questions);
     const todos = ticket.todoProgress;
-    const showTodos = todos.total > 0 && ticket.closedAt === undefined;
+    const closed = ticket.closedAt !== undefined;
+    const showTodos = todos.total > 0 && !closed;
     const pinned = boardOrder.pinned.includes(ticket.id);
     const waitingForUser = message.kind === "question";
     const summary = boardListSummaryText(message, ticket.title, t);
@@ -272,7 +272,7 @@ export function BoardList({
       <article
         className="ticket-row"
         data-attention={waitingForUser || undefined}
-        data-active={ticket.id === activeTicketId || undefined}
+        data-closed={closed || undefined}
         data-dragging={(zone && dragId === ticket.id) || undefined}
         data-drop={dropId === ticket.id ? drop?.side : undefined}
         key={ticket.id}
@@ -310,7 +310,6 @@ export function BoardList({
           href={ticketAddress(projectId, destination)}
           title={summary ? `${ticket.title}\n${summary}` : ticket.title}
           aria-label={ticket.title}
-          aria-current={ticket.id === activeTicketId ? "page" : undefined}
           aria-describedby={match || summary ? summaryId : undefined}
           open={() => open(destination)}
         >
@@ -327,42 +326,44 @@ export function BoardList({
               </>
             )}
             {pinned && <Pin aria-hidden="true" />}
-            <RelativeTime at={ticket.updatedAt} />
+            <RelativeTime at={boardListTimestamp(ticket)} />
           </span>
-          {reorderable && (
-            <button
-              type="button"
-              className="icon ticket-grip"
-              draggable
-              aria-label={t("Drag to reorder ticket")}
-              aria-keyshortcuts={ariaShortcut("moveTicket")}
-              title={`${t("Drag to reorder ticket")} · ${shortcutKeys("moveTicket")}`}
-              onDragStart={(event) => {
-                setDragId(ticket.id);
-                event.dataTransfer.effectAllowed = "copyMove";
-                event.dataTransfer.setData("text/plain", ticket.id);
-                event.dataTransfer.setData(TICKET_DRAG, ticket.id);
-              }}
-              onDragEnd={endDrag}
-              onKeyDown={(event) => {
-                if (!matchesShortcut(event, "moveTicket")) return;
-                event.preventDefault();
-                const step = event.key === "ArrowUp" ? -1 : 1;
-                const next = moveTicket(boardOrder, zone, ticket.id, position + step);
-                if (next === boardOrder) return;
-                applyOrder(next);
-                const grip = event.currentTarget;
-                requestAnimationFrame(() => grip.focus({ preventScroll: true }));
-              }}
-            >
-              <GripVertical />
-            </button>
-          )}
-          <ActionMenu
-            className="ticket-menu"
-            label={t("Actions for {name}", { name: ticket.title })}
-            groups={menuGroups(ticket, zone)}
-          />
+          <span className="ticket-tools">
+            {reorderable && (
+              <button
+                type="button"
+                className="icon ticket-grip"
+                draggable
+                aria-label={t("Drag to reorder ticket")}
+                aria-keyshortcuts={ariaShortcut("moveTicket")}
+                title={`${t("Drag to reorder ticket")} · ${shortcutKeys("moveTicket")}`}
+                onDragStart={(event) => {
+                  setDragId(ticket.id);
+                  event.dataTransfer.effectAllowed = "copyMove";
+                  event.dataTransfer.setData("text/plain", ticket.id);
+                  event.dataTransfer.setData(TICKET_DRAG, ticket.id);
+                }}
+                onDragEnd={endDrag}
+                onKeyDown={(event) => {
+                  if (!matchesShortcut(event, "moveTicket")) return;
+                  event.preventDefault();
+                  const step = event.key === "ArrowUp" ? -1 : 1;
+                  const next = moveTicket(boardOrder, zone, ticket.id, position + step);
+                  if (next === boardOrder) return;
+                  applyOrder(next);
+                  const grip = event.currentTarget;
+                  requestAnimationFrame(() => grip.focus({ preventScroll: true }));
+                }}
+              >
+                <GripVertical />
+              </button>
+            )}
+            <ActionMenu
+              className="ticket-menu"
+              label={t("Actions for {name}", { name: ticket.title })}
+              groups={menuGroups(ticket, zone)}
+            />
+          </span>
         </div>
         {(match || summary || showTodos || failedTasks > 0 || actions.length > 0) && (
           <div className="ticket-summary">
@@ -371,6 +372,7 @@ export function BoardList({
                 id={summaryId}
                 className="ticket-preview"
                 data-failure={!match && message.kind === "failure" ? "" : undefined}
+                data-question={!match && waitingForUser ? "" : undefined}
               >
                 {match ? (
                   <>
@@ -448,13 +450,18 @@ export function BoardList({
     );
   }
 
-  function ticketGroup(label: string, group: readonly Ticket[]) {
+  function ticketGroup(
+    label: string,
+    group: readonly Ticket[],
+    options?: { active?: boolean; closed?: boolean },
+  ) {
     if (!group.length) return null;
     return (
       <section
         className="board-list-section"
         aria-label={label}
-        data-active={group === active || undefined}
+        data-active={options?.active || undefined}
+        data-tone={options?.closed ? "closed" : undefined}
       >
         <h2 className="board-list-heading">
           {label}
@@ -506,6 +513,7 @@ export function BoardList({
   return (
     <div className="board-list">
       <div className="board-list-tools">
+        <h1 className="board-list-title">{t("Board")}</h1>
         <div className="board-search">
           <Search aria-hidden="true" />
           <input
@@ -547,6 +555,10 @@ export function BoardList({
         <div className="board-list-measure">
           {filtered ? (
             <section className="board-list-section" aria-label={t("Matching tickets")}>
+              <h2 className="board-list-heading">
+                {t("Matching tickets")}
+                <span className="board-count">{filtered.length}</span>
+              </h2>
               {search.error && (
                 <div className="board-search-error">
                   <span role="alert" title={problemText(search.error, t)}>
@@ -593,12 +605,13 @@ export function BoardList({
                   </div>
                 </section>
               )}
-              {ticketGroup(t("In progress"), active)}
-              {ticketGroup(t("Open"), idle)}
-              {ticketGroup(t("Closed"), recent)}
+              {ticketGroup(t("In progress"), active, { active: true })}
+              {ticketGroup(t("To do"), idle)}
+              {ticketGroup(t("Recently closed"), recent, { closed: true })}
               {(earlier.length > 0 || hasMoreTickets) && (
                 <section
                   className="board-list-section board-list-earlier"
+                  data-tone="closed"
                   aria-label={t("Earlier closed")}
                 >
                   <button
