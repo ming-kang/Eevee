@@ -539,13 +539,10 @@ test("manual handoff while running keeps a readable log and stops inline output 
       ]);
       await conv.submit({ type: "input", content: "go mid" }, BACKGROUND_CONTEXT);
       const id = await attachedShellId(th, conv);
-      await waitFor(
-        async () =>
-          JSON.stringify(
-            (await th.harness.snapshot(LiveDoc, conv.id, BACKGROUND_CONTEXT)) ?? {},
-          ).includes("before-detach"),
-        "inline output before detach",
-      );
+      await waitFor(async () => {
+        const live = await th.harness.snapshot(LiveDoc, conv.id, BACKGROUND_CONTEXT);
+        return live?.tools?.[0]?.output?.includes("before-detach") === true;
+      }, "inline output before detach");
       const record = await handoffConversationTask(th.harness, conv.id, id, BACKGROUND_CONTEXT);
       assert.ok(record);
       assert.equal(record.status, "running");
