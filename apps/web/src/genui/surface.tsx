@@ -167,7 +167,7 @@ export function Surface({
   access,
   env,
   message,
-  routerEntryId,
+  routerSource,
   source,
 }: SurfaceProps) {
   const { t, locale } = useI18n();
@@ -195,7 +195,7 @@ export function Surface({
         copied.length > COPIED_CHARS ? `${start}…` : start,
       );
     } else {
-      const ref = parseEeveeRef(text, routerEntryId);
+      const ref = parseEeveeRef(text, routerSource);
       if (!ref) return setProblem({ text: "This link doesn’t lead anywhere." });
       openEeveeRef(env, ref);
     }
@@ -348,7 +348,7 @@ export function Surface({
     >
       {tree && (
         <div className="genui-stack">
-          <BlockImages env={env} routerEntryId={routerEntryId}>
+          <BlockImages env={env} routerSource={routerSource}>
             <Body>{content}</Body>
           </BlockImages>
         </div>

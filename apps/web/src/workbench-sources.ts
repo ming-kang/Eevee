@@ -16,7 +16,6 @@ import { documentPlace, type EnterPlace } from "./place.ts";
 import { type MessageFocus, quoteAnchorLabel as quoteAnchorText } from "./quote.ts";
 import { resolveSource, type SourceAnchor } from "./source-resolver.ts";
 import { showError } from "./toast.ts";
-import type { WorkspaceChange } from "./workspace-changes.ts";
 
 const { pending } = navigation;
 
@@ -25,11 +24,9 @@ export function useOpenSource({
   tickets,
   ensureTicket,
   resolveFile,
-  findProjectChange,
   openMessageRef,
   openTicket,
   openFolder,
-  openChange,
   openDocument,
   enter,
 }: {
@@ -37,11 +34,9 @@ export function useOpenSource({
   tickets: readonly TicketSummary[];
   ensureTicket: (id: TicketId) => Promise<TicketSummary | undefined>;
   resolveFile: (ref: ResolveProjectFileQuery) => Promise<ResolveProjectFileResponse>;
-  findProjectChange: (path: string, directory?: string) => WorkspaceChange | undefined;
   openMessageRef: (ref: MessageFocus | EeveeMessageRef) => void;
   openTicket: (selection: BoardSelection) => void;
   openFolder: (target: Pick<WorkspaceFile, "workspace" | "path">) => void;
-  openChange: (file: WorkspaceFile) => void;
   openDocument: (file: WorkspaceFile) => boolean;
   enter: EnterPlace;
 }) {
@@ -60,12 +55,7 @@ export function useOpenSource({
         if (!current()) return;
         switch (target.kind) {
           case "unavailable": {
-            const gone =
-              anchor.kind === "file" && anchor.diff
-                ? findProjectChange(anchor.path, anchor.workspace)
-                : undefined;
-            if (gone) openChange(gone.file);
-            else if (anchor.kind === "file") showError("Can’t find {message}", anchor.path);
+            if (anchor.kind === "file") showError("Can’t find {message}", anchor.path);
             else showError("Quoted source is unavailable", quoteAnchorText(anchor));
             return;
           }
@@ -85,7 +75,7 @@ export function useOpenSource({
             }
             enter({
               ...documentPlace({
-                ...fileSpot(workspaces, target.file),
+                ...fileSpot(target.file),
                 start: target.focus.start,
                 end: target.focus.end,
                 heading: target.focus.heading,
@@ -107,8 +97,6 @@ export function useOpenSource({
       openTicket,
       openDocument,
       openFolder,
-      openChange,
-      findProjectChange,
     ],
   );
 }

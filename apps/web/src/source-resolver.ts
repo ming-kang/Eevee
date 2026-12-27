@@ -2,6 +2,7 @@ import {
   MAX_SERIAL,
   type ResolveProjectFileQuery,
   type ResolveProjectFileResponse,
+  type RouterFileSource,
   type TicketId,
   type TicketSummary,
   WorkerId,
@@ -11,6 +12,7 @@ import {
 } from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
 import type { FileFocus } from "./document-quote.ts";
+import { fileQuery } from "./eevee-links.ts";
 import type { MessageFocus, QuoteAnchor } from "./quote.ts";
 import { entryIdFromKey } from "./transcript-history.ts";
 
@@ -22,7 +24,7 @@ type SourceTarget =
   | { readonly kind: "unavailable" };
 
 export type SourceAnchor = QuoteAnchor & {
-  readonly routerEntryId?: number;
+  readonly routerSource?: RouterFileSource;
   readonly heading?: string;
 };
 
@@ -70,13 +72,9 @@ export async function resolveSource(
       });
     }
     case "file": {
-      const { workspace, routerEntryId, ...focus } = anchor;
+      const { workspace, routerSource, ...focus } = anchor;
       const found = await context
-        .resolveFile({
-          path: anchor.path,
-          ...(workspace && { workspace }),
-          ...(routerEntryId && { routerEntryId }),
-        })
+        .resolveFile(fileQuery(anchor, context.workspaces))
         .catch(() => undefined);
       if (!found) return { kind: "unavailable" };
       const known = (item: { readonly workspace: WorkspaceKey }) =>

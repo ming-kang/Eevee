@@ -1,5 +1,5 @@
 import { type GenuiFence, genuiFence, mayHoldGenui } from "@eevee/genui";
-import { parseEeveeRef as parseRef, plainText } from "@eevee/protocol";
+import { parseEeveeRef as parseRef, plainText, type RouterFileSource } from "@eevee/protocol";
 import { Marked, type Token, type Tokens } from "marked";
 import { parseEeveeRef, type RichCardItem, type RichImageItem } from "./eevee-links.ts";
 import { isPlaceholderImageUrl } from "./preview.ts";
@@ -49,7 +49,7 @@ function isWhitespaceToken(token: Token): boolean {
 function classifyStandaloneParagraph(
   token: Tokens.Paragraph,
   offset: number,
-  routerEntryId?: number,
+  routerSource?: RouterFileSource,
 ): CardSegment | undefined {
   const children = token.tokens;
   if (!children?.length) return undefined;
@@ -61,7 +61,7 @@ function classifyStandaloneParagraph(
     const items: RichImageItem[] = [];
     for (const child of significant) {
       if (isPlaceholderImageUrl(child.href)) return undefined;
-      const ref = parseEeveeRef(child.href, routerEntryId);
+      const ref = parseEeveeRef(child.href, routerSource);
       if (ref?.kind !== "file") return undefined;
       const seen = counts.get(child.href) ?? 0;
       counts.set(child.href, seen + 1);
@@ -77,7 +77,7 @@ function classifyStandaloneParagraph(
       const seen = counts.get(child.href) ?? 0;
       counts.set(child.href, seen + 1);
       const key = `${child.href}#${seen}`;
-      const ref = parseEeveeRef(child.href, routerEntryId);
+      const ref = parseEeveeRef(child.href, routerSource);
       if (ref?.kind === "message") return undefined;
       const label = plainText(child.text) || child.text.trim();
       if (ref) {
@@ -101,8 +101,8 @@ export function segmentMarkdown(
   {
     genui,
     onImage,
-    routerEntryId,
-  }: { genui: boolean; onImage?: (href: string) => void; routerEntryId?: number },
+    routerSource,
+  }: { genui: boolean; onImage?: (href: string) => void; routerSource?: RouterFileSource },
 ): readonly MarkdownSegment[] {
   const cleaned = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   const whole = [{ key: "md:0", kind: "markdown", raw: cleaned }] as const;
@@ -144,7 +144,7 @@ export function segmentMarkdown(
     const fence = activeGenui ? genuiFence(token) : undefined;
     const card =
       token.type === "paragraph" && !defined
-        ? classifyStandaloneParagraph(token as Tokens.Paragraph, at, routerEntryId)
+        ? classifyStandaloneParagraph(token as Tokens.Paragraph, at, routerSource)
         : undefined;
     if (fence) {
       const index = blocks;

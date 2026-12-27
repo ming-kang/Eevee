@@ -10,9 +10,9 @@ import {
   projectAddress,
   projectSlug,
   quoteWebLinks,
+  spotRoot,
   ticketAddress,
   webLink,
-  workspaceHint,
 } from "./address.ts";
 import { type Place, START, ticketPlace } from "./place.ts";
 import { projectA, projectB } from "./test-projects.ts";
@@ -117,24 +117,40 @@ test("addresses that lead nowhere are reported and keep the project when it is k
   assert.deepEqual(parseAddress("#section"), { place: START });
 });
 
-test("workspaces are named only when there are several, never by absolute path", () => {
-  const roots = ["C:\\work\\notes", "/srv/site", "/other/site"];
-  assert.equal(workspaceHint(["/srv/site"], "/srv/site"), undefined);
-  assert.deepEqual(
-    roots.map((root) => workspaceHint(roots, root)),
-    ["notes", workspaceKey("/srv/site"), workspaceKey("/other/site")],
-  );
-  const file = { kind: "file", path: "a.md", workspace: roots[0] } as const;
-  assert.equal(addressOf(file, projectA, roots), `#/${project}/files/a.md?in=notes`);
-  assert.equal(addressOf(file, projectA, ["/gone"]), `#/${project}/files/a.md`);
+test("an unresolved hint survives missing workspaces without exposing absolute paths", () => {
+  const ref = { kind: "file", path: "a.md", workspace: "notes" } as const;
+  assert.equal(addressOf(ref, projectA), `#/${project}/files/a.md?in=notes`);
+  const root = "C:\\work\\notes";
   assert.equal(
-    formatAddress(project, {
-      ...START,
-      center: "document",
-      folder: { path: "docs", workspace: "ws-site", key: "ws-site" },
-    }),
-    `#/${project}/files/docs?in=ws-site`,
+    addressOf({ ...ref, workspace: root }, projectA),
+    `#/${project}/files/a.md?key=${workspaceKey(root)}`,
   );
+  for (const invalid of ["key=0", "key=ws-app&in=docs", "from=0", "from=1&key=ws-app", "in="]) {
+    assert.equal(parseAddress(`#/${project}/files/a.md?${invalid}`).lost, true);
+  }
+});
+
+test("a historical href names the reply, not the folder that now occupies its index", () => {
+  const ref = { kind: "file", path: "q.md", workspace: "0", routerSource: 48, diff: true } as const;
+  const href = addressOf(ref, projectA);
+  const file = parseAddress(href).place.file;
+  assert.deepEqual(file, { path: "q.md", workspace: "0", routerSource: 48, diff: true });
+  const copied = webLink(href, { origin: "http://localhost", pathname: "/" });
+  assert.equal(quoteWebLinks(copied, projectA, [{ id: projectA }]), copied);
+  const root = "C:\\work\\app";
+  const privatePath = addressOf({ ...ref, workspace: root }, projectA);
+  assert.ok(!decodeURIComponent(privatePath).includes(root));
+  assert.deepEqual(parseAddress(privatePath).place.file, {
+    ...file,
+    workspace: workspaceKey(root),
+  });
+});
+
+test("a resolved location stays pinned even with a single or numeric folder name", () => {
+  const key = workspaceKey("/x/0");
+  const file = { path: "q.md", key };
+  const href = formatAddress(project, { ...START, center: "document", file });
+  assert.deepEqual(parseAddress(href).place.file, file);
 });
 
 test("references open as links in their own project", () => {
@@ -184,10 +200,20 @@ test("a copied link pasted into the conversation becomes a reference the Router 
 });
 
 test("an address keeps naming the same folder however the workspaces are ordered", () => {
-  const roots = ["/x/docs", "/y/docs", "/srv/site"];
+  const roots = ["/x/docs", "/y/docs", "/srv/site", "/x/0"];
   for (const root of roots) {
-    const hint = workspaceHint(roots, root);
-    assert.equal(hintedWorkspace(roots.toReversed(), hint), root);
+    const file = { key: workspaceKey(root), path: "a.md" };
+    const parsed = parseAddress(formatAddress(project, { ...START, center: "document", file }))
+      .place.file;
+    assert.ok(parsed);
+    assert.equal(spotRoot(roots.toReversed(), parsed), root);
+    assert.equal(
+      spotRoot(
+        roots.filter((x) => x !== root),
+        parsed,
+      ),
+      undefined,
+    );
   }
   assert.equal(hintedWorkspace(roots, "site"), "/srv/site");
   assert.equal(hintedWorkspace(roots, "docs"), undefined);

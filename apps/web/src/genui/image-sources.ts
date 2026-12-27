@@ -29,7 +29,7 @@ export function createImageSources(
   resolveFile: Resolve,
   before?: Pick<ImageSources, "place" | "shown">,
 ): ImageSources {
-  const { projectId, workspaces, routerEntryId } = place;
+  const { projectId, workspaces, routerSource } = place;
   const kept = before && settles(place, before.place) ? before.shown() : undefined;
   const found = new Map<string, ImageSource>();
   const known = new Set<string>();
@@ -38,7 +38,7 @@ export function createImageSources(
   const showing = new Set<readonly [string, WorkspaceImage]>();
 
   const refOf = (link: string): EeveeFileRef | undefined => {
-    const ref = parseEeveeRef(link, routerEntryId);
+    const ref = parseEeveeRef(link, routerSource);
     return ref?.kind === "file" ? ref : undefined;
   };
   function read(link: string): ImageSource {

@@ -24,6 +24,7 @@ import { Body } from "./layout.tsx";
 import type { GenuiProps } from "./props.ts";
 
 const Sources = createContext<ImageSources | undefined>(undefined);
+export const useBlockFileSource = () => useContext(Sources)?.place.routerSource;
 type Load = {
   readonly url?: string;
   readonly state: "busy" | "ready" | "failed";
@@ -34,11 +35,11 @@ const noSubscription = () => () => {};
 
 export function BlockImages({
   env,
-  routerEntryId,
+  routerSource,
   children,
-}: Pick<SurfaceProps, "env" | "routerEntryId"> & { readonly children: ReactNode }) {
+}: Pick<SurfaceProps, "env" | "routerSource"> & { readonly children: ReactNode }) {
   const { projectId, workspaces, resolveFile } = env;
-  const place: ImagePlace = { projectId, workspaces, routerEntryId };
+  const place: ImagePlace = { projectId, workspaces, routerSource };
   const [sources, setSources] = useState(() => createImageSources(place, resolveFile));
   const current = samePlace(sources.place, place)
     ? sources

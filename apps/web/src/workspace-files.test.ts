@@ -188,7 +188,7 @@ test("a tab with unsaved changes outlives its workspace and keeps its own addres
   assert.deepEqual(pruneDocumentTabs(docs, new Set(), unsaved).documents, [docs.documents[1]]);
   for (const workspaces of [["workspace-a"], ["workspace-c", "workspace-a"], ["workspace-c"]]) {
     const roots = openRoots(workspaces, [otherFile]);
-    assert.equal(spotId(roots, tabSpot(roots, otherFile)), documentTabId(otherFile));
+    assert.equal(spotId(roots, tabSpot(otherFile)), documentTabId(otherFile));
     assert.equal(spotId(roots, { path: "a.md" }), spotId(workspaces, { path: "a.md" }));
   }
 });

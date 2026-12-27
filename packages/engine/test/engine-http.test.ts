@@ -1174,6 +1174,22 @@ test("every image in a stopped reply still opens the file it showed after worksp
         const live = await harness.snapshot(LiveDoc, root.id, BACKGROUND_CONTEXT);
         return JSON.stringify(live?.generation?.message?.content ?? "").includes("streamed");
       }, "the image streamed");
+      const live = await harness.snapshot(LiveDoc, root.id, BACKGROUND_CONTEXT);
+      assert.ok(live?.run && live.generation);
+      const routerGeneration = `${live.run.taskId}.${live.generation.attempt}`;
+      const query = { path: "page.png", routerGeneration };
+      await client.updateProject(id, { workspaces: [docs, app] });
+      for (const name of shown) {
+        const page = await client.resolveProjectFile(id, { ...query, path: `${name}.png` });
+        assert.ok("file" in page);
+        assert.equal(page.file.workspace, workspaceKey(app));
+      }
+      await assert.rejects(
+        client.resolveProjectFile(id, { ...query, routerGeneration: `${live.run.taskId}.99` }),
+        apiError(404),
+      );
+      await client.updateProject(id, { workspaces: [docs] });
+      await assert.rejects(client.resolveProjectFile(id, query), apiError(404));
       await client.stopRouter(id);
       await root.waitForIdle(BACKGROUND_CONTEXT);
 

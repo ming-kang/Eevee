@@ -6,6 +6,7 @@ import {
   parseEeveeRef as parseRef,
   type QuestionId,
   type ResolveProjectFileQuery,
+  type RouterFileSource,
   type TicketId,
   type EeveeTicketRef as TicketRef,
   type WorkerId,
@@ -18,9 +19,8 @@ import type { BoardSelection } from "./board.ts";
 import { isPlaceholderImageUrl, workspaceUrl } from "./preview.ts";
 import { questionKey } from "./question-transcript.ts";
 import type { MessageFocus } from "./quote.ts";
-import type { SourceAnchor } from "./source-resolver.ts";
 
-export type EeveeFileRef = FileRef & { readonly routerEntryId?: number };
+export type EeveeFileRef = FileRef & { readonly routerSource?: RouterFileSource };
 
 type EeveeTicketRef = TicketRef & { readonly selection: BoardSelection };
 
@@ -90,27 +90,32 @@ export type RichImageItem = {
   readonly ref: EeveeFileRef;
 };
 
-export function parseEeveeRef(href: string, routerEntryId?: number): EeveeRef | undefined {
+export function parseEeveeRef(href: string, routerSource?: RouterFileSource): EeveeRef | undefined {
   const ref = parseRef(href);
-  if (ref?.kind === "file" && routerEntryId !== undefined) return { ...ref, routerEntryId };
+  if (ref?.kind === "file" && routerSource !== undefined) return { ...ref, routerSource };
   if (ref?.kind !== "ticket") return ref;
   return { ...ref, selection: { id: ref.ticketId } };
 }
 
-export function eeveeFileToQuoteAnchor(
-  ref: EeveeFileRef,
+export function fileQuery(
+  {
+    path,
+    workspace,
+    routerSource,
+    diff,
+  }: Pick<EeveeFileRef, "path" | "workspace" | "routerSource" | "diff">,
   workspaces: readonly string[],
-): Extract<SourceAnchor, { kind: "file" }> {
-  if (ref.routerEntryId !== undefined) return ref;
-  const workspace = ref.workspace && (hintedWorkspace(workspaces, ref.workspace) ?? ref.workspace);
+): ResolveProjectFileQuery {
+  const hint =
+    routerSource === undefined && workspace
+      ? (hintedWorkspace(workspaces, workspace) ?? workspace)
+      : workspace;
   return {
-    kind: "file",
-    path: ref.path,
-    ...(workspace !== undefined && { workspace }),
-    ...(ref.start !== undefined && { start: ref.start }),
-    ...(ref.end !== undefined && { end: ref.end }),
-    ...(ref.heading !== undefined && { heading: ref.heading }),
-    ...(ref.diff && { diff: true }),
+    path,
+    ...(hint && { workspace: hint }),
+    ...(typeof routerSource === "number" && { routerEntryId: routerSource }),
+    ...(typeof routerSource === "string" && { routerGeneration: routerSource }),
+    ...(diff && { diff }),
   };
 }
 
@@ -121,21 +126,23 @@ export type WorkspaceImageSources = ReadonlyMap<string, WorkspaceImage | null | 
 export type ImagePlace = {
   readonly projectId: ProjectId;
   readonly workspaces: readonly string[];
-  /** Set once the reply is part of the history; its links then keep the files they were written for. */
-  readonly routerEntryId?: number;
+  readonly routerSource?: RouterFileSource;
 };
 
-const sameFolders = (a: ImagePlace, b: ImagePlace) =>
-  a.projectId === b.projectId &&
-  a.workspaces.length === b.workspaces.length &&
-  a.workspaces.every((root, index) => root === b.workspaces[index]);
+function sameFolders(a: ImagePlace, b: ImagePlace) {
+  if (a.projectId !== b.projectId || a.workspaces.length !== b.workspaces.length) return false;
+  if (a.routerSource !== undefined && b.routerSource !== undefined)
+    return a.workspaces.every((root) => b.workspaces.includes(root));
+  return a.workspaces.every((root, index) => root === b.workspaces[index]);
+}
 
 export const samePlace = (a: ImagePlace, b: ImagePlace) =>
-  a.routerEntryId === b.routerEntryId && sameFolders(a, b);
+  a.routerSource === b.routerSource && sameFolders(a, b);
 
-/** Whether a reply that was being written is now part of the history, with nothing else changed. */
 export const settles = (now: ImagePlace, before: ImagePlace) =>
-  before.routerEntryId === undefined && now.routerEntryId !== undefined && sameFolders(now, before);
+  typeof before.routerSource !== "number" &&
+  typeof now.routerSource === "number" &&
+  sameFolders(now, before);
 
 export function retainWorkspaceImages(
   next: WorkspaceImageSources,
@@ -155,7 +162,7 @@ type FoundPath = { readonly workspace: WorkspaceKey; readonly path: string };
 
 function workspaceImage(
   projectId: ProjectId,
-  { routerEntryId: _, ...ref }: EeveeFileRef,
+  { routerSource: _, ...ref }: EeveeFileRef,
   workspace: string | undefined,
   path: string,
 ): WorkspaceImage | undefined {
@@ -169,7 +176,7 @@ export function directWorkspaceImage(
   workspaces: readonly string[],
   ref: EeveeFileRef,
 ): WorkspaceImage | undefined {
-  if (ref.routerEntryId !== undefined || !workspaces.length || isPlaceholderImageUrl(ref.path))
+  if (ref.routerSource !== undefined || !workspaces.length || isPlaceholderImageUrl(ref.path))
     return undefined;
   if (ref.workspace === undefined && workspaces.length > 1) {
     const slash = ref.path.indexOf("/");
@@ -190,13 +197,9 @@ export async function resolveWorkspaceImage(
     ref: ResolveProjectFileQuery,
   ) => Promise<{ file: FoundPath } | { directory: unknown }>,
 ): Promise<WorkspaceImage | undefined> {
-  const { path, workspace, routerEntryId } = eeveeFileToQuoteAnchor(ref, workspaces);
+  const { path, workspace, routerSource } = ref;
   try {
-    const found = await resolveFile({
-      path,
-      ...(workspace && { workspace }),
-      ...(routerEntryId && { routerEntryId }),
-    });
+    const found = await resolveFile(fileQuery({ path, workspace, routerSource }, workspaces));
     if (!("file" in found)) return undefined;
     const { file } = found;
     return workspaceImage(projectId, ref, workspaceRoot(workspaces, file.workspace), file.path);

@@ -3,14 +3,20 @@ import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import {
   AssistantEntry,
   createRegistry,
   Harness,
+  LiveDoc,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
-import { conversationEntries, openTestProject, type ProjectFixture } from "./project-fixture.ts";
+import {
+  conversationEntries,
+  openTestProject,
+  type ProjectFixture,
+  waitFor,
+} from "./project-fixture.ts";
 
 async function publish(fixture: ProjectFixture) {
   const { harness, root } = fixture.project;
@@ -33,6 +39,7 @@ async function publish(fixture: ProjectFixture) {
 
 async function setup() {
   return openTestProject({
+    project: { settings: { retry: { baseDelayMs: 1 } } },
     config: (dir) => ({ workspaces: [join(dir, "main"), join(dir, "docs")] }),
     async setup(dir) {
       for (const name of ["main", "docs", "other/docs"]) {
@@ -44,6 +51,123 @@ async function setup() {
     },
   });
 }
+
+test("a partial restored after shutdown keeps the generating request's workspace", async (t) => {
+  const fixture = await openTestProject({
+    faux: fauxProvider({ models: [{ id: "faux-1" }], tokensPerSecond: 400 }),
+    config: (dir) => ({ workspaces: [join(dir, "app"), join(dir, "docs")] }),
+    async setup(dir) {
+      for (const root of ["app", "docs"]) {
+        await mkdir(join(dir, root));
+        await writeFile(join(dir, root, "pic.png"), root);
+      }
+    },
+    project: { settings: { retry: { enabled: false } } },
+    responses: [
+      fauxAssistantMessage(
+        `![img](eevee:file/pic.png) ![named](eevee:file/docs/pic.png) ready ${"stream ".repeat(4000)}`,
+      ),
+    ],
+  });
+  t.after(() => fixture.close());
+  const { project, config } = fixture;
+  const [app, docs] = config.current().workspaces;
+  assert.ok(docs);
+  await project.router.send("Show it");
+  await waitFor(async () => {
+    const live = await project.harness.snapshot(LiveDoc, project.root.id, BACKGROUND_CONTEXT);
+    return JSON.stringify(live?.generation?.message?.content ?? "").includes("ready");
+  }, "streamed picture");
+  const live = await project.harness.snapshot(LiveDoc, project.root.id, BACKGROUND_CONTEXT);
+  assert.ok(live?.run && live.generation);
+  const generation = `${live.run.taskId}.${live.generation.attempt}`;
+  const named = { path: "docs/pic.png" };
+  const picture = { workspace: docs, path: "pic.png" };
+  assert.deepEqual(await project.router.fileTarget(generation, named), picture);
+  await mkdir(join(app, "docs"));
+  await writeFile(join(app, named.path), "shadow");
+  config.update((current) => ({ ...current, workspaces: [docs, app] }));
+  const resumed = await fixture.restart();
+  await resumed.root.waitForIdle(BACKGROUND_CONTEXT);
+  const partial = (await conversationEntries(resumed.root)).find((entry) =>
+    entry.model?.some((m) => m.role === "assistant" && m.stopReason === "aborted"),
+  );
+  assert.ok(partial);
+  const ref = { path: "pic.png" };
+  assert.deepEqual(await resumed.router.fileTarget(partial.id, ref), { workspace: app, ...ref });
+  assert.deepEqual(await resumed.router.fileTarget(partial.id, named), picture);
+});
+
+test("each Router request binds links to the list in its own prompt, including tool rounds", async (t) => {
+  const fixture = await setup();
+  t.after(() => fixture.close());
+  const { project, config, faux } = fixture;
+  const [main, docs] = config.current().workspaces;
+  assert.ok(docs);
+  const text = "![paper](eevee:file/paper.md) [link](eevee:file/paper.md?workspace=0)";
+  faux.setResponses([
+    () => {
+      config.update((current) => ({ ...current, workspaces: [docs, main] }));
+      return fauxAssistantMessage([fauxText(text), fauxToolCall("ticket", { action: "list" })], {
+        stopReason: "toolUse",
+      });
+    },
+    () => {
+      config.update((current) => ({ ...current, workspaces: [main, docs] }));
+      return fauxAssistantMessage(text);
+    },
+  ]);
+  await project.router.send("Show both");
+  await project.root.waitForIdle(BACKGROUND_CONTEXT);
+  const replies = (await conversationEntries(project.root)).filter((entry) =>
+    AssistantEntry.is(entry),
+  );
+  assert.equal(replies.length, 2);
+  await fixture.restart();
+  for (const [index, reply] of replies.entries()) {
+    for (const ref of [{ path: "paper.md" }, { path: "paper.md", workspace: "0" }])
+      assert.deepEqual(await fixture.project.router.fileTarget(reply.id, ref), {
+        path: "paper.md",
+        workspace: index === 0 ? main : docs,
+      });
+  }
+});
+
+test("a link copied while streaming follows the published reply across retries and restarts", async (t) => {
+  const fixture = await setup();
+  t.after(() => fixture.close());
+  const { project, config, faux } = fixture;
+  const [main, docs] = config.current().workspaces;
+  assert.ok(docs);
+  let generation = "";
+  faux.setResponses([
+    () => {
+      config.update((current) => ({ ...current, workspaces: [docs, main] }));
+      return fauxAssistantMessage("", {
+        stopReason: "error",
+        errorMessage: "503 Service Unavailable",
+      });
+    },
+    async () => {
+      const live = await project.harness.snapshot(LiveDoc, project.root.id, BACKGROUND_CONTEXT);
+      if (live?.run && live.generation)
+        generation = `${live.run.taskId}.${live.generation.attempt}`;
+      return fauxAssistantMessage("[paper](eevee:file/paper.md?workspace=0)");
+    },
+  ]);
+  await project.router.send("Show the paper");
+  await project.root.waitForIdle(BACKGROUND_CONTEXT);
+  assert.match(generation, /^[1-9]\d*\.2$/);
+  config.update((current) => ({ ...current, workspaces: [main, docs] }));
+  const resumed = await fixture.restart();
+  const ref = { path: "paper.md", workspace: "0" };
+  assert.deepEqual(await resumed.router.fileTarget(generation, ref), {
+    workspace: docs,
+    path: "paper.md",
+  });
+  assert.equal(await resumed.router.fileTarget(generation, { path: "paper.md" }), undefined);
+  assert.equal(await resumed.router.fileTarget(generation.replace(".2", ".1"), ref), undefined);
+});
 
 test("Router links bind at publication, before the first read in a later project life", async (t) => {
   const fixture = await setup();

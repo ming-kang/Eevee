@@ -291,6 +291,8 @@ export function parseResolveProjectFileQuery(url: URL): ResolveProjectFileQuery 
     path: queryString,
     workspace: queryOptionalNonEmptyString,
     routerEntryId: queryInt,
+    routerGeneration: queryString,
+    diff: queryBool,
   });
 }
 

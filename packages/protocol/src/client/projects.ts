@@ -271,6 +271,8 @@ export function createProjectsClient(transport: HttpTransport) {
         path: ref.path,
         workspace: ref.workspace,
         routerEntryId: ref.routerEntryId,
+        routerGeneration: ref.routerGeneration,
+        diff: ref.diff,
       });
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/files/resolve${query}`,

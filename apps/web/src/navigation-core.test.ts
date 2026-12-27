@@ -427,11 +427,11 @@ test("the center shows the board when a document is missing", () => {
 
 test("a history entry remembers the folder it was opened in, even after a reload", () => {
   const { browser, history } = opened();
-  const file = (key: WorkspaceKey, workspace?: string) => ({ path: "z.md", key, workspace });
+  const file = (key: WorkspaceKey) => ({ path: "z.md", key });
   const [more, lone] = [workspaceKey("/work/more"), workspaceKey("/work/lone")];
   history.go({ center: "document", file: file(lone), folder: file(lone) });
   history.go({ center: "document", file: { path: "s.md", key: lone } });
-  assert.deepEqual(browser.trail, ["/", "/files/z.md", "/files/s.md"]);
+  assert.deepEqual(browser.trail, ["/", `/files/z.md?key=${lone}`, `/files/s.md?key=${lone}`]);
   const roots = ["/work/more", "/work/lone"];
   const rootOfVisit = (visited: typeof history, list = roots) => {
     const { file, folder } = visited.current.place;
@@ -445,7 +445,7 @@ test("a history entry remembers the folder it was opened in, even after a reload
   assert.deepEqual(rootOfVisit(reloaded), ["/work/lone", "/work/lone"]);
   assert.deepEqual(rootOfVisit(reloaded, ["/work/more"]), [undefined, undefined]);
   browser.type(`#/${a}/files/other.md`);
-  assert.equal(rootOfVisit(reloaded)[0], "/work/more");
+  assert.equal(rootOfVisit(reloaded)[0], undefined);
   assert.notEqual(
     screenOf({ ...START, center: "document", file: file(more) }, "wide"),
     screenOf({ ...START, center: "document", file: file(lone) }, "wide"),

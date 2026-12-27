@@ -17,6 +17,7 @@ import {
   REPLY_RECOVERY_ENTRY_KIND,
   ROUTER_MESSAGE_ENTRY_KIND,
   type RouterQuestion,
+  routerGeneration,
   TASK_NOTIFICATION_ENTRY_KIND,
   type TaskNotification,
   type TicketId,
@@ -106,6 +107,7 @@ export type Prose = {
   references?: UserReference[];
   annotations?: Annotation[];
   streaming?: boolean;
+  generation?: string;
   model?: string;
   durationMs?: number;
   questionId?: QuestionId;
@@ -603,6 +605,10 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
       key: "streaming",
       text: partialText,
       streaming: true,
+      ...(live?.run &&
+        live.generation && {
+          generation: routerGeneration(live.run.taskId, live.generation.attempt),
+        }),
       ...(partialThinking ? { thinking: partialThinking } : {}),
     });
   } else if (live && partialThinking) {

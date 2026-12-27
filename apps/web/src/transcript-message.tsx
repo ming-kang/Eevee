@@ -239,9 +239,11 @@ export const Message = memo(function Message({
                 streaming={item.streaming}
                 genui={chat && item.kind === "assistant" ? "full" : "none"}
                 message={reply}
-                routerEntryId={
-                  chat && item.kind === "assistant" && !item.streaming
-                    ? entryIdFromKey(item.key)
+                routerSource={
+                  chat && item.kind === "assistant"
+                    ? item.streaming
+                      ? item.generation
+                      : entryIdFromKey(item.key)
                     : undefined
                 }
               />

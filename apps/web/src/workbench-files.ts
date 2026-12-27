@@ -9,6 +9,7 @@ import { useCallback, useMemo } from "react";
 import { spotRoot } from "./address.ts";
 import { api } from "./api.ts";
 import { fileSpot, spotId } from "./document-tabs.ts";
+import { fileQuery } from "./eevee-links.ts";
 import { navigation } from "./navigation.ts";
 import {
   documentPlace,
@@ -45,13 +46,13 @@ export function useWorkbenchFiles({
   const { kind, navOverlays, openNav } = layout;
   const openFile = useCallback(
     (file: WorkspaceFile) => {
-      if (openDocument(file)) enter(documentPlace(fileSpot(workspaces, file)));
+      if (openDocument(file)) enter(documentPlace(fileSpot(file)));
     },
-    [openDocument, enter, workspaces],
+    [openDocument, enter],
   );
   const openFolder = useCallback(
     (target: Pick<WorkspaceFile, "workspace" | "path">) => {
-      const folder = fileSpot(workspaces, target);
+      const folder = fileSpot(target);
       if (kind === "mobile") enter({ ...documentPlace(), folder });
       else if (navOverlays) enter({ surface: "sidebar", folder });
       else {
@@ -59,7 +60,7 @@ export function useWorkbenchFiles({
         openNav();
       }
     },
-    [enter, kind, workspaces, navOverlays, openNav],
+    [enter, kind, navOverlays, openNav],
   );
   const folder = useMemo(() => {
     const root = folderSpot && spotRoot(workspaces, folderSpot);
@@ -88,15 +89,15 @@ export function useWorkbenchFiles({
     };
     const root = spotRoot(workspaces, file);
     if (file.key && root === undefined) return missing();
-    const named = file.key ?? file.workspace;
-    resolveFile({ path: file.path, workspace: named && (root ?? named) }).then((found) => {
+    const query = fileQuery({ ...file, workspace: root ?? file.workspace }, workspaces);
+    resolveFile(query).then((found) => {
       if (!current()) return;
       const target = "file" in found ? found.file : found.directory;
       if (workspaceRoot(workspaces, target.workspace) === undefined) return missing();
       if ("directory" in found) {
         update({
           ...withoutFile(kind),
-          folder: fileSpot(workspaces, found.directory),
+          folder: fileSpot(found.directory),
           ...(navOverlays && { surface: "sidebar" }),
         });
         if (kind === "wide") openNav();
@@ -106,7 +107,7 @@ export function useWorkbenchFiles({
       const { start, end, heading, diff } = file;
       openDocument(found.file);
       update({
-        file: { ...file, ...fileSpot(workspaces, found.file) },
+        file: { ...fileSpot(found.file), start, end, heading, diff },
         ...(pointed && { fileFocus: { path, workspace, start, end, heading, diff } }),
       });
     }, missing);

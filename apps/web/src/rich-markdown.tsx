@@ -77,7 +77,7 @@ function FileCard({
   return (
     <PlaceLink
       className="eevee-card eevee-card-file"
-      href={addressOf(refData, env.projectId, env.workspaces)}
+      href={addressOf(refData, env.projectId)}
       title={formatFileRefLocation(refData)}
       open={() => env.openFileRef(refData)}
     >

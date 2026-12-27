@@ -210,6 +210,11 @@ export function workspaceBaseName(root: string): string {
   return parts.at(-1) ?? trimmed;
 }
 
+/** The entry number after publication, or task.attempt for a link read while the reply streams. */
+export type RouterFileSource = number | string;
+
+export const routerGeneration = (taskId: number, attempt: number) => `${taskId}.${attempt}`;
+
 export type WorkspaceKey = `ws-${string}`;
 
 /** Names a workspace by its folder, not its place in a list that can change, and without telling the path. */
@@ -219,6 +224,9 @@ export function workspaceKey(root: string): WorkspaceKey {
     hash = BigInt.asUintN(64, (hash ^ BigInt(root.charCodeAt(index))) * 0x100000001b3n);
   return `ws-${hash.toString(36)}`;
 }
+
+export const publicWorkspaceHint = (hint: string | undefined) =>
+  hint && /[\\/]/.test(hint) ? workspaceKey(hint) : hint;
 
 export const workspaceRoot = (workspaces: readonly string[], key: string) =>
   workspaces.find((root) => workspaceKey(root) === key);

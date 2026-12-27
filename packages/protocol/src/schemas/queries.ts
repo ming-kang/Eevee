@@ -74,6 +74,8 @@ export const ResolveProjectFileQuerySchema = obj({
   path: str({ minLength: 1 }),
   workspace: opt(str({ minLength: 1 })),
   routerEntryId: opt(int({ minimum: 1 })),
+  routerGeneration: opt(str({ pattern: "^[1-9][0-9]*[.][1-9][0-9]*$" })),
+  diff: opt(bool()),
 });
 export type ResolveProjectFileQuery = Static<typeof ResolveProjectFileQuerySchema>;
 

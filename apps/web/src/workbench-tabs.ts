@@ -1,27 +1,16 @@
 import {
-  deepEqualJson,
   type ProjectSummary,
   type TicketId,
   type WorkspaceFile,
   workspaceRoot,
 } from "@eevee/protocol";
-import {
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { pinSpot, spotRoot } from "./address.ts";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useDirtyDocuments, useDocumentLeave } from "./document-leave.tsx";
 import {
   closeDocumentTab,
   closeOtherTabs,
   type DocumentTab,
   documentTabId,
-  fileSpot,
   followPlace,
   forgetTicketTab,
   lastClosedTab,
@@ -43,7 +32,6 @@ import {
   BOARD,
   documentPlace,
   type EnterPlace,
-  type FileSpot,
   type LeavePlace,
   type Place,
   withoutFile,
@@ -68,7 +56,7 @@ export function useWorkbenchTabs({
   enter: EnterPlace;
   leave: LeavePlace;
 }) {
-  const { center, selection, file, folder } = place;
+  const { center, selection, file } = place;
   const [tabs, setTabs] = useState(() =>
     restoreTabs(parseSavedTabs(readStorage(openTabsKey(projectId))), { center, selection }),
   );
@@ -100,20 +88,6 @@ export function useWorkbenchTabs({
   const { leave: leaveDocument, confirm: confirmLeave } = useDocumentLeave(projectId, openIds);
   const activeTab = documents.find((tab) => documentTabId(tab) === placeId);
 
-  const pin = useEffectEvent(() => {
-    const pinned = (spot: FileSpot | undefined) => {
-      if (!spot) return;
-      const root = spotRoot(roots, spot);
-      return root === undefined ? spot : { ...spot, ...pinSpot(roots, root) };
-    };
-    const next = { file: activeTab ? pinned(file) : file, folder: pinned(folder) };
-    if (!deepEqualJson(next, { file, folder })) navigation.update(next);
-  });
-  useLayoutEffect(() => {
-    void [roots, activeTab, file, folder];
-    pin();
-  }, [roots, activeTab, file, folder]);
-
   const openDocument = useCallback(
     ({ workspace, ...file }: WorkspaceFile) => {
       const workspaceId = workspaceRoot(workspaces, workspace);
@@ -124,8 +98,8 @@ export function useWorkbenchTabs({
     [workspaces],
   );
   const showDocument = useCallback(
-    (tab: DocumentTab) => enter(documentPlace(tabSpot(roots, tab))),
-    [enter, roots],
+    (tab: DocumentTab) => enter(documentPlace(tabSpot(tab))),
+    [enter],
   );
   const openChange = useCallback(
     ({ workspace, ...file }: WorkspaceFile, from?: string) => {
@@ -134,13 +108,13 @@ export function useWorkbenchTabs({
       setTabs((current) => stepToChange(current, { workspaceId, file }, dirty, from));
       const { path } = file;
       const change = {
-        ...documentPlace({ ...fileSpot(roots, { workspace, path }), diff: true }),
+        ...documentPlace({ key: workspace, path, diff: true }),
         fileFocus: { path, workspace, diff: true as const },
       };
       if (from === undefined) enter(change);
       else navigation.update(change);
     },
-    [workspaces, roots, dirty, enter],
+    [workspaces, dirty, enter],
   );
 
   const closeDocumentNow = useRef<(id: string) => void>(() => {});
@@ -149,7 +123,7 @@ export function useWorkbenchTabs({
     const inside = ({ center, file }: Place) => center === "document" && spotId(roots, file) === id;
     if (inside(navigation.current.place))
       leave(
-        next ? documentPlace(tabSpot(roots, next)) : { ...withoutFile(layout), surface: "center" },
+        next ? documentPlace(tabSpot(next)) : { ...withoutFile(layout), surface: "center" },
         inside,
       );
     setTabs((current) => closeDocumentTab(current, id).tabs);

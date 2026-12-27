@@ -5,7 +5,6 @@ import {
   type WorkspaceKey,
   workspaceKey,
 } from "@eevee/protocol";
-import { createContext } from "react";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
 import type { WorkspaceGitInfo } from "./file-tree.ts";
 
@@ -55,24 +54,3 @@ export function listChanges(
       });
   });
 }
-
-const slashes = (path: string) => path.replaceAll("\\", "/").replace(/\/+$/, "");
-
-export function findChange(
-  changes: readonly WorkspaceChange[],
-  workspaces: readonly string[],
-  path: string,
-  directory?: string,
-): WorkspaceChange | undefined {
-  const wanted = slashes(path).replace(/^\.\//, "");
-  const roots = new Map(workspaces.map((root) => [workspaceKey(root), slashes(root)]));
-  return changes.find(({ file }) => {
-    const root = roots.get(file.workspace);
-    if (wanted === `${root}/${file.path}`) return true;
-    return wanted === file.path && (directory === undefined || slashes(directory) === root);
-  });
-}
-
-type FindChange = (path: string, directory?: string) => WorkspaceChange | undefined;
-
-export const ChangesContext = createContext<FindChange>(() => undefined);

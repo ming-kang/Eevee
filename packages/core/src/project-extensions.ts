@@ -70,6 +70,7 @@ export function createCompactionUsageRecorder(
 type ProjectExtensionsOptions = {
   readonly registry: Registry;
   readonly routerHistory?: RouterHistoryAccess;
+  readonly onRouterRequest?: RouterTicketDeps["onRequest"];
   readonly config: () => ProjectConfig;
   readonly work: Pick<
     RouterTicketDeps,
@@ -127,6 +128,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       {
         config,
         ...options.work,
+        onRequest: options.onRouterRequest,
       },
       options.routerHistory,
       options.workerCleanupTask ? [options.workerCleanupTask] : [],

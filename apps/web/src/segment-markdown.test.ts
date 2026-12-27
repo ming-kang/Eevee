@@ -188,12 +188,12 @@ test("relative paths in a reply become file cards, images and links", () => {
   const hrefs: string[] = [];
   const [card, images, prose] = segmentMarkdown(
     "[guide](docs/guide.md#L3)\n\n![chart](out/chart.png)\n\nsee [main](src/main.ts:12)",
-    { genui: false, onImage: (href) => hrefs.push(href), routerEntryId: 27 },
+    { genui: false, onImage: (href) => hrefs.push(href), routerSource: 27 },
   );
   assert.ok(card?.kind === "cards" && images?.kind === "images" && prose?.kind === "markdown");
   const [item] = card.items;
   assert.ok(item?.kind === "eevee");
-  assert.deepEqual(item.ref, { kind: "file", path: "docs/guide.md", start: 3, routerEntryId: 27 });
+  assert.deepEqual(item.ref, { kind: "file", path: "docs/guide.md", start: 3, routerSource: 27 });
   assert.deepEqual(hrefs, ["out/chart.png"]);
   assert.match(renderMarkdown(prose.raw), /title="src\/main\.ts:12" data-place-link/);
 });

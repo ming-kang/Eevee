@@ -26,14 +26,14 @@ function engine() {
   return { asked, answer, resolveFile };
 }
 
-test("a reply being written shows files at once; a finished one asks which files it was written for", async () => {
+test("unscoped images show at once; a finished reply asks which files it was written for", async () => {
   const { asked, answer, resolveFile } = engine();
   const live = createImageSources({ projectId, workspaces }, resolveFile);
   live.want(A);
   assert.equal(live.read(A)?.ref.workspace, "/work/app");
   assert.equal(asked.length, 0);
 
-  const past = createImageSources({ projectId, workspaces, routerEntryId: 7 }, resolveFile);
+  const past = createImageSources({ projectId, workspaces, routerSource: 7 }, resolveFile);
   let changes = 0;
   past.subscribe(() => {
     changes += 1;
@@ -47,9 +47,23 @@ test("a reply being written shows files at once; a finished one asks which files
   assert.deepEqual([changes, asked.length], [1, 1]);
 });
 
+test("a streaming image asks about the generation, not today's first workspace", async () => {
+  const { asked, answer, resolveFile } = engine();
+  const live = createImageSources(
+    { projectId, workspaces: workspaces.toReversed(), routerSource: "12.3" },
+    resolveFile,
+  );
+  const link = `${A}?workspace=0`;
+  live.want(link);
+  assert.equal(live.read(link), null);
+  assert.deepEqual(asked, [{ path: "a.png", workspace: "0", routerGeneration: "12.3" }]);
+  await answer(0, { workspace: app, path: "a.png" });
+  assert.equal(live.read(link)?.ref.workspace, "/work/app");
+});
+
 test("late answers stay with their own link", async () => {
   const { answer, resolveFile } = engine();
-  const sources = createImageSources({ projectId, workspaces, routerEntryId: 7 }, resolveFile);
+  const sources = createImageSources({ projectId, workspaces, routerSource: 7 }, resolveFile);
   sources.want(A);
   sources.want(B);
   await answer(1, { workspace: app, path: "b.png" });
@@ -60,7 +74,7 @@ test("late answers stay with their own link", async () => {
 
 test("a missing file is never replaced by a guess, and is looked for again when shown again", async () => {
   const { asked, answer, resolveFile } = engine();
-  const sources = createImageSources({ projectId, workspaces, routerEntryId: 7 }, resolveFile);
+  const sources = createImageSources({ projectId, workspaces, routerSource: 7 }, resolveFile);
   sources.want(A);
   await answer(0);
   assert.equal(sources.read(A), undefined);
@@ -76,7 +90,7 @@ test("a block that settles keeps only the images that can be seen, until its own
   const image = live.read(A);
   assert.ok(image && live.read(B));
   const next = (place: object, before = live) =>
-    createImageSources({ projectId, workspaces, routerEntryId: 7, ...place }, resolveFile, before);
+    createImageSources({ projectId, workspaces, routerSource: 7, ...place }, resolveFile, before);
   assert.equal(next({}).read(A), null);
 
   const hide = live.show(A, image);
@@ -93,7 +107,7 @@ test("a block that settles keeps only the images that can be seen, until its own
   assert.equal(next({ workspaces: ["/work/docs", "/work/app"] }).read(A), null);
   const past = next({});
   past.show(A, image);
-  assert.equal(next({ routerEntryId: 8 }, past).read(A), null);
+  assert.equal(next({ routerSource: 8 }, past).read(A), null);
 });
 
 test("the same place in a reordered list is another file, so it has another address", async () => {
@@ -104,7 +118,7 @@ test("the same place in a reordered list is another file, so it has another addr
   assert.equal(url(["/work/app", "/work/docs"]), url(["/work/app"]));
   assert.doesNotMatch(url(["/work/app"]) ?? "", /app|\/work|%2Fwork/i);
 
-  const past = createImageSources({ projectId, workspaces, routerEntryId: 7 }, resolveFile);
+  const past = createImageSources({ projectId, workspaces, routerSource: 7 }, resolveFile);
   past.want(A);
   await answer(0, { workspace: app, path: "a.png" });
   assert.equal(past.read(A)?.url, url(workspaces));

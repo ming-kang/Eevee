@@ -188,6 +188,7 @@ export function rolePromptParts(options: {
   readonly config: () => ProjectConfig;
   readonly preamble: string;
   readonly roleSections: readonly PromptSection[];
+  readonly onWorkspaces?: (workspaces: readonly string[]) => void;
   readonly getIndex?: RouterHistoryAccess;
 }): { readonly sections: PromptSection[]; readonly wraps: Wrap[] } {
   const { config } = options;
@@ -196,6 +197,7 @@ export function rolePromptParts(options: {
       dateSection(),
       section("project", () => {
         const { title, workspaces } = config();
+        options.onWorkspaces?.(workspaces);
         return [`Project: ${title}`, "Workspaces:", ...workspaces.map((dir) => `- ${dir}`)].join(
           "\n",
         );

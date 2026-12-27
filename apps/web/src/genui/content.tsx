@@ -8,6 +8,7 @@ import { parseEeveeRef } from "../eevee-links.ts";
 import { useI18n } from "../i18n.tsx";
 import { useRichMarkdown } from "../rich-markdown.tsx";
 import { Flow, InlineFlow, useInline } from "./flow.tsx";
+import { useBlockFileSource } from "./image.tsx";
 import type { GenuiProps } from "./props.ts";
 import { useFormat } from "./use-format.ts";
 
@@ -40,14 +41,10 @@ export const Badge = ({ tone = "neutral", children }: GenuiProps<"Badge">) => (
 
 export function Link({ href, children }: GenuiProps<"Link">) {
   const env = useRichMarkdown();
-  const ref = parseEeveeRef(href);
+  const ref = parseEeveeRef(href, useBlockFileSource());
   if (ref)
     return (
-      <a
-        className="genui-link"
-        data-place-link={href}
-        href={env && addressOf(ref, env.projectId, env.workspaces)}
-      >
+      <a className="genui-link" data-place-link={href} href={env && addressOf(ref, env.projectId)}>
         {children}
       </a>
     );
@@ -172,7 +169,7 @@ export function Ticket({ href }: GenuiProps<"Ticket">) {
     <a
       className="genui-ticket"
       data-place-link={href}
-      href={addressOf(ref, env.projectId, env.workspaces)}
+      href={addressOf(ref, env.projectId)}
       title={ticket?.title}
     >
       {state ? <TicketStateIcon state={state} /> : <Info aria-hidden="true" />}

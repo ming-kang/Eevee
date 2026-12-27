@@ -1,5 +1,5 @@
-import { type ProjectId, TicketId, type WorkspaceFile, workspaceRoot } from "@eevee/protocol";
-import { pinSpot, spotRoot } from "./address.ts";
+import { type ProjectId, TicketId, type WorkspaceFile, workspaceKey } from "@eevee/protocol";
+import { spotRoot } from "./address.ts";
 import type { BoardSelection } from "./board.ts";
 import { type CenterView, type FileSpot, type Place, START } from "./place.ts";
 import { asRecord } from "./transcript-tools.ts";
@@ -49,16 +49,12 @@ export function spotId(workspaces: readonly string[], file: FileSpot | undefined
   return workspaceId === undefined ? undefined : documentId(workspaceId, file.path);
 }
 
-export function tabSpot(workspaces: readonly string[], tab: DocumentTab): FileSpot {
-  return { path: tab.file.path, ...pinSpot(workspaces, tab.workspaceId) };
+export function tabSpot(tab: DocumentTab): FileSpot {
+  return { path: tab.file.path, key: workspaceKey(tab.workspaceId) };
 }
 
-export function fileSpot(
-  workspaces: readonly string[],
-  { workspace, path }: Pick<WorkspaceFile, "workspace" | "path">,
-): FileSpot {
-  const root = workspaceRoot(workspaces, workspace);
-  return { path, ...(root === undefined ? { key: workspace } : pinSpot(workspaces, root)) };
+export function fileSpot({ workspace, path }: Pick<WorkspaceFile, "workspace" | "path">): FileSpot {
+  return { path, key: workspace };
 }
 
 export const restoreTabs = ({ documents, ticket, file }: SavedTabs, place: TabPlace): OpenTabs =>
@@ -194,7 +190,7 @@ export function pruneDocumentTabs(
 export function rememberedPlace(saved: SavedTabs, workspaces: readonly string[]): Place {
   const tab = saved.documents.find((item) => documentTabId(item) === saved.file);
   if (saved.shown !== "document" || !tab || !workspaces.includes(tab.workspaceId)) return START;
-  return { ...START, center: "document", file: tabSpot(workspaces, tab) };
+  return { ...START, center: "document", file: tabSpot(tab) };
 }
 
 function parseDocumentTab(value: unknown): DocumentTab | undefined {

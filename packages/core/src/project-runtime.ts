@@ -25,6 +25,7 @@ import type {
   BackgroundTaskId,
   ProjectId,
   ProjectState,
+  RouterFileSource,
   SendRouterMessageResponse,
   TicketId,
   TicketTextEditRequest,
@@ -49,7 +50,7 @@ import {
 } from "./project-session.ts";
 import { ProjectStateTracker } from "./project-state.ts";
 import { reconcileRoles } from "./role-config.ts";
-import { RouterFiles } from "./router-files.ts";
+import { type RouterFileRef, RouterFiles } from "./router-files.ts";
 import { RunScheduler } from "./run-scheduler.ts";
 import { durablePass, type SerialPass } from "./serial-pass.ts";
 import {
@@ -71,7 +72,7 @@ import {
 import { DailyUsageTracker, projectUsage, ticketUsage } from "./usage.ts";
 import { createWorkerCleanupTask, type WorkerCleanupTask } from "./worker-cleanup.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
-import type { WorkspaceFileRef, WorkspacePath } from "./workspace-paths.ts";
+import type { WorkspacePath } from "./workspace-paths.ts";
 
 export class ProjectRuntime {
   readonly projectId: ProjectId;
@@ -193,6 +194,7 @@ export class ProjectRuntime {
         }),
         ...(this.#deps.imageProcessor ? { imageProcessor: this.#deps.imageProcessor } : {}),
         routerHistory: this.historyIndex,
+        onRouterRequest: async (workspaces, context) => this.#files?.begin(workspaces, context),
         workerCleanupTask: this.workerCleanupTask,
       });
       this.#unbindMcp = this.#deps.mcp?.bindRegistry(this.#registry);
@@ -247,7 +249,7 @@ export class ProjectRuntime {
       );
 
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
-      const files = new RouterFiles(harness, () => this.#config().workspaces, this.#deps.onError);
+      const files = await RouterFiles.open(harness, () => this.#config().workspaces, this.#deps);
       this.#files = files;
       this.#events = await ProjectStateTracker.open(harness, this.projectId, {
         onAssistantEntry: (entry) => files.capture(entry),
@@ -347,10 +349,10 @@ export class ProjectRuntime {
   }
 
   async routerFileTarget(
-    entryId: number,
-    ref: WorkspaceFileRef,
+    source: RouterFileSource,
+    ref: RouterFileRef,
   ): Promise<WorkspacePath | undefined> {
-    return this.#files?.target(entryId, ref, BACKGROUND_CONTEXT);
+    return this.#files?.target(source, ref, BACKGROUND_CONTEXT);
   }
 
   async sendRouterMessage(

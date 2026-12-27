@@ -34,12 +34,7 @@ import {
 import { BoardList } from "./board-list.tsx";
 import { CenterTabs } from "./center-tabs.tsx";
 import { Documents } from "./documents.tsx";
-import {
-  type EeveeFileRef,
-  eeveeFileToQuoteAnchor,
-  type RouterFocus,
-  routerFocusKey,
-} from "./eevee-links.ts";
+import { type RouterFocus, routerFocusKey } from "./eevee-links.ts";
 import { FILE_SEARCH_ID, FileExplorer } from "./file-explorer.tsx";
 import { useGenuiEnabled } from "./genui/enabled.ts";
 import { fillRouterDraft } from "./genui/fill-draft.ts";
@@ -86,7 +81,7 @@ import { WorkbenchSidebar } from "./workbench-sidebar.tsx";
 import { useOpenSource } from "./workbench-sources.ts";
 import { useWorkbenchTabs } from "./workbench-tabs.ts";
 import { useWorkbenchTickets } from "./workbench-tickets.ts";
-import { ChangesContext, findChange, listChanges } from "./workspace-changes.ts";
+import { listChanges } from "./workspace-changes.ts";
 import { useWorkspaceGit, useWorkspacePulse } from "./workspace-git.ts";
 
 const HistoryTree = lazyPart(() => import("./history-tree.tsx"));
@@ -423,10 +418,6 @@ export function Workbench({
     () => listChanges(git.byWorkspace, project.workspaces),
     [git.byWorkspace, project.workspaces],
   );
-  const findProjectChange = useCallback(
-    (path: string, directory?: string) => findChange(changes, project.workspaces, path, directory),
-    [changes, project.workspaces],
-  );
   const openMessageRef = useCallback(
     (ref: MessageFocus | EeveeMessageRef) => openRouterFocus(ref),
     [openRouterFocus],
@@ -436,11 +427,9 @@ export function Workbench({
     tickets,
     ensureTicket,
     resolveFile,
-    findProjectChange,
     openMessageRef,
     openTicket: applyBoardSelection,
     openFolder,
-    openChange,
     openDocument,
     enter,
   });
@@ -565,12 +554,6 @@ export function Workbench({
   }, [navClosed, toggleNav, otherProjects, layout.mobile, t]);
 
   const ticketIndex = useMemo(() => new Map(tickets.map((item) => [item.id, item])), [tickets]);
-  const openFileRef = useCallback(
-    (ref: EeveeFileRef) => {
-      openQuoteAnchor(eeveeFileToQuoteAnchor(ref, project.workspaces));
-    },
-    [openQuoteAnchor, project.workspaces],
-  );
   const richMarkdown = useMemo(
     () => ({
       projectId: project.id,
@@ -580,7 +563,7 @@ export function Workbench({
       waitingTickets,
       openBoardRef,
       openMessageRef,
-      openFileRef,
+      openFileRef: openQuoteAnchor,
       resolveFile,
       genui,
       watchTicket,
@@ -595,7 +578,7 @@ export function Workbench({
       waitingTickets,
       openBoardRef,
       openMessageRef,
-      openFileRef,
+      openQuoteAnchor,
       resolveFile,
       genui,
       watchTicket,
@@ -651,254 +634,252 @@ export function Workbench({
   return (
     <ProjectStateProvider value={state}>
       <ReadingProvider value={reading}>
-        <ChangesContext value={findProjectChange}>
-          <RichMarkdownProvider value={richMarkdown}>
-            <RouterConversationProvider projectId={project.id} enabled={!removed}>
-              <SelectionProvider enabled={routerSeen}>
-                <main
-                  ref={shell}
-                  className="workbench"
-                  data-surface={surface}
-                  data-nav-closed={navClosed}
-                  data-chat-closed={chatClosed}
-                  data-resizing={layout.resizing}
-                  style={style}
-                >
-                  {!(layout.mobile && routerSeen) && <h1 className="sr-only">{project.title}</h1>}
-                  <WorkbenchSidebar
-                    header={
-                      layout.mobile ? (
-                        <>
-                          <h2>{t("Projects")}</h2>
-                          <button
-                            type="button"
-                            className="icon"
-                            aria-label={t("New project")}
-                            title={t("New project")}
-                            onClick={create}
-                          >
-                            <Plus />
-                          </button>
-                        </>
-                      ) : (
-                        <ProjectSwitcher
-                          project={project}
-                          projects={projects}
-                          activity={activity}
-                          others={otherProjects}
-                          select={select}
-                          create={create}
-                          edit={() => edit()}
-                        />
-                      )
-                    }
-                    hidden={navClosed || drawer === "right"}
-                    collapse={layout.mobile ? undefined : dismissNav}
-                    error={
-                      action.error ||
-                      (removed
-                        ? t("Project was removed.")
-                        : !routerSeen || layout.mobile
-                          ? error
-                          : undefined)
-                    }
-                    attention={attention}
-                    openSettings={() => settings(attention?.section, attention?.provider)}
-                    openPalette={() => setOverlay("palette")}
-                  >
-                    {layout.mobile ? (
-                      <ProjectList
+        <RichMarkdownProvider value={richMarkdown}>
+          <RouterConversationProvider projectId={project.id} enabled={!removed}>
+            <SelectionProvider enabled={routerSeen}>
+              <main
+                ref={shell}
+                className="workbench"
+                data-surface={surface}
+                data-nav-closed={navClosed}
+                data-chat-closed={chatClosed}
+                data-resizing={layout.resizing}
+                style={style}
+              >
+                {!(layout.mobile && routerSeen) && <h1 className="sr-only">{project.title}</h1>}
+                <WorkbenchSidebar
+                  header={
+                    layout.mobile ? (
+                      <>
+                        <h2>{t("Projects")}</h2>
+                        <button
+                          type="button"
+                          className="icon"
+                          aria-label={t("New project")}
+                          title={t("New project")}
+                          onClick={create}
+                        >
+                          <Plus />
+                        </button>
+                      </>
+                    ) : (
+                      <ProjectSwitcher
+                        project={project}
                         projects={projects}
-                        activeId={project.id}
                         activity={activity}
-                        select={(id) => (id === project.id ? openChat() : select(id))}
+                        others={otherProjects}
+                        select={select}
+                        create={create}
                         edit={() => edit()}
                       />
-                    ) : (
-                      explorer
-                    )}
-                  </WorkbenchSidebar>
-                  {tabStrip}
-                  <section
-                    ref={boardBox}
-                    className="board board-split pane"
-                    data-has-selection={activeSelection !== undefined || undefined}
-                    hidden={shown !== "board"}
-                    inert={covered}
-                    aria-label={t("Board")}
-                  >
-                    <PanelBoundary resetKeys={[project.id]} hidden={shown !== "board"}>
-                      {state && (
-                        <div className="board-split-grid">
-                          <div className="board-split-list">
-                            <BoardList
-                              projectId={project.id}
-                              tickets={tickets}
-                              total={state.counts.totalTickets}
-                              questions={questions}
-                              ticketsHistory={ticketsHistory}
-                              activeTicketId={activeSelection?.id}
-                              openQuestion={openQuestion}
-                              askAbout={(ticket) => quote(ticket.title, ticketAnchor(ticket))}
-                              visitDraft={visitDraft}
-                              open={openBoardItem}
-                            />
-                          </div>
-                          <div className="board-split-detail">
-                            {activeSelection && detail ? (
-                              <PanelBoundary resetKeys={[project.id, detail.id]} hidden={covered}>
-                                <Suspense fallback={null}>
-                                  <BoardDetail
-                                    key={detail.id}
-                                    projectId={project.id}
-                                    ticket={detail}
-                                    selection={activeSelection}
-                                    opened={selection !== undefined}
-                                    navigate={openBoardItem}
-                                    leaveWorker={() => leaveWorker(detail.id)}
-                                    questions={questions}
-                                    openQuestion={openQuestion}
-                                    openSource={openQuoteAnchor}
-                                    continueWork={ask}
-                                    openSettings={settings}
-                                    inactive={covered}
-                                    close={closeBoardSelection}
-                                    forget={() => forgetTicket(detail.id)}
-                                    quote={quote}
-                                  />
-                                </Suspense>
-                              </PanelBoundary>
-                            ) : (
-                              <div className="board-detail-empty">
-                                <p>{t("Select a ticket from the list.")}</p>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </PanelBoundary>
-                  </section>
-                  <Documents
-                    project={project}
-                    tabs={documents}
-                    active={activeId}
-                    dirty={dirty}
-                    git={git}
-                    pulse={pulse}
-                    changes={changes}
-                    openChange={openChange}
-                    hidden={shown !== "document"}
-                    inert={covered}
-                    leave={leaveDocument}
-                    close={closeDocument}
-                    back={back}
-                    quote={quote}
-                    ask={ask}
-                    fileFocus={fileFocus}
-                  >
-                    {layout.mobile && !activeTab && explorer}
-                  </Documents>
-                  <aside
-                    className="chat pane"
-                    id="workbench-chat"
-                    aria-label={t("Router")}
-                    inert={!routerSeen}
-                    aria-hidden={!routerSeen || undefined}
-                  >
-                    <PanelBoundary resetKeys={[project.id]} hidden={chatClosed}>
-                      <Router
-                        project={project}
-                        enabled={!removed}
-                        projectIcon={projectIcon}
-                        tickets={tickets}
-                        running={state?.router.activity === "running"}
-                        failed={state?.router.activity === "failed"}
-                        questions={questions}
-                        focus={routerFocus}
-                        ensureQuestion={ensureQuestion}
-                        unavailableQuestions={unavailableQuestions}
-                        openQuestion={openQuestion}
-                        quote={quote}
-                        markMessage={markMessage}
-                        openQuoteAnchor={openQuoteAnchor}
-                        hidden={chatClosed}
-                        header={routerActions}
-                        mobile={layout.mobile}
-                        findRef={findInRouter}
-                        openModels={settings}
-                        connectionError={error}
-                        readiness={attention?.router}
-                        missedSince={missedSince}
-                      />
-                    </PanelBoundary>
-                  </aside>
-                  {drawer && (
-                    <button
-                      type="button"
-                      className="drawer-backdrop"
-                      aria-label={t(drawer === "left" ? "Collapse sidebar" : "Dismiss chat")}
-                      tabIndex={-1}
-                      onClick={drawer === "left" ? dismissNav : dismissChat}
-                    />
-                  )}
-                  {!drawer && (
-                    <Dividers layout={layout} dismissNav={dismissNav} dismissChat={dismissChat} />
-                  )}
-                </main>
-              </SelectionProvider>
-              {layout.mobile && (
-                <MobileNav
-                  view={mobileView(place)}
-                  open={openMobileView}
-                  pendingQuestions={state?.counts.pendingQuestions ?? 0}
-                  unread={unreadReply}
-                  routerRunning={state?.router.activity === "running"}
-                  runningTickets={activeWork?.count ?? 0}
-                  otherProjects={otherProjects}
-                />
-              )}
-              {confirmLeave}
-              {tree && !removed && (
-                <Suspense fallback={null}>
-                  <HistoryTree
-                    projectId={project.id}
-                    editEntryId={tree.editEntryId}
-                    search={tree.search}
-                    close={closeTree}
-                    openMessage={openMessageRef}
-                    openTicket={(id: TicketId) => applyBoardSelection({ id })}
-                  />
-                </Suspense>
-              )}
-              {overlay === "palette" && (
-                <CommandPalette
-                  items={buildCommands()}
-                  tickets={{ projectId: project.id, command: commandForTicket }}
-                  searchHistory={removed ? undefined : (search) => setTree({ search })}
-                  close={() => setOverlay(undefined)}
-                />
-              )}
-              {overlay === "quick-open" && (
-                <QuickOpen
-                  projectId={project.id}
-                  workspaces={project.workspaces}
-                  openFiles={openFiles}
-                  openFile={openFile}
-                  openAt={(file, line) =>
-                    openQuoteAnchor({
-                      kind: "file",
-                      path: file.path,
-                      workspace: workspaceRoot(project.workspaces, file.workspace),
-                      start: line,
-                    })
+                    )
                   }
-                  resolveFile={resolveFile}
-                  close={() => setOverlay(undefined)}
+                  hidden={navClosed || drawer === "right"}
+                  collapse={layout.mobile ? undefined : dismissNav}
+                  error={
+                    action.error ||
+                    (removed
+                      ? t("Project was removed.")
+                      : !routerSeen || layout.mobile
+                        ? error
+                        : undefined)
+                  }
+                  attention={attention}
+                  openSettings={() => settings(attention?.section, attention?.provider)}
+                  openPalette={() => setOverlay("palette")}
+                >
+                  {layout.mobile ? (
+                    <ProjectList
+                      projects={projects}
+                      activeId={project.id}
+                      activity={activity}
+                      select={(id) => (id === project.id ? openChat() : select(id))}
+                      edit={() => edit()}
+                    />
+                  ) : (
+                    explorer
+                  )}
+                </WorkbenchSidebar>
+                {tabStrip}
+                <section
+                  ref={boardBox}
+                  className="board board-split pane"
+                  data-has-selection={activeSelection !== undefined || undefined}
+                  hidden={shown !== "board"}
+                  inert={covered}
+                  aria-label={t("Board")}
+                >
+                  <PanelBoundary resetKeys={[project.id]} hidden={shown !== "board"}>
+                    {state && (
+                      <div className="board-split-grid">
+                        <div className="board-split-list">
+                          <BoardList
+                            projectId={project.id}
+                            tickets={tickets}
+                            total={state.counts.totalTickets}
+                            questions={questions}
+                            ticketsHistory={ticketsHistory}
+                            activeTicketId={activeSelection?.id}
+                            openQuestion={openQuestion}
+                            askAbout={(ticket) => quote(ticket.title, ticketAnchor(ticket))}
+                            visitDraft={visitDraft}
+                            open={openBoardItem}
+                          />
+                        </div>
+                        <div className="board-split-detail">
+                          {activeSelection && detail ? (
+                            <PanelBoundary resetKeys={[project.id, detail.id]} hidden={covered}>
+                              <Suspense fallback={null}>
+                                <BoardDetail
+                                  key={detail.id}
+                                  projectId={project.id}
+                                  ticket={detail}
+                                  selection={activeSelection}
+                                  opened={selection !== undefined}
+                                  navigate={openBoardItem}
+                                  leaveWorker={() => leaveWorker(detail.id)}
+                                  questions={questions}
+                                  openQuestion={openQuestion}
+                                  openSource={openQuoteAnchor}
+                                  continueWork={ask}
+                                  openSettings={settings}
+                                  inactive={covered}
+                                  close={closeBoardSelection}
+                                  forget={() => forgetTicket(detail.id)}
+                                  quote={quote}
+                                />
+                              </Suspense>
+                            </PanelBoundary>
+                          ) : (
+                            <div className="board-detail-empty">
+                              <p>{t("Select a ticket from the list.")}</p>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </PanelBoundary>
+                </section>
+                <Documents
+                  project={project}
+                  tabs={documents}
+                  active={activeId}
+                  dirty={dirty}
+                  git={git}
+                  pulse={pulse}
+                  changes={changes}
+                  openChange={openChange}
+                  hidden={shown !== "document"}
+                  inert={covered}
+                  leave={leaveDocument}
+                  close={closeDocument}
+                  back={back}
+                  quote={quote}
+                  ask={ask}
+                  fileFocus={fileFocus}
+                >
+                  {layout.mobile && !activeTab && explorer}
+                </Documents>
+                <aside
+                  className="chat pane"
+                  id="workbench-chat"
+                  aria-label={t("Router")}
+                  inert={!routerSeen}
+                  aria-hidden={!routerSeen || undefined}
+                >
+                  <PanelBoundary resetKeys={[project.id]} hidden={chatClosed}>
+                    <Router
+                      project={project}
+                      enabled={!removed}
+                      projectIcon={projectIcon}
+                      tickets={tickets}
+                      running={state?.router.activity === "running"}
+                      failed={state?.router.activity === "failed"}
+                      questions={questions}
+                      focus={routerFocus}
+                      ensureQuestion={ensureQuestion}
+                      unavailableQuestions={unavailableQuestions}
+                      openQuestion={openQuestion}
+                      quote={quote}
+                      markMessage={markMessage}
+                      openQuoteAnchor={openQuoteAnchor}
+                      hidden={chatClosed}
+                      header={routerActions}
+                      mobile={layout.mobile}
+                      findRef={findInRouter}
+                      openModels={settings}
+                      connectionError={error}
+                      readiness={attention?.router}
+                      missedSince={missedSince}
+                    />
+                  </PanelBoundary>
+                </aside>
+                {drawer && (
+                  <button
+                    type="button"
+                    className="drawer-backdrop"
+                    aria-label={t(drawer === "left" ? "Collapse sidebar" : "Dismiss chat")}
+                    tabIndex={-1}
+                    onClick={drawer === "left" ? dismissNav : dismissChat}
+                  />
+                )}
+                {!drawer && (
+                  <Dividers layout={layout} dismissNav={dismissNav} dismissChat={dismissChat} />
+                )}
+              </main>
+            </SelectionProvider>
+            {layout.mobile && (
+              <MobileNav
+                view={mobileView(place)}
+                open={openMobileView}
+                pendingQuestions={state?.counts.pendingQuestions ?? 0}
+                unread={unreadReply}
+                routerRunning={state?.router.activity === "running"}
+                runningTickets={activeWork?.count ?? 0}
+                otherProjects={otherProjects}
+              />
+            )}
+            {confirmLeave}
+            {tree && !removed && (
+              <Suspense fallback={null}>
+                <HistoryTree
+                  projectId={project.id}
+                  editEntryId={tree.editEntryId}
+                  search={tree.search}
+                  close={closeTree}
+                  openMessage={openMessageRef}
+                  openTicket={(id: TicketId) => applyBoardSelection({ id })}
                 />
-              )}
-            </RouterConversationProvider>
-          </RichMarkdownProvider>
-        </ChangesContext>
+              </Suspense>
+            )}
+            {overlay === "palette" && (
+              <CommandPalette
+                items={buildCommands()}
+                tickets={{ projectId: project.id, command: commandForTicket }}
+                searchHistory={removed ? undefined : (search) => setTree({ search })}
+                close={() => setOverlay(undefined)}
+              />
+            )}
+            {overlay === "quick-open" && (
+              <QuickOpen
+                projectId={project.id}
+                workspaces={project.workspaces}
+                openFiles={openFiles}
+                openFile={openFile}
+                openAt={(file, line) =>
+                  openQuoteAnchor({
+                    kind: "file",
+                    path: file.path,
+                    workspace: workspaceRoot(project.workspaces, file.workspace),
+                    start: line,
+                  })
+                }
+                resolveFile={resolveFile}
+                close={() => setOverlay(undefined)}
+              />
+            )}
+          </RouterConversationProvider>
+        </RichMarkdownProvider>
       </ReadingProvider>
     </ProjectStateProvider>
   );

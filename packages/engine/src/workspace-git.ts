@@ -385,6 +385,13 @@ async function findGitStatusEntry(
   return entry;
 }
 
+export async function isDeletedWorkspaceFile(root: string, path: string): Promise<boolean> {
+  const { realPath, posixRelPath } = await resolveWorkspaceGitTarget(root, path);
+  if (realPath) return false;
+  const { isGitRepo, prefix } = await detectGitRepo(root);
+  return isGitRepo && (await findGitStatusEntry(root, prefix, posixRelPath))?.status === "D";
+}
+
 async function getSingleWorkspaceGitStatus(
   root: string,
   signal?: AbortSignal,

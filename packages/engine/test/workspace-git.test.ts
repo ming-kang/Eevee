@@ -4,6 +4,7 @@ import { mkdir, readFile, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { API_PREFIX, workspaceKey } from "@eevee/protocol";
 import { isApiError } from "@eevee/protocol/client";
 import {
@@ -13,7 +14,7 @@ import {
   parseGitStatusPorcelain,
   synthesizeUntrackedDiff,
 } from "../src/workspace-git.ts";
-import { withTempDir, withTestEngine } from "./helpers.ts";
+import { waitFor, withTempDir, withTestEngine } from "./helpers.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -28,6 +29,56 @@ async function git(cwd: string, ...args: string[]): Promise<void> {
   delete env.GIT_TRACE2_EVENT;
   await execFileAsync("git", args, { cwd, env });
 }
+
+test("a deleted file's diff resolves only in the workspace bound to the reply", async () => {
+  await withTestEngine(
+    async ({ client, dir }) => {
+      const app = join(dir, "app");
+      const docs = join(dir, "docs");
+      const path = "notes.md";
+      for (const root of [app, docs]) {
+        await mkdir(root);
+        await git(root, "init");
+        await writeFile(join(root, path), root);
+        await writeFile(join(root, "gone.md"), root);
+        await git(root, "add", path, "gone.md");
+        await git(root, "commit", "-m", "add notes");
+        if (root === app) await unlink(join(root, "gone.md"));
+      }
+      const { id } = (await client.createProject({ workspaces: [app, docs] })).project;
+      await client.sendRouterMessage(id, { text: "Show the change" });
+      await waitFor(
+        async () => (await client.getProjectState(id)).router.activity === "idle",
+        "reply",
+      );
+      const { entries } = await client.listAgentEntries(id, { kind: "router" });
+      const reply = entries.findLast((entry) =>
+        entry.model?.some((message) => message.role === "assistant"),
+      );
+      assert.ok(reply);
+      const ref = { path, routerEntryId: reply.id };
+      await client.resolveProjectFile(id, ref);
+      await unlink(join(app, path));
+      await client.updateProject(id, { workspaces: [docs, app] });
+      const diff = { ...ref, diff: true };
+      const found = await client.resolveProjectFile(id, diff);
+      assert.ok("file" in found);
+      assert.equal(found.file.workspace, workspaceKey(app));
+      await assert.rejects(client.resolveProjectFile(id, ref), { status: 404 });
+      const deleted = { ...diff, path: "gone.md" };
+      const previous = await client.resolveProjectFile(id, deleted);
+      assert.ok("file" in previous);
+      assert.equal(previous.file.workspace, workspaceKey(app));
+      await client.updateProject(id, { workspaces: [docs] });
+      await assert.rejects(client.resolveProjectFile(id, diff), { status: 404 });
+      await assert.rejects(client.resolveProjectFile(id, deleted), { status: 404 });
+    },
+    {
+      responseFactory: () =>
+        fauxAssistantMessage("[notes](eevee:file/notes.md?diff) [gone](eevee:file/gone.md?diff)"),
+    },
+  );
+});
 
 test("parseGitStatusPorcelain maps status codes, handles renames, and strips repo prefix", () => {
   const raw = [

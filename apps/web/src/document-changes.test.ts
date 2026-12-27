@@ -4,7 +4,7 @@ import { type WorkspaceGitEntry, workspaceKey } from "@eevee/protocol";
 import { parseQuickOpen } from "./command-palette.ts";
 import { expandedPatchLines, findInLines, patchLines, sourceLines } from "./document-find-core.ts";
 import { previewMode } from "./document-preview.ts";
-import { findChange, listChanges } from "./workspace-changes.ts";
+import { listChanges } from "./workspace-changes.ts";
 
 const PATCH = "@@ -1,3 +1,3 @@\n one\n-two old\n+two new\n three\n";
 
@@ -58,12 +58,6 @@ test("changes walk in the same order as the file tree", () => {
     changes.map(({ file }) => file.label),
     ["app/docs/b.md", "app/src/lib/a.ts", "app/src/z.ts", "app/README.md", "site/index.html"],
   );
-  assert.equal(findChange(changes, roots, "src/z.ts", "C:\\work\\app")?.file.path, "src/z.ts");
-  assert.equal(
-    findChange(changes, roots, "C:\\work\\site\\index.html")?.file.workspace,
-    workspaceKey("C:\\work\\site"),
-  );
-  assert.equal(findChange(changes, roots, "src/z.ts", "C:\\work\\site"), undefined);
 });
 
 test("a file changed by a run opens as a diff only while Git still has one", () => {

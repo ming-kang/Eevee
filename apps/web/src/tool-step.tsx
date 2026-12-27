@@ -79,7 +79,7 @@ function StepLink({ target, env }: { target: EeveeRef; env: RichMarkdownEnv }) {
   return (
     <PlaceLink
       className="tool-open"
-      href={addressOf(target, env.projectId, env.workspaces)}
+      href={addressOf(target, env.projectId)}
       aria-label={label}
       title={label}
       open={() => openEeveeRef(env, target)}

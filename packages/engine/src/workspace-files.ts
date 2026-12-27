@@ -112,15 +112,18 @@ export async function resolveInsideWorkspace(root: string, relPath: string): Pro
 export async function resolveWorkspaceRef(
   workspaces: readonly string[],
   ref: WorkspaceFileRef,
+  isDeleted?: (root: string, path: string) => Promise<boolean>,
 ): Promise<ResolveProjectFileResponse> {
-  for (const candidate of workspacePathCandidates(workspaces, ref)) {
+  const roots =
+    ref.workspace === undefined ? workspaces : workspaces.filter((root) => root === ref.workspace);
+  for (const candidate of workspacePathCandidates(roots, ref)) {
     const workspace = workspaceKey(candidate.workspace);
     const found = await resolveInsideWorkspace(candidate.workspace, candidate.path)
       .then((path) => stat(path))
       .catch(() => undefined);
-    if (!found) continue;
-    if (found.isDirectory()) return { directory: { workspace, path: candidate.path } };
-    if (!found.isFile()) continue;
+    if (found?.isDirectory()) return { directory: { workspace, path: candidate.path } };
+    if (found ? !found.isFile() : !(await isDeleted?.(candidate.workspace, candidate.path)))
+      continue;
     const name = basename(candidate.path);
     const label =
       workspaces.length > 1
@@ -133,7 +136,7 @@ export async function resolveWorkspaceRef(
       dir: label.slice(0, Math.max(0, label.length - name.length - 1)),
       label,
       mimeType: mimeForFilename(basename(candidate.path)),
-      size: found.size,
+      size: found?.size ?? 0,
     };
     return { file };
   }

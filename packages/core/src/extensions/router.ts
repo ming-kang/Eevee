@@ -3,6 +3,8 @@ import {
   defineExtension,
   defineTool,
   type Extension,
+  GenerationTask,
+  hook,
   section,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
@@ -36,6 +38,7 @@ import { createRouterWorkerTool } from "./router-worker.ts";
 
 export type RouterTicketDeps = {
   readonly config: () => ProjectConfig;
+  readonly onRequest?: (workspaces: readonly string[], context: Context) => Promise<void>;
   readonly create: (input: CreateTicketInput, context: Context) => Promise<Ticket>;
   readonly open: (id: TicketId, by: Actor, context: Context) => Promise<Ticket>;
   readonly edit: (id: TicketId, input: TicketTextEditRequest, context: Context) => Promise<Ticket>;
@@ -61,10 +64,19 @@ export function createRouterExtension(
   extraTasks: NonNullable<Extension["tasks"]> = [],
 ) {
   const { config } = deps;
+  let promptWorkspaces: readonly string[] = [];
   const genui = () => config().genui !== false;
   return defineExtension<ToolRegistration>({
     name: ROUTER_EXTENSION,
     tasks: extraTasks,
+    hooks: [
+      hook(GenerationTask, {
+        async beforeRequest(_request, _api, context) {
+          await deps.onRequest?.(promptWorkspaces, context);
+          return undefined;
+        },
+      }),
+    ],
     tools: [
       createRouterTicketTool(deps),
       createRouterWorkerTool(deps),
@@ -85,6 +97,9 @@ export function createRouterExtension(
     ...rolePromptParts({
       config,
       preamble: ROUTER_PREAMBLE,
+      onWorkspaces: (workspaces) => {
+        promptWorkspaces = workspaces;
+      },
       getIndex,
       roleSections: [
         section("router-role", () =>

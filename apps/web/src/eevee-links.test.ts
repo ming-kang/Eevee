@@ -3,7 +3,7 @@ import test from "node:test";
 import { formatEeveeRef, QuestionId, TicketId, WorkerId, workspaceKey } from "@eevee/protocol";
 import {
   directWorkspaceImage,
-  eeveeFileToQuoteAnchor,
+  fileQuery,
   formatFileLineBadge,
   type ImagePlace,
   imageLocation,
@@ -177,11 +177,9 @@ test("resolves workspace hints and fast image URLs across POSIX and Windows root
   const workspaces = ["C:\\Users\\Asterin\\app", "/srv/work/docs"];
   const byName = parseEeveeRef("eevee:file/paper.md?workspace=docs&diff#L42");
   assert.ok(byName?.kind === "file");
-  assert.deepEqual(eeveeFileToQuoteAnchor(byName, workspaces), {
-    kind: "file",
+  assert.deepEqual(fileQuery(byName, workspaces), {
     path: "paper.md",
     workspace: "/srv/work/docs",
-    start: 42,
     diff: true,
   });
 
@@ -258,10 +256,10 @@ test("settled Router references keep their printed hint until the Engine resolve
     path: "fig.png",
     workspace: "0",
     start: 7,
-    routerEntryId: 12,
+    routerSource: 12,
   } as const;
   assert.equal(directWorkspaceImage(projectA, roots, ref), undefined);
-  assert.deepEqual(eeveeFileToQuoteAnchor(ref, roots), ref);
+  assert.deepEqual(fileQuery(ref, roots), { path: "fig.png", workspace: "0", routerEntryId: 12 });
   const image = await resolveWorkspaceImage(projectA, roots, ref, async (query) => {
     assert.deepEqual(query, { path: "fig.png", workspace: "0", routerEntryId: 12 });
     return { file: { path: "fig.png", workspace: workspaceKey("/work/research") } };
@@ -280,14 +278,14 @@ test("an image has another address when another folder takes its place in the li
   const asked = await resolveWorkspaceImage(
     projectA,
     roots,
-    { ...ref, routerEntryId: 7 },
+    { ...ref, routerSource: 7 },
     async () => ({ file: { workspace: workspaceKey("/work/app"), path: "fig.png" } }),
   );
   assert.equal(asked?.url, url(roots));
 });
 
 test("an answer about a folder this page doesn't list yet is no image, not one from another folder", async () => {
-  const ref = { kind: "file", path: "fig.png", routerEntryId: 7 } as const;
+  const ref = { kind: "file", path: "fig.png", routerSource: 7 } as const;
   const resolve = (workspaces: string[]) =>
     resolveWorkspaceImage(projectA, workspaces, ref, async () => ({
       file: { workspace: workspaceKey("/work/docs"), path: "fig.png" },
@@ -311,7 +309,7 @@ test("images stay while the same reply looks up its files again, and go when the
   const gone = "eevee:file/gone.png";
   const workspaces = ["/work/app", "/work/docs"];
   const live = { projectId: projectA, workspaces };
-  const past = { ...live, routerEntryId: 14 };
+  const past = { ...live, routerSource: 14 };
   const image = directWorkspaceImage(projectA, workspaces, { kind: "file", path: "fig.png" });
   assert.ok(image);
   const sources = new Map([
@@ -334,12 +332,13 @@ test("images stay while the same reply looks up its files again, and go when the
   const kept = (now: ImagePlace, before: ImagePlace) =>
     retainWorkspaceImages(pending, now, { place: before, sources }).get(fig) === image;
   assert.ok(kept({ ...past, workspaces: [...workspaces] }, past));
-  assert.ok(!kept({ ...past, routerEntryId: 15 }, past));
+  assert.ok(!kept({ ...past, routerSource: 15 }, past));
   assert.ok(!kept(live, past));
   assert.ok(!kept({ ...past, projectId: projectB }, live));
+  assert.ok(kept({ ...past, workspaces: workspaces.toReversed() }, past));
+  assert.ok(!kept({ ...past, workspaces: workspaces.toReversed() }, live));
   for (const before of [live, past])
-    for (const changed of [workspaces.toReversed(), workspaces.slice(0, -1)])
-      assert.ok(!kept({ ...past, workspaces: changed }, before));
+    assert.ok(!kept({ ...past, workspaces: workspaces.slice(0, -1) }, before));
 
   const fresh = directWorkspaceImage(projectA, workspaces, {
     kind: "file",

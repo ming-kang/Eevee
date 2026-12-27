@@ -1,3 +1,4 @@
+import type { RouterFileSource } from "@eevee/protocol";
 import { type ReactNode, useEffect, useSyncExternalStore } from "react";
 import type { RichMarkdownEnv } from "../rich-markdown.tsx";
 import type { GenuiAccess, GenuiMessage } from "./access.ts";
@@ -12,7 +13,7 @@ export type SurfaceProps = {
   readonly access: GenuiAccess;
   readonly env: RichMarkdownEnv;
   readonly message?: GenuiMessage;
-  readonly routerEntryId?: number;
+  readonly routerSource?: RouterFileSource;
   readonly source: ReactNode;
 };
 

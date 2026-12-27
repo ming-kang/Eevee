@@ -23,6 +23,7 @@ import type {
   ProjectId,
   ProjectState,
   QuestionId,
+  RouterFileSource,
   SearchTicketsQuery,
   TicketId,
   TicketMentionsQuery,
@@ -46,6 +47,7 @@ import {
   type CreateRouterQuestionInput,
   createRouterQuestion,
 } from "./question-ops.ts";
+import type { RouterFileRef } from "./router-files.ts";
 import { retryRouter } from "./router-retry.ts";
 import { type RouterInput, type RouterSendOptions, restoreRouterInputs } from "./submissions.ts";
 import {
@@ -68,7 +70,6 @@ import { readWorkerResult } from "./ticket-results.ts";
 import { searchTickets } from "./ticket-search.ts";
 import { workerTicketId } from "./ticket-store.ts";
 import type { AssertReadyFn } from "./worker-launcher.ts";
-import type { WorkspaceFileRef } from "./workspace-paths.ts";
 
 export type { UserInput } from "@earendil-works/pi-durable";
 export type { OutputReadOptions } from "@eevee/agent";
@@ -93,6 +94,7 @@ export type OpenProjectDeps = {
   readonly settings?: HarnessSettings;
   readonly extensions?: readonly Extension[];
   readonly imageProcessor?: ImageProcessor;
+  readonly isDeletedWorkspaceFile?: (root: string, path: string) => Promise<boolean>;
   readonly onReport?: (report: Report) => void;
   readonly onError?: (error: unknown) => void;
 };
@@ -150,7 +152,8 @@ function projectOperations(
     mark: async (input: MarkRequest) => setMark(harness, "user", input, context),
     send: (input: RouterInput, options?: RouterSendOptions) =>
       runtime.sendRouterMessage(input, options),
-    fileTarget: (entryId: number, ref: WorkspaceFileRef) => runtime.routerFileTarget(entryId, ref),
+    fileTarget: (source: RouterFileSource, ref: RouterFileRef) =>
+      runtime.routerFileTarget(source, ref),
     restoreInputs: (id?: number) => restoreRouterInputs(harness, root, id, context),
     retry: () => retryRouter(harness, root, context),
     startCompaction,

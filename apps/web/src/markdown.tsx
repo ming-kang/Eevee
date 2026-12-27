@@ -1,3 +1,4 @@
+import type { RouterFileSource } from "@eevee/protocol";
 import {
   type MouseEvent,
   memo,
@@ -139,7 +140,11 @@ const MarkdownChunk = memo(function MarkdownChunk({
 function useWorkspaceImages(
   source: string,
   env: RichMarkdownEnv | undefined,
-  { inline, genui, routerEntryId }: { inline: boolean; genui: boolean; routerEntryId?: number },
+  {
+    inline,
+    genui,
+    routerSource,
+  }: { inline: boolean; genui: boolean; routerSource?: RouterFileSource },
 ) {
   const { projectId, workspaces, resolveFile } = env ?? {};
   const { segments, imageKey } = useMemo(() => {
@@ -148,7 +153,7 @@ function useWorkspaceImages(
     const segments = segmentMarkdown(source, {
       genui,
       onImage: inline ? (href) => hrefs.add(href) : undefined,
-      routerEntryId,
+      routerSource,
     });
     if (!inline) {
       for (const segment of segments) {
@@ -156,13 +161,13 @@ function useWorkspaceImages(
       }
     }
     return { segments, imageKey: JSON.stringify([...hrefs]) };
-  }, [projectId, source, inline, genui, routerEntryId]);
+  }, [projectId, source, inline, genui, routerSource]);
   const images = useMemo(() => {
     const initial = new Map<string, WorkspaceImage | null | undefined>();
     const pending = new Map<string, () => Promise<WorkspaceImage | undefined>>();
     if (projectId && workspaces?.length && resolveFile) {
       for (const href of JSON.parse(imageKey) as string[]) {
-        const ref = parseEeveeRef(href, routerEntryId);
+        const ref = parseEeveeRef(href, routerSource);
         if (ref?.kind !== "file") continue;
         const image = directWorkspaceImage(projectId, workspaces, ref);
         initial.set(href, image ?? null);
@@ -173,10 +178,10 @@ function useWorkspaceImages(
     const place: ImagePlace | undefined = projectId && {
       projectId,
       workspaces: workspaces ?? [],
-      routerEntryId,
+      routerSource,
     };
     return { place, initial, pending };
-  }, [imageKey, projectId, workspaces, resolveFile, routerEntryId]);
+  }, [imageKey, projectId, workspaces, resolveFile, routerSource]);
   const [display, setDisplay] = useState<{
     images: typeof images;
     sources: WorkspaceImageSources;
@@ -242,7 +247,7 @@ export const Markdown = memo(function Markdown({
   richBlocks = true,
   documentView,
   jump,
-  routerEntryId,
+  routerSource,
   resolveLink,
   genui = "none",
   message,
@@ -254,7 +259,7 @@ export const Markdown = memo(function Markdown({
   richBlocks?: boolean;
   documentView?: DocumentView;
   jump?: HeadingJump;
-  routerEntryId?: number;
+  routerSource?: RouterFileSource;
   genui?: GenuiAccess;
   message?: GenuiMessage;
 }) {
@@ -291,17 +296,16 @@ export const Markdown = memo(function Markdown({
   const { segments, sources } = useWorkspaceImages(source, richBlocks ? rich : undefined, {
     inline: !resolveImage,
     genui: access !== "none",
-    routerEntryId,
+    routerSource,
   });
   const projectId = rich?.projectId;
-  const workspaces = rich?.workspaces;
   const links = useMemo<MarkdownLinks | undefined>(
     () =>
       projectId && {
-        address: (ref) => addressOf(ref, projectId, workspaces),
+        address: (ref) => addressOf(ref, projectId, routerSource),
         resolve: resolveLink,
       },
-    [projectId, workspaces, resolveLink],
+    [projectId, routerSource, resolveLink],
   );
   const richImages = richBlocks && !!rich;
   const effectiveImageResolver = useMemo(
@@ -367,7 +371,7 @@ export const Markdown = memo(function Markdown({
           return;
         }
         const href = event.target.closest<HTMLElement>("a[data-place-link]")?.dataset.placeLink;
-        const ref = href && parseEeveeRef(href, routerEntryId);
+        const ref = href && parseEeveeRef(href, routerSource);
         if (ref && rich) {
           if (opensElsewhere(event)) return;
           event.preventDefault();
@@ -377,7 +381,7 @@ export const Markdown = memo(function Markdown({
       }
       markdownAction(event.target, t, (src, name) => setPreview({ src, name }));
     },
-    [t, rich, routerEntryId],
+    [t, rich, routerSource],
   );
 
   const imagePreview = preview && (
@@ -436,7 +440,7 @@ export const Markdown = memo(function Markdown({
                   access={access}
                   env={rich}
                   message={message}
-                  routerEntryId={routerEntryId}
+                  routerSource={routerSource}
                   source={markdown}
                 />
               )
