@@ -285,6 +285,45 @@ test("a project state stream subscription failure fails the stream without leaki
   assert.deepEqual(cleanup, ["release"]);
 });
 
+test("a conversation that fits sends the initial window with one serialization", async (t) => {
+  let encodes = 0;
+  const first = {
+    toJSON() {
+      encodes++;
+      return entry(1, "First");
+    },
+  };
+  const { client } = await serve(
+    t,
+    routerEngine(async () => idleWatch(view([first, entry(2, "Next")]))),
+  );
+  const snapshot = await firstRouterEvent(client);
+  assert.ok(snapshot?.type === "snapshot");
+  assert.deepEqual(
+    snapshot.view.entries.map(({ id }) => id),
+    [1, 2],
+  );
+  assert.equal(encodes, 1);
+});
+
+test("the snapshot envelope counts toward the conversation frame cap", async (t) => {
+  const latest = entry(2, "最新");
+  const older = entry(1, "");
+  const full = view([older, latest]);
+  older.text = "x".repeat(MAX_FRAME_BYTES - Buffer.byteLength(JSON.stringify({ view: full })));
+  const { client } = await serve(
+    t,
+    routerEngine(async (_, window) => idleWatch(window ? view([latest], 1) : full)),
+  );
+  const first = await firstRouterEvent(client);
+  assert.ok(first?.type === "snapshot");
+  assert.deepEqual(
+    first.view.entries.map(({ id }) => id),
+    [2],
+  );
+  assert.equal(first.view.before, 1);
+});
+
 test("an oversized conversation snapshot resets the stream instead of dropping it", async (t) => {
   let stopped = false;
   const { client } = await serve(

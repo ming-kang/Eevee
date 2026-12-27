@@ -25,6 +25,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Active tabs and their close buttons stay in view when narrowing the workspace. Markdown checklists no longer show duplicate bullets, and copying a table doesn’t cover its last heading.
 - Confirmations prevent duplicate submissions and stay open on failure so you can retry.
 - Loading earlier messages preserves your reading position, expanded work and turn previews even when a tool group spans multiple pages. Clicking a tick highlights the turn you chose.
+- Conversations just over the stream size limit open with a smaller batch of recent messages instead of reporting that the conversation is too large.
 - Searching large projects keeps the file tree mounted and preserves keyboard navigation as results arrive.
 - Quoted code blocks now get syntax highlighting. Shell variables in code no longer trigger a math renderer download.
 - Reaching the shared ChatGPT subscription limit no longer looks like a sign-in failure, even when the provider suggests using an API key.

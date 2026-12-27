@@ -19,12 +19,8 @@ import { type LiveStream, MAX_FRAME_BYTES } from "./live-stream.ts";
 const SEND_DRAIN_TIMEOUT_MS = 30_000;
 const SNAPSHOT_TARGET_BYTES = MAX_FRAME_BYTES / 2;
 
-function snapshotBytes(view: ConversationView): number {
-  return Buffer.byteLength(JSON.stringify({ view }));
-}
-
 function newestEntriesWithin(view: ConversationView, budget: number): number {
-  let used = snapshotBytes({ ...view, entries: [] });
+  let used = Buffer.byteLength(JSON.stringify({ view: { ...view, entries: [] } }));
   let count = 0;
   for (const entry of view.entries.toReversed()) {
     used += Buffer.byteLength(JSON.stringify(entry)) + 1;
@@ -170,15 +166,15 @@ export function createStreamRoutes(engine: Engine): readonly StreamRoute[] {
       await watch.stop();
     });
 
-    let view = blobs.project(watch.value);
-    if (view.entries.length > 1 && snapshotBytes(view) > MAX_FRAME_BYTES) {
+    const view = blobs.project(watch.value);
+    const sent = stream.send("snapshot", { view }, view.entries.length > 1 ? "skip" : "reset");
+    if (!sent && !stream.ended) {
       const min = newestEntriesWithin(view, SNAPSHOT_TARGET_BYTES);
       const oversized = watch;
       watch = await project.agents.watch(ref, { min, max: min * 2 });
       await oversized.stop().catch(() => undefined);
-      view = blobs.project(watch.value);
+      stream.send("snapshot", { view: blobs.project(watch.value) });
     }
-    stream.send("snapshot", { view });
     if (stream.ended) return;
 
     watch.start(async (call) => {

@@ -63,6 +63,7 @@ test("slow conversation drain serializes watch callbacks and Pi folds pending op
     },
     send: (event: string, data: unknown) => {
       sent.push({ event, data });
+      return true;
     },
     sendAndDrain: async (event: string, data: unknown) => {
       sent.push({ event, data });

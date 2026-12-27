@@ -41,25 +41,33 @@ export class LiveStream {
     return running;
   }
 
-  #framePayload(event: string, data: unknown): Buffer | undefined {
-    const payload = Buffer.from(JSON.stringify({ event, data } satisfies LiveFrame));
-    if (payload.length > MAX_FRAME_BYTES) {
-      const size = { bytes: payload.length, limit: MAX_FRAME_BYTES };
-      void this.finish({ event: "reset", data: { reason: "too_large", ...size } });
-      return undefined;
+  #framePayload(
+    event: string,
+    data: unknown,
+    overflow: "reset" | "skip" = "reset",
+  ): Buffer | undefined {
+    const json = JSON.stringify({ event, data } satisfies LiveFrame);
+    const bytes = Buffer.byteLength(json);
+    if (bytes <= MAX_FRAME_BYTES) return Buffer.from(json);
+    if (overflow === "reset") {
+      void this.finish({
+        event: "reset",
+        data: { reason: "too_large", bytes, limit: MAX_FRAME_BYTES },
+      });
     }
-    return payload;
+    return undefined;
   }
 
-  send(event: string, data: unknown): void {
-    if (this.ended) return;
-    const payload = this.#framePayload(event, data);
-    if (payload === undefined) return;
+  send(event: string, data: unknown, overflow?: "reset" | "skip"): boolean {
+    if (this.ended) return false;
+    const payload = this.#framePayload(event, data, overflow);
+    if (payload === undefined) return false;
     if (this.#socket.bufferedAmount > MAX_BACKLOG_BYTES) {
       this.disconnect();
-    } else {
-      this.#socket.send(payload, { binary: false });
+      return false;
     }
+    this.#socket.send(payload, { binary: false });
+    return true;
   }
 
   sendAndDrain(event: string, data: unknown): Promise<void> {
