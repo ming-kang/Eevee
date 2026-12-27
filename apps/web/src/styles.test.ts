@@ -48,17 +48,24 @@ test("signs of ongoing work keep moving gently when motion is reduced", () => {
   );
 });
 
-test("ticket tabs are centered pills and the board uses a two-column split", () => {
-  const sheet = readFileSync(new URL("styles/ticket-sheet.css", here), "utf8");
+test("work records scale with the reader instead of staying at a fixed UI size", () => {
+  const tokens = readFileSync(new URL("styles/tokens.css", here), "utf8");
+  const transcript = readFileSync(new URL("styles/transcript.css", here), "utf8");
+  for (const level of ["detail", "meta"]) {
+    assert.match(tokens, new RegExp(`--ev-reading-${level}: [^;]*var\\(--ev-reading-size\\)`));
+    assert.ok(transcript.includes(`var(--ev-reading-${level})`));
+  }
+});
+
+test("document tabs show the close affordance without hover or selection", () => {
+  const css = readFileSync(new URL("style.css", here), "utf8");
+  const close = /\.document-tab-close\s*\{([^}]+)\}/.exec(css)?.[1];
+  assert.ok(close);
+  assert.doesNotMatch(close, /opacity-0|invisible|hidden/);
+});
+
+test("the board splits only when there is room for both list and detail", () => {
   const board = readFileSync(new URL("styles/board-list.css", here), "utf8");
-  const tabs = sheet.slice(
-    sheet.indexOf(".ticket-tabs {"),
-    sheet.indexOf(".ticket-worker-link svg"),
-  );
-  assert.match(tabs, /margin: 0 auto/);
-  assert.match(tabs, /border-radius: 9999px/);
-  assert.match(tabs, /\[aria-selected="true"\][^{]*\{[^}]*background:/);
-  assert.doesNotMatch(sheet, /\.board-detail\[data-panel\]/);
   assert.ok(board.includes(`@container board-split (min-width: ${BOARD_SPLIT_REM}rem)`));
   assert.match(board, /clamp\(13rem, 24%, 17rem\) minmax\(0, 1fr\)/);
 });

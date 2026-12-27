@@ -2,6 +2,16 @@
 
 Releases use `YY.MMDD.N` (UTC date and daily release number).
 
+## [Unreleased]
+
+### Changed
+- The file tree stays in the sidebar, with the Board and documents in the center. Document tabs always show a close button. Collapse the Router on the right and reopen it from the chat icon without leaving your document. Background tasks now open from the Router header.
+- Open dispatched work directly from the conversation. Tickets show Worker progress and replies before the brief, and the Board keeps running status consistent when details load.
+- The reading size now scales work records and their details. The composer gives the draft its own full-width row.
+
+### Fixed
+- Reaching the shared ChatGPT subscription limit no longer looks like a sign-in failure, even when the provider suggests using an API key.
+
 ## [26.1227.1] - 2026-12-27
 
 **Upgrading from npm?** Stop the old Engine and uninstall the npm package before using the [standalone installer](README.md#getting-started). Back up your data and start with a new `EEVEE_HOME` and fresh browser site data. This release does not migrate older installations.

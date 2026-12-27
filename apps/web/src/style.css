@@ -35,10 +35,8 @@
   .document-tab > button:first-child { @apply flex h-full min-w-0 items-center gap-1.5 rounded-lg pl-2.5 pr-1; }
   .document-tab .ticket-state { @apply size-3.5 shrink-0; }
   .document-tab-close {
-    @apply mr-1 grid size-5 shrink-0 place-items-center rounded-md opacity-0 can-hover-or-open:bg-fill can-hover-or-open:text-ink;
+    @apply mr-1 grid size-5 shrink-0 place-items-center rounded-md text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink;
   }
-  .document-tab:is(:hover, :focus-within, [data-active="true"]) .document-tab-close { @apply opacity-100; }
-  @media (hover: none) { .document-tab-close { @apply opacity-100; } }
   .document-toolbar { @apply gap-0.5 pr-2; container-type: inline-size; }
   .document-title { @apply flex h-5 min-w-0 flex-1 flex-wrap items-baseline gap-x-2 overflow-hidden pr-1.5 text-xs leading-5; }
   .document-title h2 { @apply max-w-full text-[0.8125rem] font-medium text-ink; }
@@ -98,7 +96,7 @@
     --trees-indent-guide-bg-override: var(--ev-border-strong);
     --trees-scrollbar-thumb-override: var(--ev-scrollbar);
     --trees-font-family-override: var(--ev-font-system-sans);
-    --trees-font-size-override: 0.8125rem;
+    --trees-font-size-override: calc(var(--ev-ui-size) - 0.0625rem);
     --trees-border-radius-override: 8px;
     --trees-padding-inline-override: 8px;
     --trees-item-padding-x-override: 6px;
@@ -461,10 +459,11 @@
   .workbench > .chat {
     inset: 0 0 0 auto;
     width: min(var(--chat-drawer-width), calc(100% - 44px));
+    transition: opacity var(--ev-fast) var(--ev-ease-out);
   }
   .workbench[data-chat-closed="true"] > .chat {
-    transform: translateX(100%);
-    transition: transform 180ms var(--ev-ease-out), visibility 0s linear 180ms;
+    opacity: 0;
+    transition: opacity var(--ev-fast) var(--ev-ease-out), visibility 0s linear var(--ev-fast);
   }
 }
 
@@ -491,11 +490,10 @@
   .workbench > :is(.sidebar, .chat) { @apply border-x-0; }
   .sidebar .row { @apply min-h-11; }
   .sidebar .icon { @apply size-11; }
-  .workbench > .center-tabs { @apply h-(--ev-header-h) shrink-0; }
   .center-tab { @apply h-10; }
   .document-tab { @apply h-10; }
   .file-explorer .icon { @apply size-10; }
   .workbench:not([data-surface="sidebar"]) > .sidebar,
   .workbench:not([data-surface="chat"]) > .chat,
-  .workbench:not([data-surface="center"]) > :is(.board, .board-detail, .documents) { display: none; }
+  .workbench:not([data-surface="center"]) > .workbench-center { display: none; }
 }

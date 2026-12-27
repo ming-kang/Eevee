@@ -16,15 +16,10 @@ type Layout = ReturnType<typeof useWorkbenchLayout>;
 
 export function useWorkbenchPanes(
   layout: Layout,
-  surface: Place["surface"],
   enter: (patch: Partial<Place>) => void,
   leave: (patch: Partial<Place>, inside: (place: Place) => boolean) => void,
 ) {
-  const { mobile, navOverlays, chatOverlays } = layout;
-  const navClosed = mobile || navOverlays ? surface !== "sidebar" : layout.navClosed;
-  const chatClosed = mobile || chatOverlays ? surface !== "chat" : layout.chatClosed;
-  const drawer =
-    navOverlays && !navClosed ? "left" : chatOverlays && !chatClosed ? "right" : undefined;
+  const { mobile, navOverlays, chatOverlays, navClosed, chatClosed, drawer } = layout;
   const nextFocus = useRef<string>(null);
   useLayoutEffect(() => {
     if (!nextFocus.current) return;

@@ -1,3 +1,5 @@
+import { centerView, type Place } from "./place.ts";
+
 const WIDE_MIN = 1040;
 const DRAWER_MIN = 800;
 const MOBILE_MAX = 880;
@@ -19,6 +21,22 @@ export function layoutKind(viewportWidth: number, coarsePointer: boolean): Layou
   if (coarsePointer && viewportWidth <= MOBILE_MAX) return "mobile";
   if (viewportWidth >= DRAWER_MIN) return "drawer";
   return "compact";
+}
+
+export function paneVisibility(
+  kind: LayoutKind,
+  place: Place,
+  hidden: { nav: boolean; chat: boolean },
+) {
+  const mobile = kind === "mobile";
+  const shown = centerView(place, mobile || !!place.file);
+  const navOverlays = kind === "drawer" || kind === "compact";
+  const chatOverlays = kind === "compact";
+  const navClosed = mobile || navOverlays ? place.surface !== "sidebar" : hidden.nav;
+  const chatClosed = mobile || chatOverlays ? place.surface !== "chat" : hidden.chat;
+  const drawer =
+    navOverlays && !navClosed ? "left" : chatOverlays && !chatClosed ? "right" : undefined;
+  return { shown, navOverlays, chatOverlays, navClosed, chatClosed, drawer } as const;
 }
 
 export function collapsesOnDrag(side: "left" | "right", width: number): boolean {

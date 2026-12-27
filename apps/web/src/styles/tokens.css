@@ -12,7 +12,6 @@
   --ev-code-bg: color-mix(in oklab, var(--ev-sidebar) 65%, var(--ev-surface));
   --ev-inline-code-bg: color-mix(in oklab, var(--ev-fill) 55%, var(--ev-surface));
   --ev-bubble: var(--ev-fill);
-  --ev-input: var(--ev-surface);
   --ev-caption: color-mix(in oklab, var(--ev-subtle) 92%, var(--ev-canvas));
   --ev-faint: color-mix(in oklab, var(--ev-subtle) 60%, var(--ev-canvas));
   --ev-border-faint: color-mix(in oklab, var(--ev-border) 45%, transparent);
@@ -75,6 +74,9 @@
   --ev-reading-size: 0.9375rem;
   --ev-reading-size-sm: calc(var(--ev-reading-size) - 0.0625rem);
   --ev-reading-size-xs: calc(var(--ev-reading-size) - 0.1875rem);
+  --ev-reading-detail: max(0.75rem, var(--ev-reading-size) - 0.125rem);
+  --ev-reading-meta: max(0.75rem, var(--ev-reading-size) - 0.25rem);
+  --ev-ui-size: clamp(0.875rem, var(--ev-reading-size) - 0.1875rem, 1rem);
   --ev-code-size: 0.84375rem;
   color-scheme: light;
 }

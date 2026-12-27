@@ -22,6 +22,7 @@ import {
   NAV_MAX,
   NAV_MIN,
   nextPaneFocus,
+  paneVisibility,
   parseChatWidth,
   parseNavWidth,
   parseStoredCollapsed,
@@ -31,6 +32,7 @@ import {
   revealPaneInFocus,
 } from "./layout.ts";
 import { crashDetail } from "./panel-reset.ts";
+import { documentPlace, START } from "./place.ts";
 
 const base = {
   viewportWidth: 1440,
@@ -52,6 +54,34 @@ test("desktop tucks away navigation before chat; touch screens use bottom naviga
     const { nav, chat } = resolveEffectivePanelWidths({ ...base, viewportWidth: 640, kind });
     assert.deepEqual({ nav, chat }, { nav: 0, chat: 0 });
   }
+});
+
+test("the file tree and Router flank the Board and documents and collapse independently", () => {
+  const document = documentPlace({ path: "README.md" });
+  for (const place of [START, document]) {
+    for (const nav of [true, false]) {
+      for (const chat of [true, false]) {
+        const panes = paneVisibility("wide", place, { nav, chat });
+        assert.equal(panes.shown, place === START ? "board" : "document");
+        assert.equal(panes.navClosed, nav);
+        assert.equal(panes.chatClosed, chat);
+        assert.equal(panes.drawer, undefined);
+      }
+    }
+  }
+});
+
+test("narrow layouts reveal files and chat without replacing the center tab", () => {
+  const hidden = { nav: false, chat: true };
+  const document = documentPlace({ path: "README.md" });
+  const chat = paneVisibility("compact", { ...START, surface: "chat" }, hidden);
+  assert.equal(chat.drawer, "right");
+  assert.equal(chat.shown, "board");
+  assert.equal(chat.navClosed, true);
+  assert.equal(chat.chatClosed, false);
+  assert.equal(paneVisibility("compact", { ...document, surface: "chat" }, hidden).drawer, "right");
+  assert.equal(paneVisibility("compact", { ...START, surface: "sidebar" }, hidden).drawer, "left");
+  assert.equal(paneVisibility("mobile", { ...START, surface: "sidebar" }, hidden).chatClosed, true);
 });
 
 test("docked panes preserve a readable center even with oversized stored widths", () => {

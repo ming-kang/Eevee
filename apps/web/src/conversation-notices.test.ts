@@ -5,6 +5,7 @@ import { type Translate, translate } from "./i18n-core.ts";
 import {
   classifyFailure,
   failureDetail,
+  failureLabels,
   failureSummary,
   formatRunError,
   retryCountdown,
@@ -93,6 +94,29 @@ test("run feedback classifies failures, formats countdowns, and extracts provide
     message: "HTTP 502: Provider unavailable.",
     raw: `502 ${json}`,
   });
+});
+
+test("ChatGPT subscription limits are quota failures, even when the remedy mentions an API key", () => {
+  const detail =
+    "You've reached your ChatGPT Subscription Sharing usage limit. Please wait for your limit to reset or use an API key.";
+  assert.equal(classifyFailure("model_error", detail), "quota");
+  const [label, hint] = failureLabels(undefined, detail);
+  assert.equal(translate("zh-CN", label), "ChatGPT 订阅共享额度已用尽");
+  assert.equal(hint && translate("zh-CN", hint), "等额度恢复后重试，或改用 API 密钥。");
+  assert.equal(failureDetail({ detail }), detail);
+  for (const code of [
+    "subscription_sharing_usage_limit_exceeded",
+    "subscription_sharing_workplace_individual_usage_limit_exceeded",
+    "usage_limit_reached",
+  ]) {
+    assert.equal(classifyFailure("provider_response", `429 {"error":{"code":"${code}"}}`), "quota");
+  }
+  assert.equal(classifyFailure("model_error", "You have hit your ChatGPT usage limit."), "quota");
+  assert.equal(classifyFailure("model_error", "429 rate_limit_exceeded"), "rateLimit");
+  assert.equal(classifyFailure("model_error", "401 invalid_api_key"), "auth");
+  assert.equal(classifyFailure("model_error", "API key auth failed for provider openai"), "auth");
+  assert.equal(classifyFailure("model_error", "No API key for provider: openai"), "auth");
+  assert.equal(classifyFailure("model_error", "Unsupported model. Try using an API key."), "model");
 });
 
 test("failures read as plain language, keep provider detail, and leave written reasons alone", () => {

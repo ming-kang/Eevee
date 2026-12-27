@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   QuestionId,
@@ -10,10 +11,12 @@ import {
 import { TICKET_STATE_LABELS, ticketState } from "./board.ts";
 import {
   boardListContent,
+  boardListSummaryText,
   boardTicketGroups,
   questionSubject,
   routerQuestions,
 } from "./board-list-core.ts";
+import { translate } from "./i18n-core.ts";
 import { localTicketMatches, matchSelection } from "./ticket-search-core.ts";
 
 function ticket(
@@ -229,9 +232,12 @@ test("the latest pending question for the Ticket outranks replies and background
   assert.deepEqual(content.message, { kind: "question", text: "Newer question?" });
   assert.deepEqual(content.actions, [{ kind: "question", id: newer.id }]);
   const withoutPending = boardListContent(running, [answered, withdrawn, otherTicket]);
-  assert.deepEqual(withoutPending.message, { kind: "reply", title: "Input", text: "Testing" });
+  assert.equal(boardListSummaryText(withoutPending.message, running.title, t), undefined);
   assert.deepEqual(withoutPending.actions, [{ kind: "tasks" }]);
 });
+
+const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+  translate("en", key, params);
 
 test("replies offer links from their text while closed tickets do not show open-run failures", () => {
   const replied = ticket(
@@ -247,10 +253,15 @@ test("replies offer links from their text while closed tickets do not show open-
     },
     20,
   );
-  assert.deepEqual(boardListContent(replied, []), {
+  const replyContent = boardListContent(replied, []);
+  assert.deepEqual(replyContent, {
     message: { kind: "reply", title: "Demo", text: "Use SQLite. Open https://example.com/demo" },
     actions: [{ kind: "link", href: "https://example.com/demo" }],
   });
+  assert.equal(
+    boardListSummaryText(replyContent.message, replied.title, t),
+    "Use SQLite. Open https://example.com/demo",
+  );
 
   const failed = ticket(
     3,
@@ -272,6 +283,69 @@ test("replies offer links from their text while closed tickets do not show open-
   });
   const closedFailed = { ...failed, closedAt: 11 };
   assert.notEqual(boardListContent(closedFailed, []).message.kind, "failure");
+});
+
+test("closed rows stay quiet and never present old replies or stale answers", () => {
+  const closed = {
+    ...ticket(
+      21,
+      "协作权限实测",
+      {
+        closedAt: 50,
+        preview: "协作权限实测: 同一工单内可以交接研究结果。",
+        lastWorker: {
+          workerId: WorkerId.from(3),
+          title: "Reviewer",
+          text: "已交接，见 https://example.com/report",
+        },
+      },
+      50,
+    ),
+  };
+  const content = boardListContent(closed, [question(30, closed.id, "还要改吗？")]);
+  assert.equal(boardListSummaryText(content.message, closed.title, t), undefined);
+  assert.deepEqual(content.actions, []);
+});
+
+test("preview text drops a repeated leading title instead of duplicating the row title", () => {
+  const repeated = ticket(22, "修复图片消息", {
+    activity: "idle",
+    preview: "修复图片消息: 模型保留换算信息，消息只显示原文。",
+  });
+  assert.equal(
+    boardListSummaryText(boardListContent(repeated, []).message, repeated.title, t),
+    "模型保留换算信息，消息只显示原文。",
+  );
+
+  const onlyTitle = ticket(23, "Paper check", { activity: "idle", preview: "paper check:" });
+  assert.equal(
+    boardListSummaryText(boardListContent(onlyTitle, []).message, onlyTitle.title, t),
+    undefined,
+  );
+
+  const longerPrefix = ticket(24, "Paper", { activity: "idle", preview: "Paper requirements" });
+  assert.equal(
+    boardListSummaryText(boardListContent(longerPrefix, []).message, longerPrefix.title, t),
+    "Paper requirements",
+  );
+});
+
+test("list rows give the title a fluid track and keep touch menu and time in one tail", () => {
+  const css = readFileSync(new URL("./styles/board-list.css", import.meta.url), "utf8");
+  const rowBase = css.match(/\.ticket-row\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(rowBase, /grid-template-columns:\s*1rem minmax\(0, 1fr\) auto/);
+  assert.doesNotMatch(rowBase, /border-line|\bborder:\s*1px/);
+
+  const touchBlocks = Array.from(
+    css.matchAll(/@media\s*\(hover:\s*none\)\s*\{([\s\S]*?)\n {2}\}/g),
+    (match) => match[1] ?? "",
+  ).join("\n");
+  assert.ok(touchBlocks.length > 0);
+  assert.doesNotMatch(touchBlocks, /\.ticket-age[^{}]*\{[^}]*opacity:\s*0/);
+  assert.match(
+    touchBlocks,
+    /\.ticket-menu[^{}]*\{[^}]*opacity-100|\.ticket-menu[^{}]*\{[^}]*opacity:\s*1/,
+  );
 });
 
 test("ticket states and labels are question, running, open and closed", () => {

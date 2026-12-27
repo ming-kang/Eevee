@@ -861,6 +861,7 @@ export const zhCN = {
   "Quick open": "快速打开",
   Ticket: "工单",
   "Search commands": "搜索命令",
+  "Search commands and tickets…": "搜索命令和工单…",
   Tickets: "工单",
   "No matching commands.": "没有匹配的命令。",
   Projects: "项目",
@@ -902,6 +903,8 @@ export const zhCN = {
   "{speed} tok/s": "{speed} tok/s",
   "Retrying (attempt {attempt}) in {seconds}s…": "{seconds} 秒后重试（第 {attempt} 次）…",
   "Out of quota": "额度不足",
+  "ChatGPT shared subscription limit reached": "ChatGPT 订阅共享额度已用尽",
+  "Wait for your limit to reset, or switch to an API key.": "等额度恢复后重试，或改用 API 密钥。",
   "Rate limited": "请求频率受限",
   "Authentication failed": "身份验证失败",
   "Context too large": "上下文过长",
@@ -1316,6 +1319,8 @@ export const zhCN = {
   "Edit ticket": "编辑工单",
   "Ticket Markdown": "工单 Markdown",
   "Ticket content": "工单内容",
+  "Ticket original": "工单原文",
+  Replied: "已回复",
   "Earlier closed": "更早关闭的工单",
   "Open Workers": "进行中的 Workers",
   "Latest reply": "最新回复",
@@ -1346,7 +1351,6 @@ export const zhCN = {
   "Closed {count} Workers": "已关闭 {count} 位 Worker",
   "Ticket actions": "Ticket 操作",
   "Mark as read": "标为已读",
-  "Select a ticket from the list.": "从列表中选择一张 Ticket。",
 };
 
 export type LocaleKey = keyof typeof zhCN;

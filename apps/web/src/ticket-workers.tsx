@@ -7,17 +7,31 @@ import {
   WorkerId,
 } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
-import { ArrowLeft, ChevronRight } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  LoaderCircle,
+  type LucideIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ActionMenu } from "./action-menu.tsx";
 import { ticketAddress, webLink } from "./address.ts";
 import { api } from "./api.ts";
-import { type BoardSelection, WORKER_ACTIVITY_LABELS, workerActivityState } from "./board.ts";
+import {
+  type BoardSelection,
+  WORKER_ACTIVITY_LABELS,
+  type WorkerActivityState,
+  workerActivityState,
+} from "./board.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { CopyButton } from "./copy-button.tsx";
 import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import type { MessageFocus, Quote } from "./quote.ts";
-import { RelativeTime } from "./relative-time.tsx";
 import { failureSummary } from "./run-feedback.ts";
 import { Select } from "./select.tsx";
 import type { SettingsSection } from "./settings.tsx";
@@ -28,84 +42,51 @@ import { WorkerCloseDialog } from "./worker-close-dialog.tsx";
 import { canCloseWorker, workerDisplayName, workerFailureSettings } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
+const workIcons = {
+  queued: CircleDashed,
+  running: LoaderCircle,
+  idle: CircleDashed,
+  replied: CircleCheck,
+  failed: CircleAlert,
+  closed: CircleCheck,
+} satisfies Record<WorkerActivityState, LucideIcon>;
+
 export function TicketWorkers({
-  projectId,
-  ticket,
+  workers,
   openWorker,
-  openSettings,
-  onClosed,
 }: {
-  projectId: ProjectId;
-  ticket: Ticket;
+  workers: readonly TicketWorker[];
   openWorker: (workerId: WorkerId) => void;
-  openSettings: (section?: SettingsSection, provider?: string) => void;
-  onClosed?: () => void;
 }) {
   const { t } = useI18n();
-  const [closing, setClosing] = useState<TicketWorker>();
-  const workers = [...ticket.workers].sort(
-    (left, right) => Number(left.closedAt !== undefined) - Number(right.closedAt !== undefined),
-  );
-  if (!workers.length) return <Empty>{t("No Workers yet.")}</Empty>;
+  if (!workers.length) return null;
   return (
-    <>
-      <ul className="ticket-workers">
-        {workers.map((worker) => {
-          const state = workerActivityState(worker);
-          const note = worker.failure ? failureSummary(worker.failure, t) : worker.reply?.summary;
-          const failureTargets =
-            state !== "closed" && worker.failure ? workerFailureSettings([worker]) : [];
-          const statusKey = state !== "closed" && worker.failure ? "failed" : state;
-          return (
-            <li key={worker.id} data-status={statusKey}>
-              <button type="button" onClick={() => openWorker(worker.id)}>
-                <span className="ticket-worker-name">{workerDisplayName(worker)}</span>
-                <span className="ticket-status" data-status={statusKey}>
-                  {statusKey === "failed" ? t("Failed") : t(WORKER_ACTIVITY_LABELS[state])}
-                </span>
-                <ChevronRight />
-                {state === "running" && (
-                  <span className="ticket-worker-note">
-                    {t("Started")} <RelativeTime at={worker.startedAt} />
-                  </span>
-                )}
-                {note && <span className="ticket-worker-note">{note}</span>}
-              </button>
-              {(worker.closedAt === undefined || failureTargets.length > 0) && (
-                <div className="ticket-worker-actions">
-                  {failureTargets.map(({ section, provider }) => (
-                    <button
-                      type="button"
-                      className="button"
-                      key={`${section}:${provider}`}
-                      onClick={() => openSettings(section, provider)}
-                    >
-                      {t(
-                        section === "providers" ? "Open provider settings" : "Open model settings",
-                      )}
-                    </button>
-                  ))}
-                  {worker.closedAt === undefined && (
-                    <button type="button" className="button" onClick={() => setClosing(worker)}>
-                      {t("Close")}
-                    </button>
-                  )}
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {closing && (
-        <WorkerCloseDialog
-          projectId={projectId}
-          ticketId={ticket.id}
-          worker={closing}
-          onClose={() => setClosing(undefined)}
-          onClosed={onClosed}
-        />
-      )}
-    </>
+    <ul className="ticket-workers">
+      {workers.map((worker) => {
+        const status = workerActivityState(worker);
+        const Icon = workIcons[status];
+        const note = worker.failure
+          ? failureSummary(worker.failure, t)
+          : status === "running" || status === "queued"
+            ? undefined
+            : worker.reply?.summary;
+        return (
+          <li key={worker.id} data-status={status}>
+            <button type="button" className="ticket-work-row" onClick={() => openWorker(worker.id)}>
+              <span className="ticket-toggle ticket-work-icon" data-status={status}>
+                <Icon className="ticket-state" aria-hidden="true" />
+              </span>
+              <span className="ticket-worker-name">{worker.title}</span>
+              <span className="ticket-status" data-status={status}>
+                {t(WORKER_ACTIVITY_LABELS[status])}
+              </span>
+              <ChevronRight aria-hidden="true" />
+              {note && <span className="ticket-worker-note">{note}</span>}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -169,8 +150,9 @@ function WorkerSession({
     setFocusedTask({ taskId });
   }, []);
   useEffect(() => {
-    setFocusedTask(selection.taskId ? { taskId: selection.taskId } : undefined);
-  }, [selection.taskId]);
+    if (selection.taskId) openTask(selection.taskId);
+    else setFocusedTask(undefined);
+  }, [selection.taskId, openTask]);
   const { id: workerId } = worker;
   const owner = useMemo(
     () => ({ kind: "worker" as const, ticketId: ticket.id, workerId }),
@@ -206,6 +188,7 @@ function WorkerSession({
           key: `${selection.entryId}:0`,
         };
   const state = workerActivityState(worker);
+  const settings = workerFailureSettings([worker]);
 
   return (
     <div className="worker-detail">
@@ -224,7 +207,7 @@ function WorkerSession({
           ariaLabel={t("Worker")}
           value={workerId}
           minWidth={200}
-          onChange={(next) => navigate({ id: ticket.id, tab: "workers", workerId: next }, false)}
+          onChange={(next) => navigate({ id: ticket.id, workerId: next }, false)}
           options={ticket.workers.map((item) => ({
             value: item.id,
             label: workerDisplayName(item),
@@ -237,35 +220,47 @@ function WorkerSession({
         <RunProfile worker={worker} />
         <CopyButton
           label="Copy link"
-          text={webLink(ticketAddress(projectId, { id: ticket.id, tab: "workers", workerId }))}
+          text={webLink(ticketAddress(projectId, { id: ticket.id, workerId }))}
         />
         {canCloseWorker(worker) && (
-          <button type="button" className="button" onClick={() => setClosing(true)}>
-            {t("Close Worker")}
-          </button>
+          <ActionMenu
+            label={t("Actions for {name}", { name: worker.title })}
+            groups={[[{ label: "Close Worker", icon: <CircleX />, run: () => setClosing(true) }]]}
+          />
         )}
       </div>
-      {(worker.failure || worker.reply?.summary) && (
-        <p className="worker-detail-note" data-failure={worker.failure || undefined}>
-          {worker.failure ? failureSummary(worker.failure, t) : worker.reply?.summary}
-        </p>
+      {worker.failure && settings.length > 0 && (
+        <div className="worker-detail-failure-actions">
+          {settings.map(({ section, provider }) => (
+            <button
+              type="button"
+              className="button"
+              key={`${section}:${provider}`}
+              onClick={() => openSettings(section, provider)}
+            >
+              {t(section === "providers" ? "Open provider settings" : "Open model settings")}
+            </button>
+          ))}
+        </div>
       )}
-      <details
-        className="worker-tasks-details"
-        open={tasksOpen}
-        onToggle={(event) => setTasksOpen(event.currentTarget.open)}
-      >
-        <summary>{t("Background tasks")}</summary>
-        <RunTasks
-          projectId={projectId}
-          owner={owner}
-          taskList={taskList}
-          focusTask={focusedTask}
-          enabled={!inactive}
-          hideLabel
-          onOpenTask={(task) => setFocusedTask({ taskId: task.id })}
-        />
-      </details>
+      {(taskList.tasks.length > 0 || taskList.error) && (
+        <details
+          className="worker-tasks-details"
+          open={tasksOpen}
+          onToggle={(event) => setTasksOpen(event.currentTarget.open)}
+        >
+          <summary>{t("Background tasks")}</summary>
+          <RunTasks
+            projectId={projectId}
+            owner={owner}
+            taskList={taskList}
+            focusTask={focusedTask}
+            enabled={!inactive}
+            hideLabel
+            onOpenTask={(task) => setFocusedTask({ taskId: task.id })}
+          />
+        </details>
+      )}
       <div className="worker-detail-transcript">
         <ErrorLine message={live.error || failure} />
         {live.error && (

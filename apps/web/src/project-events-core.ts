@@ -10,6 +10,7 @@ import {
   type TicketId,
   type TicketSummary,
 } from "@eevee/protocol";
+import type { Translate } from "./i18n-core.ts";
 
 export const RECENT_TASK_MS = 5 * 60 * 1000;
 
@@ -46,29 +47,41 @@ export function relativeTime(at: number, now: number, locale: string): string {
   return format.format(Math.round(seconds / 86_400) || -1, "day");
 }
 
-type StripSummary = {
-  readonly label: "{count} failed" | "{count} running" | "{count} finished";
-  readonly count: number;
+export type RouterTaskIndicator = {
+  readonly activeCount: number;
+  readonly recentFailedCount: number;
+  readonly tone: "running" | "failed" | "idle";
 };
 
-export function recentTasks(
-  tasks: readonly BackgroundTaskRecord[],
+export function routerTaskIndicator(
+  tasks: readonly Pick<BackgroundTaskRecord, "status" | "startedAt" | "endedAt">[],
   now: number,
-): BackgroundTaskRecord[] {
-  return tasks
-    .filter(
-      (task) =>
-        isActiveTaskStatus(task.status) || now - (task.endedAt ?? task.startedAt) < RECENT_TASK_MS,
-    )
-    .sort((left, right) => left.startedAt - right.startedAt);
+): RouterTaskIndicator {
+  let activeCount = 0;
+  let recentFailedCount = 0;
+  for (const task of tasks) {
+    if (isActiveTaskStatus(task.status)) activeCount += 1;
+    else if (
+      FAILED_TASK_STATUSES.has(task.status) &&
+      now - (task.endedAt ?? task.startedAt) < RECENT_TASK_MS
+    ) {
+      recentFailedCount += 1;
+    }
+  }
+  return {
+    activeCount,
+    recentFailedCount,
+    tone: activeCount > 0 ? "running" : recentFailedCount > 0 ? "failed" : "idle",
+  };
 }
 
-export function stripSummary(tasks: readonly BackgroundTaskRecord[]): StripSummary {
-  const failed = tasks.filter((task) => FAILED_TASK_STATUSES.has(task.status));
-  if (failed.length) return { label: "{count} failed", count: failed.length };
-  const running = tasks.filter((task) => isActiveTaskStatus(task.status)).length;
-  if (running) return { label: "{count} running", count: running };
-  return { label: "{count} finished", count: tasks.length };
+export function routerTaskIndicatorLabel(indicator: RouterTaskIndicator, t: Translate): string {
+  const base = t("Background tasks");
+  if (indicator.tone === "running")
+    return `${base} · ${t("{count} running", { count: indicator.activeCount })}`;
+  if (indicator.tone === "failed")
+    return `${base} · ${t("{count} failed", { count: indicator.recentFailedCount })}`;
+  return base;
 }
 
 export type ProjectFeedModel = {

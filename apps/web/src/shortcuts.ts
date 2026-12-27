@@ -31,7 +31,7 @@ export const SHORTCUT_SHEET: ReadonlyArray<{
     title: "Navigate",
     rows: [
       ["palette", "Command palette"],
-      ["quickOpen", "Quick open"],
+      ["quickOpen", "Quick open file"],
       ["router", "Router"],
       ["board", "Board"],
       ["history", "History tree"],

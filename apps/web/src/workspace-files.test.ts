@@ -205,9 +205,11 @@ test("a project comes back to the tab that was open", () => {
   assert.equal(place.center, "document");
   assert.equal(spotId(workspaces, place.file), documentTabId(otherFile));
   assert.deepEqual(rememberedPlace(reading, [file.workspaceId]), START);
-  assert.deepEqual(rememberedPlace(saved({ center: "board" }, { ticket }), workspaces), START);
-  const legacy = parseSavedTabs(JSON.stringify({ shown: "router", ticket }));
-  assert.deepEqual(rememberedPlace(legacy, workspaces), START);
+  const home = saved(START, { ticket, file: reading.file });
+  assert.equal(home.shown, "board");
+  assert.deepEqual(rememberedPlace(home, workspaces), START);
+  assert.equal(home.file, reading.file);
+  assert.deepEqual(home.ticket, ticket);
 });
 
 test("saved tabs keep their stored form, and the last document outlives the file list", () => {
@@ -223,7 +225,7 @@ test("saved tabs keep their stored form, and the last document outlives the file
 });
 
 test("board ticket memory stays separate from document tabs", () => {
-  const selection = { id: TicketId.from(1), tab: "workers" as const };
+  const selection = { id: TicketId.from(1) };
   const onBoard: TabPlace = { center: "board", selection };
   const reviewing = followPlace(empty, onBoard);
   const reading = followPlace(reviewing, {

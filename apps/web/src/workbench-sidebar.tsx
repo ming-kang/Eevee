@@ -24,7 +24,7 @@ export function WorkbenchSidebar({
   error?: string | Problem;
   attention?: ReadinessAttention;
   openSettings: () => void;
-  openPalette: () => void;
+  openPalette?: () => void;
 }) {
   const { t } = useI18n();
   return (
@@ -55,15 +55,17 @@ export function WorkbenchSidebar({
       <ErrorLine message={error} />
       <div className="sidebar-footer">
         <SettingsButton attention={attention} open={openSettings} />
-        <button
-          type="button"
-          className="icon"
-          aria-label={t("Open command palette")}
-          title={shortcutHint(t("Open command palette"), "palette")}
-          onClick={openPalette}
-        >
-          <Search />
-        </button>
+        {openPalette && (
+          <button
+            type="button"
+            className="icon"
+            aria-label={t("Open command palette")}
+            title={shortcutHint(t("Open command palette"), "palette")}
+            onClick={openPalette}
+          >
+            <Search />
+          </button>
+        )}
         <ThemeToggle />
       </div>
     </aside>

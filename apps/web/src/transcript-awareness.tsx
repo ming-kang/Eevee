@@ -10,6 +10,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { Markdown } from "./markdown.tsx";
+import { ProblemDetails } from "./problem-details.tsx";
 import {
   failureDetail,
   failureLabels,
@@ -264,9 +265,13 @@ export const RunFeedback = memo(function RunFeedback({
         {retryAt !== undefined && <Countdown at={retryAt} attempt={attempt} />}
       </div>
       {hint && <p>{t(hint)}</p>}
-      {detail && failureDetail({ reason, detail }) && (
-        <RunError detail={detail} standalone={false} />
-      )}
+      {detail &&
+        failureDetail({ reason, detail }) &&
+        (hint ? (
+          <ProblemDetails detail={detail} />
+        ) : (
+          <RunError detail={detail} standalone={false} />
+        ))}
       {(retry || section) && (
         <div className="run-feedback-actions">
           {retry && (

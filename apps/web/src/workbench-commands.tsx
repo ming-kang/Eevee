@@ -72,7 +72,7 @@ export function workbenchCommands({
     {
       id: "quick-open",
       group: t("Navigate"),
-      label: t("Quick open"),
+      label: t("Quick open file"),
       shortcut: "quickOpen",
       keywords: "quick open file go to",
       run: () => openOverlay("quick-open"),

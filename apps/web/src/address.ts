@@ -71,7 +71,7 @@ function messageStep(message: RouterFocus | undefined) {
 const workerSteps = ({ workerId, entryId }: WorkerSpot) =>
   entryId === undefined ? [WorkerId.parse(workerId)] : [WorkerId.parse(workerId), `m-${entryId}`];
 
-function ticketSteps({ id, tab, workerId, entryId, taskId }: BoardSelection): string[] {
+function ticketSteps({ id, workerId, entryId, taskId }: BoardSelection): string[] {
   const ticket = TicketId.parse(id);
   if (workerId) {
     const worker = [ticket, WorkerId.parse(workerId)];
@@ -79,7 +79,7 @@ function ticketSteps({ id, tab, workerId, entryId, taskId }: BoardSelection): st
     if (taskId !== undefined) return [...worker, BackgroundTaskId.parse(taskId)];
     return worker;
   }
-  return tab === "workers" ? [ticket, "workers"] : [ticket];
+  return [ticket];
 }
 
 function fileSteps(file: FileSpot | undefined) {
@@ -127,15 +127,12 @@ const inTicket = (id: TicketId, selection: Omit<BoardSelection, "id"> = {}) =>
 function parseTicket(id: TicketId, [first, second, ...rest]: readonly string[]): Place | undefined {
   if (first === undefined) return inTicket(id);
   if (rest.length) return;
-  if (first === "workers")
-    return second === undefined ? inTicket(id, { tab: "workers" }) : undefined;
   if (!WorkerId.is(first)) return;
   const workerId = first;
-  if (second === undefined) return inTicket(id, { tab: "workers", workerId });
+  if (second === undefined) return inTicket(id, { workerId });
   const entryId = messageEntry(second);
-  if (entryId !== undefined) return inTicket(id, { tab: "workers", workerId, entryId });
-  if (BackgroundTaskId.is(second))
-    return inTicket(id, { tab: "workers", workerId, taskId: second });
+  if (entryId !== undefined) return inTicket(id, { workerId, entryId });
+  if (BackgroundTaskId.is(second)) return inTicket(id, { workerId, taskId: second });
   return;
 }
 
@@ -190,7 +187,6 @@ function parsePlace(steps: readonly string[], query: string): Place | undefined 
     return entryId === undefined ? undefined : { ...START, worker: { workerId: first, entryId } };
   }
   if (rest.length) return;
-  if (first === "board") return START;
   if (first === "chat") return chat;
   if (QuestionId.is(first)) return { ...chat, message: { kind: "question", id: first } };
   const entryId = messageEntry(first);

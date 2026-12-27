@@ -109,8 +109,8 @@ test("browser back and forward restore a place together with its own view state"
     entry.frame = `left ${left.length}`;
     left.push(String(entry.views.get("fold")));
   });
-  history.go({ selection: { id: TicketId.from(1), tab: "workers" } });
-  assert.deepEqual(browser.trail, ["/", "/t-1", "/t-1/workers"]);
+  history.go({ selection: { id: TicketId.from(1), workerId } });
+  assert.deepEqual(browser.trail, ["/", "/t-1", `/t-1/${workerId}`]);
   assert.equal(history.current.entry.views.has("fold"), false);
   browser.travel(-1);
   assert.deepEqual(history.current.place.selection, { id: TicketId.from(1) });
@@ -118,7 +118,7 @@ test("browser back and forward restore a place together with its own view state"
   assert.equal(history.current.entry.returning, true);
   assert.equal(history.current.entry.frame, "left 0");
   browser.travel(1);
-  assert.deepEqual(history.current.place.selection?.tab, "workers");
+  assert.equal(history.current.place.selection?.workerId, workerId);
   assert.equal(history.current.entry.frame, "left 1");
   history.back();
   history.back();
@@ -134,9 +134,9 @@ test("changes in place rewrite the address without adding a step", () => {
   const { browser, history } = opened();
   history.go(inspect(1));
   history.update((place) => ({
-    selection: place.selection && { ...place.selection, tab: "workers" },
+    selection: place.selection && { ...place.selection, workerId },
   }));
-  assert.deepEqual(browser.trail, ["/", "/t-1/workers"]);
+  assert.deepEqual(browser.trail, ["/", `/t-1/${workerId}`]);
 });
 
 test("a step taken while the browser is still travelling lands after it", () => {
@@ -222,25 +222,30 @@ test("closing returns to the matching step below instead of stacking another one
   assert.equal(browser.at, 2);
 });
 
-test("leaving a Worker returns to the list it was opened from, and otherwise replaces it", () => {
-  const { browser, history } = opened(`#/${a}/t-1/workers`);
-  const list = ticketPlace({ id: TicketId.from(1), tab: "workers" });
-  const worker = ticketPlace({ id: TicketId.from(1), tab: "workers", workerId });
+test("leaving a Worker returns to the Ticket overview with its view state, and otherwise replaces it", () => {
+  const { browser, history } = opened(`#/${a}/t-1`);
+  const overview = ticketPlace({ id: TicketId.from(1) });
+  const worker = ticketPlace({ id: TicketId.from(1), workerId });
+  history.current.entry.views.set("overview-scroll", 240);
   history.go(worker);
   assert.equal(browser.at, 1);
-  history.leave(list);
+  history.leave(overview);
   browser.settle();
   assert.equal(browser.at, 0);
+  assert.deepEqual(history.current.place.selection, { id: TicketId.from(1) });
+  assert.equal(history.current.entry.returning, true);
+  assert.equal(history.current.entry.views.get("overview-scroll"), 240);
   history.go(inspect(2));
   history.go(worker);
-  history.leave(list);
+  history.leave(overview);
   browser.settle();
   assert.equal(browser.at, 2);
-  assert.equal(browser.trail[browser.at], "/t-1/workers");
+  assert.equal(browser.trail[browser.at], "/t-1");
+  assert.deepEqual(history.current.place.selection, { id: TicketId.from(1) });
 });
 
 test("a place that no longer exists collapses into the step below it", () => {
-  const { browser, history } = opened(`#/${a}/board`);
+  const { browser, history } = opened(`#/${a}`);
   history.go(inspect(1));
   history.go(inspect(2));
   browser.travel(-1);
@@ -353,7 +358,6 @@ test("a slower navigation is abandoned once a newer one happens, but in-place ch
   history.go({
     selection: {
       id: TicketId.from(1),
-      tab: "workers",
       workerId: WorkerId.from(42),
     },
   });
@@ -373,7 +377,7 @@ test("a step is worth taking only when the screen of that layout changes", () =>
   assert.deepEqual(same(START, { ...START, surface: "sidebar" }), ["wide"]);
   assert.deepEqual(same(START, beside), ["wide", "drawer"]);
   assert.deepEqual(same(beside, { ...START, ...inspect(2) }), ["wide", "drawer"]);
-  const worker = ticketPlace({ ...inspect(1).selection, tab: "workers", workerId });
+  const worker = ticketPlace({ ...inspect(1).selection, workerId });
   assert.deepEqual(same(beside, worker), []);
   assert.deepEqual(
     same(worker, ticketPlace({ ...worker.selection, id: TicketId.from(1), entryId: 7 })),
@@ -418,7 +422,8 @@ test("the mobile bar highlights the view on screen", () => {
   assert.equal(mobileView({ ...inspect(1), surface: "chat" }), "conversation");
 });
 
-test("the center shows the board when a document is missing", () => {
+test("the Board owns the center on entry and after the last document closes", () => {
+  assert.equal(centerView(START, true), "board");
   assert.equal(centerView(inspect(1), false), "board");
   assert.equal(centerView({ center: "board" }, true), "board");
   assert.equal(centerView({ center: "document" }, true), "document");

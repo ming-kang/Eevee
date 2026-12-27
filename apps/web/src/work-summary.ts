@@ -1,4 +1,4 @@
-import { guidePath, parseEeveeRef } from "@eevee/protocol";
+import { guidePath, parseEeveeRef, TicketId, WorkerId } from "@eevee/protocol";
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import { isThoughtStep, isToolStep, type ToolStep, type WorkedStep } from "./transcript.ts";
 import {
@@ -113,6 +113,29 @@ export function summarizeWork(
 
 export function failedSteps(steps: readonly WorkedStep[]): number {
   return steps.filter((step) => isToolStep(step) && step.status === "failed").length;
+}
+
+export type DispatchedWorker = {
+  readonly key: string;
+  readonly workerId: WorkerId;
+  readonly ticketId: TicketId;
+  readonly title?: string;
+};
+
+export function dispatchedWorkers(steps: readonly WorkedStep[]): DispatchedWorker[] {
+  const seen = new Set<WorkerId>();
+  const dispatched: DispatchedWorker[] = [];
+  for (const step of steps) {
+    if (!isToolStep(step) || step.name !== "worker" || step.args?.action !== "start") continue;
+    if (step.status !== "done" || typeof step.details !== "object" || step.details === null)
+      continue;
+    const { workerId, ticketId } = step.details as { workerId?: unknown; ticketId?: unknown };
+    if (!WorkerId.is(workerId) || !TicketId.is(ticketId) || seen.has(workerId)) continue;
+    seen.add(workerId);
+    const title = text(step.args, "title");
+    dispatched.push({ key: step.key, workerId, ticketId, ...(title && { title }) });
+  }
+  return dispatched;
 }
 
 const stepStatuses: Partial<Record<ToolStep["status"], LocaleKey>> = {

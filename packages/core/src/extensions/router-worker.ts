@@ -116,6 +116,16 @@ const DISPATCH_MEMO = "eevee.worker-dispatch";
 
 type DispatchMemo = { workerId: WorkerId; ticketId: TicketId };
 
+function startedWorker(details: DispatchMemo) {
+  return {
+    ...toolResult(
+      `Started Worker ${details.workerId} on ${details.ticketId}. Its reply arrives as a notice; don't poll.`,
+      details,
+    ),
+    details,
+  };
+}
+
 function describeWorkerParameterError(args: Record<string, unknown>): string {
   switch (args.action) {
     case "start":
@@ -146,12 +156,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
         const input = parsed.value;
         if (input.action === "start") {
           const remembered = await api.memo<DispatchMemo>(DISPATCH_MEMO, context);
-          if (remembered) {
-            return toolResult(
-              `Started Worker ${remembered.workerId} on ${remembered.ticketId}. Its reply arrives as a notice; don't poll.`,
-              remembered,
-            );
-          }
+          if (remembered) return startedWorker(remembered);
           const { action, ticketId, prompt, ...worker } = input;
           const sent = await deps.send(
             ticketId,
@@ -165,10 +170,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
             { workerId: sent.workerId, ticketId: sent.ticket.id },
             context,
           );
-          return toolResult(
-            `Started Worker ${saved.workerId} on ${saved.ticketId}. Its reply arrives as a notice; don't poll.`,
-            saved,
-          );
+          return startedWorker(saved);
         }
         if (input.action === "trace") {
           const owner = await workerForId(api, input.workerId, context);

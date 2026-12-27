@@ -1,63 +1,118 @@
 import type { AgentRef, BackgroundTaskId, ProjectId } from "@eevee/protocol";
-import { ChevronRight, SquareTerminal } from "lucide-react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { SquareTerminal, X } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef } from "react";
 import { useI18n } from "./i18n.tsx";
+import { usePickerPopover } from "./picker-popover.ts";
 import { useNow } from "./project-events.tsx";
-import { recentTasks, stripSummary } from "./project-events-core.ts";
+import { routerTaskIndicator, routerTaskIndicatorLabel } from "./project-events-core.ts";
 import { useTaskList } from "./task-list.ts";
+import { ErrorLine } from "./ui.tsx";
 import { RunTasks } from "./worker-tasks.tsx";
 
 export const ROUTER_OWNER: AgentRef = { kind: "router" };
 const PRUNE_TICK_MS = 30_000;
+const POPOVER_WIDTH = 386;
 
-export function RouterTaskStrip({
+export function RouterTasksButton({
   projectId,
   focus,
+  hidden = false,
 }: {
   projectId: ProjectId;
   focus?: { readonly taskId: BackgroundTaskId; readonly at: number };
+  hidden?: boolean;
 }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, close, position, trigger, popover } = usePickerPopover<HTMLElement>(
+    "down",
+    POPOVER_WIDTH,
+    180,
+    "end",
+  );
+  const panelId = useId();
+  const titleId = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const taskList = useTaskList({ projectId, owner: ROUTER_OWNER, enabled: !hidden });
   const now = useNow(PRUNE_TICK_MS);
-  const listId = useId();
-  const taskList = useTaskList({ projectId, owner: ROUTER_OWNER });
+  const indicator = useMemo(() => routerTaskIndicator(taskList.tasks, now), [taskList.tasks, now]);
+  const label = routerTaskIndicatorLabel(indicator, t);
+
   useEffect(() => {
     if (focus) setOpen(true);
-  }, [focus]);
-  const visible = useMemo(() => recentTasks(taskList.tasks, now), [taskList.tasks, now]);
-  if (!visible.length && !focus) return null;
-  const summary = stripSummary(visible);
-  const latest = visible.at(-1);
+  }, [focus, setOpen]);
+  useEffect(() => {
+    if (hidden && open) setOpen(false);
+  }, [hidden, open, setOpen]);
+  useLayoutEffect(() => {
+    if (open) titleRef.current?.focus({ preventScroll: true });
+  }, [open]);
+
   return (
-    <section className="router-tasks" aria-label={t("Router background tasks")}>
+    <>
       <button
+        ref={trigger}
         type="button"
-        className="router-tasks-bar"
+        className="router-tasks-trigger icon"
+        data-tone={indicator.tone}
+        data-failed={indicator.recentFailedCount > 0 || undefined}
+        aria-haspopup="dialog"
         aria-expanded={open}
-        aria-controls={open ? listId : undefined}
-        onClick={() => setOpen(!open)}
+        aria-controls={open ? panelId : undefined}
+        aria-label={label}
+        title={label}
+        onClick={() => (open ? close() : setOpen(true))}
       >
-        <ChevronRight className={open ? "rotate-90" : ""} />
         <SquareTerminal aria-hidden="true" />
-        <span
-          className="router-tasks-count"
-          data-failed={summary.label === "{count} failed" || undefined}
-        >
-          {t(summary.label, { count: summary.count })}
-        </span>
-        {latest && <code className="truncate">{latest.command}</code>}
+        {indicator.activeCount > 0 && (
+          <span className="router-tasks-count" aria-hidden="true">
+            {indicator.activeCount}
+          </span>
+        )}
       </button>
       {open && (
-        <div id={listId}>
-          <RunTasks
-            projectId={projectId}
-            owner={ROUTER_OWNER}
-            focusTask={focus}
-            taskList={taskList}
-          />
-        </div>
+        <section
+          id={panelId}
+          ref={popover}
+          popover="manual"
+          role="dialog"
+          aria-labelledby={titleId}
+          className="picker-surface picker-popover router-tasks-popover"
+          style={position}
+        >
+          <div className="router-tasks-head">
+            <h2 id={titleId} ref={titleRef} tabIndex={-1}>
+              {t("Background tasks")}
+            </h2>
+            <button
+              type="button"
+              className="icon"
+              aria-label={t("Close")}
+              title={t("Close")}
+              onClick={() => close(true)}
+            >
+              <X />
+            </button>
+          </div>
+          <div className="router-tasks-body scroll">
+            {taskList.tasks.length ? (
+              <RunTasks
+                projectId={projectId}
+                owner={ROUTER_OWNER}
+                focusTask={focus}
+                enabled={!hidden}
+                taskList={taskList}
+                label={t("Router background tasks")}
+                hideLabel
+              />
+            ) : (
+              <>
+                <ErrorLine message={taskList.error} />
+                <p className="router-tasks-empty">{t("No background tasks.")}</p>
+              </>
+            )}
+          </div>
+        </section>
       )}
-    </section>
+    </>
   );
 }

@@ -24,7 +24,7 @@ const board: Place = { ...START, center: "board" };
 
 test("the page is named after the open Ticket or file", () => {
   const tickets = [{ id, title: "Export" }];
-  assert.equal(placeSubject(ticketPlace({ id, tab: "workers", workerId }), tickets), "Export");
+  assert.equal(placeSubject(ticketPlace({ id, workerId }), tickets), "Export");
   assert.equal(placeSubject(ticketPlace({ id }), []), id);
   assert.equal(placeSubject(board, tickets), undefined);
   const file: Place = { ...START, center: "document", file: { path: "docs/export.md" } };
@@ -39,15 +39,14 @@ test("every main place has a short address that leads back to it", () => {
     ["/m-27", { ...START, surface: "chat", message: { kind: "message", entryId: 27 } }],
     ["/q-4", { ...START, surface: "chat", message: { kind: "question", id: QuestionId.from(4) } }],
     ["/chat", { ...START, surface: "chat" }],
-    ["/w-42", { ...START, worker: { workerId } }],
+    ["/w-42", { ...board, worker: { workerId } }],
     ["/t-17", { ...board, selection: { id } }],
-    ["/t-17/workers", { ...board, selection: { id, tab: "workers" } }],
-    ["/t-17/w-42", { ...board, selection: { id, tab: "workers", workerId } }],
+    ["/t-17/w-42", { ...board, selection: { id, workerId } }],
     [
       "/t-17/w-42/task-5",
-      { ...board, selection: { id, tab: "workers", workerId, taskId: BackgroundTaskId.from(5) } },
+      { ...board, selection: { id, workerId, taskId: BackgroundTaskId.from(5) } },
     ],
-    ["/t-17/w-42/m-318", { ...board, selection: { id, tab: "workers", workerId, entryId: 318 } }],
+    ["/t-17/w-42/m-318", { ...board, selection: { id, workerId, entryId: 318 } }],
     ["/files", files],
     ["/files/docs/export.md", { ...files, file: { path: "docs/export.md" } }],
     [
@@ -67,17 +66,18 @@ test("every main place has a short address that leads back to it", () => {
     assert.equal(formatAddress(project, place), address);
     assert.deepEqual(parseAddress(address), { project, place });
   }
-  assert.deepEqual(ticketPlace({ id, tab: "workers", workerId }), {
+  assert.deepEqual(ticketPlace({ id, workerId }), {
     center: "board",
     surface: "center",
-    selection: { id, tab: "workers", workerId },
+    selection: { id, workerId },
   });
   assert.equal(parseAddress(`#/${projectA}/t-17`).project, project);
 });
 
 test("the address follows what the reader is looking at", () => {
   const beside: Place = { ...board, selection: { id } };
-  assert.deepEqual(parseAddress(`#/${project}/board`), { project, place: START });
+  assert.deepEqual(parseAddress(`#/${project}`), { project, place: board });
+  assert.equal(formatAddress(project, board), `#/${project}`);
   assert.equal(formatAddress(project, beside), `#/${project}/t-17`);
   assert.equal(formatAddress(project, { ...beside, surface: "chat" }), `#/${project}/chat`);
   const message = { kind: "message", conversationId: 9, key: "27:0" } as const;
@@ -93,6 +93,8 @@ test("addresses that lead nowhere are reported and keep the project when it is k
   for (const path of [
     "t-0",
     "t-17/unknown",
+    "t-17/workers",
+    "t-17/workers/w-42",
     "t-17/timeline",
     "t-17/workers/extra",
     "t-17/delivery",
@@ -178,12 +180,9 @@ test("a copied link pasted into the conversation becomes a reference the Router 
   const quote = (address: string) => quoteWebLinks(link(address), projectA, projects);
   assert.equal(quote(ticketAddress(projectA, { id })), "eevee:t-17");
   assert.equal(quote(ticketAddress(projectB, { id })), `eevee:${projectB}/t-17`);
-  assert.equal(quote(ticketAddress(projectA, { id, tab: "workers" })), "eevee:t-17");
-  assert.equal(quote(ticketAddress(projectA, { id, tab: "workers", workerId })), "eevee:w-42");
-  assert.equal(
-    quote(ticketAddress(projectA, { id, tab: "workers", workerId, entryId: 318 })),
-    "eevee:w-42/m-318",
-  );
+  assert.equal(quote(ticketAddress(projectA, { id, workerId })), "eevee:w-42");
+  assert.equal(quote(ticketAddress(projectA, { id, workerId, entryId: 318 })), "eevee:w-42/m-318");
+  assert.equal(quote(`#/${project}/t-17/workers`), link(`#/${project}/t-17/workers`));
   assert.equal(quote(`#/${project}/m-27`), "eevee:m-27");
   assert.equal(quote(`#/${project}/w-42/m-27`), "eevee:w-42/m-27");
   assert.equal(

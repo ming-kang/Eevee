@@ -5,12 +5,14 @@ import {
   NAV_DEFAULT,
   nextPaneFocus,
   type PaneFocus,
+  paneVisibility,
   parseChatWidth,
   parseNavWidth,
   parseStoredCollapsed,
   resolveEffectivePanelWidths,
   revealPaneInFocus,
 } from "./layout.ts";
+import type { Place } from "./place.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 
 function usePreference<T>(
@@ -34,7 +36,7 @@ function readScreen() {
   return { viewportWidth, kind: layoutKind(viewportWidth, coarsePointer) };
 }
 
-export function useWorkbenchLayout() {
+export function useWorkbenchLayout(place: Place) {
   const [{ viewportWidth, kind }, setScreen] = useState(readScreen);
   const [navWidth, setNavWidth] = usePreference("eevee:nav-width", parseNavWidth, widthString);
   const [chatWidth, setChatWidth] = usePreference("eevee:chat-width", parseChatWidth, widthString);
@@ -51,19 +53,18 @@ export function useWorkbenchLayout() {
   const [focusHidden, setFocusHidden] = useState<PaneFocus>(null);
   const [drag, setDrag] = useState<{ side: "left" | "right"; width: number }>();
   const mobile = kind === "mobile";
-  const navOverlays = kind === "drawer" || kind === "compact";
-  const chatOverlays = kind === "compact";
-  const navDocked = kind === "wide";
+  const panes = paneVisibility(kind, place, {
+    nav: navCollapsed || !!focusHidden?.nav,
+    chat: chatCollapsed || !!focusHidden?.chat,
+  });
   const chatDocked = kind === "wide" || kind === "drawer";
-  const navHidden = navCollapsed || (focusHidden?.nav ?? false);
-  const chatHidden = chatCollapsed || (focusHidden?.chat ?? false);
   const widths = resolveEffectivePanelWidths({
     viewportWidth,
     kind,
     navWidth: drag?.side === "left" ? drag.width : navWidth,
     chatWidth: drag?.side === "right" ? drag.width : chatWidth,
-    navCollapsed: navHidden,
-    chatCollapsed: chatHidden,
+    navCollapsed: panes.navClosed,
+    chatCollapsed: panes.chatClosed,
   });
 
   useEffect(() => {
@@ -110,10 +111,7 @@ export function useWorkbenchLayout() {
     ...widths,
     kind,
     mobile,
-    navOverlays,
-    chatOverlays,
-    navClosed: navDocked && navHidden,
-    chatClosed: chatDocked && chatHidden,
+    ...panes,
     navDrawerWidth: navWidth,
     chatDrawerWidth: chatWidth,
     resizing: Boolean(drag),

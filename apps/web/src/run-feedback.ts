@@ -37,12 +37,20 @@ function stripHarness(text: string) {
   return cleaned || text;
 }
 
+const CHATGPT_SHARED_LIMIT = /subscription[_ ]sharing[_ ]usage[_ ]limit/i;
+const USAGE_LIMIT =
+  /usage_limit_(?:reached|exceeded)|(?:chatgpt(?: workspace's)?|monthly) usage limit/i;
+const KEY_ERROR =
+  /(?:invalid|incorrect|missing|expired|revoked|no)[_ -]api[_ -]?key|api[_ -]?key(?: is)?[_ -](?:auth|invalid|incorrect|missing|expired|revoked|required|not[_ -](?:found|valid))/i;
+
 export function classifyFailure(reason = "", detail = "") {
   if (reason === "turn_limit") return "turnLimit";
   if (reason === "no_model") return "noModel";
   if (["aborted", "reset", "interrupted", "restart_limit"].includes(reason)) return "interrupted";
   const error = `${reason} ${detail}`;
   if (
+    CHATGPT_SHARED_LIMIT.test(error) ||
+    USAGE_LIMIT.test(error) ||
     /\b402\b|payment.required|insufficient.(?:quota|balance|credits?|funds)|credit balance|billing/i.test(
       error,
     )
@@ -50,7 +58,10 @@ export function classifyFailure(reason = "", detail = "") {
     return "quota";
   if (/\b429\b|rate[_ -]?limit|too many requests|quota|resource.exhausted/i.test(error))
     return "rateLimit";
-  if (/\b(?:401|403)\b|unauthori[sz]ed|forbidden|authenticat|api[_ -]?key|credentials/i.test(error))
+  if (
+    KEY_ERROR.test(error) ||
+    /\b(?:401|403)\b|unauthori[sz]ed|forbidden|authenticat|credentials/i.test(error)
+  )
     return "auth";
   if (
     /context[_ -]?(length|window|overflow)|maximum context|too many tokens|prompt (is )?too long/i.test(
@@ -86,7 +97,13 @@ const failureCopy = {
 export function failureLabels(reason?: string, detail?: string): readonly [LocaleKey, LocaleKey?] {
   if (reason === "truncated_reply") return ["Response truncated (reached output length limit)"];
   if (reason === "empty_reply") return ["Model returned an empty response."];
-  return failureCopy[classifyFailure(reason, detail)];
+  const kind = classifyFailure(reason, detail);
+  if (kind === "quota" && CHATGPT_SHARED_LIMIT.test(detail ?? ""))
+    return [
+      "ChatGPT shared subscription limit reached",
+      "Wait for your limit to reset, or switch to an API key.",
+    ];
+  return failureCopy[kind];
 }
 
 export function failureSection(

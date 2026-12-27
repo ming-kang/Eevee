@@ -45,12 +45,9 @@ export const chatPlace = ({ fileFocus }: Place, message?: RouterFocus): Partial<
 });
 
 export const ticketPlace = (selection: BoardSelection): Place => ({
-  center: "board",
-  surface: "center",
+  ...START,
   selection,
 });
-
-export const BOARD: Partial<Place> = { ...START, selection: undefined };
 
 export const documentPlace = (file?: FileSpot): Place => ({
   center: "document",
@@ -72,7 +69,7 @@ export type MobileView = "conversation" | "board" | "document" | "projects";
 export function mobileView({ surface, center }: Place): MobileView {
   if (surface === "sidebar") return "projects";
   if (surface === "chat") return "conversation";
-  return center === "document" ? "document" : "board";
+  return center;
 }
 
 export function centerView({ center }: Pick<Place, "center">, hasDocument: boolean): CenterView {

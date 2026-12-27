@@ -1,8 +1,12 @@
-import { Bookmark, ChevronRight, Reply, Wrench } from "lucide-react";
+import type { TicketId } from "@eevee/protocol";
+import { Bookmark, ChevronRight, KanbanSquare, Reply, Wrench } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
+import { ticketAddress } from "./address.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { clock, duration } from "./duration.ts";
 import { useI18n } from "./i18n.tsx";
+import { PlaceLink } from "./place-link.tsx";
+import { useRichMarkdown } from "./rich-markdown.tsx";
 import { ToolView } from "./tool-step.tsx";
 import {
   formatMessageTime,
@@ -16,7 +20,14 @@ import {
 } from "./transcript.ts";
 import { Thoughts } from "./transcript-awareness.tsx";
 import { useShineGate } from "./use-shine-gate.ts";
-import { failedSteps, stepChanges, stepHeading, summarizeWork } from "./work-summary.ts";
+import {
+  type DispatchedWorker,
+  dispatchedWorkers,
+  failedSteps,
+  stepChanges,
+  stepHeading,
+  summarizeWork,
+} from "./work-summary.ts";
 import { storeWorkedFold, workedFold } from "./worked-folds.ts";
 
 function formatAssistantMeta(
@@ -187,6 +198,66 @@ const ThoughtNote = memo(function ThoughtNote({
   );
 });
 
+const DispatchSummary = memo(function DispatchSummary({
+  ticketId,
+  items,
+}: {
+  ticketId: TicketId;
+  items: readonly DispatchedWorker[];
+}) {
+  const { t } = useI18n();
+  const env = useRichMarkdown();
+  const [open, setOpen] = useState(true);
+  if (!env) return null;
+  const title = env.tickets.get(ticketId)?.title || ticketId;
+  const destination = (workerId?: DispatchedWorker["workerId"]) => {
+    const selection = { id: ticketId, workerId };
+    return {
+      href: ticketAddress(env.projectId, selection),
+      open: () => env.openBoardRef({ kind: "ticket", ticketId, selection }),
+    };
+  };
+  return (
+    <div className="worked-dispatch">
+      <div className="worked-dispatch-head">
+        <PlaceLink
+          className="worked-dispatch-heading"
+          title={t("Open {name}", { name: title })}
+          {...destination()}
+        >
+          <KanbanSquare aria-hidden="true" />
+          <span className="truncate">{title}</span>
+        </PlaceLink>
+        <button
+          type="button"
+          className="icon worked-dispatch-toggle"
+          aria-expanded={open}
+          aria-label={t(open ? "Collapse" : "Show more")}
+          onClick={() => setOpen(!open)}
+        >
+          <ChevronRight aria-hidden="true" />
+        </button>
+      </div>
+      {open && (
+        <ul className="worked-dispatch-list">
+          {items.map((item) => (
+            <li key={item.key}>
+              <PlaceLink
+                className="worked-dispatch-worker"
+                title={t("Open {name}", { name: item.title ?? item.workerId })}
+                {...destination(item.workerId)}
+              >
+                <span className="truncate">{item.title ?? item.workerId}</span>
+                <ChevronRight aria-hidden="true" />
+              </PlaceLink>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+});
+
 export const WorkedGroup = memo(function WorkedGroup({
   item,
   foldKey,
@@ -213,6 +284,7 @@ export const WorkedGroup = memo(function WorkedGroup({
   });
   const summary = summarizeWork(item.steps, 3, locale);
   const failed = failedSteps(item.steps);
+  const dispatched = dispatchedWorkers(item.steps);
   const diff = { added: 0, removed: 0 };
   for (const step of item.steps) {
     if (isThoughtStep(step) || step.status === "failed") continue;
@@ -329,6 +401,12 @@ export const WorkedGroup = memo(function WorkedGroup({
             )}
           </div>
         </div>
+      )}
+      {Array.from(
+        Map.groupBy(dispatched, (item) => item.ticketId),
+        ([id, items]) => (
+          <DispatchSummary key={id} ticketId={id} items={items} />
+        ),
       )}
     </section>
   );

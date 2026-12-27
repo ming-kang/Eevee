@@ -58,7 +58,7 @@ import { QueueTray } from "./queue-tray.tsx";
 import type { Quote, QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRouterConversation } from "./router-conversation.tsx";
-import { ROUTER_OWNER, RouterTaskStrip } from "./router-tasks.tsx";
+import { ROUTER_OWNER, RouterTasksButton } from "./router-tasks.tsx";
 import { shortcutHint } from "./shortcuts.ts";
 import { showToast } from "./toast.ts";
 import { useStableLivePhase } from "./transcript-awareness.tsx";
@@ -391,7 +391,7 @@ export const Router = memo(function Router({
   return (
     <section className="pane router" hidden={hidden} aria-label={t("Router")}>
       <header className="bar router-bar">
-        <div className="router-contact-info">
+        <div className="router-contact-info flex-1">
           {mobile ? (
             <h1 className="truncate">{project.title}</h1>
           ) : (
@@ -407,7 +407,15 @@ export const Router = memo(function Router({
             </span>
           )}
         </div>
-        <div className="header-actions">{header}</div>
+        <div className="header-actions">
+          <RouterTasksButton
+            key={projectId}
+            projectId={projectId}
+            focus={taskFocus}
+            hidden={hidden}
+          />
+          {header}
+        </div>
       </header>
       <ErrorLine message={actionError || error || connectionError} />
       <QuestionVisibility value={markVisible}>
@@ -455,7 +463,6 @@ export const Router = memo(function Router({
         )}
         <TurnAnnouncement busy={liveBusy} failed={!!live?.runFailure} />
         <NotificationOffer working={tickets.some(({ activity }) => activity === "running")} />
-        <RouterTaskStrip key={projectId} projectId={projectId} focus={taskFocus} />
         <RouterComposer
           projectId={projectId}
           tickets={tickets}

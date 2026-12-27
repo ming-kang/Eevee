@@ -47,13 +47,12 @@ import { compactRouter } from "./message-composer.tsx";
 import { navigation, ReadingProvider, useReading, useVisit } from "./navigation.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import {
-  BOARD,
-  centerView,
   chatPlace,
   documentPlace,
   type MobileView,
   mobileView,
   type Place,
+  START,
   screenOf,
   UNPOINTED,
 } from "./place.ts";
@@ -128,11 +127,11 @@ export function Workbench({
   const markMessage = useCallback((editEntryId: number) => setTree({ editEntryId }), []);
   const closeTree = useCallback(() => setTree(undefined), []);
   const [routerFocus, setRouterFocus] = useState<RouterFocus>();
-  const layout = useWorkbenchLayout();
   const { entry, place } = useVisit();
   const { selection, center, surface, fileFocus } = place;
+  const layout = useWorkbenchLayout(place);
   const reading = useReading({ chatClosed: layout.chatClosed });
-  const { kind } = layout;
+  const { kind, shown } = layout;
   const enter = useCallback(
     (patch: Partial<Place>) => {
       const from = latest();
@@ -168,7 +167,7 @@ export function Workbench({
     dismissChat,
     toggleNav,
     toggleChat,
-  } = useWorkbenchPanes(layout, surface, enter, leave);
+  } = useWorkbenchPanes(layout, enter, leave);
   const action = useAction();
   const handleRemoved = useCallback(() => {
     cleanupProjectClientState(project.id);
@@ -232,7 +231,7 @@ export function Workbench({
   }, []);
   const [shownByDefault, setShownByDefault] = useState<BoardSelection>();
   const defaultSelection =
-    selection || !boardWide
+    shown !== "board" || selection || !boardWide
       ? undefined
       : defaultBoardSelection(tickets, [rememberedTicket, shownByDefault]);
   if (defaultSelection && defaultSelection.id !== shownByDefault?.id)
@@ -242,7 +241,6 @@ export function Workbench({
     () => activeSelection && tickets.find((ticket) => ticket.id === activeSelection.id),
     [activeSelection, tickets],
   );
-  const shown = centerView(place, activeTab !== undefined || layout.mobile);
   const covered = !!drawer || (layout.mobile && surface !== "center");
   const routerSeen = !chatClosed && drawer !== "left";
   const reads = useReplyReads();
@@ -320,7 +318,7 @@ export function Workbench({
   );
 
   const showBoard = useCallback(() => {
-    enter(BOARD);
+    enter({ ...START, selection: undefined, worker: undefined });
   }, [enter]);
 
   const showActiveWork = useCallback(() => {
@@ -400,7 +398,13 @@ export function Workbench({
       if (!returning && place.message) setRouterFocus(place.message);
     }
     if (!returning && !landing) return;
-    if (center === "document" && place.file) revisitFile(place.file, landing);
+    if (center === "document") {
+      if (place.file) revisitFile(place.file, landing);
+      else if (landing && !layout.mobile && surface === "center") {
+        update({ ...START, file: undefined });
+        browseFiles();
+      }
+    }
   });
   useLayoutEffect(() => {
     void entry;
@@ -409,9 +413,12 @@ export function Workbench({
   }, [entry, surface]);
 
   const pulse = useWorkspacePulse(state);
+  const filesVisible = layout.mobile
+    ? shown === "document" && !activeTab && surface === "center"
+    : !navClosed;
   const git = useWorkspaceGit(
     project,
-    !removed && (shown === "document" || selection !== undefined || (!layout.mobile && !navClosed)),
+    !removed && (shown === "document" || selection !== undefined || filesVisible),
     pulse,
   );
   const changes = useMemo(
@@ -468,7 +475,7 @@ export function Workbench({
   useEffect(() => {
     document.title = pageTitle;
   }, [pageTitle]);
-  const running = !layout.mobile && shown !== "board" && activeWork && (
+  const running = !layout.mobile && shown === "document" && activeWork && (
     <button
       type="button"
       className="running-pill"
@@ -591,7 +598,7 @@ export function Workbench({
     <PanelBoundary resetKeys={[project.id]}>
       <FileExplorer
         project={project}
-        active={!removed && (layout.mobile ? shown === "document" : !navClosed)}
+        active={!removed && filesVisible}
         activeFile={activeFile}
         folder={folder}
         gitByWorkspace={git.byWorkspace}
@@ -602,7 +609,8 @@ export function Workbench({
       />
     </PanelBoundary>
   );
-  const tabStrip = (!layout.mobile || (surface === "center" && shown === "document")) && (
+  const showTabs = !layout.mobile || (surface === "center" && shown === "document");
+  const tabStrip = showTabs && (
     <CenterTabs
       project={project}
       shown={shown}
@@ -686,7 +694,7 @@ export function Workbench({
                   }
                   attention={attention}
                   openSettings={() => settings(attention?.section, attention?.provider)}
-                  openPalette={() => setOverlay("palette")}
+                  openPalette={layout.mobile ? () => setOverlay("palette") : undefined}
                 >
                   {layout.mobile ? (
                     <ProjectList
@@ -700,86 +708,84 @@ export function Workbench({
                     explorer
                   )}
                 </WorkbenchSidebar>
-                {tabStrip}
-                <section
-                  ref={boardBox}
-                  className="board board-split pane"
-                  data-has-selection={activeSelection !== undefined || undefined}
-                  hidden={shown !== "board"}
-                  inert={covered}
-                  aria-label={t("Board")}
-                >
-                  <PanelBoundary resetKeys={[project.id]} hidden={shown !== "board"}>
-                    {state && (
-                      <div className="board-split-grid">
-                        <div className="board-split-list">
-                          <BoardList
-                            projectId={project.id}
-                            tickets={tickets}
-                            total={state.counts.totalTickets}
-                            questions={questions}
-                            ticketsHistory={ticketsHistory}
-                            activeTicketId={activeSelection?.id}
-                            openQuestion={openQuestion}
-                            askAbout={(ticket) => quote(ticket.title, ticketAnchor(ticket))}
-                            visitDraft={visitDraft}
-                            open={openBoardItem}
-                          />
+                <div className="workbench-center pane">
+                  {tabStrip}
+                  <section
+                    ref={boardBox}
+                    className="board board-split pane"
+                    data-has-selection={activeSelection !== undefined || undefined}
+                    hidden={shown !== "board"}
+                    inert={covered}
+                    aria-label={t("Board")}
+                  >
+                    <PanelBoundary resetKeys={[project.id]} hidden={shown !== "board"}>
+                      {state && (
+                        <div className="board-split-grid">
+                          <div className="board-split-list">
+                            <BoardList
+                              projectId={project.id}
+                              tickets={tickets}
+                              total={state.counts.totalTickets}
+                              questions={questions}
+                              ticketsHistory={ticketsHistory}
+                              activeTicketId={activeSelection?.id}
+                              openQuestion={openQuestion}
+                              askAbout={(ticket) => quote(ticket.title, ticketAnchor(ticket))}
+                              visitDraft={visitDraft}
+                              open={openBoardItem}
+                            />
+                          </div>
+                          <div className="board-split-detail">
+                            {activeSelection && detail && (
+                              <PanelBoundary resetKeys={[project.id, detail.id]} hidden={covered}>
+                                <Suspense fallback={null}>
+                                  <BoardDetail
+                                    key={detail.id}
+                                    projectId={project.id}
+                                    ticket={detail}
+                                    selection={activeSelection}
+                                    opened={selection !== undefined}
+                                    navigate={openBoardItem}
+                                    leaveWorker={() => leaveWorker(detail.id)}
+                                    questions={questions}
+                                    openQuestion={openQuestion}
+                                    openSource={openQuoteAnchor}
+                                    continueWork={ask}
+                                    openSettings={settings}
+                                    inactive={covered}
+                                    close={closeBoardSelection}
+                                    forget={() => forgetTicket(detail.id)}
+                                    quote={quote}
+                                  />
+                                </Suspense>
+                              </PanelBoundary>
+                            )}
+                          </div>
                         </div>
-                        <div className="board-split-detail">
-                          {activeSelection && detail ? (
-                            <PanelBoundary resetKeys={[project.id, detail.id]} hidden={covered}>
-                              <Suspense fallback={null}>
-                                <BoardDetail
-                                  key={detail.id}
-                                  projectId={project.id}
-                                  ticket={detail}
-                                  selection={activeSelection}
-                                  opened={selection !== undefined}
-                                  navigate={openBoardItem}
-                                  leaveWorker={() => leaveWorker(detail.id)}
-                                  questions={questions}
-                                  openQuestion={openQuestion}
-                                  openSource={openQuoteAnchor}
-                                  continueWork={ask}
-                                  openSettings={settings}
-                                  inactive={covered}
-                                  close={closeBoardSelection}
-                                  forget={() => forgetTicket(detail.id)}
-                                  quote={quote}
-                                />
-                              </Suspense>
-                            </PanelBoundary>
-                          ) : (
-                            <div className="board-detail-empty">
-                              <p>{t("Select a ticket from the list.")}</p>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </PanelBoundary>
-                </section>
-                <Documents
-                  project={project}
-                  tabs={documents}
-                  active={activeId}
-                  dirty={dirty}
-                  git={git}
-                  pulse={pulse}
-                  changes={changes}
-                  openChange={openChange}
-                  hidden={shown !== "document"}
-                  inert={covered}
-                  leave={leaveDocument}
-                  close={closeDocument}
-                  back={back}
-                  quote={quote}
-                  ask={ask}
-                  fileFocus={fileFocus}
-                >
-                  {layout.mobile && !activeTab && explorer}
-                </Documents>
+                      )}
+                    </PanelBoundary>
+                  </section>
+                  <Documents
+                    project={project}
+                    tabs={documents}
+                    active={activeId}
+                    dirty={dirty}
+                    git={git}
+                    pulse={pulse}
+                    changes={changes}
+                    openChange={openChange}
+                    hidden={shown !== "document"}
+                    inert={covered}
+                    leave={leaveDocument}
+                    close={closeDocument}
+                    back={back}
+                    quote={quote}
+                    ask={ask}
+                    fileFocus={fileFocus}
+                  >
+                    {layout.mobile && !activeTab && explorer}
+                  </Documents>
+                </div>
                 <aside
                   className="chat pane"
                   id="workbench-chat"

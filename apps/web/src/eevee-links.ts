@@ -57,12 +57,12 @@ export async function resolveBoardRef(
   if (ref.kind === "message") {
     return {
       projectId,
-      selection: { id: ticketId, tab: "workers", workerId, entryId: ref.entryId },
+      selection: { id: ticketId, workerId, entryId: ref.entryId },
     };
   }
   return {
     projectId,
-    selection: { id: ticketId, tab: "workers", workerId },
+    selection: { id: ticketId, workerId },
   };
 }
 

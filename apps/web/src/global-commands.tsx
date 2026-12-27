@@ -131,7 +131,7 @@ export function CommandPalette({
           aria-controls={listId}
           aria-activedescendant={selected >= 0 ? `${listId}-${selected}` : undefined}
           aria-label={t("Search commands")}
-          placeholder={t("Search…")}
+          placeholder={t(tickets ? "Search commands and tickets…" : "Search commands")}
           autoComplete="off"
           value={query}
           onChange={(event) => {

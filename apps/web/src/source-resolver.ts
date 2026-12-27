@@ -66,7 +66,6 @@ export async function resolveSource(
       const entryId = entryIdFromKey(anchor.key);
       if (entryId === undefined) return { kind: "unavailable" };
       return ticket(anchor.ticketId, {
-        tab: "workers",
         workerId: WorkerId.from(anchor.conversationId),
         entryId,
       });

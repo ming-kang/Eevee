@@ -85,7 +85,7 @@ export function useWorkbenchTickets({
   );
 
   const leaveWorker = useCallback(
-    (id: TicketId) => navigation.leave({ ...UNPOINTED, ...ticketPlace({ id, tab: "workers" }) }),
+    (id: TicketId) => navigation.leave({ ...UNPOINTED, ...ticketPlace({ id }) }),
     [],
   );
 

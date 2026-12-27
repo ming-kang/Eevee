@@ -30,7 +30,6 @@ test("a match opens where its words are, with the words marked", () => {
   const workerId = WorkerId.from(9);
   assert.deepEqual(matchSelection({ ticketId, where: "worker", workerId, text: "" }), {
     id: ticketId,
-    tab: "workers",
     workerId,
   });
   assert.deepEqual(matchSelection({ ticketId, where: "content", text: "" }), { id: ticketId });

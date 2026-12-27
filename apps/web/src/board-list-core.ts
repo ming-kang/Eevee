@@ -10,6 +10,8 @@ import {
 } from "@eevee/protocol";
 import { hasOpenWork } from "./board.ts";
 import { type BoardOrder, sortByPlacement, sortByRecency } from "./board-order.ts";
+import type { Translate } from "./i18n-core.ts";
+import { failureSummary } from "./run-feedback.ts";
 
 const RECENT_CLOSED_LIMIT = 5;
 const QUESTION_SUBJECT_CHARACTERS = 160;
@@ -105,6 +107,10 @@ export function boardListContent(
   ticket: Ticket,
   questions: readonly RouterQuestion[],
 ): BoardListContent {
+  if (isClosedTicket(ticket)) {
+    return { message: { kind: "preview" }, actions: [] };
+  }
+
   const pending = pendingBoardQuestion(ticket.id, questions);
   if (pending) {
     return {
@@ -116,19 +122,52 @@ export function boardListContent(
   const actions: BoardListAction[] = [];
   if (ticket.activeTasks > 0) actions.push({ kind: "tasks" });
 
-  if (ticket.lastWorker?.failure && !isClosedTicket(ticket)) {
+  if (ticket.lastWorker?.failure) {
     const { title, failure } = ticket.lastWorker;
     return { message: { kind: "failure", title, failure }, actions };
   }
-  if (ticket.lastWorker?.text) {
+  if (ticket.activity !== "running" && ticket.lastWorker?.text) {
     const { title, text } = ticket.lastWorker;
     const href = firstHttpUrl(text);
     if (href) actions.push({ kind: "link", href });
     return { message: { kind: "reply", title, text }, actions };
   }
-  const text = plainText(ticket.preview ?? "") || undefined;
+  const text =
+    ticket.activity === "running" ? undefined : plainText(ticket.preview ?? "") || undefined;
   return {
     message: { kind: "preview", ...(text && { text }) },
     actions,
   };
+}
+
+const TITLE_SEPARATORS = /^\s*[:：,，;；\-—–·|]/u;
+const TITLE_SEPARATOR_RUN = /^[\s:：,，;；\-—–·|]+/u;
+
+function withoutRepeatedTitle(text: string | undefined, title: string): string | undefined {
+  const trimmed = text?.trim();
+  if (!trimmed) return undefined;
+  const cleanTitle = title.trim();
+  if (!cleanTitle) return trimmed;
+  if (trimmed.toLowerCase() === cleanTitle.toLowerCase()) return undefined;
+  if (trimmed.toLowerCase().startsWith(cleanTitle.toLowerCase())) {
+    const rest = trimmed.slice(cleanTitle.length);
+    if (TITLE_SEPARATORS.test(rest)) {
+      return rest.replace(TITLE_SEPARATOR_RUN, "").trim() || undefined;
+    }
+  }
+  return trimmed;
+}
+
+export function boardListSummaryText(
+  message: BoardListMessage,
+  title: string,
+  t: Translate,
+): string | undefined {
+  if (message.kind === "question") return message.text;
+  if (message.kind === "failure")
+    return message.failure ? failureSummary(message.failure, t) : message.title;
+  if (message.kind === "reply") {
+    return withoutRepeatedTitle(withoutRepeatedTitle(message.text, message.title), title);
+  }
+  return withoutRepeatedTitle(message.text, title);
 }

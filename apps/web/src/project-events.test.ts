@@ -15,6 +15,7 @@ import {
   WorkerId,
   workspaceKey,
 } from "@eevee/protocol";
+import { type Translate, translate } from "./i18n-core.ts";
 import {
   applyFetchedQuestion,
   applyFetchedTicket,
@@ -27,10 +28,10 @@ import {
   eventTime,
   historyCursorOf,
   RECENT_TASK_MS,
-  recentTasks,
   relativeTime,
+  routerTaskIndicator,
+  routerTaskIndicatorLabel,
   selectProjectState,
-  stripSummary,
 } from "./project-events-core.ts";
 import { resolveSource } from "./source-resolver.ts";
 import { projectA } from "./test-projects.ts";
@@ -124,50 +125,75 @@ test("ticket usage refreshes when running tickets settle or vanish, not on unrel
   assert.equal(ticketUsageStale(undefined, running), false);
 });
 
-test("recent task strip filters and summarizes authoritative task records", () => {
-  const active = [
-    { id: BackgroundTaskId.from(1), command: "git fetch", status: "running", startedAt: 1000 },
-  ] as const;
-  const finished = [
-    {
-      id: BackgroundTaskId.from(1),
-      command: "git fetch",
-      status: "completed",
-      startedAt: 1000,
-      endedAt: 3000,
-      exitCode: 0,
-    },
-  ] as const;
-  assert.deepEqual(recentTasks(finished, 3000), finished);
-  assert.deepEqual(recentTasks(finished, 3000 + RECENT_TASK_MS), []);
-  assert.deepEqual(recentTasks(active, 3000 + RECENT_TASK_MS), active);
-  const running = {
-    id: BackgroundTaskId.from(2),
-    command: "sleep 9",
-    status: "running",
-    startedAt: 1,
-  } as const;
-  const failed = {
-    id: BackgroundTaskId.from(3),
-    command: "npm test",
+test("router header task indicator counts active tasks and only recent failures", () => {
+  const now = 1_000_000;
+  const running = { status: "running", startedAt: 1 } as const;
+  const stopping = { status: "stopping", startedAt: 2 } as const;
+  const failedNow = { status: "failed", startedAt: 10, endedAt: now - 10_000 } as const;
+  const timedOut = { status: "timed_out", startedAt: 10, endedAt: now - 20_000 } as const;
+  const interrupted = { status: "interrupted", startedAt: now - 30_000 } as const;
+  const boundaryFailure = {
     status: "failed",
-    startedAt: 2,
-    endedAt: 4,
+    startedAt: 10,
+    endedAt: now - RECENT_TASK_MS,
   } as const;
-  const done = {
-    id: BackgroundTaskId.from(4),
-    command: "ls",
-    status: "completed",
-    startedAt: 3,
-    endedAt: 5,
+  const oldFailure = {
+    status: "failed",
+    startedAt: 10,
+    endedAt: now - RECENT_TASK_MS - 1,
   } as const;
-  assert.deepEqual(
-    recentTasks([done, running, failed], 1000).map(({ id }) => id),
-    ["task-2", "task-3", "task-4"],
+  const cancelled = { status: "cancelled", startedAt: 10, endedAt: now - 5 } as const;
+  const completed = { status: "completed", startedAt: 10, endedAt: now - 5 } as const;
+
+  assert.deepEqual(routerTaskIndicator([], now), {
+    activeCount: 0,
+    recentFailedCount: 0,
+    tone: "idle",
+  });
+  assert.deepEqual(routerTaskIndicator([completed, cancelled, boundaryFailure, oldFailure], now), {
+    activeCount: 0,
+    recentFailedCount: 0,
+    tone: "idle",
+  });
+  assert.deepEqual(routerTaskIndicator([failedNow, timedOut, interrupted], now), {
+    activeCount: 0,
+    recentFailedCount: 3,
+    tone: "failed",
+  });
+  assert.deepEqual(routerTaskIndicator([running, stopping, failedNow, oldFailure], now), {
+    activeCount: 2,
+    recentFailedCount: 1,
+    tone: "running",
+  });
+});
+
+test("router header task labels name the count without extra prose", () => {
+  const en: Translate = (key, params) => translate("en", key, params);
+  const zh: Translate = (key, params) => translate("zh-CN", key, params);
+  assert.equal(
+    routerTaskIndicatorLabel({ activeCount: 0, recentFailedCount: 0, tone: "idle" }, en),
+    "Background tasks",
   );
-  assert.deepEqual(stripSummary([running, failed]), { label: "{count} failed", count: 1 });
-  assert.deepEqual(stripSummary([running, done]), { label: "{count} running", count: 1 });
-  assert.deepEqual(stripSummary([done]), { label: "{count} finished", count: 1 });
+  assert.equal(
+    routerTaskIndicatorLabel({ activeCount: 0, recentFailedCount: 0, tone: "idle" }, zh),
+    "后台任务",
+  );
+  assert.equal(
+    routerTaskIndicatorLabel({ activeCount: 2, recentFailedCount: 1, tone: "running" }, en),
+    "Background tasks · 2 running",
+  );
+  assert.equal(
+    routerTaskIndicatorLabel({ activeCount: 2, recentFailedCount: 1, tone: "running" }, zh),
+    "后台任务 · 2 项运行中",
+  );
+  assert.equal(
+    routerTaskIndicatorLabel({ activeCount: 0, recentFailedCount: 1, tone: "failed" }, en),
+    "Background tasks · 1 failed",
+  );
+  assert.equal(
+    routerTaskIndicatorLabel({ activeCount: 0, recentFailedCount: 1, tone: "failed" }, zh),
+    "后台任务 · 1 项失败",
+  );
 });
 
 test("times read as ages for a week, then as dates that name other years", () => {
@@ -517,7 +543,6 @@ test("message citations never follow a Worker to another Ticket", async () => {
       kind: "board",
       selection: {
         id: TICKET,
-        tab: "workers",
         workerId,
         entryId: 1,
       },

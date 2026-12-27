@@ -43,6 +43,8 @@ test("modifiers tell neighbouring shortcuts apart", () => {
   assert.deepEqual(matched(press("b", "KeyB", "ctrl")), ["sidebar"]);
   assert.deepEqual(matched(press("B", "KeyB", "ctrl", "shift")), ["board"]);
   assert.deepEqual(matched(press("∫", "KeyB", "meta", "alt")), ["chat"]);
+  assert.deepEqual(matched(press("k", "KeyK", "ctrl")), ["palette"]);
+  assert.deepEqual(matched(press("p", "KeyP", "ctrl")), ["quickOpen"]);
   assert.deepEqual(matched(press("p", "KeyP", "meta")), ["quickOpen"]);
   assert.deepEqual(matched(press("P", "KeyP", "ctrl", "shift")), ["palette"]);
   assert.deepEqual(matched(press("<", "Comma", "ctrl", "shift")), ["projectSettings"]);

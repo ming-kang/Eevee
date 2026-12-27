@@ -11,28 +11,23 @@ import {
   ArrowLeft,
   Check,
   ChevronRight,
+  CircleX,
   Link,
   MessageSquare,
   MessageSquareText,
+  RotateCcw,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionMenu } from "./action-menu.tsx";
 import { ticketAddress, webLink } from "./address.ts";
 import { api, useAction, useQuery } from "./api.ts";
-import {
-  type BoardSelection,
-  nextTicketTab,
-  TICKET_TABS,
-  type TicketTab,
-  ticketAnchor,
-  ticketState,
-} from "./board.ts";
+import { type BoardSelection, ticketAnchor, ticketDetailView } from "./board.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
 import { CopyButton } from "./copy-button.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
-import { useReadingMemory } from "./navigation.ts";
+import { useReadingMemory, useViewState } from "./navigation.ts";
 import { useProjectState } from "./project-events.tsx";
 import type { Annotation, Quote, QuoteAnchor } from "./quote.ts";
 import { RelativeTime } from "./relative-time.tsx";
@@ -84,46 +79,6 @@ function useTicketDetail(projectId: ProjectId, ticketId: TicketId) {
   return { ticket, error, retry: reload };
 }
 
-function TicketTabs({
-  id,
-  current,
-  select,
-  workersAlert,
-}: {
-  id: string;
-  current: TicketTab;
-  select: (tab: TicketTab) => void;
-  workersAlert: ReactNode;
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="ticket-tabs" role="tablist" aria-label={t("Board detail")}>
-      {(Object.keys(TICKET_TABS) as TicketTab[]).map((tab) => (
-        <button
-          key={tab}
-          type="button"
-          role="tab"
-          id={`${id}-${tab}`}
-          aria-controls={`${id}-panel`}
-          aria-selected={tab === current}
-          tabIndex={tab === current ? 0 : -1}
-          onClick={() => select(tab)}
-          onKeyDown={(event) => {
-            const next = nextTicketTab(event.key, tab);
-            if (!next) return;
-            event.preventDefault();
-            document.getElementById(`${id}-${next}`)?.focus();
-            select(next);
-          }}
-        >
-          <span>{t(TICKET_TABS[tab])}</span>
-          {tab === "workers" && workersAlert}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 export function BoardDetail(props: BoardDetailProps) {
   const {
     projectId,
@@ -143,9 +98,7 @@ export function BoardDetail(props: BoardDetailProps) {
     forget,
   } = props;
   const { t } = useI18n();
-  const id = useId();
   const { ticket, error, retry } = useTicketDetail(projectId, summary.id);
-  const tab: TicketTab = selection.tab === "workers" ? "workers" : "overview";
   const usage = useTicketUsage(projectId)[summary.id];
   const reads = useTicketReads(projectId);
   const action = useAction();
@@ -158,39 +111,31 @@ export function BoardDetail(props: BoardDetailProps) {
     (item) => item.ticketId === summary.id && item.status === "pending",
   );
   const waitingForUser = pending.length > 0;
-  const shown = ticket ?? summary;
+  const view = ticketDetailView(summary, ticket, waitingForUser);
+  const [briefOpen, setBriefOpen] = useViewState(`ticket-brief:${summary.id}`, false);
   const title = ticket ? ticketTitle(ticket.content) || t("Untitled") : summary.title;
   const tabTitle = title || summary.id;
-  const closed = shown.closedAt !== undefined;
+  const closed = view.closed;
   const unseenFailures = unseenFailedTasks(summary, reads);
   const [failedTasks, setFailedTasks] = useState(unseenFailures);
   if (unseenFailures > failedTasks) setFailedTasks(unseenFailures);
   useEffect(() => {
     if (opened && !inactive) markTicketRead(projectId, summary);
   }, [opened, inactive, projectId, summary]);
-  const failedWorkers =
-    ticket?.workers.filter((worker) => worker.closedAt === undefined && worker.failure).length ?? 0;
-  const openWorkers = ticket?.workers.filter((worker) => worker.closedAt === undefined) ?? [];
-  const unreadFinish = isUnseenFinish(shown, reads);
-  const singleWorker = tab === "workers" && selection.workerId !== undefined;
-
-  function selectTab(next: TicketTab) {
-    if (next === tab) return;
-    navigate(next === "workers" ? { id: summary.id, tab: "workers" } : { id: summary.id }, false);
-  }
+  const openWorkers = view.workers.filter((worker) => worker.closedAt === undefined);
+  const unreadFinish = isUnseenFinish(summary, reads);
+  const singleWorker = selection.workerId !== undefined;
 
   function openWorker(workerId: WorkerId) {
-    navigate({ id: summary.id, tab: "workers", workerId });
+    navigate({ id: summary.id, workerId });
   }
 
-  const name = title || summary.id;
-  const workersAlert =
-    failedWorkers > 0 || failedTasks > 0 ? (
-      <span className="ticket-tab-alert" role="img" aria-label={t("Failed")}>
-        <span className="unread-dot" aria-hidden="true" />
-        {failedTasks > 0 && <span>{failedTasks}</span>}
-      </span>
-    ) : undefined;
+  const showBrief = view.body.trim().length > 0;
+  const briefBody = (
+    <div className="ticket-context-body ticket-markdown">
+      <Markdown source={view.body} />
+    </div>
+  );
 
   return (
     <section
@@ -201,203 +146,218 @@ export function BoardDetail(props: BoardDetailProps) {
       inert={inactive}
     >
       <div className="ticket-sheet">
-        <header className="board-detail-tools">
-          <button
-            type="button"
-            className="icon board-detail-back"
-            aria-label={t("Back")}
-            title={t("Back")}
-            onClick={close}
-          >
-            <ArrowLeft />
-          </button>
-          <span className="ticket-origin" title={tabTitle}>
-            {summary.id}
-          </span>
-          {ticket && (
-            <button
-              type="button"
-              className="icon"
-              title={t("Ask Router")}
-              aria-label={t("Ask Router")}
-              onClick={() => quote(tabTitle, ticketAnchor(ticket))}
-            >
-              <MessageSquareText />
-            </button>
-          )}
-          {ticket && (
-            <CopyButton
-              label="Copy link"
-              text={webLink(ticketAddress(projectId, { ...selection, id: ticket.id }))}
-            />
-          )}
-          {ticket && closed && (
-            <button
-              type="button"
-              className="button"
-              disabled={action.busy}
-              onClick={() =>
-                void action.run(async () => {
-                  await api.openTicket(projectId, ticket.id);
-                  retry();
-                })
-              }
-            >
-              {t("Reopen")}
-            </button>
-          )}
-          {ticket && !closed && (
-            <button
-              type="button"
-              className="button"
-              disabled={action.busy}
-              onClick={() => setConfirmingClose(true)}
-            >
-              {t("Close")}
-            </button>
-          )}
-          {ticket && (
-            <ActionMenu
-              label={t("Ticket actions")}
-              groups={[
-                [
-                  {
-                    label: "Related conversations",
-                    icon: <MessageSquare />,
-                    run: () => setMentionsOpen(true),
-                  },
-                  ...(canContinueTicket(ticket)
-                    ? [
-                        {
-                          label: "Continue this work" as const,
-                          icon: <Link />,
-                          run: () =>
-                            continueWork({
-                              source: ticketAnchor(ticket),
-                              excerpt: tabTitle,
-                            }),
-                        },
-                      ]
-                    : []),
-                  ...(unreadFinish || unseenFailures > 0
-                    ? [
-                        {
-                          label: "Mark as read" as const,
-                          icon: <Check />,
-                          run: () => {
-                            markTicketRead(projectId, summary);
-                            setFailedTasks(0);
-                          },
-                        },
-                      ]
-                    : []),
-                ],
-                [
-                  {
-                    label: "Delete ticket",
-                    icon: <Trash2 />,
-                    run: () => setConfirmingDelete(true),
-                  },
-                ],
-              ]}
-            />
-          )}
-        </header>
-        <ErrorLine message={action.error || error} />
-        {error && (
-          <button type="button" className="button self-start" onClick={retry}>
-            {t("Retry")}
-          </button>
-        )}
-        <div className="ticket-sheet-head">
-          <div className="ticket-sheet-measure">
-            <div className="board-detail-title">
-              <TicketStateIcon state={ticketState(shown, waitingForUser)} />
-              <div className="board-detail-heading">
-                <h2>{tabTitle}</h2>
-                <div className="board-detail-meta">
-                  <TicketStatus state={ticketState(shown, waitingForUser)} />
-                  <RelativeTime at={shown.updatedAt} />
-                  {summary.todoProgress.total > 0 && (
-                    <span className="ticket-todo-count" title={t("To-dos")}>
-                      {summary.todoProgress.completed}/{summary.todoProgress.total}
-                    </span>
-                  )}
-                  <TicketUsageBadge usage={usage} detailed />
-                </div>
-              </div>
-            </div>
-            {pending.length > 0 && (
-              <div className="ticket-questions">
-                {pending.map((item) => (
-                  <button key={item.id} type="button" onClick={() => openQuestion(item.id)}>
-                    <span>{item.items[0]?.question}</span>
-                    <span className="ticket-question-answer">
-                      {t("Answer")}
-                      <ChevronRight />
-                    </span>
+        {singleWorker ? (
+          <>
+            {(action.error || error) && (
+              <div className="board-detail-error">
+                <ErrorLine message={action.error || error} />
+                {error && (
+                  <button type="button" className="button self-start" onClick={retry}>
+                    {t("Retry")}
                   </button>
-                ))}
+                )}
               </div>
             )}
-            <TicketTabs id={id} current={tab} select={selectTab} workersAlert={workersAlert} />
-          </div>
-        </div>
-        {tab === "workers" && singleWorker ? (
-          <div
-            className="worker-tab-host"
-            role="tabpanel"
-            id={`${id}-panel`}
-            aria-labelledby={`${id}-${tab}`}
-          >
-            {ticket ? (
-              <WorkerDetail
-                projectId={projectId}
-                ticket={ticket}
-                selection={selection}
-                navigate={navigate}
-                leaveWorker={leaveWorker}
-                quote={quote}
-                openSettings={openSettings}
-                inactive={inactive}
-                onClosed={retry}
-              />
-            ) : (
-              !error && <p className="ticket-result-loading loading">{t("Loading…")}</p>
-            )}
-          </div>
+            <div className="worker-tab-host">
+              {ticket ? (
+                <WorkerDetail
+                  projectId={projectId}
+                  ticket={ticket}
+                  selection={selection}
+                  navigate={navigate}
+                  leaveWorker={leaveWorker}
+                  quote={quote}
+                  openSettings={openSettings}
+                  inactive={inactive}
+                  onClosed={retry}
+                />
+              ) : (
+                !error && <p className="ticket-result-loading loading">{t("Loading…")}</p>
+              )}
+            </div>
+          </>
         ) : (
-          <div ref={reader} className="ticket-sheet-scroll scroll">
-            <div className="ticket-sheet-measure">
-              <div
-                className="board-context"
-                role="tabpanel"
-                id={`${id}-panel`}
-                aria-labelledby={`${id}-${tab}`}
+          <>
+            <header className="board-detail-tools">
+              <button
+                type="button"
+                className="icon board-detail-back"
+                aria-label={t("Back")}
+                title={t("Back")}
+                onClick={close}
               >
-                {ticket ? (
-                  tab === "workers" ? (
-                    <TicketWorkers
-                      projectId={projectId}
-                      ticket={ticket}
-                      openWorker={openWorker}
-                      openSettings={openSettings}
-                      onClosed={retry}
-                    />
-                  ) : (
-                    <div className="ticket-context-body ticket-markdown">
-                      <Markdown source={ticket.content} />
+                <ArrowLeft />
+              </button>
+              <span className="ticket-origin" title={tabTitle}>
+                {summary.id}
+              </span>
+              {ticket && (
+                <button
+                  type="button"
+                  className="icon"
+                  title={t("Ask Router")}
+                  aria-label={t("Ask Router")}
+                  onClick={() => quote(tabTitle, ticketAnchor(ticket))}
+                >
+                  <MessageSquareText />
+                </button>
+              )}
+              {ticket && (
+                <CopyButton
+                  label="Copy link"
+                  text={webLink(ticketAddress(projectId, { id: ticket.id }))}
+                />
+              )}
+              {ticket && (
+                <ActionMenu
+                  label={t("Ticket actions")}
+                  groups={[
+                    [
+                      {
+                        label: "Related conversations",
+                        icon: <MessageSquare />,
+                        run: () => setMentionsOpen(true),
+                      },
+                      ...(canContinueTicket(ticket)
+                        ? [
+                            {
+                              label: "Continue this work" as const,
+                              icon: <Link />,
+                              run: () =>
+                                continueWork({
+                                  source: ticketAnchor(ticket),
+                                  excerpt: tabTitle,
+                                }),
+                            },
+                          ]
+                        : []),
+                      ...(unreadFinish || unseenFailures > 0
+                        ? [
+                            {
+                              label: "Mark as read" as const,
+                              icon: <Check />,
+                              run: () => {
+                                markTicketRead(projectId, summary);
+                                setFailedTasks(0);
+                              },
+                            },
+                          ]
+                        : []),
+                    ],
+                    [
+                      ...(closed
+                        ? [
+                            {
+                              label: "Reopen" as const,
+                              icon: <RotateCcw />,
+                              run: () =>
+                                void action.run(async () => {
+                                  await api.openTicket(projectId, ticket.id);
+                                  retry();
+                                }),
+                            },
+                          ]
+                        : [
+                            {
+                              label: "Close" as const,
+                              icon: <CircleX />,
+                              run: () => setConfirmingClose(true),
+                            },
+                          ]),
+                      {
+                        label: "Delete ticket",
+                        icon: <Trash2 />,
+                        run: () => setConfirmingDelete(true),
+                      },
+                    ],
+                  ]}
+                />
+              )}
+            </header>
+            {(action.error || error) && (
+              <div className="board-detail-error">
+                <ErrorLine message={action.error || error} />
+                {error && (
+                  <button type="button" className="button self-start" onClick={retry}>
+                    {t("Retry")}
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="ticket-sheet-head">
+              <div className="ticket-sheet-measure">
+                <div className="board-detail-title">
+                  <TicketStateIcon state={view.state} />
+                  <div className="board-detail-heading">
+                    <h2>{tabTitle}</h2>
+                    <div className="board-detail-meta">
+                      <TicketStatus state={view.state} />
+                      <RelativeTime at={summary.updatedAt} />
+                      {summary.todoProgress.total > 0 && (
+                        <span className="ticket-todo-count" title={t("To-dos")}>
+                          {summary.todoProgress.completed}/{summary.todoProgress.total}
+                        </span>
+                      )}
+                      <TicketUsageBadge usage={usage} detailed />
                     </div>
-                  )
-                ) : (
-                  !error && <p className="ticket-result-loading loading">{t("Loading…")}</p>
+                  </div>
+                </div>
+                {pending.length > 0 && (
+                  <div className="ticket-questions">
+                    {pending.map((item) => (
+                      <button key={item.id} type="button" onClick={() => openQuestion(item.id)}>
+                        <span>{item.items[0]?.question}</span>
+                        <span className="ticket-question-answer">
+                          {t("Answer")}
+                          <ChevronRight />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
             </div>
-          </div>
+            <div ref={reader} className="ticket-sheet-scroll scroll">
+              <div className="ticket-sheet-measure">
+                <div className="board-context">
+                  {!ticket && !error && (
+                    <p className="ticket-result-loading loading">{t("Loading…")}</p>
+                  )}
+                  {(failedTasks > 0 || summary.activeTasks > 0) && (
+                    <p className="ticket-task-summary">
+                      {failedTasks > 0 && (
+                        <span className="ticket-task-failed">
+                          {t("{count} background tasks failed", { count: failedTasks })}
+                        </span>
+                      )}
+                      {summary.activeTasks > 0 && (
+                        <span>
+                          {t("Background tasks")}: {summary.activeTasks}
+                        </span>
+                      )}
+                    </p>
+                  )}
+                  <TicketWorkers workers={view.workers} openWorker={openWorker} />
+                  {showBrief &&
+                    (view.hasWork ? (
+                      <details
+                        className="ticket-brief"
+                        open={briefOpen}
+                        onToggle={(event) => setBriefOpen(event.currentTarget.open)}
+                      >
+                        <summary>{t("Ticket original")}</summary>
+                        {briefBody}
+                      </details>
+                    ) : (
+                      briefBody
+                    ))}
+                </div>
+              </div>
+            </div>
+          </>
         )}
       </div>
-      {ticket && !inactive && tab === "overview" && (
+      {ticket && !inactive && !singleWorker && (
         <SelectionQuote
           scope={scope}
           quote={quote}
@@ -406,7 +366,7 @@ export function BoardDetail(props: BoardDetailProps) {
       )}
       {confirmingClose && ticket && (
         <ConfirmDialog
-          title={t("Close {name}?", { name })}
+          title={t("Close {name}?", { name: tabTitle })}
           message={
             openWorkers.length > 0 && (
               <>
@@ -431,7 +391,7 @@ export function BoardDetail(props: BoardDetailProps) {
       )}
       {confirmingDelete && ticket && (
         <ConfirmDialog
-          title={t("Delete “{name}”?", { name })}
+          title={t("Delete “{name}”?", { name: tabTitle })}
           message={t("This can’t be undone.")}
           confirm={t("Delete")}
           onClose={() => setConfirmingDelete(false)}

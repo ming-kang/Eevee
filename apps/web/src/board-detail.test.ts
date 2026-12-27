@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  summarizeTicket,
+  type Ticket,
+  TicketId,
+  type TicketSummary,
+  type TicketWorker,
+  WorkerId,
+} from "@eevee/protocol";
+import {
+  ticketBodyWithoutTitle,
+  ticketDetailView,
+  WORKER_ACTIVITY_LABELS,
+  workerActivityState,
+} from "./board.ts";
+
+const worker = (serial: number, overrides: Partial<TicketWorker> = {}): TicketWorker => ({
+  id: WorkerId.from(serial),
+  title: `Part ${serial}`,
+  cwd: "C:/repo",
+  activity: "idle",
+  startedAt: serial * 100,
+  ...overrides,
+});
+
+const fullTicket = (workers: TicketWorker[], overrides: Partial<Ticket> = {}): Ticket => ({
+  id: TicketId.from(7),
+  content: "# Fix images\n\nKeep captions and coordinates separate.",
+  activeTasks: 0,
+  failedTasks: 0,
+  createdAt: 10,
+  updatedAt: 20,
+  workers,
+  ...overrides,
+});
+
+test("detail keeps the live summary running state after full Ticket loads", () => {
+  for (const activity of ["queued", "running"] as const) {
+    const detail = fullTicket([worker(1, { activity })]);
+    const summary = summarizeTicket(detail);
+    assert.equal(summary.activity, "running");
+    assert.equal(ticketDetailView(summary, undefined, false).state, "running");
+    assert.equal(ticketDetailView(summary, detail, false).state, "running");
+  }
+});
+
+test("detail state follows summary across question, idle and close transitions", () => {
+  const detail = fullTicket([worker(1, { activity: "idle" })]);
+  const idleSummary = summarizeTicket(detail);
+  assert.equal(ticketDetailView(idleSummary, detail, false).state, "open");
+  assert.equal(ticketDetailView(idleSummary, detail, true).state, "question");
+
+  const closedSummary: TicketSummary = { ...idleSummary, closedAt: 30 };
+  const staleDetail = fullTicket([worker(1, { activity: "running" })]);
+  const view = ticketDetailView(closedSummary, staleDetail, true);
+  assert.equal(view.state, "closed");
+  assert.equal(view.closed, true);
+});
+
+test("overview work rows expose workers and original body without duplicate title", () => {
+  const withWork = fullTicket([
+    worker(1, { activity: "running" }),
+    worker(2, { reply: { entryId: 4, summary: "Checked queue copy." } }),
+  ]);
+  const summary = summarizeTicket(withWork);
+  const view = ticketDetailView(summary, withWork, false);
+  assert.equal(view.hasWork, true);
+  assert.equal(view.workers.length, 2);
+  assert.equal(view.body, "Keep captions and coordinates separate.");
+  assert.equal(ticketDetailView(summary, undefined, false).hasWork, false);
+
+  const empty = fullTicket([], { content: "# Solo brief\n\nOnly prose, no heading repeat." });
+  const solo = ticketDetailView(summarizeTicket(empty), empty, false);
+  assert.equal(solo.hasWork, false);
+  assert.equal(solo.workers.length, 0);
+  assert.equal(solo.body, "Only prose, no heading repeat.");
+});
+
+test("ticketBodyWithoutTitle strips only a leading heading that repeats the title", () => {
+  assert.equal(
+    ticketBodyWithoutTitle("# Title\n\nBody\n\n## Details\n\nMore"),
+    "Body\n\n## Details\n\nMore",
+  );
+  assert.equal(ticketBodyWithoutTitle("\r\n# Title\r\n\r\nLine 1\r\nLine 2"), "Line 1\nLine 2");
+  assert.equal(ticketBodyWithoutTitle("# Title\n# Title\nBody"), "# Title\nBody");
+  assert.equal(ticketBodyWithoutTitle("# Title"), "");
+  assert.equal(
+    ticketBodyWithoutTitle("# Other heading\n\nBody", "Title"),
+    "# Other heading\n\nBody",
+  );
+  assert.equal(
+    ticketBodyWithoutTitle("Title\n\nFirst paragraph stays.", "Title"),
+    "Title\n\nFirst paragraph stays.",
+  );
+  assert.equal(
+    ticketBodyWithoutTitle("Intro line\n# Later section", "Intro line"),
+    "Intro line\n# Later section",
+  );
+});
+
+test("worker failures are visible until closed", () => {
+  assert.equal(
+    workerActivityState(
+      worker(1, { activity: "running", failure: { reason: "rateLimit", detail: "429" } }),
+    ),
+    "failed",
+  );
+  assert.equal(
+    workerActivityState(
+      worker(1, { closedAt: 50, activity: "idle", failure: { reason: "x", detail: "y" } }),
+    ),
+    "closed",
+  );
+  assert.equal(WORKER_ACTIVITY_LABELS.replied, "Replied");
+});

@@ -14,6 +14,7 @@ import {
   GripVertical,
   KanbanSquare,
   Link,
+  ListChecks,
   MessageSquareText,
   Pin,
   PinOff,
@@ -24,11 +25,11 @@ import {
 import { useId, useMemo, useRef, useState } from "react";
 import { ActionMenu, type MenuAction } from "./action-menu.tsx";
 import { ticketAddress, webLink } from "./address.ts";
-import { type BoardSelection, type TicketState, ticketState } from "./board.ts";
+import { type BoardSelection, ticketState } from "./board.ts";
 import {
   type BoardListAction,
-  type BoardListMessage,
   boardListContent,
+  boardListSummaryText,
   boardTicketGroups,
   questionSubject,
   routerQuestions,
@@ -40,17 +41,16 @@ import {
   saveBoardOrder,
   togglePin,
 } from "./board-order.ts";
-import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
+import { TicketStateIcon } from "./board-shared.tsx";
 import { copyText } from "./copy-text.ts";
 import { problemText } from "./error-messages.ts";
 import { TICKET_DRAG } from "./file-drop.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey, Translate } from "./i18n-core.ts";
+import type { LocaleKey } from "./i18n-core.ts";
 import { useReadingMemory, useViewState } from "./navigation.ts";
 import { PlaceLink } from "./place-link.tsx";
 import type { ProjectHistoryLoader } from "./project-events.tsx";
 import { RelativeTime } from "./relative-time.tsx";
-import { failureSummary } from "./run-feedback.ts";
 import { ariaShortcut, matchesShortcut, shortcutKeys } from "./shortcuts.ts";
 import { isUnseenFinish, unseenFailedTasks } from "./ticket-reads.ts";
 import { useTicketSearch } from "./ticket-search.ts";
@@ -63,20 +63,6 @@ import {
 import { showToast } from "./toast.ts";
 import { ErrorLine } from "./ui.tsx";
 import { useTicketReads } from "./use-ticket-reads.ts";
-
-function messageText(message: BoardListMessage, t: Translate): string | undefined {
-  if (message.kind === "failure")
-    return message.failure ? failureSummary(message.failure, t) : message.title;
-  if (message.kind === "reply") return [message.title, message.text].filter(Boolean).join(": ");
-  return message.text;
-}
-
-const EXPLAINED_BY_ICON: ReadonlySet<TicketState> = new Set([
-  "question",
-  "open",
-  "running",
-  "closed",
-]);
 
 const MATCH_LABELS = {
   content: "Ticket content",
@@ -199,7 +185,7 @@ export function BoardList({
 
   function runAction(ticketId: TicketId, item: BoardListAction) {
     if (item.kind === "question") openQuestion(item.id);
-    else if (item.kind === "tasks") open({ id: ticketId, tab: "workers" });
+    else if (item.kind === "tasks") open({ id: ticketId });
   }
 
   function endDrag() {
@@ -266,7 +252,7 @@ export function BoardList({
     const showTodos = todos.total > 0 && ticket.closedAt === undefined;
     const pinned = boardOrder.pinned.includes(ticket.id);
     const waitingForUser = message.kind === "question";
-    const text = messageText(message, t);
+    const summary = boardListSummaryText(message, ticket.title, t);
     const state = ticketState(ticket, waitingForUser);
     const zone = filtered ? undefined : zones.get(ticket.id);
     const reorderable = zone !== undefined && zone.length > 1;
@@ -316,130 +302,148 @@ export function BoardList({
             : undefined
         }
       >
-        {reorderable && (
-          <button
-            type="button"
-            className="icon ticket-grip"
-            draggable
-            aria-label={t("Drag to reorder ticket")}
-            aria-keyshortcuts={ariaShortcut("moveTicket")}
-            title={`${t("Drag to reorder ticket")} · ${shortcutKeys("moveTicket")}`}
-            onDragStart={(event) => {
-              setDragId(ticket.id);
-              event.dataTransfer.effectAllowed = "copyMove";
-              event.dataTransfer.setData("text/plain", ticket.id);
-              event.dataTransfer.setData(TICKET_DRAG, ticket.id);
-            }}
-            onDragEnd={endDrag}
-            onKeyDown={(event) => {
-              if (!matchesShortcut(event, "moveTicket")) return;
-              event.preventDefault();
-              const step = event.key === "ArrowUp" ? -1 : 1;
-              const next = moveTicket(boardOrder, zone, ticket.id, position + step);
-              if (next === boardOrder) return;
-              applyOrder(next);
-              const grip = event.currentTarget;
-              requestAnimationFrame(() => grip.focus({ preventScroll: true }));
-            }}
-          >
-            <GripVertical />
-          </button>
-        )}
         <span className="ticket-state-slot">
-          <TicketStateIcon state={state} />
+          <TicketStateIcon state={state} spoken />
         </span>
         <PlaceLink
           className="ticket-open"
           href={ticketAddress(projectId, destination)}
-          title={[ticket.title, text].filter(Boolean).join("\n")}
+          title={summary ? `${ticket.title}\n${summary}` : ticket.title}
           aria-label={ticket.title}
           aria-current={ticket.id === activeTicketId ? "page" : undefined}
-          aria-describedby={summaryId}
+          aria-describedby={match || summary ? summaryId : undefined}
           open={() => open(destination)}
         >
           <span className="ticket-title">
             {filtered ? <Highlighted text={ticket.title} query={query} /> : ticket.title}
           </span>
         </PlaceLink>
-        <span className="ticket-age">
-          {unseen && (
-            <>
-              <span className="unread-dot" aria-hidden="true" />
-              <span className="sr-only">{t("Not opened yet")}</span>
-            </>
-          )}
-          {pinned && <Pin aria-hidden="true" />}
-          <RelativeTime at={ticket.updatedAt} />
-        </span>
-        <div className="ticket-summary">
-          <span id={summaryId} className="ticket-preview">
-            <span className={EXPLAINED_BY_ICON.has(state) ? "sr-only" : undefined}>
-              <TicketStatus state={state} />{" "}
-            </span>
-            {match ? (
+        <div className="ticket-tail">
+          <span className="ticket-age">
+            {unseen && (
               <>
-                <span className="ticket-match">
-                  {t(MATCH_LABELS[match.where])}
-                  {match.workerId && ` ${match.workerId}`}
-                </span>{" "}
-                <Highlighted text={match.text} query={query} />
+                <span className="unread-dot" aria-hidden="true" />
+                <span className="sr-only">{t("Not opened yet")}</span>
               </>
-            ) : (
-              text
             )}
+            {pinned && <Pin aria-hidden="true" />}
+            <RelativeTime at={ticket.updatedAt} />
           </span>
-          {(showTodos || failedTasks > 0 || actions.length > 0) && (
-            <div className="ticket-side">
-              {showTodos && (
-                <span className="ticket-todo-count" title={t("To-dos")}>
-                  <progress value={todos.completed} max={todos.total} aria-label={t("To-dos")} />
-                  {todos.completed}/{todos.total}
-                </span>
-              )}
-              {failedTasks > 0 && (
-                <span className="ticket-failed-tasks">
-                  {t("{count} background tasks failed", { count: failedTasks })}
-                </span>
-              )}
-              {actions.length > 0 && (
-                <span className="board-list-item-actions">
-                  {actions.map((item) => {
-                    const label = actionLabel(item);
-                    return item.kind === "link" ? (
-                      <a
-                        key={item.kind}
-                        className="board-list-action"
-                        href={item.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={label}
-                        title={label}
-                      >
-                        {actions.length === 1 && label}
-                        <ArrowUpRight aria-hidden="true" />
-                      </a>
-                    ) : (
-                      <button
-                        key={item.kind}
-                        type="button"
-                        className="board-list-action"
-                        data-primary={item.kind === "question" || undefined}
-                        onClick={() => runAction(ticket.id, item)}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </span>
-              )}
-            </div>
+          {reorderable && (
+            <button
+              type="button"
+              className="icon ticket-grip"
+              draggable
+              aria-label={t("Drag to reorder ticket")}
+              aria-keyshortcuts={ariaShortcut("moveTicket")}
+              title={`${t("Drag to reorder ticket")} · ${shortcutKeys("moveTicket")}`}
+              onDragStart={(event) => {
+                setDragId(ticket.id);
+                event.dataTransfer.effectAllowed = "copyMove";
+                event.dataTransfer.setData("text/plain", ticket.id);
+                event.dataTransfer.setData(TICKET_DRAG, ticket.id);
+              }}
+              onDragEnd={endDrag}
+              onKeyDown={(event) => {
+                if (!matchesShortcut(event, "moveTicket")) return;
+                event.preventDefault();
+                const step = event.key === "ArrowUp" ? -1 : 1;
+                const next = moveTicket(boardOrder, zone, ticket.id, position + step);
+                if (next === boardOrder) return;
+                applyOrder(next);
+                const grip = event.currentTarget;
+                requestAnimationFrame(() => grip.focus({ preventScroll: true }));
+              }}
+            >
+              <GripVertical />
+            </button>
           )}
+          <ActionMenu
+            className="ticket-menu"
+            label={t("Actions for {name}", { name: ticket.title })}
+            groups={menuGroups(ticket, zone)}
+          />
         </div>
-        <ActionMenu
-          className="ticket-menu"
-          label={t("Actions for {name}", { name: ticket.title })}
-          groups={menuGroups(ticket, zone)}
-        />
+        {(match || summary || showTodos || failedTasks > 0 || actions.length > 0) && (
+          <div className="ticket-summary">
+            {(match || summary) && (
+              <span
+                id={summaryId}
+                className="ticket-preview"
+                data-failure={!match && message.kind === "failure" ? "" : undefined}
+              >
+                {match ? (
+                  <>
+                    <span className="ticket-match">
+                      {t(MATCH_LABELS[match.where])}
+                      {match.workerId && ` ${match.workerId}`}
+                    </span>{" "}
+                    <Highlighted text={match.text} query={query} />
+                  </>
+                ) : (
+                  summary && (filtered ? <Highlighted text={summary} query={query} /> : summary)
+                )}
+              </span>
+            )}
+            {(showTodos || failedTasks > 0 || actions.length > 0) && (
+              <div className="ticket-side">
+                {showTodos && (
+                  <span className="ticket-todo-count" title={t("To-dos")}>
+                    <progress value={todos.completed} max={todos.total} aria-label={t("To-dos")} />
+                    {todos.completed}/{todos.total}
+                  </span>
+                )}
+                {failedTasks > 0 && (
+                  <span className="ticket-failed-tasks">
+                    {t("{count} background tasks failed", { count: failedTasks })}
+                  </span>
+                )}
+                {actions.length > 0 && (
+                  <span className="board-list-item-actions">
+                    {actions.map((item) => {
+                      const label = actionLabel(item);
+                      return item.kind === "link" ? (
+                        <a
+                          key={item.kind}
+                          className="board-list-action board-list-action-icon"
+                          href={item.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={label}
+                          title={label}
+                        >
+                          <ArrowUpRight aria-hidden="true" />
+                        </a>
+                      ) : item.kind === "tasks" ? (
+                        <button
+                          key={item.kind}
+                          type="button"
+                          className="board-list-action board-list-action-icon"
+                          aria-label={label}
+                          title={label}
+                          onClick={() => runAction(ticket.id, item)}
+                        >
+                          <ListChecks aria-hidden="true" />
+                          <span className="tabular-nums">{ticket.activeTasks}</span>
+                        </button>
+                      ) : (
+                        <button
+                          key={item.kind}
+                          type="button"
+                          className="board-list-action"
+                          data-primary
+                          onClick={() => runAction(ticket.id, item)}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </article>
     );
   }
@@ -466,7 +470,7 @@ export function BoardList({
     return (
       <article className="ticket-row board-question-row" data-attention key={question.id}>
         <span className="ticket-state-slot">
-          <TicketStateIcon state="question" />
+          <TicketStateIcon state="question" spoken />
         </span>
         <button
           type="button"
@@ -476,19 +480,25 @@ export function BoardList({
         >
           <span className="ticket-title">{subject}</span>
         </button>
-        <span className="ticket-age">
-          <RelativeTime at={question.createdAt} />
-        </span>
-        <span className="board-list-item-actions board-question-action">
-          <button
-            type="button"
-            className="board-list-action"
-            data-primary
-            onClick={() => openQuestion(question.id)}
-          >
-            {t("Answer")}
-          </button>
-        </span>
+        <div className="ticket-tail">
+          <span className="ticket-age">
+            <RelativeTime at={question.createdAt} />
+          </span>
+        </div>
+        <div className="ticket-summary">
+          <div className="ticket-side">
+            <span className="board-list-item-actions">
+              <button
+                type="button"
+                className="board-list-action"
+                data-primary
+                onClick={() => openQuestion(question.id)}
+              >
+                {t("Answer")}
+              </button>
+            </span>
+          </div>
+        </div>
       </article>
     );
   }

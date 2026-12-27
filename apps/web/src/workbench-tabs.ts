@@ -29,11 +29,11 @@ import {
 import type { LayoutKind } from "./layout.ts";
 import { navigation } from "./navigation.ts";
 import {
-  BOARD,
   documentPlace,
   type EnterPlace,
   type LeavePlace,
   type Place,
+  START,
   withoutFile,
 } from "./place.ts";
 import { readStorage, writeStorage } from "./storage.ts";
@@ -138,7 +138,7 @@ export function useWorkbenchTabs({
     if (placeId && !keep.has(placeId)) {
       const next = documents.find((tab) => documentTabId(tab) === kept);
       if (next) showDocument(next);
-      else enter(BOARD);
+      else enter({ ...START, file: undefined });
     }
     setTabs((current) => closeOtherTabs(current, keep));
     if ([...openIds].some((id) => id !== kept && dirty.has(id)))

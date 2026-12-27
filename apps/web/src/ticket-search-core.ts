@@ -47,7 +47,7 @@ export function localTicketMatches(
 }
 
 export function matchSelection({ ticketId: id, where, workerId }: TicketMatch) {
-  if (where === "worker" && workerId) return { id, tab: "workers" as const, workerId };
+  if (where === "worker" && workerId) return { id, workerId };
   return { id };
 }
 
