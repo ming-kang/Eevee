@@ -12,6 +12,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Open conversation history and background tasks in center tabs without leaving the Router. Jump from a work summary to the full record, inspect individual tool calls, or search by command or file name. Return to your reading position after following a message.
 - Running tasks come first. Recent commands open inline with their output, with longer logs available on demand. Open conversation history with Alt+3 and background tasks with Alt+4.
 - Scrollbars stay slim and appear on hover across panes, tabs, code and diffs instead of native bar buttons.
+- The side turn index softly fades toward edges that still have more turns and stays fully clear at whichever end you have already reached.
 
 ### Fixed
 - History previews show your words separately from quoted passages and marks instead of displaying annotation data.

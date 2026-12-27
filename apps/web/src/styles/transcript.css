@@ -555,7 +555,15 @@
     .turn-rail > nav {
       @apply flex max-h-[62vh] w-8 flex-col items-start overflow-y-auto overscroll-contain py-3;
       scrollbar-width: none;
-      mask-image: linear-gradient(transparent, #000 0.75rem calc(100% - 0.75rem), transparent);
+      --rail-fade-top: 0px;
+      --rail-fade-bottom: 0px;
+      mask-image: linear-gradient(
+        to bottom,
+        transparent 0,
+        #000 var(--rail-fade-top),
+        #000 calc(100% - var(--rail-fade-bottom)),
+        transparent 100%
+      );
     }
     .turn-rail button {
       @apply flex h-6 w-8 shrink-0 items-center justify-start pl-2;

@@ -15,6 +15,7 @@ import { useI18n } from "./i18n.tsx";
 import { nextSelectIndex } from "./select-core.ts";
 import type { TranscriptItem } from "./transcript.ts";
 import {
+  railEdgeFades,
   revealScrollTop,
   sameTickItems,
   TurnPositionIndex,
@@ -209,6 +210,41 @@ export const TurnRail = memo(function TurnRail({
       tick.offsetHeight,
     );
   }, [active, visible]);
+
+  const fadeRef = useRef<{ top: number; bottom: number }>({ top: 0, bottom: 0 });
+
+  useLayoutEffect(() => {
+    const nav = visible ? navRef.current : null;
+    if (!nav) return;
+    const syncFades = () => {
+      const next = railEdgeFades(nav.scrollTop, nav.clientHeight, nav.scrollHeight);
+      const prev = fadeRef.current;
+      if (prev.top !== next.top) nav.style.setProperty("--rail-fade-top", `${next.top}px`);
+      if (prev.bottom !== next.bottom)
+        nav.style.setProperty("--rail-fade-bottom", `${next.bottom}px`);
+      fadeRef.current = next;
+    };
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        syncFades();
+      });
+    };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(nav);
+    const mutations = new MutationObserver(schedule);
+    mutations.observe(nav, { childList: true });
+    nav.addEventListener("scroll", schedule, { passive: true });
+    syncFades();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      mutations.disconnect();
+      nav.removeEventListener("scroll", schedule);
+    };
+  }, [visible]);
 
   const show = useCallback((index: number, target: HTMLElement) => {
     const rail = railRef.current?.getBoundingClientRect();

@@ -4,6 +4,9 @@ import type { ReadReply } from "./genui/readable.ts";
 import type { TranscriptItem } from "./transcript.ts";
 import {
   locateTurnPosition,
+  RAIL_FADE_LENGTH_PX,
+  RAIL_FADE_RAMP_PX,
+  railEdgeFades,
   revealScrollTop,
   sameKeys,
   sameTickItems,
@@ -321,6 +324,38 @@ test("tick memo keys stay stable across streaming answers and updates stay local
     for (const index of changed) assert.ok(updates.includes(index));
     assert.ok(updates.length <= 24, `too many tick updates: ${updates.length}`);
   }
+});
+
+test("railEdgeFades fades only edges with hidden content and ramps continuously", () => {
+  const view = 240;
+  const content = 960;
+  assert.deepEqual(railEdgeFades(0, view, view + 2), { top: 0, bottom: 0 });
+  assert.deepEqual(railEdgeFades(0, 0, content), { top: 0, bottom: 0 });
+
+  const atTop = railEdgeFades(0, view, content);
+  assert.equal(atTop.top, 0);
+  assert.equal(atTop.bottom, RAIL_FADE_LENGTH_PX);
+
+  const mid = railEdgeFades(360, view, content);
+  assert.equal(mid.top, RAIL_FADE_LENGTH_PX);
+  assert.equal(mid.bottom, RAIL_FADE_LENGTH_PX);
+
+  const atBottom = railEdgeFades(content - view, view, content);
+  assert.equal(atBottom.top, RAIL_FADE_LENGTH_PX);
+  assert.equal(atBottom.bottom, 0);
+
+  const maxTop = content - view;
+  const rampStart = railEdgeFades(maxTop, view, content).bottom;
+  assert.equal(rampStart, 0);
+  const rampFull = railEdgeFades(maxTop - RAIL_FADE_RAMP_PX, view, content).bottom;
+  const rampQuarter = railEdgeFades(maxTop - RAIL_FADE_RAMP_PX / 4, view, content).bottom;
+  const rampHalf = railEdgeFades(maxTop - RAIL_FADE_RAMP_PX / 2, view, content).bottom;
+  assert.equal(rampQuarter, rampFull / 4);
+  assert.equal(rampHalf, rampFull / 2);
+  assert.ok(rampStart < rampQuarter && rampQuarter < rampHalf && rampHalf < rampFull);
+
+  assert.deepEqual(railEdgeFades(-12, view, content), atTop);
+  assert.deepEqual(railEdgeFades(9999, view, content), { top: RAIL_FADE_LENGTH_PX, bottom: 0 });
 });
 
 test("turnPreviews re-parses only the streaming tail reply instead of all completed turns", () => {

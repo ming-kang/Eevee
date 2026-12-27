@@ -53,6 +53,25 @@ export function turnPreviews(
   return turns;
 }
 
+export const RAIL_FADE_LENGTH_PX = 44;
+export const RAIL_FADE_RAMP_PX = 24;
+
+export type RailEdgeFades = { top: number; bottom: number };
+
+export function railEdgeFades(
+  scrollTop: number,
+  clientHeight: number,
+  scrollHeight: number,
+): RailEdgeFades {
+  if (clientHeight <= 0 || scrollHeight - clientHeight <= 2) return { top: 0, bottom: 0 };
+  const ratio = (remaining: number) => Math.min(1, Math.max(0, remaining) / RAIL_FADE_RAMP_PX);
+  const round = (value: number) => Math.round(value * 100) / 100;
+  return {
+    top: round(ratio(scrollTop) * RAIL_FADE_LENGTH_PX),
+    bottom: round(ratio(scrollHeight - clientHeight - scrollTop) * RAIL_FADE_LENGTH_PX),
+  };
+}
+
 export function revealScrollTop(
   scrollTop: number,
   viewHeight: number,
