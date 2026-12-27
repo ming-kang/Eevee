@@ -3,6 +3,7 @@ export type { Catalog, ComponentSpec, PropSpec } from "./catalog.ts";
 export { chartSeries, type RowKey, rowKey, selectedRow } from "./chart-selection.ts";
 export { compile, type Program } from "./compile.ts";
 export { CATALOG, type ComponentName, REPLACEMENTS } from "./components.ts";
+export { type Checked, check } from "./dry-run.ts";
 export { type Diagnostic, losesContent, type Phase } from "./errors.ts";
 export {
   type GenuiFence,
@@ -24,8 +25,6 @@ export {
   splitReply,
 } from "./parts.ts";
 export {
-  type Checked,
-  check,
   FAILED_TAG,
   type Host,
   isViewNode,

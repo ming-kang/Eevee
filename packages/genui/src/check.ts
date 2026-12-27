@@ -28,8 +28,11 @@ export const FAILED_ITEM = "FailedItem";
 export interface CheckedItem {
   statements: Statement[];
   view: AstNode | undefined;
-  declared: { name: string; offset: number }[];
+  /** `fn` tells the names that are sure to be functions, and so components. */
+  declared: { name: string; offset: number; fn: boolean }[];
   free: Reference[];
+  /** Tags named like something in their own scope that needn't be a function. */
+  tags: string[];
   /** The names of the fields its records are written with. */
   fields: string[];
   errors: GenuiError[];
@@ -126,14 +129,33 @@ export function patternNames(
   return out;
 }
 
+const isFunction = (node: AstNode | null | undefined) =>
+  node?.type === "ArrowFunctionExpression" || node?.type === "FunctionExpression";
+
+/** Whether a field's value is only read from a field of the same name, with or without a default. */
+function copiesField(value: AstNode, name: string): boolean {
+  if (value.type === "ChainExpression") return copiesField(value.expression, name);
+  if (value.type === "LogicalExpression")
+    return value.operator !== "&&" && copiesField(value.left, name);
+  if (value.type !== "MemberExpression") return false;
+  return name === (value.computed ? value.property.value : value.property.name);
+}
+
 class Scope {
-  readonly names = new Set<string>();
+  /** With whether each is sure to be a function. */
+  readonly names = new Map<string, boolean>();
   readonly parent: Scope | undefined;
   constructor(parent?: Scope) {
     this.parent = parent;
   }
+  find(name: string): boolean | undefined {
+    return this.names.get(name) ?? this.parent?.find(name);
+  }
   has(name: string): boolean {
-    return this.names.has(name) || (this.parent?.has(name) ?? false);
+    return this.find(name) !== undefined;
+  }
+  declare(pattern: AstNode, fn = false): void {
+    for (const { name } of patternNames(pattern)) this.names.set(name, fn);
   }
 }
 
@@ -144,6 +166,7 @@ class Checker {
     view: undefined,
     declared: [],
     free: [],
+    tags: [],
     fields: [],
     errors: [],
   };
@@ -195,7 +218,7 @@ class Checker {
         );
       }
     } else if (node.type === "FunctionDeclaration") {
-      this.declareTop(node.id);
+      this.declareTop(node.id, true);
       this.fn(node, scope);
       this.item.statements.push({ kind: "function", name: node.id.name, node, offset: node.start });
     } else if (node.type === "VariableDeclaration") {
@@ -211,17 +234,21 @@ class Checker {
     }
   }
 
-  declareTop(pattern: AstNode): void {
+  field(name: string, value?: AstNode): void {
+    if (!value || !copiesField(value, name)) this.item.fields.push(name);
+  }
+
+  declareTop(pattern: AstNode, fn: boolean): void {
     for (const entry of patternNames(pattern)) {
       if (RESERVED.has(entry.name))
         this.fail(pattern, `${entry.name} is built in. Choose another name.`);
-      this.item.declared.push(entry);
+      this.item.declared.push({ ...entry, fn });
     }
   }
 
   topDeclarator(declarator: AstNode, scope: Scope): void {
     const { id, init } = declarator;
-    this.declareTop(id);
+    this.declareTop(id, isFunction(init));
     if (init?.type === "CallExpression" && init.callee.name === "useState") {
       const [value, setter] = id.type === "ArrayPattern" ? id.elements : [];
       const valid =
@@ -282,10 +309,8 @@ class Checker {
     if (node.async) this.fail(node, "async is not supported. All data must be in the block.");
     if (node.generator) this.fail(node, "Generators are not supported. Build an array.");
     const scope = new Scope(outer);
-    if (node.type === "FunctionExpression" && node.id) scope.names.add(node.id.name);
-    for (const param of node.params) {
-      for (const { name } of patternNames(param)) scope.names.add(name);
-    }
+    if (node.type === "FunctionExpression" && node.id) scope.declare(node.id, true);
+    for (const param of node.params) scope.declare(param);
     for (const param of node.params) this.pattern(param, scope);
     if (node.body.type === "BlockStatement") this.block(node.body.body, new Scope(scope));
     else this.expression(node.body, scope);
@@ -293,10 +318,9 @@ class Checker {
 
   block(body: AstNode[], scope: Scope): void {
     for (const statement of body) {
-      if (statement.type === "FunctionDeclaration") scope.names.add(statement.id.name);
+      if (statement.type === "FunctionDeclaration") scope.declare(statement.id, true);
       if (statement.type === "VariableDeclaration") {
-        for (const { id } of statement.declarations)
-          for (const { name } of patternNames(id)) scope.names.add(name);
+        for (const { id, init } of statement.declarations) scope.declare(id, isFunction(init));
       }
     }
     for (const statement of body) this.statement(statement, scope);
@@ -419,7 +443,7 @@ class Checker {
           if (property.kind !== "init")
             this.fail(property, "Getters and setters are not supported.");
           if (property.computed) this.expression(property.key, scope);
-          else this.item.fields.push(property.key.name ?? String(property.key.value));
+          else this.field(property.key.name ?? String(property.key.value), property.value);
           this.expression(property.value, scope);
         }
         return;
@@ -441,7 +465,8 @@ class Checker {
         const target = node.type === "UpdateExpression" ? node.argument : node.left;
         if (target.type === "Identifier") this.reference(target, scope, "write");
         else if (target.type === "MemberExpression") {
-          if (!target.computed && target.property.name) this.item.fields.push(target.property.name);
+          if (!target.computed && target.property.name)
+            this.field(target.property.name, node.right);
           this.member(target, scope);
         } else this.fail(target, "Destructuring assignment is not supported. Use const.");
         if (node.right) this.expression(node.right, scope);
@@ -501,7 +526,10 @@ class Checker {
     const opening = node.openingElement;
     if (opening) {
       const name = jsxName(opening.name);
-      if (opening.name.type === "JSXIdentifier") this.reference(opening.name, scope, "tag");
+      if (opening.name.type === "JSXIdentifier") {
+        if (scope.find(name) === false) this.item.tags.push(name);
+        this.reference(opening.name, scope, "tag");
+      }
       if (name.includes(":"))
         this.fail(opening, `Write <${name.replaceAll(":", ".")}> instead of <${name}>.`);
       for (const attribute of opening.attributes) {
@@ -546,6 +574,7 @@ export function checkItem(source: string, node: AstNode): CheckedItem {
   if (checker.item.errors.length > 0) {
     checker.item.statements = [];
     checker.item.free = [];
+    checker.item.tags = [];
     checker.item.view = failedView(node);
   }
   return checker.item;

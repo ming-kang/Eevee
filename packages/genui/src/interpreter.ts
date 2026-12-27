@@ -27,7 +27,9 @@ import {
 export type Mode = "idle" | "render" | "event";
 /** For a field that no Ticket has: "report" it, or "ignore" it as the page does, to see what is left. */
 export type Misreads = "report" | "ignore";
-type Completion = undefined | "break" | "continue" | { value: unknown };
+type Jump = "continue" | "break" | "return";
+/** With `returned` but no "return", an unknown condition decides whether the value is returned. */
+type Completion = { jump?: Jump; returned?: { value: unknown } } | undefined;
 
 export class Interpreter {
   readonly source: string;
@@ -35,6 +37,8 @@ export class Interpreter {
   readonly speculative: unknown[] = [];
   /** Records that have no other fields than their own, with the name to report them by. */
   readonly shapes = new WeakMap<object, string>();
+  /** Records that stand for one of two, so they can't be told apart from either. */
+  readonly blends = new WeakSet<object>();
   misreads: Misreads | undefined;
   /** The fields read of those records that they don't have. */
   readonly misread = new Set<string>();
@@ -303,7 +307,11 @@ export class Interpreter {
     let result: unknown;
     if (node.body.type === "BlockStatement") {
       const completion = this.block(node.body.body, new Env(env));
-      result = typeof completion === "object" ? completion.value : undefined;
+      const value = completion?.returned?.value;
+      result =
+        completion?.returned && completion.jump !== "return"
+          ? this.either(undefined, value)
+          : value;
     } else result = this.eval(node.body, env);
     this.calls -= 1;
     return result;
@@ -375,11 +383,20 @@ export class Interpreter {
       this.charge(1);
       env.declare(node.id.name, new Closure(node, env));
     }
+    let done: Completion;
     for (const node of body) {
-      const completion = this.statement(node, env);
-      if (completion) return completion;
+      const next = this.statement(node, env);
+      done = this.merge(done, next, next?.jump);
+      if (done?.jump) break;
     }
-    return undefined;
+    return done;
+  }
+
+  /** Goes on with the later value; the earlier is still looked at. */
+  merge(first: Completion, second: Completion, jump: Jump | undefined): Completion {
+    if (!first?.returned) return second && { ...second, jump };
+    if (!second?.returned) return { ...first, jump };
+    return { jump, returned: { value: this.either(second.returned.value, first.returned.value) } };
   }
 
   statement(node: AstNode, env: Env): Completion {
@@ -395,33 +412,39 @@ export class Interpreter {
         }
         return undefined;
       case "ReturnStatement":
-        return { value: node.argument ? this.eval(node.argument, env) : undefined };
+        return {
+          jump: "return",
+          returned: { value: node.argument ? this.eval(node.argument, env) : undefined },
+        };
       case "BlockStatement":
         return this.deeper(() => this.block(node.body, new Env(env)));
       case "IfStatement": {
         const test = this.eval(node.test, env);
         if (test === UNKNOWN) {
-          const completion = this.statement(node.consequent, env);
-          if (typeof completion === "object") this.speculative.push(completion.value);
-          return node.alternate ? this.statement(node.alternate, env) : undefined;
+          const first = this.statement(node.consequent, env);
+          const second = node.alternate ? this.statement(node.alternate, env) : undefined;
+          return this.merge(first, second, mildest(first?.jump, second?.jump));
         }
         if (test) return this.deeper(() => this.statement(node.consequent, env));
         return node.alternate ? this.deeper(() => this.statement(node.alternate, env)) : undefined;
       }
-      case "ForOfStatement":
+      case "ForOfStatement": {
+        let done: Completion;
         for (const item of this.iterate(this.eval(node.right, env))) {
           this.charge(1);
           const scope = new Env(env);
           this.bind(node.left.declarations[0].id, item, scope, node.left.kind === "let");
-          const completion = this.deeper(() => this.statement(node.body, scope));
-          if (completion === "break") break;
-          if (typeof completion === "object") return completion;
+          const next = this.deeper(() => this.statement(node.body, scope));
+          done = this.merge(done, next, next?.jump);
+          if (done?.jump === "return") return done;
+          if (done?.jump === "break") break;
         }
-        return undefined;
+        return done && { ...done, jump: undefined };
+      }
       case "BreakStatement":
-        return "break";
+        return { jump: "break" };
       case "ContinueStatement":
-        return "continue";
+        return { jump: "continue" };
       default:
         return undefined;
     }
@@ -543,22 +566,33 @@ export class Interpreter {
   }
 
   either(first: unknown, second: unknown): unknown {
-    if (this.misreads === "ignore" && first == null && second == null) return second;
-    if (first === UNKNOWN || first == null || typeof first === "boolean")
+    if (first === second) return first;
+    const empty = Array.isArray(first) && first.length === 0;
+    if (first === UNKNOWN || first == null || typeof first === "boolean" || empty)
       return second instanceof Element || Array.isArray(second) ? second : UNKNOWN;
     if (first instanceof Element || Array.isArray(first)) {
       this.speculative.push(second);
       return first;
     }
     if (second instanceof Element || Array.isArray(second)) return second;
-    return UNKNOWN;
+    return this.blend(first, second);
+  }
+
+  /** Two records of one shape are still of that shape, whichever it is. */
+  blend(first: unknown, second: unknown): unknown {
+    if (!isRecord(first) || !isRecord(second)) return UNKNOWN;
+    const shape = this.shapes.get(first);
+    if (shape === undefined || shape !== this.shapes.get(second)) return UNKNOWN;
+    const out = record();
+    for (const key of this.array(Object.keys(first)))
+      out[key] = this.either(first[key], second[key]);
+    this.shapes.set(out, shape);
+    this.blends.add(out);
+    return Object.freeze(out);
   }
 
   logical(operator: string, left: unknown, right: () => unknown): unknown {
-    if (left === UNKNOWN) {
-      const empty = this.misreads === "ignore" && operator === "&&";
-      return this.either(empty ? undefined : UNKNOWN, right());
-    }
+    if (left === UNKNOWN) return this.either(UNKNOWN, right());
     if (operator === "&&") return left ? right() : left;
     if (operator === "||") return left ? left : right();
     return left ?? right();
@@ -576,7 +610,7 @@ export class Interpreter {
   }
 
   binary(operator: string, left: unknown, right: unknown): unknown {
-    if (left === UNKNOWN || right === UNKNOWN) return UNKNOWN;
+    if (this.isVague(left) || this.isVague(right)) return UNKNOWN;
     switch (operator) {
       case "===":
         return this.identical(left, right);
@@ -601,6 +635,11 @@ export class Interpreter {
       return operator === "<=" ? left <= right : left >= right;
     }
     return arithmetic(operator, this.number(left), this.number(right));
+  }
+
+  /** Whether it can't be told if this is the same as another value. */
+  isVague(value: unknown): boolean {
+    return value === UNKNOWN || this.blends.has(value as object);
   }
 
   identical(left: unknown, right: unknown): boolean {
@@ -853,6 +892,11 @@ export class Interpreter {
 }
 
 export const failedElement = (offset: number) => new Element(FAILED_TAG, record(), [], offset);
+
+const JUMPS = [undefined, "continue", "break", "return"] as const;
+/** Of two ways to go on, the one that leaves less out: it may set what the program reads later. */
+const mildest = (first: Jump | undefined, second: Jump | undefined) =>
+  JUMPS.find((jump) => jump === first || jump === second);
 
 const FAILED = new Poison(false);
 const SHORT_CIRCUIT = new GenuiError("eval", "", undefined, { silent: true });

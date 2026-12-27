@@ -19,7 +19,7 @@ export interface Program {
   view: AstNode[];
   /** The names of the fields its own records are written with. */
   fields: ReadonlySet<string>;
-  /** Components whose elements are complete enough to run. */
+  /** Elements complete enough to run whose name doesn't belong to a function of the program. */
   tags: ReadonlySet<string>;
   names: Pick<Names, "missing" | "declared" | "uses">;
 }
@@ -57,6 +57,7 @@ function compileSource(source: string, partial: boolean): Program {
       if (parsed.kind === "error" && !partial) {
         item.view = failedView(parsed.node);
         item.free = [];
+        item.tags = [];
       }
       sawView ||= item.view !== undefined;
       items.push(item);
@@ -107,6 +108,9 @@ function finish(
     locate(source, { phase, message, offset });
   const budget = errors.find(({ phase }) => phase === "budget");
   const fatal = budget && describe(budget);
+  const own = new Set(
+    items.flatMap(({ declared }) => declared.flatMap(({ name, fn }) => (fn ? [name] : []))),
+  );
   return {
     ok: errors.length === 0,
     fatal,
@@ -118,9 +122,10 @@ function finish(
     view: items.flatMap((item) => item.view ?? []),
     fields: new Set(items.flatMap((item) => item.fields)),
     tags: new Set(
-      items.flatMap(({ free }) =>
-        free.flatMap(({ name, use }) => (use === "tag" && !names.declared.has(name) ? [name] : [])),
-      ),
+      items.flatMap(({ free, tags }) => [
+        ...tags,
+        ...free.flatMap(({ name, use }) => (use === "tag" && !own.has(name) ? [name] : [])),
+      ]),
     ),
     names,
   };

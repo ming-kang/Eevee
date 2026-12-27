@@ -9,6 +9,8 @@ import { withUnit } from "./units.ts";
 import { FAILED_TAG, UNKNOWN_TAG } from "./values.ts";
 
 type Node = Exclude<ViewNode, string>;
+/** Gathers where the text really links to. */
+type Links = Set<unknown>;
 type Column = { key: string; label: string; unit?: string };
 
 const INLINE = new Set(["Row", "Text", "Code", "Link", "Badge", "Ticket"]);
@@ -28,7 +30,7 @@ const measure = (value: unknown, unit: unknown) =>
 const field = (item: unknown, key: string) =>
   item && typeof item === "object" ? (item as Record<string, unknown>)[key] : undefined;
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
-const cell = (value: unknown) => inline(value).replaceAll("|", "\\|") || " ";
+const cell = (value: unknown, links: Links) => inline(value, links).replaceAll("|", "\\|") || " ";
 const table = (heads: string[], rows: string[][]) =>
   [heads, heads.map(() => "---"), ...rows].map((row) => `| ${row.join(" | ")} |`).join("\n");
 
@@ -55,7 +57,7 @@ const isOpen = (tabs: Node, panel: ViewNode) =>
 const panelName = (tabs: Node, panel: Node) =>
   `${isOpen(tabs, panel) ? "☑ " : ""}${panel.props.label}`;
 
-function inline(value: unknown): string {
+function inline(value: unknown, links: Links = new Set()): string {
   if (
     value === undefined ||
     value === null ||
@@ -64,7 +66,13 @@ function inline(value: unknown): string {
   )
     return "";
   if (typeof value === "string" || typeof value === "number") return tidy(String(value));
-  if (Array.isArray(value)) return tidy(value.map(inline).filter(Boolean).join(" "));
+  if (Array.isArray(value))
+    return tidy(
+      value
+        .map((item) => inline(item, links))
+        .filter(Boolean)
+        .join(" "),
+    );
   if (!isViewNode(value) || typeof value === "string") return "";
   const { tag, props, children } = value;
   const text = () =>
@@ -72,11 +80,12 @@ function inline(value: unknown): string {
       children
         .map((child, index) => {
           if (typeof child === "string") return child;
-          return `${typeof children[index - 1] === "object" ? " " : ""}${inline(child)}`;
+          return `${typeof children[index - 1] === "object" ? " " : ""}${inline(child, links)}`;
         })
         .join(""),
     );
   if (tag === "Code") return `\`${text()}\``;
+  if (tag === "Link" || tag === "Ticket") links.add(props.href);
   if (tag === "Link") return `[${text() || props.href}](${props.href})`;
   if (tag === "Ticket") return `[${String(props.href).replace(/^eevee:/, "")}](${props.href})`;
   if (tag === "Image") return image(props);
@@ -87,14 +96,14 @@ function inline(value: unknown): string {
     return children
       .map((child) =>
         isPanel(child)
-          ? [panelName(value, child), inline(child)].filter(Boolean).join(": ")
-          : inline(child),
+          ? [panelName(value, child), inline(child, links)].filter(Boolean).join(": ")
+          : inline(child, links),
       )
       .filter(Boolean)
       .join("; ");
   if (tag === FAILED_TAG || tag === UNKNOWN_TAG) return MISSING;
   if (INLINE.has(tag) || children.length > 0) return text();
-  return block(value).join(" ");
+  return block(value, links).join(" ");
 }
 
 function control({ tag, props }: Node): string {
@@ -174,9 +183,12 @@ function wireframe(node: Node, depth = 0): string[] {
   ];
 }
 
-function block(node: Node): string[] {
+function block(node: Node, links: Links): string[] {
   const { tag, props, children } = node;
-  const titled = (title: unknown) => [...(title ? [`**${title}**`] : []), ...blocks(children)];
+  const titled = (title: unknown) => [
+    ...(title ? [`**${title}**`] : []),
+    ...blocks(children, links),
+  ];
   switch (tag) {
     case FAILED_TAG:
     case UNKNOWN_TAG:
@@ -187,22 +199,22 @@ function block(node: Node): string[] {
     case "Tabs":
       return children.flatMap((child) =>
         isPanel(child)
-          ? [`**${panelName(node, child)}**`, ...blocks(child.children)]
-          : blocks([child]),
+          ? [`**${panelName(node, child)}**`, ...blocks(child.children, links)]
+          : blocks([child], links),
       );
     case "Image":
       return [image(props)];
     case "Figure":
       return [
-        ...blocks(children),
+        ...blocks(children, links),
         literal(props.caption).replace(/^(?:\d{1,9}(?=[.)]\s)|(?=(?:[-+]|#{1,6})\s|>))/, "$&\\"),
       ];
     case "Alert":
-      return blocks(children).map((text) => `> ${text}`);
+      return blocks(children, links).map((text) => `> ${text}`);
     case "List":
       return [
         children
-          .map((child, index) => `${props.ordered ? `${index + 1}.` : "-"} ${inline(child)}`)
+          .map((child, index) => `${props.ordered ? `${index + 1}.` : "-"} ${inline(child, links)}`)
           .join("\n"),
       ];
     case "Stat":
@@ -228,7 +240,7 @@ function block(node: Node): string[] {
       const marks = props.selected !== undefined;
       const rows = list(props.rows).map((row) => {
         const cells = heads.map(({ key, unit }) => {
-          const text = cell(field(row, key));
+          const text = cell(field(row, key), links);
           return typeof field(row, key) === "number" ? measure(text, unit) : text;
         });
         const mark = picked(props, row);
@@ -252,8 +264,8 @@ function block(node: Node): string[] {
           heads,
           list(props.data).map((row, index) => [
             ...mark(index),
-            cell(field(row, x)),
-            ...series.map(({ key }) => cell(field(row, key))),
+            cell(field(row, x), links),
+            ...series.map(({ key }) => cell(field(row, key), links)),
           ]),
         ),
       ];
@@ -279,24 +291,26 @@ function block(node: Node): string[] {
     case "Badge":
     case "Ticket":
       return children.some((child) => typeof child !== "string" && !INLINE.has(child.tag))
-        ? blocks(children)
-        : [inline(node)];
+        ? blocks(children, links)
+        : [inline(node, links)];
     default:
-      return blocks(children);
+      return blocks(children, links);
   }
 }
 
-function blocks(children: readonly ViewNode[]): string[] {
+function blocks(children: readonly ViewNode[], links: Links): string[] {
   const out: string[] = [];
   for (const child of children) {
-    const parts = typeof child === "string" ? [tidy(child)] : block(child);
+    const parts = typeof child === "string" ? [tidy(child)] : block(child, links);
     out.push(...parts.filter((part) => part.trim() !== ""));
   }
   return out;
 }
 
-export const viewMarkdown = (tree: ViewNode): string =>
-  (typeof tree === "string" ? [tree] : blocks(tree.children)).join("\n\n");
+const projected = (tree: ViewNode, links: Links): string =>
+  (typeof tree === "string" ? [tree] : blocks(tree.children, links)).join("\n\n");
+
+export const viewMarkdown = (tree: ViewNode): string => projected(tree, new Set());
 
 /**
  * A block as Markdown in its first state, with links to the Tickets it reads; undefined when only
@@ -323,9 +337,10 @@ export function genuiMarkdown(
     locale,
   });
   if (shown === "source" || (partial && isBlank(tree))) return undefined;
-  const text = viewMarkdown(tree);
+  const links: Links = new Set();
+  const text = projected(tree, links);
   const sources = [...tickets]
-    .filter((id) => isTicketId(id) && !text.includes(`](eevee:${id})`))
+    .filter((id) => isTicketId(id) && !links.has(`eevee:${id}`))
     .map((id) => `[${id}](eevee:${id})`);
   return [text, ...sources].filter(Boolean).join("\n\n");
 }

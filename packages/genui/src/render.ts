@@ -12,7 +12,6 @@ import {
 } from "./catalog.ts";
 import { FAILED_ITEM, patternNames } from "./check.ts";
 import type { Program } from "./compile.ts";
-import { compile } from "./compile.ts";
 import {
   type Diagnostic,
   GenuiError,
@@ -24,8 +23,8 @@ import {
 import { fileLinks } from "./image-ref.ts";
 import { failedElement, Interpreter, type Misreads } from "./interpreter.ts";
 import { LIMITS } from "./limits.ts";
-import { createStateStore, type StateStore } from "./state.ts";
-import { isTicketId, placeholderTicket, unknownTicket } from "./ticket.ts";
+import type { StateStore } from "./state.ts";
+import { isTicketId } from "./ticket.ts";
 import {
   Builtin,
   Closure,
@@ -83,6 +82,10 @@ export type Rendered = {
 
 export { FAILED_TAG, UNKNOWN_TAG };
 
+type ViewElement = Exclude<ViewNode, string>;
+/** Why nothing stands for an element: more source decides about it, or it has nothing to show. */
+type Absent = "waiting" | "hidden";
+
 const viewNodes = new WeakSet<object>();
 
 // Program records can imitate the shape of a view node; only nodes made here are genuine.
@@ -90,66 +93,8 @@ export function isViewNode(value: unknown): value is ViewNode {
   return typeof value === "object" && value !== null && viewNodes.has(value);
 }
 
-function hasContent(node: ViewNode): boolean {
-  if (typeof node === "string") return node.trim() !== "";
-  if (node.tag === FAILED_TAG || node.tag === UNKNOWN_TAG) return false;
-  if (node.children.length > 0) return node.children.some(hasContent);
-  return node.tag !== FRAGMENT;
-}
-
-export function render(program: Program, options: RenderOptions): Rendered {
-  const renderer = new Renderer(program, options);
-  const rendered = renderer.render();
-  const { catalog, replacements } = options;
-  if (rendered.shown !== "source" || renderer.lost || program.open || !catalog?.Ticket)
-    return rendered;
-  const ids = renderer.ticketIds();
-  if (!ids.length || !check(program.source, { catalog, replacements }).sound) return rendered;
-  return { ...rendered, tree: renderer.ticketCards(ids), shown: "whole" };
-}
-
-export type Checked = Pick<Rendered, "shown" | "diagnostics"> & {
-  /** False when something is wrong, even if the user misses nothing. */
-  readonly sound: boolean;
-};
-
-/**
- * Renders with the values of every Ticket unknown, so both sides of a condition on one are checked.
- * That also puts things side by side that never are, so a clash counts only if a known Ticket leads
- * to it too.
- */
-export function check(
-  source: string,
-  { catalog, replacements }: Pick<RenderOptions, "catalog" | "replacements"> = {},
-): Checked {
-  const program = compile(source);
-  const prepare = (useTicket: Host["useTicket"], clash: Clash, misreads?: Misreads) => {
-    const host = { useTicket, draft() {}, open() {}, copy() {} };
-    const options = { state: createStateStore(), host, catalog, replacements };
-    return new Renderer(program, options, clash, misreads);
-  };
-  let certain: Set<string> | undefined;
-  const clash: Clash = (id) => {
-    if (!certain) {
-      const found = new Set<string>();
-      prepare(placeholderTicket, (other) => {
-        found.add(other);
-        return false;
-      }).render();
-      certain = found;
-    }
-    return certain.has(id);
-  };
-  const checking = prepare(unknownTicket, clash, "report");
-  const { shown, diagnostics } = checking.render();
-  if (!checking.lost && (shown === "whole" || checking.ticketIds().length > 0))
-    return { shown: "whole", sound: true, diagnostics };
-  // The page goes on without the field, so only a run that does too tells what is left to see.
-  const seen = checking.vm.misread.size
-    ? prepare(unknownTicket, clash, "ignore").render().shown
-    : shown;
-  return { shown: seen, sound: false, diagnostics };
-}
+export const render = (program: Program, options: RenderOptions): Rendered =>
+  new Renderer(program, options).render();
 
 /** Shows its other children while one is still to come. */
 const isContainer = (rule: ChildRule) => rule === "any" || typeof rule === "object";
@@ -157,7 +102,14 @@ const isContainer = (rule: ChildRule) => rule === "any" || typeof rule === "obje
 const textOf = (node: ViewNode): string =>
   typeof node === "string" ? node : node.children.map(textOf).join("");
 
-class Renderer {
+/** Whether an element can stay below a parent that takes this. A failed one does, as a gap. */
+const accepts = (rule: ChildRule, { tag }: ViewElement) =>
+  rule === "any" ||
+  rule === "flow" ||
+  (rule !== "none" && tag === FAILED_TAG) ||
+  (Array.isArray(rule) && rule.includes(tag));
+
+export class Renderer {
   readonly program: Program;
   readonly options: RenderOptions;
   readonly clash: Clash;
@@ -183,6 +135,8 @@ class Renderer {
   unsure = false;
   /** The value may never be shown here, so it needn't be content. */
   guessing = false;
+  /** What the parent of the current elements takes. */
+  rule: ChildRule = "any";
   readonly given = new WeakMap<object, Rec>();
   cells = 0;
   chars = 0;
@@ -234,8 +188,17 @@ class Renderer {
       0,
       LIMITS.diagnostics,
     );
-    if (!hasContent(tree) && !this.unsure) return { tree, diagnostics, shown: "source" };
+    if (!this.unsure && this.blank(tree, this.program.open)) {
+      const ids = [...this.tickets].filter(isTicketId);
+      if (this.lost || this.program.open || !ids.length || !this.options.catalog?.Ticket)
+        return { tree, diagnostics, shown: "source" };
+      return { tree: this.ticketCards(ids), diagnostics, shown: "whole" };
+    }
     return { tree, diagnostics, shown: this.lost ? "partly" : "whole" };
+  }
+
+  blank(node: ViewNode, begun = false): boolean {
+    return isBlank(node, this.options.catalog ?? {}, begun);
   }
 
   run(): ViewNode[] {
@@ -256,7 +219,7 @@ class Renderer {
         this.guessing = true;
         for (const value of this.vm.speculative) this.flatten(value, "?", maybe, 0);
         this.guessing = false;
-        this.unsure = unsure || maybe.some(hasContent);
+        this.unsure = unsure || maybe.some((node) => !this.blank(node));
         return out;
       });
     } catch (error) {
@@ -371,12 +334,7 @@ class Renderer {
     );
   }
 
-  node(
-    tag: string,
-    key: string | undefined,
-    props: Rec,
-    children: ViewNode[],
-  ): Exclude<ViewNode, string> {
+  node(tag: string, key: string | undefined, props: Rec, children: ViewNode[]): ViewElement {
     const node = key === undefined ? { tag, props, children } : { tag, key, props, children };
     viewNodes.add(node);
     return node;
@@ -386,10 +344,6 @@ class Renderer {
     this.vm.shapes.set(ticket, "A Ticket");
     for (const [name, value] of Object.entries(ticket))
       if (isRecord(value)) this.vm.shapes.set(value, name);
-  }
-
-  ticketIds(): string[] {
-    return [...this.tickets].filter(isTicketId);
   }
 
   ticketCards(ids: readonly string[]): ViewNode {
@@ -426,7 +380,7 @@ class Renderer {
       );
   }
 
-  failed(path: string): ViewNode {
+  failed(path: string): ViewElement {
     this.lost = true;
     return this.node(FAILED_TAG, path, record(), []);
   }
@@ -513,19 +467,19 @@ class Renderer {
     });
   }
 
-  /** Undefined while the element depends on source that is still to come. */
   element(element: Element, position: string, depth: number): ViewNode | undefined {
-    const outer = { waiting: this.waiting, unsure: this.unsure };
+    const { waiting, unsure, rule } = this;
     this.waiting = false;
     this.unsure = false;
     const before = this.images.size;
-    const node = this.build(element, position, depth);
-    const broken =
-      typeof node === "object" && (node.tag === FAILED_TAG || node.tag === UNKNOWN_TAG);
-    if (broken || node === undefined)
+    const built = this.build(element, position, depth);
+    const node = typeof built === "object" ? built : undefined;
+    const broken = node?.tag === FAILED_TAG || node?.tag === UNKNOWN_TAG;
+    if (!node || broken || !accepts(rule, node))
       for (const unseen of [...this.images].slice(before)) this.images.delete(unseen);
-    this.waiting = outer.waiting || node === undefined;
-    this.unsure = outer.unsure || (this.unsure && !broken);
+    this.waiting = waiting || built === "waiting";
+    this.unsure = unsure || (this.unsure && !broken);
+    this.rule = rule;
     return node;
   }
 
@@ -546,7 +500,7 @@ class Renderer {
     return waits ? "wait" : undefined;
   }
 
-  build(element: Element, position: string, depth: number): ViewNode | undefined {
+  build(element: Element, position: string, depth: number): ViewElement | Absent {
     const { tag, offset } = element;
     const { catalog } = this.options;
     const spec = catalog && Object.hasOwn(catalog, tag) ? catalog[tag] : undefined;
@@ -559,8 +513,11 @@ class Renderer {
       );
     const path = this.unique(position, element);
     if (tag === FAILED_TAG) return this.failed(path);
+    const rule = spec?.children ?? "any";
     const children: ViewNode[] = [];
+    this.rule = rule;
     this.children(element.children, path, children, depth);
+    this.rule = "any";
     const problem = (message: string, phase: Phase = "catalog") =>
       this.report(new GenuiError(phase, message, offset));
     const unknown = (name: string, message: () => string) => {
@@ -573,7 +530,7 @@ class Renderer {
     };
 
     if (catalog && !spec) {
-      if (this.program.open) return undefined;
+      if (this.program.open) return "waiting";
       unknown("", () => {
         const { replacements = {} } = this.options;
         if (Object.hasOwn(replacements, tag))
@@ -584,9 +541,8 @@ class Renderer {
       return this.node(UNKNOWN_TAG, path, Object.assign(record(), { name: tag }), children);
     }
 
-    const rule = spec?.children ?? "any";
     const lacks = spec && this.lacks(element, spec, rule);
-    if (lacks) return lacks === "wait" ? undefined : this.failed(path);
+    if (lacks) return lacks === "wait" ? "waiting" : this.failed(path);
     const props = record();
     const given = record();
     let image: string | undefined;
@@ -641,7 +597,7 @@ class Renderer {
           props[name] = this.export(items.value, name, `${path}.${name}`, depth);
         }, undefined);
     }
-    if (this.waiting && !isContainer(rule)) return undefined;
+    if (this.waiting && !isContainer(rule)) return "waiting";
     if (!spec) return this.node(tag, path, props, children);
     let usable = true;
     for (const [name, propSpec] of Object.entries(spec.props)) {
@@ -667,19 +623,17 @@ class Renderer {
     );
     if (conflict?.problem) problem(`<${tag}>: ${conflict.problem}.`);
     for (const name of conflict?.drop ?? []) delete props[name];
-    if (spec.labelled && !this.unsure && !content.some(hasContent)) {
-      if (this.program.open) return undefined;
+    if (spec.labelled && !this.unsure && content.every((child) => this.blank(child))) {
+      if (this.program.open) return "waiting";
       if (content.every((child) => typeof child === "string"))
         problem(`<${tag}> needs a label, as in <${tag} ...>Copy</${tag}>.`);
       return this.failed(path);
     }
-    if (spec.remark && content.every((child) => isBlank(child, catalog))) {
+    if (spec.remark && content.every((child) => this.blank(child))) {
       const written = element.children.length > 0;
-      if (this.program.open && (this.waiting || !written)) return undefined;
+      if (this.program.open && (this.waiting || !written)) return "waiting";
       if (!written) problem(`<${tag}> needs something to show inside it.`);
-      return !written || content.some(hasGap)
-        ? this.failed(path)
-        : this.node(FRAGMENT, path, record(), []);
+      return !written || content.some(hasGap) ? this.failed(path) : "hidden";
     }
     const node = this.node(tag, path, props, content);
     this.given.set(node, given);
@@ -703,9 +657,7 @@ class Renderer {
     if (rule === "any" || rule === "flow") return children;
     return children.flatMap((child, index) => {
       const fits =
-        typeof child === "string"
-          ? rule === "text" || child.trim() === ""
-          : child.tag === FAILED_TAG || (Array.isArray(rule) && rule.includes(child.tag));
+        typeof child === "string" ? rule === "text" || child.trim() === "" : accepts(rule, child);
       if (fits) return rule === "none" ? [] : [child];
       const got =
         typeof child === "string"

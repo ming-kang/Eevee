@@ -138,7 +138,10 @@ test("the note says what became of a block that reads a field no Ticket has", as
     note,
     /block 1 \(shown, but it reads something that doesn't exist\), line 3: A Ticket has no owner\. Available: state, /,
   );
-  assert.match(note, /block 2 \(shown as source\), line 2: A Ticket has no owner\./);
+  assert.match(
+    note,
+    /block 2 \(shown, but it reads something that doesn't exist\), line 2: A Ticket has no owner\./,
+  );
 });
 
 test("a failed turn keeps its GenUI note and earlier replies when retried", async (t) => {

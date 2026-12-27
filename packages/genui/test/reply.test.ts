@@ -27,6 +27,13 @@ test("a style that falls back to its default leaves nothing to report", () => {
   assert.match(messages[0]?.message ?? "", /^<Gauge> does not exist/);
 });
 
+test("a block with nothing to show is reported even if only its style is wrong", () => {
+  assert.deepEqual(replyProblems(fence('<Badge tone="zzz">{null}</Badge>')), [
+    { block: 1, shown: "source", message: "The block renders nothing." },
+  ]);
+  assert.deepEqual(replyProblems(fence('<Badge tone="zzz">A</Badge>')), []);
+});
+
 test("live Tickets are not mistaken for problems", () => {
   const code = `const ticket = useTicket("t-1")\n<Card>{ticket.lastReply.split("\\n").map((line) => <Text key={line}>{line}</Text>)}</Card>`;
   assert.deepEqual(replyProblems(fence(code)), []);
@@ -69,10 +76,11 @@ test("a problem says whether the user is missing anything", () => {
     ["<Text>A</Text>\n{t.owner && <Gauge />}", ["whole", "whole"]],
     ["<Text>A</Text>\n{t.todos.map((x) => <Text>{x}</Text>)}", ["partly"]],
     ["<Card>{t.todos.map((x) => <Text>{x}</Text>)}</Card>", ["source"]],
-    ["<Text>{t.owner}</Text>\n<Gauge />", ["partly", "partly"]],
-    ["{t.owner && <Text>{t.owner}</Text>}", ["source"]],
-    ["{t.waitingForUser && t.owner && <Text>{t.owner}</Text>}", ["source"]],
-    ["{t.waitingForUser ? t.owner : null}", ["source"]],
+    ["<Text>{t.owner}</Text>\n<Gauge />", ["source", "source"]],
+    ["<Text>A {t.owner}</Text>\n<Gauge />", ["partly", "partly"]],
+    ["{t.owner && <Text>{t.owner}</Text>}", ["whole"]],
+    ["{t.waitingForUser && t.owner && <Text>{t.owner}</Text>}", ["whole"]],
+    ["{t.waitingForUser ? t.owner : null}", ["whole"]],
     ["{t.waitingForUser && <Text>A</Text>}\n{t.owner}", ["whole"]],
     ["{t.title}\n{t.owner}", ["whole"]],
     ['<Card title="A">{t.owner}</Card>', ["whole"]],

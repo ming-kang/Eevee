@@ -1,5 +1,6 @@
 import { compile } from "./compile.ts";
 import { CATALOG, REPLACEMENTS } from "./components.ts";
+import { check } from "./dry-run.ts";
 import { losesContent } from "./errors.ts";
 import type { GenuiFence } from "./fence.ts";
 import { fileLinks, imageProblem } from "./image-ref.ts";
@@ -12,7 +13,7 @@ import {
   replyFences,
   splitReply,
 } from "./parts.ts";
-import { check, type Shown } from "./render.ts";
+import type { Shown } from "./render.ts";
 
 export type BlockProblem = {
   readonly block: number;
@@ -39,9 +40,9 @@ function blockProblems({ code, closed }: GenuiFence, end: ReplyEnd): Omit<BlockP
     replacements: REPLACEMENTS,
   });
   if (sound) return [];
-  if (!diagnostics.length) return [{ shown: "source", message: "The block renders nothing." }];
-  return diagnostics
-    .filter(losesContent)
+  const losses = diagnostics.filter(losesContent);
+  if (!losses.length) return [{ shown: "source", message: "The block renders nothing." }];
+  return losses
     .slice(0, PROBLEMS_PER_BLOCK)
     .map(({ message, line }) => ({ shown, message, ...(line !== undefined && { line }) }));
 }

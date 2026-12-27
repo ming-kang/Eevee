@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  blockImages,
   CATALOG,
   check,
   compile,
   controlValues,
   createStateStore,
   fileLinks,
+  type GenuiFence,
   genuiMarkdown,
   imageProblem,
   LIMITS,
@@ -333,8 +335,89 @@ test("images of an element that can't be shown leave their room to others", () =
     `<Figure>${shots}</Figure>`,
     `<Button onClick={() => {}}>${shots}</Button>`,
     `<Nope>${shots}</Nope>`,
-  ])
-    assert.deepEqual(open(`${failed}${home}`).draw().all.at(-1)?.props.src, SHOT, failed);
+    `<Stat label="Count" value={1}>${shots}</Stat>`,
+    `<Stat label="Count" value={1}><Grid>${shots}</Grid></Stat>`,
+    `<Button onClick={() => {}}>Go${shots}</Button>`,
+    `<Badge>New${shots}</Badge>`,
+    `<List><List.Item>One</List.Item>${shots}</List>`,
+    `<Tabs><Grid>${shots}</Grid><Tabs.Panel label="A"><Image src="eevee:file/panel.png" alt="A" /></Tabs.Panel></Tabs>`,
+  ]) {
+    const view = open(`${failed}${home}`).draw();
+    assert.deepEqual(view.all.at(-1)?.props.src, SHOT, failed);
+    assert.doesNotMatch(view.messages.join(), /at most 24/, failed);
+  }
   const again = open(`<Figure caption="A">${shots}<Figure>${shots}</Figure></Figure>${home}`);
   assert.match(again.draw().messages.join(), /at most 24/);
+});
+
+test("a figure without content is as good as not there", () => {
+  const figure = (condition: string) =>
+    `<Figure caption="Page">{${condition} && <Image src="${SHOT}" alt="Home" />}</Figure>`;
+  for (const [source, text] of [
+    [`<Card title="Nothing yet">${figure("false")}</Card>`, "**Nothing yet**"],
+    [`<Details title="Nothing yet">${figure("false")}</Details>`, "**Nothing yet**"],
+    [`<Card title="Nothing yet"><Row>${figure("false")}</Row></Card>`, "**Nothing yet**"],
+  ] as const) {
+    const { shown, tree, messages } = open(source).draw();
+    assert.deepEqual([shown, viewMarkdown(tree), messages], ["whole", text, []], source);
+    assert.deepEqual(replyProblems(`\`\`\`genui\n${source}\n\`\`\``), [], source);
+  }
+  const { draw, fire } = open(`const [tab, setTab] = useState("old")
+<Tabs value={tab} onChange={setTab}>
+  <Tabs.Panel label="Old" value="old">${figure("false")}</Tabs.Panel>
+  <Tabs.Panel label="New" value="new">${figure('tab === "new"')}</Tabs.Panel>
+</Tabs>`);
+  assert.deepEqual([draw().shown, draw().images], ["whole", []]);
+  assert.ok(draw().all.every(({ tag }, index) => index === 0 || tag !== "#fragment"));
+  fire("Tabs", "onChange", "new");
+  assert.deepEqual([draw().shown, draw().images], ["whole", [SHOT]]);
+});
+
+test("a block with nothing to see or use is not shown, whatever is around the nothing", () => {
+  for (const source of [
+    "{false && 1}",
+    "<Grid>{false && 1}</Grid>",
+    "<Card><Text></Text></Card>",
+  ]) {
+    assert.equal(open(source).draw().shown, "source", source);
+    assert.match(
+      replyProblems(`\`\`\`genui\n${source}\n\`\`\``)[0]?.message ?? "",
+      /renders nothing/,
+      source,
+    );
+  }
+  for (const source of [
+    '<Tabs><Tabs.Panel label="A"></Tabs.Panel></Tabs>',
+    '<Input label="Name" value="" onChange={() => {}} />',
+    '<Link href="https://example.com" />',
+  ])
+    assert.equal(open(source).draw().shown, "whole", source);
+});
+
+test("a stopped reply names the images a block writes, unless Image is a component of its own", () => {
+  const images = (code: string, closed = true) => blockImages({ code, closed } as GenuiFence);
+  const use = '<Image src={Image} alt="A" />';
+  for (const source of [
+    `const Image = "${SHOT}"\n${use}`,
+    `{["${SHOT}"].map((Image, i) => <Image key={i} src={Image} alt="A" />)}`,
+    `const { Image } = { Image: "${SHOT}" }\n${use}`,
+    `function Shot({ Image }) { return ${use} }\n<Shot Image="${SHOT}" />`,
+    `function Shot() { const Image = "${SHOT}"; return ${use} }\n<Shot />`,
+    `{(() => { for (const Image of ["${SHOT}"]) return ${use} })()}`,
+    `function Image() { return null }\n{["${SHOT}"].map((Image) => ${use})}`,
+  ]) {
+    assert.deepEqual(images(source), [SHOT], source);
+    if (!source.startsWith("function Image"))
+      assert.deepEqual(open(source).draw().images, [SHOT], source);
+  }
+  for (const source of [
+    `function Image({ src }) { return <Text>{src}</Text> }\n<Image src="${SHOT}" />`,
+    `const Image = ({ src }) => <Text>{src}</Text>\n<Image src="${SHOT}" />`,
+    `function View() { const Image = () => <Text>A</Text>; return <Image src="${SHOT}" /> }\n<View />`,
+    `function View() { function Image() { return <Text>A</Text> } return <Image src="${SHOT}" /> }\n<View />`,
+    `// <Image src="${SHOT}" alt="A" />\n<Text>A</Text>`,
+    `const text = '<Image src="${SHOT}" alt="A" />'\n<Text>{text}</Text>`,
+  ])
+    assert.deepEqual(images(source), [], source);
+  assert.deepEqual(images(`<Text>A</Text>\n<Image src="${SHOT}" al`, false), []);
 });

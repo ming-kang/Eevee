@@ -166,6 +166,116 @@ describe("the shape of a Ticket", () => {
     );
   });
 
+  it("doesn't let a field copied under its own name excuse itself", () => {
+    for (const source of [
+      'const row = { done: t.todoProgress.done }\n<Stat label="Done" value={row.done} />',
+      '<Table columns={["title", "done"]} rows={[t].map((x) => ({ title: x.title, done: x.todoProgress?.done }))} />',
+      'const row = { done: t.todoProgress.done ?? 0 }\n<Stat label="Done" value={row.done} />',
+      'const row = { done: t.todoProgress["done"] || t.done || 0 }\n<Stat label="Done" value={row.done} />',
+      'function make() { const row = {}; row.done = t.todoProgress.done; return row }\n<Stat label="Done" value={make().done} />',
+    ])
+      assert.match(problems(source)[0] ?? "", /^todoProgress has no done\./, source);
+    for (const source of [
+      'const row = { done: t.todoProgress.completed }\nconst copy = { done: row.done }\n<Stat label="Done" value={copy.done} />',
+      '{[t, { id: "n", owner: "me" }].map((x) => ({ id: x.id, owner: x.owner ?? "-" })).map((x) => <Text key={x.id}>{x.owner}</Text>)}',
+    ])
+      assert.deepEqual(problems(source), [], source);
+  });
+
+  it("knows a helper may return either of what its branches do", () => {
+    const active = 'const active = t.status === "open"\n';
+    for (const source of [
+      "function get() { if (active) return t; return null }\n{active && <Text>{get().title}</Text>}",
+      "function get() { if (active) return t }\n{active && <Text>{get().title}</Text>}",
+      "function get() { if (!active) return null; else return t }\n{active && <Text>{get().title}</Text>}",
+      'function get() { if (active) return t; return { title: "-" } }\n{active && <Text>{get().todoProgress.total}</Text>}',
+      'function get() { for (const x of [t, useTicket("t-2")]) { if (x.status === "open") return x } return null }\n{active && <Text>{get().title}</Text>}',
+      "function get() { if (active) return [t]; return [] }\n{active && <Text>{get()[0].title}</Text>}",
+      "const list = active ? [] : [t]\n{!active && <Text>{list[0].title}</Text>}",
+    ])
+      assert.deepEqual(problems(active + source), [], source);
+    for (const source of [
+      "function View() { if (active) return <Gauge />; return <Text>A</Text> }\n<View />",
+      "function View() { if (active) return <Text>A</Text>; return <Gauge /> }\n<View />",
+      "function ok() { if (active) return true; return false }\n{ok() ? <Text>A</Text> : <Gauge />}",
+      "function ok() { if (active) return true; return false }\n{ok() ? <Gauge /> : <Text>A</Text>}",
+      "function View() { if (active) { return <Text>A</Text> } else { return <Gauge /> } }\n<View />",
+      "function View() { if (active) {} else return <Text>A</Text>; return <Gauge /> }\n<View />",
+    ])
+      assert.match(problems(active + source).join(), /^<Gauge> does not/, source);
+  });
+
+  it("follows a jump past a return that may not happen", () => {
+    const loop = (body: string, before = "", after = 'return "none"') =>
+      `const u = useTicket("t-2")
+const items = [t, { kind: "note", id: "n", title: "N" }]
+function look() { ${before}; for (const x of items) { ${body} } ${after} }
+<Text>{look()}</Text>`;
+    const heavy =
+      "Array.from({ length: 60 }).forEach(() => Array.from({ length: 90 }).forEach(() => 1))";
+    const total = "if (x.todoProgress.total > 0) return x.title";
+    for (const source of [
+      loop(`if (x.id === "n") { if (u.waitingForUser) return x.title; continue } ${total}`),
+      loop(`if (x.id === "n") { if (u.waitingForUser) return x.title; else continue } ${total}`),
+      loop(`if (x.id === "n") { if (u.waitingForUser) continue; else return x.title } ${total}`),
+      loop(`if (x.id === "n") { if (u.waitingForUser) return x.title; break } ${total}`),
+      loop(`if (x.id === "n") { if (u.waitingForUser) break; else continue } ${total}`),
+      loop(
+        `if (x.id === "n") { for (const y of [1]) { if (u.waitingForUser) return y; break } continue } ${total}`,
+      ),
+      loop('if (t.status === "open") return "a"; else continue; null.x'),
+      `const many = Array.from({ length: 200 })
+function look() { for (const x of many) { if (t.status === "open") return "a"; ${heavy}; break } return "b" }
+<Text>{look()}</Text>`,
+      loop(
+        'if (t.status === "open") { break } else { if (x.kind) last = x; continue }',
+        "let last = null",
+        'return t.status === "open" ? "-" : last.title',
+      ),
+    ])
+      assert.deepEqual(problems(source), [], source);
+    for (const source of [
+      loop('if (t.status === "open") {} else continue; null.x'),
+      loop('if (t.status === "open") continue; null.x'),
+      loop('if (t.status === "open") return "a"; else break', "", "return null.x"),
+      loop('if (t.status === "open") return "a"; break', "", "return null.x"),
+    ])
+      assert.match(problems(source).join(), /^Cannot read x of null/, source);
+  });
+
+  it("knows the shape of a value that is one Ticket or another", () => {
+    const u = 'const u = useTicket("t-2")\nconst open = t.status === "open"\n';
+    const either = "const pick = () => open ? t : u\n";
+    const returned = "function pick() { if (open) return t; return u }\n";
+    const found =
+      'function pick() { for (const x of [t, u]) if (x.status === "open") return x; return t }\n';
+    for (const pick of [either, returned, found]) {
+      const source = u + pick;
+      assert.match(problems(`${source}<Text>{pick().owner}</Text>`)[0] ?? "", /has no owner/, pick);
+      assert.match(
+        problems(`${source}<Text>{pick().todoProgress.done}</Text>`)[0] ?? "",
+        /^todoProgress has no done/,
+        pick,
+      );
+      for (const test of ['pick().id === "t-1"', "pick() === t", "[t, u].includes(pick())"])
+        for (const sides of ["<Gauge /> : <Text>A</Text>", "<Text>A</Text> : <Gauge />"])
+          assert.match(problems(`${source}{${test} ? ${sides}}`).join(), /^<Gauge>/, pick + test);
+      for (const legal of [
+        "<Text>{pick().title}: {pick().todoProgress.completed}</Text>",
+        "<Text>{[t, u].find((x) => x === pick()).title}</Text>",
+        "<Text>{[t, u].find((x) => x.id === pick().id).title}</Text>",
+        "<Text>{[t, u][[t, u].indexOf(pick())].title}</Text>",
+        "<Text>{[t, u][[t, u].lastIndexOf(pick())].title}</Text>",
+        '<Text>{["a", "b"][[pick()].indexOf(t)].toUpperCase()}</Text>',
+      ])
+        assert.deepEqual(problems(source + legal), [], pick + legal);
+    }
+    assert.deepEqual(
+      problems(`${u}const x = open ? t : { kind: { a: 1 } }\n{!open && <Text>{x.kind.a}</Text>}`),
+      [],
+    );
+  });
+
   it("checks both sides of what some or every Ticket decides", () => {
     for (const test of [
       't.state === "loading"',
@@ -224,13 +334,27 @@ describe("a block that reads Tickets, as text", () => {
       assert.equal(genuiMarkdown(both + source), "[t-1](eevee:t-1)\n\n[t-2](eevee:t-2)", source);
   });
 
+  it("names a source unless a real link to it is shown", () => {
+    for (const [source, expected] of [
+      ["<Code>[look](eevee:t-1)</Code>", "`[look](eevee:t-1)`\n\n[t-1](eevee:t-1)"],
+      [
+        '<Table columns={["a"]} rows={[{ a: "x", b: <Ticket href="eevee:t-1" /> }]} />',
+        "| a |\n| --- |\n| x |\n\n[t-1](eevee:t-1)",
+      ],
+      [
+        '<Table columns={["a"]} rows={[{ a: <Ticket href="eevee:t-1" /> }]} />',
+        "| a |\n| --- |\n| [t-1](eevee:t-1) |",
+      ],
+      [
+        '<List><List.Item>See <Link href="eevee:t-1">it</Link></List.Item></List>',
+        "- See [it](eevee:t-1)",
+      ],
+    ] as const)
+      assert.equal(genuiMarkdown(T + source), expected, source);
+  });
+
   it("stays source when the block is wrong", () => {
-    for (const source of [
-      "",
-      "{t.lastReply && <Gauge />}",
-      "{t.lastReply && <Text>{t.reply}</Text>}",
-      "<Gauge>{t.lastReply}</Gauge>",
-    ])
+    for (const source of ["", "{t.lastReply && <Gauge>}", "<Gauge>{t.lastReply}</Gauge>"])
       assert.equal(genuiMarkdown(T + source), undefined, source);
     assert.equal(
       genuiMarkdown('const u = useTicket("w-4")\n{u.lastReply && <Text>{u.lastReply}</Text>}'),
@@ -258,6 +382,30 @@ describe("a block whose Tickets leave it empty", () => {
     }
     assert.match(replyProblems("```genui\n{false && 1}\n```")[0]?.message ?? "", /renders nothing/);
     assert.match(problems("<Gauge />").join(), /<Gauge>/);
+  });
+
+  it("shows its Tickets however the check judges it, unless something really failed", () => {
+    const get =
+      'const active = [t].some((x) => x.status === "open")\nfunction get() { if (active) return t; return null }\n';
+    for (const source of [
+      `${get}{active && <Text>{get().title}</Text>}`,
+      "{t.owner && <Text>{t.owner}</Text>}",
+      "{t.lastReply && <Gauge />}",
+      "<Grid>{t.lastReply && <Text>A</Text>}</Grid>",
+      "<Card><Row><Text>{t.lastReply}</Text></Row></Card>",
+      "<List>{[t].filter((x) => x.lastReply).map((x) => <List.Item key={x.id}>A</List.Item>)}</List>",
+    ])
+      for (const ticket of [{ state: "missing" }, { ...ready, status: "closed" }] as const) {
+        const { tree, shown } = view(T + source, ticket);
+        assert.deepEqual([shown, viewMarkdown(tree)], ["whole", "[t-1](eevee:t-1)"], source);
+      }
+    for (const source of ["<Text>{t.owner.name}</Text>", "<Grid><Gauge /></Grid>", "{t.lastReply"])
+      assert.equal(view(T + source, ready).shown, "source", source);
+    assert.equal(view(`${T}<Card title="Kept">{t.lastReply}</Card>`, ready).shown, "whole");
+    assert.equal(
+      viewMarkdown(view(`${T}<Card title="Kept">{t.lastReply}</Card>`, ready).tree),
+      "**Kept**",
+    );
   });
 
   const source = `${T}{t.state === "ready" && <Text>{t.title}</Text>}`;

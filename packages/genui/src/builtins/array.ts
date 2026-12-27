@@ -1,6 +1,6 @@
 import type { Interpreter } from "../interpreter.ts";
 import { CHARS_PER_STEP, LIMITS } from "../limits.ts";
-import { isCallable, UNKNOWN } from "../values.ts";
+import { isCallable, isRecord, UNKNOWN } from "../values.ts";
 import { integer, optional, table } from "./shared.ts";
 
 const each = (
@@ -124,6 +124,9 @@ function chargeScan(vm: Interpreter, self: unknown[], value: unknown): void {
     for (const item of self) vm.chargeEquality(item, value);
 }
 
+const cannotFind = (vm: Interpreter, self: unknown[], value: unknown): boolean =>
+  vm.isVague(value) || (isRecord(value) && self.some((item) => vm.blends.has(item as object)));
+
 const identical = (self: unknown[], value: unknown): number =>
   self.findIndex((item) => Object.is(item, value) || item === value);
 
@@ -171,15 +174,15 @@ export const arrayMethods = table<unknown[]>({
       : vm.join(a, separator === undefined ? "," : vm.text(separator)),
   includes(vm, a, [x]) {
     chargeScan(vm, a, x);
-    return x === UNKNOWN ? UNKNOWN : identical(a, x) >= 0;
+    return cannotFind(vm, a, x) ? UNKNOWN : identical(a, x) >= 0;
   },
   indexOf(vm, a, [x]) {
     chargeScan(vm, a, x);
-    return x === UNKNOWN ? UNKNOWN : a.indexOf(x);
+    return cannotFind(vm, a, x) ? UNKNOWN : a.indexOf(x);
   },
   lastIndexOf(vm, a, [x]) {
     chargeScan(vm, a, x);
-    return x === UNKNOWN ? UNKNOWN : a.lastIndexOf(x);
+    return cannotFind(vm, a, x) ? UNKNOWN : a.lastIndexOf(x);
   },
   flat: (vm, a, [depth]) => flat(vm, a, Math.min(integer(vm, depth, 1), 64)),
   entries: (vm, a) => vm.array(a.map((item, i) => [i, item])),
