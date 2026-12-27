@@ -45,7 +45,12 @@ const HINTS: Record<string, string> = {
   DoWhileStatement: "do...while is not supported. Use for...of or an array method.",
   ForStatement:
     "for (;;) is not supported. Use for...of, or Array.from({ length: n }, (_, i) => ...).",
-  ForInStatement: "for...in is not supported. Use for (const key of Object.keys(record)).",
+  ForInStatement:
+    "for...in is not supported. Use for (const key of Object.keys(record)) inside a function.",
+  ForOfStatement:
+    "for...of is only allowed inside a function. To display items, use {items.map(item => <Text>{item}</Text>)}.",
+  IfStatement:
+    "if is only allowed inside a function. Use {condition && <Text>...</Text>} to show content conditionally.",
   SwitchStatement: "switch is not supported. Use if/else or a lookup record.",
   TryStatement: "try is not supported. Check the value with if or ?. instead.",
   ThrowStatement: "throw is not supported. Return a fallback value.",
@@ -231,7 +236,7 @@ class Checker {
       if (node.kind !== "const") {
         this.fail(
           node,
-          `Top-level ${node.kind} is not supported. Use const, or const [value, setValue] = useState(initial) for values that change.`,
+          `Top-level ${node.kind} is not supported. Use const for derived values, let inside a function, or const [value, setValue] = useState(initial) for interactive state.`,
         );
       }
       for (const declarator of node.declarations) this.topDeclarator(declarator, scope);

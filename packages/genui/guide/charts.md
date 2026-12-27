@@ -7,7 +7,7 @@ Use a chart when the shape of the data is the point: a trend, a gap, an outlier.
 ## Chart
 
 - `data` is an array of flat records. `x` and `y` are keys in those records, not values.
-- Every `y` value is a number. Write `1200`, not `"1,200"` or `"$1200"`; put the symbol in `unit`. Use `null` for a missing point, never `0`.
+- Every `y` value is a number. Write `1200`, not `"1,200"` or `"$1200"`; put the symbol in `unit`. Eevee shows it next to the title, so leave it out of the title. Use `null` for a missing point, never `0`.
 - All series share one axis and one unit. Use two charts for dollars and milliseconds.
 - `line` is for ordered points such as days. `bar` compares categories. `pie` splits one whole into at most 5 parts.
 - Sort bars by value unless the categories have their own order.

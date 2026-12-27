@@ -117,7 +117,9 @@ describe("syntax", () => {
 
   it("explains unsupported syntax", () => {
     const cases: [string, RegExp][] = [
-      ["let a = 1\n<A/>", /Top-level let/],
+      ["let a = 1\n<A/>", /Top-level let.*inside a function/],
+      ["for (const item of [1]) {}\n<A/>", /for\.\.\.of.*inside a function/],
+      ["if (true) {}\n<A/>", /if.*inside a function/],
       ["class A {}\n<A/>", /Classes/],
       ["import x from 'y'\n<A/>", /Imports/],
       ["export default function App() { return <A/> }", /Exports/],

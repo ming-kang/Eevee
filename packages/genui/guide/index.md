@@ -1,4 +1,4 @@
-Markdown is the default. Add a ```genui block where a chart, a comparison side by side, a layout, or a value the user can change explains more than text would. It has no frame of its own and reads as part of the reply:
+Markdown is the default. Add a ```genui block where a chart, a side-by-side comparison (including captioned images), a layout, or a value the user can change explains more than text would. It has no frame of its own and reads as part of the reply:
 
 ```genui
 const [n, setN] = useState(5)

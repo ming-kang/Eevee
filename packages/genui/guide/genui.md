@@ -17,7 +17,7 @@ Decide what the user should understand, compare, or try, then use the plainest f
 - A decision the work must wait for: `ask_user`. A click in a block doesn't reach you.
 - If the user asks for a block, write one even where Markdown would do.
 
-Place each block where it helps the reader; it can stand alone or sit between paragraphs. Text that changes with a control belongs beside that control. State the main answer in Markdown, so the reply makes sense without the block.
+Give the main answer in Markdown before the block, so it makes sense without the block. Put text that changes with a control beside it in the block.
 
 Put each fact in one place: what a sentence says needs no Badge, and what a Table shows needs no Stat. Leave out zeros and normal states, or cover them in one line of Text. Label every value; a bare branch name or number doesn't explain itself.
 
@@ -25,7 +25,7 @@ Use only numbers you have from the user, a report, or a source you read. Label a
 
 ## Language
 
-Declarations and elements, in any order at the top level. Elements are shown top to bottom, and the user can read and use each one while you write the rest. So declare only what the next element needs, write that element, and go on:
+At the top level, write only `const`, `function`, and JSX. Put `let`, assignments, `if`, and `for...of` inside a function, never between elements. Elements appear top to bottom as you write, so declare only what the next one needs, write it, and go on:
 
 ```genui
 const [count, setCount] = useState(5)
@@ -40,8 +40,7 @@ const total = waits.reduce((sum, wait) => sum + wait.seconds, 0)
 
 All elements in a block share its declarations; separate blocks share nothing. Inside an element, write expressions in braces, not declarations.
 
-- Top level: `const`, `function`, and `const [x, setX] = useState(initial)`. Values derived from state are plain `const`.
-- Function bodies may also use `let`, assignment, `if`, `for...of`, and `return`.
+- Declare state at the top level: `const [x, setX] = useState(initial)`. Derive other values with `const`.
 - Not available: `while`, `for (;;)`, `class`, `new`, `async`, `import`, `try`, `this`, regular expressions, and browser APIs.
 - Destructuring, spread, optional chaining, and computed keys work, as do `Math`, `Object`, and the usual array, string, and number methods. For a range, use `Array.from({ length: n }, (_, i) => i)`. There is no `Set` or `Map`.
 - Dates are text. `addDays("2027-01-06", 14)` returns a date and takes negative numbers, `daysBetween(from, to)` a number, and `formatDate(date)` readable text with the weekday. There is no `Date` or current time.
@@ -135,7 +134,7 @@ const folder = FOLDERS.find((item) => item.name === open)
 />
 ```
 
-Give rows that lead nowhere `id: null`, as above, also when a level has nothing further to open.
+Eevee adds the arrow to rows that open. Give other rows `id: null`, even on the last level.
 
 Collect a choice for the next request. The review found two issues. Fix the lost draft first; it is the only one that loses user input.
 

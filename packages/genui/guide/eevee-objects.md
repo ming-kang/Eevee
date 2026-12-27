@@ -38,7 +38,7 @@ Use only ids and paths you have seen. Eevee looks up the object; if it no longer
 
 The data is read-only. `useTicket` cannot open, close, edit, or start work, and Markdown checkboxes in a Ticket view are display-only until the Ticket is edited.
 
-Don't copy a status into a constant: the block stays in the conversation and the copy goes stale. For a status alone, `Ticket` is enough. Use `useTicket` only to compute something from the live summary. To record how things stood when you replied, write it as plain text with the date.
+Don't copy a status into a constant: the block stays in the conversation and the copy goes stale. `Ticket` shows the title and status and opens the Ticket. Don't add a second link to it. Use `useTicket` for live details such as checklist counts or the latest reply. To record how things stood when you replied, write it as plain text with the date.
 
 Compute only from a Ticket that is `ready`: the zeros of one that is loading or missing are not progress. When the text of a reply is searched, copied, or summarized, every Ticket reads as `loading`, and the ones a block reads are listed as links.
 
