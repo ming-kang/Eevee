@@ -80,30 +80,55 @@
     padding-inline: max(0.75rem, calc(var(--ev-gutter) - 1rem));
     container-type: inline-size;
   }
-  .composer-queue { @apply mx-auto max-h-44 w-full max-w-(--ev-chat-max) shrink-0 overflow-auto px-(--ev-gutter); }
-  .composer-queue li { @apply flex min-w-0 items-center gap-2 border-b border-line px-1 text-xs; border-bottom-width: 0.5px; }
-  .composer-queue .icon { @apply size-7 shrink-0; }
-  .composer-queue svg { @apply size-3; }
-  .queue-tray { @apply mx-0 w-full max-w-none px-0 pb-1; }
-  .queue-tray-toggle { @apply flex min-h-7 items-center gap-1.5 rounded-lg px-1.5 text-xs text-subtle transition-colors can-hover-or-open:text-ink; }
+  .composer-queue, .queue-tray, .composer-box { corner-shape: round; }
+  .composer-queue {
+    @apply -mb-5 rounded-t-3xl pb-5;
+    background: color-mix(in oklab, var(--ev-sidebar) 72%, var(--ev-fill));
+    box-shadow: inset 0 0 0 var(--ev-hairline) var(--ev-border);
+  }
+  :root[data-theme="dark"] .composer-queue { background: color-mix(in oklab, var(--ev-sidebar) 65%, var(--ev-surface)); }
+  .queue-tray {
+    @apply max-h-[min(14rem,26dvh)] overflow-auto overscroll-contain rounded-t-3xl pt-0.5 pr-2.5 pl-[1.0625rem];
+    font-size: var(--ev-reading-meta);
+  }
+  .queue-tray li { @apply flex min-h-9 min-w-0 flex-wrap items-center gap-x-3; }
+  .queue-tray-timing { @apply shrink-0 whitespace-nowrap text-subtle; }
+  .queue-tray-text {
+    @apply min-w-[3em] flex-1 truncate rounded-md py-1 text-left can-hover-or-open:text-ink;
+    color: color-mix(in oklab, var(--ev-muted) 80%, var(--ev-fg));
+    font-family: var(--ev-font-prose);
+    font-size: var(--ev-reading-detail);
+    line-height: 1.5;
+  }
+  .queue-tray-text:focus-visible { outline-offset: -1px; }
+  .queue-tray li:has(.queue-tray-text[aria-expanded="true"]) { @apply pt-1; }
+  .queue-tray-text[aria-expanded="true"] { @apply order-last basis-full whitespace-pre-wrap wrap-anywhere; }
+  .queue-tray-files { @apply inline-flex shrink-0 items-center gap-0.5 text-subtle tabular-nums; }
+  .queue-tray-files svg { @apply size-3.5; }
+  .queue-actions { @apply ml-auto flex shrink-0 items-center gap-px; }
+  .queue-actions .icon, .queue-more { @apply size-7 rounded-lg text-subtle; }
+  .queue-actions .icon svg { @apply size-3.5; }
+  .queue-more { @apply inline-flex items-center justify-center gap-1 whitespace-nowrap tabular-nums; font-size: var(--ev-ui-size); }
+  .queue-more[aria-expanded="false"] { @apply w-auto px-1.5 text-muted; }
+  .queue-more { @variant hover { background: var(--ev-hover); } }
+  @container (min-width: 360px) {
+    .queue-tray ul:has(.queue-more[aria-expanded="true"]) li + li { padding-right: 1.8125rem; }
+  }
+  @container (max-width: 319px) {
+    .queue-tray li { @apply gap-x-1.5; }
+  }
+  .queue-tray-toggle { @apply flex min-h-7 items-center gap-1.5 rounded-lg px-1.5 text-subtle transition-colors can-hover-or-open:text-ink pointer-coarse:min-h-10; font-size: var(--ev-reading-meta); }
   .queue-tray-toggle { @variant can-hover-or-open { background: var(--ev-hover); } }
   .queue-tray-toggle > svg { @apply size-3.5 shrink-0 transition-transform; }
-  .queue-tray-text { @apply min-w-0 flex-1 truncate py-1.5 text-left; }
-  .queue-tray-text[aria-expanded="true"] { @apply max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere; }
-  .queue-tray-timing { @apply shrink-0 rounded-md px-1.5 py-px text-[0.6875rem] text-muted; background: var(--ev-hover); }
-  .queue-tray-files { @apply inline-flex shrink-0 items-center gap-0.5 text-subtle tabular-nums; }
   .composer-box .error { @apply mt-2 mb-0; }
   .composer-box {
-    @apply relative min-w-0 rounded-[1.25rem] border-0;
+    @apply relative min-w-0 rounded-3xl border-0;
     --ev-stroke-color: var(--ev-border-strong);
     background: var(--ev-raised);
-    box-shadow: var(--ev-shadow-soft);
-    transition: box-shadow var(--ev-fast) var(--ev-ease-out);
+    box-shadow: var(--ev-shadow-panel);
   }
-  .composer-box:focus-within {
-    --ev-stroke-color: color-mix(in oklab, var(--ev-accent) 55%, var(--ev-border));
-    box-shadow: 0 0 0 2px var(--ev-accent-soft), var(--ev-shadow-soft);
-  }
+  :root[data-theme="dark"] .composer-box { background: color-mix(in oklab, var(--ev-surface) 91%, var(--ev-muted)); }
+  .composer-box:has(.composer-row textarea:focus-visible) { --ev-stroke-color: var(--ev-focus); }
   .composer-box[data-drag-over="true"] { --ev-stroke-color: transparent; outline: 1px dashed var(--ev-accent); outline-offset: -1px; }
   .composer-drop-label { @apply pointer-events-none absolute right-3 top-3 z-20 flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-accent; background: var(--ev-raised); box-shadow: var(--ev-shadow-panel); }
   .composer-drop-label svg, .stop-router svg { @apply size-3.5; }
@@ -126,14 +151,19 @@
   .annotation-tray { @apply min-w-0 px-2 pt-2; }
   .annotation-tray ul { @apply max-h-[min(14rem,26dvh)] overflow-auto; }
   .annotation-tray .composer-reply { @apply mx-0 mt-1; }
-  .composer-reply-body > span:not(.quote-anchor) { @apply line-clamp-2 text-xs leading-snug text-muted wrap-anywhere; }
-  .composer-box .composer-reply-body textarea { @apply mt-1 max-h-24 resize-none rounded-md px-2 py-1 text-sm; field-sizing: content; }
+  .composer-reply-body > span:not(.quote-anchor) { @apply line-clamp-2 leading-snug text-muted wrap-anywhere; font-size: var(--ev-reading-detail); }
+  .composer-box .composer-reply-body textarea {
+    @apply mt-1 max-h-24 resize-none rounded-md px-2 py-1;
+    field-sizing: content;
+    font-family: var(--ev-font-prose);
+    font-size: var(--ev-reading-detail);
+  }
   .sent-annotation p { @apply mb-2 whitespace-pre-wrap; }
-  .composer-reply-dismiss { @apply inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-subtle can-hover-or-open:text-ink; }
+  .composer-reply-dismiss { @apply inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-subtle can-hover-or-open:text-ink; }
   .composer-reply-dismiss { @variant hover { background: var(--ev-hover); } }
   .composer-reply-dismiss > svg { @apply size-3.5; }
   .composer-row {
-    @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1.5 px-3 pt-3.5 pb-2.5;
+    @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1.5 gap-y-2.5 px-[0.6875rem] pt-[0.6875rem] pb-2.5;
   }
   .composer-box:has(.composer-reply, .attachments) .composer-row { @apply pt-2; }
   .composer-add {
@@ -142,6 +172,7 @@
     justify-self: start;
     @apply shrink-0 rounded-full;
   }
+  .composer-add svg { @apply size-5; }
   .composer-add[aria-expanded="true"] { @apply text-ink; background: var(--ev-hover); }
   .composer-box .composer-row textarea {
     grid-column: 1 / -1;
@@ -149,15 +180,15 @@
     width: 100%;
     max-width: 100%;
     overflow-wrap: break-word;
-    line-height: 1.65;
-    @apply block min-h-9 min-w-0 resize-none rounded-none border-0 bg-transparent px-2 py-1 outline-none;
+    line-height: var(--ev-reading-line);
+    @apply block min-w-0 resize-none rounded-none border-0 bg-transparent px-1.5 py-0 outline-none;
     max-height: min(14rem, 28dvh);
     field-sizing: content;
     font-family: var(--ev-font-prose);
     font-size: var(--ev-reading-size);
-    caret-color: var(--ev-accent);
+    caret-color: currentColor;
   }
-  .composer-box textarea:focus-visible { box-shadow: none; }
+  .composer-box .composer-row textarea:focus-visible { box-shadow: none; }
   .composer-actions {
     grid-column: 2;
     grid-row: 2;
@@ -165,10 +196,10 @@
     @apply flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1;
   }
   .composer-actions > .icon { @apply size-8 shrink-0 rounded-full; }
-  .composer-actions > .cancel-edit { @apply min-h-8 shrink-0 rounded-full px-3 text-xs; }
-  .composer-send.primary { background: var(--ev-accent); color: var(--ev-accent-fg); }
-  .composer-send.primary:not(:disabled) { @variant can-hover-or-open { background: var(--ev-accent-hover); color: var(--ev-accent-fg); } }
-  .composer-send.primary:disabled { @apply text-subtle opacity-100; background: var(--ev-fill); }
+  .composer-actions > .cancel-edit { @apply min-h-8 shrink-0 rounded-full px-3; font-size: var(--ev-ui-size); }
+  .composer-send.primary { @apply ml-1; }
+  .composer-send.primary svg { @apply size-[1.125rem]; stroke-width: 2.25; }
+  .composer-send.primary:disabled { @apply text-subtle opacity-100; background: var(--ev-selected); }
   .composer-notice {
     @apply mx-2 mt-2 flex min-w-0 flex-wrap items-center gap-x-2 rounded-2xl py-1 pr-1.5 pl-3 text-[0.8125rem] leading-snug;
     color: var(--ev-warning-fg);
@@ -182,17 +213,14 @@
   }
   .context-meter {
     font-size: var(--ev-reading-meta);
-    @apply inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 whitespace-nowrap text-subtle tabular-nums;
+    @apply inline-flex h-8 shrink-0 items-center justify-center rounded-full px-2 whitespace-nowrap text-muted tabular-nums;
   }
-  button.context-meter { @apply bg-transparent; }
+  button.context-meter { @apply bg-transparent pointer-coarse:min-w-10; }
   button.context-meter { @variant can-hover-or-open { background: var(--ev-hover); } }
   .context-meter-track { stroke: currentColor; opacity: 0.24; }
   .context-meter[data-warm] { color: var(--ev-warning-fg); }
-  @container (max-width: 479px) {
-    .context-meter > span, span.context-meter { display: none; }
-  }
   @container (max-width: 319px) {
-    .composer-row { @apply gap-x-0.5 gap-y-1 px-2.5 pt-2.5 pb-2; }
+    .composer-row { @apply gap-x-0.5; }
     .composer-actions { @apply gap-0.5; }
   }
   :root[data-layout="mobile"] .composer { @apply pb-2.5; }
@@ -224,12 +252,12 @@
   button.quote-anchor { @apply rounded-sm text-left transition-colors can-hover-or-open:text-accent; }
   button.quote-anchor:hover > svg { color: var(--ev-accent); }
 
-  .attachments { @apply flex flex-wrap gap-2 px-3 pt-2.5 pb-0; }
-  .attachment { @apply inline-flex min-w-0 max-w-full items-center gap-1 rounded-xl border border-line py-1 pr-1 pl-2 text-xs; background: var(--ev-canvas); }
+  .attachments { @apply flex max-h-[min(12rem,22dvh)] flex-wrap gap-2 overflow-auto px-3 pt-2.5 pb-0; }
+  .attachment { @apply inline-flex min-w-0 max-w-full items-center gap-1 rounded-xl py-1 pr-1 pl-2; background: var(--ev-code-bg); font-size: var(--ev-reading-meta); }
   .attachment-open { @apply inline-flex min-w-0 items-center gap-1.5 rounded-md text-left can-hover-or-open:text-accent; }
   .attachment-open img { @apply size-8 shrink-0 rounded object-cover; }
   .attachment svg { @apply size-3.5 shrink-0 text-muted; }
-  .attachment-remove { @apply grid size-6 shrink-0 place-items-center rounded-lg text-subtle can-hover-or-open:text-ink; }
+  .attachment-remove { @apply grid size-7 shrink-0 place-items-center rounded-lg text-subtle can-hover-or-open:text-ink; }
   .attachment-remove { @variant hover { background: var(--ev-hover); } }
   .attachment-remove svg { @apply size-3; }
   .suggestions {
@@ -238,14 +266,13 @@
   }
   .suggestion-group + .suggestion-group { @apply mt-1 border-t border-line pt-1; }
   .suggestion-group h2 { @apply px-2.5 py-1 text-xs font-normal text-subtle; }
-  .suggestion-group .row { @apply min-h-8 gap-2 px-2.5 text-sm; }
+  .suggestion-group .row { @apply min-h-8 gap-2 px-2.5 pointer-coarse:min-h-11; font-size: var(--ev-ui-size); }
   .suggestion-group .row[aria-selected="true"] { background: var(--ev-selected); }
   .suggestion-group .row > span { @apply max-w-[70%] shrink-0; }
   .suggestion-group .row > span:only-child { @apply max-w-full; }
-  .suggestion-group .row > .suggestion-hint { @apply max-w-full min-w-0 shrink truncate text-subtle; }
-  .suggestion-group .row > small { @apply min-w-0 flex-1 text-xs text-subtle; }
+  .suggestion-group .row > small { @apply min-w-0 flex-1 text-[0.8125rem] text-subtle; }
   .suggestion-group mark { @apply bg-transparent font-semibold text-inherit; }
-  .suggestion-note { @apply m-0 px-2.5 py-1.5 text-xs text-muted; }
+  .suggestion-note { @apply m-0 px-2.5 py-1.5 text-muted; font-size: var(--ev-ui-size); }
   .suggestion-note[role="alert"] { color: var(--ev-warning-fg); }
   .attachment-preview { @apply fixed inset-0 m-auto max-h-[90dvh] max-w-[min(54rem,calc(100vw-2rem))] overflow-hidden rounded-3xl text-ink; background: var(--ev-raised); box-shadow: var(--ev-shadow-prominent); }
   .attachment-preview::backdrop { background: rgb(7 11 17 / 86%); }

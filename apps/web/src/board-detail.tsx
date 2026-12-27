@@ -392,7 +392,7 @@ export function BoardDetail(props: BoardDetailProps) {
         <ConfirmDialog
           title={t("Close {name}?", { name: tabTitle })}
           message={
-            openWorkers.length > 0 && (
+            openWorkers.length > 0 ? (
               <>
                 {t("This also closes: {workers}.", {
                   workers: openWorkers.map(workerDisplayName).join(", "),
@@ -400,16 +400,16 @@ export function BoardDetail(props: BoardDetailProps) {
                 <br />
                 {t("A closed Worker can’t be reopened.")}
               </>
+            ) : (
+              t("You can reopen this ticket later.")
             )
           }
           confirm={t("Close")}
           onClose={() => setConfirmingClose(false)}
-          onConfirm={() => {
+          onConfirm={async () => {
+            await api.closeTicket(projectId, ticket.id);
             setConfirmingClose(false);
-            void action.run(async () => {
-              await api.closeTicket(projectId, ticket.id);
-              retry();
-            });
+            retry();
           }}
         />
       )}
@@ -419,12 +419,10 @@ export function BoardDetail(props: BoardDetailProps) {
           message={t("This can’t be undone.")}
           confirm={t("Delete")}
           onClose={() => setConfirmingDelete(false)}
-          onConfirm={() => {
+          onConfirm={async () => {
+            await api.deleteTicket(projectId, ticket.id);
             setConfirmingDelete(false);
-            void action.run(async () => {
-              await api.deleteTicket(projectId, ticket.id);
-              forget();
-            });
+            forget();
           }}
         />
       )}

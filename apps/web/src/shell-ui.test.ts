@@ -6,7 +6,6 @@ import {
   filterQuickOpen,
   type QuickOpenCandidate,
   rememberRecent,
-  withFoundTickets,
   withRecent,
 } from "./command-palette.ts";
 import { createEscapeStack } from "./escape-stack.ts";
@@ -290,28 +289,36 @@ test("recently used commands come first, even those that only show up in a searc
   assert.deepEqual(rememberRecent(["a", "b", "c"], "d"), ["d", "a", "b"]);
 });
 
-test("Tickets found by the server join the palette without moving what is already shown", () => {
+test("server ticket titles rank with local commands and body-only hits come last without duplicates", () => {
   const command = ticketCommand(() => {});
   const board = { id: "board", group: "Navigate", label: "Export board", run: () => {} };
-  const shown = [command(ticket(12, "Export CSV", 1)), board];
-  const found = [ticket(12, "Export CSV", 1), ticket(3, "Import", 1)].map(command);
-  const labels = (query: string, items: Command[] = shown, extra = found) =>
-    withFoundTickets(items, extra, query).map(({ label }) => label);
-  assert.deepEqual(labels("export"), ["Export CSV", "Import", "Export board"]);
-  assert.deepEqual(labels("t-3"), ["Import", "Export CSV", "Export board"]);
-  assert.deepEqual(labels("export", [board]), ["Export board", "Export CSV", "Import"]);
+  const shown: Command[] = [
+    command(ticket(12, "Export CSV", 1)),
+    board,
+    command(ticket(3, "Import", 1)),
+  ];
+  const found = [ticket(12, "Export CSV", 1), ticket(3, "Import", 1), ticket(2, "Export", 1)].map(
+    command,
+  );
+  const labels = (query: string, items = shown, extra = found) =>
+    filterCommands(items, query, extra).map(({ label }) => label);
+  assert.deepEqual(labels("export"), ["Export", "Export CSV", "Export board", "Import"]);
+  assert.deepEqual(labels("t-3", [board], [command(ticket(3, "Import", 1))]), ["Import"]);
+  assert.deepEqual(labels("2", shown, [command(ticket(2, "Export", 1))]), ["Export", "Export CSV"]);
   assert.deepEqual(labels("export", shown, []), ["Export CSV", "Export board"]);
 });
 
-test("a better match moves its group ahead of loosely matching commands", () => {
+test("command search ranks individual hits across groups without promoting weak group mates", () => {
   const items = [
     { group: "Navigate", label: "Compact board" },
     { group: "Tickets", label: "Board export", detail: "t-3" },
+    { group: "Navigate", label: "Board" },
+    { group: "Create", label: "Board preview" },
     { group: "Navigate", label: "Open documents" },
   ];
   assert.deepEqual(
     filterCommands(items, "board").map((item) => item.label),
-    ["Board export", "Compact board"],
+    ["Board", "Board export", "Board preview", "Compact board"],
   );
 });
 

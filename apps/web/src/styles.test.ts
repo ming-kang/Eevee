@@ -56,15 +56,52 @@ test("work records scale with the reader instead of staying at a fixed UI size",
   }
 });
 
-test("every scroll container gets quiet scrollbars instead of native or always-on thumbs", () => {
+test("reading surfaces share a baseline while chrome stays independent of the reading size", () => {
+  const tokens = readFileSync(new URL("styles/tokens.css", here), "utf8");
+  assert.match(tokens, /--ev-ui-size: [\d.]+rem;/);
+  assert.match(tokens, /--ev-code-size: var\(--ev-reading-detail\)/);
+  for (const [file, selector] of [
+    ["style.css", ".markdown"],
+    ["styles/transcript.css", ".user-message"],
+    ["styles/history-tree.css", ".history-main"],
+    ["styles/composer.css", ".composer-box .composer-row textarea"],
+  ] as const) {
+    const sheet = readFileSync(new URL(file, here), "utf8");
+    const body = sheet.split(`${selector} {`)[1]?.split("}")[0] ?? "";
+    assert.match(body, /line-height: var\(--ev-reading-line\)/, selector);
+  }
+});
+
+test("Markdown task checkboxes replace markers in both tight and loose lists outside Tickets", () => {
+  const css = readFileSync(new URL("style.css", here), "utf8");
+  const tasks = css.match(/\.markdown li:has\(([^{}]+)\)\s*\{[^}]*list-none/)?.[1] ?? "";
+  assert.match(tasks, /> input\[type="checkbox"\]:first-child/);
+  assert.match(tasks, /> p:first-child > input\[type="checkbox"\]:first-child/);
+});
+
+test("the copy control has its own space beside the scrolling Markdown table", () => {
+  const css = readFileSync(new URL("style.css", here), "utf8");
+  assert.match(css, /\.markdown-table-frame\s*\{[^}]*grid-cols-\[minmax\(0,1fr\)_auto\]/);
+  assert.doesNotMatch(css, /\.table-copy\s*\{[^}]*absolute/);
+});
+
+test("only the scrolled area or a directly hovered thumb lights up", () => {
   const workbench = readFileSync(new URL("styles/workbench.css", here), "utf8");
   assert.match(workbench, /\*\s*\{\s*scrollbar-width: thin/);
   assert.match(workbench, /::-webkit-scrollbar-button\s*\{[^}]*display:\s*none/);
-  assert.match(workbench, /\*:hover::-webkit-scrollbar-thumb\s*\{[^}]*var\(--ev-scrollbar\)/);
+  assert.doesNotMatch(workbench, /\*:hover\s*(?:\{\s*scrollbar-color|::-webkit-scrollbar-thumb)/);
+  assert.match(
+    workbench,
+    /\[data-scrolling\]::-webkit-scrollbar-thumb\s*\{[^}]*var\(--ev-scrollbar\)/,
+  );
+  assert.match(workbench, /::-webkit-scrollbar-thumb:hover/);
   for (const name of ["transcript.css", "history-tree.css", "task-reader.css"]) {
     const css = readFileSync(new URL(`styles/${name}`, here), "utf8");
     assert.doesNotMatch(css, /::-webkit-scrollbar/, name);
   }
+  const tree = readFileSync(new URL("pierre-file-tree.tsx", here), "utf8");
+  assert.match(tree, /enableScrollbars\(shadow\)/);
+  assert.match(tree, /\[data-scrolling\][^{]*\{[^}]*--trees-scrollbar-thumb-current:/);
   const history = readFileSync(new URL("styles/history-tree.css", here), "utf8");
   assert.doesNotMatch(
     /\.history-modes\s*\{[^}]*overflow-x-auto/.exec(history)?.[0] ?? "",
@@ -93,4 +130,12 @@ test("empty checkboxes, radio buttons and switches stand out from every theme", 
     const [light, dark] = border > surface ? [border, surface] : [surface, border];
     assert.ok((light + 0.05) / (dark + 0.05) >= 3, theme.slice(0, 60));
   }
+});
+
+test("a deferred question shares one row with its ticket link, without the expanded card", () => {
+  const css = readFileSync(new URL("styles/question-decision.css", here), "utf8");
+  assert.doesNotMatch(/\.question-root\s*\{[^}]+/.exec(css)?.[0] ?? "", /border|bg-surface/);
+  assert.match(css, /\.question-root\[data-collapsed\]\s*\{[^}]*\bflex\b/);
+  assert.match(css, /\[data-collapsed\] \.question-ticket > span\s*\{[^}]*sr-only/);
+  assert.match(css, /\.question-folded-subject\s*\{[^}]*truncate/);
 });

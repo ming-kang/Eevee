@@ -126,7 +126,7 @@
     background: color-mix(in oklab, var(--ev-bubble) 78%, var(--ev-canvas));
     font-family: var(--ev-font-prose);
     font-size: var(--ev-reading-size);
-    line-height: calc(var(--ev-reading-size) + 0.5rem);
+    line-height: var(--ev-reading-line);
     --ev-row-time-bg: var(--ev-canvas);
   }
   @container (max-width: 560px) {
@@ -297,7 +297,7 @@
     @apply flex min-w-0 flex-col gap-1;
     font-family: var(--ev-font-system-sans);
     font-size: var(--ev-reading-detail);
-    line-height: 1.55;
+    line-height: 1.375;
     content-visibility: auto;
     contain-intrinsic-size: auto 2rem;
   }
@@ -421,22 +421,23 @@
   .tool-copy { @apply absolute top-2 right-2 grid size-7 place-items-center rounded-lg text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink focus-visible:opacity-100 pointer-coarse:size-9 pointer-coarse:opacity-100; background: var(--ev-code-bg); }
   .tool-block:is(:hover, :focus-within) > .tool-copy { @apply opacity-100; }
   .tool-copy > svg { @apply size-3.5; }
-  .tool-heading { @apply flex min-h-7 w-full min-w-0 flex-1 items-center gap-x-2 rounded-md py-0.5 text-left text-subtle; line-height: inherit; }
+  .tool-heading { @apply flex min-h-7 min-w-0 flex-1 flex-col justify-center gap-1 rounded-md py-0.5 text-left text-subtle; line-height: inherit; }
+  .tool-heading-line { @apply flex w-full min-w-0 items-center gap-x-2; }
   button.tool-heading { @apply cursor-pointer transition-colors can-hover-or-open:text-muted; }
   button.tool-heading:hover .tool-name { @apply text-ink; }
   .tool-chevron { @apply size-3.5 shrink-0 text-faint transition; }
-  button.tool-heading:is(:hover, :focus-visible) > .tool-chevron { @apply text-subtle; }
-  button.tool-heading[aria-expanded="true"] > .tool-chevron { @apply rotate-90 text-subtle; }
+  button.tool-heading:is(:hover, :focus-visible) .tool-chevron { @apply text-subtle; }
+  button.tool-heading[aria-expanded="true"] .tool-chevron { @apply rotate-90 text-subtle; }
   .tool-name { @apply min-w-0 shrink truncate font-normal text-muted; }
-  .tool-summary { @apply min-w-0 flex-1 truncate; font-family: inherit; font-size: var(--ev-reading-meta); font-weight: inherit; color: var(--ev-subtle); }
+  .tool-summary { @apply min-w-0 flex-1 truncate; font-family: inherit; font-size: inherit; font-weight: inherit; color: var(--ev-subtle); }
   .tool-summary[data-mono="true"] { font-family: var(--ev-font-mono); }
   .tool-meta { @apply ml-auto flex shrink-0 items-center gap-2 empty:hidden; }
   .tool-name + .tool-summary[data-mono="true"]::before { display: none; }
   .tool-children { @apply grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 border-l border-line pl-2.5; }
   .tool-status { @apply shrink-0 whitespace-nowrap normal-case; font-family: var(--ev-font-mono); font-size: var(--ev-reading-meta); line-height: 1.5; color: var(--ev-subtle); background: none; }
   .tool-status[data-failed="true"] { color: var(--ev-muted); background: none; }
-  .tool-outcome { @apply -ml-1 flex max-w-full cursor-pointer items-center gap-1.5 self-start rounded-lg px-1.5 py-1 text-left transition-colors; font-size: var(--ev-reading-meta); line-height: 1.5; color: var(--ev-muted); }
-  .tool-outcome:hover { background: var(--ev-hover); color: var(--ev-fg); }
+  .tool-outcome { @apply flex min-w-0 items-center gap-1.5 text-muted; }
+  .tool-heading:hover .tool-outcome { color: var(--ev-fg); }
   .tool-outcome > svg { @apply size-3.5 shrink-0; color: var(--ev-danger); }
   .tool-outcome > span { @apply min-w-0 flex-1 truncate; }
   .tool-body-pending {
@@ -450,20 +451,19 @@
   .tool-preview {
     @apply my-1 min-w-0 max-h-60 overflow-auto rounded-xl px-3.5 py-2.5 text-muted;
     font-family: var(--ev-font-mono);
-    font-size: var(--ev-reading-meta);
+    font-size: var(--ev-code-size);
     font-weight: 400;
-    line-height: 1.6;
+    line-height: 1.5;
     background: var(--ev-code-bg);
-    box-shadow: inset 0 0 0 var(--ev-hairline) var(--ev-border-faint);
   }
-  .tool-arguments { @apply max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere text-subtle; font-family: var(--ev-font-mono); font-size: var(--ev-reading-meta); line-height: 1.6; }
+  .tool-arguments { @apply max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere text-muted; font-family: var(--ev-font-mono); font-size: var(--ev-code-size); line-height: 1.5; }
   .tool-preview > span { display: block; min-width: max-content; }
   .tool-preview > :is([data-change="header"], [data-change="meta"]) { @apply text-muted; }
   .tool-preview > [data-change="added"] { color: var(--ev-diff-added-fg); background: var(--ev-diff-added-bg); box-shadow: inset 3px 0 0 var(--ev-diff-added-marker); }
   .tool-preview > [data-change="removed"] { color: var(--ev-diff-removed-fg); background: var(--ev-diff-removed-bg); box-shadow: inset 3px 0 0 var(--ev-diff-removed-marker); }
   .transcript-frame[data-mode="log"] .transcript-inner {
     width: 100%;
-    max-width: 44rem;
+    max-width: var(--ev-chat-max);
     margin-inline: auto;
     gap: 1.375rem;
     padding: 1.75rem var(--ev-gutter) 4rem;
@@ -476,7 +476,6 @@
     padding: 0.125rem 0 0.25rem 1rem;
     background: transparent;
     color: var(--ev-fg);
-    line-height: calc(var(--ev-reading-size) + 0.5rem);
   }
   @media (hover: hover) {
     .transcript-frame[data-mode="log"] .user-message > .message-actions {
@@ -496,7 +495,7 @@
     background: transparent;
     color: var(--ev-fg);
     font-size: var(--ev-reading-size);
-    line-height: calc(var(--ev-reading-size) + 0.5rem);
+    line-height: var(--ev-reading-line);
   }
   .worker-delegation-head {
     @apply flex items-center justify-between gap-2;
@@ -511,9 +510,6 @@
     background: transparent;
     border-color: var(--ev-border-faint);
     color: var(--ev-muted);
-  }
-  .transcript-frame[data-mode="log"] .message:not(.user-message) .markdown {
-    line-height: calc(var(--ev-reading-size) + 0.65rem);
   }
   .transcript-action { @apply inline-flex min-h-6 shrink-0 items-center gap-1 rounded-lg px-1.5 text-subtle transition-colors can-hover-or-open:text-ink; font-size: var(--ev-reading-meta); }
   .transcript-action:not(:disabled) { @variant can-hover-or-open { background: var(--ev-hover); } }

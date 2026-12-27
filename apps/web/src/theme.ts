@@ -69,7 +69,6 @@ function applyTheme(
   root.dataset.proseFont = proseFont;
   root.dataset.fontSize = String(fontSize);
   root.style.setProperty("--ev-reading-size", `${fontSize / 16}rem`);
-  root.style.setProperty("--ev-code-size", `${(fontSize - 1.5) / 16}rem`);
   globalThis.requestAnimationFrame?.(() => {
     const color = getComputedStyle(root).getPropertyValue("--ev-canvas").trim();
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);

@@ -11,6 +11,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -22,7 +23,6 @@ import {
   parseQuickOpen,
   type QuickOpenCandidate,
   rememberRecent,
-  withFoundTickets,
   withRecent,
 } from "./command-palette.ts";
 import { problemText } from "./error-messages.ts";
@@ -50,6 +50,25 @@ function recentCommands() {
   return Array.isArray(stored) ? stored.filter((id) => typeof id === "string") : [];
 }
 
+function usePaletteScroll(query: string, selected: number) {
+  const results = useRef<HTMLDivElement>(null);
+  const scrollSelected = useRef(false);
+  useLayoutEffect(() => {
+    void query;
+    results.current?.scrollTo(0, 0);
+  }, [query]);
+  useLayoutEffect(() => {
+    if (!scrollSelected.current) return;
+    scrollSelected.current = false;
+    if (selected === 0) results.current?.scrollTo(0, 0);
+    else
+      results.current
+        ?.querySelector('[aria-selected="true"]')
+        ?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
+  return { results, scrollSelected };
+}
+
 export function CommandPalette({
   items,
   tickets,
@@ -63,7 +82,6 @@ export function CommandPalette({
 }) {
   const { t } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
-  const activeRow = useRef<HTMLButtonElement>(null);
   const listId = useId();
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string>();
@@ -72,7 +90,7 @@ export function CommandPalette({
   const [recent] = useState(recentCommands);
   const words = query.trim();
   const listed = words ? items : withRecent(items, recent, t("Recently used"));
-  const filtered = withFoundTickets<Command>(filterCommands(listed, query), found, query);
+  const filtered = filterCommands(listed, query, found);
   if (words && searchHistory)
     filtered.push({
       id: "search-history",
@@ -83,15 +101,9 @@ export function CommandPalette({
     });
   const chosen = filtered.findIndex(({ id }) => id === selectedId);
   const selected = chosen < 0 ? Math.min(0, filtered.length - 1) : chosen;
-  const scrollSelected = useRef(false);
+  const { results, scrollSelected } = usePaletteScroll(query, selected);
   useOverlay(true, close);
   useModal(dialog);
-  useEffect(() => {
-    void selected;
-    if (!scrollSelected.current) return;
-    scrollSelected.current = false;
-    activeRow.current?.scrollIntoView({ block: "nearest" });
-  }, [selected]);
 
   function choose(item: Command | undefined) {
     if (!item) return;
@@ -112,6 +124,30 @@ export function CommandPalette({
       const step = event.key === "ArrowDown" ? 1 : -1;
       setSelectedId(filtered[(selected + step + filtered.length) % filtered.length]?.id);
     }
+  }
+
+  function renderCommand(item: Command, row: number) {
+    const detail = item.detail ?? (words && item.group !== item.label ? item.group : undefined);
+    return (
+      <button
+        key={item.id}
+        type="button"
+        role="option"
+        className="row"
+        tabIndex={-1}
+        id={`${listId}-${row}`}
+        aria-selected={row === selected}
+        onPointerMove={(event) => {
+          if (event.pointerType !== "touch") setSelectedId(item.id);
+        }}
+        onClick={() => choose(item)}
+      >
+        {item.icon}
+        <span className="grow truncate">{item.label}</span>
+        {detail && <span className="palette-detail truncate">{detail}</span>}
+        {item.shortcut && <kbd>{shortcutLabel(SHORTCUTS[item.shortcut][0])}</kbd>}
+      </button>
+    );
   }
 
   return (
@@ -141,37 +177,21 @@ export function CommandPalette({
         />
         <kbd>Esc</kbd>
       </div>
-      <div className="palette-results">
+      <div className="palette-results" ref={results}>
         {!filtered.length && !search.error && (
           <p className="empty" data-pending={search.pending || undefined}>
             {t(search.pending ? "Searching…" : "No matching commands.")}
           </p>
         )}
         <div role="listbox" id={listId} aria-label={t("Command palette")}>
-          {commandGroups(filtered).map(({ group, items }) => (
-            <fieldset key={items[0]?.item.id} aria-label={group}>
-              <h3 role="presentation">{group}</h3>
-              {items.map(({ item, row }) => (
-                <button
-                  key={item.id}
-                  ref={row === selected ? activeRow : undefined}
-                  type="button"
-                  role="option"
-                  className="row"
-                  tabIndex={-1}
-                  id={`${listId}-${row}`}
-                  aria-selected={row === selected}
-                  onMouseMove={() => setSelectedId(item.id)}
-                  onClick={() => choose(item)}
-                >
-                  {item.icon}
-                  <span className="grow truncate">{item.label}</span>
-                  {item.detail && <span className="palette-detail">{item.detail}</span>}
-                  {item.shortcut && <kbd>{shortcutLabel(SHORTCUTS[item.shortcut][0])}</kbd>}
-                </button>
+          {words
+            ? filtered.map(renderCommand)
+            : commandGroups(filtered).map(({ group, items }) => (
+                <fieldset key={group} aria-label={group}>
+                  <h3 role="presentation">{group}</h3>
+                  {items.map(({ item, row }) => renderCommand(item, row))}
+                </fieldset>
               ))}
-            </fieldset>
-          ))}
         </div>
         {search.more && <p className="palette-note">{t("More tickets match.")}</p>}
         {search.error && (
@@ -208,13 +228,11 @@ export function QuickOpen({
 }) {
   const { t } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
-  const activeRow = useRef<HTMLButtonElement>(null);
   const listId = useId();
   const [query, setQuery] = useState("");
   const [settledQuery, setSettledQuery] = useState("");
   const [index, setIndex] = useState(0);
   const [attempt, setAttempt] = useState(0);
-  const scrollSelected = useRef(false);
   const { search, line } = useMemo(() => parseQuickOpen(query), [query]);
   useOverlay(true, close);
   useModal(dialog);
@@ -272,13 +290,7 @@ export function QuickOpen({
   }, [files, openFiles, workspaces, search]);
 
   const selected = items.length ? Math.min(index, items.length - 1) : -1;
-
-  useEffect(() => {
-    void selected;
-    if (!scrollSelected.current) return;
-    scrollSelected.current = false;
-    activeRow.current?.scrollIntoView({ block: "nearest" });
-  }, [selected]);
+  const { results, scrollSelected } = usePaletteScroll(query, selected);
 
   function choose(item: QuickOpenFile | undefined) {
     if (!item) return;
@@ -326,7 +338,7 @@ export function QuickOpen({
         />
         <kbd>Esc</kbd>
       </div>
-      <div className="palette-results">
+      <div className="palette-results" ref={results}>
         {error && (
           <div className="palette-problem" role="alert">
             <span>{problemText(error, t)}</span>
@@ -344,14 +356,15 @@ export function QuickOpen({
           {items.map((item, row) => (
             <button
               key={item.id}
-              ref={row === selected ? activeRow : undefined}
               type="button"
               role="option"
               className="row"
               tabIndex={-1}
               id={`${listId}-${row}`}
               aria-selected={row === selected}
-              onMouseMove={() => setIndex(row)}
+              onPointerMove={(event) => {
+                if (event.pointerType !== "touch") setIndex(row);
+              }}
               onClick={() => choose(item)}
             >
               <FileIcon path={item.name} />

@@ -1,5 +1,4 @@
-import type { TicketId } from "@eevee/protocol";
-import { appendMatches } from "./ticket-search-core.ts";
+import { type TicketId, ticketSearchId } from "@eevee/protocol";
 
 type SearchableCommand = {
   label: string;
@@ -7,6 +6,7 @@ type SearchableCommand = {
   keywords?: string;
   detail?: string;
   searchOnly?: boolean;
+  ticketId?: TicketId;
 };
 
 export type QuickOpenCandidate = {
@@ -53,19 +53,32 @@ function commandRank({ label, group, keywords, detail }: SearchableCommand, word
   return fuzzyWord(group.toLowerCase(), word) ? 8 : undefined;
 }
 
-export function filterCommands<T extends SearchableCommand>(items: readonly T[], query: string) {
+export function filterCommands<T extends SearchableCommand>(
+  items: readonly T[],
+  query: string,
+  found: readonly T[] = [],
+) {
   const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  if (!words.length) {
+    const listed = items.filter((item) => !item.searchOnly);
+    return [...Map.groupBy(listed, (item) => item.group).values()].flat();
+  }
+  const exact = ticketSearchId(query);
+  const tickets = new Set<TicketId>();
   const matches: Array<{ item: T; score: number }> = [];
-  for (const item of items) {
-    if (!words.length && item.searchOnly) continue;
+  function rank(item: T, serverHit: boolean) {
+    if (item.ticketId && tickets.has(item.ticketId)) return;
     let score = 0;
     for (const word of words) score += commandRank(item, word) ?? Number.POSITIVE_INFINITY;
-    if (Number.isFinite(score)) matches.push({ item, score });
+    if (exact && item.ticketId === exact) score = -1;
+    if (!serverHit && !Number.isFinite(score)) return;
+    if (item.ticketId) tickets.add(item.ticketId);
+    matches.push({ item, score });
   }
+  for (const item of items) rank(item, false);
+  for (const item of found) rank(item, true);
   matches.sort((a, b) => a.score - b.score);
-  return [...Map.groupBy(matches, ({ item }) => item.group).values()]
-    .flat()
-    .map(({ item }) => item);
+  return matches.map(({ item }) => item);
 }
 
 const RECENT_LIMIT = 3;
@@ -88,16 +101,6 @@ export function withRecent<T extends { id: string; group: string; detail?: strin
     })),
     ...items.filter((item) => !used.includes(item)),
   ];
-}
-
-export function withFoundTickets<T extends { ticketId?: TicketId }>(
-  shown: readonly T[],
-  found: readonly T[],
-  query: string,
-): T[] {
-  const lastTicket = shown.findLastIndex(({ ticketId }) => ticketId);
-  const at = lastTicket < 0 ? shown.length : lastTicket + 1;
-  return appendMatches(shown, found, query, ({ ticketId }) => ticketId, at);
 }
 
 export function parseQuickOpen(query: string): { search: string; line?: number } {

@@ -4,7 +4,6 @@ import { MatchedText } from "./matched-text.tsx";
 export type MenuRow = {
   readonly key: string;
   readonly main: string;
-  readonly hint?: string;
   readonly aside?: string;
   readonly title?: string;
 };
@@ -26,6 +25,7 @@ export function ComposerMenu({
   query,
   note,
   alert,
+  activate,
   pick,
 }: {
   id: string;
@@ -36,6 +36,7 @@ export function ComposerMenu({
   query: string;
   note?: string;
   alert?: string;
+  activate: (row: number) => void;
   pick: (row: number) => void;
 }) {
   let row = 0;
@@ -59,13 +60,15 @@ export function ComposerMenu({
                     id={menuRowId(id, index)}
                     title={item.title}
                     aria-selected={index === selected}
+                    onPointerMove={(event) => {
+                      if (event.pointerType !== "touch" && selected !== index) activate(index);
+                    }}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => pick(index)}
                   >
                     <span className="truncate">
                       <MatchedText text={item.main} query={query} />
                     </span>
-                    {item.hint && <span className="suggestion-hint">{item.hint}</span>}
                     {item.aside && <small className="truncate">{item.aside}</small>}
                   </button>
                 );

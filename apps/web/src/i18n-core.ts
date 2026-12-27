@@ -282,7 +282,10 @@ export const zhCN = {
   Arrow: "箭头",
   Number: "编号",
   "Save marks": "保存标注",
-  "Discard these marks?": "要放弃这些标注吗？",
+  "Discard unsaved marks on “{name}”?": "放弃“{name}”上未保存的标注？",
+  "You can reopen this ticket later.": "这张工单以后可以重新打开。",
+  "Projects using this MCP server will lose access to its tools.":
+    "使用此 MCP 服务器的项目将无法再调用它的工具。",
   "Discard marks": "放弃标注",
   "The marks couldn’t be added to this image.": "没能把标注画到这张图上。",
   "Page zoom": "页面缩放",
@@ -671,7 +674,7 @@ export const zhCN = {
   "{count} tokens": "{count} token",
   "Daily usage": "每日用量",
   "{date} · {tokens} tokens · {cost}": "{date} · {tokens} token · {cost}",
-  "Context Size": "上下文窗口大小",
+  "{role} context limit (tokens)": "{role} 上下文上限（token）",
   "Estimated cost": "预计费用",
   "By model": "按模型",
   "By role": "按角色",
@@ -701,7 +704,11 @@ export const zhCN = {
   "Its saved credentials are deleted too, and roles using it need another model.":
     "已保存的凭据会一并删除，使用它的角色需要改选其他模型。",
   "Remove the key for “{name}”?": "移除“{name}”的密钥？",
-  "Its models can’t be used until you enter one again.": "重新填写之前，无法使用它的模型。",
+  "Without another credential, its models will be unavailable.":
+    "如果没有其他凭据，此提供商的模型将无法使用。",
+  "This removes the provider’s custom models and restores the default settings.":
+    "将移除此提供商的自定义模型并恢复默认配置。",
+  "The model’s custom settings will be lost.": "此模型的自定义配置将丢失。",
   "None. Yours will be removed.": "文件里没有，现有的会被移除。",
   "MCP servers": "MCP 服务器",
   "Recent log": "最近日志",
@@ -765,8 +772,8 @@ export const zhCN = {
   Lagoon: "潟湖",
   "Reading size": "阅读字号",
   "Reset reading size": "恢复默认字号",
-  "**Tests pass.** Retries now back off to 60 seconds, set in `retry.ts`.":
-    "**测试通过。** 重试间隔现在逐次加倍，上限 60 秒，见 `retry.ts`。",
+  "**Tests passed.** The Router set the retry delay to 60 seconds in `src/重试.ts:42`.":
+    "**测试通过。** Router 已将重试间隔改为 60 秒，见 `src/重试.ts:42`。",
   "Decrease font size": "减小字号",
   "Increase font size": "增大字号",
   "Conversation history": "会话历史",
@@ -1017,7 +1024,7 @@ export const zhCN = {
   "Choose a model.": "请选择模型。",
   "Choose a provider": "选择供应商",
   "Choose an API type.": "请选择 API 类型。",
-  "{count} queued messages": "{count} 条排队消息",
+  "{count} more": "另 {count} 条",
   "Next step": "下一步送达",
   "After this turn": "本轮后送达",
   "Send now": "现在发送",
@@ -1043,7 +1050,6 @@ export const zhCN = {
   "Edit pasted text": "编辑粘贴的文字",
   "Edit queued message": "编辑排队消息",
   "Remove queued message": "移除排队消息",
-  "{count} unsent": "{count} 条未发送",
   "Edit draft": "编辑草稿",
   "Cancel edit": "取消编辑",
   "This model cannot read images.": "此模型不支持图片输入。",
@@ -1417,7 +1423,6 @@ const englishSingular: Partial<Record<LocaleKey, string>> = {
   "{count} tools": "{count} tool",
   "{count} tokens": "{count} token",
   "{count} tokens saved": "{count} token saved",
-  "{count} queued messages": "{count} queued message",
   "{count} attachments": "{count} attachment",
   "{count} more Workers": "{count} more Worker",
 };

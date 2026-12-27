@@ -23,13 +23,13 @@
   }
   .history-search:hover { border-color: var(--ev-border-strong); }
   .history-search:focus-within {
-    border-color: var(--ev-accent);
-    background: color-mix(in oklab, var(--ev-fill) 42%, transparent);
-    box-shadow: 0 1px 0 var(--ev-accent);
+    border-color: var(--ev-focus);
+    background: var(--ev-control-bg);
+    box-shadow: 0 1px 0 var(--ev-focus);
   }
   .history-search > svg { @apply size-3.5 shrink-0; }
   .history-search > input {
-    @apply min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-ink placeholder:text-subtle;
+    @apply h-full min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-ink placeholder:text-subtle;
     font-size: var(--ev-ui-size);
   }
   .history-search > input:focus-visible { box-shadow: none; outline: none; }
@@ -46,7 +46,7 @@
   .history-modes { @apply flex min-w-0 flex-wrap items-center gap-x-4; }
   .history-modes > button {
     @apply shrink-0 border-0 border-b-2 border-transparent bg-transparent px-0.5 py-2 text-muted transition-colors can-hover-or-open:text-ink;
-    font-size: var(--ev-reading-detail);
+    font-size: var(--ev-ui-size);
     margin-bottom: -1px;
   }
   .history-modes > button[aria-pressed="true"] {
@@ -88,16 +88,16 @@
   .history-time {
     @apply pt-0.5 text-subtle tabular-nums;
     font-size: var(--ev-reading-meta);
-    line-height: calc(var(--ev-reading-size) * 1.6);
+    line-height: var(--ev-reading-line);
   }
   .history-body { @apply grid min-w-0 gap-1; }
   .history-main {
     @apply flex w-full min-w-0 items-start gap-2 rounded-md bg-transparent p-0 text-left text-ink disabled:opacity-50;
     font-family: var(--ev-font-prose);
     font-size: var(--ev-reading-size);
-    line-height: calc(var(--ev-reading-size) * 1.6);
+    line-height: var(--ev-reading-line);
   }
-  .history-main:focus-visible { outline: 2px solid var(--ev-accent); outline-offset: 3px; }
+  .history-main:focus-visible { outline: 2px solid var(--ev-focus); outline-offset: 3px; }
   .history-main[aria-pressed="true"] { color: var(--ev-accent); }
   .history-check { @apply mt-1 shrink-0 text-accent; }
   .history-check > svg { @apply size-3.5; }
@@ -167,9 +167,8 @@
   .history-tool-name {
     @apply shrink-0 font-medium text-ink;
     font-family: var(--ev-font-mono);
-    font-size: var(--ev-reading-meta);
   }
-  .history-tool-brief { @apply min-w-0 flex-1 truncate text-subtle; font-size: var(--ev-reading-meta); }
+  .history-tool-brief { @apply min-w-0 flex-1 truncate text-subtle; }
   .history-tool-jump { @apply size-6 shrink-0 text-subtle can-hover-or-open:text-accent; }
   .history-tool-jump > svg { @apply size-3.5; }
   .history-tool-body {

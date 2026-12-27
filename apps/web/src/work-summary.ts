@@ -204,12 +204,21 @@ const stepStatuses: Partial<Record<ToolStep["status"], LocaleKey>> = {
   unpaired: "No result",
 };
 
+const EXIT_LINE =
+  /^(?:(?:command|process) )?exit(?:ed)?(?: with)?(?: code)?\s*[:=]?\s*(-?\d+)\.?$/i;
+
+function reportsExit(line: string, code: unknown) {
+  return typeof code === "number" && Number(EXIT_LINE.exec(line.trim())?.[1]) === code;
+}
+
 export function stepStatus(
   { status, name, details }: Pick<ToolStep, "status" | "name" | "details">,
   locale: Locale = "en",
+  visibleOutput?: string,
 ): string | undefined {
   const code = name === "bash" ? asRecord(details).exitCode : undefined;
   if (typeof code === "number" && code !== 0) {
+    if (visibleOutput?.split("\n").some((line) => reportsExit(line, code))) return undefined;
     return translate(locale, "Exit code {code}", { code });
   }
   const label = stepStatuses[status];
@@ -239,26 +248,18 @@ export function stepChanges(step: ToolStep): { added: number; removed: number } 
 
 export const lastLine = (output: string) => output.trimEnd().split("\n").at(-1)?.trim() ?? "";
 
-const EXIT_LINE = /exit(?:ed)?(?: with)?(?: code)?\s*[:=-]?\s*(\d+)/i;
-
 export function failureOutcome(
   step: Pick<ToolStep, "name" | "status" | "output" | "details">,
   locale: Locale = "en",
 ): { status?: string; line: string } {
   const status = stepStatus(step, locale);
-  const lines = formatRunError(step.output)
-    .message.split("\n")
-    .map((part) => part.trim())
-    .filter(Boolean);
-  const preferred = lines.find((part) => !part.startsWith("at ")) ?? "";
   const code = step.name === "bash" ? asRecord(step.details).exitCode : undefined;
-  const exitLineCode = EXIT_LINE.exec(preferred)?.[1];
-  const repeatsExit =
-    typeof code === "number" && exitLineCode !== undefined && Number(exitLineCode) === code;
-  return {
-    status,
-    line: preferred && preferred !== status && !repeatsExit ? preferred : "",
-  };
+  for (const part of formatRunError(step.output).message.split("\n")) {
+    const line = part.trim();
+    if (line && line !== status && !line.startsWith("at ") && !reportsExit(line, code))
+      return { status, line };
+  }
+  return { status, line: "" };
 }
 
 export function toolNotes(step: Pick<ToolStep, "output" | "details" | "diagnostics">): {
@@ -269,7 +270,7 @@ export function toolNotes(step: Pick<ToolStep, "output" | "details" | "diagnosti
   const errors: string[] = [];
   const warnings: string[] = [];
   let partial = false;
-  const hasExit = typeof asRecord(step.details).exitCode === "number";
+  const exitCode = asRecord(step.details).exitCode;
   for (const diagnostic of step.diagnostics ?? []) {
     const message = diagnostic.message.trim();
     if (!message) continue;
@@ -281,7 +282,7 @@ export function toolNotes(step: Pick<ToolStep, "output" | "details" | "diagnosti
       partial = true;
       continue;
     }
-    if (diagnostic.code === "exit_code" || (hasExit && EXIT_LINE.test(message))) continue;
+    if (diagnostic.code === "exit_code" || reportsExit(message, exitCode)) continue;
     if (step.output.includes(message)) continue;
     if (diagnostic.severity === "error") {
       if (!errors.includes(message)) errors.push(message);

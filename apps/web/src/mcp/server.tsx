@@ -155,14 +155,13 @@ export function McpServerPane({
       {confirming && (
         <ConfirmDialog
           title={t("Remove “{name}”?", { name })}
+          message={t("Projects using this MCP server will lose access to its tools.")}
           confirm={t("Remove")}
           onClose={() => setConfirming(false)}
-          onConfirm={() => {
+          onConfirm={async () => {
+            await globalMcp.deleteServer(name);
             setConfirming(false);
-            void action.run(async () => {
-              await globalMcp.deleteServer(name);
-              removed();
-            });
+            removed();
           }}
         />
       )}

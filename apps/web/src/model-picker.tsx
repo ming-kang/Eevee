@@ -21,7 +21,7 @@ import {
   pickerKey,
   thinkingLevels,
 } from "./model-picker-core.ts";
-import { usePickerPopover } from "./picker-popover.ts";
+import { pointedPickerRow, usePickerPopover } from "./picker-popover.ts";
 
 const SUBMENU_WIDTH = 150;
 const SUBMENU_GAP = 6;
@@ -104,13 +104,20 @@ export function ModelCascader({
   }, [submenu]);
   useEffect(() => () => clearTimeout(pending.current), []);
 
+  function closeLevels() {
+    if (submenu && levelsElement.current?.contains(document.activeElement)) {
+      rowButton(submenu.row)?.focus({ preventScroll: true });
+    }
+    setSubmenu(undefined);
+  }
+
   function setMenu(row: number, inline = false) {
     clearTimeout(pending.current);
     const levels = thinkingLevels(rows[row] ?? undefined);
     const button = rowButton(row);
     const primary = popover.current?.getBoundingClientRect();
     if (levels.length < 2 || !button || !primary) {
-      setSubmenu(undefined);
+      closeLevels();
       return;
     }
     const viewport = document.documentElement;
@@ -125,7 +132,7 @@ export function ModelCascader({
     }
     const flipped = right + SUBMENU_WIDTH + VIEWPORT_MARGIN > viewport.clientWidth;
     const rect = button.getBoundingClientRect();
-    const height = levels.length * 30 + 9;
+    const height = levels.length * button.offsetHeight + 8;
     const top = Math.max(
       VIEWPORT_MARGIN,
       Math.min(rect.top - 4, viewport.clientHeight - height - VIEWPORT_MARGIN),
@@ -190,9 +197,18 @@ export function ModelCascader({
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!(event.target instanceof HTMLElement) || event.nativeEvent.isComposing) return;
     if (event.target.closest("[data-picker-action]")) return;
-    const inLevels = event.target.dataset.level;
+    const isSearch = event.target === search.current;
+    if (isSearch && !["Enter", "ArrowDown", "ArrowUp"].includes(event.key)) return;
+    const target = isSearch ? pointedPickerRow(event.currentTarget) : event.target;
+    if (isSearch && event.key === "Enter") {
+      event.preventDefault();
+      if (target) target.click();
+      else if (query.trim() && rows.length) choose(0);
+      return;
+    }
+    const inLevels = target?.dataset.level;
     const row =
-      inLevels !== undefined ? (submenu?.row ?? -1) : Number(event.target.dataset.modelRow ?? -1);
+      inLevels !== undefined ? (submenu?.row ?? -1) : Number(target?.dataset.modelRow ?? -1);
     const levels = thinkingLevels(rows[row] ?? undefined);
     const command = pickerKey(
       event.key,
@@ -207,13 +223,7 @@ export function ModelCascader({
         ),
       ),
     );
-    if (!command) {
-      if (event.key === "Enter" && event.target === search.current) {
-        event.preventDefault();
-        if (query.trim()) choose(0);
-      }
-      return;
-    }
+    if (!command) return;
     event.preventDefault();
     event.stopPropagation();
     clearTimeout(pending.current);
@@ -268,7 +278,7 @@ export function ModelCascader({
     const hasSubmenu = thinkingLevels(model ?? undefined).length >= 2;
     return (
       <div key={model ? modelKey(model) : "default"}>
-        <div className="model-slot" data-model-slot={row} data-active={submenu?.row === row}>
+        <div className="model-slot" data-model-slot={row}>
           <button
             type="button"
             className="picker-row"
@@ -342,7 +352,7 @@ export function ModelCascader({
           onPointerLeave={() => {
             if (!submenu?.inline) {
               clearTimeout(pending.current);
-              pending.current = setTimeout(() => setSubmenu(undefined), HOVER_GRACE);
+              pending.current = setTimeout(closeLevels, HOVER_GRACE);
             }
           }}
         >
@@ -365,8 +375,7 @@ export function ModelCascader({
           <div
             className="picker-scroll scroll"
             onScroll={() => {
-              if (submenu && !submenu.inline && requestedLevel.current === undefined)
-                setSubmenu(undefined);
+              if (submenu && !submenu.inline && requestedLevel.current === undefined) closeLevels();
             }}
           >
             {rows[0] === null && renderRow(null, 0)}

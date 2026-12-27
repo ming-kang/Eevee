@@ -188,20 +188,20 @@ export const ToolView = memo(function ToolView({
   const { output } = step;
   const { added, removed } = stepChanges(step);
   const failed = step.status === "failed";
-  const failure = failed ? failureOutcome(step, locale) : undefined;
   const notes = toolNotes(step);
-  const outcomeLine = failure ? failure.line || notes.errors[0] || "" : "";
   const expandable = Boolean(
     command || code || given || diff || output || step.images?.length || notes.errors.length,
   );
   const [expanded, setExpanded] = useState(false);
   const open = expandable && (reveal || expanded);
   const showChildren = Boolean(step.children?.length) && (open || hasToolMatch(step, matchKey));
-  const status = stepStatus(step, locale);
+  const failure = failed && !open ? failureOutcome(step, locale) : undefined;
+  const outcomeLine = failure && (failure.line || notes.errors[0]);
+  const status = failure?.status ?? stepStatus(step, locale, open ? output : undefined);
   const target = env && stepTarget(step, env.workspaces);
   const toggle = () => setExpanded(!open);
   const heading = (
-    <>
+    <span className="tool-heading-line">
       <span className="tool-name" title={step.name}>
         {label}
       </span>
@@ -219,14 +219,14 @@ export const ToolView = memo(function ToolView({
         {step.durationMs !== undefined && step.durationMs >= 1000 && (
           <span className="tool-duration tabular-nums">{duration(step.durationMs)}</span>
         )}
-        {status && (!failed || open || !outcomeLine) && (
+        {status && !outcomeLine && (
           <span className="status tool-status" data-failed={failed || undefined}>
             {status}
           </span>
         )}
       </span>
       {expandable && <ChevronRight className="tool-chevron" aria-hidden="true" />}
-    </>
+    </span>
   );
   return (
     <article
@@ -241,6 +241,16 @@ export const ToolView = memo(function ToolView({
         {expandable ? (
           <button type="button" className="tool-heading" aria-expanded={open} onClick={toggle}>
             {heading}
+            {outcomeLine && (
+              <span
+                className="tool-outcome"
+                data-outcome="failed"
+                title={[status, outcomeLine].filter(Boolean).join("\n")}
+              >
+                <OctagonAlert aria-hidden="true" />
+                <span>{outcomeLine}</span>
+              </span>
+            )}
           </button>
         ) : (
           <div className="tool-heading">{heading}</div>
@@ -263,18 +273,6 @@ export const ToolView = memo(function ToolView({
             <ToolView key={child.key} step={child} matchKey={matchKey} />
           ))}
         </div>
-      )}
-      {failed && !open && outcomeLine && (
-        <button
-          type="button"
-          className="tool-outcome"
-          data-outcome="failed"
-          onClick={toggle}
-          title={[failure?.status, outcomeLine].filter(Boolean).join("\n") || undefined}
-        >
-          <OctagonAlert aria-hidden="true" />
-          <span>{outcomeLine}</span>
-        </button>
       )}
     </article>
   );

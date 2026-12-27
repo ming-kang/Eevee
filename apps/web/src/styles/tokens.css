@@ -15,16 +15,16 @@
   --ev-caption: color-mix(in oklab, var(--ev-subtle) 92%, var(--ev-canvas));
   --ev-faint: color-mix(in oklab, var(--ev-subtle) 60%, var(--ev-canvas));
   --ev-border-faint: color-mix(in oklab, var(--ev-border) 45%, transparent);
-  --ev-control-bg: var(--ev-surface);
+  --ev-control-bg: color-mix(in oklab, var(--ev-fg) 3%, var(--ev-surface));
   --ev-control-border: color-mix(in oklab, var(--ev-fg) 50%, var(--ev-canvas));
+  --ev-focus: color-mix(in oklab, var(--ev-fg) 62%, var(--ev-surface));
   --ev-segment-track: var(--ev-fill);
   --ev-segment-active: var(--ev-surface);
   --ev-hover: color-mix(in oklab, var(--ev-fg) 4.5%, transparent);
   --ev-selected: color-mix(in oklab, var(--ev-fg) 7.5%, transparent);
-  --ev-ink: var(--ev-accent);
-  --ev-ink-fg: var(--ev-accent-fg);
-  --ev-ink-hover: color-mix(in oklab, var(--ev-accent) 87%, var(--ev-canvas));
-  --ev-accent-hover: color-mix(in oklab, var(--ev-accent) 87%, var(--ev-canvas));
+  --ev-ink: color-mix(in oklab, var(--ev-fg) 92%, var(--ev-surface));
+  --ev-ink-fg: var(--ev-surface);
+  --ev-ink-hover: color-mix(in oklab, var(--ev-fg) 82%, var(--ev-surface));
   --ev-accent-soft: color-mix(in oklab, var(--ev-accent) 11%, transparent);
   --ev-link: var(--ev-accent);
 
@@ -46,8 +46,8 @@
   --ev-ansi-magenta: oklch(47% 0.15 322);
   --ev-ansi-violet: oklch(47% 0.16 292);
   --ev-ansi-orange: oklch(47% 0.12 50);
-  --ev-tooltip-bg: color-mix(in oklab, var(--ev-fg) 94%, var(--ev-canvas));
-  --ev-tooltip-fg: var(--ev-canvas);
+  --ev-tooltip-bg: var(--ev-raised);
+  --ev-tooltip-fg: var(--ev-fg);
   --ev-menu-fill: color-mix(in oklab, var(--ev-surface) 95%, transparent);
   --ev-menu-filter: blur(40px) saturate(150%);
   --ev-backdrop: rgb(0 0 0 / 0.28);
@@ -62,7 +62,8 @@
 
   --ev-subheader-h: 2.5rem;
   --ev-header-h: 3rem;
-  --ev-chat-max: clamp(680px, 64cqi, 800px);
+  --ev-prose-width: clamp(38rem, var(--ev-reading-size) * 42, 44rem);
+  --ev-chat-max: calc(var(--ev-prose-width) + 4rem);
   --ev-gutter: clamp(16px, 4vw, 32px);
   --ev-fast: 120ms;
   --ev-ease-out: cubic-bezier(0.4, 0, 0.2, 1);
@@ -72,12 +73,11 @@
   --ev-font-mono: "SF Mono", "JetBrains Mono", "Cascadia Code", Consolas, "Maple Mono NF CN", Menlo, "PingFang SC", "Microsoft YaHei";
   --ev-font-prose: var(--ev-font-wenkai);
   --ev-reading-size: 0.9375rem;
-  --ev-reading-size-sm: calc(var(--ev-reading-size) - 0.0625rem);
-  --ev-reading-size-xs: calc(var(--ev-reading-size) - 0.1875rem);
-  --ev-reading-detail: max(0.75rem, var(--ev-reading-size) - 0.125rem);
-  --ev-reading-meta: max(0.75rem, var(--ev-reading-size) - 0.25rem);
-  --ev-ui-size: clamp(0.875rem, var(--ev-reading-size) - 0.1875rem, 1rem);
-  --ev-code-size: 0.84375rem;
+  --ev-reading-line: round(nearest, var(--ev-reading-size) * 1.65, 0.125rem);
+  --ev-reading-detail: max(0.75rem, round(nearest, var(--ev-reading-size) * 0.9, 0.0625rem));
+  --ev-reading-meta: max(0.75rem, round(nearest, var(--ev-reading-size) * 0.5 + 0.3125rem, 0.0625rem));
+  --ev-ui-size: 0.875rem;
+  --ev-code-size: var(--ev-reading-detail);
   color-scheme: light;
 }
 
@@ -86,16 +86,15 @@
   --ev-shadow-stroke: 0 0 0 0.5px var(--ev-stroke-color);
   --ev-shadow-panel:
     var(--ev-shadow-stroke),
-    0 3px 8px 0 rgb(0 0 0 / calc(0.03 * var(--ev-shadow-strength))),
-    0 0 16px 0 rgb(0 0 0 / calc(0.02 * var(--ev-shadow-strength)));
+    0 1px 2px rgb(0 0 0 / calc(0.04 * var(--ev-shadow-strength))),
+    0 4px 12px -4px rgb(0 0 0 / calc(0.07 * var(--ev-shadow-strength)));
   --ev-shadow-prominent:
     var(--ev-shadow-stroke),
-    0 3px 8px 0 rgb(0 0 0 / calc(0.04 * var(--ev-shadow-strength))),
-    0 0 20px 0 rgb(0 0 0 / calc(0.05 * var(--ev-shadow-strength)));
+    0 2px 4px rgb(0 0 0 / calc(0.045 * var(--ev-shadow-strength))),
+    0 10px 30px -8px rgb(0 0 0 / calc(0.14 * var(--ev-shadow-strength)));
   --ev-shadow-soft:
     var(--ev-shadow-stroke),
-    0 4px 16px 0 rgb(0 0 0 / calc(0.03 * var(--ev-shadow-strength))),
-    0 0 24px 0 rgb(0 0 0 / calc(0.03 * var(--ev-shadow-strength)));
+    0 1px 3px rgb(0 0 0 / calc(0.07 * var(--ev-shadow-strength)));
 }
 
 @media (min-resolution: 1.5dppx) {
@@ -137,8 +136,7 @@
   --ev-ansi-magenta: oklch(81% 0.115 320);
   --ev-ansi-violet: oklch(81% 0.095 292);
   --ev-ansi-orange: oklch(82% 0.11 62);
-  --ev-tooltip-bg: color-mix(in oklab, var(--ev-fill) 82%, var(--ev-fg));
-  --ev-tooltip-fg: var(--ev-fg);
+  --ev-tooltip-bg: color-mix(in oklab, var(--ev-fill) 92%, var(--ev-fg));
   --ev-backdrop: rgb(0 0 0 / 0.42);
   --ev-stroke-color: var(--ev-border);
   --ev-shadow-strength: 1.5;
@@ -167,8 +165,8 @@
   --ev-surface: oklch(34.2% 0.008 74);
   --ev-fill: oklch(38.4% 0.009 74);
   --ev-fg: oklch(91.5% 0.007 84);
-  --ev-muted: oklch(85.5% 0.007 78);
-  --ev-subtle: oklch(81% 0.006 76);
+  --ev-muted: oklch(82% 0.007 78);
+  --ev-subtle: oklch(77% 0.006 76);
   --ev-border: oklch(95% 0.006 84 / 0.1);
   --ev-border-strong: oklch(95% 0.006 84 / 0.18);
   --ev-accent: oklch(79% 0.095 54);
@@ -195,8 +193,8 @@
   --ev-surface: oklch(34.2% 0.022 250);
   --ev-fill: oklch(38.4% 0.023 250);
   --ev-fg: oklch(91.5% 0.01 245);
-  --ev-muted: oklch(85.5% 0.014 248);
-  --ev-subtle: oklch(81% 0.014 248);
+  --ev-muted: oklch(82% 0.014 248);
+  --ev-subtle: oklch(77% 0.014 248);
   --ev-border: oklch(94% 0.014 246 / 0.105);
   --ev-border-strong: oklch(94% 0.014 246 / 0.185);
   --ev-accent: oklch(79% 0.1 242);
@@ -224,8 +222,8 @@
   --ev-surface: oklch(34.0% 0 0);
   --ev-fill: oklch(38.2% 0 0);
   --ev-fg: oklch(92% 0 0);
-  --ev-muted: oklch(85.5% 0 0);
-  --ev-subtle: oklch(81% 0 0);
+  --ev-muted: oklch(82% 0 0);
+  --ev-subtle: oklch(77% 0 0);
   --ev-border: oklch(98% 0 0 / 0.105);
   --ev-border-strong: oklch(98% 0 0 / 0.185);
   --ev-accent: oklch(87% 0 0);
@@ -253,8 +251,8 @@
   --ev-surface: oklch(34.2% 0.022 166);
   --ev-fill: oklch(38.4% 0.023 166);
   --ev-fg: oklch(91.5% 0.012 162);
-  --ev-muted: oklch(85.5% 0.014 164);
-  --ev-subtle: oklch(81% 0.014 164);
+  --ev-muted: oklch(82% 0.014 164);
+  --ev-subtle: oklch(77% 0.014 164);
   --ev-border: oklch(94% 0.014 162 / 0.105);
   --ev-border-strong: oklch(94% 0.014 162 / 0.185);
   --ev-accent: oklch(79% 0.105 160);

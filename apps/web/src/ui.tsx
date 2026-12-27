@@ -1,5 +1,16 @@
 import { X } from "lucide-react";
-import { type ReactNode, type RefObject, useEffect, useEffectEvent, useId, useRef } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { useAction } from "./api.ts";
+import { createConfirmation } from "./confirmation.ts";
 import { type Problem, problemDetail, problemText } from "./error-messages.ts";
 import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
@@ -70,12 +81,14 @@ export function Dialog({
   onClose,
   children,
   wide = false,
+  busy = false,
   className = "",
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   wide?: boolean;
+  busy?: boolean;
   className?: string;
 }) {
   const { t } = useI18n();
@@ -94,10 +107,17 @@ export function Dialog({
         onClose();
       }}
       aria-labelledby={titleId}
+      aria-busy={busy || undefined}
     >
       <header className="bar">
         <h2 id={titleId}>{title}</h2>
-        <button type="button" className="icon" aria-label={t("Close")} onClick={onClose}>
+        <button
+          type="button"
+          className="icon"
+          aria-label={t("Close")}
+          disabled={busy}
+          onClick={onClose}
+        >
           <X />
         </button>
       </header>
@@ -105,6 +125,10 @@ export function Dialog({
       <ToastHost inDialog />
     </dialog>
   );
+}
+
+function preventRepeat(event: KeyboardEvent<HTMLButtonElement>) {
+  if (event.repeat && event.key === "Enter") event.preventDefault();
 }
 
 export function ConfirmDialog({
@@ -119,18 +143,46 @@ export function ConfirmDialog({
   message?: ReactNode;
   confirm: string;
   cancel?: string;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const { busy, error, run } = useAction();
+  const [gate] = useState(createConfirmation);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const close = () => gate.cancel(onClose);
+  function submit() {
+    const request = onConfirm();
+    if (request) return run(() => request);
+  }
+  useEffect(() => {
+    const button = cancelButton.current;
+    if (busy) button?.closest("dialog")?.focus();
+    else button?.focus();
+  }, [busy]);
   return (
-    <Dialog title={title} onClose={onClose} className="confirm-dialog">
+    <Dialog title={title} onClose={close} busy={busy} className="confirm-dialog">
       {message && <p>{message}</p>}
+      <ErrorLine message={error} />
       <div className="dialog-actions">
-        <button type="button" className="button" data-autofocus onClick={onClose}>
+        <button
+          type="button"
+          className="button"
+          ref={cancelButton}
+          data-autofocus
+          disabled={busy}
+          onKeyDown={preventRepeat}
+          onClick={close}
+        >
           {cancel ?? t("Cancel")}
         </button>
-        <button type="button" className="button danger" onClick={onConfirm}>
+        <button
+          type="button"
+          className="button danger"
+          disabled={busy}
+          onKeyDown={preventRepeat}
+          onClick={(event) => void gate.submit(event.detail, submit)}
+        >
           {confirm}
         </button>
       </div>

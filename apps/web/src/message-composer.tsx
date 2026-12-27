@@ -45,7 +45,6 @@ import {
   fileMention,
   insertMention,
   mentionGroups,
-  type Reference,
   referenceAt,
   type Suggestion,
   startMention,
@@ -95,9 +94,8 @@ function commandRow({ token, argumentHint, description }: SlashCommand): MenuRow
   return {
     key: token,
     main: token,
-    hint: argumentHint,
     aside: description,
-    title: description,
+    title: argumentHint ? `${token} ${argumentHint}\n${description}` : description,
   };
 }
 
@@ -143,7 +141,6 @@ function useSlashCommands(projectId: ProjectId, query: string | undefined) {
   const compact = {
     token: "/compact",
     description: t("Compact conversation"),
-    argumentHint: "<optional custom summarization instructions>",
   };
   return {
     commands: filterSlashCommands([compact, ...(data?.commands ?? [])], query),
@@ -186,8 +183,7 @@ export function MessageComposer({
     node.style.height = "auto";
     node.style.height = text ? `${Math.min(node.scrollHeight, 224)}px` : "";
   }, [text, textarea]);
-  const [reference, setReference] = useState<Reference>();
-  const [slash, setSlash] = useState<string>();
+  const [target, setTarget] = useState<{ text: string; cursor: number }>();
   const [active, setActive] = useState(0);
   const [recall, setRecall] = useState<Recall>();
   const files = useRef<HTMLInputElement>(null);
@@ -196,9 +192,12 @@ export function MessageComposer({
   const menuId = useId();
   const noticeId = useId();
   const attachments = useAttachments(input);
-  const slashOpen = slash !== undefined;
   const [focused, setFocused] = useState(false);
-  useEscapeLayer(!hidden && !locked && focused && Boolean(reference || slashOpen), closeMenus);
+  const cursor = !hidden && !locked && focused && target?.text === text ? target.cursor : undefined;
+  const slash = cursor === undefined ? undefined : slashQuery(text, cursor);
+  const slashOpen = slash !== undefined;
+  const reference = cursor === undefined || slashOpen ? undefined : referenceAt(text, cursor);
+  useEscapeLayer(Boolean(reference || slashOpen), closeMenus);
   const {
     commands,
     loading: loadingCommands,
@@ -229,9 +228,7 @@ export function MessageComposer({
   const selected = Math.min(active, count - 1);
   const loadingMenu = slashOpen ? loadingCommands : !!reference && !found && !matches.error;
   const slowMenu = useLasting(loadingMenu);
-  const noMatch = slashOpen
-    ? !loadingMenu && !count && text.startsWith("/")
-    : !!reference && !!found && !count;
+  const noMatch = slashOpen ? !loadingMenu && !count : !!reference && !!found && !count;
   const note = slowMenu
     ? t("Loading…")
     : noMatch
@@ -283,8 +280,7 @@ export function MessageComposer({
   });
 
   function closeMenus() {
-    setReference(undefined);
-    setSlash(undefined);
+    setTarget(undefined);
   }
 
   function focusAt(cursor: number) {
@@ -302,9 +298,7 @@ export function MessageComposer({
 
   function updateText(text: string, cursor: number) {
     store.change((current) => ({ ...current, text }));
-    const command = slashQuery(text, cursor);
-    setSlash(command);
-    setReference(command === undefined ? referenceAt(text, cursor) : undefined);
+    setTarget({ text, cursor });
     setActive(0);
   }
 
@@ -407,8 +401,7 @@ export function MessageComposer({
   function recallSent(event: KeyboardEvent<HTMLTextAreaElement>) {
     const { selectionStart, selectionEnd } = event.currentTarget;
     const atEdge = selectionStart === 0 || selectionStart === text.length;
-    const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
-    if (!plain || !atEdge || selectionStart !== selectionEnd) return;
+    if (!atEdge || selectionStart !== selectionEnd) return;
     if (locked || (!text && hasDraft(draft))) return;
     const step = event.key === "ArrowUp" ? "older" : "newer";
     const next = recallMessage(sentMessages(entries), text, recall, step);
@@ -424,7 +417,8 @@ export function MessageComposer({
       return;
     }
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
+    if (plain && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       if (!count) {
         recallSent(event);
         return;
@@ -433,15 +427,14 @@ export function MessageComposer({
       setActive((selected + (event.key === "ArrowDown" ? 1 : -1) + count) % count);
       return;
     }
-    const tab = event.key === "Tab" && !event.shiftKey;
-    if (!tab && event.key !== "Enter") return;
-    if (selected >= 0) {
+    if (plain && event.key === "Tab" && selected >= 0) {
       event.preventDefault();
       pick(selected);
       return;
     }
-    if (tab) return;
+    if (event.key !== "Enter") return;
     const action = resolveEnterAction({
+      suggestion: selected >= 0,
       shift: event.shiftKey,
       alt: event.altKey,
       canFollowUp,
@@ -451,7 +444,8 @@ export function MessageComposer({
     });
     if (action === "newline") return;
     event.preventDefault();
-    if (action === "followUp") send("followUp");
+    if (action === "pick") pick(selected);
+    else if (action === "followUp") send("followUp");
     else send();
   }
 
@@ -495,6 +489,7 @@ export function MessageComposer({
             query={slashOpen ? slash : (query?.split("/").at(-1) ?? "")}
             note={note}
             alert={slashOpen && commandsFailed ? t("Some commands couldn’t be loaded.") : undefined}
+            activate={setActive}
             pick={pick}
           />
         )}
@@ -605,9 +600,10 @@ export function MessageComposer({
             onChange={(event) => updateText(event.target.value, event.target.selectionStart)}
             onPaste={paste}
             onSelect={(event) => {
-              if (reference) setReference(referenceAt(text, event.currentTarget.selectionStart));
-              if (slashOpen && event.currentTarget.selectionStart !== text.length)
-                setSlash(undefined);
+              if (!reference && !slashOpen) return;
+              const { selectionStart, selectionEnd } = event.currentTarget;
+              if (selectionStart !== selectionEnd) closeMenus();
+              else if (cursor !== selectionStart) setTarget({ text, cursor: selectionStart });
             }}
             onPointerDown={(event) => {
               if (event.button === 0 && !locked) selection?.choose("ask");

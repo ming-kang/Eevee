@@ -23,6 +23,7 @@ import {
   treeExpansionStorageKey,
 } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
+import { enableScrollbars } from "./scrollbars.ts";
 import { useTheme } from "./theme.ts";
 
 export { clearProjectTreeExpansion } from "./file-tree.ts";
@@ -181,7 +182,14 @@ export default function PierreFileTree({
     initialSelectedPaths: activePath ? [activePath] : undefined,
     flattenEmptyDirectories: true,
     stickyFolders: true,
-    itemHeight: 30,
+    itemHeight: window.matchMedia("(pointer: coarse)").matches ? 40 : 28,
+    unsafeCSS: `
+      [data-file-tree-virtualized-scroll][data-scrolling] { --trees-scrollbar-thumb-current: var(--ev-scrollbar); }
+      [data-file-tree-virtualized-scroll]::-webkit-scrollbar-thumb:hover,
+      [data-file-tree-virtualized-scroll]::-webkit-scrollbar-thumb:active { background-color: var(--ev-scrollbar-hover); }
+      @media (forced-colors: active) {
+        [role="treeitem"][aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+      }`,
     icons: { set: "complete", colored: true },
     fileTreeSearchMode: "hide-non-matches",
     labels,
@@ -190,9 +198,11 @@ export default function PierreFileTree({
   const treeLabel = t("Workspace files");
   useEffect(() => {
     let observer: MutationObserver | undefined;
+    let disableScrollbars: (() => void) | undefined;
     const frame = requestAnimationFrame(() => {
       const shadow = model.getFileTreeContainer()?.shadowRoot;
       if (!shadow) return;
+      disableScrollbars = enableScrollbars(shadow);
       const labelTree = () =>
         shadow.querySelector('[role="tree"]')?.setAttribute("aria-label", treeLabel);
       labelTree();
@@ -202,6 +212,7 @@ export default function PierreFileTree({
     return () => {
       cancelAnimationFrame(frame);
       observer?.disconnect();
+      disableScrollbars?.();
     };
   }, [model, treeLabel]);
 

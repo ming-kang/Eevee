@@ -33,17 +33,18 @@
       linear-gradient(to left, var(--ev-border), transparent) right / 8px 100% scroll;
     background-repeat: no-repeat;
   }
-  .document-tab { @apply max-w-48; }
+  .document-tab { max-width: min(13rem, 100%); }
   .document-tab > button:first-child { @apply flex h-full min-w-0 items-center gap-1.5 rounded-lg pl-2.5 pr-1; }
+  .document-tab-folder { @apply max-w-[45%] shrink-0 text-[0.8125rem] font-normal text-subtle; }
   .document-tab-close {
-    @apply mr-1 grid size-5 shrink-0 place-items-center rounded-md text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink;
+    @apply mr-0.5 grid size-7 shrink-0 place-items-center rounded-md text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink;
   }
   .document-toolbar { @apply gap-0.5 pr-2; container-type: inline-size; }
-  .document-title { @apply flex h-5 min-w-0 flex-1 flex-wrap items-baseline gap-x-2 overflow-hidden pr-1.5 text-xs leading-5; }
-  .document-title h2 { @apply max-w-full text-[0.8125rem] font-medium text-ink; }
-  .document-location { @apply h-5 min-w-0 flex-[1_1_4rem] text-left text-subtle; direction: rtl; }
-  .document-mode { @apply text-xs font-medium; }
-  .document-save { @apply mx-1 min-h-7 px-3 py-0.5 text-[0.8125rem]; }
+  .document-title { @apply flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden pr-1.5 text-sm text-muted; }
+  .document-title > svg { @apply size-3.5 shrink-0 text-subtle; }
+  .document-location { @apply min-w-0 text-left; direction: rtl; }
+  .document-mode { @apply text-sm font-medium; }
+  .document-save { @apply mx-1 min-h-7 px-3 py-0.5 text-sm; }
   .document-tools { @apply hidden; }
   .document-menu .picker-row > svg { @apply size-4 shrink-0 text-muted; }
   .document-menu .picker-row:disabled { @apply cursor-default; }
@@ -55,7 +56,7 @@
   @media (pointer: coarse) {
     .document-toolbar > .icon { @apply size-10; }
     .document-toolbar > .document-mode { @apply h-10; }
-    .document-tab-close { @apply h-7 w-8; }
+    .document-tab-close { @apply mr-0 size-10; }
     .document-menu .picker-row { @apply h-11; }
   }
   .search { @apply relative; }
@@ -66,6 +67,7 @@
   .file-explorer-search > button > svg { @apply size-3.5; }
   .file-tree-viewport { @apply flex min-h-0 flex-1 flex-col overflow-hidden; }
   .file-tree-host { @apply min-h-0 flex-1 overflow-hidden; }
+  .file-tree-viewport .empty { @apply flex min-h-8 items-center gap-1.5 px-4 py-1 text-left; }
   .file-tree-footer { @apply shrink-0 px-4 py-1.5 text-xs text-subtle; }
   details.file-tree-footer { @apply px-2 py-1; }
   details.file-tree-footer > summary { @apply flex min-h-7 list-none items-center gap-1.5 rounded-lg px-2 transition-colors can-hover-or-open:text-ink; }
@@ -75,11 +77,10 @@
   details.file-tree-footer[open] > summary > svg { @apply rotate-90; }
   details.file-tree-footer > ul { @apply max-h-32 pr-2 pb-1 pl-7 leading-6 wrap-anywhere; }
   .file-search-results { @apply h-full px-2 py-1; }
-  .file-search-results > button { @apply flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[0.8125rem] can-hover-or-open:bg-fill; }
+  .file-search-results > button { @apply flex min-h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-sm pointer-coarse:min-h-10; }
   .file-search-results > button[aria-selected="true"] { background: var(--ev-selected); }
   .file-search-results > button > svg { @apply size-4 shrink-0 text-subtle; }
-  .file-search-results > button > span:nth-of-type(1) { @apply max-w-[70%] shrink-0; }
-  .file-search-results > button > span:nth-of-type(2) { @apply min-w-0 flex-1 text-xs text-subtle; }
+  .file-search-results > button > span + span { @apply max-w-[40%] shrink-0 text-[0.8125rem] text-subtle; }
   .pierre-file-tree {
     display: block;
     height: 100%;
@@ -91,13 +92,13 @@
     --trees-accent-override: var(--ev-accent);
     --trees-selected-bg-override: var(--ev-selected);
     --trees-selected-fg-override: var(--ev-fg);
-    --trees-selected-focused-border-color-override: color-mix(in oklab, var(--ev-accent) 48%, transparent);
-    --trees-focus-ring-color-override: var(--ev-accent);
+    --trees-selected-focused-border-color-override: var(--ev-focus);
+    --trees-focus-ring-color-override: var(--ev-focus);
     --trees-border-color-override: var(--ev-border);
     --trees-indent-guide-bg-override: var(--ev-border-strong);
-    --trees-scrollbar-thumb-override: var(--ev-scrollbar);
+    --trees-scrollbar-thumb-override: transparent;
     --trees-font-family-override: var(--ev-font-system-sans);
-    --trees-font-size-override: calc(var(--ev-ui-size) - 0.0625rem);
+    --trees-font-size-override: var(--ev-ui-size);
     --trees-border-radius-override: 8px;
     --trees-padding-inline-override: 8px;
     --trees-item-padding-x-override: 6px;
@@ -119,7 +120,7 @@
   .file-diff-banner {
     @apply shrink-0 border-b border-line bg-surface px-3 py-1.5 text-xs text-muted;
   }
-  .document-facts { @apply mr-1 hidden shrink-0 text-xs text-subtle tabular-nums; }
+  .document-facts { @apply mr-1 hidden shrink-0 text-[0.8125rem] text-subtle tabular-nums; }
   @container (min-width: 34rem) { .document-facts { @apply inline; } }
   .document-encoding { @apply flex flex-wrap items-center gap-x-2 gap-y-1; }
   .file-diff-banner[data-action] { @apply flex flex-wrap items-center justify-between gap-2; }
@@ -161,7 +162,7 @@
   .file-conflict { @apply flex flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-2 text-sm; }
   .file-conflict span { @apply mr-auto; color: var(--ev-warning-fg); }
   .document-prose { @apply grow bg-canvas px-5 py-5; }
-  .document-prose > :is(.markdown, .markdown-metadata) { @apply mx-auto max-w-(--ev-chat-max); }
+  .document-prose > :is(.markdown, .markdown-metadata) { @apply mx-auto max-w-(--ev-prose-width); }
   .markdown-metadata { @apply mb-5 flex flex-wrap gap-2; }
   .markdown-metadata > div { @apply flex max-w-full flex-wrap items-baseline gap-x-2 rounded-md border border-line bg-surface px-2.5 py-1 text-xs; }
   .markdown-metadata dt { @apply font-medium text-muted; }
@@ -200,7 +201,7 @@
   .preview-source { @apply whitespace-pre-wrap wrap-anywhere; }
   .preview-source mark:empty::before { content: "\00a0"; }
   .table-preview { @apply m-3 rounded-xl border border-line bg-canvas; }
-  .table-preview table { @apply w-full border-separate border-spacing-0 text-left; font-size: calc(var(--ev-reading-size) - 0.125rem); }
+  .table-preview table { @apply w-full border-separate border-spacing-0 text-left; font-size: var(--ev-reading-detail); line-height: 1.5; }
   .table-preview th, .table-preview td { @apply border-b border-r border-line px-2.5 py-2; }
   .table-preview th:last-child, .table-preview td:last-child { @apply border-r-0; }
   .table-preview [data-row]::before {
@@ -209,8 +210,8 @@
   }
   .table-preview-footer { @apply sticky left-0 flex w-fit items-center gap-2 px-3 py-2 text-xs text-muted tabular-nums; }
   .table-preview th { @apply sticky top-0 font-medium; background: var(--ev-sidebar); }
-  .markdown table { @apply w-full border-collapse text-left; font-size: calc(var(--ev-reading-size) - 0.0625rem); line-height: calc(var(--ev-reading-size) + 0.5rem); }
-  .markdown th, .markdown td { @apply min-w-24 px-4 py-2.5 align-top; border-bottom: var(--ev-hairline) solid var(--ev-border); }
+  .markdown table { @apply w-full border-collapse text-left; font-size: min(1em, var(--ev-reading-detail)); line-height: 1.5; }
+  .markdown th, .markdown td { @apply min-w-24 px-4 py-2 align-top; border-bottom: var(--ev-hairline) solid var(--ev-border); }
   .markdown th { @apply font-medium; border-bottom-color: var(--ev-border-strong); }
   .markdown :is(th, td):first-child { @apply pl-0; }
   .markdown :is(th, td):last-child { @apply pr-0; }
@@ -246,8 +247,8 @@
 
   .modal { @apply fixed overflow-auto border-0 text-ink; background: var(--ev-raised); box-shadow: var(--ev-shadow-prominent); }
   .modal[open] { animation: ev-modal-fade 200ms var(--ev-ease-out); }
-  .modal { @apply inset-0 m-auto max-h-[90dvh] w-[min(34rem,calc(100vw-2rem))] rounded-3xl; }
-  .modal > .bar { @apply h-14 border-b-0 px-5; }
+  .modal { @apply inset-0 m-auto max-h-[90dvh] w-[min(34rem,calc(100vw-2rem))] rounded-2xl; corner-shape: round; }
+  .modal > .bar { @apply h-12 border-b-0 px-5; }
   .modal > .bar h2 { @apply text-base font-medium; }
   .modal:focus { outline: none; }
   .modal::backdrop { background: var(--ev-backdrop); }
@@ -277,10 +278,12 @@
   .project-dialog > .bar { @apply shrink-0; }
   .project-dialog .dialog-body { @apply p-0; }
   .project-form-body { @apply min-h-0 overflow-y-auto p-4 sm:p-5; }
-  .project-form-footer { @apply flex shrink-0 flex-wrap items-center gap-2 border-t border-line bg-canvas px-4 py-3 sm:px-5; }
+  .project-form-footer { @apply flex shrink-0 flex-wrap items-center gap-2 px-4 pt-2 pb-4 sm:px-5; }
   .confirm-dialog { @apply w-[min(24rem,calc(100vw-2rem))]; }
+  .confirm-dialog > .bar { @apply h-auto min-h-12 py-2; }
+  .confirm-dialog > .bar h2, .confirm-dialog p { @apply min-w-0 wrap-anywhere; }
   .confirm-dialog p { @apply text-sm text-muted; }
-  .dialog-actions { @apply mt-5 flex justify-end gap-2; }
+  .dialog-actions { @apply mt-5 flex flex-wrap justify-end gap-2; }
   .dialog-actions:first-child { @apply mt-0; }
   .button.danger { color: var(--ev-danger); }
   .button.danger { @variant can-hover-or-open { background: var(--ev-danger-soft); } }
@@ -290,7 +293,10 @@
   @container (max-width: 30rem) {
     .center-tabs .running-pill { display: none; }
   }
-  .transcript-skeleton { @apply mx-auto grid w-full max-w-(--ev-chat-max) gap-3 px-(--ev-gutter) py-6; }
+  .transcript-skeleton {
+    @apply mx-auto grid w-full max-w-(--ev-chat-max) gap-3 px-(--ev-gutter) py-6;
+    animation: ev-modal-fade var(--ev-fast) 0.4s backwards;
+  }
   .transcript-skeleton > span { @apply h-3.5 bg-fill motion-safe:animate-pulse; }
   .transcript-skeleton > span:nth-child(1) { @apply ml-auto h-10 w-2/5 rounded-3xl; }
   .transcript-skeleton > span:nth-child(2) { @apply w-11/12 rounded-full; }
@@ -313,7 +319,7 @@
     @apply min-w-0 break-words text-ink;
     font-family: var(--ev-font-prose);
     font-size: var(--ev-reading-size);
-    line-height: calc(var(--ev-reading-size) + 0.625rem);
+    line-height: var(--ev-reading-line);
   }
   :root[data-prose-font="mono"] :is(.markdown, .user-message) {
     font-feature-settings: "calt";
@@ -322,56 +328,67 @@
   .markdown > :first-child { @apply mt-0; }
   .markdown > :last-child { @apply mb-0; }
   .markdown strong { @apply font-semibold; }
-  .markdown :is(p, ul, ol, blockquote) { @apply my-4; }
-  .markdown :is(h1, h2, h3) { @apply mt-8 mb-4 font-bold; }
-  .markdown h1 { font-size: calc(var(--ev-reading-size) + 0.4375rem); line-height: calc(var(--ev-reading-size) + 1rem); }
-  .markdown h2 { font-size: calc(var(--ev-reading-size) + 0.3125rem); line-height: calc(var(--ev-reading-size) + 0.875rem); }
-  .markdown h3 { font-size: calc(var(--ev-reading-size) + 0.25rem); line-height: calc(var(--ev-reading-size) + 0.75rem); }
-  .markdown :is(h4, h5, h6) { @apply my-4 font-semibold; font-size: var(--ev-reading-size); }
-  .markdown :is(h4, h5, h6):has(+ :is(ul, ol)) { @apply mb-2; }
-  .markdown :is(ul, ol) { padding-left: 18px; }
+  .markdown :is(p, ul, ol, blockquote) { margin-block: 0.75em; }
+  .markdown :is(h1, h2, h3, h4, h5, h6) {
+    @apply mt-6 mb-2 font-semibold;
+    line-height: 1.4;
+    text-wrap: balance;
+  }
+  .markdown h1 { font-size: calc(1em + 0.3125rem); }
+  .markdown h2 { font-size: calc(1em + 0.1875rem); }
+  .markdown :is(h1, h2, h3, h4, h5, h6) + * { margin-top: 0; }
+  .markdown :is(ul, ol) { padding-left: 1.5em; }
   .markdown ul { @apply list-disc; }
   .markdown ol { @apply list-decimal; }
-  .markdown li + li { @apply mt-1.5; }
+  .markdown li + li { @apply mt-1; }
+  .markdown li:has(> input[type="checkbox"]:first-child, > p:first-child > input[type="checkbox"]:first-child) { @apply list-none; }
+  .markdown li input[type="checkbox"]:first-child {
+    @apply align-middle;
+    width: 0.95em;
+    height: 0.95em;
+    margin-inline: -1.5em 0.25em;
+    opacity: 1;
+    cursor: default;
+  }
   .markdown li > :is(ul, ol) { @apply mt-1 mb-0; }
   .markdown li > p { @apply my-2; }
   .markdown li > :first-child { @apply mt-0; }
   .markdown li::marker { color: var(--ev-muted); }
   .markdown a { @apply font-medium no-underline; color: var(--ev-link); text-underline-offset: 3px; }
   .markdown a:is(:hover, :focus-visible) { text-decoration: underline dotted; }
-  .markdown blockquote { @apply pl-3.5; border-left: 2px solid var(--ev-faint); }
+  .markdown blockquote { @apply pl-3.5 text-muted; border-left: 2px solid var(--ev-faint); }
   .markdown hr { @apply my-8 h-px border-0; background: var(--ev-border); height: var(--ev-hairline); }
   .markdown img { @apply max-w-full rounded-xl; }
   .markdown code {
-    @apply rounded-lg px-[5px] py-px;
-    font-size: 0.857em;
+    @apply rounded-md px-1 py-px;
+    font-size: min(1em, var(--ev-code-size));
+    line-height: 1;
     background: var(--ev-inline-code-bg);
-    box-shadow: inset 0 0 0 var(--ev-hairline) var(--ev-border-faint);
   }
   .markdown :is(h1, h2, h3, h4) code { font-size: 0.9em; }
   .markdown pre {
     @apply my-4 max-w-full overflow-auto rounded-2xl px-4 py-3.5;
     background: var(--ev-code-bg);
     font-size: var(--ev-code-size);
-    line-height: 1.55;
+    line-height: 1.5;
   }
-  .markdown-table-frame { @apply relative my-4; }
+  .markdown-table-frame { @apply my-3 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-1; }
   .markdown .markdown-table { @apply overflow-auto; }
   .markdown .short-cell { @apply whitespace-nowrap; }
-  .table-copy { @apply absolute top-1 right-1 grid size-7 place-items-center rounded-lg text-subtle opacity-0 transition-opacity select-none can-hover-or-open:text-ink focus-visible:opacity-100 pointer-coarse:opacity-100; background: var(--ev-canvas); }
+  .table-copy { @apply mt-1 grid size-7 place-items-center rounded-lg text-subtle opacity-0 transition-opacity select-none can-hover-or-open:text-ink focus-visible:opacity-100 pointer-coarse:mt-0 pointer-coarse:opacity-100; }
   .markdown-table-frame:hover > .table-copy { @apply opacity-100; }
   .table-copy > svg { @apply size-3.5; }
   .markdown-image { @apply inline max-w-full cursor-zoom-in align-bottom; }
   .markdown .markdown-table table { @apply m-0; }
-  .markdown pre code { @apply rounded-none bg-transparent p-0 text-inherit; font-size: inherit; box-shadow: none; }
-  .markdown .fenced-code { @apply relative my-4 min-w-0 rounded-2xl; background: var(--ev-code-bg); }
+  .markdown pre code { @apply rounded-none bg-transparent p-0 text-inherit; font-size: inherit; line-height: inherit; }
+  .markdown .fenced-code { @apply relative my-3 min-w-0 rounded-xl; background: var(--ev-code-bg); }
   .markdown .fenced-code > pre { @apply m-0 rounded-t-none pt-1; }
   .fence-toolbar {
-    @apply sticky top-0 z-[1] flex items-center gap-0.5 rounded-t-2xl py-1.5 pr-2 pl-4;
+    @apply sticky top-0 z-[1] flex items-center gap-0.5 rounded-t-xl py-1.5 pr-2 pl-4;
     background: var(--ev-code-bg);
   }
-  .fence-toolbar > span { @apply mr-auto truncate font-mono text-[0.6875rem] leading-4.5 text-muted; }
-  .fence-toolbar > .transcript-action { @apply min-h-6 text-[0.6875rem]; }
+  .fence-toolbar > span { @apply mr-auto truncate font-mono text-muted; }
+  .fence-toolbar > :is(span, .transcript-action) { font-size: var(--ev-reading-meta); line-height: 1.4; }
   .fenced-code[data-diagram="shown"] > :is(pre, .fence-expand), .fenced-code[data-diagram="shown"] [data-code-action="wrap"],
   .fenced-code[data-diagram="source"] > .diagram-image { display: none; }
   .diagram-image { @apply block w-full cursor-zoom-in overflow-x-auto rounded-b-2xl px-4 pt-1 pb-4; }
@@ -388,7 +405,8 @@
   .markdown[data-streaming="true"] .fenced-code[data-collapsed="true"] > pre { max-height: none; mask-image: none; }
   .markdown[data-streaming="true"] .fence-expand { display: none; }
   .fence-expand {
-    @apply flex h-8 w-full items-center justify-center rounded-b-2xl text-xs text-subtle transition-colors can-hover-or-open:text-ink;
+    @apply flex h-8 w-full items-center justify-center rounded-b-xl text-subtle transition-colors can-hover-or-open:text-ink;
+    font-size: var(--ev-reading-meta);
     box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border-faint);
   }
   .fence-expand { @variant hover { background: var(--ev-hover); } }

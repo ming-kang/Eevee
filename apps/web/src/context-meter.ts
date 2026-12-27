@@ -7,14 +7,12 @@ export function contextMeterState({
   compactionPolicy,
   provider,
   modelId,
-  compacting,
 }: {
   used: number;
   contextWindow: number;
   compactionPolicy?: AgentState["compaction"];
   provider: string;
   modelId: string;
-  compacting: boolean;
 }) {
   const overrides = asRecord(compactionPolicy?.modelOverrides);
   const override = asRecord(overrides[`${provider}/${modelId}`]);
@@ -27,6 +25,6 @@ export function contextMeterState({
   return {
     limit,
     percent: Math.min(100, Math.round((used / limit) * 100)),
-    warm: compacting || (enabled !== false && used >= limit * 0.9),
+    warm: enabled !== false && used >= limit * 0.9,
   };
 }

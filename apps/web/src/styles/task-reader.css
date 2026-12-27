@@ -30,7 +30,7 @@
     @apply pointer-events-none size-3.5 text-subtle;
   }
   .task-reader-search input {
-    @apply h-9 rounded-full border-0 py-1.5 pr-8 font-normal shadow-none;
+    @apply h-8 rounded-lg border border-line py-1.5 pr-8 font-normal pointer-coarse:h-10;
     padding-left: 2.25rem;
     font-size: var(--ev-ui-size);
     background: var(--ev-fill);
@@ -137,7 +137,7 @@
   .task-reader-pre {
     @apply m-0 max-h-64 overflow-auto px-3 py-2.5 wrap-anywhere whitespace-pre-wrap;
     font-size: var(--ev-code-size);
-    line-height: 1.6;
+    line-height: 1.5;
   }
   .task-reader-pre a { @apply underline underline-offset-2; }
   .task-reader-log-foot { @apply flex flex-wrap items-center justify-between gap-2 px-3 py-2; }
@@ -177,7 +177,7 @@
   .task-reader-earlier[aria-expanded="true"] > svg { transform: rotate(90deg); }
   .task-reader-earlier > small { @apply tabular-nums text-subtle; }
   .task-reader-empty {
-    @apply m-0 py-16 text-center text-muted;
+    @apply m-0 px-2 py-4 text-muted;
     font-size: var(--ev-ui-size);
   }
 

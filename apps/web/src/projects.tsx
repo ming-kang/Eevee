@@ -302,12 +302,10 @@ export function ProjectEditor({
           )}
           confirm={t("Delete project")}
           onClose={() => setConfirmDelete(false)}
-          onConfirm={() => {
+          onConfirm={async () => {
+            await deleteProject(project.id);
             setConfirmDelete(false);
-            void form.run(async () => {
-              await deleteProject(project.id);
-              deleted(project.id);
-            });
+            deleted(project.id);
           }}
         />
       )}

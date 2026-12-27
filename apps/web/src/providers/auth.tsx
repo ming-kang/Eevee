@@ -266,12 +266,10 @@ export function ProviderAuth({
     (provider.configured && !provider.canSignOut ? credentialSource(provider) : undefined);
   const usesKey = provider.authType === "api_key";
   const [confirming, setConfirming] = useState(false);
-  const signOut = () =>
-    void action.run(async () => {
-      await api.logoutProvider(provider.id);
-      await refresh();
-      setSaved(usesKey ? "Key removed" : "Signed out");
-    });
+  async function signOut() {
+    await api.logoutProvider(provider.id);
+    setSaved(usesKey ? "Key removed" : "Signed out");
+  }
   const { oauth, apiKey } = provider.authMethods;
   const pending = useRef<AbortController>(undefined);
   useEffect(() => () => pending.current?.abort(), []);
@@ -337,7 +335,13 @@ export function ProviderAuth({
               type="button"
               className="button"
               disabled={action.busy}
-              onClick={usesKey ? () => setConfirming(true) : signOut}
+              onClick={() => {
+                if (usesKey) return setConfirming(true);
+                void action.run(async () => {
+                  await signOut();
+                  await refresh();
+                });
+              }}
             >
               {t(usesKey ? "Remove key" : "Sign out")}
             </button>
@@ -386,12 +390,13 @@ export function ProviderAuth({
       {confirming && (
         <ConfirmDialog
           title={t("Remove the key for “{name}”?", { name: provider.name })}
-          message={t("Its models can’t be used until you enter one again.")}
+          message={t("Without another credential, its models will be unavailable.")}
           confirm={t("Remove key")}
           onClose={() => setConfirming(false)}
-          onConfirm={() => {
+          onConfirm={async () => {
+            await signOut();
             setConfirming(false);
-            signOut();
+            void action.run(refresh);
           }}
         />
       )}

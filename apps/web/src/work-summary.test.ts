@@ -8,6 +8,7 @@ import {
   failureOutcome,
   hasToolMatch,
   isWorkerDelegation,
+  stepStatus,
   toolNotes,
   workedGroupOpen,
   workRecordTarget,
@@ -302,6 +303,20 @@ test("toolNotes hides model instructions and duplicate exit codes while keeping 
     warnings: ["Full output was not saved: disk full"],
     partial: true,
   });
+});
+
+test("a failed command keeps the reason when its output already reports the exit status", () => {
+  const step = tool({
+    key: "shell",
+    name: "bash",
+    status: "failed",
+    details: { exitCode: 2 },
+    output: "Command exited with code 2\nError: src/main.ts not found",
+  });
+  assert.equal(failureOutcome(step).line, "Error: src/main.ts not found");
+  assert.equal(stepStatus(step, "zh-CN", step.output), undefined);
+  assert.equal(stepStatus(step, "zh-CN"), "退出码 2");
+  assert.equal(stepStatus(step, "en", "Expected exit code 0"), "Exit code 2");
 });
 
 test("failureOutcome shows exit code and error line once without repeating harness noise or stack frames", () => {

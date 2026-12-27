@@ -162,8 +162,8 @@ test("turn previews pair questions with first final replies; rail helpers pick/c
   ]);
 });
 
-test("context meter uses effective budget, model override with clamping, and compaction warming", () => {
-  const model = { provider: "deepseek", modelId: "deepseek-v4-pro", compacting: false };
+test("context meter warns only near the effective limit, independently of compaction", () => {
+  const model = { provider: "deepseek", modelId: "deepseek-v4-pro" };
   assert.deepEqual(
     contextMeterState({
       ...model,
@@ -202,5 +202,6 @@ test("context meter uses effective budget, model override with clamping, and com
     }).warm,
     false,
   );
-  assert.equal(contextMeterState({ ...disabled, compacting: true }).warm, true);
+  assert.equal(contextMeterState({ ...model, used: 89, contextWindow: 100 }).warm, false);
+  assert.equal(contextMeterState({ ...model, used: 90, contextWindow: 100 }).warm, true);
 });

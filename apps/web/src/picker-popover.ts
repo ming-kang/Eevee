@@ -3,6 +3,35 @@ import { useOverlay } from "./escape-stack.ts";
 
 export type PickerAnchor = Pick<HTMLElement, "getBoundingClientRect" | "contains" | "focus">;
 
+export function pointedPickerRow(panel: HTMLElement) {
+  return panel.querySelector<HTMLElement>(".picker-row[data-pointed]");
+}
+
+function followPointer(panel: HTMLElement) {
+  const clear = () => pointedPickerRow(panel)?.removeAttribute("data-pointed");
+  function point(event: PointerEvent) {
+    if (event.pointerType === "touch" || event.buttons || !(event.target instanceof Element))
+      return;
+    const row = event.target.closest<HTMLElement>(".picker-row:not(:disabled)");
+    if (!(document.activeElement instanceof HTMLInputElement)) {
+      if (row && row !== document.activeElement) row.focus({ preventScroll: true });
+      return;
+    }
+    const previous = pointedPickerRow(panel);
+    if (row === previous) return;
+    previous?.removeAttribute("data-pointed");
+    row?.setAttribute("data-pointed", "");
+  }
+  panel.addEventListener("pointermove", point);
+  panel.addEventListener("input", clear);
+  panel.addEventListener("focusin", clear);
+  return () => {
+    panel.removeEventListener("pointermove", point);
+    panel.removeEventListener("input", clear);
+    panel.removeEventListener("focusin", clear);
+  };
+}
+
 export function usePickerPopover<
   Panel extends HTMLElement = HTMLDivElement,
   Trigger extends PickerAnchor = HTMLButtonElement,
@@ -69,12 +98,14 @@ export function usePickerPopover<
     }
     place();
     panel.showPopover();
+    const stopFollowing = followPointer(panel);
     document.addEventListener("pointerdown", dismiss, true);
     document.addEventListener("focusin", dismiss);
     window.addEventListener("resize", schedulePlace, { passive: true });
     window.addEventListener("scroll", schedulePlace, { capture: true, passive: true });
     return () => {
       if (rafId !== undefined) cancelAnimationFrame(rafId);
+      stopFollowing();
       panel.hidePopover();
       document.removeEventListener("pointerdown", dismiss, true);
       document.removeEventListener("focusin", dismiss);

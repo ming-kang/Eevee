@@ -1,5 +1,14 @@
 @layer components {
-  .picker-trigger { @apply inline-flex min-w-0 items-center gap-1.5; }
+  .picker-trigger {
+    @apply inline-flex min-w-0 items-center gap-1.5;
+    --ev-border-strong: var(--ev-border);
+    corner-shape: round;
+  }
+  .button.picker-trigger:focus-visible {
+    outline: none;
+    border-color: var(--ev-focus);
+    box-shadow: inset 0 0 0 var(--ev-hairline) var(--ev-focus);
+  }
   .picker-trigger > svg {
     @apply size-3 shrink-0 text-subtle;
     transition: transform var(--ev-fast) var(--ev-ease-out);
@@ -7,6 +16,7 @@
   .picker-trigger[aria-expanded="true"] > svg { transform: rotate(180deg); }
   .picker-surface {
     @apply rounded-2xl text-ink;
+    font: 400 var(--ev-ui-size)/1.4 var(--ev-font-system-sans);
   }
   .picker-popover {
     @apply fixed m-0 min-h-0 flex-col overflow-visible border-0 p-1;
@@ -24,47 +34,40 @@
   .context-meter-popover[data-warm] .context-meter-bar > div { background: var(--ev-warning); }
   .context-meter-popover[aria-busy="true"] .context-meter-bar > div { animation: ev-dot 1.2s ease-in-out infinite; }
   .button.select-trigger { @apply justify-between; }
-  .button.select-trigger-field {
-    @apply min-h-[38px] w-full px-3 py-2 text-sm font-normal;
+  .button.select-trigger-field, .button.select-trigger-compact {
+    @apply w-full py-1 font-normal;
     background: var(--ev-control-bg);
   }
-  .button.select-trigger-compact {
-    @apply min-h-8 w-full px-2.5 py-1 text-xs font-medium;
-    background: var(--ev-control-bg);
-  }
-  .select-option[aria-selected="true"] { @apply font-medium text-ink; }
-  .select-hint { @apply shrink-0 text-xs text-subtle; }
+  .button.select-trigger-compact { @apply px-2.5; }
+  .select-hint { @apply max-w-1/2 shrink-0 text-xs text-subtle; }
   .action-menu { @apply overflow-y-auto; }
   .document-outline { @apply overflow-y-auto; }
-  .document-outline .picker-row { @apply min-h-8; }
   .document-outline .picker-row[aria-current="true"] { @apply font-medium text-accent; }
   .action-menu > hr { @apply mx-2 my-1 border-0 border-t border-line; }
-  .action-menu .picker-row { @apply min-h-8; }
   .action-menu .picker-row > svg { @apply size-4 shrink-0 text-muted; }
   .action-menu .picker-row:disabled { @apply cursor-default; }
   .picker-scroll { @apply max-h-[min(24rem,50vh)] flex-auto overscroll-contain; }
   .model-search { @apply relative shrink-0 px-1 pt-1 pb-2; }
-  .model-search > svg { @apply pointer-events-none absolute top-3.5 left-3.5 size-3.5 text-subtle; }
-  .model-search input[type="search"] { @apply h-8 rounded-xl py-0 pr-2 pl-8 text-[0.8125rem]; }
-  .model-search input:focus-visible { outline-offset: 0; }
-  .picker-group { @apply px-3 pt-2 pb-1 text-xs font-normal text-caption; }
+  .model-search > svg { @apply pointer-events-none absolute top-3 left-3.5 size-4 text-subtle pointer-coarse:top-4; }
+  .model-search input[type="search"] { @apply py-0 pr-2 pl-8; }
+  .picker-group { @apply truncate px-2.5 pt-2 pb-1 text-xs text-caption; }
   .picker-row, .model-level-toggle {
-    @apply flex h-8.5 min-w-0 items-center gap-2 rounded-xl px-2.5 text-left text-[0.8125rem];
+    @apply flex min-h-8 min-w-0 items-center gap-2 rounded-lg px-2.5 text-left pointer-coarse:min-h-11;
+    font-size: var(--ev-ui-size);
   }
   .picker-row { @apply w-full; }
-  .picker-row:hover, .picker-row:focus-visible, .model-slot[data-active="true"], .model-slot:hover {
-    background: var(--ev-hover);
+  .picker-row:is(:focus, [data-pointed]), .model-level-toggle:focus {
+    background: var(--ev-selected);
   }
   .picker-row:focus-visible, .model-level-toggle:focus-visible { outline-offset: -2px; }
   .picker-check { @apply flex size-3.5 shrink-0 items-center justify-center text-ink; }
   .picker-check > svg { @apply size-3.5; }
-  .model-slot { @apply flex rounded-xl; }
+  .model-slot { @apply flex; }
   .model-slot .picker-row { @apply flex-1; }
-  .model-slot .picker-row { @variant hover { background: transparent; } }
-  .model-level-toggle { @apply shrink-0 text-subtle can-hover-or-open:text-ink; }
+  .model-level-toggle { @apply shrink-0 justify-center text-subtle can-hover-or-open:text-ink pointer-coarse:min-w-11; }
   .model-level-toggle > svg { @apply size-3.5; }
   .picker-manage {
-    @apply mt-1 h-8.5 shrink-0 rounded-t-none border-t border-line px-2.5 text-[0.8125rem] text-muted can-hover-or-open:text-ink;
+    @apply mt-1 shrink-0 rounded-t-none border-t border-line text-muted focus:text-ink;
   }
   .picker-manage > svg { @apply size-3.5; }
   .model-levels {
@@ -80,7 +83,6 @@
   }
   .model-label { @apply flex min-w-0 gap-1; }
   .model-label > span + span { @apply shrink-0; }
-  .model-levels .picker-row { font-family: var(--ev-font-mono); }
   .picker-hover-bridge { @apply absolute w-2 bg-transparent; }
   .worker-profile-pill {
     @apply max-w-[9rem] truncate rounded-full px-2 py-0.5 text-xs text-muted;

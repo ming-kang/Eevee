@@ -1,11 +1,19 @@
 import type { InputMode, QueuedConversationInput } from "@eevee/protocol";
-import { ArrowUp, ChevronRight, Paperclip, Pencil, X } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronUp, Paperclip, Pencil, X } from "lucide-react";
 import { type RefObject, useState } from "react";
-import { queuedAttachments, queuedRowText } from "./composer-queue.ts";
-import { editQueuedDraft, emptyDraft, type QueuedContent, restoreInputs } from "./drafts.ts";
+import { queuedAttachments, queuedRowText, queueView } from "./composer-queue.ts";
+import {
+  type Draft,
+  editQueuedDraft,
+  emptyDraft,
+  type QueuedContent,
+  restoreInputs,
+} from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import { showToast } from "./toast.ts";
 import type { useDraft } from "./use-draft.ts";
+
+type TrayItem = QueuedConversationInput | Draft;
 
 export function QueueTray({
   queued,
@@ -24,25 +32,19 @@ export function QueueTray({
 }) {
   const { t } = useI18n();
   const { draft, store } = input;
-  const [open, setOpen] = useState(true);
-  const [expanded, setExpanded] = useState<string>();
-  const editing = !!draft.paused;
+  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState<number | Draft>();
+  const multiple = queued.length > 1;
+  if (!multiple && open) setOpen(false);
   const detached = draft.detached ?? [];
   if (!queued.length && !detached.length) return null;
 
-  const label = [
-    queued.length ? t("{count} queued messages", { count: queued.length }) : "",
-    detached.length ? t("{count} unsent", { count: detached.length }) : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
   async function edit({ id, mode }: QueuedConversationInput) {
-    if (locked || editing) return;
+    if (locked || draft.paused) return;
     const content = await withdraw(id);
     if (!content) return;
     store.swap((current) => editQueuedDraft(current, restoreInputs(emptyDraft(), [content]), mode));
-    textarea.current?.focus();
+    textarea.current?.focus({ preventScroll: true });
   }
 
   async function remove({ id, mode }: QueuedConversationInput) {
@@ -58,135 +60,124 @@ export function QueueTray({
     if (content) await resend(content, "steer");
   }
 
-  const text = (key: string, value: string) => (
-    <button
-      type="button"
-      className="queue-tray-text"
-      aria-expanded={expanded === key}
-      title={expanded === key ? undefined : value}
-      onClick={() => setExpanded(expanded === key ? undefined : key)}
-    >
-      {value}
-    </button>
-  );
+  function dismiss(row: Draft) {
+    store.change((current) => ({
+      ...current,
+      detached: current.detached?.filter((item) => item !== row),
+    }));
+    showToast("Draft removed", undefined, {
+      action: {
+        label: "Undo",
+        run: () =>
+          store.change((current) => ({
+            ...current,
+            detached: [...(current.detached ?? []), row],
+          })),
+      },
+    });
+  }
+
+  function actions(item: TrayItem, index: number) {
+    const pending = "id" in item;
+    const editLabel = t(pending ? "Edit queued message" : "Edit draft");
+    const removeLabel = t(pending ? "Remove queued message" : "Dismiss");
+    return (
+      <>
+        {pending && item.mode === "followUp" && (
+          <button
+            type="button"
+            className="icon"
+            aria-label={t("Send now")}
+            title={t("Send now")}
+            disabled={locked}
+            onClick={() => void sendNow(item)}
+          >
+            <ArrowUp />
+          </button>
+        )}
+        <button
+          type="button"
+          className="icon"
+          aria-label={editLabel}
+          title={editLabel}
+          disabled={locked || !!draft.paused}
+          onClick={() => {
+            if (pending) return void edit(item);
+            store.swap((current) => editQueuedDraft(current, index));
+            textarea.current?.focus({ preventScroll: true });
+          }}
+        >
+          <Pencil />
+        </button>
+        <button
+          type="button"
+          className="icon"
+          aria-label={removeLabel}
+          title={removeLabel}
+          disabled={locked}
+          onClick={() => (pending ? void remove(item) : dismiss(item))}
+        >
+          <X />
+        </button>
+      </>
+    );
+  }
+
+  function row(item: TrayItem, index: number) {
+    const pending = "id" in item;
+    const id = pending ? item.id : item;
+    const timing = pending
+      ? t(item.mode === "followUp" ? "After this turn" : "Next step")
+      : t("Draft");
+    const text = pending
+      ? queuedRowText(item, t("Attachment"))
+      : item.text || item.annotations?.[0]?.excerpt || t("Attachment");
+    const files = pending ? queuedAttachments(item) : item.attachments.length;
+    return (
+      <li key={pending ? item.id : index}>
+        <span className="queue-tray-timing">{timing}</span>
+        <button
+          type="button"
+          className="queue-tray-text"
+          aria-expanded={expanded === id}
+          onClick={() => setExpanded(expanded === id ? undefined : id)}
+        >
+          {text}
+        </button>
+        {files > 0 && (
+          <span className="queue-tray-files" title={t("{count} attachments", { count: files })}>
+            <Paperclip aria-label={t("Attachment")} />
+            {files}
+          </span>
+        )}
+        <div className="queue-actions">
+          {(!pending || !multiple || open) && actions(item, index)}
+          {pending && multiple && index === 0 && (
+            <button
+              type="button"
+              className="queue-more"
+              aria-expanded={open}
+              aria-label={open ? t("Collapse") : undefined}
+              title={open ? t("Collapse") : undefined}
+              onClick={() => setOpen(!open)}
+            >
+              {!open && t("{count} more", { count: queued.length - 1 })}
+              {open ? <ChevronDown /> : <ChevronUp />}
+            </button>
+          )}
+        </div>
+      </li>
+    );
+  }
 
   return (
-    <section className="composer-queue queue-tray" aria-label={t("Pending messages")}>
-      <button
-        type="button"
-        className="queue-tray-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        <ChevronRight className={open ? "rotate-90" : undefined} aria-hidden="true" />
-        <span>{label}</span>
-      </button>
-      {open && (
-        <ul>
-          {queued.map((item) => {
-            const later = item.mode === "followUp";
-            const files = queuedAttachments(item);
-            return (
-              <li key={item.id}>
-                <span className="queue-tray-timing">
-                  {t(later ? "After this turn" : "Next step")}
-                </span>
-                {text(`${item.id}`, queuedRowText(item, t("Attachment")))}
-                {files > 0 && (
-                  <span
-                    className="queue-tray-files"
-                    title={t("{count} attachments", { count: files })}
-                  >
-                    <Paperclip aria-hidden="true" />
-                    {files}
-                    <span className="sr-only">{t("{count} attachments", { count: files })}</span>
-                  </span>
-                )}
-                {later && (
-                  <button
-                    type="button"
-                    className="icon"
-                    aria-label={t("Send now")}
-                    title={t("Send now")}
-                    disabled={locked}
-                    onClick={() => void sendNow(item)}
-                  >
-                    <ArrowUp />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="icon"
-                  aria-label={t("Edit queued message")}
-                  title={t("Edit queued message")}
-                  disabled={locked || editing}
-                  onClick={() => void edit(item)}
-                >
-                  <Pencil />
-                </button>
-                <button
-                  type="button"
-                  className="icon"
-                  aria-label={t("Remove queued message")}
-                  title={t("Remove queued message")}
-                  disabled={locked}
-                  onClick={() => void remove(item)}
-                >
-                  <X />
-                </button>
-              </li>
-            );
-          })}
-          {detached.map((row, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: detached rows are plain drafts without ids.
-            <li key={`detached:${index}`}>
-              <span className="queue-tray-timing">{t("Draft")}</span>
-              {text(
-                `detached:${index}`,
-                row.text || row.annotations?.[0]?.excerpt || t("Attachment"),
-              )}
-              <button
-                type="button"
-                className="icon"
-                aria-label={t("Edit draft")}
-                title={t("Edit draft")}
-                disabled={locked || editing}
-                onClick={() => {
-                  store.swap((current) => editQueuedDraft(current, index));
-                  textarea.current?.focus();
-                }}
-              >
-                <Pencil />
-              </button>
-              <button
-                type="button"
-                className="icon"
-                aria-label={t("Dismiss")}
-                title={t("Dismiss")}
-                disabled={locked}
-                onClick={() => {
-                  store.change((current) => ({
-                    ...current,
-                    detached: current.detached?.filter((_, i) => i !== index),
-                  }));
-                  showToast("Draft removed", undefined, {
-                    action: {
-                      label: "Undo",
-                      run: () =>
-                        store.change((current) => ({
-                          ...current,
-                          detached: [...(current.detached ?? []), row],
-                        })),
-                    },
-                  });
-                }}
-              >
-                <X />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+    <div className="composer-queue">
+      <div className="queue-tray">
+        {queued.length > 0 && (
+          <ul aria-label={t("Pending messages")}>{queueView(queued, open).map(row)}</ul>
+        )}
+        {detached.length > 0 && <ul aria-label={t("Draft")}>{detached.map(row)}</ul>}
+      </div>
+    </div>
   );
 }

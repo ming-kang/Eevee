@@ -9,7 +9,7 @@ import {
   SquareX,
   X,
 } from "lucide-react";
-import { type MouseEvent, memo, type ReactNode, useCallback, useMemo } from "react";
+import { type MouseEvent, memo, type ReactNode, useMemo } from "react";
 import { ActionMenu, type MenuAction, useContextMenu } from "./action-menu.tsx";
 import { type CenterTab, documentTabLabels, tabId } from "./document-tabs.ts";
 import { fileActions } from "./file-actions.tsx";
@@ -17,10 +17,23 @@ import { FileIcon } from "./file-icon.tsx";
 import { useI18n } from "./i18n.tsx";
 import { type CenterView, readerTitle } from "./place.ts";
 import { shortcutHint } from "./shortcuts.ts";
+import { workspacePath } from "./workspace-path.ts";
+
+function revealSelectedTab(node: HTMLDivElement | null) {
+  if (!node?.parentElement) return;
+  const observer = new ResizeObserver(() =>
+    node.scrollIntoView({ inline: "nearest", block: "nearest" }),
+  );
+  observer.observe(node.parentElement);
+  observer.observe(node);
+  return () => observer.disconnect();
+}
 
 function ClosableTab({
   title,
   hint = title,
+  name = title,
+  folder,
   icon,
   selected,
   dirty,
@@ -30,6 +43,8 @@ function ClosableTab({
 }: {
   title: string;
   hint?: string;
+  name?: string;
+  folder?: string;
   icon: ReactNode;
   selected: boolean;
   dirty?: boolean;
@@ -38,11 +53,12 @@ function ClosableTab({
   showMenu: (event: MouseEvent) => void;
 }) {
   const { t } = useI18n();
-  const reveal = useCallback((node: HTMLDivElement | null) => {
-    node?.scrollIntoView({ inline: "nearest", block: "nearest" });
-  }, []);
   return (
-    <div className="document-tab" data-active={selected} ref={selected ? reveal : undefined}>
+    <div
+      className="document-tab"
+      data-active={selected}
+      ref={selected ? revealSelectedTab : undefined}
+    >
       <button
         type="button"
         aria-pressed={selected}
@@ -59,7 +75,8 @@ function ClosableTab({
         }}
       >
         {icon}
-        <span className="truncate">{title}</span>
+        <span className="truncate">{name}</span>
+        {folder && <span className="document-tab-folder truncate">{folder}</span>}
         {dirty && (
           <span
             className="document-dirty"
@@ -124,7 +141,7 @@ export const CenterTabs = memo(function CenterTabs({
     if ("reader" in tab) return t(readerTitle(tab.reader));
     return "ticketId" in tab
       ? tickets.get(tab.ticketId)?.title || tab.ticketId
-      : (labels.get(tabId(tab)) ?? tab.file.name);
+      : (labels.get(tabId(tab))?.title ?? tab.file.name);
   };
   const icon = (tab: CenterTab) => {
     if ("reader" in tab)
@@ -168,7 +185,7 @@ export const CenterTabs = memo(function CenterTabs({
             onClick={openBoard}
           >
             <KanbanSquare aria-hidden="true" />
-            {t("Board")}
+            <span>{t("Board")}</span>
           </button>
         )}
         {browse && (
@@ -176,9 +193,10 @@ export const CenterTabs = memo(function CenterTabs({
             type="button"
             className="center-tab"
             aria-pressed={active === undefined}
+            title={t("Files")}
             onClick={browse}
           >
-            <Folder /> {t("Files")}
+            <Folder aria-hidden="true" /> <span>{t("Files")}</span>
           </button>
         )}
         <div className="document-tab-strip">
@@ -190,9 +208,11 @@ export const CenterTabs = memo(function CenterTabs({
               <ClosableTab
                 key={id}
                 title={name}
+                name={"file" in tab ? tab.file.name : name}
+                folder={labels.get(id)?.folder}
                 hint={
                   "file" in tab
-                    ? tab.file.label
+                    ? workspacePath(tab.workspaceId, tab.file.path)
                     : "ticketId" in tab
                       ? `${name} · ${tab.ticketId}`
                       : name

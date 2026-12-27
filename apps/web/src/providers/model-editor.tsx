@@ -434,16 +434,18 @@ export function ModelEditor({
       {confirming && model && (
         <ConfirmDialog
           title={t(model.isCustom ? "Delete “{name}”?" : "Revert “{name}”?", { name: model.name })}
-          message={model.isCustom ? t("Roles using it need another model.") : undefined}
+          message={
+            model.isCustom
+              ? t("Roles using it need another model.")
+              : t("The model’s custom settings will be lost.")
+          }
           confirm={removeLabel}
           onClose={() => setConfirming(false)}
-          onConfirm={() => {
+          onConfirm={async () => {
+            const response = await api.deleteProviderModel(provider.id, model.id);
             setConfirming(false);
-            void form.run(async () => {
-              const response = await api.deleteProviderModel(provider.id, model.id);
-              invalidateModelCatalog();
-              changed(response);
-            });
+            invalidateModelCatalog();
+            changed(response);
           }}
         />
       )}

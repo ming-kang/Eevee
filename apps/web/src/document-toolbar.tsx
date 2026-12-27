@@ -4,6 +4,7 @@ import {
   Check,
   Download,
   Ellipsis,
+  Folder,
   FolderOpen,
   type LucideIcon,
   Route,
@@ -62,9 +63,10 @@ export function DocumentToolbar({
         </button>
       )}
       <div className="document-title" title={fullPath}>
-        <h2 className="truncate" dir="auto">
+        <h2 className="sr-only" dir="auto">
           {name}
         </h2>
+        <Folder aria-hidden="true" />
         <span className="document-location truncate">
           <bdi dir="ltr">{location}</bdi>
         </span>

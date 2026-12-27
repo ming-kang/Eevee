@@ -1,14 +1,12 @@
-import {
-  DEFAULT_ROUTER_CONTEXT_TOKENS,
-  DEFAULT_WORKER_CONTEXT_TOKENS,
-  type EngineSettings,
-  type ModelChoice,
-  type ModelInfo,
-  type ModelProfilesDocument,
-  type ProjectId,
-  type ProjectSummary,
-  type SkillsListResponse,
-  type SkillTriggerMode,
+import type {
+  EngineSettings,
+  ModelChoice,
+  ModelInfo,
+  ModelProfilesDocument,
+  ProjectId,
+  ProjectSummary,
+  SkillsListResponse,
+  SkillTriggerMode,
 } from "@eevee/protocol";
 import {
   BarChart3,
@@ -44,6 +42,7 @@ import { refreshReadiness } from "./readiness.tsx";
 import { problemsElsewhere, type ReadinessProblem } from "./readiness-core.ts";
 import { SettingsForm } from "./settings-form.tsx";
 import { GeneralTab } from "./settings-general.tsx";
+import { contextLimitSetting } from "./settings-general-core.ts";
 import { UsageTab } from "./settings-usage.tsx";
 import { Dialog, Empty, ErrorLine, Loading } from "./ui.tsx";
 import { leaveForms, useFormsDirty, useUnsavedForm } from "./unsaved-forms.tsx";
@@ -77,10 +76,10 @@ function RouterModel({
 
   return (
     <>
-      <div className="settings-inline-row">
-        <h4>{t("Model")}</h4>
+      <div className="settings-model-row">
+        <span>{t("Model")}</span>
         <ModelCascader
-          label={t("Model")}
+          label={t("Router model")}
           allowDefault
           emptyLabel="Not selected"
           value={choice}
@@ -96,15 +95,14 @@ function RouterModel({
 }
 
 function ContextLimit({
-  field,
+  owner,
   settings,
-  fallback,
 }: {
-  field: "routerContextTokens" | "workerContextTokens";
+  owner: "Router" | "Worker";
   settings: EngineSettings;
-  fallback: number;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const { label, field, fallback } = contextLimitSetting(owner, t);
   const id = useId();
   const action = useAction();
   const [saved, setSaved] = useState(settings[field]?.toString() ?? "");
@@ -128,16 +126,16 @@ function ContextLimit({
   }
 
   return (
-    <div className="settings-inline-row">
-      <h4 id={id}>{t("Context Size")}</h4>
+    <div className="settings-model-row">
+      <label htmlFor={id}>{label}</label>
       <input
+        id={id}
         name={field}
         className="settings-token-input"
         inputMode="numeric"
-        aria-labelledby={id}
         aria-invalid={!valid || undefined}
         aria-describedby={valid ? undefined : `${id}-error`}
-        placeholder={fallback.toLocaleString()}
+        placeholder={fallback.toLocaleString(locale)}
         value={text}
         onChange={(event) => setText(event.target.value)}
         onBlur={commit}
@@ -194,9 +192,9 @@ function WorkerSection({
   const showCustomForm = custom.length > 0 || persistedCustom.length > 0;
 
   return (
-    <section aria-label={t("Worker")}>
+    <section className="settings-group" aria-label={t("Worker")}>
       <header className="settings-section-head">
-        <h3>{t("Worker")}</h3>
+        <h4>{t("Worker")}</h4>
         <button
           type="button"
           className="button"
@@ -208,15 +206,13 @@ function WorkerSection({
           <Plus /> {t("Add profile")}
         </button>
       </header>
-      <ContextLimit
-        field="workerContextTokens"
-        settings={settings}
-        fallback={DEFAULT_WORKER_CONTEXT_TOKENS}
-      />
+      <ContextLimit owner="Worker" settings={settings} />
       {builtins.map(({ id, description, model }) => (
-        <div key={id} className="settings-profile">
-          <h4>{id}</h4>
-          <p>{t(description)}</p>
+        <div key={id} className="settings-model-row">
+          <div className="settings-row-label">
+            <strong>{id}</strong>
+            <p>{t(description)}</p>
+          </div>
           <ModelCascader
             label={id}
             allowDefault
@@ -254,38 +250,41 @@ function WorkerSection({
                 current.map((item) => (item.key === profile.key ? { ...item, ...fields } : item)),
               );
             return (
-              <div key={profile.key} className="settings-profile">
-                <input
-                  name={`customProfileId-${profile.key}`}
-                  {...form.field(`${index}-id`)}
-                  aria-describedby={form.issues[`${index}-id`] ? errorId : undefined}
-                  aria-label={t("Profile name")}
-                  placeholder={t("Profile name")}
-                  value={profile.id}
-                  onChange={(event) => update({ id: event.target.value })}
-                />
-                <input
-                  name={`customProfileDescription-${profile.key}`}
-                  {...form.field(`${index}-description`)}
-                  aria-describedby={form.issues[`${index}-description`] ? errorId : undefined}
-                  aria-label={t("Description")}
-                  placeholder={t("Description in English")}
-                  value={profile.description}
-                  onChange={(event) => update({ description: event.target.value })}
-                />
-                <button
-                  className="icon"
-                  type="button"
-                  aria-label={t("Remove profile")}
-                  title={t("Remove profile")}
-                  onClick={() => {
-                    setCustom(custom.filter((item) => item.key !== profile.key));
-                    form.reset();
-                  }}
-                >
-                  <Trash2 />
-                </button>
+              <div key={profile.key} className="settings-model-row">
+                <div className="settings-profile-fields">
+                  <input
+                    name={`customProfileId-${profile.key}`}
+                    {...form.field(`${index}-id`)}
+                    aria-describedby={form.issues[`${index}-id`] ? errorId : undefined}
+                    aria-label={t("Profile name")}
+                    placeholder={t("Profile name")}
+                    value={profile.id}
+                    onChange={(event) => update({ id: event.target.value })}
+                  />
+                  <input
+                    name={`customProfileDescription-${profile.key}`}
+                    {...form.field(`${index}-description`)}
+                    aria-describedby={form.issues[`${index}-description`] ? errorId : undefined}
+                    aria-label={t("Description")}
+                    placeholder={t("Description in English")}
+                    value={profile.description}
+                    onChange={(event) => update({ description: event.target.value })}
+                  />
+                  <button
+                    className="icon"
+                    type="button"
+                    aria-label={t("Remove profile")}
+                    title={t("Remove profile")}
+                    onClick={() => {
+                      setCustom(custom.filter((item) => item.key !== profile.key));
+                      form.reset();
+                    }}
+                  >
+                    <Trash2 />
+                  </button>
+                </div>
                 <ModelCascader
+                  label={profile.id.trim() || t("Worker Profile")}
                   value={profile.model}
                   models={models}
                   manage={manage}
@@ -316,14 +315,10 @@ function ModelsTab({ manage }: { manage: () => void }) {
   const { models } = catalog;
   return (
     <div className="settings-model-sections">
-      <section aria-label={t("Router")}>
-        <h3>{t("Router")}</h3>
+      <section className="settings-group" aria-label={t("Router")}>
+        <h4>{t("Router")}</h4>
         <RouterModel settings={settings} models={models} manage={manage} />
-        <ContextLimit
-          field="routerContextTokens"
-          settings={settings}
-          fallback={DEFAULT_ROUTER_CONTEXT_TOKENS}
-        />
+        <ContextLimit owner="Router" settings={settings} />
       </section>
       <WorkerSection settings={settings} document={profiles} models={models} manage={manage} />
     </div>

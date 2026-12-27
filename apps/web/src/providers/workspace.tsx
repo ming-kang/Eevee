@@ -269,15 +269,15 @@ function ProviderPane({
           message={
             provider.kind === "custom"
               ? t("Its saved credentials are deleted too, and roles using it need another model.")
-              : undefined
+              : t("This removes the provider’s custom models and restores the default settings.")
           }
           confirm={deleteLabel}
           onClose={() => setConfirm(false)}
-          onConfirm={() => {
+          onConfirm={async () => {
+            const response = await api.deleteProvider(id);
             setConfirm(false);
+            refreshReadiness();
             void action.run(async () => {
-              const response = await api.deleteProvider(id);
-              refreshReadiness();
               if (provider.kind === "custom") {
                 invalidateModelCatalog();
                 await deleted();

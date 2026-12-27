@@ -17,7 +17,7 @@ import {
   startMention,
 } from "./composer-mentions.ts";
 import { filesInPaste, sortAttachments } from "./composer-paste.ts";
-import { queuedRowText } from "./composer-queue.ts";
+import { queuedAttachments, queuedRowText, queueView } from "./composer-queue.ts";
 import { compactInvocation, filterSlashCommands, slashQuery } from "./composer-slash.ts";
 import { createCompositionGuard } from "./composition-guard.ts";
 import {
@@ -28,6 +28,7 @@ import {
   isLongPaste,
   leaveDraft,
   readDraft,
+  restoreInputs,
   reviseDraft,
   routerDraftKey,
   withRequestId,
@@ -351,6 +352,22 @@ test("enter action follows preference and touch forcing; shortcut preference per
   assert.equal(readSendShortcut(s), "enter");
 });
 
+test("only plain Enter accepts an open suggestion; chords keep their sending behavior", () => {
+  const keys = {
+    suggestion: true,
+    pref: "enter" as const,
+    shift: false,
+    mod: false,
+    coarsePointer: false,
+    canFollowUp: true,
+  };
+  assert.equal(resolveEnterAction(keys), "pick");
+  assert.equal(resolveEnterAction({ ...keys, pref: "mod_enter" }), "pick");
+  assert.equal(resolveEnterAction({ ...keys, shift: true }), "newline");
+  assert.equal(resolveEnterAction({ ...keys, mod: true, pref: "mod_enter" }), "send");
+  assert.equal(resolveEnterAction({ ...keys, alt: true }), "followUp");
+});
+
 test("slash commands only open for a command token and rank exact, name, then description", () => {
   const commands = [
     { token: "/compact", description: "Summarize current review" },
@@ -417,6 +434,29 @@ test("Alt+Enter queues only during a live turn, respecting line breaks and touch
     resolveEnterAction({ ...keys, coarsePointer: true, alt: false, canFollowUp: true }),
     "newline",
   );
+});
+
+test("the queue previews the next delivery and keeps its timing and attachment count when opened", () => {
+  const later = { id: 1, mode: "followUp", text: "Later" } as const;
+  const first = { id: 2, mode: "steer", text: "First", images: 2 } as const;
+  const next = { id: 3, mode: "steer", text: "Next" } as const;
+  const queue = [later, first, next];
+  assert.deepEqual(queueView([], false), []);
+  assert.deepEqual(queueView([later], false), [later]);
+  assert.deepEqual(queueView(queue, false), [first]);
+  assert.deepEqual(queueView(queue, true), [first, next, later]);
+  assert.equal(queuedAttachments(first), 2);
+  assert.equal(queue[0], later);
+});
+
+test("restored drafts stay separate while editing and sending a queued message", () => {
+  const typing = { text: "我在写的", attachments: [paste] };
+  const restored = { text: "未发送", attachments: [photo] };
+  const recovered = restoreInputs(typing, [restored]);
+  assert.deepEqual(recovered, { ...typing, detached: [restored] });
+  const editing = editQueuedDraft(recovered, { text: "下一步", attachments: [] }, "steer");
+  assert.deepEqual(draftMessage(editing), { text: "下一步", attachments: [] });
+  assert.deepEqual(leaveDraft(editing), recovered);
 });
 
 test("queued rows show a file's name, not its embedded contents", () => {

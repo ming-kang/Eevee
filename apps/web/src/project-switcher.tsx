@@ -4,7 +4,7 @@ import { type KeyboardEvent, useLayoutEffect, useMemo, useState } from "react";
 import { projectAddress } from "./address.ts";
 import { hasSavedDraft, routerDraftKey } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
-import { usePickerPopover } from "./picker-popover.ts";
+import { pointedPickerRow, usePickerPopover } from "./picker-popover.ts";
 import { PlaceLink } from "./place-link.tsx";
 import {
   byAttention,
@@ -59,14 +59,17 @@ export function ProjectSwitcher({
   }, [open, popover]);
   const notes = others?.labels.map((label) => t(label)) ?? [];
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const rows = Array.from(popover.current?.querySelectorAll<HTMLElement>("a, button") ?? []);
-    if (event.target instanceof HTMLInputElement && !["ArrowDown", "Enter"].includes(event.key))
-      return;
-    if (event.target instanceof HTMLInputElement && event.key === "Enter") {
-      if (!event.nativeEvent.isComposing && listed.length) rows[0]?.click();
+    if (event.nativeEvent.isComposing || !(event.target instanceof HTMLElement)) return;
+    const rows = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("a, button"));
+    const isSearch = event.target instanceof HTMLInputElement;
+    const target = isSearch ? pointedPickerRow(event.currentTarget) : event.target;
+    if (isSearch && event.key === "Enter") {
+      event.preventDefault();
+      (target ?? (listed.length ? rows[0] : undefined))?.click();
       return;
     }
-    const next = nextSelectIndex(event.key, rows.indexOf(event.target as HTMLElement), rows.length);
+    if (isSearch && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const next = nextSelectIndex(event.key, target ? rows.indexOf(target) : -1, rows.length);
     if (next === undefined) return;
     event.preventDefault();
     rows[next]?.focus();

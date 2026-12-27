@@ -10,7 +10,6 @@ import {
   ChevronsDownUp,
   FileDiff,
   FileText,
-  FolderOpen,
   LocateFixed,
   RefreshCw,
   Search,
@@ -30,7 +29,6 @@ import {
 import { ActionMenu, useContextMenu } from "./action-menu.tsx";
 import { api, invalidateWorkspaceFiles, useQuery } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
-import { problemText } from "./error-messages.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { fileActions } from "./file-actions.tsx";
 import { FileIcon } from "./file-icon.tsx";
@@ -271,6 +269,7 @@ export const FileExplorer = memo(function FileExplorer({
     ]);
   };
 
+  const refreshLabel = t(treeQuery.error ? "Retry" : "Refresh files");
   const handleRefresh = useCallback(() => {
     forceRefreshRef.current = true;
     invalidateWorkspaceFiles(project.id);
@@ -395,7 +394,7 @@ export const FileExplorer = memo(function FileExplorer({
           ]}
         />
       </div>
-      {treePaths.length > 0 && <ErrorLine message={treeQuery.error} />}
+      <ErrorLine message={treeQuery.error} />
       {searching && <ErrorLine message={searchResult.error} />}
       <div className="file-tree-viewport">
         {rankedFiles ? (
@@ -413,6 +412,13 @@ export const FileExplorer = memo(function FileExplorer({
                 id={`${listId}-${index}`}
                 aria-selected={index === selectedRow}
                 title={file.label}
+                onPointerMove={({ pointerType, currentTarget }) => {
+                  if (pointerType === "touch" || selectedRow === index) return;
+                  if (currentTarget.parentElement?.contains(document.activeElement))
+                    currentTarget.focus({ preventScroll: true });
+                  else setRow(index);
+                }}
+                onFocus={() => setRow(index)}
                 onClick={() => open(file)}
                 onContextMenu={(event) => {
                   const path = treeData.toTreePath(file.workspace, file.path);
@@ -421,20 +427,29 @@ export const FileExplorer = memo(function FileExplorer({
               >
                 <FileIcon path={file.name} />
                 <span className="truncate">{file.name}</span>
-                <span className="truncate">{file.dir}</span>
+                {file.dir && (
+                  <span className="truncate" dir="rtl">
+                    <bdi dir="ltr">{file.dir}</bdi>
+                  </span>
+                )}
               </button>
             ))}
           </div>
         ) : (!treeQuery.data && !treeQuery.error) || (pendingSearch && noSearchMatches) ? (
           <Loading />
         ) : !treePaths.length && !needle && !filterChanged ? (
-          <div className="inspector-empty scroll">
-            <FolderOpen aria-hidden="true" />
-            <h2>{treeQuery.error ? problemText(treeQuery.error, t) : t("No files to show")}</h2>
-            <button type="button" className="button" onClick={handleRefresh}>
-              {t(treeQuery.error ? "Retry" : "Refresh files")}
+          <Empty>
+            {!treeQuery.error && t("No files to show")}
+            <button
+              type="button"
+              className={treeQuery.error ? "button" : "icon"}
+              aria-label={refreshLabel}
+              title={refreshLabel}
+              onClick={handleRefresh}
+            >
+              {treeQuery.error ? refreshLabel : <RefreshCw />}
             </button>
-          </div>
+          </Empty>
         ) : treePaths.length === 0 ? (
           <Empty>{t("No matching files.")}</Empty>
         ) : (

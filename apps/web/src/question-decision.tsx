@@ -107,6 +107,7 @@ export function QuestionDecision({
   const ownChosen = draft.ownChosen[questionIndex] ?? false;
   const own = draft.own[questionIndex] ?? "";
   const body = useRef<HTMLFormElement>(null);
+  const resume = useRef<HTMLButtonElement>(null);
 
   function focusAnswer() {
     const controls = body.current?.querySelectorAll<HTMLElement>(
@@ -161,7 +162,10 @@ export function QuestionDecision({
       type="button"
       className="question-later"
       disabled={unavailable}
-      onClick={() => setDraft((current) => ({ ...current, collapsed: true }))}
+      onClick={(event) => {
+        flushSync(() => setDraft((current) => ({ ...current, collapsed: true })));
+        if (event.detail === 0) resume.current?.focus();
+      }}
     >
       {t("Handle later")}
     </button>
@@ -197,8 +201,12 @@ export function QuestionDecision({
           <button
             type="button"
             className="question-resume"
+            ref={resume}
             disabled={unavailable}
-            onClick={() => setDraft((current) => ({ ...current, collapsed: false }))}
+            onClick={(event) => {
+              flushSync(() => setDraft((current) => ({ ...current, collapsed: false })));
+              if (event.detail === 0) focusAnswer();
+            }}
           >
             {t("Resume")}
           </button>

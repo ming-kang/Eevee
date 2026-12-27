@@ -1,71 +1,70 @@
 @layer components {
-  .question-root { @apply relative min-w-0 rounded-2xl border border-line bg-surface p-4 font-sans text-sm text-ink; }
+  .question-root { @apply min-w-0 font-sans text-ink; font-size: var(--ev-ui-size); }
+  .question-root:not([data-collapsed]) { @apply rounded-xl border border-line bg-surface p-3.5; }
+  .question-ticket { @apply mb-1 -ml-1.5 flex min-h-7 max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink; font-size: var(--ev-reading-meta); }
   .question-ticket > svg { @apply size-3.5 shrink-0; }
-  .question-ticket { @apply mb-1.5 -ml-1.5 flex max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
-  .question-progress { @apply mr-1 text-xs text-subtle tabular-nums; }
+  .question-progress { @apply mr-1 whitespace-nowrap text-subtle tabular-nums; font-size: var(--ev-reading-meta); }
   .question-resume, .question-later {
-    @apply inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink;
+    @apply inline-flex min-h-8 shrink-0 items-center rounded-md px-1.5 font-medium text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink;
   }
-  .question-root > .error { @apply mt-2 mb-0 text-xs; }
-  .question-body { @apply min-w-0; }
-  .question-prompt { @apply min-w-0; }
-  :is(.question-prompt .markdown, .question-choice-text, .question-free-text) {
+  .question-root > .error { @apply mt-2 mb-0; }
+  .question-body, .question-prompt, .question-option { @apply min-w-0; }
+  :is(.question-choice-text, .question-own > input[type="text"], .question-note, .question-free-text) {
     font-family: var(--ev-font-prose);
-    font-size: var(--ev-reading-size-sm);
-    line-height: calc(var(--ev-reading-size-sm) + 0.625rem);
+    font-size: var(--ev-reading-size);
+    line-height: var(--ev-reading-line);
   }
-  .question-prompt .markdown :is(p, ul, ol, blockquote) { @apply my-2; }
+  :is(.question-prompt, .question-preview) .markdown :is(p, ul, ol, blockquote) { @apply my-2; }
   .question-prompt .markdown > :first-child { @apply mt-0; }
   .question-prompt .markdown > :last-child { @apply mb-0; }
   .question-options { @apply mt-2 grid min-w-0 gap-0.5 border-0 p-0; }
-  .question-option { @apply min-w-0; }
   .question-choice {
     @apply flex min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors can-hover-or-open:bg-fill;
   }
   .question-choice:has(input:checked) { background: var(--ev-accent-soft); }
-  .question-choice > input { @apply mt-1; }
+  .question-choice > input { margin-top: calc((var(--ev-reading-line) - 1rem) / 2); }
   .question-choice-text { @apply min-w-0 flex-1 font-normal; }
   .question-option-label { @apply wrap-anywhere whitespace-pre-wrap; }
   .question-recommended {
-    @apply ml-2 inline-flex rounded px-1.5 py-px align-[1px] font-sans text-[0.6875rem] leading-4 font-medium whitespace-nowrap text-accent;
+    @apply ml-2 inline-flex rounded px-1.5 py-px align-[1px] font-sans leading-5 font-medium whitespace-nowrap text-accent;
+    font-size: var(--ev-reading-meta);
     background: var(--ev-accent-soft);
   }
   :is(.question-description, .question-preview > .markdown) {
-    font-size: var(--ev-reading-size-xs);
-    line-height: calc(var(--ev-reading-size-xs) + 0.5rem);
+    font-size: var(--ev-reading-detail);
+    line-height: 1.5;
   }
-  .question-description { @apply mt-0.5 block font-normal text-muted; }
-  .question-preview { @apply mt-0.5 ml-[2.125rem] px-2 pb-1 text-xs; }
-  .question-preview > summary { @apply w-fit rounded py-0.5 text-xs text-subtle can-hover-or-open:text-ink; }
+  .question-description { @apply block font-normal text-pretty text-muted; }
+  .question-preview { @apply ml-[2.125rem] px-2 pb-1; }
+  .question-preview > summary { @apply w-fit rounded py-0.5 text-muted can-hover-or-open:text-ink; }
   .question-preview > .markdown { @apply mt-1 text-muted; }
-  .question-preview .markdown :is(p, ul, ol, blockquote) { @apply my-2; }
-  .question-preview .markdown pre { @apply rounded-lg px-3 py-2; font-size: var(--ev-reading-size-xs); }
+  .question-preview .markdown pre { @apply rounded-lg px-3 py-2; }
   .question-own { @apply items-center; }
   .question-own > input { @apply mt-0; }
-  .question-own > input[type="text"] { @apply h-7 min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 shadow-none outline-none; font-size: var(--ev-reading-size-sm); }
-  .question-note { @apply mt-2 h-auto min-h-9; font-size: var(--ev-reading-size-sm); }
+  .question-own > input[type="text"] { @apply h-auto min-h-7 min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 shadow-none; }
+  .question-own:has(input[type="text"]:focus-visible) { outline: 2px solid var(--ev-focus); }
+  .question-note { @apply mt-2 h-auto min-h-9 py-1; }
   .question-free-text { @apply mt-2 min-h-20 resize-y; }
   .question-footer { @apply mt-3 flex flex-wrap items-center justify-between gap-2; }
-  .question-nav { @apply ml-auto flex min-w-0 items-center justify-end gap-2; }
-  .question-nav > :is(.button, .primary) { @apply min-h-8 text-xs; }
+  .question-later { @apply -ml-1.5; }
+  .question-nav { @apply ml-auto flex min-w-0 items-center justify-end gap-1.5; }
+  .question-nav > :is(.button, .primary) { @apply min-w-0 shrink px-2 whitespace-normal; }
   .question-nav svg { @apply size-3.5; }
-  .question-collapsed { @apply flex min-w-0 items-center gap-3; }
-  .question-folded-subject { @apply m-0 min-w-0 flex-1 truncate text-xs text-subtle; }
+  .question-root[data-collapsed] { @apply flex flex-wrap items-center gap-x-1.5; }
+  .question-root[data-collapsed] .question-ticket { @apply m-0 size-8 shrink-0 justify-center; }
+  .question-root[data-collapsed] .question-ticket > span { @apply sr-only; }
+  .question-root[data-collapsed] > .error { @apply order-last w-full; }
+  .question-collapsed { @apply flex min-w-0 flex-1 items-center gap-2; }
+  .question-folded-subject { @apply m-0 min-w-0 flex-1 truncate text-muted; font-family: var(--ev-font-prose); font-size: var(--ev-reading-detail); line-height: 1.5; }
   .question-resume { @apply text-accent; }
   @media (pointer: coarse) {
     .question-choice { @apply min-h-11 py-2.5; }
-    .question-resume, .question-later { @apply min-h-10; }
-    .question-nav > :is(.button, .primary) { @apply min-h-10; }
+    .question-resume, .question-later, .question-ticket, .question-preview > summary { @apply min-h-10; }
+    .question-root[data-collapsed] .question-ticket { @apply size-10; }
   }
-  @media (max-width: 520px) {
-    .question-root { @apply p-3; }
-    .question-nav { @apply w-full; }
-    .question-nav > :is(.button, .primary) { @apply min-w-0 flex-1; }
-  }
-}
 
-@layer components {
-  .question-reminders { @apply mx-auto w-full max-w-(--ev-chat-max) shrink-0 overflow-auto px-(--ev-gutter) text-xs text-muted; max-height: min(18dvh, 7rem); }
+  .question-reminders { @apply mx-auto w-full max-w-(--ev-chat-max) shrink-0 overflow-auto px-(--ev-gutter) text-muted; max-height: min(18dvh, 7rem); font-size: var(--ev-reading-detail); }
+  .question-reminders .truncate { font-family: var(--ev-font-prose); }
   .question-reminders button { @apply flex min-h-8 w-full items-center gap-2 rounded-lg px-2 can-hover-or-open:bg-fill; }
-  .question-reminders button svg {@apply ml-auto size-3.5 shrink-0;}
+  .question-reminders button svg { @apply ml-auto size-3.5 shrink-0; }
 }

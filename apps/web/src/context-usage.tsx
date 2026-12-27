@@ -5,6 +5,7 @@ import {
   type Message,
   type ModelInfo,
 } from "@eevee/protocol";
+import { LoaderCircle } from "lucide-react";
 import { memo, useId, useMemo } from "react";
 import { contextMeterState } from "./context-meter.ts";
 import { useI18n } from "./i18n.tsx";
@@ -33,7 +34,7 @@ export const ContextUsageMeter = memo(function ContextUsageMeter({
   }, [entries]);
   if (!provider || !modelId || !contextWindow)
     return compacting ? (
-      <span className="context-meter" data-warm="true">
+      <span className="context-meter" role="status">
         {t("Compacting")}
       </span>
     ) : null;
@@ -42,7 +43,6 @@ export const ContextUsageMeter = memo(function ContextUsageMeter({
     contextWindow,
     provider,
     modelId,
-    compacting,
     compactionPolicy,
   });
   return <ContextMeterButton {...state} used={used} compacting={compacting} />;
@@ -60,11 +60,8 @@ function ContextMeterButton({
 }) {
   const { t } = useI18n();
   const id = useId();
-  const label = compacting
-    ? t("Compacting")
-    : used === undefined
-      ? t("Context usage")
-      : t("Context used {percent}%", { percent });
+  const usage = used === undefined ? t("Context usage") : t("Context used {percent}%", { percent });
+  const label = compacting ? `${t("Compacting")} · ${usage}` : usage;
   const { open, setOpen, close, position, trigger, popover } = usePickerPopover<HTMLElement>(
     "up",
     160,
@@ -86,23 +83,26 @@ function ContextMeterButton({
         aria-controls={open ? id : undefined}
         onClick={() => (open ? close() : setOpen(true))}
       >
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 14 14" fill="none">
-          <circle className="context-meter-track" cx="7" cy="7" r="5.5" strokeWidth="2" />
-          {percent > 0 && (
-            <circle
-              cx="7"
-              cy="7"
-              r="5.5"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              transform="rotate(-90 7 7)"
-              pathLength="100"
-              strokeDasharray={`${percent} 100`}
-            />
-          )}
-        </svg>
-        {compacting && <span>{label}</span>}
+        {compacting ? (
+          <LoaderCircle aria-hidden="true" className="animate-spin" />
+        ) : (
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 14 14" fill="none">
+            <circle className="context-meter-track" cx="7" cy="7" r="5.5" strokeWidth="2" />
+            {percent > 0 && (
+              <circle
+                cx="7"
+                cy="7"
+                r="5.5"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                transform="rotate(-90 7 7)"
+                pathLength="100"
+                strokeDasharray={`${percent} 100`}
+              />
+            )}
+          </svg>
+        )}
       </button>
       {open && (
         <section
@@ -115,6 +115,7 @@ function ContextMeterButton({
           style={position}
           aria-label={t("Context usage")}
         >
+          {compacting && <span>{t("Compacting")}</span>}
           <span>
             {used === undefined ? "—" : formatTokens(used)}{" "}
             <span className="text-subtle">/ {formatTokens(limit)}</span>

@@ -46,44 +46,41 @@ export function Appearance() {
   } = useTheme();
   return (
     <div className="appearance">
-      <section className="appearance-theme">
-        <h3 id="appearance-theme">{t("Theme")}</h3>
-        <fieldset className="appearance-presets" aria-labelledby="appearance-theme">
-          {THEME_PRESETS.map((id) => (
-            <button
-              key={id}
-              type="button"
-              className="appearance-preset"
-              aria-pressed={preset === id}
-              onClick={() => setPreset(id)}
+      <fieldset className="appearance-presets" aria-label={t("Theme")}>
+        {THEME_PRESETS.map((id) => (
+          <button
+            key={id}
+            type="button"
+            className="appearance-preset"
+            aria-pressed={preset === id}
+            onClick={() => setPreset(id)}
+          >
+            <span
+              className="theme-preview"
+              data-theme-preset={id}
+              data-theme={scheme}
+              aria-hidden="true"
             >
-              <span
-                className="theme-preview"
-                data-theme-preset={id}
-                data-theme={scheme}
-                aria-hidden="true"
-              >
-                <span className="theme-preview-sidebar">
+              <span className="theme-preview-sidebar">
+                <span />
+                <span />
+                <span />
+              </span>
+              <span className="theme-preview-main">
+                <span className="theme-preview-bubble" />
+                <span className="theme-preview-line" />
+                <span className="theme-preview-line" />
+                <span className="theme-preview-composer">
                   <span />
-                  <span />
-                  <span />
-                </span>
-                <span className="theme-preview-main">
-                  <span className="theme-preview-bubble" />
-                  <span className="theme-preview-line" />
-                  <span className="theme-preview-line" />
-                  <span className="theme-preview-composer">
-                    <span />
-                  </span>
                 </span>
               </span>
-              {t(THEME_PRESET_LABELS[id])}
-            </button>
-          ))}
-        </fieldset>
-      </section>
+            </span>
+            {t(THEME_PRESET_LABELS[id])}
+          </button>
+        ))}
+      </fieldset>
       <div className="settings-inline-row">
-        <h3 id="appearance-mode">{t("Color scheme")}</h3>
+        <span id="appearance-mode">{t("Color scheme")}</span>
         <fieldset className="segments appearance-modes" aria-labelledby="appearance-mode">
           {modes.map(([value, label, Icon]) => (
             <button
@@ -99,45 +96,7 @@ export function Appearance() {
         </fieldset>
       </div>
       <div className="settings-inline-row">
-        <h3 id="appearance-font">{t("Reading font")}</h3>
-        <fieldset className="segments appearance-modes" aria-labelledby="appearance-font">
-          {readingFonts.map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              className="tab"
-              aria-pressed={proseFont === value}
-              onClick={() => setProseFont(value)}
-            >
-              {t(label)}
-            </button>
-          ))}
-        </fieldset>
-      </div>
-      <div className="settings-inline-row">
-        <h3 id="appearance-font-size">{t("Reading size")}</h3>
-        <div className="settings-row-actions">
-          {fontSize !== DEFAULT_FONT_SIZE && (
-            <button
-              type="button"
-              className="icon"
-              aria-label={t("Reset reading size")}
-              title={t("Reset reading size")}
-              onClick={() => setFontSize(DEFAULT_FONT_SIZE)}
-            >
-              <RotateCcw />
-            </button>
-          )}
-          <FontSizeStepper value={fontSize} change={setFontSize} />
-        </div>
-        <div className="appearance-sample" aria-hidden="true">
-          <Markdown
-            source={t("**Tests pass.** Retries now back off to 60 seconds, set in `retry.ts`.")}
-          />
-        </div>
-      </div>
-      <div className="settings-inline-row">
-        <h3 id="appearance-language">{t("Language")}</h3>
+        <span id="appearance-language">{t("Language")}</span>
         <fieldset className="segments appearance-pair" aria-labelledby="appearance-language">
           <button
             type="button"
@@ -158,6 +117,48 @@ export function Appearance() {
             English
           </button>
         </fieldset>
+      </div>
+      <div className="settings-inline-row">
+        <span id="appearance-font">{t("Reading font")}</span>
+        <fieldset className="segments appearance-modes" aria-labelledby="appearance-font">
+          {readingFonts.map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className="tab"
+              aria-pressed={proseFont === value}
+              onClick={() => setProseFont(value)}
+            >
+              {t(label)}
+            </button>
+          ))}
+        </fieldset>
+      </div>
+      <div className="settings-inline-row">
+        <label id="appearance-font-size" htmlFor="reading-size">
+          {t("Reading size")}
+        </label>
+        <div className="settings-row-actions">
+          {fontSize !== DEFAULT_FONT_SIZE && (
+            <button
+              type="button"
+              className="icon"
+              aria-label={t("Reset reading size")}
+              title={t("Reset reading size")}
+              onClick={() => setFontSize(DEFAULT_FONT_SIZE)}
+            >
+              <RotateCcw />
+            </button>
+          )}
+          <FontSizeStepper value={fontSize} change={setFontSize} />
+        </div>
+        <div className="appearance-sample" aria-hidden="true">
+          <Markdown
+            source={t(
+              "**Tests passed.** The Router set the retry delay to 60 seconds in `src/重试.ts:42`.",
+            )}
+          />
+        </div>
       </div>
     </div>
   );
@@ -192,7 +193,7 @@ function FontSizeStepper({ value, change }: { value: number; change: (size: numb
         inputMode="numeric"
         min={FONT_SIZE_MIN}
         max={FONT_SIZE_MAX}
-        aria-label={t("Reading size")}
+        id="reading-size"
         value={draft ?? value}
         onChange={(event) => {
           setDraft(event.target.value);

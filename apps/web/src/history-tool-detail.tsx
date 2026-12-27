@@ -149,7 +149,7 @@ export function HistoryToolDetail({
   }
 
   const { step, hasResult: result } = data;
-  const status = stepStatus(step, locale);
+  const status = stepStatus(step, locale, step.output);
   const argumentsText = formatToolArguments(step.args);
   const callError = !result ? data.call.error : undefined;
   const fullOutputPath = toolFullOutputPath(step.details);

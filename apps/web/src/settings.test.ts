@@ -76,6 +76,8 @@ test("reading preferences persist, apply immediately, and match the index.html b
   for (const [proseFont, fontSize] of [
     ["sans", 14],
     ["wenkai", 15],
+    ["mono", 18],
+    ["sans", 20],
   ] as const) {
     const size = Math.min(20, Math.max(12, fontSize));
     setProseFont(proseFont);
@@ -86,13 +88,13 @@ test("reading preferences persist, apply immediately, and match the index.html b
     assert.equal(dataset.proseFont, proseFont);
     assert.equal(dataset.fontSize, String(size));
     assert.equal(styles["--ev-reading-size"], `${size / 16}rem`);
-    assert.equal(styles["--ev-code-size"], `${(size - 1.5) / 16}rem`);
+    assert.equal(styles["--ev-code-size"], undefined);
     runInNewContext(boot, bootContext);
     assert.equal(bootDataset.theme, "light");
     assert.equal(bootDataset.proseFont, proseFont);
     assert.equal(bootDataset.fontSize, String(size));
     assert.equal(bootStyles["--ev-reading-size"], styles["--ev-reading-size"]);
-    assert.equal(bootStyles["--ev-code-size"], styles["--ev-code-size"]);
+    assert.equal(bootStyles["--ev-code-size"], undefined);
   }
   assert.equal(bootRoot.lang, readLocale(localStorage, "zh-TW"));
   writeLocale(localStorage, "en");
@@ -106,7 +108,6 @@ test("reading preferences persist, apply immediately, and match the index.html b
   assert.equal(bootDataset.proseFont, "wenkai");
   assert.equal(bootDataset.fontSize, "15");
   assert.equal(bootStyles["--ev-reading-size"], "0.9375rem");
-  assert.equal(bootStyles["--ev-code-size"], "0.84375rem");
 });
 
 test("a proxy without an address is off, and equivalent input counts as unchanged", () => {

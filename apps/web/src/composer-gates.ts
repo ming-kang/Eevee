@@ -23,7 +23,9 @@ export function resolveEnterAction(input: {
   coarsePointer: boolean;
   alt?: boolean;
   canFollowUp?: boolean;
-}): "send" | "newline" | "followUp" {
+  suggestion?: boolean;
+}): "send" | "newline" | "followUp" | "pick" {
+  if (input.suggestion && !input.shift && !input.mod && !input.alt) return "pick";
   if (input.alt && !input.shift && !input.mod && input.canFollowUp) return "followUp";
   const effective = input.coarsePointer ? "mod_enter" : input.pref;
   if (effective === "mod_enter") return input.mod ? "send" : "newline";

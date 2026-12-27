@@ -12,29 +12,37 @@
     @apply flex flex-col gap-1 overflow-auto border-r border-line p-3 text-muted;
     background: var(--ev-sidebar);
   }
-  .settings-tabs .row { @apply min-h-9 whitespace-nowrap rounded-xl; }
-  .settings-content { @apply px-(--ev-gutter) pb-7; }
+  .settings-tabs .row { @apply min-h-8 whitespace-nowrap rounded-lg pointer-coarse:min-h-11; }
+  .settings-content { @apply min-w-0 scroll-pt-16 px-(--ev-gutter) pb-7; }
+  .settings-content .empty { @apply px-0 py-2 text-left text-muted; }
   .settings-content > .settings-page-title {
     @apply sticky top-0 z-[5] flex h-14 shrink-0 items-center pr-10 text-base font-medium;
     background: var(--ev-raised);
   }
-  .appearance-theme { @apply grid gap-3 pt-1 pb-5; }
-  .appearance .segments { @apply flex-none; }
-  .appearance-modes { @apply w-fit; }
-  .appearance .segments .tab { @apply min-w-18; }
-  .appearance .segments.appearance-size { @apply flex w-fit items-center gap-0; }
-  .appearance .segments.appearance-size .tab { @apply min-w-0 flex-none rounded-md px-1.5 py-1; }
+  .settings-inline-row > .segments { @apply ml-auto w-72 max-w-full flex-none; }
+  .settings-inline-row > .appearance-pair { @apply w-48; }
+  .settings-content .segments { @apply rounded-lg p-0.5; }
+  .settings-content .segments .tab { @apply rounded-md text-sm; }
+  .segments.appearance-size { @apply flex w-fit flex-none items-center gap-0; }
+  .segments.appearance-size .tab { @apply w-8 flex-none p-0 pointer-coarse:w-10; }
   .appearance .segments.appearance-size .tab:disabled { @apply can-hover-or-open:bg-transparent; }
   .appearance-size input {
-    @apply w-12 flex-none border-0 bg-transparent px-0 py-1 text-center text-sm text-ink outline-none;
+    @apply h-7 w-10 flex-none rounded-md border-0 bg-transparent p-0 text-center text-sm text-ink tabular-nums pointer-coarse:h-10;
     appearance: textfield;
   }
   .appearance-size input::-webkit-inner-spin-button,
   .appearance-size input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-  .appearance-sample { @apply basis-full rounded-xl border border-line bg-surface px-4 py-3; }
+  .appearance-sample { @apply min-w-0 basis-full rounded-lg bg-canvas px-4 py-3; }
   .appearance-size-unit { @apply flex-none pr-1 text-xs text-muted; }
-  .segments.appearance-pair { @apply w-fit; }
-  .settings-group { @apply scroll-mt-14; }
+  .settings-group { container-type: inline-size; }
+  .settings-group + .settings-group {
+    @apply mt-4 pt-5;
+    box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
+  }
+  .settings-group > :is(h4, .settings-section-head) { @apply mb-1.5; }
+  .settings-group > h4, .settings-group > header h4 { @apply text-sm font-semibold; }
+  .settings-group label { @apply font-normal; }
+  .settings-group > .settings-form { @apply mt-2; }
   .settings-group summary { @apply cursor-pointer list-none; }
   .settings-group summary::-webkit-details-marker { display: none; }
   .settings-group summary > svg { @apply size-4 text-muted transition-transform; }
@@ -53,26 +61,20 @@
   .config-import dt { @apply text-muted; }
   .config-import dd { @apply wrap-anywhere; }
   .settings-inline-row {
-    @apply flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5;
-    box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
+    @apply flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2;
   }
-  .settings-inline-row > :is(.segments, .picker-trigger, .switch) { @apply ml-auto max-w-full; }
-  .settings-inline-row > .segments { @apply flex-none; }
-  :is(.settings-content > h4, .settings-content section:not(.settings-inline-row, .settings-section) > h4) { @apply text-xs font-medium text-subtle; }
-  .settings-inline-row h4 { @apply text-sm font-medium text-ink; }
-  .settings-inline-row h4 + p { @apply text-xs; }
-  .settings-inline-row > .settings-token-input { @apply ml-auto w-60 max-w-full tabular-nums; }
+  .settings-row-label { @apply grid min-w-0 flex-1 gap-0.5; }
+  .settings-row-label strong { @apply font-medium; }
+  .settings-row-label p { @apply text-[0.8125rem] leading-5 text-muted; }
   .settings-inline-row > .settings-text-input { @apply ml-auto w-72 max-w-full; }
   .settings-inline-row > :is(.field-error, .error) { @apply basis-full; }
   .settings-row-actions { @apply ml-auto flex flex-wrap items-center gap-3; }
-  .settings-row-note { @apply basis-full text-xs text-muted; }
   .settings-switch { @apply flex items-center gap-2 text-sm text-muted; }
-  .appearance-presets { @apply grid grid-cols-4 gap-4 max-[480px]:grid-cols-2; }
+  .appearance-presets { @apply mb-2 grid grid-cols-4 gap-4 pt-2; }
   .appearance-preset { @apply grid min-w-0 gap-2 border-0 bg-transparent p-0 text-left text-sm text-muted; }
-  .appearance-preset[aria-pressed="true"] { @apply text-ink; }
+  .appearance-preset[aria-pressed="true"] { @apply font-medium text-ink; }
   .theme-preview {
-    @apply grid aspect-[8/5] grid-cols-[30%_1fr] overflow-hidden;
-    @apply rounded-2xl;
+    @apply grid aspect-[8/5] min-h-22 max-h-26 w-full grid-cols-[30%_1fr] overflow-hidden rounded-xl;
     background: var(--ev-canvas);
     box-shadow: 0 0 0 var(--ev-hairline) var(--ev-border-strong);
     transition: box-shadow 150ms var(--ev-ease-out);
@@ -98,35 +100,34 @@
     background: var(--ev-surface);
     box-shadow: 0 0 0 var(--ev-hairline) var(--ev-border-strong);
   }
-  .theme-preview-composer > span { @apply size-2.5 rounded-full; background: var(--ev-accent); }
-  .settings-content h3 { @apply text-sm; }
-  .settings-block {
-    @apply grid gap-3 py-4;
-    box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
-  }
-  .settings-model-sections { @apply grid gap-4; }
+  .theme-preview-composer > span { @apply size-2.5 rounded-full; background: var(--ev-ink); }
   :is(.modal, .welcome) :is(input, textarea)[aria-invalid="true"],
   .picker-trigger[data-invalid], [data-invalid] > .picker-trigger { border-color: var(--ev-danger); }
-  .settings-model-sections > section + section {
-    @apply pt-4;
-    box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
+  .settings-model-row {
+    @apply grid grid-cols-[minmax(0,1fr)_18rem] items-center gap-x-6 gap-y-2 py-2;
   }
-  .settings-model-sections > section > h3 { @apply mb-2.5; }
-  .settings-model-sections .settings-section-head { @apply mb-2.5; }
-  .settings-model-sections .picker-trigger { @apply min-h-9 w-60 max-w-full justify-between; }
-  .settings-profile {
-    @apply grid min-h-14 grid-cols-[8rem_minmax(0,1fr)_auto_15rem] items-center gap-x-3 gap-y-2 py-2.5;
-    box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
-  }
-  .settings-profile > h4 { @apply text-sm font-medium text-ink; }
-  .settings-profile > p { @apply text-xs text-muted; }
-  .settings-profile:not(:has(> .icon)) > p { @apply col-span-2; }
+  .settings-model-row > .picker-trigger { @apply w-full justify-between; background: var(--ev-control-bg); }
+  .settings-model-row > .error { @apply col-span-full mx-0; }
+  .settings-token-input { @apply tabular-nums; }
+  .settings-profile-fields { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5; }
+  .settings-profile-fields > .icon { @apply col-start-2 row-span-2 row-start-1; }
   .settings-model-sections .settings-form > fieldset { @apply gap-0; }
-  .skill-row {
-    @apply flex min-h-14 items-center justify-between gap-3 py-2.5;
-    box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
+  @container (max-width: 32rem) {
+    .settings-model-row { @apply grid-cols-1 py-2.5; }
+    .appearance-presets { @apply grid-cols-2; }
   }
-  .skill-row:first-of-type { box-shadow: none; }
+  @container (max-width: 26rem) {
+    .settings-inline-row > :is(.appearance-modes, .settings-text-input) { @apply w-full; }
+  }
+  @container (max-width: 20rem) {
+    .settings-inline-row > .appearance-pair { @apply w-full; }
+    .appearance .settings-row-actions { @apply basis-full justify-end; }
+  }
+  @container (max-width: 18rem) {
+    .appearance-modes .tab > svg { @apply hidden; }
+    .settings-group .appearance-modes .tab { @apply px-1; }
+  }
+  .skill-row { @apply flex min-h-14 flex-wrap items-center justify-between gap-3 py-3; }
   .usage-totals { @apply grid grid-cols-2 gap-4 tabular-nums; }
   .usage-totals dt { @apply text-xs text-muted; }
   .usage-totals dd { @apply mt-1 text-2xl font-semibold tracking-tight; }
@@ -140,10 +141,9 @@
   .usage-day[data-picked] { background: var(--ev-hover); }
   .usage-bar { @apply w-4/5 rounded-t-sm; background: color-mix(in oklab, var(--ev-accent) 70%, transparent); }
   .usage-bar[data-empty] { height: 0; }
-  .skill-row > .skill-modes { @apply w-fit flex-none shrink-0; }
-  .skill-modes .tab { @apply px-2.5; }
-  .skill-name { @apply grid min-w-0 gap-0.5; }
-  .skill-description { @apply truncate text-xs text-muted; }
+  .skill-row > .skill-modes { @apply ml-auto w-56 max-w-full flex-none; }
+  .skill-name { @apply grid min-w-0 flex-[1_1_13rem] gap-0.5; }
+  .skill-description { @apply truncate text-[0.8125rem] leading-5 text-muted; }
   .skill-source { @apply truncate font-mono text-xs text-subtle; }
   .settings-content textarea.font-mono { @apply bg-surface text-sm leading-relaxed; }
   .settings-content .status[data-status="connected"] { background: var(--ev-positive-soft); color: var(--ev-positive); }
@@ -335,18 +335,12 @@
     .settings-modal > .dialog-body { @apply flex flex-col; }
     .settings-tabs { @apply shrink-0 flex-row border-r-0 border-b p-2; }
     .settings-tabs .row { @apply w-auto shrink-0; }
-    .settings-content { @apply grow pt-4; }
+    .settings-content { @apply grow scroll-pt-4 pt-4; }
     .settings-split-page { @apply overflow-auto px-3 pt-3; }
     .settings-split { @apply block overflow-visible; }
     .settings-split-list { @apply border-r-0 border-b pr-0 pb-3; }
     .settings-list { @apply max-h-40; }
     .settings-split-detail { @apply -mx-2.5 overflow-visible px-2.5 pt-3; }
-  }
-  @media (max-width: 640px) {
-    .settings-profile { @apply grid-cols-[minmax(0,1fr)_auto]; }
-    .settings-profile > :is(h4, p, input) { @apply col-span-full; }
-    .settings-profile > .icon { @apply order-1; }
-    .settings-profile > .field-error { @apply order-2; }
   }
   @media (max-width: 450px) {
     .provider-fields { @apply grid-cols-1; }

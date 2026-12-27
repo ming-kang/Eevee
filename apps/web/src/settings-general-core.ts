@@ -1,11 +1,25 @@
 import {
   type ConfigBundle,
+  DEFAULT_ROUTER_CONTEXT_TOKENS,
+  DEFAULT_WORKER_CONTEXT_TOKENS,
   type HealthResponse,
   type McpStateResponse,
   REDACTED_SECRET,
   type SystemDiagnosticsResponse,
 } from "@eevee/protocol";
-import type { LocaleKey } from "./i18n-core.ts";
+import type { LocaleKey, Translate } from "./i18n-core.ts";
+
+const contextLimits = {
+  Router: { field: "routerContextTokens", fallback: DEFAULT_ROUTER_CONTEXT_TOKENS },
+  Worker: { field: "workerContextTokens", fallback: DEFAULT_WORKER_CONTEXT_TOKENS },
+} as const;
+
+export function contextLimitSetting(role: keyof typeof contextLimits, t: Translate) {
+  return {
+    ...contextLimits[role],
+    label: t("{role} context limit (tokens)", { role: t(role) }),
+  };
+}
 
 export type Diagnostics = {
   readonly system: SystemDiagnosticsResponse;

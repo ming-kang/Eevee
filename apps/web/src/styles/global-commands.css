@@ -1,23 +1,28 @@
 @layer components {
   .command-palette.modal {
     @apply inset-x-0 top-[12dvh] bottom-auto mx-auto my-0 w-[min(36rem,calc(100vw-2rem))] overflow-hidden;
+    font: 400 var(--ev-ui-size)/1.4 var(--ev-font-system-sans);
   }
-  .palette-input { @apply flex items-center gap-2.5 border-b border-line px-4 py-2.5; }
+  .palette-input { @apply flex items-center gap-2.5 border-b border-line px-4 py-2; }
+  .palette-input:focus-within { border-color: var(--ev-focus); }
   .palette-input > svg { @apply size-4 shrink-0 text-subtle; }
-  .palette-input input:not([type="file"], [type="checkbox"]) { @apply border-0 bg-transparent px-0 shadow-none outline-none; }
+  .palette-input input:not([type="file"], [type="checkbox"]) { @apply min-h-8 border-0 bg-transparent p-0 shadow-none outline-none pointer-coarse:min-h-10; }
   .palette-results { @apply max-h-[min(27rem,65dvh)] overflow-y-auto overscroll-contain p-2; }
   .palette-results fieldset { @apply min-w-0; }
   .palette-results h3 { @apply px-2.5 pt-2 pb-1 text-xs font-normal text-caption; }
+  .palette-results .row { @apply rounded-lg transition-none pointer-coarse:min-h-11; }
   .palette-results .row[aria-selected="true"] { background: var(--ev-selected); }
   .palette-results .ticket-state { @apply size-4; }
   .palette-results .project-avatar { @apply size-5 rounded-md; }
+  .palette-results > .empty { @apply px-2.5 py-1.5 text-left; }
   .palette-results > .empty[data-pending] { animation: ev-modal-fade var(--ev-fast) 0.4s backwards; }
   .palette-problem { @apply flex items-center justify-between gap-2 px-2.5 py-2 text-sm; color: var(--ev-danger); }
   .palette-note { @apply px-2.5 py-2 text-xs text-muted; }
-  .palette-detail { @apply shrink-0 text-xs text-subtle tabular-nums; }
+  .palette-detail { @apply max-w-2/5 shrink-0 text-xs text-subtle tabular-nums; }
   .palette-path { @apply min-w-0 flex-1 text-xs text-subtle; }
   .command-palette kbd, .shortcut-sheet kbd {
-    @apply shrink-0 rounded-md border border-line-strong px-1.5 py-0.5 font-sans text-xs whitespace-nowrap text-muted;
+    @apply shrink-0 text-xs whitespace-nowrap text-subtle;
+    font-family: var(--ev-font-system-sans);
   }
   .shortcut-sheet .dialog-body { @apply grid gap-4; }
   .shortcut-sheet section > h3 { @apply mb-1.5 text-xs font-normal text-caption; }
@@ -25,10 +30,10 @@
   .shortcut-sheet dl > div:last-child { @apply border-0; }
 
   .toast-stack {
-    @apply pointer-events-none fixed right-4 bottom-4 z-50 flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2;
-  }
-  @media (max-width: 1200px) {
-    .toast-stack[data-in-dialog="false"] { bottom: auto; top: calc(var(--ev-header-h) + 0.5rem); }
+    @apply pointer-events-none fixed z-50 flex max-h-[40dvh] flex-col gap-2 overflow-y-auto overscroll-contain p-2;
+    top: calc(env(safe-area-inset-top) + var(--ev-header-h) + 1rem);
+    right: calc(env(safe-area-inset-right) + 0.5rem);
+    width: min(23rem, 100vw - 1rem - env(safe-area-inset-left) - env(safe-area-inset-right));
   }
   body:has(dialog[open] .toast-stack) .toast-stack[data-in-dialog="false"],
   dialog:has(dialog[open] .toast-stack) > .toast-stack,
@@ -36,7 +41,7 @@
     display: none;
   }
   .toast {
-    @apply pointer-events-auto flex items-start justify-between gap-2 rounded-xl border-0 py-1.5 pr-1.5 pl-3;
+    @apply pointer-events-auto flex shrink-0 items-start justify-between gap-2 rounded-xl border-0 py-1.5 pr-1.5 pl-3;
     background: var(--ev-tooltip-bg);
     color: var(--ev-tooltip-fg);
     box-shadow: var(--ev-shadow-prominent);

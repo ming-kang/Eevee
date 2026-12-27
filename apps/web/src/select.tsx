@@ -1,7 +1,7 @@
 import { Check, ChevronDown, Search } from "lucide-react";
 import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
-import { usePickerPopover } from "./picker-popover.ts";
+import { pointedPickerRow, usePickerPopover } from "./picker-popover.ts";
 import { filterSelectOptions, nextSelectIndex, type SelectOption } from "./select-core.ts";
 
 export function Select<T extends string>({
@@ -61,7 +61,7 @@ export function Select<T extends string>({
     (
       panel?.querySelector<HTMLButtonElement>('[aria-selected="true"]') ??
       panel?.querySelector<HTMLButtonElement>("[data-select-row]")
-    )?.focus({ preventScroll: true });
+    )?.focus();
   }, [open, searchable, popover]);
 
   function choose(next: T) {
@@ -73,13 +73,14 @@ export function Select<T extends string>({
     if (!(event.target instanceof HTMLElement) || event.nativeEvent.isComposing) return;
     const isSearch = event.target === searchRef.current;
     if (isSearch && (event.key === "Home" || event.key === "End")) return;
+    const target = isSearch ? pointedPickerRow(event.currentTarget) : event.target;
+    const current = Number(target?.dataset.selectRow ?? -1);
     if (isSearch && event.key === "Enter") {
       event.preventDefault();
-      const first = visible[0];
-      if (first) choose(first.value);
+      const next = visible[Math.max(0, current)];
+      if (next) choose(next.value);
       return;
     }
-    const current = isSearch ? -1 : Number(event.target.dataset.selectRow ?? -1);
     const next = nextSelectIndex(event.key, current, visible.length);
     if (next === undefined) return;
     event.preventDefault();
@@ -106,7 +107,7 @@ export function Select<T extends string>({
         id={id}
         className={triggerClass}
         ref={trigger}
-        aria-haspopup="listbox"
+        aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
         aria-label={ariaLabel}

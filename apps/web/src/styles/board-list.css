@@ -22,12 +22,12 @@
   }
   .board-search:hover { border-color: var(--ev-border-strong); }
   .board-search:focus-within {
-    border-color: var(--ev-accent);
-    background: color-mix(in oklab, var(--ev-fill) 42%, transparent);
-    box-shadow: 0 1px 0 var(--ev-accent);
+    border-color: var(--ev-focus);
+    background: var(--ev-control-bg);
+    box-shadow: 0 1px 0 var(--ev-focus);
   }
   .board-search > svg, .ticket-order-reset > svg { @apply size-3.5 shrink-0; }
-  .board-search > input { @apply min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-[0.8125rem] text-ink placeholder:text-subtle; }
+  .board-search > input { @apply h-full min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-sm text-ink placeholder:text-subtle; }
   .board-search > input:focus-visible { box-shadow: none; outline: none; }
   .board-search-clear { @apply grid size-6 shrink-0 place-items-center rounded-md can-hover-or-open:text-ink; }
   .board-search-clear:hover { background: var(--ev-hover); }

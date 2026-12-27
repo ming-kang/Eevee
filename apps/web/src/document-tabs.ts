@@ -167,25 +167,29 @@ export function lastClosedTab(
   );
 }
 
-export function documentTabLabels(tabs: readonly DocumentTab[]): Map<string, string> {
-  const labels = new Map<string, string>();
-  for (const group of Map.groupBy(tabs, ({ file }) => file.name).values()) {
-    const folders = group.map(({ workspaceId, file }) =>
-      [...workspaceId.split(/[\\/]/), ...file.path.split("/").slice(0, -1)].filter(Boolean),
-    );
-    const deepest = Math.max(...folders.map(({ length }) => length));
-    let depth = 0;
-    const folder = (index: number) =>
-      depth ? (folders[index]?.slice(-depth).join("/") ?? "") : "";
-    while (
-      group.length > 1 &&
-      depth < deepest &&
-      new Set(group.map((_, index) => folder(index))).size < group.length
-    )
-      depth++;
-    for (const [index, tab] of group.entries()) {
-      const parent = folder(index);
-      labels.set(documentTabId(tab), parent ? `${tab.file.name} · ${parent}` : tab.file.name);
+export function documentTabLabels(tabs: readonly DocumentTab[]) {
+  const labels = new Map<string, { title: string; folder?: string }>();
+  for (const [name, group] of Map.groupBy(tabs, ({ file }) => file.name)) {
+    if (group.length === 1 && group[0]) {
+      labels.set(documentTabId(group[0]), { title: name });
+      continue;
+    }
+    const parents = group.map((tab) => ({
+      tab,
+      parts: [...tab.workspaceId.split(/[\\/]/), ...tab.file.path.split("/").slice(0, -1)].filter(
+        Boolean,
+      ),
+    }));
+    for (const { tab, parts } of parents) {
+      let folder = "";
+      for (let depth = 1; depth <= parts.length; depth++) {
+        folder = parts.slice(-depth).join("/");
+        const ambiguous = parents.some(
+          (other) => other.tab !== tab && other.parts.slice(-depth).join("/") === folder,
+        );
+        if (!ambiguous) break;
+      }
+      labels.set(documentTabId(tab), { title: `${folder}/${name}`, folder: folder || "/" });
     }
   }
   return labels;

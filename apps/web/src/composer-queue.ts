@@ -6,6 +6,13 @@ export function pendingUserInputs(inputs: readonly QueuedConversationInput[]) {
   return inputs.filter((input) => input.entryKind === undefined || input.entryKind === "pi.user");
 }
 
+export function queueView(inputs: readonly QueuedConversationInput[], open: boolean) {
+  const ordered = inputs.toSorted(
+    (a, b) => Number(a.mode === "followUp") - Number(b.mode === "followUp"),
+  );
+  return open ? ordered : ordered.slice(0, 1);
+}
+
 export function queuedAttachments(input: Pick<QueuedConversationInput, "text" | "images">): number {
   const { references } = parseUserReferences(splitAnnotations(input.text).body);
   return references.filter(({ kind }) => kind === "file").length + (input.images ?? 0);

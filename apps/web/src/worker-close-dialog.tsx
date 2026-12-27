@@ -1,6 +1,6 @@
 import type { ProjectId, TicketId, TicketWorker } from "@eevee/protocol";
 import { useState } from "react";
-import { api, useAction } from "./api.ts";
+import { api } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { ConfirmDialog } from "./ui.tsx";
 import {
@@ -24,60 +24,43 @@ export function WorkerCloseDialog({
   onClosed?: () => void;
 }) {
   const { t } = useI18n();
-  const action = useAction();
   const [dialog, setDialog] = useState<CloseDialogState>(startCloseConfirmation);
+  const stopTasks = dialog.step === "confirm_stop_tasks";
 
-  function run(stopTasks = false) {
-    if (action.busy) return;
-    void action.run(async () => {
-      const outcome = await closeWorkerAttempt(
-        (options) => api.closeWorker(projectId, ticketId, worker.id, options),
-        stopTasks,
-      );
-      setDialog(outcome.dialog);
-      if (outcome.closed) {
-        onClosed?.();
-        onClose();
-      }
-    });
-  }
-
-  const failure = action.error ? (
-    <>
-      <br />
-      <span role="alert">{action.error.text}</span>
-    </>
-  ) : null;
-  const message =
-    dialog.step === "confirm_stop_tasks" ? (
-      <>
-        {t("Active background tasks prevent closing this Worker:")}
-        <br />
-        {dialog.tasks.map((task, index) => (
-          <span key={task.id}>
-            {index > 0 && <br />}
-            <code>{task.id}</code> {task.status} — {task.command}
-          </span>
-        ))}
-        <br />
-        {t("A closed Worker can’t be reopened.")}
-        {failure}
-      </>
-    ) : (
-      <>
-        {t("A closed Worker can’t be reopened.")}
-        {failure}
-      </>
+  async function close() {
+    const outcome = await closeWorkerAttempt(
+      (options) => api.closeWorker(projectId, ticketId, worker.id, options),
+      stopTasks,
     );
+    if (!outcome.closed) return setDialog(outcome.dialog);
+    onClosed?.();
+    onClose();
+  }
 
   return (
     <ConfirmDialog
       title={t("Close {name}?", { name: workerDisplayName(worker) })}
-      message={message}
-      confirm={dialog.step === "confirm_stop_tasks" ? t("Stop tasks and close") : t("Close")}
-      cancel={dialog.step === "confirm_stop_tasks" ? t("Keep Worker") : t("Cancel")}
+      message={
+        <>
+          {stopTasks && (
+            <>
+              {t("Active background tasks prevent closing this Worker:")}
+              {dialog.tasks.map((task) => (
+                <span key={task.id}>
+                  <br />
+                  <code>{task.id}</code> {task.status} — {task.command}
+                </span>
+              ))}
+              <br />
+            </>
+          )}
+          {t("A closed Worker can’t be reopened.")}
+        </>
+      }
+      confirm={stopTasks ? t("Stop tasks and close") : t("Close")}
+      cancel={stopTasks ? t("Keep Worker") : t("Cancel")}
       onClose={onClose}
-      onConfirm={() => run(dialog.step === "confirm_stop_tasks")}
+      onConfirm={close}
     />
   );
 }

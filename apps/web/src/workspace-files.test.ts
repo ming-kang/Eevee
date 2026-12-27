@@ -86,24 +86,43 @@ test("history and task readers each reuse one independent, addressable tab", () 
   assert.deepEqual(lastClosedTab(closed, []), { reader: "history" });
 });
 
-test("tabs with the same file name show just enough of the folder to tell them apart", () => {
+test("same-name tabs keep the distinguishing folder separate from the truncated file name", () => {
   const labels = (...tabs: DocumentTab[]) => [...documentTabLabels(tabs).values()];
   assert.deepEqual(labels(openTab("src/index.ts"), openTab("README.md")), [
-    "index.ts",
-    "README.md",
+    { title: "index.ts" },
+    { title: "README.md" },
   ]);
   assert.deepEqual(
-    labels(
-      openTab("a/core/index.ts"),
-      openTab("b/core/index.ts"),
-      openTab("web/index.ts"),
-    ).toSorted(),
-    ["index.ts · a/core", "index.ts · app/web", "index.ts · b/core"],
+    labels(openTab("a/core/index.ts"), openTab("b/core/index.ts"), openTab("web/index.ts")),
+    [
+      { title: "a/core/index.ts", folder: "a/core" },
+      { title: "b/core/index.ts", folder: "b/core" },
+      { title: "web/index.ts", folder: "web" },
+    ],
   );
   assert.deepEqual(labels(openTab("index.ts"), openTab("index.ts", "C:\\work\\site")), [
-    "index.ts · app",
-    "index.ts · site",
+    { title: "app/index.ts", folder: "app" },
+    { title: "site/index.ts", folder: "site" },
   ]);
+});
+
+test("root files with matching workspace names include the distinguishing parent", () => {
+  const root = openTab("README.md", "/");
+  const work = openTab("README.md", "C:\\work\\site");
+  const other = openTab("README.md", "C:\\other\\site");
+  const labels = documentTabLabels([root, work, other]);
+  assert.deepEqual(labels.get(documentTabId(root)), { title: "/README.md", folder: "/" });
+  assert.equal(labels.get(documentTabId(work))?.title, "work/site/README.md");
+  assert.equal(labels.get(documentTabId(other))?.title, "other/site/README.md");
+});
+
+test("overflow titles lead with the folder for long names containing a middle dot", () => {
+  const file = "long reader implementation · preview.ts";
+  const src = openTab(`src/${file}`);
+  const tests = openTab(`tests/${file}`);
+  const labels = documentTabLabels([src, tests]);
+  assert.deepEqual(labels.get(documentTabId(src)), { title: `src/${file}`, folder: "src" });
+  assert.deepEqual(labels.get(documentTabId(tests)), { title: `tests/${file}`, folder: "tests" });
 });
 
 test("closing other tabs keeps the ones named, and the newest closed tabs can come back", () => {

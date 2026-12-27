@@ -30,7 +30,7 @@ export function ConfigBackup() {
   return (
     <>
       <div className="settings-inline-row">
-        <h3>{t("Backup")}</h3>
+        <span>{t("Backup")}</span>
         <span className="settings-row-actions">
           <label className="settings-switch">
             {t("Include secrets")}

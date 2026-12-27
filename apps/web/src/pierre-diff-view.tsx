@@ -61,6 +61,7 @@ import {
   type QuoteAnchor,
   type QuoteIntent,
 } from "./quote.ts";
+import { enableScrollbars } from "./scrollbars.ts";
 import { useSelectionOffer } from "./selection-quote.tsx";
 import { readStorage, writeStorage } from "./storage.ts";
 import { useTheme } from "./theme.ts";
@@ -122,22 +123,39 @@ const EEVEE_DIFFS_UNSAFE_CSS = `
     --diffs-addition-color-override: var(--ev-positive);
     --diffs-deletion-color-override: var(--ev-danger);
     --diffs-modified-color-override: var(--ev-accent);
-    --diffs-bg-addition-override: light-dark(var(--ev-positive), color-mix(in oklab, var(--ev-positive) 55%, var(--ev-canvas)));
-    --diffs-bg-deletion-override: light-dark(var(--ev-danger), color-mix(in oklab, var(--ev-danger) 55%, var(--ev-canvas)));
-    --diffs-bg-addition-emphasis-override: color-mix(in oklab, var(--ev-positive) 20%, var(--ev-canvas));
-    --diffs-bg-deletion-emphasis-override: color-mix(in oklab, var(--ev-danger) 20%, var(--ev-canvas));
-    --diffs-bg-selection-override: color-mix(in oklab, var(--ev-accent) 45%, var(--ev-canvas));
+    --diffs-bg-addition-emphasis-override: light-dark(
+      color-mix(in oklab, var(--ev-positive) 20%, var(--ev-canvas)),
+      oklch(from var(--ev-positive) 35% 0.065 h)
+    );
+    --diffs-bg-deletion-emphasis-override: light-dark(
+      color-mix(in oklab, var(--ev-danger) 20%, var(--ev-canvas)),
+      oklch(from var(--ev-danger) 35% 0.065 h)
+    );
+    --ev-diff-selection: color-mix(in oklab, var(--ev-accent) 45%, var(--ev-canvas));
+    --diffs-bg-selection-override: var(--ev-diff-selection);
     --diffs-bg-selection-number-override: color-mix(in oklab, var(--ev-accent) 48%, var(--ev-canvas));
     --diffs-scrollbar-gutter-override: 6px;
   }
+  [data-line-type^="change-"] {
+    --diffs-bg-selection-override: light-dark(var(--ev-diff-selection), oklch(from var(--ev-accent) 45% c h));
+  }
+  [data-column-number][data-selected-line] { box-shadow: inset 2px 0 var(--ev-accent); }
   [data-code]::-webkit-scrollbar { width: 6px; height: 6px; }
   [data-code]::-webkit-scrollbar-thumb {
     background-color: transparent;
     border-radius: 999px;
   }
-  :host(:hover) [data-code]::-webkit-scrollbar-thumb { background-color: var(--ev-scrollbar); }
-  [data-code]::-webkit-scrollbar-thumb:hover { background-color: var(--ev-scrollbar-hover); }
+  [data-code][data-scrolling]::-webkit-scrollbar-thumb { background-color: var(--ev-scrollbar); }
+  [data-code]::-webkit-scrollbar-thumb:hover,
+  [data-code]::-webkit-scrollbar-thumb:active { background-color: var(--ev-scrollbar-hover); }
   [data-code]::-webkit-scrollbar-track { background: transparent; }
+  @supports not selector(::-webkit-scrollbar) {
+    [data-code] { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+    [data-code][data-scrolling] { scrollbar-color: var(--ev-scrollbar) transparent; }
+  }
+  @media (forced-colors: active) {
+    [data-diff-span] { outline: 1px solid CanvasText; }
+  }
   [data-no-newline],
   [data-gutter-buffer="metadata"] {
     background: var(--ev-canvas);
@@ -205,8 +223,9 @@ function useNarrow(shell: RefObject<HTMLElement | null>) {
   return narrow;
 }
 
-function useLineReveal(target?: SelectedLineRange, found?: SelectedLineRange) {
+function usePierreView(target?: SelectedLineRange, found?: SelectedLineRange) {
   const virtualizer = useVirtualizer();
+  const disableScrollbars = useRef<() => void>(undefined);
   const [view, setView] = useState<VirtualizedFile | VirtualizedFileDiff>();
   useEffect(() => {
     if (virtualizer && view && target) return revealPierreRange(virtualizer, view, target);
@@ -214,11 +233,14 @@ function useLineReveal(target?: SelectedLineRange, found?: SelectedLineRange) {
   useEffect(() => {
     if (virtualizer && view && found) return revealPierreRange(virtualizer, view, found);
   }, [virtualizer, view, found]);
-  return useCallback((_node: HTMLElement, instance: unknown, phase: PostRenderPhase) => {
-    if (
-      phase === "mount" &&
-      (instance instanceof VirtualizedFile || instance instanceof VirtualizedFileDiff)
-    )
+  return useCallback((node: HTMLElement, instance: unknown, phase: PostRenderPhase) => {
+    if (phase === "unmount") {
+      disableScrollbars.current?.();
+      disableScrollbars.current = undefined;
+    }
+    if (phase !== "mount") return;
+    if (node.shadowRoot) disableScrollbars.current = enableScrollbars(node.shadowRoot);
+    if (instance instanceof VirtualizedFile || instance instanceof VirtualizedFileDiff)
       setView(instance);
   }, []);
 }
@@ -230,7 +252,7 @@ function FocusedFile({
   found,
   ...props
 }: ComponentProps<typeof PierreFile<undefined, undefined>> & Targets) {
-  const onPostRender = useLineReveal(target, found);
+  const onPostRender = usePierreView(target, found);
   return <PierreFile {...props} options={{ ...props.options, onPostRender }} />;
 }
 
@@ -239,7 +261,7 @@ function FocusedDiff({
   found,
   ...props
 }: ComponentProps<typeof FileDiff<undefined, undefined>> & Targets) {
-  const onPostRender = useLineReveal(target, found);
+  const onPostRender = usePierreView(target, found);
   return <FileDiff {...props} options={{ ...props.options, onPostRender }} />;
 }
 

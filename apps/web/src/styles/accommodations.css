@@ -36,16 +36,16 @@
   }
   .composer-box:focus-within { outline: 2px solid Highlight; }
   .composer-box textarea:focus-visible { outline: none; }
-  :is(button, a, [role="option"], [role="tab"]):is([aria-pressed="true"], [aria-selected="true"], [aria-current]:not([aria-current="false"])),
+  :is(button, a, [role="option"], [role="tab"]):not(.picker-row):is([aria-pressed="true"], [aria-selected="true"], [aria-current]:not([aria-current="false"])),
   .document-tab[data-active="true"],
-  .model-slot[data-active="true"] {
+  .picker-row:is(:focus, [data-pointed]) {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
   .appearance-preset[aria-pressed="true"], .turn-rail button[aria-current="true"] { outline: none; }
   .turn-rail button > span { background: CanvasText; }
   .turn-rail button[aria-current="true"] > span { background: Highlight; }
-  :is(button, a, summary):focus-visible { outline: 3px solid Highlight; }
+  :is(button, a, summary):not(.picker-row):focus-visible { outline: 3px solid Highlight; }
   .theme-preview, .ev-dot, .status-dot, .attention-dot, .document-dirty, .context-meter-bar > div, .ticket-todo-count progress {
     forced-color-adjust: none;
   }
@@ -61,6 +61,9 @@
     min-height: 2.5rem;
   }
   .action-menu .picker-row, .document-outline .picker-row, .ticket-workers > li > button { min-height: 2.75rem; }
+  .board-search, .history-search { min-height: 2.5rem; }
+  input[type="checkbox"].switch { height: 1.25rem; width: 2rem; }
+  input[type="checkbox"].switch::before { width: 1rem; height: 1rem; }
   .transcript-action, .thoughts-toggle, .worked-toggle, .tool-heading, .board-list-action { min-height: 2.5rem; }
   .fence-toolbar > .transcript-action { padding-inline: 0.625rem; }
 }

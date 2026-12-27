@@ -1,19 +1,6 @@
-import {
-  deepEqualJson,
-  type EngineSettings,
-  isValidProxyUrl,
-  type NetworkProxy,
-} from "@eevee/protocol";
+import { deepEqualJson, isValidProxyUrl, type NetworkProxy } from "@eevee/protocol";
 import { ChevronRight } from "lucide-react";
-import {
-  type KeyboardEvent,
-  type ReactNode,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type KeyboardEvent, useId, useState, useSyncExternalStore } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
 import {
@@ -25,14 +12,13 @@ import { readSendShortcut, type SendShortcut, writeSendShortcut } from "./compos
 import { FieldError, useFormAction } from "./form-fields.tsx";
 import { saveGenuiEnabled } from "./genui/enabled.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey } from "./i18n-core.ts";
 import { normalizeProxyInput, proxySetting } from "./network-proxy-core.ts";
 import { refreshReadiness } from "./readiness.tsx";
 import { ConfigBackup } from "./settings-backup.tsx";
 import { DiagnosticsPanel } from "./settings-diagnostics.tsx";
 import { SettingsForm } from "./settings-form.tsx";
 import { shortcutLabel } from "./shortcuts.ts";
-import { ErrorLine } from "./ui.tsx";
+import { ErrorLine, Loading } from "./ui.tsx";
 import { useUnsavedForm } from "./unsaved-forms.tsx";
 
 function watchNotificationPermission(changed: () => void) {
@@ -70,24 +56,26 @@ function NotificationsToggle() {
   }
   return (
     <div className="settings-inline-row">
-      <h3 id="browser-notifications">{t("System notifications")}</h3>
+      <div className="settings-row-label">
+        <label htmlFor="browser-notifications">{t("System notifications")}</label>
+        {blocked && (
+          <p id="browser-notifications-blocked" role="status">
+            {t("Allow notifications for this site from the icon left of the address bar.")}
+          </p>
+        )}
+      </div>
       <input
         type="checkbox"
         role="switch"
         aria-checked={enabled}
         className="switch"
         name="browserNotifications"
-        aria-labelledby="browser-notifications"
+        id="browser-notifications"
         aria-describedby={blocked ? "browser-notifications-blocked" : undefined}
         checked={enabled}
         disabled={permission === undefined || blocked}
         onChange={(event) => void toggle(event.target.checked)}
       />
-      {blocked && (
-        <p id="browser-notifications-blocked" className="settings-row-note" role="status">
-          {t("Allow notifications for this site from the icon left of the address bar.")}
-        </p>
-      )}
     </div>
   );
 }
@@ -101,7 +89,7 @@ function SendShortcutSetting() {
   }
   return (
     <div className="settings-inline-row">
-      <h3 id="send-shortcut">{t("Send shortcut")}</h3>
+      <span id="send-shortcut">{t("Send shortcut")}</span>
       <fieldset className="segments appearance-pair" aria-labelledby="send-shortcut">
         <button
           type="button"
@@ -156,7 +144,7 @@ function NetworkProxySetting({ proxy }: { proxy: NetworkProxy | undefined }) {
   return (
     <>
       <div className="settings-inline-row">
-        <h3 id={`${id}-url`}>{t("Network proxy")}</h3>
+        <label htmlFor={`${id}-url`}>{t("Network proxy")}</label>
         <input
           name="proxyUrl"
           className="settings-text-input"
@@ -164,7 +152,7 @@ function NetworkProxySetting({ proxy }: { proxy: NetworkProxy | undefined }) {
           autoComplete="off"
           spellCheck={false}
           placeholder="http://127.0.0.1:7890"
-          aria-labelledby={`${id}-url`}
+          id={`${id}-url`}
           aria-invalid={!valid || undefined}
           aria-describedby={valid ? undefined : `${id}-error`}
           value={values.url}
@@ -180,14 +168,14 @@ function NetworkProxySetting({ proxy }: { proxy: NetworkProxy | undefined }) {
       </div>
       {next && (
         <div className="settings-inline-row">
-          <h3 id={`${id}-bypass`}>{t("Bypass proxy for")}</h3>
+          <label htmlFor={`${id}-bypass`}>{t("Bypass proxy for")}</label>
           <input
             name="noProxy"
             className="settings-text-input"
             autoComplete="off"
             spellCheck={false}
             placeholder="corp.example, 192.168.1.10"
-            aria-labelledby={`${id}-bypass`}
+            id={`${id}-bypass`}
             value={values.noProxy}
             onChange={(event) => setValues({ ...values, noProxy: event.target.value })}
             onBlur={commit}
@@ -217,22 +205,24 @@ function GenuiSetting({ saved }: { saved: boolean }) {
   }
   return (
     <div className="settings-inline-row">
-      <h3 id={id}>{t("Interactive blocks in replies")}</h3>
+      <div className="settings-row-label">
+        <label htmlFor={id}>{t("Interactive blocks in replies")}</label>
+        <p id={`${id}-note`}>
+          {t("Charts, tables and controls the Router builds. When off, they show as code.")}
+        </p>
+      </div>
       <input
         type="checkbox"
         role="switch"
         aria-checked={enabled}
         className="switch"
         name="genui"
-        aria-labelledby={id}
+        id={id}
         aria-describedby={`${id}-note`}
         checked={enabled}
         disabled={action.busy}
         onChange={(event) => toggle(event.target.checked)}
       />
-      <p id={`${id}-note`} className="settings-row-note">
-        {t("Charts, tables and controls the Router builds. When off, they show as code.")}
-      </p>
       <ErrorLine message={action.error} />
     </div>
   );
@@ -266,81 +256,72 @@ function RouterInstructionsForm({ instructions }: { instructions: string | undef
 export type GeneralSetting =
   "appearance" | "input" | "router" | "network" | "backup" | "diagnostics";
 
-function Group({
-  id,
-  title,
-  target,
-  children,
-}: {
-  id: GeneralSetting;
-  title: LocaleKey;
-  target?: string;
-  children: ReactNode;
-}) {
-  const { t } = useI18n();
-  const ref = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (target === id) ref.current?.scrollIntoView();
-  }, [target, id]);
-  return (
-    <section ref={ref} className="settings-group" aria-label={t(title)}>
-      {children}
-    </section>
-  );
-}
-
-function SavedSettings({ children }: { children: (settings: EngineSettings) => ReactNode }) {
-  const { data, error } = useQuery(api.getSettings);
-  return (
-    <>
-      <ErrorLine message={error} />
-      {data && children(data)}
-    </>
-  );
+function scrollOnOpen(element: HTMLElement | null) {
+  if (!element) return;
+  const frame = requestAnimationFrame(() => element.scrollIntoView());
+  return () => cancelAnimationFrame(frame);
 }
 
 export function GeneralTab({ target }: { target?: string }) {
   const { t } = useI18n();
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(target === "diagnostics");
+  const { data: settings, error } = useQuery(api.getSettings);
+  const loading = !settings && !error;
+  const anchor = (id: GeneralSetting) => {
+    if (id !== target || (loading && id !== "appearance" && id !== "input")) return;
+    return scrollOnOpen;
+  };
+
   return (
     <>
-      <Group id="appearance" title="Appearance" target={target}>
+      <section
+        ref={anchor("appearance")}
+        className="settings-group"
+        aria-labelledby="settings-appearance"
+      >
+        <h4 id="settings-appearance">{t("Appearance")}</h4>
         <Appearance />
-      </Group>
-      <Group id="input" title="Input and notifications" target={target}>
+      </section>
+      <section ref={anchor("input")} className="settings-group" aria-labelledby="settings-input">
+        <h4 id="settings-input">{t("Input and notifications")}</h4>
         <SendShortcutSetting />
         <NotificationsToggle />
-      </Group>
-      <Group id="router" title="Router instructions" target={target}>
-        <SavedSettings>
-          {({ routerInstructions, genui }) => (
-            <>
-              <GenuiSetting saved={genui !== false} />
-              <div className="settings-block">
-                <RouterInstructionsForm instructions={routerInstructions} />
-              </div>
-            </>
-          )}
-        </SavedSettings>
-      </Group>
-      <Group id="network" title="Network proxy" target={target}>
-        <SavedSettings>{({ proxy }) => <NetworkProxySetting proxy={proxy} />}</SavedSettings>
-      </Group>
-      <Group id="backup" title="Backup" target={target}>
-        <ConfigBackup />
-      </Group>
-      <Group id="diagnostics" title="Diagnostics" target={target}>
+      </section>
+      <ErrorLine message={error} />
+      {loading && <Loading />}
+      {settings && (
+        <section
+          ref={anchor("router")}
+          className="settings-group"
+          aria-labelledby="settings-router"
+        >
+          <h4 id="settings-router">{t("Router")}</h4>
+          <GenuiSetting saved={settings.genui !== false} />
+          <RouterInstructionsForm instructions={settings.routerInstructions} />
+        </section>
+      )}
+      <section className="settings-group" aria-labelledby="settings-advanced">
+        <h4 id="settings-advanced">{t("Advanced options")}</h4>
+        {settings && (
+          <div ref={anchor("network")}>
+            <NetworkProxySetting proxy={settings.proxy} />
+          </div>
+        )}
+        <div ref={anchor("backup")}>
+          <ConfigBackup />
+        </div>
         <details
+          ref={anchor("diagnostics")}
           open={diagnosticsOpen}
           onToggle={(event) => setDiagnosticsOpen(event.currentTarget.open)}
         >
           <summary className="settings-inline-row">
-            <h3>{t("Diagnostics")}</h3>
+            {t("Diagnostics")}
             <ChevronRight />
           </summary>
           {diagnosticsOpen && <DiagnosticsPanel />}
         </details>
-      </Group>
+      </section>
     </>
   );
 }
