@@ -115,6 +115,10 @@ export class ProjectPool {
     }
   }
 
+  notifyProjectUpdated(projectId: ProjectId): void {
+    notify(this.#activityListeners, { type: "updated", projectId });
+  }
+
   subscribeActivity(listener: (event: ProjectActivityEvent) => void): () => void {
     if (this.#closed) return () => {};
     this.#activityListeners.add(listener);

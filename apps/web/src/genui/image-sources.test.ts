@@ -1,23 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ResolveProjectFileQuery } from "@eevee/protocol";
+import { type ResolveProjectFileQuery, type WorkspaceKey, workspaceKey } from "@eevee/protocol";
 import { projectB as other, projectA as projectId } from "../test-projects.ts";
 import { createImageSources } from "./image-sources.ts";
 
 const workspaces = ["/work/app", "/work/docs"];
 const A = "eevee:file/a.png";
 const B = "eevee:file/b.png";
+const [app, docs] = ["/work/app", "/work/docs"].map(workspaceKey) as [WorkspaceKey, WorkspaceKey];
+type File = { workspace: WorkspaceKey; path: string };
 
 function engine() {
   const asked: ResolveProjectFileQuery[] = [];
-  const answers: ((file: { workspace: number; path: string } | undefined) => void)[] = [];
+  const answers: ((file: File | undefined) => void)[] = [];
   const resolveFile = (query: ResolveProjectFileQuery) => {
     asked.push(query);
-    return new Promise<{ file: { workspace: number; path: string } }>((resolve, reject) => {
+    return new Promise<{ file: File }>((resolve, reject) => {
       answers.push((file) => (file ? resolve({ file }) : reject(new Error("missing"))));
     });
   };
-  const answer = async (index: number, file?: { workspace: number; path: string }) => {
+  const answer = async (index: number, file?: File) => {
     answers[index]?.(file);
     await new Promise((resolve) => setImmediate(resolve));
   };
@@ -39,7 +41,7 @@ test("a reply being written shows files at once; a finished one asks which files
   for (let count = 0; count < 3; count += 1) past.want(A);
   assert.equal(past.read(A), null);
   assert.deepEqual(asked, [{ path: "a.png", routerEntryId: 7 }]);
-  await answer(0, { workspace: 1, path: "a.png" });
+  await answer(0, { workspace: docs, path: "a.png" });
   assert.deepEqual(past.read(A)?.ref, { kind: "file", workspace: "/work/docs", path: "a.png" });
   past.want(A);
   assert.deepEqual([changes, asked.length], [1, 1]);
@@ -50,9 +52,9 @@ test("late answers stay with their own link", async () => {
   const sources = createImageSources({ projectId, workspaces, routerEntryId: 7 }, resolveFile);
   sources.want(A);
   sources.want(B);
-  await answer(1, { workspace: 0, path: "b.png" });
+  await answer(1, { workspace: app, path: "b.png" });
   assert.deepEqual([sources.read(A), sources.read(B)?.ref.path], [null, "b.png"]);
-  await answer(0, { workspace: 0, path: "a.png" });
+  await answer(0, { workspace: app, path: "a.png" });
   assert.deepEqual([sources.read(A)?.ref.path, sources.read(B)?.ref.path], ["a.png", "b.png"]);
 });
 
@@ -64,7 +66,7 @@ test("a missing file is never replaced by a guess, and is looked for again when 
   assert.equal(sources.read(A), undefined);
   sources.want(A);
   assert.equal(asked.length, 2);
-  await answer(1, { workspace: 0, path: "a.png" });
+  await answer(1, { workspace: app, path: "a.png" });
   assert.equal(sources.read(A)?.ref.path, "a.png");
 });
 
@@ -104,6 +106,6 @@ test("the same place in a reordered list is another file, so it has another addr
 
   const past = createImageSources({ projectId, workspaces, routerEntryId: 7 }, resolveFile);
   past.want(A);
-  await answer(0, { workspace: 0, path: "a.png" });
+  await answer(0, { workspace: app, path: "a.png" });
   assert.equal(past.read(A)?.url, url(workspaces));
 });

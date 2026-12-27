@@ -281,7 +281,7 @@ export function parseModelsQuery(url: URL): {
 export function parseProjectFilesQuery(url: URL): ProjectFilesQuery {
   return parseQueryWithSchema(url, ProjectFilesQuerySchema, {
     q: queryString,
-    workspace: queryInt,
+    workspace: queryOptionalNonEmptyString,
     limit: queryInt,
   });
 }
@@ -296,7 +296,7 @@ export function parseResolveProjectFileQuery(url: URL): ResolveProjectFileQuery 
 
 export function parseProjectFileTreeQuery(url: URL): ProjectFileTreeQuery {
   return parseQueryWithSchema(url, ProjectFileTreeQuerySchema, {
-    workspace: queryInt,
+    workspace: queryOptionalNonEmptyString,
     refresh: queryBool,
   });
 }

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BackgroundTaskId, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
+import { BackgroundTaskId, QuestionId, TicketId, WorkerId, workspaceKey } from "@eevee/protocol";
 import {
   addressOf,
   formatAddress,
+  hintedWorkspace,
   parseAddress,
   placeSubject,
   projectAddress,
@@ -118,10 +119,10 @@ test("addresses that lead nowhere are reported and keep the project when it is k
 
 test("workspaces are named only when there are several, never by absolute path", () => {
   const roots = ["C:\\work\\notes", "/srv/site", "/other/site"];
-  assert.equal(workspaceHint(["/srv/site"], 0), undefined);
+  assert.equal(workspaceHint(["/srv/site"], "/srv/site"), undefined);
   assert.deepEqual(
-    roots.map((_, index) => workspaceHint(roots, index)),
-    ["notes", "1", "2"],
+    roots.map((root) => workspaceHint(roots, root)),
+    ["notes", workspaceKey("/srv/site"), workspaceKey("/other/site")],
   );
   const file = { kind: "file", path: "a.md", workspace: roots[0] } as const;
   assert.equal(addressOf(file, projectA, roots), `#/${project}/files/a.md?in=notes`);
@@ -130,9 +131,9 @@ test("workspaces are named only when there are several, never by absolute path",
     formatAddress(project, {
       ...START,
       center: "document",
-      folder: { path: "docs", workspace: "1" },
+      folder: { path: "docs", workspace: "ws-site", key: "ws-site" },
     }),
-    `#/${project}/files/docs?in=1`,
+    `#/${project}/files/docs?in=ws-site`,
   );
 });
 
@@ -180,4 +181,15 @@ test("a copied link pasted into the conversation becomes a reference the Router 
   );
   for (const kept of ["#/p-99999999/t-17", `#/${project}/nowhere`, `#/${project}`])
     assert.equal(quote(kept), link(kept));
+});
+
+test("an address keeps naming the same folder however the workspaces are ordered", () => {
+  const roots = ["/x/docs", "/y/docs", "/srv/site"];
+  for (const root of roots) {
+    const hint = workspaceHint(roots, root);
+    assert.equal(hintedWorkspace(roots.toReversed(), hint), root);
+  }
+  assert.equal(hintedWorkspace(roots, "site"), "/srv/site");
+  assert.equal(hintedWorkspace(roots, "docs"), undefined);
+  assert.equal(hintedWorkspace(roots, undefined), "/x/docs");
 });

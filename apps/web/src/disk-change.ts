@@ -13,8 +13,11 @@ export async function readDiskState(
     cache: "no-store",
     headers: { Range: "bytes=0-0" },
   });
+  if (response.status === 404) {
+    const problem: { code?: string } | undefined = await response.json().catch(() => undefined);
+    return problem?.code === "workspace_not_found" ? undefined : "missing";
+  }
   await response.body?.cancel();
-  if (response.status === 404) return "missing";
   const mtime = response.headers.get("X-File-Mtime");
   return mtime === null ? undefined : Number(mtime);
 }

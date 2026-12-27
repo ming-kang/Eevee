@@ -18,9 +18,10 @@ import {
   type MessageAttachment,
   TicketId,
   WorkerId,
+  workspaceKey,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
-import { resolveInsideWorkspace } from "./workspace-files.ts";
+import { requireWorkspace, resolveInsideWorkspace } from "./workspace-files.ts";
 
 const binaryEnv: ExecutionEnv = new NodeExecutionEnv({ cwd: process.cwd() });
 
@@ -57,7 +58,7 @@ async function resolveUniqueWorkspaceFile(
   token: string,
 ): Promise<WorkspaceAttachment | undefined> {
   let hit: WorkspaceAttachment | undefined;
-  for (const [workspace, root] of workspaces.entries()) {
+  for (const root of workspaces) {
     const prefix = `${basename(resolve(root))}/`;
     const paths = [token];
     if (token.startsWith(prefix)) {
@@ -71,7 +72,7 @@ async function resolveUniqueWorkspaceFile(
         .catch(() => undefined);
       if (!file?.isFile()) continue;
       if (hit) return;
-      hit = { kind: "workspace", workspace, path };
+      hit = { kind: "workspace", workspace: workspaceKey(root), path };
       break;
     }
   }
@@ -135,10 +136,7 @@ async function readAttachment(attachment: MessageAttachment, workspaces: readonl
   }
 
   const { workspace, path } = attachment;
-  const root = workspaces[workspace];
-  if (root === undefined)
-    throw new EngineError("workspace_not_found", `Unknown workspace index ${workspace}`);
-  const abs = await resolveInsideWorkspace(root, path);
+  const abs = await resolveInsideWorkspace(requireWorkspace(workspaces, workspace), path);
   const opened = await binaryEnv.openBinaryReader(abs, { noFollow: true }, BACKGROUND_CONTEXT);
   if (!opened.ok) {
     if (opened.error.code === "is_directory" || opened.error.code === "invalid") {

@@ -109,7 +109,7 @@ export function createStreamRoutes(engine: Engine): readonly StreamRoute[] {
         if (event.type === "summary") {
           stream.send("summary", { projectId: event.projectId, summary: event.summary });
         } else {
-          stream.send("removed", { projectId: event.projectId });
+          stream.send(event.type, { projectId: event.projectId });
         }
       }),
     );

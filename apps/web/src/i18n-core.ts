@@ -239,6 +239,8 @@ export const zhCN = {
   "Actual size": "实际大小",
   "Copy image": "复制图片",
   "This file changed on disk.": "这个文件在磁盘上有改动。",
+  "This folder is no longer in this project, so the file can’t be saved for now.":
+    "该文件夹已不在此项目中，这个文件现在不能保存。",
   "Show the latest": "显示最新内容",
   "Text encoding": "文本编码",
   "This browser can’t play this file": "当前浏览器无法播放这个文件",
@@ -1118,8 +1120,7 @@ export const zhCN = {
   "Can’t open {path}. Choose another directory.": "无法打开 {path}，请选择其他目录。",
   "Can’t create a folder in {path}. Check its permissions or choose another directory.":
     "无法在 {path} 里新建文件夹。请检查权限，或选择其他目录。",
-  "This project no longer uses that directory. Reload the page.":
-    "这个项目已不再使用该目录，请刷新页面。",
+  "This project no longer uses that directory.": "这个项目已不再使用该目录。",
   "{path} changed on disk. Reload it before saving.": "{path} 已在磁盘上改动，请重新加载后再保存。",
   "{path} is not a file.": "{path} 不是文件。",
   "Write something or attach a file first.": "请先写点内容或添加附件。",

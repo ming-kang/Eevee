@@ -1,4 +1,4 @@
-import type { ProjectId, WorkspaceGitDiffResponse } from "@eevee/protocol";
+import type { ProjectId, WorkspaceGitDiffResponse, WorkspaceKey } from "@eevee/protocol";
 import {
   type DiffFileInput,
   type DiffsMessages,
@@ -660,7 +660,7 @@ export const PierreCodeView = memo(function PierreCodeView({
   wrap,
 }: {
   projectId: ProjectId;
-  workspace: number;
+  workspace: WorkspaceKey;
   relPath: string;
   name: string;
   content: string;

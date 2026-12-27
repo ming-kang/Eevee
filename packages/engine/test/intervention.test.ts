@@ -26,6 +26,7 @@ import {
   selectQueuedInputs,
   TicketId,
   WorkerId,
+  workspaceKey,
 } from "@eevee/protocol";
 import { EeveeApiError, type TaskStreamEvent, taskLogPath } from "@eevee/protocol/client";
 import {
@@ -94,7 +95,9 @@ test("withdraws a queued steer without stopping the Router, and restores remaini
       const firstDraft = { text: "First steer", attachments: [image] };
       const secondDraft = {
         text: `${annotationBlock([{ excerpt: "图 6", feedback: "复核" }])}\n\n/hold test`,
-        attachments: [{ kind: "workspace" as const, workspace: 0, path: "review.txt" }],
+        attachments: [
+          { kind: "workspace" as const, workspace: workspaceKey(ws), path: "review.txt" },
+        ],
       };
       await writeFile(join(ws, "review.txt"), "Original version");
       await client.sendRouterMessage(project.id, firstDraft);
@@ -901,7 +904,10 @@ test("Router messages share attachments, workspace mentions, templates and skill
         ticketId = ticket.id;
         await client.sendRouterMessage(id, {
           text: `<annotations>\n{"excerpt":"literal /skill:inspect and @draft.txt"}\n</annotations>\n\n/inspect layout`,
-          attachments: [image, { kind: "workspace", workspace: 0, path: "notes.md" }],
+          attachments: [
+            image,
+            { kind: "workspace", workspace: workspaceKey(ws), path: "notes.md" },
+          ],
           requestId: "message-1",
         });
         await waitFor(
@@ -969,7 +975,9 @@ test("Router messages share attachments, workspace mentions, templates and skill
         await assert.rejects(
           client.sendRouterMessage(id, {
             text: "look",
-            attachments: [{ kind: "workspace", workspace: 5, path: "notes.md" }],
+            attachments: [
+              { kind: "workspace", workspace: workspaceKey("/elsewhere"), path: "notes.md" },
+            ],
           }),
           apiError(404, "workspace_not_found"),
         );

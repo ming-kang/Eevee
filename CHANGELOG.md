@@ -167,6 +167,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** Removed the Memory page, `/memory` endpoints and the `memory.updated` event. Use the project API to set `sharedInstructions` for both roles and `routerInstructions` for the Router alone, replacing `memory` and `instructions` respectively.
 
 ### Fixed
+- Files always come from the folder you picked, even after a project’s folders are reordered, added or removed elsewhere. This covers quick open, the file tree, changes, attachments, saving and going back. Open pages now pick up such changes at once, and a file with unsaved edits stays open when its folder leaves the project. **Breaking:** file endpoints name a workspace by a key such as `ws-34nnav47af7a5` instead of its position.
 - Replaying an answer to a Worker question after a restart no longer starts another turn. When several Workers receive answers at once, they resume within the project's concurrency limit.
 - Deleting or opening a project while the Engine is still checking it for unfinished work at startup no longer fails or opens its session twice, and shutdown waits for that check to finish.
 - Reading a background task right after it starts no longer reports its log as unavailable.

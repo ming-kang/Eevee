@@ -11,7 +11,12 @@ import {
   type WriteWorkspaceFileResponse,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
-import { fileNotFound, outsideWorkspace, resolveInsideWorkspace } from "./workspace-files.ts";
+import {
+  fileNotFound,
+  outsideWorkspace,
+  requireWorkspace,
+  resolveInsideWorkspace,
+} from "./workspace-files.ts";
 import { readCommittedFile } from "./workspace-git.ts";
 
 const PREVIEW_TYPES = new Set([
@@ -62,14 +67,13 @@ async function openWorkspaceFile(
   workspace: string | null,
   relPath: string | null,
 ) {
-  if (workspace === null || !/^\d+$/.test(workspace) || relPath === null) {
-    throw new EngineError("invalid_request", "workspace index and relPath are required");
+  if (workspace === null || relPath === null) {
+    throw new EngineError("invalid_request", "workspace and relPath are required");
   }
   if (relPath.split(/[/\\]/).includes("..")) {
     throw outsideWorkspace("Invalid workspace file path", relPath);
   }
-  const root = workspaces[Number(workspace)];
-  if (root === undefined) throw new EngineError("workspace_not_found", "Unknown workspace index");
+  const root = requireWorkspace(workspaces, workspace);
   const path = await resolveInsideWorkspace(root, relPath);
   const file = await open(
     path,
@@ -90,11 +94,11 @@ async function openWorkspaceFile(
   }
 }
 
-export function workspaceServeCapability(projectId: ProjectId, workspace: string, root: string) {
+export function workspaceServeCapability(projectId: ProjectId, root: string) {
   return (
     "~" +
     createHmac("sha256", serveSecret)
-      .update(JSON.stringify([projectId, workspace, root]))
+      .update(JSON.stringify([projectId, root]))
       .digest("hex")
   );
 }
@@ -218,8 +222,7 @@ export async function serveCommittedImage(
   workspace: string | null,
   relPath: string | null,
 ): Promise<void> {
-  const root = workspace !== null && /^\d+$/.test(workspace) && workspaces[Number(workspace)];
-  if (!root) throw new EngineError("workspace_not_found", "Unknown workspace index");
+  const root = requireWorkspace(workspaces, workspace ?? "");
   const mime = mimeForFilename(basename(relPath ?? ""));
   if (relPath === null || !mime.startsWith("image/"))
     throw new EngineError("invalid_request", "Only committed images can be previewed");

@@ -23,6 +23,7 @@ import {
   type ProjectState,
   parseWithSchema,
   TicketId,
+  workspaceKey,
 } from "@eevee/protocol";
 import {
   type ConversationStreamEvent,
@@ -414,14 +415,14 @@ test("Workspace previews and write-back stay within their binding, and workspace
         ).project.id;
         const raw = (path: string) =>
           fetch(
-            `${url}${API_PREFIX}/projects/${projectId}/files/raw?workspace=1&relPath=${encodeURIComponent(path)}`,
+            `${url}${API_PREFIX}/projects/${projectId}/files/raw?workspace=${workspaceKey(extra)}&relPath=${encodeURIComponent(path)}`,
           );
         const preview = await raw("sample.csv");
         assert.equal(preview.headers.get("content-type"), "text/csv");
         assert.equal(await preview.text(), "name,count\napple,2\n");
         const part = (range: string, path = "sample.csv") =>
           fetch(
-            `${url}${API_PREFIX}/projects/${projectId}/files/raw?workspace=1&relPath=${encodeURIComponent(path)}`,
+            `${url}${API_PREFIX}/projects/${projectId}/files/raw?workspace=${workspaceKey(extra)}&relPath=${encodeURIComponent(path)}`,
             { headers: { Range: range } },
           );
         const middle = await part("bytes=5-9");
@@ -471,12 +472,12 @@ test("Workspace previews and write-back stay within their binding, and workspace
 
         const { project } = await client.createProject({ workspaces: [wbWorkspace] });
         const wbRaw = (path: string) =>
-          `${url}${API_PREFIX}/projects/${project.id}/files/raw?workspace=0&relPath=${encodeURIComponent(path)}`;
+          `${url}${API_PREFIX}/projects/${project.id}/files/raw?workspace=${workspaceKey(wbWorkspace)}&relPath=${encodeURIComponent(path)}`;
         const read = await fetch(wbRaw("notes.md"));
         const mtime = read.headers.get("X-File-Mtime");
         assert.ok(mtime);
         assert.equal(await read.text(), "old");
-        const file = { workspace: 0, path: "notes.md" };
+        const file = { workspace: workspaceKey(wbWorkspace), path: "notes.md" };
         const content = "  实验\n\n";
         const wbUpdated = await client.writeWorkspaceFile(project.id, file, content, {
           expectedMtime: Number(mtime),
@@ -503,7 +504,7 @@ test("Workspace previews and write-back stay within their binding, and workspace
         assert.equal(await readFile(join(dir, "outside.md"), "utf8"), "outside");
         assert.equal((await client.writeWorkspaceFile(project.id, file, "")).size, 0);
 
-        const serve = `${url}${API_PREFIX}/projects/${project.id}/files/serve/0/`;
+        const serve = `${url}${API_PREFIX}/projects/${project.id}/files/serve/${workspaceKey(wbWorkspace)}/`;
         const html = await fetch(`${serve}report/index.html`);
         assert.equal(html.status, 200);
         assert.ok(html.url.startsWith(`${serve}~`));
@@ -1132,9 +1133,19 @@ test("stopping a streaming reply keeps its partial text as aborted and refuses a
   );
 });
 
-test("an image in a stopped reply still opens the file it showed after workspaces are reordered", async () => {
+test("every image in a stopped reply still opens the file it showed after workspaces are reordered", async () => {
+  const shown = ["page", "inline", "wrapped", "shot"];
+  const unbound = ["notes", "code", "linked"];
   const faux = fauxProvider({ models: [{ id: MODEL_ID }], tokensPerSecond: 400 });
   const reply = [
+    "![Page](eevee:file/page.png)",
+    "",
+    "See ![Inline](eevee:file/inline.png) and [notes](eevee:file/notes.png).",
+    "",
+    "[![Linked](eevee:file/wrapped.png)](https://example.com)",
+    "",
+    "`![Code](eevee:file/code.png)`",
+    "",
     "```genui",
     'const note = "<Image"',
     '<Link href="eevee:file/linked.png">Link</Link>',
@@ -1153,7 +1164,7 @@ test("an image in a stopped reply still opens the file it showed after workspace
         [docs, "docs"],
       ] as const) {
         await mkdir(root);
-        for (const name of ["shot.png", "linked.png"]) await writeFile(join(root, name), text);
+        for (const name of [...shown, ...unbound]) await writeFile(join(root, `${name}.png`), text);
       }
       const { id } = (await client.createProject({ workspaces: [app, docs] })).project;
       using lease = await engine.acquireProject(id);
@@ -1180,13 +1191,17 @@ test("an image in a stopped reply still opens the file it showed after workspace
         );
         return [workspace, response.headers.get("content-type"), await response.text()];
       };
-      assert.deepEqual(await read("shot.png"), [0, "image/png", "app"]);
-      await assert.rejects(read("linked.png"), apiError(404));
-
-      await client.updateProject(id, { workspaces: [docs, app] });
-      assert.deepEqual(await read("shot.png"), [1, "image/png", "app"]);
+      const fromApp = [workspaceKey(app), "image/png", "app"];
+      for (const workspaces of [
+        [app, docs],
+        [docs, app],
+      ]) {
+        await client.updateProject(id, { workspaces });
+        for (const name of shown) assert.deepEqual(await read(`${name}.png`), fromApp, name);
+        for (const name of unbound) await assert.rejects(read(`${name}.png`), apiError(404), name);
+      }
       await client.updateProject(id, { workspaces: [docs] });
-      await assert.rejects(read("shot.png"), apiError(404));
+      for (const name of shown) await assert.rejects(read(`${name}.png`), apiError(404), name);
     },
     { faux, responseFactory: () => fauxAssistantMessage(reply) },
   );

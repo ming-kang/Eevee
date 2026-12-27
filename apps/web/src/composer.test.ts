@@ -178,7 +178,7 @@ test("Ticket selections identify the exact Ticket even when the titles coincide"
 });
 
 const file = (name: string, dir: string, root = "") => ({
-  workspace: 0,
+  workspace: "ws-app" as const,
   path: `${dir}/${name}`,
   label: `${root}${dir}/${name}`,
   name,

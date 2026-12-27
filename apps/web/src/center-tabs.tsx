@@ -178,10 +178,7 @@ export const CenterTabs = memo(function CenterTabs({
                     fileActions({
                       projectId: project.id,
                       directory: tab.workspaceId,
-                      file: {
-                        ...tab.file,
-                        workspace: project.workspaces.indexOf(tab.workspaceId),
-                      },
+                      file: tab.file,
                     }),
                   ])
                 }

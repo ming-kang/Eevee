@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { WorkspaceGitEntry } from "@eevee/protocol";
+import { type WorkspaceGitEntry, workspaceKey } from "@eevee/protocol";
 import { parseQuickOpen } from "./command-palette.ts";
 import { expandedPatchLines, findInLines, patchLines, sourceLines } from "./document-find-core.ts";
 import { previewMode } from "./document-preview.ts";
@@ -46,8 +46,11 @@ test("changes walk in the same order as the file tree", () => {
   const roots = ["C:\\work\\app", "C:\\work\\site"];
   const changes = listChanges(
     new Map([
-      [0, git(entry("README.md"), entry("src/z.ts"), entry("src/lib/a.ts"), entry("docs/b.md"))],
-      [1, git(entry("index.html"))],
+      [
+        workspaceKey("C:\\work\\app"),
+        git(entry("README.md"), entry("src/z.ts"), entry("src/lib/a.ts"), entry("docs/b.md")),
+      ],
+      [workspaceKey("C:\\work\\site"), git(entry("index.html"))],
     ]),
     roots,
   );
@@ -56,16 +59,19 @@ test("changes walk in the same order as the file tree", () => {
     ["app/docs/b.md", "app/src/lib/a.ts", "app/src/z.ts", "app/README.md", "site/index.html"],
   );
   assert.equal(findChange(changes, roots, "src/z.ts", "C:\\work\\app")?.file.path, "src/z.ts");
-  assert.equal(findChange(changes, roots, "C:\\work\\site\\index.html")?.file.workspace, 1);
+  assert.equal(
+    findChange(changes, roots, "C:\\work\\site\\index.html")?.file.workspace,
+    workspaceKey("C:\\work\\site"),
+  );
   assert.equal(findChange(changes, roots, "src/z.ts", "C:\\work\\site"), undefined);
 });
 
 test("a file changed by a run opens as a diff only while Git still has one", () => {
-  const focus = { path: "a.ts", workspace: 0, diff: true as const, deliveredAt: 1 };
+  const focus = { path: "a.ts", workspace: "ws-app" as const, diff: true as const, deliveredAt: 1 };
   assert.equal(previewMode(undefined, focus, 1, "M", false).mode, "diff");
   assert.equal(previewMode(undefined, focus, 1, "U", false).mode, "file");
   assert.equal(previewMode(undefined, focus, 1, undefined, false).mode, "file");
-  const asked = { path: "a.ts", workspace: 0, diff: true as const };
+  const asked = { path: "a.ts", workspace: "ws-app" as const, diff: true as const };
   assert.equal(previewMode(undefined, asked, 1, undefined, false).mode, "unavailable");
   assert.equal(previewMode(undefined, asked, 1, "U", false).mode, "diff");
 });

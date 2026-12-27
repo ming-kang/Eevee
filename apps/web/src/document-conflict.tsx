@@ -1,4 +1,4 @@
-import type { ProjectId, WorkspaceGitDiffResponse } from "@eevee/protocol";
+import type { ProjectId, WorkspaceGitDiffResponse, WorkspaceKey } from "@eevee/protocol";
 import { Suspense, useCallback, useMemo, useState } from "react";
 import { useQuery, workspaceFetch } from "./api.ts";
 import { decodeText } from "./document-text.ts";
@@ -24,7 +24,7 @@ export function DocumentConflict({
   close,
 }: {
   projectId: ProjectId;
-  workspace: number;
+  workspace: WorkspaceKey;
   path: string;
   url: string;
   directory: string;

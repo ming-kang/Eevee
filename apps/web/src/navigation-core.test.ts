@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { TicketId, WorkerId } from "@eevee/protocol";
-import { projectSlug } from "./address.ts";
+import { TicketId, WorkerId, type WorkspaceKey, workspaceKey } from "@eevee/protocol";
+import { projectSlug, spotRoot } from "./address.ts";
 import { createOverlayStack } from "./escape-stack.ts";
 import type { LayoutKind } from "./layout.ts";
 import { createNavigation } from "./navigation-core.ts";
@@ -393,7 +393,7 @@ test("a step is worth taking only when the screen of that layout changes", () =>
 test("jumping to chat keeps the source tab, its location and the ticket being reviewed", () => {
   const { history, browser } = opened();
   const file = { path: "a.md", start: 7 };
-  const fileFocus = { ...file, workspace: 0, excerpt: "DHCP" };
+  const fileFocus = { ...file, workspace: "ws-app" as const, excerpt: "DHCP" };
   history.go({ center: "document", file, fileFocus });
   history.go(chatPlace(history.current.place, { kind: "message", entryId: 27 }));
   assert.equal(browser.trail.at(-1), "/m-27");
@@ -423,4 +423,31 @@ test("the center shows the board when a document is missing", () => {
   assert.equal(centerView({ center: "board" }, true), "board");
   assert.equal(centerView({ center: "document" }, true), "document");
   assert.equal(centerView({ center: "document" }, false), "board");
+});
+
+test("a history entry remembers the folder it was opened in, even after a reload", () => {
+  const { browser, history } = opened();
+  const file = (key: WorkspaceKey, workspace?: string) => ({ path: "z.md", key, workspace });
+  const [more, lone] = [workspaceKey("/work/more"), workspaceKey("/work/lone")];
+  history.go({ center: "document", file: file(lone), folder: file(lone) });
+  history.go({ center: "document", file: { path: "s.md", key: lone } });
+  assert.deepEqual(browser.trail, ["/", "/files/z.md", "/files/s.md"]);
+  const roots = ["/work/more", "/work/lone"];
+  const rootOfVisit = (visited: typeof history, list = roots) => {
+    const { file, folder } = visited.current.place;
+    return [file, folder].map((spot) => spot && spotRoot(list, spot));
+  };
+  browser.travel(-1);
+  assert.deepEqual(rootOfVisit(history), ["/work/lone", "/work/lone"]);
+  browser.travel(1);
+  const reloaded = browser.open();
+  browser.travel(-1);
+  assert.deepEqual(rootOfVisit(reloaded), ["/work/lone", "/work/lone"]);
+  assert.deepEqual(rootOfVisit(reloaded, ["/work/more"]), [undefined, undefined]);
+  browser.type(`#/${a}/files/other.md`);
+  assert.equal(rootOfVisit(reloaded)[0], "/work/more");
+  assert.notEqual(
+    screenOf({ ...START, center: "document", file: file(more) }, "wide"),
+    screenOf({ ...START, center: "document", file: file(lone) }, "wide"),
+  );
 });

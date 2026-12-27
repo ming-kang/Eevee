@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { workspaceKey } from "@eevee/protocol";
 import { stepTarget, targetName } from "./step-target.ts";
 
 test("a tool step points at the file, Ticket or Worker it worked on", () => {
@@ -9,7 +10,7 @@ test("a tool step points at the file, Ticket or Worker it worked on", () => {
   assert.deepEqual(target("read", { path: "c:\\Work\\web\\b.ts", offset: 5, limit: 10 }), {
     kind: "file",
     path: "b.ts",
-    workspace: "1",
+    workspace: workspaceKey("C:\\work\\web"),
     start: 5,
     end: 14,
   });

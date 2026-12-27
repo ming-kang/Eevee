@@ -14,7 +14,7 @@ export function fileActions({
 }: {
   projectId: ProjectId;
   directory: string;
-  file: Pick<WorkspaceFile, "workspace" | "path" | "name">;
+  file: Pick<WorkspaceFile, "path" | "name">;
   folder?: boolean;
   deleted?: boolean;
 }): MenuAction[] {
@@ -31,14 +31,14 @@ export function fileActions({
           {
             label: "Open in default app" as const,
             icon: <AppWindow />,
-            run: () => void openNatively(projectId, file, "open"),
+            run: () => void openNatively(projectId, directory, file.path, "open"),
           },
         ]
       : []),
     {
       label: "Show in folder",
       icon: <FolderOpen />,
-      run: () => void openNatively(projectId, file, "reveal"),
+      run: () => void openNatively(projectId, directory, file.path, "reveal"),
     },
   ];
 }

@@ -1,3 +1,4 @@
+import type { WorkspaceKey } from "../eevee-links.ts";
 import {
   type OkResponse,
   OkResponseSchema,
@@ -26,6 +27,7 @@ import {
   ProjectGitStatusResponseSchema,
   type ProjectHistoryPage,
   ProjectHistoryPageSchema,
+  ProjectSettingsUpdatedEventSchema,
   ProjectSnapshotFrameSchema,
   type ProjectState,
   ProjectStateRemovedEventSchema,
@@ -40,7 +42,6 @@ import {
   type ResolveProjectFileResponse,
   ResolveProjectFileResponseSchema,
   type UpdateProjectRequest,
-  type WorkspaceFile,
   type WorkspaceGitDiffResponse,
   WorkspaceGitDiffResponseSchema,
   type WriteWorkspaceFileResponse,
@@ -68,6 +69,7 @@ export type ProjectSummariesStreamEvent =
       readonly projectId: ProjectId;
       readonly summary: ProjectActivitySummary;
     }
+  | { readonly type: "updated"; readonly projectId: ProjectId }
   | { readonly type: "removed"; readonly projectId: ProjectId }
   | {
       readonly type: "end";
@@ -82,13 +84,13 @@ type StreamProjectSummariesOptions = { readonly signal?: AbortSignal };
 
 type ListProjectFilesOptions = {
   readonly q?: string;
-  readonly workspace?: number;
+  readonly workspace?: WorkspaceKey;
   readonly limit?: number;
   readonly signal?: AbortSignal;
 };
 
 type ListProjectFileTreeOptions = {
-  readonly workspace?: number;
+  readonly workspace?: WorkspaceKey;
   readonly refresh?: boolean;
   readonly signal?: AbortSignal;
 };
@@ -207,6 +209,11 @@ export function createProjectsClient(transport: HttpTransport) {
                 type: "summary",
                 ...parseWithSchema(ProjectSummaryUpdateEventSchema, data, "project summary"),
               };
+            case "updated":
+              return {
+                type: "updated",
+                ...parseWithSchema(ProjectSettingsUpdatedEventSchema, data, "project update"),
+              };
             case "removed":
               return {
                 type: "removed",
@@ -286,7 +293,7 @@ export function createProjectsClient(transport: HttpTransport) {
 
     writeWorkspaceFile(
       projectId: ProjectId,
-      file: Pick<WorkspaceFile, "workspace" | "path">,
+      file: { readonly workspace: WorkspaceKey; readonly path: string },
       content: string,
       opts?: { readonly expectedMtime?: number; readonly signal?: AbortSignal },
     ): Promise<WriteWorkspaceFileResponse> {
@@ -305,7 +312,7 @@ export function createProjectsClient(transport: HttpTransport) {
 
     openWorkspaceFile(
       projectId: ProjectId,
-      file: Pick<WorkspaceFile, "workspace" | "path">,
+      file: { readonly workspace: WorkspaceKey; readonly path: string },
       action: OpenWorkspaceFileRequest["action"],
     ): Promise<OkResponse> {
       const request: OpenWorkspaceFileRequest = {
@@ -333,7 +340,7 @@ export function createProjectsClient(transport: HttpTransport) {
 
     getWorkspaceGitDiff(
       projectId: ProjectId,
-      file: { readonly workspace: number; readonly relPath: string },
+      file: { readonly workspace: WorkspaceKey; readonly relPath: string },
       signal?: AbortSignal,
     ): Promise<WorkspaceGitDiffResponse> {
       const query = buildQuery({ workspace: file.workspace, relPath: file.relPath });

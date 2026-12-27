@@ -1,4 +1,4 @@
-import type { ProjectId, ProjectSummary } from "@eevee/protocol";
+import { deepEqualJson, type ProjectId, type ProjectSummary } from "@eevee/protocol";
 import type { ProjectSummariesStreamEvent } from "@eevee/protocol/client";
 import {
   Suspense,
@@ -44,6 +44,7 @@ import { PanelBoundary } from "./panel-boundary.tsx";
 import { chatPlace, START, ticketPlace } from "./place.ts";
 import { type ProjectActivity, updateProjectActivity } from "./project-activity.ts";
 import { cleanupProjectClientState, getProjectIcon, setProjectIcon } from "./project-client.ts";
+import { refreshProjects, setShownProjects, useProjectsRevision } from "./project-list-refresh.ts";
 import { refreshReadiness, useReadiness } from "./readiness.tsx";
 import { REPLY_READS_KEY, replyReads } from "./reply-reads.ts";
 import type { SettingsSection } from "./settings.tsx";
@@ -77,8 +78,7 @@ export function App() {
   useStrayDropGuard();
   const { setPreference, setPreset } = useTheme();
   const attention = useReadiness();
-  const [projectsRevision, setProjectsRevision] = useState(0);
-  const loaded = useQuery(api.listProjects, projectsRevision);
+  const loaded = useQuery(api.listProjects, useProjectsRevision());
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const previousProjectList = useRef<readonly ProjectSummary[]>([]);
   const shownProjects = useRef<readonly ProjectSummary[]>([]);
@@ -88,10 +88,9 @@ export function App() {
     connectProjectSummaries,
     useCallback((event: ProjectSummariesStreamEvent) => {
       if (event.type === "snapshot") {
-        const known = new Set<string>(shownProjects.current.map(({ id }) => id));
-        const ids = Object.keys(event.summaries);
-        if (known.size && (ids.length !== known.size || ids.some((id) => !known.has(id))))
-          setProjectsRevision((current) => current + 1);
+        refreshProjects();
+      } else if (event.type === "updated") {
+        refreshProjects();
       } else if (event.type === "removed") {
         cleanupProjectClientState(event.projectId);
         setProjects((current) => current.filter(({ id }) => id !== event.projectId));
@@ -109,6 +108,7 @@ export function App() {
     const ids = new Set(projects.map(({ id }) => id));
     const gone = shownProjects.current.filter(({ id }) => !ids.has(id));
     shownProjects.current = projects;
+    setShownProjects(projects);
     announcedRemovals.current = new Set(gone.map(({ id }) => projectSlug(id)));
     for (const { id, title } of gone)
       if (!deletedInThisWindow(id)) showToast("“{message}” was deleted elsewhere.", title);
@@ -208,7 +208,18 @@ export function App() {
       if (!ids.has(id)) retireProject(id);
     }
     previousProjectList.current = next;
-    setProjects(next.filter(({ id }) => !isRetiredProject(id)));
+    const shown = new Map(shownProjects.current.map((item) => [item.id, item]));
+    for (const { id, workspaces } of next) {
+      if (!deepEqualJson(shown.get(id)?.workspaces ?? workspaces, workspaces))
+        invalidateWorkspaceFiles(id);
+    }
+    setProjects(
+      next.flatMap((item) => {
+        if (isRetiredProject(item.id)) return [];
+        const current = shown.get(item.id);
+        return [current && deepEqualJson(current, item) ? current : item];
+      }),
+    );
   }, [loaded.data]);
   const editingProject =
     dialog?.kind === "project" ? projects.find(({ id }) => id === dialog.id) : undefined;
@@ -361,7 +372,7 @@ export function App() {
         <Welcome
           ready={!!loaded.data && loaded.data.projects.every(({ id }) => isRetiredProject(id))}
           error={loaded.error}
-          retry={() => setProjectsRevision((current) => current + 1)}
+          retry={() => refreshProjects()}
           covered={dialog !== undefined || overlay !== undefined}
           openSettings={openSettings}
           created={saveProject}
@@ -393,7 +404,7 @@ export function App() {
                   }
                 }
                 closeDialog();
-                setProjectsRevision((current) => current + 1);
+                refreshProjects();
                 refreshReadiness();
               }}
               saved={saveProject}

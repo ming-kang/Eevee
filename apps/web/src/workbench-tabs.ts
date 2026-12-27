@@ -1,5 +1,20 @@
-import type { ProjectSummary, TicketId, WorkspaceFile } from "@eevee/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  deepEqualJson,
+  type ProjectSummary,
+  type TicketId,
+  type WorkspaceFile,
+  workspaceRoot,
+} from "@eevee/protocol";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { pinSpot, spotRoot } from "./address.ts";
 import { useDirtyDocuments, useDocumentLeave } from "./document-leave.tsx";
 import {
   closeDocumentTab,
@@ -11,6 +26,7 @@ import {
   forgetTicketTab,
   lastClosedTab,
   openDocumentTab,
+  openRoots,
   openTabsKey,
   parseSavedTabs,
   pruneDocumentTabs,
@@ -27,6 +43,7 @@ import {
   BOARD,
   documentPlace,
   type EnterPlace,
+  type FileSpot,
   type LeavePlace,
   type Place,
   withoutFile,
@@ -51,19 +68,22 @@ export function useWorkbenchTabs({
   enter: EnterPlace;
   leave: LeavePlace;
 }) {
-  const { center, selection, file } = place;
-  const placeId = center === "document" ? spotId(workspaces, file) : undefined;
-  const here: TabPlace = { center, selection, documentId: placeId };
+  const { center, selection, file, folder } = place;
   const [tabs, setTabs] = useState(() =>
-    restoreTabs(parseSavedTabs(readStorage(openTabsKey(projectId))), here),
+    restoreTabs(parseSavedTabs(readStorage(openTabsKey(projectId))), { center, selection }),
   );
-  if (followPlace(tabs, here) !== tabs) setTabs((current) => followPlace(current, here));
   const { documents, ticket: rememberedTicket, lastDocumentId } = tabs;
+  const roots = useMemo(() => openRoots(workspaces, documents), [workspaces, documents]);
+  const placeId = center === "document" ? spotId(roots, file) : undefined;
+  const here: TabPlace = { center, selection, documentId: placeId };
+  if (followPlace(tabs, here) !== tabs) setTabs((current) => followPlace(current, here));
 
+  const dirty = useDirtyDocuments(projectId);
+  const prune = useEffectEvent((known: ReadonlySet<string>) =>
+    setTabs((current) => pruneDocumentTabs(current, known, dirty)),
+  );
   useEffect(() => {
-    if (!loaded) return;
-    const known = new Set(workspaces);
-    setTabs((current) => pruneDocumentTabs(current, known));
+    if (loaded) prune(new Set(workspaces));
   }, [loaded, workspaces]);
   useEffect(() => {
     if (removed) return;
@@ -77,13 +97,26 @@ export function useWorkbenchTabs({
   }, [projectId, removed, documents, rememberedTicket, lastDocumentId, center, placeId]);
 
   const openIds = useMemo(() => new Set(documents.map(documentTabId)), [documents]);
-  const dirty = useDirtyDocuments(projectId);
   const { leave: leaveDocument, confirm: confirmLeave } = useDocumentLeave(projectId, openIds);
   const activeTab = documents.find((tab) => documentTabId(tab) === placeId);
 
+  const pin = useEffectEvent(() => {
+    const pinned = (spot: FileSpot | undefined) => {
+      if (!spot) return;
+      const root = spotRoot(roots, spot);
+      return root === undefined ? spot : { ...spot, ...pinSpot(roots, root) };
+    };
+    const next = { file: activeTab ? pinned(file) : file, folder: pinned(folder) };
+    if (!deepEqualJson(next, { file, folder })) navigation.update(next);
+  });
+  useLayoutEffect(() => {
+    void [roots, activeTab, file, folder];
+    pin();
+  }, [roots, activeTab, file, folder]);
+
   const openDocument = useCallback(
     ({ workspace, ...file }: WorkspaceFile) => {
-      const workspaceId = workspaces[workspace];
+      const workspaceId = workspaceRoot(workspaces, workspace);
       if (!workspaceId) return false;
       setTabs((current) => openDocumentTab(current, { workspaceId, file }));
       return true;
@@ -91,35 +124,32 @@ export function useWorkbenchTabs({
     [workspaces],
   );
   const showDocument = useCallback(
-    (tab: DocumentTab) => enter(documentPlace(tabSpot(workspaces, tab))),
-    [enter, workspaces],
+    (tab: DocumentTab) => enter(documentPlace(tabSpot(roots, tab))),
+    [enter, roots],
   );
   const openChange = useCallback(
     ({ workspace, ...file }: WorkspaceFile, from?: string) => {
-      const workspaceId = workspaces[workspace];
+      const workspaceId = workspaceRoot(workspaces, workspace);
       if (!workspaceId) return;
       setTabs((current) => stepToChange(current, { workspaceId, file }, dirty, from));
       const { path } = file;
       const change = {
-        ...documentPlace({ ...fileSpot(workspaces, { workspace, path }), diff: true }),
+        ...documentPlace({ ...fileSpot(roots, { workspace, path }), diff: true }),
         fileFocus: { path, workspace, diff: true as const },
       };
       if (from === undefined) enter(change);
       else navigation.update(change);
     },
-    [workspaces, dirty, enter],
+    [workspaces, roots, dirty, enter],
   );
 
   const closeDocumentNow = useRef<(id: string) => void>(() => {});
   closeDocumentNow.current = (id) => {
     const { next } = closeDocumentTab(tabs, id);
-    const inside = ({ center, file }: Place) =>
-      center === "document" && spotId(workspaces, file) === id;
+    const inside = ({ center, file }: Place) => center === "document" && spotId(roots, file) === id;
     if (inside(navigation.current.place))
       leave(
-        next
-          ? documentPlace(tabSpot(workspaces, next))
-          : { ...withoutFile(layout), surface: "center" },
+        next ? documentPlace(tabSpot(roots, next)) : { ...withoutFile(layout), surface: "center" },
         inside,
       );
     setTabs((current) => closeDocumentTab(current, id).tabs);
@@ -157,6 +187,7 @@ export function useWorkbenchTabs({
 
   return {
     documents,
+    roots,
     openIds,
     dirty,
     activeTab,

@@ -6,13 +6,14 @@ import {
   parseEeveeRef as parseRef,
   type QuestionId,
   type ResolveProjectFileQuery,
-  resolveWorkspaceIndex,
   type TicketId,
   type EeveeTicketRef as TicketRef,
   type WorkerId,
-  type WorkspaceFile,
+  type WorkspaceKey,
   workspaceBaseName,
+  workspaceRoot,
 } from "@eevee/protocol";
+import { hintedWorkspace } from "./address.ts";
 import type { BoardSelection } from "./board.ts";
 import { isPlaceholderImageUrl, workspaceUrl } from "./preview.ts";
 import { questionKey } from "./question-transcript.ts";
@@ -101,9 +102,7 @@ export function eeveeFileToQuoteAnchor(
   workspaces: readonly string[],
 ): Extract<SourceAnchor, { kind: "file" }> {
   if (ref.routerEntryId !== undefined) return ref;
-  const workspaceIndex =
-    ref.workspace === undefined ? undefined : resolveWorkspaceIndex(workspaces, ref.workspace);
-  const workspace = workspaceIndex !== undefined ? workspaces[workspaceIndex] : ref.workspace;
+  const workspace = ref.workspace && (hintedWorkspace(workspaces, ref.workspace) ?? ref.workspace);
   return {
     kind: "file",
     path: ref.path,
@@ -152,32 +151,17 @@ export function retainWorkspaceImages(
   );
 }
 
-type ImageFile = Pick<WorkspaceFile, "workspace" | "path">;
-
-const rootNumbers = new Map<string, number>();
-/**
- * The Engine numbers workspaces by their place in a list that can change, and browsers reuse an image
- * with the same address. So the address also tells the folder apart, without naming it.
- */
-function rootNumber(root: string) {
-  const number = rootNumbers.get(root) ?? rootNumbers.size + 1;
-  rootNumbers.set(root, number);
-  return number;
-}
+type FoundPath = { readonly workspace: WorkspaceKey; readonly path: string };
 
 function workspaceImage(
   projectId: ProjectId,
-  workspaces: readonly string[],
-  ref: EeveeFileRef,
-  file: ImageFile,
+  { routerEntryId: _, ...ref }: EeveeFileRef,
+  workspace: string | undefined,
+  path: string,
 ): WorkspaceImage | undefined {
-  const workspace = workspaces[file.workspace];
-  if (!workspace) return undefined;
-  const { routerEntryId: _, ...source } = ref;
-  return {
-    url: `${workspaceUrl(projectId, file)}&root=${rootNumber(workspace)}`,
-    ref: { ...source, workspace, path: file.path },
-  };
+  return workspace === undefined
+    ? undefined
+    : { url: workspaceUrl(projectId, workspace, path), ref: { ...ref, workspace, path } };
 }
 
 export function directWorkspaceImage(
@@ -195,10 +179,7 @@ export function directWorkspaceImage(
     )
       return undefined;
   }
-  const workspace =
-    ref.workspace === undefined ? 0 : resolveWorkspaceIndex(workspaces, ref.workspace);
-  if (workspace === undefined) return undefined;
-  return workspaceImage(projectId, workspaces, ref, { workspace, path: ref.path });
+  return workspaceImage(projectId, ref, hintedWorkspace(workspaces, ref.workspace), ref.path);
 }
 
 export async function resolveWorkspaceImage(
@@ -207,7 +188,7 @@ export async function resolveWorkspaceImage(
   ref: EeveeFileRef,
   resolveFile: (
     ref: ResolveProjectFileQuery,
-  ) => Promise<{ file: ImageFile } | { directory: unknown }>,
+  ) => Promise<{ file: FoundPath } | { directory: unknown }>,
 ): Promise<WorkspaceImage | undefined> {
   const { path, workspace, routerEntryId } = eeveeFileToQuoteAnchor(ref, workspaces);
   try {
@@ -216,7 +197,9 @@ export async function resolveWorkspaceImage(
       ...(workspace && { workspace }),
       ...(routerEntryId && { routerEntryId }),
     });
-    return "file" in found ? workspaceImage(projectId, workspaces, ref, found.file) : undefined;
+    if (!("file" in found)) return undefined;
+    const { file } = found;
+    return workspaceImage(projectId, ref, workspaceRoot(workspaces, file.workspace), file.path);
   } catch {
     return undefined;
   }

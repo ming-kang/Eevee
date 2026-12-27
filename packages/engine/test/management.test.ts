@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { after, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -606,6 +606,14 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
       await waitFor(
         () => events.some((evt) => evt.type === "summary" && evt.projectId === p2),
         "summary event for p2",
+      );
+      const { project: updated } = await client.updateProject(p2, {
+        workspaces: [ws2, `${ws2}${sep}`, ws1],
+      });
+      assert.deepEqual(updated.workspaces, [ws2, ws1]);
+      await waitFor(
+        () => events.some((evt) => evt.type === "updated" && evt.projectId === p2),
+        "update event for p2",
       );
       using work = await createRouterWork(engine, p1);
       const ticket = await work.create({ content: `# Job\n` });

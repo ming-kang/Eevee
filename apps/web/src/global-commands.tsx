@@ -30,6 +30,7 @@ import { useOverlay } from "./escape-stack.ts";
 import { FileIcon } from "./file-icon.tsx";
 import { type Command, commandGroups } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
+import { knownItems, noticeWorkspaces } from "./project-list-refresh.ts";
 import { SHORTCUT_SHEET, SHORTCUTS, shortcutKeys, shortcutLabel } from "./shortcuts.ts";
 import { readStorageJson, writeStorage } from "./storage.ts";
 import { useTicketSearch } from "./ticket-search.ts";
@@ -190,6 +191,7 @@ type QuickOpenFile = QuickOpenCandidate & { id: string; file: WorkspaceFile; det
 
 export function QuickOpen({
   projectId,
+  workspaces,
   openFiles = [],
   openFile,
   openAt,
@@ -197,6 +199,7 @@ export function QuickOpen({
   close,
 }: {
   projectId: ProjectId;
+  workspaces: readonly string[];
   openFiles?: readonly WorkspaceFile[];
   openFile: (file: WorkspaceFile) => void;
   openAt: (file: WorkspaceFile, line: number) => void;
@@ -228,6 +231,7 @@ export function QuickOpen({
         limit: QUICK_OPEN_LIMIT,
         signal,
       });
+      noticeWorkspaces(projectId, files);
       return files;
     },
     [projectId, settledQuery],
@@ -252,7 +256,7 @@ export function QuickOpen({
   const items = useMemo(() => {
     const seen = new Set<string>();
     const fileEntries: QuickOpenFile[] = [];
-    for (const file of [...openFiles, ...(files ?? [])]) {
+    for (const file of [...openFiles, ...knownItems(workspaces, files ?? [])]) {
       const id = `file:${file.workspace}:${file.path}`;
       if (seen.has(id)) continue;
       seen.add(id);
@@ -265,7 +269,7 @@ export function QuickOpen({
       });
     }
     return filterQuickOpen(fileEntries, search);
-  }, [files, openFiles, search]);
+  }, [files, openFiles, workspaces, search]);
 
   const selected = items.length ? Math.min(index, items.length - 1) : -1;
 

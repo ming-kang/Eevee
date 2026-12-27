@@ -1,4 +1,9 @@
-import { MAX_PREVIEW_BYTES, type ProjectId, type WorkspaceFile } from "@eevee/protocol";
+import {
+  MAX_PREVIEW_BYTES,
+  type ProjectId,
+  type WorkspaceFile,
+  workspaceKey,
+} from "@eevee/protocol";
 import { isApiError } from "@eevee/protocol/client";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, useAction } from "./api.ts";
@@ -12,12 +17,16 @@ export function useDocumentEditing({
   projectId,
   id,
   file,
+  directory,
+  removed,
   leave,
   saved,
 }: {
   projectId: ProjectId;
   id: string;
   file: WorkspaceFile;
+  directory: string;
+  removed: boolean;
   leave: LeaveDocument;
   saved: () => void;
 }) {
@@ -41,12 +50,13 @@ export function useDocumentEditing({
   );
 
   function save(overwriting?: number) {
-    if (!draft || !dirty || oversized || busy) return;
+    if (!draft || !dirty || oversized || busy || removed) return;
     if (conflict && overwriting === undefined) return;
     const { content, mtimeMs } = draft;
     void run(async () => {
       try {
-        const next = await api.writeWorkspaceFile(projectId, file, content, {
+        const target = { workspace: workspaceKey(directory), path: file.path };
+        const next = await api.writeWorkspaceFile(projectId, target, content, {
           expectedMtime: overwriting ?? mtimeMs,
         });
         documentDrafts.saved(projectId, id, content, next.mtimeMs);

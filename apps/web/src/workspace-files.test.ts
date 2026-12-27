@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type GitFileStatusCode, TicketId } from "@eevee/protocol";
+import { type GitFileStatusCode, TicketId, type WorkspaceKey } from "@eevee/protocol";
 import { directoryBreadcrumbs, filterDirectories } from "./directory-browser-core.ts";
 import {
   closeDocumentTab,
@@ -13,6 +13,7 @@ import {
   lastClosedTab,
   type OpenTabs,
   openDocumentTab,
+  openRoots,
   parseSavedTabs,
   pruneDocumentTabs,
   rememberClosed,
@@ -23,19 +24,19 @@ import {
   spotId,
   stepToChange,
   type TabPlace,
+  tabSpot,
 } from "./document-tabs.ts";
 import { ancestorDirPaths, buildPierreTreeData, type WorkspaceGitInfo } from "./file-tree.ts";
 import { START } from "./place.ts";
 
 function treeData(
-  snaps: { workspace: number; rootName: string; paths: string[] }[],
-  gitMap = new Map<number, WorkspaceGitInfo>(),
+  snaps: { workspace: WorkspaceKey; rootName: string; paths: string[] }[],
+  gitMap = new Map<WorkspaceKey, WorkspaceGitInfo>(),
   changedOnly = false,
 ) {
   return buildPierreTreeData({
     snapshots: snaps.map((s) => ({ ...s, truncated: false, hidden: [], total: s.paths.length })),
     workspaceCount: snaps.length,
-    selectedWorkspace: -1,
     gitByWorkspace: gitMap,
     changedOnly,
   });
@@ -104,10 +105,10 @@ test("ancestor paths are canonical slash-terminated dirs", () => {
 
 test("single-workspace paths stay unprefixed and merge deleted git files", () => {
   const data = treeData(
-    [{ workspace: 0, rootName: "eevee", paths: ["README.md", "src/app.ts", "empty-dir/"] }],
-    new Map([
+    [{ workspace: "ws-a", rootName: "eevee", paths: ["README.md", "src/app.ts", "empty-dir/"] }],
+    new Map<WorkspaceKey, WorkspaceGitInfo>([
       [
-        0,
+        "ws-a",
         git([
           ["src/app.ts", "M"],
           ["src/removed.ts", "D"],
@@ -121,7 +122,7 @@ test("single-workspace paths stay unprefixed and merge deleted git files", () =>
     { path: "src/removed.ts", status: "deleted" },
   ]);
   assert.deepEqual(data.resolveFile("src/app.ts"), {
-    workspace: 0,
+    workspace: "ws-a",
     path: "src/app.ts",
     name: "app.ts",
     dir: "src",
@@ -132,18 +133,18 @@ test("single-workspace paths stay unprefixed and merge deleted git files", () =>
 });
 
 test("multi-workspace tree disambiguates duplicate names and supports changedOnly", () => {
-  const snaps = [
-    { workspace: 0, rootName: "app", paths: ["src/index.ts", "README.md"] },
-    { workspace: 1, rootName: "app", paths: ["src/new.ts"] },
+  const snaps: Parameters<typeof treeData>[0] = [
+    { workspace: "ws-a", rootName: "app", paths: ["src/index.ts", "README.md"] },
+    { workspace: "ws-b", rootName: "app", paths: ["src/new.ts"] },
   ];
-  const gitMap = new Map([
-    [0, git([["src/index.ts", "M"]])],
-    [1, git([["src/new.ts", "U"]])],
+  const gitMap = new Map<WorkspaceKey, WorkspaceGitInfo>([
+    ["ws-a", git([["src/index.ts", "M"]])],
+    ["ws-b", git([["src/new.ts", "U"]])],
   ]);
   const all = treeData(snaps, gitMap);
   assert.deepEqual(all.rootDirs, ["app/", "app (2)/"]);
   assert.deepEqual(all.paths, ["app/src/index.ts", "app/README.md", "app (2)/src/new.ts"]);
-  assert.equal(all.resolveFile("app (2)/src/new.ts")?.workspace, 1);
+  assert.equal(all.resolveFile("app (2)/src/new.ts")?.workspace, "ws-b");
   assert.deepEqual(treeData(snaps, gitMap, true).paths, ["app/src/index.ts", "app (2)/src/new.ts"]);
 });
 
@@ -178,7 +179,18 @@ test("closing a tab offers its neighbor, and tabs of removed workspaces go away"
   assert.equal(closed.next, docs.documents[0]);
   assert.equal(closeDocumentTab(docs, documentTabId(file)).next, docs.documents[1]);
   assert.equal(closeDocumentTab(first, documentTabId(file)).next, undefined);
-  assert.deepEqual(pruneDocumentTabs(docs, new Set(["workspace-a"])), first);
+  assert.deepEqual(pruneDocumentTabs(docs, new Set(["workspace-a"]), new Set()), first);
+});
+
+test("a tab with unsaved changes outlives its workspace and keeps its own address", () => {
+  const docs = [file, otherFile].reduce(openDocumentTab, empty);
+  const unsaved = new Set([documentTabId(otherFile)]);
+  assert.deepEqual(pruneDocumentTabs(docs, new Set(), unsaved).documents, [docs.documents[1]]);
+  for (const workspaces of [["workspace-a"], ["workspace-c", "workspace-a"], ["workspace-c"]]) {
+    const roots = openRoots(workspaces, [otherFile]);
+    assert.equal(spotId(roots, tabSpot(roots, otherFile)), documentTabId(otherFile));
+    assert.equal(spotId(roots, { path: "a.md" }), spotId(workspaces, { path: "a.md" }));
+  }
 });
 
 test("a project comes back to the tab that was open", () => {

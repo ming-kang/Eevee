@@ -1,3 +1,4 @@
+import { workspaceKey } from "@eevee/protocol";
 import { type EeveeRef, parseEeveeRef } from "./eevee-links.ts";
 import type { ToolStep } from "./transcript.ts";
 
@@ -8,10 +9,10 @@ const comparable = (path: string) => (/^[a-z]:\//i.test(path) ? path.toLowerCase
 function workspaceFile(path: string, workspaces: readonly string[]) {
   const target = slashed(path);
   if (!isAbsolute(target)) return { path: target.replace(/^(?:\.\/)+/, "") };
-  for (const [index, workspace] of workspaces.entries()) {
+  for (const workspace of workspaces) {
     const root = `${slashed(workspace)}/`;
     if (comparable(target).startsWith(comparable(root)))
-      return { path: target.slice(root.length), workspace: String(index) };
+      return { path: target.slice(root.length), workspace: workspaceKey(workspace) };
   }
   return undefined;
 }

@@ -1,4 +1,4 @@
-import { mimeForFilename, type ProjectId } from "@eevee/protocol";
+import { mimeForFilename, type ProjectId, workspaceKey } from "@eevee/protocol";
 import type { SelectedLineRange } from "@pierre/diffs";
 import { memo, type ReactNode, Suspense, useCallback } from "react";
 import { api, useQuery } from "./api.ts";
@@ -18,7 +18,6 @@ const PierreDiffView = lazyPart(() =>
 
 export const DiffView = memo(function DiffView({
   projectId,
-  workspace,
   relPath,
   revision,
   quoteRoot,
@@ -31,7 +30,6 @@ export const DiffView = memo(function DiffView({
   failed,
 }: {
   projectId: ProjectId;
-  workspace: number;
   relPath: string;
   revision: number;
   quoteRoot: string;
@@ -45,17 +43,18 @@ export const DiffView = memo(function DiffView({
 }) {
   const { t } = useI18n();
   const loadDiff = useCallback(
-    (signal: AbortSignal) => api.getWorkspaceGitDiff(projectId, { workspace, relPath }, signal),
-    [projectId, workspace, relPath],
+    (signal: AbortSignal) =>
+      api.getWorkspaceGitDiff(projectId, { workspace: workspaceKey(quoteRoot), relPath }, signal),
+    [projectId, quoteRoot, relPath],
   );
   const { data, error } = useQuery(loadDiff, revision);
 
   if (error) return failed;
   if (!data) return <Loading />;
-  if (data.workspace !== workspace || data.relPath !== relPath) return failed;
+  if (data.relPath !== relPath) return failed;
   if (data.binary && previewKind(mimeForFilename(relPath)) === "image") {
-    const current = workspaceUrl(projectId, { workspace, path: relPath });
-    const committed = workspaceUrl(projectId, { workspace, path: data.prevRelPath ?? relPath });
+    const current = workspaceUrl(projectId, quoteRoot, relPath);
+    const committed = workspaceUrl(projectId, quoteRoot, data.prevRelPath ?? relPath);
     return (
       <ImageDiff
         key={revision}

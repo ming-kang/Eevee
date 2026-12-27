@@ -1,4 +1,4 @@
-import type { ProjectId } from "@eevee/protocol";
+import type { ProjectId, WorkspaceKey } from "@eevee/protocol";
 import {
   type DiffFileInput,
   type FileDiffMetadata,
@@ -11,7 +11,7 @@ import {
 
 export function pierreCacheKey(
   projectId: ProjectId,
-  workspace: number,
+  workspace: WorkspaceKey,
   path: string,
   variant: string,
   content: string,
@@ -82,7 +82,7 @@ export function serializeFilePatch(file: FileDiffMetadata): string {
 
 export function readPatchSections(
   projectId: ProjectId,
-  workspace: number,
+  workspace: WorkspaceKey,
   path: string,
   patch: string,
 ) {

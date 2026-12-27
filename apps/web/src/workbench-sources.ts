@@ -49,6 +49,7 @@ export function useOpenSource({
     (anchor: SourceAnchor, excerpt?: string, deliveredAt?: number) => {
       const current = pending();
       void resolveSource(anchor, {
+        workspaces,
         tickets,
         resolveTicket: ensureTicket,
         resolveWorker: (workerId) => api.getWorkerTicket(projectId, workerId),

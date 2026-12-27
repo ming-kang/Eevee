@@ -72,19 +72,18 @@ export function DocumentBody({
 }) {
   const { path, workspace } = file;
   const resolveImage = useCallback(
-    (href: string) => workspaceImageUrl(projectId, { path, workspace }, href),
-    [projectId, path, workspace],
+    (href: string) => workspaceImageUrl(projectId, directory, path, href),
+    [projectId, path, directory],
   );
   const resolveLink = useCallback(
-    (href: string) => workspaceLink({ path, workspace }, href),
-    [path, workspace],
+    (href: string) => workspaceLink(workspace, path, href),
+    [workspace, path],
   );
   switch (preview.kind) {
     case "diff":
       return (
         <DiffView
           projectId={projectId}
-          workspace={workspace}
           relPath={path}
           revision={revision}
           quoteRoot={directory}

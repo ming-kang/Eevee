@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { errorMessage } from "@eevee/agent";
 import { type OpenWorkspaceFileRequest, opensInDefaultApp } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
-import { resolveInsideWorkspace } from "./workspace-files.ts";
+import { requireWorkspace, resolveInsideWorkspace } from "./workspace-files.ts";
 
 const FAILURE_WINDOW_MS = 1500;
 
@@ -54,8 +54,7 @@ export async function openWorkspacePath(
   { workspace, relPath, action }: OpenWorkspaceFileRequest,
   launch: (command: NativeCommand) => Promise<void> = launchNative,
 ): Promise<void> {
-  const root = workspaces[workspace];
-  if (root === undefined) throw new EngineError("workspace_not_found", "Unknown workspace index");
+  const root = requireWorkspace(workspaces, workspace);
   const path = await resolveInsideWorkspace(root, relPath);
   if (action === "open") {
     if (!(await stat(path)).isFile())

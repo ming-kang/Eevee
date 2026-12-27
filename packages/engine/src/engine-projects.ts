@@ -52,7 +52,7 @@ import { assertWorkspacesReady } from "./readiness.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
 import type { EngineStore, ProjectDeletion } from "./store.ts";
 import { buildUserMessageContent } from "./workspace-attachments.ts";
-import { resolveWorkspaceRef } from "./workspace-files.ts";
+import { requireWorkspace, resolveWorkspaceRef } from "./workspace-files.ts";
 
 export type ProjectsHandle = ReturnType<typeof createProjectsHandle>;
 
@@ -206,6 +206,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
         if (updated === undefined) {
           throw new EngineError("project_not_found", `Unknown project ${projectId}`);
         }
+        pool.notifyProjectUpdated(projectId);
         return { project: updated };
       });
     },
@@ -224,18 +225,9 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
       { workspace, q = "", limit }: ProjectFilesQuery,
     ): Promise<ListProjectFilesResponse> => {
       const { workspaces } = deps.requireProject(projectId);
-      const root = workspace === undefined ? undefined : workspaces[workspace];
-      if (workspace !== undefined && root === undefined) {
-        throw new EngineError("workspace_not_found", `Unknown workspace index ${workspace}`);
-      }
-      const files = await deps.workspaceIndex.search(
-        root === undefined ? workspaces : [root],
-        q,
-        limit,
-      );
-      return {
-        files: workspace === undefined ? files : files.map((file) => ({ ...file, workspace })),
-      };
+      const searched =
+        workspace === undefined ? workspaces : [requireWorkspace(workspaces, workspace)];
+      return { files: await deps.workspaceIndex.search(searched, q, limit) };
     },
 
     listFileTree: async (

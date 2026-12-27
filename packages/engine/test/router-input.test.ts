@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ProjectHandle } from "@eevee/core";
-import { API_PREFIX, extractContentText } from "@eevee/protocol";
+import { API_PREFIX, extractContentText, workspaceKey } from "@eevee/protocol";
 import { withTestEngine } from "./helpers.ts";
 
 function holdPreparation(handle: ProjectHandle) {
@@ -68,7 +68,7 @@ test("Router admits slow inputs in order, independently per project, and replays
     );
     const attachment = {
       text: "Read note",
-      attachments: [{ kind: "workspace" as const, workspace: 0, path: "note.txt" }],
+      attachments: [{ kind: "workspace" as const, workspace: workspaceKey(dir), path: "note.txt" }],
     };
     await assert.rejects(projects.sendRouterMessage(id, attachment), { status: 404 });
     await writeFile(join(dir, "note.txt"), "note");
@@ -219,12 +219,12 @@ test("sent history rejects replaces payloads and has no edit-only message endpoi
 test("queue withdrawal and stop restore original draft text and attachments without touching history", async () => {
   const started = Promise.withResolvers<void>();
   let calls = 0;
-  const attachments = [
-    { kind: "workspace" as const, workspace: 0, path: "note.txt" },
-    { kind: "inline" as const, name: "a.png", mimeType: "image/png", data: "QUFB" },
-  ];
   await withTestEngine(
     async ({ client, engine, dir }) => {
+      const attachments = [
+        { kind: "workspace" as const, workspace: workspaceKey(dir), path: "note.txt" },
+        { kind: "inline" as const, name: "a.png", mimeType: "image/png", data: "QUFB" },
+      ];
       await writeFile(join(dir, "note.txt"), "note");
       const { project } = await client.createProject({ workspaces: [dir] });
       using lease = await engine.acquireProject(project.id);

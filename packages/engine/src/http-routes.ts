@@ -92,6 +92,7 @@ import {
 import { openWorkspacePath } from "./native-open.ts";
 import { ENGINE_VERSION } from "./runtime.ts";
 import { checkForUpdate } from "./update-check.ts";
+import { requireWorkspace } from "./workspace-files.ts";
 import { getProjectGitStatus, getWorkspaceGitDiff } from "./workspace-git.ts";
 import {
   serveCommittedImage,
@@ -540,10 +541,10 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       async ({ req, res, params }) => {
         const { projectId, workspace, filePath } = params;
         const workspaces = projects.get(projectId).workspaces;
-        const root = /^\d+$/.test(workspace) ? workspaces[Number(workspace)] : undefined;
-        if (root === undefined)
-          throw new EngineError("workspace_not_found", "Unknown workspace index");
-        const capability = workspaceServeCapability(projectId, workspace, root);
+        const capability = workspaceServeCapability(
+          projectId,
+          requireWorkspace(workspaces, workspace),
+        );
         const authorized = filePath.startsWith(`${capability}/`);
         const fetchSite = req.headers["sec-fetch-site"];
         const crossSite =

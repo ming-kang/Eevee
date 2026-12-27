@@ -6,6 +6,8 @@ import {
   type TicketSummary,
   WorkerId,
   type WorkspaceFile,
+  type WorkspaceKey,
+  workspaceRoot,
 } from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
 import type { FileFocus } from "./document-quote.ts";
@@ -16,7 +18,7 @@ type SourceTarget =
   | { readonly kind: "board"; readonly selection: BoardSelection }
   | { readonly kind: "router"; readonly focus: MessageFocus }
   | { readonly kind: "file"; readonly file: WorkspaceFile; readonly focus: FileFocus }
-  | { readonly kind: "directory"; readonly workspace: number; readonly path: string }
+  | { readonly kind: "directory"; readonly workspace: WorkspaceKey; readonly path: string }
   | { readonly kind: "unavailable" };
 
 export type SourceAnchor = QuoteAnchor & {
@@ -25,6 +27,7 @@ export type SourceAnchor = QuoteAnchor & {
 };
 
 type SourceContext = {
+  readonly workspaces: readonly string[];
   readonly tickets: readonly Pick<TicketSummary, "id">[];
   readonly resolveTicket?: (id: TicketId) => Promise<Pick<TicketSummary, "id"> | undefined>;
   readonly resolveWorker: (id: WorkerId) => Promise<{ ticketId: TicketId }>;
@@ -76,8 +79,14 @@ export async function resolveSource(
         })
         .catch(() => undefined);
       if (!found) return { kind: "unavailable" };
-      if ("directory" in found) return { kind: "directory", ...found.directory };
+      const known = (item: { readonly workspace: WorkspaceKey }) =>
+        workspaceRoot(context.workspaces, item.workspace) !== undefined;
+      if ("directory" in found)
+        return known(found.directory)
+          ? { kind: "directory", ...found.directory }
+          : { kind: "unavailable" };
       const { file } = found;
+      if (!known(file)) return { kind: "unavailable" };
       return {
         kind: "file",
         file,

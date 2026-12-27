@@ -7,18 +7,20 @@ import {
 } from "@earendil-works/chord/context";
 import type { ExecutionEnv, ShellExecOptions } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import type {
-  GitFileStatusCode,
-  ProjectGitStatusResponse,
-  WorkspaceGitDiffResponse,
-  WorkspaceGitEntry,
-  WorkspaceGitStatus,
+import {
+  type GitFileStatusCode,
+  type ProjectGitStatusResponse,
+  type WorkspaceGitDiffResponse,
+  type WorkspaceGitEntry,
+  type WorkspaceGitStatus,
+  workspaceKey,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 import {
   fileNotFound,
   isContainedIn,
   outsideWorkspace,
+  requireWorkspace,
   resolveInsideWorkspace,
 } from "./workspace-files.ts";
 
@@ -28,7 +30,6 @@ const GIT_MAX_STDERR_CHARS = 64 * 1024;
 const MAX_DIFF_BYTES = 512 * 1024;
 const BINARY_SNIFF_BYTES = 8_192;
 const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true });
-const inflightWorkspaceStatus = new Map<string, Promise<WorkspaceGitStatus>>();
 const binaryEnv: ExecutionEnv = new NodeExecutionEnv({ cwd: process.cwd() });
 
 type GitProcessResult = {
@@ -384,43 +385,33 @@ async function findGitStatusEntry(
   return entry;
 }
 
-function getSingleWorkspaceGitStatus(
-  workspace: number,
+async function getSingleWorkspaceGitStatus(
   root: string,
   signal?: AbortSignal,
 ): Promise<WorkspaceGitStatus> {
+  const workspace = workspaceKey(root);
   const resolvedRoot = resolve(root);
-  const key = `${workspace}\0${resolvedRoot}`;
-  const pending = inflightWorkspaceStatus.get(key);
-  if (pending !== undefined) return pending;
-  const run = (async (): Promise<WorkspaceGitStatus> => {
-    const [repo, statusRes, countRes] = await Promise.all([
-      detectGitRepo(resolvedRoot, signal),
-      runGit(resolvedRoot, ["status", "--porcelain=v1", "-z", "-uall", "--", "."], signal),
-      runGit(
-        resolvedRoot,
-        ["diff", "--no-ext-diff", "--no-textconv", "-M", "--numstat", "-z", "HEAD", "--", "."],
-        signal,
-      ),
-    ]);
-    if (!repo.isGitRepo || !statusRes.ok) {
-      return { workspace, isGitRepo: false, entries: [] };
-    }
-    const counts = countRes.ok ? parseGitNumstat(countRes.stdout, repo.prefix) : undefined;
-    return {
-      workspace,
-      isGitRepo: true,
-      entries: parseGitStatusPorcelain(statusRes.stdout, repo.prefix).map((entry) => ({
-        ...entry,
-        ...counts?.get(entry.relPath),
-      })),
-    };
-  })();
-  inflightWorkspaceStatus.set(key, run);
-  void run.finally(() => {
-    if (inflightWorkspaceStatus.get(key) === run) inflightWorkspaceStatus.delete(key);
-  });
-  return run;
+  const [repo, statusRes, countRes] = await Promise.all([
+    detectGitRepo(resolvedRoot, signal),
+    runGit(resolvedRoot, ["status", "--porcelain=v1", "-z", "-uall", "--", "."], signal),
+    runGit(
+      resolvedRoot,
+      ["diff", "--no-ext-diff", "--no-textconv", "-M", "--numstat", "-z", "HEAD", "--", "."],
+      signal,
+    ),
+  ]);
+  if (!repo.isGitRepo || !statusRes.ok) {
+    return { workspace, isGitRepo: false, entries: [] };
+  }
+  const counts = countRes.ok ? parseGitNumstat(countRes.stdout, repo.prefix) : undefined;
+  return {
+    workspace,
+    isGitRepo: true,
+    entries: parseGitStatusPorcelain(statusRes.stdout, repo.prefix).map((entry) => ({
+      ...entry,
+      ...counts?.get(entry.relPath),
+    })),
+  };
 }
 
 export async function getProjectGitStatus(
@@ -428,7 +419,7 @@ export async function getProjectGitStatus(
   signal?: AbortSignal,
 ): Promise<ProjectGitStatusResponse> {
   const results = await Promise.all(
-    workspaces.map((root, workspace) => getSingleWorkspaceGitStatus(workspace, root, signal)),
+    workspaces.map((root) => getSingleWorkspaceGitStatus(root, signal)),
   );
   return { workspaces: results };
 }
@@ -542,14 +533,11 @@ export async function getWorkspaceGitDiff(
   relPathParam: string | null,
   signal?: AbortSignal,
 ): Promise<WorkspaceGitDiffResponse> {
-  if (workspaceParam === null || !/^\d+$/.test(workspaceParam) || relPathParam === null) {
-    throw new EngineError("invalid_request", "workspace index and relPath are required");
+  if (workspaceParam === null || relPathParam === null) {
+    throw new EngineError("invalid_request", "workspace and relPath are required");
   }
-  const workspace = Number(workspaceParam);
-  const root = workspaces[workspace];
-  if (root === undefined) {
-    throw new EngineError("workspace_not_found", "Unknown workspace index");
-  }
+  const root = requireWorkspace(workspaces, workspaceParam);
+  const workspace = workspaceKey(root);
 
   const resolvedRoot = resolve(root);
   const { realPath, posixRelPath } = await resolveWorkspaceGitTarget(resolvedRoot, relPathParam);

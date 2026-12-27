@@ -3,13 +3,15 @@ import {
   type GitFileStatusCode,
   type ProjectState,
   type ProjectSummary,
+  type WorkspaceKey,
 } from "@eevee/protocol";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import type { WorkspaceGitInfo } from "./file-tree.ts";
+import { knownItems, noticeWorkspaces } from "./project-list-refresh.ts";
 
 export type WorkspaceGit = {
-  readonly byWorkspace: ReadonlyMap<number, WorkspaceGitInfo>;
+  readonly byWorkspace: ReadonlyMap<WorkspaceKey, WorkspaceGitInfo>;
   readonly pending: boolean;
   readonly refresh: () => void;
 };
@@ -60,20 +62,27 @@ export function useWorkspaceGit(
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((current) => current + 1), []);
   const load = useCallback(
-    (signal: AbortSignal) => api.getProjectGitStatus(project.id, signal),
+    async (signal: AbortSignal) => {
+      const status = await api.getProjectGitStatus(project.id, signal);
+      noticeWorkspaces(project.id, status.workspaces);
+      return status;
+    },
     [project.id],
   );
   const { data: latest, error } = useQuery(load, project.updatedAt + revision + pulse, active);
   const data = useSettled(latest);
   const byWorkspace = useMemo(() => {
-    const map = new Map<number, WorkspaceGitInfo>();
-    for (const { workspace, isGitRepo, entries } of data?.workspaces ?? []) {
+    const map = new Map<WorkspaceKey, WorkspaceGitInfo>();
+    for (const { workspace, isGitRepo, entries } of knownItems(
+      project.workspaces,
+      data?.workspaces ?? [],
+    )) {
       const statusByPath = new Map<string, GitFileStatusCode>();
       for (const entry of entries) statusByPath.set(entry.relPath, entry.status);
       map.set(workspace, { isGitRepo, statusByPath, entries });
     }
     return map;
-  }, [data]);
+  }, [data, project.workspaces]);
   const pending = !data && !error;
   return useMemo(() => ({ byWorkspace, pending, refresh }), [byWorkspace, pending, refresh]);
 }

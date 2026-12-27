@@ -20,7 +20,7 @@ import {
   unsafe,
 } from "@earendil-works/pi-schema";
 import { MAX_MESSAGE_ATTACHMENTS } from "../file-parts.ts";
-import { WorkerId, WorkerTitleSchema } from "./common.ts";
+import { WorkerId, WorkerTitleSchema, WorkspaceKeySchema } from "./common.ts";
 
 export * from "./conversation-docs.ts";
 
@@ -144,7 +144,7 @@ const InlineMessageAttachmentSchema = obj({
 
 const WorkspaceMessageAttachmentSchema = obj({
   kind: lit("workspace"),
-  workspace: int({ minimum: 0 }),
+  workspace: WorkspaceKeySchema,
   path: str({ minLength: 1 }),
   name: opt(str({ minLength: 1 })),
   mimeType: opt(str({ minLength: 1 })),

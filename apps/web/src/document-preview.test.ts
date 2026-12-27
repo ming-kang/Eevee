@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { utils, write } from "@e965/xlsx";
+import { type WorkspaceKey, workspaceKey } from "@eevee/protocol";
 import type { SpanScrollRequest } from "@pierre/diffs";
 import {
   createDocumentDrafts,
@@ -87,12 +88,13 @@ test("previewKind maps MIME types; HTML sandbox never forwards the referrer", ()
 });
 
 test("workspace URLs encode segments and image resolution stays inside the workspace", () => {
-  const file = { workspace: 2, path: "docs/A+B #1.md" };
-  const url = new URL(workspaceUrl(projectA, file), "http://localhost");
+  const folder = "/work/docs";
+  const file = [projectA, folder, "docs/A+B #1.md"] as const;
+  const url = new URL(workspaceUrl(...file), "http://localhost");
   assert.equal(url.pathname, `/api/projects/${projectA}/files/raw`);
-  const root = `/api/projects/${projectA}/files/serve/2/`;
-  assert.equal(workspaceServeUrl(projectA, file), `${root}docs/A%2BB%20%231.md`);
-  assert.equal(workspaceImageUrl(projectA, file, "../assets/a.jpg"), `${root}assets/a.jpg`);
+  const root = `/api/projects/${projectA}/files/serve/${workspaceKey(folder)}/`;
+  assert.equal(workspaceServeUrl(...file), `${root}docs/A%2BB%20%231.md`);
+  assert.equal(workspaceImageUrl(...file, "../assets/a.jpg"), `${root}assets/a.jpg`);
   for (const p of [
     "../../1/secret.png",
     "//elsewhere",
@@ -101,7 +103,7 @@ test("workspace URLs encode segments and image resolution stays inside the works
     "a%2fb.jpg",
     "..\\secret",
   ])
-    assert.equal(workspaceImageUrl(projectA, file, p), undefined, p);
+    assert.equal(workspaceImageUrl(...file, p), undefined, p);
 });
 
 for (const bookType of ["xlsx", "biff8"] as const) {
@@ -131,14 +133,14 @@ test("no-newline marker is metadata; Pierre cache keys cover all dimensions", ()
   const patch = ["--- a/f.txt", "+++ b/f.txt", "@@ -1 +1 @@", "-old", "+new", marker, ""].join(
     "\n",
   );
-  const [section] = readPatchSections(projectA, 0, "f.txt", patch);
+  const [section] = readPatchSections(projectA, "ws-app", "f.txt", patch);
   assert.deepEqual(section?.file.additionLines, ["new"]);
   assert.equal(section?.file.hunks[0]?.noEOFCRAdditions, true);
   assert.deepEqual(parseUnifiedDiff(patch).at(-1), { kind: "meta", text: marker });
-  const key = pierreCacheKey(projectA, 0, "src/f.ts", "code", "let x = 1;");
-  assert.equal(pierreCacheKey(projectA, 0, "src/f.ts", "code", "let x = 1;"), key);
-  assert.notEqual(pierreCacheKey(projectA, 0, "src/f.ts", "code", "let x = 2;"), key);
-  assert.notEqual(pierreCacheKey(projectB, 1, "src/next.ts", "old", "let x = 1;"), key);
+  const key = pierreCacheKey(projectA, "ws-app", "src/f.ts", "code", "let x = 1;");
+  assert.equal(pierreCacheKey(projectA, "ws-app", "src/f.ts", "code", "let x = 1;"), key);
+  assert.notEqual(pierreCacheKey(projectA, "ws-app", "src/f.ts", "code", "let x = 2;"), key);
+  assert.notEqual(pierreCacheKey(projectB, "ws-docs", "src/next.ts", "old", "let x = 1;"), key);
 });
 
 test("fallback patch holds several file diffs; contents diffs round-trip through serialization", () => {
@@ -158,7 +160,7 @@ test("fallback patch holds several file diffs; contents diffs round-trip through
     "",
   ].join("\n");
   assert.deepEqual(
-    readPatchSections(projectA, 0, "new.txt", patch).map(({ file }) => file.name),
+    readPatchSections(projectA, "ws-app", "new.txt", patch).map(({ file }) => file.name),
     ["old.txt", "new.txt"],
   );
 });
@@ -287,19 +289,22 @@ test("file focus verifies the excerpt at its range and never clamps a changed so
 });
 
 test("file focus applies only to the exact file it was resolved to", () => {
-  const file = { workspace: 1, path: "src/a.ts", label: "root/src/a.ts" };
-  const focus = (path: string, workspace = 1): FileFocus => ({ path, workspace });
+  const file = { workspace: "ws-docs" as const, path: "src/a.ts", label: "root/src/a.ts" };
+  const focus = (path: string, workspace: WorkspaceKey = "ws-docs"): FileFocus => ({
+    path,
+    workspace,
+  });
   assert.equal(fileFocusMatchesFile(focus("src/a.ts"), file), true);
   assert.equal(fileFocusMatchesFile(focus("a.ts"), file), false);
   assert.equal(fileFocusMatchesFile(focus("lib/src/a.ts"), file), false);
   assert.equal(fileFocusMatchesFile(focus("src\\a.ts"), file), true);
-  assert.equal(fileFocusMatchesFile(focus("src/a.ts", 2), file), false);
+  assert.equal(fileFocusMatchesFile(focus("src/a.ts", "ws-app"), file), false);
   assert.equal(fileFocusMatchesFile(focus("src/b.ts"), file), false);
 });
 
 test("diff focus resolves HEAD excerpts against old content and working lines against new content", () => {
   const data = {
-    workspace: 1,
+    workspace: "ws-docs" as const,
     relPath: "src/a.ts",
     prevRelPath: "src/old.ts",
     status: "M" as const,
@@ -312,7 +317,7 @@ test("diff focus resolves HEAD excerpts against old content and working lines ag
   assert.deepEqual(
     resolveDiffFileFocus(data, {
       path: "src/old.ts",
-      workspace: 1,
+      workspace: "ws-docs" as const,
       start: 2,
       end: 2,
       excerpt: "head 2",
@@ -323,7 +328,7 @@ test("diff focus resolves HEAD excerpts against old content and working lines ag
   assert.deepEqual(
     resolveDiffFileFocus(data, {
       path: "src/old.ts",
-      workspace: 1,
+      workspace: "ws-docs" as const,
       start: 2,
       excerpt: "head 2 changed",
       revision: "HEAD",
@@ -333,14 +338,19 @@ test("diff focus resolves HEAD excerpts against old content and working lines ag
   assert.deepEqual(
     resolveDiffFileFocus(data, {
       path: "root/src/a.ts",
-      workspace: 1,
+      workspace: "ws-docs" as const,
       start: 2,
       excerpt: "head 2 changed",
     }),
     { kind: "match", side: "additions", start: 2, end: 2, verified: true },
   );
   assert.deepEqual(
-    resolveDiffFileFocus(data, { path: "src/a.ts", workspace: 2, start: 2, revision: "HEAD" }),
+    resolveDiffFileFocus(data, {
+      path: "src/a.ts",
+      workspace: "ws-other",
+      start: 2,
+      revision: "HEAD",
+    }),
     { kind: "unavailable", side: "deletions" },
   );
 });
@@ -356,7 +366,7 @@ test("diff focus falls back to parsed hunks and reports added-file HEAD sides as
     " ctx 3",
   ].join("\n");
   const parsedOnly = {
-    workspace: 0,
+    workspace: "ws-app" as const,
     relPath: "src/a.ts",
     diff,
     binary: false,
@@ -365,7 +375,7 @@ test("diff focus falls back to parsed hunks and reports added-file HEAD sides as
   assert.deepEqual(
     resolveDiffFileFocus(parsedOnly, {
       path: "src/a.ts",
-      workspace: 0,
+      workspace: "ws-app" as const,
       start: 2,
       excerpt: "head 2",
       revision: "HEAD",
@@ -375,7 +385,7 @@ test("diff focus falls back to parsed hunks and reports added-file HEAD sides as
   assert.deepEqual(
     resolveDiffFileFocus(parsedOnly, {
       path: "src/a.ts",
-      workspace: 0,
+      workspace: "ws-app" as const,
       excerpt: "head 2",
       revision: "HEAD",
     }),
@@ -384,7 +394,13 @@ test("diff focus falls back to parsed hunks and reports added-file HEAD sides as
   assert.deepEqual(
     resolveDiffFileFocus(
       { ...parsedOnly, diff: "@@ -0,0 +1 @@\n+new", relPath: "src/new.ts" },
-      { path: "src/new.ts", workspace: 0, start: 1, excerpt: "new", revision: "HEAD" },
+      {
+        path: "src/new.ts",
+        workspace: "ws-app" as const,
+        start: 1,
+        excerpt: "new",
+        revision: "HEAD",
+      },
     ),
     { kind: "unavailable", side: "deletions" },
   );
@@ -485,8 +501,8 @@ test("bare CR lines agree between quote verification and quoted table cells", ()
 });
 
 test("each explicit file visit requests its own mode, including an identical Diff after manual exit", () => {
-  const diff = { workspace: 0, path: "curve.ts", start: 159, diff: true } as const;
-  const file = { workspace: 0, path: "curve.ts", start: 14 };
+  const diff = { workspace: "ws-app" as const, path: "curve.ts", start: 159, diff: true } as const;
+  const file = { workspace: "ws-app" as const, path: "curve.ts", start: 14 };
   const first = previewMode(undefined, diff, 1, "M", false);
   assert.equal(first.mode, "diff");
   const ordinary = previewMode(first, file, 2, "M", false);
@@ -501,8 +517,8 @@ test("each explicit file visit requests its own mode, including an identical Dif
 });
 
 test("Diff and HEAD wait for Git, respect dirty drafts, and do not silently reopen on refresh", () => {
-  const head = { workspace: 0, path: "curve.ts", revision: "HEAD" } as const;
-  const diff = { workspace: 0, path: "curve.ts", diff: true } as const;
+  const head = { workspace: "ws-app" as const, path: "curve.ts", revision: "HEAD" } as const;
+  const diff = { workspace: "ws-app" as const, path: "curve.ts", diff: true } as const;
   for (const focus of [head, diff]) {
     const waiting = previewMode(undefined, focus, 1, "pending", false);
     assert.equal(waiting.mode, "pending");
@@ -551,20 +567,25 @@ test("Pierre requests each visit in virtual coordinates, using the requested dif
 
 test("a truncated patch cannot substitute adjacent lines for a missing focus range", () => {
   const data = {
-    workspace: 0,
+    workspace: "ws-app" as const,
     relPath: "curve.ts",
     diff: "@@ -159 +159 @@\n-old\n+new",
     binary: false,
     truncated: true,
   };
   assert.equal(
-    resolveDiffFileFocus(data, { workspace: 0, path: "curve.ts", start: 158, end: 159, diff: true })
-      .kind,
+    resolveDiffFileFocus(data, {
+      workspace: "ws-app" as const,
+      path: "curve.ts",
+      start: 158,
+      end: 159,
+      diff: true,
+    }).kind,
     "unavailable",
   );
   assert.equal(
     resolveDiffFileFocus(data, {
-      workspace: 0,
+      workspace: "ws-app" as const,
       path: "curve.ts",
       start: 159,
       end: 160,
@@ -575,7 +596,7 @@ test("a truncated patch cannot substitute adjacent lines for a missing focus ran
 });
 
 test("backgrounded Diff tabs keep Diff while transient focus states clear and new visits open file", () => {
-  const diff = { workspace: 0, path: "curve.ts", start: 159, diff: true } as const;
+  const diff = { workspace: "ws-app" as const, path: "curve.ts", start: 159, diff: true } as const;
   const showing = previewMode(undefined, diff, 1, "M", false);
   assert.equal(showing.mode, "diff");
 
@@ -770,7 +791,7 @@ test("oversized and separately loaded files are never downloaded for their metad
 });
 
 test("a preview notice reports edits and changes before an unreachable quote", () => {
-  const focus: FileFocus = { path: "a.md", workspace: 0, start: 2, deliveredAt: 5 };
+  const focus: FileFocus = { path: "a.md", workspace: "ws-app" as const, start: 2, deliveredAt: 5 };
   const noticeOf = (input: Partial<Parameters<typeof previewNotice>[0]>) =>
     previewNotice({
       mode: "file",

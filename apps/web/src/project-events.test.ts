@@ -13,6 +13,7 @@ import {
   TicketId,
   type TicketSummary,
   WorkerId,
+  workspaceKey,
 } from "@eevee/protocol";
 import {
   applyFetchedQuestion,
@@ -22,8 +23,8 @@ import {
   applyProjectSnapshot,
   createInFlightMap,
   createProjectFeedModel,
-  eventTime,
   createTicketWatch,
+  eventTime,
   historyCursorOf,
   RECENT_TASK_MS,
   recentTasks,
@@ -365,7 +366,6 @@ test("window-out tickets fetched by ensureTicket merge once, dedupe concurrent l
   );
 });
 
-test("a link to a folder opens the folder, and a heading survives resolving the file", async () => {
 test("a Ticket that can't be fetched is asked for less and less often, and only while it is shown", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const id = TicketId.from(9);
@@ -455,15 +455,17 @@ test("a missing Ticket is known at once, and leaving the project ends every retr
   assert.deepEqual([heard, asked], [[gone], [gone, failing, slow]]);
 });
 
+test("a link to a folder opens the folder, and a heading survives resolving the file", async () => {
   const context = {
+    workspaces: ["/work/app", "/work/docs"],
     tickets: [],
     resolveWorker: async () => assert.fail(),
     resolveFile: async ({ path }: { path: string }): Promise<ResolveProjectFileResponse> =>
       path === "docs"
-        ? { directory: { workspace: 1, path } }
+        ? { directory: { workspace: workspaceKey("/work/docs"), path } }
         : {
             file: {
-              workspace: 0,
+              workspace: workspaceKey("/work/app"),
               path,
               name: path,
               dir: "",
@@ -475,16 +477,23 @@ test("a missing Ticket is known at once, and leaving the project ends every retr
   };
   assert.deepEqual(await resolveSource({ kind: "file", path: "docs" }, context), {
     kind: "directory",
-    workspace: 1,
+    workspace: workspaceKey("/work/docs"),
     path: "docs",
   });
   const target = await resolveSource({ kind: "file", path: "a.md", heading: "setup" }, context);
   assert.ok(target.kind === "file" && target.focus.heading === "setup");
+  for (const path of ["docs", "a.md"])
+    assert.deepEqual(
+      await resolveSource({ kind: "file", path }, { ...context, workspaces: ["/work/other"] }),
+      { kind: "unavailable" },
+      "a folder this page doesn't know yet is never taken for another",
+    );
 });
 
 test("message citations never follow a Worker to another Ticket", async () => {
   const workerId = WorkerId.from(42);
   const context = {
+    workspaces: [],
     tickets: [baseTicket],
     resolveFile: async () => assert.fail(),
     resolveWorker: async (id: WorkerId) => {
@@ -538,6 +547,7 @@ test("fetched old tickets merge via summarizeTicket and resolveSource falls back
   const resolved = await resolveSource(
     { kind: "ticket", ticketId: OTHER_TICKET, title: "Archived fix" },
     {
+      workspaces: [],
       tickets: [baseTicket],
       resolveTicket: async (id) => (id === OTHER_TICKET ? summary : undefined),
       resolveWorker: async () => assert.fail(),
@@ -554,6 +564,7 @@ test("fetched old tickets merge via summarizeTicket and resolveSource falls back
   const missing = await resolveSource(
     { kind: "ticket", ticketId: TicketId.from(4), title: "Missing" },
     {
+      workspaces: [],
       tickets: [baseTicket],
       resolveTicket: async () => undefined,
       resolveWorker: async () => assert.fail(),

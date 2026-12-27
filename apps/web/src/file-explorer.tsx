@@ -1,4 +1,10 @@
-import type { ProjectSummary, WorkspaceFile } from "@eevee/protocol";
+import {
+  type ProjectSummary,
+  type WorkspaceFile,
+  type WorkspaceKey,
+  workspaceKey,
+  workspaceRoot,
+} from "@eevee/protocol";
 import {
   ChevronRight,
   ChevronsDownUp,
@@ -32,6 +38,7 @@ import { buildPierreTreeData, type WorkspaceGitInfo } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import type { PierreFileTreeHandle } from "./pierre-file-tree.tsx";
+import { knownItems, noticeWorkspaces } from "./project-list-refresh.ts";
 import { Select } from "./select.tsx";
 import { Empty, ErrorLine, Loading } from "./ui.tsx";
 import { useSettled } from "./workspace-git.ts";
@@ -44,7 +51,7 @@ const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const directoryName = (directory: string) =>
   directoryBreadcrumbs(directory).at(-1)?.name ?? directory;
 
-type ExplorerTarget = { readonly workspace: number; readonly path: string };
+type ExplorerTarget = { readonly workspace: WorkspaceKey; readonly path: string };
 
 export const FileExplorer = memo(function FileExplorer({
   project,
@@ -61,7 +68,7 @@ export const FileExplorer = memo(function FileExplorer({
   active: boolean;
   activeFile?: ExplorerTarget;
   folder?: ExplorerTarget;
-  gitByWorkspace: ReadonlyMap<number, WorkspaceGitInfo>;
+  gitByWorkspace: ReadonlyMap<WorkspaceKey, WorkspaceGitInfo>;
   onRefreshGit: () => void;
   pulse: number;
   openChange: (file: WorkspaceFile) => void;
@@ -85,22 +92,24 @@ export const FileExplorer = memo(function FileExplorer({
   const listId = useId();
   const [row, setRow] = useState(0);
 
-  const selectedIndex = project.workspaces.indexOf(workspacePath);
-  const selectedWorkspace = project.workspaces[selectedIndex];
+  const selectedRoot = project.workspaces.find((root) => root === workspacePath);
+  const selectedWorkspace = selectedRoot === undefined ? undefined : workspaceKey(selectedRoot);
   const workspacesSignature = useMemo(() => project.workspaces.join("\0"), [project.workspaces]);
   const cacheKey = `file-tree:${project.id}:${workspacesSignature}`;
   const expansionKey =
-    selectedWorkspace === undefined ? project.id : JSON.stringify([project.id, selectedWorkspace]);
+    selectedRoot === undefined ? project.id : JSON.stringify([project.id, selectedRoot]);
 
   const loadTree = useCallback(
     async (signal: AbortSignal) => {
       const refresh = forceRefreshRef.current || loadedPulse.current !== latestPulse.current;
       forceRefreshRef.current = false;
       loadedPulse.current = latestPulse.current;
-      return api.listProjectFileTree(project.id, {
+      const { workspaces } = await api.listProjectFileTree(project.id, {
         ...(refresh ? { refresh: true } : {}),
         signal,
       });
+      noticeWorkspaces(project.id, workspaces);
+      return workspaces;
     },
     [project.id],
   );
@@ -109,30 +118,34 @@ export const FileExplorer = memo(function FileExplorer({
     cacheKey,
     staleTimeMs: 10_000,
   });
-  const tree = useSettled(treeQuery.data);
+  const loadedTree = useSettled(treeQuery.data);
+  const tree = useMemo(
+    () => knownItems(project.workspaces, loadedTree ?? []),
+    [project.workspaces, loadedTree],
+  );
 
   const changedCount = useMemo(() => {
     let total = 0;
     for (const [workspace, info] of gitByWorkspace) {
       if (!info.isGitRepo) continue;
-      if (selectedIndex >= 0 && workspace !== selectedIndex) continue;
+      if (selectedWorkspace !== undefined && workspace !== selectedWorkspace) continue;
       total += info.entries.length;
     }
     return total;
-  }, [gitByWorkspace, selectedIndex]);
+  }, [gitByWorkspace, selectedWorkspace]);
 
   const filterChanged = changedOnly && changedCount > 0;
 
   const treeData = useMemo(
     () =>
       buildPierreTreeData({
-        snapshots: tree?.workspaces ?? [],
+        snapshots: tree,
         workspaceCount: project.workspaces.length,
-        selectedWorkspace: selectedIndex,
+        selectedWorkspace,
         gitByWorkspace,
         changedOnly: filterChanged,
       }),
-    [tree?.workspaces, project.workspaces.length, selectedIndex, gitByWorkspace, filterChanged],
+    [tree, project.workspaces.length, selectedWorkspace, gitByWorkspace, filterChanged],
   );
 
   const activeTreePath = useMemo(
@@ -159,8 +172,7 @@ export const FileExplorer = memo(function FileExplorer({
     Boolean(search) &&
     !filterChanged &&
     (treeData.truncated ||
-      (treeQuery.data?.workspaces.length ?? 0) <
-        (selectedIndex < 0 ? project.workspaces.length : 1) ||
+      tree.length < (selectedWorkspace === undefined ? project.workspaces.length : 1) ||
       noSearchMatches);
 
   useEffect(() => {
@@ -170,25 +182,26 @@ export const FileExplorer = memo(function FileExplorer({
   }, [search, searchOnServer]);
 
   const loadSearch = useCallback(
-    async (signal: AbortSignal) =>
-      (
-        await api.listProjectFiles(project.id, {
-          q: settledNeedle,
-          workspace: selectedIndex < 0 ? undefined : selectedIndex,
-          limit: 100,
-          signal,
-        })
-      ).files,
-    [project.id, selectedIndex, settledNeedle],
+    async (signal: AbortSignal) => {
+      const { files } = await api.listProjectFiles(project.id, {
+        q: settledNeedle,
+        workspace: selectedWorkspace,
+        limit: 100,
+        signal,
+      });
+      noticeWorkspaces(project.id, files);
+      return files;
+    },
+    [project.id, selectedWorkspace, settledNeedle],
   );
   const searching = searchOnServer && search === settledNeedle;
   const searchResult = useQuery(loadSearch, 0, searching, {
-    cacheKey: `file-search:${project.id}:${selectedIndex}:${settledNeedle}`,
+    cacheKey: `file-search:${project.id}:${selectedWorkspace ?? ""}:${settledNeedle}`,
     staleTimeMs: 10_000,
   });
   const rankedFiles = useMemo(() => {
-    if (!searching || !searchResult.data?.length) return undefined;
-    const ranked = searchResult.data;
+    const ranked = searching ? knownItems(project.workspaces, searchResult.data ?? []) : [];
+    if (!ranked.length) return undefined;
     const keys = new Set(ranked.map((file) => treeData.toTreePath(file.workspace, file.path)));
     const localChanges = treeData.gitStatus.flatMap(({ path }) => {
       if (keys.has(path) || !path.toLowerCase().includes(needle)) return [];
@@ -196,7 +209,7 @@ export const FileExplorer = memo(function FileExplorer({
       return file ? [file] : [];
     });
     return [...ranked, ...localChanges];
-  }, [searching, searchResult.data, treeData, needle]);
+  }, [searching, searchResult.data, project.workspaces, treeData, needle]);
   const selectedRow = rankedFiles ? Math.min(row, rankedFiles.length - 1) : -1;
   const moveRow = (step: number, count: number) => {
     const next = (selectedRow + step + count) % count;
@@ -205,10 +218,12 @@ export const FileExplorer = memo(function FileExplorer({
   };
   const hiddenDirectories = useMemo(
     () =>
-      (tree?.workspaces ?? [])
-        .filter(({ workspace }) => selectedIndex < 0 || workspace === selectedIndex)
+      tree
+        .filter(
+          ({ workspace }) => selectedWorkspace === undefined || workspace === selectedWorkspace,
+        )
         .flatMap(({ hidden }) => hidden),
-    [tree?.workspaces, selectedIndex],
+    [tree, selectedWorkspace],
   );
   const pendingSearch =
     searchOnServer && (!searching || (!searchResult.data && !searchResult.error));
@@ -222,10 +237,10 @@ export const FileExplorer = memo(function FileExplorer({
   );
 
   useEffect(() => {
-    if (selectedIndex < 0 && workspacePath !== "") {
+    if (selectedRoot === undefined && workspacePath !== "") {
       setWorkspacePath("");
     }
-  }, [selectedIndex, workspacePath]);
+  }, [selectedRoot, workspacePath]);
 
   const handleOpenTreePath = useCallback(
     (treePath: string) => {
@@ -239,7 +254,7 @@ export const FileExplorer = memo(function FileExplorer({
   const showPathMenu = (event: MouseEvent, treePath: string) => {
     const folder = treePath.endsWith("/");
     const file = treeData.resolveFile(folder ? treePath.slice(0, -1) : treePath);
-    const directory = file && project.workspaces[file.workspace];
+    const directory = file && workspaceRoot(project.workspaces, file.workspace);
     if (!file || directory === undefined) return;
     const status = treeData.gitStatus.find(({ path }) => path === treePath)?.status;
     const deleted = status === "deleted";
@@ -265,7 +280,7 @@ export const FileExplorer = memo(function FileExplorer({
   const show = (target: ExplorerTarget) => {
     setQuery("");
     setChangedOnly(false);
-    if (selectedIndex !== target.workspace) setWorkspacePath("");
+    if (selectedWorkspace !== target.workspace) setWorkspacePath("");
     setReveal(target);
   };
   const showFolder = useEffectEvent(({ workspace, path }: ExplorerTarget) =>
@@ -287,7 +302,7 @@ export const FileExplorer = memo(function FileExplorer({
             variant="compact"
             className="w-full min-w-0"
             ariaLabel={t("Switch workspace")}
-            value={selectedWorkspace ?? ""}
+            value={selectedRoot ?? ""}
             options={[
               { value: "", label: t("All workspaces") },
               ...project.workspaces.map((directory) => ({

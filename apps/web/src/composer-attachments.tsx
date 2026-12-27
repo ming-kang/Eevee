@@ -3,6 +3,7 @@ import {
   MAX_MESSAGE_ATTACHMENTS,
   type MessageAttachment,
   type ProjectId,
+  workspaceRoot,
 } from "@eevee/protocol";
 import { File, FileText, X } from "lucide-react";
 import { useRef, useState } from "react";
@@ -145,10 +146,12 @@ export function DraftAttachments({
   input,
   locked,
   projectId,
+  workspaces,
 }: {
   input: ReturnType<typeof useDraft>;
   locked: boolean;
   projectId: ProjectId;
+  workspaces: readonly string[] | undefined;
 }) {
   const { t } = useI18n();
   const { store } = input;
@@ -159,14 +162,18 @@ export function DraftAttachments({
   const items = attachments.map((attachment) => {
     const name = attachment.name ?? t("Attachment");
     const path = attachment.kind === "workspace" ? attachment.path : undefined;
+    const root =
+      attachment.kind === "workspace"
+        ? workspaceRoot(workspaces ?? [], attachment.workspace)
+        : undefined;
     const twins = attachments.filter((other) => other.name === attachment.name).length > 1;
     const content: AttachmentPreviewContent | undefined =
       attachment.kind === "paste"
         ? { name, text: attachment.text }
         : attachment.kind === "inline"
           ? imagePreview(attachment.mimeType, attachment.data, name)
-          : attachment.mimeType?.startsWith("image/")
-            ? { name, src: workspaceUrl(projectId, attachment) }
+          : root !== undefined && attachment.mimeType?.startsWith("image/")
+            ? { name, src: workspaceUrl(projectId, root, attachment.path) }
             : undefined;
     const label =
       attachment.kind === "paste"

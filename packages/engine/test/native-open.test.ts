@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { API_PREFIX, opensInDefaultApp } from "@eevee/protocol";
+import { API_PREFIX, opensInDefaultApp, workspaceKey } from "@eevee/protocol";
 import { nativeOpenCommand, openWorkspacePath } from "../src/native-open.ts";
 import { apiError, withTempDir, withTestEngine } from "./helpers.ts";
 
@@ -44,10 +44,14 @@ test("opening stays inside the workspace and follows links to the real file type
     await writeFile(join(root, "run.sh"), "echo");
     await writeFile(join(dir, "outside.txt"), "secret");
     const launched: string[] = [];
-    const run = (relPath: string, action: "open" | "reveal", workspace = 0) =>
-      openWorkspacePath([root], { workspace, relPath, action }, async ({ args }) => {
-        launched.push(args.join(" "));
-      });
+    const run = (relPath: string, action: "open" | "reveal", workspace = root) =>
+      openWorkspacePath(
+        [root],
+        { workspace: workspaceKey(workspace), relPath, action },
+        async ({ args }) => {
+          launched.push(args.join(" "));
+        },
+      );
 
     await run("docs/a.txt", "open");
     await run("run.sh", "reveal");
@@ -58,15 +62,17 @@ test("opening stays inside the workspace and follows links to the real file type
     await assert.rejects(run("docs", "open"), { code: "not_a_file" });
     await assert.rejects(run("../outside.txt", "reveal"), { code: "path_outside_workspace" });
     await assert.rejects(run("gone.txt", "reveal"), { code: "file_not_found" });
-    await assert.rejects(run("docs/a.txt", "open", 1), { code: "workspace_not_found" });
+    await assert.rejects(run("docs/a.txt", "open", dir), { code: "workspace_not_found" });
     if (process.platform !== "win32") {
       await symlink(join(root, "run.sh"), join(root, "report.pdf"));
       await assert.rejects(run("report.pdf", "open"), { code: "invalid_request" });
     }
     assert.equal(launched.length, 2);
     await assert.rejects(
-      openWorkspacePath([root], { workspace: 0, relPath: "docs/a.txt", action: "open" }, () =>
-        Promise.reject(new Error("no app")),
+      openWorkspacePath(
+        [root],
+        { workspace: workspaceKey(root), relPath: "docs/a.txt", action: "open" },
+        () => Promise.reject(new Error("no app")),
       ),
       { code: "native_open_failed" },
     );
@@ -77,7 +83,7 @@ test("the open endpoint checks its input and refuses other origins", async () =>
   await withTestEngine(async ({ client, dir, url }) => {
     await writeFile(join(dir, "run.sh"), "echo");
     const { id } = (await client.createProject({ title: "Open", workspaces: [dir] })).project;
-    const file = { workspace: 0, path: "run.sh" };
+    const file = { workspace: workspaceKey(dir), path: "run.sh" };
     await assert.rejects(
       client.openWorkspaceFile(id, file, "open"),
       apiError(400, "invalid_request"),
@@ -89,7 +95,7 @@ test("the open endpoint checks its input and refuses other origins", async () =>
     const response = await fetch(`${url}${API_PREFIX}/projects/${id}/files/open`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: "http://evil.example" },
-      body: JSON.stringify({ workspace: 0, relPath: "run.sh", action: "reveal" }),
+      body: JSON.stringify({ workspace: workspaceKey(dir), relPath: "run.sh", action: "reveal" }),
     });
     assert.equal(response.status, 403);
   });

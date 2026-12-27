@@ -1,6 +1,11 @@
 import { bool, int, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import { TASK_FILTER_MAX_CONTEXT_LINES } from "../tasks.ts";
-import { ScanOrderSchema, TaskListStatusFilterSchema, TaskReadModeSchema } from "./common.ts";
+import {
+  ScanOrderSchema,
+  TaskListStatusFilterSchema,
+  TaskReadModeSchema,
+  WorkspaceKeySchema,
+} from "./common.ts";
 
 export const EntriesQuerySchema = obj({
   order: opt(ScanOrderSchema),
@@ -60,7 +65,7 @@ export const WindowQuerySchema = obj({
 
 export const ProjectFilesQuerySchema = obj({
   q: opt(str()),
-  workspace: opt(int({ minimum: 0 })),
+  workspace: opt(WorkspaceKeySchema),
   limit: opt(int({ minimum: 1, maximum: 100 })),
 });
 export type ProjectFilesQuery = Static<typeof ProjectFilesQuerySchema>;
@@ -73,7 +78,7 @@ export const ResolveProjectFileQuerySchema = obj({
 export type ResolveProjectFileQuery = Static<typeof ResolveProjectFileQuerySchema>;
 
 export const ProjectFileTreeQuerySchema = obj({
-  workspace: opt(int({ minimum: 0 })),
+  workspace: opt(WorkspaceKeySchema),
   refresh: opt(bool()),
 });
 export type ProjectFileTreeQuery = Static<typeof ProjectFileTreeQuerySchema>;

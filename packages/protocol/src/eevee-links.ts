@@ -210,6 +210,19 @@ export function workspaceBaseName(root: string): string {
   return parts.at(-1) ?? trimmed;
 }
 
+export type WorkspaceKey = `ws-${string}`;
+
+/** Names a workspace by its folder, not its place in a list that can change, and without telling the path. */
+export function workspaceKey(root: string): WorkspaceKey {
+  let hash = 0xcbf29ce484222325n;
+  for (let index = 0; index < root.length; index += 1)
+    hash = BigInt.asUintN(64, (hash ^ BigInt(root.charCodeAt(index))) * 0x100000001b3n);
+  return `ws-${hash.toString(36)}`;
+}
+
+export const workspaceRoot = (workspaces: readonly string[], key: string) =>
+  workspaces.find((root) => workspaceKey(root) === key);
+
 export function resolveWorkspaceIndex(
   workspaces: readonly string[],
   hint: string,
@@ -218,7 +231,7 @@ export function resolveWorkspaceIndex(
     const index = Number(hint);
     return index >= 0 && index < workspaces.length ? index : undefined;
   }
-  const exact = workspaces.indexOf(hint);
+  const exact = workspaces.findIndex((root) => root === hint || workspaceKey(root) === hint);
   if (exact >= 0) return exact;
   const named = workspaces.flatMap((root, index) =>
     workspaceBaseName(root) === hint ? [index] : [],

@@ -36,7 +36,7 @@ function isAttachment(value: unknown): value is DraftAttachment {
     case "workspace":
       return (
         "workspace" in value &&
-        Number.isInteger(value.workspace) &&
+        typeof value.workspace === "string" &&
         "path" in value &&
         typeof value.path === "string"
       );

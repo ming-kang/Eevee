@@ -6,6 +6,7 @@ export type ProjectActivityEvent =
       readonly projectId: ProjectId;
       readonly summary: ProjectActivitySummary;
     }
+  | { readonly type: "updated"; readonly projectId: ProjectId }
   | { readonly type: "removed"; readonly projectId: ProjectId };
 
 export function notify<T>(listeners: Set<(item: T) => void>, item: T): void {

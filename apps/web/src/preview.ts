@@ -4,7 +4,8 @@ import {
   formatEeveeRef,
   ProjectId,
   parseFileLink,
-  type WorkspaceFile,
+  type WorkspaceKey,
+  workspaceKey,
 } from "@eevee/protocol";
 import { type PreviewRange, sourceSelection } from "./preview-focus.ts";
 
@@ -73,53 +74,36 @@ export function isPlaceholderImageUrl(href: string) {
   return /\.{3}|…|%e2%80%a6/i.test(resource);
 }
 
-export function workspaceUrl(
-  projectId: ProjectId,
-  file: Pick<WorkspaceFile, "workspace" | "path">,
-) {
+export function workspaceUrl(projectId: ProjectId, root: string, path: string) {
   return (
     `${API_PREFIX}/projects/` +
     encodeURIComponent(projectId) +
     "/files/raw?" +
-    new URLSearchParams({ workspace: String(file.workspace), relPath: file.path })
+    new URLSearchParams({ workspace: workspaceKey(root), relPath: path })
   );
 }
 
-function workspaceServeRoot(projectId: ProjectId, workspace: number) {
-  return `${API_PREFIX}/projects/${encodeURIComponent(projectId)}/files/serve/${workspace}/`;
+function workspaceServeRoot(projectId: ProjectId, root: string) {
+  return `${API_PREFIX}/projects/${encodeURIComponent(projectId)}/files/serve/${workspaceKey(root)}/`;
 }
 
-export function workspaceServeUrl(
-  projectId: ProjectId,
-  file: Pick<WorkspaceFile, "workspace" | "path">,
-) {
-  return (
-    workspaceServeRoot(projectId, file.workspace) +
-    file.path.split("/").map(encodeURIComponent).join("/")
-  );
+export function workspaceServeUrl(projectId: ProjectId, root: string, path: string) {
+  return workspaceServeRoot(projectId, root) + path.split("/").map(encodeURIComponent).join("/");
 }
 
-export function workspaceImageUrl(
-  projectId: ProjectId,
-  file: Pick<WorkspaceFile, "workspace" | "path">,
-  href: string,
-) {
+export function workspaceImageUrl(projectId: ProjectId, root: string, path: string, href: string) {
   if (!href || isPlaceholderImageUrl(href) || /^(?:[/#?]|[\w+.-]+:)|\\|%2f|%5c/i.test(href))
     return undefined;
   const origin = "https://workspace.invalid";
-  const url = new URL(href, origin + workspaceServeUrl(projectId, file));
-  return url.origin === origin &&
-    url.pathname.startsWith(workspaceServeRoot(projectId, file.workspace))
+  const url = new URL(href, origin + workspaceServeUrl(projectId, root, path));
+  return url.origin === origin && url.pathname.startsWith(workspaceServeRoot(projectId, root))
     ? url.pathname + url.search + url.hash
     : undefined;
 }
 
-export function workspaceLink(
-  { workspace, path }: Pick<WorkspaceFile, "workspace" | "path">,
-  href: string,
-) {
+export function workspaceLink(workspace: WorkspaceKey, path: string, href: string) {
   const ref = parseFileLink(href, path);
-  return ref && formatEeveeRef({ ...ref, workspace: String(workspace) });
+  return ref && formatEeveeRef({ ...ref, workspace });
 }
 
 export function parseTable(source: string, delimiter: "," | "\t") {

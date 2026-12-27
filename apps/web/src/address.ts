@@ -11,6 +11,8 @@ import {
   TicketId,
   WorkerId,
   workspaceBaseName,
+  workspaceKey,
+  workspaceRoot,
 } from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
 import type { RouterFocus } from "./eevee-links.ts";
@@ -193,12 +195,32 @@ export function parseAddress(hash: string): Address {
   return { project, place: START, lost: true };
 }
 
-export function workspaceHint(workspaces: readonly string[], index: number): string | undefined {
-  const root = workspaces[index];
+export function workspaceHint(
+  workspaces: readonly string[],
+  root: string | undefined,
+): string | undefined {
   if (root === undefined || workspaces.length < 2) return undefined;
   const name = workspaceBaseName(root);
-  return resolveWorkspaceIndex(workspaces, name) === index ? name : String(index);
+  return hintedWorkspace(workspaces, name) === root ? name : workspaceKey(root);
 }
+
+export function hintedWorkspace(
+  workspaces: readonly string[],
+  hint: string | undefined,
+): string | undefined {
+  if (hint === undefined) return workspaces[0];
+  return workspaces[resolveWorkspaceIndex(workspaces, hint) ?? -1];
+}
+
+export const spotRoot = (
+  workspaces: readonly string[],
+  { key, workspace }: Pick<FileSpot, "key" | "workspace">,
+) => (key === undefined ? hintedWorkspace(workspaces, workspace) : workspaceRoot(workspaces, key));
+
+export const pinSpot = (workspaces: readonly string[], root: string) => ({
+  workspace: workspaceHint(workspaces, root),
+  key: workspaceKey(root),
+});
 
 export function addressOf(
   ref: LinkedRef,
@@ -220,9 +242,8 @@ export function addressOf(
       return formatAddress(project, inTicket(ref.ticketId));
     case "file": {
       const { path, start, end, heading, diff } = ref;
-      const index =
-        ref.workspace === undefined ? undefined : resolveWorkspaceIndex(workspaces, ref.workspace);
-      const workspace = index === undefined ? undefined : workspaceHint(workspaces, index);
+      const workspace =
+        ref.workspace && workspaceHint(workspaces, hintedWorkspace(workspaces, ref.workspace));
       return formatAddress(project, inFile({ path, workspace, start, end, heading, diff }));
     }
   }

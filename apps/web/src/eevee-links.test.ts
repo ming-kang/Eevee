@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatEeveeRef, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
+import { formatEeveeRef, QuestionId, TicketId, WorkerId, workspaceKey } from "@eevee/protocol";
 import {
   directWorkspaceImage,
   eeveeFileToQuoteAnchor,
@@ -188,7 +188,7 @@ test("resolves workspace hints and fast image URLs across POSIX and Windows root
   const byIndex = parseEeveeRef("eevee:file/figs/ber.png?workspace=0");
   assert.ok(byIndex?.kind === "file");
   const image = directWorkspaceImage(projectA, workspaces, byIndex);
-  assert.deepEqual(rawFile(image?.url), ["0", "figs/ber.png"]);
+  assert.deepEqual(rawFile(image?.url), [workspaceKey("C:\\Users\\Asterin\\app"), "figs/ber.png"]);
   assert.deepEqual(image?.ref, { ...byIndex, workspace: workspaces[0] });
 
   const prefixed = parseEeveeRef("eevee:file/docs/figs/ber.png");
@@ -210,10 +210,11 @@ test("standalone and prose images share the Engine selection and pin the preview
   const ref = segments[0].items[0]?.ref;
   assert.ok(ref);
   assert.equal(directWorkspaceImage(projectA, workspaces, ref), undefined);
-  for (const file of [
-    { workspace: 0, path: "docs/fig.png" },
-    { workspace: 1, path: "fig.png" },
+  for (const { root, path } of [
+    { root: "/work/research", path: "docs/fig.png" },
+    { root: "/work/docs", path: "fig.png" },
   ]) {
+    const file = { workspace: workspaceKey(root), path };
     const resolved = await resolveWorkspaceImage(projectA, workspaces, ref, async (request) => {
       assert.deepEqual(request, { path: "docs/fig.png" });
       return { file };
@@ -221,13 +222,13 @@ test("standalone and prose images share the Engine selection and pin the preview
     assert.ok(resolved);
     assert.deepEqual(resolved.ref, {
       kind: "file",
-      workspace: workspaces[file.workspace],
-      path: file.path,
+      workspace: root,
+      path,
       start: 2,
       end: 7,
       diff: true,
     });
-    assert.deepEqual(rawFile(resolved.url), [String(file.workspace), file.path]);
+    assert.deepEqual(rawFile(resolved.url), [file.workspace, path]);
     assert.ok(
       renderMarkdown(`see ${image}`, "en", (url) =>
         url === href ? resolved.url : undefined,
@@ -242,10 +243,10 @@ test("standalone and prose images share the Engine selection and pin the preview
   );
   assert.deepEqual(
     rawFile(directWorkspaceImage(projectA, workspaces, { ...ref, workspace: "docs" })?.url),
-    ["1", "docs/fig.png"],
+    [workspaceKey("/work/docs"), "docs/fig.png"],
   );
   assert.deepEqual(rawFile(directWorkspaceImage(projectA, ["/work/research"], ref)?.url), [
-    "0",
+    workspaceKey("/work/research"),
     "docs/fig.png",
   ]);
 });
@@ -263,9 +264,9 @@ test("settled Router references keep their printed hint until the Engine resolve
   assert.deepEqual(eeveeFileToQuoteAnchor(ref, roots), ref);
   const image = await resolveWorkspaceImage(projectA, roots, ref, async (query) => {
     assert.deepEqual(query, { path: "fig.png", workspace: "0", routerEntryId: 12 });
-    return { file: { path: "fig.png", workspace: 1 } };
+    return { file: { path: "fig.png", workspace: workspaceKey("/work/research") } };
   });
-  assert.deepEqual(rawFile(image?.url), ["1", "fig.png"]);
+  assert.deepEqual(rawFile(image?.url), [workspaceKey("/work/research"), "fig.png"]);
   assert.deepEqual(image?.ref, { kind: "file", path: "fig.png", workspace: roots[1], start: 7 });
 });
 
@@ -280,9 +281,23 @@ test("an image has another address when another folder takes its place in the li
     projectA,
     roots,
     { ...ref, routerEntryId: 7 },
-    async () => ({ file: { workspace: 0, path: "fig.png" } }),
+    async () => ({ file: { workspace: workspaceKey("/work/app"), path: "fig.png" } }),
   );
   assert.equal(asked?.url, url(roots));
+});
+
+test("an answer about a folder this page doesn't list yet is no image, not one from another folder", async () => {
+  const ref = { kind: "file", path: "fig.png", routerEntryId: 7 } as const;
+  const resolve = (workspaces: string[]) =>
+    resolveWorkspaceImage(projectA, workspaces, ref, async () => ({
+      file: { workspace: workspaceKey("/work/docs"), path: "fig.png" },
+    }));
+  assert.equal(await resolve(["/work/app"]), undefined);
+  for (const workspaces of [
+    ["/work/app", "/work/docs"],
+    ["/work/docs", "/work/app"],
+  ])
+    assert.equal((await resolve(workspaces))?.ref.workspace, "/work/docs");
 });
 
 test("an image's place names its folder only when there are several", () => {

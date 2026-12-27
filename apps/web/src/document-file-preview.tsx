@@ -86,6 +86,7 @@ export const FilePreview = memo(function FilePreview({
   projectId,
   file,
   directory,
+  removed,
   id,
   gitStatus,
   onGitRefresh,
@@ -104,6 +105,7 @@ export const FilePreview = memo(function FilePreview({
   projectId: ProjectId;
   file: WorkspaceFile;
   directory: string;
+  removed: boolean;
   id: string;
   visit?: number;
   gitStatus?: GitStatus;
@@ -121,7 +123,7 @@ export const FilePreview = memo(function FilePreview({
 }) {
   const { t } = useI18n();
   const scope = useRef<HTMLElement>(null);
-  const url = workspaceUrl(projectId, file);
+  const url = workspaceUrl(projectId, directory, file.path);
   const wrap = useStoredFlag(wrapLines);
   const [revisionState, setRevisionState] = useState<PreviewRevision>(() => ({
     visit,
@@ -135,7 +137,15 @@ export const FilePreview = memo(function FilePreview({
     bumpRevision();
     onGitRefresh?.();
   };
-  const editing = useDocumentEditing({ projectId, id, file, leave, saved: refresh });
+  const editing = useDocumentEditing({
+    projectId,
+    id,
+    file,
+    directory,
+    removed,
+    leave,
+    saved: refresh,
+  });
   const { draft, dirty, oversized } = editing;
   const nextRevision = syncPreviewRevision(revisionState, visit, draft !== undefined);
   if (revisionState !== nextRevision) setRevisionState(nextRevision);
@@ -169,7 +179,7 @@ export const FilePreview = memo(function FilePreview({
   const content = loaded?.content;
   const mediaUrl =
     requested === "html"
-      ? `${workspaceServeUrl(projectId, file)}?refresh=${revision}`
+      ? `${workspaceServeUrl(projectId, directory, file.path)}?refresh=${revision}`
       : `${url}&refresh=${revision}`;
 
   const [diffSummary, setDiffSummary] = useState<DiffSummary>();
@@ -231,7 +241,7 @@ export const FilePreview = memo(function FilePreview({
     url,
     known: draft ? draft.mtimeMs : loaded?.problem === "missing" ? "missing" : loaded?.mtimeMs,
     loading: !draft && awaitingFile,
-    active,
+    active: active && !removed,
     pulse: draft ? pulse + (visit ?? 0) : pulse,
     changed: () => {
       if (draft) editing.reportConflict();
@@ -295,9 +305,9 @@ export const FilePreview = memo(function FilePreview({
     });
   const native: NativeActions = {
     ...(opensInDefaultApp(file.name) && {
-      open: () => void openNatively(projectId, file, "open"),
+      open: () => void openNatively(projectId, directory, file.path, "open"),
     }),
-    reveal: () => void openNatively(projectId, file, "reveal"),
+    reveal: () => void openNatively(projectId, directory, file.path, "reveal"),
   };
   const problemNotice = (shown: DocumentProblem) => (
     <DocumentNotice
@@ -331,7 +341,7 @@ export const FilePreview = memo(function FilePreview({
         location={[directoryName(directory), ...parent].join("/")}
         fullPath={workspacePath(directory, file.path)}
         downloadUrl={url}
-        native={gitStatus === "D" || problem === "missing" ? undefined : native}
+        native={removed || gitStatus === "D" || problem === "missing" ? undefined : native}
         tools={tools}
         back={back}
         status={
@@ -392,7 +402,7 @@ export const FilePreview = memo(function FilePreview({
             aria-pressed={draft !== undefined}
             disabled={editing.busy || (!draft && !Number.isFinite(loaded?.mtimeMs))}
             onClick={() => {
-              if (draft) editing.discard();
+              if (draft) editing.discard(removed ? () => close(id, file.name) : undefined);
               else if (content !== undefined && loaded?.mtimeMs !== undefined)
                 editing.start(content, loaded.mtimeMs);
             }}
@@ -421,7 +431,7 @@ export const FilePreview = memo(function FilePreview({
           <button
             className="primary document-save"
             type="button"
-            disabled={!dirty || editing.busy || editing.conflict || oversized}
+            disabled={!dirty || editing.busy || editing.conflict || oversized || removed}
             onClick={() => editing.save()}
           >
             {t("Save")}
@@ -433,14 +443,31 @@ export const FilePreview = memo(function FilePreview({
           {t(notice)}
         </div>
       )}
-      <DocumentConflictBanner
-        projectId={projectId}
-        file={file}
-        url={url}
-        directory={directory}
-        editing={editing}
-        reload={bumpRevision}
-      />
+      {removed ? (
+        <div className="file-conflict" role="status">
+          <span>
+            {t("This folder is no longer in this project, so the file can’t be saved for now.")}
+          </span>
+          {draft && (
+            <button
+              className="tab"
+              type="button"
+              onClick={() => void copyText(draft.content, "Copied")}
+            >
+              {t("Copy contents")}
+            </button>
+          )}
+        </div>
+      ) : (
+        <DocumentConflictBanner
+          projectId={projectId}
+          file={file}
+          url={url}
+          directory={directory}
+          editing={editing}
+          reload={bumpRevision}
+        />
+      )}
       {find.bar}
       {!draft && stale === revision && (
         <div className="file-conflict" role="status">

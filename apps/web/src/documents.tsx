@@ -1,4 +1,4 @@
-import type { ProjectId, ProjectSummary } from "@eevee/protocol";
+import { type ProjectId, type ProjectSummary, workspaceKey } from "@eevee/protocol";
 import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { OpenChange } from "./document-change-steps.tsx";
 import { FilePreview } from "./document-file-preview.tsx";
@@ -69,8 +69,7 @@ export const Documents = memo(function Documents({
       {tabs.map((tab) => {
         const id = documentTabId(tab);
         const selected = id === active;
-        const workspace = project.workspaces.indexOf(tab.workspaceId);
-        if (workspace < 0 || !(selected || dirty.has(id) || recent.includes(id))) return null;
+        if (!(selected || dirty.has(id) || recent.includes(id))) return null;
         return (
           <div
             key={id}
@@ -83,7 +82,7 @@ export const Documents = memo(function Documents({
               <DocumentPane
                 projectId={project.id}
                 tab={tab}
-                workspace={workspace}
+                removed={!project.workspaces.includes(tab.workspaceId)}
                 git={git}
                 leave={leave}
                 close={close}
@@ -106,7 +105,6 @@ export const Documents = memo(function Documents({
 
 function DocumentPane({
   tab,
-  workspace,
   git,
   fileFocus,
   back,
@@ -114,7 +112,7 @@ function DocumentPane({
 }: {
   projectId: ProjectId;
   tab: DocumentTab;
-  workspace: number;
+  removed: boolean;
   git: WorkspaceGit;
   leave: LeaveDocument;
   close: (id: string, name: string) => void;
@@ -127,8 +125,11 @@ function DocumentPane({
   openChange: OpenChange;
   fileFocus?: FileFocus;
 }) {
-  const file = useMemo(() => ({ ...tab.file, workspace }), [tab.file, workspace]);
-  const info = git.byWorkspace.get(workspace);
+  const file = useMemo(
+    () => ({ ...tab.file, workspace: workspaceKey(tab.workspaceId) }),
+    [tab.file, tab.workspaceId],
+  );
+  const info = git.byWorkspace.get(file.workspace);
   const focus = fileFocus && fileFocusMatchesFile(fileFocus, file) ? fileFocus : undefined;
   return (
     <FilePreview

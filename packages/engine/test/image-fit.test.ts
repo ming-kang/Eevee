@@ -6,6 +6,7 @@ import { deflateSync } from "node:zlib";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
+import { workspaceKey } from "@eevee/protocol";
 import { buildUserMessageContent } from "../src/workspace-attachments.ts";
 import { withTempDir } from "./helpers.ts";
 
@@ -97,7 +98,7 @@ test("createNodePiImages verifies small PNGs and converts workspace BMP attachme
       text: "bmp",
       workspaces: [dir],
       imageProcessor: processor,
-      attachments: [{ kind: "workspace", workspace: 0, path: "photo.bmp" }],
+      attachments: [{ kind: "workspace", workspace: workspaceKey(dir), path: "photo.bmp" }],
     });
     assert.ok(Array.isArray(bmpParts));
     assert.equal(bmpParts[0]?.type, "image");

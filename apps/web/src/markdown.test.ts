@@ -224,17 +224,23 @@ test("plainText drops Markdown syntax/code, reads headings as lead-ins, keeps id
 });
 
 test("a document's own links open workspace files from its directory", () => {
-  const file = { workspace: 1, path: "docs/guide/start.md" };
   const html = renderMarkdown(
     "[api](../api.md#L3) [home](/README.md) [up](../../../secret.md) [site](https://example.org) [ticket](eevee:t-4) [install](#install)",
     "en",
     undefined,
     undefined,
-    { address: () => "#/p-1", resolve: (href) => workspaceLink(file, href) },
+    {
+      address: () => "#/p-1",
+      resolve: (href) => workspaceLink("ws-docs", "docs/guide/start.md", href),
+    },
   );
   assert.deepEqual(
     [...html.matchAll(/data-place-link="([^"]+)"/g)].map(([, link]) => link),
-    ["eevee:file/docs/api.md?workspace=1#L3", "eevee:file/README.md?workspace=1", "eevee:t-4"],
+    [
+      "eevee:file/docs/api.md?workspace=ws-docs#L3",
+      "eevee:file/README.md?workspace=ws-docs",
+      "eevee:t-4",
+    ],
   );
   assert.match(html, /<a data-heading-link href="#install">install<\/a>/);
   assert.match(html, /up <a href="https:\/\/example\.org"/);

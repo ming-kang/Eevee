@@ -1,4 +1,4 @@
-import type { QuoteContext, WorkspaceGitDiffResponse } from "@eevee/protocol";
+import type { QuoteContext, WorkspaceGitDiffResponse, WorkspaceKey } from "@eevee/protocol";
 import { renderedSource } from "./quote-locator.ts";
 
 type SelectedSource = {
@@ -251,7 +251,7 @@ export function diffQuotePath(
 export type FileFocus = {
   deliveredAt?: number;
   path: string;
-  workspace: number;
+  workspace: WorkspaceKey;
   start?: number;
   end?: number;
   page?: number;
@@ -289,7 +289,7 @@ export function fileFocusMatchesPaths(focusPath: string, candidates: readonly st
 
 export function fileFocusMatchesFile(
   focus: FileFocus,
-  file: { readonly workspace: number; readonly path: string; readonly label?: string },
+  file: { readonly workspace: WorkspaceKey; readonly path: string; readonly label?: string },
 ): boolean {
   return (
     focus.workspace === file.workspace &&

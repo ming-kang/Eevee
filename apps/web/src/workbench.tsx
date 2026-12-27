@@ -1,11 +1,13 @@
-import type {
-  EeveeMessageRef,
-  ProjectId,
-  ProjectState,
-  ProjectSummary,
-  QuestionId,
-  TicketId,
-  WorkspaceFile,
+import {
+  type EeveeMessageRef,
+  type ProjectId,
+  type ProjectState,
+  type ProjectSummary,
+  type QuestionId,
+  type TicketId,
+  type WorkspaceFile,
+  workspaceKey,
+  workspaceRoot,
 } from "@eevee/protocol";
 import { ListTree, PanelLeftOpen, PanelRightClose, Plus, Search } from "lucide-react";
 import {
@@ -183,13 +185,14 @@ export function Workbench({
     error,
     ticketsHistory,
     ensureTicket,
+    watchTicket,
     ensureQuestion,
     unavailableQuestions,
-    watchTicket,
     isTicketGone,
   } = feed;
   const {
     documents,
+    roots,
     openIds,
     dirty,
     activeTab,
@@ -260,8 +263,8 @@ export function Workbench({
   const openFiles = useMemo(() => {
     const list: WorkspaceFile[] = [];
     for (const item of documents) {
-      const workspace = project.workspaces.indexOf(item.workspaceId);
-      if (workspace >= 0) list.push({ ...item.file, workspace });
+      if (project.workspaces.includes(item.workspaceId))
+        list.push({ ...item.file, workspace: workspaceKey(item.workspaceId) });
     }
     return list;
   }, [documents, project.workspaces]);
@@ -389,6 +392,7 @@ export function Workbench({
     project,
     layout,
     folderSpot: place.folder,
+    roots,
     openIds,
     openDocument,
     enter,
@@ -531,10 +535,13 @@ export function Workbench({
     ),
     [openTree, removed, t, layout.mobile, dismissChat],
   );
-  const activeFile = useMemo(() => {
-    const workspace = activeTab ? project.workspaces.indexOf(activeTab.workspaceId) : -1;
-    return activeTab && workspace >= 0 ? { workspace, path: activeTab.file.path } : undefined;
-  }, [activeTab, project.workspaces]);
+  const activeFile = useMemo(
+    () =>
+      activeTab && project.workspaces.includes(activeTab.workspaceId)
+        ? { workspace: workspaceKey(activeTab.workspaceId), path: activeTab.file.path }
+        : undefined,
+    [activeTab, project.workspaces],
+  );
 
   const navButton = useMemo(() => {
     if (!navClosed || layout.mobile) return;
@@ -874,13 +881,14 @@ export function Workbench({
               {overlay === "quick-open" && (
                 <QuickOpen
                   projectId={project.id}
+                  workspaces={project.workspaces}
                   openFiles={openFiles}
                   openFile={openFile}
                   openAt={(file, line) =>
                     openQuoteAnchor({
                       kind: "file",
                       path: file.path,
-                      workspace: project.workspaces[file.workspace],
+                      workspace: workspaceRoot(project.workspaces, file.workspace),
                       start: line,
                     })
                   }

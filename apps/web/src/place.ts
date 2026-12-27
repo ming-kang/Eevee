@@ -1,4 +1,4 @@
-import type { EeveeFileRef, EeveeWorkerRef } from "@eevee/protocol";
+import type { EeveeFileRef, EeveeWorkerRef, WorkspaceKey } from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
 import type { FileFocus } from "./document-quote.ts";
 import type { RouterFocus } from "./eevee-links.ts";
@@ -10,7 +10,10 @@ export type WorkerSpot = {
   readonly workerId: EeveeWorkerRef["workerId"];
   readonly entryId?: number;
 };
-export type FileSpot = Omit<EeveeFileRef, "kind">;
+export type FileSpot = Omit<EeveeFileRef, "kind"> & {
+  /** The folder this spot was opened in. Kept in the browser's history, never in the address. */
+  readonly key?: WorkspaceKey;
+};
 
 export type Place = {
   readonly selection?: BoardSelection;
@@ -77,7 +80,7 @@ export function screenOf(place: Place, layout: LayoutKind): string {
   const view = centerView(place, Boolean(file) || layout === "mobile");
   const subject =
     view === "document"
-      ? [file?.workspace, file?.path]
+      ? [file?.key ?? file?.workspace, file?.path]
       : layout === "wide" || layout === "drawer"
         ? [selection?.workerId]
         : [selection?.id, selection?.workerId];

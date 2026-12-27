@@ -62,6 +62,7 @@ import { useDropZone } from "./file-drop.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { ProblemDetails } from "./problem-details.tsx";
+import { knownItems, noticeWorkspaces } from "./project-list-refresh.ts";
 import type { QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
@@ -206,15 +207,23 @@ export function MessageComposer({
   const rich = useRichMarkdown();
   const query = reference?.query;
   const load = useCallback(
-    async (signal: AbortSignal) =>
-      query === undefined
-        ? undefined
-        : { query, ...(await api.listProjectFiles(projectId, { q: query, limit: 8, signal })) },
+    async (signal: AbortSignal) => {
+      if (query === undefined) return undefined;
+      const { files } = await api.listProjectFiles(projectId, { q: query, limit: 8, signal });
+      noticeWorkspaces(projectId, files);
+      return { query, files };
+    },
     [projectId, query],
   );
   const matches = useQuery(load, 0, query !== undefined);
   const found = matches.data?.query === query ? matches.data : undefined;
-  const groups = reference ? mentionGroups(reference.query, tickets, found?.files ?? []) : [];
+  const groups = reference
+    ? mentionGroups(
+        reference.query,
+        tickets,
+        knownItems(rich?.workspaces ?? [], found?.files ?? []),
+      )
+    : [];
   const suggestions = groups.flatMap((group) => group.items);
   const count = slashOpen ? commands.length : suggestions.length;
   const selected = Math.min(active, count - 1);
@@ -490,7 +499,12 @@ export function MessageComposer({
           />
         )}
         <DraftAnnotations input={input} locked={locked} open={openQuoteAnchor} />
-        <DraftAttachments input={input} locked={locked} projectId={projectId} />
+        <DraftAttachments
+          input={input}
+          locked={locked}
+          projectId={projectId}
+          workspaces={rich?.workspaces}
+        />
         <SelectionPreview locked={locked} />
         {blocked ? (
           <div className="composer-notice" role="status" id={noticeId}>

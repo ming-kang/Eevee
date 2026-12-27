@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { EntryModelMessagePayload, LiveState } from "@eevee/protocol";
+import { type EntryModelMessagePayload, type LiveState, workspaceKey } from "@eevee/protocol";
 import { parseUserReferences as parseRefs } from "./message-references.ts";
 import { stepTarget } from "./step-target.ts";
 import { projectA } from "./test-projects.ts";
@@ -1102,7 +1102,7 @@ test("settled Code Mode steps link to files even when the argument preview is tr
   assert.deepEqual(
     stepsOf(row)[0]?.children?.map((step) => stepTarget(step, ["/work"])),
     [
-      { kind: "file", path: "a.txt", workspace: "0" },
+      { kind: "file", path: "a.txt", workspace: workspaceKey("/work") },
       { kind: "file", path: "b.txt", start: 5 },
     ],
   );

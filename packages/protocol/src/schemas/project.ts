@@ -23,6 +23,7 @@ import {
   RunFailureSummarySchema,
   ToolsSettingsSchema,
   UsageStateSchema,
+  WorkspaceKeySchema,
 } from "./common.ts";
 import { TicketSummarySchema } from "./events.ts";
 import { ProjectHistoryCursorSchema } from "./queries.ts";
@@ -150,6 +151,10 @@ export const ProjectSummaryUpdateEventSchema = obj({
   summary: ProjectActivitySummarySchema,
 });
 
+export const ProjectSettingsUpdatedEventSchema = obj({
+  projectId: ProjectId.schema,
+});
+
 export const ProjectSummaryRemovedEventSchema = obj({
   projectId: ProjectId.schema,
 });
@@ -196,7 +201,7 @@ export const ProjectTicketUsageResponseSchema = obj({
 export type ProjectTicketUsageResponse = Static<typeof ProjectTicketUsageResponseSchema>;
 
 const WorkspaceFileSchema = obj({
-  workspace: int({ minimum: 0 }),
+  workspace: WorkspaceKeySchema,
   path: str({ minLength: 1 }),
   name: str({ minLength: 1 }),
   dir: str(),
@@ -215,7 +220,7 @@ export const WriteWorkspaceFileResponseSchema = obj({
 export type WriteWorkspaceFileResponse = Static<typeof WriteWorkspaceFileResponseSchema>;
 
 export const OpenWorkspaceFileRequestSchema = obj({
-  workspace: int({ minimum: 0 }),
+  workspace: WorkspaceKeySchema,
   relPath: str({ minLength: 1 }),
   action: oneOf(["open", "reveal"]),
 });
@@ -228,12 +233,12 @@ export type ListProjectFilesResponse = Static<typeof ListProjectFilesResponseSch
 
 export const ResolveProjectFileResponseSchema = union([
   obj({ file: WorkspaceFileSchema }),
-  obj({ directory: obj({ workspace: int({ minimum: 0 }), path: str({ minLength: 1 }) }) }),
+  obj({ directory: obj({ workspace: WorkspaceKeySchema, path: str({ minLength: 1 }) }) }),
 ]);
 export type ResolveProjectFileResponse = Static<typeof ResolveProjectFileResponseSchema>;
 
 const WorkspaceTreeSnapshotSchema = obj({
-  workspace: int({ minimum: 0 }),
+  workspace: WorkspaceKeySchema,
   rootName: str({ minLength: 1 }),
   paths: arr(str({ minLength: 1 })),
   truncated: bool(),
@@ -260,7 +265,7 @@ const WorkspaceGitEntrySchema = obj({
 export type WorkspaceGitEntry = Static<typeof WorkspaceGitEntrySchema>;
 
 const WorkspaceGitStatusSchema = obj({
-  workspace: int({ minimum: 0 }),
+  workspace: WorkspaceKeySchema,
   isGitRepo: bool(),
   entries: arr(WorkspaceGitEntrySchema),
 });
@@ -272,7 +277,7 @@ export const ProjectGitStatusResponseSchema = obj({
 export type ProjectGitStatusResponse = Static<typeof ProjectGitStatusResponseSchema>;
 
 export const WorkspaceGitDiffResponseSchema = obj({
-  workspace: int({ minimum: 0 }),
+  workspace: WorkspaceKeySchema,
   relPath: str({ minLength: 1 }),
   prevRelPath: opt(str({ minLength: 1 })),
   status: opt(GitFileStatusCodeSchema),

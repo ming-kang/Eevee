@@ -14,6 +14,9 @@ import {
   type ProjectFileTreeResponse,
   type ResolveProjectFileResponse,
   type WorkspaceFile,
+  type WorkspaceKey,
+  workspaceKey,
+  workspaceRoot,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 
@@ -69,6 +72,12 @@ export function fileNotFound(path: string): EngineError {
   });
 }
 
+export function requireWorkspace(workspaces: readonly string[], key: string): string {
+  const root = workspaceRoot(workspaces, key);
+  if (root === undefined) throw new EngineError("workspace_not_found", "Unknown workspace");
+  return root;
+}
+
 export async function resolveInsideWorkspace(root: string, relPath: string): Promise<string> {
   if (relPath.length === 0 || relPath.includes("\0") || isAbsolute(relPath)) {
     throw outsideWorkspace(`Invalid workspace file path: ${relPath}`, relPath);
@@ -105,11 +114,11 @@ export async function resolveWorkspaceRef(
   ref: WorkspaceFileRef,
 ): Promise<ResolveProjectFileResponse> {
   for (const candidate of workspacePathCandidates(workspaces, ref)) {
-    const workspace = workspaces.indexOf(candidate.workspace);
+    const workspace = workspaceKey(candidate.workspace);
     const found = await resolveInsideWorkspace(candidate.workspace, candidate.path)
       .then((path) => stat(path))
       .catch(() => undefined);
-    if (workspace < 0 || !found) continue;
+    if (!found) continue;
     if (found.isDirectory()) return { directory: { workspace, path: candidate.path } };
     if (!found.isFile()) continue;
     const name = basename(candidate.path);
@@ -158,7 +167,7 @@ type CachedWorkspace = {
 
 type SearchHit = {
   readonly entry: IndexedWorkspaceFile;
-  readonly workspace: number;
+  readonly workspace: WorkspaceKey;
   readonly label: string;
   readonly rank: number;
 };
@@ -465,12 +474,15 @@ export class WorkspaceFileIndex {
     const needleTokens =
       needle.length >= 2 && needle.includes(" ") ? needle.split(/\s+/).filter(Boolean) : undefined;
     const prefixed = workspaces.length > 1;
-    const indexes = await Promise.all(workspaces.map((root) => this.#getSnapshot(root)));
+    const indexes = await Promise.all(
+      workspaces.map(async (root) => ({
+        workspace: workspaceKey(root),
+        index: await this.#getSnapshot(root),
+      })),
+    );
     const selected: SearchHit[] = [];
 
-    for (let workspace = 0; workspace < indexes.length; workspace += 1) {
-      const index = indexes[workspace];
-      if (index === undefined) continue;
+    for (const { workspace, index } of indexes) {
       const lowerRootPrefix = prefixed ? `${index.rootName.toLowerCase()}/` : "";
       for (const entry of index.files) {
         const lowerLabel = prefixed
@@ -514,27 +526,16 @@ export class WorkspaceFileIndex {
 
   async listTree(
     workspaces: readonly string[],
-    opts?: { readonly workspace?: number; readonly refresh?: boolean },
+    opts?: { readonly workspace?: WorkspaceKey; readonly refresh?: boolean },
   ): Promise<ProjectFileTreeResponse> {
     const selected =
-      opts?.workspace === undefined
-        ? workspaces.map((root, workspace) => ({ workspace, root }))
-        : (() => {
-            const root = workspaces[opts.workspace];
-            if (root === undefined) {
-              throw new EngineError(
-                "workspace_not_found",
-                `Unknown workspace index ${opts.workspace}`,
-              );
-            }
-            return [{ workspace: opts.workspace, root }];
-          })();
+      opts?.workspace === undefined ? workspaces : [requireWorkspace(workspaces, opts.workspace)];
 
     const snapshots = await Promise.all(
-      selected.map(async ({ workspace, root }) => {
+      selected.map(async (root) => {
         const snapshot = await this.#getSnapshot(root, opts?.refresh);
         return {
-          workspace,
+          workspace: workspaceKey(root),
           rootName: snapshot.rootName,
           paths: [...snapshot.treePaths],
           truncated: snapshot.truncated,

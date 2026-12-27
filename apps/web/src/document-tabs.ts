@@ -1,10 +1,5 @@
-import {
-  type ProjectId,
-  resolveWorkspaceIndex,
-  TicketId,
-  type WorkspaceFile,
-} from "@eevee/protocol";
-import { workspaceHint } from "./address.ts";
+import { type ProjectId, TicketId, type WorkspaceFile, workspaceRoot } from "@eevee/protocol";
+import { pinSpot, spotRoot } from "./address.ts";
 import type { BoardSelection } from "./board.ts";
 import { type CenterView, type FileSpot, type Place, START } from "./place.ts";
 import { asRecord } from "./transcript-tools.ts";
@@ -43,21 +38,28 @@ const documentId = (workspaceId: string, path: string) =>
   `${encodeURIComponent(workspaceId)}:${path}`;
 export const documentTabId = (tab: DocumentTab) => documentId(tab.workspaceId, tab.file.path);
 
+/** The project's workspaces, then those only an open tab still belongs to. */
+export const openRoots = (workspaces: readonly string[], documents: readonly DocumentTab[]) => [
+  ...new Set([...workspaces, ...documents.map(({ workspaceId }) => workspaceId)]),
+];
+
 export function spotId(workspaces: readonly string[], file: FileSpot | undefined) {
   if (!file) return;
-  const workspaceId = workspaces[resolveWorkspaceIndex(workspaces, file.workspace ?? "0") ?? -1];
+  const workspaceId = spotRoot(workspaces, file);
   return workspaceId === undefined ? undefined : documentId(workspaceId, file.path);
 }
 
 export function tabSpot(workspaces: readonly string[], tab: DocumentTab): FileSpot {
-  const workspace = workspaceHint(workspaces, workspaces.indexOf(tab.workspaceId));
-  return { path: tab.file.path, ...(workspace && { workspace }) };
+  return { path: tab.file.path, ...pinSpot(workspaces, tab.workspaceId) };
 }
 
-export const fileSpot = (
+export function fileSpot(
   workspaces: readonly string[],
   { workspace, path }: Pick<WorkspaceFile, "workspace" | "path">,
-): FileSpot => ({ path, workspace: workspaceHint(workspaces, workspace) });
+): FileSpot {
+  const root = workspaceRoot(workspaces, workspace);
+  return { path, ...(root === undefined ? { key: workspace } : pinSpot(workspaces, root)) };
+}
 
 export const restoreTabs = ({ documents, ticket, file }: SavedTabs, place: TabPlace): OpenTabs =>
   followPlace({ documents, closed: [], ticket, lastDocumentId: file }, place);
@@ -178,8 +180,14 @@ export function documentTabLabels(tabs: readonly DocumentTab[]): Map<string, str
   return labels;
 }
 
-export function pruneDocumentTabs(tabs: OpenTabs, workspaceIds: ReadonlySet<string>): OpenTabs {
-  const documents = tabs.documents.filter((tab) => workspaceIds.has(tab.workspaceId));
+export function pruneDocumentTabs(
+  tabs: OpenTabs,
+  workspaceIds: ReadonlySet<string>,
+  dirty: ReadonlySet<string>,
+): OpenTabs {
+  const documents = tabs.documents.filter(
+    (tab) => workspaceIds.has(tab.workspaceId) || dirty.has(documentTabId(tab)),
+  );
   return documents.length === tabs.documents.length ? tabs : { ...tabs, documents };
 }
 

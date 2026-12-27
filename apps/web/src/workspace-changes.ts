@@ -1,4 +1,10 @@
-import { mimeForFilename, type WorkspaceFile, type WorkspaceGitEntry } from "@eevee/protocol";
+import {
+  mimeForFilename,
+  type WorkspaceFile,
+  type WorkspaceGitEntry,
+  type WorkspaceKey,
+  workspaceKey,
+} from "@eevee/protocol";
 import { createContext } from "react";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
 import type { WorkspaceGitInfo } from "./file-tree.ts";
@@ -20,10 +26,11 @@ function compareTreeOrder(left: string, right: string) {
 }
 
 export function listChanges(
-  byWorkspace: ReadonlyMap<number, WorkspaceGitInfo>,
+  byWorkspace: ReadonlyMap<WorkspaceKey, WorkspaceGitInfo>,
   workspaces: readonly string[],
 ): WorkspaceChange[] {
-  return workspaces.flatMap((directory, workspace) => {
+  return workspaces.flatMap((directory) => {
+    const workspace = workspaceKey(directory);
     const info = byWorkspace.get(workspace);
     if (!info?.isGitRepo) return [];
     const root = workspaces.length > 1 ? (directoryBreadcrumbs(directory).at(-1)?.name ?? "") : "";
@@ -58,8 +65,9 @@ export function findChange(
   directory?: string,
 ): WorkspaceChange | undefined {
   const wanted = slashes(path).replace(/^\.\//, "");
+  const roots = new Map(workspaces.map((root) => [workspaceKey(root), slashes(root)]));
   return changes.find(({ file }) => {
-    const root = slashes(workspaces[file.workspace] ?? "");
+    const root = roots.get(file.workspace);
     if (wanted === `${root}/${file.path}`) return true;
     return wanted === file.path && (directory === undefined || slashes(directory) === root);
   });

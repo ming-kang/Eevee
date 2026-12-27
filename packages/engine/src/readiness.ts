@@ -78,7 +78,7 @@ export async function assertWorkspacesReady(workspaces: readonly string[]): Prom
       },
     );
   }
-  return inputs.map(({ dir }) => dir);
+  return [...new Set(inputs.map(({ dir }) => dir))];
 }
 
 async function checkModelSlotReady(

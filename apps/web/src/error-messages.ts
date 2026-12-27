@@ -42,7 +42,7 @@ export const API_ERROR_TEXT: Record<ApiErrorCode, LocaleKey> = {
   directory_unavailable: "Can’t open {path}. Choose another directory.",
   directory_create_failed:
     "Can’t create a folder in {path}. Check its permissions or choose another directory.",
-  workspace_not_found: "This project no longer uses that directory. Reload the page.",
+  workspace_not_found: "This project no longer uses that directory.",
   file_not_found: "{path} is no longer here.",
   file_conflict: "{path} changed on disk. Reload it before saving.",
   not_a_file: "{path} is not a file.",

@@ -4,6 +4,7 @@ import {
   type ProjectId,
   type WorkspaceFile,
   type WorkspaceGitEntry,
+  type WorkspaceKey,
   type WorkspaceTreeSnapshot,
 } from "@eevee/protocol";
 import { removeStorage, removeStoragePrefix } from "./storage.ts";
@@ -70,15 +71,13 @@ function mapGitStatusToPierre(code: GitFileStatusCode): PierreGitStatus {
 }
 
 function uniqueRootSegments(
-  items: readonly { readonly workspace: number; readonly rootName: string }[],
-): Map<number, string> {
-  const name = ({ rootName, workspace }: (typeof items)[number]) =>
-    rootName || `workspace-${workspace + 1}`;
-  const reserved = new Set(items.map(name));
+  items: readonly { readonly workspace: WorkspaceKey; readonly rootName: string }[],
+): Map<WorkspaceKey, string> {
+  const reserved = new Set(items.map(({ rootName }) => rootName));
   const seen = new Map<string, number>();
-  const result = new Map<number, string>();
+  const result = new Map<WorkspaceKey, string>();
   for (const item of items) {
-    const base = name(item);
+    const base = item.rootName;
     let next = (seen.get(base) ?? 0) + 1;
     while (next > 1 && reserved.has(`${base} (${next})`)) next++;
     seen.set(base, next);
@@ -93,25 +92,25 @@ type PierreTreeData = {
   readonly rootDirs: readonly string[];
   readonly truncated: boolean;
   readonly resolveFile: (treePath: string) => WorkspaceFile | undefined;
-  readonly toTreePath: (workspace: number, relPath: string) => string | undefined;
+  readonly toTreePath: (workspace: WorkspaceKey, relPath: string) => string | undefined;
 };
 
 export function buildPierreTreeData(params: {
   readonly snapshots: readonly WorkspaceTreeSnapshot[];
   readonly workspaceCount: number;
-  readonly selectedWorkspace: number;
-  readonly gitByWorkspace: ReadonlyMap<number, WorkspaceGitInfo>;
+  readonly selectedWorkspace?: WorkspaceKey;
+  readonly gitByWorkspace: ReadonlyMap<WorkspaceKey, WorkspaceGitInfo>;
   readonly changedOnly: boolean;
 }): PierreTreeData {
   const { snapshots, workspaceCount, selectedWorkspace, gitByWorkspace, changedOnly } = params;
-  const multiRoot = selectedWorkspace < 0 && workspaceCount > 1;
+  const multiRoot = selectedWorkspace === undefined && workspaceCount > 1;
   const activeSnapshots = snapshots.filter(
-    (snap) => selectedWorkspace < 0 || snap.workspace === selectedWorkspace,
+    (snap) => selectedWorkspace === undefined || snap.workspace === selectedWorkspace,
   );
   const rootByWorkspace = multiRoot ? uniqueRootSegments(activeSnapshots) : undefined;
   const workspaceByRoot = new Map<
     string,
-    { readonly workspace: number; readonly rootName: string }
+    { readonly workspace: WorkspaceKey; readonly rootName: string }
   >();
   const rootDirs: string[] = [];
 
@@ -169,7 +168,7 @@ export function buildPierreTreeData(params: {
     const normalized = treePath.replace(/^\/+/, "");
     if (!normalized || normalized.endsWith("/")) return undefined;
 
-    let workspace: number;
+    let workspace: WorkspaceKey;
     let rootName: string;
     let relPath: string;
 
@@ -202,9 +201,9 @@ export function buildPierreTreeData(params: {
     };
   };
 
-  const toTreePath = (workspace: number, relPath: string): string | undefined => {
+  const toTreePath = (workspace: WorkspaceKey, relPath: string): string | undefined => {
     if (!relPath) return undefined;
-    if (selectedWorkspace >= 0 && workspace !== selectedWorkspace) return undefined;
+    if (selectedWorkspace !== undefined && workspace !== selectedWorkspace) return undefined;
     if (!multiRoot) {
       return singleSnapshot && singleSnapshot.workspace === workspace ? relPath : undefined;
     }

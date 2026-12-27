@@ -19,6 +19,8 @@ test("checking a file on disk asks for one byte and reports its time or absence"
   );
   assert.equal(await readDiskState("/empty", signal, answering(416, { "X-File-Mtime": "7" })), 7);
   assert.equal(await readDiskState("/gone", signal, answering(404)), "missing");
+  const removed = async () => Response.json({ code: "workspace_not_found" }, { status: 404 });
+  assert.equal(await readDiskState("/removed", signal, removed), undefined);
   assert.equal(await readDiskState("/broken", signal, answering(500)), undefined);
   assert.deepEqual(new Set(requests), new Set(["bytes=0-0"]));
 });
