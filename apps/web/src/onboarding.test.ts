@@ -9,6 +9,7 @@ import { validateCustomProfiles } from "./model-profiles-core.ts";
 import {
   firstUnfinishedStep,
   isModelAvailable,
+  onboardingPhase,
   onboardingProfiles,
   readOnboardingDraft,
   saveOnboardingProfiles,
@@ -82,6 +83,15 @@ const noProfiles = { profiles: [] } as unknown as ModelProfilesDocument;
 const withProfile = (id: string, model = small): ModelProfilesDocument => ({
   ...noProfiles,
   profiles: [{ id, description: "Work", model }],
+});
+
+test("only a first visit preloads setup before the project list arrives", () => {
+  assert.equal(onboardingPhase(undefined, null), "preload");
+  assert.equal(onboardingPhase(undefined, "p-12345678"), "wait");
+  assert.equal(onboardingPhase(undefined, "p-12345678-1234-4000-8000-123456789abc"), "wait");
+  assert.equal(onboardingPhase(true, null), "wait");
+  assert.equal(onboardingPhase(false, "p-deleted"), "ready");
+  assert.equal(onboardingPhase(false, null), "ready");
 });
 
 test("setup asks for a provider, the Router model, a Worker profile, then the project", () => {

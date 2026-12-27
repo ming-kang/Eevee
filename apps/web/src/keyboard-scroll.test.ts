@@ -51,6 +51,20 @@ test("Tab skips clipped text, content that fits and scrollers reached through th
   );
 });
 
+test("Tab does not measure layout for ordinary text or for a clipped axis", () => {
+  const text = box({ overflowX: "visible" });
+  const code = box({ scrollWidth: 400 });
+  for (const element of [text, code]) {
+    Object.defineProperty(element, "scrollHeight", { get: () => assert.fail("height") });
+  }
+  Object.defineProperty(text, "scrollWidth", { get: () => assert.fail("width") });
+  update(text, code);
+  assert.equal(code.tabIndex(), "0");
+  code.overflowX = "hidden";
+  update(text, code);
+  assert.equal(code.tabIndex(), undefined);
+});
+
 test("a tabindex chosen by the page is left alone", () => {
   const list = box({ scrollWidth: 400, attributes: { tabindex: "-1" } });
   update(list);

@@ -22,6 +22,7 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -87,6 +88,7 @@ export const FileExplorer = memo(function FileExplorer({
   latestPulse.current = pulse;
   const loadedPulse = useRef(pulse);
   const treeRef = useRef<PierreFileTreeHandle>(null);
+  const treeHost = useRef<HTMLDivElement>(null);
   const listId = useId();
   const [row, setRow] = useState(0);
 
@@ -208,6 +210,12 @@ export const FileExplorer = memo(function FileExplorer({
     });
     return [...ranked, ...localChanges];
   }, [searching, searchResult.data, project.workspaces, treeData, needle]);
+  const hideTree = noSearchMatches || Boolean(rankedFiles);
+  useLayoutEffect(() => {
+    if (hideTree && treeHost.current?.contains(document.activeElement)) {
+      document.getElementById(FILE_SEARCH_ID)?.focus({ preventScroll: true });
+    }
+  }, [hideTree]);
   const selectedRow = rankedFiles ? Math.min(row, rankedFiles.length - 1) : -1;
   const moveRow = (step: number, count: number) => {
     const next = (selectedRow + step + count) % count;
@@ -223,6 +231,7 @@ export const FileExplorer = memo(function FileExplorer({
         .flatMap(({ hidden }) => hidden),
     [tree, selectedWorkspace],
   );
+  const loadingTree = !treeQuery.data && !treeQuery.error;
   const pendingSearch =
     searchOnServer && (!searching || (!searchResult.data && !searchResult.error));
   const revealPath = reveal ? treeData.toTreePath(reveal.workspace, reveal.path) : undefined;
@@ -397,6 +406,28 @@ export const FileExplorer = memo(function FileExplorer({
       <ErrorLine message={treeQuery.error} />
       {searching && <ErrorLine message={searchResult.error} />}
       <div className="file-tree-viewport">
+        {!loadingTree && treePaths.length > 0 && (
+          <div ref={treeHost} className="file-tree-host" hidden={hideTree}>
+            <Suspense fallback={<Loading />}>
+              <PierreFileTree
+                ref={treeRef}
+                key={expansionKey}
+                expansionKey={expansionKey}
+                paths={treePaths}
+                gitStatus={treeData.gitStatus}
+                rootDirs={treeData.rootDirs}
+                activePath={folder ? revealPath : activeTreePath}
+                reveal={revealPath ? reveal : undefined}
+                revealPath={revealPath}
+                searchQuery={search}
+                changedOnly={filterChanged}
+                onOpenPath={handleOpenTreePath}
+                onPathMenu={showPathMenu}
+                onExpandedCountChange={setHasExpandedSubfolders}
+              />
+            </Suspense>
+          </div>
+        )}
         {rankedFiles ? (
           <div
             id={listId}
@@ -435,7 +466,7 @@ export const FileExplorer = memo(function FileExplorer({
               </button>
             ))}
           </div>
-        ) : (!treeQuery.data && !treeQuery.error) || (pendingSearch && noSearchMatches) ? (
+        ) : loadingTree || (pendingSearch && noSearchMatches) ? (
           <Loading />
         ) : !treePaths.length && !needle && !filterChanged ? (
           <Empty>
@@ -455,26 +486,6 @@ export const FileExplorer = memo(function FileExplorer({
         ) : (
           <>
             {noSearchMatches && <Empty>{t("No matching files.")}</Empty>}
-            <div className="file-tree-host" hidden={noSearchMatches}>
-              <Suspense fallback={<Loading />}>
-                <PierreFileTree
-                  ref={treeRef}
-                  key={expansionKey}
-                  expansionKey={expansionKey}
-                  paths={treePaths}
-                  gitStatus={treeData.gitStatus}
-                  rootDirs={treeData.rootDirs}
-                  activePath={folder ? revealPath : activeTreePath}
-                  reveal={revealPath ? reveal : undefined}
-                  revealPath={revealPath}
-                  searchQuery={search}
-                  changedOnly={filterChanged}
-                  onOpenPath={handleOpenTreePath}
-                  onPathMenu={showPathMenu}
-                  onExpandedCountChange={setHasExpandedSubfolders}
-                />
-              </Suspense>
-            </div>
             {treeData.truncated && !filterChanged && (
               <div className="file-tree-footer">{t("File list is incomplete.")}</div>
             )}

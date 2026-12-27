@@ -31,17 +31,8 @@ function setBounded<K, V>(map: Map<K, V>, key: K, value: V) {
 
 let highlighter: LowlightInstance | undefined;
 let highlighterPromise: Promise<void> | undefined;
-const highlighterListeners = new Set<() => void>();
 
 export const isHighlighterReady = () => highlighter !== undefined;
-export const hasFencedCode = (source: string) => /(?:^|\n)[ \t]*(?:```|~~~)/.test(source);
-
-export function subscribeHighlighter(listener: () => void) {
-  highlighterListeners.add(listener);
-  return () => {
-    highlighterListeners.delete(listener);
-  };
-}
 
 export function loadHighlighter(): Promise<void> {
   if (highlighter) return Promise.resolve();
@@ -49,7 +40,6 @@ export function loadHighlighter(): Promise<void> {
     highlighterPromise = import("lowlight")
       .then(({ common, createLowlight }) => {
         highlighter = createLowlight(common);
-        for (const listener of highlighterListeners) listener();
       })
       .catch(() => {
         highlighterPromise = undefined;
@@ -60,17 +50,8 @@ export function loadHighlighter(): Promise<void> {
 
 let katexRender: KatexRender | undefined;
 let katexPromise: Promise<void> | undefined;
-const katexListeners = new Set<() => void>();
 
 export const isKatexReady = () => katexRender !== undefined;
-export const hasMathSyntax = (source: string) => /\$|\\\(|\\\[/.test(source);
-
-export function subscribeKatex(listener: () => void) {
-  katexListeners.add(listener);
-  return () => {
-    katexListeners.delete(listener);
-  };
-}
 
 export function loadKatex(): Promise<void> {
   if (katexRender) return Promise.resolve();
@@ -82,7 +63,6 @@ export function loadKatex(): Promise<void> {
     katexPromise = Promise.all([import("katex"), loadCss, copyTex])
       .then(([mod]) => {
         katexRender = mod.default.renderToString;
-        for (const listener of katexListeners) listener();
       })
       .catch(() => {
         katexPromise = undefined;
@@ -142,8 +122,8 @@ function math(
     renderer(token) {
       if (!katexRender) {
         return displayMode
-          ? `<div class="katex-display">${escapeHtml(token.text)}</div>`
-          : `<span class="katex">${escapeHtml(token.text)}</span>`;
+          ? `<div class="katex-display" data-pending-math>${escapeHtml(token.text)}</div>`
+          : `<span class="katex" data-pending-math>${escapeHtml(token.text)}</span>`;
       }
       const cacheKey = `${displayMode ? "1" : "0"}\0${token.text}`;
       const cached = katexCache.get(cacheKey);
@@ -277,6 +257,10 @@ function createMarkdown(locale: Locale, attributes?: ReadonlyMap<Token, string>)
     const language = lang?.trim().split(/\s+/)[0];
     const diagram =
       language?.toLowerCase() === "mermaid" && isClosedFence(raw) ? diagramParts(text) : undefined;
+    const highlight =
+      !highlighter && language && !/^(?:genui|mermaid|plain(?:text)?|text|txt)$/i.test(language)
+        ? " data-pending-highlight"
+        : "";
     const hiddenLines = collapsedCodeLines(text);
     const expand = hiddenLines
       ? `<button type="button" class="fence-expand" data-code-action="expand" data-hidden-lines="${hiddenLines}" aria-expanded="false">${escapeHtml(translate(locale, "Show {count} more lines", { count: hiddenLines }))}</button>`
@@ -285,7 +269,7 @@ function createMarkdown(locale: Locale, attributes?: ReadonlyMap<Token, string>)
       <span>${escapeHtml(language || "code")}</span>${diagram?.tool ?? ""}
       <button type="button" class="transcript-action" data-code-action="wrap" aria-pressed="false" aria-label="${wrapAria}">${wrapText}</button>
       <button type="button" class="transcript-action" data-code-action="copy" aria-label="${copyAria}" aria-live="polite">${copyText}</button>
-    </div>${diagram?.image ?? ""}<pre><code>${highlightCode(text, language)}</code></pre>${expand}</div>`;
+    </div>${diagram?.image ?? ""}<pre><code${highlight}>${highlightCode(text, language)}</code></pre>${expand}</div>`;
   };
   return new Marked(
     { renderer, gfm: true },

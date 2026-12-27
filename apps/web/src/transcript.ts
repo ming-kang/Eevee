@@ -213,6 +213,7 @@ type LoopState = {
   results: Map<string, ResultMatch>;
   resultEntriesById: Map<number, ResultMatch>;
   pairedResults: Set<string>;
+  openWork?: Worked;
   prefixUsed?: ReadonlySet<string>;
   turnStartedAt?: number;
   lastActivityAt?: number;
@@ -252,8 +253,8 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
   const active = tools.length
     ? new Map(tools.map((slot: ToolSlot) => [slot.callId, slot]))
     : undefined;
-  const items: TranscriptItem[] = [];
-  let group: Worked | undefined;
+  let group = state.openWork && { ...state.openWork };
+  const items: TranscriptItem[] = group ? [group] : [];
   let pendingNote: ThoughtStep | undefined;
   let turnStartedAt = state.turnStartedAt;
   let lastActivityAt = state.lastActivityAt;
@@ -814,9 +815,20 @@ export function splitLiveTranscript(
     (settled.prefixUnpairedResultIds.size > 0 &&
       partialToolCalls.some((call) => settled.prefixUnpairedResultIds.has(call.id)));
 
+  const last = settled.finalItems.at(-1);
+  const openWork =
+    !tools.length &&
+    !nestedTools.length &&
+    !partialToolCalls.length &&
+    last?.kind === "worked" &&
+    settled.finalItems.length === settled.prefixItems.length + 1
+      ? last
+      : undefined;
+  const messages = touchesPrefix ? settled.messages : settled.tailMessages;
   const { items } = reduceMessagesSlice(
-    touchesPrefix ? settled.messages : settled.tailMessages,
+    openWork ? [] : messages,
     {
+      openWork,
       results: settled.results,
       resultEntriesById: settled.resultEntriesById,
       pairedResults: settled.pairedResults,

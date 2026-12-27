@@ -13,6 +13,32 @@ import {
   type StreamingMarkdownState,
 } from "./render-markdown.ts";
 
+test("only parsed formulas and highlighted fences request Markdown renderers", async () => {
+  for (const text of [
+    "`$x$` costs $20 or $30.",
+    "Unfinished $x",
+    "```\n$HOME\n```",
+    "~~~text\n$x$\n~~~",
+    "```mermaid\nflowchart LR\nA --> B\n```",
+    "```genui\n<Text>$x$</Text>\n```",
+  ]) {
+    assert.doesNotMatch(renderMarkdown(text), /data-pending-(math|highlight)/, text);
+  }
+  const shell = renderMarkdown('```bash\necho "$HOME"\n```');
+  assert.match(shell, /data-pending-highlight/);
+  assert.doesNotMatch(shell, /data-pending-math/);
+
+  const source = "> ```ts\n> const n = 1;\n> ```\n\nResult: $x$\n\n$$y$$";
+  const first = renderMarkdownIncremental(source, "en", undefined);
+  assert.match(first.html, /data-pending-highlight/);
+  assert.equal(first.html.match(/data-pending-math/g)?.length, 2);
+  await Promise.all([loadHighlighter(), loadKatex()]);
+  const next = renderMarkdownIncremental(source, "en", first.state);
+  assert.doesNotMatch(next.html, /data-pending-(math|highlight)/);
+  assert.match(next.html, /hljs-keyword/);
+  assert.match(next.html, /katex-html/);
+});
+
 test("a finished Mermaid fence shows its drawing, or its source and why it can’t be drawn", () => {
   const fence = (text: string) => `\`\`\`mermaid\n${text}\n\`\`\``;
   const drawn = "flowchart LR\n  A --> B";

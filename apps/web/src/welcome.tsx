@@ -27,6 +27,7 @@ import {
   isModelAvailable,
   ONBOARDING_STEPS,
   type OnboardingDraft,
+  type OnboardingPhase,
   type OnboardingStep,
   onboardingProfiles,
   type PickedProfiles,
@@ -58,14 +59,14 @@ type OpenSettings = (section?: SettingsSection, provider?: string) => void;
 type SetupConfig = { router: ModelChoice | null; profiles: ModelProfilesDocument };
 
 export function Welcome({
-  ready,
+  phase,
   error,
   retry,
   covered,
   openSettings,
   created,
 }: {
-  ready: boolean;
+  phase: OnboardingPhase;
   error?: Problem;
   retry: () => void;
   covered: boolean;
@@ -73,10 +74,11 @@ export function Welcome({
   created: (project: ProjectSummary, icon: string) => void;
 }) {
   const { t, locale, setLocale } = useI18n();
-  const catalog = useModelCatalog("available");
+  const loadSetup = phase !== "wait";
+  const catalog = useModelCatalog(loadSetup ? "available" : undefined);
   const [revision, setRevision] = useState(0);
-  const settings = useQuery(api.getSettings, revision);
-  const profiles = useQuery(api.getModelProfiles, revision);
+  const settings = useQuery(api.getSettings, revision, loadSetup);
+  const profiles = useQuery(api.getModelProfiles, revision, loadSetup);
   const [config, setConfig] = useState<SetupConfig>();
   const wasCovered = useRef(covered);
   useEffect(() => {
@@ -105,7 +107,7 @@ export function Welcome({
         </button>
         <ThemeToggle />
       </header>
-      {!failure && ready && catalog.data && config ? (
+      {!failure && phase === "ready" && catalog.data && config ? (
         <Setup
           models={catalog.data.models}
           config={config}

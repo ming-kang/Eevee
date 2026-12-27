@@ -90,7 +90,7 @@ function SentText({ text, reveal }: { text: string; reveal: boolean }) {
 }
 
 export const Message = memo(function Message({
-  item,
+  messageKey,
   mode,
   match,
   grouped,
@@ -103,10 +103,11 @@ export const Message = memo(function Message({
   markMessage,
   source,
   openQuoteAnchor,
-  speed,
+  observedSpeed,
   continueReply,
-}: {
-  item: Prose;
+  ...prose
+}: Omit<Prose, "key"> & {
+  messageKey: string;
   mode: "chat" | "log";
   match: boolean;
   grouped?: boolean;
@@ -119,10 +120,11 @@ export const Message = memo(function Message({
   markMessage?: (entryId: number) => void;
   source: (key: string) => MessageFocus | undefined;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
-  speed?: number;
+  observedSpeed?: number;
   continueReply?: () => void;
 }) {
   const { t } = useI18n();
+  const item = { ...prose, key: messageKey };
   const { markEntryId } = item;
   const mark = markMessage && markEntryId ? () => markMessage(markEntryId) : undefined;
   const quote = onQuote && ((text: string) => onQuote(text, source(item.key)));
@@ -304,7 +306,7 @@ export const Message = memo(function Message({
             <AssistantChatMeta
               model={item.model}
               durationMs={item.durationMs}
-              speed={speed ?? item.speed}
+              speed={observedSpeed ?? item.speed}
               tokens={item.tokens}
             />
           )}
@@ -315,7 +317,7 @@ export const Message = memo(function Message({
           text={item.text}
           model={item.model}
           durationMs={item.durationMs}
-          speed={speed ?? item.speed}
+          speed={observedSpeed ?? item.speed}
           tokens={item.tokens}
           quote={quote}
         />

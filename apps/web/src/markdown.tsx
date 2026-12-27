@@ -31,8 +31,6 @@ import { markdownAction } from "./markdown-actions.ts";
 import { opensElsewhere, pressOnSpace } from "./place-link.tsx";
 import { bodyStart, type DocumentView, type PreviewRange, revealPreview } from "./preview-focus.ts";
 import {
-  hasFencedCode,
-  hasMathSyntax,
   isHighlighterReady,
   isKatexReady,
   loadHighlighter,
@@ -41,8 +39,6 @@ import {
   renderMarkdown,
   renderMarkdownIncremental,
   type StreamingMarkdownState,
-  subscribeHighlighter,
-  subscribeKatex,
 } from "./render-markdown.ts";
 import {
   EeveeCardGroup,
@@ -265,10 +261,8 @@ export const Markdown = memo(function Markdown({
 }) {
   const { locale, t } = useI18n();
   const rich = useRichMarkdown();
-  const needsMath = hasMathSyntax(source);
-  const needsCode = hasFencedCode(source);
-  const katexReady = useSyncExternalStore(subscribeKatex, isKatexReady);
-  const hlReady = useSyncExternalStore(subscribeHighlighter, isHighlighterReady);
+  const [activeMath, setActiveMath] = useState(isKatexReady);
+  const [activeCode, setActiveCode] = useState(isHighlighterReady);
   const needsDiagram = hasDiagram(source);
   const version = useSyncExternalStore(subscribeDrawings, drawingsVersion);
   const drawings = needsDiagram ? version : 0;
@@ -276,17 +270,6 @@ export const Markdown = memo(function Markdown({
   const [preview, setPreview] = useState<{ src: string; name: string }>();
   const [wasStreaming, setWasStreaming] = useState(streaming);
   if (streaming && !wasStreaming) setWasStreaming(true);
-
-  useEffect(() => {
-    if (needsMath && !katexReady) void loadKatex();
-  }, [needsMath, katexReady]);
-
-  useEffect(() => {
-    if (needsCode && !hlReady) void loadHighlighter();
-  }, [needsCode, hlReady]);
-
-  const activeMath = needsMath && katexReady;
-  const activeCode = needsCode && hlReady;
 
   const access = effectiveAccess(genui, {
     enabled: rich?.genui !== false,
@@ -343,12 +326,18 @@ export const Markdown = memo(function Markdown({
     if (documentView?.focus && html) revealPreview(documentRef.current);
   }, [documentView, html]);
   const jumped = useRef<HeadingJump>(undefined);
-  const settled = activeMath === needsMath && activeCode === needsCode;
   useEffect(() => {
-    if (!jump || !html || !settled || !documentRef.current || jumped.current === jump) return;
+    void chunks;
+    const root = documentRef.current;
+    if (!root) return;
+    const math = !activeMath && root.querySelector("[data-pending-math]");
+    const code = !activeCode && root.querySelector("[data-pending-highlight]");
+    if (math) void loadKatex().then(() => setActiveMath(isKatexReady()));
+    if (code) void loadHighlighter().then(() => setActiveCode(isHighlighterReady()));
+    if (!jump || !html || math || code || jumped.current === jump) return;
     jumped.current = jump;
-    revealHeading(documentRef.current, `#${jump.heading}`);
-  }, [jump, html, settled]);
+    revealHeading(root, `#${jump.heading}`);
+  }, [jump, html, chunks, activeMath, activeCode]);
 
   useEffect(() => {
     void source;

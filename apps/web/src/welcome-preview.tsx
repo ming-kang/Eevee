@@ -92,18 +92,18 @@ export function WelcomePreview({
       </header>
       <div className="welcome-preview-chat">
         <Message
-          item={{ kind: "user", key: "ask", text: t("Get the next release ready.") }}
+          kind="user"
+          messageKey="ask"
+          text={t("Get the next release ready.")}
           mode="chat"
           match={false}
           source={noSource}
         />
         <Message
-          item={{
-            kind: "assistant",
-            key: "reply",
-            text: reply,
-            ...(router && { model: modelName(router) }),
-          }}
+          kind="assistant"
+          messageKey="reply"
+          text={reply}
+          model={router ? modelName(router) : undefined}
           mode="chat"
           match={false}
           source={noSource}

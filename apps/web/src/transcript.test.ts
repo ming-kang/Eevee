@@ -1340,6 +1340,93 @@ test("replaying the open group keeps earlier calls distinct and each live frame 
   }
 });
 
+test("thinking and prose reuse completed steps without changing the settled group", () => {
+  const day = new Date(2026, 11, 7, 15).getTime();
+  const note = { type: "thinking", thinking: "Inspect the file" };
+  const settled = settledOf([
+    e(1, [u("First", { timestamp: day - 86_400_000 })], "pi.user"),
+    e(2, [u("Next", { timestamp: day })], "pi.user"),
+    e(3, [a([note, c("check", "read")]), r("check", "ok", { timestamp: day + 300 })]),
+  ]);
+  const group = settled.finalItems.at(-1);
+  assert.ok(group?.kind === "worked");
+  const initial = structuredClone(group);
+  const thinking = splitLiveTranscript(settled, live({ partialThinking: "Next" }));
+  assert.deepEqual(
+    thinking.prefix.map((item) => item.kind),
+    ["user", "date", "user"],
+  );
+  const [working] = thinking.tail;
+  assert.ok(working?.kind === "worked");
+  assert.equal(working.steps, group.steps);
+  assert.deepEqual(working.steps[0], { key: "thought:3:0", thinking: note.thinking });
+  assert.equal(working.liveThinking, "Next");
+  assert.equal(working.live, true);
+  const [finished, text] = splitLiveTranscript(
+    settled,
+    live({ partialThinking: "Next", partialText: "Answer" }),
+  ).tail;
+  assert.ok(finished?.kind === "worked");
+  assert.equal(finished.steps, group.steps);
+  assert.equal(finished.durationMs, 300);
+  assert.equal(finished.live, false);
+  assert.equal(finished.autoOpen, false);
+  assert.equal(finished.liveThinking, undefined);
+  assert.ok(text?.kind === "assistant" && text.text === "Answer" && text.thinking === "Next");
+  assert.equal(working.live, true);
+  assert.deepEqual(group, initial);
+});
+
+test("a later result or live tool still updates an untimed group after a text-only frame", () => {
+  const call = e(1, [a([c("check", "codemode")])]);
+  const settled = settledOf([call]);
+  const [thinking] = splitLiveTranscript(settled, live({ partialThinking: "Plan" })).tail;
+  assert.equal(stepsOf(thinking)[0]?.status, "unpaired");
+  const [active] = splitLiveTranscript(
+    settled,
+    live({
+      activeTools: [{ callId: "check", name: "codemode", status: "running", output: "now" }],
+    }),
+  ).tail;
+  assert.equal(stepsOf(active)[0]?.output, "now");
+  const [nested] = splitLiveTranscript(
+    settled,
+    live({
+      nestedTools: [
+        {
+          parentCallId: "check",
+          callId: "child",
+          name: "read",
+          status: "running",
+          output: "child",
+        },
+      ],
+    }),
+  ).tail;
+  assert.equal(stepsOf(nested)[0]?.children?.[0]?.output, "child");
+  const [preparing] = splitLiveTranscript(
+    settled,
+    live({ partialToolCalls: [{ id: "next", name: "read" }] }),
+  ).tail;
+  assert.equal(stepsOf(preparing)[1]?.status, "preparing");
+  assert.equal(stepsOf(thinking).length, 1);
+  const paired = settledOf([call, e(2, [r("check", "failed", { isError: true })])]);
+  const [failed] = splitLiveTranscript(paired, live({ partialText: "Try again" })).tail;
+  assert.ok(failed?.kind === "worked" && failed.autoOpen);
+  assert.equal(failed.durationMs, undefined);
+  assert.equal(stepsOf(failed)[0]?.status, "failed");
+  assert.equal(stepsOf(thinking)[0]?.status, "unpaired");
+});
+
+test("streaming after narration in the tool call retains both tail rows", () => {
+  const settled = settledOf([e(1, [a([{ type: "text", text: "Looking" }, c("a", "read")])])]);
+  const { tail } = splitLiveTranscript(settled, live({ partialText: "Found it" }));
+  assert.deepEqual(
+    tail.map((item) => item.key),
+    ["1:0", "worked:a", "streaming"],
+  );
+});
+
 test("live frames preserve settled prefix identities and share the prefix array", () => {
   const entries = [e(1, [u0]), e(2, [reply]), e(3, [u("Next question", { timestamp: 6000 })])];
   const settled = settledOf(entries);

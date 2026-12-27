@@ -83,6 +83,8 @@ export default defineConfig({
               test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
               priority: 1,
             },
+            { name: "vendor", tags: ["$initial"], test: /node_modules[\\/]/ },
+            { name: "shared", tags: ["$initial"], minShareCount: 2 },
           ],
         },
       },

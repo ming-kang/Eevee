@@ -262,17 +262,14 @@ export default function PierreFileTree({
   useEffect(() => {
     let previous = "";
     const notifyAndPersist = () => {
+      if (searchQueryRef.current) return;
       const dirs = visibleDirectories(model);
       const hasSubfolders = dirs.some(
         (dir) => dir.isExpanded && !rootDirSetRef.current.has(dir.path),
       );
       onExpandedCountChangeRef.current?.(hasSubfolders);
 
-      if (
-        !restoringExpansion.current &&
-        !changedOnlyRef.current &&
-        searchQueryRef.current.trim().length === 0
-      ) {
+      if (!restoringExpansion.current && !changedOnlyRef.current) {
         for (const dir of dirs) {
           if (dir.isExpanded) savedExpanded.add(dir.path);
           else savedExpanded.delete(dir.path);

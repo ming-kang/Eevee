@@ -11,6 +11,16 @@ const ONBOARDING_KEY = "eevee:onboarding";
 export const ONBOARDING_STEPS = ["providers", "router", "workers", "project"] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
+export type OnboardingPhase = "wait" | "preload" | "ready";
+
+export function onboardingPhase(
+  hasProjects: boolean | undefined,
+  projectHint: string | null,
+): OnboardingPhase {
+  if (hasProjects === undefined) return projectHint ? "wait" : "preload";
+  return hasProjects ? "wait" : "ready";
+}
+
 export type OnboardingDraft = {
   readonly step?: OnboardingStep;
   readonly directory?: string;

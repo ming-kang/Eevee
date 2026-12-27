@@ -40,6 +40,7 @@ import { type Command, settingsCommands } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import { navigation, useVisit } from "./navigation.ts";
+import { onboardingPhase } from "./onboarding-core.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { chatPlace, START, ticketPlace } from "./place.ts";
 import { type ProjectActivity, updateProjectActivity } from "./project-activity.ts";
@@ -370,7 +371,10 @@ export function App() {
         />
       ) : (
         <Welcome
-          ready={!!loaded.data && loaded.data.projects.every(({ id }) => isRetiredProject(id))}
+          phase={onboardingPhase(
+            loaded.data?.projects.some(({ id }) => !isRetiredProject(id)),
+            visit.project || (loaded.data ? null : readStorage(projectKey)),
+          )}
           error={loaded.error}
           retry={() => refreshProjects()}
           covered={dialog !== undefined || overlay !== undefined}

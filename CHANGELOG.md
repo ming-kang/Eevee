@@ -15,6 +15,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Running tasks come first. Recent commands open inline with their output, with longer logs available on demand. Open conversation history with Alt+3 and background tasks with Alt+4.
 - Scrollbars appear only in the area you scroll or when you interact with a thumb.
 - The side turn index softly fades toward edges that still have more turns and stays fully clear at whichever end you have already reached.
+- Opening a project makes fewer requests. Long conversations do less work during tool calls, streaming and keyboard navigation.
 
 ### Fixed
 - History previews show your words separately from quoted passages and marks instead of displaying annotation data.
@@ -22,6 +23,8 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Ctrl+K ranks matches across groups. Suggestions respect send and newline shortcuts, and moving between keyboard and mouse leaves only one menu item highlighted.
 - Active tabs and their close buttons stay in view when narrowing the workspace. Markdown checklists no longer show duplicate bullets, and copying a table doesn’t cover its last heading.
 - Confirmations prevent duplicate submissions and stay open on failure so you can retry.
+- Searching large projects keeps the file tree mounted and preserves keyboard navigation as results arrive.
+- Quoted code blocks now get syntax highlighting. Shell variables in code no longer trigger a math renderer download.
 - Reaching the shared ChatGPT subscription limit no longer looks like a sign-in failure, even when the provider suggests using an API key.
 
 ## [26.1227.1] - 2026-12-27

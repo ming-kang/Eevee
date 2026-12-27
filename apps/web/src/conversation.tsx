@@ -472,23 +472,24 @@ export const Transcript = memo(function Transcript({
   );
   const jumpTurn = useCallback((key: string) => jumpTo({ key }), [jumpTo]);
   const renderMessage = useCallback(
-    (item: Prose, grouped: boolean, groupedNext: boolean) => (
+    ({ key, ...prose }: Prose, grouped: boolean, groupedNext: boolean) => (
       <Message
-        item={item}
+        {...prose}
+        messageKey={key}
         mode={mode}
-        match={matchKey === item.key}
+        match={matchKey === key}
         grouped={chat && grouped}
         groupedNext={chat && groupedNext}
-        flashing={flashingKey === item.key}
-        quoteTarget={quoteTargets?.get(item.key)}
+        flashing={flashingKey === key}
+        quoteTarget={quoteTargets?.get(key)}
         onJumpQuote={quoteTargets ? jumpTo : undefined}
         onOpenTask={onOpenTask}
         quote={quote}
         markMessage={chat && !ticketId ? markMessage : undefined}
         source={source}
         openQuoteAnchor={openQuoteAnchor}
-        speed={settled.get(item.key)}
-        continueReply={continueKey === item.key ? continueTurn : undefined}
+        observedSpeed={settled.get(key)}
+        continueReply={continueKey === key ? continueTurn : undefined}
       />
     ),
     [
