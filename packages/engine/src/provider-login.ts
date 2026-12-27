@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { AuthEvent, AuthPrompt, Models, ProviderAuthInteraction } from "@earendil-works/pi-ai";
+import type {
+  AuthEvent,
+  AuthPrompt,
+  LoginOptions,
+  Models,
+  ProviderAuthInteraction,
+} from "@earendil-works/pi-ai";
 import { errorMessage } from "@eevee/agent";
 import type {
   AuthType,
@@ -114,6 +120,11 @@ function cancelLoginSession(session: LoginSession, reason: string): void {
 
 export class LoginSessionManager {
   readonly #registry = new KeyedSessionRegistry<LoginSession, LoginFrame>();
+  readonly #loginOptions: LoginOptions;
+
+  constructor(options: LoginOptions = {}) {
+    this.#loginOptions = { agentName: "eevee", ...options };
+  }
 
   hasActiveForProvider(providerId: string): boolean {
     return this.#registry.hasActive((session) => session.providerId === providerId);
@@ -138,7 +149,7 @@ export class LoginSessionManager {
       );
     }
     return this.startInteraction(providerId, type, async (interaction) => {
-      await models.login(providerId, type, interaction, { agentName: "eevee" });
+      await models.login(providerId, type, interaction, this.#loginOptions);
       await signedIn?.();
     });
   }

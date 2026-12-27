@@ -37,6 +37,7 @@ import {
 } from "./onboarding-core.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { ProjectAvatar } from "./project-avatar.tsx";
+import { providerName } from "./providers/login-text.ts";
 import { ModelTestButton, ModelTestResult, useModelTest } from "./providers/model-test.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import type { SettingsSection } from "./settings.tsx";
@@ -355,7 +356,7 @@ function ProvidersScreen({
         step="providers"
         title={t("Connect a provider")}
         description={t(
-          "Eevee is BYOK: bring your own key, and connect as many providers as you like.",
+          "Sign in with a supported subscription or use an API key. You can connect multiple providers.",
         )}
         form={form}
         submit={async () => next()}
@@ -367,7 +368,7 @@ function ProvidersScreen({
             <Plug aria-hidden="true" />
             <span>
               <strong>{t("Add provider")}</strong>
-              <span>{t("Use an API key or sign in")}</span>
+              <span>{t("Sign in or use an API key")}</span>
             </span>
             <ChevronRight aria-hidden="true" />
           </button>
@@ -381,7 +382,7 @@ function ProvidersScreen({
                     className="welcome-provider"
                     onClick={() => openSettings("providers", id)}
                   >
-                    <strong>{name}</strong>
+                    <strong>{providerName({ id, name }, t)}</strong>
                     <span>{t("{count} models", { count })}</span>
                     <ChevronRight aria-hidden="true" />
                   </button>
@@ -418,6 +419,7 @@ function ConnectDialog(props: { close: () => void; added: (provider: ProviderDet
   return (
     <AddProviderDialog
       {...props}
+      setup
       catalog={catalog.data}
       taken={new Set(providers.data?.providers.map(({ id }) => id))}
       error={catalog.error || providers.error}

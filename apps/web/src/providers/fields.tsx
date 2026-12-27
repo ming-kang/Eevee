@@ -10,12 +10,14 @@ export function SecretInput({
   value,
   change,
   placeholder,
+  label: fieldLabel,
   error,
   children,
 }: {
   value: string;
   change: (value: string) => void;
   placeholder?: string;
+  label?: string;
   error?: string | Problem;
   children?: ReactNode;
 }) {
@@ -26,7 +28,7 @@ export function SecretInput({
   const label = t(revealed ? "Hide API key" : "Reveal API key");
   return (
     <div className="grid min-w-0 gap-1.5">
-      <label htmlFor={id}>{t("API key")}</label>
+      <label htmlFor={id}>{fieldLabel ?? t("API key")}</label>
       <div className="provider-secret-row">
         <div className="provider-secret">
           <input

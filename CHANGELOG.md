@@ -5,6 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- In setup and Settings, choose **OpenAI → Sign in with ChatGPT** to use a ChatGPT subscription, or enter an API key. The provider picker now shows sign-in options directly, labels OpenAI Codex as legacy, and only lists available integrations.
 - Worker messages, replies and failures reach the Router alongside your guidance and task results after a tool round. “Send after this turn” still waits. Sending a message never interrupts the Router; use **Stop** for that.
 - Message marks are stored in a single project document with atomic updates instead of mark entries in the conversation history and a separate search-table mirror; resetting the conversation clears marks explicitly.
 - Router history ranges and Worker history search/continuation use native entry ranges and cursors, so branch-visible messages stay complete and continuation semantics are consistent.

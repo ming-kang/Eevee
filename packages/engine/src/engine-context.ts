@@ -140,7 +140,7 @@ export async function openEngineContext(
       }
     };
 
-    const loginSessions = new LoginSessionManager();
+    const loginSessions = new LoginSessionManager({ getDeviceId: () => store.getDeviceId() });
     const mutationQueue = new KeyedSerialQueue();
     const workspaceIndex = new WorkspaceFileIndex();
 

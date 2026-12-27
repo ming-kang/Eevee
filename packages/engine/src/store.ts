@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { map, obj, opt, type Schema, type Static } from "@earendil-works/pi-schema";
+import { map, obj, opt, type Schema, type Static, str } from "@earendil-works/pi-schema";
 import {
   AGENT_ROLES,
   type CreateProjectRequest,
@@ -59,6 +59,8 @@ export type ProjectDeletion = {
 };
 
 export const KV_PENDING_IMPORT = "pending_config_import";
+const KV_DEVICE_ID = "device_id";
+const DeviceIdSchema = str({ format: "uuid" });
 
 function initializeSchema(db: DatabaseSync): void {
   db.exec(`
@@ -482,6 +484,16 @@ export class EngineStore {
     );
   }
 
+  getDeviceId(): string {
+    return this.transaction(() => {
+      const existing = this.getKvParsed(KV_DEVICE_ID, DeviceIdSchema);
+      if (existing !== undefined) return existing;
+      const id = randomUUID();
+      this.setKv(KV_DEVICE_ID, id);
+      return id;
+    });
+  }
+
   getKvParsed<S extends Schema>(key: string, schema: S): Static<S> | undefined {
     let value = this.#kvCache.get(key);
     if (value === undefined) {
@@ -495,7 +507,7 @@ export class EngineStore {
 
   #recordKvChange(key: string): void {
     this.#kvCache.delete(key);
-    if (key !== KV_PENDING_IMPORT) this.#recordChange({ scope: "global" });
+    if (key !== KV_PENDING_IMPORT && key !== KV_DEVICE_ID) this.#recordChange({ scope: "global" });
   }
 
   setKv(key: string, value: unknown): void {

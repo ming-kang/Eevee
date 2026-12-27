@@ -1,10 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Api, KnownApi, Model, ModelCost, Provider } from "@earendil-works/pi-ai";
-import {
-  builtinProviders,
-  getBuiltinModels,
-  getBuiltinProviders,
-} from "@earendil-works/pi-ai/providers/all";
+import type { Api, KnownApi, Model, ModelCost } from "@earendil-works/pi-ai";
+import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { CompatSchemasByApi } from "@earendil-works/pi-ai/providers/compat-schema";
 import type { CompatFieldInfo } from "@eevee/protocol";
 import type { ModelEntryConfig, ModelOverrideConfig } from "./model-config.ts";
@@ -18,18 +14,15 @@ type BuiltinProviderInfo = {
   readonly id: string;
   readonly name: string;
   readonly baseUrl?: string;
-  readonly models: readonly Model<KnownApi>[];
+  readonly models: readonly Model<Api>[];
   readonly apis: readonly string[];
 };
 
-let cachedBuiltinProviderIds: readonly string[] | undefined;
-let cachedBuiltinProviderIdSet: ReadonlySet<string> | undefined;
-let cachedBuiltinProviderMap: ReadonlyMap<string, Provider> | undefined;
-const cachedBuiltinProviderInfo = new Map<string, BuiltinProviderInfo | null>();
+let cachedBuiltinCatalog: ReadonlyMap<string, BuiltinProviderInfo> | undefined;
 const cachedCompatFields = new Map<string, readonly CompatFieldInfo[]>();
 
 type IndexedBuiltinModel = {
-  readonly model: Model<KnownApi>;
+  readonly model: Model<Api>;
   readonly providerId: string;
   readonly idLower: string;
   readonly nameLower: string;
@@ -42,8 +35,7 @@ let cachedIndexedBuiltinModels: readonly IndexedBuiltinModel[] | undefined;
 function getIndexedBuiltinModels(): readonly IndexedBuiltinModel[] {
   if (cachedIndexedBuiltinModels !== undefined) return cachedIndexedBuiltinModels;
   const entries: IndexedBuiltinModel[] = [];
-  for (const providerId of getBuiltinProviders()) {
-    const models = getBuiltinModels(providerId) as Model<KnownApi>[];
+  for (const [providerId, { models }] of builtinCatalog()) {
     for (const model of models) {
       entries.push({
         model,
@@ -59,44 +51,33 @@ function getIndexedBuiltinModels(): readonly IndexedBuiltinModel[] {
   return entries;
 }
 
-export function getBuiltinProviderIds(): readonly string[] {
-  if (cachedBuiltinProviderIds === undefined) {
-    cachedBuiltinProviderIds = [
-      ...new Set([...getBuiltinProviders(), ...builtinProviders().map((provider) => provider.id)]),
-    ];
-    cachedBuiltinProviderIdSet = new Set(cachedBuiltinProviderIds);
+function builtinCatalog(): ReadonlyMap<string, BuiltinProviderInfo> {
+  if (cachedBuiltinCatalog) return cachedBuiltinCatalog;
+  const catalog = new Map<string, BuiltinProviderInfo>();
+  for (const provider of builtinProviders()) {
+    const models = provider.getModels();
+    catalog.set(provider.id, {
+      id: provider.id,
+      name: provider.name,
+      ...(provider.baseUrl === undefined ? {} : { baseUrl: provider.baseUrl }),
+      models,
+      apis: [...new Set(models.map((model) => model.api))],
+    });
   }
-  return cachedBuiltinProviderIds;
+  cachedBuiltinCatalog = catalog;
+  return catalog;
+}
+
+export function getBuiltinProviderIds(): readonly string[] {
+  return [...builtinCatalog().keys()];
 }
 
 export function isBuiltinProviderId(id: string): boolean {
-  if (cachedBuiltinProviderIdSet === undefined) getBuiltinProviderIds();
-  return cachedBuiltinProviderIdSet?.has(id) ?? false;
+  return builtinCatalog().has(id);
 }
 
 export function getBuiltinProviderInfo(id: string): BuiltinProviderInfo | undefined {
-  const cached = cachedBuiltinProviderInfo.get(id);
-  if (cached !== undefined) return cached ?? undefined;
-  if (cachedBuiltinProviderMap === undefined) {
-    cachedBuiltinProviderMap = new Map(builtinProviders().map((entry) => [entry.id, entry]));
-  }
-  const provider = cachedBuiltinProviderMap.get(id);
-  if (!provider) {
-    cachedBuiltinProviderInfo.set(id, null);
-    return undefined;
-  }
-  const models = getBuiltinModels(
-    id as Parameters<typeof getBuiltinModels>[0],
-  ) as Model<KnownApi>[];
-  const info: BuiltinProviderInfo = {
-    id: provider.id,
-    name: provider.name,
-    ...(provider.baseUrl === undefined ? {} : { baseUrl: provider.baseUrl }),
-    models,
-    apis: [...new Set(models.map((model) => model.api))],
-  };
-  cachedBuiltinProviderInfo.set(id, info);
-  return info;
+  return builtinCatalog().get(id);
 }
 
 type JsonSchemaShape = {
@@ -147,7 +128,7 @@ export function compatFieldsForApi(api: string): readonly CompatFieldInfo[] {
 }
 
 type BuiltinModelMatch = {
-  readonly model: Model<KnownApi>;
+  readonly model: Model<Api>;
   readonly providerId: string;
   readonly tier: "exact" | "normalized" | "fuzzy";
   readonly score: number;

@@ -56,6 +56,17 @@ function builtinProviderWithModels(): { providerId: string; modelId: string } {
   return { providerId, modelId };
 }
 
+test("the built-in picker only offers registered providers and advertises ChatGPT sign-in", async () => {
+  const { providers } = await shared.client.getProviderCatalog();
+  const openai = providers.find(({ id }) => id === "openai");
+  assert.ok(openai?.authMethods.apiKey);
+  assert.equal(openai.authMethods.oauthLabel, "Sign in with ChatGPT");
+  assert.ok(providers.some(({ id }) => id === "openai-codex"));
+  assert.deepEqual(new Set(providers.map(({ id }) => id)), new Set(getBuiltinProviderIds()));
+  assert.ok(!providers.some(({ id }) => id === "google-ai-ultra"));
+  for (const { id } of providers) assert.ok(shared.engine.models().getProvider(id), id);
+});
+
 test("custom provider HTTP CRUD redacts secrets, round-trips thinking levels, and decodes slash model ids", async () => {
   const { client, home: dir } = shared;
   assert.ok((await client.getProviderCatalog()).providers.length > 0);

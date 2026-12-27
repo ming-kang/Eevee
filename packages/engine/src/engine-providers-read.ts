@@ -9,7 +9,6 @@ import {
   compatFieldsForApi,
   computeBuiltinFieldDiffs,
   decodeThinkingLevelConfig,
-  getBuiltinProviderIds,
   getBuiltinProviderInfo,
   isBuiltinProviderId,
   type ModelRuntime,
@@ -255,32 +254,22 @@ export async function getProviderDetail(
 }
 
 export async function getProviderCatalog(deps: ProviderDeps): Promise<ProviderCatalogResponse> {
-  const summaries = new Map((await listProviders(deps)).providers.map((item) => [item.id, item]));
-  const config = deps.runtime?.().config();
-  const providers = getBuiltinProviderIds().map((id) => {
-    const info = getBuiltinProviderInfo(id);
-    const summary: ProviderSummary | undefined = summaries.get(id);
-    const provider = deps.models().getProvider(id);
-    return {
-      id,
-      name: info?.name ?? provider?.name ?? id,
-      ...(info?.baseUrl === undefined ? {} : { baseUrl: info.baseUrl }),
-      apis: [...(info?.apis ?? [])],
-      modelCount: info?.models.length ?? 0,
-      configured: summary?.configured ?? false,
-      hasConfigOverride: config?.providers[id] !== undefined,
-      authMethods: summary?.authMethods ?? {
-        apiKey: provider?.auth.apiKey !== undefined,
-        apiKeyLogin: provider?.auth.apiKey?.login !== undefined,
-        oauth: provider?.auth.oauth !== undefined,
-        ...(provider?.auth.oauth?.name === undefined
-          ? {}
-          : { oauthName: provider.auth.oauth.name }),
-        ...(provider?.auth.oauth?.loginLabel === undefined
-          ? {}
-          : { oauthLabel: provider.auth.oauth.loginLabel }),
+  const { providers: summaries } = await listProviders(deps);
+  const providers = summaries.flatMap((summary) => {
+    const info = getBuiltinProviderInfo(summary.id);
+    if (!info) return [];
+    return [
+      {
+        id: info.id,
+        name: info.name,
+        ...(info.baseUrl === undefined ? {} : { baseUrl: info.baseUrl }),
+        apis: [...info.apis],
+        modelCount: info.models.length,
+        configured: summary.configured,
+        hasConfigOverride: summary.hasConfigOverride ?? false,
+        authMethods: summary.authMethods,
       },
-    };
+    ];
   });
   return {
     providers,

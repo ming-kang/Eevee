@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { AuthType, Models, ProviderAuthInteraction } from "@earendil-works/pi-ai";
 import type { LoginStreamEvent } from "@eevee/protocol/client";
@@ -8,7 +9,7 @@ import { createEeveeClient } from "@eevee/protocol/client";
 import type { Engine } from "../src/engine.ts";
 import { startEngineHttpServer } from "../src/http.ts";
 import { LoginSessionManager } from "../src/provider-login.ts";
-import { waitFor } from "./helpers.ts";
+import { waitFor, withTempDir, withTestEngine } from "./helpers.ts";
 
 function oauthModels(login: (interaction: ProviderAuthInteraction) => Promise<void>): {
   models: Models;
@@ -67,6 +68,53 @@ async function loginServer(
     },
   };
 }
+
+test("ChatGPT sign-in gets a stable device UUID per Eevee home, not per login", async (t) => {
+  async function signIn(dir: string) {
+    return withTestEngine(
+      async ({ client, engine }) => {
+        const oauth = engine.models().getProvider("openai")?.auth.oauth;
+        assert.ok(oauth);
+        let deviceId: string | undefined;
+        const login: typeof oauth.login = async (_, options) => {
+          assert.equal(options?.agentName, "eevee");
+          deviceId = options.getDeviceId?.();
+          assert.equal(options.getDeviceId?.(), deviceId);
+          return {
+            type: "oauth",
+            access: "test-access",
+            refresh: "test-refresh",
+            expires: Date.now() + 3_600_000,
+            clientId: "issued-client",
+          };
+        };
+        t.mock.method(oauth, "login", login, { times: 1 });
+        const revision = engine.store.revision;
+        const { sessionId } = await client.startProviderLogin("openai", { type: "oauth" });
+        for await (const event of client.streamLoginSession("openai", sessionId)) {
+          assert.equal(event.type, "complete");
+        }
+        assert.ok(deviceId);
+        assert.match(deviceId, /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+        assert.equal(engine.store.revision, revision);
+        const exported = await client.exportConfig({ includeSecrets: true });
+        assert.equal(JSON.stringify(exported).includes(deviceId), false);
+        const saved = await engine.modelRuntime.credentials.read("openai");
+        assert.equal(saved?.type, "oauth");
+        assert.equal(saved.clientId, "issued-client");
+        await client.logoutProvider("openai");
+        return deviceId;
+      },
+      { dir, faux: false, env: {} },
+    );
+  }
+
+  await withTempDir(async (dir) => {
+    const first = await signIn(dir);
+    assert.equal(await signIn(dir), first);
+    assert.notEqual(await signIn(join(dir, "another")), first);
+  });
+});
 
 test("models.login auth_url, prompt, and completion flow over the login WebSocket unchanged", async (t) => {
   const manager = new LoginSessionManager();

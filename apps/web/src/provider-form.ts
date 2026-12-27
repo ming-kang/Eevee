@@ -113,7 +113,9 @@ export function configuredProviders(
           provider.hasConfigOverride ||
           provider.kind === "custom" ||
           provider.id === include) &&
-        [provider.name, provider.id].some((value) => value.toLowerCase().includes(query)),
+        [provider.name, provider.id, provider.authMethods.oauthLabel].some((value) =>
+          value?.toLowerCase().includes(query),
+        ),
     )
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }

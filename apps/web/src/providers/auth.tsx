@@ -1,6 +1,6 @@
 import type { LoginAuthEvent, LoginPromptEvent, ProviderDetail } from "@eevee/protocol";
 import { ExternalLink } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api, useAction } from "../api.ts";
 import { CopyButton } from "../copy-button.tsx";
 import { describeApiProblem, type Problem, ProblemError, toProblem } from "../error-messages.ts";
@@ -10,7 +10,7 @@ import { credentialSource } from "../provider-form.ts";
 import { Select } from "../select.tsx";
 import { ConfirmDialog, ErrorLine } from "../ui.tsx";
 import { SecretInput } from "./fields.tsx";
-import { loginText } from "./login-text.ts";
+import { loginText, providerLoginLabel } from "./login-text.ts";
 
 function LoginLink({ url, label }: { url: string; label: string }) {
   if (!/^https?:\/\//i.test(url)) return null;
@@ -65,6 +65,9 @@ export function OAuthPanel({
   client,
   refresh,
   promptLabel,
+  disabled,
+  primary,
+  children,
 }: {
   providerId: string;
   label: string;
@@ -72,8 +75,11 @@ export function OAuthPanel({
     typeof api,
     "startProviderLogin" | "streamLoginSession" | "submitLoginInput" | "cancelLoginSession"
   >;
-  refresh: () => void | Promise<void>;
+  refresh: (signal: AbortSignal) => void | Promise<void>;
   promptLabel?: string;
+  disabled?: boolean;
+  primary?: boolean;
+  children?: ReactNode;
 }) {
   const { t } = useI18n();
   const active = useRef<{ controller: AbortController; id?: string } | undefined>(undefined);
@@ -101,6 +107,7 @@ export function OAuthPanel({
     const session: NonNullable<typeof active.current> = { controller: new AbortController() };
     active.current = session;
     setSigningIn(true);
+    submit.clear();
     setError(undefined);
     setEvents([]);
     setPrompt(undefined);
@@ -125,8 +132,9 @@ export function OAuthPanel({
         } else if (event.type === "complete") {
           setPrompt(undefined);
           setEvents([]);
+          session.id = undefined;
+          await refresh(session.controller.signal);
           setSigningIn(false);
-          await refresh();
           return;
         } else {
           throw new ProblemError(describeApiProblem(event.error));
@@ -136,6 +144,7 @@ export function OAuthPanel({
     } catch (err) {
       if (active.current === session) {
         setError(toProblem(err));
+        setEvents([]);
         setPrompt(undefined);
         setSigningIn(false);
         if (session.id) void client.cancelLoginSession(providerId, session.id).catch(() => {});
@@ -159,84 +168,94 @@ export function OAuthPanel({
   }
 
   return (
-    <div className="provider-oauth">
-      {signingIn ? (
-        <button type="button" className="button justify-self-start" onClick={cancel}>
-          {t("Cancel login")}
-        </button>
-      ) : (
-        <button type="button" className="button justify-self-start" onClick={() => void start()}>
-          {label}
-        </button>
-      )}
-      {events.map(({ id, event }) => (
-        <LoginEvent key={id} event={event} />
-      ))}
-      {prompt && (
-        <form
-          className="grid gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const sessionId = active.current?.id;
-            if (!sessionId) return;
-            void submit.run(async () => {
-              await client.submitLoginInput(providerId, sessionId, {
-                promptId: prompt.promptId,
-                value: input,
-              });
-              setPrompt((current) => (current === prompt ? undefined : current));
-            });
-          }}
-        >
-          {prompt.type === "select" ? (
-            <div className="field">
-              <span>{question}</span>
-              <Select
-                id={promptId}
-                variant="field"
-                ariaLabel={question}
-                value={input}
-                options={prompt.options.map(({ id, label }) => ({
-                  value: id,
-                  label: loginText(label, t),
-                }))}
-                onChange={setInput}
-              />
-            </div>
-          ) : (
-            <label htmlFor={promptId}>
-              {question}
-              <input
-                id={promptId}
-                type={prompt.type === "secret" ? "password" : "text"}
-                autoComplete="off"
-                placeholder={prompt.placeholder}
-                value={input}
-                onChange={(event) => setInput(event.target.value)}
-              />
-            </label>
-          )}
-          <button
-            className="primary justify-self-start"
-            type="submit"
-            disabled={submit.busy || (!input && !optional)}
-          >
-            {t("Submit")}
+    <>
+      <div className="provider-oauth">
+        {signingIn ? (
+          <button type="button" className="button justify-self-start" onClick={cancel}>
+            {t("Cancel login")}
           </button>
-          <ErrorLine message={submit.error} />
-        </form>
-      )}
-      <ErrorLine message={error} />
-    </div>
+        ) : (
+          <button
+            type="button"
+            className={primary ? "primary justify-self-start" : "button justify-self-start"}
+            disabled={disabled}
+            onClick={() => void start()}
+          >
+            {label}
+          </button>
+        )}
+        {events.map(({ id, event }) => (
+          <LoginEvent key={id} event={event} />
+        ))}
+        {prompt && (
+          <form
+            className="grid gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const sessionId = active.current?.id;
+              if (!sessionId) return;
+              void submit.run(async () => {
+                await client.submitLoginInput(providerId, sessionId, {
+                  promptId: prompt.promptId,
+                  value: input,
+                });
+                setPrompt((current) => (current === prompt ? undefined : current));
+              });
+            }}
+          >
+            {prompt.type === "select" ? (
+              <div className="field">
+                <span>{question}</span>
+                <Select
+                  id={promptId}
+                  variant="field"
+                  ariaLabel={question}
+                  value={input}
+                  options={prompt.options.map(({ id, label }) => ({
+                    value: id,
+                    label: loginText(label, t),
+                  }))}
+                  onChange={setInput}
+                />
+              </div>
+            ) : (
+              <label htmlFor={promptId}>
+                {question}
+                <input
+                  id={promptId}
+                  type={prompt.type === "secret" ? "password" : "text"}
+                  autoComplete="off"
+                  placeholder={prompt.placeholder}
+                  value={input}
+                  onChange={(event) => setInput(event.target.value)}
+                />
+              </label>
+            )}
+            <button
+              className="primary justify-self-start"
+              type="submit"
+              disabled={submit.busy || (!input && !optional)}
+            >
+              {t("Submit")}
+            </button>
+            <ErrorLine message={submit.error} />
+          </form>
+        )}
+        <ErrorLine message={error} />
+      </div>
+      {!signingIn && children}
+    </>
   );
 }
 
 export function ProviderAuth({
   provider,
   refresh,
+  mode = "manage",
 }: {
-  provider: ProviderDetail;
-  refresh: () => Promise<void>;
+  provider: Omit<ProviderDetail, "models">;
+  refresh: (signal?: AbortSignal) => Promise<void>;
+  mode?: "manage" | "setup" | "add";
 }) {
   const { t } = useI18n();
   const [key, setKey] = useState("");
@@ -253,50 +272,63 @@ export function ProviderAuth({
       await refresh();
       setSaved(usesKey ? "Key removed" : "Signed out");
     });
-  return (
-    <section className="settings-section">
-      {provider.authMethods.apiKey && (
+  const { oauth, apiKey } = provider.authMethods;
+  const pending = useRef<AbortController>(undefined);
+  useEffect(() => () => pending.current?.abort(), []);
+
+  const canContinue = mode === "add" || (mode === "setup" && provider.configured);
+  const trimmed = key.trim();
+  const keyLabel = mode === "manage" ? "Save key" : "Add provider";
+  const continueLabel = provider.configured ? "Continue" : "Configure manually";
+  const submit = (
+    <button
+      type="submit"
+      className={mode !== "manage" && !oauth ? "primary" : "button"}
+      disabled={action.busy || (!canContinue && !trimmed)}
+    >
+      {t(canContinue && !trimmed ? continueLabel : keyLabel)}
+    </button>
+  );
+
+  async function save() {
+    const controller = new AbortController();
+    pending.current = controller;
+    if (trimmed) {
+      await api.setProviderApiKey(provider.id, { key: trimmed }, controller.signal);
+      setKey("");
+      setSaved("Key saved");
+    }
+    await refresh(controller.signal);
+  }
+
+  const actions = (
+    <>
+      {(apiKey || canContinue) && (
         <form
           {...action.props}
           onSubmit={(event) => {
             event.preventDefault();
-            void action.run(async () => {
-              await api.setProviderApiKey(provider.id, { key: key.trim() });
-              setKey("");
-              await refresh();
-              setSaved("Key saved");
-            });
+            if (!action.busy) void action.run(save);
           }}
         >
-          <SecretInput
-            value={key}
-            change={(value) => {
-              setKey(value);
-              setSaved(undefined);
-              action.reset();
-            }}
-            placeholder={provider.authPreview}
-            error={action.issues.key}
-          >
-            <button type="submit" className="button" disabled={action.busy || !key.trim()}>
-              {t("Save key")}
-            </button>
-          </SecretInput>
+          {apiKey ? (
+            <SecretInput
+              label={oauth ? t("Or use an API key") : undefined}
+              value={key}
+              change={(value) => {
+                setKey(value);
+                setSaved(undefined);
+                action.reset();
+              }}
+              placeholder={usesKey ? provider.authPreview : undefined}
+              error={action.issues.key}
+            >
+              {submit}
+            </SecretInput>
+          ) : (
+            submit
+          )}
         </form>
-      )}
-      {provider.authMethods.oauth && (
-        <OAuthPanel
-          providerId={provider.id}
-          label={
-            provider.configured && provider.authType === "oauth"
-              ? t("Sign in again")
-              : provider.authMethods.oauthLabel
-                ? t("Sign in to {provider}", { provider: provider.name })
-                : t("Sign in with OAuth")
-          }
-          client={api}
-          refresh={refresh}
-        />
       )}
       {(provider.canSignOut || credential) && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -319,6 +351,38 @@ export function ProviderAuth({
         </span>
       )}
       <ErrorLine message={action.error} />
+    </>
+  );
+  return (
+    <section className={mode === "manage" ? "settings-section" : "grid gap-4"}>
+      {provider.id === "openai-codex" && (
+        <p className="text-sm text-muted">
+          {t("For ChatGPT subscriptions, choose OpenAI and select “Sign in with ChatGPT”.")}
+        </p>
+      )}
+      {oauth ? (
+        <OAuthPanel
+          providerId={provider.id}
+          label={
+            provider.configured && provider.authType === "oauth"
+              ? t("Sign in again")
+              : providerLoginLabel(provider, t)
+          }
+          client={api}
+          primary={!provider.configured && provider.id !== "openai-codex"}
+          disabled={action.busy}
+          refresh={async (signal) => {
+            setSaved(undefined);
+            setKey("");
+            action.reset();
+            await refresh(signal);
+          }}
+        >
+          {actions}
+        </OAuthPanel>
+      ) : (
+        actions
+      )}
       {confirming && (
         <ConfirmDialog
           title={t("Remove the key for “{name}”?", { name: provider.name })}

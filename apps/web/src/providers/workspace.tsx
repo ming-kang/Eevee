@@ -18,6 +18,7 @@ import { leaveForms } from "../unsaved-forms.tsx";
 import { AddProvider, AddProviderDialog } from "./add-provider.tsx";
 import { ProviderAuth } from "./auth.tsx";
 import { ProviderConfig } from "./config.tsx";
+import { providerName } from "./login-text.ts";
 import { ProviderModels } from "./models.tsx";
 
 export function ProvidersTab({ initialProvider }: { initialProvider?: string }) {
@@ -91,7 +92,7 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
                   role="img"
                   aria-label={t(provider.configured ? "Configured" : "Not configured")}
                 />
-                <span className="truncate">{provider.name}</span>
+                <span className="truncate">{providerName(provider, t)}</span>
                 <span
                   className="settings-list-count"
                   title={t("{count} models", { count: provider.modelCount })}
@@ -212,7 +213,7 @@ function ProviderPane({
     <>
       <header className="settings-split-head">
         <h4 className="settings-split-title" title={provider.id}>
-          {provider.name}
+          {providerName(provider, t)}
         </h4>
         <div className="settings-actions">
           <button

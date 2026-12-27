@@ -1,7 +1,10 @@
+import type { ProviderSummary } from "@eevee/protocol";
 import type { LocaleKey, Translate } from "../i18n-core.ts";
+import type { SelectOption } from "../select-core.ts";
 
 const KNOWN: readonly (readonly [RegExp, LocaleKey])[] = [
   [/^Paste the code/i, "Paste the code shown after you sign in"],
+  [/paste the final redirect URL here:$/i, "Or paste the full redirect URL"],
   [/paste .*:$/i, "Or paste the code or redirect URL"],
   [
     /^(?:Complete|Continue) .*in your browser|^A browser window should open/i,
@@ -24,5 +27,40 @@ const KNOWN: readonly (readonly [RegExp, LocaleKey])[] = [
 
 export function loginText(message: string, t: Translate): string {
   const known = KNOWN.find(([pattern]) => pattern.test(message));
-  return known ? t(known[1]) : message;
+  if (known) return t(known[1]);
+  const service = /^Sign in with (.+)$/.exec(message)?.[1];
+  return service ? t("Sign in with {service}", { service }) : message;
+}
+
+type LoginProvider = Pick<ProviderSummary, "id" | "name" | "configured" | "authMethods">;
+
+export function providerName(provider: Pick<LoginProvider, "id" | "name">, t: Translate) {
+  return provider.id === "openai-codex"
+    ? t("{provider} (Legacy)", { provider: provider.name })
+    : provider.name;
+}
+
+export function providerLoginLabel(provider: LoginProvider, t: Translate) {
+  const label = provider.authMethods.oauthLabel;
+  return label ? loginText(label, t) : t("Sign in to {provider}", { provider: provider.name });
+}
+
+export function providerOptions(providers: readonly LoginProvider[], t: Translate): SelectOption[] {
+  return [...providers]
+    .sort(
+      (a, b) =>
+        Number(a.id === "openai-codex") - Number(b.id === "openai-codex") ||
+        Number(a.configured) - Number(b.configured) ||
+        a.name.localeCompare(b.name),
+    )
+    .map((provider) => {
+      const hints = [];
+      if (provider.configured) hints.push(t("Configured"));
+      if (provider.authMethods.oauth) hints.push(providerLoginLabel(provider, t));
+      return {
+        value: provider.id,
+        label: providerName(provider, t),
+        ...(hints.length && { hint: hints.join(" · ") }),
+      };
+    });
 }

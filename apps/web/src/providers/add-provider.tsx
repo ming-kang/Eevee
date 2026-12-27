@@ -19,14 +19,17 @@ import {
 } from "../provider-form.ts";
 import { Select } from "../select.tsx";
 import { Dialog, ErrorLine } from "../ui.tsx";
+import { ProviderAuth } from "./auth.tsx";
 import { type DiscoveredModels, Discovery, discoveryProblem } from "./discovery.tsx";
 import { ApiSelect, HeadersEditor, SecretInput } from "./fields.tsx";
+import { providerOptions } from "./login-text.ts";
 import { providerPresetForUrl, providerSlug, providerSlugFromUrl } from "./provider-presets.ts";
 
 type AddProviderProps = {
   catalog?: ProviderCatalogResponse;
   taken: ReadonlySet<string>;
   added: (provider: ProviderDetail) => void;
+  setup?: boolean;
   error?: Problem;
 };
 
@@ -50,7 +53,7 @@ export function AddProviderDialog({ close, ...props }: AddProviderProps & { clos
   );
 }
 
-export function AddProvider({ catalog, taken, added, error }: AddProviderProps) {
+export function AddProvider({ catalog, taken, added, error, setup }: AddProviderProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<"builtin" | "custom">("builtin");
   return (
@@ -75,7 +78,7 @@ export function AddProvider({ catalog, taken, added, error }: AddProviderProps) 
       </fieldset>
       <ErrorLine message={error} />
       {mode === "builtin" ? (
-        <Builtin catalog={catalog} added={added} />
+        <Builtin catalog={catalog} added={added} setup={setup} />
       ) : (
         <Custom catalog={catalog} taken={taken} added={added} />
       )}
@@ -83,65 +86,37 @@ export function AddProvider({ catalog, taken, added, error }: AddProviderProps) 
   );
 }
 
-function Builtin({
-  catalog,
-  added,
-}: {
-  catalog?: ProviderCatalogResponse;
-  added: (provider: ProviderDetail) => void;
-}) {
+function Builtin({ catalog, added, setup }: Pick<AddProviderProps, "catalog" | "added" | "setup">) {
   const { t } = useI18n();
   const [id, setId] = useState("");
-  const [key, setKey] = useState("");
-  const form = useFormAction({ api_key_required: "key", provider_not_found: "provider" });
-  const candidates = [...(catalog?.providers ?? [])].sort(
-    (a, b) => Number(a.configured) - Number(b.configured) || a.name.localeCompare(b.name),
-  );
-  const provider = candidates.find((item) => item.id === id);
+  const providers = catalog?.providers ?? [];
+  const provider = providers.find((item) => item.id === id);
   return (
-    <form
-      {...form.props}
-      className="grid gap-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (form.busy) return;
-        void form.run(async () => {
-          checkFields({ provider: provider ? undefined : t("Choose a provider.") });
-          if (key.trim()) await api.setProviderApiKey(id, { key: key.trim() });
-          added((await api.getProviderDetail(id)).provider);
-        });
-      }}
-    >
-      <div className="field" data-autofocus data-invalid={form.issues.provider ? true : undefined}>
+    <>
+      <div className="field" data-autofocus>
         <Select
           variant="field"
           searchable
           searchPlaceholder={t("Search providers")}
-          ariaLabel={[t("Provider"), form.issueText("provider")].filter(Boolean).join(" · ")}
+          ariaLabel={t("Provider")}
           placeholder={t("Choose a provider")}
-          disabled={form.busy}
           value={id}
-          options={candidates.map((item) => ({
-            value: item.id,
-            label: item.name,
-            ...(item.configured && { hint: t("Configured") }),
-          }))}
-          onChange={(next) => {
-            setId(next);
-            setKey("");
-            form.reset();
+          options={providerOptions(providers, t)}
+          onChange={setId}
+        />
+      </div>
+      {provider && (
+        <ProviderAuth
+          key={id}
+          provider={provider}
+          mode={setup ? "setup" : "add"}
+          refresh={async (signal) => {
+            const detail = await api.getProviderDetail(id, signal);
+            if (!signal?.aborted) added(detail.provider);
           }}
         />
-        <FieldError message={form.issues.provider} />
-      </div>
-      {provider?.authMethods.apiKey && (
-        <SecretInput key={id} value={key} change={setKey} error={form.issues.key} />
       )}
-      <ErrorLine message={form.error} />
-      <button type="submit" className="primary justify-self-end" disabled={form.busy}>
-        {t(provider && !key.trim() ? "Continue" : "Add provider")}
-      </button>
-    </form>
+    </>
   );
 }
 

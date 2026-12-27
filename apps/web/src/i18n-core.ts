@@ -400,6 +400,7 @@ export const zhCN = {
   Disabled: "已禁用",
   "Add compatibility option": "添加兼容性选项",
   "Or paste the redirect URL": "或粘贴跳转后的网址",
+  "Or paste the full redirect URL": "或粘贴跳转后的完整网址",
   "Or paste the code or redirect URL": "或粘贴代码或跳转后的网址",
   "Option name": "选项名",
   "Option value": "选项值",
@@ -428,7 +429,12 @@ export const zhCN = {
   "Cancel login": "取消登录",
   "Sign in": "登录",
   "Sign in again": "重新登录",
-  "Sign in with OAuth": "通过 OAuth 登录",
+  "Sign in with {service}": "使用 {service} 登录",
+  "Or use an API key": "或使用 API 密钥",
+  "Configure manually": "手动配置",
+  "{provider} (Legacy)": "{provider}（旧版）",
+  "For ChatGPT subscriptions, choose OpenAI and select “Sign in with ChatGPT”.":
+    "如需使用 ChatGPT 订阅，请选择 OpenAI，然后点击“使用 ChatGPT 登录”。",
   "Sign in to {provider}": "登录 {provider}",
   "Login cancelled": "登录已取消",
   Submit: "提交",
@@ -946,9 +952,9 @@ export const zhCN = {
   Start: "开始使用",
   "Step {step} of {total}": "第 {step} 步，共 {total} 步",
   "Connect a provider": "连接供应商",
-  "Eevee is BYOK: bring your own key, and connect as many providers as you like.":
-    "Eevee 采用 BYOK：使用你自己的 API Key，可以连接多个供应商。",
-  "Use an API key or sign in": "使用 API Key 或登录",
+  "Sign in with a supported subscription or use an API key. You can connect multiple providers.":
+    "你可以使用支持的订阅账号登录，也可以使用 API 密钥。可连接多个供应商。",
+  "Sign in or use an API key": "登录账号或使用 API 密钥",
   "Choose the Router model": "选择 Router 模型",
   "The Router is your general agent: it works with you directly and brings in Workers when helpful. Pick a model you trust.":
     "Router 是与你长期协作的通用智能体：它会直接与你一起处理工作，也会在合适时请 Worker 帮忙。选择你信任的模型。",
@@ -970,7 +976,6 @@ export const zhCN = {
   Model: "模型",
   "Choose a model.": "请选择模型。",
   "Choose a provider": "选择供应商",
-  "Choose a provider.": "请选择供应商。",
   "Choose an API type.": "请选择 API 类型。",
   "{count} queued messages": "{count} 条排队消息",
   "Next step": "下一步送达",
