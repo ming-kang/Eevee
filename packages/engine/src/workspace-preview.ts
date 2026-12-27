@@ -251,8 +251,9 @@ async function withWriteLock<T>(path: string, fn: () => Promise<T>): Promise<T> 
   }
 }
 
+/** Takes the reader of the current list, so a workspace removed while the save is under way refuses it. */
 export async function writeWorkspaceFile(
-  workspaces: readonly string[],
+  workspaces: () => readonly string[],
   query: URLSearchParams,
   body: Buffer,
   ifMatch?: string,
@@ -267,7 +268,7 @@ export async function writeWorkspaceFile(
   }
   const workspace = query.get("workspace");
   const relPath = query.get("relPath");
-  const { file, root, path, stat } = await openWorkspaceFile(workspaces, workspace, relPath);
+  const { file, root, path, stat } = await openWorkspaceFile(workspaces(), workspace, relPath);
   await file.close();
   const conflict = () =>
     new EngineError("file_conflict", "Workspace file changed on disk", {
@@ -296,6 +297,7 @@ export async function writeWorkspaceFile(
       ) {
         throw conflict();
       }
+      requireWorkspace(workspaces(), workspace ?? "");
       await rename(temporary, path);
       const updated = await statFile(path);
       return { size: updated.size, mtimeMs: updated.mtimeMs };

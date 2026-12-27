@@ -10,6 +10,7 @@ import fs, {
   utimes,
   writeFile,
 } from "node:fs/promises";
+import { IncomingMessage, request } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -183,7 +184,7 @@ test("writeWorkspaceFile replaces the file atomically and only one matching writ
     });
     const candidates = ["left", "right"];
     const results = await Promise.allSettled(
-      candidates.map((text) => writeWorkspaceFile([workspace], query, Buffer.from(text))),
+      candidates.map((text) => writeWorkspaceFile(() => [workspace], query, Buffer.from(text))),
     );
     const [saved] = results.filter((result) => result.status === "fulfilled");
     const [conflict] = results.filter((result) => result.status === "rejected");
@@ -1121,5 +1122,136 @@ test("an attachment sends the file from the folder it was picked in, or nothing"
       send([app]),
       (error: unknown) => error instanceof EngineError && error.code === "workspace_not_found",
     );
+  });
+});
+
+test("a save still arriving when its workspace is removed changes nothing", async (t) => {
+  const bodyReads = new Map<string, () => void>();
+  const original = IncomingMessage.prototype[Symbol.asyncIterator];
+  const patch = mock.method(
+    IncomingMessage.prototype,
+    Symbol.asyncIterator,
+    async function* (this: IncomingMessage) {
+      let first = true;
+      for await (const chunk of original.call(this)) {
+        if (first) {
+          first = false;
+          const url = this.url ?? "";
+          bodyReads.get(url)?.();
+          bodyReads.delete(url);
+        }
+        yield chunk;
+      }
+    },
+  );
+  t.after(() => patch.mock.restore());
+  await withTestEngine(
+    async ({ client, dir, url }) => {
+      const [app, docs] = [join(dir, "app"), join(dir, "docs")] as const;
+      for (const root of [app, docs]) {
+        await mkdir(root);
+        await writeFile(join(root, "note.md"), "before");
+      }
+      const { id } = (await client.createProject({ title: "Two", workspaces: [app, docs] }))
+        .project;
+      const slow = async (
+        method: string,
+        path: string,
+        [first, rest]: readonly [string, string],
+        meanwhile: () => Promise<unknown>,
+      ) => {
+        const target = `${API_PREFIX}/projects/${id}/files/${path}`;
+        const started = Promise.withResolvers<void>();
+        bodyReads.set(target, started.resolve);
+        const { promise, resolve, reject } = Promise.withResolvers<{
+          status: number | undefined;
+          code: string;
+        }>();
+        const sent = request(`${url}${target}`, {
+          method,
+          headers: { "Content-Type": "application/json" },
+        });
+        sent.on("response", async (response) => {
+          try {
+            const { code } = JSON.parse(Buffer.concat(await response.toArray()).toString("utf8"));
+            resolve({ status: response.statusCode, code: code ?? "saved" });
+          } catch (error) {
+            reject(error);
+          }
+        });
+        sent.on("error", reject);
+        sent.write(first);
+        try {
+          await started.promise;
+          await meanwhile();
+          sent.end(rest);
+          return await promise;
+        } catch (error) {
+          sent.destroy();
+          throw error;
+        } finally {
+          bodyReads.delete(target);
+        }
+      };
+      const key = workspaceKey(docs);
+      const target = `raw?workspace=${key}&relPath=note.md`;
+      const remove = () => client.updateProject(id, { workspaces: [app] });
+      const kept = async () => {
+        assert.equal(await readFile(join(docs, "note.md"), "utf8"), "before");
+        assert.deepEqual(await readdir(docs), ["note.md"]);
+      };
+
+      assert.deepEqual(await slow("PUT", target, ["af", "ter"], remove), {
+        status: 404,
+        code: "workspace_not_found",
+      });
+      await kept();
+      await client.updateProject(id, { workspaces: [app, docs] });
+      const open = JSON.stringify({ workspace: key, relPath: "gone.md", action: "open" });
+      const halves = [open.slice(0, 9), open.slice(9)] as const;
+      assert.deepEqual(await slow("POST", "open", halves, remove), {
+        status: 404,
+        code: "workspace_not_found",
+      });
+
+      await client.updateProject(id, { workspaces: [app, docs] });
+      assert.deepEqual(await slow("PUT", target, ["af", "ter"], () => client.deleteProject(id)), {
+        status: 404,
+        code: "project_not_found",
+      });
+      await kept();
+    },
+    { faux: false },
+  );
+});
+
+test("a save ready to replace its file gives up once the workspace is gone", async (t) => {
+  await withTempDir(async (workspace) => {
+    const path = join(workspace, "note.md");
+    await writeFile(path, "before");
+    let workspaces = [workspace];
+    let waiting: string[] = [];
+    const original = fs.lstat;
+    const patch = mock.method(fs, "lstat", async (file: Parameters<typeof original>[0]) => {
+      const names = await readdir(workspace);
+      if (file === path && names.length > 1) {
+        waiting = names;
+        workspaces = [];
+      }
+      return original(file);
+    });
+    syncBuiltinESMExports();
+    t.after(() => {
+      patch.mock.restore();
+      syncBuiltinESMExports();
+    });
+    const query = new URLSearchParams({ workspace: workspaceKey(workspace), relPath: "note.md" });
+    await assert.rejects(
+      writeWorkspaceFile(() => workspaces, query, Buffer.from("after")),
+      (error: unknown) => error instanceof EngineError && error.code === "workspace_not_found",
+    );
+    assert.equal(waiting.length, 2);
+    assert.equal(await readFile(path, "utf8"), "before");
+    assert.deepEqual(await readdir(workspace), ["note.md"]);
   });
 });

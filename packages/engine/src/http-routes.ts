@@ -521,7 +521,7 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         });
     }),
     route("PUT", "/projects/:projectId/files/raw", async ({ req, res, url, params }) => {
-      const workspaces = projects.get(params.projectId).workspaces;
+      const workspaces = () => projects.get(params.projectId).workspaces;
       const body = await readUtf8Body(req, MAX_PREVIEW_BYTES);
       sendJson(
         res,
@@ -530,8 +530,8 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       );
     }),
     route("POST", "/projects/:projectId/files/open", async ({ req, res, params }) => {
-      const { workspaces } = projects.get(params.projectId);
       const input = await readBody(req, OpenWorkspaceFileRequestSchema, "OpenWorkspaceFileRequest");
+      const { workspaces } = projects.get(params.projectId);
       await openWorkspacePath(workspaces, input);
       sendJson(res, 200, { ok: true });
     }),
