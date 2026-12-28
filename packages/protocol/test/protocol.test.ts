@@ -465,6 +465,13 @@ test("Worker notice parsers and task line matchers", () => {
       body: "Question",
     },
     {
+      type: "ticket_message",
+      ticketId: "t-17",
+      workerId: "w-3",
+      body: "Question with a finished batch",
+      replies: [reply, { ...reply, workerId: "w-4", ticketId: "t-18", body: "Other done" }],
+    },
+    {
       type: "question_answered",
       questionId: "q-1",
       ticketId: "t-17",
@@ -484,6 +491,16 @@ test("Worker notice parsers and task line matchers", () => {
   ok(WorkerReplyNoticeDataSchema, reply);
   ok(TicketUpdateNoticeDataSchema, notices.at(-1));
   assert.equal(parseNoticeData({ type: "worker_replies", replies: [] }), undefined);
+  assert.equal(
+    parseNoticeData({
+      type: "ticket_message",
+      ticketId: "t-17",
+      workerId: "w-3",
+      body: "Question",
+      replies: [],
+    }),
+    undefined,
+  );
   for (const legacy of [
     { ...reply, blocked: true },
     { ...reply, specVersion: 2 },

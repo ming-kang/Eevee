@@ -112,7 +112,6 @@ const manageActions = {
     start: { doing: "Starting Worker", done: "Started Worker" },
     send: { doing: "Sending to Worker", done: "Sent to Worker" },
     close: { doing: "Closing Worker", done: "Requested Worker closure" },
-    trace: { doing: "Tracing Worker", done: "Traced Worker" },
   },
   history: {
     browse: { doing: "Browsing history", done: "Browsed history" },

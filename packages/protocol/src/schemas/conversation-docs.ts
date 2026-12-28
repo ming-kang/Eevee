@@ -64,6 +64,7 @@ export const NoticeDataSchema = union([
     body: str(),
     ticketId: TicketId.schema,
     workerId: WorkerId.schema,
+    replies: opt(arr(WorkerReplyNoticeDataSchema, { minItems: 1 })),
   }),
   obj({ type: lit("worker_replies"), replies: arr(WorkerReplyNoticeDataSchema, { minItems: 1 }) }),
   QuestionAnsweredNoticeDataSchema,

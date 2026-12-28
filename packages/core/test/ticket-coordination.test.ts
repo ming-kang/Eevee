@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { InboxDoc } from "@earendil-works/pi-durable";
 import { parseNoticeData, type TicketId, ticketTodoProgress } from "@eevee/protocol";
-import { WorkerRunDoc } from "../src/docs.ts";
+import { AgentScheduleDoc, WorkerRunDoc } from "../src/docs.ts";
 import { routerOpening } from "../src/router-opening.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
@@ -238,13 +238,8 @@ test("editing Ticket Markdown leaves queued reply notice intact and follow-up do
     "Check.",
   );
   const queuedReplies = async () => {
-    const inbox = await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT);
-    return (inbox?.items ?? []).filter(
-      (item) =>
-        item.entry?.kind === "eevee.notice" &&
-        parseNoticeData(item.entry.data)?.type === "worker_replies" &&
-        item.mode !== "write",
-    );
+    const schedule = await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT);
+    return schedule?.batches?.flatMap((batch) => batch.replies) ?? [];
   };
   await waitFor(async () => (await queuedReplies()).length === 1, "reply notice queued");
   const original = (await queuedReplies())[0];
@@ -253,13 +248,14 @@ test("editing Ticket Markdown leaves queued reply notice intact and follow-up do
   await routerEditTicket(p, id, { oldText: "Different scope.", newText: "Final scope." });
   const pending = (await queuedReplies())[0];
   assert.deepEqual(pending, original);
-  assert.doesNotMatch(JSON.stringify(pending?.entry?.data), /specVersion/);
+  assert.doesNotMatch(JSON.stringify(pending), /specVersion/);
 
   await routerSendTicket(p, id, { kind: "send", workerId }, "Follow up with details.");
+  await waitFor(async () => (await queuedReplies()).length === 2, "follow-up collected");
+  assert.deepEqual((await queuedReplies())[0], original);
   assert.equal(
-    (await queuedReplies()).length,
-    1,
-    "follow-up send does not withdraw unread reply notice",
+    (await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT))?.items.length ?? 0,
+    0,
   );
   gate.resolve();
   await waitFor(() => isProjectQuiet(p), "follow-up reply delivered");
@@ -271,10 +267,11 @@ test("editing Ticket Markdown leaves queued reply notice intact and follow-up do
     const notice = parseNoticeData(entry.data);
     return notice?.type === "worker_replies" ? notice.replies.map((r) => r.body) : [];
   });
-  assert.ok(replyBodies.includes("Follow-up reply body."), replyBodies.join(", "));
-  assert.ok(
-    replyBodies.includes("Original evidence."),
-    "original unread reply body still delivered",
+  assert.equal(entries.length, 1);
+  assert.deepEqual(replyBodies, ["Original evidence.", "Follow-up reply body."]);
+  assert.equal(
+    (await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.batches,
+    undefined,
   );
   const content = entries.map((e) => e.model?.map(messageText).join("\n") ?? "").join("\n");
   assert.doesNotMatch(content, /spec v\d|current v\d/);

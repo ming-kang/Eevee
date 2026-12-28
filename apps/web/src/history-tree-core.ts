@@ -65,7 +65,7 @@ export function treePreview({ source, preview }: Pick<TreeRow, "source" | "previ
 }
 
 export function treeRowKey(row: Pick<TreeRow, "entryId" | "source" | "workerId" | "questionId">) {
-  return `${row.entryId}:${row.workerId ?? row.source}:${row.questionId ?? ""}`;
+  return `${row.entryId}:${row.source}:${row.workerId ?? ""}:${row.questionId ?? ""}`;
 }
 
 export function treeFocus(row: TreeRow, conversationId: number): MessageFocus {

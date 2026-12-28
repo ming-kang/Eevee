@@ -7,6 +7,8 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 **Before switching builds:** Stop the Engine and back up your data. Use a new `EEVEE_HOME` and fresh browser site data. This build does not migrate older development data.
 
 ### Changed
+- Replies from a batch of assigned Workers now arrive together instead of waking the Router for each one, while a Worker asking for help gets the Router's attention sooner. Both sides can also end a turn quietly and let background work run.
+- **Breaking:** Removed `worker` trace; use `read` on a Worker or message link to inspect status and replies (`worker.close` stays).
 - Paste images or drop files to save the originals in the project (up to 500 MB per file). There’s no four-file limit. Use **+ → Reference** to point to local files without copying them, or **Mention** for workspace files and Tickets. Model previews depend on the model and the available space in its context.
 - The file and workspace picker opens at your home folder by default. Filter the current folder, paste a path or select files across folders before confirming. Shortcuts follow your system’s folder locations.
 - Project settings show how much space uploads use. Download or delete individual unsent files. Files in the current or paused draft are protected in this window; check other windows before deleting.

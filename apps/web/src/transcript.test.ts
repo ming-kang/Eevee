@@ -366,6 +366,165 @@ test("a reply to Worker reports names their tickets once, also while it streams 
   assert.deepEqual(origins(silenceBackgroundCoordination(streaming, turnAfter(before))), [["t-1"]]);
 });
 
+test("a worker knock with piggybacked replies reuses the notice text and exact reply links on one card", () => {
+  const modelText = [
+    "[Worker message: w-1 on t-1] Knocker\n\nAPI shape is ready; interface first.",
+    "---",
+    "[Worker reply: w-2 on t-1] Backend A:\n\nBackend A verified.\n\nReply link: [eevee:w-2/m-44](eevee:w-2/m-44)\n\nEdited (edit/write): a.ts",
+    "[Worker reply: w-3 on t-1] Backend B:\n\nBackend B verified.\n\nReply link: [eevee:w-3/m-45](eevee:w-3/m-45)",
+    "[Worker reply: w-2 on t-1] Backend A:\n\nFollow-up detail from A.\n\nReply link: [eevee:w-2/m-46](eevee:w-2/m-46)",
+  ].join("\n\n");
+  const knock = {
+    ...e(10, [u(modelText)], "eevee.notice"),
+    data: {
+      type: "ticket_message",
+      ticketId: "t-1",
+      workerId: "w-1",
+      body: "API shape is ready; interface first.",
+      replies: [
+        {
+          ticketId: "t-1",
+          title: "Backend A",
+          body: "Backend A verified.",
+          status: "replied",
+          workerId: "w-2",
+          answerEntryId: 44,
+          editedPaths: ["a.ts"],
+        },
+        {
+          ticketId: "t-1",
+          title: "Backend B",
+          body: "Backend B verified.",
+          status: "replied",
+          workerId: "w-3",
+          answerEntryId: 45,
+          editedPaths: [],
+        },
+        {
+          ticketId: "t-1",
+          title: "Backend A",
+          body: "Follow-up detail from A.",
+          status: "replied",
+          workerId: "w-2",
+          answerEntryId: 46,
+          editedPaths: [],
+        },
+      ],
+    },
+  };
+  const plain = reduce([
+    {
+      ...e(9, [u("plain knock")], "eevee.notice"),
+      data: { type: "ticket_message", ticketId: "t-1", workerId: "w-1", body: "Just a question" },
+    },
+  ]);
+  assert.deepEqual(
+    plain.map((item) => (item.kind === "notice" ? [item.key, item.from, item.text] : item.kind)),
+    [["9:0", "w-1", "Just a question"]],
+  );
+
+  const raw = reduce([knock, e(11, [a("Picked up the whole batch.")])]);
+  assert.equal(raw.length, 2);
+  const notice = raw[0];
+  assert.ok(notice?.kind === "notice");
+  assert.equal(notice.key, "10:0");
+  assert.equal(notice.from, undefined);
+  assert.equal(notice.text, modelText);
+  assert.match(notice.text, /Edited \(edit\/write\): a\.ts/);
+  assert.ok(notice.text.includes("[eevee:w-2/m-44](eevee:w-2/m-44)"));
+  assert.ok(notice.text.includes("[eevee:w-3/m-45](eevee:w-3/m-45)"));
+  assert.ok(notice.text.includes("[eevee:w-2/m-46](eevee:w-2/m-46)"));
+  assert.deepEqual(notice.sources, [{ ticketId: "t-1" }]);
+  assert.deepEqual(
+    findMatches(raw, "Follow-up detail from A.").map((match) => match.key),
+    ["10:0"],
+  );
+
+  const silentTurn = [
+    e(20, [a([c("end", "end_turn")])], "pi.assistant"),
+    e(21, [r("end", "Turn ended silently.")], "pi.tool"),
+  ];
+  const withSilent = reduce([knock, ...silentTurn]);
+  assert.deepEqual(silenceBackgroundCoordination(withSilent), []);
+
+  const chat = silenceBackgroundCoordination(raw);
+  assert.deepEqual(
+    chat.map((item) => item.kind),
+    ["assistant"],
+  );
+  const answer = chat[0];
+  assert.deepEqual(
+    answer?.kind === "assistant" ? answer.sources?.map(({ ticketId }) => ticketId) : [],
+    ["t-1"],
+  );
+
+  const revealed = silenceBackgroundCoordination(raw, undefined, "10:0");
+  assert.deepEqual(
+    revealed.map((item) => item.key),
+    ["10:0", "11:0"],
+  );
+});
+
+test("a batched worker_replies notice shows every body and attributes every ticket once", () => {
+  const batch = {
+    ...e(
+      4,
+      [
+        u(
+          "[Worker reply: w-8 on t-8] One:\n\nFirst body\n\n[Worker reply: w-9 on t-9] Two:\n\nSecond body",
+        ),
+      ],
+      "eevee.notice",
+    ),
+    data: {
+      type: "worker_replies",
+      replies: [
+        {
+          ticketId: "t-8",
+          title: "One",
+          body: "First body",
+          status: "replied",
+          workerId: "w-8",
+          answerEntryId: 61,
+          editedPaths: [],
+        },
+        {
+          ticketId: "t-9",
+          title: "Two",
+          body: "Second body",
+          status: "replied",
+          workerId: "w-9",
+          answerEntryId: 62,
+          editedPaths: [],
+        },
+      ],
+    },
+  };
+  const raw = reduce([
+    batch,
+    e(5, [a([c("end", "end_turn")])]),
+    e(6, [r("end", "ok")]),
+    e(7, [a("Both summarized.")]),
+  ]);
+  const notice = raw[0];
+  assert.ok(notice?.kind === "notice");
+  assert.match(notice.text, /First body/);
+  assert.match(notice.text, /Second body/);
+  assert.deepEqual(
+    notice.sources?.map(({ ticketId }) => ticketId),
+    ["t-8", "t-9"],
+  );
+  const chat = silenceBackgroundCoordination(raw);
+  assert.deepEqual(
+    chat.map((item) => item.kind),
+    ["assistant"],
+  );
+  assert.deepEqual(
+    chat[0]?.kind === "assistant" ? chat[0].sources?.map(({ ticketId }) => ticketId) : [],
+    ["t-8", "t-9"],
+  );
+});
+
 test("a screen reader can tell your messages and the Router's replies apart", () => {
   const speakers = (items: ReturnType<typeof reduce>) =>
     items.map((item) =>
@@ -784,7 +943,6 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
     ["worker", { action: "send" }, "Sending to Worker"],
     ["worker", { action: "close" }, "Closing Worker"],
     ["read", { path: "eevee:w-7" }, "Reading Worker"],
-    ["worker", { action: "trace" }, "Tracing Worker"],
     ["message_router", {}, "Messaging Router"],
     ["ask_user", { kind: "question" }, "Asking you"],
   ] as const;

@@ -76,15 +76,6 @@ export function ticketUpdateNotice(ticketId: TicketId, body: string) {
   };
 }
 
-function ticketUpdateWriteEntry(ticketId: TicketId, body: string, at: number) {
-  const notice = ticketUpdateNotice(ticketId, body);
-  return {
-    kind: NoticeEntry.kind,
-    data: notice.data,
-    model: [{ role: "user" as const, content: notice.content, timestamp: at }],
-  };
-}
-
 export async function admitNotice(
   tx: Tx,
   conversation: ConversationHandle,
@@ -108,7 +99,19 @@ export async function recordUserTicketFactInTx(
     readonly body: string;
   },
 ): Promise<void> {
-  const entry = ticketUpdateWriteEntry(input.ticketId, input.body, Date.now());
+  await recordNotice(tx, root, ticketUpdateNotice(input.ticketId, input.body));
+}
+
+export async function recordNotice(
+  tx: Tx,
+  root: ConversationHandle,
+  notice: { data: NoticeData; content: string },
+) {
+  const entry = {
+    kind: NoticeEntry.kind,
+    data: notice.data,
+    model: [{ role: "user" as const, content: notice.content, timestamp: Date.now() }],
+  };
   const inbox = await tx.doc(InboxDoc, root.id);
   if (inbox.items.length > 0 && (await tx.doc(LiveDoc, root.id)).run === undefined) {
     await tx.appendEntry(root.id, entry);

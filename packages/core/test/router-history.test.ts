@@ -192,6 +192,94 @@ test("the six exchange types preserve attribution without tool noise, failed dis
   assert.match(eventText({ ...events[6], id: 6 }), /eevee:w-2\/m-40/);
 });
 
+test("a worker knock carrying replies keeps the knock and each reply independently addressable", async () => {
+  const entry: EntryRecord = {
+    id: 9 as EntryId,
+    conversationId: ROOT_CONVERSATION_ID,
+    kind: NoticeEntry.kind,
+    model: [user("expanded model text")],
+    data: {
+      type: "ticket_message",
+      ticketId,
+      workerId: WorkerId.from(2),
+      body: "API is ready; check the knock.",
+      replies: [
+        {
+          title: "Frontend A",
+          body: "Frontend wired up.",
+          editedPaths: [],
+          ticketId,
+          status: "replied",
+          workerId: WorkerId.from(3),
+          answerEntryId: 51,
+        },
+        {
+          title: "Frontend B",
+          body: "",
+          editedPaths: [],
+          ticketId,
+          status: "failed",
+          workerId: WorkerId.from(4),
+          answerEntryId: 52,
+        },
+      ],
+    },
+  };
+  const events = projectExchanges(entry);
+  assert.deepEqual(
+    events.map((event) => [event.source, event.workerId, event.ticketId, event.text]),
+    [
+      ["worker", WorkerId.from(2), ticketId, "API is ready; check the knock."],
+      ["reply", WorkerId.from(3), ticketId, "Frontend wired up."],
+      ["reply", WorkerId.from(4), ticketId, "failed"],
+    ],
+  );
+  const endTurnOnly: EntryRecord = {
+    id: 10 as EntryId,
+    conversationId: ROOT_CONVERSATION_ID,
+    kind: AssistantEntry.kind,
+    model: [
+      fauxAssistantMessage([fauxToolCall("end_turn", {})], {
+        stopReason: "toolUse",
+        timestamp: now,
+      }),
+    ],
+  };
+  assert.deepEqual(projectExchanges(endTurnOnly), []);
+
+  const [knockEvent, firstReply] = events;
+  assert.ok(knockEvent && firstReply);
+  assert.match(eventText({ ...firstReply, id: 0 }), /eevee:w-3\/m-51/);
+  assert.doesNotMatch(eventText({ ...knockEvent, id: 0 }), /eevee:w-/);
+
+  const base = {
+    id: entry.id,
+    conversationId: ROOT_CONVERSATION_ID,
+    kind: entry.kind,
+    data: entry.data,
+    model: entry.model,
+  };
+  const reader = {
+    latestHeadMarker: async () => undefined,
+    scanEntries: async (query: { order?: string }) => ({
+      items: query.order === "descending" ? [] : [base],
+      next: undefined,
+    }),
+  } as never;
+  const result = await readRange(reader, "m-9", 0, 0);
+  assert.match(result.text, /API is ready; check the knock\./);
+  assert.match(result.text, /Frontend wired up\./);
+  assert.match(result.text, /eevee:w-3\/m-51/);
+  assert.deepEqual(
+    result.details.rows.map((row) => [row.source, row.workerId, row.answerEntryId]),
+    [
+      ["worker", WorkerId.from(2), undefined],
+      ["reply", WorkerId.from(3), 51],
+      ["reply", WorkerId.from(4), 52],
+    ],
+  );
+});
+
 test("history headers identify image-only messages without reinterpreting literal text", () => {
   const user = { id: 0, entryId: 3, at: now, source: "user" as const, text: "[image]" };
   assert.doesNotMatch(eventHeader(user), /images:/);

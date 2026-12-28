@@ -3,6 +3,7 @@ import { pendingTasksInTx } from "@eevee/agent";
 import { isClosedTicket, type TicketBlocker, type TicketBlockerReason } from "@eevee/protocol";
 import { AgentScheduleDoc, type StoredWorker, type TicketRecord, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { cancelReplies } from "./reply-batches.ts";
 import { setTicketClosed, touchWorker } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import type { WorkerCleanupTask } from "./worker-cleanup.ts";
@@ -43,7 +44,11 @@ export async function idleTicketWorkers(tx: Tx, ticket: TicketRecord) {
     if ((await pendingTasksInTx(tx, conversationId)).length > 0) reasons.push("background_tasks");
     if (schedule.items.some((item) => item.conversationId === conversationId))
       reasons.push("queued_work");
-    if (!running && schedule.deliveryFrom[conversationId] !== undefined)
+    if (
+      !running &&
+      (schedule.deliveryFrom[conversationId] !== undefined ||
+        schedule.batches?.some((batch) => batch.replies.some((reply) => reply.workerId === id)))
+    )
       reasons.push("undelivered_result");
     if (worker.closedAt === undefined) {
       if ((await tx.doc(InboxDoc, conversationId)).items.some((item) => item.mode !== "write"))
@@ -92,6 +97,7 @@ export async function closeWorkerInTx(
   state.stopping = true;
   queue.items = queue.items.filter((item) => item.conversationId !== conversationId);
   delete queue.deliveryFrom[conversationId];
+  cancelReplies(queue, worker.id);
 
   await tx.createTask(
     options.cleanupTask,

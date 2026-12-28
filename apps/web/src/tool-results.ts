@@ -67,11 +67,16 @@ const authors = {
   tool: "Tool",
 } satisfies Record<HistoryResultRow["source"], LocaleKey>;
 
-function historyRow(row: HistoryResultRow, locale: Locale, source: unknown): ResultRow {
+function historyRow(
+  row: HistoryResultRow,
+  locale: Locale,
+  source: unknown,
+  index: number,
+): ResultRow {
   const { entryId, at, workerId, preview, imageCount, quote, mark } = row;
   const by = source === row.source ? undefined : translate(locale, authors[row.source]);
   return {
-    id: `${entryId}:${workerId ?? row.source}`,
+    id: `${entryId}:${row.source}:${workerId ?? ""}:${index}`,
     lead: formatMessageTime(at),
     author: [by, workerId].filter(Boolean).join(" "),
     text: preview,
@@ -105,7 +110,7 @@ export function toolResults(
     const history = validateWithSchema(HistoryToolDetailsSchema, details);
     if (!history.ok) return;
     return {
-      rows: history.value.rows.map((row) => historyRow(row, locale, args?.source)),
+      rows: history.value.rows.map((row, index) => historyRow(row, locale, args?.source, index)),
       query: args?.action === "search" ? query : undefined,
       empty: "No results on this page",
     };

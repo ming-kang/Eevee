@@ -7,6 +7,7 @@ import {
   type TicketRecord,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { expectReply } from "./reply-batches.ts";
 import { requireWorkerInTx, touchWorker } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
@@ -121,10 +122,12 @@ export async function queueTicketGuidance(
   const schedule = await tx.doc(AgentScheduleDoc);
   for (const { worker, message } of resolved) {
     touchWorker(worker, at);
+    const requestId = `eevee.guidance:${ticket.id}:${ticket.revision}:${worker.id}`;
+    await expectReply(tx, ticket.id, worker.id, requestId);
     schedule.items.push({
       kind: "message",
       conversationId: workerConversationId(worker.id),
-      requestId: `eevee.guidance:${ticket.id}:${ticket.revision}:${worker.id}`,
+      requestId,
       content: message,
     });
   }

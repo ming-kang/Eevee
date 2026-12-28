@@ -27,6 +27,7 @@ import {
   type TicketId,
   type WorkerId,
   type WorkerProfile,
+  type WorkerReplyNoticeData,
 } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
 
@@ -178,7 +179,16 @@ export type AgentInput = {
   content: string;
 } & ({ kind: "assignment" } | { kind: "message" } | { kind: "task"; entry: InputEntry });
 
+export type ReplyBatch = {
+  ticketId: TicketId;
+  turn?: EntryId;
+  heldBy?: EntryId;
+  waiting: { workerId: WorkerId; requestId: string }[];
+  replies: WorkerReplyNoticeData[];
+};
+
 export type AgentSchedule = {
+  batches?: ReplyBatch[];
   items: AgentInput[];
   deliveryFrom: Record<string, EntryId>;
 };

@@ -109,8 +109,13 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
     }
     assert.deepEqual(
       new Set(workerTools.map((tool) => tool.name)),
-      new Set(["history", "message_router"]),
+      new Set(["history", "message_router", "end_turn"]),
     );
+    for (const tools of [routerTools, workerTools]) {
+      const endTurn = tools.find((tool) => tool.name === "end_turn");
+      assert.ok(endTurn && isRecord(endTurn.parameters));
+      assert.deepEqual(endTurn.parameters.properties, {});
+    }
     const messageRouter = workerTools.find((tool) => tool.name === "message_router");
     assert.ok(messageRouter);
     const messageParameters = messageRouter.parameters as Record<string, unknown>;
@@ -125,7 +130,7 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       });
     assert.deepEqual(routerActions, [
       ["open", "edit", "close", "list"],
-      ["start", "send", "close", "trace"],
+      ["start", "send", "close"],
     ]);
     for (const tool of routerTools) {
       if (tool.name !== "ticket" && tool.name !== "worker") continue;

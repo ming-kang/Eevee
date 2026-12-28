@@ -15,6 +15,7 @@ import {
   type RouterInputData,
   routerInputData,
   TASK_NOTIFICATION_ENTRY_KIND,
+  type WorkerReplyNoticeData,
 } from "@eevee/protocol";
 import { NoticeEntry, RouterDispatchEntry } from "../docs.ts";
 import type {
@@ -75,6 +76,7 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
         workerId: notice.workerId,
         text: notice.body,
       },
+      ...(notice.replies ?? []).map((reply) => replyExchange(base, reply)),
     ];
   }
   if (notice.type === "question_answered") {
@@ -89,17 +91,22 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
     ];
   }
   if (notice.type === "ticket_update") return [];
-  return notice.replies.map((reply) => {
-    const { status, workerId, answerEntryId, ticketId } = reply;
-    return {
-      ...base,
-      source: "reply",
-      ticketId,
-      workerId,
-      reply: { status, workerId, answerEntryId },
-      text: reply.body || status,
-    };
-  });
+  return notice.replies.map((reply) => replyExchange(base, reply));
+}
+
+function replyExchange(
+  base: { entryId: EntryId; at: number },
+  reply: WorkerReplyNoticeData,
+): Exchange {
+  const { status, workerId, answerEntryId, ticketId } = reply;
+  return {
+    ...base,
+    source: "reply",
+    ticketId,
+    workerId,
+    reply: { status, workerId, answerEntryId },
+    text: reply.body || status,
+  };
 }
 
 export function projectExchanges(entry: EntryRecord): Exchange[] {

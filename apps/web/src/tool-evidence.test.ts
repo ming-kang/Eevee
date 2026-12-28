@@ -167,6 +167,34 @@ test("history targets distinguish questions, Worker replies, and unsent or missi
   );
 });
 
+test("history rows from one multi-reply entry keep distinct ids and precise targets", () => {
+  const event = { entryId: 9, at: 90, preview: "notes" };
+  const step = call(
+    "history",
+    { action: "read", range: "m-9" },
+    {
+      details: {
+        kind: "history",
+        rows: [
+          { ...event, source: "worker", workerId: "w-1" },
+          { ...event, source: "reply", workerId: "w-1", answerEntryId: 41 },
+          { ...event, source: "reply", workerId: "w-2", answerEntryId: 42 },
+        ],
+      },
+    },
+  );
+  const rows = stepContent(step).results?.rows ?? [];
+  assert.equal(new Set(rows.map((row) => row.id)).size, 3);
+  assert.deepEqual(
+    rows.map((row) => row.target),
+    [
+      { kind: "local", key: "9:0" },
+      { kind: "message", workerId: "w-1", entryId: 41 },
+      { kind: "message", workerId: "w-2", entryId: 42 },
+    ],
+  );
+});
+
 test("ticket replacements keep common context without inventing document line numbers", () => {
   const step = edit("# title\nold\ncontext\nremove", "# title\nnew\ncontext");
   assert.deepEqual(stepChanges(step), { added: 1, removed: 2 });

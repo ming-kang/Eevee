@@ -20,6 +20,7 @@ import {
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { expectReply } from "./reply-batches.ts";
 import { ticketTaskCountsInTx } from "./task-events.ts";
 import {
   readStoredTicket,
@@ -188,6 +189,7 @@ export async function sendTicket(
       touchWorker(worker, now);
       workerId = worker.id;
     }
+    await expectReply(tx, id, workerId, requestId);
     const dispatch = await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
       data: { ticketId: id, workerId, text: content, at: now, fingerprint },
     });

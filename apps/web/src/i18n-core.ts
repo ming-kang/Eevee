@@ -1525,8 +1525,6 @@ export const zhCN = {
   "Closed ticket": "关闭工单",
   "Closing Worker": "正在关闭 Worker",
   "Closed Worker": "关闭 Worker",
-  "Tracing Worker": "正在查看 Worker 记录",
-  "Traced Worker": "查看 Worker 记录",
   "Closed 1 ticket": "关闭 1 张工单",
   "Closed {count} tickets": "关闭 {count} 张工单",
   "Closed 1 Worker": "关闭 1 位 Worker",

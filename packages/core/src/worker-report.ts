@@ -22,6 +22,7 @@ import { runFailureOf } from "./agent-state.ts";
 import { AgentScheduleDoc } from "./docs.ts";
 import { admitNotice, workerReplyNotice } from "./notice.ts";
 import { logOperation } from "./operational-log.ts";
+import { settleDispatches } from "./reply-batches.ts";
 import { summarizeReplyText } from "./ticket-results.ts";
 import { touchWorker, workerInTx } from "./ticket-store.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
@@ -67,6 +68,7 @@ async function settledAnswers(
 }
 
 type WorkerOutcome =
+  | { status: "silent"; answer: EntryId }
   | { status: "replied"; answer: EntryId; text: string }
   | { status: "failed"; failure: RunFailureSummary; answer?: EntryId };
 
@@ -74,6 +76,11 @@ async function readAnswer(tx: Tx, id: ConversationId, answer: EntryId): Promise<
   const entry = await tx.entry(answer);
   const message = entry?.model?.find((m) => m.role === "assistant");
   if (entry?.conversationId !== id || !message) throw new Error(`Missing Worker answer ${answer}`);
+  if (
+    message.stopReason === "toolUse" &&
+    message.content.some((part) => part.type === "toolCall" && part.name === "end_turn")
+  )
+    return { status: "silent", answer };
   const text = contentText(message.content).trim();
   if (message.stopReason !== "length" && text) return { status: "replied", answer, text };
   const failure =
@@ -89,6 +96,7 @@ async function deliver(
   id: ConversationId,
   from: EntryId,
   result: WorkerOutcome,
+  final: boolean,
   requestId: string,
 ) {
   const owner = await workerInTx(tx, WorkerId.from(id));
@@ -102,6 +110,13 @@ async function deliver(
       cursor,
     ),
   );
+  const answer = final ? undefined : result.answer;
+  worker.editedPaths = [...new Set([...(worker.editedPaths ?? []), ...editedPaths])].sort();
+  touchWorker(worker);
+  if (result.status === "silent") {
+    await settleDispatches(tx, worker.id, answer);
+    return;
+  }
   const body =
     result.status === "replied"
       ? clipWorkerReportBody(result.text)
@@ -116,16 +131,15 @@ async function deliver(
     editedPaths,
     ...(result.status === "replied" && { answerEntryId: result.answer }),
   };
-  await admitNotice(tx, root, { ...workerReplyNotice([notice]), requestId });
-  worker.editedPaths = [...new Set([...(worker.editedPaths ?? []), ...editedPaths])].sort();
+  const peers = await settleDispatches(tx, worker.id, answer, notice);
   if (result.status === "replied") {
     const summary = summarizeReplyText(result.text);
     worker.reply = { entryId: result.answer, ...(summary && { summary }) };
     delete worker.failure;
   } else {
     worker.failure = result.failure;
+    await admitNotice(tx, root, { ...workerReplyNotice([...peers, notice]), requestId });
   }
-  touchWorker(worker);
   return { ticketId: ticket.id, workerId: worker.id, outcome: result.status };
 }
 
@@ -152,7 +166,7 @@ export async function settleWorker(
       if (!final && result.status === "failed") return;
       if (final) delete schedule.deliveryFrom[id];
       else schedule.deliveryFrom[id] = answer;
-      return deliver(tx, root, id, start, result, `eevee.worker-answer:${answer}`);
+      return deliver(tx, root, id, start, result, final, `eevee.worker-answer:${answer}`);
     }, context);
     if (sent) logOperation(`worker.${sent.outcome}`, sent);
   }
@@ -165,7 +179,10 @@ export async function settleWorker(
     if (current.run) return;
     delete schedule.deliveryFrom[id];
     const runFailure = runFailureOf(current);
-    if (!runFailure) return;
+    if (!runFailure) {
+      await settleDispatches(tx, WorkerId.from(id));
+      return;
+    }
     const { reason, detail, taskId } = runFailure;
     return deliver(
       tx,
@@ -173,6 +190,7 @@ export async function settleWorker(
       id,
       start,
       { status: "failed", failure: { reason, ...(detail !== undefined && { detail }) } },
+      true,
       `eevee.worker-failed:${taskId}`,
     );
   }, context);

@@ -154,6 +154,8 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     const workerParameters = JSON.stringify(routerTool("worker")?.parameters);
     assert.match(workerParameters, /Required for start only/);
     assert.doesNotMatch(workerParameters, /Quick|Precise|unless the Ticket/);
+    assert.doesNotMatch(workerParameters, /trace|turns|offset/);
+    assert.match(routerTool("worker")?.description ?? "", /Results from work assigned together/);
     assert.equal(routerTool("history"), undefined);
     assert.match(routerBaseline.sections?.codemode ?? "", /\bfind\b/);
     assert.doesNotMatch(

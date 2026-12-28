@@ -99,6 +99,76 @@ function observeActivation(harness: Harness, conversationId: ConversationId) {
   return { started: started.promise, detach: () => observation.detach() };
 }
 
+for (const outcome of ["close", "fail", "recovery"] as const) {
+  test(`a queued peer survives reopen and releases the collected answer on ${outcome}`, async (t) => {
+    const hold = Promise.withResolvers<void>();
+    const f = await openTestProject({
+      project: { settings: { retry: { enabled: false } } },
+      responses: fauxResponses(async (ctx) => {
+        if (!isWorkerCall(ctx)) {
+          await hold.promise;
+          return reply("Noted.");
+        }
+        const inputs = userTexts(ctx);
+        if (!inputs.some((text) => text.includes("SECOND"))) return reply("First evidence");
+        if (outcome !== "recovery")
+          return reply("", { stopReason: "error", errorMessage: "Second failed" });
+        return inputs.at(-1)?.includes("More context")
+          ? reply("Partial", { stopReason: "length" })
+          : reply("Recovered");
+      }),
+    });
+    t.after(async () => {
+      hold.resolve();
+      await f.close();
+    });
+    const p = f.project;
+    await p.router.send("Dispatch.");
+    const { id, workerId } = await startTicket(p, { title: "First", prompt: "FIRST" });
+    await waitFor(
+      async () => (await workerOf(p, id, workerId)).reply !== undefined,
+      "first reply collected",
+    );
+    await assert.rejects(routerCloseTicket(p, id), /undelivered result/);
+    setQuota(f.config, 0);
+    const { workerId: second } = await routerSendTicket(
+      p,
+      id,
+      { kind: "start", profile: "Balanced", title: "Second" },
+      "SECOND",
+    );
+    await sendText(p, id, second, "More context", 991_800);
+    hold.resolve();
+    await p.root.waitForIdle(CTX);
+    await p.settled();
+    assert.deepEqual(await rootWorkerReplies(p), []);
+    const reopened = await f.restart();
+    await sendText(reopened, id, second, "More context", 991_800);
+    const batches = (await reopened.harness.snapshot(AgentScheduleDoc, CTX))?.batches;
+    assert.equal(batches?.length, 1);
+    assert.equal(batches[0]?.waiting.length, 2);
+    assert.equal(batches[0]?.replies[0]?.workerId, workerId);
+    if (outcome === "close") await routerCloseWorker(reopened, second);
+    else setQuota(f.config, 1);
+    await waitFor(() => isProjectQuiet(reopened), "batch released");
+    assert.deepEqual(await workerBodies(reopened, workerId), ["First evidence"]);
+    if (outcome === "recovery")
+      assert.deepEqual(await workerBodies(reopened, second), ["Recovered"]);
+    else
+      assert.deepEqual(
+        await workerStatuses(reopened, second),
+        outcome === "close" ? [] : ["failed"],
+      );
+    assert.equal((await reopened.harness.snapshot(AgentScheduleDoc, CTX))?.batches, undefined);
+    assert.equal(
+      (await conversationEntries(reopened.root)).filter(
+        (entry) => parseNoticeData(entry.data)?.type === "worker_replies",
+      ).length,
+      1,
+    );
+  });
+}
+
 test("activation batch keeps first model request ordered and leaves late steer behind the boundary", async (t) => {
   const workerRequests: string[][] = [];
   const lateSent = Promise.withResolvers<void>();

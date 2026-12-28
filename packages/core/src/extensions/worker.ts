@@ -3,10 +3,12 @@ import { lit, obj, str } from "@earendil-works/pi-schema";
 import { WorkerId } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
 import { workerHistoryTool } from "../history/worker.ts";
-import { admitNotice } from "../notice.ts";
+import { admitNotice, workerReplyNotice } from "../notice.ts";
 import type { ProjectConfig } from "../project-config.ts";
+import { takePeerReplies } from "../reply-batches.ts";
 import { rolePromptParts, WORKER_EXTENSION } from "../roles.ts";
 import { touchWorker, workerInTx } from "../ticket-store.ts";
+import { endTurnTool } from "./end-turn.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
 export function createWorkerExtension(deps: { readonly config: () => ProjectConfig }) {
@@ -14,7 +16,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
     name: "message_router",
     replay: "safe",
     callers: ["model"],
-    description: "Send the Router a mid-turn note without waiting for an answer.",
+    description: "Get the Router's attention while you work.",
     parameters: obj({
       message: str({ minLength: 1, description: "Note for the Router." }),
     }),
@@ -33,12 +35,19 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
               "This Worker is closed or not bound to a Ticket.",
             );
           const { ticket, worker } = owner;
+          const requestId = `eevee.ticket.message:${api.taskId}`;
+          if (await tx.submissionByRequest(root.id, requestId)) return;
+          const replies = await takePeerReplies(tx, worker.id);
+          const content = `[Worker message: ${worker.id} on ${ticket.id}] ${worker.title}\n\n${trimmed}`;
           await admitNotice(tx, root, {
-            requestId: `eevee.ticket.message:${api.taskId}`,
-            content: `[Worker message: ${worker.id} on ${ticket.id}] ${worker.title}\n\n${trimmed}`,
+            requestId,
+            content: replies.length
+              ? `${content}\n\n---\n\n${workerReplyNotice(replies).content}`
+              : content,
             data: {
               type: "ticket_message" as const,
               body: trimmed,
+              ...(replies.length && { replies }),
               ticketId: ticket.id,
               workerId: worker.id,
             },
@@ -54,7 +63,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
 
   return defineExtension({
     name: WORKER_EXTENSION,
-    tools: [workerHistoryTool, messageRouterTool],
+    tools: [workerHistoryTool, messageRouterTool, endTurnTool],
     ...rolePromptParts({ config: deps.config, role: "worker" }),
   });
 }

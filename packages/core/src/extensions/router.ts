@@ -1,14 +1,12 @@
 import type { Context } from "@earendil-works/chord/context";
 import {
   defineExtension,
-  defineTool,
   type Extension,
   GenerationTask,
   hook,
   section,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { obj } from "@earendil-works/pi-schema";
 import type {
   Actor,
   CloseWorkerResponse,
@@ -26,6 +24,7 @@ import { formatWorkerProfiles, type ProjectConfig } from "../project-config.ts";
 import { formatRouterReferences, ROUTER_EXTENSION, rolePromptParts } from "../roles.ts";
 import type { RouterTicketCommand } from "../ticket-changes.ts";
 import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
+import { endTurnTool } from "./end-turn.ts";
 import type { OpenInputAsset } from "./router-read.ts";
 import { createRouterTicketTool } from "./router-ticket.ts";
 import { createRouterWorkerTool } from "./router-worker.ts";
@@ -78,17 +77,7 @@ export function createRouterExtension(
       createRouterWorkerTool(deps),
       createAskUserTool(),
       createWithdrawQuestionTool(),
-      defineTool({
-        name: "end_turn",
-        callers: ["model"],
-        description:
-          "End silently when the user needs no update. Call alone. Pending work continues.",
-        parameters: obj({}),
-        execute: async () => ({
-          output: [{ type: "text", text: "Turn ended silently." }],
-          control: { terminate: true },
-        }),
-      }),
+      endTurnTool,
       ...(getIndex ? [routerHistoryTool(getIndex)] : []),
     ],
     ...rolePromptParts({

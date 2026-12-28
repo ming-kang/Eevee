@@ -251,7 +251,14 @@ function localDayLabel(at: number): string {
 }
 
 function noticeSources(notice?: NoticeData): readonly TicketSource[] {
-  if (notice?.type === "ticket_message") return [{ ticketId: notice.ticketId }];
+  if (notice?.type === "ticket_message") {
+    const sources: TicketSource[] = [{ ticketId: notice.ticketId }];
+    for (const { ticketId, title } of notice.replies ?? []) {
+      if (!sources.some((source) => source.ticketId === ticketId))
+        sources.push({ ticketId, title });
+    }
+    return sources;
+  }
   if (notice?.type !== "worker_replies") return [];
   return notice.replies.map(({ ticketId, title }) => ({ ticketId, title }));
 }
@@ -440,7 +447,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
           raw.type === "question_answered" && QuestionId.is(raw.questionId)
             ? raw.questionId
             : undefined;
-        if (noticeData?.type === "ticket_message") {
+        if (noticeData?.type === "ticket_message" && !noticeData.replies?.length) {
           items.push({
             kind: "notice",
             key,

@@ -36,39 +36,84 @@ test("roles keep the user's authority and the boundary between the two conversat
   const router = await prompt(project, project.root);
   const worker = await prompt(project, conversation);
   assert.match(router.sections.get("preamble") ?? "", /Eevee's Router/);
+  assert.match(worker.sections.get("preamble") ?? "", /Eevee Worker/);
+
   const role = router.sections.get("router-role") ?? "";
   assert.match(role, /authorization/);
-  assert.match(role, /not permission/);
-  assert.match(role, /work the user closed/);
-  assert.match(worker.sections.get("preamble") ?? "", /Eevee Worker/);
+  assert.match(role, /sole author/);
+  assert.match(role, /current conclusion/);
+  assert.match(role, /shared workspace/);
+  assert.match(role, /Worker in charge/);
+  assert.match(role, /end your turn/);
+  assert.match(role, /eevee: links/);
+  assert.doesNotMatch(
+    role,
+    /Use read|re-read|Queued guidance|proof of reading|action:\s*"edit"|eevee:w-N|## Reports/,
+  );
+
   const workerRole = worker.sections.get("worker-role") ?? "";
-  assert.match(workerRole, /not the user's chat/);
-  assert.match(workerRole, /own earlier transcript/);
-  assert.match(workerRole, /cannot read other Workers'/i);
-  assert.match(workerRole, /Code Mode/);
-  assert.match(workerRole, /not sandboxes/);
-  assert.match(workerRole, /never widens your personal authorization/);
-  assert.match(workerRole, /ask the Router/);
-  assert.doesNotMatch(workerRole, /## Reports/);
+  assert.match(workerRole, /ownership/);
+  assert.match(workerRole, /verify the result/);
+  assert.match(workerRole, /authorization/);
+  assert.match(workerRole, /own (Ticket|earlier transcript)/);
+  assert.match(workerRole, /other Workers' transcripts/);
+  assert.match(workerRole, /final answer goes back to the Router/);
+  assert.match(workerRole, /Background tasks you start/);
+  assert.doesNotMatch(workerRole, /not sandboxes|## Reports/);
+
   assert.equal(worker.sections.has("router-role"), false);
   assert.equal(router.sections.has("worker-role"), false);
   assert.equal(router.tools.has("message_router"), false);
-  for (const name of ["ticket", "worker", "ask_user", "withdraw_question", "end_turn"]) {
+  for (const name of ["ticket", "worker", "ask_user", "withdraw_question"]) {
     assert.equal(worker.tools.has(name), false);
   }
+  assert.equal(worker.tools.has("end_turn"), true);
   assert.match(router.tools.get("read") ?? "", /latest reply/);
   assert.match(worker.tools.get("read") ?? "", /your Ticket/);
   assert.match(worker.tools.get("read") ?? "", /cannot be read/);
   assert.doesNotMatch(worker.tools.get("read") ?? "", /eevee:m-|live work|Router Ticket|eevee:w-2/);
-  assert.match(role, /sole author/);
-  assert.match(role, /current conclusion/);
-  assert.match(role, /evidence links/);
-  assert.doesNotMatch(role, /action:\s*"edit"|oldText|newText|edits:|eevee:w-N/);
-  assert.match(role, /do not broadcast/);
-  assert.match(role, /leave unrelated Workers alone/);
-  assert.match(role, /not proof of reading and does not stop/);
-  assert.match(role, /revision conflict/i);
-  assert.doesNotMatch(role, /## Reports/);
+});
+
+test("role guidance includes collaboration and messaging rules only when their tools are available", async (t) => {
+  const directOnly = await openTestProject({
+    config: {
+      toolPolicy: {
+        router: { worker: false, ticket: false, read: false, end_turn: false },
+      },
+    },
+  });
+  t.after(() => directOnly.close());
+  const directRouter = await prompt(directOnly.project, directOnly.project.root);
+  const directRole = directRouter.sections.get("router-role") ?? "";
+  assert.equal(directRouter.tools.has("worker"), false);
+  assert.equal(directRouter.tools.has("ticket"), false);
+  assert.equal(directRouter.tools.has("end_turn"), false);
+  assert.match(directRole, /authorization/);
+  assert.match(directRole, /eevee: links/);
+  assert.doesNotMatch(
+    directRole,
+    /Worker in charge|exact Worker messages|sole author|end your turn|use history/i,
+  );
+
+  const quietWorker = await openTestProject({
+    config: { toolPolicy: { worker: { message_router: false, history: false } } },
+  });
+  t.after(() => quietWorker.close());
+  const started = await startTicket(quietWorker.project, {
+    title: "Quiet Worker",
+    prompt: "Own task",
+  });
+  const conversation = await quietWorker.project.harness.conversation(
+    workerConversationId(started.workerId),
+    BACKGROUND_CONTEXT,
+  );
+  assert.ok(conversation);
+  const workerPrompt = await prompt(quietWorker.project, conversation);
+  assert.equal(workerPrompt.tools.has("message_router"), false);
+  assert.equal(workerPrompt.tools.has("history"), false);
+  const workerRole = workerPrompt.sections.get("worker-role") ?? "";
+  assert.match(workerRole, /final answer goes back to the Router/);
+  assert.doesNotMatch(workerRole, /send a message/);
 });
 
 test("disabled tools leave no invocation hints while file links still work", async (t) => {

@@ -19,7 +19,9 @@ import { workerConversationId } from "./ticket-workers.ts";
 export function hasScheduledWork(schedule: AgentSchedule | undefined): boolean {
   return (
     schedule !== undefined &&
-    (schedule.items.length > 0 || Object.keys(schedule.deliveryFrom).length > 0)
+    (schedule.items.length > 0 ||
+      Object.keys(schedule.deliveryFrom).length > 0 ||
+      schedule.batches !== undefined)
   );
 }
 

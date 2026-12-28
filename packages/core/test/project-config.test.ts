@@ -155,14 +155,17 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
       "bash",
       "tasks",
       "message_router",
+      "end_turn",
       "history",
       "codemode",
     ]) {
       assert.ok(toolNames(initial.agent).includes(name), `initial Worker offers ${name}`);
     }
     assert.equal(toolNames(initial.agent).includes("ask_router"), false);
-    assert.ok(!initial.agent.callable.some((tool) => tool.name === "message_router"));
-    assert.doesNotMatch(initial.sections.codemode ?? "", /\bmessage_router\b/);
+    for (const name of ["message_router", "end_turn"]) {
+      assert.ok(!initial.agent.callable.some((tool) => tool.name === name));
+    }
+    assert.doesNotMatch(initial.sections.codemode ?? "", /\b(?:message_router|end_turn)\b/);
     for (const name of ["ticket", "report"]) {
       assert.equal(toolNames(initial.agent).includes(name), false, `Worker lacks ${name}`);
     }

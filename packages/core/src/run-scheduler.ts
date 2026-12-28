@@ -13,6 +13,7 @@ import { type CompactionPressureDeps, idleCompactionsAtLimit } from "./compactio
 import { AgentScheduleDoc } from "./docs.ts";
 import { logOperation } from "./operational-log.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
+import { deliverReadyBatch } from "./reply-batches.ts";
 import { DocumentPass, type DurablePassOptions } from "./serial-pass.ts";
 import { settleWorker } from "./worker-report.ts";
 
@@ -31,14 +32,12 @@ export class RunScheduler extends DocumentPass {
   ) {
     super(harness, options, (change) => {
       if (change.record.kind === AgentScheduleDoc.definition.kind) return true;
-      if (
-        change.record.kind !== LiveDoc.definition.kind ||
-        change.conversationId === ROOT_CONVERSATION_ID ||
-        change.kind !== "change"
-      )
-        return false;
+      if (change.record.kind !== LiveDoc.definition.kind || change.kind !== "change") return false;
       const live = change.value as LiveState;
-      return !live.run || (live.run.turns === 0 && !live.generation);
+      return (
+        !live.run ||
+        (change.conversationId !== ROOT_CONVERSATION_ID && live.run.turns === 0 && !live.generation)
+      );
     });
     this.#storage = storage;
     this.#compaction = options.compaction;
@@ -56,6 +55,10 @@ export class RunScheduler extends DocumentPass {
       const live = await this.harness.snapshot(LiveDoc, id, this.context);
       if (live?.run) active++;
       await settleWorker(this.harness, this.#storage, id, from, live, this.context);
+    }
+    if (schedule.batches?.some((batch) => !batch.waiting.length && batch.replies.length)) {
+      const root = await this.harness.conversation(ROOT_CONVERSATION_ID, this.context);
+      if (root) await this.harness.commit((tx) => deliverReadyBatch(tx, root), this.context);
     }
     if (!schedule.items.length) return;
     for (const id of scheduledAgents(schedule)) {

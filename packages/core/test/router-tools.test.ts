@@ -94,6 +94,19 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
     return found;
   };
   try {
+    const workerTool = (await project.root.agent(BACKGROUND_CONTEXT)).tools.find(
+      (tool) => tool.name === "worker",
+    );
+    assert.ok(workerTool);
+    assert.match(
+      workerTool.description,
+      /^Start a Worker or continue with someone who knows the work\. Results from work assigned together come back together\./,
+    );
+    const workerSchema = JSON.stringify(workerTool.parameters);
+    assert.match(workerSchema, /"enum":\["start","send","close"\]/);
+    assert.doesNotMatch(workerSchema, /trace|turns|offset/);
+    assert.doesNotMatch(JSON.stringify(workerTool.structuredOutputSchema), /trace/);
+
     const created = await invoke([
       {
         name: "ticket",
@@ -113,7 +126,8 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
         args: { action: "send", workerId: "w-2", message: "More", profile: "Balanced" },
       },
       { name: "worker", args: { action: "close", workerId: "w-2", profile: "Balanced" } },
-      { name: "worker", args: { action: "trace", workerId: "w-2", profile: "Balanced" } },
+      { name: "worker", args: { action: "trace", workerId: "w-2" } },
+      { name: "worker", args: { action: "close", workerId: "w-2", turns: 1 } },
       { name: "ticket", args: { action: "open", ticketId: createdTicketId, content: "# Both" } },
       { name: "ticket", args: { action: "edit", ticketId: createdTicketId, revision: 1 } },
       {
@@ -156,16 +170,16 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
         },
       },
     ]);
-    assert.equal(invalid.length, 16);
+    assert.equal(invalid.length, 17);
     assert.ok(invalid.every((result) => result.isError));
     pick(invalid, "ticket", true, "open rejects content together with ticketId");
     pick(invalid, "ticket", true, 'expected one of ["open","edit","close","list"]');
-    pick(invalid, "worker", true, 'expected one of ["start","send","close","trace"]');
+    pick(invalid, "worker", true, 'expected one of ["start","send","close"]');
     pick(invalid, "ticket", true, /edit requires ticketId, revision, and a non-empty edits array/);
     pick(invalid, "ticket", true, /edits/);
     pick(invalid, "worker", true, "send requires only workerId and message.");
     pick(invalid, "worker", true, "start requires ticketId, title, prompt, and profile");
-    pick(invalid, "worker", true, "trace requires workerId");
+    pick(invalid, "worker", true, "close requires workerId with optional stopTasks");
     pick(invalid, "worker", true, "close requires workerId");
     assert.deepEqual((await project.tickets.get(createdTicketId)).workers, []);
     assert.equal(invalid.filter((result) => result.name === "report").length, 1);
