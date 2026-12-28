@@ -1,35 +1,33 @@
 import { Minus, Plus } from "lucide-react";
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
-import { clampPan, zoomLimits } from "./image-geometry.ts";
+import {
+  beginPress,
+  clampPan,
+  type LightboxPress,
+  movePress,
+  releaseClosesBlank,
+  zoomAt,
+  zoomLimits,
+} from "./image-geometry.ts";
 
 type Point = { x: number; y: number };
 type ImageView = Point & { scale: number };
 const fit = { x: 0, y: 0, scale: 1 };
-type Limits = ReturnType<typeof zoomLimits>;
 export type ImageSize = { readonly width: number; readonly height: number };
-
-function zoomAt(view: ImageView, factor: number, anchor: Point, { min, max }: Limits): ImageView {
-  const scale = Math.max(min, Math.min(max, view.scale * factor));
-  if (scale <= 1) return { ...fit, scale };
-  const ratio = scale / view.scale;
-  return {
-    scale,
-    x: anchor.x + (view.x - anchor.x) * ratio,
-    y: anchor.y + (view.y - anchor.y) * ratio,
-  };
-}
 
 export function ImagePreview({
   url,
   name,
   onLoad,
   onError,
+  onClose,
 }: {
   url: string;
   name: string;
   onLoad?: (size: ImageSize) => void;
   onError?: () => void;
+  onClose?: () => void;
 }) {
   const { t } = useI18n();
   const [view, setView] = useState(fit);
@@ -39,6 +37,7 @@ export function ImagePreview({
   const viewport = useRef<HTMLDivElement>(null);
   const framed = useRef<HTMLImageElement>(null);
   const pointers = useRef(new Map<number, Point>());
+  const press = useRef<LightboxPress | undefined>(undefined);
   const pinchedAt = useRef(-Infinity);
   const updateView = useCallback((change: (current: ImageView) => ImageView) => {
     setView((current) => {
@@ -86,6 +85,7 @@ export function ImagePreview({
   const atActual = Math.abs(view.scale - actual) < 0.005;
   function release(event: PointerEvent) {
     pointers.current.delete(event.pointerId);
+    if (pointers.current.size === 0) press.current = undefined;
     setDragging(pointers.current.size > 0);
   }
   return (
@@ -98,7 +98,18 @@ export function ImagePreview({
         ref={viewport}
         onPointerDown={(event) => {
           if (event.button !== 0 || pointers.current.size >= 2) return;
-          if (pointers.current.size === 1) pinchedAt.current = event.timeStamp;
+          if (pointers.current.size === 0) {
+            if (onClose) {
+              press.current = beginPress(
+                event.pointerId,
+                { x: event.clientX, y: event.clientY },
+                event.target === event.currentTarget,
+              );
+            }
+          } else {
+            pinchedAt.current = event.timeStamp;
+            if (press.current) press.current = { ...press.current, pinched: true };
+          }
           pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
           event.currentTarget.setPointerCapture(event.pointerId);
           setDragging(true);
@@ -115,7 +126,13 @@ export function ImagePreview({
           );
         }}
         onLostPointerCapture={release}
-        onPointerUp={release}
+        onPointerUp={(event) => {
+          const closes =
+            onClose !== undefined &&
+            releaseClosesBlank(press.current, event.pointerId, pointers.current.size);
+          release(event);
+          if (closes) onClose();
+        }}
         onPointerCancel={release}
         onPointerMove={(event) => {
           const previous = pointers.current.get(event.pointerId);
@@ -123,8 +140,10 @@ export function ImagePreview({
           const next = { x: event.clientX, y: event.clientY };
           const other = [...pointers.current].find(([id]) => id !== event.pointerId)?.[1];
           pointers.current.set(event.pointerId, next);
+          if (press.current) press.current = movePress(press.current, next);
           if (other) {
             pinchedAt.current = event.timeStamp;
+            if (press.current) press.current = { ...press.current, pinched: true };
             const distance = Math.hypot(previous.x - other.x, previous.y - other.y);
             const rect = event.currentTarget.getBoundingClientRect();
             if (distance > 0) {

@@ -7,6 +7,27 @@ export function pointedPickerRow(panel: HTMLElement) {
   return panel.querySelector<HTMLElement>(".picker-row[data-pointed]");
 }
 
+export function pickerHorizontalPosition(
+  preferredWidth: number | "trigger" | "content",
+  rect: { left: number; width: number },
+  measuredWidth: number,
+  viewportWidth: number,
+  minWidth: number,
+  align: "start" | "center" | "end",
+) {
+  const desired =
+    preferredWidth === "trigger"
+      ? Math.max(rect.width, minWidth)
+      : preferredWidth === "content"
+        ? measuredWidth
+        : preferredWidth;
+  const width = Math.min(desired, viewportWidth - 16);
+  const desiredLeft =
+    rect.left + (rect.width - width) * (align === "center" ? 0.5 : align === "end" ? 1 : 0);
+  const left = Math.max(8, Math.min(desiredLeft, viewportWidth - width - 8));
+  return { left, width };
+}
+
 function followPointer(panel: HTMLElement) {
   const clear = () => pointedPickerRow(panel)?.removeAttribute("data-pointed");
   function point(event: PointerEvent) {
@@ -37,7 +58,7 @@ export function usePickerPopover<
   Trigger extends PickerAnchor = HTMLButtonElement,
 >(
   placement: "up" | "down",
-  preferredWidth: number | "trigger",
+  preferredWidth: number | "trigger" | "content",
   minWidth = 180,
   align: "start" | "center" | "end" = "start",
 ) {
@@ -57,21 +78,23 @@ export function usePickerPopover<
     let rafId: number | undefined;
     function place() {
       rafId = undefined;
-      if (!button) return;
+      if (!button || !panel) return;
       const rect = button.getBoundingClientRect();
       const viewport = document.documentElement;
-      const desired =
-        preferredWidth === "trigger" ? Math.max(rect.width, minWidth) : preferredWidth;
-      const width = Math.min(desired, viewport.clientWidth - 16);
-      const desiredLeft =
-        rect.left + (rect.width - width) * (align === "center" ? 0.5 : align === "end" ? 1 : 0);
-      const left = Math.max(8, Math.min(desiredLeft, viewport.clientWidth - width - 8));
+      const { left, width } = pickerHorizontalPosition(
+        preferredWidth,
+        rect,
+        preferredWidth === "content" ? panel.getBoundingClientRect().width : 0,
+        viewport.clientWidth,
+        minWidth,
+        align,
+      );
       const north = rect.top - 16;
       const south = viewport.clientHeight - rect.bottom - 16;
       const up = placement === "up" ? north >= Math.min(260, south) : south < Math.min(260, north);
       const next: CSSProperties = {
         left,
-        width,
+        width: preferredWidth === "content" ? undefined : width,
         maxHeight: up ? north : south,
         ...(up ? { bottom: viewport.clientHeight - rect.top + 8 } : { top: rect.bottom + 8 }),
       };
@@ -96,8 +119,11 @@ export function usePickerPopover<
       )
         setOpen(false);
     }
-    place();
     panel.showPopover();
+    place();
+    const resizeObserver =
+      preferredWidth === "content" ? new ResizeObserver(schedulePlace) : undefined;
+    resizeObserver?.observe(panel);
     const stopFollowing = followPointer(panel);
     document.addEventListener("pointerdown", dismiss, true);
     document.addEventListener("focusin", dismiss);
@@ -105,6 +131,7 @@ export function usePickerPopover<
     window.addEventListener("scroll", schedulePlace, { capture: true, passive: true });
     return () => {
       if (rafId !== undefined) cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
       stopFollowing();
       panel.hidePopover();
       document.removeEventListener("pointerdown", dismiss, true);

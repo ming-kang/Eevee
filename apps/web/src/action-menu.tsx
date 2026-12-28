@@ -22,12 +22,12 @@ export type MenuAction = {
 
 type MenuGroups = readonly (readonly MenuAction[])[];
 
-function useMenu<Anchor extends PickerAnchor>(width: number, align: "start" | "end") {
+function useMenu<Anchor extends PickerAnchor>(align: "start" | "end") {
   const { t } = useI18n();
   const { open, setOpen, close, position, trigger, popover } = usePickerPopover<
     HTMLDivElement,
     Anchor
-  >("down", width, width, align);
+  >("down", "content", undefined, align);
   const items = () =>
     Array.from(popover.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? []);
   const focusFirst = useEffectEvent(() => items()[0]?.focus());
@@ -84,7 +84,6 @@ export function ActionMenu({
   label,
   className = "",
   icon: Trigger = Ellipsis,
-  width = 208,
   align = "end",
   disabled,
   groups,
@@ -92,12 +91,11 @@ export function ActionMenu({
   label: string;
   className?: string;
   icon?: LucideIcon;
-  width?: number;
   align?: "start" | "end";
   disabled?: boolean;
   groups: MenuGroups;
 }) {
-  const { open, setOpen, trigger, panel } = useMenu<HTMLButtonElement>(width, align);
+  const { open, setOpen, trigger, panel } = useMenu<HTMLButtonElement>(align);
   return (
     <>
       <button
@@ -125,7 +123,7 @@ function focusedElement() {
 }
 
 export function useContextMenu() {
-  const { setOpen, trigger, panel } = useMenu<PickerAnchor>(224, "start");
+  const { setOpen, trigger, panel } = useMenu<PickerAnchor>("start");
   const [shown, setShown] = useState<{ label: string; groups: MenuGroups }>();
   function show(
     event: { clientX: number; clientY: number; preventDefault: () => void },

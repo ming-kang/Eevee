@@ -552,7 +552,6 @@ export function MessageComposer({
             label={t("Add to message")}
             icon={Plus}
             align="start"
-            width={240}
             disabled={locked}
             groups={[
               [

@@ -40,7 +40,12 @@
   }
   .button.select-trigger-compact { @apply px-2.5; }
   .select-hint { @apply max-w-1/2 shrink-0 text-xs text-subtle; }
-  .action-menu { @apply overflow-y-auto; }
+  .action-menu {
+    @apply overflow-x-hidden overflow-y-auto;
+    width: max-content;
+    min-width: 7.5rem;
+    max-width: min(22rem, calc(100vw - 16px));
+  }
   .document-outline { @apply overflow-y-auto; }
   .document-outline .picker-row[aria-current="true"] { @apply font-medium text-accent; }
   .action-menu > hr { @apply mx-2 my-1 border-0 border-t border-line; }

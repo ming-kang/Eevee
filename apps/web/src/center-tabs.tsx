@@ -243,7 +243,6 @@ export const CenterTabs = memo(function CenterTabs({
             className="tabs-menu"
             label={t("Tab actions")}
             icon={ChevronDown}
-            width={260}
             groups={[
               tabs.length > 1
                 ? tabs.map((tab) => ({

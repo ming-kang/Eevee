@@ -279,8 +279,40 @@
   .attachment-preview-panel { @apply grid max-h-[90dvh] min-w-[min(19rem,calc(100vw-2rem))] grid-rows-[auto_minmax(0,1fr)]; }
   .attachment-preview header { @apply flex items-center gap-1 border-b border-line px-2 py-1.5; }
   .attachment-preview header > .truncate { @apply flex-1 px-2 text-sm font-medium; }
-  .attachment-preview-panel:has(.image-preview) { @apply h-[min(46rem,85dvh)] w-[min(54rem,calc(100vw-2rem))]; }
   .attachment-preview-panel:has(.mark-stage) { @apply h-[min(46rem,85dvh)] w-[min(54rem,calc(100vw-2rem))] grid-rows-[auto_auto_minmax(0,1fr)]; }
+  .attachment-preview-lightbox { @apply m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden rounded-none border-0 p-0 shadow-none; background: transparent; overscroll-behavior: contain; }
+  .attachment-preview-lightbox .attachment-preview-panel { position: fixed; inset: 0; display: block; max-height: none; min-width: 0; }
+  .attachment-preview-lightbox .image-preview { position: absolute; inset: 0; }
+  .attachment-preview-lightbox .image-viewport img { max-width: calc(100% - 1.5rem); max-height: calc(100% - 1.5rem); }
+  .attachment-preview-lightbox:focus { outline: none; }
+  .attachment-lightbox-bar { @apply pointer-events-none absolute inset-x-3 top-3 z-10 flex items-center justify-between gap-2; }
+  .attachment-lightbox-start { @apply flex min-w-0 items-center gap-2; }
+  .attachment-lightbox-name, .attachment-lightbox-group {
+    @apply border text-xs;
+    background: rgb(15 20 28 / 80%);
+    border-color: rgb(255 255 255 / 12%);
+    color: #f8fafc;
+    box-shadow: var(--ev-shadow-panel);
+    backdrop-filter: blur(10px);
+  }
+  .attachment-lightbox-name { @apply pointer-events-auto flex min-h-[38px] min-w-0 max-w-80 items-center truncate rounded-xl px-3 font-medium; }
+  .attachment-lightbox-group { @apply pointer-events-auto flex shrink-0 items-center gap-0.5 rounded-xl p-0.5; }
+  .attachment-lightbox-count { @apply px-1.5; }
+  .attachment-lightbox-group > :is(.icon, .button) { color: rgb(248 250 252 / 88%); background: transparent; border-color: transparent; }
+  .attachment-lightbox-group > :is(.icon, .button):not(:disabled):hover { background: rgb(255 255 255 / 14%); color: #ffffff; }
+  .attachment-lightbox-group > :is(.icon, .button):focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
+  .attachment-lightbox-group > .attachment-lightbox-mark { @apply min-h-8 px-2; }
+  .attachment-preview-lightbox .image-zoom { border-color: rgb(255 255 255 / 12%); background: rgb(15 20 28 / 80%); backdrop-filter: blur(10px); }
+  .attachment-preview-lightbox .image-zoom :is(.tab, .icon) { color: rgb(248 250 252 / 88%); background: transparent; }
+  .attachment-preview-lightbox .image-zoom :is(.tab, .icon):not(:disabled):hover { background: rgb(255 255 255 / 14%); color: #ffffff; }
+  .attachment-preview-lightbox .image-zoom .tab[aria-pressed="true"] { background: rgb(255 255 255 / 16%); color: #ffffff; box-shadow: none; }
+  .attachment-preview-lightbox .image-zoom :is(.tab, .icon):disabled { color: rgb(248 250 252 / 36%); }
+  @media (max-width: 560px) {
+    .attachment-lightbox-bar { @apply inset-x-2 top-2 gap-1.5; }
+    .attachment-lightbox-mark-label { @apply hidden; }
+    .attachment-lightbox-mark { @apply size-8 px-0; }
+    .attachment-lightbox-name { @apply px-2.5; }
+  }
   .mark-tools { @apply mr-auto flex items-center gap-0.5 border-0 p-0; }
   .mark-number { @apply grid size-4 place-items-center rounded-full border-[1.5px] border-current text-[0.625rem] font-bold tabular-nums; }
   .mark-stage { @apply relative row-start-3 grid min-h-0 place-items-center overflow-hidden; }
