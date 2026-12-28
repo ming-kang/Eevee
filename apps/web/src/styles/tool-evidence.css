@@ -1,0 +1,22 @@
+@layer components {
+  .tool-caption, .tool-record-actions, .tool-script > summary {
+    @apply min-w-0 text-subtle;
+    font-size: var(--ev-reading-meta);
+    line-height: 1.5;
+  }
+  .tool-record-actions { @apply flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden; }
+  .tool-record-actions > button, .tool-script > summary {
+    @apply min-h-6 w-fit cursor-pointer rounded-md text-subtle transition-colors can-hover-or-open:text-ink disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-9;
+  }
+  .tool-record-actions > button { @apply inline-flex items-center gap-1; }
+  .tool-record-actions svg { @apply size-3.5 shrink-0; }
+  .tool-preview[data-kind="command"], .tool-preview[data-kind="input"] { @apply whitespace-pre-wrap wrap-anywhere text-ink; }
+  .tool-block > .tool-preview:is([data-kind="input"], [data-kind="script"]) { @apply pr-3.5; }
+  .tool-edit { @apply min-w-0; }
+  .tool-edit-lines { @apply grid grid-cols-[minmax(max-content,1fr)] px-0 py-1.5; }
+  .tool-edit-lines[data-expanded] { max-height: 60vh; }
+  .tool-edit-lines > span { @apply pr-3 pl-2; }
+  .tool-line-number, .tool-sign { @apply inline-block select-none text-right tabular-nums; }
+  .tool-line-number { @apply text-subtle; min-width: 4ch; }
+  .tool-sign { margin-inline: 1ch; }
+}

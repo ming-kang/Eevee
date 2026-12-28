@@ -1,4 +1,4 @@
-import type { ProjectId } from "@eevee/protocol";
+import type { AgentRef, ProjectId } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
 import { ChevronFirst, ChevronLast, ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
@@ -15,7 +15,10 @@ import {
 } from "./history-tool-lookup.ts";
 import { useI18n } from "./i18n.tsx";
 import { MessageImages } from "./message-images.tsx";
-import { ToolNotes, ToolView } from "./tool-step.tsx";
+import { ToolEditEvidence } from "./tool-evidence-diff.tsx";
+import { isEdit } from "./tool-evidence-edit.ts";
+import { NestedCalls, ToolNotes } from "./tool-step.tsx";
+import type { ToolStep } from "./transcript.ts";
 import { ErrorLine, Loading } from "./ui.tsx";
 import { stepStatus } from "./work-summary.ts";
 
@@ -68,6 +71,79 @@ function PagedToolText({ text }: { text: string }) {
   );
 }
 
+function CallArguments({ args }: { args: ToolStep["args"] }) {
+  const text = useMemo(() => formatToolArguments(args), [args]);
+  return (
+    <div className="history-tool-section">
+      <CopyButton label="Copy arguments" text={text} />
+      <PagedToolText text={text} />
+    </div>
+  );
+}
+
+function CallRecord({ step, hasResult }: { step: ToolStep; hasResult: boolean }) {
+  const { t } = useI18n();
+  const edit = isEdit(step);
+  const written =
+    step.name === "write" && typeof step.args?.content === "string" ? step.args.content : undefined;
+  const [showArgs, setShowArgs] = useState(!edit && written === undefined);
+  const [showResult, setShowResult] = useState(
+    !hasResult || step.status !== "done" || (!edit && written === undefined),
+  );
+  return (
+    <>
+      {edit && <ToolEditEvidence step={step} expanded />}
+      {written !== undefined && (
+        <section className="history-tool-section">
+          <div className="history-tool-bar">
+            <span className="history-tool-label">
+              {t(step.status === "done" ? "Written content" : "Requested content")}
+            </span>
+            {written && <CopyButton label="Copy" text={written} />}
+          </div>
+          {written ? (
+            <PagedToolText text={written} />
+          ) : (
+            <p className="history-tool-note">{t("Empty content")}</p>
+          )}
+        </section>
+      )}
+      <details
+        className="history-tool-part"
+        open={showArgs}
+        onToggle={(event) => setShowArgs(event.currentTarget.open)}
+      >
+        <summary>{t("Arguments")}</summary>
+        {showArgs && <CallArguments args={step.args} />}
+      </details>
+      {hasResult ? (
+        <details
+          className="history-tool-part"
+          open={showResult}
+          onToggle={(event) => setShowResult(event.currentTarget.open)}
+        >
+          <summary>{t("Result")}</summary>
+          {showResult && (
+            <div className="history-tool-section">
+              {step.output && <CopyButton label="Copy output" text={step.output} />}
+              {!!step.images?.length && <MessageImages images={step.images} />}
+              {step.output ? (
+                <PagedToolText text={step.output} />
+              ) : (
+                !step.images?.length && (
+                  <p className="history-tool-note">{t("Tool returned no text output.")}</p>
+                )
+              )}
+            </div>
+          )}
+        </details>
+      ) : (
+        <p className="history-tool-note">{t("No result was recorded for this call yet.")}</p>
+      )}
+    </>
+  );
+}
+
 type LookupRequest = {
   readonly key: string;
   readonly refresh: number;
@@ -75,21 +151,25 @@ type LookupRequest = {
   readonly call?: ToolCallRef;
 };
 
+const router = { kind: "router" } as const;
+
 export function HistoryToolDetail({
   projectId,
+  owner = router,
   entryId,
   callId,
 }: {
   projectId: ProjectId;
+  owner?: AgentRef;
   entryId: number;
   callId: string;
 }) {
   const { t, locale } = useI18n();
   const readEntries = useCallback(
-    (options: ListEntriesOptions) => api.listAgentEntries(projectId, { kind: "router" }, options),
-    [projectId],
+    (options: ListEntriesOptions) => api.listAgentEntries(projectId, owner, options),
+    [projectId, owner],
   );
-  const key = `${projectId}:${entryId}:${callId}`;
+  const key = `${projectId}:${owner.kind === "worker" ? owner.workerId : "router"}:${entryId}:${callId}`;
   const [request, setRequest] = useState<LookupRequest>({ key, refresh: 0 });
   if (request.key !== key) setRequest({ key, refresh: 0 });
 
@@ -150,7 +230,6 @@ export function HistoryToolDetail({
 
   const { step, hasResult: result } = data;
   const status = stepStatus(step, locale, step.output);
-  const argumentsText = formatToolArguments(step.args);
   const callError = !result ? data.call.error : undefined;
   const fullOutputPath = toolFullOutputPath(step.details);
   const reload = () => setRequest({ key, refresh: request.refresh + 1 });
@@ -182,48 +261,23 @@ export function HistoryToolDetail({
 
       {callError && <div className="history-tool-error">{callError}</div>}
 
-      <section className="history-tool-section">
-        <div className="history-tool-bar">
-          <span className="history-tool-label">{t("Arguments")}</span>
-          <CopyButton label="Copy arguments" text={argumentsText} />
-        </div>
-        <PagedToolText text={argumentsText} />
-      </section>
-
-      <section className="history-tool-section">
-        <div className="history-tool-bar">
-          <span className="history-tool-label">{t("Result")}</span>
-          {result && step.output && <CopyButton label="Copy output" text={step.output} />}
-        </div>
-        {result ? (
-          <>
-            {step.images && step.images.length > 0 && <MessageImages images={step.images} />}
-            {step.output ? (
-              <PagedToolText text={step.output} />
-            ) : (
-              <p className="history-tool-note">{t("Tool returned no text output.")}</p>
-            )}
-          </>
-        ) : (
-          <p className="history-tool-note">{t("No result was recorded for this call yet.")}</p>
-        )}
-        {data.nextCursor && (
-          <button
-            type="button"
-            className="history-tool-action"
-            onClick={() =>
-              setRequest((previous) => ({
-                key,
-                cursor: data.nextCursor,
-                call: data.call,
-                refresh: previous.refresh + 1,
-              }))
-            }
-          >
-            {t("Search further for the result")}
-          </button>
-        )}
-      </section>
+      <CallRecord key={key} step={step} hasResult={result} />
+      {data.nextCursor && (
+        <button
+          type="button"
+          className="history-tool-action"
+          onClick={() =>
+            setRequest((previous) => ({
+              key,
+              cursor: data.nextCursor,
+              call: data.call,
+              refresh: previous.refresh + 1,
+            }))
+          }
+        >
+          {t("Search further for the result")}
+        </button>
+      )}
 
       {fullOutputPath && (
         <p className="history-tool-note">
@@ -238,11 +292,7 @@ export function HistoryToolDetail({
           <div className="history-tool-label">
             {t("{count} tool calls", { count: step.children.length })}
           </div>
-          <div className="tool-children history-tool-children">
-            {step.children.map((child) => (
-              <ToolView key={child.key} step={child} />
-            ))}
-          </div>
+          <NestedCalls step={step} expanded />
         </section>
       )}
     </div>

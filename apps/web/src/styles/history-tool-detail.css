@@ -1,4 +1,6 @@
 @layer components {
+  .modal.worker-call { @apply w-[min(48rem,calc(100vw-2rem))]; }
+  .worker-call > .bar h2 { @apply min-w-0 truncate; }
   .history-tool-detail {
     @apply grid min-w-0 grid-cols-1 gap-3;
     font-size: var(--ev-reading-detail);
@@ -14,6 +16,10 @@
     font-size: var(--ev-reading-meta);
   }
   .history-tool-section { @apply grid min-w-0 gap-1.5; }
+  .history-tool-part { @apply relative min-w-0; }
+  .history-tool-part > summary { @apply w-fit cursor-pointer font-medium text-muted can-hover-or-open:text-ink; font-size: var(--ev-reading-meta); }
+  .history-tool-part[open] > summary { @apply mb-2; }
+  .history-tool-part > .history-tool-section > .icon { @apply absolute -top-1 right-0; }
   .history-tool-bar { @apply flex min-w-0 items-center justify-between gap-2; }
   .history-tool-label { @apply font-medium text-muted; font-size: var(--ev-reading-meta); }
   .history-tool-text { @apply grid min-w-0 gap-1; }
@@ -35,7 +41,7 @@
     background: var(--ev-danger-soft);
   }
   .history-tool-nested { @apply grid min-w-0 gap-1.5; }
-  .history-tool-children { @apply ml-0; }
+  .history-tool-nested > .tool-children { @apply ml-0; }
   .history-tool-detail .error { margin-inline: 0; font-size: var(--ev-reading-detail); }
   .history-tool-detail .problem-details { font-size: var(--ev-reading-meta); }
   @media (pointer: coarse) {

@@ -2,8 +2,8 @@ import type { ReplyPart } from "@eevee/genui";
 import { plainReply, type ReadReply, replyText } from "./genui/readable.ts";
 import type { Locale } from "./i18n-core.ts";
 import { isMarginal, isThoughtStep, type TranscriptItem, toolAnchor } from "./transcript.ts";
-import { BREAK, searchable, visibleText } from "./visible-text.ts";
-import { stepContent } from "./work-summary.ts";
+import { searchable, visibleText } from "./visible-text.ts";
+import { stepSearchText } from "./work-summary.ts";
 
 export type TranscriptTarget = { key: string; questionIndex?: number };
 export type FindMatch = TranscriptTarget & { groupKey?: string; occurrence: number };
@@ -78,16 +78,7 @@ export function findMatches(
           continue;
         }
         for (const part of [step, ...(step.children ?? [])]) {
-          const { label, detail, command, code, given, diff } = stepContent(part, locale);
-          collect(
-            inProse(
-              [label, command || detail, code, given, diff, part.output]
-                .filter(Boolean)
-                .join(BREAK),
-            ),
-            { key: part.key },
-            item.key,
-          );
+          collect(inProse(stepSearchText(part, locale)), { key: part.key }, item.key);
         }
       }
     }

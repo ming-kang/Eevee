@@ -10,8 +10,8 @@ import {
   isWorkerDelegation,
   stepStatus,
   toolNotes,
+  toolRecordTarget,
   workedGroupOpen,
-  workRecordTarget,
 } from "./work-summary.ts";
 
 const tool = (partial: Partial<ToolStep> & Pick<ToolStep, "key" | "name">): ToolStep => ({
@@ -126,35 +126,23 @@ test("dispatchedWorkers deduplicates repeated worker IDs", () => {
   ]);
 });
 
-test("workRecordTarget resolves the latest settled tool via entryKey and toolAnchor, never live guesses", () => {
-  const steps = [
-    tool({ key: "call-early", entryKey: "40:0", name: "read" }),
-    tool({ key: "call-later", entryKey: "52:2", name: "bash" }),
-    tool({ key: "call-live", name: "bash" }),
-    { key: "thought:53:0", thinking: "next" },
-  ];
-  assert.deepEqual(workRecordTarget(steps), {
-    entryId: 52,
-    toolCallId: "call-later",
-    anchor: "tool:52:2:call-later",
-  });
+test("the record target belongs to the selected persisted call, even without a result", () => {
+  for (const key of ["first", "last"]) {
+    const step = tool({ key, entryKey: "52:2", name: "bash", status: "unpaired" });
+    assert.deepEqual(toolRecordTarget(step), {
+      entryId: 52,
+      toolCallId: key,
+      anchor: `tool:52:2:${key}`,
+    });
+  }
 });
 
-test("workRecordTarget returns undefined without a valid persisted entryKey", () => {
-  assert.equal(workRecordTarget([]), undefined);
-  assert.equal(workRecordTarget([{ key: "t1", thinking: "only thoughts" }]), undefined);
-  assert.equal(workRecordTarget([tool({ key: "live", name: "read" })]), undefined);
-  assert.equal(
-    workRecordTarget([
-      tool({ key: "bad", entryKey: "not-an-entry:0", name: "read" }),
-      tool({ key: "zero", entryKey: "0:0", name: "read" }),
-      tool({ key: "nan", entryKey: "abc:2", name: "read" }),
-    ]),
-    undefined,
-  );
-  const orphan = workRecordTarget([tool({ key: "result-call-9", entryKey: "88:1", name: "read" })]);
-  assert.equal(orphan?.entryId, 88);
-  assert.equal(orphan?.toolCallId, "result-call-9");
+test("live calls, malformed keys and orphan results have no record target", () => {
+  for (const entryKey of [undefined, "not-an-entry:0", "0:0", "abc:2"]) {
+    assert.equal(toolRecordTarget(tool({ key: "bad", entryKey, name: "read" })), undefined);
+  }
+  const orphan = tool({ key: "call", entryKey: "88:1", name: "read", args: undefined });
+  assert.equal(toolRecordTarget(orphan), undefined);
 });
 
 test("completed work folds despite earlier recovered failures while live or ending failures stay visible", () => {

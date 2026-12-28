@@ -321,16 +321,6 @@
   .tool-name + .tool-summary::before { margin: 0 6px 0 2px; }
   .worked:has(> .worked-body) > .worked-head { @apply sticky top-0 z-[11]; background: var(--ev-canvas); }
   .worked-head:is(:hover, :focus-within) > .worked-toggle > .row-time { opacity: 1; }
-  .worked-record {
-    @apply grid size-7 shrink-0 place-items-center rounded-lg transition;
-    color: var(--ev-subtle);
-    opacity: 0.65;
-  }
-  .worked-record > svg { @apply size-3.5; }
-  .worked-record:is(:hover, :focus-visible) { background: var(--ev-hover); color: var(--ev-fg); opacity: 1; }
-  @media (hover: none) {
-    .worked-record { @apply size-9; opacity: 0.8; }
-  }
   .worked-icon-swap { @apply inline-flex size-4 shrink-0 items-center justify-center; }
   .worked-icon-swap > svg { @apply size-3.5 transition-transform; }
   .worked-icon-swap > .worked-icon-chevron { display: none; }

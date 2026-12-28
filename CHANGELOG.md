@@ -5,13 +5,14 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 ## [Unreleased]
 
 ### Changed
-- The file tree stays in the sidebar, with the Board and documents in the center. Document tabs always show a close button. Collapse the Router on the right and reopen it from the chat icon without leaving your document. Background tasks now open from the Router header.
+- The file tree stays in the sidebar, with the Board and documents in the center. Document tabs always show a close button. Collapse the Router on the right and reopen it from the chat icon without leaving your document.
 - The Board now uses the full center pane to show work in progress, open Tickets and recent history. Open Tickets from the Board or a conversation in tabs alongside files. Closing a tab leaves the Ticket untouched.
 - Read Tickets with interactive GenUI previews and jump to Worker reports without losing your place. **Quote in chat** adds the Ticket to your draft without sending it. Find related conversations and copy the Ticket link from its menu.
 - Reading size now scales messages, Tickets, drafts, tool output and code together without resizing the menus, file tree or tabs. Dark diffs make changed lines and words easier to distinguish.
 - Queued messages sit behind the composer in one expandable row. Restored drafts stay separate, and the context ring shows details on demand.
 - Manage providers in Settings → Models, alongside Router and Worker choices. If no models are available, add a provider there. Deferred questions collapse to a single line without losing your draft.
 - Conversation history (Alt+3) groups turns by day in the center pane. Search messages and marks, filter by month or day, and read the surrounding conversation without leaving your results. Switch to **Full record** to inspect individual calls.
+- Expand a file or Ticket edit to see what changed at the time. Open a specific Router or Worker call to inspect its recorded inputs and results. Code Mode shows failed calls first and reveals the rest in batches.
 - Background tasks (Alt+4) open in a center tab with running tasks first. Recent commands open inline with their output, with longer logs available on demand. The Router header shows a shortcut when there are tasks to review.
 - Scrollbars appear only in the area you scroll or when you interact with a thumb. Resize handles sit between the rounded panes instead of running to the screen edges.
 - Opening a project makes fewer requests. Long conversations do less work during tool calls, streaming and keyboard navigation.
@@ -25,7 +26,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - A late summary no longer resumes a stopped or failed conversation or sends its queued messages. Manual compaction reports success only after the summary is applied.
 - Handoffs keep both ends of long instructions and point back to the original messages when available.
 - History previews distinguish your words, quoted passages, marks and attached images. Searching no longer pairs hits from different turns as a question and answer.
-- Failed tools have a single expand control. Tool steps no longer show model-facing paging notes or repeat exit codes and error output.
+- Failed or unmatched edits no longer count as applied changes. Writing a file no longer counts every line as new, and sending a command to the background no longer implies it finished. Tool steps omit model-facing paging notes and repeated errors.
 - Ctrl+K ranks matches across groups. Suggestions respect send and newline shortcuts, and moving between keyboard and mouse leaves only one menu item highlighted.
 - Active tabs and their close buttons stay in view when narrowing the workspace. Markdown checklists no longer show duplicate bullets, and copying a table doesn’t cover its last heading.
 - Confirmations prevent duplicate submissions and stay open on failure so you can retry.

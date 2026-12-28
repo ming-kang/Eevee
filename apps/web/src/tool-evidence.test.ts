@@ -1,0 +1,252 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ToolSlot } from "@eevee/protocol";
+import { backgroundTask, editPreview, nestedPreview, previewText } from "./tool-evidence.ts";
+import { type ToolStep, toolCallStep } from "./transcript.ts";
+import {
+  stepChanges,
+  stepContent,
+  stepHeading,
+  stepSearchText,
+  stepStatus,
+  summarizeWork,
+  toolNotes,
+} from "./work-summary.ts";
+
+const call = (name: string, args: ToolStep["args"], extra: Partial<ToolStep> = {}): ToolStep => ({
+  name,
+  key: "call",
+  args,
+  output: "model receipt",
+  status: "done",
+  ...extra,
+});
+const edit = (oldText: string, newText: string, extra?: Partial<ToolStep>) =>
+  call("ticket", { action: "edit", ticketId: "t-8", oldText, newText }, extra);
+
+test("ticket replacements keep common context without inventing document line numbers", () => {
+  const step = edit("# title\nold\ncontext\nremove", "# title\nnew\ncontext");
+  assert.deepEqual(stepChanges(step), { added: 1, removed: 2 });
+  assert.deepEqual(stepContent(step).edit, {
+    requested: false,
+    lines: [
+      { kind: "ctx", text: "# title" },
+      { kind: "del", text: "old" },
+      { kind: "add", text: "new" },
+      { kind: "ctx", text: "context" },
+      { kind: "del", text: "remove" },
+    ],
+  });
+  assert.equal(stepContent(step).output, "");
+  assert.doesNotMatch(stepSearchText(step), /model receipt/);
+  assert.match(stepSearchText(step), /context/);
+  assert.deepEqual(stepContent(edit("same", "same")).edit?.lines, []);
+  assert.deepEqual(stepChanges(edit("gone", "")), { added: 0, removed: 1 });
+  assert.deepEqual(stepChanges(edit("same", "same")), { added: 0, removed: 0 });
+  assert.deepEqual(stepChanges(edit("a", "b", { status: "unpaired" })), { added: 0, removed: 0 });
+});
+
+test("recorded patch wins over arguments, preserves EOF and spaces, and numbers distinct hunks", () => {
+  const step = call(
+    "edit",
+    { path: "a", edits: [{ oldText: "wrong", newText: "guess" }] },
+    {
+      details: {
+        patch:
+          "--- a\n+++ a\n@@ -4,2 +4,2 @@\n common\n--- old\n+++ new\n@@ -80 +80 @@\n-gone\n+  \n\\ No newline at end of file\n",
+      },
+    },
+  );
+  assert.deepEqual(stepChanges(step), { added: 2, removed: 2 });
+  assert.deepEqual(stepContent(step).edit?.lines, [
+    { kind: "ctx", number: 4, text: "common" },
+    { kind: "del", number: 5, text: "-- old" },
+    { kind: "add", number: 5, text: "++ new" },
+    { kind: "meta", text: "…" },
+    { kind: "del", number: 80, text: "gone" },
+    { kind: "add", number: 80, text: "  " },
+    { kind: "meta", text: "\\ No newline at end of file" },
+  ]);
+  assert.doesNotMatch(stepSearchText(step), /guess|model receipt/);
+  const fallback = { ...step, details: { diff: "- 7 x\n+ 7 y" } };
+  assert.deepEqual(stepContent(fallback).edit?.lines[1], { kind: "add", number: 7, text: "y" });
+});
+
+test("unsettled edits show only the requested replacement and retain failures", () => {
+  for (const status of ["pending", "running", "unpaired", "failed"] as const) {
+    const step = edit("first", "second", { status, output: "explanation" });
+    assert.equal(stepContent(step).edit?.requested, true);
+    assert.equal(stepContent(step).output, "explanation");
+    assert.deepEqual(stepChanges(step), { added: 0, removed: 0 });
+  }
+  assert.equal(
+    stepContent(call("edit", { edits: [{ oldText: "a", newText: "b" }] })).edit?.requested,
+    true,
+  );
+  assert.equal(stepContent(call("edit", undefined)).output, "model receipt");
+});
+
+test("previews bound huge lines and show change context or the last shell output", () => {
+  const output = Array.from({ length: 200 }, (_, i) => `line ${i}`).join("\n");
+  assert.equal(previewText(output).text.split("\n").length, 10);
+  assert.equal(previewText(output, true).text.split("\n")[0], "line 190");
+  const huge = "📓".repeat(10000);
+  const preview = previewText(`x${huge}`);
+  assert.equal(preview.shortened, true);
+  assert.ok(preview.text.length <= 2048);
+  const step = edit(`${output}\nold`, `${output}\n${huge}`);
+  const { shown, shortened } = editPreview(stepContent(step).edit?.lines ?? []);
+  assert.deepEqual(
+    shown.map((row) => row.kind),
+    ["ctx", "ctx", "ctx", "del", "add"],
+  );
+  assert.equal(shortened, true);
+  assert.ok((shown.at(-1)?.text.length ?? 0) < 520);
+  const bash = call("bash", { command: "run" }, { output });
+  assert.doesNotMatch(stepSearchText(bash), /line 10\n/);
+  assert.match(stepSearchText(bash), /line 199/);
+});
+
+test("writing content is not proof that all its lines were added", () => {
+  const write = call("write", { path: "a", content: "foo\nbar\n" });
+  assert.deepEqual(stepChanges(write), { added: 0, removed: 0 });
+  assert.equal(stepHeading(write).label, "Wrote a");
+  assert.equal(stepContent(write).input?.text, "foo\nbar\n");
+  assert.equal(stepContent(write).output, "");
+  assert.equal(stepContent({ ...write, status: "failed" }).input?.label, "Requested content");
+  const request = call("edit", { path: "a", edits: [{ oldText: "foo", newText: "bar" }] });
+  assert.deepEqual(stepChanges(request), { added: 0, removed: 0 });
+});
+
+test("tool discovery and workspace searches stay distinct in the work summary", () => {
+  const discovery = call("tool_search", { query: "documentation" });
+  assert.equal(summarizeWork([discovery]), "Searched tools");
+  assert.equal(
+    summarizeWork([discovery, call("grep", { pattern: "todo" })]),
+    "Searched tools, searched files",
+  );
+});
+
+test("the result, not the requested read limit, determines the range", () => {
+  const read = call("read", { path: "a", offset: 8, limit: 50 }, { output: "a\nb" });
+  assert.equal(stepHeading(read).detail, "lines 8–9");
+  assert.equal(stepHeading({ ...read, status: "failed" }).detail.includes("57"), false);
+});
+
+test("failed and unpaired operations do not claim edits, dispatches or closure", () => {
+  for (const status of ["failed", "unpaired"] as const) {
+    const step = edit("a", "b", { status });
+    assert.notEqual(stepHeading(step).label, "Edited ticket");
+    assert.doesNotMatch(summarizeWork([step]), /updated/i);
+    assert.notEqual(
+      stepHeading(call("worker", { action: "send" }, { status })).label,
+      "Sent to Worker",
+    );
+  }
+  const close = call("worker", { action: "close", workerId: "w-1" });
+  assert.equal(stepHeading(close).label, "Requested Worker closure");
+  assert.doesNotMatch(summarizeWork([close]), /closed/i);
+});
+
+test("a finished slot without a matching entry is not evidence of success", () => {
+  const slot: ToolSlot = {
+    name: "edit",
+    callId: "a",
+    status: "done",
+    output: "partial",
+    details: { x: 1 },
+  };
+  const step = toolCallStep({ key: "a", name: "edit" }, undefined, "unpaired", slot);
+  assert.equal(step.status, "unpaired");
+  assert.equal(step.output, "partial");
+  assert.deepEqual(step.details, { x: 1 });
+});
+
+test("PowerShell uses shell command, tail and exit status like Bash", () => {
+  const step = call(
+    "powershell",
+    { command: "Get-Date" },
+    { status: "failed", details: { exitCode: 9 } },
+  );
+  assert.equal(stepContent(step).command, "Get-Date");
+  assert.equal(stepStatus(step), "Exit code 9");
+});
+
+test("a detached shell links only the actual recorded task and never claims completion", () => {
+  const step = call(
+    "bash",
+    { command: "run", async: true },
+    { details: { backgrounded: true, taskId: "task-3" } },
+  );
+  assert.equal(backgroundTask(step), "task-3");
+  assert.equal(stepHeading(step).label, "Sent to background");
+  assert.equal(stepContent(step).output, "");
+  assert.equal(backgroundTask({ ...step, details: { taskId: "task-3" } }), undefined);
+  const detached = { ...step, args: { command: "run" }, output: "progress" };
+  assert.equal(stepContent(detached).output, "progress");
+  assert.equal(stepStatus({ ...step, details: { timedOut: true } }), "Timed out");
+});
+
+test("coordination shows the actual request but keeps conditional results and unknown tools", () => {
+  const start = call(
+    "worker",
+    { action: "start", ticketId: "t-2", title: "Review", prompt: "Check the profile" },
+    { details: { workerId: "w-42", ticketId: "t-2" } },
+  );
+  assert.match(stepHeading(start).detail, /w-42/);
+  assert.equal(stepContent(start).input?.text, "Check the profile");
+  assert.equal(stepContent(start).output, "");
+  for (const item of [
+    call("worker", { action: "send", message: "reply" }),
+    call("message_router", { message: "reply" }),
+  ]) {
+    assert.equal(stepContent(item).input?.text, "reply");
+    assert.equal(stepContent(item).output, "");
+  }
+  assert.equal(stepContent(call("worker", { action: "close" })).output, "model receipt");
+  for (const name of ["mcp__docs__read", "custom"]) {
+    const result = stepContent(call(name, { url: "https://example.org", filter: "recent" }));
+    assert.match(result.input?.text ?? "", /recent/);
+    assert.equal(result.output, "model receipt");
+  }
+});
+
+test("Code Mode surfaces failed children first and can reveal one buried search hit", () => {
+  const calls = Array.from({ length: 100 }, (_, i) =>
+    call(
+      "read",
+      { path: `file-${i}` },
+      { key: `code/c${i}`, status: i === 90 ? "failed" : "done" },
+    ),
+  );
+  assert.deepEqual(
+    nestedPreview(calls, 0).map((step) => step.key),
+    ["code/c90"],
+  );
+  assert.deepEqual(
+    nestedPreview(calls, 0, "code/c80").map((step) => step.key),
+    ["code/c90", "code/c80"],
+  );
+  assert.equal(nestedPreview(calls, 10).length, 10);
+  assert.equal(nestedPreview(calls.slice(0, 80), 0).length, 0);
+});
+
+test("retained diagnostics still show when a duplicate is outside the visible preview", () => {
+  const step = {
+    output: "error\n".repeat(50),
+    diagnostics: [{ severity: "error" as const, message: "error" }],
+  };
+  assert.deepEqual(toolNotes(step).errors, []);
+  assert.deepEqual(toolNotes(step, "").errors, ["error"]);
+});
+
+test("represent partial tool results separately from preview limits", () => {
+  assert.equal(toolNotes({ output: "", details: { truncated: true } }).partial, true);
+  assert.equal(
+    toolNotes({
+      output: "",
+      diagnostics: [{ code: "entry_limit", severity: "info", message: "limit" }],
+    }).partial,
+    true,
+  );
+});

@@ -203,7 +203,7 @@ test("settled codemode details drive steps from status, subject and error withou
   const steps = nestedSteps("parent", details, staleSlots);
   assert.equal(steps.length, 2);
   assert.deepEqual(steps[0], {
-    key: "c1",
+    key: "parent/c1",
     name: "read",
     args: { path: "src/a.ts" },
     status: "done",

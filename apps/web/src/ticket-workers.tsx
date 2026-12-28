@@ -17,7 +17,7 @@ import {
   LoaderCircle,
   type LucideIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { ActionMenu } from "./action-menu.tsx";
 import { ticketAddress, webLink } from "./address.ts";
 import { api } from "./api.ts";
@@ -30,6 +30,7 @@ import {
 import { Transcript, useConversation } from "./conversation.tsx";
 import { CopyButton } from "./copy-button.tsx";
 import { useI18n } from "./i18n.tsx";
+import { lazyPart } from "./lazy-part.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import type { MessageFocus, Quote } from "./quote.ts";
 import { failureSummary } from "./run-feedback.ts";
@@ -37,7 +38,7 @@ import { Select } from "./select.tsx";
 import type { SettingsSection } from "./settings.tsx";
 import { useTaskList } from "./task-list.ts";
 import { RunProfile } from "./ticket-profile.tsx";
-import { Empty, ErrorLine } from "./ui.tsx";
+import { Dialog, Empty, ErrorLine, Loading } from "./ui.tsx";
 import { WorkerCloseDialog } from "./worker-close-dialog.tsx";
 import { canCloseWorker, workerDisplayName, workerFailureSettings } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
@@ -120,6 +121,10 @@ export function WorkerDetail(props: {
   return <WorkerSession key={worker.id} {...props} worker={worker} />;
 }
 
+const WorkerToolDetail = lazyPart(async () => ({
+  default: (await import("./history-tool-detail.tsx")).HistoryToolDetail,
+}));
+
 function WorkerSession({
   projectId,
   ticket,
@@ -145,6 +150,10 @@ function WorkerSession({
 }) {
   const { t } = useI18n();
   const [closing, setClosing] = useState(false);
+  const [record, setRecord] = useState<{ entryId: number; callId: string }>();
+  const openRecord = useCallback((entryId: number, callId: string) => {
+    setRecord({ entryId, callId });
+  }, []);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [focusedTask, setFocusedTask] = useState<{ taskId: BackgroundTaskId } | undefined>(
     selection.taskId ? { taskId: selection.taskId } : undefined,
@@ -292,10 +301,24 @@ function WorkerSession({
             empty={t("No run messages yet.")}
             readEntries={entries}
             onOpenTask={openTask}
+            openRecord={openRecord}
             taskOwner={owner}
           />
         </PanelBoundary>
       </div>
+      {record && !inactive && (
+        <Dialog
+          title={workerDisplayName(worker)}
+          onClose={() => setRecord(undefined)}
+          className="worker-call"
+        >
+          <PanelBoundary resetKeys={[record]}>
+            <Suspense fallback={<Loading />}>
+              <WorkerToolDetail projectId={projectId} owner={owner} {...record} />
+            </Suspense>
+          </PanelBoundary>
+        </Dialog>
+      )}
       {closing && (
         <WorkerCloseDialog
           projectId={projectId}

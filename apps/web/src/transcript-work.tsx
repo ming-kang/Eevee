@@ -1,6 +1,6 @@
-import type { TicketId } from "@eevee/protocol";
-import { ArrowUpRight, Bookmark, ChevronRight, KanbanSquare, Reply, Wrench } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
+import type { BackgroundTaskId, TicketId } from "@eevee/protocol";
+import { Bookmark, ChevronRight, KanbanSquare, Reply, Wrench } from "lucide-react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { ticketAddress } from "./address.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { clock, duration } from "./duration.ts";
@@ -26,8 +26,8 @@ import {
   stepChanges,
   stepHeading,
   summarizeWork,
+  toolRecordTarget,
   workedGroupOpen,
-  workRecordTarget,
 } from "./work-summary.ts";
 import { storeWorkedFold, workedFold } from "./worked-folds.ts";
 
@@ -266,18 +266,26 @@ export const WorkedGroup = memo(function WorkedGroup({
   flashing,
   onExpand,
   openRecord,
+  onOpenTask,
 }: {
   item: Worked;
   foldKey: string;
   matchKey?: string;
   flashing: boolean;
   onExpand: () => void;
-  openRecord?: (entryId: number, toolCallId?: string) => void;
+  openRecord?: (entryId: number, toolCallId: string) => void;
+  onOpenTask: (taskId: BackgroundTaskId) => void;
 }) {
   const { t, locale } = useI18n();
   const [choice, setChoice] = useState(() => workedFold(foldKey));
   const open = workedGroupOpen(item, choice, matchKey !== undefined);
-  const record = openRecord ? workRecordTarget(item.steps) : undefined;
+  const showRecord = useCallback(
+    (step: ToolStep) => {
+      const target = toolRecordTarget(step);
+      if (target) openRecord?.(target.entryId, target.toolCallId);
+    },
+    [openRecord],
+  );
   const stepsRef = useRef<HTMLDivElement>(null);
   const shineRef = useShineGate<HTMLElement>();
   const pinnedRef = useRef(true);
@@ -371,17 +379,6 @@ export const WorkedGroup = memo(function WorkedGroup({
             {formatMessageTime(item.startedAt)}
           </span>
         </button>
-        {record && openRecord && (
-          <button
-            type="button"
-            className="worked-record"
-            title={t("View full record")}
-            aria-label={t("View full record")}
-            onClick={() => openRecord(record.entryId, record.toolCallId)}
-          >
-            <ArrowUpRight aria-hidden="true" />
-          </button>
-        )}
       </div>
       {open && (
         <div className="worked-body">
@@ -403,7 +400,14 @@ export const WorkedGroup = memo(function WorkedGroup({
               isThoughtStep(step) ? (
                 <ThoughtNote key={step.key} step={step} reveal={matchKey === step.key} />
               ) : (
-                <ToolView key={step.key} step={step} matchKey={matchKey} live={item.live} />
+                <ToolView
+                  key={step.key}
+                  step={step}
+                  matchKey={matchKey}
+                  live={item.live}
+                  onOpenRecord={openRecord ? showRecord : undefined}
+                  onOpenTask={onOpenTask}
+                />
               ),
             )}
             {item.liveThinking && (

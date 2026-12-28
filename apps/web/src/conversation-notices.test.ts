@@ -58,7 +58,7 @@ test("stepHeading keeps the operand in the verb and adds only what it leaves out
     stepHeading(step("a", "read", { path: "src/deep/config.js", offset: 10, limit: 5 })),
     {
       label: "Read config.js",
-      detail: "src/deep · lines 10–14",
+      detail: "src/deep · from line 10",
       mono: false,
     },
   );

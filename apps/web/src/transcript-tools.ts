@@ -1,10 +1,4 @@
-import {
-  type CodemodeToolDetails,
-  cleanOutputText,
-  guidePath,
-  type NestedToolSlot,
-  parseEeveeRef,
-} from "@eevee/protocol";
+import { cleanOutputText, guidePath, type NestedToolSlot, parseEeveeRef } from "@eevee/protocol";
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import type { ToolStep } from "./transcript.ts";
 
@@ -34,63 +28,73 @@ function liveNestedSteps(
     }));
 }
 
-function settledNestedSteps(details: unknown): ToolStep[] {
-  const calls = (details as CodemodeToolDetails).calls;
-  return calls.map((call) => ({
-    key: `c${call.id}`,
-    name: call.name,
-    ...(call.subject !== undefined ? { args: call.subject } : {}),
-    status: call.status === "ok" ? "done" : call.status === "running" ? "running" : "failed",
-    output: typeof call.error === "string" ? cleanOutput(call.error) : "",
-    ...(call.durationMs !== undefined ? { durationMs: call.durationMs } : {}),
-  }));
-}
-
 export function nestedSteps(
   parentCallId: string,
   details: unknown,
   slots: readonly NestedToolSlot[] | undefined,
 ): ToolStep[] {
-  if (Array.isArray(asRecord(details).calls)) return settledNestedSteps(details);
-  return liveNestedSteps(parentCallId, slots);
+  const { calls } = asRecord(details);
+  if (!Array.isArray(calls)) return liveNestedSteps(parentCallId, slots);
+  const steps: ToolStep[] = [];
+  for (const value of calls) {
+    const call = asRecord(value);
+    if (typeof call.id !== "number" || typeof call.name !== "string") continue;
+    steps.push({
+      key: `${parentCallId}/c${call.id}`,
+      name: call.name,
+      ...(call.subject !== undefined ? { args: asRecord(call.subject) } : {}),
+      status: call.status === "ok" ? "done" : call.status === "running" ? "running" : "failed",
+      output: typeof call.error === "string" ? cleanOutput(call.error) : "",
+      ...(typeof call.durationMs === "number" ? { durationMs: call.durationMs } : {}),
+    });
+  }
+  return steps;
 }
 
 function argumentValue(value: unknown): string {
-  return typeof value === "string" ? value : (JSON.stringify(value) ?? "");
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value) ?? "";
+  } catch {
+    return "…";
+  }
 }
 
-function summarizeArguments(args: ToolStep["args"]): string {
+export function summarizeArguments(args: ToolStep["args"]): string {
   return Object.entries(args ?? {})
     .map(([key, value]) => `${key}: ${argumentValue(value)}`)
     .join("\n");
 }
 
-export function toolDiff(step: ToolStep): string {
-  const { patch, diff } = asRecord(step.details);
-  if (typeof patch === "string" && patch.trim()) return patch.trimEnd();
-  if (typeof diff === "string" && diff.trim()) return diff;
-  const args = step.args ?? {};
-  const edits = Array.isArray(args.edits) ? args.edits.map(asRecord) : [args];
-  return edits
-    .map((edit) => {
-      const { oldText, newText } = edit;
-      if (typeof oldText !== "string" || typeof newText !== "string") return "";
-      return [
-        "@@",
-        ...(oldText ? oldText.split("\n").map((line) => `-${line}`) : []),
-        ...(newText ? newText.split("\n").map((line) => `+${line}`) : []),
-      ].join("\n");
-    })
-    .filter(Boolean)
-    .join("\n");
+export const isShell = (name: string) => name === "bash" || name === "powershell";
+
+export function readRange(step: ToolStep, locale: Locale = "en"): string {
+  const { offset, limit } = step.args ?? {};
+  if (offset === undefined && limit === undefined) return "";
+  const start = typeof offset === "number" ? offset : 1;
+  if (step.status === "done" && !step.images?.length) {
+    const { outputLines } = asRecord(asRecord(step.details).truncation);
+    const count =
+      typeof outputLines === "number"
+        ? outputLines
+        : step.output
+          ? step.output.split("\n").length
+          : 0;
+    if (count) return translate(locale, "lines {start}–{end}", { start, end: start + count - 1 });
+  }
+  return offset === undefined ? "" : translate(locale, "from line {start}", { start });
 }
 
 export function diffStats(source: string): { added: number; removed: number } {
   let added = 0;
   let removed = 0;
-  for (const line of source.split("\n")) {
-    if (line.startsWith("+") && !line.startsWith("++")) added++;
-    else if (line.startsWith("-") && !line.startsWith("--")) removed++;
+  let inHunk = false;
+  for (const match of source.matchAll(/^(@@|--- |\+\+\+ |[+-])/gm)) {
+    if (match[0] === "@@") inHunk = true;
+    else if (inHunk || match[0].length === 1) {
+      if (match[0].startsWith("+")) added++;
+      else removed++;
+    }
   }
   return { added, removed };
 }
@@ -107,7 +111,7 @@ const manageActions = {
   worker: {
     start: { doing: "Starting Worker", done: "Started Worker" },
     send: { doing: "Sending to Worker", done: "Sent to Worker" },
-    close: { doing: "Closing Worker", done: "Closed Worker" },
+    close: { doing: "Closing Worker", done: "Requested Worker closure" },
     trace: { doing: "Tracing Worker", done: "Traced Worker" },
   },
   history: {
@@ -120,28 +124,17 @@ const manageActions = {
   tasks: {
     list: { doing: "Listing tasks", done: "Listed tasks" },
     read: { doing: "Reading task output", done: "Read task output" },
-    kill: { doing: "Killing task", done: "Killed task" },
+    kill: { doing: "Killing task", done: "Requested task stop" },
   },
 } satisfies Record<string, Record<string, ToolActionLabel>>;
 
 export function toolSummary(step: ToolStep): string {
   const args = step.args ?? {};
-  if (step.name === "bash" && typeof args.command === "string") return args.command;
+  if (isShell(step.name) && typeof args.command === "string") return args.command;
   if (step.name === "read" || step.name === "edit") {
     if (typeof args.path !== "string") return "";
-    if (step.name === "edit") return args.path;
-    const start = typeof args.offset === "number" ? args.offset : 1;
-    const count =
-      typeof args.limit === "number"
-        ? args.limit
-        : step.output
-          ? step.output.split("\n").length
-          : undefined;
-    return count !== undefined
-      ? `${args.path} · lines ${start}–${start + count - 1}`
-      : args.offset !== undefined
-        ? `${args.path} · from line ${start}`
-        : args.path;
+    const range = step.name === "read" ? readRange(step) : "";
+    return range ? `${args.path} · ${range}` : args.path;
   }
   const text = (key: string) => (typeof args[key] === "string" ? args[key] : undefined);
   const join = (...parts: (string | undefined)[]) =>
@@ -219,7 +212,8 @@ const toolActions = {
   read: { doing: "Reading file", done: "Read file" },
   edit: { doing: "Editing file", done: "Edited file" },
   bash: { doing: "Running shell command", done: "Ran shell command" },
-  write: { doing: "Creating file", done: "Created file" },
+  powershell: { doing: "Running shell command", done: "Ran shell command" },
+  write: { doing: "Writing file", done: "Wrote file" },
   grep: { doing: "Searching file contents", done: "Searched file contents" },
   find: { doing: "Finding files", done: "Found files" },
   ls: { doing: "Listing directory", done: "Listed directory" },
@@ -249,7 +243,7 @@ function shortOperand(value: string, max = 32): string {
 const fileActions = {
   read: { doing: "Reading {name}", done: "Read {name}" },
   edit: { doing: "Editing {name}", done: "Edited {name}" },
-  write: { doing: "Creating {name}", done: "Created {name}" },
+  write: { doing: "Writing {name}", done: "Wrote {name}" },
 } satisfies Record<string, ToolActionLabel>;
 
 function toolOperandVerb(

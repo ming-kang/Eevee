@@ -294,7 +294,7 @@ export const Transcript = memo(function Transcript({
   findRef?: Ref<() => void>;
   latestRef?: Ref<() => void>;
   currentTurnRef?: RefObject<string | undefined>;
-  openRecord?: (entryId: number, toolCallId?: string) => void;
+  openRecord?: (entryId: number, toolCallId: string) => void;
   searchHistory?: (search: string) => void;
   onReturn?: (back?: ReturnToReading) => void;
   questions?: readonly RouterQuestion[];
@@ -561,6 +561,7 @@ export const Transcript = memo(function Transcript({
               foldKey={JSON.stringify([projectId, conversationId, item.key])}
               matchKey={match?.groupKey === item.key ? matchKey : undefined}
               openRecord={openRecord}
+              onOpenTask={onOpenTask}
               onExpand={handleWorkedExpand}
             />
           );
@@ -620,6 +621,7 @@ export const Transcript = memo(function Transcript({
       conversationId,
       handleWorkedExpand,
       openRecord,
+      onOpenTask,
       chat,
       locale,
       t,

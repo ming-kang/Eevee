@@ -10,6 +10,7 @@ import type { ReadEntries } from "./transcript-history.ts";
 import { asRecord } from "./transcript-tools.ts";
 
 export type ToolCallRef = {
+  readonly conversationId: number;
   readonly entryId: number;
   readonly modelIndex: number;
   readonly key: string;
@@ -44,6 +45,7 @@ function findCall(entry: EntryRecordPayload, callId: string): ToolCallRef | unde
     const call = calls.find((item) => item.id === callId);
     if (!call) continue;
     return {
+      conversationId: entry.conversationId,
       entryId: entry.id,
       modelIndex,
       key: call.id,
@@ -111,6 +113,7 @@ export async function loadHistoryToolLookupBatch(
   signal.throwIfAborted();
   let nextCursor = page.nextCursor;
   for (const entry of page.entries) {
+    if (entry.conversationId !== call.conversationId) continue;
     const result = resultIn(entry);
     if (result) return { call, step: result, hasResult: true };
     if (isNewTurn(entry)) {

@@ -688,7 +688,7 @@ test("history mark changes are distinct from history reads in tool headings and 
 
 test("semantic tool summaries and progressive labels, representative per verb", () => {
   const cases = [
-    ["write", { path: "a.md", content: "private body" }, "Created a.md", "a.md"],
+    ["write", { path: "a.md", content: "private body" }, "Wrote a.md", "a.md"],
     [
       "grep",
       { pattern: "needle", path: "src", glob: "*.ts" },
@@ -697,7 +697,7 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     ],
     ["find", { pattern: "*.ts", path: "src" }, "Found files", "*.ts · src"],
     ["ls", {}, "Listed directory", "."],
-    ["tasks", { action: "kill", taskId: "task-1" }, "Killed task", "task-1"],
+    ["tasks", { action: "kill", taskId: "task-1" }, "Requested task stop", "task-1"],
     [
       "mcp__docs__read_page",
       { path: "guide" },
@@ -713,7 +713,7 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     ["read", "Reading file", "Read file"],
     ["edit", "Editing file", "Edited file"],
     ["bash", "Running shell command", "Ran shell command"],
-    ["write", "Creating file", "Created file"],
+    ["write", "Writing file", "Wrote file"],
     ["grep", "Searching file contents", "Searched file contents"],
     ["mcp__docs__read_page", "Calling read_page on docs", "Called read_page on docs"],
   ] as const;
@@ -751,7 +751,7 @@ test("model operation labels and summaries identify the acted-on Ticket, Worker,
       "Sent to Worker",
       "w-7 · Use release",
     ],
-    ["worker", { action: "close", workerId: "w-7" }, "Closed Worker", "w-7"],
+    ["worker", { action: "close", workerId: "w-7" }, "Requested Worker closure", "w-7"],
     ["read", { path: "eevee:w-7" }, "Read Worker", "eevee:w-7"],
     ["message_router", { message: "Which build?" }, "Messaged Router", "Which build?"],
     [
@@ -801,7 +801,7 @@ test("step headings and outcomes are localized, including file names and nested 
   });
   assert.deepEqual(
     stepHeading(step("read", { args: { path: "src/csv.ts", offset: 3, limit: 4 } }), "zh-CN"),
-    { label: "已读取 csv.ts", detail: "src · 第 3–6 行", mono: false },
+    { label: "已读取 csv.ts", detail: "src · 从第 3 行起", mono: false },
   );
   assert.equal(toolAction("mcp__docs__find", {}, "zh-CN"), "已调用 docs 的 find");
   const code = step("codemode", { runsCode: true, children: [step("read")] });
@@ -830,7 +830,7 @@ test("the transcript renders live actions, finished steps and grouped work in Ch
     toolAction("worker", { args: { action: "close" }, status: "running" }, "zh-CN"),
     "正在关闭 Worker",
   );
-  assert.equal(stepHeading(closed, "zh-CN").label, "已关闭 Worker");
+  assert.equal(stepHeading(closed, "zh-CN").label, "请求关闭 Worker");
   assert.equal(
     summarizeWork(
       [
@@ -842,7 +842,7 @@ test("the transcript renders live actions, finished steps and grouped work in Ch
       3,
       "zh-CN",
     ),
-    "已关闭 2 位 Worker，已关闭 1 张工单，已给 Router 发消息",
+    "请求关闭 Worker，已关闭 1 张工单，已给 Router 发消息",
   );
 });
 test("work summaries distinguish model operations and count distinct subjects", () => {
@@ -895,7 +895,7 @@ test("work summaries distinguish model operations and count distinct subjects", 
       ],
       4,
     ),
-    "Closed 2 Workers, messaged 1 Worker",
+    "Requested Worker closure, messaged 1 Worker",
   );
   assert.equal(
     summarizeWork(
@@ -1141,7 +1141,7 @@ test("codemode children group under their parent (live and settled)", () => {
   const settled = settledWith(calls);
   assert.equal(stepsOf(settled[0])[0]?.children?.[0]?.status, "failed");
   assert.deepEqual(findMatches(settled, "needle"), [
-    { key: "c1", groupKey: settled[0]?.key, occurrence: 0 },
+    { key: "code/c1", groupKey: settled[0]?.key, occurrence: 0 },
   ]);
 });
 
@@ -1537,7 +1537,7 @@ test("find matches the words on screen, across formatting and not the Markdown b
   assert.equal(visibleText("# A\n\n[b](https://example.com) c"), `A${BREAK}${BREAK}b c`);
 });
 
-test("a command's result is its last line, and writing a file counts as added lines", () => {
+test("a command's result is its last line, and file arguments alone do not establish line changes", () => {
   assert.equal(lastLine("building…\nerror: port 80 is taken\n\n"), "error: port 80 is taken");
   assert.equal(cleanOutput("\u001b[32mok\u001b[0m\r\n<harness>"), "ok\n<harness>");
   const step = (name: string, args: Record<string, unknown>): ToolStep => ({
@@ -1548,12 +1548,12 @@ test("a command's result is its last line, and writing a file counts as added li
     output: "",
   });
   assert.deepEqual(stepChanges(step("write", { path: "a", content: "1\n2\n" })), {
-    added: 2,
+    added: 0,
     removed: 0,
   });
   assert.deepEqual(stepChanges(step("edit", { path: "a", oldText: "x", newText: "y\nz" })), {
-    added: 2,
-    removed: 1,
+    added: 0,
+    removed: 0,
   });
   assert.deepEqual(stepChanges(step("bash", { command: "ls" })), { added: 0, removed: 0 });
 });

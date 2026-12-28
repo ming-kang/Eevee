@@ -21,29 +21,35 @@ import { openEeveeRef, type RichMarkdownEnv, useRichMarkdown } from "./rich-mark
 import { ShellHandoffContext, shellHandoffProblem, shellHandoffTaskId } from "./shell-handoff.ts";
 import { stepTarget, targetName } from "./step-target.ts";
 import { showError } from "./toast.ts";
+import { backgroundTask, nestedPreview, previewText } from "./tool-evidence.ts";
+import { ToolEditEvidence } from "./tool-evidence-diff.tsx";
 import { type ToolStep, toolAnchor } from "./transcript.ts";
+import { isShell, toolAction } from "./transcript-tools.ts";
 import {
   failureOutcome,
   hasToolMatch,
   stepChanges,
   stepContent,
+  stepHeading,
   stepStatus,
   toolNotes,
+  toolRecordTarget,
 } from "./work-summary.ts";
 
 const RUNNING_STATUSES = new Set<ToolStep["status"]>(["preparing", "pending", "running"]);
 const PINNED_SLACK_PX = 24;
 
-function CommandText({ text }: { text: string }) {
-  return (
-    <div className="tool-block">
-      <pre className="tool-preview tool-command">{text}</pre>
-      <CopyButton label="Copy command" text={text} className="tool-copy" />
-    </div>
-  );
-}
-
-function OutputText({ text, fromEnd }: { text: string; fromEnd: boolean }) {
+function PreviewText({
+  text,
+  fromEnd = false,
+  kind,
+}: {
+  text: string;
+  fromEnd?: boolean;
+  kind: "command" | "input" | "output" | "script";
+}) {
+  const { t } = useI18n();
+  const preview = previewText(text, fromEnd);
   const output = useRef<HTMLPreElement>(null);
   const pinned = useRef(true);
   useLayoutEffect(() => {
@@ -55,35 +61,24 @@ function OutputText({ text, fromEnd }: { text: string; fromEnd: boolean }) {
       <pre
         ref={output}
         className="tool-preview"
+        data-kind={kind}
         onScroll={({ currentTarget: node }) => {
           pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < PINNED_SLACK_PX;
         }}
       >
-        {text}
+        {fromEnd && preview.shortened && "…\n"}
+        {preview.text}
+        {!fromEnd && preview.shortened && "\n…"}
       </pre>
-      <CopyButton label="Copy output" text={text} className="tool-copy" />
+      {(kind === "command" || kind === "output") && (
+        <CopyButton
+          label={kind === "command" ? "Copy command" : "Copy output"}
+          text={text}
+          className="tool-copy"
+        />
+      )}
+      {preview.shortened && <div className="tool-caption">{t("Preview shortened")}</div>}
     </div>
-  );
-}
-
-function lineChange(line: string) {
-  if (line === "\\ No newline at end of file") return "meta";
-  if (line.startsWith("@@") || /^(?:---|\+\+\+) /.test(line)) return "header";
-  if (line.startsWith("+")) return "added";
-  return line.startsWith("-") ? "removed" : undefined;
-}
-
-function Diff({ source }: { source: string }) {
-  return (
-    <pre className="tool-preview">
-      {source.split("\n").map((line, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: diff lines are ordered and can repeat.
-        <span key={index} data-change={lineChange(line)}>
-          {line}
-          {"\n"}
-        </span>
-      ))}
-    </pre>
   );
 }
 
@@ -150,11 +145,13 @@ function ShellHandoffButton({ taskId }: { taskId: BackgroundTaskId }) {
 
 export function ToolNotes({
   step,
+  visibleOutput,
 }: {
   step: Pick<ToolStep, "output" | "details" | "diagnostics">;
+  visibleOutput?: string;
 }) {
   const { t } = useI18n();
-  const notes = toolNotes(step);
+  const notes = toolNotes(step, visibleOutput);
   if (!notes.partial && !notes.warnings.length && !notes.errors.length) return null;
   return (
     <div className="tool-notes">
@@ -171,33 +168,162 @@ export function ToolNotes({
   );
 }
 
+type ToolViewProps = {
+  step: ToolStep;
+  matchKey?: string;
+  live?: boolean;
+  onOpenRecord?: (step: ToolStep) => void;
+  onOpenTask?: (taskId: BackgroundTaskId) => void;
+};
+
+export function NestedCalls({
+  step,
+  matchKey,
+  expanded,
+}: {
+  step: ToolStep;
+  matchKey?: string;
+  expanded?: boolean;
+}) {
+  const { t } = useI18n();
+  const [count, setCount] = useState(expanded ? 10 : 0);
+  const calls = step.children ?? [];
+  if (!calls.length) return null;
+  const shown = nestedPreview(calls, count, matchKey);
+  return (
+    <div className="tool-children">
+      {shown.map((child) => (
+        <ToolView key={child.key} step={child} matchKey={matchKey} />
+      ))}
+      <div className="tool-record-actions">
+        {shown.length < calls.length && (
+          <button type="button" onClick={() => setCount(count + 10)}>
+            {count ? t("Show more") : t("Tool calls")} · {calls.length - shown.length}
+          </button>
+        )}
+        {count > 0 && (
+          <button type="button" onClick={() => setCount(0)}>
+            {t("Hide tool details")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ToolBody({ step, matchKey, onOpenTask, onOpenRecord }: ToolViewProps) {
+  const { t } = useI18n();
+  const { command, code, input, edit, output } = stepContent(step);
+  const taskId = backgroundTask(step);
+  const failed = step.status === "failed";
+  const notes = (
+    <ToolNotes step={step} visibleOutput={previewText(output, isShell(step.name)).text} />
+  );
+  const result = (
+    <>
+      {step.images && <MessageImages images={step.images} />}
+      {output && <PreviewText kind="output" text={output} fromEnd={isShell(step.name)} />}
+    </>
+  );
+  return (
+    <>
+      {failed && notes}
+      {command && <PreviewText kind="command" text={command} />}
+      {failed && result}
+      {edit && <ToolEditEvidence step={step} evidence={edit} />}
+      {input && (
+        <>
+          {input.label && <div className="tool-caption">{t(input.label)}</div>}
+          {input.text ? (
+            <PreviewText kind="input" text={input.text} />
+          ) : (
+            <div className="tool-caption">{t("Empty content")}</div>
+          )}
+        </>
+      )}
+      {!failed && result}
+      {!failed && notes}
+      {step.status === "done" &&
+        !output &&
+        !input &&
+        !edit &&
+        !taskId &&
+        !step.images?.length &&
+        !step.children?.length && (
+          <div className="tool-caption">{t("Tool returned no text output.")}</div>
+        )}
+      {step.children?.length ? <NestedCalls step={step} matchKey={matchKey} /> : null}
+      {code && (
+        <details className="tool-script" open={step.key === matchKey || undefined}>
+          <summary>{t("Script")}</summary>
+          <PreviewText kind="script" text={code} />
+        </details>
+      )}
+      {(onOpenRecord || taskId) && (
+        <div className="tool-record-actions">
+          {taskId &&
+            (onOpenTask ? (
+              <button type="button" onClick={() => onOpenTask(taskId)}>
+                <SquareTerminal />
+                {taskId}
+              </button>
+            ) : (
+              <span>{taskId}</span>
+            ))}
+          {onOpenRecord && (
+            <button type="button" onClick={() => onOpenRecord(step)}>
+              {t("View call record")} <ArrowUpRight />
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 export const ToolView = memo(function ToolView({
   step,
   matchKey,
   live = false,
-}: {
-  step: ToolStep;
-  matchKey?: string;
-  live?: boolean;
-}) {
+  onOpenRecord,
+  onOpenTask,
+}: ToolViewProps) {
   const { locale } = useI18n();
   const env = useRichMarkdown();
   const handoffTaskId = shellHandoffTaskId(step, live);
   const reveal = matchKey === step.key;
-  const { label, detail, mono, command, code, given, diff } = stepContent(step, locale);
-  const { output } = step;
+  const { label, detail, mono } = stepHeading(step, locale);
   const { added, removed } = stepChanges(step);
   const failed = step.status === "failed";
-  const notes = toolNotes(step);
+  const record = onOpenRecord && toolRecordTarget(step) ? onOpenRecord : undefined;
+  const { args, output } = step;
   const expandable = Boolean(
-    command || code || given || diff || output || step.images?.length || notes.errors.length,
+    record ||
+      output ||
+      step.images?.length ||
+      step.diagnostics?.length ||
+      step.children?.length ||
+      step.details ||
+      args?.command ||
+      args?.code ||
+      args?.edits ||
+      args?.oldText ||
+      args?.content !== undefined ||
+      args?.message ||
+      args?.prompt ||
+      (args && (step.name.startsWith("mcp__") || !toolAction(step.name, step))),
   );
   const [expanded, setExpanded] = useState(false);
-  const open = expandable && (reveal || expanded);
-  const showChildren = Boolean(step.children?.length) && (open || hasToolMatch(step, matchKey));
+  const open = expandable && (reveal || expanded || hasToolMatch(step, matchKey));
   const failure = failed && !open ? failureOutcome(step, locale) : undefined;
-  const outcomeLine = failure && (failure.line || notes.errors[0]);
-  const status = failure?.status ?? stepStatus(step, locale, open ? output : undefined);
+  const outcomeLine = failure && (toolNotes(step).errors[0] || failure.line).slice(0, 320);
+  const status =
+    failure?.status ??
+    stepStatus(
+      step,
+      locale,
+      open && isShell(step.name) ? previewText(output, true).text : undefined,
+    );
   const target = env && stepTarget(step, env.workspaces);
   const toggle = () => setExpanded(!open);
   const heading = (
@@ -205,9 +331,9 @@ export const ToolView = memo(function ToolView({
       <span className="tool-name" title={step.name}>
         {label}
       </span>
-      {detail && !(open && command) && (
+      {detail && !(open && mono && args?.command) && (
         <code className="tool-summary" data-mono={mono || undefined} title={detail}>
-          {detail}
+          {detail.slice(0, 512)}
         </code>
       )}
       <span className="tool-meta">
@@ -259,21 +385,8 @@ export const ToolView = memo(function ToolView({
         {target && <StepLink target={target} env={env} />}
       </div>
       <DeferredBody open={open}>
-        {command && <CommandText text={command} />}
-        {code && <pre className="tool-preview">{code}</pre>}
-        {given && <pre className="tool-arguments">{given}</pre>}
-        {diff && <Diff source={diff} />}
-        {step.images && <MessageImages images={step.images} />}
-        {output && <OutputText text={output} fromEnd={!!command} />}
-        <ToolNotes step={step} />
+        <ToolBody step={step} matchKey={matchKey} onOpenRecord={record} onOpenTask={onOpenTask} />
       </DeferredBody>
-      {showChildren && (
-        <div className="tool-children">
-          {step.children?.map((child) => (
-            <ToolView key={child.key} step={child} matchKey={matchKey} />
-          ))}
-        </div>
-      )}
     </article>
   );
 });

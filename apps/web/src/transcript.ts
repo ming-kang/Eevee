@@ -171,6 +171,7 @@ export function toolCallStep(
   const result = found?.message;
   const images = messageImages(result?.content);
   const diagnostics = found ? toolResultDiagnostics(found.entry) : slot?.diagnostics;
+  const liveStatus = slot?.status === "done" ? "unpaired" : (slot?.status ?? pending);
   const durationMs =
     result?.durationMs ??
     (call.at !== undefined && result?.timestamp !== undefined && result.timestamp >= call.at
@@ -178,7 +179,7 @@ export function toolCallStep(
       : undefined);
   return {
     ...call,
-    status: result ? (result.isError ? "failed" : "done") : (slot?.status ?? pending),
+    status: result ? (result.isError ? "failed" : "done") : liveStatus,
     output: found
       ? toolResultOutputText(found.entry, found.message)
       : cleanOutput(slot?.output ?? ""),

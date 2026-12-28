@@ -108,6 +108,21 @@ test("history and transcript retain the same tool anchor for a multi-message ent
   assert.equal(step?.entryKey, "4:1");
 });
 
+test("a Worker call never picks up a Router result with the same call id", async () => {
+  const worker = {
+    ...assistantEntry(10, [{ id: "check", name: "bash", arguments: {} }]),
+    conversationId: 7,
+  };
+  const routerResult = resultEntry(11, "check", "bash", "unrelated");
+  const workerResult = { ...resultEntry(12, "check", "bash", "worker"), conversationId: 7 };
+  const { current } = await runUntilDone(
+    fakeReader([worker, routerResult, workerResult]).read,
+    { entryId: 10, callId: "check" },
+    new AbortController().signal,
+  );
+  assert.equal(current.step?.output, "worker");
+});
+
 test("parallel calls match by toolCallId and read one target plus a parallel-sized page", async () => {
   const source = [
     assistantEntry(10, [
