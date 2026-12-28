@@ -15,7 +15,6 @@ import type {
   AgentRef,
   AnswerQuestionRequest,
   BackgroundTaskId,
-  CompactConversationResponse,
   FileThreadsQuery,
   ListTasksQuery,
   MarkRequest,
@@ -31,6 +30,7 @@ import type {
   WorkerId,
 } from "@eevee/protocol";
 import { agentOperations } from "./agents.ts";
+import { createRouterCompactor } from "./compaction-placement.ts";
 import { readRouterQuestion, readRouterQuestions } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { setMark } from "./history/marks.ts";
@@ -116,27 +116,11 @@ function projectOperations(
 ) {
   const context = BACKGROUND_CONTEXT;
 
-  async function startCompaction(instructions?: string) {
-    const task = await root.compact(instructions, context);
-    return async (): Promise<CompactConversationResponse> => {
-      const {
-        state: { outcome },
-      } = await harness.waitForTask(task, context);
-      const failed = runtime.failedCompactions.delete(task);
-      if (outcome.status !== "completed") {
-        return {
-          ok: true,
-          compacted: false,
-          reason: outcome.status === "aborted" ? "stopped" : "failed",
-          ...("error" in outcome && outcome.error && { detail: outcome.error.message }),
-        };
-      }
-      if (outcome.result.entryId === undefined && outcome.result.submissionId === undefined) {
-        return { ok: true, compacted: false, reason: failed ? "failed" : "too_short" };
-      }
-      return { ok: true, compacted: true };
-    };
-  }
+  const startCompaction = createRouterCompactor(
+    harness,
+    root,
+    () => runtime.failedRouterCompaction,
+  );
 
   function historyIndex() {
     if (!runtime.historyIndex) throw new ProjectError("not_ready", "History is unavailable.");

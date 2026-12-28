@@ -9,7 +9,7 @@ import {
   type Harness,
 } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
-import { type AgentRole, effectiveContextTokens } from "@eevee/protocol";
+import { type AgentRole, contextBudget } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { buildRoleAgent, type RoleAgentOptions, type RoleSelection, roleTools } from "./roles.ts";
@@ -50,19 +50,17 @@ type RoleConfig = {
 
 export function roleCompaction(
   role: AgentRole,
-  { config, models, settingsCompaction }: RoleConfig,
+  { models, settingsCompaction }: RoleConfig,
   model: ModelChoice | undefined,
 ): CompactionSettings | null | undefined {
   if (settingsCompaction !== undefined) return undefined;
-  const window = model && models.getModel(model.provider, model.modelId)?.contextWindow;
-  if (window === undefined || window <= 1) return null;
-  const limit =
-    role === "router" ? config.limits.routerContextTokens : config.limits.workerContextTokens;
-  const usable = effectiveContextTokens(window, limit);
+  const resolved = model && models.getModel(model.provider, model.modelId);
+  const budget = contextBudget(resolved);
+  if (!resolved || !budget) return null;
   return {
-    reserveTokens: window - usable,
-    keepRecentTokens: role === "router" ? Math.min(8_000, Math.floor(usable / 50)) : 0,
-    backgroundTokens: role === "worker" ? Math.floor(usable * 0.05) : 0,
+    reserveTokens: resolved.contextWindow - budget.wait,
+    keepRecentTokens: role === "router" ? Math.min(8_000, Math.floor(budget.wait / 50)) : 0,
+    backgroundTokens: budget.wait - budget.start,
   };
 }
 

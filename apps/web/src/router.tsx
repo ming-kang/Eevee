@@ -268,7 +268,8 @@ export const Router = memo(function Router({
   const queued = useMemo(() => pendingUserInputs(queuedInputs), [queuedInputs]);
   const stablePhase = useStableLivePhase(live);
   const liveBusy = live?.run !== undefined;
-  const compacting = (live?.compactions?.length ?? 0) > 0;
+  const compacting =
+    live?.compactions?.some((task) => task.blocking || task.trigger === "manual") ?? false;
   const presence = liveBusy && live?.generation?.retry === undefined ? t(stablePhase) : undefined;
   const restore = useCallback(
     (request: () => Promise<RestoreRouterInputsResponse>) => {

@@ -20,6 +20,7 @@ import {
   DailyUsageDoc,
   WorkerRunDoc,
 } from "./docs.ts";
+import { isLocalOverflow } from "./request-window.ts";
 import { listStoredTickets } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
@@ -34,7 +35,7 @@ function usageItems(entry: EntryRecord): UsageItem[] {
   if (!AssistantEntry.is(entry)) return [];
   const items: UsageItem[] = [];
   for (const message of entry.model ?? []) {
-    if (message.role !== "assistant") continue;
+    if (message.role !== "assistant" || isLocalOverflow(message)) continue;
     const item = usageTurn(entry.conversationId, message);
     if (item) items.push(item);
   }

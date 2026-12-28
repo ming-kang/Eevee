@@ -1,5 +1,29 @@
-import type { AgentState } from "@eevee/protocol";
+import {
+  type AgentState,
+  type EntryRecordPayload,
+  estimateContextTokens,
+  estimateMessageTokens,
+  type Message,
+} from "@eevee/protocol";
 import { asRecord } from "./transcript-tools.ts";
+
+export function contextUsage(entries?: readonly EntryRecordPayload[]) {
+  if (!entries?.length) return undefined;
+  const marker = entries.findLastIndex((entry) => entry.head !== undefined);
+  const tail = entries.slice(marker + 1).flatMap((entry) => entry.model ?? []);
+  const estimate = estimateContextTokens(tail as unknown as Message[]);
+  if (estimate.usageTokens || marker < 0) return tail.length ? estimate.tokens : undefined;
+
+  const head = entries[marker]?.head;
+  const start = entries.findIndex((entry) => entry.id === head);
+  if (start < 0) return undefined;
+  let tokens = estimate.tokens;
+  for (const entry of entries.slice(start, marker + 1)) {
+    if (entry.head !== undefined && entry !== entries[marker]) continue;
+    for (const message of entry.model ?? []) tokens += estimateMessageTokens(message as Message);
+  }
+  return tokens;
+}
 
 export function contextMeterState({
   used,

@@ -13,7 +13,6 @@ import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import {
   type CachedCompactionOptions,
   type CheckpointProvider,
-  type ContextSnapshot,
   createBaseExtension,
   createCachedCompactionExtension,
   createCodemodeExtension,
@@ -22,6 +21,7 @@ import {
   type TasksExtensionOptions,
 } from "@eevee/agent";
 import type { BackgroundTaskId } from "@eevee/protocol";
+import { interruptCompaction, placeCompaction } from "./compaction-placement.ts";
 import { CompactionTotalsDoc } from "./docs.ts";
 import { createRouterExtension, type RouterTicketDeps } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
@@ -80,9 +80,8 @@ type ProjectExtensionsOptions = {
   readonly extensions: OpenProjectDeps["extensions"];
   readonly taskLogPath?: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
   readonly tasks?: TasksExtensionOptions;
-  readonly snapshot: ContextSnapshot;
   readonly checkpoint: CheckpointProvider;
-  readonly onManualCompactionFailure?: CachedCompactionOptions["onManualFailure"];
+  readonly onCompactionFailure?: CachedCompactionOptions["onFailure"];
   readonly getHarness: () => Harness;
   readonly signal: AbortSignal;
   readonly onError?: (error: unknown) => void;
@@ -121,8 +120,10 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       onUsage,
       retry: options.retry,
       checkpoint: options.checkpoint,
-      onManualFailure: options.onManualCompactionFailure,
-      snapshot: options.snapshot,
+      onFailure: options.onCompactionFailure,
+      onError: options.onError,
+      place: placeCompaction(options.getHarness),
+      onRunEnd: interruptCompaction(options.getHarness),
     }),
     createRouterExtension(
       {

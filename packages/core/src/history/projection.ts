@@ -2,7 +2,6 @@ import type { Context } from "@earendil-works/chord/context";
 import { contentText, type UserMessage } from "@earendil-works/pi-ai";
 import {
   AssistantEntry,
-  CompactionEntry,
   type Conversation,
   type Cursor,
   type EntryId,
@@ -11,6 +10,7 @@ import {
   UserEntry,
 } from "@earendil-works/pi-durable";
 import {
+  isCompactionEntry,
   parseFilePart,
   parseTaskNotification,
   TASK_NOTIFICATION_ENTRY_KIND,
@@ -103,7 +103,7 @@ function activityFor(entry: EntryRecord): HistoryActivity | undefined {
   const message = entry.model?.[0];
   if (!message) return;
   const base = { entryId: entry.id, at: message.timestamp };
-  if (CompactionEntry.is(entry)) return { ...base, source: "compaction", text: "Compaction" };
+  if (isCompactionEntry(entry)) return { ...base, source: "compaction", text: "Compaction" };
   const task =
     entry.kind === TASK_NOTIFICATION_ENTRY_KIND ? parseTaskNotification(entry.data) : undefined;
   if (task) return { ...base, source: "task", text: task.command };

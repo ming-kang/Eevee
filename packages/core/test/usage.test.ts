@@ -56,7 +56,7 @@ test("worker cached-compaction usage records into pi.usage once and reports comp
       const last = lastNonSystem(context);
       if (last?.role === "user") {
         const text = messageText(last);
-        if (text.includes("<kept-start>")) {
+        if (text.startsWith("Stop working on the current task.")) {
           return fauxAssistantMessage("## Goal\nVerify cached compaction usage accounting.");
         }
         if (text.includes("compaction-worker-task")) {

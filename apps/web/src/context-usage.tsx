@@ -1,13 +1,7 @@
-import {
-  type AgentState,
-  type ConversationViewPayload,
-  contextTokensOfMessages,
-  type Message,
-  type ModelInfo,
-} from "@eevee/protocol";
+import type { AgentState, ConversationViewPayload, ModelInfo } from "@eevee/protocol";
 import { LoaderCircle } from "lucide-react";
 import { memo, useId, useMemo } from "react";
-import { contextMeterState } from "./context-meter.ts";
+import { contextMeterState, contextUsage } from "./context-meter.ts";
 import { useI18n } from "./i18n.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import { formatTokens } from "./ticket-usage-core.ts";
@@ -27,11 +21,7 @@ export const ContextUsageMeter = memo(function ContextUsageMeter({
 }: ContextUsageProps) {
   const { t } = useI18n();
   const { provider, id: modelId, contextWindow } = model ?? {};
-  const used = useMemo(() => {
-    if (!entries) return undefined;
-    const messages = entries.flatMap((entry) => entry.model ?? []);
-    return messages.length ? contextTokensOfMessages(messages as unknown as Message[]) : undefined;
-  }, [entries]);
+  const used = useMemo(() => contextUsage(entries), [entries]);
   if (!provider || !modelId || !contextWindow)
     return compacting ? (
       <span className="context-meter" role="status">

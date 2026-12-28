@@ -11,7 +11,6 @@ import {
   fauxToolCall,
   type Message,
   type SimpleStreamOptions,
-  type SystemMessage,
   type ToolResultMessage,
   type TranscriptContext,
   type UserMessage,
@@ -27,7 +26,6 @@ import {
 import { estimateTokens } from "@eevee/protocol";
 import {
   type CachedCompactionEvent,
-  keptStart,
   summaryInstruction,
 } from "../src/extensions/cached-compaction/index.ts";
 import {
@@ -47,10 +45,6 @@ import {
 
 function userMsg(text: string, timestamp = 1): UserMessage {
   return { role: "user", content: [{ type: "text", text }], timestamp };
-}
-
-function systemMsg(prompt: string, timestamp = 1): SystemMessage {
-  return { role: "system", content: "", sections: { base: prompt }, timestamp };
 }
 
 function assistantMsg(
@@ -159,52 +153,8 @@ const compactionSettings = {
   compaction: { enabled: true, keepRecentTokens: 20, reserveTokens: 1000, backgroundTokens: 0 },
 } as const;
 
-test("keptStart formats user/assistant previews, truncates at 400 chars, and counts duplicates", () => {
-  const repeated = userMsg("continue", 10);
-  const reply = assistantMsg(
-    [
-      { type: "text", text: "checking" },
-      { type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } },
-    ],
-    "toolUse",
-    11,
-  );
-  const tailDuplicate = userMsg("continue", 10);
-  const conversation: Message[] = [
-    systemMsg("sys", 1),
-    userMsg("continue", 10),
-    repeated,
-    reply,
-    tailDuplicate,
-  ];
-  assert.deepEqual(keptStart(conversation, [repeated, reply, tailDuplicate]), {
-    text: "continue",
-    fromEnd: 2,
-    count: 3,
-  });
-  assert.deepEqual(keptStart(conversation, [reply, tailDuplicate]), {
-    text: "checking\n[tool call: read a.ts]",
-    fromEnd: 1,
-    count: 2,
-  });
-  const longMsg = userMsg("x".repeat(450), 20);
-  const longBoundary = keptStart([systemMsg("sys"), longMsg], [longMsg]);
-  assert.equal(longBoundary?.text.length, 401);
-  assert.equal(longBoundary?.text.endsWith("…"), true);
-  const sysMsg = systemMsg("delta", 21);
-  const skipped = keptStart([systemMsg("sys"), sysMsg, longMsg], [sysMsg, longMsg]);
-  assert.equal(skipped?.count, 1);
-  assert.ok(skipped?.text.startsWith("xxxx"));
-});
-
-test("summaryInstruction embeds the kept-start block, kept count, and user focus", () => {
-  const prompt = summaryInstruction(
-    { text: "[tool call: read a.ts]", fromEnd: 2, count: 4 },
-    "keep error traces",
-  );
-  const block = prompt.match(/<kept-start>\n([\s\S]*?)\n<\/kept-start>/)?.[1];
-  assert.equal(block, "[tool call: read a.ts]");
-  assert.match(prompt, /\b4\b/);
+test("summaryInstruction keeps the user focus and role outline", () => {
+  const prompt = summaryInstruction("keep error traces");
   assert.ok(prompt.includes("keep error traces"));
   assert.match(
     prompt,
@@ -315,18 +265,13 @@ test("checkpointSummary bounds file lists, prioritizes whole modified paths and 
   assert.ok(fileTokens(partial.summary) <= 1024);
 });
 
-test("cached success skips recovery snapshot and checkpoint on later requests", async (t) => {
+test("a completed compaction does not regenerate its checkpoint on later requests", async (t) => {
   const events: CachedCompactionEvent[] = [];
   let checkpointCalls = 0;
-  let snapshotCalls = 0;
   const th = await compactionHarness(
     events,
     {},
     {
-      snapshot: async (id, context, at) => {
-        snapshotCalls++;
-        return (await th.harness.conversation(id, context))?.context(context, { at });
-      },
       checkpoint: async () => {
         checkpointCalls++;
         return { blocks: ["<scope>Keep the public API.</scope>"] };
@@ -354,10 +299,8 @@ test("cached success skips recovery snapshot and checkpoint on later requests", 
   assert.equal(checkpointCalls, 1);
 
   checkpointCalls = 0;
-  snapshotCalls = 0;
   await runTurn(th, conversation, [fauxAssistantMessage("Next answer.")], "Next turn");
   assert.equal(checkpointCalls, 0);
-  assert.equal(snapshotCalls, 0);
 });
 
 async function compactionHarness(
@@ -366,8 +309,6 @@ async function compactionHarness(
   overrides: CachedCompactionOptions = {},
 ) {
   const cached = createCachedCompactionExtension({
-    snapshot: async (id, context, at) =>
-      (await th.harness.conversation(id, context))?.context(context, { at }),
     onCompact: (event) => events.push(event),
     ...overrides,
   });
@@ -418,10 +359,7 @@ test("manual compaction hits cached prefix with same sessionId, tracks file ops,
     const compactCall = calls.at(-1);
     assert.ok(compactCall);
     assert.equal(calls.length, 4);
-    assert.deepEqual(
-      compactCall.messages.slice(0, lastGenCall.messages.length),
-      lastGenCall.messages,
-    );
+    assert.deepEqual(compactCall.messages.slice(0, -1), lastGenCall.messages.slice(0, -1));
     assert.equal(compactCall.options?.sessionId, lastGenCall.options?.sessionId);
     assert.notEqual(compactCall.options?.sessionId, undefined);
     assert.notEqual(compactCall.options?.cacheRetention, "none");
@@ -430,7 +368,10 @@ test("manual compaction hits cached prefix with same sessionId, tracks file ops,
     const instruction = compactCall.messages.at(-1);
     assert.equal(instruction?.role, "user");
     const instructionText = contentText(instruction.content);
-    assert.ok(/<kept-start>\n[\s\S]*\n<\/kept-start>/.test(instructionText));
+    assert.doesNotMatch(
+      JSON.stringify(compactCall.messages),
+      /Second turn: keep|Turn two answer|<kept-start>/,
+    );
     assert.ok(instructionText.includes("focus on auth"));
 
     const summaries = await compactionEntries(conversation);
@@ -511,19 +452,13 @@ test("a failed listener cannot turn a valid handoff into a second model request"
   assert.match(entryText(summary), /Handoff complete\./);
 });
 
-test("a mismatched snapshot uses just the selected history and keeps the same checkpoint", async (t) => {
+test("summary requests use only the selected history and keep the same checkpoint", async (t) => {
   const calls: CapturedCall[] = [];
   const capture = captureFactory(calls);
   const th = await compactionHarness(
     [],
     {},
     {
-      snapshot: async () => ({
-        head: undefined,
-        entries: [],
-        contributions: [],
-        messages: [systemMsg("other"), userMsg("unrelated work")],
-      }),
       checkpoint: async () => ({ blocks: ["<ticket>Keep the scope</ticket>"] }),
     },
   );
@@ -695,7 +630,6 @@ test("declined compaction leaves transcript unpatched and a later retry writes o
       },
     },
     {
-      snapshot: undefined,
       retry: () => ({ enabled: false, maxRetries: 0, baseDelayMs: 1 }),
       checkpoint: async () => {
         checkpointCalls++;
@@ -711,6 +645,7 @@ test("declined compaction leaves transcript unpatched and a later retry writes o
     fauxAssistantMessage(`Read alpha. ${"detail ".repeat(20)}`),
     fauxAssistantMessage("Second turn stays kept in the tail with extra words."),
     fauxAssistantMessage("Truncated cached.", { stopReason: "length" }),
+    fauxAssistantMessage("Truncated fallback.", { stopReason: "length" }),
     fauxAssistantMessage("## Goal\nSecond attempt handoff."),
     (ctx) => {
       seen.push(ctx.messages.map((m) => contentText(m.content)).join("\n"));
@@ -756,6 +691,56 @@ test("declined compaction leaves transcript unpatched and a later retry writes o
   ]);
   await runTurn(th, plain, undefined, quote);
   assert.ok(seen.at(-1)?.includes(quote));
+});
+
+test("a summary deadline releases the task even if the provider ignores its signal", {
+  timeout: 3000,
+}, async (t) => {
+  const th = await compactionHarness(
+    [],
+    {},
+    { timeoutMs: 50, checkpoint: async () => ({ blocks: [] }) },
+  );
+  const release = Promise.withResolvers<void>();
+  t.after(async () => {
+    release.resolve();
+    await th.cleanup();
+  });
+  const conversation = await th.createConversation();
+  await runTurn(th, conversation, [fauxAssistantMessage("Turn finished. ".repeat(40))], "Work");
+  let calls = 0;
+  th.faux.setResponses([
+    async () => {
+      calls++;
+      await release.promise;
+      return fauxAssistantMessage("Too late.");
+    },
+  ]);
+  const task = await conversation.compact(undefined, BACKGROUND_CONTEXT);
+  const settled = await th.harness.waitForTask(task, BACKGROUND_CONTEXT);
+  release.resolve();
+  assert.equal(settled.state.outcome.status, "completed");
+  assert.equal(calls, 1);
+  assert.equal((await compactionEntries(conversation)).length, 0);
+});
+
+test("an exception in checkpoint preparation cannot bypass the host placement guard", async (t) => {
+  const th = await compactionHarness(
+    [],
+    {},
+    {
+      checkpoint: async () => {
+        throw new Error("checkpoint unavailable");
+      },
+    },
+  );
+  t.after(() => th.cleanup());
+  const conversation = await th.createConversation();
+  await runTurn(th, conversation, [fauxAssistantMessage("Turn finished. ".repeat(40))], "Work");
+  th.faux.setResponses([fauxAssistantMessage("Must not fall through to another summarizer.")]);
+  const task = await conversation.compact(undefined, BACKGROUND_CONTEXT);
+  await th.harness.waitForTask(task, BACKGROUND_CONTEXT);
+  assert.equal((await compactionEntries(conversation)).length, 0);
 });
 
 test("memoized summary replay does not re-call model or re-report usage after crash", async () => {
@@ -955,10 +940,9 @@ test("sequential compactions keep leading system prefix and carry only each new 
     await conversation.waitForIdle(BACKGROUND_CONTEXT);
     const compact2Call = calls.at(-1);
     assert.ok(compact2Call);
-    assert.deepEqual(
-      compact2Call.messages.slice(0, lastGenBeforeC2.messages.length),
-      lastGenBeforeC2.messages,
-    );
+    const prefix = compact2Call.messages.slice(0, -1);
+    assert.deepEqual(prefix, lastGenBeforeC2.messages.slice(0, prefix.length));
+    assert.doesNotMatch(JSON.stringify(compact2Call.messages), /Round 4/);
     assert.equal(events.length, 2);
     assert.deepEqual(events[0]?.readFiles, ["a.txt"]);
     assert.deepEqual(events[0]?.modifiedFiles, ["b.txt"]);

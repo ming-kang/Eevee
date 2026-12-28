@@ -53,8 +53,6 @@ export type EngineDefaults = {
   readonly defaultModelSlots?: ModelSlots;
   readonly maxActiveWorkers?: number;
   readonly backgroundAfterMs?: number;
-  readonly routerContextTokens?: number;
-  readonly workerContextTokens?: number;
 };
 
 export function readEngineSettings(store: EngineStore): EngineSettings {
@@ -89,10 +87,6 @@ function mergeEngineSettings(current: EngineSettings, patch: EngineSettingsPatch
   const next = { ...current };
   if (patch.maxActiveWorkers !== undefined) next.maxActiveWorkers = patch.maxActiveWorkers;
   if (patch.backgroundAfterMs !== undefined) next.backgroundAfterMs = patch.backgroundAfterMs;
-  for (const key of ["routerContextTokens", "workerContextTokens"] as const) {
-    if (patch[key] === null) delete next[key];
-    else if (patch[key] !== undefined) next[key] = patch[key];
-  }
   const models = mergeModelSlots(current.models, patch.models);
   if (models) next.models = models;
   else delete next.models;

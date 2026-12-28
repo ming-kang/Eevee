@@ -821,7 +821,7 @@ test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, Mark
   );
 });
 
-test("HTTP controls: settings patch, project merge and context settings, env validation, and diagnostics shape", async () => {
+test("HTTP controls: settings patch, project merge, env validation, and diagnostics shape", async () => {
   await withTestEngine(
     async ({ client, engine, url, dir }) => {
       const ws = join(dir, "workspace");
@@ -872,19 +872,8 @@ test("HTTP controls: settings patch, project merge and context settings, env val
       });
       assert.equal(patchedSlice.backgroundAfterMs, 5);
       assert.deepEqual(patchedSlice.models?.router, { provider: "faux", modelId: MODEL_ID });
-      const patchedContext = await client.patchSettings({
-        models: { router: null },
-        routerContextTokens: 360_000,
-        workerContextTokens: 320_000,
-      });
-      assert.equal(patchedContext.models, undefined);
-      assert.equal(patchedContext.routerContextTokens, 360_000);
-      assert.equal(patchedContext.workerContextTokens, 320_000);
-      const clearedRouter = await client.patchSettings({ routerContextTokens: null });
-      assert.equal(clearedRouter.routerContextTokens, undefined);
-      assert.equal(clearedRouter.workerContextTokens, 320_000);
-      const resetWorker = await client.patchSettings({ workerContextTokens: null });
-      assert.equal(resetWorker.workerContextTokens, undefined);
+      const clearedRouter = await client.patchSettings({ models: { router: null } });
+      assert.equal(clearedRouter.models, undefined);
       assert.equal((await client.patchSettings({ genui: false })).genui, false);
       assert.equal((await client.patchSettings({ backgroundAfterMs: 5 })).genui, false);
       assert.equal((await client.patchSettings({ genui: true })).genui, true);

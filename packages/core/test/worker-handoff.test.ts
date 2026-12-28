@@ -3,8 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { CompactionEntry } from "@earendil-works/pi-durable";
-import { estimateTokens } from "@eevee/protocol";
+import { estimateTokens, isCompactionEntry } from "@eevee/protocol";
 import {
   compactTicketWorker,
   fauxResponses,
@@ -44,7 +43,7 @@ test("successful Code Mode writes reach both the Worker report and the handoff",
     { order: "ascending" },
     50,
   );
-  const checkpoint = items.find((entry) => CompactionEntry.is(entry));
+  const checkpoint = items.find(isCompactionEntry);
   assert.match(
     checkpoint?.model?.map(messageText).join("") ?? "",
     /<modified-files>\nlayout\.md\n<\/modified-files>/,
@@ -104,7 +103,7 @@ test("Worker report keeps every real edited path independent of the bounded hand
     { order: "ascending" },
     50,
   );
-  const checkpoint = items.find((entry) => CompactionEntry.is(entry));
+  const checkpoint = items.find(isCompactionEntry);
   const handoff = checkpoint?.model?.map(messageText).join("") ?? "";
   const start = handoff.indexOf("<read-files>");
   const end = handoff.lastIndexOf("</modified-files>") + "</modified-files>".length;

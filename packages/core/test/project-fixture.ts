@@ -32,6 +32,7 @@ import {
   type WorkerId,
   type WorkerTarget,
 } from "@eevee/protocol";
+import { compactionResult } from "../src/compaction-placement.ts";
 import { AgentScheduleDoc, WorkerRunDoc } from "../src/docs.ts";
 import {
   openProject,
@@ -161,11 +162,7 @@ export async function compactTicketWorker(
   );
   assert.ok(conversation, "Worker conversation exists");
   const task = await conversation.compact(undefined, BACKGROUND_CONTEXT);
-  const {
-    state: { outcome },
-  } = await project.harness.waitForTask(task, BACKGROUND_CONTEXT);
-  if (outcome.status !== "completed") return false;
-  return outcome.result.entryId !== undefined || outcome.result.submissionId !== undefined;
+  return (await compactionResult(project.harness, conversation.id, task)).compacted;
 }
 
 export type StartedTicket = Ticket & {

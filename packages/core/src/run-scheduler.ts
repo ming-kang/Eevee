@@ -7,8 +7,9 @@ import {
   type Storage,
 } from "@earendil-works/pi-durable";
 import { WorkerId } from "@eevee/protocol";
-import { activateInput } from "./agent-input.ts";
+import { activateInput, ROUTER_MESSAGE_PREFIX } from "./agent-input.ts";
 import { scheduledAgents } from "./agent-state.ts";
+import { type CompactionPressureDeps, idleCompactionsAtLimit } from "./compaction-pressure.ts";
 import { AgentScheduleDoc } from "./docs.ts";
 import { logOperation } from "./operational-log.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
@@ -18,11 +19,15 @@ import { settleWorker } from "./worker-report.ts";
 export class RunScheduler extends DocumentPass {
   readonly #maxActiveWorkers: () => number;
   readonly #storage: Storage;
+  readonly #compaction: CompactionPressureDeps;
 
   constructor(
     harness: Harness,
     storage: Storage,
-    options: DurablePassOptions & { maxActiveWorkers?: () => number },
+    options: DurablePassOptions & {
+      maxActiveWorkers?: () => number;
+      compaction: CompactionPressureDeps;
+    },
   ) {
     super(harness, options, (change) => {
       if (change.record.kind === AgentScheduleDoc.definition.kind) return true;
@@ -36,6 +41,7 @@ export class RunScheduler extends DocumentPass {
       return !live.run || (live.run.turns === 0 && !live.generation);
     });
     this.#storage = storage;
+    this.#compaction = options.compaction;
     this.#maxActiveWorkers =
       options.maxActiveWorkers ?? (() => DEFAULT_PROJECT_LIMITS.maxActiveWorkers);
   }
@@ -56,6 +62,21 @@ export class RunScheduler extends DocumentPass {
       if (this.pass.closed) return;
       const available = active < this.#maxActiveWorkers();
       const conversation = await this.harness.conversation(id, this.context);
+      if (available && conversation && id !== ROOT_CONVERSATION_ID) {
+        const waiting = await idleCompactionsAtLimit(
+          this.harness,
+          conversation,
+          this.context,
+          this.#compaction,
+          () =>
+            schedule.items
+              .filter((item) => item.conversationId === id)
+              .map((item) =>
+                item.kind === "task" ? item.content : ROUTER_MESSAGE_PREFIX + item.content,
+              ),
+        );
+        if (waiting) continue;
+      }
       const started = await this.harness.commit(
         (tx) => activateInput(tx, id, conversation, available),
         this.context,

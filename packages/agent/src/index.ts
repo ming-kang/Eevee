@@ -6,10 +6,10 @@ export {
   resolveSkillTriggerMode,
 } from "./context/index.ts";
 export { discoverPromptTemplates, expandPromptTemplate } from "./context/prompt-templates.ts";
+export { compactionReserveTokens } from "./extensions/cached-compaction/barrier.ts";
 export {
   type CachedCompactionOptions,
   type CheckpointProvider,
-  type ContextSnapshot,
   checkpointSummary,
   computeFileLists,
   createCachedCompactionExtension,

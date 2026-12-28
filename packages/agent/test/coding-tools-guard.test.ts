@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { PASSIVE_COMPACTION_KIND } from "@eevee/protocol";
 import { createCodingToolsExtension } from "../src/extensions/coding-tools/index.ts";
 import {
   createTestHarness,
@@ -137,6 +138,38 @@ test("write still requires read and rejects edits bypassing nothing else on grep
       await th.cleanup();
     }
   });
+});
+
+test("passive compaction requires a fresh read before overwriting an existing file", async (t) => {
+  const th = await createTestHarness({ extensions: [createCodingToolsExtension()] });
+  t.after(() => th.cleanup());
+  const conversation = await th.createConversation();
+  const path = join(th.dir, "note.txt");
+  await writeFile(path, "original");
+  assert.equal((await runFileTool(th, conversation, "read", { path })).isError, false);
+  const kept = (await conversation.context(BACKGROUND_CONTEXT)).entries.at(-1);
+  assert.ok(kept);
+  await conversation.submit(
+    {
+      type: "write",
+      entry: {
+        kind: PASSIVE_COMPACTION_KIND,
+        head: kept.id,
+        model: [
+          { role: "user", content: "<summary>Read note.txt</summary>", timestamp: Date.now() },
+        ],
+      },
+    },
+    BACKGROUND_CONTEXT,
+  );
+  const overwrite = () => runFileTool(th, conversation, "write", { path, content: "updated" });
+  const stale = await overwrite();
+  assert.equal(stale.isError, true);
+  assert.match(resultText(stale), /read.*first/i);
+  assert.equal(await readFile(path, "utf8"), "original");
+  assert.equal((await runFileTool(th, conversation, "read", { path })).isError, false);
+  assert.equal((await overwrite()).isError, false);
+  assert.equal(await readFile(path, "utf8"), "updated");
 });
 
 test("reading again after reset records a version valid in the new context", async () => {

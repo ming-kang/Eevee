@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
+import {
+  fauxToolCall as call,
+  fauxProvider,
+  fauxAssistantMessage as reply,
+} from "@earendil-works/pi-ai";
 import { defineExtension, defineTask } from "@earendil-works/pi-durable";
 import { BACKGROUND_SHELL_TASK_NAME, durableTaskIdOf, getConversationTask } from "@eevee/agent";
 import { BackgroundTaskId, WorkerId } from "@eevee/protocol";
@@ -47,9 +51,13 @@ test("tool and compaction changes reach active Workers but leave finished Worker
     const before = await Promise.all(
       conversations.map((conversation) => conversation.agent(BACKGROUND_CONTEXT)),
     );
+    const updated = fauxProvider({
+      provider: fixture.faux.provider.id,
+      models: [{ id: "faux-1", contextWindow: 1_000_000 }],
+    });
+    fixture.models.setProvider(updated.provider);
     fixture.config.update((current) => ({
       ...current,
-      limits: { ...current.limits, workerContextTokens: 10_000 },
       toolPolicy: { worker: { bash: false, powershell: true, grep: true } },
     }));
     await p.configApplied();

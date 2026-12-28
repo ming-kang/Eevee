@@ -1,6 +1,5 @@
 import { contentText, type JsonObject, type NestedToolCalls } from "@earendil-works/pi-ai";
 import {
-  CompactionEntry,
   type Cursor,
   type EntryRecord,
   LiveDoc,
@@ -8,7 +7,12 @@ import {
   type Tx,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { clipText, TASK_NOTIFICATION_ENTRY_KIND, type TicketId } from "@eevee/protocol";
+import {
+  clipText,
+  isCompactionEntry,
+  TASK_NOTIFICATION_ENTRY_KIND,
+  type TicketId,
+} from "@eevee/protocol";
 import { RouterMessageEntry, type StoredWorker } from "./docs.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
@@ -210,7 +214,7 @@ function buildTurns(entries: readonly EntryRecord[]): TraceTurn[] {
   let currentTurn: TraceTurn | undefined;
 
   for (const entry of entries) {
-    if (CompactionEntry.is(entry)) continue;
+    if (isCompactionEntry(entry)) continue;
     for (const message of entry.model ?? []) {
       if (message.role === "user") {
         const source = RouterMessageEntry.is(entry)

@@ -58,7 +58,7 @@ export const API_ERROR_TEXT: Record<ApiErrorCode, LocaleKey> = {
   skill_disabled: "These skills are turned off: {skills}. Turn them on in Settings.",
   images_unsupported: "The Router model can’t read images. Remove them or choose another model.",
   idempotency_mismatch: "This message was already sent with different content. Edit it, then send.",
-  router_busy: "The Router is replying. Wait for it to finish or stop it first.",
+  router_busy: "The Router is busy. Try again when it finishes.",
   nothing_to_retry: "Only a failed reply can be retried.",
   revision_conflict: "This changed while you were looking at it. Check the latest and try again.",
   ticket_not_found: "This ticket no longer exists.",

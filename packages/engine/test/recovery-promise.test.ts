@@ -12,14 +12,15 @@ import {
   getSystemMessageText,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import {
-  CompactionEntry,
-  type ConversationId,
-  InboxDoc,
-  LiveDoc,
-} from "@earendil-works/pi-durable";
+import { type ConversationId, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { type ProjectId, type ProjectState, type TicketId, WorkerId } from "@eevee/protocol";
+import {
+  isCompactionEntry,
+  type ProjectId,
+  type ProjectState,
+  type TicketId,
+  WorkerId,
+} from "@eevee/protocol";
 import { projectPaths } from "../src/data-dir.ts";
 import { Engine } from "../src/engine.ts";
 import {
@@ -393,7 +394,7 @@ async function withCompactionBackoff(
 async function expectCompactedOnce(engine: Engine, projectId: ProjectId) {
   using lease = await engine.acquireProject(projectId);
   const { items } = await lease.handle.root.entries({ order: "ascending" }, 50, undefined, CTX);
-  const summaries = items.filter((entry) => CompactionEntry.is(entry));
+  const summaries = items.filter(isCompactionEntry);
   assert.equal(summaries.length, 1);
   assert.match(JSON.stringify(summaries[0]?.model), /Recovered handoff/);
 }

@@ -9,6 +9,12 @@ export type {
 } from "@earendil-works/pi-durable";
 export * from "./transcript-state.ts";
 
+export const PASSIVE_COMPACTION_KIND = "eevee.compaction";
+
+export function isCompactionEntry(entry: { readonly kind: string } | undefined): boolean {
+  return entry?.kind === "pi.compaction" || entry?.kind === PASSIVE_COMPACTION_KIND;
+}
+
 export type ExtractedToolCall = {
   readonly id: string;
   readonly name: string;

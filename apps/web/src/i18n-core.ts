@@ -674,7 +674,6 @@ export const zhCN = {
   "{count} tokens": "{count} token",
   "Daily usage": "每日用量",
   "{date} · {tokens} tokens · {cost}": "{date} · {tokens} token · {cost}",
-  "{role} context limit (tokens)": "{role} 上下文上限（token）",
   "Estimated cost": "预计费用",
   "By model": "按模型",
   "By role": "按角色",
@@ -854,7 +853,6 @@ export const zhCN = {
   "Description in English": "英文描述",
   "Model profile": "模型预设",
   "Remove profile": "移除预设",
-  "Enter a positive whole number of tokens.": "请输入正整数作为 token 数。",
   "Open {source}": "打开 {source}",
   "Quoted source is unavailable": "引用的来源不可用",
   "This link leads nowhere": "这个链接打不开",
@@ -1183,8 +1181,7 @@ export const zhCN = {
     "Router 使用的模型不能读取图片。请移除图片，或换一个模型。",
   "This message was already sent with different content. Edit it, then send.":
     "这条消息已用别的内容发送过。请修改后再发送。",
-  "The Router is replying. Wait for it to finish or stop it first.":
-    "Router 正在回复，请等它结束或先停止它。",
+  "The Router is busy. Try again when it finishes.": "Router 正忙，请稍后重试。",
   "Only a failed reply can be retried.": "只有失败的回复才能重试。",
   "This changed while you were looking at it. Check the latest and try again.":
     "内容刚刚有更新，请查看最新状态后重试。",

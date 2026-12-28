@@ -33,6 +33,7 @@ class LocalFeedPass extends DocumentPass {
 }
 
 const CTX = BACKGROUND_CONTEXT;
+const compaction = { models: createModels };
 
 async function openHarness(storage = new MemoryStorage()): Promise<Harness> {
   return Harness.open(storage, { models: createModels(), registry: createRegistry() }, CTX);
@@ -133,7 +134,7 @@ test("DocumentPass and RunScheduler never call Session APIs synchronously inside
   });
 
   const feed = new LocalFeedPass(harness, { context: CTX });
-  const scheduler = new RunScheduler(harness, storage, { context: CTX });
+  const scheduler = new RunScheduler(harness, storage, { context: CTX, compaction });
   t.after(async () => {
     feed.close();
     scheduler.close();
@@ -416,6 +417,7 @@ test("RunScheduler retries a transient non-storage AgentScheduleDoc failure and 
   const errors: unknown[] = [];
   const scheduler = new RunScheduler(harness, storage, {
     context: CTX,
+    compaction,
     onError: (error) => errors.push(error),
     retry: { baseDelayMs: 20, maxDelayMs: 80, maxRetries: 3 },
   });
@@ -438,6 +440,7 @@ test("RunScheduler retries a transient non-storage AgentScheduleDoc failure and 
   failTimes = 10;
   const slowScheduler = new RunScheduler(harness, storage, {
     context: CTX,
+    compaction,
     onError: () => undefined,
     retry: { baseDelayMs: 5_000, maxDelayMs: 5_000, maxRetries: 3 },
   });
@@ -470,6 +473,7 @@ test("DocumentPass and RunScheduler stop retrying immediately on real storage fa
   });
   const scheduler = new RunScheduler(harness, storage, {
     context: CTX,
+    compaction,
     onError: (error) => schedulerErrors.push(error),
     retry: { baseDelayMs: 10, maxDelayMs: 40, maxRetries: 5 },
   });
@@ -542,6 +546,7 @@ test("DocumentPass and RunScheduler stop retrying immediately on real storage fa
 
   const roScheduler = new RunScheduler(roHarness, roStorage, {
     context: withAbortSignal(controller.signal, CTX),
+    compaction,
     retry: { baseDelayMs: 10, maxDelayMs: 40, maxRetries: 5 },
   });
   t.after(async () => {

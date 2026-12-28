@@ -5,6 +5,7 @@ import {
   defineDoc,
   type EntryId,
   type EntryQuery,
+  ResetEntry,
   type ToolExecutionApi,
   type ToolRegistration,
   type Tx,
@@ -18,6 +19,7 @@ import type {
   createReadTool,
   createWriteTool,
 } from "@earendil-works/pi-durable/tools";
+import { isCompactionEntry } from "@eevee/protocol";
 
 type GuardDoc = {
   versions: Record<string, string>;
@@ -35,7 +37,6 @@ const WriteGuardDoc = defineDoc<GuardDoc>({
 });
 
 const MAX_TRACKED_PATHS = 512;
-const INVALIDATING_KINDS = new Set(["pi.compaction", "pi.reset"]);
 
 async function canonicalKey(env: ExecutionEnv, path: string, context: Context): Promise<string> {
   const resolved = await env.canonicalPath(path, context);
@@ -95,7 +96,11 @@ async function syncDocVersions(
     const query: EntryQuery = { conversationId, minEntryId: since };
     let page = await tx.scanEntries(query, 64, undefined);
     for (;;) {
-      if (page.items.some((entry) => entry.id !== since && INVALIDATING_KINDS.has(entry.kind))) {
+      if (
+        page.items.some(
+          (entry) => entry.id !== since && (isCompactionEntry(entry) || ResetEntry.is(entry)),
+        )
+      ) {
         invalidated = true;
         break;
       }

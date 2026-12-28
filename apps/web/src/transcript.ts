@@ -6,6 +6,7 @@ import {
   extractContentThinking,
   extractContentToolCalls,
   GENUI_CHECK_ENTRY_KIND,
+  isCompactionEntry,
   isFramingEntry,
   type LiveState,
   messageTotalTokens,
@@ -692,7 +693,7 @@ export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]):
   for (const entry of entries) {
     if (entry.kind === REPLY_RECOVERY_ENTRY_KIND) continue;
     const notice = entry.kind === "eevee.notice" || entry.kind === TASK_NOTIFICATION_ENTRY_KIND;
-    const compaction = entry.kind === "pi.compaction";
+    const compaction = isCompactionEntry(entry);
     const list = entry.model?.length ? entry.model : [{ role: "" }];
     for (let index = 0; index < list.length; index++) {
       const message = list[index];

@@ -4,6 +4,7 @@ import {
   type Harness,
   type TaskId,
 } from "@earendil-works/pi-durable";
+import { isLocalOverflow } from "./request-window.ts";
 
 export function logOperation(
   event: string,
@@ -30,13 +31,14 @@ export function observeProjectOperations(harness: Harness) {
       for (const change of changes) {
         if (change.type === "entry") {
           const { conversationId, byTaskId, model } = change.value;
-          if (
-            model?.some((message) => message.role === "assistant" && message.stopReason === "error")
-          ) {
+          const failure = model?.find(
+            (message) => message.role === "assistant" && message.stopReason === "error",
+          );
+          if (failure?.role === "assistant") {
             logOperation("llm.error", {
               conversationId,
               ...(byTaskId === undefined ? {} : { taskId: byTaskId }),
-              reason: "provider_response",
+              reason: isLocalOverflow(failure) ? "context_window" : "provider_response",
             });
           }
         } else if (change.type === "task") {

@@ -1,5 +1,19 @@
-import type { RunFailureSummary } from "@eevee/protocol";
+import {
+  type LiveState,
+  partialTextOf,
+  partialThinkingOf,
+  partialToolCallsOf,
+  type RunFailureSummary,
+} from "@eevee/protocol";
 import type { LocaleKey, Translate } from "./i18n-core.ts";
+
+export function livePhaseLabel(live?: LiveState): LocaleKey {
+  if (live?.compactions?.some((task) => task.blocking)) return "Compacting";
+  if (live?.tools?.some((tool) => tool.status !== "done") || partialToolCallsOf(live).length)
+    return "Running tools";
+  if (partialTextOf(live)) return "Generating";
+  return partialThinkingOf(live) ? "Thinking…" : "Waiting for model";
+}
 
 export function formatRunError(detail: string) {
   const raw = detail.trim();

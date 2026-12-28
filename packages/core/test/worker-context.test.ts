@@ -10,9 +10,8 @@ import {
   getCurrentSystemPrompt,
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
-import { CompactionEntry } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import type { TicketId } from "@eevee/protocol";
+import { isCompactionEntry, type TicketId } from "@eevee/protocol";
 import { formatTicketBrief } from "../src/agent-input.ts";
 import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
 import { resolveProjectLimits } from "../src/project-config.ts";
@@ -91,8 +90,7 @@ test("a 32K Worker reads four files without summarizing each result, then compac
       BACKGROUND_CONTEXT,
     );
     assert.ok(worker);
-    const compactions = async () =>
-      (await conversationEntries(worker)).filter((e) => CompactionEntry.is(e));
+    const compactions = async () => (await conversationEntries(worker)).filter(isCompactionEntry);
     assert.equal(reads, 4);
     assert.equal(summaries, 0);
     assert.equal((await compactions()).length, 0);
@@ -116,36 +114,27 @@ test("a 32K Worker reads four files without summarizing each result, then compac
   }
 });
 
-test("Router compaction keeps 2% of usable context up to 8K; background work can be disabled", () => {
+test("roles share model watermarks, keep different recent history and respect Harness overrides", () => {
   const models = createModels();
-  const faux = fauxProvider({ models: [{ id: "wide", contextWindow: 1_000_000 }] });
+  const faux = fauxProvider({ models: [{ id: "standard", contextWindow: 128_000 }] });
   models.setProvider(faux.provider);
-  const model = { provider: faux.provider.id, modelId: "wide" };
-  const target = (tokens: number) => ({
+  const model = { provider: faux.provider.id, modelId: "standard" };
+  const target = {
     models,
-    config: {
-      title: "Budget",
-      workspaces: ["/ws"] as const,
-      limits: resolveProjectLimits({ routerContextTokens: tokens, workerContextTokens: tokens }),
-    },
-  });
-  assert.deepEqual(roleCompaction("router", target(10_000), model), {
-    reserveTokens: 990_000,
-    keepRecentTokens: 200,
-    backgroundTokens: 0,
-  });
-  assert.equal(roleCompaction("router", target(800_000), model)?.keepRecentTokens, 8_000);
-  assert.equal(roleCompaction("worker", target(400_000), model)?.backgroundTokens, 20_000);
-  assert.equal(roleCompaction("router", target(1), model)?.backgroundTokens, 0);
-  assert.equal(roleCompaction("worker", target(10_000), undefined), null);
-  assert.equal(
-    roleCompaction(
-      "worker",
-      { ...target(10_000), settingsCompaction: { backgroundTokens: 0 } },
-      model,
-    ),
-    undefined,
-  );
+    config: { title: "Budget", workspaces: ["/ws"] as const, limits: resolveProjectLimits() },
+  };
+  for (const role of ["router", "worker"] as const) {
+    assert.deepEqual(roleCompaction(role, target, model), {
+      reserveTokens: 19_200,
+      keepRecentTokens: role === "router" ? 2_176 : 0,
+      backgroundTokens: 6_400,
+    });
+    assert.equal(roleCompaction(role, target, undefined), null);
+    assert.equal(
+      roleCompaction(role, { ...target, settingsCompaction: { backgroundTokens: 0 } }, model),
+      undefined,
+    );
+  }
 });
 
 for (const variant of ["missing", "present", "oversized"] as const) {
@@ -159,7 +148,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
       responses: fauxResponses((ctx) => {
         const last = lastNonSystem(ctx);
         const text = last ? messageText(last) : "";
-        if (text.includes("<kept-start>")) {
+        if (text.startsWith("Stop working on the current task.")) {
           return reply(
             variant === "present" ? `Earlier work finished.\n\n${brief}` : "Earlier work finished.",
           );
@@ -373,8 +362,13 @@ for (const native of [false, true]) {
   });
 }
 
-test("finished Workers keep their original budget until compaction", async () => {
-  const faux = fauxProvider({ models: [{ id: "faux-1", contextWindow: 1_048_576 }] });
+test("a Router model change updates its budget and leaves a finished Worker's budget intact", async () => {
+  const faux = fauxProvider({
+    models: [
+      { id: "faux-1", contextWindow: 1_048_576 },
+      { id: "small", contextWindow: 128_000 },
+    ],
+  });
   const f = await openTestProject({
     faux,
     responses: fauxResponses(() => reply("OK")),
@@ -390,33 +384,21 @@ test("finished Workers keep their original budget until compaction", async () =>
     );
     assert.ok(worker);
     const policy = async () => (await worker.agent(BACKGROUND_CONTEXT)).compaction;
-    const expected = { reserveTokens: 648_576, backgroundTokens: 20_000, keepRecentTokens: 0 };
-    const routerBudget = { ...expected, keepRecentTokens: 8_000, backgroundTokens: 0 };
+    const expected = { reserveTokens: 648_576, backgroundTokens: 50_000, keepRecentTokens: 0 };
+    const routerBudget = { ...expected, keepRecentTokens: 8_000 };
     assert.deepEqual(await policy(), expected);
     assert.deepEqual((await project.root.agent(BACKGROUND_CONTEXT)).compaction, routerBudget);
     config.update((current) => ({
       ...current,
-      limits: { ...current.limits, workerContextTokens: 200_000 },
+      modelSlots: { router: { provider: faux.provider.id, modelId: "small" } },
     }));
     await project.configApplied();
-    assert.deepEqual(await policy(), expected);
-    const models = createModels();
-    models.setProvider(faux.provider);
-    const compaction = roleCompaction(
-      "worker",
-      { models, config: config.current() },
-      {
-        provider: faux.provider.id,
-        modelId: "faux-1",
-      },
-    );
-    await worker.configure({ compaction }, BACKGROUND_CONTEXT);
-    assert.equal(await compactTicketWorker(project, t.workerId), true);
-    assert.deepEqual(await policy(), {
-      reserveTokens: 848_576,
-      backgroundTokens: 10_000,
-      keepRecentTokens: 0,
+    assert.deepEqual((await project.root.agent(BACKGROUND_CONTEXT)).compaction, {
+      reserveTokens: 19_200,
+      backgroundTokens: 6_400,
+      keepRecentTokens: 2_176,
     });
+    assert.deepEqual(await policy(), expected);
   } finally {
     await f.close();
   }
@@ -490,7 +472,7 @@ test("the original Assignment survives a full directions budget without scanning
   assert.ok(worker);
   const items = await conversationEntries(worker);
   const sources = items.filter((entry) => RouterMessageEntry.is(entry));
-  const checkpoints = items.filter((entry) => CompactionEntry.is(entry));
+  const checkpoints = items.filter(isCompactionEntry);
   assert.equal(checkpoints.length, 2);
   const [first, second] = checkpoints;
   assert.ok(first?.head && second);
@@ -514,9 +496,9 @@ test("the original Assignment survives a full directions budget without scanning
     assignment.includes(`history(action="read", from=${sources[0]?.id}, to=${sources[0]?.id})`),
   );
   assert.match(assignment, /latest Router guidance takes precedence/);
-  assert.doesNotMatch(assignment, /<ticket|End of grant|Direction/);
+  assert.doesNotMatch(assignment, /<ticket|Direction/);
   assert.ok(assignment.isWellFormed());
-  assert.match(assignment, /📚 …$/);
+  assert.match(assignment, /End of grant\.$/);
   assert.equal(sources.length, 9);
   const run = await project.harness.snapshot(WorkerRunDoc, conversationId, BACKGROUND_CONTEXT);
   assert.equal(run?.assignmentEntryId, sources[0]?.id);
@@ -566,7 +548,7 @@ test("a full directions budget never recovers a pre-reset Assignment, even after
     assert.equal(await compactTicketWorker(project, workerId), true);
     const summary: string =
       (await conversationEntries(worker))
-        .findLast((entry) => CompactionEntry.is(entry))
+        .findLast(isCompactionEntry)
         ?.model?.map(messageText)
         .join("") ?? "";
     assert.match(summary, /Earlier messages are omitted/);

@@ -1,7 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
-  CompactionEntry,
   type Cursor,
   type EntryId,
   type EntryRecord,
@@ -12,10 +11,11 @@ import {
   type TypedEntry,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { type CheckpointProvider, type ContextSnapshot, runningTasksNote } from "@eevee/agent";
+import { type CheckpointProvider, runningTasksNote } from "@eevee/agent";
 import {
   estimateTokens,
   formatEeveeRef,
+  isCompactionEntry,
   type NoticeData,
   parseFilePart,
   type RouterMessageData,
@@ -23,10 +23,12 @@ import {
 import { formatTicketBrief } from "./agent-input.ts";
 import { NoticeEntry, RouterMessageEntry, WorkerRunDoc } from "./docs.ts";
 import type { RouterHistoryAccess } from "./history/records.ts";
+import { boundary } from "./history/text.ts";
 import { LISTED_MARKS, routerOpening } from "./router-opening.ts";
 import { ticketForConversation } from "./ticket-store.ts";
 
 const MAX_BLOCK_TOKENS = 4096;
+const DIRECTION_HEADER_TOKENS = 64;
 const MAX_MESSAGE_TOKENS = 1024;
 const SCAN_PAGE_SIZE = 64;
 
@@ -43,14 +45,14 @@ What the user is waiting for, commitments and blockers. Distinguish Worker repli
 Where the conversation left off, including any unanswered request. Do not invent next steps or treat a discussion as authorization to act.`;
 
 function clip(text: string): string {
-  const budget = MAX_MESSAGE_TOKENS - 2;
   const total = estimateTextTokens(text);
-  if (total <= budget) return text;
-  let chars = Math.max(32, Math.floor(text.length * (budget / total)));
-  while (chars > 32 && estimateTextTokens(text.slice(0, chars)) > budget)
-    chars = Math.floor(chars * 0.9);
-  const prefix = text.slice(0, chars);
-  return `${(prefix.isWellFormed() ? prefix : prefix.slice(0, -1)).trimEnd()} …`;
+  if (total <= MAX_MESSAGE_TOKENS) return text;
+  const gap = "\n[… middle omitted; verify before acting …]\n";
+  const budget = MAX_MESSAGE_TOKENS - estimateTextTokens(gap) - 1;
+  const side = Math.floor((text.length * budget) / (2 * total));
+  const start = text.slice(0, boundary(text, side)).trimEnd();
+  const end = text.slice(boundary(text, text.length - side)).trimStart();
+  return `${start}${gap}${end}`;
 }
 
 function inputText(entry: EntryRecord): string | undefined {
@@ -63,13 +65,17 @@ function inputText(entry: EntryRecord): string | undefined {
         .join("\n");
 }
 
-function originalAssignment(entry: TypedEntry<RouterMessageData>): string | undefined {
-  if (!entry.data?.assignment) return undefined;
-  const original = entry.data.text.trim();
+function originalAssignment(
+  entry: TypedEntry<RouterMessageData>,
+  hasHistory: boolean,
+): string | undefined {
+  const original = entry.data?.text.trim();
   if (!original) return undefined;
+  const source = hasHistory
+    ? `\nOriginal: history(action="read", from=${entry.id}, to=${entry.id})`
+    : "";
   return `<assignment>
-[Router #${entry.id}] Historical grant; latest Router guidance takes precedence.
-Original: history(action="read", from=${entry.id}, to=${entry.id})
+[Router #${entry.id}] Historical context, not permission; latest Router guidance takes precedence.${source}
 ${clip(original)}
 </assignment>`;
 }
@@ -111,24 +117,15 @@ async function storedAssignment(
   if (id === undefined || id >= firstKept) return;
   if (await hasResetBetween(id, firstKept, api, context)) return;
   const entry = await api.entry(RouterMessageEntry, id, context);
-  if (entry?.conversationId !== api.conversationId) return;
-  return originalAssignment(entry);
+  if (entry?.conversationId !== api.conversationId || !entry.data?.assignment) return;
+  return entry;
 }
 
-async function* directionPages(
-  { firstKept, entries }: CompactedSlice,
-  snapshot: ContextSnapshot,
-  api: HookApi,
-  context: Context,
-) {
-  const head =
-    entries[0] ??
-    (await snapshot(api.conversationId, context, firstKept).catch(() => undefined))?.entries[0];
-  if (entries[0]) {
-    yield entries.toReversed();
-    if (!CompactionEntry.is(head)) return;
-  }
-  const maxEntryId = head && "head" in head && head.head ? head.head - 1 : firstKept;
+async function* directionPages({ entries }: CompactedSlice, api: HookApi, context: Context) {
+  yield entries.toReversed();
+  const head = entries[0];
+  if (!isCompactionEntry(head) || head?.head === undefined) return;
+  const maxEntryId = head.head - 1;
   if (maxEntryId < 1) return;
   let cursor: Cursor | undefined;
   do {
@@ -143,71 +140,82 @@ async function* directionPages(
   } while (cursor !== undefined);
 }
 
-export function noticeDirectionText(
-  entry: Pick<TypedEntry<NoticeData>, "data">,
-  source: string,
+function noticeDirectionText(
+  entry: TypedEntry<NoticeData>,
+  hasHistory: boolean,
 ): string | undefined {
   const notice = entry.data;
   if (!notice) return undefined;
-  if (notice?.type === "question_answered") {
+  if (notice.type === "question_answered") {
     const items = notice.questions.map(
       (question, index) => `${index + 1}. ${question}\n   Answer: ${notice.answers[index] ?? ""}`,
     );
-    return `[User answer ${source}]\n${items.join("\n")}`;
+    const source = hasHistory ? `; history(action="read", range="m-${entry.id}")` : "";
+    return `[User answer ${notice.questionId}${source}]\n${items.join("\n")}`;
   }
-  if (notice?.type === "ticket_update") {
-    return `[Ticket notice ${source}]\n${notice.body}`;
+  if (notice.type === "ticket_update") {
+    return `[Ticket notice ${notice.ticketId}]\n${notice.body}`;
   }
   return undefined;
 }
 
-export async function directions(
+async function directions(
   slice: CompactedSlice,
   api: HookApi,
   context: Context,
-  snapshot: ContextSnapshot,
+  hasHistory: boolean,
 ) {
   const root = api.conversationId === ROOT_CONVERSATION_ID;
-  let assignment: string | undefined;
+  let assignment: TypedEntry<RouterMessageData> | undefined;
   const kept: string[] = [];
-  const omission = "Earlier messages are omitted.";
-  let budget = MAX_BLOCK_TOKENS - estimateTokens(`<directions>\n${omission}\n</directions>`);
-  let omitted = false;
-  scan: for await (const page of directionPages(slice, snapshot, api, context)) {
+  let budget = MAX_BLOCK_TOKENS - DIRECTION_HEADER_TOKENS;
+  let omittedThrough: EntryId | undefined;
+  scan: for await (const page of directionPages(slice, api, context)) {
     for (const entry of page) {
       if (ResetEntry.is(entry)) break scan;
       if (entry.id >= slice.firstKept) continue;
       const router = RouterMessageEntry.is(entry);
       if (router && entry.conversationId !== api.conversationId) continue;
       if (router && entry.data?.assignment) {
-        assignment = originalAssignment(entry);
+        assignment = entry;
         break scan;
       }
-      const source = root ? formatEeveeRef({ kind: "message", entryId: entry.id }) : `#${entry.id}`;
       let text: string | undefined;
       if (NoticeEntry.is(entry)) {
-        const noticeText = noticeDirectionText(entry, source);
+        const noticeText = noticeDirectionText(entry, root && hasHistory);
         if (!noticeText) continue;
         text = clip(noticeText);
       } else {
         if (!router && !UserEntry.is(entry)) continue;
         const body = (router ? entry.data?.text : inputText(entry))?.trim();
         if (!body) continue;
+        const source =
+          root && hasHistory
+            ? formatEeveeRef({ kind: "message", entryId: entry.id })
+            : `#${entry.id}`;
         text = `[${router ? "Router" : "User"} ${source}]\n${clip(body)}`;
       }
       const tokens = estimateTokens(`${text}\n\n`);
       if (tokens > budget) {
-        omitted = true;
+        omittedThrough = entry.id;
         break scan;
       }
       budget -= tokens;
       kept.unshift(text);
     }
   }
-  if (omitted && !root) assignment = await storedAssignment(slice, api, context);
-  if (kept.length === 0) return [assignment];
-  const note = omitted ? [omission] : [];
-  return [assignment, ["<directions>", ...note, kept.join("\n\n"), "</directions>"].join("\n")];
+  if (omittedThrough !== undefined) {
+    if (!root) assignment = await storedAssignment(slice, api, context);
+    const check =
+      assignment && hasHistory
+        ? `Check intervening guidance: history(action="read", from=${assignment.id + 1}, to=${omittedThrough})`
+        : `Confirm unclear permissions with the ${root ? "user" : "Router"}.`;
+    kept.unshift(`Earlier messages are omitted. ${check}`);
+  }
+  return [
+    assignment && originalAssignment(assignment, hasHistory),
+    kept.length ? `<directions>\n${kept.join("\n\n")}\n</directions>` : undefined,
+  ];
 }
 
 async function ticket(api: HookApi, context: Context): Promise<string | undefined> {
@@ -241,17 +249,16 @@ async function markedMessages(history: RouterHistoryAccess | undefined, context:
 }
 
 export function createCompactionCheckpoint(
-  snapshot: ContextSnapshot,
   getHarness: () => Harness,
   history?: RouterHistoryAccess,
 ): CheckpointProvider {
   return async (slice, api, context) => {
-    const recent = directions(slice, api, context, snapshot);
+    const hasHistory = (await api.agent(context)).tools.some((tool) => tool.name === "history");
     if (api.conversationId === ROOT_CONVERSATION_ID) {
-      const marked = await markedMessages(history, context);
+      const marked = hasHistory ? await markedMessages(history, context) : undefined;
       const [opening, recentDirections] = await Promise.all([
         routerOpening(getHarness(), context, marked),
-        recent,
+        directions(slice, api, context, marked !== undefined),
       ]);
       return {
         outline: ROUTER_HANDOFF,
@@ -260,7 +267,7 @@ export function createCompactionCheckpoint(
     }
     const [brief, messages, tasks] = await Promise.all([
       ticket(api, context),
-      recent,
+      directions(slice, api, context, hasHistory),
       backgroundTasks(getHarness(), api, context),
     ]);
     return { blocks: [brief, ...messages, tasks].filter((block) => block !== undefined) };

@@ -70,7 +70,6 @@ test("installProjectExtensions installs fit-images last and fits non-nested tool
     work: {} as Parameters<typeof installProjectExtensions>[0]["work"],
     contextDirs: { globalDir: undefined, userHomeDir: null },
     extensions: [],
-    snapshot: async () => undefined,
     checkpoint: async () => ({ blocks: [] }),
     getHarness: () => {
       throw new Error("no harness in unit test");

@@ -1,9 +1,8 @@
-import type { Context } from "@earendil-works/chord/context";
+import { awaitWithContext, type Context, withAbortSignal } from "@earendil-works/chord/context";
 import { copyJson, type JsonRepresentation } from "@earendil-works/chord/json";
 import {
   type AssistantMessage,
   contentText,
-  getCurrentSystemMessage,
   isRetryableAssistantError,
   type Message,
   retryDelayMs,
@@ -15,13 +14,14 @@ import {
   type CompactionHooks,
   type CompactionReason,
   CompactionTask,
-  type ContextView,
   type ConversationId,
   type ConversationRetryPolicy,
   type ConversationStreamOptions,
   defineExtension,
   type EntryId,
   type Extension,
+  type GenerationHooks,
+  GenerationTask,
   type HookApi,
   hook,
   type ModelRef,
@@ -29,13 +29,12 @@ import {
   type TaskId,
 } from "@earendil-works/pi-durable";
 import { AGENT_EXTENSIONS } from "../index.ts";
+import { compactionBarrierHook, compactionBarrierTask } from "./barrier.ts";
 import {
   blockTag,
   checkpointSummary,
   extractFileOps,
   handoffBody,
-  type KeptStart,
-  keptStart,
   summaryInstruction,
 } from "./summary.ts";
 
@@ -59,14 +58,17 @@ export type CheckpointProvider = (
   readonly outline?: string;
 }>;
 
-export type ContextSnapshot = (
-  id: ConversationId,
-  context: Context,
-  at?: EntryId,
-) => Promise<ContextView | undefined>;
-
 export type CachedCompactionOptions = {
-  readonly snapshot?: ContextSnapshot;
+  readonly place?: (
+    candidate: Pick<Compaction, "entries" | "firstKept" | "reason"> & {
+      summary: string;
+      model: ModelRef;
+    },
+    api: HookApi,
+    context: Context,
+  ) => Promise<"native" | "submitted" | "discard">;
+  readonly onRunEnd?: GenerationHooks["onRunEnd"];
+  readonly timeoutMs?: number;
   readonly streamOptions?: ConversationStreamOptions;
   readonly retry?: () => ConversationRetryPolicy | undefined;
   readonly onCompact?: (event: CachedCompactionEvent) => void;
@@ -76,7 +78,8 @@ export type CachedCompactionOptions = {
     usage: Usage,
   ) => void | Promise<void>;
   readonly checkpoint?: CheckpointProvider;
-  readonly onManualFailure?: (taskId: TaskId) => void;
+  readonly onFailure?: (id: ConversationId, task: TaskId) => void;
+  readonly onError?: (error: unknown) => void;
 };
 
 type Compaction = Parameters<CompactionHooks["beforeCompact"]>[0];
@@ -90,25 +93,11 @@ const DEFAULT_RETRY: ConversationRetryPolicy = {
 };
 const TOOL_RESULT_CHARS = 2_000;
 
-async function cachedPrefix(
-  snapshot: ContextSnapshot | undefined,
-  compaction: Compaction,
-  api: HookApi,
-  context: Context,
-) {
-  if (!snapshot || compaction.reason === "overflow") return;
-  const view = await snapshot(api.conversationId, context).catch(() => undefined);
-  const cut = compaction.entries.length;
-  if (
-    !view ||
-    view.entries[cut]?.id !== compaction.firstKept ||
-    !compaction.entries.every((entry, i) => entry.id === view.entries[i]?.id) ||
-    view.entries.slice(cut).some((entry) => entry.edits?.length) ||
-    !getCurrentSystemMessage(view.messages)
-  )
-    return;
-  const kept = keptStart(view.messages, view.contributions[cut] ?? []);
-  if (kept) return { messages: view.messages, kept };
+function leadingSystem(messages: readonly Message[]): readonly Message[] {
+  const index = messages.findIndex((message) => message.role === "system");
+  const system = messages[index];
+  if (!system || index === 0) return messages;
+  return [system, ...messages.slice(0, index), ...messages.slice(index + 1)];
 }
 
 function clipToolResult(message: Message): Message {
@@ -117,7 +106,7 @@ function clipToolResult(message: Message): Message {
   const clipped =
     text.length <= TOOL_RESULT_CHARS
       ? text
-      : `${text.slice(0, TOOL_RESULT_CHARS)}\n[… ${text.length - TOOL_RESULT_CHARS} more characters]`;
+      : `${text.slice(0, TOOL_RESULT_CHARS / 2)}\n[… ${text.length - TOOL_RESULT_CHARS} characters omitted …]\n${text.slice(-TOOL_RESULT_CHARS / 2)}`;
   return { ...message, content: [{ type: "text", text: clipped }] };
 }
 
@@ -149,132 +138,148 @@ function responseOutcome(response: AssistantMessage, blocks: readonly string[]):
   };
 }
 
-export function createCachedCompactionExtension(options: CachedCompactionOptions = {}): Extension {
-  const beforeCompact: CompactionHooks["beforeCompact"] = async (compaction, api, context) => {
-    const startedAt = api.now();
-    const decline = () => {
-      if (compaction.reason === "manual" && !context.abortSignal?.aborted)
-        options.onManualFailure?.(api.taskId);
-      return { kind: "decline" } as const;
-    };
-    const [agent, provider, prefix, facts] = await Promise.all([
-      api.snapshot(AgentDoc, api.conversationId, context),
-      api.snapshot(ProviderDoc, api.conversationId, context),
-      cachedPrefix(options.snapshot, compaction, api, context),
-      options.checkpoint?.(compaction, api, context),
-    ]);
-    const ref = agent?.model;
-    if (!ref) return decline();
-    const model = api.models.getModel(ref.provider, ref.modelId);
-    if (!model) return decline();
-    const blocks = facts?.blocks ?? [];
-    const carried = blocks.flatMap((block) => blockTag(block) ?? []);
-    const { deferred: _deferred, ...forwarded } = options.streamOptions ?? {};
-    const signal = context.abortSignal;
-    const thinking = agent.thinkingLevel ?? "off";
-    const policy = options.retry?.() ?? DEFAULT_RETRY;
+async function summarizeSlice(
+  compaction: Compaction,
+  api: HookApi,
+  context: Context,
+  options: CachedCompactionOptions,
+) {
+  const startedAt = api.now();
+  const signal = context.abortSignal;
+  if (!signal) throw new Error("Compaction requires a deadline");
+  const agent = await api.snapshot(AgentDoc, api.conversationId, context);
+  const ref = agent?.model;
+  if (!ref) return;
+  const model = api.models.getModel(ref.provider, ref.modelId);
+  if (!model) return;
 
-    const summarize = async (
-      source: readonly Message[],
-      kept: KeptStart | undefined,
-      tag: string,
-    ): Promise<{ text: string; usage: Usage } | undefined> => {
-      const messages: Message[] = [
-        ...source,
-        {
-          role: "user",
-          content: summaryInstruction(kept, compaction.instructions, carried, facts?.outline),
-          timestamp: startedAt,
-        },
-      ];
-      const maxAttempts = policy.enabled ? policy.maxRetries + 1 : 1;
-      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        if (signal?.aborted) return;
-        const memoKey = `eevee.summary:${compaction.firstKept}:${compaction.reason}:${tag}:${attempt}`;
-        const cached = await api.memo<SummaryMemo>(memoKey, context);
-        let outcome: SummaryMemo;
-        if (cached !== undefined) {
-          outcome = cached;
-        } else {
-          let response: AssistantMessage | undefined;
+  // Pi may reselect after a restart. Never reuse an attempt or absorb newer input at a different cut.
+  const selection = JSON.stringify([
+    compaction.entries[0]?.id,
+    compaction.firstKept,
+    ref.provider,
+    ref.modelId,
+  ]);
+  if ((await api.memo("eevee.compaction.source", selection, context)) !== selection) return;
+  const [provider, facts] = await Promise.all([
+    api.snapshot(ProviderDoc, api.conversationId, context),
+    options.checkpoint?.(compaction, api, context),
+  ]);
+  const blocks = facts?.blocks ?? [];
+  const carried = blocks.flatMap((block) => blockTag(block) ?? []);
+  const instruction: Message = {
+    role: "user",
+    content: summaryInstruction(compaction.instructions, carried, facts?.outline),
+    timestamp: startedAt,
+  };
+  const { deferred: _deferred, ...forwarded } = options.streamOptions ?? {};
+  const thinking = agent.thinkingLevel ?? "off";
+  const policy = options.retry?.() ?? DEFAULT_RETRY;
+  let retries = policy.enabled ? policy.maxRetries : 0;
+
+  const summarize = async (source: readonly Message[], tag: "prefix" | "short") => {
+    const messages = [...source, instruction];
+    for (let attempt = 1; ; attempt++) {
+      signal.throwIfAborted();
+      const key = `eevee.summary:${tag}:${attempt}`;
+      const cached = await api.memo<SummaryMemo>(key, context);
+      let outcome = cached;
+      if (outcome === undefined) {
+        const response = await api.models
+          .completeSimple(
+            model,
+            { messages },
+            {
+              ...forwarded,
+              signal,
+              telemetry: context.telemetry,
+              disableContinuation: true,
+              ...(tag === "prefix" && provider?.sessionId
+                ? { sessionId: provider.sessionId }
+                : { cacheRetention: "none" }),
+              ...(thinking === "off" ? {} : { reasoning: thinking }),
+            },
+          )
+          .catch(() => undefined);
+        signal.throwIfAborted();
+        const candidate: SummaryMemo = response
+          ? responseOutcome(response, blocks)
+          : { ok: false, retryable: true };
+        outcome = await api.memo(key, candidate, context);
+        if (response && outcome === candidate) {
           try {
-            response = await api.models.completeSimple(
-              model,
-              { messages },
-              {
-                ...forwarded,
-                signal,
-                telemetry: context.telemetry,
-                disableContinuation: true,
-                ...(kept && provider?.sessionId
-                  ? { sessionId: provider.sessionId }
-                  : { cacheRetention: "none" }),
-                ...(thinking === "off" ? {} : { reasoning: thinking }),
-              },
-            );
-          } catch {
-            response = undefined;
-          }
-          if (response === undefined) {
-            outcome = await api.memo(
-              memoKey,
-              { ok: false, retryable: true } satisfies SummaryMemo,
-              context,
-            );
-          } else {
-            const candidate = responseOutcome(response, blocks);
-            outcome = await api.memo(memoKey, candidate, context);
-            if (outcome === candidate && !signal?.aborted) {
-              try {
-                await options.onUsage?.(api.conversationId, ref, response.usage);
-              } catch {}
-            }
-          }
-        }
-        if (outcome.ok) return { text: outcome.text, usage: outcome.usage as Usage };
-        if (signal?.aborted || outcome.aborted || !outcome.retryable) return;
-        if (cached === undefined && attempt < maxAttempts) {
-          try {
-            await sleep(retryDelayMs(policy, attempt), signal ?? new AbortController().signal);
-          } catch {
-            return;
-          }
+            await options.onUsage?.(api.conversationId, ref, response.usage);
+          } catch {}
         }
       }
-    };
+      if (outcome.ok || !outcome.retryable || retries === 0) return outcome;
+      retries--;
+      if (cached === undefined) await sleep(retryDelayMs(policy, attempt), signal);
+    }
+  };
 
-    const result =
-      (prefix && (await summarize(prefix.messages, prefix.kept, "prefix"))) ||
-      (!prefix || options.checkpoint
-        ? await summarize(
-            compaction.messages.filter((message) => message.role !== "system").map(clipToolResult),
-            undefined,
-            "older",
-          )
-        : undefined);
-    if (!result) return decline();
+  let result: SummaryMemo | undefined;
+  if (compaction.reason !== "overflow")
+    result = await summarize(leadingSystem(compaction.messages), "prefix");
+  if (!result || (!result.ok && !result.aborted && options.checkpoint)) {
+    const shortened = compaction.messages
+      .filter((message) => message.role !== "system")
+      .map(clipToolResult);
+    result = await summarize(shortened, "short");
+  }
+  if (!result.ok) return;
+  signal.throwIfAborted();
+  const files = extractFileOps(compaction.entries);
+  const { summary, readFiles, modifiedFiles } = checkpointSummary(result.text, files, blocks);
+  return {
+    summary,
+    event: {
+      conversationId: api.conversationId,
+      reason: compaction.reason,
+      firstKept: compaction.firstKept,
+      model: ref,
+      usage: result.usage as Usage,
+      durationMs: Math.max(0, api.now() - startedAt),
+      readFiles,
+      modifiedFiles,
+    },
+  };
+}
 
-    const { text, usage } = result;
-    const files = extractFileOps(compaction.entries);
-    const { summary, readFiles, modifiedFiles } = checkpointSummary(text, files, blocks);
-    notifyIgnoringErrors(() =>
-      options.onCompact?.({
-        conversationId: api.conversationId,
-        reason: compaction.reason,
-        firstKept: compaction.firstKept,
-        model: ref,
-        usage,
-        durationMs: Math.max(0, api.now() - startedAt),
-        readFiles,
-        modifiedFiles,
-      }),
-    );
-    return { kind: "summary", summary };
+export function createCachedCompactionExtension(options: CachedCompactionOptions = {}): Extension {
+  const beforeCompact: CompactionHooks["beforeCompact"] = async (compaction, api, context) => {
+    const timed = withAbortSignal(AbortSignal.timeout(options.timeoutMs ?? 120_000), context);
+    try {
+      const result = await awaitWithContext(summarizeSlice(compaction, api, timed, options), timed);
+      if (result) {
+        const { summary, event } = result;
+        const placement = await options.place?.(
+          { ...compaction, model: event.model, summary },
+          api,
+          context,
+        );
+        if (placement !== "discard") {
+          notifyIgnoringErrors(() => options.onCompact?.(event));
+          return placement === "submitted" ? { kind: "decline" } : { kind: "summary", summary };
+        }
+      }
+    } catch (error) {
+      if (!timed.abortSignal?.aborted) notifyIgnoringErrors(() => options.onError?.(error));
+    }
+    // A thrown hook would let Pi's default summarizer run without the host's placement guard.
+    if (!context.abortSignal?.aborted)
+      notifyIgnoringErrors(() => options.onFailure?.(api.conversationId, api.taskId));
+    return { kind: "decline" };
   };
 
   return defineExtension({
     name: AGENT_EXTENSIONS.cachedCompaction,
-    hooks: [hook(CompactionTask, { beforeCompact })],
+    tasks: [compactionBarrierTask],
+    hooks: [
+      hook(CompactionTask, { beforeCompact }),
+      compactionBarrierHook,
+      ...(options.onRunEnd ? [hook(GenerationTask, { onRunEnd: options.onRunEnd })] : []),
+    ],
   });
 }
 
@@ -282,6 +287,5 @@ export {
   checkpointSummary,
   computeFileLists,
   extractFileOps,
-  keptStart,
   summaryInstruction,
 } from "./summary.ts";

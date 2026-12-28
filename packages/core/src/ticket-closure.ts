@@ -31,7 +31,7 @@ export async function closeTicketInTx(tx: Tx, ticket: StoredTicket, at: number):
       if (schedule.items.some((item) => item.conversationId === conversationId))
         reasons.push("queued work");
       if (schedule.deliveryFrom[conversationId] !== undefined) reasons.push("undelivered result");
-      if ((await tx.doc(InboxDoc, conversationId)).items.length > 0)
+      if ((await tx.doc(InboxDoc, conversationId)).items.some((item) => item.mode !== "write"))
         reasons.push(
           "unread guidance: resuming the Worker delivers it; closing the Worker discards it",
         );

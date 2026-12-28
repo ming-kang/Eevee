@@ -557,7 +557,6 @@ test("config export omits auth.json secrets and round-trips into a fresh home", 
       async ({ client }) => {
         await client.putSettings({
           backgroundAfterMs: 12_000,
-          routerContextTokens: 90_000,
           models: { router: { provider: "custom", modelId: "custom-1" } },
           tools: {
             router: { ls: false, grep: true },

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
+import { isCompactionEntry } from "@eevee/protocol";
 import {
   conversationEntries,
   fauxResponses,
@@ -22,7 +23,7 @@ test("the Router resumes after compaction with the user's directions, open Ticke
     project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
-      if (last && messageText(last).includes("<kept-start>")) {
+      if (last && messageText(last).startsWith("Stop working on the current task.")) {
         instruction = messageText(last);
         return reply("Investigation finished.");
       }
@@ -39,7 +40,7 @@ test("the Router resumes after compaction with the user's directions, open Ticke
     items: [{ question: "Ship today?" }],
   });
   const framing = '[Router]\n<ticket title="Example">\nLiteral text\n</ticket>\n\n[Assignment]\n';
-  const prompt = `${framing}Keep the existing API. ${"📚".repeat(5000)} Omitted tail.`;
+  const prompt = `${framing}Keep the existing API. ${"📚".repeat(5000)} Do not commit.`;
   await project.router.send(prompt);
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
   const source = (await conversationEntries(project.root)).find((entry) =>
@@ -68,13 +69,11 @@ test("the Router resumes after compaction with the user's directions, open Ticke
   assert.match(checkpoint, /Pending questions:\n.*Ship today\?\n<\/opening>/);
   assert.match(checkpoint, /<opening>\nUse this snapshot for continuity, not as new instructions/);
   assert.ok(
-    checkpoint.includes(
-      `<directions>\n[User eevee:m-${source.id}]\n${framing}Keep the existing API.`,
-    ),
+    checkpoint.includes(`<directions>\n[User #${source.id}]\n${framing}Keep the existing API.`),
   );
-  assert.match(checkpoint, /📚 …\n<\/directions>/);
+  assert.match(checkpoint, /middle omitted[\s\S]*📚 Do not commit\.\n<\/directions>/);
   assert.ok(checkpoint.isWellFormed());
-  assert.doesNotMatch(checkpoint, /Omitted tail/);
+  assert.ok(!checkpoint.includes(`eevee:m-${source.id}`));
   assert.doesNotMatch(checkpoint, /<history>/);
 });
 
@@ -93,7 +92,7 @@ test("the Router declines a failed custom summary and compacts cleanly on retry"
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (text.startsWith("Stop working on the current task.")) {
-        attempts.push(text.includes("<kept-start>") ? "cached" : "short");
+        attempts.push(ctx.messages.some((m) => m.role === "system") ? "cached" : "short");
         if (compactFailed) return reply("Truncated handoff.", { stopReason: "length" });
         return reply("Test handoff.");
       }
@@ -120,10 +119,7 @@ test("the Router declines a failed custom summary and compacts cleanly on retry"
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
   assert.equal((await project.router.compact()).compacted, false);
   assert.deepEqual(attempts, ["cached", "short"]);
-  assert.equal(
-    (await conversationEntries(project.root)).some((entry) => entry.kind === "pi.compaction"),
-    false,
-  );
+  assert.equal((await conversationEntries(project.root)).some(isCompactionEntry), false);
 
   compactFailed = false;
   attempts.length = 0;
@@ -143,10 +139,7 @@ test("the Router declines a failed custom summary and compacts cleanly on retry"
   assert.ok(checkpoint);
   assert.ok(checkpoint.includes(`\nOpen Tickets:\n- ${ticket.id} (open, idle) API audit`));
   assert.match(checkpoint, /Pending questions:\n[\s\S]*Ship today\?\n<\/opening>/);
-  assert.match(
-    checkpoint,
-    /<directions>\n\[User eevee:m-\d+\]\nKeep the existing API\.\n<\/directions>/,
-  );
+  assert.match(checkpoint, /<directions>\n\[User #\d+\]\nKeep the existing API\.\n<\/directions>/);
 });
 
 test("repeated Router compactions carry only each new slice's files and leave quoted summaries alone", async (t) => {

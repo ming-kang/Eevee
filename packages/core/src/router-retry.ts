@@ -22,7 +22,7 @@ export async function retryRouter(
   const hasWork = lastMessage?.role === "user" || lastMessage?.role === "toolResult";
   await harness.commit(async (tx) => {
     const live = await tx.doc(LiveDoc, root.id);
-    if (live.run !== undefined || live.compactions?.length)
+    if (live.run !== undefined)
       throw new ProjectError("router_busy", "Router is currently running.");
     if (tail !== (await tx.latestEntryId(root.id)))
       throw new ProjectError("revision_conflict", "Router history changed; try again.");

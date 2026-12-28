@@ -1,4 +1,3 @@
-import { contentText, type Message } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { estimateTokens, guidePath, parseEeveeRef } from "@eevee/protocol";
 import { recordedFileOps } from "../../shared/file-ops.ts";
@@ -15,85 +14,6 @@ type CompactionFileLists = {
   readonly modifiedFiles: string[];
 };
 
-export type KeptStart = {
-  readonly text: string;
-  readonly fromEnd: number;
-  readonly count: number;
-};
-
-function argumentText(value: unknown, key?: string): string[] {
-  if (typeof value === "string") {
-    const line = value.replace(/\s+/g, " ").trim();
-    return line ? [line] : [];
-  }
-  if (typeof value === "number" || typeof value === "boolean")
-    return [key === undefined ? String(value) : `${key}=${value}`];
-  if (Array.isArray(value)) return value.flatMap((item) => argumentText(item, key));
-  if (value !== null && typeof value === "object")
-    return Object.entries(value).flatMap(([name, item]) => argumentText(item, name));
-  return [];
-}
-
-function messagePreview(message: Message): string | undefined {
-  let text: string | undefined;
-  if (message.role === "user") {
-    text = contentText(message.content);
-  } else if (message.role === "assistant") {
-    text = message.content
-      .flatMap((block) =>
-        block.type === "text"
-          ? [block.text]
-          : block.type === "toolCall"
-            ? [`[tool call: ${[block.name, ...argumentText(block.arguments)].join(" ")}]`]
-            : [],
-      )
-      .join("\n");
-  }
-  text = text?.trim();
-  if (!text) return undefined;
-  return text.length > 400 ? `${text.slice(0, 400)}…` : text;
-}
-
-export function keptStart(
-  conversation: readonly Message[],
-  keptMessages: readonly Message[],
-): KeptStart | undefined {
-  const first = keptMessages.find((message) => message.role !== "system");
-  if (!first) return undefined;
-  const at = conversation.indexOf(first);
-  if (at < 0) return undefined;
-  const previews = conversation.slice(at).map(messagePreview);
-  const text = previews[0];
-  if (text === undefined) return undefined;
-  return {
-    text,
-    fromEnd: previews.filter((preview) => preview === text).length,
-    count: previews.length,
-  };
-}
-
-function summaryScope(kept: KeptStart | undefined): string {
-  if (kept === undefined) {
-    return "Write a handoff summary of the conversation above. More recent messages are retained separately.";
-  }
-  const repeated =
-    kept.fromEnd > 1
-      ? ` Several retained messages begin with this text. The boundary is occurrence ${kept.fromEnd}, counting backward from the end of the conversation.`
-      : "";
-  const toolCalls = kept.text.includes("[tool call: ")
-    ? " Tool calls are written as [tool call: name arguments]."
-    : "";
-  return `Write a handoff for the earlier history. The last ${kept.count} messages will remain in context verbatim.
-
-The retained messages begin with the message that starts with this text.${repeated}${toolCalls}
-
-<kept-start>
-${kept.text}
-</kept-start>
-
-Summarize only what happened BEFORE that boundary. Do not infer later results or mark planned work as completed.`;
-}
-
 const TASK_HANDOFF = `## Current State
 The assignment's scope and remaining acceptance criteria. Distinguish your work from the wider project, and actual changes from plans.
 
@@ -107,7 +27,6 @@ Checks run and actual results. Distinguish implemented from verified, started fr
 Where work stopped, blockers, and what remains to finish the assignment.`;
 
 export function summaryInstruction(
-  kept: KeptStart | undefined,
   customInstructions?: string,
   carried: readonly string[] = [],
   outline = TASK_HANDOFF,
@@ -121,7 +40,7 @@ export function summaryInstruction(
       : "";
   return `Stop working on the current task. Do not call any tools.
 
-${summaryScope(kept)}
+Write a handoff summary of the conversation above. More recent messages are retained separately.
 
 Carry forward still-relevant constraints and corrections from earlier handoffs.${blocks} File lists are supplied separately. Do not copy source code, file contents or routine output.
 

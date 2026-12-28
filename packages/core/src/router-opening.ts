@@ -8,6 +8,7 @@ import { runningTasksNote } from "@eevee/agent";
 import { formatEeveeRef, ticketTitle } from "@eevee/protocol";
 import { readRouterQuestions, TicketIndexDoc } from "./docs.ts";
 import type { HistoryHit } from "./history/records.ts";
+import { boundary } from "./history/text.ts";
 import { questionSubject } from "./question-ops.ts";
 import { ticketState } from "./router-tickets.ts";
 import { readTicketTaskCounts } from "./task-events.ts";
@@ -23,7 +24,9 @@ const CONTINUITY_NOTE =
 
 const clip = (text: string): string => {
   const line = text.replace(/\s+/g, " ").trim();
-  return line.length > MAX_SUBJECT_CHARS ? `${line.slice(0, MAX_SUBJECT_CHARS - 1)}…` : line;
+  return line.length > MAX_SUBJECT_CHARS
+    ? `${line.slice(0, boundary(line, MAX_SUBJECT_CHARS - 1))}…`
+    : line;
 };
 
 function markedMessages(marked: readonly HistoryHit[]): string[] {
@@ -32,7 +35,8 @@ function markedMessages(marked: readonly HistoryHit[]): string[] {
     const notes = marks.map(
       ({ author, text }) => `marked by ${author}${text && `: ${clip(text)}`}`,
     );
-    return `- ${formatEeveeRef({ kind: "message", entryId })} ${source}: ${clip(text)} [${notes.join("; ")}]`;
+    const preview = source === "assistant" ? `: ${clip(text)}` : "";
+    return `- ${formatEeveeRef({ kind: "message", entryId })} ${source}${preview} [${notes.join("; ")}]`;
   });
   if (marked.length > LISTED_MARKS)
     lines.push("- Older marks: use history search with marked=true.");

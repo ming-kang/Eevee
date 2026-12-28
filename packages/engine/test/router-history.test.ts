@@ -372,7 +372,10 @@ test("recall sees settled events during a tool turn without overriding Router co
     let recalled = "";
     const responseFactory: FauxResponseFactory = (ctx) => {
       const last = lastMessage(ctx);
-      if (last?.role === "user" && messageText(last).includes("<kept-start>"))
+      if (
+        last?.role === "user" &&
+        messageText(last).startsWith("Stop working on the current task.")
+      )
         return reply("Handoff from the Router.");
       if (last?.role === "toolResult") {
         recalled = messageText(last);
@@ -407,8 +410,9 @@ test("recall sees settled events during a tool turn without overriding Router co
         assert.ok(head);
         assert.match(
           messageText(head),
-          /<opening>[\s\S]*eevee:m-\d+ user: My original request \[marked by user: Only on the original\][\s\S]*<\/opening>[\s\S]*Handoff from the Router\./,
+          /<opening>[\s\S]*eevee:m-\d+ user \[marked by user: Only on the original\][\s\S]*<\/opening>[\s\S]*My original request[\s\S]*Handoff from the Router\./,
         );
+        assert.equal(messageText(head).match(/My original request/g)?.length, 1);
         assert.doesNotMatch(messageText(head), /<history>|Current reply/);
         assert.ok(
           view.messages.some(
@@ -582,7 +586,7 @@ test("file reads leave the index closed, and recall recovers pre-compaction exch
       return reply([fauxToolCall("codemode", { code })], { stopReason: "toolUse" });
     }
     if (text === "Recall") return ask({ action: "read", range });
-    if (text?.includes("<kept-start>")) return reply("Handoff only.");
+    if (text?.startsWith("Stop working on the current task.")) return reply("Handoff only.");
     return reply("Original answer.");
   };
   await withTestEngine(

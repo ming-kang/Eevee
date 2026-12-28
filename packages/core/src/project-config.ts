@@ -1,32 +1,24 @@
 import { DEFAULT_BACKGROUND_AFTER_MS } from "@eevee/agent";
-import {
-  DEFAULT_ROUTER_CONTEXT_TOKENS,
-  DEFAULT_WORKER_CONTEXT_TOKENS,
-  type ModelProfilesDocument,
-  type ModelSlots,
-  type SkillPolicyMap,
-  type ToolsSettings,
+import type {
+  ModelProfilesDocument,
+  ModelSlots,
+  SkillPolicyMap,
+  ToolsSettings,
 } from "@eevee/protocol";
 
 export type ProjectLimits = {
   readonly maxActiveWorkers: number;
   readonly backgroundAfterMs: number;
-  readonly routerContextTokens: number;
-  readonly workerContextTokens: number;
 };
 
 const PROJECT_LIMIT_KEYS = [
   "maxActiveWorkers",
   "backgroundAfterMs",
-  "routerContextTokens",
-  "workerContextTokens",
 ] as const satisfies readonly (keyof ProjectLimits)[];
 
 export const DEFAULT_PROJECT_LIMITS: ProjectLimits = {
   maxActiveWorkers: 4,
   backgroundAfterMs: DEFAULT_BACKGROUND_AFTER_MS,
-  routerContextTokens: DEFAULT_ROUTER_CONTEXT_TOKENS,
-  workerContextTokens: DEFAULT_WORKER_CONTEXT_TOKENS,
 };
 
 type ProjectLimitsLayer = {

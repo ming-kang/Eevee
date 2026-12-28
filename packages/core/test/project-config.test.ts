@@ -310,7 +310,7 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
   }
 });
 
-test("running and queued Workers retain their selected model when the context budget changes", async () => {
+test("running and queued Workers retain their model and its budget when profiles change", async () => {
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const faux = fauxProvider({
@@ -322,7 +322,7 @@ test("running and queued Workers retain their selected model when the context bu
   const fixture = await openTestProject({
     faux,
     config: {
-      limits: { maxActiveWorkers: 1, workerContextTokens: 64_000 },
+      limits: { maxActiveWorkers: 1 },
       modelProfiles: {
         profiles: ["faux-1", "small"].map((modelId) => ({
           id: modelId === "small" ? "Quick" : "Balanced",
@@ -348,7 +348,6 @@ test("running and queued Workers retain their selected model when the context bu
     });
     config.update((current) => ({
       ...current,
-      limits: { ...current.limits, workerContextTokens: 16_000 },
       modelProfiles: {
         profiles: [
           {
@@ -365,9 +364,17 @@ test("running and queued Workers retain their selected model when the context bu
     const running = await agent(active.workerId);
     const waiting = await agent(queued.workerId);
     assert.equal(running?.model?.modelId, "faux-1");
-    assert.equal(running?.compaction?.reserveTokens, 112_000);
+    assert.deepEqual(running?.compaction, {
+      reserveTokens: 19_200,
+      backgroundTokens: 6_400,
+      keepRecentTokens: 0,
+    });
     assert.equal(waiting?.model?.modelId, "small");
-    assert.equal(waiting?.compaction?.reserveTokens, 16_000);
+    assert.deepEqual(waiting?.compaction, {
+      reserveTokens: 8_096,
+      backgroundTokens: 1_600,
+      keepRecentTokens: 0,
+    });
   } finally {
     release.resolve();
     await fixture.close();

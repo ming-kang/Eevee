@@ -10,7 +10,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Read and quote the Ticket document directly, including interactive GenUI previews. Jump to Worker reports and return to the same reading position.
 - Reading size now scales messages, Tickets, drafts, tool output and code together without resizing the menus, file tree or tabs. Dark diffs make changed lines and words easier to distinguish.
 - Queued messages sit behind the composer in one expandable row. Restored drafts stay separate, and the context ring shows details on demand.
-- Settings group related controls and distinguish the Router and Worker context limits. Deferred questions collapse to a single line without losing your draft.
+- Settings group related controls. Deferred questions collapse to a single line without losing your draft.
 - Open conversation history and background tasks in center tabs without leaving the Router. Jump from a work summary to the full record, inspect individual tool calls, or search by command or file name. Return to your reading position after following a message.
 - Running tasks come first. Recent commands open inline with their output, with longer logs available on demand. Open conversation history with Alt+3 and background tasks with Alt+4.
 - Scrollbars appear only in the area you scroll or when you interact with a thumb.
@@ -19,8 +19,11 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Large file trees refresh faster and use less memory. Unrelated activity no longer reloads the Ticket you’re reading or the Router’s task list.
 - **Breaking:** Set project instructions once for the Router and all Workers. The separate Router instructions in Settings and project settings are gone. The API uses `sharedInstructions` on the project.
 - Code Mode is on by default for the Router as well as Workers. Scripts can batch searches and filter results, but only direct calls can manage Tickets, delegate work, ask or withdraw questions, message the Router or end a turn.
+- **Breaking:** The Router and Workers now start summarizing older messages in the background based on each model’s context window. The separate context limits are gone from Settings and the API. The conversation can continue while the summary is prepared, and new messages stay verbatim.
 
 ### Fixed
+- A late summary no longer resumes a stopped or failed conversation or sends its queued messages. Manual compaction reports success only after the summary is applied.
+- Handoffs keep both ends of long instructions and point back to the original messages when available.
 - History previews show your words separately from quoted passages and marks instead of displaying annotation data.
 - Failed tools have a single expand control. Tool steps no longer show model-facing paging notes or repeat exit codes and error output.
 - Ctrl+K ranks matches across groups. Suggestions respect send and newline shortcuts, and moving between keyboard and mouse leaves only one menu item highlighted.

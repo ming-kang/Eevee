@@ -972,11 +972,7 @@ test("catalog updates, reload and import reconcile open roles with fresh project
         models: [{ id: choice.modelId, reasoning: true, contextWindow: 128_000, maxTokens: 4096 }],
       };
       await client.createProvider({ ...provider, id: choice.provider, apiKey: "local-key" });
-      await client.putSettings({
-        routerContextTokens: 64_000,
-        workerContextTokens: 64_000,
-        models: { router: choice },
-      });
+      await client.putSettings({ models: { router: choice } });
       await client.putModelProfiles({
         profiles: [{ id: "Balanced", description: "Everyday work", model: choice }],
       });
@@ -988,6 +984,11 @@ test("catalog updates, reload and import reconcile open roles with fresh project
       const { handle } = work;
       await handle.configApplied();
       const initial = await effectiveRouterConfig(handle);
+      assert.deepEqual(initial.compaction, {
+        reserveTokens: 19_200,
+        keepRecentTokens: 2_176,
+        backgroundTokens: 6_400,
+      });
       const ticket = await work.create({ content: `# Check queued Worker\n` });
       const queued = await work.send(ticket.id, { kind: "start", title: "Worker" }, "Hold");
       const worker = () =>

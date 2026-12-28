@@ -42,10 +42,9 @@ import { refreshReadiness } from "./readiness.tsx";
 import { problemsElsewhere, type ReadinessProblem } from "./readiness-core.ts";
 import { SettingsForm } from "./settings-form.tsx";
 import { GeneralTab } from "./settings-general.tsx";
-import { contextLimitSetting } from "./settings-general-core.ts";
 import { UsageTab } from "./settings-usage.tsx";
 import { Dialog, Empty, ErrorLine, Loading } from "./ui.tsx";
-import { leaveForms, useFormsDirty, useUnsavedForm } from "./unsaved-forms.tsx";
+import { leaveForms, useFormsDirty } from "./unsaved-forms.tsx";
 
 function RouterModel({
   settings,
@@ -94,71 +93,11 @@ function RouterModel({
   );
 }
 
-function ContextLimit({
-  owner,
-  settings,
-}: {
-  owner: "Router" | "Worker";
-  settings: EngineSettings;
-}) {
-  const { t, locale } = useI18n();
-  const { label, field, fallback } = contextLimitSetting(owner, t);
-  const id = useId();
-  const action = useAction();
-  const [saved, setSaved] = useState(settings[field]?.toString() ?? "");
-  const [text, setText] = useState(saved);
-  const next = text.trim();
-  const valid =
-    !next || (/^\d+$/.test(next) && Number.isSafeInteger(Number(next)) && Number(next) > 0);
-  useUnsavedForm(next !== saved);
-
-  function commit() {
-    if (!valid || next === saved) return;
-    setSaved(next);
-    void action.run(async () => {
-      try {
-        await api.patchSettings({ [field]: next ? Number(next) : null });
-      } catch (error) {
-        setSaved(saved);
-        throw error;
-      }
-    });
-  }
-
-  return (
-    <div className="settings-model-row">
-      <label htmlFor={id}>{label}</label>
-      <input
-        id={id}
-        name={field}
-        className="settings-token-input"
-        inputMode="numeric"
-        aria-invalid={!valid || undefined}
-        aria-describedby={valid ? undefined : `${id}-error`}
-        placeholder={fallback.toLocaleString(locale)}
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") commit();
-        }}
-      />
-      <FieldError
-        id={`${id}-error`}
-        message={valid ? undefined : t("Enter a positive whole number of tokens.")}
-      />
-      <ErrorLine message={action.error} />
-    </div>
-  );
-}
-
 function WorkerSection({
-  settings,
   document,
   models,
   manage,
 }: {
-  settings: EngineSettings;
   document: ModelProfilesDocument;
   models: ModelInfo[];
   manage: () => void;
@@ -206,7 +145,6 @@ function WorkerSection({
           <Plus /> {t("Add profile")}
         </button>
       </header>
-      <ContextLimit owner="Worker" settings={settings} />
       {builtins.map(({ id, description, model }) => (
         <div key={id} className="settings-model-row">
           <div className="settings-row-label">
@@ -318,9 +256,8 @@ function ModelsTab({ manage }: { manage: () => void }) {
       <section className="settings-group" aria-label={t("Router")}>
         <h4>{t("Router")}</h4>
         <RouterModel settings={settings} models={models} manage={manage} />
-        <ContextLimit owner="Router" settings={settings} />
       </section>
-      <WorkerSection settings={settings} document={profiles} models={models} manage={manage} />
+      <WorkerSection document={profiles} models={models} manage={manage} />
     </div>
   );
 }

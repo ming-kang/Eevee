@@ -15,13 +15,13 @@ import {
   buildTaskLineMatcher,
   ConfigBundleSchema,
   CreateProjectRequestSchema,
+  contextBudget,
   DeltaOpSchema,
   deepEqualJson,
   describeProviderConnectionNote,
   EngineSettingsPatchSchema,
   EngineSettingsSchema,
   EntriesQuerySchema,
-  effectiveContextTokens,
   estimateTokens,
   extractContentText,
   extractContentThinking,
@@ -585,13 +585,23 @@ test("redaction classification, redacting, and non-destructive merge", () => {
   });
 });
 
-test("context-budget, deepEqualJson, validateProviderBaseUrlCode", () => {
-  assert.equal(effectiveContextTokens(1_000_000, 400_000), 400_000);
-  assert.equal(effectiveContextTokens(200_000, 400_000), 170_000);
-  assert.equal(effectiveContextTokens(undefined, 400_000), 400_000);
-  assert.equal(effectiveContextTokens(32_768, 400_000), 27_853);
-  assert.equal(effectiveContextTokens(8_192, 400_000), 6_963);
-  assert.equal(effectiveContextTokens(32_768, 10_000), 10_000);
+test("compaction starts and waits at independently capped fractions of the model window", () => {
+  const budget = (contextWindow: number, maxTokens = 16_384) =>
+    contextBudget({ contextWindow, maxTokens });
+  assert.deepEqual(budget(128_000), { start: 102_400, wait: 108_800 });
+  assert.deepEqual(budget(128_001), { start: 102_400, wait: 108_800 });
+  assert.deepEqual(budget(450_000), { start: 350_000, wait: 382_500 });
+  assert.deepEqual(budget(1_000_000), { start: 350_000, wait: 400_000 });
+  assert.deepEqual(budget(32_768), { start: 22_938, wait: 24_576 });
+  assert.deepEqual(budget(32_768, 1_024), { start: 26_010, wait: 27_648 });
+  assert.deepEqual(budget(8_192), { start: 2_662, wait: 3_072 });
+  assert.equal(contextBudget(undefined), undefined);
+  for (const size of [0, 4_096, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(budget(size), undefined);
+  }
+});
+
+test("estimateTokens, deepEqualJson, validateProviderBaseUrlCode", () => {
   assert.equal(estimateTokens("中文测试"), 4);
   for (const [a, b, expected] of [
     [1, 1, true],
@@ -634,6 +644,13 @@ test("instructions are shared by both roles and scoped to a project", () => {
   for (const schema of [EngineSettingsSchema, EngineSettingsPatchSchema]) {
     bad(schema, shared);
     bad(schema, roleOnly);
+  }
+});
+
+test("role context limits cannot be set or patched", () => {
+  for (const schema of [EngineSettingsSchema, EngineSettingsPatchSchema]) {
+    bad(schema, { routerContextTokens: 64_000 });
+    bad(schema, { workerContextTokens: 64_000 });
   }
 });
 

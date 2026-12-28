@@ -16,6 +16,7 @@ import {
   failureLabels,
   failureSection,
   formatRunError,
+  livePhaseLabel,
   retryCountdown,
 } from "./run-feedback.ts";
 import { settledTps, TpsTracker } from "./tps.ts";
@@ -158,20 +159,6 @@ export function useStableLivePhase(live?: LiveState): LocaleKey {
   return shown;
 }
 
-function livePhaseLabel(live?: LiveState): LocaleKey {
-  const compacting = (live?.compactions?.length ?? 0) > 0;
-  const partialText = partialTextOf(live);
-  return compacting
-    ? "Compacting"
-    : (live?.tools ?? []).some((tool) => tool.status !== "done") || partialToolCallsOf(live).length
-      ? "Running tools"
-      : partialText
-        ? "Generating"
-        : partialThinkingOf(live)
-          ? "Thinking…"
-          : "Waiting for model";
-}
-
 export const LivePhase = memo(function LivePhase({
   live,
   speed,
@@ -185,7 +172,7 @@ export const LivePhase = memo(function LivePhase({
     <p className="activity tabular-nums" role="status">
       <span className="ev-dot" aria-hidden="true" />
       {t(phase)}
-      {speed !== undefined && !live?.compactions?.length && (
+      {speed !== undefined && phase !== "Compacting" && (
         <span>· {t("{speed} tok/s", { speed })}</span>
       )}
     </p>

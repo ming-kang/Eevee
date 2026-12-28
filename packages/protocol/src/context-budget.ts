@@ -1,4 +1,4 @@
-import type { Message, Usage } from "@earendil-works/pi-ai";
+import type { Message, Model, Usage } from "@earendil-works/pi-ai";
 import {
   calculateContextTokens,
   estimateContextTokens,
@@ -38,10 +38,6 @@ export function messageTotalTokens(
   return total > 0 ? total : undefined;
 }
 
-export const DEFAULT_ROUTER_CONTEXT_TOKENS = 400_000;
-export const DEFAULT_WORKER_CONTEXT_TOKENS = 400_000;
-const MODEL_CONTEXT_FRACTION = 0.85;
-
 export const ENV_VAR_NAME_PATTERN = "^[A-Za-z_][A-Za-z0-9_]*$";
 const ENV_VAR_NAME_RE = new RegExp(ENV_VAR_NAME_PATTERN);
 
@@ -49,18 +45,21 @@ export function isValidEnvVarName(name: string): boolean {
   return ENV_VAR_NAME_RE.test(name);
 }
 
-export function effectiveContextTokens(
-  contextWindow: number | undefined,
-  targetTokens: number,
-): number {
-  if (contextWindow === undefined || contextWindow <= 0) {
-    return targetTokens;
-  }
-  const modelLimit = Math.min(
-    contextWindow - 1,
-    Math.round(contextWindow * MODEL_CONTEXT_FRACTION),
-  );
-  return Math.max(1, Math.min(targetTokens, modelLimit));
+const PI_CONTEXT_MARGIN = 4_096;
+
+export function contextBudget(
+  model: Pick<Model<string>, "contextWindow" | "maxTokens"> | undefined,
+): { start: number; wait: number } | undefined {
+  if (!model || !Number.isSafeInteger(model.contextWindow)) return undefined;
+  const { contextWindow, maxTokens } = model;
+  const start = Math.min(Math.floor(contextWindow * 0.8), 350_000);
+  const wait = Math.min(Math.floor(contextWindow * 0.85), 400_000);
+  const responseLimit = Number.isSafeInteger(maxTokens) && maxTokens > 0 ? maxTokens : Infinity;
+  const responseReserve = Math.min(Math.floor(contextWindow / 8), 8_192, responseLimit);
+  const safeInput = contextWindow - PI_CONTEXT_MARGIN - responseReserve;
+  const shift = Math.max(0, wait - safeInput);
+  if (start <= shift) return undefined;
+  return { start: start - shift, wait: wait - shift };
 }
 
 function isWideCode(code: number): boolean {

@@ -14,11 +14,7 @@ import {
   type TaskId,
 } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import {
-  abortActiveShellTasks,
-  type ContextSnapshot,
-  createManagedExecutionEnv,
-} from "@eevee/agent";
+import { abortActiveShellTasks, createManagedExecutionEnv } from "@eevee/agent";
 import { readableMarkdown } from "@eevee/genui";
 import type {
   Actor,
@@ -34,6 +30,7 @@ import type {
 } from "@eevee/protocol";
 import { isRetryTaskSleep } from "./agent-state.ts";
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
+import { waitForIdleCompaction } from "./compaction-pressure.ts";
 import { AgentScheduleDoc, RouterSubmissionsDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { MarksDoc, marksIndexView } from "./history/marks.ts";
@@ -49,6 +46,7 @@ import {
   verifyProjectSession,
 } from "./project-session.ts";
 import { ProjectStateTracker } from "./project-state.ts";
+import { guardRequestWindow } from "./request-window.ts";
 import { reconcileRoles } from "./role-config.ts";
 import { type RouterFileRef, RouterFiles } from "./router-files.ts";
 import { RunScheduler } from "./run-scheduler.ts";
@@ -78,7 +76,7 @@ export class ProjectRuntime {
   readonly projectId: ProjectId;
   readonly workerCleanupTask: WorkerCleanupTask;
   readonly historyIndex?: RouterHistoryAccess;
-  readonly failedCompactions = new Set<TaskId>();
+  failedRouterCompaction?: TaskId;
   readonly #deps: OpenProjectDeps;
   readonly #living = new AbortController();
   readonly #livingContext: Context;
@@ -166,8 +164,6 @@ export class ProjectRuntime {
       };
       this.#unsubscribeConfig = this.#deps.config.subscribe(changed);
       this.#unsubscribeMcp = this.#deps.mcp?.subscribe(changed);
-      const snapshot: ContextSnapshot = async (id, context, at) =>
-        (await this.#harness?.conversation(id, context))?.context(context, { at });
       installProjectExtensions({
         registry: this.#registry,
         config: () => this.#config(),
@@ -176,13 +172,10 @@ export class ProjectRuntime {
         extensions: this.#deps.extensions,
         taskLogPath: this.#taskLogPath,
         ...(this.#deps.tasks === undefined ? {} : { tasks: this.#deps.tasks }),
-        onManualCompactionFailure: (taskId) => this.failedCompactions.add(taskId),
-        checkpoint: createCompactionCheckpoint(
-          snapshot,
-          () => this.#requireHarness(),
-          this.historyIndex,
-        ),
-        snapshot,
+        onCompactionFailure: (id, task) => {
+          if (id === ROOT_CONVERSATION_ID) this.failedRouterCompaction = task;
+        },
+        checkpoint: createCompactionCheckpoint(() => this.#requireHarness(), this.historyIndex),
         getHarness: () => this.#requireHarness(),
         signal: this.#living.signal,
         onError: this.#deps.onError,
@@ -213,7 +206,7 @@ export class ProjectRuntime {
       const harness = await Harness.open(
         storage,
         {
-          models: this.#deps.models,
+          models: () => guardRequestWindow(this.#deps.models()),
           registry: this.#registry,
           settings,
           onReport: (report) => {
@@ -259,6 +252,7 @@ export class ProjectRuntime {
       });
       this.#scheduler = new RunScheduler(harness, storage, {
         context: this.#livingContext,
+        compaction: this.#deps,
         maxActiveWorkers: () => this.#config().limits.maxActiveWorkers,
         ...reportError,
       });
@@ -378,14 +372,10 @@ export class ProjectRuntime {
         throw new ProjectError("images_unsupported", "This model cannot read images.");
       }
     }
+    const root = this.#requireRoot();
+    await waitForIdleCompaction(harness, root, content, this.#livingContext, this.#deps);
     const genui = this.#config().genui !== false;
-    return admitRouterMessage(
-      this.#requireHarness(),
-      this.#requireRoot(),
-      content,
-      { ...options, genui },
-      context,
-    );
+    return admitRouterMessage(harness, root, content, { ...options, genui }, context);
   }
 
   readonly readable = (reply: string): string =>

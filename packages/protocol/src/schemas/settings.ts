@@ -32,8 +32,6 @@ export type NetworkProxy = Static<typeof NetworkProxySchema>;
 const settingsFields = {
   maxActiveWorkers: opt(int({ minimum: 1 })),
   backgroundAfterMs: opt(int({ minimum: 0 })),
-  routerContextTokens: opt(int({ minimum: 1 })),
-  workerContextTokens: opt(int({ minimum: 1 })),
   models: opt(ModelSlotsSchema),
   tools: opt(ToolsSettingsSchema),
   genui: opt(bool()),
@@ -45,8 +43,6 @@ export type EngineSettings = Static<typeof EngineSettingsSchema>;
 export const EngineSettingsPatchSchema = obj({
   maxActiveWorkers: opt(int({ minimum: 1 })),
   backgroundAfterMs: opt(int({ minimum: 0 })),
-  routerContextTokens: opt(nullable(int({ minimum: 1 }))),
-  workerContextTokens: opt(nullable(int({ minimum: 1 }))),
   models: opt(nullable(ModelSlotsPatchSchema)),
   tools: opt(nullable(ToolsSettingsSchema)),
   merge: opt(bool()),

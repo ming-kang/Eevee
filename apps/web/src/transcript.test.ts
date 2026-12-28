@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type EntryModelMessagePayload, type LiveState, workspaceKey } from "@eevee/protocol";
+import { contextUsage } from "./context-meter.ts";
 import { parseUserReferences as parseRefs } from "./message-references.ts";
+import { livePhaseLabel } from "./run-feedback.ts";
 import { stepTarget } from "./step-target.ts";
 import { projectA } from "./test-projects.ts";
 import {
@@ -557,13 +559,60 @@ test("user continuation targets only the latest stopped or truncated reply while
   );
 });
 
+test("background compaction leaves the live response and tool phase visible", () => {
+  const background = { taskId: 2, trigger: "threshold", blocking: false, attempt: 1 };
+  const compactions = [background] as LiveState["compactions"];
+  const generating = live({ partialText: "Checking now" });
+  const tools = live({ activeTools: [{ status: "running" }] });
+  assert.equal(livePhaseLabel({ ...generating, compactions }), "Generating");
+  assert.equal(livePhaseLabel({ ...tools, compactions }), "Running tools");
+  assert.equal(livePhaseLabel({ ...live(), compactions }), "Waiting for model");
+  assert.equal(
+    livePhaseLabel({
+      ...generating,
+      compactions: [{ ...background, trigger: "manual" }] as LiveState["compactions"],
+    }),
+    "Generating",
+  );
+  assert.equal(
+    livePhaseLabel({
+      ...live(),
+      compactions: [
+        background,
+        { ...background, taskId: 3, blocking: true },
+      ] as LiveState["compactions"],
+    }),
+    "Compacting",
+  );
+});
+
+test("the meter discards old usage only once the summary is placed and counts the retained tail once", () => {
+  const text = (value: string) => [{ type: "text", text: value }];
+  const before = [
+    e(1, [u("discarded", { timestamp: 1 })]),
+    e(3, [u("keep", { timestamp: 2 })]),
+    e(4, [a(text("done"), { timestamp: 3, usage: { totalTokens: 350_000 } })]),
+  ];
+  const summary = { ...e(5, [u("abc", { timestamp: 3 })], "pi.compaction"), head: 3 };
+  const extra = e(6, [u("def", { timestamp: 4 })]);
+  assert.equal(contextUsage(before), 350_000);
+  assert.equal(contextUsage([...before, summary, extra]), 6);
+  assert.equal(contextUsage([...before.slice(2), summary, extra]), undefined);
+  const reply = e(7, [a(text("new"), { timestamp: 5, usage: { totalTokens: 120 } })]);
+  assert.equal(contextUsage([...before.slice(2), summary, extra, reply]), 120);
+  const newer = { ...e(8, [u("abc", { timestamp: 6 })], "eevee.compaction"), head: 4 };
+  assert.equal(contextUsage([...before, summary, extra, reply, newer]), 5);
+});
+
 test("compaction shows the body of native and cached summaries without their envelopes", () => {
   const body = "## Progress\n\nRelease checked.";
   for (const summary of [body, `<handoff source="eevee">\n${body}\n</handoff>`]) {
     const content = `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${summary}\n</summary>`;
-    const [item] = reduce([e(1, [u(content)], "pi.compaction")]);
-    assert.ok(item?.kind === "compaction");
-    assert.equal(item.text, body);
+    for (const kind of ["pi.compaction", "eevee.compaction"]) {
+      const [item] = reduce([e(1, [u(content)], kind)]);
+      assert.ok(item?.kind === "compaction");
+      assert.equal(item.text, body);
+    }
   }
 });
 
