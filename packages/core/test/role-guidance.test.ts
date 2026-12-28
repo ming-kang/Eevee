@@ -99,6 +99,9 @@ test("both roles share one live project instruction without changing built-in gu
   for (const { sections } of before) {
     assert.equal(sections.get("shared-instructions"), "Shared rule from config.");
     assert.match(sections.get("project") ?? "", /^Project: .+\nWorkspaces:\n- /);
+    for (const { key, path } of config.current().workspaces) {
+      assert.ok(sections.get("project")?.includes(`- ${key}: ${path}`));
+    }
   }
   for (const sharedInstructions of ["Updated rule.", "  "]) {
     config.update((current) => ({ ...current, sharedInstructions }));

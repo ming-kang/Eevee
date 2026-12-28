@@ -76,15 +76,16 @@ export class EngineMcpRuntime {
   }
 
   projectContext(projectId: ProjectId, config: ProjectConfig): McpScopeContext {
-    if (!this.#store.getProject(projectId)) {
+    const project = this.#store.getProject(projectId);
+    if (!project) {
       throw new EngineError("project_not_found", `Unknown project ${projectId}`);
     }
     const { logsDir } = prepareProjectDirectory(this.#layout, projectId);
     return {
       scope: `project:${projectId}`,
-      cwd: config.workspaces[0],
-      env: { ...this.env, ...this.#networkEnvironment(), ...config.env },
-      roots: config.workspaces,
+      cwd: config.workspaces[0].path,
+      env: { ...this.env, ...this.#networkEnvironment(), ...project.env },
+      roots: config.workspaces.map(({ path }) => path),
       logPath: join(logsDir, "mcp.log"),
     };
   }

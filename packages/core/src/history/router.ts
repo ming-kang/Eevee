@@ -4,7 +4,7 @@ import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { MARK_REFERENCE_LIMIT, MARK_TEXT_LIMIT, ROUTER_HISTORY_SOURCES } from "@eevee/protocol";
 import { toolErrorResult } from "../extensions/tool-result.ts";
 import { browseHistory, dateRange, listExchanges } from "./browse.ts";
-import { MarksDoc, messageId, setMark } from "./marks.ts";
+import { messageId, setMark } from "./marks.ts";
 import { readRange } from "./read.ts";
 import type { RouterHistoryAccess } from "./records.ts";
 
@@ -125,14 +125,7 @@ export function routerHistoryTool(getIndex: RouterHistoryAccess) {
         const index = await getIndex(context);
         if (args.action === "read") {
           const { text, details } = await api.commit(
-            async (tx) =>
-              readRange(
-                tx,
-                await tx.doc(MarksDoc),
-                args.range ?? "",
-                args.around ?? 0,
-                args.offset ?? 0,
-              ),
+            (tx) => readRange(tx, args.range ?? "", args.around ?? 0, args.offset ?? 0),
             context,
           );
           return { output: [{ type: "text", text }], details };

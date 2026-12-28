@@ -396,7 +396,7 @@ export const PierreDiffView = memo(function PierreDiffView({
 }: {
   projectId: ProjectId;
   data: WorkspaceGitDiffResponse;
-  quoteRoot: string;
+  quoteRoot: WorkspaceKey;
   quote?: QuoteAction;
   focus?: FileFocus;
   found?: SelectedLineRange;
@@ -684,7 +684,7 @@ export const PierreCodeView = memo(function PierreCodeView({
   relPath: string;
   name: string;
   content: string;
-  quoteRoot: string;
+  quoteRoot: WorkspaceKey;
   quote?: QuoteAction;
   focusRange?: { start: number; end: number };
   found?: SelectedLineRange;

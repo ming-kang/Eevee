@@ -16,8 +16,8 @@ import {
   referenceAt,
   startMention,
 } from "./composer-mentions.ts";
-import { filesInPaste, sortAttachments } from "./composer-paste.ts";
-import { queuedAttachments, queuedRowText, queueView } from "./composer-queue.ts";
+import { assetRequest, filesInPaste, sortAttachments } from "./composer-paste.ts";
+import { pendingUserInputs, queuedRowText, queueView } from "./composer-queue.ts";
 import { compactInvocation, filterSlashCommands, slashQuery } from "./composer-slash.ts";
 import { createCompositionGuard } from "./composition-guard.ts";
 import {
@@ -28,15 +28,17 @@ import {
   isLongPaste,
   leaveDraft,
   readDraft,
-  restoreInputs,
+  readDraftOverflow,
   reviseDraft,
   routerDraftKey,
   withRequestId,
   writeDraft,
+  writeDraftOverflow,
 } from "./drafts.ts";
 import { matchedCharacters } from "./matched-characters.ts";
 import { projectA, projectB } from "./test-projects.ts";
 import { clearProjectDrafts, getDraftStore } from "./use-draft.ts";
+import { roots } from "./workspace-fixture.test-helper.ts";
 
 function storage() {
   const values = new Map<string, string>();
@@ -46,7 +48,13 @@ function storage() {
     removeItem: (key: string) => void values.delete(key),
   };
 }
-const photo = { kind: "inline", name: "sketch.png", mimeType: "image/png", data: "AQID" } as const;
+const photo = {
+  kind: "asset",
+  name: "sketch.png",
+  mimeType: "image/png",
+  assetId: crypto.randomUUID(),
+  size: 3,
+} as const;
 const paste = { kind: "paste", name: "Pasted text", text: "Keep this\r\n  exactly.\n" } as const;
 
 test("ticket suggestions work next to Chinese text but not inside email addresses", () => {
@@ -54,7 +62,7 @@ test("ticket suggestions work next to Chinese text but not inside email addresse
   assert.equal(referenceAt("foo@bar", 7), undefined);
 });
 
-test("the reference button starts a searchable mention at the caret without losing text", () => {
+test("the mention button starts a search at the caret without losing text", () => {
   for (const [text, caret, expected, cursor, query = ""] of [
     ["", 0, "@", 1],
     ["核对图表", 2, "核对@图表", 3],
@@ -98,7 +106,14 @@ test("drafts round-trip losslessly under context keys, tolerate corruption, and 
   const router = routerDraftKey(projectA);
   const other = routerDraftKey(projectB);
   assert.equal(router, `eevee:draft:router:${projectA}`);
-  const draft = { text: "  Unsent\n", attachments: [photo, paste] };
+  const file = {
+    kind: "local",
+    name: "copy.zip",
+    path: "/home/test/copy.zip",
+    size: 500_000_001,
+    modifiedAt: 1,
+  } as const;
+  const draft = { text: "  Unsent\n", attachments: [photo, paste, file] };
   writeDraft(s, router, draft);
   writeDraft(s, other, { text: "Other project", attachments: [] });
   assert.deepEqual(readDraft(s, router), draft);
@@ -108,6 +123,9 @@ test("drafts round-trip losslessly under context keys, tolerate corruption, and 
   assert.equal(readDraft(s, other).text, "Other project");
   s.setItem("a", JSON.stringify({ text: "Keep me", attachments: [null, photo] }));
   assert.deepEqual(readDraft(s, "a"), { text: "Keep me", attachments: [photo] });
+  assert.equal(writeDraftOverflow(s, router), true);
+  assert.equal(readDraftOverflow(s, router), true);
+  assert.deepEqual(readDraft(s, router), emptyDraft());
 });
 
 test("retry sends exactly the same message and timing, then resumes the previous draft", async (t) => {
@@ -223,8 +241,8 @@ test("a chosen file stays in the sentence as a path the Engine resolves", () => 
   assert.equal(fileMention({ label: "t-17", path: "t-17" }), '"t-17"');
   assert.equal(fileMention(file('a"b.md', "docs")), undefined);
   const shared = file("index.ts", "src", "api/");
-  assert.equal(fileMention(shared, ["C:\\work\\api", "C:\\work\\web"]), "api/src/index.ts");
-  assert.equal(fileMention(shared, ["/work/api", "/old/api/"]), undefined);
+  assert.equal(fileMention(shared, roots("C:\\work\\api", "C:\\work\\web")), "api/src/index.ts");
+  assert.equal(fileMention(shared, roots("/work/api", "/old/api/")), undefined);
   assert.deepEqual(insertMention("把@back的逻辑搬走", { start: 1, end: 6 }, "src/backoff.ts"), {
     text: "把 @src/backoff.ts 的逻辑搬走",
     cursor: 18,
@@ -251,14 +269,41 @@ test("pasting keeps the text a spreadsheet copied and takes files copied from a 
   ]);
 });
 
-test("a batch of files adds what fits and names what does not", () => {
-  const video = { name: "demo.mp4", size: 9_000_000, type: "video/mp4" };
-  const photo = { name: "beach.jpg", size: 9_000_000, type: "image/jpeg" };
-  assert.deepEqual(sortAttachments([video, photo, picture], 1), {
-    accepted: [photo],
-    overLimit: [picture],
-    oversized: [video],
+test("imports keep every original including duplicate names and reject oversized photos before upload", () => {
+  const zip = { name: "demo.zip", size: 500_000_000, type: "" };
+  const photo = { name: "beach.jpg", size: 500_000_001, type: "image/jpeg" };
+  const pictures = Array.from({ length: 6 }, (_, size) => ({ ...picture, size: size + 1 }));
+  assert.deepEqual(sortAttachments([zip, photo, ...pictures]), {
+    accepted: [zip, ...pictures],
+    oversized: [photo],
   });
+  const { requestId, ...metadata } = assetRequest(zip);
+  assert.deepEqual(metadata, {
+    name: zip.name,
+    size: zip.size,
+    mimeType: "application/octet-stream",
+  });
+  assert.notEqual(requestId, assetRequest(zip).requestId);
+  assert.equal(assetRequest(picture).mimeType, picture.type);
+});
+
+test("large local references keep their paths alongside same-named imports and typed text", () => {
+  const local = {
+    kind: "local",
+    path: "/first/sketch.png",
+    name: photo.name,
+    size: 5_000_000_000,
+    modifiedAt: 123,
+  } as const;
+  const draft = {
+    text: "Compare these files",
+    attachments: [local, photo, { ...local, path: "/second/sketch.png" }],
+  };
+  const s = storage();
+  writeDraft(s, "draft", draft);
+  const restored = readDraft(s, "draft");
+  assert.equal(sendGate(restored, {}).kind, "message");
+  assert.deepEqual(draftMessage(restored), draft);
 });
 
 test("arrow keys walk through sent messages and back to an empty message", () => {
@@ -267,8 +312,14 @@ test("arrow keys walk through sent messages and back to an empty message", () =>
     kind: "pi.user",
     model: [{ role: "user", content, timestamp: 0 }],
   });
-  const entries = [user(1, "First"), user(2, "Second"), user(3, "Second")];
+  const entries = [
+    user(1, "First"),
+    user(2, "Second"),
+    user(3, "Second"),
+    { ...user(4, "expanded"), kind: "eevee.input", data: { text: "  /hold test\n" } },
+  ];
   const sent = sentMessages(entries as unknown as ConversationViewPayload["entries"]);
+  assert.equal(sent.pop(), "  /hold test\n");
   assert.deepEqual(sent, ["First", "Second"]);
   const second = recallMessage(sent, "", undefined, "older");
   assert.equal(second?.text, "Second");
@@ -288,32 +339,24 @@ test("suggestions mark the characters that matched", () => {
 
 test("editing a queued message remembers its timing and gives the paused draft back", () => {
   const typing = { text: "Half typed", attachments: [] };
-  const queued = { text: "Queued", attachments: [photo] };
+  const queued = { id: 5, text: "Queued", attachments: [photo] };
   const editing = editQueuedDraft(typing, queued, "followUp");
   assert.equal(editing.text, "Queued");
-  assert.deepEqual(editing.withdrawn, { mode: "followUp", content: queued });
+  assert.deepEqual(editing.withdrawn, { id: 5, mode: "followUp" });
   const s = storage();
   writeDraft(s, "key", editing);
   assert.deepEqual(readDraft(s, "key"), editing);
   assert.deepEqual(leaveDraft({ ...editing, text: "Changed" }), typing);
 });
 
-test("the Router issue shows before anything is typed and ahead of image compatibility", () => {
+test("readiness blocks even empty drafts, but image preview support does not gate sending", () => {
   const readiness = { summary: "Choose a default Router model.", section: "models" } as const;
   const draft = { text: "Check this", attachments: [photo] };
   assert.deepEqual(sendGate(emptyDraft(), { readiness }), { kind: "blocked", ...readiness });
   assert.equal(sendGate(emptyDraft(), {}).kind, "empty");
   assert.equal(sendGate(draft, {}).kind, "message");
-  assert.deepEqual(sendGate(draft, { readiness, model: { input: ["text"] } }), {
-    kind: "blocked",
-    ...readiness,
-  });
-  assert.deepEqual(sendGate(draft, { model: { input: ["text"] } }), {
-    kind: "blocked",
-    summary: "This model cannot read images.",
-    section: "models",
-  });
-  assert.equal(sendGate(draft, { model: { input: ["text", "image"] } }).kind, "message");
+  assert.deepEqual(sendGate(draft, { readiness }), { kind: "blocked", ...readiness });
+  assert.equal(sendGate({ ...draft, attachments: Array(6).fill(photo) }, {}).kind, "message");
 });
 
 test("attachments, compaction and long text share the same send decision", () => {
@@ -438,30 +481,58 @@ test("Alt+Enter queues only during a live turn, respecting line breaks and touch
 
 test("the queue previews the next delivery and keeps its timing and attachment count when opened", () => {
   const later = { id: 1, mode: "followUp", text: "Later" } as const;
-  const first = { id: 2, mode: "steer", text: "First", images: 2 } as const;
+  const first = {
+    id: 2,
+    mode: "steer",
+    text: "First",
+    attachmentCount: 2,
+    entryKind: "eevee.input",
+  } as const;
   const next = { id: 3, mode: "steer", text: "Next" } as const;
   const queue = [later, first, next];
   assert.deepEqual(queueView([], false), []);
   assert.deepEqual(queueView([later], false), [later]);
   assert.deepEqual(queueView(queue, false), [first]);
   assert.deepEqual(queueView(queue, true), [first, next, later]);
-  assert.equal(queuedAttachments(first), 2);
+  assert.deepEqual(pendingUserInputs([...queue, { ...first, entryKind: "eevee.notice" }]), queue);
   assert.equal(queue[0], later);
 });
 
-test("restored drafts stay separate while editing and sending a queued message", () => {
+test("a returned draft keeps its server identity through failure, editing and retry", async (t) => {
+  t.after(() => clearProjectDrafts(projectA));
+  const store = getDraftStore(routerDraftKey(projectA));
   const typing = { text: "我在写的", attachments: [paste] };
-  const restored = { text: "未发送", attachments: [photo] };
-  const recovered = restoreInputs(typing, [restored]);
-  assert.deepEqual(recovered, { ...typing, detached: [restored] });
-  const editing = editQueuedDraft(recovered, { text: "下一步", attachments: [] }, "steer");
-  assert.deepEqual(draftMessage(editing), { text: "下一步", attachments: [] });
-  assert.deepEqual(leaveDraft(editing), recovered);
+  const restored = { id: 42, text: "未发送", attachments: [photo] };
+  store.change(() => typing);
+  assert.equal(store.generation(), 0);
+  store.swap((current) => editQueuedDraft(current, restored));
+  assert.equal(store.generation(), 1);
+  const attempts: ReturnType<typeof draftMessage>[] = [];
+  await store.send(async (draft) => {
+    attempts.push(draftMessage(draft));
+    store.swap(() => emptyDraft());
+    throw new EeveeConnectionError();
+  });
+  assert.equal(store.generation(), 1);
+  const editing = store.snapshot().draft;
+  assert.equal(editing.withdrawn?.id, 42);
+  assert.equal(editQueuedDraft(editing, restored), editing);
+  assert.ok(attempts[0]?.requestId);
+  assert.equal(attempts[0].returnId, 42);
+  assert.ok(store.snapshot().storageError);
+  assert.equal(draftMessage(reviseDraft(editing, { ...editing, text: "改" })).requestId, undefined);
+  await store.send(async (draft) => {
+    attempts.push(draftMessage(draft));
+  });
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.equal(store.generation(), 2);
+  assert.deepEqual(store.snapshot().draft, typing);
+  store.discard();
+  assert.equal(store.generation(), 3);
 });
 
-test("queued rows show a file's name, not its embedded contents", () => {
+test("queued rows never parse literal XML as files", () => {
   const text = '<file name="notes.md" type="text/markdown" size="9">\nsecret body\n</file>';
   const row = queuedRowText({ text }, "Attachment");
-  assert.match(row, /notes\.md/);
-  assert.doesNotMatch(row, /secret body/);
+  assert.equal(row, text);
 });

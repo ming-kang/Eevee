@@ -52,7 +52,7 @@ export class WorkerLauncher {
         `Worker profile "${profileId}" references unknown model ${model.provider}/${model.modelId}.`,
       );
     }
-    const cwd = resolve(config.workspaces[0]);
+    const cwd = resolve(config.workspaces[0].path);
     await this.#deps.assertReady?.("worker", { cwd, profile: profileId, model });
     const compaction = roleCompaction(
       "worker",

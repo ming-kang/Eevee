@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { ExecutionError } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { getProjectGitStatus, readCommittedFile } from "../src/workspace-git.ts";
-import { withTempDir } from "./helpers.ts";
+import { roots, withTempDir } from "./helpers.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -117,7 +117,7 @@ test("external abort cancels env.exec context and cleans aborted spill files", a
     try {
       const controller = new AbortController();
       setTimeout(() => controller.abort(new Error("client gone")), 30).unref();
-      const status = await getProjectGitStatus([dir], controller.signal);
+      const status = await getProjectGitStatus(roots(dir), controller.signal);
       assert.equal(status.workspaces.length, 1);
       assert.ok(execCount >= 1);
       for (const spillPath of spillPaths) {
@@ -127,7 +127,7 @@ test("external abort cancels env.exec context and cleans aborted spill files", a
       const callsBeforePreAborted = execCount;
       const preAborted = new AbortController();
       preAborted.abort(new Error("already gone"));
-      const skipped = await getProjectGitStatus([dir], preAborted.signal);
+      const skipped = await getProjectGitStatus(roots(dir), preAborted.signal);
       assert.equal(skipped.workspaces[0]?.isGitRepo, false);
       assert.equal(execCount, callsBeforePreAborted);
     } finally {

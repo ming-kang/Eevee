@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import type { Report } from "@earendil-works/pi-durable";
 import { ModelRuntime } from "@eevee/agent/models";
@@ -92,14 +92,21 @@ export async function openEngineContext(
 ): Promise<EngineContext> {
   const root = options.dataDir ?? resolveDataDir(options.env);
   const layout = dataDirLayout(root);
-  await mkdir(layout.projectsDir, { recursive: true });
-
   const store = EngineStore.open(layout.engineDb);
   let mcpRuntime: EngineMcpRuntime | undefined;
   let networkProxy: ProcessNetworkProxy | undefined;
   try {
+    await mkdir(layout.projectsDir, { recursive: true });
     await recoverConfigImport(store, layout);
     await sweepDeletedProjects(layout, store);
+    const directories = new Set(await readdir(layout.projectsDir));
+    for (const { id } of store.listProjects()) {
+      if (!directories.delete(id)) console.warn(`Missing project directory: ${id}`);
+    }
+    for (const id of store.unreadableProjects()) directories.delete(id);
+    for (const { id } of store.listDeletingProjects()) directories.delete(id);
+    for (const name of directories)
+      console.warn(`Unrecognized project storage: ${JSON.stringify(name)}`);
     const proxy = bindProcessNetworkProxy(() => readEngineSettings(store).proxy);
     networkProxy = proxy;
     store.subscribe((change) => {

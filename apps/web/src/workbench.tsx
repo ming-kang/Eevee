@@ -1,12 +1,10 @@
-import {
-  type EeveeMessageRef,
-  type ProjectId,
-  type ProjectState,
-  type ProjectSummary,
-  type QuestionId,
-  type WorkspaceFile,
-  workspaceKey,
-  workspaceRoot,
+import type {
+  EeveeMessageRef,
+  ProjectId,
+  ProjectState,
+  ProjectSummary,
+  QuestionId,
+  WorkspaceFile,
 } from "@eevee/protocol";
 import { History, PanelLeftOpen, PanelRightClose, Plus, Search } from "lucide-react";
 import {
@@ -28,6 +26,7 @@ import { activeBoardWork, type BoardSelection, ticketAnchor } from "./board.ts";
 import { BoardList } from "./board-list.tsx";
 import { CenterTabs } from "./center-tabs.tsx";
 import { ConversationReaders, useConversationReaders } from "./conversation-readers.tsx";
+import { isTabBound } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
 import { type RouterFocus, routerFocusKey } from "./eevee-links.ts";
 import { FILE_SEARCH_ID, FileExplorer } from "./file-explorer.tsx";
@@ -230,8 +229,8 @@ export function Workbench({
   const openFiles = useMemo(() => {
     const list: WorkspaceFile[] = [];
     for (const item of documents) {
-      if (project.workspaces.includes(item.workspaceId))
-        list.push({ ...item.file, workspace: workspaceKey(item.workspaceId) });
+      if (isTabBound(project.workspaces, item))
+        list.push({ ...item.file, workspace: item.root.key });
     }
     return list;
   }, [documents, project.workspaces]);
@@ -512,8 +511,8 @@ export function Workbench({
   );
   const activeFile = useMemo(
     () =>
-      activeTab && project.workspaces.includes(activeTab.workspaceId)
-        ? { workspace: workspaceKey(activeTab.workspaceId), path: activeTab.file.path }
+      activeTab && isTabBound(project.workspaces, activeTab)
+        ? { workspace: activeTab.root.key, path: activeTab.file.path }
         : undefined,
     [activeTab, project.workspaces],
   );
@@ -856,7 +855,7 @@ export function Workbench({
                     openQuoteAnchor({
                       kind: "file",
                       path: file.path,
-                      workspace: workspaceRoot(project.workspaces, file.workspace),
+                      workspace: file.workspace,
                       start: line,
                     }),
                   resolveFile,

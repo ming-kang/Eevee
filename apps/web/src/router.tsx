@@ -1,7 +1,6 @@
 import {
   agentStateOf,
   type BackgroundTaskId,
-  type InputMode,
   inboxStateOf,
   isClosedTicket,
   liveStateOf,
@@ -9,7 +8,6 @@ import {
   plainText,
   type QuestionId,
   type QueuedConversationInput,
-  type RestoreRouterInputsResponse,
   type RouterQuestion,
   selectQueuedInputs,
   type TicketSummary as Ticket,
@@ -24,7 +22,6 @@ import {
   Undo2,
 } from "lucide-react";
 import {
-  type ComponentProps,
   memo,
   type ReactNode,
   type RefObject,
@@ -38,15 +35,9 @@ import { api, useAction } from "./api.ts";
 import { isStopShortcut } from "./composer-gates.ts";
 import { pendingUserInputs } from "./composer-queue.ts";
 import { Transcript } from "./conversation.tsx";
-import {
-  draftMessage,
-  leaveDraft,
-  type QueuedContent,
-  restoreInputs,
-  routerDraftKey,
-} from "./drafts.ts";
+import { leaveDraft, routerDraftKey } from "./drafts.ts";
 import { type RouterFocus, resolveRouterFocus } from "./eevee-links.ts";
-import { type Problem, toActionProblem } from "./error-messages.ts";
+import type { Problem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { type ComposerContext, MessageComposer } from "./message-composer.tsx";
 import { NotificationOffer } from "./notification-offer.tsx";
@@ -55,12 +46,11 @@ import { ProjectAvatar } from "./project-avatar.tsx";
 import { questionReminders } from "./question-transcript.ts";
 import { QuestionVisibility } from "./question-turn.tsx";
 import { QueueTray } from "./queue-tray.tsx";
-import type { Quote, QuoteAnchor } from "./quote.ts";
+import type { DisplayAnchor, Quote } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRouterConversation } from "./router-conversation.tsx";
 import { ROUTER_OWNER, RouterTasksButton } from "./router-tasks.tsx";
 import { shortcutHint } from "./shortcuts.ts";
-import { showToast } from "./toast.ts";
 import { RouterRetry, useStableLivePhase } from "./transcript-awareness.tsx";
 import type { ReturnToReading } from "./transcript-viewport.ts";
 import { ErrorLine } from "./ui.tsx";
@@ -113,27 +103,22 @@ function WelcomeEmptySurface({
 
 const RouterComposer = memo(function RouterComposer({
   queued,
-  queueBusy,
-  withdraw,
-  resend,
+  run,
   stop,
   stopping,
   ...context
 }: ComposerContext & {
   queued: readonly QueuedConversationInput[];
-  queueBusy: boolean;
-  withdraw: ComponentProps<typeof QueueTray>["withdraw"];
-  resend: ComponentProps<typeof QueueTray>["resend"];
+  run: ReturnType<typeof useAction>["run"];
   stop?: () => void;
   stopping: boolean;
 }) {
   const { t } = useI18n();
   const input = useDraft(routerDraftKey(context.projectId));
-  const { paused, withdrawn } = input.draft;
+  const { paused } = input.draft;
 
   function cancelEdit() {
-    input.store.swap((current) => leaveDraft(current, !withdrawn));
-    if (withdrawn) void resend(draftMessage(withdrawn.content), withdrawn.mode);
+    input.store.swap(leaveDraft);
     context.textarea.current?.focus();
   }
 
@@ -141,14 +126,14 @@ const RouterComposer = memo(function RouterComposer({
     <MessageComposer
       {...context}
       input={input}
-      disabled={stopping || queueBusy}
+      disabled={stopping}
       actions={
         <>
           {paused && (
             <button
               type="button"
               className="button cancel-edit"
-              disabled={input.busy || queueBusy}
+              disabled={input.busy || stopping}
               onClick={cancelEdit}
             >
               {t("Cancel edit")}
@@ -172,10 +157,11 @@ const RouterComposer = memo(function RouterComposer({
       <QueueTray
         queued={queued}
         input={input}
-        locked={input.busy || queueBusy}
+        locked={input.busy || stopping}
         textarea={context.textarea}
-        withdraw={withdraw}
-        resend={resend}
+        projectId={context.projectId}
+        hidden={context.hidden}
+        run={run}
       />
     </MessageComposer>
   );
@@ -237,7 +223,7 @@ export const Router = memo(function Router({
   openRecord: (entryId: number, toolCallId?: string) => void;
   openTasks: (taskId?: BackgroundTaskId) => void;
   searchHistory: (search: string) => void;
-  openQuoteAnchor?: (anchor: QuoteAnchor) => void;
+  openQuoteAnchor?: (anchor: DisplayAnchor) => void;
   hidden: boolean;
   header: ReactNode;
   mobile: boolean;
@@ -271,57 +257,12 @@ export const Router = memo(function Router({
     live?.compactions?.some((task) => task.blocking || task.trigger === "manual") ?? false;
   const backoff = live?.generation?.retry;
   const presence = liveBusy ? t(stablePhase) : undefined;
-  const restore = useCallback(
-    (request: () => Promise<RestoreRouterInputsResponse>) => {
-      const store = getDraftStore(draftKey);
-      if (store.snapshot().busy) return;
-      void run(async () => {
-        const { restored } = await request();
-        if (restored.length) {
-          store.swap((current) => restoreInputs(current, restored));
-          textarea.current?.focus();
-        }
-      });
-    },
-    [run, draftKey],
-  );
-  const [queueBusy, setQueueBusy] = useState(false);
-  const withdrawQueued = useCallback(
-    async (id: number) => {
-      if (getDraftStore(draftKey).snapshot().busy) return undefined;
-      setQueueBusy(true);
-      try {
-        const { restored } = await api.withdrawRouterInput(projectId, id);
-        return restored[0];
-      } catch (withdrawError) {
-        showToast("Action failed: {message}", toActionProblem(withdrawError));
-        return undefined;
-      } finally {
-        setQueueBusy(false);
-      }
-    },
-    [draftKey, projectId],
-  );
-  const resendQueued = useCallback(
-    async (content: QueuedContent, mode: InputMode) => {
-      try {
-        await api.sendRouterMessage(projectId, {
-          text: content.text,
-          attachments: [...(content.attachments ?? [])],
-          mode,
-          requestId: crypto.randomUUID(),
-        });
-      } catch (resendError) {
-        getDraftStore(draftKey).swap((current) => restoreInputs(current, [content]));
-        showToast("Action failed: {message}", toActionProblem(resendError));
-      }
-    },
-    [draftKey, projectId],
-  );
-  const stopRouter = useCallback(
-    () => restore(() => api.stopRouter(projectId)),
-    [restore, projectId],
-  );
+  const stopRouter = useCallback(() => {
+    if (busy || getDraftStore(draftKey).snapshot().busy) return;
+    void run(async () => {
+      await api.stopRouter(projectId);
+    });
+  }, [busy, draftKey, projectId, run]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (hidden || !enabled || !isStopShortcut(event) || document.querySelector("dialog[open]")) {
@@ -489,9 +430,7 @@ export const Router = memo(function Router({
           projectId={projectId}
           tickets={tickets}
           queued={queued}
-          queueBusy={queueBusy}
-          withdraw={withdrawQueued}
-          resend={resendQueued}
+          run={run}
           hidden={hidden}
           textarea={textarea}
           agent={agent}

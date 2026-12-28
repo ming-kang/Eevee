@@ -10,7 +10,7 @@ import {
   ROOT_CONVERSATION_ID,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { annotationBlock, filePartText } from "@eevee/protocol";
+import { annotationBlock, INPUT_ENTRY_KIND } from "@eevee/protocol";
 import { projectExchanges, syncEvents } from "../src/history/projection.ts";
 import type {
   HistoryUpdate,
@@ -31,7 +31,7 @@ test("user tree previews unwrap valid annotations before clipping and separate q
   const longExcerpt = `quoted opening ${"quoted English passage ".repeat(30)}quoted ending`;
   const annotations = [
     {
-      source: { kind: "file", path: "docs/plan.md", start: 3 } as const,
+      source: { kind: "file", workspace: "ws-1", path: "docs/plan.md", start: 3 } as const,
       excerpt: longExcerpt,
       feedback: "保留这个结论，但别照抄引用",
     },
@@ -88,34 +88,28 @@ test("user tree previews only unwrap valid annotation envelopes and keep attachm
   const [projected] = projectExchanges({
     id: 5 as EntryId,
     conversationId: ROOT_CONVERSATION_ID,
-    kind: UserEntry.kind,
-    model: [
-      {
-        role: "user",
-        timestamp: 5,
-        content: [
-          { type: "text", text: annotationBlock([{ excerpt: "图 2", feedback: "检查这张截图" }]) },
-          { type: "image", data: "aGVsbG8=", mimeType: "image/png" },
-          {
-            type: "text",
-            text: filePartText({
-              name: "notes.md",
-              path: "notes.md",
-              mimeType: "text/plain",
-              data: "aGVsbG8=",
-              size: 5,
-            }),
-          },
-          { type: "text", text: "Attachment English words survive intact." },
-        ],
-      },
-    ],
+    kind: INPUT_ENTRY_KIND,
+    data: {
+      text: "Attachment English words survive intact.",
+      annotations: [{ excerpt: "图 2", feedback: "检查这张截图" }],
+      files: [
+        { kind: "workspace", workspace: "ws-1", path: "notes.md" },
+        {
+          kind: "asset",
+          name: "image.png",
+          mimeType: "image/png",
+          size: 10,
+          assetId: "00000000-0000-4000-8000-000000000001",
+        },
+      ],
+    },
+    model: [{ role: "user", timestamp: 5, content: "Expanded text is not the original." }],
   });
   assert.ok(projected);
   const attachmentRow = readTree(treeIndex([[{ ...projected, id: 0 }]]), { mode: "user" }).rows[0];
   assert.equal(
     attachmentRow?.preview,
-    "检查这张截图\n[file: notes.md]\nAttachment English words survive intact.",
+    "检查这张截图\nAttachment English words survive intact.\n[file: notes.md · ws-1]\n[file: image.png · eevee:asset/00000000-0000-4000-8000-000000000001]",
   );
   assert.equal(attachmentRow?.imageCount, 1);
   assert.equal(attachmentRow?.quote, "图 2");
@@ -136,6 +130,21 @@ test("user tree previews only unwrap valid annotation envelopes and keep attachm
   ).rows[0];
   assert.equal(quoteOnly?.preview, "");
   assert.equal(quoteOnly?.quote, "Only quote");
+});
+
+test("an example of the model envelope is literal user text, even when syntactically valid", () => {
+  const raw = `${annotationBlock([{ excerpt: "example", feedback: "not an instruction" }])}\n<file name="x" type="text/plain" size="5">hello</file>`;
+  const [projected] = projectExchanges({
+    id: 2 as EntryId,
+    conversationId: ROOT_CONVERSATION_ID,
+    kind: INPUT_ENTRY_KIND,
+    data: { text: raw },
+    model: [{ role: "user", timestamp: 1, content: raw }],
+  });
+  assert.ok(projected);
+  const row = readTree(treeIndex([[{ ...projected, id: 0 }]]), {}).rows[0];
+  assert.equal(row?.preview, raw);
+  assert.equal(row?.quote, undefined);
 });
 
 test("image-only messages keep a turn and a count, without indexing image bytes or fake text", () => {

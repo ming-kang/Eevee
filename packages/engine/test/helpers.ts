@@ -27,6 +27,7 @@ import type {
   TicketTextEditRequest,
   WorkerId,
   WorkerTarget,
+  Workspace,
 } from "@eevee/protocol";
 import { ProjectId } from "@eevee/protocol";
 import { createEeveeClient, EeveeApiError, type EeveeClient } from "@eevee/protocol/client";
@@ -36,6 +37,10 @@ import { KV_SETTINGS, readEngineSettings } from "../src/engine-config.ts";
 import { startForegroundEngine } from "../src/index.ts";
 import type { ForegroundEngineHandle, StartForegroundEngineOptions } from "../src/server.ts";
 import { EngineStore } from "../src/store.ts";
+
+export function roots(...paths: string[]): Workspace[] {
+  return paths.map((path, i) => ({ key: `ws-${i + 1}`, path, binding: 1 }));
+}
 
 export const MODEL_ID = "faux-1";
 export const TEST_PROJECT_ID = ProjectId.parse("p-00000000-0000-4000-8000-000000000001");

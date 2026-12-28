@@ -677,7 +677,7 @@ test("a task that reports its log path already has a readable log", async () => 
           for (const change of changes) {
             if (change.type !== "task" || change.value.kind !== BACKGROUND_SHELL_TASK_NAME)
               continue;
-            const { logPath } = backgroundTaskRecordFromTask(change.value);
+            const { logPath } = backgroundTaskRecordFromTask(change.value, th.logPath);
             if (logPath !== undefined && !existsSync(logPath)) missing.push(logPath);
           }
         },

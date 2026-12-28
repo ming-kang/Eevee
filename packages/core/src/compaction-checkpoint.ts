@@ -15,15 +15,19 @@ import { type CheckpointProvider, runningTasksNote } from "@eevee/agent";
 import {
   annotationBlock,
   estimateTokens,
+  extractContentText,
   formatEeveeRef,
+  INPUT_ENTRY_KIND,
   isCompactionEntry,
   type NoticeData,
-  parseFilePart,
   type RouterMessageData,
+  routerInputData,
 } from "@eevee/protocol";
 import { formatTicketBrief } from "./agent-input.ts";
 import { NoticeEntry, RouterMessageEntry, WorkerRunDoc } from "./docs.ts";
 import { centeredExcerpt, userTextForPreview } from "./history/excerpt.ts";
+import { originalInput } from "./history/projection.ts";
+import { eventBody } from "./history/records.ts";
 import { boundary } from "./history/text.ts";
 import { routerOpening } from "./router-opening.ts";
 import { ticketForConversation } from "./ticket-store.ts";
@@ -55,15 +59,12 @@ function clip(text: string): string {
 function inputText(entry: EntryRecord): string | undefined {
   const message = entry.model?.[0];
   if (message?.role !== "user") return undefined;
-  const text =
-    typeof message.content === "string"
-      ? message.content
-      : message.content
-          .flatMap((part) => (part.type === "text" && !parseFilePart(part.text) ? [part.text] : []))
-          .join("\n");
-  if (!text.startsWith("<annotations>") || estimateTextTokens(text) <= MAX_MESSAGE_TOKENS)
-    return text;
-  const { body, quote } = userTextForPreview(text);
+  const input = routerInputData(entry);
+  if (!input) return extractContentText(message.content);
+  const original = originalInput(input);
+  const text = eventBody(original);
+  if (!original.annotations.length || estimateTextTokens(text) <= MAX_MESSAGE_TOKENS) return text;
+  const { body, quote } = userTextForPreview(original.text, original.annotations);
   const preview = quote && annotationBlock([{ excerpt: centeredExcerpt(quote, undefined, 120) }]);
   return [preview, body].filter(Boolean).join("\n\n");
 }
@@ -189,7 +190,7 @@ async function directions(
         text = noticeDirectionText(entry, root && hasHistory);
         if (!text) continue;
       } else {
-        if (!router && !UserEntry.is(entry)) continue;
+        if (!router && !UserEntry.is(entry) && entry.kind !== INPUT_ENTRY_KIND) continue;
         const body = (router ? entry.data?.text : inputText(entry))?.trim();
         if (!body) continue;
         const source =
@@ -204,7 +205,12 @@ async function directions(
         break scan;
       }
       budget -= tokens;
-      if (root && hasHistory && UserEntry.is(entry) && ++userMessages > RECENT_USER_MESSAGES) {
+      if (
+        root &&
+        hasHistory &&
+        (UserEntry.is(entry) || entry.kind === INPUT_ENTRY_KIND) &&
+        ++userMessages > RECENT_USER_MESSAGES
+      ) {
         omittedThrough ??= entry.id;
         continue;
       }

@@ -1,10 +1,10 @@
-import { type ProjectId, type ProjectSummary, workspaceKey } from "@eevee/protocol";
+import type { ProjectId, ProjectSummary } from "@eevee/protocol";
 import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { OpenChange } from "./document-change-steps.tsx";
 import { FilePreview } from "./document-file-preview.tsx";
 import type { LeaveDocument } from "./document-leave.tsx";
 import { type FileFocus, fileFocusMatchesFile } from "./document-quote.ts";
-import { type DocumentTab, documentTabId } from "./document-tabs.ts";
+import { type DocumentTab, documentTabId, isTabBound } from "./document-tabs.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import type { Annotation, Quote } from "./quote.ts";
 import type { WorkspaceChange } from "./workspace-changes.ts";
@@ -82,7 +82,8 @@ export const Documents = memo(function Documents({
               <DocumentPane
                 projectId={project.id}
                 tab={tab}
-                removed={!project.workspaces.includes(tab.workspaceId)}
+                key={tab.root.binding}
+                removed={!isTabBound(project.workspaces, tab)}
                 git={git}
                 leave={leave}
                 close={close}
@@ -125,16 +126,14 @@ function DocumentPane({
   openChange: OpenChange;
   fileFocus?: FileFocus;
 }) {
-  const file = useMemo(
-    () => ({ ...tab.file, workspace: workspaceKey(tab.workspaceId) }),
-    [tab.file, tab.workspaceId],
-  );
+  const file = useMemo(() => ({ ...tab.file, workspace: tab.root.key }), [tab.file, tab.root.key]);
   const info = git.byWorkspace.get(file.workspace);
   const focus = fileFocus && fileFocusMatchesFile(fileFocus, file) ? fileFocus : undefined;
   return (
     <FilePreview
       {...rest}
-      directory={tab.workspaceId}
+      directory={tab.root.path}
+      binding={tab.root.binding}
       file={file}
       id={documentTabId(tab)}
       gitStatus={

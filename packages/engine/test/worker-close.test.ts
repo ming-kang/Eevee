@@ -72,8 +72,15 @@ test("HTTP Board close refuses active tasks without mutating Worker, then stopTa
 
       await waitFor(async () => {
         const current = await client.getTicket(projectId, ticket.id);
-        return current.ticket.workers[0]?.activity === "idle" && current.ticket.activeTasks === 1;
-      }, "worker replied with active background task");
+        if (current.ticket.workers[0]?.activity !== "idle" || current.ticket.activeTasks !== 1)
+          return false;
+        const { tasks } = await client.listTasks(projectId, {
+          kind: "worker",
+          ticketId: ticket.id,
+          workerId,
+        });
+        return tasks[0]?.status === "running";
+      }, "worker replied with a running background task");
 
       const refused = await client.closeWorker(projectId, ticket.id, workerId);
       assert.equal(refused.closed, false);

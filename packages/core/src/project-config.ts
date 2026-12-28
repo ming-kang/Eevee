@@ -1,4 +1,4 @@
-import { DEFAULT_BACKGROUND_AFTER_MS } from "@eevee/agent";
+import { DEFAULT_BACKGROUND_AFTER_MS, type TasksExtensionOptions } from "@eevee/agent";
 import {
   configuredWorkerProfiles,
   type ModelSlots,
@@ -6,6 +6,7 @@ import {
   type ToolsSettings,
   WORKER_PROFILE_DESCRIPTIONS,
   type WorkerModels,
+  type Workspace,
 } from "@eevee/protocol";
 
 export type ProjectLimits = {
@@ -40,8 +41,8 @@ export function resolveProjectLimits(...layers: readonly ProjectLimitsLayer[]): 
 
 export type ProjectConfig = {
   readonly title: string;
-  readonly workspaces: readonly [string, ...string[]];
-  readonly env?: Readonly<Record<string, string>>;
+  readonly workspaces: readonly [Workspace, ...Workspace[]];
+  readonly shellEnvironment?: TasksExtensionOptions["shellEnvironment"];
   readonly sharedInstructions?: string;
   readonly genui?: boolean;
   readonly modelSlots?: ModelSlots;

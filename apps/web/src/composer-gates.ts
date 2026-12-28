@@ -1,4 +1,4 @@
-import type { CompactConversationRequest, ModelInfo } from "@eevee/protocol";
+import type { CompactConversationRequest } from "@eevee/protocol";
 import { compactInvocation } from "./composer-slash.ts";
 import { type Draft, hasDraft } from "./drafts.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
@@ -42,11 +42,10 @@ export function sendGate(
   draft: Draft,
   options: {
     readiness?: ReadinessNotice;
-    model?: Pick<ModelInfo, "input">;
     attaching?: boolean;
   },
 ): SendGate {
-  const { readiness, model, attaching } = options;
+  const { readiness, attaching } = options;
   if (attaching) return { kind: "blocked", summary: "Adding attachments…" };
   if (readiness) return { kind: "blocked", ...readiness };
   if (!hasDraft(draft)) return { kind: "empty" };
@@ -56,13 +55,6 @@ export function sendGate(
     return attachments.length || annotations?.length
       ? { kind: "blocked", summary: "Remove attachments before compacting." }
       : { kind: "compact", request: compact };
-  }
-  if (
-    model?.input &&
-    !model.input.includes("image") &&
-    attachments.some((item) => item.kind !== "paste" && item.mimeType?.startsWith("image/"))
-  ) {
-    return { kind: "blocked", summary: "This model cannot read images.", section: "models" };
   }
   return { kind: "message" };
 }

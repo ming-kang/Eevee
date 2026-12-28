@@ -69,7 +69,9 @@ export function useWorkspaceGit(
     },
     [project.id],
   );
-  const { data: latest, error } = useQuery(load, project.updatedAt + revision + pulse, active);
+  const { data: latest, error } = useQuery(load, project.updatedAt + revision + pulse, active, {
+    cacheKey: `git:${project.id}:${project.workspaceRevision}`,
+  });
   const data = useSettled(latest);
   const byWorkspace = useMemo(() => {
     const map = new Map<WorkspaceKey, WorkspaceGitInfo>();

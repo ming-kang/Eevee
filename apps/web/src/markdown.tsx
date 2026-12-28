@@ -285,10 +285,10 @@ export const Markdown = memo(function Markdown({
   const links = useMemo<MarkdownLinks | undefined>(
     () =>
       projectId && {
-        address: (ref) => addressOf(ref, projectId, routerSource),
+        address: (ref) => addressOf(ref, projectId, routerSource, rich?.workspaces),
         resolve: resolveLink,
       },
-    [projectId, routerSource, resolveLink],
+    [projectId, routerSource, resolveLink, rich?.workspaces],
   );
   const richImages = richBlocks && !!rich;
   const effectiveImageResolver = useMemo(

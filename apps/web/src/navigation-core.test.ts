@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { TicketId, WorkerId, type WorkspaceKey, workspaceKey } from "@eevee/protocol";
+import { TicketId, WorkerId, type WorkspaceKey } from "@eevee/protocol";
 import { projectSlug, spotRoot } from "./address.ts";
 import { createOverlayStack } from "./escape-stack.ts";
 import type { LayoutKind } from "./layout.ts";
@@ -15,6 +15,7 @@ import {
   ticketPlace,
 } from "./place.ts";
 import { projectA, projectB } from "./test-projects.ts";
+import { roots } from "./workspace-fixture.test-helper.ts";
 
 const a = projectSlug(projectA);
 const b = projectSlug(projectB);
@@ -433,14 +434,17 @@ test("the Board owns the center on entry and after the last document closes", ()
 test("a history entry remembers the folder it was opened in, even after a reload", () => {
   const { browser, history } = opened();
   const file = (key: WorkspaceKey) => ({ path: "z.md", key });
-  const [more, lone] = [workspaceKey("/work/more"), workspaceKey("/work/lone")];
+  const workspaces = roots("/work/more", "/work/lone");
+  const [first, second] = workspaces;
+  assert.ok(first && second);
+  const more = first.key;
+  const lone = second.key;
   history.go({ center: "document", file: file(lone), folder: file(lone) });
   history.go({ center: "document", file: { path: "s.md", key: lone } });
   assert.deepEqual(browser.trail, ["/", `/files/z.md?key=${lone}`, `/files/s.md?key=${lone}`]);
-  const roots = ["/work/more", "/work/lone"];
-  const rootOfVisit = (visited: typeof history, list = roots) => {
+  const rootOfVisit = (visited: typeof history, list = workspaces) => {
     const { file, folder } = visited.current.place;
-    return [file, folder].map((spot) => spot && spotRoot(list, spot));
+    return [file, folder].map((spot) => spot && spotRoot(list, spot)?.path);
   };
   browser.travel(-1);
   assert.deepEqual(rootOfVisit(history), ["/work/lone", "/work/lone"]);
@@ -448,7 +452,9 @@ test("a history entry remembers the folder it was opened in, even after a reload
   const reloaded = browser.open();
   browser.travel(-1);
   assert.deepEqual(rootOfVisit(reloaded), ["/work/lone", "/work/lone"]);
-  assert.deepEqual(rootOfVisit(reloaded, ["/work/more"]), [undefined, undefined]);
+  const moved = { ...second, binding: 2, path: "/new" };
+  assert.deepEqual(rootOfVisit(reloaded, [moved, first]), ["/new", "/new"]);
+  assert.deepEqual(rootOfVisit(reloaded, roots("/work/lone")), [undefined, undefined]);
   browser.type(`#/${a}/files/other.md`);
   assert.equal(rootOfVisit(reloaded)[0], undefined);
   assert.notEqual(

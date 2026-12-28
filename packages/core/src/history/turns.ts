@@ -9,11 +9,11 @@ import {
 } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
 import { userTextForPreview } from "./excerpt.ts";
-import type { RouterHistoryIndex } from "./records.ts";
+import type { RouterHistoryEvent, RouterHistoryIndex } from "./records.ts";
 import { excerpt } from "./text.ts";
 
-function turnPreview(text: string) {
-  const { body, quote } = userTextForPreview(text);
+function turnPreview({ text, annotations }: RouterHistoryEvent) {
+  const { body, quote } = userTextForPreview(text, annotations);
   const sample = excerpt(body || quote || "", 0, TURN_PREVIEW_LENGTH * 2);
   const preview = plainText(sample) || sample;
   return preview.length <= TURN_PREVIEW_LENGTH
@@ -37,12 +37,12 @@ export function readTurns(index: RouterHistoryIndex, input: RouterTurnsQuery): R
     firstEntryId: window?.firstEntryId ?? null,
     focus: window?.focus ?? null,
     rows:
-      window?.events.map(({ entryId, at, text, imageCount }, i) => ({
+      window?.events.map((event, i) => ({
         turn: window.start + i,
-        entryId,
-        at,
-        preview: turnPreview(text),
-        ...(imageCount && { imageCount }),
+        entryId: event.entryId,
+        at: event.at,
+        preview: turnPreview(event),
+        ...(event.imageCount && { imageCount: event.imageCount }),
       })) ?? [],
   };
 }

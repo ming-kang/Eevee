@@ -130,6 +130,12 @@
   @media (pointer: coarse) { .message-origin > a { @apply -my-1.5 inline-block leading-8; } }
   .message-references { @apply mt-1 flex flex-wrap gap-1.5; font-size: var(--ev-reading-meta); }
   .message-references li { @apply max-w-full rounded-lg border border-line bg-canvas px-2 py-1 wrap-anywhere; }
+  .sent-file { @apply flex flex-wrap items-center gap-1.5; }
+  .sent-file-origin { @apply text-muted; }
+  .sent-file svg { @apply size-3.5 shrink-0; }
+  .sent-file a { @apply inline-flex min-w-0 items-center gap-1; }
+  .sent-file :is(a, button) { @apply can-hover-or-open:text-accent; }
+  .sent-image img { @apply size-20 rounded-md object-contain; }
   .user-message {
     @apply self-end rounded-2xl rounded-br-md px-4 py-2.5;
     max-width: min(76%, 36rem);

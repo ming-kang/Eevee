@@ -7,14 +7,12 @@ export function DocumentConflictBanner({
   projectId,
   file,
   url,
-  directory,
   editing,
   reload,
 }: {
   projectId: ProjectId;
   file: WorkspaceFile;
   url: string;
-  directory: string;
   editing: DocumentEditing;
   reload: () => void;
 }) {
@@ -44,7 +42,6 @@ export function DocumentConflictBanner({
           workspace={file.workspace}
           path={file.path}
           url={url}
-          directory={directory}
           mine={draft.content}
           busy={busy}
           reload={() => {

@@ -1,30 +1,21 @@
-import { mkdir, opendir, readdir, realpath, stat } from "node:fs/promises";
+import { constants, type Stats } from "node:fs";
+import { lstat, mkdir, open, opendir, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { errorCode, errorMessage } from "@eevee/agent";
 import type {
   CreateDirectoryRequest,
   DirectoryEntry,
+  ListDirectoriesQuery,
   ListDirectoriesResponse,
 } from "@eevee/protocol";
+import { browsable, directoryPlaces, pathKey } from "./directory-places.ts";
 import { EngineError } from "./engine-error.ts";
 
-type ListDirectoriesOptions = {
-  readonly path?: string;
-  readonly q?: string;
-  readonly limit?: number;
+type ListDirectoriesOptions = ListDirectoriesQuery & {
   readonly recentWorkspaces?: readonly string[];
   readonly homeDir?: string;
 };
-
-async function isDirectoryPath(target: string): Promise<boolean> {
-  try {
-    const info = await stat(target);
-    return info.isDirectory();
-  } catch {
-    return false;
-  }
-}
 
 function expandHomePath(rawPath: string, homeDir: string): string {
   if (rawPath === "~") return homeDir;
@@ -63,9 +54,7 @@ async function listWindowsDrives(): Promise<DirectoryEntry[]> {
   }
   if (inflightDrives !== undefined) return inflightDrives;
   const run = Promise.all(
-    windowsDrives.map(async (path) =>
-      (await isDirectoryPath(path)) ? { name: path, path } : undefined,
-    ),
+    windowsDrives.map(async (path) => ((await browsable(path)) ? { name: path, path } : undefined)),
   ).then((entries) => {
     const drives = entries.filter((entry): entry is DirectoryEntry => entry !== undefined);
     cachedDrives = { expiresAt: Date.now() + DRIVES_CACHE_TTL_MS, drives };
@@ -132,122 +121,158 @@ export async function createDirectory({
   return { name, path };
 }
 
-export async function listDirectories(
-  input?: ListDirectoriesOptions,
-): Promise<ListDirectoriesResponse> {
-  const homeDir = resolve(input?.homeDir?.trim() || homedir());
-  const homeExists = await isDirectoryPath(homeDir);
-  const limit = Math.min(Math.max(input?.limit ?? 80, 1), 200);
-
-  const roots: DirectoryEntry[] = [];
-  if (homeExists) {
-    roots.push({ name: "~", path: homeDir });
-  }
-
-  let firstRecentParent: string | undefined;
-  const seenParents = new Set<string>();
+async function recentDirectories(workspaces: readonly string[]): Promise<DirectoryEntry[]> {
   const recent: DirectoryEntry[] = [];
-  const seenWorkspaces = new Set<string>();
-  for (const ws of input?.recentWorkspaces ?? []) {
-    const trimmed = ws.trim();
-    if (trimmed.length === 0) continue;
-    const workspace = resolve(driveRoot(trimmed));
-    const key = process.platform === "win32" ? workspace.toLowerCase() : workspace;
-    if (seenWorkspaces.has(key)) continue;
-    seenWorkspaces.add(key);
-    if (recent.length < 8 && (await isDirectoryPath(workspace))) {
-      recent.push(await directoryEntry(basename(workspace) || workspace, workspace));
-    }
-    const parent = dirname(workspace);
-    if (seenParents.has(parent)) continue;
-    seenParents.add(parent);
-    if (!(await isDirectoryPath(parent))) continue;
-    if (firstRecentParent === undefined) {
-      firstRecentParent = parent;
-    }
-    if (parent !== homeDir && roots.length < (homeExists ? 3 : 2)) {
-      roots.push({ name: basename(parent) || parent, path: parent });
-    }
-    if (recent.length >= 8 && roots.length >= (homeExists ? 3 : 2)) break;
+  const seen = new Set<string>();
+  for (const workspace of workspaces) {
+    const target = driveRoot(workspace);
+    if (!isAbsolute(target)) continue;
+    const path = resolve(target);
+    const key = pathKey(path);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (await browsable(path)) recent.push(await directoryEntry(basename(path) || path, path));
+    if (recent.length === 8) break;
   }
+  return recent;
+}
 
-  const defaultStartDir = firstRecentParent ?? homeDir;
-  const rawPath = input?.path?.trim() ?? "";
+async function entryStats(path: string): Promise<Stats> {
+  const info = await lstat(path);
+  if (!info.isSymbolicLink()) return info;
+  const target = await stat(path);
+  return target.isDirectory() ? target : info;
+}
 
-  let resolvedDir = defaultStartDir;
-  let exactDirectory: string | null = null;
+function fileEntry(path: string, info: Stats): DirectoryEntry {
+  return { kind: "file", name: basename(path), path, size: info.size, modifiedAt: info.mtimeMs };
+}
 
-  if (rawPath.length === 0) {
-    if (await isDirectoryPath(defaultStartDir)) {
-      exactDirectory = defaultStartDir;
-    }
-  } else {
-    const expandedPath = driveRoot(expandHomePath(rawPath, homeDir));
-    const candidate = resolve(expandedPath);
-    if (await isDirectoryPath(candidate)) {
-      exactDirectory = candidate;
-      resolvedDir = candidate;
+async function readEntries(dir: string, input: ListDirectoriesQuery) {
+  const filter = input.q?.trim().toLowerCase() ?? "";
+  const names = await readdir(dir, { withFileTypes: true });
+  const matches: DirectoryEntry[] = [];
+  const sort = input.sort ?? "name";
+  const needsMetadata: string[] = [];
+  for (const item of names) {
+    const { name } = item;
+    if (name.startsWith(".") && !filter.startsWith(".")) continue;
+    if (!name.toLowerCase().includes(filter)) continue;
+    if (!item.isDirectory() && !item.isSymbolicLink() && !(input.mode === "files" && item.isFile()))
+      continue;
+    if (item.isSymbolicLink() || sort === "modifiedAt" || (sort === "size" && item.isFile())) {
+      needsMetadata.push(name);
     } else {
-      const parentCandidate = dirname(candidate);
-      if (await isDirectoryPath(parentCandidate)) resolvedDir = parentCandidate;
+      matches.push({
+        name,
+        path: join(dir, name),
+        kind: item.isDirectory() ? "directory" : "file",
+      });
     }
   }
-  const filter = input?.q?.trim().toLowerCase() ?? "";
-
-  const matchedNames: string[] = [];
-  try {
-    const dirents = await readdir(resolvedDir, { withFileTypes: true });
-    const symlinkCandidates: string[] = [];
-    for (const dirent of dirents) {
-      const name = dirent.name;
-      if (name.startsWith(".") && !filter.startsWith(".")) continue;
-      if (name === "node_modules" && !filter.startsWith("node_modules")) continue;
-      if (filter.length > 0 && !name.toLowerCase().includes(filter)) continue;
-
-      if (dirent.isDirectory()) {
-        matchedNames.push(name);
-      } else if (dirent.isSymbolicLink()) {
-        symlinkCandidates.push(name);
-      }
-    }
-    if (symlinkCandidates.length > 0) {
-      const resolvedLinks = await Promise.all(
-        symlinkCandidates.map(async (name) =>
-          (await isDirectoryPath(join(resolvedDir, name))) ? name : undefined,
-        ),
-      );
-      for (const name of resolvedLinks) {
-        if (name !== undefined) matchedNames.push(name);
-      }
-    }
-  } catch {}
-
-  matchedNames.sort((a, b) => {
-    if (filter.length > 0) {
-      const aStarts = a.toLowerCase().startsWith(filter);
-      const bStarts = b.toLowerCase().startsWith(filter);
-      if (aStarts !== bStarts) return aStarts ? -1 : 1;
-    }
-    return DIR_NAME_COLLATOR.compare(a, b);
+  const batchSize = 32;
+  for (let i = 0; i < needsMetadata.length; i += batchSize) {
+    const batch = await Promise.all(
+      needsMetadata.slice(i, i + batchSize).map(async (name) => {
+        const path = join(dir, name);
+        const info = await entryStats(path).catch(() => undefined);
+        if (info?.isDirectory())
+          return { name, path, kind: "directory" as const, modifiedAt: info.mtimeMs };
+        if (info?.isFile() && input.mode === "files") return fileEntry(path, info);
+        return undefined;
+      }),
+    );
+    for (const entry of batch) if (entry) matches.push(entry);
+  }
+  const direction = input.order === "desc" ? -1 : 1;
+  matches.sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
+    const delta = sort === "name" ? 0 : (a[sort] ?? 0) - (b[sort] ?? 0);
+    return (
+      direction *
+      (delta ||
+        DIR_NAME_COLLATOR.compare(a.name, b.name) ||
+        (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    );
   });
+  const start = input.offset ?? 0;
+  const end = start + (input.limit ?? 80);
+  const entries = await Promise.all(
+    matches.slice(start, end).map(async (entry) => {
+      if (entry.kind === "directory") {
+        const modifiedAt =
+          entry.modifiedAt ??
+          (await stat(entry.path).then(
+            (info) => info.mtimeMs,
+            () => undefined,
+          ));
+        return { ...entry, modifiedAt, ...(await directoryEntry(entry.name, entry.path)) };
+      }
+      if (entry.size !== undefined) return entry;
+      const info = await lstat(entry.path);
+      if (!info.isFile()) throw new Error("ENOENT: File no longer available.");
+      return fileEntry(entry.path, info);
+    }),
+  );
+  return { entries, more: end < matches.length };
+}
 
-  const [entries, drives] = await Promise.all([
-    Promise.all(
-      matchedNames.slice(0, limit).map((name) => directoryEntry(name, join(resolvedDir, name))),
-    ),
-    process.platform === "win32" ? listWindowsDrives() : Promise.resolve(undefined),
-  ]);
-
-  const parent = dirname(resolvedDir);
-  const parentDir = parent !== resolvedDir ? parent : null;
-
-  return {
-    resolvedDir,
-    parentDir,
-    exactDirectory,
-    entries,
-    roots,
-    recent,
-    ...(drives === undefined ? {} : { drives }),
-  };
+export async function listDirectories(
+  input: ListDirectoriesOptions = {},
+): Promise<ListDirectoriesResponse> {
+  const home = resolve(input.homeDir ?? homedir());
+  const raw = input.path || home;
+  const expanded = driveRoot(expandHomePath(raw, home));
+  try {
+    if (!isAbsolute(expanded)) throw new Error("EINVAL: Choose an absolute path.");
+    const target = resolve(expanded);
+    const info = await entryStats(expanded);
+    let file: DirectoryEntry | undefined;
+    if (!info.isDirectory()) {
+      if (input.mode !== "files" || !info.isFile())
+        throw new Error("ENOTDIR: Expected a directory.");
+      const handle = await open(
+        target,
+        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+      );
+      try {
+        const opened = await handle.stat();
+        if (!opened.isFile()) throw new Error("EINVAL: Expected a regular file.");
+        file = fileEntry(target, opened);
+      } finally {
+        await handle.close();
+      }
+    }
+    const resolvedDir = file ? dirname(target) : target;
+    const parent = dirname(resolvedDir);
+    const result = {
+      resolvedDir,
+      parentDir: parent === resolvedDir ? null : parent,
+      exactDirectory: file ? null : target,
+      ...(file ? { file } : {}),
+    };
+    if (input.inspect) {
+      if (!file) await (await opendir(target)).close();
+      return { ...result, entries: [], more: false, roots: [] };
+    }
+    const [page, roots, recent, drives] = await Promise.all([
+      readEntries(resolvedDir, input),
+      directoryPlaces(home),
+      recentDirectories(input.recentWorkspaces ?? []),
+      process.platform === "win32" ? listWindowsDrives() : undefined,
+    ]);
+    const seen = new Set(roots.map((item) => pathKey(item.path)));
+    return {
+      ...result,
+      ...page,
+      roots,
+      recent,
+      ...(drives ? { drives: drives.filter((item) => !seen.has(pathKey(item.path))) } : {}),
+    };
+  } catch (error) {
+    throw new EngineError("directory_unavailable", "The path is not browsable.", {
+      params: { path: raw },
+      detail: errorMessage(error),
+    });
+  }
 }

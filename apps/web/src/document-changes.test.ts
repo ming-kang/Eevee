@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type WorkspaceGitEntry, workspaceKey } from "@eevee/protocol";
+import type { WorkspaceGitEntry } from "@eevee/protocol";
 import { parseQuickOpen } from "./command-palette.ts";
 import { expandedPatchLines, findInLines, patchLines, sourceLines } from "./document-find-core.ts";
 import { previewMode } from "./document-preview.ts";
 import { listChanges } from "./workspace-changes.ts";
+import { roots } from "./workspace-fixture.test-helper.ts";
 
 const PATCH = "@@ -1,3 +1,3 @@\n one\n-two old\n+two new\n three\n";
 
@@ -43,16 +44,18 @@ const git = (...entries: WorkspaceGitEntry[]) => ({
 });
 
 test("changes walk in the same order as the file tree", () => {
-  const roots = ["C:\\work\\app", "C:\\work\\site"];
+  const workspaces = roots("C:\\work\\app", "C:\\work\\site");
+  const [app, site] = workspaces;
+  assert.ok(app && site);
   const changes = listChanges(
     new Map([
       [
-        workspaceKey("C:\\work\\app"),
+        app.key,
         git(entry("README.md"), entry("src/z.ts"), entry("src/lib/a.ts"), entry("docs/b.md")),
       ],
-      [workspaceKey("C:\\work\\site"), git(entry("index.html"))],
+      [site.key, git(entry("index.html"))],
     ]),
-    roots,
+    workspaces,
   );
   assert.deepEqual(
     changes.map(({ file }) => file.label),

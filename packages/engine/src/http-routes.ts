@@ -80,6 +80,7 @@ import {
   parseSearchTicketsQuery,
   parseTicketMentionsQuery,
   parseTreeQuery,
+  parseUploadQuery,
   prefixedRoutes,
   type Route,
   readBody,
@@ -235,9 +236,10 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
     }),
     route("GET", "/fs/directories", async ({ res, url }) => {
       const query = parseListDirectoriesQuery(url);
-      const recentWorkspaces = [...projects.list()]
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .flatMap((project) => project.workspaces);
+      const recentWorkspaces = projects
+        .list()
+        .projects.sort((a, b) => b.updatedAt - a.updatedAt)
+        .flatMap((project) => project.workspaces.map(({ path }) => path));
       sendJson(res, 200, await listDirectories({ ...query, recentWorkspaces }));
     }),
     route("POST", "/fs/directories", async ({ req, res }) => {
@@ -430,7 +432,7 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
 
   const projectRoutes: readonly Route[] = [
     route("GET", "/projects", ({ res }) => {
-      sendJson(res, 200, { projects: projects.list() });
+      sendJson(res, 200, projects.list());
     }),
     route("POST", "/projects", async ({ req, res }) => {
       const input = await readBody(req, CreateProjectRequestSchema, "CreateProjectRequest");
@@ -492,6 +494,28 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         );
       });
     }),
+    route("POST", "/projects/:projectId/assets", async ({ req, res, url, params }) => {
+      const asset = await projects.assets.upload(params.projectId, parseUploadQuery(url), req);
+      sendJson(res, 201, asset);
+    }),
+    route("GET", "/projects/:projectId/assets", async ({ res, url, params }) => {
+      const upload = parseUploadQuery(url);
+      const asset = await projects.assets.lookup(params.projectId, upload);
+      if (!asset)
+        throw new EngineError("file_not_found", "The upload has not completed.", {
+          params: { path: upload.name },
+        });
+      sendJson(res, 200, asset);
+    }),
+    route("GET", "/projects/:projectId/asset-usage", async ({ res, params }) => {
+      sendJson(res, 200, await projects.assets.usage(params.projectId));
+    }),
+    route("DELETE", "/projects/:projectId/assets/:assetId", async ({ res, params }) => {
+      sendJson(res, 200, await projects.assets.discard(params.projectId, params.assetId));
+    }),
+    route("GET", "/projects/:projectId/assets/:assetId", ({ res, params }) =>
+      projects.assets.serve(params.projectId, params.assetId, res),
+    ),
     route("GET", "/projects/:projectId/blobs/:blobId", async ({ res, params }) => {
       const blob = await projects.conversationBlobs(params.projectId).read(params.blobId);
       res.writeHead(200, {
@@ -612,6 +636,17 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         "WithdrawRouterInputRequest",
       );
       sendJson(res, 200, await projects.restoreRouterInputs(params.projectId, id));
+    }),
+    route("GET", "/projects/:projectId/router/returns", async ({ res, params }) => {
+      sendJson(res, 200, await projects.listRouterReturns(params.projectId));
+    }),
+    route("POST", "/projects/:projectId/router/returns/dismiss", async ({ req, res, params }) => {
+      const { id } = await readBody(
+        req,
+        WithdrawRouterInputRequestSchema,
+        "DismissRouterReturnRequest",
+      );
+      sendJson(res, 200, await projects.dismissRouterReturn(params.projectId, id));
     }),
     route("POST", "/projects/:projectId/router/retry", async ({ res, params }) => {
       sendJson(res, 202, await projects.retryRouter(params.projectId));

@@ -1,24 +1,18 @@
 import {
-  MAX_ATTACHMENT_BYTES,
-  MAX_MESSAGE_ATTACHMENTS,
-  type MessageAttachment,
+  assetUrl,
+  MAX_ASSET_BYTES,
   type ProjectId,
+  type Workspace,
   workspaceRoot,
 } from "@eevee/protocol";
-import { File, FileText, X } from "lucide-react";
-import { useRef, useState } from "react";
-import {
-  AttachmentPreview,
-  type AttachmentPreviewContent,
-  imagePreview,
-} from "./attachment-preview.tsx";
-import { sortAttachments } from "./composer-paste.ts";
-import type { Draft } from "./drafts.ts";
-import { type Problem, ProblemError, toProblem } from "./error-messages.ts";
+import { FileCheck, FileText, Link2, X } from "lucide-react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { api } from "./api.ts";
+import { AttachmentPreview, type AttachmentPreviewContent } from "./attachment-preview.tsx";
+import { assetRequest, sortAttachments } from "./composer-paste.ts";
+import { type Problem, ProblemError, problemText, toProblem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey } from "./i18n-core.ts";
 import { workspaceUrl } from "./preview.ts";
-import { ErrorLine } from "./ui.tsx";
 import type { useDraft } from "./use-draft.ts";
 
 const MARKABLE: ReadonlySet<string> = new Set([
@@ -28,114 +22,141 @@ const MARKABLE: ReadonlySet<string> = new Set([
   "image/bmp",
   "image/avif",
 ]);
-const PHOTO_EDGE = 2560;
-const PHOTO_QUALITY = 0.85;
+type Failure = { name: string; problem: Problem };
 
-async function shrinkPhoto(file: File): Promise<Blob> {
-  if (file.size <= MAX_ATTACHMENT_BYTES) return file;
-  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-  try {
-    for (let edge = PHOTO_EDGE; edge >= 640; edge /= 2) {
-      const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
-      const canvas = new OffscreenCanvas(
-        Math.round(bitmap.width * scale),
-        Math.round(bitmap.height * scale),
-      );
-      canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const smaller = await canvas.convertToBlob({ type: "image/jpeg", quality: PHOTO_QUALITY });
-      if (smaller.size <= MAX_ATTACHMENT_BYTES) return smaller;
+function tooLarge(name: string): Problem {
+  return { text: "“{name}” exceeds the 500 MB import limit.", params: { name } };
+}
+
+export function useAttachments(projectId: ProjectId, { store }: ReturnType<typeof useDraft>) {
+  const generation = store.generation();
+  const [progress, setProgress] = useState<{ name: string; remaining: number }>();
+  const [oversized, setOversized] = useState<string[]>([]);
+  const [failed, setFailed] = useState<Failure[]>([]);
+  const pending = useRef<File[]>([]);
+  const active = useRef<AbortController | null>(null);
+  const mounted = useRef<{ store: typeof store; generation: number } | null>(null);
+  const [picker, setPicker] = useState<"menu" | "oversized">();
+
+  const cancel = useCallback(() => {
+    pending.current = [];
+    active.current?.abort();
+    active.current = null;
+    setProgress(undefined);
+  }, []);
+
+  useLayoutEffect(() => {
+    mounted.current = { store, generation };
+    setPicker(undefined);
+    setFailed([]);
+    setOversized([]);
+    return () => {
+      mounted.current = null;
+      cancel();
+    };
+  }, [store, generation, cancel]);
+
+  const current = () =>
+    mounted.current?.store === store &&
+    mounted.current.generation === generation &&
+    generation === store.generation() &&
+    !store.snapshot().busy;
+
+  async function upload(file: File, signal: AbortSignal) {
+    if (signal.aborted || !current()) throw new ProblemError({ text: "Cancelled" });
+    if (file.size > MAX_ASSET_BYTES) throw new ProblemError(tooLarge(file.name));
+    return api.uploadAsset(projectId, assetRequest(file), file, signal);
+  }
+
+  async function drain(controller: AbortController) {
+    while (current() && !controller.signal.aborted) {
+      const file = pending.current.shift();
+      if (!file) break;
+      setProgress({ name: file.name, remaining: pending.current.length + 1 });
+      try {
+        const asset = await upload(file, controller.signal);
+        if (controller.signal.aborted || !current()) break;
+        store.change((draft) => ({ ...draft, attachments: [...draft.attachments, asset] }));
+      } catch (error) {
+        if (!controller.signal.aborted && current()) {
+          setFailed((items) => [...items, { name: file.name, problem: toProblem(error) }]);
+        }
+      }
     }
-  } finally {
-    bitmap.close();
-  }
-  throw new Error("photo stays too large");
-}
-
-async function encodeFile(file: File): Promise<MessageAttachment> {
-  const fail = (text: LocaleKey) => new ProblemError({ text, params: { name: file.name } });
-  const blob = await shrinkPhoto(file).catch(() => {
-    throw new ProblemError({
-      text: "Not attached, over 4 MiB: {names}",
-      params: { names: file.name },
-    });
-  });
-  const url = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(fail("“{name}” couldn’t be read. Attach it again."));
-    reader.onload = () => resolve(String(reader.result));
-    reader.readAsDataURL(blob);
-  });
-  const data = url.split(",")[1];
-  if (!data) throw fail("“{name}” is empty.");
-  return {
-    kind: "inline",
-    name: blob === file ? file.name : file.name.replace(/\.[^.]*$|$/, ".jpg"),
-    mimeType: blob.type || "application/octet-stream",
-    data,
-  };
-}
-
-export const attachedFiles = (attachments: Draft["attachments"]) =>
-  attachments.filter(({ kind }) => kind !== "paste").length;
-
-export function useAttachments({ draft, store }: ReturnType<typeof useDraft>) {
-  const [reading, setReading] = useState(0);
-  const [notice, setNotice] = useState<{
-    problems: readonly Problem[];
-    text: string;
-    attachments: Draft["attachments"];
-  }>();
-  const pending = useRef(Promise.resolve());
-  const problems =
-    notice?.text === draft.text && notice.attachments === draft.attachments
-      ? notice.problems
-      : undefined;
-
-  function refuse(...problems: readonly Problem[]) {
-    const { text, attachments } = store.snapshot().draft;
-    setNotice({ problems, text, attachments });
-  }
-
-  async function attach(files: readonly File[]) {
-    const room = MAX_MESSAGE_ATTACHMENTS - attachedFiles(store.snapshot().draft.attachments);
-    const { accepted, overLimit, oversized } = sortAttachments(files, room);
-    const encoded = await Promise.allSettled(accepted.map(encodeFile));
-    const added = encoded.flatMap((item) => (item.status === "fulfilled" ? [item.value] : []));
-    if (added.length)
-      store.change((current) => ({ ...current, attachments: [...current.attachments, ...added] }));
-    const names = (items: readonly File[]) => ({ names: items.map(({ name }) => name).join(", ") });
-    const refused: Problem[] = [
-      ...(oversized.length
-        ? [{ text: "Not attached, over 4 MiB: {names}", params: names(oversized) } as const]
-        : []),
-      ...(overLimit.length
-        ? [
-            {
-              text: "Not attached, only four files fit in one message: {names}",
-              params: names(overLimit),
-            } as const,
-          ]
-        : []),
-      ...encoded.flatMap((item) => (item.status === "rejected" ? [toProblem(item.reason)] : [])),
-    ];
-    if (refused.length) refuse(...refused);
+    if (active.current === controller) cancel();
   }
 
   function add(files: readonly File[]) {
-    if (!files.length || store.snapshot().busy) return;
-    setReading((count) => count + 1);
-    pending.current = pending.current
-      .then(() => attach(files))
-      .finally(() => setReading((count) => count - 1));
+    if (!current()) return;
+    const batch = sortAttachments(files);
+    if (batch.oversized.length)
+      setOversized((names) => [...names, ...batch.oversized.map((file) => file.name)]);
+    if (!batch.accepted.length) return;
+    pending.current.push(...batch.accepted);
+    if (active.current) {
+      const remaining = pending.current.length + 1;
+      setProgress((item) => item && { ...item, remaining });
+      return;
+    }
+    active.current = new AbortController();
+    void drain(active.current);
   }
 
-  return { add, refuse, problems, reading: reading > 0 };
+  return {
+    add,
+    upload,
+    current,
+    picker,
+    setPicker,
+    progress,
+    cancel,
+    pending: () => !!active.current,
+    failed,
+    oversized,
+    dismissFailures: () => setFailed([]),
+    dismissOversized: () => setOversized([]),
+  };
 }
 
-export function AttachmentProblems({ problems }: { problems?: readonly Problem[] }) {
-  return problems?.map((problem) => (
-    <ErrorLine key={`${problem.text}:${problem.params?.names}`} message={problem} />
-  ));
+type Imports = ReturnType<typeof useAttachments>;
+
+export function ImportStatus({ imports, reference }: { imports: Imports; reference: () => void }) {
+  const { t } = useI18n();
+  const { progress, failed, oversized } = imports;
+  return (
+    <>
+      {progress && (
+        <div className="composer-notice" role="status">
+          <span>{t("Importing {name} · {remaining} left", progress)}</span>
+          <button type="button" className="button" onClick={imports.cancel}>
+            {t("Cancel")}
+          </button>
+        </div>
+      )}
+      {!!oversized.length && (
+        <div className="composer-notice" role="alert">
+          <span className="import-errors">{problemText(tooLarge(oversized.join(", ")), t)}</span>
+          <button type="button" className="button" onClick={reference}>
+            {t("Reference instead")}
+          </button>
+          <button type="button" className="button" onClick={imports.dismissOversized}>
+            {t("Dismiss notification")}
+          </button>
+        </div>
+      )}
+      {!!failed.length && (
+        <div className="composer-notice" role="alert">
+          <span className="import-errors">
+            {t("Import failed. Drop or paste the files again.")}{" "}
+            {failed.map(({ name, problem }) => `${name}: ${problemText(problem, t)}`).join(" · ")}
+          </span>
+          <button type="button" className="button" onClick={imports.dismissFailures}>
+            {t("Dismiss notification")}
+          </button>
+        </div>
+      )}
+    </>
+  );
 }
 
 function sizeLabel(text: string) {
@@ -144,24 +165,30 @@ function sizeLabel(text: string) {
 
 export function DraftAttachments({
   input,
+  imports,
   locked,
   projectId,
   workspaces,
 }: {
   input: ReturnType<typeof useDraft>;
+  imports: Imports;
   locked: boolean;
   projectId: ProjectId;
-  workspaces: readonly string[] | undefined;
+  workspaces: readonly Workspace[] | undefined;
 }) {
   const { t } = useI18n();
   const { store } = input;
   const { attachments } = input.draft;
   const [preview, setPreview] = useState<number>();
+  const marking = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    if (preview !== undefined) return () => marking.current?.abort();
+  }, [preview]);
   if (!attachments.length) return null;
 
   const items = attachments.map((attachment) => {
     const name = attachment.name ?? t("Attachment");
-    const path = attachment.kind === "workspace" ? attachment.path : undefined;
+    const path = "path" in attachment ? attachment.path : undefined;
     const root =
       attachment.kind === "workspace"
         ? workspaceRoot(workspaces ?? [], attachment.workspace)
@@ -170,18 +197,30 @@ export function DraftAttachments({
     const content: AttachmentPreviewContent | undefined =
       attachment.kind === "paste"
         ? { name, text: attachment.text }
-        : attachment.kind === "inline"
-          ? imagePreview(attachment.mimeType, attachment.data, name)
-          : root !== undefined && attachment.mimeType?.startsWith("image/")
-            ? { name, src: workspaceUrl(projectId, root, attachment.path) }
+        : attachment.kind === "asset" && attachment.mimeType.startsWith("image/")
+          ? { name, src: assetUrl(projectId, attachment.assetId) }
+          : attachment.kind === "workspace" &&
+              root !== undefined &&
+              attachment.mimeType?.startsWith("image/")
+            ? { name, src: workspaceUrl(projectId, root.key, attachment.path) }
             : undefined;
     const label =
       attachment.kind === "paste"
         ? `${name} · ${sizeLabel(attachment.text)}`
-        : twins && path?.includes("/")
-          ? path.split("/").slice(-2).join("/")
+        : twins && path
+          ? path.split(/[\\/]/).slice(-2).join("/")
           : name;
-    return { name, label, path, content };
+    const source =
+      attachment.kind === "asset"
+        ? t("Saved")
+        : attachment.kind === "local"
+          ? t("Reference")
+          : attachment.kind === "workspace"
+            ? t("Mention")
+            : undefined;
+    const title = source ? `${source} · ${path ?? name}` : name;
+    const Icon = attachment.kind === "asset" ? FileCheck : Link2;
+    return { name, label, title, content, Icon };
   });
   const images = items.flatMap(({ content }) => (content?.src ? [content] : []));
   const shown = preview === undefined ? undefined : items[preview]?.content;
@@ -197,12 +236,16 @@ export function DraftAttachments({
       name: image.name,
       mimeType,
       save: async (file: globalThis.File) => {
-        const marked = await encodeFile(file);
+        const controller = new AbortController();
+        marking.current = controller;
+        const marked = await imports.upload(file, controller.signal);
+        if (controller.signal.aborted || !imports.current())
+          throw new ProblemError({ text: "Cancelled" });
         store.change((current) => ({
           ...current,
           attachments: current.attachments.map((item) => (item === target ? marked : item)),
         }));
-        return marked.kind === "inline" ? `data:${marked.mimeType};base64,${marked.data}` : "";
+        return assetUrl(projectId, marked.assetId);
       },
     };
   };
@@ -216,9 +259,9 @@ export function DraftAttachments({
   return (
     <>
       <div className="attachments">
-        {items.map(({ name, label, path, content }, index) => (
+        {items.map(({ name, label, title, content, Icon }, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: identical attachments can be added more than once.
-          <span className="attachment" key={`${index}:${name}`} title={path ?? name}>
+          <span className="attachment" key={`${index}:${name}`} title={title}>
             {content ? (
               <button
                 className="attachment-open"
@@ -226,12 +269,12 @@ export function DraftAttachments({
                 aria-label={t("Preview {name}", { name })}
                 onClick={() => setPreview(index)}
               >
-                {content.src ? <img src={content.src} alt="" /> : <FileText />}
+                {content.src ? <img src={content.src} alt="" loading="lazy" /> : <FileText />}
                 <span className="truncate">{label}</span>
               </button>
             ) : (
               <>
-                <File aria-hidden="true" />
+                <Icon aria-hidden="true" />
                 <span className="truncate">{label}</span>
               </>
             )}

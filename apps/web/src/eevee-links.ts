@@ -4,12 +4,14 @@ import {
   type EeveeFileRef as FileRef,
   type ProjectId,
   parseEeveeRef as parseRef,
+  publicWorkspaceHint,
   type QuestionId,
   type ResolveProjectFileQuery,
   type RouterFileSource,
   type TicketId,
   type EeveeTicketRef as TicketRef,
   type WorkerId,
+  type Workspace,
   type WorkspaceKey,
   workspaceBaseName,
   workspaceRoot,
@@ -102,12 +104,12 @@ export function fileQuery(
     routerSource,
     diff,
   }: Pick<EeveeFileRef, "path" | "workspace" | "routerSource" | "diff">,
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
 ): ResolveProjectFileQuery {
   const hint =
     routerSource === undefined && workspace
-      ? (hintedWorkspace(workspaces, workspace) ?? workspace)
-      : workspace;
+      ? (hintedWorkspace(workspaces, workspace)?.key ?? workspace)
+      : publicWorkspaceHint(workspace);
   return {
     path,
     ...(hint && { workspace: hint }),
@@ -123,15 +125,17 @@ export type WorkspaceImageSources = ReadonlyMap<string, WorkspaceImage | null | 
 
 export type ImagePlace = {
   readonly projectId: ProjectId;
-  readonly workspaces: readonly string[];
+  readonly workspaces: readonly Workspace[];
   readonly routerSource?: RouterFileSource;
 };
 
 function sameFolders(a: ImagePlace, b: ImagePlace) {
   if (a.projectId !== b.projectId || a.workspaces.length !== b.workspaces.length) return false;
-  if (a.routerSource !== undefined && b.routerSource !== undefined)
-    return a.workspaces.every((root) => b.workspaces.includes(root));
-  return a.workspaces.every((root, index) => root === b.workspaces[index]);
+  const pinned = a.routerSource !== undefined && b.routerSource !== undefined;
+  return a.workspaces.every(({ key, binding }, index) => {
+    const other = pinned ? workspaceRoot(b.workspaces, key) : b.workspaces[index];
+    return other?.key === key && other.binding === binding;
+  });
 }
 
 export const samePlace = (a: ImagePlace, b: ImagePlace) =>
@@ -161,27 +165,26 @@ type FoundPath = { readonly workspace: WorkspaceKey; readonly path: string };
 function workspaceImage(
   projectId: ProjectId,
   { routerSource: _, ...ref }: EeveeFileRef,
-  workspace: string | undefined,
+  root: Workspace | undefined,
   path: string,
 ): WorkspaceImage | undefined {
-  return workspace === undefined
-    ? undefined
-    : { url: workspaceUrl(projectId, workspace, path), ref: { ...ref, workspace, path } };
+  if (!root) return undefined;
+  return {
+    url: workspaceUrl(projectId, root.key, path),
+    ref: { ...ref, workspace: root.key, path },
+  };
 }
 
 export function directWorkspaceImage(
   projectId: ProjectId,
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
   ref: EeveeFileRef,
 ): WorkspaceImage | undefined {
   if (ref.routerSource !== undefined || !workspaces.length || isPlaceholderImageUrl(ref.path))
     return undefined;
-  if (ref.workspace === undefined && workspaces.length > 1) {
-    const slash = ref.path.indexOf("/");
-    if (
-      slash > 0 &&
-      workspaces.some((root) => workspaceBaseName(root) === ref.path.slice(0, slash))
-    )
+  if (ref.workspace === undefined) {
+    const [root] = workspaces;
+    if (!root || workspaces.length > 1 || ref.path.startsWith(`${workspaceBaseName(root.path)}/`))
       return undefined;
   }
   return workspaceImage(projectId, ref, hintedWorkspace(workspaces, ref.workspace), ref.path);
@@ -189,7 +192,7 @@ export function directWorkspaceImage(
 
 export async function resolveWorkspaceImage(
   projectId: ProjectId,
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
   ref: EeveeFileRef,
   resolveFile: (
     ref: ResolveProjectFileQuery,
@@ -209,10 +212,10 @@ export async function resolveWorkspaceImage(
 /** Names the file inside its workspace; never where that workspace is on the disk. */
 export function imageLocation(
   { workspace, path }: EeveeFileRef,
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
 ): string {
   return workspace !== undefined && workspaces.length > 1
-    ? `${workspaceBaseName(workspace)}/${path}`
+    ? `${workspaceBaseName(workspaceRoot(workspaces, workspace)?.path ?? workspace)}/${path}`
     : path;
 }
 

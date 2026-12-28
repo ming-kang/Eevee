@@ -8,14 +8,15 @@ import { replyText } from "./genui/readable.ts";
 import { useReadReply } from "./genui/use-read-reply.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
+import { MessageReferences } from "./message-files.tsx";
 import { MessageImages } from "./message-images.tsx";
-import { userReferenceKey } from "./message-references.ts";
+import { userMessageText } from "./message-references.ts";
 import { PlaceLink } from "./place-link.tsx";
 import {
+  type DisplayAnchor,
   type MessageFocus,
   parseQuoteAnchor,
   type Quote,
-  type QuoteAnchor,
   splitLeadingQuote,
 } from "./quote.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
@@ -119,7 +120,7 @@ export const Message = memo(function Message({
   quote?: Quote;
   markMessage?: (entryId: number) => void;
   source: (key: string) => MessageFocus | undefined;
-  openQuoteAnchor?: (anchor: QuoteAnchor) => void;
+  openQuoteAnchor?: (anchor: DisplayAnchor) => void;
   observedSpeed?: number;
   continueReply?: () => void;
 }) {
@@ -161,14 +162,7 @@ export const Message = memo(function Message({
   function userContent() {
     const split = item.text ? splitLeadingQuote(item.text) : { body: "" };
     const anchored = split.quote ? parseQuoteAnchor(split.quote) : undefined;
-    const references = item.references ?? [];
-    const copyText =
-      split.body ||
-      item.annotations
-        ?.flatMap((annotation) => [annotation.excerpt, annotation.feedback])
-        .filter(Boolean)
-        .join("\n") ||
-      references.map(({ label }) => label).join(", ");
+    const copyText = userMessageText(item, t);
     return (
       <>
         {(copyText.trim() || mark || time) && (
@@ -176,7 +170,7 @@ export const Message = memo(function Message({
         )}
         {item.images && <MessageImages images={item.images} />}
         {item.annotations && <SentAnnotations items={item.annotations} open={openQuoteAnchor} />}
-        {(item.text || references.length > 0) && (
+        {item.text && (
           <>
             {split.quote &&
               (anchored?.anchor ? (
@@ -266,15 +260,7 @@ export const Message = memo(function Message({
           )}
         </>
       )}
-      {!!item.references?.length && (
-        <ul className="message-references">
-          {item.references.map((reference) => (
-            <li key={userReferenceKey(reference)} title={reference.detail}>
-              {reference.label}
-            </li>
-          ))}
-        </ul>
-      )}
+      {!!item.references?.length && <MessageReferences references={item.references} />}
       {item.completion && (
         <p className="message-completion" data-completion={item.completion}>
           {t(

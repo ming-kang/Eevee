@@ -1,4 +1,4 @@
-import type { ProjectId } from "@eevee/protocol";
+import type { ProjectId, WorkspaceKey } from "@eevee/protocol";
 import { MessageSquareText, MessagesSquare, Reply } from "lucide-react";
 import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -31,7 +31,7 @@ const isAnswering = ({ turns }: FileThread) => turns.at(-1)?.state === "answerin
 function useFileThreads(
   projectId: ProjectId,
   path: string,
-  workspace: string,
+  workspace: WorkspaceKey,
   visit: number | undefined,
   active: boolean,
 ) {
@@ -66,7 +66,7 @@ export function DocumentThreads({
 }: {
   projectId: ProjectId;
   path: string;
-  workspace: string;
+  workspace: WorkspaceKey;
   visit?: number;
   active: boolean;
   kind: "prose" | "code" | "pages" | "whole";
@@ -107,6 +107,7 @@ export function DocumentThreads({
         excerpt: focus.excerpt,
         source: {
           kind: "file",
+          workspace,
           path,
           start: focus.start,
           end: focus.end,

@@ -32,7 +32,11 @@ export const QUOTE_INTENTS = [
 export type QuoteIntent = (typeof QUOTE_INTENTS)[number][0];
 export type Quote = (text: string, source?: QuoteAnchor, intent?: QuoteIntent) => void;
 
-export function quoteAnchorLabel(anchor: QuoteAnchor) {
+export type DisplayAnchor =
+  | QuoteAnchor
+  | (Omit<Extract<QuoteAnchor, { kind: "file" }>, "workspace"> & { workspace?: string });
+
+export function quoteAnchorLabel(anchor: DisplayAnchor) {
   if (anchor.kind === "ticket") return `${anchor.ticketId} · ${anchor.title}`;
   if (anchor.kind === "message") {
     if (!anchor.ticketId) return `Router · ${anchor.key}`;
@@ -51,7 +55,7 @@ const ANCHOR_LINE = /^`([^`\n]+)`$/;
 const FILE_ANCHOR = /^(\S(?:.*\S)?)(?::(\d+)(?:-(\d+))?)$/;
 const FILE_LIKE = /[\\/]|\.[\p{L}\p{N}]+$/u;
 
-export function parseQuoteAnchor(quote: string): { anchor?: QuoteAnchor; excerpt: string } {
+export function parseQuoteAnchor(quote: string): { anchor?: DisplayAnchor; excerpt: string } {
   const normalized = quote.replace(/\r\n?/g, "\n");
   const newline = normalized.indexOf("\n");
   const first = (newline < 0 ? normalized : normalized.slice(0, newline)).trim();

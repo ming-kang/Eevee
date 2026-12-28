@@ -19,6 +19,7 @@ import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import {
   type Annotation,
+  type DisplayAnchor,
   QUOTE_INTENTS,
   type Quote,
   type QuoteAnchor,
@@ -221,12 +222,12 @@ export function SelectionQuote({
   );
 }
 
-export function QuoteAnchorLabel({
+export function QuoteAnchorLabel<T extends DisplayAnchor>({
   anchor,
   open,
 }: {
-  anchor: QuoteAnchor;
-  open?: (anchor: QuoteAnchor) => void;
+  anchor: T;
+  open?: (anchor: T) => void;
 }) {
   const { t } = useI18n();
   const label = quoteAnchorLabel(anchor);

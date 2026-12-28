@@ -207,6 +207,7 @@
   }
   .composer-notice[role="alert"] { color: var(--ev-danger); background: var(--ev-danger-soft); }
   .composer-notice > span { @apply min-w-0 flex-1 basis-40 wrap-anywhere py-1; }
+  .composer-notice .import-errors { @apply max-h-[12dvh] overflow-auto; }
   .composer-notice .button { @apply ml-auto shrink-0 text-[0.8125rem] font-medium text-ink; }
   @media (pointer: coarse) {
     .composer-notice .button { @apply min-h-11; }

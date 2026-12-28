@@ -1,84 +1,95 @@
-import type { InputMode, QueuedConversationInput } from "@eevee/protocol";
+import type { ProjectId, QueuedConversationInput } from "@eevee/protocol";
 import { ArrowUp, ChevronDown, ChevronUp, Paperclip, Pencil, X } from "lucide-react";
-import { type RefObject, useState } from "react";
-import { queuedAttachments, queuedRowText, queueView } from "./composer-queue.ts";
-import {
-  type Draft,
-  editQueuedDraft,
-  emptyDraft,
-  type QueuedContent,
-  restoreInputs,
-} from "./drafts.ts";
+import { type RefObject, useCallback, useEffect, useState } from "react";
+import { api, type useAction, useQuery } from "./api.ts";
+import { queuedRowText, queueView } from "./composer-queue.ts";
+import { onReconnect } from "./connection.ts";
+import { draftMessage, editQueuedDraft, type QueuedContent } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
-import { showToast } from "./toast.ts";
+import { ErrorLine } from "./ui.tsx";
 import type { useDraft } from "./use-draft.ts";
 
-type TrayItem = QueuedConversationInput | Draft;
+type TrayItem = QueuedConversationInput | QueuedContent;
 
 export function QueueTray({
+  projectId,
   queued,
   input,
   locked,
+  hidden,
   textarea,
-  withdraw,
-  resend,
+  run,
 }: {
+  projectId: ProjectId;
   queued: readonly QueuedConversationInput[];
   input: ReturnType<typeof useDraft>;
   locked: boolean;
+  hidden: boolean;
   textarea: RefObject<HTMLTextAreaElement | null>;
-  withdraw: (id: number) => Promise<QueuedContent | undefined>;
-  resend: (content: QueuedContent, mode: InputMode) => Promise<void>;
+  run: ReturnType<typeof useAction>["run"];
 }) {
   const { t } = useI18n();
   const { draft, store } = input;
   const [open, setOpen] = useState(false);
-  const [expanded, setExpanded] = useState<number | Draft>();
+  const [expanded, setExpanded] = useState<number>();
+  const [revision, refresh] = useState(0);
+  useEffect(() => {
+    const reload = () => refresh((n) => n + 1);
+    const unsubscribe = onReconnect(reload);
+    window.addEventListener("focus", reload);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("focus", reload);
+    };
+  }, []);
+  const load = useCallback(
+    (signal: AbortSignal) => api.listRouterReturns(projectId, signal),
+    [projectId],
+  );
+  const { data, error } = useQuery(load, revision, !hidden && !locked);
+  const detached = data?.restored.filter((row) => row.id !== draft.withdrawn?.id) ?? [];
   const multiple = queued.length > 1;
   if (!multiple && open) setOpen(false);
-  const detached = draft.detached ?? [];
-  if (!queued.length && !detached.length) return null;
+  if (!queued.length && !detached.length && !error) return null;
 
-  async function edit({ id, mode }: QueuedConversationInput) {
+  function edit(item: TrayItem, immediate = false) {
     if (locked || draft.paused) return;
-    const content = await withdraw(id);
-    if (!content) return;
-    store.swap((current) => editQueuedDraft(current, restoreInputs(emptyDraft(), [content]), mode));
-    textarea.current?.focus({ preventScroll: true });
-  }
-
-  async function remove({ id, mode }: QueuedConversationInput) {
-    const content = await withdraw(id);
-    if (!content) return;
-    showToast("Removed from the queue", undefined, {
-      action: { label: "Undo", run: () => void resend(content, mode) },
+    const generation = store.generation();
+    void run(async () => {
+      const pending = "mode" in item;
+      const content = pending
+        ? (await api.withdrawRouterInput(projectId, item.id)).restored.find(
+            ({ id }) => id === item.id,
+          )
+        : item;
+      if (
+        !content ||
+        store.generation() !== generation ||
+        store.snapshot().busy ||
+        store.snapshot().draft.paused
+      )
+        return;
+      store.swap((current) =>
+        editQueuedDraft(current, content, pending && !immediate ? item.mode : "steer"),
+      );
+      if (immediate) {
+        await store.send((submitted) => api.sendRouterMessage(projectId, draftMessage(submitted)));
+      } else {
+        textarea.current?.focus({ preventScroll: true });
+      }
     });
   }
 
-  async function sendNow({ id }: QueuedConversationInput) {
-    const content = await withdraw(id);
-    if (content) await resend(content, "steer");
-  }
-
-  function dismiss(row: Draft) {
-    store.change((current) => ({
-      ...current,
-      detached: current.detached?.filter((item) => item !== row),
-    }));
-    showToast("Draft removed", undefined, {
-      action: {
-        label: "Undo",
-        run: () =>
-          store.change((current) => ({
-            ...current,
-            detached: [...(current.detached ?? []), row],
-          })),
-      },
+  function remove(item: TrayItem) {
+    if (locked) return;
+    void run(async () => {
+      if ("mode" in item) await api.withdrawRouterInput(projectId, item.id);
+      else await api.dismissRouterReturn(projectId, item.id);
     });
   }
 
-  function actions(item: TrayItem, index: number) {
-    const pending = "id" in item;
+  function actions(item: TrayItem) {
+    const pending = "mode" in item;
     const editLabel = t(pending ? "Edit queued message" : "Edit draft");
     const removeLabel = t(pending ? "Remove queued message" : "Remove draft");
     return (
@@ -89,8 +100,8 @@ export function QueueTray({
             className="icon"
             aria-label={t("Send now")}
             title={t("Send now")}
-            disabled={locked}
-            onClick={() => void sendNow(item)}
+            disabled={locked || !!draft.paused}
+            onClick={() => edit(item, true)}
           >
             <ArrowUp />
           </button>
@@ -101,11 +112,7 @@ export function QueueTray({
           aria-label={editLabel}
           title={editLabel}
           disabled={locked || !!draft.paused}
-          onClick={() => {
-            if (pending) return void edit(item);
-            store.swap((current) => editQueuedDraft(current, index));
-            textarea.current?.focus({ preventScroll: true });
-          }}
+          onClick={() => edit(item)}
         >
           <Pencil />
         </button>
@@ -115,7 +122,7 @@ export function QueueTray({
           aria-label={removeLabel}
           title={removeLabel}
           disabled={locked}
-          onClick={() => (pending ? void remove(item) : dismiss(item))}
+          onClick={() => remove(item)}
         >
           <X />
         </button>
@@ -124,17 +131,15 @@ export function QueueTray({
   }
 
   function row(item: TrayItem, index: number) {
-    const pending = "id" in item;
-    const id = pending ? item.id : item;
+    const pending = "mode" in item;
+    const id = item.id;
     const timing = pending
       ? t(item.mode === "followUp" ? "After this turn" : "Next step")
-      : t("Draft");
-    const text = pending
-      ? queuedRowText(item, t("Attachment"))
-      : item.text || item.annotations?.[0]?.excerpt || t("Attachment");
-    const files = pending ? queuedAttachments(item) : item.attachments.length;
+      : t("Returned");
+    const text = queuedRowText(item, t("Attachment"));
+    const files = pending ? (item.attachmentCount ?? 0) : (item.attachments?.length ?? 0);
     return (
-      <li key={pending ? item.id : index}>
+      <li key={item.id}>
         <span className="queue-tray-timing">{timing}</span>
         <button
           type="button"
@@ -151,7 +156,7 @@ export function QueueTray({
           </span>
         )}
         <div className="queue-actions">
-          {(!pending || !multiple || open) && actions(item, index)}
+          {(!pending || !multiple || open) && actions(item)}
           {pending && multiple && index === 0 && (
             <button
               type="button"
@@ -172,11 +177,12 @@ export function QueueTray({
 
   return (
     <div className="composer-queue">
+      <ErrorLine message={error} />
       <div className="queue-tray">
         {queued.length > 0 && (
           <ul aria-label={t("Pending messages")}>{queueView(queued, open).map(row)}</ul>
         )}
-        {detached.length > 0 && <ul aria-label={t("Draft")}>{detached.map(row)}</ul>}
+        {detached.length > 0 && <ul aria-label={t("Returned")}>{detached.map(row)}</ul>}
       </div>
     </div>
   );

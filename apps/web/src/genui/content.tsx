@@ -44,7 +44,11 @@ export function Link({ href, children }: GenuiProps<"Link">) {
   const ref = parseEeveeRef(href, useBlockFileSource());
   if (ref)
     return (
-      <a className="genui-link" data-place-link={href} href={env && addressOf(ref, env.projectId)}>
+      <a
+        className="genui-link"
+        data-place-link={href}
+        href={env && addressOf(ref, env.projectId, undefined, env.workspaces)}
+      >
         {children}
       </a>
     );
@@ -169,7 +173,7 @@ export function Ticket({ href }: GenuiProps<"Ticket">) {
     <a
       className="genui-ticket"
       data-place-link={href}
-      href={addressOf(ref, env.projectId)}
+      href={addressOf(ref, env.projectId, undefined, env.workspaces)}
       title={ticket?.title}
     >
       {state ? <TicketStateIcon state={state} /> : <Info aria-hidden="true" />}

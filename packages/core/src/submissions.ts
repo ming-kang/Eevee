@@ -1,141 +1,219 @@
 import type { Context } from "@earendil-works/chord/context";
+import { copyJson } from "@earendil-works/chord/json";
 import {
   type Conversation,
   type Harness,
   InboxDoc,
   type InboxItem,
   ROOT_CONVERSATION_ID,
-  type SubmissionId,
   type Tx,
   UserEntry,
   type UserInput,
 } from "@earendil-works/pi-durable";
 import {
   extractContentText,
+  INPUT_ENTRY_KIND,
   type InputMode,
   type MessageAttachment,
   type RestoreRouterInputsResponse,
+  type RouterDraft,
+  type RouterInputData,
+  routerInputData,
   type SendRouterMessageResponse,
 } from "@eevee/protocol";
-import { type RouterSubmissionReceipt, RouterSubmissionsDoc } from "./docs.ts";
+import { RouterReceiptDoc, RouterReturnsDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { noteGenuiProblems } from "./genui-check.ts";
+import { bindInputAssets } from "./input-assets.ts";
 
 export type SubmissionRequest = { requestId: string; fingerprint: string };
-export type RouterDraft = { text: string; attachments?: MessageAttachment[] };
-type SentPicture = { kind: "sent"; name?: string; mimeType: string; part: number };
-export type StoredDraft = { text: string; attachments?: (MessageAttachment | SentPicture)[] };
-export type RouterInput = UserInput | (() => Promise<UserInput>);
+export type PreparedInput = { content: UserInput; files?: MessageAttachment[] };
+export type RouterInput = UserInput | (() => Promise<UserInput | PreparedInput>);
 export type RouterSendOptions = {
   readonly original?: RouterDraft;
   readonly mode?: InputMode;
   readonly request?: SubmissionRequest;
+  readonly returnId?: number;
 };
-export type MessageReceipt = SubmissionRequest & { createdAt: number };
 
-export function replayRouterMessage(
-  receipts: readonly RouterSubmissionReceipt[],
+export async function replayRouterMessage(
+  harness: Harness,
   request: SubmissionRequest,
-): SendRouterMessageResponse | undefined {
-  const receipt = findReceipt(receipts, request);
-  if (!receipt) return;
-  const { requestId, submissionId, mode } = receipt;
-  return { ok: true, requestId, submissionId, mode, deduplicated: true };
+  context: Context,
+) {
+  const saved = await harness.snapshot(RouterReceiptDoc, request.requestId, context);
+  return harness.commit((tx) => checkReceipt(tx, request, saved === undefined), context);
+}
+
+async function checkReceipt(
+  tx: Tx,
+  { requestId, fingerprint }: SubmissionRequest,
+  skipCreation = false,
+): Promise<SendRouterMessageResponse | undefined> {
+  const existing = await tx.submissionByRequest(ROOT_CONVERSATION_ID, requestId);
+  if (!existing && skipCreation) return;
+  const { receipt } = await tx.doc(RouterReceiptDoc, requestId, null);
+  if (!existing && !receipt) return;
+  if (!receipt || existing?.type !== "input" || receipt.submissionId !== existing.id) {
+    throw new ProjectError("internal_error", `Inconsistent Router receipt for ${requestId}.`);
+  }
+  if (receipt.fingerprint !== fingerprint) {
+    throw new ProjectError(
+      "idempotency_mismatch",
+      `Request ID ${requestId} was already used for a different message.`,
+    );
+  }
+  return { ok: true, requestId, submissionId: existing.id, mode: receipt.mode, deduplicated: true };
 }
 
 export async function admitRouterMessage(
   harness: Harness,
   root: Conversation,
-  content: UserInput,
-  { request, original, mode = "steer", genui }: RouterSendOptions & { readonly genui: boolean },
+  { content, files }: PreparedInput,
+  {
+    request,
+    original,
+    returnId,
+    mode = "steer",
+    genui,
+  }: RouterSendOptions & { readonly genui: boolean },
   context: Context,
 ): Promise<SendRouterMessageResponse> {
   if (genui) await noteGenuiProblems(harness, root, context);
   return harness.commit(async (tx): Promise<SendRouterMessageResponse> => {
-    const submissions = await tx.doc(RouterSubmissionsDoc);
-    const replay = request && replayRouterMessage(submissions.receipts, request);
+    const replay = request && (await checkReceipt(tx, request));
     if (replay) return replay;
+    if (returnId !== undefined) {
+      if (!request || !original)
+        throw new ProjectError("invalid_request", "A resend requires a request ID and draft.");
+      if (!(await takeReturn(tx, returnId)))
+        throw new ProjectError("revision_conflict", "Returned draft is no longer available.");
+    }
+    const identity = request ? { requestId: request.requestId } : {};
+    const data: RouterInputData | undefined = original && {
+      ...original,
+      ...identity,
+      ...(files && { files }),
+    };
     const submissionId = await root.admit(tx, {
       type: "input",
       content,
       whenBusy: mode,
-      ...(request && { requestId: request.requestId }),
+      ...identity,
+      ...(data && { entry: { kind: INPUT_ENTRY_KIND, data } }),
     });
-    const draft =
-      original && original.text !== content ? storedDraft(original, content) : undefined;
-    await keepDrafts(tx, submissions, { sent: { id: submissionId, draft } });
+    if (original) {
+      await bindInputAssets(tx, files ?? original.attachments ?? [], submissionId);
+      const { items } = await tx.doc(InboxDoc, root.id);
+      if (items.some((item) => item.id === submissionId)) {
+        const { pending } = await tx.doc(RouterReturnsDoc);
+        pending[submissionId] = { id: submissionId, ...identity, draft: original };
+      }
+    }
     if (!request) return { ok: true };
-    submissions.receipts = retainReceipts(submissions.receipts, {
-      ...request,
-      submissionId,
-      mode,
-      createdAt: Date.now(),
-    });
+    const doc = await tx.doc(RouterReceiptDoc, request.requestId, null);
+    doc.receipt = { fingerprint: request.fingerprint, submissionId, mode };
     return { ok: true, requestId: request.requestId, submissionId, mode };
   }, context);
 }
 
-const imageParts = (content: UserInput) =>
-  typeof content === "string"
-    ? []
-    : content.flatMap((item, part) => (item.type === "image" ? [{ ...item, part }] : []));
-
-function storedDraft({ text, attachments }: RouterDraft, content: UserInput): StoredDraft {
-  const images = imageParts(content);
-  const stored = attachments?.map((attachment) => {
-    if (attachment.kind !== "inline") return attachment;
-    const { name, mimeType, data } = attachment;
-    const part = images.find((image) => image.data === data)?.part;
-    return part === undefined
-      ? attachment
-      : { kind: "sent" as const, ...(name !== undefined && { name }), mimeType, part };
-  });
-  return { text, ...(stored?.length && { attachments: stored }) };
+async function returnedDraft(tx: Tx, id: number): Promise<RouterDraft | undefined> {
+  const { pending } = await tx.doc(RouterReturnsDoc);
+  const held = pending[id];
+  if (!held) return;
+  const record = await tx.submission(held.id);
+  if (
+    record?.type !== "input" ||
+    record.conversationId !== ROOT_CONVERSATION_ID ||
+    record.id !== id ||
+    record.requestId !== held.requestId
+  ) {
+    throw new ProjectError("internal_error", `Inconsistent Router submission ${id}.`);
+  }
+  if (record.entry !== undefined) {
+    const data = routerInputData(await tx.entry(record.entry));
+    if (!data || data.requestId !== held.requestId) {
+      throw new ProjectError("internal_error", `Inconsistent Router entry for submission ${id}.`);
+    }
+    delete pending[id];
+    return;
+  }
+  if (record.status === "unanswered" && record.reason === "aborted") return held.draft;
 }
 
-function writtenMessage(content: UserInput, draft: StoredDraft | undefined): RouterDraft {
-  const images = imageParts(content);
-  const attachments = draft
-    ? draft.attachments?.flatMap((attachment): MessageAttachment[] => {
-        if (attachment.kind !== "sent") return [attachment];
-        const { kind: _, part, ...picture } = attachment;
-        const data = images.find((image) => image.part === part)?.data;
-        return data === undefined ? [] : [{ kind: "inline", ...picture, data }];
-      })
-    : images.map(({ mimeType, data }) => ({ kind: "inline" as const, mimeType, data }));
-  return {
-    text: draft?.text ?? extractContentText(content),
-    ...(attachments?.length && { attachments }),
-  };
+async function takeReturn(tx: Tx, id: number): Promise<boolean> {
+  if (!(await returnedDraft(tx, id))) return false;
+  delete (await tx.doc(RouterReturnsDoc)).pending[id];
+  return true;
 }
 
-type DraftChange = {
-  readonly sent?: { readonly id: SubmissionId; readonly draft?: StoredDraft };
-  readonly withdrawn?: readonly number[];
-};
+export async function dismissRouterReturn(
+  harness: Harness,
+  id: number,
+  context: Context,
+): Promise<{ ok: true }> {
+  await harness.commit((tx) => takeReturn(tx, id), context);
+  return { ok: true };
+}
 
-async function keepDrafts(
-  tx: Tx,
-  submissions: { originals?: Record<string, StoredDraft> },
-  { sent, withdrawn = [] }: DraftChange,
+export async function trackRouterReturns(
+  harness: Harness,
+  context: Context,
+  onError?: (error: unknown) => void,
 ) {
-  if (!sent?.draft && !submissions.originals) return;
-  const drafts = new Map(
-    Object.entries(submissions.originals ?? {}).map(([id, draft]) => [Number(id), draft]),
-  );
-  if (sent?.draft) drafts.set(sent.id, sent.draft);
-  const { items } = await tx.doc(InboxDoc, ROOT_CONVERSATION_ID);
-  const queued = new Set<number>(items.map(({ id }) => id));
-  const gone = new Set(withdrawn);
-  const kept = [...drafts].filter(([id]) => queued.has(id) && !gone.has(id));
-  if (kept.length) submissions.originals = Object.fromEntries(kept);
-  else delete submissions.originals;
+  const saved = await harness.snapshot(RouterReturnsDoc, context);
+  if (saved)
+    await harness.commit(async (tx) => {
+      for (const id of Object.keys(saved.pending)) await returnedDraft(tx, Number(id));
+    }, context);
+  harness.observeCommits({
+    advance({ changes }) {
+      const placed = changes.flatMap((change) =>
+        change.type === "submission" &&
+        change.value.conversationId === ROOT_CONVERSATION_ID &&
+        change.value.type === "input" &&
+        change.value.status === "placed"
+          ? [change.value.id]
+          : [],
+      );
+      if (!placed.length) return;
+      void harness
+        .commit(async (tx) => {
+          for (const id of placed) await returnedDraft(tx, id);
+        }, context)
+        .catch((error) => {
+          if (!context.abortSignal?.aborted) onError?.(error);
+        });
+    },
+    end() {},
+  });
+}
+
+export function listRouterReturns(
+  harness: Harness,
+  context: Context,
+  ids?: readonly number[],
+): Promise<RestoreRouterInputsResponse> {
+  return harness.commit(async (tx) => {
+    const targets = ids ?? Object.keys((await tx.doc(RouterReturnsDoc)).pending).map(Number);
+    const restored: RestoreRouterInputsResponse["restored"] = [];
+    for (const id of targets) {
+      const draft = await returnedDraft(tx, id);
+      if (draft) restored.push({ id, ...(copyJson(draft) as RouterDraft) });
+    }
+    return { restored };
+  }, context);
 }
 
 type QueuedInput = Exclude<InboxItem, { mode: "write" }>;
 
 function isUserInput(item: InboxItem): item is QueuedInput {
-  return item.mode !== "write" && (item.entry === undefined || item.entry.kind === UserEntry.kind);
+  return (
+    item.mode !== "write" &&
+    (item.entry === undefined ||
+      item.entry.kind === UserEntry.kind ||
+      item.entry.kind === INPUT_ENTRY_KIND)
+  );
 }
 
 export async function restoreRouterInputs(
@@ -151,50 +229,27 @@ export async function restoreRouterInputs(
   } else {
     const inbox = await harness.snapshot(InboxDoc, root.id, context);
     const input = inbox?.items.find((item) => item.id === id);
-    if (!input || !isUserInput(input)) return { restored: [] };
-    const result = await harness.abortSubmission(input.id, context, root.id);
-    inputs = result === "aborted" ? [input] : [];
+    if (
+      input &&
+      isUserInput(input) &&
+      (await harness.abortSubmission(input.id, context, root.id)) === "aborted"
+    )
+      inputs = [input];
+    else inputs = [];
   }
-  if (!inputs.length) return { restored: [] };
-
-  const { originals } = (await harness.snapshot(RouterSubmissionsDoc, context)) ?? {};
-  if (originals) {
-    await harness.commit(async (tx) => {
-      const doc = await tx.doc(RouterSubmissionsDoc);
-      await keepDrafts(tx, doc, { withdrawn: inputs.map((input) => input.id) });
-    }, context);
-  }
+  if (id !== undefined && !inputs.length) return listRouterReturns(harness, context, [id]);
+  const { restored } = await listRouterReturns(
+    harness,
+    context,
+    inputs.map((input) => input.id),
+  );
+  const ready = new Map(restored.map((draft) => [draft.id, draft]));
   return {
-    restored: inputs.map(({ id, content }) => ({
-      id,
-      ...writtenMessage(content, originals?.[id]),
-    })),
+    restored: inputs.flatMap((item) => {
+      if (item.entry?.kind !== INPUT_ENTRY_KIND)
+        return [{ id: item.id, text: extractContentText(item.content) }];
+      const draft = ready.get(item.id);
+      return draft ? [draft] : [];
+    }),
   };
-}
-
-const LIMIT = 200;
-const TTL_MS = 7 * 24 * 60 * 60 * 1000;
-
-export function retainReceipts<T extends MessageReceipt>(
-  previous: readonly T[] | undefined,
-  next: T,
-): T[] {
-  const cutoff = next.createdAt - TTL_MS;
-  const kept = previous?.filter((item) => item.createdAt >= cutoff) ?? [];
-  kept.push(next);
-  return kept.slice(-LIMIT);
-}
-
-export function findReceipt<T extends MessageReceipt>(
-  receipts: readonly T[],
-  request: SubmissionRequest,
-): T | undefined {
-  const receipt = receipts.find((item) => item.requestId === request.requestId);
-  if (receipt && receipt.fingerprint !== request.fingerprint) {
-    throw new ProjectError(
-      "idempotency_mismatch",
-      `Request ID ${receipt.requestId} was already used for a different message.`,
-    );
-  }
-  return receipt;
 }

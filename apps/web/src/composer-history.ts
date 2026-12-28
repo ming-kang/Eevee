@@ -1,12 +1,11 @@
-import { type ConversationViewPayload, extractContentText } from "@eevee/protocol";
-import { parseUserReferences } from "./message-references.ts";
-import { splitAnnotations } from "./quote.ts";
+import { type ConversationViewPayload, extractContentText, routerInputData } from "@eevee/protocol";
 
 export function sentMessages(entries: ConversationViewPayload["entries"] = []): string[] {
-  const texts = entries.flatMap(({ kind, model }) => {
-    if (kind !== "pi.user") return [];
-    const source = (model ?? []).map(({ content }) => extractContentText(content)).join("\n");
-    return parseUserReferences(splitAnnotations(source).body).text.trim() || [];
+  const texts = entries.flatMap((entry) => {
+    const input = routerInputData(entry);
+    if (input) return input.text || [];
+    if (entry.kind !== "pi.user") return [];
+    return (entry.model ?? []).map(({ content }) => extractContentText(content)).join("\n") || [];
   });
   return texts.filter((text, index) => text !== texts[index - 1]);
 }

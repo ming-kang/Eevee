@@ -297,18 +297,23 @@ export function createProjectsClient(transport: HttpTransport) {
       projectId: ProjectId,
       file: { readonly workspace: WorkspaceKey; readonly path: string },
       content: string,
-      opts?: { readonly expectedMtime?: number; readonly signal?: AbortSignal },
+      opts: {
+        readonly binding: number;
+        readonly expectedMtime?: number;
+        readonly signal?: AbortSignal;
+      },
     ): Promise<WriteWorkspaceFileResponse> {
       const query = buildQuery({
         workspace: file.workspace,
         relPath: file.path,
-        expectedMtime: opts?.expectedMtime,
+        binding: opts.binding,
+        expectedMtime: opts.expectedMtime,
       });
       return transport.putText(
         `/projects/${encodeURIComponent(projectId)}/files/raw${query}`,
         WriteWorkspaceFileResponseSchema,
         content,
-        opts?.signal,
+        opts.signal,
       );
     },
 

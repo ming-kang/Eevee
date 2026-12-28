@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type CompactionSummary, formatCompaction, TicketId, workspaceKey } from "@eevee/protocol";
+import { type CompactionSummary, formatCompaction, TicketId } from "@eevee/protocol";
 import { translate } from "./i18n-core.ts";
 import { fileTarget } from "./step-target.ts";
 import { reduceTranscript } from "./transcript.ts";
@@ -14,6 +14,7 @@ import {
   orderedCompactionSections,
 } from "./transcript-compaction.ts";
 import { findMatches } from "./transcript-targets.ts";
+import { roots } from "./workspace-fixture.test-helper.ts";
 
 const piEnvelope = (handoff: string) =>
   `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${handoff}\n</summary>`;
@@ -235,7 +236,7 @@ test("escaped spoofed source labels stay body text and omitted notice is removed
   assert.ok(noOmittedAtStart.some((part) => part.kind === "note") === false);
 });
 
-test("annotations keep excerpts in quote parts separate from user feedback and never show XML", () => {
+test("typed annotations in compacted directions stay literal", () => {
   const annotation = { excerpt: "被引用的原话", feedback: "批注内的补充" };
   const text = [
     `[User eevee:m-42]`,
@@ -247,17 +248,12 @@ test("annotations keep excerpts in quote parts separate from user feedback and n
   const markdowns = parts
     .map(compactionPartMarkdown)
     .filter((value): value is string => value !== undefined);
-  assert.equal(parts[1]?.kind, "quote");
-  assert.ok(markdowns.some((value) => value === "> 被引用的原话"));
-  assert.ok(markdowns.some((value) => value === "批注内的补充\n\n用户自己的反馈"));
-  assert.ok(
-    markdowns.every((value) => !value.includes("<annotations>") && !value.includes('"excerpt"')),
-  );
-
+  const body = text.slice(text.indexOf("\n") + 1);
+  assert.deepEqual(markdowns, [body]);
   const segments = compactionSearchSegments({ text: "", sections: [{ kind: "directions", text }] });
   assert.deepEqual(
     segments.map((segment) => segment.text),
-    ["> 被引用的原话", "批注内的补充\n\n用户自己的反馈"],
+    [body],
   );
   assert.equal(translate("zh-CN", "User answer"), "用户回答");
   assert.equal(translate("zh-CN", "Ticket notice"), "工单通知");
@@ -337,7 +333,7 @@ test("search covers recap and folded section Markdown in DOM order without files
 });
 
 test("fileTarget locates relative or workspace-contained paths and rejects traversal or outside paths", () => {
-  const workspaces = ["/home/dev/repo", "C:\\Users\\dev\\repo"];
+  const workspaces = roots("/home/dev/repo", "C:\\Users\\dev\\repo");
   assert.deepEqual(fileTarget("src/a.ts", workspaces), {
     kind: "file",
     path: "src/a.ts",
@@ -345,12 +341,12 @@ test("fileTarget locates relative or workspace-contained paths and rejects trave
   assert.deepEqual(fileTarget("/home/dev/repo/packages/a.ts", workspaces), {
     kind: "file",
     path: "packages/a.ts",
-    workspace: workspaceKey("/home/dev/repo"),
+    workspace: "ws-1",
   });
   assert.deepEqual(fileTarget("c:\\users\\dev\\repo\\src\\win.ts", workspaces), {
     kind: "file",
     path: "src/win.ts",
-    workspace: workspaceKey("C:\\Users\\dev\\repo"),
+    workspace: "ws-2",
   });
   for (const bad of [
     "/etc/passwd",

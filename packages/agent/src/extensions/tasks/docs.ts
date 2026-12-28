@@ -40,13 +40,21 @@ export type ShellWaiterRef = {
   readonly mode: ToolExecutionApi["caller"];
 };
 
+export type TaskLogPath = (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
+
+export type ShellEnvironment = () =>
+  | {
+      readonly revision: string;
+      readonly values: Readonly<Record<string, string>>;
+    }
+  | undefined;
+
 export type BackgroundShellInput = {
   readonly command: string;
   readonly shell: TaskShell;
   readonly cwd?: string;
   readonly timeout?: number;
-  readonly env?: Record<string, string>;
-  readonly inheritEnv?: boolean;
+  readonly envRevision?: string;
   readonly caller?: ShellWaiterRef | { readonly mode: "async"; readonly toolTaskId: TaskId };
   readonly handoffAt?: number;
 };
@@ -58,7 +66,7 @@ export type ShellResult = {
   readonly exitCode?: number;
   readonly error?: string;
   readonly cancelReason?: TaskCancelReason;
-  readonly logPath?: string;
+  readonly logReady?: boolean;
   readonly logTruncated?: boolean;
   readonly logError?: string;
   readonly logBytes?: number;
@@ -68,7 +76,7 @@ export type ShellResult = {
 
 export type BackgroundShellCheckpoint =
   | { readonly phase: "queued"; readonly detached: boolean }
-  | { readonly phase: "run"; readonly detached: boolean; readonly logPath?: string };
+  | { readonly phase: "run"; readonly detached: boolean; readonly logReady?: boolean };
 
 export type ShellTaskCountsDocValue = {
   activeTaskIds: TaskId[];
@@ -145,6 +153,7 @@ export function isOwnedBackgroundShellTask(
 
 export function backgroundTaskRecordFromTask(
   task: TaskRecord<JsonValue, JsonValue, unknown>,
+  resolveLog?: TaskLogPath,
 ): BackgroundTaskRecord {
   const { input, state, startedAt, endedAt } = task as BackgroundShellTaskRecord;
   const { outcome, checkpoint } = state;
@@ -167,7 +176,10 @@ export function backgroundTaskRecordFromTask(
     status = "failed";
     error = outcome.status === "orphaned" ? outcome.reason : outcome.error.message;
   }
-  const logPath = result?.logPath ?? (checkpoint?.phase === "run" ? checkpoint.logPath : undefined);
+  const logReady = result?.logReady ?? (checkpoint?.phase === "run" && checkpoint.logReady);
+  const logPath = logReady
+    ? resolveLog?.(task.conversationId, BackgroundTaskId.from(task.id))
+    : undefined;
   return {
     id: BackgroundTaskId.from(task.id),
     ...(input.shell === undefined ? {} : { shell: input.shell }),
@@ -192,6 +204,7 @@ async function backgroundTasksInTx(
   tx: Tx,
   conversationId: ConversationId,
   activeOnly: boolean,
+  resolveLog?: TaskLogPath,
 ): Promise<BackgroundTaskRecord[]> {
   const records: BackgroundTaskRecord[] = [];
   for (const status of activeOnly ? ACTIVE : [undefined]) {
@@ -210,7 +223,7 @@ async function backgroundTasksInTx(
       );
       for (const task of page.items)
         if (isOwnedBackgroundShellTask(task, conversationId, task.id))
-          records.push(backgroundTaskRecordFromTask(task));
+          records.push(backgroundTaskRecordFromTask(task, resolveLog));
       cursor = page.next;
     } while (cursor !== undefined);
   }
@@ -231,8 +244,12 @@ export function listConversationTasks(
   conversationId: ConversationId,
   context: Context,
   activeOnly = false,
+  resolveLog?: TaskLogPath,
 ): Promise<BackgroundTaskRecord[]> {
-  return reader.commit((tx) => backgroundTasksInTx(tx, conversationId, activeOnly), context);
+  return reader.commit(
+    (tx) => backgroundTasksInTx(tx, conversationId, activeOnly, resolveLog),
+    context,
+  );
 }
 
 export async function getConversationTask(
@@ -240,11 +257,12 @@ export async function getConversationTask(
   conversationId: ConversationId,
   taskId: BackgroundTaskId,
   context: Context,
+  resolveLog?: TaskLogPath,
 ): Promise<BackgroundTaskRecord | undefined> {
   const id = durableTaskIdOf(taskId);
   const task = await reader.getTask(id, context);
   return isOwnedBackgroundShellTask(task, conversationId, id)
-    ? backgroundTaskRecordFromTask(task)
+    ? backgroundTaskRecordFromTask(task, resolveLog)
     : undefined;
 }
 

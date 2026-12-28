@@ -52,8 +52,9 @@ export const API_ERROR_TEXT: Record<ApiErrorCode, LocaleKey> = {
   native_open_failed:
     "The system couldn’t open it. Check that an app is set for this type of file.",
   message_empty: "Write something or attach a file first.",
-  too_many_attachments: "Attach up to {limit} files.",
   attachment_invalid: "“{name}” couldn’t be read. Attach it again.",
+  asset_storage_full: "Not enough space to store this file. Free up space or reference it by path.",
+  asset_storage_busy: "Eevee can’t update this file. Check whether it’s in use and try again.",
   attachment_too_large: "“{name}” is too large. The limit is {limitMb} MB per file.",
   skill_disabled: "These skills are turned off: {skills}. Turn them on in Settings.",
   images_unsupported: "The Router model can’t read images. Remove them or choose another model.",

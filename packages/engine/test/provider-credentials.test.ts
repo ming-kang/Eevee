@@ -39,6 +39,24 @@ test("provider creation saves a separate credential, and deletion does not leave
   );
 });
 
+test("even plaintext config backups leave stored accounts and unrelated provider IDs behind", async () => {
+  const options = { faux: false, env: {}, userHomeDir: null } as const;
+  await withTestEngine(async ({ client }) => {
+    const key = "synthetic-local-key";
+    await client.createProvider({ ...local, credential: { key } });
+    await client.setProviderApiKey("openai", { key: "synthetic-builtin-key" });
+    const bundle = await client.exportConfig({ includeSecrets: true });
+    assert.equal(JSON.stringify(bundle).includes(key), false);
+    assert.equal(JSON.stringify(bundle).includes("synthetic-builtin-key"), false);
+    assert.deepEqual(Object.keys(bundle.modelsConfig?.providers ?? {}), [local.id]);
+    await withTestEngine(async ({ client: fresh }) => {
+      await fresh.importConfig(bundle);
+      assert.equal((await fresh.getProviderDetail(local.id)).provider.configured, false);
+      assert.equal((await fresh.getProviderDetail("openai")).provider.configured, false);
+    }, options);
+  }, options);
+});
+
 test("an unresolved custom header does not make the provider list or editor inaccessible", async () => {
   await withTestEngine(
     async ({ client }) => {

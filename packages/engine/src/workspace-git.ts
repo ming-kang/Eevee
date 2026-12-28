@@ -7,13 +7,13 @@ import {
 } from "@earendil-works/chord/context";
 import type { ExecutionEnv, ShellExecOptions } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import {
-  type GitFileStatusCode,
-  type ProjectGitStatusResponse,
-  type WorkspaceGitDiffResponse,
-  type WorkspaceGitEntry,
-  type WorkspaceGitStatus,
-  workspaceKey,
+import type {
+  GitFileStatusCode,
+  ProjectGitStatusResponse,
+  Workspace,
+  WorkspaceGitDiffResponse,
+  WorkspaceGitEntry,
+  WorkspaceGitStatus,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 import {
@@ -393,10 +393,9 @@ export async function isDeletedWorkspaceFile(root: string, path: string): Promis
 }
 
 async function getSingleWorkspaceGitStatus(
-  root: string,
+  { path: root, key: workspace }: Workspace,
   signal?: AbortSignal,
 ): Promise<WorkspaceGitStatus> {
-  const workspace = workspaceKey(root);
   const resolvedRoot = resolve(root);
   const [repo, statusRes, countRes] = await Promise.all([
     detectGitRepo(resolvedRoot, signal),
@@ -422,7 +421,7 @@ async function getSingleWorkspaceGitStatus(
 }
 
 export async function getProjectGitStatus(
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
   signal?: AbortSignal,
 ): Promise<ProjectGitStatusResponse> {
   const results = await Promise.all(
@@ -535,7 +534,7 @@ export async function readCommittedFile(
 }
 
 export async function getWorkspaceGitDiff(
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
   workspaceParam: string | null,
   relPathParam: string | null,
   signal?: AbortSignal,
@@ -543,8 +542,7 @@ export async function getWorkspaceGitDiff(
   if (workspaceParam === null || relPathParam === null) {
     throw new EngineError("invalid_request", "workspace and relPath are required");
   }
-  const root = requireWorkspace(workspaces, workspaceParam);
-  const workspace = workspaceKey(root);
+  const { path: root, key: workspace } = requireWorkspace(workspaces, workspaceParam);
 
   const resolvedRoot = resolve(root);
   const { realPath, posixRelPath } = await resolveWorkspaceGitTarget(resolvedRoot, relPathParam);

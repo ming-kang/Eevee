@@ -2,7 +2,6 @@ import {
   type ProjectSummary,
   type WorkspaceFile,
   type WorkspaceKey,
-  workspaceKey,
   workspaceRoot,
 } from "@eevee/protocol";
 import {
@@ -77,7 +76,7 @@ export const FileExplorer = memo(function FileExplorer({
   const [query, setQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
   useEscapeLayer(active && searchFocused && Boolean(query), () => setQuery(""));
-  const [workspacePath, setWorkspacePath] = useState("");
+  const [filterKey, setFilterKey] = useState("");
   const [changedOnly, setChangedOnly] = useState(false);
   const [reveal, setReveal] = useState<ExplorerTarget>();
   const [settledNeedle, setSettledNeedle] = useState("");
@@ -92,12 +91,10 @@ export const FileExplorer = memo(function FileExplorer({
   const listId = useId();
   const [row, setRow] = useState(0);
 
-  const selectedRoot = project.workspaces.find((root) => root === workspacePath);
-  const selectedWorkspace = selectedRoot === undefined ? undefined : workspaceKey(selectedRoot);
-  const workspacesSignature = useMemo(() => project.workspaces.join("\0"), [project.workspaces]);
-  const cacheKey = `file-tree:${project.id}:${workspacesSignature}`;
+  const selectedWorkspace = workspaceRoot(project.workspaces, filterKey)?.key;
+  const cacheKey = `file-tree:${project.id}:${project.workspaceRevision}`;
   const expansionKey =
-    selectedRoot === undefined ? project.id : JSON.stringify([project.id, selectedRoot]);
+    selectedWorkspace === undefined ? project.id : JSON.stringify([project.id, selectedWorkspace]);
 
   const loadTree = useCallback(
     async (signal: AbortSignal) => {
@@ -196,7 +193,7 @@ export const FileExplorer = memo(function FileExplorer({
   );
   const searching = searchOnServer && search === settledNeedle;
   const searchResult = useQuery(loadSearch, 0, searching, {
-    cacheKey: `file-search:${project.id}:${selectedWorkspace ?? ""}:${settledNeedle}`,
+    cacheKey: `file-search:${project.id}:${project.workspaceRevision}:${selectedWorkspace ?? ""}:${settledNeedle}`,
     staleTimeMs: 10_000,
   });
   const rankedFiles = useMemo(() => {
@@ -244,10 +241,10 @@ export const FileExplorer = memo(function FileExplorer({
   );
 
   useEffect(() => {
-    if (selectedRoot === undefined && workspacePath !== "") {
-      setWorkspacePath("");
+    if (selectedWorkspace === undefined && filterKey !== "") {
+      setFilterKey("");
     }
-  }, [selectedRoot, workspacePath]);
+  }, [selectedWorkspace, filterKey]);
 
   const handleOpenTreePath = useCallback(
     (treePath: string) => {
@@ -288,7 +285,7 @@ export const FileExplorer = memo(function FileExplorer({
   const show = (target: ExplorerTarget) => {
     setQuery("");
     setChangedOnly(false);
-    if (selectedWorkspace !== target.workspace) setWorkspacePath("");
+    if (selectedWorkspace !== target.workspace) setFilterKey("");
     setReveal(target);
   };
   const showFolder = useEffectEvent(({ workspace, path }: ExplorerTarget) =>
@@ -310,16 +307,16 @@ export const FileExplorer = memo(function FileExplorer({
             variant="compact"
             className="w-full min-w-0"
             ariaLabel={t("Switch workspace")}
-            value={selectedRoot ?? ""}
+            value={selectedWorkspace ?? ""}
             options={[
               { value: "", label: t("All workspaces") },
-              ...project.workspaces.map((directory) => ({
-                value: directory,
+              ...project.workspaces.map(({ path: directory, key }) => ({
+                value: key,
                 label: directoryName(directory),
                 title: directory,
               })),
             ]}
-            onChange={setWorkspacePath}
+            onChange={setFilterKey}
           />
         </div>
       )}

@@ -9,13 +9,12 @@ import {
   hasDraft,
   leaveDraft,
   readDraft,
-  restoreInputs,
   reviseDraft,
   routerDraftKey,
   withRequestId,
   writeDraft,
 } from "./drafts.ts";
-import { type Annotation, splitAnnotations } from "./quote.ts";
+import type { Annotation } from "./quote.ts";
 import { projectA, projectB } from "./test-projects.ts";
 
 const paper: Annotation = {
@@ -24,7 +23,7 @@ const paper: Annotation = {
   feedback: "换成 v3",
 };
 const figure: Annotation = {
-  source: { kind: "file", workspace: "C:\\paper", path: "out/paper.md", start: 3 },
+  source: { kind: "file", workspace: "ws-paper", path: "out/paper.md", start: 3 },
   excerpt: "图 6：误差 10 mV。",
 };
 const report: Annotation = {
@@ -39,7 +38,13 @@ const report: Annotation = {
 };
 
 test("annotations round-trip as a single Router message without consuming prose or attachments", () => {
-  const photo = { kind: "inline" as const, data: "AAAA", mimeType: "image/png" };
+  const photo = {
+    kind: "asset" as const,
+    name: "a.png",
+    assetId: crypto.randomUUID(),
+    size: 3,
+    mimeType: "image/png",
+  };
   const initial = { text: "照此修改", attachments: [photo] };
   const draft = appendAnnotation(
     appendAnnotation(appendAnnotation(initial, paper), figure),
@@ -57,34 +62,20 @@ test("annotations round-trip as a single Router message without consuming prose 
   assert.equal(hasDraft(readDraft(storage, routerDraftKey(projectB))), false);
   const message = draftMessage(draft);
   assert.deepEqual(message.attachments, [photo]);
-  assert.deepEqual(splitAnnotations(message.text), {
-    annotations: [paper, figure, report],
-    body: initial.text,
-  });
-  assert.deepEqual(restoreInputs(emptyDraft(), [message]), draft);
+  assert.deepEqual(message, draft);
   assert.deepEqual(initial, { text: "照此修改", attachments: [photo] });
 });
 
-test("annotation-only drafts are sendable, retryable and recover from multiple queued messages", () => {
+test("annotation-only drafts are sendable, retryable and recover independently of the paused draft", () => {
   const draft = withRequestId(appendAnnotation(emptyDraft(), paper), () => "req");
   assert.equal(hasDraft(draft), true);
   const retry = withRequestId(draft, () => "retry");
   assert.equal(draftMessage(retry).requestId, "req");
   const revised = reviseDraft(draft, appendAnnotation(draft, report));
   assert.equal(revised.requestId, undefined);
-  assert.deepEqual(
-    restoreInputs(emptyDraft(), [
-      draftMessage(draft),
-      draftMessage(appendAnnotation(emptyDraft(), report)),
-    ]),
-    {
-      ...appendAnnotation(emptyDraft(), paper),
-      detached: [appendAnnotation(emptyDraft(), report)],
-    },
-  );
-  const pending = restoreInputs(draft, [draftMessage(revised)]);
-  assert.deepEqual(pending, { ...draft, detached: [revised] });
-  assert.deepEqual(draftMessage(pending), draftMessage(draft));
+  const editing = editQueuedDraft(draft, { id: 42, ...draftMessage(revised) });
+  assert.deepEqual(draftMessage(editing), { ...draftMessage(revised), returnId: 42 });
+  assert.deepEqual(leaveDraft(editing), draft);
 });
 
 test("withdraw, cancel and reload keep the two drafts and their attachments separate", () => {
@@ -92,12 +83,16 @@ test("withdraw, cancel and reload keep the two drafts and their attachments sepa
     appendAnnotation({ ...emptyDraft(), text: "current" }, paper),
     () => "failed",
   );
-  const photo = { kind: "inline" as const, mimeType: "image/jpeg", data: "abc" };
+  const photo = {
+    kind: "asset" as const,
+    name: "a.png",
+    assetId: crypto.randomUUID(),
+    size: 3,
+    mimeType: "image/png",
+  };
   const queued = appendAnnotation({ ...emptyDraft(), attachments: [photo] }, report);
-  const withdrawn = restoreInputs(emptyDraft(), [draftMessage(queued)]);
-  assert.deepEqual(withdrawn, queued);
-  const editing = editQueuedDraft(original, withdrawn);
-  assert.deepEqual(draftMessage(editing), draftMessage(queued));
+  const editing = editQueuedDraft(original, { id: 7, ...draftMessage(queued) });
+  assert.deepEqual(draftMessage(editing), { ...draftMessage(queued), returnId: 7 });
   const data = new Map<string, string>();
   const storage = {
     getItem: (key: string) => data.get(key) ?? null,
@@ -108,20 +103,18 @@ test("withdraw, cancel and reload keep the two drafts and their attachments sepa
     writeDraft(storage, "k", value);
     return readDraft(storage, "k");
   };
-  const cancelled = reload(leaveDraft(reload(editing), true));
-  assert.deepEqual(cancelled, { ...original, detached: [queued] });
-  assert.deepEqual(leaveDraft(editQueuedDraft(cancelled, 0)), original);
+  assert.deepEqual(reload(editing), editing);
+  assert.deepEqual(reload(leaveDraft(reload(editing))), original);
 });
 
-test("unrecognized or malformed quoted blocks remain readable as plain text", () => {
-  for (const raw of [
-    "<annotations>\n{}\n</annotations>",
-    '<annotations>\n{"source":{"kind":"unknown","id":"x"},"excerpt":"x"}\n</annotations>',
-    '<annotations>\n{"source":{"kind":"report","ticketId":"t-1","workerId":"t-1"},"excerpt":"x"}\n</annotations>',
-    '<annotations>\n{"source":{"kind":"delivery","ticketId":"t-1","revision":23,"item":0},"excerpt":"x"}\n</annotations>',
-    '<annotations>\n{"source":{"kind":"file","path":"a.md","workspace":1},"excerpt":"x"}\n</annotations>',
-    "> literal\n\ntext",
-  ]) {
-    assert.deepEqual(splitAnnotations(raw), { annotations: [], body: raw });
-  }
+test("even valid XML remains verbatim in the draft, on send and after withdrawal", () => {
+  const text = `  <annotations>\n${JSON.stringify(paper)}\n</annotations>\n\nbody  `;
+  const editing = editQueuedDraft(emptyDraft(), { id: 8, text });
+  assert.deepEqual(draftMessage(editing), { text, attachments: [], returnId: 8 });
+  assert.deepEqual(draftMessage(appendAnnotation(editing, figure)), {
+    text,
+    attachments: [],
+    returnId: 8,
+    annotations: [figure],
+  });
 });

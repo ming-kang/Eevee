@@ -25,6 +25,7 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  roots,
   routerCloseWorker,
   routerCreateTicket,
   routerEditTicket,
@@ -122,7 +123,7 @@ test("roles share model watermarks, keep different recent history and respect Ha
   const model = { provider: faux.provider.id, modelId: "standard" };
   const target = {
     models,
-    config: { title: "Budget", workspaces: ["/ws"] as const, limits: resolveProjectLimits() },
+    config: { title: "Budget", workspaces: roots("/ws"), limits: resolveProjectLimits() },
   };
   for (const role of ["router", "worker"] as const) {
     assert.deepEqual(roleCompaction(role, target, model), {

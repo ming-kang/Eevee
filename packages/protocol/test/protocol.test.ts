@@ -153,6 +153,19 @@ test("content helpers and built-in doc selectors read live, inbox and agent stat
       { id: 1, mode: "steer", content: "focus on tests" },
       { id: 2, mode: "followUp", content: "handoff", entry: { kind: "eevee.notice" } },
       { id: 3, mode: "write", entry: { kind: "pi.reset" } },
+      {
+        id: 4,
+        mode: "steer",
+        content: "expanded",
+        entry: {
+          kind: "eevee.input",
+          data: {
+            text: "/hold test",
+            annotations: [{ excerpt: "quoted text" }],
+            files: Array(6).fill({ kind: "workspace", workspace: "ws-app", path: "x.png" }),
+          },
+        },
+      },
     ],
   };
   const agentDoc = {
@@ -186,6 +199,14 @@ test("content helpers and built-in doc selectors read live, inbox and agent stat
   assert.deepEqual(selectQueuedInputs(inboxStateOf(view)), [
     { id: 1, mode: "steer", text: "focus on tests" },
     { id: 2, mode: "followUp", text: "handoff", entryKind: "eevee.notice" },
+    {
+      id: 4,
+      mode: "steer",
+      text: "/hold test",
+      annotations: [{ excerpt: "quoted text" }],
+      entryKind: "eevee.input",
+      attachmentCount: 6,
+    },
   ]);
   assert.equal(agentStateOf(view), agentDoc);
 });

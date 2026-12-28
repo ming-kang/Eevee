@@ -29,7 +29,6 @@ import { NoticeEntry, RouterDispatchEntry } from "../src/docs.ts";
 import { resourceLines } from "../src/extensions/router-read.ts";
 import { browseHistory, listExchanges } from "../src/history/browse.ts";
 import { searchPreview } from "../src/history/excerpt.ts";
-import type { MarksState } from "../src/history/marks.ts";
 import { projectExchanges } from "../src/history/projection.ts";
 import { readRange } from "../src/history/read.ts";
 import {
@@ -241,14 +240,12 @@ test("character paging keeps the message address and never splits a Unicode char
   const header = eventHeader(event);
   const text = `${"a".repeat(15_999 - header.length)}🚀 end`;
   const reader = eventReader([{ entryId: 27, source: "user", text }]);
-  const state: MarksState = { byEntry: {}, resetFrom: 0 };
-  const { text: first } = await readRange(reader, state, "eevee:m-27", 0, 0);
+  const { text: first } = await readRange(reader, "eevee:m-27", 0, 0);
   assert.ok(first.isWellFormed());
   const continuation = /\n\[Continue with range=(m-27) offset=(\d+)\]$/.exec(first);
   assert.ok(continuation?.[1]);
   const { text: second, details } = await readRange(
     reader,
-    state,
     continuation[1],
     0,
     Number(continuation[2]),
@@ -257,7 +254,10 @@ test("character paging keeps the message address and never splits a Unicode char
   assert.equal(details.rows[0]?.preview, "🚀 end");
 });
 
-function eventReader(events: readonly Pick<RouterHistoryEvent, "entryId" | "source" | "text">[]) {
+function eventReader(
+  events: readonly Pick<RouterHistoryEvent, "entryId" | "source" | "text">[],
+  reset?: number,
+) {
   const byId = Map.groupBy(events, (event) => event.entryId);
   const records = [...byId.entries()].map(([id, group]): EntryRecord => {
     const first = group[0];
@@ -298,6 +298,7 @@ function eventReader(events: readonly Pick<RouterHistoryEvent, "entryId" | "sour
     } as EntryRecord;
   });
   return {
+    latestHeadMarker: async () => reset && { id: reset, head: reset, kind: ResetEntry.kind },
     scanEntries: async (
       query: { minEntryId?: number; maxEntryId?: number; order?: string },
       limit: number,
@@ -325,8 +326,6 @@ function eventReader(events: readonly Pick<RouterHistoryEvent, "entryId" | "sour
   } as never;
 }
 
-const emptyMarks: MarksState = { byEntry: {}, resetFrom: 0 };
-
 test("history reads address messages by their own number, alone or as a range", async () => {
   const index = eventReader([
     { entryId: 12, source: "user", text: "Pick a color" },
@@ -335,8 +334,7 @@ test("history reads address messages by their own number, alone or as a range", 
     { entryId: 21, source: "reply", text: "Worker findings" },
     { entryId: 21, source: "reply", text: "More findings" },
   ]);
-  const read = async (range: string, around = 0) =>
-    (await readRange(index, emptyMarks, range, around, 0)).text;
+  const read = async (range: string, around = 0) => (await readRange(index, range, around, 0)).text;
   const pair = await read("eevee:m-16..eevee:m-17");
   assert.match(
     pair,
@@ -357,24 +355,21 @@ test("a shortened page of multiple replies does not expose a reply on the next p
     { entryId: 7, source: "reply", text: "long reply".repeat(2_000) },
     { entryId: 7, source: "reply", text: "not on this page" },
   ]);
-  const page = await readRange(index, emptyMarks, "m-7", 0, 0);
+  const page = await readRange(index, "m-7", 0, 0);
   assert.doesNotMatch(page.text, /not on this page/);
   assert.equal(page.details.rows.length, 1);
 });
 
 test("history range reads stop at the reset boundary", async () => {
-  const index = eventReader([
-    { entryId: 12, source: "user", text: "Before reset" },
-    { entryId: 16, source: "user", text: "Still before" },
-    { entryId: 17, source: "user", text: "After reset" },
-  ]);
-  const { text, details } = await readRange(
-    index,
-    { byEntry: {}, resetFrom: 16 },
-    "m-12..m-17",
-    0,
-    0,
+  const index = eventReader(
+    [
+      { entryId: 12, source: "user", text: "Before reset" },
+      { entryId: 16, source: "user", text: "Still before" },
+      { entryId: 17, source: "user", text: "After reset" },
+    ],
+    16,
   );
+  const { text, details } = await readRange(index, "m-12..m-17", 0, 0);
   assert.deepEqual(
     details.rows.map((row) => row.entryId),
     [17],
@@ -392,7 +387,7 @@ test("nearby exchanges give way to the requested message, the farthest first", a
     { entryId: 3, source: "user", text: "Explain book repair" },
     { entryId: 4, source: "assistant", text: essay("after") },
   ]);
-  const { text } = await readRange(index, emptyMarks, "m-3", 2, 0);
+  const { text } = await readRange(index, "m-3", 2, 0);
   assert.match(text, /Earlier question/);
   assert.match(text, /before 字+… \[\+\d+ characters: range=m-2\]/);
   assert.match(text, /Explain book repair[\s\S]*after ending$/);
@@ -544,11 +539,7 @@ test("history reads wait for a sync another waiting read started", async (t) => 
       )
       .then(() => reads.resolve(), reads.reject);
   };
-  // Clearing marks after a reset keeps the first sync open while later entries commit.
-  await harness.commit(
-    (tx) => tx.appendEntry(ResetEntry, ROOT_CONVERSATION_ID, {}),
-    BACKGROUND_CONTEXT,
-  );
+  await appendPages();
   await router.tree();
   await reads.promise;
 });

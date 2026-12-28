@@ -102,15 +102,16 @@ test("cold projects remain lazy; initialized sessions cannot be recreated or exc
       await assert.rejects(readFile(path), { code: "ENOENT" });
       await writeFile(path, "");
       await assert.rejects(engine.acquireProject(id), /Missing project session ownership/);
-      assert.deepEqual(opens, [other, id]);
+      assert.deepEqual(opens, [other]);
+      assert.equal((await readFile(path)).length, 0);
       await rm(path);
       await (await openNodeSqliteStorage(path)).close(BACKGROUND_CONTEXT);
       await assert.rejects(engine.acquireProject(id), /Missing project session ownership/);
-      assert.deepEqual(opens, [other, id, id]);
+      assert.deepEqual(opens, [other]);
       await copyFile(projectPaths(engine.layout, other).sessionDb, path);
       await assert.rejects(engine.acquireProject(id), /Project session ownership mismatch/);
       assert.equal(engine.isProjectOpen(id), false);
-      assert.deepEqual(opens, [other, id, id, id]);
+      assert.deepEqual(opens, [other]);
       (await engine.acquireProject(cold)).release();
       assert.equal(engine.isProjectOpen(cold), true);
     } finally {
@@ -255,8 +256,9 @@ test("startup recovers a queued Worker after an abrupt process exit", async () =
     const recovered = await startHomeEngine(home, { maxActiveWorkers: 1 });
     try {
       await recovered.foreground.recovery;
-      const queued = recovered.engine.projects.list().find((project) => project.title === "Queued");
-      const cold = recovered.engine.projects.list().find((project) => project.title === "Cold");
+      const { projects } = recovered.engine.projects.list();
+      const queued = projects.find((project) => project.title === "Queued");
+      const cold = projects.find((project) => project.title === "Cold");
       assert.ok(queued && cold);
       assert.ok(recovered.storageOpens.every((id) => id === queued.id));
       assert.equal(recovered.engine.isProjectOpen(queued.id), true);

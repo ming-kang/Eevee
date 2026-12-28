@@ -1,22 +1,42 @@
+import {
+  compile,
+  int,
+  lit,
+  obj,
+  opt,
+  type Static,
+  str,
+  union,
+  unsafe,
+} from "@earendil-works/pi-schema";
 import { parseEeveeRef } from "./eevee-links.ts";
 import { TicketId } from "./ids.ts";
+import { WorkspaceKeySchema } from "./schemas/common.ts";
 
-export type QuoteContext = { before: string; after: string };
-
-export type QuoteAnchor =
-  | {
-      kind: "file";
-      path: string;
-      workspace?: string;
-      start?: number;
-      end?: number;
-      page?: number;
-      revision?: "HEAD";
-      diff?: true;
-      context?: QuoteContext;
-    }
-  | { kind: "ticket"; ticketId: TicketId; title: string }
-  | { kind: "message"; ticketId?: TicketId; conversationId: number; key: string };
+const positive = int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
+const QuoteContextSchema = obj({ before: str(), after: str() });
+export type QuoteContext = Static<typeof QuoteContextSchema>;
+const QuoteAnchorSchema = union([
+  obj({
+    kind: lit("file"),
+    path: str(),
+    workspace: WorkspaceKeySchema,
+    start: opt(positive),
+    end: opt(positive),
+    page: opt(positive),
+    revision: opt(lit("HEAD")),
+    diff: opt(lit(true)),
+    context: opt(QuoteContextSchema),
+  }),
+  obj({ kind: lit("ticket"), ticketId: TicketId.schema, title: str() }),
+  obj({
+    kind: lit("message"),
+    ticketId: opt(TicketId.schema),
+    conversationId: positive,
+    key: str(),
+  }),
+]);
+export type QuoteAnchor = Static<typeof QuoteAnchorSchema>;
 
 export type Annotation = {
   source?: QuoteAnchor;
@@ -25,58 +45,24 @@ export type Annotation = {
   replyTo?: string;
 };
 
-const positive = (value: unknown) =>
-  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-
-function validContext(value: unknown): value is QuoteContext {
-  if (!value || typeof value !== "object") return false;
-  const { before, after } = value as Record<string, unknown>;
-  return typeof before === "string" && typeof after === "string";
-}
-
-function validSource(value: unknown): value is QuoteAnchor {
-  if (!value || typeof value !== "object") return false;
-  const a = value as Record<string, unknown>;
-  switch (a.kind) {
-    case "ticket":
-      return (
-        TicketId.is(a.ticketId) &&
-        typeof a.title === "string" &&
-        a.specVersion === undefined &&
-        a.todoId === undefined
-      );
-    case "message":
-      return (
-        (a.ticketId === undefined || TicketId.is(a.ticketId)) &&
-        positive(a.conversationId) &&
-        typeof a.key === "string"
-      );
-    case "file":
-      return (
-        typeof a.path === "string" &&
-        (a.workspace === undefined || typeof a.workspace === "string") &&
-        (a.start === undefined || positive(a.start)) &&
-        (a.end === undefined || positive(a.end)) &&
-        (a.page === undefined || positive(a.page)) &&
-        (a.revision === undefined || a.revision === "HEAD") &&
-        (a.diff === undefined || a.diff === true) &&
-        (a.context === undefined || validContext(a.context))
-      );
-    default:
-      return false;
-  }
-}
+const excerpt = str({ pattern: "\\S" });
+const note = {
+  feedback: opt(str()),
+  replyTo: opt(str({ pattern: "^eevee:(?:[^/]+/)?(?:w-[1-9][0-9]*/)?m-[1-9][0-9]*$" })),
+};
+export const AnnotationSchema = unsafe<Annotation>(
+  union([
+    obj({ source: QuoteAnchorSchema, excerpt: opt(excerpt), ...note }),
+    obj({ excerpt, ...note }),
+  ]),
+);
+const validator = compile(AnnotationSchema);
 
 export function isAnnotation(value: unknown): value is Annotation {
-  if (!value || typeof value !== "object") return false;
-  const { source, excerpt, feedback, replyTo } = value as Record<string, unknown>;
+  const parsed = validator.validate(value);
   return (
-    (excerpt === undefined
-      ? source !== undefined
-      : typeof excerpt === "string" && !!excerpt.trim()) &&
-    (source === undefined || validSource(source)) &&
-    (feedback === undefined || typeof feedback === "string") &&
-    (replyTo === undefined || repliedEntry(replyTo) !== undefined)
+    parsed.ok &&
+    (parsed.value.replyTo === undefined || repliedEntry(parsed.value.replyTo) !== undefined)
   );
 }
 

@@ -2,8 +2,10 @@ import {
   type ConfigBundle,
   configuredWorkerProfiles,
   type HealthResponse,
+  type McpServerEntryInput,
   type McpStateResponse,
   type ModelChoice,
+  type ProviderSummary,
   REDACTED_SECRET,
   type SystemDiagnosticsResponse,
   type WorkerModelsPatch,
@@ -17,23 +19,76 @@ export type Diagnostics = {
   readonly mcp: McpStateResponse;
 };
 
-export function configImportSummary({ mcpServers, modelsConfig, ...bundle }: ConfigBundle): {
-  parts: { label: LocaleKey; names: string[] }[];
-  keysLeftOut: boolean;
-} {
+export function excludedProviderAccounts(
+  providers: readonly Pick<ProviderSummary, "id" | "authSource">[],
+) {
+  return providers.filter((item) => item.authSource === "auth.json").map((item) => item.id);
+}
+
+export function removedMcpOverrides(
+  project: Record<string, McpServerEntryInput>,
+  incoming: ConfigBundle["mcpServers"],
+) {
+  return Object.entries(project).flatMap(([name, entry]) =>
+    !Object.hasOwn(incoming, name) && !("command" in entry || "url" in entry || "type" in entry)
+      ? [name]
+      : [],
+  );
+}
+
+function modelNames(bundle: ConfigBundle) {
+  return Object.entries(bundle.modelsConfig?.providers ?? {}).flatMap(([id, provider]) =>
+    [
+      ...(provider.models ?? []).map((model) => model.id),
+      ...Object.keys(provider.modelOverrides ?? {}),
+    ].map((model) => `${id}/${model}`),
+  );
+}
+
+export function configImportSummary(
+  bundle: ConfigBundle,
+  current: ConfigBundle,
+  configured: readonly string[],
+) {
+  const { settings, mcpServers, modelsConfig } = bundle;
+  const parts: { label: LocaleKey; names: string[] }[] = [];
+  const providers = Object.keys(modelsConfig?.providers ?? {});
+  const accounts = new Set(providers);
+  const incoming = new Set(modelNames(bundle));
+  if (modelsConfig) {
+    parts.push({ label: "Providers", names: providers });
+    if (incoming.size) parts.push({ label: "Models", names: [...incoming] });
+  }
+  const roles: { id: string; model: ModelChoice }[] = configuredWorkerProfiles(
+    settings.models?.workers,
+  );
+  if (settings.models?.router) roles.unshift({ id: "Router", model: settings.models.router });
+  for (const { model } of roles) accounts.add(model.provider);
+  parts.push(
+    {
+      label: "Model assignments",
+      names: roles.map(({ id, model }) => `${id} → ${model.provider}/${model.modelId}`),
+    },
+    { label: "MCP servers", names: Object.keys(mcpServers) },
+    { label: "Skill policies", names: Object.keys(bundle.skillsPolicy ?? {}) },
+  );
+  if (modelsConfig) {
+    const removed = Object.keys(current.modelsConfig?.providers ?? {}).filter(
+      (id) => !providers.includes(id),
+    );
+    if (removed.length) parts.push({ label: "Provider configs removed", names: removed });
+    const missing = modelNames(current).filter((name) => !incoming.has(name));
+    if (missing.length) parts.push({ label: "Model configs removed", names: missing });
+  }
+  const removedServers = Object.keys(current.mcpServers).filter(
+    (name) => !Object.hasOwn(mcpServers, name),
+  );
+  if (removedServers.length) parts.push({ label: "MCP servers removed", names: removedServers });
   return {
-    parts: (
-      [
-        ["Providers", modelsConfig && Object.keys(modelsConfig.providers ?? {})],
-        [
-          "Worker Profile",
-          configuredWorkerProfiles(bundle.settings.models?.workers).map(({ id }) => id),
-        ],
-        ["MCP servers", Object.keys(mcpServers)],
-        ["Skills", bundle.skillsPolicy && Object.keys(bundle.skillsPolicy)],
-      ] as const
-    ).flatMap(([label, names]) => (names ? [{ label, names }] : [])),
-    keysLeftOut: JSON.stringify({ mcpServers, modelsConfig, ...bundle }).includes(REDACTED_SECRET),
+    parts,
+    removedServers,
+    checkAuth: [...accounts].filter((id) => !configured.includes(id)),
+    hasRedactions: JSON.stringify(bundle).includes(REDACTED_SECRET),
   };
 }
 

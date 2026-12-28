@@ -1,5 +1,6 @@
 import { plainReply, type ReadReply, replyText } from "./genui/readable.ts";
 import type { Translate } from "./i18n-core.ts";
+import { userMessageText } from "./message-references.ts";
 import { formatMessageTime, reduceSettledTranscript, type TranscriptItem } from "./transcript.ts";
 import type { ReadEntries } from "./transcript-history.ts";
 
@@ -18,11 +19,9 @@ export function conversationMarkdown(
 ): string {
   const messages = items.flatMap((item) => {
     if (item.kind !== "user" && item.kind !== "assistant") return [];
-    const text = item.kind === "assistant" ? replyText(read, item) : item.text;
-    const body = [text.trim(), item.references?.map(({ label }) => `- ${label}`).join("\n")]
-      .filter(Boolean)
-      .join("\n\n");
-    if (!body) return [];
+    const body =
+      item.kind === "assistant" ? replyText(read, item).trim() : userMessageText(item, t);
+    if (!body.trim()) return [];
     const time =
       item.at === undefined ? "" : ` · ${localDate(item.at)} ${formatMessageTime(item.at)}`;
     return [`**${t(item.kind === "user" ? "You" : "Router")}**${time}\n\n${body}`];

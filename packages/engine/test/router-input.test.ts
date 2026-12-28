@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ProjectHandle } from "@eevee/core";
-import { API_PREFIX, extractContentText, workspaceKey } from "@eevee/protocol";
+import { API_PREFIX, extractContentText, INPUT_ENTRY_KIND, routerInputData } from "@eevee/protocol";
 import { withTestEngine } from "./helpers.ts";
 
 function holdPreparation(handle: ProjectHandle) {
@@ -32,7 +32,9 @@ test("Router admits slow inputs in order, independently per project, and replays
     const { projects } = engine;
     await mkdir(join(engine.layout.root, "prompts"), { recursive: true });
     await writeFile(join(engine.layout.root, "prompts", "first.md"), "First request");
-    const { id } = await projects.create({ workspaces: [dir] });
+    const { id, workspaces } = await projects.create({ workspaces: [dir] });
+    const [root] = workspaces;
+    assert.ok(root);
     const other = await projects.create({ workspaces: [dir] });
     using lease = await engine.acquireProject(id);
     const { handle } = lease;
@@ -62,13 +64,18 @@ test("Router admits slow inputs in order, independently per project, and replays
     );
     assert.deepEqual(
       entries
-        .filter((e) => e.kind === "pi.user")
+        .filter((e) => e.kind === INPUT_ENTRY_KIND)
         .map((e) => extractContentText(e.model?.[0]?.content)),
       ["First request", "Second request"],
     );
+    assert.deepEqual(
+      entries.flatMap((e) => routerInputData(e)?.text ?? []),
+      ["/first", "Second request"],
+    );
+    assert.equal((await projects.listRouterReturns(id)).restored.length, 0);
     const attachment = {
       text: "Read note",
-      attachments: [{ kind: "workspace" as const, workspace: workspaceKey(dir), path: "note.txt" }],
+      attachments: [{ kind: "workspace" as const, workspace: root.key, path: "note.txt" }],
     };
     await assert.rejects(projects.sendRouterMessage(id, attachment), { status: 404 });
     await writeFile(join(dir, "note.txt"), "note");
@@ -179,7 +186,7 @@ test("sent history rejects replaces payloads and has no edit-only message endpoi
       requestId: "sent",
     });
     const sent = (await client.listAgentEntries(project.id, { kind: "router" })).entries.find(
-      (entry) => entry.kind === "pi.user",
+      (entry) => entry.kind === INPUT_ENTRY_KIND,
     );
     assert.ok(sent);
     const endpoint = `${url}${API_PREFIX}/projects/${project.id}/router/messages`;
@@ -203,7 +210,7 @@ test("sent history rejects replaces payloads and has no edit-only message endpoi
       { ...sentResponse, deduplicated: true },
     );
     const entries = (await client.listAgentEntries(project.id, { kind: "router" })).entries;
-    assert.equal(entries.filter((entry) => entry.kind === "pi.user").length, 1);
+    assert.equal(entries.filter((entry) => entry.kind === INPUT_ENTRY_KIND).length, 1);
     assert.doesNotMatch(JSON.stringify(entries), /REPLACED-PROMPT/);
     assert.equal(
       (await client.getRouterTree(project.id, { query: "Original prompt" })).rows.length,
@@ -221,12 +228,18 @@ test("queue withdrawal and stop restore original draft text and attachments with
   let calls = 0;
   await withTestEngine(
     async ({ client, engine, dir }) => {
+      const { project } = await client.createProject({ workspaces: [dir] });
+      const [workspace] = project.workspaces;
+      assert.ok(workspace);
       const attachments = [
-        { kind: "workspace" as const, workspace: workspaceKey(dir), path: "note.txt" },
-        { kind: "inline" as const, name: "a.png", mimeType: "image/png", data: "QUFB" },
+        { kind: "workspace" as const, workspace: workspace.key, path: "note.txt" },
+        await client.uploadAsset(
+          project.id,
+          { requestId: "asset-1", name: "example.txt", mimeType: "text/plain", size: 3 },
+          new Blob(["abc"]),
+        ),
       ];
       await writeFile(join(dir, "note.txt"), "note");
-      const { project } = await client.createProject({ workspaces: [dir] });
       using lease = await engine.acquireProject(project.id);
       const { root } = lease.handle;
       await client.sendRouterMessage(project.id, { text: "First", requestId: "first" });
@@ -260,17 +273,34 @@ test("queue withdrawal and stop restore original draft text and attachments with
           .listAgentEntries(project.id, { kind: "router" }, { limit: 100 })
           .then(({ entries }) =>
             entries
-              .filter((entry) => entry.kind === "pi.user")
+              .filter((entry) => entry.kind === INPUT_ENTRY_KIND)
               .map((entry) => extractContentText(entry.model?.[0]?.content))
               .sort(),
           );
       assert.deepEqual(await texts(), ["First"]);
 
-      await client.sendRouterMessage(project.id, {
+      const { restored } = await client.listRouterReturns(project.id);
+      assert.deepEqual(
+        restored.map((draft) => draft.id),
+        [queued.submissionId, second.submissionId],
+      );
+      await client.dismissRouterReturn(project.id, queued.submissionId);
+      await client.dismissRouterReturn(project.id, queued.submissionId);
+      const resubmission = {
         text: "Tidy second",
         attachments,
         requestId: "after-stop",
+        returnId: second.submissionId,
+      };
+      const sent = await client.sendRouterMessage(project.id, resubmission);
+      assert.deepEqual(await client.sendRouterMessage(project.id, resubmission), {
+        ...sent,
+        deduplicated: true,
       });
+      await assert.rejects(
+        client.sendRouterMessage(project.id, { ...resubmission, requestId: "racing-tab" }),
+      );
+      assert.deepEqual(await client.listRouterReturns(project.id), { restored: [] });
       await root.waitForIdle(BACKGROUND_CONTEXT);
       const after = await texts();
       assert.equal(after.length, 2);

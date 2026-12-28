@@ -9,6 +9,7 @@ import {
   getConversationTask,
   isOwnedShellTask,
   type ShellWaiterRef,
+  type TaskLogPath,
 } from "./docs.ts";
 
 const waiters = new Map<string, ShellWaiter>();
@@ -67,6 +68,7 @@ export async function handoffConversationTask(
   conversationId: ConversationId,
   taskId: BackgroundTaskId,
   context: Context,
+  resolveLog?: TaskLogPath,
 ): Promise<BackgroundTaskRecord | undefined> {
   const id = durableTaskIdOf(taskId);
   const task = await harness.getTask(id, context);
@@ -74,8 +76,8 @@ export async function handoffConversationTask(
     return;
   const { caller } = task.input;
   if (caller?.mode !== "model") return;
-  if (task.state.checkpoint.detached) return backgroundTaskRecordFromTask(task);
+  if (task.state.checkpoint.detached) return backgroundTaskRecordFromTask(task, resolveLog);
   const waiter = ShellWaiter.find(caller, harness);
   if (!waiter || !(await waiter.requestHandoff())) return;
-  return getConversationTask(harness, conversationId, taskId, context);
+  return getConversationTask(harness, conversationId, taskId, context, resolveLog);
 }

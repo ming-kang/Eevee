@@ -19,10 +19,10 @@ import {
   unknown,
   unsafe,
 } from "@earendil-works/pi-schema";
-import { MAX_MESSAGE_ATTACHMENTS } from "../file-parts.ts";
-import { WorkerId, WorkerProfileSchema, WorkerTitleSchema, WorkspaceKeySchema } from "./common.ts";
+import { WorkerId, WorkerProfileSchema, WorkerTitleSchema } from "./common.ts";
 
 export * from "./conversation-docs.ts";
+export * from "./router-input.ts";
 
 const JsonValueSchema = recursive<JsonValue>("EeveeJsonValue", (json) =>
   union([nul(), bool(), num(), str(), arr(json), map(json)]),
@@ -135,27 +135,6 @@ export const ListEntriesResponseSchema = obj({
 });
 export type ListEntriesResponse = Static<typeof ListEntriesResponseSchema>;
 
-const InlineMessageAttachmentSchema = obj({
-  kind: lit("inline"),
-  name: opt(str({ minLength: 1 })),
-  mimeType: str({ minLength: 1 }),
-  data: str({ minLength: 1 }),
-});
-
-const WorkspaceMessageAttachmentSchema = obj({
-  kind: lit("workspace"),
-  workspace: WorkspaceKeySchema,
-  path: str({ minLength: 1 }),
-  name: opt(str({ minLength: 1 })),
-  mimeType: opt(str({ minLength: 1 })),
-});
-
-const MessageAttachmentSchema = union([
-  InlineMessageAttachmentSchema,
-  WorkspaceMessageAttachmentSchema,
-]);
-export type MessageAttachment = Static<typeof MessageAttachmentSchema>;
-
 export const CompactionFilesSchema = obj({
   readFiles: arr(str()),
   modifiedFiles: arr(str()),
@@ -178,43 +157,10 @@ export const CompactConversationResponseSchema = union([
 ]);
 export type CompactConversationResponse = Static<typeof CompactConversationResponseSchema>;
 
-export const WithdrawRouterInputRequestSchema = obj({
-  id: int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
-});
-const writtenMessage = { text: str(), attachments: opt(arr(MessageAttachmentSchema)) };
-export const RestoreRouterInputsResponseSchema = obj({
-  restored: arr(obj({ id: int({ minimum: 1 }), ...writtenMessage })),
-});
-export type RestoreRouterInputsResponse = Static<typeof RestoreRouterInputsResponseSchema>;
-
 export const ListPromptTemplatesResponseSchema = obj({
   templates: arr(obj({ name: str(), description: str(), argumentHint: opt(str()) })),
 });
 export type ListPromptTemplatesResponse = Static<typeof ListPromptTemplatesResponseSchema>;
-
-const InputModeSchema = oneOf(["steer", "followUp"]);
-export type InputMode = Static<typeof InputModeSchema>;
-
-const RequestIdSchema = str({ pattern: "^[A-Za-z0-9._:-]{1,128}$" });
-
-const submission = {
-  requestId: opt(RequestIdSchema),
-  mode: opt(InputModeSchema),
-} as const;
-const withText = {
-  ...submission,
-  attachments: opt(arr(MessageAttachmentSchema, { maxItems: MAX_MESSAGE_ATTACHMENTS })),
-};
-const withAttachments = {
-  ...submission,
-  attachments: arr(MessageAttachmentSchema, { minItems: 1, maxItems: MAX_MESSAGE_ATTACHMENTS }),
-};
-
-export const SendMessageRequestSchema = union([
-  obj({ text: str({ minLength: 1 }), ...withText }),
-  obj({ text: opt(str()), ...withAttachments }),
-]);
-export type SendMessageRequest = Static<typeof SendMessageRequestSchema>;
 
 export const WorkerTargetSchema = union([
   obj({
@@ -225,12 +171,3 @@ export const WorkerTargetSchema = union([
   obj({ kind: lit("send"), workerId: WorkerId.schema }),
 ]);
 export type WorkerTarget = Static<typeof WorkerTargetSchema>;
-
-export const SendRouterMessageResponseSchema = obj({
-  ok: lit(true),
-  requestId: opt(RequestIdSchema),
-  submissionId: opt(int({ minimum: 1 })),
-  mode: opt(InputModeSchema),
-  deduplicated: opt(bool()),
-});
-export type SendRouterMessageResponse = Static<typeof SendRouterMessageResponseSchema>;

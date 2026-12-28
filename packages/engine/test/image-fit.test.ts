@@ -6,9 +6,8 @@ import { deflateSync } from "node:zlib";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
-import { workspaceKey } from "@eevee/protocol";
 import { buildUserMessageContent } from "../src/workspace-attachments.ts";
-import { withTempDir } from "./helpers.ts";
+import { roots, withTempDir } from "./helpers.ts";
 
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
   let value = n;
@@ -81,31 +80,29 @@ test("createNodePiImages verifies small PNGs and converts workspace BMP attachme
     await writeFile(join(dir, "photo.bmp"), bmp24(3, 2));
 
     const png = solidPng(4, 3);
-    const pngParts = await buildUserMessageContent({
+    await writeFile(join(dir, "tiny.png"), png);
+    const { content: pngParts } = await buildUserMessageContent({
       text: "small",
-      workspaces: [dir],
+      workspaces: roots(dir),
       imageProcessor: processor,
-      attachments: [
-        { kind: "inline", name: "tiny.png", mimeType: "image/png", data: png.toString("base64") },
-      ],
+      attachments: [{ kind: "workspace", workspace: "ws-1", path: "tiny.png" }],
     });
-    assert.deepEqual(pngParts, [
+    assert.ok(Array.isArray(pngParts));
+    assert.deepEqual(
+      pngParts.find((part) => part.type === "image"),
       { type: "image", data: png.toString("base64"), mimeType: "image/png" },
-      { type: "text", text: "small" },
-    ]);
+    );
 
-    const bmpParts = await buildUserMessageContent({
+    const { content: bmpParts } = await buildUserMessageContent({
       text: "bmp",
-      workspaces: [dir],
+      workspaces: roots(dir),
       imageProcessor: processor,
-      attachments: [{ kind: "workspace", workspace: workspaceKey(dir), path: "photo.bmp" }],
+      attachments: [{ kind: "workspace", workspace: "ws-1", path: "photo.bmp" }],
     });
     assert.ok(Array.isArray(bmpParts));
-    assert.equal(bmpParts[0]?.type, "image");
-    if (bmpParts[0]?.type === "image") {
-      assert.equal(bmpParts[0].mimeType, "image/png");
-      assert.notEqual(bmpParts[0].data, bmp24(3, 2).toString("base64"));
-    }
+    const bmp = bmpParts.find((part) => part.type === "image");
+    assert.equal(bmp?.mimeType, "image/png");
+    assert.notEqual(bmp?.data, bmp24(3, 2).toString("base64"));
     assert.ok(
       bmpParts.some(
         (part) =>
@@ -120,45 +117,33 @@ test("createNodePiImages resizes to model inputLimits and default lazy processor
   const model = {
     inputLimits: { images: { resize: { maxWidth: 16, maxHeight: 16 } } },
   } as unknown as Model<Api>;
-  const parts = await buildUserMessageContent({
-    text: "",
-    workspaces: [],
-    model,
-    imageProcessor: processor,
-    attachments: [
-      {
-        kind: "inline",
-        name: "wide.png",
-        mimeType: "image/png",
-        data: solidPng(64, 32).toString("base64"),
+  await withTempDir(async (dir) => {
+    await writeFile(join(dir, "wide.png"), solidPng(64, 32));
+    const { content: parts } = await buildUserMessageContent({
+      text: "",
+      workspaces: roots(dir),
+      model,
+      imageProcessor: processor,
+      attachments: [{ kind: "workspace", workspace: "ws-1", path: "wide.png" }],
+    });
+    assert.ok(Array.isArray(parts));
+    assert.ok(parts.some((part) => part.type === "image"));
+    assert.match(JSON.stringify(parts), /Resized from 64x32 to 16x8/);
+    let prepared = 0;
+    const unused: ImageProcessor = {
+      prepare: async () => {
+        prepared += 1;
+        return undefined;
       },
-    ],
+    };
+    await writeFile(join(dir, "a.txt"), "hi");
+    const { content: textOnly } = await buildUserMessageContent({
+      text: "just text",
+      workspaces: roots(dir),
+      imageProcessor: unused,
+      attachments: [{ kind: "workspace", workspace: "ws-1", path: "a.txt" }],
+    });
+    assert.ok(Array.isArray(textOnly));
+    assert.equal(prepared, 0);
   });
-  assert.ok(Array.isArray(parts));
-  assert.equal(parts[0]?.type, "image");
-  const note = parts.find((part) => part.type === "text");
-  assert.ok(note?.type === "text" && /Resized from 64x32 to 16x8\./.test(note.text));
-
-  let prepared = 0;
-  const unused: ImageProcessor = {
-    prepare: async () => {
-      prepared += 1;
-      return undefined;
-    },
-  };
-  const textOnly = await buildUserMessageContent({
-    text: "just text",
-    workspaces: [],
-    imageProcessor: unused,
-    attachments: [
-      {
-        kind: "inline",
-        name: "a.txt",
-        mimeType: "text/plain",
-        data: Buffer.from("hi").toString("base64"),
-      },
-    ],
-  });
-  assert.ok(Array.isArray(textOnly));
-  assert.equal(prepared, 0);
 });

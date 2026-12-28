@@ -1,9 +1,9 @@
 import {
   mimeForFilename,
+  type Workspace,
   type WorkspaceFile,
   type WorkspaceGitEntry,
   type WorkspaceKey,
-  workspaceKey,
 } from "@eevee/protocol";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
 import type { WorkspaceGitInfo } from "./file-tree.ts";
@@ -26,10 +26,9 @@ function compareTreeOrder(left: string, right: string) {
 
 export function listChanges(
   byWorkspace: ReadonlyMap<WorkspaceKey, WorkspaceGitInfo>,
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
 ): WorkspaceChange[] {
-  return workspaces.flatMap((directory) => {
-    const workspace = workspaceKey(directory);
+  return workspaces.flatMap(({ key: workspace, path: directory }) => {
     const info = byWorkspace.get(workspace);
     if (!info?.isGitRepo) return [];
     const root = workspaces.length > 1 ? (directoryBreadcrumbs(directory).at(-1)?.name ?? "") : "";

@@ -44,7 +44,7 @@ test("only the pages on screen count as in view", () => {
 
 test("a quote from a PDF keeps its page, and a page link opens it", () => {
   const quote: Annotation = {
-    source: { kind: "file", workspace: "C:\\paper", path: "out/paper.pdf", page: 3 },
+    source: { kind: "file", workspace: "ws-paper", path: "out/paper.pdf", page: 3 },
     excerpt: "keeps the\nsame address",
   };
   assert.deepEqual(splitAnnotations(annotationBlock([quote])).annotations, [quote]);

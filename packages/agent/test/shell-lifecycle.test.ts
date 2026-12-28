@@ -70,6 +70,61 @@ test("conversation.abort() spares background tasks; abort({background:true}) kil
   });
 });
 
+test("shell tasks inject project values without recording them", async () => {
+  await withTempDir(async (dir) => {
+    const { env } = fakeEnv(dir);
+    const exec = env.exec.bind(env);
+    const marker = "synthetic-private-value";
+    let received: string | undefined;
+    env.exec = (command, opts, context) => {
+      received = opts?.env?.LAB_MARKER;
+      return exec(command, opts, context);
+    };
+    const { th } = await taskHarness(dir, {
+      env,
+      shellEnvironment: () => ({ revision: "initial", values: { LAB_MARKER: marker } }),
+    });
+    try {
+      const conversation = await th.createConversation();
+      await runTurn(th, conversation, [
+        toolMessage("bash", { command: "echo ok" }),
+        textMessage("done"),
+      ]);
+      assert.equal(received, marker);
+      const tasks = await rawShellTasks(th, conversation.id);
+      assert.equal(tasks.length, 1);
+      assert.equal(tasks[0]?.state.status, "terminal");
+      assert.equal(JSON.stringify(tasks).includes(marker), false);
+    } finally {
+      await th.cleanup();
+    }
+  });
+});
+
+test("invalid environment values are not copied into spawn errors", async () => {
+  await withTempDir(async (dir) => {
+    const marker = "synthetic-invalid-value";
+    const { th, spawned } = await taskHarness(dir, {
+      shellEnvironment: () => ({ revision: "invalid", values: { LAB_MARKER: `${marker}\0` } }),
+    });
+    try {
+      const conversation = await th.createConversation();
+      const [result] = await runTurn(th, conversation, [
+        toolMessage("bash", { command: "echo ok" }),
+        textMessage("done"),
+      ]);
+      assert.deepEqual(spawned, []);
+      assert.ok(result?.isError);
+      assert.equal(
+        JSON.stringify(await rawShellTasks(th, conversation.id)).includes(marker),
+        false,
+      );
+    } finally {
+      await th.cleanup();
+    }
+  });
+});
+
 test("host restart recovers a running task as interrupted and reads finished logs from disk", async () => {
   await withTempDir(async (dir) => {
     const storage = new MemoryStorage();
@@ -104,10 +159,13 @@ test("host restart recovers a running task as interrupted and reads finished log
     assert.notEqual(interruptedId, finishedId);
     await waitForRecord(th1, conversationId, interruptedId, "running");
     await th1.harness.close(BACKGROUND_CONTEXT);
-    const interruptedLogPath = logPathFn(conversationId, interruptedId);
+    const relocated = (conv: ConversationId, id: BackgroundTaskId) =>
+      join(dir, `new-${conv}-${id}.log`);
+    const interruptedLogPath = relocated(conversationId, interruptedId);
     await writeFile(interruptedLogPath, "partial log\n");
+    await writeFile(relocated(conversationId, finishedId), "new home\n");
 
-    const second = await taskHarness(dir, { env, storage, logPath: logPathFn });
+    const second = await taskHarness(dir, { env, storage, logPath: relocated });
     const th2 = second.th;
     try {
       th2.faux.setResponses([textMessage("recovered")]);
@@ -116,6 +174,8 @@ test("host restart recovers a running task as interrupted and reads finished log
       assert.match(interrupted.error ?? "", /restarted/);
       assert.equal(interrupted.logPath, interruptedLogPath);
 
+      const moved = await boardTask(th2, conversationId);
+      assert.equal((await readTaskOutput(moved)).text, "new home\n");
       assert.ok((await readTaskOutput(finishedRecord, {})).text.includes("line-40-"));
 
       const reopened = await th2.harness.conversation(conversationId, BACKGROUND_CONTEXT);
@@ -132,14 +192,14 @@ test("host restart recovers a running task as interrupted and reads finished log
       await reopened.waitForIdle(BACKGROUND_CONTEXT);
       assert.equal(th2.faux.state.callCount, 1);
 
-      await rm(finishedRecord.logPath as string, { force: true });
+      await rm(relocated(conversationId, finishedId));
       await assert.rejects(
-        readTaskOutput(finishedRecord, {}),
+        readTaskOutput(moved, {}),
         (error) =>
           error instanceof TaskLogUnavailableError &&
           error.code === "log_unavailable" &&
           error.taskId === finishedId &&
-          error.logPath === finishedRecord.logPath,
+          error.logPath === moved.logPath,
       );
       const results = await runTurn(
         th2,
@@ -341,50 +401,73 @@ test("aborting a queued durable task cancels it without starting the command", a
   });
 });
 
-test("restart keeps a queued task queued and runs it after the interrupted holder is settled", async () => {
-  await withTempDir(async (dir) => {
-    const storage = new MemoryStorage();
-    storage.close = () => Promise.resolve();
-    const logPath = (conversationId: ConversationId, taskId: BackgroundTaskId) =>
-      join(dir, `${conversationId}-${taskId}.log`);
-    const { env } = fakeEnv(dir);
-    const first = await taskHarness(dir, { env, storage, logPath, maxActiveTotal: 1 });
-    const conv = await first.th.createConversation();
-    const conversationId = conv.id;
-    await runTurn(first.th, conv, [
-      toolMessage("bash", { command: "sleep 60", async: true }),
-      textMessage("blocker"),
-    ]);
-    const holder = await boardTask(first.th, conversationId, 0);
-    await waitForRecord(first.th, conversationId, holder.id, "running");
-    await runTurn(
-      first.th,
-      conv,
-      [
-        toolMessage("bash", { command: "echo queued-after-restart", async: true }),
-        textMessage("queued"),
-      ],
-      "queue",
-      { append: true },
-    );
-    const queued = await boardTask(first.th, conversationId, 1);
-    await waitForRecord(first.th, conversationId, queued.id, "queued");
-    await first.th.harness.close(BACKGROUND_CONTEXT);
+for (const rotated of [false, true]) {
+  test(`restart interrupts the holder and ${rotated ? "rejects a stale" : "runs a matching"} queued shell environment`, async () => {
+    await withTempDir(async (dir) => {
+      const storage = new MemoryStorage();
+      storage.close = () => Promise.resolve();
+      const logPath = (conversationId: ConversationId, taskId: BackgroundTaskId) =>
+        join(dir, `${conversationId}-${taskId}.log`);
+      const { env, spawned } = fakeEnv(dir);
+      let revision = "initial";
+      const shellEnvironment = () => ({ revision, values: { LAB_VALUE: `synthetic-${revision}` } });
+      const first = await taskHarness(dir, {
+        env,
+        storage,
+        logPath,
+        maxActiveTotal: 1,
+        shellEnvironment,
+      });
+      const conv = await first.th.createConversation();
+      const conversationId = conv.id;
+      await runTurn(first.th, conv, [
+        toolMessage("bash", { command: "sleep 60", async: true }),
+        textMessage("blocker"),
+      ]);
+      const holder = await boardTask(first.th, conversationId, 0);
+      await waitForRecord(first.th, conversationId, holder.id, "running");
+      await runTurn(
+        first.th,
+        conv,
+        [
+          toolMessage("bash", { command: "echo queued-after-restart", async: true }),
+          textMessage("queued"),
+        ],
+        "queue",
+        { append: true },
+      );
+      const queued = await boardTask(first.th, conversationId, 1);
+      await waitForRecord(first.th, conversationId, queued.id, "queued");
+      await first.th.harness.close(BACKGROUND_CONTEXT);
 
-    const second = await taskHarness(dir, { env, storage, logPath, maxActiveTotal: 1 });
-    try {
-      second.th.faux.setResponses([textMessage("note1"), textMessage("note2")]);
-      second.th.harness.resume();
-      await waitForRecord(second.th, conversationId, holder.id, "interrupted");
-      const completed = await waitForRecord(second.th, conversationId, queued.id, "completed");
-      assert.equal(completed.exitCode, 0);
-      assert.ok((await readTaskOutput(completed, {})).text.includes("queued-after-restart"));
-    } finally {
-      await second.th.cleanup();
-      await first.th.cleanup();
-    }
+      if (rotated) revision = "replaced";
+      const second = await taskHarness(dir, {
+        env,
+        storage,
+        logPath,
+        maxActiveTotal: 1,
+        shellEnvironment,
+      });
+      try {
+        second.th.faux.setResponses([textMessage("note1"), textMessage("note2")]);
+        second.th.harness.resume();
+        await waitForRecord(second.th, conversationId, holder.id, "interrupted");
+        if (rotated) {
+          const rejected = await waitForRecord(second.th, conversationId, queued.id, "failed");
+          assert.match(rejected.error ?? "", /environment changed/);
+          assert.deepEqual(spawned, ["sleep 60"]);
+          return;
+        }
+        const completed = await waitForRecord(second.th, conversationId, queued.id, "completed");
+        assert.equal(completed.exitCode, 0);
+        assert.ok((await readTaskOutput(completed, {})).text.includes("queued-after-restart"));
+      } finally {
+        await second.th.cleanup();
+        await first.th.cleanup();
+      }
+    });
   });
-});
+}
 
 test("stopping the conversation aborts a running foreground command", async () => {
   await withTempDir(async (dir) => {

@@ -8,14 +8,15 @@ import {
   type IgnoreRule,
   isIgnoredByRules,
 } from "@eevee/agent";
-import { type WorkspaceFileRef, workspacePathCandidates } from "@eevee/core";
+import { resolveUniqueWorkspacePath, type WorkspaceFileRef } from "@eevee/core";
 import {
   mimeForFilename,
   type ProjectFileTreeResponse,
   type ResolveProjectFileResponse,
+  resolveWorkspaceIndex,
+  type Workspace,
   type WorkspaceFile,
   type WorkspaceKey,
-  workspaceKey,
   workspaceRoot,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
@@ -72,7 +73,7 @@ export function fileNotFound(path: string): EngineError {
   });
 }
 
-export function requireWorkspace(workspaces: readonly string[], key: string): string {
+export function requireWorkspace(workspaces: readonly Workspace[], key: string): Workspace {
   const root = workspaceRoot(workspaces, key);
   if (root === undefined) throw new EngineError("workspace_not_found", "Unknown workspace");
   return root;
@@ -110,37 +111,36 @@ export async function resolveInsideWorkspace(root: string, relPath: string): Pro
 }
 
 export async function resolveWorkspaceRef(
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
   ref: WorkspaceFileRef,
   isDeleted?: (root: string, path: string) => Promise<boolean>,
 ): Promise<ResolveProjectFileResponse> {
-  const roots =
-    ref.workspace === undefined ? workspaces : workspaces.filter((root) => root === ref.workspace);
-  for (const candidate of workspacePathCandidates(roots, ref)) {
-    const workspace = workspaceKey(candidate.workspace);
-    const found = await resolveInsideWorkspace(candidate.workspace, candidate.path)
-      .then((path) => stat(path))
-      .catch(() => undefined);
-    if (found?.isDirectory()) return { directory: { workspace, path: candidate.path } };
-    if (found ? !found.isFile() : !(await isDeleted?.(candidate.workspace, candidate.path)))
-      continue;
-    const name = basename(candidate.path);
-    const label =
-      workspaces.length > 1
-        ? `${basename(resolve(candidate.workspace))}/${candidate.path}`
-        : candidate.path;
-    const file = {
-      workspace,
-      path: candidate.path,
-      name,
-      dir: label.slice(0, Math.max(0, label.length - name.length - 1)),
-      label,
-      mimeType: mimeForFilename(basename(candidate.path)),
-      size: found?.size ?? 0,
-    };
-    return { file };
+  if (ref.workspace !== undefined) {
+    const index = resolveWorkspaceIndex(workspaces, ref.workspace);
+    const root = index === undefined ? undefined : workspaces[index];
+    if (!root) throw fileNotFound(ref.path);
+    ref = { workspace: root.key, path: ref.path };
   }
-  throw fileNotFound(ref.path);
+  const match = await resolveUniqueWorkspacePath(workspaces, ref, isDeleted);
+  if (!match) throw fileNotFound(ref.path);
+  const {
+    target: { workspace, path },
+    stats,
+  } = match;
+  const root = requireWorkspace(workspaces, workspace).path;
+  if (stats?.isDirectory()) return { directory: { workspace, path } };
+  const name = basename(path);
+  const label = workspaces.length > 1 ? `${basename(resolve(root))}/${path}` : path;
+  const file = {
+    workspace,
+    path,
+    name,
+    dir: label.slice(0, Math.max(0, label.length - name.length - 1)),
+    label,
+    mimeType: mimeForFilename(name),
+    size: stats?.size ?? 0,
+  };
+  return { file };
 }
 
 type IndexedWorkspaceFile = {
@@ -443,6 +443,10 @@ type WorkspaceFileIndexOptions = {
   readonly maxTreePaths?: number;
 };
 
+function snapshotKey({ key, binding, path }: Workspace): string {
+  return JSON.stringify([key, binding, path]);
+}
+
 export class WorkspaceFileIndex {
   readonly #maxScan: number;
   readonly #maxTreePaths: number;
@@ -464,7 +468,7 @@ export class WorkspaceFileIndex {
   }
 
   async search(
-    workspaces: readonly string[],
+    workspaces: readonly Workspace[],
     query = "",
     limit = DEFAULT_SEARCH_LIMIT,
   ): Promise<WorkspaceFile[]> {
@@ -479,7 +483,7 @@ export class WorkspaceFileIndex {
     const prefixed = workspaces.length > 1;
     const indexes = await Promise.all(
       workspaces.map(async (root) => ({
-        workspace: workspaceKey(root),
+        workspace: root.key,
         index: await this.#getSnapshot(root),
       })),
     );
@@ -520,16 +524,16 @@ export class WorkspaceFileIndex {
     );
   }
 
-  invalidate(workspaces: readonly string[]): void {
+  invalidate(workspaces: readonly Workspace[]): void {
     for (const root of workspaces) {
-      const resolvedRoot = resolve(root);
-      this.#cache.delete(resolvedRoot);
-      this.#inflight.delete(resolvedRoot);
+      const key = snapshotKey(root);
+      this.#cache.delete(key);
+      this.#inflight.delete(key);
     }
   }
 
   async listTree(
-    workspaces: readonly string[],
+    workspaces: readonly Workspace[],
     opts?: { readonly workspace?: WorkspaceKey; readonly refresh?: boolean },
   ): Promise<ProjectFileTreeResponse> {
     const selected =
@@ -539,7 +543,7 @@ export class WorkspaceFileIndex {
       selected.map(async (root) => {
         const snapshot = await this.#getSnapshot(root, opts?.refresh);
         return {
-          workspace: workspaceKey(root),
+          workspace: root.key,
           rootName: snapshot.rootName,
           paths: [...snapshot.treePaths],
           truncated: snapshot.truncated,
@@ -562,13 +566,13 @@ export class WorkspaceFileIndex {
     }
   }
 
-  async #getSnapshot(root: string, refresh = false): Promise<CachedWorkspace> {
-    const key = resolve(root);
+  async #getSnapshot(root: Workspace, refresh = false): Promise<CachedWorkspace> {
+    const key = snapshotKey(root);
     const active = this.#inflight.get(key);
     if (active && (!refresh || active.refresh)) return active.task;
     if (refresh) this.#cache.delete(key);
     const cached = this.#cache.get(key);
-    const scan = { refresh, task: this.#readSnapshot(key, cached) };
+    const scan = { refresh, task: this.#readSnapshot(resolve(root.path), cached) };
     this.#inflight.set(key, scan);
     let snapshot: CachedWorkspace | undefined;
     try {

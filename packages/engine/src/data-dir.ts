@@ -1,16 +1,18 @@
-import { lstatSync, mkdirSync } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ProjectId } from "@eevee/protocol";
-import type { ProjectDeletion } from "./store.ts";
 
 const AUTH_FILE = "auth.json";
 const MODELS_FILE = "models.json";
 const MODELS_STORE_FILE = "models-store.json";
 
 const ENGINE_DB_FILE = "engine.sqlite";
-const PROJECT_DB_FILE = "session.sqlite";
+export const PROJECT_DB_FILE = "session.sqlite";
+const INDEX_DB_FILE = "router-index.sqlite";
+const SIDECARS = ["-wal", "-shm", "-journal"];
+const MANAGED_DIRECTORIES = ["logs", "assets", "blobs"];
 export const ENGINE_STATE_FILE = "engine.json";
 
 export type DataDirLayout = {
@@ -65,39 +67,117 @@ export function projectPaths(layout: DataDirLayout, projectId: string): ProjectP
   return {
     dir,
     sessionDb: join(dir, PROJECT_DB_FILE),
-    routerIndex: join(dir, "router-index.sqlite"),
+    routerIndex: join(dir, INDEX_DB_FILE),
     logsDir: join(dir, "logs"),
   };
 }
 
-function projectDirectoryExists(dir: string): boolean {
+export function projectDirectoryExists(dir: string): boolean {
   const stat = lstatSync(dir, { throwIfNoEntry: false });
   if (stat === undefined) return false;
   if (!stat.isDirectory()) throw new Error(`Invalid project storage directory: ${dir}`);
   return true;
 }
 
+function regularFile(path: string): boolean {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return false;
+  if (!stat.isFile() || stat.nlink !== 1) throw new Error(`Invalid storage file: ${path}`);
+  return true;
+}
+
+export function databaseExists(path: string): boolean {
+  const exists = regularFile(path);
+  for (const suffix of SIDECARS) {
+    if (regularFile(path + suffix) && !exists) throw new Error(`Missing database: ${path}`);
+  }
+  return exists;
+}
+
+export function catalogExists(path: string): boolean {
+  const layout = dataDirLayout(dirname(path));
+  if (basename(path) !== ENGINE_DB_FILE) return databaseExists(path);
+  const projects = projectDirectoryExists(layout.projectsDir);
+  if (databaseExists(layout.engineDb)) return true;
+  const trash = projectDirectoryExists(layout.trashDir);
+  if (projects || trash) {
+    const entries = [
+      ...(projects ? readdirSync(layout.projectsDir) : []),
+      ...(trash ? readdirSync(layout.trashDir) : []),
+    ];
+    throw new Error(
+      `Missing ${layout.engineDb}; restore the catalog before opening this home. Found: ${JSON.stringify(entries)}`,
+    );
+  }
+  return false;
+}
+
+export const OWNER_FILE = ".eevee-project";
+
+const projectFiles = new Set([
+  OWNER_FILE,
+  ...MANAGED_DIRECTORIES,
+  ...[INDEX_DB_FILE, PROJECT_DB_FILE].flatMap((name) => [
+    name,
+    ...SIDECARS.map((suffix) => name + suffix),
+  ]),
+]);
+
+export function projectContents(dir: string): string[] {
+  const contents = readdirSync(dir);
+  for (const name of contents) {
+    if (!projectFiles.has(name)) throw new Error(`Unknown project file: ${join(dir, name)}`);
+  }
+  return contents;
+}
+
+export function createProjectDirectory(layout: DataDirLayout, id: ProjectId): void {
+  const { dir } = projectPaths(layout, id);
+  projectDirectoryExists(layout.projectsDir);
+  mkdirSync(dir);
+  writeFileSync(join(dir, OWNER_FILE), id, { flag: "wx" });
+}
+
+export function verifyProjectDirectory(dir: string, id: string): void {
+  const owner = join(dir, OWNER_FILE);
+  if (!projectDirectoryExists(dir) || !regularFile(owner) || readFileSync(owner, "utf8") !== id) {
+    throw new Error(`Project directory ownership mismatch: ${dir}`);
+  }
+  for (const name of MANAGED_DIRECTORIES) projectDirectoryExists(join(dir, name));
+  databaseExists(join(dir, INDEX_DB_FILE));
+}
+
 export function prepareProjectDirectory(layout: DataDirLayout, id: string): ProjectPaths {
   const paths = projectPaths(layout, id);
-  mkdirSync(paths.dir, { recursive: true });
+  projectDirectoryExists(layout.projectsDir);
+  verifyProjectDirectory(paths.dir, id);
   return paths;
 }
 
-export async function trashProjectDirectory(
-  layout: DataDirLayout,
-  { id, deletingAt }: ProjectDeletion,
-): Promise<string | undefined> {
-  if (!Number.isSafeInteger(deletingAt)) throw new Error("Invalid project deletion timestamp");
-  const { dir } = projectPaths(layout, id);
-  if (!projectDirectoryExists(dir)) return undefined;
-  await mkdir(layout.trashDir, { recursive: true });
-  const destination = join(layout.trashDir, `${id}-${deletingAt}`);
-  await rename(dir, destination);
-  return destination;
+export function checkSession(dir: string, id: ProjectId, initialized: boolean): boolean {
+  const path = join(dir, PROJECT_DB_FILE);
+  if (!databaseExists(path)) {
+    if (initialized) throw new Error(`Missing project session: ${path}`);
+    return false;
+  }
+  using db = new DatabaseSync(path, { readOnly: true });
+  if (
+    !db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'eevee_session_owner'")
+      .get()
+  ) {
+    throw new Error(`Missing project session ownership: ${path}`);
+  }
+  const rows = db.prepare("SELECT project_id FROM eevee_session_owner LIMIT 2").all();
+  if (rows.length !== 1 || rows[0]?.project_id !== id)
+    throw new Error(`Project session ownership mismatch: ${path}`);
+  return true;
 }
 
-export async function removeTrash(path: string): Promise<void> {
-  await rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(
-    () => undefined,
-  );
+export function createSession(path: string, id: ProjectId): void {
+  writeFileSync(path, "", { flag: "wx" });
+  using db = new DatabaseSync(path);
+  db.exec("BEGIN; CREATE TABLE eevee_session_owner(project_id TEXT PRIMARY KEY NOT NULL)");
+  db.prepare("INSERT INTO eevee_session_owner VALUES (?)").run(id);
+  db.exec("COMMIT");
 }

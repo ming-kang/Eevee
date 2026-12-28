@@ -8,6 +8,7 @@ import {
   durableTaskIdOf,
   isOwnedShellTask,
   isTaskTerminalStatus,
+  type TaskLogPath,
 } from "./docs.ts";
 import {
   type OutputReadOptions,
@@ -112,6 +113,7 @@ export function observeConversationTask(
   conversationId: ConversationId,
   taskId: BackgroundTaskId,
   listener: (record: BackgroundTaskRecord) => void,
+  resolveLog?: TaskLogPath,
 ): () => void {
   const durableId = durableTaskIdOf(taskId);
   const observation = commits.observeCommits({
@@ -122,7 +124,7 @@ export function observeConversationTask(
           change.value.id === durableId &&
           isOwnedShellTask(change.value, conversationId, durableId)
         ) {
-          listener(backgroundTaskRecordFromTask(change.value));
+          listener(backgroundTaskRecordFromTask(change.value, resolveLog));
         }
       }
     },

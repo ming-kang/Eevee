@@ -352,7 +352,15 @@ test("project-level MCP overrides, project-only server with multi-workspace root
         });
         assert.deepEqual(await projOnlySrv.requestRoots(), rootsFor(ws1, ws2));
         const opensBeforeRoots = projOnlySrv.openCount;
-        await client.updateProject(projectId, { workspaces: [ws1, ws3] });
+        const { project } = await client.getProject(projectId);
+        const [first] = project.workspaces;
+        assert.ok(first);
+        await client.updateProject(projectId, {
+          workspaces: {
+            revision: project.workspaceRevision,
+            roots: [{ key: first.key, path: ws1 }, { path: ws3 }],
+          },
+        });
         await waitFor(() => projOnlySrv.rootsChangedCount === 1, "project roots list_changed");
         assert.equal(projOnlySrv.openCount, opensBeforeRoots);
         assert.deepEqual(await projOnlySrv.requestRoots(), rootsFor(ws1, ws3));
@@ -688,7 +696,7 @@ test("importConfig keeps the imported config when a live project fails to apply 
           settings: { backgroundAfterMs: 9 },
           mcpServers: { g2: { command: "g2-cmd", exposure: "direct" } },
         }),
-        /simulated import apply failure/,
+        { code: "config_pending", cause: new Error("simulated import apply failure") },
       );
       assert.deepEqual(readEngineSettings(engine.store), { backgroundAfterMs: 9 });
       assert.deepEqual(getMcpServersRecord(engine.store), {

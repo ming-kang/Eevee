@@ -90,7 +90,7 @@ test("worker trace folds successful tools, preserves error snippets, strips tick
   });
   t.after(() => f.close());
 
-  const workspace = f.config.current().workspaces[0];
+  const workspace = f.config.current().workspaces[0].path;
   assert.ok(workspace);
   await writeFile(join(workspace, "alpha.txt"), "FILE_SECRET_LINE_1\nFILE_SECRET_LINE_2\n");
   await writeFile(join(workspace, "beta.txt"), "BETA_CONTENT\n");

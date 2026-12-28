@@ -1,9 +1,4 @@
-import {
-  MAX_PREVIEW_BYTES,
-  type ProjectId,
-  type WorkspaceFile,
-  workspaceKey,
-} from "@eevee/protocol";
+import { MAX_PREVIEW_BYTES, type ProjectId, type WorkspaceFile } from "@eevee/protocol";
 import { isApiError } from "@eevee/protocol/client";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, useAction } from "./api.ts";
@@ -17,7 +12,7 @@ export function useDocumentEditing({
   projectId,
   id,
   file,
-  directory,
+  binding,
   removed,
   leave,
   saved,
@@ -25,14 +20,17 @@ export function useDocumentEditing({
   projectId: ProjectId;
   id: string;
   file: WorkspaceFile;
-  directory: string;
+  binding: number;
   removed: boolean;
   leave: LeaveDocument;
   saved: () => void;
 }) {
-  const draft = useSyncExternalStore(documentDrafts.subscribe, () =>
+  const stored = useSyncExternalStore(documentDrafts.subscribe, () =>
     documentDrafts.get(projectId, id),
   );
+  const draft = stored?.binding === binding || isDirty(stored) ? stored : undefined;
+  const [rejected, setRejected] = useState(false);
+  const detached = removed || rejected || (draft !== undefined && draft.binding !== binding);
   const [conflict, setConflict] = useState(false);
   const [comparing, setComparing] = useState(false);
   const { busy, error, run } = useAction();
@@ -50,21 +48,23 @@ export function useDocumentEditing({
   );
 
   function save(overwriting?: number) {
-    if (!draft || !dirty || oversized || busy || removed) return;
+    if (!draft || !dirty || oversized || busy || detached) return;
     if (conflict && overwriting === undefined) return;
     const { content, mtimeMs } = draft;
     void run(async () => {
       try {
-        const target = { workspace: workspaceKey(directory), path: file.path };
+        const target = { workspace: file.workspace, path: file.path };
         const next = await api.writeWorkspaceFile(projectId, target, content, {
+          binding: draft.binding,
           expectedMtime: overwriting ?? mtimeMs,
         });
-        documentDrafts.saved(projectId, id, content, next.mtimeMs);
+        documentDrafts.saved(projectId, id, content, next.mtimeMs, draft.binding);
         setConflict(false);
         setComparing(false);
         saved();
       } catch (error) {
-        if (isApiError(error, "file_conflict")) setConflict(true);
+        if (isApiError(error, "revision_conflict")) setRejected(true);
+        else if (isApiError(error, "file_conflict")) setConflict(true);
         else if (isApiError(error, "file_not_found")) {
           setConflict(false);
           setComparing(false);
@@ -78,6 +78,7 @@ export function useDocumentEditing({
 
   return {
     draft,
+    detached,
     dirty,
     oversized,
     conflict,
@@ -88,10 +89,11 @@ export function useDocumentEditing({
     setComparing,
     reportConflict: () => setConflict(true),
     start: (content: string, mtimeMs: number) =>
-      documentDrafts.set(projectId, id, { saved: content, content, mtimeMs }),
+      documentDrafts.set(projectId, id, { saved: content, content, mtimeMs, binding }),
     change(content: string) {
       const current = documentDrafts.get(projectId, id);
-      if (current) documentDrafts.set(projectId, id, { ...current, content });
+      if (current && current.binding === draft?.binding)
+        documentDrafts.set(projectId, id, { ...current, content });
     },
     discard: (then?: () => void) =>
       leave({

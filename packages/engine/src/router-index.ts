@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   type HistoryHit,
   type HistoryUpdate,
+  historyEventBody,
   type RouterHistoryEvent,
   type RouterHistoryFilter,
   type RouterHistoryIndex,
@@ -136,7 +137,7 @@ class SqliteRouterIndex implements RouterHistoryIndex {
           event.entryId,
           event.source,
           event.at,
-          event.text.toLowerCase(),
+          historyEventBody(event).toLowerCase(),
           event.ticketId ?? null,
           JSON.stringify(event),
         );

@@ -63,12 +63,9 @@ test("a long line among short ones is neither lost nor repeated", () => {
   assert.ok(texts.join("") === source);
 });
 
-test("file sizes read in the largest fitting unit", () => {
-  assert.deepEqual([0, 900, 1536, 3 * 1024 ** 2, 250 * 1024 ** 2].map(formatBytes), [
-    "0 B",
-    "900 B",
-    "1.5 KB",
-    "3 MB",
-    "250 MB",
-  ]);
+test("file sizes use decimal units consistent with the 500 MB import limit", () => {
+  assert.deepEqual(
+    [0, 900, 1536, 3_000_000, 250_000_000, 500_000_000, 1_200_000_000].map(formatBytes),
+    ["0 B", "900 B", "1.5 KB", "3 MB", "250 MB", "500 MB", "1.2 GB"],
+  );
 });

@@ -87,7 +87,10 @@ test("changing workspaces in project config updates router cwd, rediscovery, and
     await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
     assert.ok(firstSystem.length > 0);
     assert.equal(firstSystem.includes("dir2-workspace-instructions-marker"), false);
-    fixture.config.update((current) => ({ ...current, workspaces: [dir2] }));
+    fixture.config.update((current) => ({
+      ...current,
+      workspaces: [{ ...current.workspaces[0], path: dir2, binding: 2 }],
+    }));
     await fixture.project.configApplied();
     const agent = await fixture.project.root.agent(BACKGROUND_CONTEXT);
     assert.equal(agent.cwd, resolve(dir2));

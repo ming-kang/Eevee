@@ -31,8 +31,9 @@ const API_ERRORS = {
   update_check_failed: [502],
 
   message_empty: [400],
-  too_many_attachments: [400, "limit"],
   attachment_invalid: [400, "name"],
+  asset_storage_full: [507],
+  asset_storage_busy: [409],
   attachment_too_large: [413, "name", "limitMb"],
   skill_disabled: [400, "skills"],
   images_unsupported: [400],

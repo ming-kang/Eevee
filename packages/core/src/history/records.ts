@@ -1,5 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import {
+  type Annotation,
+  annotationBlock,
   formatEeveeRef,
   type HistoryMark,
   isHistoryMessage,
@@ -20,6 +22,7 @@ export type RouterHistoryEvent = {
   source: RouterHistorySource;
   at: number;
   text: string;
+  annotations?: Annotation[];
   imageCount?: number;
   ticketId?: TicketId;
   workerId?: WorkerId;
@@ -138,6 +141,15 @@ export function eventHeader(event: RouterHistoryEvent): string {
   return `[${label.join(" ")}]\n`;
 }
 
+export function eventBody({
+  text,
+  annotations,
+}: Pick<RouterHistoryEvent, "text" | "annotations">): string {
+  return annotations?.length
+    ? [annotationBlock(annotations), text].filter(Boolean).join("\n\n")
+    : text;
+}
+
 export function eventText(event: RouterHistoryEvent): string {
-  return eventHeader(event) + event.text;
+  return eventHeader(event) + eventBody(event);
 }

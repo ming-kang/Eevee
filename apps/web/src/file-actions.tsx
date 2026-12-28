@@ -1,4 +1,9 @@
-import { opensInDefaultApp, type ProjectId, type WorkspaceFile } from "@eevee/protocol";
+import {
+  opensInDefaultApp,
+  type ProjectId,
+  type Workspace,
+  type WorkspaceFile,
+} from "@eevee/protocol";
 import { AppWindow, FolderOpen, Route } from "lucide-react";
 import type { MenuAction } from "./action-menu.tsx";
 import { copyText } from "./copy-text.ts";
@@ -13,7 +18,7 @@ export function fileActions({
   deleted = false,
 }: {
   projectId: ProjectId;
-  directory: string;
+  directory: Workspace;
   file: Pick<WorkspaceFile, "path" | "name">;
   folder?: boolean;
   deleted?: boolean;
@@ -21,7 +26,7 @@ export function fileActions({
   const copyPath: MenuAction = {
     label: "Copy path",
     icon: <Route />,
-    run: () => void copyText(workspacePath(directory, file.path), "Path copied"),
+    run: () => void copyText(workspacePath(directory.path, file.path), "Path copied"),
   };
   if (deleted) return [copyPath];
   return [
@@ -31,14 +36,14 @@ export function fileActions({
           {
             label: "Open in default app" as const,
             icon: <AppWindow />,
-            run: () => void openNatively(projectId, directory, file.path, "open"),
+            run: () => void openNatively(projectId, directory.key, file.path, "open"),
           },
         ]
       : []),
     {
       label: "Show in folder",
       icon: <FolderOpen />,
-      run: () => void openNatively(projectId, directory, file.path, "reveal"),
+      run: () => void openNatively(projectId, directory.key, file.path, "reveal"),
     },
   ];
 }

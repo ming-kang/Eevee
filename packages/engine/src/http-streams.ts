@@ -167,13 +167,14 @@ export function createStreamRoutes(engine: Engine): readonly StreamRoute[] {
     });
 
     const view = blobs.project(watch.value);
-    const sent = stream.send("snapshot", { view }, view.entries.length > 1 ? "skip" : "reset");
-    if (!sent && !stream.ended) {
+    if (view.entries.length <= 1) {
+      await sendConversationFrame(stream, "snapshot", { view });
+    } else if (!stream.send("snapshot", { view }, "skip") && !stream.ended) {
       const min = newestEntriesWithin(view, SNAPSHOT_TARGET_BYTES);
       const oversized = watch;
       watch = await project.agents.watch(ref, { min, max: min * 2 });
       await oversized.stop().catch(() => undefined);
-      stream.send("snapshot", { view: blobs.project(watch.value) });
+      await sendConversationFrame(stream, "snapshot", { view: blobs.project(watch.value) });
     }
     if (stream.ended) return;
 

@@ -91,6 +91,49 @@ test("EngineStore.subscribe reports each changed scope once, after the outermost
   });
 });
 
+test("shell revision survives reopening and changes only with effective environment values", async () => {
+  await withTempDir(async (dir) => {
+    const path = join(dir, "engine.sqlite");
+    const store = EngineStore.open(path);
+    const env = { ONE: "first", TWO: "second" };
+    const { id } = store.createProject({ workspaces: [dir], env });
+    const initial = store.projectEnvironment(id);
+    try {
+      assert.equal("envRevision" in (store.getProject(id) ?? {}), false);
+      store.updateProject(id, { title: "Renamed", env: { TWO: "second", ONE: "first" } });
+      store.updateProject(id, { env: { ONE: "first" }, merge: true });
+      assert.deepEqual(store.projectEnvironment(id), initial);
+      assert.throws(
+        () =>
+          store.transaction(() => {
+            store.updateProject(id, { env: null });
+            throw new Error("rollback");
+          }),
+        /rollback/,
+      );
+      assert.deepEqual(store.projectEnvironment(id), initial);
+    } finally {
+      store.close();
+    }
+    const reopened = EngineStore.open(path);
+    try {
+      assert.deepEqual(reopened.projectEnvironment(id), initial);
+      reopened.updateProject(id, { env: { ONE: "new" }, merge: true });
+      const changed = reopened.projectEnvironment(id);
+      assert.notEqual(changed.revision, initial.revision);
+      assert.deepEqual(changed.values, { ONE: "new", TWO: "second" });
+      reopened.updateProject(id, { env: null });
+      const cleared = reopened.projectEnvironment(id);
+      assert.notEqual(cleared.revision, changed.revision);
+      assert.deepEqual(cleared.values, {});
+      reopened.updateProject(id, { env });
+      assert.notEqual(reopened.projectEnvironment(id).revision, initial.revision);
+    } finally {
+      reopened.close();
+    }
+  });
+});
+
 test("project settings survive independent updates and reopening", async () => {
   await withTempDir(async (dir) => {
     const path = join(dir, "engine.sqlite");
@@ -150,11 +193,14 @@ test("EngineStore caches isolate callers, invalidate on writes/rollbacks, expose
 
       const fetched = store.getProject(p1.id);
       assert.ok(fetched);
-      fetched.workspaces.push("mutated-path");
+      const [first] = fetched.workspaces;
+      assert.ok(first);
+      first.path = "mutated-path";
+      assert.equal(store.getProject(p1.id)?.workspaces[0]?.path, dir);
       if (fetched.tools?.router) fetched.tools.router.ls = true;
       assert.equal(store.getProject(p1.id)?.workspaces.length, 1);
       assert.equal(store.getProject(p1.id)?.tools?.router?.ls, false);
-      store.listProjects()[0]?.workspaces.push("mutated-list");
+      store.listProjects()[0]?.workspaces.push(first);
       assert.equal(store.listProjects()[0]?.workspaces.length, 1);
 
       assert.throws(() => {

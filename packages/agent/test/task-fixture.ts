@@ -22,6 +22,7 @@ import {
   createTasksExtension,
   getConversationTask,
   listConversationTasks,
+  type TaskLogPath,
   type TasksExtensionOptions,
 } from "../src/extensions/tasks/index.ts";
 import type { CreateLogStream } from "../src/extensions/tasks/shell-run.ts";
@@ -180,14 +181,16 @@ export function fakeEnv(dir: string): { env: NodeExecutionEnv; spawned: string[]
   return { env, spawned: installFakeShell(env) };
 }
 
+type TaskHarness = TestHarness & { readonly logPath?: TaskLogPath };
+
 type TaskHarnessOptions = {
   readonly backgroundAfterMs?: number;
   readonly maxActivePerConversation?: number;
   readonly maxActiveTotal?: number;
   readonly maxLogBytes?: number;
   readonly powerShell?: boolean | PowerShellToolOptions;
-  readonly extraEnv?: () => Record<string, string> | undefined;
-  readonly logPath?: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
+  readonly shellEnvironment?: TasksExtensionOptions["shellEnvironment"];
+  readonly logPath?: TaskLogPath;
   readonly env?: NodeExecutionEnv;
   readonly storage?: MemoryStorage;
   readonly closing?: AbortSignal;
@@ -198,9 +201,9 @@ export async function taskHarness(
   dir: string,
   options: TaskHarnessOptions = {},
 ): Promise<{
-  th: TestHarness;
+  th: TestHarness & { logPath: TaskLogPath };
   spawned: string[];
-  logPath: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
+  logPath: TaskLogPath;
 }> {
   const { env, spawned } =
     options.env === undefined ? fakeEnv(dir) : { env: options.env, spawned: [] };
@@ -217,7 +220,9 @@ export async function taskHarness(
     ...(options.maxActiveTotal === undefined ? {} : { maxActiveTotal: options.maxActiveTotal }),
     ...(options.maxLogBytes === undefined ? {} : { maxLogBytes: options.maxLogBytes }),
     ...(options.powerShell === undefined ? {} : { powerShell: options.powerShell }),
-    ...(options.extraEnv === undefined ? {} : { env: options.extraEnv }),
+    ...(options.shellEnvironment === undefined
+      ? {}
+      : { shellEnvironment: options.shellEnvironment }),
     ...(options.closing === undefined ? {} : { closing: options.closing }),
     ...(options.createLogStream === undefined ? {} : { createLogStream: options.createLogStream }),
   };
@@ -231,19 +236,19 @@ export async function taskHarness(
       createTasksExtension(extensionOptions),
     ],
   });
-  return { th, spawned, logPath };
+  return { th: { ...th, logPath }, spawned, logPath };
 }
 
 export async function taskRecord(
-  th: TestHarness,
+  th: TaskHarness,
   conversationId: ConversationId,
   taskId: BackgroundTaskId,
 ): Promise<BackgroundTaskRecord | undefined> {
-  return getConversationTask(th.harness, conversationId, taskId, BACKGROUND_CONTEXT);
+  return getConversationTask(th.harness, conversationId, taskId, BACKGROUND_CONTEXT, th.logPath);
 }
 
 export async function waitForRecord(
-  th: TestHarness,
+  th: TaskHarness,
   conversationId: ConversationId,
   taskId: BackgroundTaskId,
   status: BackgroundTaskRecord["status"],
@@ -269,14 +274,14 @@ export function taskIdFromText(text: string): BackgroundTaskId {
 }
 
 export async function boardRecords(
-  th: TestHarness,
+  th: TaskHarness,
   conversationId: ConversationId,
 ): Promise<BackgroundTaskRecord[]> {
-  return listConversationTasks(th.harness, conversationId, BACKGROUND_CONTEXT);
+  return listConversationTasks(th.harness, conversationId, BACKGROUND_CONTEXT, false, th.logPath);
 }
 
 export async function boardTask(
-  th: TestHarness,
+  th: TaskHarness,
   conversationId: ConversationId,
   index = 0,
 ): Promise<BackgroundTaskRecord> {

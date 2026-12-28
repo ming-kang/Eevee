@@ -58,7 +58,7 @@ function Result({
       return (
         <PlaceLink
           className="tool-result"
-          href={addressOf(ref, env.projectId)}
+          href={addressOf(ref, env.projectId, undefined, env.workspaces)}
           open={() => openEeveeRef(env, ref)}
         >
           {body}

@@ -86,6 +86,7 @@ export const FilePreview = memo(function FilePreview({
   projectId,
   file,
   directory,
+  binding,
   removed,
   id,
   gitStatus,
@@ -105,6 +106,7 @@ export const FilePreview = memo(function FilePreview({
   projectId: ProjectId;
   file: WorkspaceFile;
   directory: string;
+  binding: number;
   removed: boolean;
   id: string;
   visit?: number;
@@ -123,7 +125,7 @@ export const FilePreview = memo(function FilePreview({
 }) {
   const { t } = useI18n();
   const scope = useRef<HTMLElement>(null);
-  const url = workspaceUrl(projectId, directory, file.path);
+  const url = workspaceUrl(projectId, file.workspace, file.path);
   const wrap = useStoredFlag(wrapLines);
   const [revisionState, setRevisionState] = useState<PreviewRevision>(() => ({
     visit,
@@ -141,12 +143,12 @@ export const FilePreview = memo(function FilePreview({
     projectId,
     id,
     file,
-    directory,
+    binding,
     removed,
     leave,
     saved: refresh,
   });
-  const { draft, dirty, oversized } = editing;
+  const { draft, dirty, oversized, detached } = editing;
   const nextRevision = syncPreviewRevision(revisionState, visit, draft !== undefined);
   if (revisionState !== nextRevision) setRevisionState(nextRevision);
   const { revision } = nextRevision;
@@ -163,7 +165,12 @@ export const FilePreview = memo(function FilePreview({
   const { mode } = view;
   const fileShown = showsFile(mode);
 
-  const { loaded, failed, chooseEncoding } = useDocumentFile(url, requested, revision, fileShown);
+  const { loaded, failed, chooseEncoding } = useDocumentFile(
+    url,
+    requested,
+    revision,
+    fileShown && !detached,
+  );
   const [loadedMedia, setLoadedMedia] = useState(-1);
   const [failedMedia, setFailedMedia] = useState(-1);
   const preview = documentPreview({
@@ -179,7 +186,7 @@ export const FilePreview = memo(function FilePreview({
   const content = loaded?.content;
   const mediaUrl =
     requested === "html"
-      ? `${workspaceServeUrl(projectId, directory, file.path)}?refresh=${revision}`
+      ? `${workspaceServeUrl(projectId, file.workspace, file.path)}?refresh=${revision}`
       : `${url}&refresh=${revision}`;
 
   const [diffSummary, setDiffSummary] = useState<DiffSummary>();
@@ -241,7 +248,7 @@ export const FilePreview = memo(function FilePreview({
     url,
     known: draft ? draft.mtimeMs : loaded?.problem === "missing" ? "missing" : loaded?.mtimeMs,
     loading: !draft && awaitingFile,
-    active: active && !removed,
+    active: active && !detached,
     pulse: draft ? pulse + (visit ?? 0) : pulse,
     changed: () => {
       if (draft) editing.reportConflict();
@@ -305,9 +312,9 @@ export const FilePreview = memo(function FilePreview({
     });
   const native: NativeActions = {
     ...(opensInDefaultApp(file.name) && {
-      open: () => void openNatively(projectId, directory, file.path, "open"),
+      open: () => void openNatively(projectId, file.workspace, file.path, "open"),
     }),
-    reveal: () => void openNatively(projectId, directory, file.path, "reveal"),
+    reveal: () => void openNatively(projectId, file.workspace, file.path, "reveal"),
   };
   const problemNotice = (shown: DocumentProblem) => (
     <DocumentNotice
@@ -341,7 +348,7 @@ export const FilePreview = memo(function FilePreview({
         location={[directoryName(directory), ...parent].join("/")}
         fullPath={workspacePath(directory, file.path)}
         downloadUrl={url}
-        native={removed || gitStatus === "D" || problem === "missing" ? undefined : native}
+        native={detached || gitStatus === "D" || problem === "missing" ? undefined : native}
         tools={tools}
         back={back}
         status={
@@ -402,7 +409,7 @@ export const FilePreview = memo(function FilePreview({
             aria-pressed={draft !== undefined}
             disabled={editing.busy || (!draft && !Number.isFinite(loaded?.mtimeMs))}
             onClick={() => {
-              if (draft) editing.discard(removed ? () => close(id, file.name) : undefined);
+              if (draft) editing.discard(detached ? () => close(id, file.name) : undefined);
               else if (content !== undefined && loaded?.mtimeMs !== undefined)
                 editing.start(content, loaded.mtimeMs);
             }}
@@ -420,7 +427,7 @@ export const FilePreview = memo(function FilePreview({
               aria-label={t("Ask Router about this file")}
               title={shortcutHint(t("Ask Router about this file"), "composer")}
               onClick={() =>
-                ask({ source: { kind: "file", workspace: directory, path: file.path } })
+                ask({ source: { kind: "file", workspace: file.workspace, path: file.path } })
               }
             >
               <MessageSquarePlus />
@@ -431,7 +438,7 @@ export const FilePreview = memo(function FilePreview({
           <button
             className="primary document-save"
             type="button"
-            disabled={!dirty || editing.busy || editing.conflict || oversized || removed}
+            disabled={!dirty || editing.busy || editing.conflict || oversized || detached}
             onClick={() => editing.save()}
           >
             {t("Save")}
@@ -443,10 +450,12 @@ export const FilePreview = memo(function FilePreview({
           {t(notice)}
         </div>
       )}
-      {removed ? (
+      {detached ? (
         <div className="file-conflict" role="status">
           <span>
-            {t("This folder is no longer in this project, so the file can’t be saved for now.")}
+            {t(
+              "The workspace moved or was removed. Saving is disabled. Copy your edits before closing this tab.",
+            )}
           </span>
           {draft && (
             <button
@@ -463,7 +472,6 @@ export const FilePreview = memo(function FilePreview({
           projectId={projectId}
           file={file}
           url={url}
-          directory={directory}
           editing={editing}
           reload={bumpRevision}
         />
@@ -499,7 +507,7 @@ export const FilePreview = memo(function FilePreview({
         <DocumentThreads
           projectId={projectId}
           path={file.path}
-          workspace={directory}
+          workspace={file.workspace}
           visit={visit}
           active={active}
           kind={threadKind(preview)}
@@ -513,7 +521,6 @@ export const FilePreview = memo(function FilePreview({
             preview={preview}
             projectId={projectId}
             file={file}
-            directory={directory}
             loaded={loaded}
             revision={revision}
             url={url}
@@ -545,7 +552,7 @@ export const FilePreview = memo(function FilePreview({
               text: source,
               source: {
                 kind: "file",
-                workspace: directory,
+                workspace: file.workspace,
                 path: file.path,
                 ...(start !== undefined &&
                   preview.kind !== "word" &&

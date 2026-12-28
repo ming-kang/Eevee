@@ -29,7 +29,7 @@ function readProjectConfig(
   return {
     title: project.title,
     workspaces: [primary, ...rest],
-    env: project.env,
+    shellEnvironment: () => store.projectEnvironment(project.id),
     sharedInstructions: project.sharedInstructions,
     genui,
     modelSlots,

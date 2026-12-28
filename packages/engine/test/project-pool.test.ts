@@ -54,15 +54,19 @@ test("project creation and updates persist the workspaces that passed readiness 
     const creating = engine.projects.create(input);
     input.workspaces[0] = join(workspace, "not-checked");
     const created = await creating;
-    assert.deepEqual(created.workspaces, [workspace]);
+    const [first] = created.workspaces;
+    assert.ok(first && first.path === workspace);
 
     const next = join(workspace, "next");
     await mkdir(next);
-    const patch = { workspaces: [next] };
+    const item = { key: first.key, path: next };
+    const patch = { workspaces: { revision: created.workspaceRevision, roots: [item] } };
     const updating = engine.projects.update(created.id, patch);
-    patch.workspaces[0] = join(workspace, "not-checked");
+    item.path = join(workspace, "not-checked");
     await updating;
-    assert.deepEqual(engine.projects.get(created.id).workspaces, [next]);
+    assert.deepEqual(engine.projects.get(created.id).workspaces, [
+      { ...first, path: next, binding: 2 },
+    ]);
   });
 });
 
@@ -257,7 +261,7 @@ for (const phase of ["marked", "renamed"] as const) {
       );
       const deletion = engine.store.markProjectDeleting(project.id);
       assert.ok(deletion);
-      assert.deepEqual(engine.projects.list(), []);
+      assert.deepEqual(engine.projects.list(), { projects: [], unreadable: [] });
       assert.throws(() => engine.projects.get(project.id), isNotFound);
       await assert.rejects(engine.acquireProject(project.id), isNotFound);
       if (phase === "renamed") {
@@ -272,7 +276,7 @@ for (const phase of ["marked", "renamed"] as const) {
     try {
       assert.deepEqual(reopened.store.listDeletingProjects(), []);
       assert.deepEqual(await readdir(layout.projectsDir), []);
-      await assert.rejects(readdir(layout.trashDir), { code: "ENOENT" });
+      assert.deepEqual(await readdir(layout.trashDir), []);
       const recreated = await reopened.projects.create(input);
       assert.notEqual(recreated.id, oldId);
       assert.deepEqual(
@@ -313,7 +317,9 @@ test("opening a project refuses a session copied from another project", async (t
     await assert.rejects(engine.acquireProject(secondId), /Project session ownership mismatch/);
     assert.equal(engine.isProjectOpen(secondId), false);
     assert.deepEqual(await readFile(secondPaths.sessionDb), copied);
-    assert.deepEqual(await engine.projects.delete(secondId), { ok: true, id: secondId });
+    await assert.rejects(engine.projects.delete(secondId), /Project session ownership mismatch/);
+    assert.deepEqual(await readFile(secondPaths.sessionDb), copied);
+    assert.deepEqual(engine.store.listDeletingProjects(), []);
   } finally {
     await engine.close();
   }
@@ -336,8 +342,11 @@ test("unreadable project documents are isolated from listing, recovery and readi
     );
     insert.run(corrupt, "{");
     insert.run(invalid, '{"title":42}');
-    insert.run(unknownField, JSON.stringify({ title: "Extra", workspaces: [dir], extra: true }));
-    insert.run("not-a-project-id", JSON.stringify({ title: "Invalid ID", workspaces: [dir] }));
+    const valid = JSON.parse(
+      String(db.prepare("SELECT doc_json FROM projects WHERE id = ?").get(healthy.id)?.doc_json),
+    );
+    insert.run(unknownField, JSON.stringify({ ...valid, extra: true }));
+    insert.run("not-a-project-id", JSON.stringify(valid));
   }
   const models = createModels();
   const faux = fauxProvider({ models: [{ id: "faux-1" }] });
@@ -352,7 +361,10 @@ test("unreadable project documents are isolated from listing, recovery and readi
   });
   try {
     assert.throws(() => engine.projects.get(corrupt), isNotFound);
-    assert.deepEqual(engine.projects.list(), [healthy]);
+    assert.deepEqual(engine.projects.list(), {
+      projects: [healthy],
+      unreadable: [corrupt, invalid, unknownField],
+    });
     await engine.recoverProjects();
     assert.deepEqual(await engine.ready(), { ready: true, issues: [] });
     assert.deepEqual(

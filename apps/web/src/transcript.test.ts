@@ -1,13 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  type EntryModelMessagePayload,
-  formatCompaction,
-  type LiveState,
-  workspaceKey,
-} from "@eevee/protocol";
+import { type EntryModelMessagePayload, formatCompaction, type LiveState } from "@eevee/protocol";
 import { contextUsage } from "./context-meter.ts";
-import { parseUserReferences as parseRefs } from "./message-references.ts";
 import { livePhaseLabel } from "./run-feedback.ts";
 import { stepTarget } from "./step-target.ts";
 import { projectA } from "./test-projects.ts";
@@ -43,6 +37,7 @@ import {
   summarizeWork,
   workedGroupOpen as workedOpen,
 } from "./work-summary.ts";
+import { roots } from "./workspace-fixture.test-helper.ts";
 
 type LiveSpec = {
   busy?: boolean;
@@ -417,15 +412,15 @@ test("annotation pairs are searchable alongside attached files without leaking s
       feedback: "请复核",
     },
   ];
-  const text = `<annotations>\n${JSON.stringify(annotations[0])}\n</annotations>`;
   const rows = reduce([
-    e(1, [
-      u([
-        { type: "text", text },
-        { type: "text", text: '<file name="data.txt" type="text/plain" size="1">X</file>' },
-        { type: "text", text: "按新版" },
-      ]),
-    ]),
+    {
+      ...e(1, [u("expanded")], "eevee.input"),
+      data: {
+        text: "按新版",
+        annotations,
+        files: [{ kind: "workspace", workspace: "ws-1", path: "data.txt" }],
+      },
+    },
   ]);
   const user = rows[0];
   assert.ok(user?.kind === "user");
@@ -990,18 +985,6 @@ test("a notice after a stop starts background work, but one during a retry does 
   ]);
 });
 
-test("file and Ticket chips leave typed references intact, even with the same name", () => {
-  const src =
-    'See @"README.md" and @"Unrelated.md".\n<file name="README.md" path="docs/README.md" ' +
-    'type="text/markdown" size="6">\n# Docs\n</file>\n\n<ticket id="t-1" title="Fix &quot;setup&quot;">\nBody\n</ticket>';
-  const { text, references } = parseRefs(src);
-  assert.equal(text, 'See @"README.md" and @"Unrelated.md".');
-  assert.deepEqual(references, [
-    { kind: "file", label: "README.md", detail: "docs/README.md" },
-    { kind: "ticket", label: 'Fix "setup"', detail: "t-1" },
-  ]);
-});
-
 test("collaboration messages retain their sender, not model-only headers", () => {
   const items = reduce([
     { ...e(1, [u("[Router]\nKeep it.")], "eevee.router-message"), data: { text: "Keep it." } },
@@ -1040,16 +1023,6 @@ test("recovery prompts never appear as messages from the user", () => {
     ["Question"],
   );
   assert.ok(items.some((item) => item.kind === "assistant" && item.text === "Answer"));
-});
-
-test("a Worker brief without a Ticket id becomes a chip and keeps only the guidance", () => {
-  const brief = parseRefs(
-    '<ticket title="Fix &quot;setup&quot;">\nBody\n\nTo-dos:\n- [ ] t1 Run\n</ticket>\n\nGo ahead',
-  );
-  assert.equal(brief.text, "Go ahead");
-  assert.deepEqual(brief.references, [{ kind: "ticket", label: 'Fix "setup"' }]);
-  const malformed = "<ticket>\nBody\n</ticket>\n\nGo";
-  assert.deepEqual(parseRefs(malformed), { text: malformed, references: [] });
 });
 
 test("user images: only complete blob URLs or inline data survive", () => {
@@ -1174,9 +1147,9 @@ test("settled Code Mode steps link to files even when the argument preview is tr
     e(2, [r("code", "", { toolName: "codemode", details: { calls } })]),
   ]);
   assert.deepEqual(
-    stepsOf(row)[0]?.children?.map((step) => stepTarget(step, ["/work"])),
+    stepsOf(row)[0]?.children?.map((step) => stepTarget(step, roots("/work"))),
     [
-      { kind: "file", path: "a.txt", workspace: workspaceKey("/work") },
+      { kind: "file", path: "a.txt", workspace: "ws-1" },
       { kind: "file", path: "b.txt", start: 5 },
     ],
   );

@@ -9,12 +9,13 @@ import type { RouterHistoryEvent, RouterHistoryIndex } from "./records.ts";
 const MAX_EXCHANGES = 200;
 const REPLY_WINDOW = 32;
 
-const concerns = (event: RouterHistoryEvent, { path, workspace }: FileThreadsQuery) =>
-  splitAnnotations(event.text).annotations.some(
+const concerns = (
+  annotations: NonNullable<FileExchange["annotations"]>,
+  { path, workspace }: FileThreadsQuery,
+) =>
+  annotations.some(
     ({ source }) =>
-      source?.kind === "file" &&
-      source.path === path &&
-      (!workspace || !source.workspace || source.workspace === workspace),
+      source?.kind === "file" && source.path === path && source.workspace === workspace,
   );
 
 const message = ({ entryId, at, text }: RouterHistoryEvent) => ({ entryId, at, text });
@@ -38,8 +39,22 @@ export function readFileThreads(
       query: `"path":${JSON.stringify(query.path)}`,
       limit: MAX_EXCHANGES,
     })
-    .filter((event) => concerns(event, query))
-    .map((event): FileExchange => ({ ...message(event), replies: replies(index, event) }))
+    .flatMap((event): FileExchange[] => {
+      const { annotations, body } = event.annotations
+        ? { annotations: event.annotations, body: event.text }
+        : splitAnnotations(event.text);
+      return concerns(annotations, query)
+        ? [
+            {
+              entryId: event.entryId,
+              at: event.at,
+              text: body,
+              annotations,
+              replies: replies(index, event),
+            },
+          ]
+        : [];
+    })
     .reverse();
   return { exchanges };
 }

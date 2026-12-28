@@ -6,6 +6,7 @@ import { applyImmutable, type Op } from "@earendil-works/chord/delta";
 import { Watch } from "@earendil-works/chord/watch";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ConversationView, ConversationWatch } from "@earendil-works/pi-durable";
+import { routerInputData } from "@eevee/protocol";
 import type { Engine } from "../src/engine.ts";
 import { createStreamRoutes } from "../src/http-streams.ts";
 import type { LiveStream } from "../src/live-stream.ts";
@@ -67,7 +68,18 @@ test("slow conversation drain serializes watch callbacks and Pi folds pending op
     },
     sendAndDrain: async (event: string, data: unknown) => {
       sent.push({ event, data });
-      if (event !== "patch") return;
+      if (event === "snapshot") {
+        subject.advance(
+          {
+            kind: "value",
+            value: initialView,
+            ops: [["s", ["docs", "meta", "tick"], 1]],
+            retired: false,
+          },
+          BACKGROUND_CONTEXT,
+        );
+        return;
+      }
       const current = ++patchStarts;
       activeDrains += 1;
       maxActiveDrains = Math.max(maxActiveDrains, activeDrains);
@@ -110,15 +122,6 @@ test("slow conversation drain serializes watch callbacks and Pi folds pending op
     assert.deepEqual(windows, [undefined]);
     assert.equal(sent[0]?.event, "snapshot");
 
-    subject.advance(
-      {
-        kind: "value",
-        value: initialView,
-        ops: [["s", ["docs", "meta", "tick"], 1]],
-        retired: false,
-      },
-      BACKGROUND_CONTEXT,
-    );
     await firstDrainEntered.promise;
 
     for (let tick = 2; tick <= 6; tick++) {
@@ -160,6 +163,38 @@ test("slow conversation drain serializes watch callbacks and Pi folds pending op
     await stream.finish();
     await watch.closed;
   }
+});
+
+test("a large Router input arrives live exactly as it appears in HTTP history", async () => {
+  await withTestEngine(
+    async ({ client, dir }) => {
+      const { project } = await client.createProject({ title: "Large input", workspaces: [dir] });
+      const ref = { kind: "router" } as const;
+      const text = "hello🙂\n".repeat(450_000);
+      const events = client.streamAgent(project.id, ref, { signal: AbortSignal.timeout(30_000) });
+      try {
+        assert.equal((await events.next()).value?.type, "snapshot");
+        await client.sendRouterMessage(project.id, { text });
+        for await (const event of events) {
+          assert.equal(event.type, "patch");
+          const input = event.view.entries.find((entry) => routerInputData(entry));
+          if (!input) continue;
+          assert.ok(routerInputData(input)?.text === text);
+          const page = await client.listAgentEntries(project.id, ref, {
+            minEntryId: input.id,
+            maxEntryId: input.id,
+            limit: 1,
+          });
+          assert.deepEqual(page.entries, [input]);
+          return;
+        }
+        assert.fail("stream ended before delivering input");
+      } finally {
+        await events.return(undefined);
+      }
+    },
+    { responseFactory: () => fauxAssistantMessage("ok") },
+  );
 });
 
 test("router stream from query parameter reaches watch and opens at the requested entry", async () => {

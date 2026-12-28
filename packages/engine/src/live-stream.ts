@@ -5,6 +5,7 @@ const HEARTBEAT_MS = 20_000;
 const CLOSE_TIMEOUT_MS = 5_000;
 const MAX_BACKLOG_BYTES = 4 * 1024 * 1024;
 export const MAX_FRAME_BYTES = 4 * 1024 * 1024;
+const MAX_MESSAGE_BYTES = 96 * 1024 * 1024;
 
 export class LiveStream {
   readonly #socket: WebSocket;
@@ -13,6 +14,7 @@ export class LiveStream {
   #setup: Promise<void> = Promise.resolve();
   #finished: Promise<void> | undefined;
   #answered = true;
+  #fragmented = false;
   shutdownFrame: LiveFrame = { event: "end", data: { reason: "closed" } };
 
   constructor(socket: WebSocket) {
@@ -44,15 +46,20 @@ export class LiveStream {
   #framePayload(
     event: string,
     data: unknown,
-    overflow: "reset" | "skip" = "reset",
+    overflow: "reset" | "skip" | "fragment" = "reset",
   ): Buffer | undefined {
+    if (this.#fragmented) {
+      this.disconnect();
+      return undefined;
+    }
     const json = JSON.stringify({ event, data } satisfies LiveFrame);
     const bytes = Buffer.byteLength(json);
-    if (bytes <= MAX_FRAME_BYTES) return Buffer.from(json);
-    if (overflow === "reset") {
+    const limit = overflow === "fragment" ? MAX_MESSAGE_BYTES : MAX_FRAME_BYTES;
+    if (bytes <= limit) return Buffer.from(json);
+    if (overflow !== "skip") {
       void this.finish({
         event: "reset",
-        data: { reason: "too_large", bytes, limit: MAX_FRAME_BYTES },
+        data: { reason: "too_large", bytes, limit },
       });
     }
     return undefined;
@@ -70,20 +77,24 @@ export class LiveStream {
     return true;
   }
 
-  sendAndDrain(event: string, data: unknown): Promise<void> {
-    if (this.ended) return Promise.resolve();
-    const payload = this.#framePayload(event, data);
-    if (payload === undefined) return Promise.resolve();
-    return new Promise((resolve) => {
-      try {
-        this.#socket.send(payload, { binary: false }, (error) => {
-          if (error && !this.ended) this.disconnect();
-          resolve();
+  async sendAndDrain(event: string, data: unknown): Promise<void> {
+    if (this.ended) return;
+    const payload = this.#framePayload(event, data, "fragment");
+    if (payload === undefined) return;
+    try {
+      for (let offset = 0; offset < payload.length && !this.ended; offset += MAX_FRAME_BYTES) {
+        const part = payload.subarray(offset, offset + MAX_FRAME_BYTES);
+        this.#fragmented = offset + part.length < payload.length;
+        await new Promise<void>((resolve, reject) => {
+          this.#socket.send(part, { binary: false, fin: !this.#fragmented }, (error) => {
+            if (error) reject(error);
+            else resolve();
+          });
         });
-      } catch {
-        resolve();
       }
-    });
+    } catch {
+      if (!this.ended) this.disconnect();
+    }
   }
 
   fail(error: CodedError): void {
@@ -106,9 +117,13 @@ export class LiveStream {
 
   async #close(last: LiveFrame | undefined): Promise<void> {
     clearInterval(this.#heartbeat);
-    if (last !== undefined) this.#socket.send(JSON.stringify(last));
-    this.#socket.close(1000);
-    setTimeout(() => this.#socket.terminate(), CLOSE_TIMEOUT_MS).unref();
+    if (this.#fragmented) {
+      this.#socket.terminate();
+    } else {
+      if (last !== undefined) this.#socket.send(JSON.stringify(last));
+      this.#socket.close(1000);
+      setTimeout(() => this.#socket.terminate(), CLOSE_TIMEOUT_MS).unref();
+    }
     await this.#setup;
     await this.#disposers.disposeAsync().catch(() => undefined);
   }

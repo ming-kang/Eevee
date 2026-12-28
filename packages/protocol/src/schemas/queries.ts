@@ -1,4 +1,4 @@
-import { bool, int, obj, opt, type Static, str } from "@earendil-works/pi-schema";
+import { bool, int, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
 import { TASK_FILTER_MAX_CONTEXT_LINES } from "../tasks.ts";
 import {
   ScanOrderSchema,
@@ -86,6 +86,11 @@ export const ProjectFileTreeQuerySchema = obj({
 export type ProjectFileTreeQuery = Static<typeof ProjectFileTreeQuerySchema>;
 
 export const ListDirectoriesQuerySchema = obj({
+  mode: opt(oneOf(["files", "directories"])),
+  offset: opt(int({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
+  sort: opt(oneOf(["name", "size", "modifiedAt"])),
+  order: opt(oneOf(["asc", "desc"])),
+  inspect: opt(bool()),
   path: opt(str()),
   q: opt(str()),
   limit: opt(int({ minimum: 1, maximum: 200 })),

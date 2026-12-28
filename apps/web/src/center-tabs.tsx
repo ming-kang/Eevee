@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { type MouseEvent, memo, type ReactNode, useMemo } from "react";
 import { ActionMenu, type MenuAction, useContextMenu } from "./action-menu.tsx";
-import { type CenterTab, documentTabLabels, tabId } from "./document-tabs.ts";
+import { type CenterTab, documentTabLabels, isTabBound, tabId } from "./document-tabs.ts";
 import { fileActions } from "./file-actions.tsx";
 import { FileIcon } from "./file-icon.tsx";
 import { useI18n } from "./i18n.tsx";
@@ -212,7 +212,7 @@ export const CenterTabs = memo(function CenterTabs({
                 folder={labels.get(id)?.folder}
                 hint={
                   "file" in tab
-                    ? workspacePath(tab.workspaceId, tab.file.path)
+                    ? workspacePath(tab.root.path, tab.file.path)
                     : "ticketId" in tab
                       ? `${name} · ${tab.ticketId}`
                       : name
@@ -225,10 +225,10 @@ export const CenterTabs = memo(function CenterTabs({
                 showMenu={(event) =>
                   show(event, name, [
                     [{ label: "Close tab", icon: <X />, run: close }, ...closing(id)],
-                    "file" in tab
+                    "file" in tab && isTabBound(project.workspaces, tab)
                       ? fileActions({
                           projectId: project.id,
-                          directory: tab.workspaceId,
+                          directory: tab.root,
                           file: tab.file,
                         })
                       : [],

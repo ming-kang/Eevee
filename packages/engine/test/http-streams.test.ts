@@ -209,6 +209,28 @@ test("a connection that stops answering pings is dropped, and a close is never w
   assert.deepEqual(closing.calls, ["send", "close", "terminate"]);
 });
 
+test("shutdown mid-message never appends a terminal event to a partial text frame", async () => {
+  const writes: { bytes: number; fin: boolean }[] = [];
+  const drain = Promise.withResolvers<void>();
+  let terminated = false;
+  const socket = Object.assign(new EventEmitter(), {
+    send: (payload: Buffer, options: { fin: boolean }, done: () => void) => {
+      writes.push({ bytes: payload.length, fin: options.fin });
+      void drain.promise.then(done);
+    },
+    terminate: () => {
+      terminated = true;
+      drain.resolve();
+    },
+  });
+  const stream = new LiveStream(socket as unknown as ServerSocket);
+  const sending = stream.sendAndDrain("patch", "x".repeat(MAX_FRAME_BYTES));
+  await stream.shutdown();
+  await sending;
+  assert.equal(terminated, true);
+  assert.deepEqual(writes, [{ bytes: MAX_FRAME_BYTES, fin: false }]);
+});
+
 test("closing the Engine tells every open stream and releases it", async (t) => {
   const summaries = summariesEngine();
   let unsubscribed = false;
@@ -324,19 +346,30 @@ test("the snapshot envelope counts toward the conversation frame cap", async (t)
   assert.equal(first.view.before, 1);
 });
 
-test("an oversized conversation snapshot resets the stream instead of dropping it", async (t) => {
-  let stopped = false;
+test("reconnecting restores a large input and its model content without resetting", async (t) => {
+  const text = "文🙂".repeat(700_000);
+  const input = {
+    id: 1,
+    conversationId: 1,
+    kind: "eevee.input",
+    data: { text },
+    model: [{ role: "user", content: [{ type: "text", text }] }],
+  };
+  let stopped = 0;
   const { client } = await serve(
     t,
     routerEngine(async () =>
-      idleWatch(view([entry(1, "x".repeat(MAX_FRAME_BYTES + 1))]), async () => {
-        stopped = true;
+      idleWatch(view([input]), async () => {
+        stopped++;
       }),
     ),
   );
-  const first = await firstRouterEvent(client);
-  assert.ok(first?.type === "reset" && first.reason === "too_large");
-  await waitFor(() => stopped, "watch stopped");
+  for (let i = 0; i < 2; i++) {
+    const first = await firstRouterEvent(client);
+    assert.ok(first?.type === "snapshot");
+    assert.deepEqual(first.view.entries, [input]);
+  }
+  await waitFor(() => stopped === 2, "watches stopped");
 });
 
 test("an oversized multi-entry snapshot reopens a smaller window that fits the frame cap", async (t) => {

@@ -3,6 +3,7 @@ import {
   type TicketSummary as Ticket,
   TicketId,
   WorkerId,
+  type Workspace,
   type WorkspaceFile,
 } from "@eevee/protocol";
 
@@ -39,10 +40,10 @@ const rootName = (path: string) =>
 
 export function fileMention(
   { label, path }: Pick<WorkspaceFile, "label" | "path">,
-  workspaces: readonly string[] = [],
+  workspaces: readonly Workspace[] = [],
 ): string | undefined {
   const root = label === path ? undefined : label.slice(0, -path.length - 1);
-  const sameRoot = workspaces.filter((workspace) => rootName(workspace) === root);
+  const sameRoot = workspaces.filter((workspace) => rootName(workspace.path) === root);
   if (label.includes('"') || sameRoot.length > 1) return undefined;
   const plain =
     !/[\s@]|[.,;:!?)\]]$|^files?:/i.test(label) && !TicketId.is(label) && !WorkerId.is(label);

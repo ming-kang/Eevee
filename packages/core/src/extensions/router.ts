@@ -18,6 +18,7 @@ import type {
   TicketTextEditRequest,
   WorkerId,
   WorkerTarget,
+  Workspace,
 } from "@eevee/protocol";
 import { guideIndex } from "../guides.ts";
 import type { RouterHistoryAccess } from "../history/records.ts";
@@ -26,12 +27,14 @@ import { formatWorkerProfiles, type ProjectConfig } from "../project-config.ts";
 import { formatRouterReferences, ROUTER_EXTENSION, rolePromptParts } from "../roles.ts";
 import type { CreateTicketInput } from "../ticket-ops.ts";
 import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
+import type { OpenInputAsset } from "./router-read.ts";
 import { createRouterTicketTool } from "./router-ticket.ts";
 import { createRouterWorkerTool } from "./router-worker.ts";
 
 export type RouterTicketDeps = {
   readonly config: () => ProjectConfig;
-  readonly onRequest?: (workspaces: readonly string[], context: Context) => Promise<void>;
+  readonly openAsset?: OpenInputAsset | undefined;
+  readonly onRequest?: (workspaces: readonly Workspace[], context: Context) => Promise<void>;
   readonly create: (input: CreateTicketInput, context: Context) => Promise<Ticket>;
   readonly open: (id: TicketId, by: Actor, context: Context) => Promise<Ticket>;
   readonly edit: (id: TicketId, input: TicketTextEditRequest, context: Context) => Promise<Ticket>;
@@ -57,7 +60,7 @@ export function createRouterExtension(
   extraTasks: NonNullable<Extension["tasks"]> = [],
 ) {
   const { config } = deps;
-  let promptWorkspaces: readonly string[] = [];
+  let promptWorkspaces: readonly Workspace[] = [];
   const genui = () => config().genui !== false;
   return defineExtension<ToolRegistration>({
     name: ROUTER_EXTENSION,
@@ -95,6 +98,7 @@ export function createRouterExtension(
         promptWorkspaces = workspaces;
       },
       getIndex,
+      openAsset: deps.openAsset,
       roleSections: [
         section("references", () => formatRouterReferences(config().workspaces.length)),
         section("guides", ({ agent }) => (genui() ? guideIndex(agent.tools) : undefined)),

@@ -3,6 +3,7 @@ import type {
   ResolveProjectFileQuery,
   ResolveProjectFileResponse,
   TicketSummary,
+  Workspace,
   WorkspaceFile,
 } from "@eevee/protocol";
 import { ChevronDown, MessagesSquare, Search } from "lucide-react";
@@ -31,7 +32,7 @@ import { useOverlay } from "./escape-stack.ts";
 import { FileIcon } from "./file-icon.tsx";
 import { type Command, commandGroups } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
-import { knownItems, noticeWorkspaces } from "./project-list-refresh.ts";
+import { knownItems, noticeWorkspaces, workspaceCacheKey } from "./project-list-refresh.ts";
 import { SHORTCUT_SHEET, SHORTCUTS, shortcutKeys, shortcutLabel } from "./shortcuts.ts";
 import { readStorageJson, writeStorage } from "./storage.ts";
 import { useTicketSearch } from "./ticket-search.ts";
@@ -72,7 +73,7 @@ function usePaletteScroll(query: string, selected: number) {
 
 type FileSearch = {
   projectId: ProjectId;
-  workspaces: readonly string[];
+  workspaces: readonly Workspace[];
   openFiles: readonly WorkspaceFile[];
   openFile: (file: WorkspaceFile) => void;
   openAt: (file: WorkspaceFile, line: number) => void;
@@ -112,8 +113,9 @@ function useFileResults(options: FileSearch | undefined, query: string) {
     [projectId, settledQuery],
   );
   const settled = !!projectId && search === settledQuery;
+  const folders = workspaceCacheKey(options?.workspaces ?? []);
   const fileSearch = useQuery(loadFiles, attempt, settled, {
-    cacheKey: projectId ? `quick-open:${projectId}:${settledQuery}` : undefined,
+    cacheKey: projectId ? `quick-open:${projectId}:${folders}:${settledQuery}` : undefined,
     staleTimeMs: 10_000,
   });
   const found = settled ? fileSearch.data : undefined;
@@ -122,7 +124,7 @@ function useFileResults(options: FileSearch | undefined, query: string) {
     const target = await resolveFile({ path: settledQuery }).catch(() => undefined);
     return target && "file" in target ? [target.file] : [];
   }, [resolveFile, settledQuery]);
-  const exact = useQuery(loadExact, 0, found?.length === 0 && settledQuery !== "");
+  const exact = useQuery(loadExact, folders, found?.length === 0 && settledQuery !== "");
   const files = found?.length === 0 ? (exact.data ?? found) : found;
   const error = settled && fileSearch.error;
   const loading = !found || (found.length === 0 && settledQuery !== "" && !exact.data);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -11,10 +11,13 @@ import {
   LiveDoc,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
+import { publicWorkspaceHint } from "@eevee/protocol";
+import { resolveUniqueWorkspacePath } from "../src/workspace-paths.ts";
 import {
   conversationEntries,
   openTestProject,
   type ProjectFixture,
+  roots,
   waitFor,
 } from "./project-fixture.ts";
 
@@ -40,7 +43,7 @@ async function publish(fixture: ProjectFixture) {
 async function setup() {
   return openTestProject({
     project: { settings: { retry: { baseDelayMs: 1 } } },
-    config: (dir) => ({ workspaces: [join(dir, "main"), join(dir, "docs")] }),
+    config: (dir) => ({ workspaces: roots(join(dir, "main"), join(dir, "docs")) }),
     async setup(dir) {
       for (const name of ["main", "docs", "other/docs"]) {
         const root = join(dir, name);
@@ -52,10 +55,52 @@ async function setup() {
   });
 }
 
+test("workspace candidates only accept keys and deleted-file checks use paths", async (t) => {
+  const fixture = await setup();
+  t.after(() => fixture.close());
+  const workspaces = fixture.config.current().workspaces;
+  const [main, docs] = workspaces;
+  assert.ok(docs);
+  for (const workspace of [docs.path, "docs", "1"]) {
+    const match = await resolveUniqueWorkspacePath(workspaces, { workspace, path: "paper.md" });
+    assert.equal(match, undefined);
+  }
+  const deleted = { workspace: main.key, path: "deleted.md" };
+  const match = await resolveUniqueWorkspacePath(
+    workspaces,
+    deleted,
+    async (root, path) => root === main.path && path === deleted.path,
+  );
+  assert.deepEqual(match?.target, deleted);
+});
+
+test("published links follow a relocated root, not a replacement at the same path", async (t) => {
+  const fixture = await setup();
+  t.after(() => fixture.close());
+  const [main, docs] = fixture.config.current().workspaces;
+  assert.ok(docs);
+  const { first } = await publish(fixture);
+  const ref = { path: "docs/fig.png" };
+  const target = () => fixture.project.router.fileTarget(first.id, ref);
+  const original = await target();
+  assert.ok(original);
+  const moved = { ...docs, path: join(fixture.dir, "other/docs"), binding: 2 };
+  fixture.config.update((config) => ({ ...config, workspaces: [moved, main] }));
+  await fixture.restart();
+  assert.deepEqual(await target(), original);
+  fixture.config.update((config) => ({ ...config, workspaces: [main] }));
+  fixture.config.update((config) => ({
+    ...config,
+    workspaces: [main, { ...moved, key: "ws-new", binding: 1 }],
+  }));
+  await fixture.restart();
+  assert.equal(await target(), undefined);
+});
+
 test("a partial restored after shutdown keeps the generating request's workspace", async (t) => {
   const fixture = await openTestProject({
     faux: fauxProvider({ models: [{ id: "faux-1" }], tokensPerSecond: 400 }),
-    config: (dir) => ({ workspaces: [join(dir, "app"), join(dir, "docs")] }),
+    config: (dir) => ({ workspaces: roots(join(dir, "app"), join(dir, "docs")) }),
     async setup(dir) {
       for (const root of ["app", "docs"]) {
         await mkdir(join(dir, root));
@@ -63,16 +108,19 @@ test("a partial restored after shutdown keeps the generating request's workspace
       }
     },
     project: { settings: { retry: { enabled: false } } },
-    responses: [
-      fauxAssistantMessage(
-        `![img](eevee:file/pic.png) ![named](eevee:file/docs/pic.png) ready ${"stream ".repeat(4000)}`,
-      ),
-    ],
   });
   t.after(() => fixture.close());
   const { project, config } = fixture;
   const [app, docs] = config.current().workspaces;
   assert.ok(docs);
+  const hint = publicWorkspaceHint(docs.path);
+  assert.ok(hint);
+  const hinted = { path: "pic.png", workspace: hint };
+  fixture.faux.setResponses([
+    fauxAssistantMessage(
+      `![img](eevee:file/pic.png) ![named](eevee:file/docs/pic.png) ![absolute](eevee:file/pic.png?workspace=${encodeURIComponent(docs.path)}) ready ${"stream ".repeat(4000)}`,
+    ),
+  ]);
   await project.router.send("Show it");
   await waitFor(async () => {
     const live = await project.harness.snapshot(LiveDoc, project.root.id, BACKGROUND_CONTEXT);
@@ -82,11 +130,21 @@ test("a partial restored after shutdown keeps the generating request's workspace
   assert.ok(live?.run && live.generation);
   const generation = `${live.run.taskId}.${live.generation.attempt}`;
   const named = { path: "docs/pic.png" };
-  const picture = { workspace: docs, path: "pic.png" };
+  const picture = { workspace: docs.key, path: "pic.png" };
   assert.deepEqual(await project.router.fileTarget(generation, named), picture);
-  await mkdir(join(app, "docs"));
-  await writeFile(join(app, named.path), "shadow");
-  config.update((current) => ({ ...current, workspaces: [docs, app] }));
+  await mkdir(join(app.path, "docs"));
+  await writeFile(join(app.path, named.path), "shadow");
+  const moved = { ...docs, path: join(fixture.dir, "moved"), binding: 2 };
+  await rename(docs.path, moved.path);
+  config.update((current) => ({ ...current, workspaces: [moved, app] }));
+  assert.deepEqual(await project.router.fileTarget(generation, named), picture);
+  const newHint = publicWorkspaceHint(moved.path);
+  assert.ok(newHint);
+  assert.equal(
+    await project.router.fileTarget(generation, { ...hinted, workspace: newHint }),
+    undefined,
+  );
+  assert.deepEqual(await project.router.fileTarget(generation, hinted), picture);
   const resumed = await fixture.restart();
   await resumed.root.waitForIdle(BACKGROUND_CONTEXT);
   const partial = (await conversationEntries(resumed.root)).find((entry) =>
@@ -94,8 +152,39 @@ test("a partial restored after shutdown keeps the generating request's workspace
   );
   assert.ok(partial);
   const ref = { path: "pic.png" };
-  assert.deepEqual(await resumed.router.fileTarget(partial.id, ref), { workspace: app, ...ref });
+  assert.equal(await resumed.router.fileTarget(partial.id, ref), undefined);
   assert.deepEqual(await resumed.router.fileTarget(partial.id, named), picture);
+  assert.deepEqual(await resumed.router.fileTarget(partial.id, hinted), picture);
+  assert.deepEqual(await resumed.router.fileTarget(generation, hinted), picture);
+});
+
+test("a move during generation resolves prompt names against the snapshot and reads the new directory", async (t) => {
+  const fixture = await setup();
+  t.after(() => fixture.close());
+  const { project, config, faux } = fixture;
+  const [main, docs] = config.current().workspaces;
+  assert.ok(docs);
+  faux.setResponses([
+    async () => {
+      const moved = { ...docs, path: join(fixture.dir, "renamed"), binding: 2 };
+      await rename(docs.path, moved.path);
+      config.update((current) => ({ ...current, workspaces: [moved, main] }));
+      return fauxAssistantMessage(
+        "[named](eevee:file/fig.png?workspace=docs) [labelled](eevee:file/docs/fig.png)",
+      );
+    },
+  ]);
+  await project.router.send("Show it");
+  await project.root.waitForIdle(BACKGROUND_CONTEXT);
+  const reply = (await conversationEntries(project.root)).find((entry) => AssistantEntry.is(entry));
+  assert.ok(reply);
+  const resumed = await fixture.restart();
+  for (const ref of [{ path: "fig.png", workspace: "docs" }, { path: "docs/fig.png" }]) {
+    assert.deepEqual(await resumed.router.fileTarget(reply.id, ref), {
+      workspace: docs.key,
+      path: "fig.png",
+    });
+  }
 });
 
 test("each Router request binds links to the list in its own prompt, including tool rounds", async (t) => {
@@ -125,11 +214,15 @@ test("each Router request binds links to the list in its own prompt, including t
   assert.equal(replies.length, 2);
   await fixture.restart();
   for (const [index, reply] of replies.entries()) {
-    for (const ref of [{ path: "paper.md" }, { path: "paper.md", workspace: "0" }])
-      assert.deepEqual(await fixture.project.router.fileTarget(reply.id, ref), {
+    const ref = { path: "paper.md" };
+    assert.equal(await fixture.project.router.fileTarget(reply.id, ref), undefined);
+    assert.deepEqual(
+      await fixture.project.router.fileTarget(reply.id, { ...ref, workspace: "0" }),
+      {
         path: "paper.md",
-        workspace: index === 0 ? main : docs,
-      });
+        workspace: index === 0 ? main.key : docs.key,
+      },
+    );
   }
 });
 
@@ -162,7 +255,7 @@ test("a link copied while streaming follows the published reply across retries a
   const resumed = await fixture.restart();
   const ref = { path: "paper.md", workspace: "0" };
   assert.deepEqual(await resumed.router.fileTarget(generation, ref), {
-    workspace: docs,
+    workspace: docs.key,
     path: "paper.md",
   });
   assert.equal(await resumed.router.fileTarget(generation, { path: "paper.md" }), undefined);
@@ -178,23 +271,23 @@ test("Router links bind at publication, before the first read in a later project
   fixture.config.update((config) => ({ ...config, workspaces: [docs, main] }));
   await fixture.restart();
   const paper = { path: "paper.md" };
-  const pinned = { workspace: main, ...paper };
-  assert.deepEqual(await fixture.project.router.fileTarget(last.id, paper), pinned);
+  const pinned = { workspace: main.key, ...paper };
+  assert.equal(await fixture.project.router.fileTarget(last.id, paper), undefined);
   assert.deepEqual(
     await fixture.project.router.fileTarget(last.id, { ...paper, workspace: "0" }),
     pinned,
   );
   assert.deepEqual(await fixture.project.router.fileTarget(last.id, { ...paper, workspace: "1" }), {
-    workspace: docs,
+    workspace: docs.key,
     ...paper,
   });
   assert.deepEqual(await fixture.project.router.fileTarget(last.id, { path: "docs/fig.png" }), {
-    workspace: docs,
+    workspace: docs.key,
     path: "fig.png",
   });
   assert.deepEqual(
     await fixture.project.router.fileTarget(last.id, { path: "fig.png", workspace: "1" }),
-    { workspace: docs, path: "fig.png" },
+    { workspace: docs.key, path: "fig.png" },
   );
   assert.equal(await fixture.project.router.fileTarget(first.id, paper), undefined);
   assert.equal(
@@ -208,13 +301,14 @@ test("Router links bind at publication, before the first read in a later project
     entries.map((entry) => entry.model),
     [first.model, last.model],
   );
+  await rm(join(main.path, "paper.md"));
   const next = await publish(fixture);
   await fixture.restart();
   assert.deepEqual(await fixture.project.router.fileTarget(next.last.id, paper), {
-    workspace: docs,
+    workspace: docs.key,
     ...paper,
   });
-  assert.deepEqual(await fixture.project.router.fileTarget(last.id, paper), pinned);
+  assert.equal(await fixture.project.router.fileTarget(last.id, paper), undefined);
 });
 
 test("Router tool text keeps the named fallback, never a shadow, deleted source or replacement root", async (t) => {
@@ -225,20 +319,23 @@ test("Router tool text keeps the named fallback, never a shadow, deleted source 
   const { first, last } = await publish(fixture);
   const image = { path: "docs/fig.png" };
   const named = { path: "fig.png", workspace: "DOCS" };
-  const pinned = { workspace: docs, path: "fig.png" };
+  const pinned = { workspace: docs.key, path: "fig.png" };
   assert.deepEqual(await fixture.project.router.fileTarget(first.id, named), pinned);
   await fixture.project.settled();
-  await mkdir(join(main, "docs"));
-  await writeFile(join(main, image.path), "shadow");
-  await writeFile(join(main, "missing.md"), "too late");
+  await mkdir(join(main.path, "docs"));
+  await writeFile(join(main.path, image.path), "shadow");
+  await writeFile(join(main.path, "missing.md"), "too late");
   await fixture.restart();
   assert.deepEqual(await fixture.project.router.fileTarget(first.id, image), pinned);
   assert.equal(await fixture.project.router.fileTarget(last.id, { path: "missing.md" }), undefined);
-  await rm(join(docs, "fig.png"));
+  await rm(join(docs.path, "fig.png"));
   assert.equal(await fixture.project.router.fileTarget(first.id, image), undefined);
-  await writeFile(join(docs, "fig.png"), "updated");
+  await writeFile(join(docs.path, "fig.png"), "updated");
   assert.deepEqual(await fixture.project.router.fileTarget(first.id, image), pinned);
-  for (const workspaces of [[main], [main, join(fixture.dir, "other/docs")]] as const) {
+  for (const workspaces of [
+    [main],
+    [main, { key: "ws-new", path: join(fixture.dir, "other/docs"), binding: 1 }],
+  ] as const) {
     fixture.config.update((config) => ({ ...config, workspaces: [...workspaces] }));
     await fixture.restart();
     assert.equal(await fixture.project.router.fileTarget(first.id, image), undefined);
@@ -252,7 +349,11 @@ test("Unbound entries never re-resolve printed links against the current workspa
   const [main, docs] = fixture.config.current().workspaces;
   assert.ok(docs);
   const outside = join(fixture.dir, "other/docs");
-  await symlink(outside, join(main, "outside"), process.platform === "win32" ? "junction" : "dir");
+  await symlink(
+    outside,
+    join(main.path, "outside"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
   let id = 0;
   await fixture.restart(async (storage, models) => {
     const harness = await Harness.open(
@@ -309,7 +410,7 @@ test("Images in a stopped reply stay bound to the files they showed", async (t) 
   const broken = await stop("error");
   const finished = await stop("stop");
   const image = { path: "fig.png", workspace: "1" };
-  const pinned = { workspace: docs, path: "fig.png" };
+  const pinned = { workspace: docs.key, path: "fig.png" };
   const target = (id: number, ref: { path: string; workspace?: string }) =>
     fixture.project.router.fileTarget(id, ref);
   assert.deepEqual(await target(stopped.id, image), pinned);
@@ -319,15 +420,15 @@ test("Images in a stopped reply stay bound to the files they showed", async (t) 
     assert.equal(await target(stopped.id, ref), undefined);
   assert.equal(await target(broken.id, image), undefined);
 
-  await writeFile(join(main, "gone.png"), "too late");
-  await writeFile(join(main, "fig.png"), "same name");
+  await writeFile(join(main.path, "gone.png"), "too late");
+  await writeFile(join(main.path, "fig.png"), "same name");
   fixture.config.update((config) => ({ ...config, workspaces: [docs, main] }));
   await fixture.restart();
   assert.deepEqual(await target(stopped.id, image), pinned);
   assert.equal(await target(stopped.id, { path: "gone.png" }), undefined);
-  await rm(join(docs, "fig.png"));
+  await rm(join(docs.path, "fig.png"));
   assert.equal(await target(stopped.id, image), undefined);
-  await writeFile(join(docs, "fig.png"), "back");
+  await writeFile(join(docs.path, "fig.png"), "back");
   fixture.config.update((config) => ({ ...config, workspaces: [main] }));
   await fixture.restart();
   assert.equal(await target(stopped.id, image), undefined);

@@ -160,7 +160,15 @@ test("project cleanup discards Router attachments from storage and open drafts w
   const sibling = routerDraftKey(projectB);
   const saved = JSON.stringify({
     text: "unsent",
-    attachments: [{ kind: "inline", mimeType: "image/png", data: "AQID" }],
+    attachments: [
+      {
+        kind: "asset",
+        name: "draft.png",
+        mimeType: "image/png",
+        size: 3,
+        assetId: crypto.randomUUID(),
+      },
+    ],
   });
   const entries = new Map([
     [key, saved],

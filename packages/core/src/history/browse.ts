@@ -1,6 +1,6 @@
 import type { HistoryCalendar, HistoryToolDetails } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
-import { centeredExcerpt, historyResultRow, searchPreview, userTextForPreview } from "./excerpt.ts";
+import { centeredExcerpt, historyResultRow, searchPreview } from "./excerpt.ts";
 import {
   eventDay,
   type RouterHistoryFilter,
@@ -88,7 +88,7 @@ export function browseHistory(
     periods: periods.slice(0, 100).map(({ date, total, firstUser }) => ({
       date,
       total,
-      preview: firstUser ? centeredExcerpt(userTextForPreview(firstUser).body, undefined, 120) : "",
+      preview: firstUser ? centeredExcerpt(firstUser, undefined, 120) : "",
     })),
     ...(periods.length > 100 && { truncated: true }),
   };

@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -8,6 +7,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import {
   type AssertReadyFn,
   deriveProjectActivitySummary,
+  inspectProjectSession,
   openProject as openCoreProject,
   type ProjectHandle,
   storageHasUnfinishedWork,
@@ -20,7 +20,13 @@ import type {
   ProjectSummary,
 } from "@eevee/protocol";
 import { notify, type ProjectActivityEvent } from "./activity-events.ts";
-import { type DataDirLayout, prepareProjectDirectory, projectPaths } from "./data-dir.ts";
+import { createAssetReader } from "./asset-reader.ts";
+import {
+  checkSession,
+  createSession,
+  type DataDirLayout,
+  prepareProjectDirectory,
+} from "./data-dir.ts";
 import type { EngineKnobs } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
 import type { EngineMcpRuntime, ProjectMcpBinding } from "./mcp-runtime.ts";
@@ -68,9 +74,11 @@ type OpenProject = {
   readonly handle: ProjectHandle;
   readonly config: EngineProjectConfigSource;
   readonly mcp: ProjectMcpBinding;
+  readonly assets: ReturnType<typeof createAssetReader>;
   leases: number;
   usedAt: number;
   stopState?: () => void;
+  onReleased?: () => void;
 };
 
 function lease(open: OpenProject): ProjectLease {
@@ -81,6 +89,7 @@ function lease(open: OpenProject): ProjectLease {
     released = true;
     open.leases -= 1;
     open.usedAt = Date.now();
+    if (open.leases === 0) open.onReleased?.();
   };
   return { handle: open.handle, release, [Symbol.dispose]: release };
 }
@@ -167,17 +176,26 @@ export class ProjectPool {
     return await run(project.handle);
   }
 
-  async deleteProject<T>(
+  async deleteProject(
     projectId: ProjectId,
-    remove: (deletion: ProjectDeletion) => Promise<T>,
-  ): Promise<T> {
+    remove: (deletion: ProjectDeletion) => Promise<void>,
+  ): Promise<void> {
+    this.#deps.requireProject(projectId);
+    const paths = prepareProjectDirectory(this.#deps.layout, projectId);
+    checkSession(paths.dir, projectId, this.#deps.store.sessionInitialized(projectId));
     const deletion = this.#deps.store.markProjectDeleting(projectId);
     if (!deletion) throw new EngineError("project_not_found", `Unknown project ${projectId}`);
     const open = this.#retire(projectId);
     notify(this.#activityListeners, { type: "removed", projectId });
     return this.#lifecycle.enqueue(projectId, async () => {
       if (open) await this.#dispose(open);
-      return remove(deletion);
+      if (!open || open.leases === 0) return remove(deletion);
+      open.onReleased = () => {
+        if (this.#closed) return;
+        void this.#lifecycle
+          .enqueue(projectId, () => remove(deletion))
+          .catch((error) => this.#report(projectId, error));
+      };
     });
   }
 
@@ -217,10 +235,15 @@ export class ProjectPool {
 
   async #hasUnfinishedWork(project: ProjectSummary): Promise<boolean> {
     if (!this.#recoverable(project.id)) return false;
-    const { sessionDb } = projectPaths(this.#deps.layout, project.id);
-    if (!existsSync(sessionDb)) return false;
+    const { sessionDb, dir } = prepareProjectDirectory(this.#deps.layout, project.id);
+    const initialized = this.#deps.store.sessionInitialized(project.id);
+    if (!checkSession(dir, project.id, false)) {
+      if (initialized) console.warn(`Missing project session: ${sessionDb}`);
+      return false;
+    }
     const storage = await this.#storageFactory()(sessionDb, project);
     try {
+      await inspectProjectSession(storage, project.id, !initialized);
       return await storageHasUnfinishedWork(storage, BACKGROUND_CONTEXT);
     } finally {
       await storage.close(BACKGROUND_CONTEXT).catch(() => undefined);
@@ -357,7 +380,7 @@ export class ProjectPool {
     try {
       await open.handle.close();
     } finally {
-      await open.mcp.close();
+      await Promise.all([open.mcp.close(), open.assets.close()]);
     }
   }
 
@@ -370,19 +393,18 @@ export class ProjectPool {
   async #openNow(project: ProjectSummary): Promise<void> {
     const { layout, store, mcp, knobs } = this.#deps;
     const paths = prepareProjectDirectory(layout, project.id);
-    await mkdir(paths.logsDir, { recursive: true });
-
+    const initialized = store.sessionInitialized(project.id);
+    const hasSession = checkSession(paths.dir, project.id, initialized);
+    const assets = createAssetReader(paths.dir);
     const config = createProjectConfigSource(store, knobs, project.id, this.#deps.subscribeModels);
     let storage: Storage | undefined;
     let mcpBinding: ProjectMcpBinding | undefined;
     let handle: ProjectHandle | undefined;
     try {
       config.current();
-      const initialized = store.sessionInitialized(project.id);
-      if (initialized && !existsSync(paths.sessionDb)) {
-        throw new Error(`Missing project session: ${paths.sessionDb}`);
-      }
+      if (!hasSession) createSession(paths.sessionDb, project.id);
       storage = await this.#storageFactory()(paths.sessionDb, project);
+      await mkdir(paths.logsDir, { recursive: true });
       this.#deps.requireProject(project.id);
       mcpBinding = mcp.bindProject(project.id, config);
       handle = await openCoreProject(storage, {
@@ -392,6 +414,7 @@ export class ProjectPool {
         models: this.#deps.models,
         isDeletedWorkspaceFile,
         openRouterIndex: () => openRouterIndex(paths.routerIndex),
+        openAsset: assets.open,
         assertReady: this.#assertReady,
         mcp: mcpBinding.view,
         contextDirs: {
@@ -413,6 +436,7 @@ export class ProjectPool {
         handle,
         config,
         mcp: mcpBinding,
+        assets,
         leases: 0,
         usedAt: Date.now(),
       });
@@ -420,7 +444,7 @@ export class ProjectPool {
       config.close();
       if (handle) await handle.close().catch(() => undefined);
       else await storage?.close(BACKGROUND_CONTEXT).catch(() => undefined);
-      await mcpBinding?.close();
+      await Promise.all([mcpBinding?.close(), assets.close()]);
       throw error;
     }
   }

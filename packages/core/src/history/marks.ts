@@ -26,6 +26,7 @@ import type {
   TreeSlice,
 } from "./records.ts";
 import { searchTerms } from "./text.ts";
+import { latestReset } from "./visibility.ts";
 
 export type StoredMark = {
   text: string;
@@ -34,14 +35,13 @@ export type StoredMark = {
 
 export type MarksState = {
   byEntry: Record<string, Record<string, StoredMark>>;
-  resetFrom: number;
 };
 
 export const MarksDoc = defineDoc<MarksState>({
   kind: "eevee.marks",
   version: 1,
   scope: "session",
-  initial: () => ({ byEntry: {}, resetFrom: 0 }),
+  initial: () => ({ byEntry: {} }),
   checkpointWhen: () => true,
 });
 
@@ -74,14 +74,14 @@ export function marksForEntry(state: MarksState, entryId: number): HistoryMark[]
 
 async function requireVisibleMessage(
   tx: Pick<Tx, "entry">,
-  state: MarksState,
+  resetFrom: number,
   id: number,
 ): Promise<void> {
   const entry = await tx.entry(id as EntryId);
   if (
     !entry ||
     entry.conversationId !== ROOT_CONVERSATION_ID ||
-    entry.id <= state.resetFrom ||
+    entry.id <= resetFrom ||
     !projectExchanges(entry).some(isHistoryMessage)
   ) {
     throw new ProjectError("invalid_request", `No such Router message: eevee:m-${id}.`);
@@ -105,9 +105,10 @@ export async function setMark(
   const value = { text: text?.trim() ?? "", references: related };
 
   await host.commit(async (tx) => {
+    const resetFrom = await latestReset(tx, Math.min(entryId, ...related));
+    await requireVisibleMessage(tx, resetFrom, entryId);
+    for (const id of related) await requireVisibleMessage(tx, resetFrom, id);
     const doc = await tx.doc(MarksDoc);
-    await requireVisibleMessage(tx, doc, entryId);
-    for (const id of related) await requireVisibleMessage(tx, doc, id);
     const key = String(entryId);
     if (remove) {
       const byAuthor = doc.byEntry[key];
@@ -119,12 +120,6 @@ export async function setMark(
       doc.byEntry[key] = { ...(doc.byEntry[key] ?? {}), [author]: value };
     }
   }, context);
-}
-
-export async function cleanMarksForHistory(tx: Pick<Tx, "doc">, resetFrom: number): Promise<void> {
-  const doc = await tx.doc(MarksDoc);
-  doc.byEntry = {};
-  doc.resetFrom = resetFrom;
 }
 
 function attachMarks<T extends TreeEntry>(row: T, state: MarksState): T {

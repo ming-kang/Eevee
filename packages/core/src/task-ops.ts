@@ -16,6 +16,7 @@ import {
   observeConversationTask,
   openTaskStream,
   readTaskOutput as readTaskLog,
+  type TaskLogPath,
   TaskLogUnavailableError,
   type TaskStream,
 } from "@eevee/agent";
@@ -68,9 +69,10 @@ async function resolveTask(
   owner: AgentRef,
   taskId: BackgroundTaskId,
   context: Context,
+  resolveLog?: TaskLogPath,
 ): Promise<ResolvedTask> {
   const { label, conversationId } = await resolveOwner(reader, owner, context);
-  const record = await getConversationTask(reader, conversationId, taskId, context);
+  const record = await getConversationTask(reader, conversationId, taskId, context, resolveLog);
   if (!record) {
     throw new ProjectError("task_not_found", `Unknown task ${taskId} on ${label}`);
   }
@@ -82,6 +84,7 @@ export async function listTasks(
   owner: AgentRef,
   options: ListTasksQuery | undefined,
   context: Context,
+  resolveLog?: TaskLogPath,
 ): Promise<readonly BackgroundTaskRecord[]> {
   const conversationId = await resolveAgentId(reader, owner, context);
   const tasks = await listConversationTasks(
@@ -89,6 +92,7 @@ export async function listTasks(
     conversationId,
     context,
     options?.status === "active",
+    resolveLog,
   );
   return filterAndLimitTasks(tasks, options);
 }
@@ -99,8 +103,9 @@ export async function readTaskOutput(
   taskId: BackgroundTaskId,
   options: OutputReadOptions | undefined,
   context: Context,
+  resolveLog?: TaskLogPath,
 ): Promise<{ readonly task: BackgroundTaskRecord; readonly output: OutputSlice }> {
-  const { record } = await resolveTask(reader, owner, taskId, context);
+  const { record } = await resolveTask(reader, owner, taskId, context, resolveLog);
   try {
     const output = await readTaskLog(record, options);
     return { task: record, output };
@@ -118,16 +123,17 @@ export async function subscribeTaskStream(
   taskId: BackgroundTaskId,
   options: OutputReadOptions | undefined,
   context: Context,
+  resolveLog?: TaskLogPath,
 ): Promise<TaskStream> {
-  const { conversationId, record } = await resolveTask(source, owner, taskId, context);
+  const { conversationId, record } = await resolveTask(source, owner, taskId, context, resolveLog);
   try {
     return await openTaskStream({
       conversationId,
       record,
       ...(options === undefined ? {} : { options }),
-      readTask: () => getConversationTask(source, conversationId, record.id, context),
+      readTask: () => getConversationTask(source, conversationId, record.id, context, resolveLog),
       observeTask: (listener) =>
-        observeConversationTask(source, conversationId, record.id, listener),
+        observeConversationTask(source, conversationId, record.id, listener, resolveLog),
     });
   } catch (error) {
     if (error instanceof TaskLogUnavailableError) {
@@ -142,8 +148,15 @@ export async function killTask(
   owner: AgentRef,
   taskId: BackgroundTaskId,
   context: Context,
+  resolveLog?: TaskLogPath,
 ): Promise<BackgroundTaskRecord> {
-  const { label, conversationId, record } = await resolveTask(harness, owner, taskId, context);
+  const { label, conversationId, record } = await resolveTask(
+    harness,
+    owner,
+    taskId,
+    context,
+    resolveLog,
+  );
   if (!isTaskActiveStatus(record.status)) {
     throw new ProjectError(
       "task_not_running",
@@ -156,6 +169,7 @@ export async function killTask(
     record.id,
     "user",
     context,
+    resolveLog,
   );
   if (updated === undefined) {
     throw new Error(`Task ${record.id} on ${label} disappeared after kill`);
@@ -168,9 +182,16 @@ export async function handoffTask(
   owner: AgentRef,
   taskId: BackgroundTaskId,
   context: Context,
+  resolveLog?: TaskLogPath,
 ): Promise<BackgroundTaskRecord> {
   const { label, conversationId } = await resolveOwner(harness, owner, context);
-  const record = await handoffConversationTask(harness, conversationId, taskId, context);
+  const record = await handoffConversationTask(
+    harness,
+    conversationId,
+    taskId,
+    context,
+    resolveLog,
+  );
   if (record) return record;
 
   const durableId = durableTaskIdOf(taskId);

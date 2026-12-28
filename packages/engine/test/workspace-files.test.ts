@@ -29,21 +29,36 @@ import { fitImages } from "@earendil-works/pi-durable/images/fit";
 import { type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/tools";
 import {
   API_PREFIX,
-  MAX_ATTACHMENT_BYTES,
-  parseFilePart,
+  type ProjectDetail,
   type ResolveProjectFileResponse,
+  type Workspace,
   type WorkspaceFile,
   type WorkspaceTreeSnapshot,
-  workspaceKey,
 } from "@eevee/protocol";
 import { createEeveeClient, EeveeApiError } from "@eevee/protocol/client";
 import { Engine } from "../src/engine.ts";
 import { EngineError } from "../src/engine-error.ts";
 import { startEngineHttpServer } from "../src/http.ts";
 import { buildUserMessageContent } from "../src/workspace-attachments.ts";
-import { resolveInsideWorkspace, WorkspaceFileIndex } from "../src/workspace-files.ts";
+import {
+  resolveInsideWorkspace,
+  resolveWorkspaceRef,
+  WorkspaceFileIndex,
+} from "../src/workspace-files.ts";
 import { writeWorkspaceFile } from "../src/workspace-preview.ts";
-import { waitFor, withTempDir, withTestEngine } from "./helpers.ts";
+import { roots as fixtureRoots, waitFor, withTempDir, withTestEngine } from "./helpers.ts";
+
+function workspaceUpdate(
+  project: ProjectDetail,
+  roots: { key?: Workspace["key"]; path: string }[],
+) {
+  return {
+    workspaces: {
+      revision: project.workspaceRevision,
+      roots: roots.map(({ key, path }) => (key ? { key, path } : { path })),
+    },
+  };
+}
 
 test("an older scan cannot replace a forced refresh and concurrent refreshes share a scan", async () => {
   await withTempDir(async (workspace) => {
@@ -78,18 +93,21 @@ test("an older scan cannot replace a forced refresh and concurrent refreshes sha
     });
     syncBuiltinESMExports();
     try {
-      const initial = index.listTree([workspace]);
+      const initial = index.listTree(fixtureRoots(workspace));
       await listingCaptured.promise;
       await writeFile(join(nested, "new.txt"), "");
-      const first = index.listTree([workspace], { refresh: true });
+      const first = index.listTree(fixtureRoots(workspace), { refresh: true });
       firstRefresh = first;
-      const refreshes = await Promise.all([first, index.listTree([workspace], { refresh: true })]);
+      const refreshes = await Promise.all([
+        first,
+        index.listTree(fixtureRoots(workspace), { refresh: true }),
+      ]);
       firstRefresh = undefined;
       assert.deepEqual(refreshes[0], refreshes[1]);
       assert.deepEqual(refreshes[0].workspaces[0]?.paths, ["nested/new.txt", "nested/old.txt"]);
       release.resolve();
       assert.deepEqual((await initial).workspaces[0]?.paths, ["nested/old.txt"]);
-      assert.deepEqual((await index.listTree([workspace])).workspaces[0]?.paths, [
+      assert.deepEqual((await index.listTree(fixtureRoots(workspace))).workspaces[0]?.paths, [
         "nested/new.txt",
         "nested/old.txt",
       ]);
@@ -113,7 +131,7 @@ test("a wide scan retains no more than the entry budget, including across worker
       );
     }
     const index = new WorkspaceFileIndex({ maxScan: 100, maxTreePaths: 40 });
-    const tree = (await index.listTree([workspace])).workspaces[0];
+    const tree = (await index.listTree(fixtureRoots(workspace))).workspaces[0];
     assert.ok((tree?.total ?? 0) > 40);
     assert.ok((tree?.total ?? 0) <= 100);
     assert.equal(tree?.paths.length, 40);
@@ -126,7 +144,7 @@ test("tree snapshots mark paths omitted by the depth limit", async () => {
     const deep = join(workspace, ...Array.from({ length: 13 }, () => "dir"));
     await mkdir(deep, { recursive: true });
     await writeFile(join(deep, "hidden.txt"), "");
-    const { workspaces } = await new WorkspaceFileIndex().listTree([workspace]);
+    const { workspaces } = await new WorkspaceFileIndex().listTree(fixtureRoots(workspace));
     assert.equal(workspaces[0]?.truncated, true);
     assert.deepEqual(workspaces[0]?.paths, []);
   });
@@ -145,11 +163,11 @@ test("the workspace index builds absolute file paths only for selected search hi
     });
     syncBuiltinESMExports();
     try {
-      await index.listTree([workspace]);
+      await index.listTree(fixtureRoots(workspace));
       assert.deepEqual(joined, []);
-      const [hit] = await index.search([workspace], "two", 1);
+      const [hit] = await index.search(fixtureRoots(workspace), "two", 1);
       assert.equal(hit?.size, 3);
-      await index.search([workspace], "two", 1);
+      await index.search(fixtureRoots(workspace), "two", 1);
       assert.deepEqual(joined, ["two.txt"]);
     } finally {
       patch.mock.restore();
@@ -178,10 +196,10 @@ test("indexed symlinks keep their resolved targets and displayed file types", as
     }
     await symlink(source, folder, process.platform === "win32" ? "junction" : "dir");
     const index = new WorkspaceFileIndex();
-    await index.listTree([workspace]);
+    await index.listTree(fixtureRoots(workspace));
     await unlink(alias);
     await unlink(folder);
-    const hits = await index.search([workspace], "links/");
+    const hits = await index.search(fixtureRoots(workspace), "links/");
     assert.deepEqual(
       hits.map(({ path, size, mimeType }) => [path, size, mimeType]),
       [
@@ -221,13 +239,71 @@ test("symlink resolution is bounded across directory workers", {
     });
     syncBuiltinESMExports();
     try {
-      const { workspaces } = await new WorkspaceFileIndex().listTree([workspace]);
+      const { workspaces } = await new WorkspaceFileIndex().listTree(fixtureRoots(workspace));
       assert.equal(workspaces[0]?.total, 41);
       assert.ok(peak <= 2, `resolved ${peak} links at once with two directory workers`);
     } finally {
       patch.mock.restore();
       syncBuiltinESMExports();
     }
+  });
+});
+
+test("an index never serves another project's cached tree at the same path", async () => {
+  await withTempDir(async (path) => {
+    const index = new WorkspaceFileIndex();
+    const first = fixtureRoots(path);
+    const second = fixtureRoots(path, path).slice(1);
+    const nested = join(path, "nested");
+    await mkdir(nested);
+    await writeFile(join(nested, "old.txt"), "");
+    await index.listTree(first);
+    await unlink(join(nested, "old.txt"));
+    await writeFile(join(nested, "new.txt"), "");
+    const [tree] = (await index.listTree(second)).workspaces;
+    assert.equal(tree?.workspace, "ws-2");
+    assert.deepEqual(tree?.paths, ["nested/new.txt"]);
+    assert.deepEqual(
+      (await index.search(second)).map((file) => [file.workspace, file.path]),
+      [["ws-2", "nested/new.txt"]],
+    );
+  });
+});
+
+test("an unbound key never resolves to a directory with that name", async () => {
+  await withTempDir(async (dir) => {
+    const path = join(dir, "ws-missing");
+    await mkdir(path);
+    await writeFile(join(path, "note.md"), "other");
+    await assert.rejects(
+      resolveWorkspaceRef(fixtureRoots(path), { workspace: "ws-missing", path: "note.md" }),
+      { code: "file_not_found" },
+    );
+  });
+});
+
+test("a forced save cannot overwrite a relocated workspace", async () => {
+  await withTempDir(async (workspace) => {
+    const path = join(workspace, "note.md");
+    await writeFile(path, "before");
+    const query = new URLSearchParams({ workspace: "ws-1", relPath: "note.md", binding: "1" });
+    const changed = fixtureRoots(workspace).map((root) => ({ ...root, binding: 2 }));
+    for (const expected of [undefined, (await stat(path)).mtimeMs]) {
+      if (expected !== undefined) query.set("expectedMtime", String(expected));
+      await assert.rejects(
+        writeWorkspaceFile(() => changed, query, Buffer.from("after")),
+        { code: "revision_conflict" },
+      );
+    }
+    for (const values of [[], ["2", "1"], ["0"], ["1.5"], ["2e0"]]) {
+      query.delete("binding");
+      for (const value of values) query.append("binding", value);
+      await assert.rejects(
+        writeWorkspaceFile(() => changed, query, Buffer.from("after")),
+        { code: "invalid_request" },
+      );
+    }
+    assert.equal(await readFile(path, "utf8"), "before");
   });
 });
 
@@ -239,13 +315,16 @@ test("writeWorkspaceFile replaces the file atomically and only one matching writ
     if (process.platform !== "win32") await chmod(path, 0o640);
     const before = await stat(path);
     const query = new URLSearchParams({
-      workspace: workspaceKey(workspace),
+      workspace: "ws-1",
+      binding: "1",
       relPath: "draft.txt",
       expectedMtime: String(before.mtimeMs),
     });
     const candidates = ["left", "right"];
     const results = await Promise.allSettled(
-      candidates.map((text) => writeWorkspaceFile(() => [workspace], query, Buffer.from(text))),
+      candidates.map((text) =>
+        writeWorkspaceFile(() => fixtureRoots(workspace), query, Buffer.from(text)),
+      ),
     );
     const [saved] = results.filter((result) => result.status === "fulfilled");
     const [conflict] = results.filter((result) => result.status === "rejected");
@@ -280,26 +359,26 @@ test("WorkspaceFileIndex.search respects ignore rules, skips vendor dirs, and ra
     await writeFile(join(ws2, "src", "utils.ts"), "export const u = 3;\n", "utf8");
 
     const index = new WorkspaceFileIndex();
-    const single = await index.search([ws1], "router", 10);
+    const single = await index.search(fixtureRoots(ws1), "router", 10);
     assert.deepEqual(
       single.map((f) => f.path),
       ["src/router.ts", "src/my-router-helper.ts"],
     );
     assert.equal(single[0]?.label, "src/router.ts");
 
-    const multi = await index.search([ws1, ws2], "", 10);
+    const multi = await index.search(fixtureRoots(ws1, ws2), "", 10);
     const labels = multi.map((f) => f.label);
     assert.ok(labels.includes("app/src/router.ts"));
     assert.ok(labels.includes("lib/src/utils.ts"));
     assert.ok(!labels.some((label) => label.includes("secret") || label.includes("ignored-dir")));
 
-    const fuzzy = await index.search([ws1], "mrh", 10);
+    const fuzzy = await index.search(fixtureRoots(ws1), "mrh", 10);
     assert.equal(fuzzy[0]?.path, "src/my-router-helper.ts");
 
-    const top = await index.search([ws1], "router", 1);
+    const top = await index.search(fixtureRoots(ws1), "router", 1);
     assert.deepEqual(top, single.slice(0, 1));
 
-    const multiToken = await index.search([ws1, ws2], "lib ut", 10);
+    const multiToken = await index.search(fixtureRoots(ws1, ws2), "lib ut", 10);
     assert.equal(multiToken[0]?.label, "lib/src/utils.ts");
   });
 });
@@ -338,9 +417,8 @@ test("resolveInsideWorkspace rejects traversal and escaping symlinks", async () 
 });
 
 async function mentionedPaths(ws: string, text: string) {
-  const parts = await buildUserMessageContent({ text, workspaces: [ws] });
-  assert.ok(Array.isArray(parts));
-  return parts.slice(0, -1).map((part) => part.type === "text" && parseFilePart(part.text)?.path);
+  const { files } = await buildUserMessageContent({ text, workspaces: fixtureRoots(ws) });
+  return files.map((file) => file.kind === "workspace" && file.path);
 }
 
 test("file mentions preserve leading dots and never turn outside paths into workspace files", async () => {
@@ -360,13 +438,19 @@ test("Ticket and Worker references never attach same-named files implicitly", as
   });
 });
 
-test("file mentions parse paths, quote spaces, ignore emails and stop after four unique files", async () => {
+test("file mentions parse paths, quote spaces, ignore emails and include every unique file", async () => {
   await withTempDir(async (ws) => {
     await mkdir(join(ws, "src"));
     for (const name of ["src/index.ts", "src/my doc.md", "example.com", "a", "b", "c"])
       await writeFile(join(ws, name), name);
     const text = 'Check @src/index.ts, @"src/my doc.md" or mail dev@example.com, @a @a @b @c';
-    assert.deepEqual(await mentionedPaths(ws, text), ["src/index.ts", "src/my doc.md", "a", "b"]);
+    assert.deepEqual(await mentionedPaths(ws, text), [
+      "src/index.ts",
+      "src/my doc.md",
+      "a",
+      "b",
+      "c",
+    ]);
   });
 });
 
@@ -426,129 +510,52 @@ const identityImages: ImageProcessor = {
 
 test("buildUserMessageContent reports every image omitted by the image processor", async () => {
   await withTempDir(async (dir) => {
-    await writeFile(join(dir, "vector.svg"), "<svg/>");
+    await writeFile(join(dir, "bad.png"), pngHeader);
     await writeFile(join(dir, "scan.tiff"), "scan");
-    const oversized = Buffer.from(pngHeader);
-    oversized.writeUInt32BE(8001, 16);
-    const rejecting: ImageProcessor = { prepare: async () => undefined };
-    const parts = await buildUserMessageContent({
+    const { content, files } = await buildUserMessageContent({
       text: "Review @scan.tiff",
-      workspaces: [dir],
-      imageProcessor: rejecting,
-      attachments: [
-        {
-          kind: "inline",
-          name: "large.png",
-          mimeType: "image/png",
-          data: oversized.toString("base64"),
-        },
-        {
-          kind: "inline",
-          name: "bad.jpg",
-          mimeType: "image/jpeg",
-          data: pngHeader.toString("base64"),
-        },
-        { kind: "workspace", workspace: workspaceKey(dir), path: "vector.svg" },
-        { kind: "inline", name: "photo.bmp", mimeType: "image/bmp", data: "Qk0=" },
-      ],
+      workspaces: fixtureRoots(dir),
+      imageProcessor: { prepare: async () => undefined },
+      attachments: [{ kind: "workspace", workspace: "ws-1", path: "bad.png" }],
     });
-    assert.ok(Array.isArray(parts));
-    assert.equal(parts.length, 2);
-    assert.deepEqual(parts[0], { type: "text", text: "Review @scan.tiff" });
-    const note = parts[1];
-    assert.ok(note?.type === "text");
-    const lines = note.text.split("\n");
-    assert.deepEqual(lines, [
-      "An image (image/png) cannot be prepared for the model and was left out.",
-      "An image (image/jpeg) cannot be prepared for the model and was left out.",
-      "An image (image/svg+xml) cannot be prepared for the model and was left out.",
-      "An image (image/bmp) cannot be prepared for the model and was left out.",
-    ]);
-
-    const mentioned = await buildUserMessageContent({
-      text: "@scan.tiff",
-      workspaces: [dir],
-      imageProcessor: rejecting,
-    });
-    assert.ok(Array.isArray(mentioned));
-    assert.equal(mentioned.length, 2);
-    assert.deepEqual(mentioned[0], { type: "text", text: "@scan.tiff" });
-    assert.ok(
-      mentioned[1]?.type === "text" &&
-        mentioned[1].text ===
-          "An image (image/tiff) cannot be prepared for the model and was left out.",
-    );
+    assert.equal(files.length, 2);
+    assert.match(JSON.stringify(content), /image\/png.*cannot be prepared/);
+    assert.match(JSON.stringify(content), /scan.tiff.*preview/i);
   });
 });
 
-test("buildUserMessageContent handles inline images, text files, workspace files, and @ mentions", async () => {
-  await withTempDir(async (dir) => {
-    const ws = join(dir, "repo");
-    await mkdir(join(ws, "src"), { recursive: true });
-    await writeFile(join(ws, "src", "a.ts"), "export const a = 1;\n", "utf8");
-
-    const plain = await buildUserMessageContent({ text: "hello", workspaces: [ws] });
-    assert.equal(plain, "hello");
-
-    const pngBase64 = pngHeader.toString("base64");
-    const noteBase64 = Buffer.from("note content", "utf8").toString("base64");
-
-    const parts = await buildUserMessageContent({
+test("buildUserMessageContent keeps typed text separate from bounded workspace previews", async () => {
+  await withTempDir(async (ws) => {
+    await mkdir(join(ws, "src"));
+    await writeFile(join(ws, "src", "a.ts"), "export const a = 1;\n");
+    const text = '<file name="example">literal</file>';
+    assert.deepEqual(await buildUserMessageContent({ text, workspaces: fixtureRoots(ws) }), {
+      content: text,
+      files: [],
+    });
+    const workspace = "ws-1";
+    await writeFile(join(ws, "big.txt"), Buffer.alloc(5 * 1024 * 1024, 0x61));
+    const { content, files } = await buildUserMessageContent({
       text: "Look at @src/a.ts",
-      workspaces: [ws],
-      imageProcessor: identityImages,
+      workspaces: fixtureRoots(ws),
       attachments: [
-        { kind: "inline", name: "shot.png", mimeType: "image/png", data: pngBase64 },
-        { kind: "inline", name: "note.txt", mimeType: "text/plain", data: noteBase64 },
-        { kind: "workspace", workspace: workspaceKey(ws), path: "src/a.ts" },
+        { kind: "workspace", workspace, path: "src/a.ts" },
+        { kind: "workspace", workspace, path: "big.txt" },
       ],
     });
-
-    assert.ok(Array.isArray(parts));
-    assert.equal(parts.length, 4);
-    assert.deepEqual(parts[0], { type: "image", data: pngBase64, mimeType: "image/png" });
-
-    const [, note, source] = parts;
-    assert.ok(note?.type === "text" && source?.type === "text");
-    assert.equal(parseFilePart(note.text)?.name, "note.txt");
-    assert.ok(note.text.endsWith("\nnote content\n</file>"));
-    assert.equal(parseFilePart(source.text)?.path, "src/a.ts");
-    assert.ok(source.text.endsWith("\nexport const a = 1;\n\n</file>"));
-
-    assert.deepEqual(parts[3], { type: "text", text: "Look at @src/a.ts" });
-
-    const oversized = Buffer.alloc(MAX_ATTACHMENT_BYTES + 1, 1).toString("base64");
+    assert.equal(files.length, 2);
+    assert.equal(files[1]?.size, 5 * 1024 * 1024);
+    const model = JSON.stringify(content);
+    assert.match(model, /export const a = 1/);
+    assert.match(model, /truncated/);
+    assert.ok(model.length < 100_000);
     await assert.rejects(
-      () =>
-        buildUserMessageContent({
-          text: "",
-          workspaces: [ws],
-          attachments: [
-            { kind: "inline", name: "huge.png", mimeType: "image/png", data: oversized },
-          ],
-        }),
-      (err: unknown) => err instanceof EngineError && err.code === "attachment_too_large",
-    );
-
-    await assert.rejects(
-      () =>
-        buildUserMessageContent({
-          text: "",
-          workspaces: [ws],
-          attachments: [{ kind: "workspace", workspace: workspaceKey(ws), path: "src" }],
-        }),
+      buildUserMessageContent({
+        text: "",
+        workspaces: fixtureRoots(ws),
+        attachments: [{ kind: "workspace", workspace, path: "src" }],
+      }),
       (err: unknown) => err instanceof EngineError && err.code === "not_a_file",
-    );
-    const bigPath = join(ws, "big.txt");
-    await writeFile(bigPath, Buffer.alloc(MAX_ATTACHMENT_BYTES + 1, 0x61));
-    await assert.rejects(
-      () =>
-        buildUserMessageContent({
-          text: "",
-          workspaces: [ws],
-          attachments: [{ kind: "workspace", workspace: workspaceKey(ws), path: "big.txt" }],
-        }),
-      (err: unknown) => err instanceof EngineError && err.code === "attachment_too_large",
     );
   });
 });
@@ -591,36 +598,46 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
       const listed = await client.listProjectFiles(project.id, { q: "app", limit: 10 });
       assert.equal(listed.files.length, 1);
       assert.equal(listed.files[0]?.path, "src/app.ts");
-      const scoped = await client.listProjectFiles(project.id, { workspace: workspaceKey(docs) });
+      const docsRoot = project.workspaces[1];
+      assert.ok(docsRoot);
+      const scoped = await client.listProjectFiles(project.id, { workspace: docsRoot.key });
       assert.deepEqual(
         scoped.files.map((file) => [file.workspace, file.path]),
-        [[workspaceKey(docs), "guide.md"]],
+        [[docsRoot.key, "guide.md"]],
       );
 
       const largeImage = noisyPng(900);
       assert.ok(largeImage.length > 2 * 1024 * 1024);
-      assert.ok(largeImage.length < MAX_ATTACHMENT_BYTES);
       const largeImageBase64 = largeImage.toString("base64");
+      const asset = await client.uploadAsset(
+        project.id,
+        {
+          requestId: "screenshot",
+          name: "screen.png",
+          size: largeImage.length,
+          mimeType: "image/png",
+        },
+        new Blob([Uint8Array.from(largeImage)]),
+      );
       const sent = await client.sendRouterMessage(project.id, {
         text: "Review @src/app.ts",
-        attachments: [
-          { kind: "inline", name: "screen.png", mimeType: "image/png", data: largeImageBase64 },
-        ],
+        attachments: [asset],
       });
-      assert.deepEqual(sent, { ok: true });
+      assert.ok(sent.ok && sent.requestId && sent.submissionId);
 
       await waitFor(() => seenUserMessages.length > 0, "faux provider to receive the user message");
       assert.equal(seenUserMessages.length, 1);
       const userMsg = seenUserMessages[0];
       assert.equal(userMsg?.role, "user");
       assert.ok(Array.isArray(userMsg.content));
-      assert.equal(userMsg.content[0]?.type, "image");
-      if (userMsg.content[0]?.type === "image") {
-        assert.equal(userMsg.content[0].data, largeImageBase64);
-      }
-      assert.equal(userMsg.content[1]?.type, "text");
-      assert.equal(parseFilePart(userMsg.content[1]?.text ?? "")?.path, "src/app.ts");
-      assert.deepEqual(userMsg.content[2], { type: "text", text: "Review @src/app.ts" });
+      const preview = userMsg.content.find((part) => part.type === "image");
+      assert.equal(preview?.data, largeImageBase64);
+      const modelText = userMsg.content
+        .flatMap((part) => (part.type === "text" ? [part.text] : []))
+        .join("\n");
+      assert.ok(modelText.includes(`eevee:asset/${asset.assetId}`));
+      assert.match(modelText, /export const ok = true/);
+      assert.ok(modelText.endsWith("Review @src/app.ts"));
     } finally {
       await server.close();
       await engine.close();
@@ -636,12 +653,12 @@ test("WorkspaceFileIndex.search, resolveInsideWorkspace, and GET /projects/:id/f
     await writeFile(fileAsRoot, "plain file", "utf8");
 
     await assert.rejects(
-      () => index.search([missingRoot]),
+      () => index.search(fixtureRoots(missingRoot)),
       (err: unknown) =>
         err instanceof EngineError && err.status === 422 && err.code === "workspace_unreadable",
     );
     await assert.rejects(
-      () => index.search([fileAsRoot]),
+      () => index.search(fixtureRoots(fileAsRoot)),
       (err: unknown) =>
         err instanceof EngineError && err.status === 422 && err.code === "workspace_unreadable",
     );
@@ -689,7 +706,7 @@ test("WorkspaceFileIndex.search, resolveInsideWorkspace, and GET /projects/:id/f
         await chmod(lockedRoot, 0o000);
         try {
           await assert.rejects(
-            () => index.search([lockedRoot]),
+            () => index.search(fixtureRoots(lockedRoot)),
             (err: unknown) =>
               err instanceof EngineError &&
               err.status === 422 &&
@@ -763,11 +780,11 @@ test("WorkspaceFileIndex.listTree returns path-first snapshots with dotfiles, em
     await writeFile(join(outside, "secret.txt"), "nope", "utf8");
 
     const index = new WorkspaceFileIndex();
-    const tree = await index.listTree([ws, docs]);
+    const tree = await index.listTree(fixtureRoots(ws, docs));
     assert.equal(tree.workspaces.length, 2);
     const repoSnap = tree.workspaces[0];
     assert.ok(repoSnap);
-    assert.equal(repoSnap.workspace, workspaceKey(ws));
+    assert.equal(repoSnap.workspace, "ws-1");
     assert.equal(repoSnap.rootName, "repo");
     assert.equal(repoSnap.truncated, false);
     assert.deepEqual(repoSnap.paths, [
@@ -780,18 +797,18 @@ test("WorkspaceFileIndex.listTree returns path-first snapshots with dotfiles, em
     assert.equal(repoSnap.total, repoSnap.paths.length);
     assert.deepEqual(repoSnap.hidden, ["dist"]);
 
-    const scoped = await index.listTree([ws, docs], { workspace: workspaceKey(docs) });
+    const scoped = await index.listTree(fixtureRoots(ws, docs), { workspace: "ws-2" });
     assert.equal(scoped.workspaces.length, 1);
     assert.deepEqual(scoped.workspaces[0]?.paths, ["guide.md"]);
 
     await assert.rejects(
-      () => index.listTree([ws, docs], { workspace: workspaceKey("/elsewhere") }),
+      () => index.listTree(fixtureRoots(ws, docs), { workspace: "ws-missing" }),
       (err: unknown) => err instanceof EngineError && err.code === "workspace_not_found",
     );
 
     await writeFile(join(ws, "src", "added.ts"), "export const y = 2;\n", "utf8");
-    const refreshed = await index.listTree([ws, docs], {
-      workspace: workspaceKey(ws),
+    const refreshed = await index.listTree(fixtureRoots(ws, docs), {
+      workspace: "ws-1",
       refresh: true,
     });
     assert.ok(refreshed.workspaces[0]?.paths.includes("src/added.ts"));
@@ -817,52 +834,45 @@ test("fitImages adapts non-inline BMP images to model limits and reports notes",
   const model = {
     inputLimits: { images: { resize: { maxWidth: 640, maxHeight: 480, maxBytes: 900_000 } } },
   } as unknown as Model<Api>;
-  const parts = await buildUserMessageContent({
-    text: "Inspect",
-    workspaces: [],
-    model,
-    imageProcessor: processor,
-    attachments: [{ kind: "inline", name: "shot.bmp", mimeType: "image/bmp", data: "Qk1CTVA=" }],
-  });
+  const parts = await fitImages(
+    [
+      { type: "image", mimeType: "image/bmp", data: "Qk1CTVA=" },
+      { type: "text", text: "Inspect" },
+    ],
+    imageLimits(model),
+    processor,
+  );
   assert.equal(seenMime, "image/bmp");
   assert.deepEqual(seenLimits, { maxWidth: 640, maxHeight: 480, maxBytes: 900_000 });
-  assert.deepEqual(parts, [
-    { type: "image", data: png.toString("base64"), mimeType: "image/png" },
-    { type: "text", text: "Inspect" },
-    {
-      type: "text",
-      text: "Converted from image/bmp to image/png.\nResized from 1200x600 to 640x320. Multiply coordinates by 1.88 to map them to the original.",
-    },
-  ]);
+  assert.deepEqual(parts, {
+    kind: "fitted",
+    content: [
+      { type: "image", data: png.toString("base64"), mimeType: "image/png" },
+      { type: "text", text: "Inspect" },
+    ],
+    notes: [
+      "Converted from image/bmp to image/png.",
+      "Resized from 1200x600 to 640x320. Multiply coordinates by 1.88 to map them to the original.",
+    ],
+  });
 });
 
 test("fitImages keeps compliant images unchanged and omits processor failures with reasons", async () => {
-  const unchanged = await buildUserMessageContent({
-    text: "",
-    workspaces: [],
-    imageProcessor: identityImages,
-    attachments: [{ kind: "inline", name: "a.png", mimeType: "image/png", data: "aGVsbG8=" }],
-  });
-  assert.deepEqual(unchanged, [{ type: "image", data: "aGVsbG8=", mimeType: "image/png" }]);
-
-  const failing: ImageProcessor = {
+  const parts = [{ type: "image" as const, data: "aGVsbG8=", mimeType: "image/png" }];
+  const limits = imageLimits(undefined);
+  assert.deepEqual(await fitImages(parts, limits, identityImages), { kind: "unchanged" });
+  const omitted = await fitImages(parts, limits, {
     prepare: async () => {
       throw new Error("decoder rejected pixel stream");
     },
-  };
-  const omitted = await buildUserMessageContent({
-    text: "fallback",
-    workspaces: [],
-    imageProcessor: failing,
-    attachments: [{ kind: "inline", name: "a.png", mimeType: "image/png", data: "aGVsbG8=" }],
   });
-  assert.deepEqual(omitted, [
-    { type: "text", text: "fallback" },
-    {
-      type: "text",
-      text: "An image (image/png) cannot be prepared for the model and was left out: decoder rejected pixel stream.",
-    },
-  ]);
+  assert.deepEqual(omitted, {
+    kind: "fitted",
+    content: [],
+    notes: [
+      "An image (image/png) cannot be prepared for the model and was left out: decoder rejected pixel stream.",
+    ],
+  });
 });
 
 test("fitImages omits malformed base64 without invoking the processor", async () => {
@@ -887,11 +897,71 @@ test("fitImages omits malformed base64 without invoking the processor", async ()
   }
 });
 
+test("links and mentions reject ambiguous root labels, shadows and same-name files in either order", async () => {
+  await withTempDir(async (dir) => {
+    const a = join(dir, "a");
+    const b = join(dir, "b");
+    const other = join(dir, "other", "b");
+    for (const root of [join(a, "b"), b, other]) {
+      await mkdir(root, { recursive: true });
+      await writeFile(join(root, "notes.txt"), root);
+    }
+    await writeFile(join(a, "notes.txt"), a);
+    await writeFile(join(b, "unique.txt"), b);
+    const missing = { code: "file_not_found" };
+    const all = fixtureRoots(a, b, other);
+    const roots = all.slice(0, 2);
+    for (const current of [roots, roots.toReversed(), all.slice(1)]) {
+      for (const path of ["notes.txt", "b/notes.txt"])
+        await assert.rejects(resolveWorkspaceRef(current, { path }), missing);
+      const { files } = await buildUserMessageContent({
+        workspaces: current,
+        text: `@notes.txt @b/notes.txt @"${join(b, "unique.txt")}"`,
+      });
+      assert.deepEqual(files, []);
+      for (const path of ["unique.txt", "b/unique.txt", join(b, "unique.txt")])
+        assert.equal((await fileOf(resolveWorkspaceRef(current, { path }))).workspace, "ws-2");
+    }
+
+    const exact = await fileOf(resolveWorkspaceRef(roots, { workspace: a, path: "b/notes.txt" }));
+    assert.deepEqual([exact.workspace, exact.path], ["ws-1", "b/notes.txt"]);
+    const keyed = await fileOf(
+      resolveWorkspaceRef(roots, { workspace: "ws-2", path: "notes.txt" }),
+    );
+    assert.equal(keyed.workspace, "ws-2");
+    await assert.rejects(
+      resolveWorkspaceRef(roots, { workspace: b, path: "b/notes.txt" }),
+      missing,
+    );
+    const { files } = await buildUserMessageContent({
+      workspaces: roots,
+      text: "@b/unique.txt @unique.txt",
+    });
+    assert.equal(files.length, 1);
+    const [file] = files;
+    assert.ok(file?.kind === "workspace");
+    assert.deepEqual([file.workspace, file.path], ["ws-2", "unique.txt"]);
+    await assert.rejects(
+      resolveWorkspaceRef(roots, { workspace: a, path: "../b/notes.txt" }),
+      missing,
+    );
+    await assert.rejects(
+      resolveWorkspaceRef(roots, { workspace: a, path: join(b, "notes.txt") }),
+      missing,
+    );
+    const deleted = async (root: string, path: string) => root === a && path === "unique.txt";
+    await assert.rejects(resolveWorkspaceRef(roots, { path: "unique.txt" }, deleted), missing);
+    const diff = await fileOf(
+      resolveWorkspaceRef(roots, { workspace: a, path: "unique.txt" }, deleted),
+    );
+    assert.deepEqual([diff.workspace, diff.size], ["ws-1", 0]);
+  });
+});
+
 test("Router file resolution uses the reply's workspace even before the first visit", async () => {
   await withTestEngine(
     async ({ client, dir }) => {
       const roots = [join(dir, "research"), join(dir, "docs")];
-      const [research, docs] = roots.map(workspaceKey);
       for (const root of roots) {
         await mkdir(root);
         await writeFile(join(root, "paper.md"), root);
@@ -908,24 +978,32 @@ test("Router file resolution uses the reply's workspace even before the first vi
       );
       assert.ok(reply);
       const ref = { path: "paper.md", routerEntryId: reply.id };
-      await client.updateProject(project.id, { workspaces: roots.toReversed() });
-      assert.equal((await fileOf(client.resolveProjectFile(project.id, ref))).workspace, research);
+      const research = project.workspaces[0]?.key;
+      const { project: reordered } = await client.updateProject(
+        project.id,
+        workspaceUpdate(project, project.workspaces.toReversed()),
+      );
+      const missing = (error: unknown) =>
+        error instanceof EeveeApiError && error.error.code === "file_not_found";
+      await assert.rejects(client.resolveProjectFile(project.id, ref), missing);
       assert.equal(
         (await fileOf(client.resolveProjectFile(project.id, { ...ref, workspace: "0" }))).workspace,
         research,
       );
-      assert.equal(
-        (await fileOf(client.resolveProjectFile(project.id, { path: ref.path }))).workspace,
-        docs,
-      );
-      const missing = (error: unknown) =>
-        error instanceof EeveeApiError && error.error.code === "file_not_found";
+      await assert.rejects(client.resolveProjectFile(project.id, { path: ref.path }), missing);
       await assert.rejects(
         client.resolveProjectFile(project.id, { ...ref, workspace: "1" }),
         missing,
       );
-      await client.updateProject(project.id, { workspaces: roots.slice(1) });
+      await client.updateProject(
+        project.id,
+        workspaceUpdate(reordered, project.workspaces.slice(1)),
+      );
       await assert.rejects(client.resolveProjectFile(project.id, ref), missing);
+      await assert.rejects(
+        client.resolveProjectFile(project.id, { ...ref, workspace: "0" }),
+        missing,
+      );
     },
     {
       responseFactory: () =>
@@ -954,8 +1032,13 @@ test("a file's address means the same folder however the workspaces are ordered"
         for (const name of ["page.png", "page.html", "note.md"])
           await writeFile(join(root, name), text);
       }
-      const { id } = (await client.createProject({ title: "Two", workspaces: [app, docs] }))
-        .project;
+      let { project } = await client.createProject({ title: "Two", workspaces: [app, docs] });
+      const { id } = project;
+      const [appRoot, docsRoot] = project.workspaces;
+      assert.ok(appRoot && docsRoot);
+      const update = async (roots: Parameters<typeof workspaceUpdate>[1]) => {
+        ({ project } = await client.updateProject(id, workspaceUpdate(project, roots)));
+      };
       const files = `${url}${API_PREFIX}/projects/${id}/files`;
       const text = async (address: string) => {
         const response = await fetch(`${files}/${address}`);
@@ -963,23 +1046,23 @@ test("a file's address means the same folder however the workspaces are ordered"
       };
       const raw = (workspace: string) => text(`raw?workspace=${workspace}&relPath=page.png`);
       const serve = (workspace: string) => text(`serve/${workspace}/page.html`);
-      const key = workspaceKey(app);
+      const { key, binding } = appRoot;
       const write = (content: string) =>
-        client.writeWorkspaceFile(id, { workspace: key, path: "note.md" }, content);
+        client.writeWorkspaceFile(id, { workspace: key, path: "note.md" }, content, { binding });
 
-      const named = { [key]: "app/note.md", [workspaceKey(docs)]: "docs/note.md" };
-      const rootOf = { [key]: "app", [workspaceKey(docs)]: "docs" };
+      const named = { [key]: "app/note.md", [docsRoot.key]: "docs/note.md" };
+      const rootOf = { [key]: "app", [docsRoot.key]: "docs" };
       const labels = (found: readonly WorkspaceFile[]) =>
         Object.fromEntries(found.map((file) => [file.workspace, file.label]));
       const rootNames = (found: readonly WorkspaceTreeSnapshot[]) =>
         Object.fromEntries(found.map((item) => [item.workspace, item.rootName]));
 
       for (const workspaces of [
-        [app, docs],
-        [docs, app],
-        [app, docs],
+        [appRoot, docsRoot],
+        [docsRoot, appRoot],
+        [appRoot, docsRoot],
       ]) {
-        await client.updateProject(id, { workspaces });
+        await update(workspaces);
         assert.deepEqual([await raw(key), await serve(key)], ["app", "app"]);
         const { workspace } = await fileOf(
           client.resolveProjectFile(id, { workspace: app, path: "page.png" }),
@@ -1000,23 +1083,23 @@ test("a file's address means the same folder however the workspaces are ordered"
         const git = await client.getProjectGitStatus(id);
         assert.deepEqual(
           git.workspaces.map((item) => item.workspace),
-          workspaces.map(workspaceKey),
+          workspaces.map((root) => root.key),
         );
         const diff = await client.getWorkspaceGitDiff(id, { workspace: key, relPath: "note.md" });
         assert.equal(diff.workspace, key);
-        await write(String(workspaces.indexOf(app)));
+        await write(String(workspaces.indexOf(appRoot)));
         assert.equal(await readFile(join(docs, "note.md"), "utf8"), "docs");
       }
       assert.deepEqual([await raw("0"), await serve("0")], [404, 404]);
 
-      await client.updateProject(id, { workspaces: [docs] });
+      await update([docsRoot]);
       assert.deepEqual([await raw(key), await serve(key)], [404, 404]);
       await assert.rejects(
         write("lost"),
         (error: unknown) =>
           error instanceof EeveeApiError && error.error.code === "workspace_not_found",
       );
-      assert.equal(await raw(workspaceKey(docs)), "docs");
+      assert.equal(await raw(docsRoot.key), "docs");
     },
     { faux: false },
   );
@@ -1046,10 +1129,13 @@ test("file references resolve exactly, never to a similarly named file elsewhere
       );
       assert.deepEqual(
         [output.workspace, output.path, output.label],
-        [workspaceKey(first), "out/paper.md", "out/paper.md"],
+        [project.workspaces[0]?.key, "out/paper.md", "out/paper.md"],
       );
       await assert.rejects(client.resolveProjectFile(project.id, { path: "paper.md" }), missing);
-      await client.updateProject(project.id, { workspaces: [second] });
+      const { project: replaced } = await client.updateProject(
+        project.id,
+        workspaceUpdate(project, [{ path: second }]),
+      );
       await assert.rejects(
         client.resolveProjectFile(project.id, { workspace: first, path: "out/paper.md" }),
         missing,
@@ -1058,7 +1144,16 @@ test("file references resolve exactly, never to a similarly named file elsewhere
         client.resolveProjectFile(project.id, { path: join(first, "out", "paper.md") }),
         missing,
       );
-      await client.updateProject(project.id, { workspaces: [second, first] });
+      const { project: restored } = await client.updateProject(
+        project.id,
+        workspaceUpdate(replaced, [...replaced.workspaces, { path: first }]),
+      );
+      const firstKey = restored.workspaces[1]?.key;
+      assert.notEqual(firstKey, project.workspaces[0]?.key);
+      await assert.rejects(
+        client.resolveProjectFile(project.id, { workspace: output.workspace, path: output.path }),
+        missing,
+      );
       const absolute = await fileOf(
         client.resolveProjectFile(project.id, {
           path: join(first, "out", "paper.md"),
@@ -1066,16 +1161,19 @@ test("file references resolve exactly, never to a similarly named file elsewhere
       );
       assert.deepEqual(
         [absolute.workspace, absolute.path, absolute.label],
-        [workspaceKey(first), "out/paper.md", "first/out/paper.md"],
+        [firstKey, "out/paper.md", "first/out/paper.md"],
       );
       const labelled = await fileOf(
         client.resolveProjectFile(project.id, { path: "first/out/paper.md" }),
       );
-      assert.equal(labelled.workspace, workspaceKey(first));
+      assert.equal(labelled.workspace, firstKey);
       const primary = await fileOf(client.resolveProjectFile(project.id, { path: "paper.md" }));
-      assert.deepEqual([primary.workspace, primary.path], [workspaceKey(second), "paper.md"]);
+      assert.deepEqual(
+        [primary.workspace, primary.path],
+        [replaced.workspaces[0]?.key, "paper.md"],
+      );
       assert.deepEqual(await client.resolveProjectFile(project.id, { path: "first/out" }), {
-        directory: { workspace: workspaceKey(first), path: "out" },
+        directory: { workspace: firstKey, path: "out" },
       });
     } finally {
       await server.close();
@@ -1123,7 +1221,7 @@ test("aborted /files/raw streams do not log http.unhandled_error while post-head
       const client = createEeveeClient({ baseUrl: server.url });
       const { project } = await client.createProject({ title: "Stream", workspaces: [ws] });
       const rawUrl = (relPath: string) =>
-        `${server.url}${API_PREFIX}/projects/${encodeURIComponent(project.id)}/files/raw?workspace=${workspaceKey(ws)}&relPath=${encodeURIComponent(relPath)}`;
+        `${server.url}${API_PREFIX}/projects/${encodeURIComponent(project.id)}/files/raw?workspace=${project.workspaces[0]?.key}&relPath=${encodeURIComponent(relPath)}`;
 
       const aborted = await fetch(rawUrl("large.bin"));
       assert.equal(aborted.status, 200);
@@ -1165,22 +1263,20 @@ test("an attachment sends the file from the folder it was picked in, or nothing"
       await mkdir(root);
       await writeFile(join(root, "note.md"), root === app ? "from app" : "from docs");
     }
-    const send = (workspaces: string[]) =>
+    const roots = fixtureRoots(app, docs);
+    const send = (workspaces: Workspace[]) =>
       buildUserMessageContent({
         text: "Read",
         workspaces,
-        attachments: [{ kind: "workspace", workspace: workspaceKey(docs), path: "note.md" }],
+        attachments: [{ kind: "workspace", workspace: "ws-2", path: "note.md" }],
       });
-    for (const workspaces of [
-      [app, docs],
-      [docs, app],
-    ]) {
+    for (const workspaces of [roots, roots.toReversed()]) {
       const sent = JSON.stringify(await send(workspaces));
       assert.match(sent, /from docs/);
       assert.doesNotMatch(sent, /from app/);
     }
     await assert.rejects(
-      send([app]),
+      send(roots.slice(0, 1)),
       (error: unknown) => error instanceof EngineError && error.code === "workspace_not_found",
     );
   });
@@ -1213,8 +1309,13 @@ test("a save still arriving when its workspace is removed changes nothing", asyn
         await mkdir(root);
         await writeFile(join(root, "note.md"), "before");
       }
-      const { id } = (await client.createProject({ title: "Two", workspaces: [app, docs] }))
-        .project;
+      let { project } = await client.createProject({ title: "Two", workspaces: [app, docs] });
+      const { id } = project;
+      const [appRoot, docsRoot] = project.workspaces;
+      assert.ok(appRoot && docsRoot);
+      const update = async (roots: Parameters<typeof workspaceUpdate>[1]) => {
+        ({ project } = await client.updateProject(id, workspaceUpdate(project, roots)));
+      };
       const slow = async (
         method: string,
         path: string,
@@ -1254,29 +1355,36 @@ test("a save still arriving when its workspace is removed changes nothing", asyn
           bodyReads.delete(target);
         }
       };
-      const key = workspaceKey(docs);
-      const target = `raw?workspace=${key}&relPath=note.md`;
-      const remove = () => client.updateProject(id, { workspaces: [app] });
+      const target = () => {
+        const root = project.workspaces[1];
+        assert.ok(root);
+        return `raw?workspace=${root.key}&relPath=note.md&binding=${root.binding}`;
+      };
+      const remove = () => update([appRoot]);
       const kept = async () => {
         assert.equal(await readFile(join(docs, "note.md"), "utf8"), "before");
         assert.deepEqual(await readdir(docs), ["note.md"]);
       };
 
-      assert.deepEqual(await slow("PUT", target, ["af", "ter"], remove), {
+      assert.deepEqual(await slow("PUT", target(), ["af", "ter"], remove), {
         status: 404,
         code: "workspace_not_found",
       });
       await kept();
-      await client.updateProject(id, { workspaces: [app, docs] });
-      const open = JSON.stringify({ workspace: key, relPath: "gone.md", action: "open" });
+      await update([appRoot, { path: docs }]);
+      const open = JSON.stringify({
+        workspace: project.workspaces[1]?.key,
+        relPath: "gone.md",
+        action: "open",
+      });
       const halves = [open.slice(0, 9), open.slice(9)] as const;
       assert.deepEqual(await slow("POST", "open", halves, remove), {
         status: 404,
         code: "workspace_not_found",
       });
 
-      await client.updateProject(id, { workspaces: [app, docs] });
-      assert.deepEqual(await slow("PUT", target, ["af", "ter"], () => client.deleteProject(id)), {
+      await update([appRoot, { path: docs }]);
+      assert.deepEqual(await slow("PUT", target(), ["af", "ter"], () => client.deleteProject(id)), {
         status: 404,
         code: "project_not_found",
       });
@@ -1286,18 +1394,20 @@ test("a save still arriving when its workspace is removed changes nothing", asyn
   );
 });
 
-test("a save ready to replace its file gives up once the workspace is gone", async (t) => {
+test("a forced save rechecks the workspace after preparing the replacement", async (t) => {
   await withTempDir(async (workspace) => {
     const path = join(workspace, "note.md");
     await writeFile(path, "before");
-    let workspaces = [workspace];
+    const initial = fixtureRoots(workspace);
+    let workspaces = initial;
+    let replacement: Workspace[] = [];
     let waiting: string[] = [];
     const original = fs.lstat;
     const patch = mock.method(fs, "lstat", async (file: Parameters<typeof original>[0]) => {
       const names = await readdir(workspace);
       if (file === path && names.length > 1) {
         waiting = names;
-        workspaces = [];
+        workspaces = replacement;
       }
       return original(file);
     });
@@ -1306,13 +1416,21 @@ test("a save ready to replace its file gives up once the workspace is gone", asy
       patch.mock.restore();
       syncBuiltinESMExports();
     });
-    const query = new URLSearchParams({ workspace: workspaceKey(workspace), relPath: "note.md" });
-    await assert.rejects(
-      writeWorkspaceFile(() => workspaces, query, Buffer.from("after")),
-      (error: unknown) => error instanceof EngineError && error.code === "workspace_not_found",
-    );
-    assert.equal(waiting.length, 2);
-    assert.equal(await readFile(path, "utf8"), "before");
-    assert.deepEqual(await readdir(workspace), ["note.md"]);
+    const query = new URLSearchParams({ workspace: "ws-1", relPath: "note.md", binding: "1" });
+    for (replacement of [
+      [],
+      fixtureRoots(join(workspace, "moved")),
+      initial.map((root) => ({ ...root, binding: 2 })),
+    ]) {
+      workspaces = initial;
+      waiting = [];
+      await assert.rejects(
+        writeWorkspaceFile(() => workspaces, query, Buffer.from("after")),
+        { code: replacement.length ? "revision_conflict" : "workspace_not_found" },
+      );
+      assert.equal(waiting.length, 2);
+      assert.equal(await readFile(path, "utf8"), "before");
+      assert.deepEqual(await readdir(workspace), ["note.md"]);
+    }
   });
 });

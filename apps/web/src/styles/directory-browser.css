@@ -1,0 +1,86 @@
+@layer components {
+  .directory-browser.modal { @apply h-[min(40rem,90dvh)] w-[min(57rem,calc(100vw-2rem))]; }
+  .directory-browser.modal[open] { @apply flex flex-col overflow-hidden; animation: none; }
+  .directory-browser > .bar { @apply shrink-0; }
+  .directory-browser > .dialog-body { @apply flex min-h-0 flex-1 flex-col p-0; }
+  .directory-panel { @apply flex min-h-0 flex-1 flex-col text-sm; }
+  .directory-panel svg { @apply size-4 shrink-0; }
+  .directory-location, .directory-controls, .directory-actions, .directory-address-input { @apply flex min-w-0 items-center gap-2; }
+  .directory-location { @apply px-4 pb-3; }
+  .directory-location .search { @apply flex w-48 items-center text-muted; }
+  .directory-location .search > svg { @apply left-2.5; }
+  .directory-location .search input { @apply pr-7; }
+  .directory-location .search .icon { @apply absolute right-0; }
+  .directory-address-input { @apply flex-1 gap-0; }
+  .directory-address { @apply flex h-8 min-w-0 flex-1 items-stretch rounded-lg border border-line pl-2 pointer-coarse:h-10; background: var(--ev-control-bg); }
+  .directory-crumbs { @apply flex items-center gap-1 overflow-x-auto whitespace-nowrap; }
+  .directory-crumb { @apply flex shrink-0 items-center gap-1 text-muted; }
+  .directory-crumb svg, .directory-edit svg { @apply size-3.5; }
+  .directory-crumb button { @apply rounded px-1 py-0.5 can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
+  .directory-crumb button[aria-current] { @apply font-medium text-ink; }
+  .directory-edit { @apply flex min-w-7 flex-1 items-center justify-end px-2 text-subtle can-hover-or-open:text-ink; }
+  .directory-contents { @apply flex min-h-0 flex-1 border-y border-line; }
+  .directory-shortcuts { @apply flex w-[22%] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line bg-surface p-2; }
+  .directory-shortcuts h3 { @apply px-2 pt-3 pb-1 text-xs font-medium text-muted first:pt-1; }
+  .directory-shortcuts .row { @apply shrink-0 rounded-lg text-sm font-normal pointer-coarse:min-h-10; }
+  .directory-files { @apply flex min-w-0 flex-1 flex-col; }
+  .directory-columns { @apply grid min-w-0 grid-cols-[minmax(0,1fr)_10rem_5rem] items-center gap-2 px-2; }
+  .directory-panel[data-mode=directories] .directory-columns { grid-template-columns: minmax(0, 1fr) 10rem 2rem; }
+  .directory-sort { @apply mx-1.5 min-h-9 shrink-0 border-b border-line text-xs text-muted; }
+  .directory-sort button { @apply flex h-full items-center gap-1 can-hover-or-open:text-ink; }
+  .directory-sort button:nth-child(3) { @apply justify-end; }
+  .directory-sort button[aria-pressed=true] { @apply font-medium text-ink; }
+  .directory-sort svg { @apply size-3; }
+  .directory-files form { @apply border-b border-line p-2; }
+  .directory-scroll { @apply min-h-0 flex-1 overflow-y-auto px-1.5 py-1; }
+  .directory-entries:focus { outline: none; }
+  .directory-entry { @apply min-h-9 cursor-pointer rounded-lg text-xs text-muted tabular-nums pointer-coarse:min-h-11; }
+  .directory-entry:hover { background: var(--ev-hover); }
+  .directory-entry[aria-selected=true] { background: var(--ev-selected); }
+  .directory-entries:focus-visible .directory-entry[data-active] { outline: 1.5px solid var(--ev-focus); outline-offset: -1.5px; }
+  .directory-name { @apply flex min-w-0 items-center gap-2 text-sm text-ink; }
+  .directory-name > svg { @apply size-[1.125rem] text-muted; }
+  .directory-git { @apply shrink-0 rounded border border-line px-1.5 text-xs text-muted; }
+  .directory-check { @apply flex size-4 shrink-0 items-center justify-center rounded border border-line-strong; }
+  .directory-check:has(svg) { border-color: var(--ev-ink); background: var(--ev-ink); color: var(--ev-ink-fg); }
+  .directory-check svg { @apply size-3.5; stroke-width: 2.5; }
+  .directory-size, .directory-entry > .icon { @apply justify-self-end; }
+  .directory-panel > footer { @apply flex shrink-0 flex-col gap-2.5 px-5 py-3; }
+  .directory-panel > footer .error { @apply max-h-[12dvh] overflow-auto; }
+  .directory-target, .directory-selection { @apply flex min-h-7 items-center gap-2 text-muted; }
+  .directory-target > span { @apply shrink-0; }
+  .directory-target strong { @apply max-h-[10dvh] overflow-y-auto font-medium text-ink wrap-anywhere; }
+  .directory-selection { @apply max-h-[12dvh] flex-wrap overflow-auto; }
+  .directory-chip { @apply inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-surface pl-2 text-xs text-ink; }
+  .directory-chip > span { @apply wrap-anywhere; }
+  .directory-chip svg { @apply size-3.5 text-muted; }
+  .directory-chip .icon { @apply size-7 pointer-coarse:size-9; }
+  .directory-actions { @apply flex-wrap; }
+  .directory-actions > span { @apply flex items-center gap-1.5 text-xs text-muted; }
+  @media (max-width: 48rem) {
+    .directory-browser.modal { @apply h-[calc(100dvh-1rem)] max-h-none w-[calc(100vw-1rem)] max-w-none; }
+    .directory-contents { @apply flex-col; }
+    .directory-shortcuts { @apply w-full flex-row items-center overflow-x-auto border-r-0 border-b p-1; }
+    .directory-shortcuts .row, .directory-shortcuts h3 { @apply w-auto shrink-0 whitespace-nowrap; }
+    .directory-shortcuts h3 { @apply py-1 first:hidden; }
+    .directory-location { @apply flex-wrap gap-1 px-2 pb-2; }
+    .directory-location .search { @apply w-full; }
+    .directory-panel > footer { @apply gap-1.5 px-3 py-2; }
+    .directory-actions > span { @apply w-full; }
+    .directory-actions button, .directory-controls button { @apply px-2; }
+  }
+  @media (max-width: 36rem) {
+    .directory-panel[data-mode] .directory-columns { grid-template-columns: minmax(0,1fr) 5rem; }
+    .directory-panel[data-mode=directories] .directory-columns { grid-template-columns: minmax(0,1fr) 2.5rem; }
+    .directory-entry .directory-time { @apply hidden; }
+    .directory-panel[data-mode] .directory-sort { grid-template-columns: 1fr auto auto; }
+    .directory-sort button { @apply px-1; }
+    .directory-actions { @apply gap-1; }
+    .directory-actions .button, .directory-actions .primary { @apply text-xs; }
+  }
+  @media (max-height: 32rem) {
+    .directory-browser.modal[open] { @apply h-dvh max-h-none overflow-auto; }
+    .directory-browser > .dialog-body, .directory-panel { @apply min-h-fit; }
+    .directory-contents { @apply min-h-48; }
+  }
+}

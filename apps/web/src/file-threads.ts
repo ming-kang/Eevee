@@ -1,26 +1,28 @@
 import {
   type ConversationViewPayload,
-  extractContentText,
   type FileExchange,
   formatEeveeRef,
+  INPUT_ENTRY_KIND,
   inboxStateOf,
   liveStateOf,
   repliedEntry,
+  routerInputData,
   selectQueuedInputs,
 } from "@eevee/protocol";
 import { pendingUserInputs } from "./composer-queue.ts";
 import { resolveFileFocus } from "./document-quote.ts";
-import { type Annotation, splitAnnotations } from "./quote.ts";
+import type { Annotation } from "./quote.ts";
 
 type ExchangeState = "queued" | "answering" | "settled";
 
 type Exchange = {
   readonly text: string;
+  readonly annotations?: readonly Annotation[];
   readonly entryId?: number;
   readonly state: ExchangeState;
 };
 
-type ThreadTurn = Omit<Exchange, "text"> & {
+type ThreadTurn = Omit<Exchange, "text" | "annotations"> & {
   readonly question: string;
 };
 
@@ -39,22 +41,33 @@ export function mergeExchanges(
   const seen = new Set<number>();
   const entries = view?.entries ?? [];
   const latest = busy
-    ? entries.findLast(({ kind }) => kind === "pi.user" || kind === "eevee.notice")
+    ? entries.findLast(
+        ({ kind }) => kind === INPUT_ENTRY_KIND || kind === "pi.user" || kind === "eevee.notice",
+      )
     : undefined;
   const exchanges: Exchange[] = [];
   for (const entry of entries) {
-    if (entry.kind !== "pi.user") continue;
+    const input = routerInputData(entry);
+    if (!input) continue;
     seen.add(entry.id);
     exchanges.push({
       entryId: entry.id,
-      text: (entry.model ?? []).map(({ content }) => extractContentText(content)).join("\n"),
+      text: input.text,
+      annotations: input.annotations,
       state: entry === latest ? "answering" : "settled",
     });
   }
-  for (const { entryId, text } of recorded)
-    if (!seen.has(entryId)) exchanges.push({ entryId, text, state: "settled" });
+  for (const { entryId, text, annotations } of recorded)
+    if (!seen.has(entryId))
+      exchanges.push({
+        entryId,
+        text,
+        annotations,
+        state: entryId === latest?.id ? "answering" : "settled",
+      });
   exchanges.sort((a, b) => (a.entryId ?? 0) - (b.entryId ?? 0));
-  for (const { text } of pendingUserInputs(queuedInputs)) exchanges.push({ text, state: "queued" });
+  for (const { text, annotations } of pendingUserInputs(queuedInputs))
+    exchanges.push({ text, annotations, state: "queued" });
   return exchanges;
 }
 
@@ -65,9 +78,7 @@ export function inFile(
   file: { readonly path: string; readonly workspace: string },
 ): boolean {
   return (
-    source?.kind === "file" &&
-    source.path === file.path &&
-    (!source.workspace || source.workspace === file.workspace)
+    source?.kind === "file" && source.path === file.path && source.workspace === file.workspace
   );
 }
 
@@ -77,8 +88,7 @@ export function groupThreads(
 ): FileThread[] {
   const threads: (FileThread & { turns: ThreadTurn[] })[] = [];
   const byEntry = new Map<number, typeof threads>();
-  for (const [index, { text, ...exchange }] of exchanges.entries()) {
-    const { annotations, body } = splitAnnotations(text);
+  for (const [index, { text, annotations = [], ...exchange }] of exchanges.entries()) {
     for (const [position, annotation] of annotations.entries()) {
       if (!inFile(annotation, file)) continue;
       const replied = repliedEntry(annotation.replyTo);
@@ -92,7 +102,7 @@ export function groupThreads(
       }
       thread.turns.push({
         ...exchange,
-        question: [annotation.feedback, body].filter(Boolean).join("\n\n"),
+        question: [annotation.feedback, text].filter(Boolean).join("\n\n"),
       });
       if (exchange.entryId !== undefined) {
         const origins = byEntry.get(exchange.entryId) ?? [];

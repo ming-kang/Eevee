@@ -190,11 +190,20 @@ export class HttpTransport {
     return this.#requestJson("PUT", path, schema, body, "text/plain; charset=utf-8", signal);
   }
 
+  postBlob<S extends Schema>(
+    path: string,
+    schema: S,
+    body: Blob,
+    signal?: AbortSignal,
+  ): Promise<Static<S>> {
+    return this.#requestJson("POST", path, schema, body, "application/octet-stream", signal);
+  }
+
   async #requestJson<S extends Schema>(
     method: string,
     path: string,
     schema: S,
-    body: string | undefined,
+    body: string | Blob | undefined,
     contentType: string,
     signal?: AbortSignal,
   ): Promise<Static<S>> {

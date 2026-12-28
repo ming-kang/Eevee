@@ -91,7 +91,7 @@ test("Harness conversation views and patches satisfy the protocol schemas client
   try {
     const config = {
       title: "contract",
-      workspaces: [dir] as const,
+      workspaces: [{ key: "ws-one", path: dir, binding: 1 }] as const,
       modelSlots: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
       limits: DEFAULT_PROJECT_LIMITS,
       toolPolicy: { router: { ls: true } },

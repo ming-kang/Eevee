@@ -109,6 +109,13 @@ export const zhCN = {
   "Resize chat": "调整对话栏宽度",
   "Project was removed.": "项目已被移除。",
   "Delete project": "删除项目",
+  "Uploaded files": "已上传文件",
+  "Sent, queued or returned: {count} · {size}": "已发送、排队中或已退回：{count} 个 · {size}",
+  "Unsent: {count} · {size}": "未发送：{count} 个 · {size}",
+  "Used by this draft": "当前草稿正在使用",
+  "Draft not verified": "暂时无法核对草稿",
+  "Deletion is immediate and permanent. Drafts in other windows or browsers may lose this file.":
+    "删除立即生效且无法撤销。其他窗口或浏览器中的草稿可能无法再使用这个文件。",
   "{count} in progress": "{count} 项进行中",
   "{count} running": "{count} 项运行中",
   "{count} failed": "{count} 项失败",
@@ -120,6 +127,35 @@ export const zhCN = {
   Documents: "文档",
   Files: "文件",
   "Browse directories": "浏览目录",
+  "Choose a workspace folder": "选择工作区文件夹",
+  "Reference local files": "引用本机文件",
+  "Go back": "后退",
+  "Go forward": "前进",
+  "Enter path": "输入路径",
+  "Filter this folder": "筛选当前目录",
+  "Current directory": "当前目录",
+  "System drive ({path})": "系统盘 ({path})",
+  Downloads: "下载",
+  Desktop: "桌面",
+  "Date modified": "修改日期",
+  Size: "大小",
+  Ascending: "升序",
+  Descending: "降序",
+  Clear: "清除",
+  "Load more": "加载更多",
+  "This folder is empty.": "此文件夹为空。",
+  "No subfolders. You can choose this folder.": "没有子文件夹，可选择当前目录。",
+  "Choose current folder": "选择当前目录",
+  "Workspace folder": "工作区文件夹",
+  "Select one or more files": "选择一个或多个文件",
+  "Reference files": "引用文件",
+  "Reference files ({count})": "引用 {count} 个文件",
+  "Only local paths are added. Files aren’t copied.": "仅引用本机路径，不复制文件。",
+  "Permission denied: {path}": "无权访问：{path}",
+  "Use Space to select and Enter to open a folder.": "按空格选择，按回车进入文件夹。",
+  "Use Space to select files and Enter to open folders or confirm files.":
+    "按空格选择文件，按回车进入文件夹或确认文件。",
+  "Common locations": "常用位置",
   "Parent directory": "上级目录",
   "Directory path": "目录路径",
   "Filter directories": "筛选目录",
@@ -137,6 +173,10 @@ export const zhCN = {
   Done: "已完成",
   "Refresh file": "刷新文件",
   "Copy path": "复制路径",
+  "Check file": "检查文件",
+  "File unavailable": "文件不可用",
+  "File changed": "文件已更改",
+  "Size and modification time match": "大小和修改时间一致",
   "Open in default app": "用默认应用打开",
   "Show in folder": "在文件夹中显示",
   "The system couldn’t open it. Check that an app is set for this type of file.":
@@ -200,7 +240,7 @@ export const zhCN = {
   "Couldn’t load messages. Retry": "加载失败，点击重试",
   Mention: "提及",
   Attachment: "附件",
-  "Attach files": "添加附件",
+  Reference: "引用",
   "Add to message": "添加到消息",
   Reset: "重置",
   "No matching files or tickets.": "没有匹配的文件或工单。",
@@ -267,6 +307,8 @@ export const zhCN = {
   "Renamed from {path}": "由 {path} 重命名而来",
   "This file is no longer here. Copy your edits before closing it.":
     "文件已经不在了，无法保存。关闭前请先复制你的修改。",
+  "The workspace moved or was removed. Saving is disabled. Copy your edits before closing this tab.":
+    "工作区已搬迁或移除，无法保存到原位置。关闭标签页前，请复制你的修改。",
   "Discard changes": "放弃修改",
   "File is too large to save.": "文件太大，无法保存。",
   "Reload from disk": "从磁盘重新加载",
@@ -661,6 +703,15 @@ export const zhCN = {
   Answer: "回答",
   "Project name": "项目名称",
   "Workspace directories": "工作区目录",
+  "This directory is already listed.": "已经添加过这个目录。",
+  "Choose whether existing links should follow this folder.":
+    "请选择原有链接和讨论是否跟随到新目录。",
+  "Previous folder: {path}": "原目录：{path}",
+  "New location: {path}": "新目录：{path}",
+  "Same workspace, new location. Keep links and discussions.":
+    "原工作区搬到了这里，保留文件链接和讨论。",
+  "Different workspace. Start without the previous links and discussions.":
+    "换用其他工作区，不关联原来的文件链接和讨论。",
   "Absolute path": "绝对路径",
   "Project instructions": "项目指令",
   "Environment variables": "环境变量",
@@ -680,10 +731,19 @@ export const zhCN = {
   "Enter an http:// or https:// proxy URL without a path.":
     "请输入不带路径的 http:// 或 https:// 代理地址。",
   "Import config": "导入配置",
-  "Include secrets": "包含凭据",
+  "Export inline secrets in plain text": "明文导出配置内的敏感值",
+  "Includes global settings, model definitions, MCP servers and skill policies. Excludes projects, chats, separately saved keys and sign-ins. On another machine, reconnect providers and MCP servers.":
+    "含全局设置、模型定义、MCP 服务器和技能策略。不含项目、对话、单独保存的密钥或登录状态。换机后需重新连接供应商与 MCP 服务器。",
+  "Inline API keys, sensitive headers, MCP environment values and client secrets, and proxy credentials will be readable in the file.":
+    "配置内的 API 密钥、敏感请求头、MCP 环境变量值和客户端密钥、代理凭据将以明文写入文件。",
+  "Known secret fields are masked by default. URLs, commands and variable references may still be sensitive.":
+    "默认隐藏已识别的敏感值。网址、命令和变量引用仍可能包含敏感信息。",
+  "Provider accounts not exported: {names}": "以下供应商的账户凭据未导出：{names}",
   Export: "导出",
   Import: "导入",
-  "Config imported": "已导入配置",
+  "Config saved and applied to open projects": "配置已保存并应用到已打开的项目",
+  "Config saved. Some open projects haven’t confirmed the change. Check Diagnostics before importing again.":
+    "配置已保存，部分已打开的项目尚未确认生效。请先查看诊断，无需立即重复导入。",
   Diagnostics: "诊断",
   Version: "版本",
   "Data directory": "数据目录",
@@ -712,12 +772,24 @@ export const zhCN = {
   Backup: "备份",
   "Added {done}. “{name}” failed, so what’s left is still in the box.":
     "已添加 {done}。“{name}”添加失败，尚未添加的仍留在输入框里。",
-  "This stops running work and permanently deletes the conversation, tickets, reports and usage, but not the files in your directories.":
-    "正在进行的工作会停止，对话、工单、报告和用量会永久删除，目录里的文件不受影响。",
+  "This stops running work and permanently deletes conversations, tickets, usage and uploaded files. Workspace files and local references stay on disk.":
+    "正在进行的工作会停止，对话、工单、用量和已上传文件将永久删除。工作区文件和通过路径引用的本机文件不会被删除。",
   "Importing {file} replaces your global settings and everything listed here.":
     "导入 {file} 会替换全局设置和下面列出的内容。",
-  "This file has no keys, so the ones saved here are kept.":
-    "这个文件不含密钥，此处已保存的会保留。",
+  "Model assignments": "模型分配",
+  "Skill policies": "技能策略",
+  "Provider configs removed": "移除供应商配置",
+  "Model configs removed": "移除模型配置",
+  "MCP servers removed": "移除 MCP 服务器",
+  "Project overrides removed": "移除项目覆盖项",
+  "No provider definitions in this file. Local definitions stay unchanged.":
+    "此文件不含供应商定义，保留本机的供应商和模型定义。",
+  "Not configured here yet. Check keys or sign in after import: {names}":
+    "本机尚未配置以下供应商，导入后请核对密钥或重新登录：{names}",
+  "Masked fields reuse matching local values. Missing values are omitted. Other fields can overwrite local secrets.":
+    "隐藏的字段沿用本机对应值，本机没有则略过。其他字段可能覆盖本机密钥。",
+  "Only import trusted files. They can run commands and redirect requests using local credentials.":
+    "仅导入可信文件。配置可能执行命令，或将带有本机凭据的请求发往其他地址。",
   "To install version {version}, run this in a terminal:": "要安装新版本 {version}，请在终端运行：",
   "The copy includes directory paths and log lines.": "复制的内容包含目录路径和日志。",
   "Allow notifications for this site from the icon left of the address bar.":
@@ -893,6 +965,8 @@ export const zhCN = {
   "Quoted source is unavailable": "引用的来源不可用",
   "This link leads nowhere": "这个链接打不开",
   "This project no longer exists": "这个项目已不存在",
+  "Some projects couldn’t be read. They haven’t been deleted. Back up the Eevee data folder and check the Engine log.":
+    "部分项目无法读取，并未被删除。请先备份 Eevee 数据目录，再查看 Engine 日志。",
   "Ticket {message} no longer exists": "工单 {message} 已不存在",
   "Worker {message} no longer exists": "Worker {message} 已不存在",
   "Can’t find {message}": "找不到 {message}",
@@ -1074,8 +1148,7 @@ export const zhCN = {
   "Next step": "本轮内送达",
   "After this turn": "本轮结束后送达",
   "Send now": "现在发送",
-  "Removed from the queue": "已从队列移除",
-  "Draft removed": "已移除草稿",
+  Returned: "已退回",
   Undo: "撤销",
   "Save and keep in the queue": "保存并继续排队",
   "Save and send at the next step": "保存并在本轮内送达",
@@ -1084,12 +1157,13 @@ export const zhCN = {
   "{count} images": "{count} 张图片",
   "Pasted the text only": "只粘贴了文字",
   "Attach the image too": "同时附上图片",
-  "Not attached, over 4 MiB: {names}": "未添加，超过 4 MiB：{names}",
-  "Not attached, only four files fit in one message: {names}":
-    "未添加，一条消息最多四个文件：{names}",
+  "“{name}” exceeds the 500 MB import limit.": "“{name}”超过 500 MB 导入上限。",
+  "Reference instead": "改用引用",
+  "Import failed. Drop or paste the files again.": "导入失败，请重新拖入或粘贴以下文件。",
+  "Importing {name} · {remaining} left": "正在导入 {name} · 还剩 {remaining} 个",
   "Some commands couldn’t be loaded.": "部分命令没有加载成功。",
   "Closed Tickets": "已关闭工单",
-  "Drop to mention": "松开即可引用",
+  "Drop to mention": "松开即可提及",
   "Router model": "Router 模型",
   "Previous image": "上一张图片",
   "Next image": "下一张图片",
@@ -1099,7 +1173,6 @@ export const zhCN = {
   "Remove queued message": "移除排队消息",
   "Edit draft": "编辑草稿",
   "Cancel edit": "取消编辑",
-  "This model cannot read images.": "此模型不支持图片输入。",
   "Adding attachments…": "正在添加附件…",
   "Send shortcut": "发送快捷键",
   "Pin ticket": "置顶工单",
@@ -1224,8 +1297,11 @@ export const zhCN = {
   "{path} changed on disk. Reload it before saving.": "{path} 已在磁盘上改动，请重新加载后再保存。",
   "{path} is not a file.": "{path} 不是文件。",
   "Write something or attach a file first.": "请先写点内容或添加附件。",
-  "Attach up to {limit} files.": "最多添加 {limit} 个附件。",
   "“{name}” couldn’t be read. Attach it again.": "无法读取“{name}”，请重新添加。",
+  "Not enough space to store this file. Free up space or reference it by path.":
+    "没有足够的空间保存这个文件。请释放磁盘空间，或改用路径引用。",
+  "Eevee can’t update this file. Check whether it’s in use and try again.":
+    "Eevee 无法更新这个文件。请检查它是否被占用，然后重试。",
   "“{name}” is too large. The limit is {limitMb} MB per file.":
     "“{name}”太大了，每个附件最多 {limitMb} MB。",
   "These skills are turned off: {skills}. Turn them on in Settings.":

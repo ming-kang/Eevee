@@ -26,7 +26,7 @@ function blobUrl(projectId: ProjectId, blobId: string): string {
   return `${API_PREFIX}/projects/${encodeURIComponent(projectId)}/blobs/${blobId}`;
 }
 
-function sniffImageMime(data: Buffer): string {
+export function sniffImageMime(data: Buffer): string {
   if (data.length >= 8 && data.readBigUInt64BE() === 0x89504e470d0a1a0an) return "image/png";
   if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) {
     return "image/jpeg";

@@ -35,7 +35,7 @@ import {
   toModelsConfigInput,
 } from "./config-redaction.ts";
 import type { DataDirLayout } from "./data-dir.ts";
-import { guardAsync, guardSync } from "./engine-error.ts";
+import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import {
   getMcpServersRecord,
   invalidMcpConfig,
@@ -314,7 +314,16 @@ async function importEngineConfig(
         store.deleteKv(KV_PENDING_IMPORT);
       }
     }
-    await deps.configApplied();
+    try {
+      await deps.configApplied();
+    } catch (cause) {
+      const error = new EngineError(
+        "config_pending",
+        "Config saved but not applied to all open projects",
+      );
+      error.cause = cause;
+      throw error;
+    }
     return exportEngineConfig(deps);
   });
 }

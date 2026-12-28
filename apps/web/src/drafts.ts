@@ -1,5 +1,12 @@
-import type { InputMode, MessageAttachment, ProjectId } from "@eevee/protocol";
-import { type Annotation, annotationBlock, isAnnotation, splitAnnotations } from "./quote.ts";
+import {
+  type InputMode,
+  type MessageAttachment,
+  MessageAttachmentSchema,
+  type ProjectId,
+  type RestoreRouterInputsResponse,
+  validateWithSchema,
+} from "@eevee/protocol";
+import { type Annotation, isAnnotation } from "./quote.ts";
 import { readStorage, readStorageJson, removeStorage, writeStorage } from "./storage.ts";
 
 type DraftAttachment = MessageAttachment | { kind: "paste"; name: string; text: string };
@@ -10,11 +17,10 @@ type DraftContent = {
   requestId?: string;
   mode?: InputMode;
 };
-type Withdrawn = { mode: InputMode; content: DraftContent };
+export type QueuedContent = RestoreRouterInputsResponse["restored"][number];
 export type Draft = DraftContent & {
   paused?: DraftContent;
-  detached?: DraftContent[];
-  withdrawn?: Withdrawn;
+  withdrawn?: { id: number; mode: InputMode };
 };
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -23,26 +29,9 @@ export const routerDraftKey = (projectId: ProjectId) => `eevee:draft:router:${pr
 function isAttachment(value: unknown): value is DraftAttachment {
   if (value === null || typeof value !== "object" || !("kind" in value)) return false;
   if ("name" in value && typeof value.name !== "string") return false;
-  switch (value.kind) {
-    case "paste":
-      return "name" in value && "text" in value && typeof value.text === "string";
-    case "inline":
-      return (
-        "mimeType" in value &&
-        typeof value.mimeType === "string" &&
-        "data" in value &&
-        typeof value.data === "string"
-      );
-    case "workspace":
-      return (
-        "workspace" in value &&
-        typeof value.workspace === "string" &&
-        "path" in value &&
-        typeof value.path === "string"
-      );
-    default:
-      return false;
-  }
+  if (value.kind === "paste")
+    return "name" in value && "text" in value && typeof value.text === "string";
+  return validateWithSchema(MessageAttachmentSchema, value).ok;
 }
 
 function parseContent(draft: unknown): DraftContent | undefined {
@@ -79,64 +68,47 @@ function parseContent(draft: unknown): DraftContent | undefined {
   return undefined;
 }
 
-function parseWithdrawn(value: unknown): Withdrawn | undefined {
-  if (value === null || typeof value !== "object" || !("content" in value)) return undefined;
-  const content = parseContent(value.content);
-  const mode = "mode" in value && value.mode === "followUp" ? "followUp" : "steer";
-  return content && { mode, content };
-}
-
 export function readDraft(storage: Storage | undefined, key: string): Draft {
   const saved = readStorageJson(key, storage);
   const draft = parseContent(saved);
   if (!draft || !saved || typeof saved !== "object") return emptyDraft();
   const paused = "paused" in saved && parseContent(saved.paused);
-  const detached =
-    "detached" in saved && Array.isArray(saved.detached)
-      ? saved.detached.flatMap((item) => parseContent(item) ?? [])
-      : [];
-  const withdrawn = "withdrawn" in saved ? parseWithdrawn(saved.withdrawn) : undefined;
-  return {
-    ...draft,
-    ...(paused && { paused }),
-    ...(detached.length && { detached }),
-    ...(paused && withdrawn && { withdrawn }),
-  };
+  if (!paused || !("withdrawn" in saved)) return draft;
+  const row = saved.withdrawn;
+  if (
+    !row ||
+    typeof row !== "object" ||
+    !("id" in row) ||
+    typeof row.id !== "number" ||
+    !Number.isSafeInteger(row.id) ||
+    row.id < 1
+  )
+    return draft;
+  const mode = "mode" in row && row.mode === "followUp" ? "followUp" : "steer";
+  return { ...draft, paused, withdrawn: { id: row.id, mode } };
 }
 
 export function editQueuedDraft(
   draft: Draft,
-  target: DraftContent | number,
-  mode?: InputMode,
+  input: QueuedContent,
+  mode: InputMode = "steer",
 ): Draft {
-  const { paused, detached = [], withdrawn: _withdrawn, ...current } = draft;
-  const next = typeof target === "number" ? detached[target] : target;
-  if (paused || !next) return draft;
-  const remaining = detached.filter((_, i) => i !== target);
+  if (draft.paused) return draft;
+  const { id, ...content } = input;
   return {
-    ...next,
-    paused: current,
-    ...(mode && { withdrawn: { mode, content: next } }),
-    ...(remaining.length && { detached: remaining }),
+    ...content,
+    attachments: input.attachments ?? [],
+    paused: draft,
+    withdrawn: { id, mode },
   };
 }
 
-export function leaveDraft(
-  { paused, detached = [], withdrawn: _withdrawn, ...current }: Draft,
-  keep = false,
-): Draft {
-  const rows = keep && hasDraft(current) ? [...detached, current] : detached;
-  return { ...(paused ?? emptyDraft()), ...(rows.length && { detached: rows }) };
+export function leaveDraft(draft: Draft): Draft {
+  return draft.paused ?? emptyDraft();
 }
 
 export function writeDraft(storage: Storage | undefined, key: string, draft: Draft): boolean {
-  if (
-    draft.text ||
-    draft.attachments.length ||
-    draft.annotations?.length ||
-    draft.paused ||
-    draft.detached?.length
-  )
+  if (draft.text || draft.attachments.length || draft.annotations?.length || draft.paused)
     return writeStorage(key, JSON.stringify(draft), storage);
   return removeStorage(key, storage);
 }
@@ -146,15 +118,11 @@ export function hasSavedDraft(key: string, storage?: Pick<Storage, "getItem">): 
 }
 
 export function readDraftOverflow(storage: Storage | undefined, key: string): boolean {
-  return readStorage(key, storage)?.startsWith('{"overflow":true,') ?? false;
+  return readStorage(key, storage) === '{"overflow":true}';
 }
 
-export function writeDraftOverflow(
-  storage: Storage | undefined,
-  key: string,
-  text: string,
-): boolean {
-  return writeStorage(key, JSON.stringify({ overflow: true, text }), storage);
+export function writeDraftOverflow(storage: Storage | undefined, key: string): boolean {
+  return writeStorage(key, '{"overflow":true}', storage);
 }
 
 export function hasDraft(draft: Draft): boolean {
@@ -163,26 +131,6 @@ export function hasDraft(draft: Draft): boolean {
 
 export function appendAnnotation(draft: Draft, annotation: Annotation): Draft {
   return { ...draft, annotations: [...(draft.annotations ?? []), annotation] };
-}
-
-export type QueuedContent = {
-  readonly text: string;
-  readonly attachments?: readonly MessageAttachment[];
-};
-
-export function restoreInputs(draft: Draft, inputs: readonly QueuedContent[]): Draft {
-  const recovered = inputs.map(({ text, attachments }) => {
-    const { body, annotations } = splitAnnotations(text);
-    return {
-      text: body,
-      attachments: [...(attachments ?? [])],
-      ...(annotations.length && { annotations }),
-    };
-  });
-  if (!recovered.length) return draft;
-  const current = hasDraft(draft) || draft.paused ? draft : (recovered.shift() ?? draft);
-  const detached = [...(draft.detached ?? []), ...recovered];
-  return detached.length ? { ...current, detached } : current;
 }
 
 export function isLongPaste(text: string): boolean {
@@ -194,8 +142,7 @@ const LONG_MESSAGE_CHARS = 30_000;
 export function draftMessage(draft: Draft) {
   const long = draft.text.length >= LONG_MESSAGE_CHARS;
   const text = [
-    annotationBlock(draft.annotations),
-    long ? "" : draft.text.trim(),
+    long ? "" : draft.text,
     ...draft.attachments.flatMap((item) => (item.kind === "paste" ? [item.text] : [])),
     long ? draft.text : "",
   ]
@@ -205,6 +152,8 @@ export function draftMessage(draft: Draft) {
   return {
     text,
     attachments,
+    ...(draft.annotations?.length && { annotations: draft.annotations }),
+    ...(draft.withdrawn && { returnId: draft.withdrawn.id }),
     ...(draft.requestId ? { requestId: draft.requestId } : {}),
     ...(draft.mode ? { mode: draft.mode } : {}),
   };

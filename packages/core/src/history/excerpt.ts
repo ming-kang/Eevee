@@ -1,5 +1,10 @@
-import { estimateTokens, type HistoryResultRow, splitAnnotations } from "@eevee/protocol";
-import { eventHeader, type HistoryHit, type RouterHistoryEvent } from "./records.ts";
+import {
+  type Annotation,
+  estimateTokens,
+  type HistoryResultRow,
+  splitAnnotations,
+} from "@eevee/protocol";
+import { eventBody, eventHeader, type HistoryHit, type RouterHistoryEvent } from "./records.ts";
 import { boundary, excerpt, searchTerms } from "./text.ts";
 
 function fit(text: string, budget: number, slice: (length: number) => string): string {
@@ -43,8 +48,11 @@ export function centeredExcerpt(text: string, query: string | undefined, length:
   return around(text, query ? matchCenter(text, query) : 0, length);
 }
 
-export function userTextForPreview(text: string): { body: string; quote?: string } {
-  const { annotations, body } = splitAnnotations(text);
+export function userTextForPreview(
+  text: string,
+  notes?: readonly Annotation[],
+): { body: string; quote?: string } {
+  const { annotations, body } = notes ? { annotations: notes, body: text } : splitAnnotations(text);
   const feedback = annotations.flatMap((item) =>
     item.feedback?.trim() ? [item.feedback.trim()] : [],
   );
@@ -57,7 +65,7 @@ export function userTextForPreview(text: string): { body: string; quote?: string
 
 export function historyResultRow(event: Omit<HistoryHit, "id">, query?: string): HistoryResultRow {
   const { entryId, at, source, imageCount, questionId, workerId, reply } = event;
-  const user = source === "user" ? userTextForPreview(event.text) : undefined;
+  const user = source === "user" ? userTextForPreview(event.text, event.annotations) : undefined;
   const snippet = (text: string) => {
     const start = query ? Math.max(0, Math.floor(matchCenter(text, query)) - 18) : 0;
     return excerpt(text, start, start + 120)
@@ -95,7 +103,7 @@ export function searchPreview(event: HistoryHit, query?: string) {
 
 function messagePreview(event: RouterHistoryEvent, query?: string): string {
   const header = eventHeader(event);
-  const { text } = event;
+  const text = eventBody(event);
   if (!query) {
     const end = boundary(text, Math.min(120, text.length));
     const preview = text.slice(0, end).replace(/\s+/g, " ").trim();

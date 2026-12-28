@@ -6,13 +6,14 @@ import {
   type TicketId,
   type TicketSummary,
   WorkerId,
+  type Workspace,
   type WorkspaceFile,
   type WorkspaceKey,
   workspaceRoot,
 } from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
 import type { FileFocus } from "./document-quote.ts";
-import { fileQuery } from "./eevee-links.ts";
+import { type EeveeFileRef, fileQuery } from "./eevee-links.ts";
 import type { MessageFocus, QuoteAnchor } from "./quote.ts";
 import { entryIdFromKey } from "./transcript-history.ts";
 
@@ -23,13 +24,13 @@ type SourceTarget =
   | { readonly kind: "directory"; readonly workspace: WorkspaceKey; readonly path: string }
   | { readonly kind: "unavailable" };
 
-export type SourceAnchor = QuoteAnchor & {
+export type SourceAnchor = (QuoteAnchor | EeveeFileRef) & {
   readonly routerSource?: RouterFileSource;
   readonly heading?: string;
 };
 
 type SourceContext = {
-  readonly workspaces: readonly string[];
+  readonly workspaces: readonly Workspace[];
   readonly tickets: readonly Pick<TicketSummary, "id">[];
   readonly resolveTicket?: (id: TicketId) => Promise<Pick<TicketSummary, "id"> | undefined>;
   readonly resolveWorker: (id: WorkerId) => Promise<{ ticketId: TicketId }>;

@@ -1,4 +1,5 @@
 import { ProjectId, TicketId, WorkerId } from "./ids.ts";
+import type { Workspace } from "./schemas/project.ts";
 
 export type EeveeTicketRef = {
   readonly kind: "ticket";
@@ -217,36 +218,34 @@ export const routerGeneration = (taskId: number, attempt: number) => `${taskId}.
 
 export type WorkspaceKey = `ws-${string}`;
 
-/** Names a workspace by its folder, not its place in a list that can change, and without telling the path. */
-export function workspaceKey(root: string): WorkspaceKey {
+export function publicWorkspaceHint(hint: string | undefined) {
+  if (!hint || !/[\\/]/.test(hint)) return hint;
   let hash = 0xcbf29ce484222325n;
-  for (let index = 0; index < root.length; index += 1)
-    hash = BigInt.asUintN(64, (hash ^ BigInt(root.charCodeAt(index))) * 0x100000001b3n);
-  return `ws-${hash.toString(36)}`;
+  for (let index = 0; index < hint.length; index += 1)
+    hash = BigInt.asUintN(64, (hash ^ BigInt(hint.charCodeAt(index))) * 0x100000001b3n);
+  return `hint-${hash.toString(36)}`;
 }
 
-export const publicWorkspaceHint = (hint: string | undefined) =>
-  hint && /[\\/]/.test(hint) ? workspaceKey(hint) : hint;
-
-export const workspaceRoot = (workspaces: readonly string[], key: string) =>
-  workspaces.find((root) => workspaceKey(root) === key);
+export const workspaceRoot = (workspaces: readonly Workspace[], key: string) =>
+  workspaces.find((root) => root.key === key);
 
 export function resolveWorkspaceIndex(
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
   hint: string,
 ): number | undefined {
   if (/^\d+$/.test(hint)) {
     const index = Number(hint);
     return index >= 0 && index < workspaces.length ? index : undefined;
   }
-  const exact = workspaces.findIndex((root) => root === hint || workspaceKey(root) === hint);
+  const exact = workspaces.findIndex(({ key, path }) => key === hint || path === hint);
   if (exact >= 0) return exact;
-  const named = workspaces.flatMap((root, index) =>
-    workspaceBaseName(root) === hint ? [index] : [],
+  if (/^ws-[0-9a-z]+$/.test(hint)) return undefined;
+  const named = workspaces.flatMap(({ path }, index) =>
+    workspaceBaseName(path) === hint ? [index] : [],
   );
   if (named.length === 1) return named[0];
-  const insensitive = workspaces.flatMap((root, index) =>
-    workspaceBaseName(root).toLowerCase() === hint.toLowerCase() ? [index] : [],
+  const insensitive = workspaces.flatMap(({ path }, index) =>
+    workspaceBaseName(path).toLowerCase() === hint.toLowerCase() ? [index] : [],
   );
   return insensitive.length === 1 ? insensitive[0] : undefined;
 }

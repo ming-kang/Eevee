@@ -19,6 +19,8 @@ import {
   configImportSummary,
   type Diagnostics,
   diagnosticsReport,
+  excludedProviderAccounts,
+  removedMcpOverrides,
 } from "./settings-general-core.ts";
 import {
   addedProviderNeedsDetail,
@@ -310,6 +312,17 @@ test("pasting several variables fills existing names and replaces the blank row"
   assert.equal(pasteEnvRows(rows, 3, "no\nvariables"), undefined);
 });
 
+test("the local account reminder distinguishes stored logins from inline keys", () => {
+  assert.deepEqual(
+    excludedProviderAccounts([
+      { id: "local", authSource: "auth.json" },
+      { id: "inline", authSource: "models.json" },
+      { id: "empty" },
+    ]),
+    ["local"],
+  );
+});
+
 test("an import lists what it replaces, including what it would empty, and says when keys are missing", () => {
   const bundle: ConfigBundle = {
     version: 1,
@@ -325,15 +338,51 @@ test("an import lists what it replaces, including what it would empty, and says 
     mcpServers: {},
     modelsConfig: { providers: { acme: { apiKey: REDACTED_SECRET } } },
   };
-  assert.deepEqual(configImportSummary(bundle), {
-    parts: [
-      { label: "Providers", names: ["acme"] },
-      { label: "Worker Profile", names: ["Quick", "Precise"] },
-      { label: "MCP servers", names: [] },
-    ],
-    keysLeftOut: true,
-  });
-  assert.equal(configImportSummary({ ...bundle, modelsConfig: undefined }).keysLeftOut, false);
+  const current: ConfigBundle = {
+    version: 1,
+    settings: {},
+    mcpServers: { old: { command: "old" } },
+    modelsConfig: {
+      providers: { old: { models: [{ id: "x" }] }, acme: { modelOverrides: { y: {} } } },
+    },
+  };
+  const summary = configImportSummary(bundle, current, []);
+  assert.deepEqual(summary.parts, [
+    { label: "Providers", names: ["acme"] },
+    {
+      label: "Model assignments",
+      names: ["Router → acme/r", "Quick → acme/q", "Precise → acme/p"],
+    },
+    { label: "MCP servers", names: [] },
+    { label: "Skill policies", names: [] },
+    { label: "Provider configs removed", names: ["old"] },
+    { label: "Model configs removed", names: ["old/x", "acme/y"] },
+    { label: "MCP servers removed", names: ["old"] },
+  ]);
+  assert.deepEqual(summary.checkAuth, ["acme"]);
+  assert.equal(summary.hasRedactions, true);
+  const preserved = configImportSummary({ ...bundle, modelsConfig: undefined }, current, ["acme"]);
+  assert.deepEqual(preserved.checkAuth, []);
+  assert.equal(preserved.hasRedactions, false);
+  assert.equal(
+    preserved.parts.some(({ label }) => label.includes("configs removed")),
+    false,
+  );
+});
+
+test("import identifies orphan MCP overrides, not independent project servers", () => {
+  assert.deepEqual(
+    removedMcpOverrides(
+      {
+        old: { enabled: false },
+        local: { command: "old" },
+        keep: { enabled: true },
+        remote: { url: "https://example.invalid" },
+      },
+      { keep: { command: "keep" } },
+    ),
+    ["old"],
+  );
 });
 
 test("copied diagnostics name projects by id, not by title", () => {

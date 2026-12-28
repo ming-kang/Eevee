@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENT_BYTES } from "@eevee/protocol";
+import { MAX_ASSET_BYTES } from "@eevee/protocol";
 
 type NamedFile = { readonly name: string; readonly size: number; readonly type: string };
 
@@ -10,14 +10,18 @@ export function filesInPaste<T extends NamedFile>(files: readonly T[], text: str
   return namesOnly ? files : [];
 }
 
-const isPhoto = ({ type }: Pick<NamedFile, "type">) =>
-  type === "image/jpeg" || type === "image/webp";
+export function sortAttachments<T extends NamedFile>(files: readonly T[]) {
+  const accepted: T[] = [];
+  const oversized: T[] = [];
+  for (const file of files) (file.size > MAX_ASSET_BYTES ? oversized : accepted).push(file);
+  return { accepted, oversized };
+}
 
-export function sortAttachments<T extends NamedFile>(files: readonly T[], room: number) {
-  const fits = files.filter((file) => file.size <= MAX_ATTACHMENT_BYTES || isPhoto(file));
+export function assetRequest({ name, size, type }: NamedFile) {
   return {
-    accepted: fits.slice(0, Math.max(0, room)),
-    overLimit: fits.slice(Math.max(0, room)),
-    oversized: files.filter((file) => !fits.includes(file)),
+    requestId: crypto.randomUUID(),
+    name,
+    size,
+    mimeType: type || "application/octet-stream",
   };
 }

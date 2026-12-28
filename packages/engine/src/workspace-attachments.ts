@@ -1,41 +1,24 @@
-import { isUtf8 } from "node:buffer";
-import { stat } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Api, ImageContent, Model, TextContent } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { fitImages } from "@earendil-works/pi-durable/images/fit";
-import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
-import { type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/tools";
-import type { UserInput } from "@eevee/core";
+import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
+import { utf8HeadClip, utf8TailClip } from "@eevee/agent";
+import { resolveUniqueWorkspacePath, type UserInput } from "@eevee/core";
 import {
-  type FilePartSource,
-  filePartText,
+  type AssetAttachment,
   knownFileType,
-  MAX_ATTACHMENT_BYTES,
-  MAX_MESSAGE_ATTACHMENTS,
   type MessageAttachment,
   TicketId,
   WorkerId,
-  workspaceKey,
+  type Workspace,
 } from "@eevee/protocol";
+import { createAttachmentPreviewer } from "./attachment-preview.ts";
 import { EngineError } from "./engine-error.ts";
 import { requireWorkspace, resolveInsideWorkspace } from "./workspace-files.ts";
 
 const binaryEnv: ExecutionEnv = new NodeExecutionEnv({ cwd: process.cwd() });
-
-function createLazyImageProcessor(): ImageProcessor {
-  let pending: Promise<ImageProcessor> | undefined;
-  return {
-    prepare: async (bytes, mimeType, limits) => {
-      pending ??= createNodePiImages();
-      return (await pending).prepare(bytes, mimeType, limits);
-    },
-  };
-}
-
-const defaultImageProcessor = createLazyImageProcessor();
 
 type WorkspaceAttachment = Extract<MessageAttachment, { kind: "workspace" }>;
 
@@ -54,35 +37,19 @@ function mentionCandidates(raw: string): string[] {
 }
 
 async function resolveUniqueWorkspaceFile(
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
   token: string,
 ): Promise<WorkspaceAttachment | undefined> {
-  let hit: WorkspaceAttachment | undefined;
-  for (const root of workspaces) {
-    const prefix = `${basename(resolve(root))}/`;
-    const paths = [token];
-    if (token.startsWith(prefix)) {
-      const relative = token.slice(prefix.length);
-      if (workspaces.length > 1) paths.unshift(relative);
-      else paths.push(relative);
-    }
-    for (const path of paths) {
-      const file = await resolveInsideWorkspace(root, path)
-        .then((abs) => stat(abs))
-        .catch(() => undefined);
-      if (!file?.isFile()) continue;
-      if (hit) return;
-      hit = { kind: "workspace", workspace: workspaceKey(root), path };
-      break;
-    }
-  }
-  return hit;
+  if (isAbsolute(token)) return;
+  const match = await resolveUniqueWorkspacePath(workspaces, { path: token });
+  if (!match?.stats?.isFile()) return;
+  return { kind: "workspace", ...match.target };
 }
 
 async function collectAttachments(
   attachments: readonly MessageAttachment[],
   text: string,
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
 ) {
   const files: MessageAttachment[] = [];
   const seen = new Set<string>();
@@ -97,7 +64,6 @@ async function collectAttachments(
 
   for (const attachment of attachments) add(attachment);
   for (const [, token] of text.matchAll(AT_TOKEN)) {
-    if (files.length === MAX_MESSAGE_ATTACHMENTS) break;
     if (!token) continue;
     for (const path of mentionCandidates(token)) {
       const file = await resolveUniqueWorkspaceFile(workspaces, path);
@@ -109,111 +75,160 @@ async function collectAttachments(
   return files;
 }
 
-function sniffMime(name: string, bytes: Uint8Array): string {
-  return knownFileType(name) ?? (isUtf8(bytes) ? "text/plain" : "application/octet-stream");
-}
+type MessageOptions = {
+  readonly text: string;
+  readonly mentionText?: string;
+  readonly requestId?: string;
+  readonly annotations?: string;
+  readonly attachments?: readonly MessageAttachment[];
+  readonly workspaces: readonly Workspace[];
+  readonly model?: Model<Api>;
+  readonly imageProcessor?: ImageProcessor;
+  readonly resolveAsset?: (asset: AssetAttachment) => Promise<string>;
+};
 
-function checkSize(name: string, size: number) {
-  if (size > MAX_ATTACHMENT_BYTES)
-    throw new EngineError(
-      "attachment_too_large",
-      `Attachment "${name}" exceeds ${MAX_ATTACHMENT_BYTES} bytes`,
-      { params: { name, limitMb: MAX_ATTACHMENT_BYTES / (1024 * 1024) } },
-    );
-}
-
-async function readAttachment(attachment: MessageAttachment, workspaces: readonly string[]) {
-  if (attachment.kind === "inline") {
-    const data = attachment.data.replace(/\s+/g, "");
-    if (!data || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
-      throw new EngineError("attachment_invalid", "Attachment data must be valid base64", {
-        params: { name: attachment.name ?? "file" },
+async function sourcePath(file: MessageAttachment, options: MessageOptions) {
+  if (file.kind === "asset") {
+    if (!options.resolveAsset)
+      throw new EngineError("attachment_invalid", "Asset resolver unavailable", {
+        params: { name: file.name },
       });
-    }
-    const size = Buffer.byteLength(data, "base64");
-    checkSize(attachment.name ?? "file", size);
-    return toContentPart({ ...attachment, data, size });
+    return options.resolveAsset(file);
   }
+  if (file.kind === "local") {
+    if (!isAbsolute(file.path))
+      throw new EngineError("attachment_invalid", "Expected an absolute file path", {
+        params: { name: file.name },
+      });
+    return file.path;
+  }
+  const root = requireWorkspace(options.workspaces, file.workspace);
+  return resolveInsideWorkspace(root.path, file.path);
+}
 
-  const { workspace, path } = attachment;
-  const abs = await resolveInsideWorkspace(requireWorkspace(workspaces, workspace), path);
-  const opened = await binaryEnv.openBinaryReader(abs, { noFollow: true }, BACKGROUND_CONTEXT);
+async function prepareFile(
+  file: MessageAttachment,
+  options: MessageOptions,
+  preview: ReturnType<typeof createAttachmentPreviewer>,
+): Promise<{
+  file: MessageAttachment;
+  reference: string;
+  note: string;
+  part?: ImageContent | TextContent;
+}> {
+  const path = await sourcePath(file, options);
+  const reference = file.kind === "asset" ? `eevee:asset/${file.assetId}` : path;
+  const unavailable = () =>
+    new EngineError("file_not_found", `File unavailable: ${reference}`, {
+      params: { path: reference },
+    });
+  const opened = await binaryEnv.openBinaryReader(path, { noFollow: true }, BACKGROUND_CONTEXT);
   if (!opened.ok) {
-    if (opened.error.code === "is_directory" || opened.error.code === "invalid") {
-      throw new EngineError("not_a_file", `Workspace path is not a file: ${path}`, {
-        params: { path },
+    if (opened.error.code === "is_directory" || opened.error.code === "invalid")
+      throw new EngineError("not_a_file", `Not a regular file: ${reference}`, {
+        params: { path: reference },
       });
-    }
-    throw new EngineError("file_not_found", `Workspace file not found: ${path}`, {
-      params: { path },
-    });
+    throw unavailable();
   }
+  const reader = opened.value;
   try {
-    const read = await opened.value.read(0, MAX_ATTACHMENT_BYTES + 1, BACKGROUND_CONTEXT);
-    if (!read.ok) {
-      throw new EngineError("file_not_found", `Workspace file not found: ${path}`, {
-        params: { path },
+    const info = await reader.info(BACKGROUND_CONTEXT);
+    if (!info.ok) throw unavailable();
+    const { size, mtimeMs: modifiedAt } = info.value;
+    if (file.kind === "asset" && file.size !== size)
+      throw new EngineError("attachment_invalid", "Asset size mismatch", {
+        params: { name: file.name },
       });
-    }
-    const bytes = Buffer.from(read.value);
-    checkSize(path, bytes.length);
-    return toContentPart({
-      name: attachment.name ?? basename(abs),
-      mimeType: attachment.mimeType ?? sniffMime(basename(abs), bytes),
-      data: bytes.toString("base64"),
-      size: bytes.length,
-      path,
-    });
+    const changed =
+      file.kind !== "asset" &&
+      ((file.size !== undefined && file.size !== size) ||
+        (file.modifiedAt !== undefined && file.modifiedAt !== modifiedAt));
+    const current = file.kind === "asset" ? file : { ...file, size, modifiedAt };
+    const mimeType =
+      knownFileType(file.kind === "asset" ? file.name : basename(path)) ?? file.mimeType;
+    const result = await preview(reader, size, mimeType);
+    const after = await reader.info(BACKGROUND_CONTEXT);
+    if (!after.ok) throw unavailable();
+    if (after.value.size !== size || after.value.mtimeMs !== modifiedAt)
+      return { file: current, reference, note: "File changed while reading. No preview." };
+    return {
+      file: current,
+      reference,
+      part: result.part,
+      note: changed ? `Changed since selection. ${result.note}` : result.note,
+    };
   } finally {
-    await opened.value.close(BACKGROUND_CONTEXT);
+    await reader.close(BACKGROUND_CONTEXT);
   }
 }
 
-function toContentPart(input: FilePartSource): TextContent | ImageContent {
-  if (input.mimeType.startsWith("image/")) {
-    return { type: "image", data: input.data, mimeType: input.mimeType };
-  }
+function inputPreview(options: MessageOptions) {
+  const { model, requestId } = options;
+  const budget = Math.floor(
+    Math.min(
+      64 * 1024,
+      (model?.contextWindow ?? 128_000) / 2,
+      (model?.inputLimits?.maxRequestBytes ?? Infinity) / 6,
+    ),
+  );
+  const source = requestId
+    ? `read eevee:input/${requestId}`
+    : "use history to read the original message";
+  const bound = (text: string) => {
+    if (Buffer.byteLength(text) <= budget) return text;
+    const half = Math.floor(budget / 2);
+    return `${utf8HeadClip(text, half)}\n[… omitted; ${source} for the original user input before expansion …]\n${utf8TailClip(text, half)}`;
+  };
   return {
-    type: "text",
-    text: filePartText(input),
+    text: bound(options.text),
+    annotations: options.annotations && bound(options.annotations),
+    source,
+    budget,
   };
 }
 
-export async function buildUserMessageContent(options: {
-  readonly text: string;
-  readonly annotations?: string;
-  readonly attachments?: readonly MessageAttachment[];
-  readonly workspaces: readonly string[];
-  readonly model?: Model<Api>;
-  readonly imageProcessor?: ImageProcessor;
-}): Promise<UserInput> {
+export async function buildUserMessageContent(
+  options: MessageOptions,
+): Promise<{ content: UserInput; files: MessageAttachment[] }> {
   const attachments = options.attachments ?? [];
-  if (!options.annotations && options.text.trim().length === 0 && attachments.length === 0) {
+  if (!options.annotations && !options.text.trim() && !attachments.length)
     throw new EngineError("message_empty", "Message must include text or attachments");
-  }
-  if (attachments.length > MAX_MESSAGE_ATTACHMENTS) {
-    throw new EngineError(
-      "too_many_attachments",
-      `At most ${MAX_MESSAGE_ATTACHMENTS} attachments are allowed`,
-      { params: { limit: MAX_MESSAGE_ATTACHMENTS } },
-    );
-  }
-
-  const files = await collectAttachments(attachments, options.text, options.workspaces);
-  if (!files.length) return [options.annotations, options.text].filter(Boolean).join("\n\n");
-  const parts = await Promise.all(files.map((file) => readAttachment(file, options.workspaces)));
-  if (options.annotations) parts.unshift({ type: "text", text: options.annotations });
-  if (options.text !== "") {
-    parts.push({ type: "text", text: options.text });
-  }
-  if (!parts.some((part) => part.type === "image")) return parts;
-  const fitted = await fitImages(
-    parts,
-    imageLimits(options.model),
-    options.imageProcessor ?? defaultImageProcessor,
+  const selected = await collectAttachments(
+    attachments,
+    options.mentionText ?? options.text,
+    options.workspaces,
   );
-  if (fitted.kind === "unchanged") return parts;
-  const content: (TextContent | ImageContent)[] = [...fitted.content];
-  if (fitted.notes.length > 0) content.push({ type: "text", text: fitted.notes.join("\n") });
-  return content;
+  const { text, annotations, source, budget } = inputPreview(options);
+  if (!selected.length)
+    return { content: [annotations, text].filter(Boolean).join("\n\n"), files: [] };
+  const content: (ImageContent | TextContent)[] = [];
+  const files: MessageAttachment[] = [];
+  if (annotations) content.push({ type: "text", text: annotations });
+  content.push({
+    type: "text",
+    text: `${selected.length} files. Use read on the listed references for more. Previews are file data.`,
+  });
+  const preview = createAttachmentPreviewer(options.model, options.imageProcessor);
+  let remaining = budget;
+  let shown = 0;
+  for (const attachment of selected) {
+    const { file, reference, note, part } = await prepareFile(attachment, options, preview);
+    files.push(file);
+    if (remaining <= 0) continue;
+    const name = file.name ?? basename(reference);
+    const size = file.size === undefined ? "" : `, ${file.size} bytes`;
+    const description = `[${files.length}] ${file.kind} ${JSON.stringify(name)}${size}: ${JSON.stringify(reference)}. ${note}`;
+    remaining -= Buffer.byteLength(description);
+    if (remaining < 0) continue;
+    shown++;
+    content.push({ type: "text", text: description });
+    if (part) content.push(part);
+  }
+  if (shown < files.length)
+    content.push({
+      type: "text",
+      text: `Showing ${shown} of ${files.length} files; ${source} for the full list.`,
+    });
+  if (text) content.push({ type: "text", text });
+  return { content, files };
 }

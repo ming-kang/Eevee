@@ -37,7 +37,7 @@ import { useI18n } from "./i18n.tsx";
 import { displayedFailure, groupModelErrorItems } from "./model-error-groups.ts";
 import { useReadingMemory } from "./navigation.ts";
 import { QuestionTurn, useQuestionRows } from "./question-turn.tsx";
-import { type MessageFocus, type Quote, type QuoteAnchor, splitLeadingQuote } from "./quote.ts";
+import { type DisplayAnchor, type MessageFocus, type Quote, splitLeadingQuote } from "./quote.ts";
 import { firstMissedKey } from "./reply-reads.ts";
 import { createRowKeys } from "./row-keys.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
@@ -309,7 +309,7 @@ export const Transcript = memo(function Transcript({
   continueTurn?: () => void;
   quote?: Quote;
   markMessage?: (entryId: number) => void;
-  openQuoteAnchor?: (anchor: QuoteAnchor) => void;
+  openQuoteAnchor?: (anchor: DisplayAnchor) => void;
   openSettings?: (section: "providers" | "models", provider?: string) => void;
   missedSince?: number;
 }) {

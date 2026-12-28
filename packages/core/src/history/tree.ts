@@ -22,7 +22,8 @@ function toolPreview(tools: readonly TreeToolSummary[], query?: string): string 
 }
 
 function treeRow(entry: TreeEntry, readable: Readable, query?: string): TreeRow {
-  const user = entry.source === "user" ? userTextForPreview(entry.text) : undefined;
+  const user =
+    entry.source === "user" ? userTextForPreview(entry.text, entry.annotations) : undefined;
   const text = entry.source === "assistant" ? readable(entry.text) : (user?.body ?? entry.text);
   const preview =
     entry.source === "tool" && entry.tools?.length

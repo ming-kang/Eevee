@@ -4,7 +4,15 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 
 ## [Unreleased]
 
+**Before switching builds:** Stop the Engine and back up your data. Use a new `EEVEE_HOME` and fresh browser site data. This build does not migrate older development data.
+
 ### Changed
+- Paste images or drop files to save the originals in the project (up to 500 MB per file). There’s no four-file limit. Use **+ → Reference** to point to local files without copying them, or **Mention** for workspace files and Tickets. Model previews depend on the model and the available space in its context.
+- The file and workspace picker opens at your home folder by default. Filter the current folder, paste a path or select files across folders before confirming. Shortcuts follow your system’s folder locations.
+- Project settings show how much space uploads use. Download or delete individual unsent files. Files in the current or paused draft are protected in this window; check other windows before deleting.
+- **Breaking:** Workspaces have stable project-specific IDs. Reordering or explicitly moving a workspace keeps file links and discussions. Replacing it or removing and re-adding it starts fresh. File saves from a previous location are refused.
+- History keeps your original commands, annotations and file references separately from the previews and expanded instructions sent to the model. Imported originals can be downloaded from the conversation.
+- Config import now shows what will be replaced or removed and which providers need sign-in. Config backups don’t include separately stored accounts.
 - The file tree stays in the sidebar, with the Board and documents in the center. Document tabs always show a close button. Collapse the Router on the right and reopen it from the chat icon without leaving your document.
 - The Board now uses the full center pane to show work in progress, open Tickets and recent history. Open Tickets from the Board or a conversation in tabs alongside files. Closing a tab leaves the Ticket untouched.
 - Read Tickets with interactive GenUI previews and jump to Worker reports without losing your place. **Quote in chat** adds the Ticket to your draft without sending it. Use the Ticket menu to find related conversations or type `@` in the composer to reference a Ticket.
@@ -28,6 +36,12 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - **Breaking:** The Router and Workers now start summarizing older messages in the background based on each model’s context window. The separate context limits are gone from Settings and the API. The conversation can continue while the summary is prepared, and new messages stay verbatim.
 
 ### Fixed
+- Withdrawing a queued message or stopping a turn keeps unsent messages available after a disconnect or restart. Editing a returned message preserves your current draft.
+- Long messages no longer disconnect the live conversation at 4 MiB. The Router can look up the full text when only an excerpt fits.
+- Ambiguous file links no longer silently select the first workspace. Moving the data directory no longer sends task log lookups back to its old location.
+- The Engine stops with a recovery message if it can’t read any existing project records. If only some records are unreadable, the others still open and the app warns you instead of reporting a deletion.
+- Startup cleanup leaves unrelated files in the trash directory alone, and rebuilding history after a reset preserves newer marks.
+- File sizes now use the same decimal MB as the upload limit. Uploads report insufficient space or a locked file instead of a generic failure.
 - A late summary no longer resumes a stopped or failed conversation or sends its queued messages. Manual compaction reports success only after the summary is applied.
 - Handoffs keep both ends of long instructions and point back to the original messages when available.
 - History previews distinguish your words, quoted passages, marks and attached images. Searching no longer pairs hits from different turns as a question and answer.

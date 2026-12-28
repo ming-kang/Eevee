@@ -1,37 +1,49 @@
-import { parseFilePart } from "@eevee/protocol";
+import { formatEeveeRef, type MessageAttachment, type RouterInputData } from "@eevee/protocol";
+import type { Translate } from "./i18n-core.ts";
+import { quoteAnchorLabel } from "./quote.ts";
+import type { Prose } from "./transcript.ts";
 
-export type UserReference = { kind: "file" | "ticket"; label: string; detail?: string };
+export type UserReference = {
+  kind: "file" | "ticket";
+  label: string;
+  detail?: string;
+  file?: MessageAttachment;
+};
 
-export function parseUserReferences(source: string) {
-  const references = new Map<string, UserReference>();
-  function add(reference: UserReference) {
-    references.set(userReferenceKey(reference), reference);
-  }
-  const text = source.replace(
-    /^(?:<file [^\n>]*>[\s\S]*?<\/file>|<ticket [^\n>]*>[\s\S]*?<\/ticket>)[ \t]*(?=\r?$)/gm,
-    (envelope) => {
-      const file = parseFilePart(envelope);
-      if (file) {
-        add({ kind: "file", label: file.name, detail: file.path });
-        return "";
-      }
-      const attributes = /^<ticket ([^\n>]+)>/.exec(envelope)?.[1];
-      if (!attributes) return envelope;
-      const id = /(?:^|\s)id="([^"]+)"/.exec(attributes)?.[1];
-      const label = /(?:^|\s)title="([^"]*)"/
-        .exec(attributes)?.[1]
-        ?.replace(
-          /&(amp|quot|lt|gt);/g,
-          (entity) => ({ "&amp;": "&", "&quot;": '"', "&lt;": "<", "&gt;": ">" })[entity] ?? entity,
-        );
-      const name = label || id;
-      if (!name) return envelope;
-      add({ kind: "ticket", label: name, ...(id ? { detail: id } : {}) });
-      return "";
-    },
+function fileReference(file: MessageAttachment): UserReference {
+  const label =
+    file.kind === "workspace" ? (file.name ?? file.path.split("/").at(-1) ?? file.path) : file.name;
+  const detail =
+    file.kind === "asset"
+      ? `eevee:asset/${file.assetId}`
+      : file.kind === "workspace"
+        ? formatEeveeRef({ kind: "file", workspace: file.workspace, path: file.path })
+        : file.path;
+  return { kind: "file", label, detail, file };
+}
+
+export function inputProse(input: RouterInputData) {
+  const references = (input.files ?? input.attachments ?? []).map(fileReference);
+  return {
+    text: input.text,
+    ...(input.annotations?.length && { annotations: input.annotations }),
+    ...(references.length && { references }),
+  };
+}
+
+export function fileOrigin(file: MessageAttachment, t: Translate) {
+  return t(file.kind === "asset" ? "Saved" : file.kind === "local" ? "Reference" : "Mention");
+}
+
+export function userMessageText(item: Prose, t: Translate) {
+  const quotes = item.annotations?.map(({ source, excerpt, feedback }) => {
+    const quote = [source && quoteAnchorLabel(source), excerpt].filter(Boolean).join("\n");
+    return [quote && `> ${quote.replaceAll("\n", "\n> ")}`, feedback].filter(Boolean).join("\n\n");
+  });
+  const files = item.references?.map(({ label, detail, file }) =>
+    file ? `- ${fileOrigin(file, t)} · ${label} (${detail})` : `- ${label}`,
   );
-  if (!references.size) return { text: source, references: [] };
-  return { text: text.trim(), references: [...references.values()] };
+  return [...(quotes ?? []), item.text, files?.join("\n")].filter(Boolean).join("\n\n");
 }
 
 export function userReferenceKey({ kind, label, detail }: UserReference) {

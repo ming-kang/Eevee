@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { CompactionEntry, type ConversationId, UserEntry } from "@earendil-works/pi-durable";
-import { PASSIVE_COMPACTION_KIND, WorkerId } from "@eevee/protocol";
+import { CompactionEntry, type ConversationId } from "@earendil-works/pi-durable";
+import { PASSIVE_COMPACTION_KIND, routerInputData, WorkerId } from "@eevee/protocol";
 import {
   apiError,
   createRouterWork,
@@ -52,7 +52,7 @@ test("compaction files are scoped to the selected passive or blocking slice", as
         readFiles: ["second"],
         modifiedFiles: [],
       });
-      const ordinary = (await root.context(context)).entries.find(UserEntry.is);
+      const ordinary = (await root.context(context)).entries.find(routerInputData);
       assert.ok(ordinary);
       for (const entryId of [0, ordinary.id, Number.MAX_SAFE_INTEGER]) {
         await assert.rejects(

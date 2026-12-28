@@ -84,7 +84,7 @@ export async function assertWorkspacesReady(workspaces: readonly string[]): Prom
       },
     );
   }
-  return [...new Set(inputs.map(({ dir }) => dir))];
+  return inputs.map(({ dir }) => dir);
 }
 
 async function checkModelSlotReady(
@@ -183,7 +183,7 @@ export async function computeReadinessReport(deps: ReadinessReportDeps): Promise
     return pending;
   };
   for (const project of projects) {
-    for (const dir of project.workspaces) {
+    for (const { path: dir } of project.workspaces) {
       checkWorkspaceOnce(dir);
     }
   }
@@ -207,7 +207,7 @@ export async function computeReadinessReport(deps: ReadinessReportDeps): Promise
   }
 
   for (const project of projects) {
-    for (const dir of project.workspaces) {
+    for (const { path: dir } of project.workspaces) {
       const issue = await checkWorkspaceOnce(dir);
       if (issue !== undefined) {
         issues.push({

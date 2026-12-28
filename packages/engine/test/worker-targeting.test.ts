@@ -43,19 +43,19 @@ test("Ticket annotations address the Router, preserve the reference on retry and
         feedback: "Keep the first draft.",
       };
       const message = {
-        text: annotationBlock([annotation]),
+        annotations: [annotation],
         requestId: "send-ticket-to-router",
       };
       const sent = await client.sendRouterMessage(id, message);
       await waitFor(() => inputs.length === 1, "Router saw the Ticket reference");
-      assert.equal(inputs[0], message.text);
+      assert.equal(inputs[0], annotationBlock(message.annotations));
       const replay = await client.sendRouterMessage(id, message);
       assert.equal(replay.submissionId, sent.submissionId);
       assert.equal(replay.deduplicated, true);
       await assert.rejects(
         client.sendRouterMessage(id, {
           ...message,
-          text: annotationBlock([{ ...annotation, feedback: "Revise." }]),
+          annotations: [{ ...annotation, feedback: "Revise." }],
         }),
         apiError(422, "idempotency_mismatch"),
       );

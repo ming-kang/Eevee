@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { constants, type Stats } from "node:fs";
-import { type FileHandle, lstat, open, rename, rm, stat as statFile } from "node:fs/promises";
+import { constants, renameSync, type Stats } from "node:fs";
+import { type FileHandle, lstat, open, rm, stat as statFile } from "node:fs/promises";
 import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -8,6 +8,7 @@ import {
   type BackgroundTaskRecord,
   mimeForFilename,
   type ProjectId,
+  type Workspace,
   type WriteWorkspaceFileResponse,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
@@ -63,9 +64,10 @@ const serveSecret = randomBytes(32);
 const sandbox = "sandbox allow-scripts allow-forms allow-modals allow-downloads";
 
 async function openWorkspaceFile(
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
   workspace: string | null,
   relPath: string | null,
+  binding?: number,
 ) {
   if (workspace === null || relPath === null) {
     throw new EngineError("invalid_request", "workspace and relPath are required");
@@ -74,7 +76,8 @@ async function openWorkspaceFile(
     throw outsideWorkspace("Invalid workspace file path", relPath);
   }
   const root = requireWorkspace(workspaces, workspace);
-  const path = await resolveInsideWorkspace(root, relPath);
+  if (binding !== undefined && binding !== root.binding) throw bindingConflict();
+  const path = await resolveInsideWorkspace(root.path, relPath);
   const file = await open(
     path,
     constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
@@ -94,11 +97,11 @@ async function openWorkspaceFile(
   }
 }
 
-export function workspaceServeCapability(projectId: ProjectId, root: string) {
+export function workspaceServeCapability(projectId: ProjectId, root: Workspace) {
   return (
     "~" +
     createHmac("sha256", serveSecret)
-      .update(JSON.stringify([projectId, root]))
+      .update(JSON.stringify([projectId, root.key, root.path, root.binding]))
       .digest("hex")
   );
 }
@@ -138,7 +141,7 @@ async function sendFileRange(
 
 export async function serveWorkspaceFile(
   res: ServerResponse,
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
   workspace: string | null,
   relPath: string | null,
   {
@@ -218,7 +221,7 @@ export async function serveTaskLog(
 
 export async function serveCommittedImage(
   res: ServerResponse,
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
   workspace: string | null,
   relPath: string | null,
 ): Promise<void> {
@@ -226,7 +229,7 @@ export async function serveCommittedImage(
   const mime = mimeForFilename(basename(relPath ?? ""));
   if (relPath === null || !mime.startsWith("image/"))
     throw new EngineError("invalid_request", "Only committed images can be previewed");
-  const data = await readCommittedFile(root, relPath);
+  const data = await readCommittedFile(root.path, relPath);
   res.writeHead(200, {
     "Content-Type": PREVIEW_TYPES.has(mime) ? mime : "application/octet-stream",
     "Content-Length": data.length,
@@ -251,13 +254,26 @@ async function withWriteLock<T>(path: string, fn: () => Promise<T>): Promise<T> 
   }
 }
 
-/** Takes the reader of the current list, so a workspace removed while the save is under way refuses it. */
+function bindingConflict() {
+  return new EngineError("revision_conflict", "Workspace location changed");
+}
+
 export async function writeWorkspaceFile(
-  workspaces: () => readonly string[],
+  workspaces: () => readonly Workspace[],
   query: URLSearchParams,
   body: Buffer,
   ifMatch?: string,
 ): Promise<WriteWorkspaceFileResponse> {
+  const bindings = query.getAll("binding");
+  const binding = Number(bindings[0]);
+  if (
+    bindings.length !== 1 ||
+    !Number.isSafeInteger(binding) ||
+    binding < 1 ||
+    String(binding) !== bindings[0]
+  ) {
+    throw new EngineError("invalid_request", "binding must be a positive integer");
+  }
   const expected = query.get("expectedMtime") ?? ifMatch?.replace(/^"([^"]+)"$/, "$1");
   if (
     expected !== null &&
@@ -268,7 +284,12 @@ export async function writeWorkspaceFile(
   }
   const workspace = query.get("workspace");
   const relPath = query.get("relPath");
-  const { file, root, path, stat } = await openWorkspaceFile(workspaces(), workspace, relPath);
+  const { file, root, path, stat } = await openWorkspaceFile(
+    workspaces(),
+    workspace,
+    relPath,
+    binding,
+  );
   await file.close();
   const conflict = () =>
     new EngineError("file_conflict", "Workspace file changed on disk", {
@@ -286,7 +307,7 @@ export async function writeWorkspaceFile(
       await output.close();
     }
     return await withWriteLock(path, async () => {
-      if ((await resolveInsideWorkspace(root, relPath ?? "")) !== path) throw conflict();
+      if ((await resolveInsideWorkspace(root.path, relPath ?? "")) !== path) throw conflict();
       const current = await lstat(path);
       if (
         !current.isFile() ||
@@ -297,8 +318,10 @@ export async function writeWorkspaceFile(
       ) {
         throw conflict();
       }
-      requireWorkspace(workspaces(), workspace ?? "");
-      await rename(temporary, path);
+      const latest = requireWorkspace(workspaces(), root.key);
+      if (latest.path !== root.path || latest.binding !== binding) throw bindingConflict();
+      // No project update can run between the last binding check and replacement.
+      renameSync(temporary, path);
       const updated = await statFile(path);
       return { size: updated.size, mtimeMs: updated.mtimeMs };
     });

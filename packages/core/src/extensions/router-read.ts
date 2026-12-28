@@ -9,18 +9,26 @@ import { createReadTool, type ReadToolInput } from "@earendil-works/pi-durable/t
 import { DEFAULT_MAX_BYTES, truncateHead, utf8HeadClip } from "@eevee/agent";
 import { type AgentRole, guidePath, parseEeveeRef, WorkerId } from "@eevee/protocol";
 import { guideText } from "../guides.ts";
+import { originalInput } from "../history/projection.ts";
 import { routerMessage } from "../history/read.ts";
-import type { RouterHistoryAccess } from "../history/records.ts";
+import { eventBody, type RouterHistoryAccess } from "../history/records.ts";
+import { visibleRouterInput } from "../history/visibility.ts";
+import { type VerifiedInputAsset, visibleInputAsset } from "../input-assets.ts";
 import { routerTicketViewInTx, workerReplyLink, workerSummaryInTx } from "../router-tickets.ts";
 import { workerResultInTx } from "../ticket-results.ts";
 import { requireTicketInTx, requireWorkerInTx, workerInTx } from "../ticket-store.ts";
 import { workerConversationId } from "../ticket-workers.ts";
 import { toolErrorResult } from "./tool-result.ts";
 
+export type OpenInputAsset = (
+  asset: VerifiedInputAsset,
+) => Promise<{ path: string; workingCopy: boolean }>;
+
 export function wrapUniversalRead(
   role: AgentRole,
   genui: () => boolean,
   getIndex?: RouterHistoryAccess,
+  openAsset?: OpenInputAsset,
 ) {
   const links =
     role === "router"
@@ -28,9 +36,25 @@ export function wrapUniversalRead(
       : "Read your Ticket (eevee:t-1), a Worker on it (eevee:w-2), or a message on that Ticket (eevee:w-2/m-4).";
   return wrapTool(createReadTool(), (files) => ({
     ...files,
-    description: `${files.description} ${links}`,
+    description: `${files.description} ${links}${openAsset ? " Read an imported file by its eevee:asset/… reference. Other binary formats return a temporary working copy for local tools." : ""}`,
     async execute(args, api, context) {
       try {
+        if (args.path.startsWith("eevee:asset/")) {
+          if (!openAsset || api.conversationId !== ROOT_CONVERSATION_ID)
+            return toolErrorResult("Input asset unavailable.");
+          const asset = await visibleInputAsset(
+            api,
+            args.path.slice("eevee:asset/".length),
+            context,
+          );
+          const { path, workingCopy } = await openAsset(asset);
+          if (workingCopy)
+            return resourceLines(
+              `Working copy: ${path}\n${asset.size} bytes. Changes do not affect the original. Read ${args.path} again if the copy expires.`,
+              { path: args.path },
+            );
+          return await files.execute({ ...args, path }, api, context);
+        }
         return await executeUniversalRead(args, api, context, files, genui, getIndex);
       } catch (error) {
         return toolErrorResult(error instanceof Error ? error.message : String(error));
@@ -57,6 +81,22 @@ async function executeUniversalRead(
     return resourceLines(guideText(guide), args);
   }
   if (!args.path.startsWith("eevee:")) return files.execute(args, api, context);
+  const requestId = /^eevee:input\/([A-Za-z0-9._:-]{1,128})$/.exec(args.path)?.[1];
+  if (requestId) {
+    if (!getIndex || api.conversationId !== ROOT_CONVERSATION_ID)
+      throw new Error("Input unavailable.");
+    const visible = await api.commit(async (tx) => {
+      const item = await tx.submissionByRequest(ROOT_CONVERSATION_ID, requestId);
+      return visibleRouterInput(tx, item);
+    }, context);
+    if (!visible) throw new Error("Input unavailable.");
+    const { entryId, input } = visible;
+    return resourceLines(
+      `[eevee:m-${entryId}] ${eventBody(originalInput(input))}`,
+      args,
+      `Use history read with range=m-${entryId} for character pagination.`,
+    );
+  }
   const ref = parseEeveeRef(args.path);
   if (!ref) throw new Error(`Invalid Eevee link: ${args.path}.`);
   if (ref.kind === "file") return files.execute(args, api, context);
@@ -68,7 +108,7 @@ async function executeUniversalRead(
     if (!getIndex) throw new Error("History is unavailable.");
     const message = routerMessage(await getIndex(context), ref.entryId);
     return resourceLines(
-      message.text,
+      eventBody(message),
       args,
       `Use history read with range=m-${ref.entryId} for character pagination.`,
     );

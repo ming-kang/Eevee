@@ -1,9 +1,4 @@
-import {
-  type ProjectId,
-  type ProjectSummary,
-  type WorkspaceKey,
-  workspaceKey,
-} from "@eevee/protocol";
+import type { ProjectId, ProjectSummary, Workspace, WorkspaceKey } from "@eevee/protocol";
 import { useSyncExternalStore } from "react";
 
 type InWorkspace = { readonly workspace: WorkspaceKey };
@@ -29,11 +24,14 @@ export function setShownProjects(projects: typeof shown) {
   shown = projects;
 }
 
+export const workspaceCacheKey = (workspaces: readonly Workspace[]) =>
+  workspaces.map(({ key, binding }) => `${key}.${binding}`).join(",");
+
 export function knownItems<T extends InWorkspace>(
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
   items: readonly T[],
 ): T[] {
-  const keys = new Set(workspaces.map(workspaceKey));
+  const keys = new Set(workspaces.map(({ key }) => key));
   return items.filter(({ workspace }) => keys.has(workspace));
 }
 

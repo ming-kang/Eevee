@@ -12,6 +12,7 @@
 @import "./styles/task-reader.css";
 @import "./styles/pickers.css";
 @import "./styles/workbench.css";
+@import "./styles/directory-browser.css";
 @import "./styles/transcript.css";
 @import "./styles/tool-evidence.css";
 @import "./styles/turn-rail.css";
@@ -254,26 +255,6 @@
   .modal > .bar h2 { @apply text-base font-medium; }
   .modal:focus { outline: none; }
   .modal::backdrop { background: var(--ev-backdrop); }
-  .directory-browser { @apply w-[min(46rem,calc(100vw-2rem))]; }
-  .directory-browser[open] { animation: none; }
-  .directory-panel { @apply grid gap-3; }
-  .directory-location, .directory-controls { @apply flex min-w-0 items-center gap-2; }
-  .directory-controls .search { @apply flex flex-1 items-center gap-2 text-muted; }
-  .directory-controls .search svg { @apply left-2.5; }
-  .directory-controls .button { @apply inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap; }
-  .directory-crumbs { @apply flex items-center gap-1 overflow-x-auto whitespace-nowrap text-sm; }
-  .directory-crumb { @apply flex shrink-0 items-center gap-1 text-muted; }
-  .directory-crumb svg { @apply size-3.5; }
-  .directory-crumb button { @apply rounded px-1 py-1 can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
-  .directory-crumb button[aria-current] { @apply font-medium text-ink; }
-  .directory-contents { @apply grid h-[min(20rem,36dvh)] min-h-32 grid-cols-[min(34%,11rem)_1fr] overflow-hidden rounded-lg border border-line; }
-  .directory-shortcuts, .directory-entries { @apply min-w-0 overflow-y-auto p-1; }
-  .directory-entries:focus { outline: none; }
-  .directory-shortcuts { @apply border-r border-line bg-surface; }
-  .directory-shortcuts h3 { @apply px-2 pb-1 pt-3 text-xs font-medium text-muted; }
-  .directory-contents .row { @apply min-h-8 gap-2 text-sm font-normal; }
-  .directory-git { @apply inline-flex items-center gap-1 rounded border border-line px-1.5 text-xs text-muted; }
-  .directory-git svg { @apply size-3; }
   .dialog-body { @apply p-4 sm:p-5; }
   .project-dialog { @apply max-h-[calc(100vh-48px)] overflow-hidden; }
   .project-dialog[open], .project-dialog .dialog-body, .project-form { @apply flex min-h-0 flex-col; }

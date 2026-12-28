@@ -5,7 +5,6 @@ import {
   ProjectId,
   parseFileLink,
   type WorkspaceKey,
-  workspaceKey,
 } from "@eevee/protocol";
 import { type PreviewRange, sourceSelection } from "./preview-focus.ts";
 
@@ -74,24 +73,29 @@ export function isPlaceholderImageUrl(href: string) {
   return /\.{3}|…|%e2%80%a6/i.test(resource);
 }
 
-export function workspaceUrl(projectId: ProjectId, root: string, path: string) {
+export function workspaceUrl(projectId: ProjectId, root: WorkspaceKey, path: string) {
   return (
     `${API_PREFIX}/projects/` +
     encodeURIComponent(projectId) +
     "/files/raw?" +
-    new URLSearchParams({ workspace: workspaceKey(root), relPath: path })
+    new URLSearchParams({ workspace: root, relPath: path })
   );
 }
 
-function workspaceServeRoot(projectId: ProjectId, root: string) {
-  return `${API_PREFIX}/projects/${encodeURIComponent(projectId)}/files/serve/${workspaceKey(root)}/`;
+function workspaceServeRoot(projectId: ProjectId, root: WorkspaceKey) {
+  return `${API_PREFIX}/projects/${encodeURIComponent(projectId)}/files/serve/${root}/`;
 }
 
-export function workspaceServeUrl(projectId: ProjectId, root: string, path: string) {
+export function workspaceServeUrl(projectId: ProjectId, root: WorkspaceKey, path: string) {
   return workspaceServeRoot(projectId, root) + path.split("/").map(encodeURIComponent).join("/");
 }
 
-export function workspaceImageUrl(projectId: ProjectId, root: string, path: string, href: string) {
+export function workspaceImageUrl(
+  projectId: ProjectId,
+  root: WorkspaceKey,
+  path: string,
+  href: string,
+) {
   if (!href || isPlaceholderImageUrl(href) || /^(?:[/#?]|[\w+.-]+:)|\\|%2f|%5c/i.test(href))
     return undefined;
   const origin = "https://workspace.invalid";

@@ -19,6 +19,7 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  roots,
   routerCreateTicket,
   routerSendTicket,
   startTicket,
@@ -268,7 +269,7 @@ test("a project directive appears once, separate from the built-in role and repo
       await writeFile(join(dir, "AGENTS.md"), "Repository directive.");
     },
     config: (dir) => ({
-      workspaces: [dir, join(dir, "extra")],
+      workspaces: roots(dir, join(dir, "extra")),
       sharedInstructions: "Project directive.",
     }),
   });

@@ -67,6 +67,10 @@ export const DirectoryEntrySchema = obj({
   name: str({ minLength: 1 }),
   path: str({ minLength: 1 }),
   git: opt(bool()),
+  kind: opt(oneOf(["file", "directory"])),
+  size: opt(int({ minimum: 0 })),
+  modifiedAt: opt(num()),
+  place: opt(oneOf(["system", "home", "downloads", "documents", "desktop"])),
 });
 export type DirectoryEntry = Static<typeof DirectoryEntrySchema>;
 
@@ -75,6 +79,8 @@ export const ListDirectoriesResponseSchema = obj({
   parentDir: nullable(str()),
   exactDirectory: nullable(str()),
   entries: arr(DirectoryEntrySchema),
+  more: bool(),
+  file: opt(DirectoryEntrySchema),
   roots: arr(DirectoryEntrySchema),
   drives: opt(arr(DirectoryEntrySchema)),
   recent: opt(arr(DirectoryEntrySchema)),

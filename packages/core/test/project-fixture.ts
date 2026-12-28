@@ -32,6 +32,7 @@ import {
   type WorkerId,
   type WorkerProfile,
   type WorkerTarget,
+  type Workspace,
 } from "@eevee/protocol";
 import { compactionResult } from "../src/compaction-placement.ts";
 import { AgentScheduleDoc, WorkerRunDoc } from "../src/docs.ts";
@@ -57,6 +58,15 @@ export async function workerOf(
   return worker;
 }
 
+export function roots(first: string, ...rest: string[]): ProjectConfig["workspaces"] {
+  const root = (path: string, index: number): Workspace => ({
+    key: `ws-${index + 2}`,
+    path,
+    binding: 1,
+  });
+  return [{ key: "ws-1", path: first, binding: 1 }, ...rest.map(root)];
+}
+
 type TestProjectConfigInput = Omit<ProjectConfig, "title" | "limits"> & {
   readonly title?: string;
   readonly limits?: Partial<ProjectLimits>;
@@ -70,7 +80,7 @@ type ProjectConfigCell = ProjectConfigSource & {
 function resolveTestConfig(input: TestProjectConfigInput): ProjectConfig {
   return {
     ...input,
-    title: input.title ?? basename(input.workspaces[0]),
+    title: input.title ?? basename(input.workspaces[0].path),
     limits: resolveProjectLimits(input.limits ?? {}),
   };
 }
@@ -307,7 +317,7 @@ export async function openTestProject(options: OpenTestProjectOptions = {}) {
   const storage = new MemoryStorage();
   const slot = { provider: faux.provider.id, modelId };
   const config = createProjectConfigCell({
-    workspaces: [dir] as [string, ...string[]],
+    workspaces: roots(dir),
     modelSlots: { router: slot, workers: { Balanced: slot } },
     ...(typeof options.config === "function" ? options.config(dir) : options.config),
   });

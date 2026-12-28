@@ -9,6 +9,7 @@ import {
 import type { BashToolOptions, PowerShellToolOptions } from "@earendil-works/pi-durable/tools";
 import type { BackgroundTaskId } from "@eevee/protocol";
 import { AGENT_EXTENSIONS } from "../index.ts";
+import type { ShellEnvironment } from "./docs.ts";
 import type { CreateLogStream } from "./shell-run.ts";
 import {
   type BackgroundShellTask,
@@ -20,13 +21,13 @@ import { createTasksTool, type KillConversationTaskOperations } from "./tasks-to
 
 export type TasksExtensionOptions = {
   readonly backgroundAfterMs?: number | (() => number);
-  readonly env?: () => Record<string, string> | undefined;
+  readonly shellEnvironment?: ShellEnvironment;
   readonly logPath?: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
   readonly maxLogBytes?: number;
   readonly maxActivePerConversation?: number;
   readonly maxActiveTotal?: number;
-  readonly bash?: BashToolOptions;
-  readonly powerShell?: boolean | PowerShellToolOptions;
+  readonly bash?: Omit<BashToolOptions, "prepare">;
+  readonly powerShell?: boolean | Omit<PowerShellToolOptions, "prepare">;
   readonly getHarness?: () => KillConversationTaskOperations;
   readonly notifyCompletion?: TaskCompletionNotifier;
   readonly closing?: AbortSignal;
@@ -54,7 +55,10 @@ export function createTasksExtension(options: TasksExtensionOptions = {}) {
     backgroundAfterMs,
     backgroundShellTask,
     ...(options.getHarness === undefined ? {} : { getHarness: options.getHarness }),
-    ...(options.env === undefined ? {} : { extraEnv: options.env }),
+    logPath,
+    ...(options.shellEnvironment === undefined
+      ? {}
+      : { shellEnvironment: options.shellEnvironment }),
     ...(options.closing === undefined ? {} : { closing: options.closing }),
   };
   const tools: ToolRegistration[] = [
@@ -73,9 +77,7 @@ export function createTasksExtension(options: TasksExtensionOptions = {}) {
       }),
     );
   }
-  tools.push(
-    createTasksTool(options.getHarness === undefined ? {} : { getHarness: options.getHarness }),
-  );
+  tools.push(createTasksTool({ ...options, logPath }));
 
   return defineExtension<ToolRegistration>({
     name: AGENT_EXTENSIONS.tasks,
@@ -106,6 +108,7 @@ export {
   type ShellTaskCountsDocValue,
   shellTaskCountsOf,
   TASKS_TOOL_NAME,
+  type TaskLogPath,
 } from "./docs.ts";
 export {
   MAX_FILTER_SCAN_BYTES,

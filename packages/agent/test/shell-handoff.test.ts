@@ -248,6 +248,7 @@ test("a handed-off command survives stopping the turn and can be killed with its
         id,
         "tool",
         BACKGROUND_CONTEXT,
+        th.logPath,
       );
       assert.equal(record?.cancelReason, "tool");
       assert.equal(await readFile(record?.logPath as string, "utf8"), "early\n");
@@ -543,7 +544,13 @@ test("manual handoff while running keeps a readable log and stops inline output 
         const live = await th.harness.snapshot(LiveDoc, conv.id, BACKGROUND_CONTEXT);
         return live?.tools?.[0]?.output?.includes("before-detach") === true;
       }, "inline output before detach");
-      const record = await handoffConversationTask(th.harness, conv.id, id, BACKGROUND_CONTEXT);
+      const record = await handoffConversationTask(
+        th.harness,
+        conv.id,
+        id,
+        BACKGROUND_CONTEXT,
+        th.logPath,
+      );
       assert.ok(record);
       assert.equal(record.status, "running");
       assert.ok(record.logPath && existsSync(record.logPath), "log path readable at handoff");

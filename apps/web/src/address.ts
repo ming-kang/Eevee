@@ -11,8 +11,8 @@ import {
   resolveWorkspaceIndex,
   TicketId,
   WorkerId,
+  type Workspace,
   type WorkspaceKey,
-  workspaceKey,
   workspaceRoot,
 } from "@eevee/protocol";
 import type { BoardSelection } from "./board.ts";
@@ -39,6 +39,7 @@ type Address = {
 type LinkedRef = EeveeTicketRef | EeveeWorkerRef | EeveeFileRef | EeveeMessageRef;
 
 const PROJECT = /^p-[0-9a-f]{8}/;
+const isWorkspaceKey = (value: string): value is WorkspaceKey => /^ws-[0-9a-z]+$/.test(value);
 const LINES = /^([1-9]\d{0,8})(?:-([1-9]\d{0,8}))?$/;
 const COUNT = /^[1-9]\d{0,14}$/;
 
@@ -98,7 +99,7 @@ function fileSteps(file: FileSpot | undefined) {
   const query = [
     key && `key=${key}`,
     routerSource !== undefined && `from=${routerSource}`,
-    workspace !== undefined && `in=${encodeURIComponent(workspace)}`,
+    workspace !== undefined && `in=${encodeURIComponent(/[\\/]/.test(workspace) ? "" : workspace)}`,
     start !== undefined && `lines=${start}${end !== undefined && end > start ? `-${end}` : ""}`,
     heading !== undefined && `at=${encodeURIComponent(heading)}`,
     diff && "diff",
@@ -163,7 +164,7 @@ function parseFile(steps: readonly string[], query: string): Place | undefined {
   const workspace = params.get("in");
   if (
     workspace === "" ||
-    (key !== null && (from !== null || workspace !== null || !/^ws-[0-9a-z]+$/.test(key)))
+    (key !== null && (from !== null || workspace !== null || !isWorkspaceKey(key)))
   )
     return;
   if (from !== null && !/^[1-9]\d{0,15}(?:\.[1-9]\d{0,15})?$/.test(from)) return;
@@ -176,7 +177,7 @@ function parseFile(steps: readonly string[], query: string): Place | undefined {
   return inFile({
     path: steps.join("/"),
     ...(key
-      ? { key: key as WorkspaceKey }
+      ? { key }
       : {
           ...(workspace && { workspace }),
           ...(routerSource && { routerSource }),
@@ -224,20 +225,21 @@ export function parseAddress(hash: string): Address {
 }
 
 export function hintedWorkspace(
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
   hint: string | undefined,
-): string | undefined {
+): Workspace | undefined {
   if (hint === undefined) return workspaces[0];
   return workspaces[resolveWorkspaceIndex(workspaces, hint) ?? -1];
 }
 
-export const spotRoot = (workspaces: readonly string[], file: FileSpot) =>
+export const spotRoot = (workspaces: readonly Workspace[], file: FileSpot) =>
   file.key && workspaceRoot(workspaces, file.key);
 
 export function addressOf(
   ref: LinkedRef,
   origin: ProjectId,
   routerSource?: RouterFileSource,
+  workspaces: readonly Workspace[] = [],
 ): string {
   const project = projectSlug(("projectId" in ref && ref.projectId) || origin);
   switch (ref.kind) {
@@ -254,11 +256,17 @@ export function addressOf(
       return formatAddress(project, inTicket(ref.ticketId));
     case "file": {
       const { kind: _, workspace, routerSource: from = routerSource, ...location } = ref;
-      if (from === undefined && workspace && /[\\/]/.test(workspace))
-        return formatAddress(project, inFile({ ...location, key: workspaceKey(workspace) }));
+      if (from !== undefined)
+        return formatAddress(
+          project,
+          inFile({ ...location, workspace: publicWorkspaceHint(workspace), routerSource: from }),
+        );
+      const key =
+        workspace &&
+        (isWorkspaceKey(workspace) ? workspace : hintedWorkspace(workspaces, workspace)?.key);
       return formatAddress(
         project,
-        inFile({ ...location, workspace: publicWorkspaceHint(workspace), routerSource: from }),
+        inFile(key ? { ...location, key } : { ...location, workspace }),
       );
     }
   }

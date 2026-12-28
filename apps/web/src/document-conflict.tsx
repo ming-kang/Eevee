@@ -16,7 +16,6 @@ export function DocumentConflict({
   workspace,
   path,
   url,
-  directory,
   mine,
   busy,
   reload,
@@ -27,7 +26,6 @@ export function DocumentConflict({
   workspace: WorkspaceKey;
   path: string;
   url: string;
-  directory: string;
   mine: string;
   busy: boolean;
   reload: () => void;
@@ -87,7 +85,7 @@ export function DocumentConflict({
                 <PierreDiffView
                   projectId={projectId}
                   data={data}
-                  quoteRoot={directory}
+                  quoteRoot={workspace}
                   wrap
                   publish={setSummary}
                 />

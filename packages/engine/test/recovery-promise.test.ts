@@ -93,7 +93,7 @@ async function expectRecoveredRetry(home: string, prompt: string) {
     projectIdleMs: 100,
   });
   try {
-    const projectId = engine.projects.list()[0]?.id;
+    const projectId = engine.projects.list().projects[0]?.id;
     assert.ok(projectId);
     const db = await openNodeSqliteStorage(projectPaths(engine.layout, projectId).sessionDb);
     let until: number | undefined;

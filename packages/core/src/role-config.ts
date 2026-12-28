@@ -74,7 +74,7 @@ export async function reconcileRoles(
   const model = config.modelSlots?.router;
   const router = roleTools("router", target);
   const settings: RoleAgentOptions = {
-    cwd: config.workspaces[0],
+    cwd: config.workspaces[0].path,
     ...(config.modelSlots !== undefined && {
       model: model ?? null,
       thinkingLevel: model?.thinkingLevel ?? null,

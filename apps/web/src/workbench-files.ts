@@ -1,8 +1,8 @@
 import {
   type ProjectSummary,
   type ResolveProjectFileQuery,
+  type Workspace,
   type WorkspaceFile,
-  workspaceKey,
   workspaceRoot,
 } from "@eevee/protocol";
 import { useCallback, useMemo } from "react";
@@ -37,7 +37,7 @@ export function useWorkbenchFiles({
   project: ProjectSummary;
   layout: ReturnType<typeof useWorkbenchLayout>;
   folderSpot?: FileSpot;
-  roots: readonly string[];
+  roots: readonly Workspace[];
   openIds: ReadonlySet<string>;
   openDocument: (file: WorkspaceFile) => boolean;
   enter: EnterPlace;
@@ -64,9 +64,7 @@ export function useWorkbenchFiles({
   );
   const folder = useMemo(() => {
     const root = folderSpot && spotRoot(workspaces, folderSpot);
-    return root === undefined
-      ? undefined
-      : { workspace: workspaceKey(root), path: folderSpot?.path ?? "" };
+    return root === undefined ? undefined : { workspace: root.key, path: folderSpot?.path ?? "" };
   }, [folderSpot, workspaces]);
   const resolveFile = useCallback(
     async (ref: ResolveProjectFileQuery) => {
@@ -89,7 +87,7 @@ export function useWorkbenchFiles({
     };
     const root = spotRoot(workspaces, file);
     if (file.key && root === undefined) return missing();
-    const query = fileQuery({ ...file, workspace: root ?? file.workspace }, workspaces);
+    const query = fileQuery({ ...file, workspace: root?.key ?? file.workspace }, workspaces);
     resolveFile(query).then((found) => {
       if (!current()) return;
       const target = "file" in found ? found.file : found.directory;

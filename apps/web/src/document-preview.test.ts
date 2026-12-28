@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { utils, write } from "@e965/xlsx";
-import { type WorkspaceKey, workspaceKey } from "@eevee/protocol";
+import type { WorkspaceKey } from "@eevee/protocol";
 import type { SpanScrollRequest } from "@pierre/diffs";
 import {
   createDocumentDrafts,
@@ -88,11 +88,12 @@ test("previewKind maps MIME types; HTML sandbox never forwards the referrer", ()
 });
 
 test("workspace URLs encode segments and image resolution stays inside the workspace", () => {
-  const folder = "/work/docs";
+  const folder = "ws-docs";
   const file = [projectA, folder, "docs/A+B #1.md"] as const;
   const url = new URL(workspaceUrl(...file), "http://localhost");
+  assert.equal(url.searchParams.get("workspace"), folder);
   assert.equal(url.pathname, `/api/projects/${projectA}/files/raw`);
-  const root = `/api/projects/${projectA}/files/serve/${workspaceKey(folder)}/`;
+  const root = `/api/projects/${projectA}/files/serve/${folder}/`;
   assert.equal(workspaceServeUrl(...file), `${root}docs/A%2BB%20%231.md`);
   assert.equal(workspaceImageUrl(...file, "../assets/a.jpg"), `${root}assets/a.jpg`);
   for (const p of [
@@ -218,7 +219,13 @@ test("quotes split leading quotes and parse file anchors", () => {
   });
   assert.deepEqual(splitLeadingQuote("> quote only"), { body: "> quote only" });
   assert.equal(
-    quoteAnchorLabel({ kind: "file", path: "paper/method.tex", start: 42, end: 48 }),
+    quoteAnchorLabel({
+      kind: "file",
+      workspace: "ws-docs",
+      path: "paper/method.tex",
+      start: 42,
+      end: 48,
+    }),
     "paper/method.tex:42-48",
   );
   assert.deepEqual(parseQuoteAnchor("`paper/method.tex:42-48`\nWe train."), {
@@ -639,12 +646,12 @@ test("unsaved edits survive switching projects and stay scoped to their project"
   const drafts = createDocumentDrafts();
   let notified = 0;
   const unsubscribe = drafts.subscribe(() => notified++);
-  drafts.set(projectA, "a.md", { content: "old", saved: "old", mtimeMs: 1 });
+  drafts.set(projectA, "a.md", { content: "old", saved: "old", mtimeMs: 1, binding: 1 });
   assert.deepEqual(drafts.dirtyProjects(), []);
-  drafts.set(projectA, "a.md", { content: "new", saved: "old", mtimeMs: 1 });
+  drafts.set(projectA, "a.md", { content: "new", saved: "old", mtimeMs: 1, binding: 1 });
   const dirty = drafts.dirty(projectA);
   assert.deepEqual([...dirty], ["a.md"]);
-  drafts.set(projectA, "a.md", { content: "newer", saved: "old", mtimeMs: 1 });
+  drafts.set(projectA, "a.md", { content: "newer", saved: "old", mtimeMs: 1, binding: 1 });
   assert.equal(drafts.dirty(projectA), dirty);
   assert.equal(drafts.get(projectA, "a.md")?.content, "newer");
   assert.equal(drafts.get(projectB, "a.md"), undefined);
@@ -656,20 +663,30 @@ test("unsaved edits survive switching projects and stay scoped to their project"
   assert.equal(notified, 3);
 });
 
+test("a late save from the old binding cannot mark a relocated file clean", () => {
+  const drafts = createDocumentDrafts();
+  const current = { content: "edited", saved: "new disk", mtimeMs: 1, binding: 2 };
+  drafts.set(projectA, "ws-1:a.md", current);
+  drafts.saved(projectA, "ws-1:a.md", "edited", 2, 1);
+  assert.equal(drafts.get(projectA, "ws-1:a.md"), current);
+  assert.equal(drafts.dirty(projectA).has("ws-1:a.md"), true);
+});
+
 test("a finished save keeps later edits and never revives a closed document", () => {
   const drafts = createDocumentDrafts();
-  drafts.set(projectA, "a.md", { content: "sent plus more", saved: "old", mtimeMs: 1 });
-  drafts.saved(projectA, "a.md", "sent", 2);
+  drafts.set(projectA, "a.md", { content: "sent plus more", saved: "old", mtimeMs: 1, binding: 1 });
+  drafts.saved(projectA, "a.md", "sent", 2, 1);
   assert.deepEqual(drafts.get(projectA, "a.md"), {
     content: "sent plus more",
     saved: "sent",
+    binding: 1,
     mtimeMs: 2,
   });
   assert.equal(isDirty(drafts.get(projectA, "a.md")), true);
-  drafts.saved(projectA, "a.md", "sent plus more", 3);
+  drafts.saved(projectA, "a.md", "sent plus more", 3, 1);
   assert.deepEqual([...drafts.dirty(projectA)], []);
   drafts.set(projectA, "a.md", undefined);
-  drafts.saved(projectA, "a.md", "late", 4);
+  drafts.saved(projectA, "a.md", "late", 4, 1);
   assert.equal(drafts.get(projectA, "a.md"), undefined);
 });
 

@@ -1,4 +1,4 @@
-import { type CompactionSummary, splitAnnotations } from "@eevee/protocol";
+import type { CompactionSummary } from "@eevee/protocol";
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import { searchable, visibleText } from "./visible-text.ts";
 
@@ -24,7 +24,6 @@ export function compactionSectionLabelKey(kind: CompactionSectionData["kind"]) {
 
 export type CompactionSectionPart =
   | { readonly kind: "markdown"; readonly text: string }
-  | { readonly kind: "quote"; readonly text: string }
   | {
       readonly kind: "source";
       readonly label: string;
@@ -35,7 +34,6 @@ export type CompactionSectionPart =
 
 export function compactionPartMarkdown(part: CompactionSectionPart): string | undefined {
   if (part.kind === "markdown") return part.text;
-  if (part.kind === "quote") return `> ${part.text.replaceAll("\n", "\n> ")}`;
   return undefined;
 }
 
@@ -69,31 +67,13 @@ function directionHeader(line: string, canJump: boolean): CompactionSectionPart 
   return undefined;
 }
 
-function originalBodyParts(text: string): CompactionSectionPart[] {
-  const { annotations, body } = splitAnnotations(text);
-  const quotes: CompactionSectionPart[] = [];
-  for (const annotation of annotations) {
-    const excerpt = annotation.excerpt?.trim();
-    if (excerpt) quotes.push({ kind: "quote", text: excerpt });
-  }
-  const ownText = [
-    ...annotations.flatMap((annotation) =>
-      annotation.feedback?.trim() ? [annotation.feedback.trim()] : [],
-    ),
-    body.trim(),
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-  return [...quotes, ...(ownText ? [{ kind: "markdown" as const, text: ownText }] : [])];
-}
-
 function directionParts(text: string, canJump: boolean): CompactionSectionPart[] {
   const parts: CompactionSectionPart[] = [];
   let lines: string[] = [];
   const flushEntry = () => {
     const raw = lines.join("\n");
     lines = [];
-    if (raw.trim()) parts.push(...originalBodyParts(raw));
+    if (raw.trim()) parts.push({ kind: "markdown", text: raw.trim() });
   };
 
   const rawLines = text.split(/\r?\n/);
@@ -133,7 +113,7 @@ function assignmentParts(text: string): CompactionSectionPart[] {
       labelKey: "Router",
       label: `#${header[1]}`,
     },
-    ...(body ? originalBodyParts(body) : []),
+    ...(body ? [{ kind: "markdown" as const, text: body }] : []),
   ];
 }
 

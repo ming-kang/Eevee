@@ -34,6 +34,7 @@ import { agentOperations } from "./agents.ts";
 import { createRouterCompactor } from "./compaction-placement.ts";
 import { readRouterQuestion, readRouterQuestions } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import type { OpenInputAsset } from "./extensions/router-read.ts";
 import { setMark } from "./history/marks.ts";
 import type { RouterHistoryIndex } from "./history/records.ts";
 import { readFileThreads } from "./history/threads.ts";
@@ -51,7 +52,13 @@ import {
 } from "./question-ops.ts";
 import type { RouterFileRef } from "./router-files.ts";
 import { retryRouter } from "./router-retry.ts";
-import { type RouterInput, type RouterSendOptions, restoreRouterInputs } from "./submissions.ts";
+import {
+  dismissRouterReturn,
+  listRouterReturns,
+  type RouterInput,
+  type RouterSendOptions,
+  restoreRouterInputs,
+} from "./submissions.ts";
 import {
   handoffTask,
   killTask,
@@ -93,6 +100,7 @@ export type OpenProjectDeps = {
   readonly assertReady?: AssertReadyFn;
   readonly contextDirs?: ProjectContextDirs;
   readonly openRouterIndex?: () => RouterHistoryIndex;
+  readonly openAsset?: OpenInputAsset;
   readonly settings?: HarnessSettings;
   readonly extensions?: readonly Extension[];
   readonly imageProcessor?: ImageProcessor;
@@ -142,6 +150,8 @@ function projectOperations(
     fileTarget: (source: RouterFileSource, ref: RouterFileRef) =>
       runtime.routerFileTarget(source, ref),
     restoreInputs: (id?: number) => restoreRouterInputs(harness, root, id, context),
+    listReturns: () => listRouterReturns(harness, context),
+    dismissReturn: (id: number) => dismissRouterReturn(harness, id, context),
     retry: () => retryRouter(harness, root, context),
     startCompaction,
     compact: async (instructions?: string) => (await startCompaction(instructions))(),
@@ -167,14 +177,16 @@ function projectOperations(
   };
 
   const backgroundTasks = {
-    list: (owner: AgentRef, query?: ListTasksQuery) => listTasks(harness, owner, query, context),
+    list: (owner: AgentRef, query?: ListTasksQuery) =>
+      listTasks(harness, owner, query, context, runtime.taskLogPath),
     read: (owner: AgentRef, taskId: BackgroundTaskId, options?: OutputReadOptions) =>
-      readTaskOutput(harness, owner, taskId, options, context),
+      readTaskOutput(harness, owner, taskId, options, context, runtime.taskLogPath),
     subscribeStream: (owner: AgentRef, taskId: BackgroundTaskId, options?: OutputReadOptions) =>
-      subscribeTaskStream(harness, owner, taskId, options, context),
-    kill: (owner: AgentRef, taskId: BackgroundTaskId) => killTask(harness, owner, taskId, context),
+      subscribeTaskStream(harness, owner, taskId, options, context, runtime.taskLogPath),
+    kill: (owner: AgentRef, taskId: BackgroundTaskId) =>
+      killTask(harness, owner, taskId, context, runtime.taskLogPath),
     handoff: (owner: AgentRef, taskId: BackgroundTaskId) =>
-      handoffTask(harness, owner, taskId, context),
+      handoffTask(harness, owner, taskId, context, runtime.taskLogPath),
   };
 
   const questions = {

@@ -80,7 +80,7 @@ export function createSettingsClient(transport: HttpTransport) {
       params?: ListDirectoriesQuery,
       signal?: AbortSignal,
     ): Promise<ListDirectoriesResponse> {
-      const query = buildQuery({ path: params?.path, limit: params?.limit, q: params?.q });
+      const query = buildQuery(params ?? {});
       return transport.get(`/fs/directories${query}`, ListDirectoriesResponseSchema, signal);
     },
 

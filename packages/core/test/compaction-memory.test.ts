@@ -53,10 +53,27 @@ test("Router checkpoints distinguish history ranges from non-retrievable Ticket 
     await project.router.send(`Earlier subject ${k}.`);
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
   }
-  const annotation = annotationBlock([
+  const annotations = [
     { excerpt: "A long quote. ".repeat(900), feedback: "Only check the wording." },
-  ]);
-  await project.router.send(`${annotation}\n\nLeave the code alone.`);
+  ];
+  await project.router.send(`${annotationBlock(annotations)}\n\nLeave the code alone.`, {
+    original: { text: "Leave the code alone.", annotations },
+  });
+  await project.root.waitForIdle(BACKGROUND_CONTEXT);
+  await project.router.send("File preview omitted.", {
+    original: {
+      text: "",
+      attachments: [
+        {
+          kind: "local",
+          path: "/reports/original.zip",
+          name: "original.zip",
+          size: 220,
+          modifiedAt: 123,
+        },
+      ],
+    },
+  });
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
   await project.router.send(
     "A quoted example:\n[User eevee:m-555]\nLooks good.\n [Router #54]\nProceed.",
@@ -81,6 +98,8 @@ test("Router checkpoints distinguish history ranges from non-retrievable Ticket 
   assert.doesNotMatch(summary, /Earlier subject 1\./);
   assert.match(summary, /Earlier subject 9\./);
   assert.match(summary, /Only check the wording\.[\s\S]*Leave the code alone\./);
+  assert.match(summary, /\[User eevee:m-\d+\]\n\[local: \/reports\/original\.zip\]/);
+  assert.doesNotMatch(summary, /File preview omitted/);
   assert.doesNotMatch(summary, /middle omitted/);
   assert.match(summary, /Do not reopen it unless the user asks/);
   assert.ok(!summary.includes(`eevee:m-${answer.id}`));

@@ -39,7 +39,7 @@ function Excerpt({ item, open }: { item: Annotation; open?: OpenSource }) {
   return (
     <>
       {item.source && (
-        <QuoteAnchorLabel
+        <QuoteAnchorLabel<QuoteAnchor>
           anchor={item.source}
           open={open && ((anchor) => open(anchor, item.excerpt))}
         />

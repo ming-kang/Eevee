@@ -7,6 +7,7 @@ import {
   defineEntry,
   type EntryId,
   type InputEntry,
+  type SubmissionId,
   type TaskId,
 } from "@earendil-works/pi-durable";
 import {
@@ -19,6 +20,7 @@ import {
   QuestionId,
   type QuestionItem,
   ROUTER_MESSAGE_ENTRY_KIND,
+  type RouterDraft,
   type RouterMessageData,
   type RouterQuestion,
   type RunFailureSummary,
@@ -27,7 +29,6 @@ import {
   type WorkerProfile,
 } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
-import type { MessageReceipt, StoredDraft } from "./submissions.ts";
 
 export type { QuestionId, QuestionItem, RouterQuestion } from "@eevee/protocol";
 
@@ -95,20 +96,28 @@ export function nextSerialCounter(value: unknown, label: string): number {
   return last + 1;
 }
 
-export type RouterSubmissionReceipt = MessageReceipt & {
-  submissionId: number;
-  mode: InputMode;
-};
-
-export const RouterSubmissionsDoc = defineDoc<{
-  receipts: RouterSubmissionReceipt[];
-  originals?: Record<string, StoredDraft>;
-}>({
-  kind: "eevee.router-submissions",
+export const RouterReceiptDoc = defineDocFamily<
+  {
+    receipt?: { submissionId: SubmissionId; fingerprint: string; mode: InputMode };
+  },
+  null
+>({
+  kind: "eevee.router-receipt",
   version: 1,
   scope: "session",
-  initial: () => ({ receipts: [] }),
+  family: true,
+  initial: () => ({}),
   checkpointWhen: () => true,
+});
+
+export const RouterReturnsDoc = defineDoc<{
+  pending: Record<string, { id: SubmissionId; requestId?: string; draft: RouterDraft }>;
+}>({
+  kind: "eevee.router-returns",
+  version: 1,
+  scope: "session",
+  initial: () => ({ pending: {} }),
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
 });
 
 export const ProjectIndexDoc = defineDoc<ProjectIndexState>({

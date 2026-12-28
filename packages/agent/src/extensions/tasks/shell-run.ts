@@ -5,7 +5,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { errorMessage } from "../../shared/guards.ts";
 import { alignUtf8End } from "../../shared/truncate.ts";
-import type { BackgroundShellInput, ShellResult } from "./docs.ts";
+import type { BackgroundShellInput, ShellEnvironment, ShellResult } from "./docs.ts";
 import type { TaskLogStatus } from "./output.ts";
 import { notifyTaskOutput } from "./stream.ts";
 
@@ -186,6 +186,7 @@ function buildPowerShellCommands(
 export async function runShell(
   env: ExecutionEnv,
   input: BackgroundShellInput,
+  shellEnvironment: ShellEnvironment | undefined,
   programs: readonly string[] | undefined,
   onOutput: (text: string) => void,
   context: Context,
@@ -195,12 +196,22 @@ export async function runShell(
   let result: Awaited<ReturnType<ExecutionEnv["exec"]>> | undefined;
   for (const command of commands) {
     if (context.abortSignal?.aborted) return { status: "cancelled", cancelReason: "abort" };
+    const project = shellEnvironment?.();
+    if (project?.revision !== input.envRevision) {
+      return {
+        status: "failed",
+        error: "Project environment changed before launch. Resubmit the command.",
+      };
+    }
+    if (project && Object.values(project.values).some((value) => value.includes("\0"))) {
+      return { status: "failed", error: "Project environment contains a null byte." };
+    }
     result = await env.exec(
       command,
       {
         ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
-        env: { ...(powershell ? { POWERSHELL_TELEMETRY_OPTOUT: "1" } : {}), ...input.env },
-        inheritEnv: input.inheritEnv ?? true,
+        env: { ...(powershell ? { POWERSHELL_TELEMETRY_OPTOUT: "1" } : {}), ...project?.values },
+        inheritEnv: true,
         ...(input.timeout === undefined ? {} : { timeout: input.timeout }),
         onOutput,
       },

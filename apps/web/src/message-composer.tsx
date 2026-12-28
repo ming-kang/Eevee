@@ -1,17 +1,16 @@
-import {
-  type AgentState,
-  type CompactConversationRequest,
-  type ConversationViewPayload,
-  type InputMode,
-  MAX_ATTACHMENT_BYTES,
-  MAX_MESSAGE_ATTACHMENTS,
-  type ProjectId,
-  type TicketSummary,
+import type {
+  AgentState,
+  CompactConversationRequest,
+  ConversationViewPayload,
+  InputMode,
+  ProjectId,
+  TicketSummary,
 } from "@eevee/protocol";
 import {
   ArrowUp,
   AtSign,
   Clock,
+  Link2,
   LoaderCircle,
   Paperclip,
   Plus,
@@ -33,12 +32,7 @@ import { ActionMenu } from "./action-menu.tsx";
 import { quoteWebLinks } from "./address.ts";
 import { DraftAnnotations, SelectionPreview } from "./annotations.tsx";
 import { api, useModelCatalog, useQuery } from "./api.ts";
-import {
-  AttachmentProblems,
-  attachedFiles,
-  DraftAttachments,
-  useAttachments,
-} from "./composer-attachments.tsx";
+import { DraftAttachments, ImportStatus, useAttachments } from "./composer-attachments.tsx";
 import { readSendShortcut, resolveEnterAction, sendGate } from "./composer-gates.ts";
 import { type Recall, recallMessage, sentMessages } from "./composer-history.ts";
 import {
@@ -54,6 +48,7 @@ import { filesInPaste } from "./composer-paste.ts";
 import { filterSlashCommands, type SlashCommand, slashQuery } from "./composer-slash.ts";
 import { createCompositionGuard } from "./composition-guard.ts";
 import { ContextUsageMeter } from "./context-usage.tsx";
+import { ReferenceBrowser } from "./directory-browser.tsx";
 import { draftMessage, hasDraft, isLongPaste } from "./drafts.ts";
 import { problemText } from "./error-messages.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
@@ -61,7 +56,7 @@ import { useDropZone } from "./file-drop.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { ProblemDetails } from "./problem-details.tsx";
-import { knownItems, noticeWorkspaces } from "./project-list-refresh.ts";
+import { knownItems, noticeWorkspaces, workspaceCacheKey } from "./project-list-refresh.ts";
 import type { QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
@@ -186,12 +181,12 @@ export function MessageComposer({
   const [target, setTarget] = useState<{ text: string; cursor: number }>();
   const [active, setActive] = useState(0);
   const [recall, setRecall] = useState<Recall>();
-  const files = useRef<HTMLInputElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const [compositionGuard] = useState(() => createCompositionGuard());
   const menuId = useId();
   const noticeId = useId();
-  const attachments = useAttachments(input);
+  const attachments = useAttachments(projectId, input);
+  const { picker, setPicker } = attachments;
   const [focused, setFocused] = useState(false);
   const cursor = !hidden && !locked && focused && target?.text === text ? target.cursor : undefined;
   const slash = cursor === undefined ? undefined : slashQuery(text, cursor);
@@ -214,7 +209,8 @@ export function MessageComposer({
     },
     [projectId, query],
   );
-  const matches = useQuery(load, 0, query !== undefined);
+  const folders = query === undefined ? "" : workspaceCacheKey(rich?.workspaces ?? []);
+  const matches = useQuery(load, folders, query !== undefined);
   const found = matches.data?.query === query ? matches.data : undefined;
   const groups = reference
     ? mentionGroups(
@@ -252,11 +248,9 @@ export function MessageComposer({
   );
   const gate = sendGate(draft, {
     readiness,
-    model: currentModel,
-    attaching: attachments.reading,
+    attaching: !!attachments.progress,
   });
-  const slowRead = useLasting(attachments.reading);
-  const blocked = gate.kind === "blocked" && (!attachments.reading || slowRead) ? gate : undefined;
+  const blocked = gate.kind === "blocked" && !attachments.progress ? gate : undefined;
   const sendDisabled = locked || gate.kind === "empty" || gate.kind === "blocked";
   const canFollowUp = liveBusy && gate.kind === "message" && !draft.requestId;
   const sending = useLasting(busy);
@@ -302,7 +296,7 @@ export function MessageComposer({
     setActive(0);
   }
 
-  function startReference() {
+  function startFileMention() {
     const next = startMention(text, textarea.current?.selectionStart ?? text.length);
     updateText(next.text, next.cursor);
     focusAt(next.cursor);
@@ -331,25 +325,17 @@ export function MessageComposer({
       return;
     }
     const { workspace, path, name, mimeType, size } = item.file;
-    if (size > MAX_ATTACHMENT_BYTES) {
-      attachments.refuse({ text: "Not attached, over 4 MiB: {names}", params: { names: name } });
-      return;
-    }
     const mention = fileMention(item.file, rich?.workspaces);
     if (mention) {
       writeText(insertMention(text, reference, mention));
       return;
     }
-    if (attachedFiles(draft.attachments) >= MAX_MESSAGE_ATTACHMENTS) {
-      attachments.refuse({
-        text: "Not attached, only four files fit in one message: {names}",
-        params: { names: name },
-      });
-      return;
-    }
     store.change((current) => ({
       ...current,
-      attachments: [...current.attachments, { kind: "workspace", workspace, path, name, mimeType }],
+      attachments: [
+        ...current.attachments,
+        { kind: "workspace", workspace, path, name, mimeType, size },
+      ],
     }));
     writeText(insertMention(text, reference, ""));
   }
@@ -450,7 +436,7 @@ export function MessageComposer({
   }
 
   function send(mode: InputMode = withdrawnMode ?? "steer") {
-    if (sendDisabled) return;
+    if (sendDisabled || attachments.pending() || picker) return;
     closeMenus();
     if (!liveBusy) showLatest();
     void store.send(async (submitted) => {
@@ -459,7 +445,7 @@ export function MessageComposer({
     }, mode);
   }
 
-  return (
+  const composer = (
     <form
       className="composer"
       onSubmit={(event) => {
@@ -495,7 +481,9 @@ export function MessageComposer({
         )}
         <DraftAnnotations input={input} locked={locked} open={openQuoteAnchor} />
         <DraftAttachments
+          key={`${projectId}:${store.generation()}`}
           input={input}
+          imports={attachments}
           locked={locked}
           projectId={projectId}
           workspaces={rich?.workspaces}
@@ -529,24 +517,11 @@ export function MessageComposer({
             </button>
           </div>
         ) : null}
-        <AttachmentProblems problems={attachments.problems} />
+        <ImportStatus imports={attachments} reference={() => setPicker("oversized")} />
         <ErrorLine
           message={(storageError && t(storageError)) || (reference ? matches.error : undefined)}
         />
         <div className="composer-row">
-          <input
-            ref={files}
-            id="routerAttachments"
-            name="routerAttachments"
-            type="file"
-            hidden
-            multiple
-            onChange={(event) => {
-              const chosen = Array.from(event.currentTarget.files ?? []);
-              event.currentTarget.value = "";
-              attachments.add(chosen);
-            }}
-          />
           <ActionMenu
             className="composer-add"
             label={t("Add to message")}
@@ -555,32 +530,15 @@ export function MessageComposer({
             disabled={locked}
             groups={[
               [
+                { label: "Reference", icon: <Link2 />, run: () => setPicker("menu") },
+                { label: "Mention", icon: <AtSign />, run: startFileMention },
                 {
-                  label: "Attach files",
-                  icon: <Paperclip />,
-                  run: () => files.current?.click(),
-                },
-                { label: "Mention", icon: <AtSign />, run: startReference },
-                {
-                  label: "Slash commands",
+                  label: "Command",
                   icon: <SquareSlash />,
                   disabled: !!text && slashQuery(text, text.length) === undefined,
                   run: startCommand,
                 },
               ],
-              model && !readiness
-                ? [
-                    {
-                      label: "Router model",
-                      text: currentModel?.name ?? model.modelId,
-                      icon: <Workflow />,
-                      run: () => {
-                        textarea.current?.focus({ preventScroll: true });
-                        openModels("models");
-                      },
-                    },
-                  ]
-                : [],
             ]}
           />
           <textarea
@@ -616,6 +574,22 @@ export function MessageComposer({
             onKeyDown={keyDown}
           />
           <div className="composer-actions">
+            {model && !readiness && (
+              <button
+                type="button"
+                className="icon"
+                aria-label={t("Router model")}
+                aria-haspopup="dialog"
+                title={`${t("Router model")} · ${currentModel?.name ?? model.modelId}`}
+                disabled={locked}
+                onClick={() => {
+                  textarea.current?.focus({ preventScroll: true });
+                  openModels("models");
+                }}
+              >
+                <Workflow />
+              </button>
+            )}
             <ContextUsageMeter
               model={currentModel}
               entries={entries}
@@ -650,5 +624,28 @@ export function MessageComposer({
         </div>
       </fieldset>
     </form>
+  );
+  return (
+    <>
+      {composer}
+      {picker && (
+        <ReferenceBrowser
+          close={() => setPicker(undefined)}
+          select={(files) => {
+            if (!attachments.current()) return;
+            store.change((current) => ({
+              ...current,
+              attachments: [
+                ...current.attachments,
+                ...files.map((file) => ({ ...file, kind: "local" as const })),
+              ],
+            }));
+            if (picker === "oversized") attachments.dismissOversized();
+            setPicker(undefined);
+            textarea.current?.focus();
+          }}
+        />
+      )}
+    </>
   );
 }

@@ -15,18 +15,17 @@ import {
   type AgentRef,
   API_PREFIX,
   ApiErrorSchema,
-  annotationBlock,
   BackgroundTaskId,
   formatEeveeRef,
+  INPUT_ENTRY_KIND,
   inboxStateOf,
   type ProjectId,
-  parseFilePart,
   parseWithSchema,
   QuestionId,
+  routerInputData,
   selectQueuedInputs,
   TicketId,
   WorkerId,
-  workspaceKey,
 } from "@eevee/protocol";
 import { EeveeApiError, type TaskStreamEvent, taskLogPath } from "@eevee/protocol/client";
 import {
@@ -96,11 +95,17 @@ test("withdraws a queued steer without stopping the Router, and restores remaini
       await client.sendRouterMessage(project.id, { text: "/hold testing" });
       await waitFor(() => routedText !== "", "generation to start");
       assert.match(routedText, /Hold the run for testing/);
-      const firstDraft = { text: "First steer", attachments: [image] };
+      const firstDraft = {
+        text: "First steer",
+        attachments: [await uploadImage(client, project.id)],
+      };
+      const [currentRoot] = project.workspaces;
+      assert.ok(currentRoot);
       const secondDraft = {
-        text: `${annotationBlock([{ excerpt: "图 6", feedback: "复核" }])}\n\n/hold test`,
+        text: "/hold test",
+        annotations: [{ excerpt: "图 6", feedback: "复核" }],
         attachments: [
-          { kind: "workspace" as const, workspace: workspaceKey(ws), path: "review.txt" },
+          { kind: "workspace" as const, workspace: currentRoot.key, path: "review.txt" },
         ],
       };
       await writeFile(join(ws, "review.txt"), "Original version");
@@ -113,11 +118,15 @@ test("withdraws a queued steer without stopping the Router, and restores remaini
       await watch.stop();
       assert.equal(first?.mode, "steer");
       assert.equal(second?.mode, "steer");
-      assert.match(second.text, /Original version/);
-      assert.match(second.text, /Hold the run for test/);
+      assert.equal(second.text, secondDraft.text);
+      assert.equal(second.entryKind, INPUT_ENTRY_KIND);
       assert.deepEqual(await client.withdrawRouterInput(project.id, first.id), {
         restored: [{ id: first.id, ...firstDraft }],
       });
+      assert.deepEqual(await client.listRouterReturns(project.id), {
+        restored: [{ id: first.id, ...firstDraft }],
+      });
+      await client.dismissRouterReturn(project.id, first.id);
       assert.deepEqual(await client.withdrawRouterInput(project.id, first.id), { restored: [] });
       assert.equal((await client.getProjectState(project.id)).router.activity, "running");
       const stopping = client.stopRouter(project.id);
@@ -796,34 +805,37 @@ test("HTTP returns 410 log_unavailable when a finished worker task disk log is d
   });
 });
 
-const image = {
-  kind: "inline",
-  name: "view.png",
-  mimeType: "image/png",
-  data: Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-    "base64",
-  ).toString("base64"),
-} as const;
+const picture =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-test("Router checks image support before admission, but not when replaying a receipt", async () => {
+function uploadImage(client: TestEngineContext["client"], id: ProjectId) {
+  const file = new Blob([Buffer.from(picture, "base64")]);
+  return client.uploadAsset(
+    id,
+    { requestId: "view", name: "view.png", mimeType: "image/png", size: file.size },
+    file,
+  );
+}
+
+test("A text-only model receives a file reference, replaying with vision does not submit it twice", async () => {
   const faux = fauxProvider({ models: [{ id: "plain", input: ["text"] }, { id: "vision" }] });
   const plain = { provider: faux.provider.id, modelId: "plain" };
   const vision = { provider: faux.provider.id, modelId: "vision" };
   await withTestEngine(
     async ({ client, engine, dir }) => {
       const { project } = await client.createProject({ workspaces: [dir] });
+      const image = await uploadImage(client, project.id);
       const request = { attachments: [image], requestId: "photo" };
-      await assert.rejects(
-        client.sendRouterMessage(project.id, request),
-        apiError(400, "images_unsupported"),
-      );
-      await client.patchSettings({ models: { router: vision } });
       const sent = await client.sendRouterMessage(project.id, request);
       assert.equal(sent.deduplicated, undefined);
       using lease = await engine.acquireProject(project.id);
       await lease.handle.root.waitForIdle(BACKGROUND_CONTEXT);
-      await client.patchSettings({ models: { router: plain } });
+      const { entries } = await client.listAgentEntries(project.id, { kind: "router" });
+      const submitted = entries.find((entry) => entry.kind === INPUT_ENTRY_KIND);
+      assert.deepEqual(routerInputData(submitted)?.attachments, [image]);
+      assert.ok(JSON.stringify(submitted?.model).includes(`eevee:asset/${image.assetId}`));
+      assert.doesNotMatch(JSON.stringify(submitted?.model), /blobUrl/);
+      await client.patchSettings({ models: { router: vision } });
       assert.deepEqual(await client.sendRouterMessage(project.id, request), {
         ...sent,
         deduplicated: true,
@@ -899,18 +911,21 @@ test("Router messages share attachments, workspace mentions, templates and skill
     await withTestEngine(
       async ({ client, engine, url }) => {
         const {
-          project: { id },
+          project: { id, workspaces },
         } = await client.createProject({ workspaces: [ws] });
+        const [root] = workspaces;
+        assert.ok(root);
         using work = await createRouterWork(engine, id);
         const ticket = await work.create({
           content: "# Layout\n\nCheck small screens.\n\n## Reports\n",
         });
         ticketId = ticket.id;
         await client.sendRouterMessage(id, {
-          text: `<annotations>\n{"excerpt":"literal /skill:inspect and @draft.txt"}\n</annotations>\n\n/inspect layout`,
+          text: "/inspect layout",
+          annotations: [{ excerpt: "literal /skill:inspect and @draft.txt" }],
           attachments: [
-            image,
-            { kind: "workspace", workspace: workspaceKey(ws), path: "notes.md" },
+            await uploadImage(client, id),
+            { kind: "workspace", workspace: root.key, path: "notes.md" },
           ],
           requestId: "message-1",
         });
@@ -931,13 +946,8 @@ test("Router messages share attachments, workspace mentions, templates and skill
         assert.match(routedText, /Inspect layout/);
         assert.match(routedText, /Workspace note/);
         assert.doesNotMatch(routedText, /Unrequested content/);
-        assert.equal(
-          routed.content.filter(
-            (part) => part.type === "text" && parseFilePart(part.text)?.path === "notes.md",
-          ).length,
-          1,
-        );
-        assert.ok(routed.content.some((part) => part.type === "image" && part.data === image.data));
+        assert.equal(routedText.match(/Workspace note\./g)?.length, 1);
+        assert.ok(routed.content.some((part) => part.type === "image" && part.data === picture));
         assert.equal(workerSeen.length, 1);
         const openingSeen = workerSeen[0];
         assert.ok(openingSeen?.role === "user");
@@ -946,9 +956,10 @@ test("Router messages share attachments, workspace mentions, templates and skill
         if (Array.isArray(openingSeen.content))
           assert.ok(!openingSeen.content.some((part) => part.type === "image"));
         const page = await client.listAgentEntries(id, { kind: "router" });
-        const opening = page.entries.find((entry) => entry.kind === "pi.user");
+        const opening = page.entries.find((entry) => entry.kind === INPUT_ENTRY_KIND);
+        assert.equal(routerInputData(opening)?.text, "/inspect layout");
         assert.match(JSON.stringify(opening), /blobUrl/);
-        assert.ok(!JSON.stringify(opening).includes(image.data));
+        assert.ok(!JSON.stringify(opening).includes(picture));
         const firstWorker = async () => (await client.getTicket(id, ticketId)).ticket.workers[0];
         const pending = await firstWorker();
         assert.ok(pending);
@@ -979,9 +990,7 @@ test("Router messages share attachments, workspace mentions, templates and skill
         await assert.rejects(
           client.sendRouterMessage(id, {
             text: "look",
-            attachments: [
-              { kind: "workspace", workspace: workspaceKey("/elsewhere"), path: "notes.md" },
-            ],
+            attachments: [{ kind: "workspace", workspace: "ws-elsewhere", path: "notes.md" }],
           }),
           apiError(404, "workspace_not_found"),
         );

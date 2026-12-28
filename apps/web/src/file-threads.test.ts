@@ -8,9 +8,9 @@ import {
   passageLines,
   replyTarget,
 } from "./file-threads.ts";
-import { type Annotation, annotationBlock } from "./quote.ts";
+import type { Annotation } from "./quote.ts";
 
-const file = { workspace: "/notes", path: "docs/net.md" };
+const file = { workspace: "ws-notes", path: "docs/net.md" } as const;
 const source = { kind: "file", ...file, start: 3, end: 3 } as const;
 const root: Annotation = { source, excerpt: "DHCP", feedback: "What is this?" };
 const followUp: Annotation = { ...root, feedback: "An example?", replyTo: "eevee:m-10" };
@@ -22,23 +22,36 @@ const entry = (id: number, kind: string, text = ""): Entry => ({
   kind,
   model: [{ role: kind === "pi.user" ? "user" : "assistant", content: [{ type: "text", text }] }],
 });
+const input = (id: number, annotations: Annotation[], text = ""): Entry => ({
+  ...entry(id, "pi.user", "model expansion"),
+  kind: "eevee.input",
+  data: { annotations, text },
+});
 const view = (entries: Entry[], docs: Record<string, object> = {}): ConversationViewPayload =>
   ({ conversation: { id: 1 }, entries, docs }) as unknown as ConversationViewPayload;
 const threadsOf = (...args: Parameters<typeof mergeExchanges>) =>
   groupThreads(mergeExchanges(...args), file);
+
+test("typed annotation markup remains part of the question and cannot create a thread", () => {
+  const xml = `<annotations>\n${JSON.stringify(root)}\n</annotations>`;
+  const [thread, ...others] = threadsOf([], view([input(10, [], xml), input(12, [root], xml)]));
+  assert.equal(thread?.turns[0]?.question, `${root.feedback}\n\n${xml}`);
+  assert.deepEqual(others, []);
+});
 
 test("recorded and live exchanges form one thread without repeating a turn", () => {
   const recorded = [
     {
       entryId: 10,
       at: 1,
-      text: annotationBlock([root]),
+      text: "",
+      annotations: [root],
       replies: [{ entryId: 11, at: 2, text: "A" }],
     },
-    { entryId: 20, at: 3, text: annotationBlock([followUp]), replies: [] },
+    { entryId: 20, at: 3, text: "", annotations: [followUp], replies: [] },
   ];
   const live = view([
-    entry(20, "pi.user", annotationBlock([followUp])),
+    input(20, [followUp]),
     entry(21, "pi.assistant", "B"),
     entry(22, "eevee.notice"),
     entry(23, "pi.assistant", "About a Worker"),
@@ -59,9 +72,18 @@ test("recorded and live exchanges form one thread without repeating a turn", () 
 });
 
 test("queued questions link threads without an entry target until they arrive in the view", () => {
-  const text = annotationBlock([root]);
+  const text = "";
   const queuedView = view([], {
-    "pi.inbox": { items: [{ id: 1, mode: "followUp", content: text }] },
+    "pi.inbox": {
+      items: [
+        {
+          id: 1,
+          mode: "followUp",
+          content: "expanded",
+          entry: { kind: "eevee.input", data: { text, annotations: [root] } },
+        },
+      ],
+    },
   });
   const queued = threadsOf([], queuedView);
   assert.equal(queued.length, 1);
@@ -73,7 +95,7 @@ test("queued questions link threads without an entry target until they arrive in
 
   const answering = threadsOf(
     [],
-    view([entry(10, "pi.user", text)], {
+    view([input(10, [root], text)], {
       "pi.live": { run: {}, generation: { message: { content: "It assigns" } } },
     }),
   );
@@ -83,9 +105,9 @@ test("queued questions link threads without an entry target until they arrive in
 });
 
 test("only a reply to the latest user turn shows progress on its passage", () => {
-  const text = annotationBlock([root]);
+  const text = "";
   const busy = { "pi.live": { run: {} } };
-  const original = entry(10, "pi.user", text);
+  const original = input(10, [root], text);
   for (const next of [entry(11, "eevee.notice"), entry(11, "pi.user", "Another turn")]) {
     const [thread] = threadsOf([], view([original, next], busy));
     assert.equal(thread?.turns[0]?.state, "settled");
@@ -97,13 +119,9 @@ test("following up on one of several passages in a single message keeps their ma
   const [first, second] = threadsOf(
     [],
     view([
-      entry(10, "pi.user", annotationBlock([root, dns])),
-      entry(12, "pi.user", annotationBlock([{ ...followUp, excerpt: "DNS" }])),
-      entry(
-        14,
-        "pi.user",
-        annotationBlock([{ ...followUp, excerpt: "DNS", replyTo: "eevee:m-12" }]),
-      ),
+      input(10, [root, dns]),
+      input(12, [{ ...followUp, excerpt: "DNS" }]),
+      input(14, [{ ...followUp, excerpt: "DNS", replyTo: "eevee:m-12" }]),
     ]),
   );
   assert.equal(first && replyTarget(first), 10);
@@ -112,11 +130,11 @@ test("following up on one of several passages in a single message keeps their ma
 });
 
 test("follow-up items keep the passage and link to the latest sent turn", () => {
-  const recorded = [{ entryId: 10, at: 1, text: annotationBlock([root]), replies: [] }];
+  const recorded = [{ entryId: 10, at: 1, text: "", annotations: [root], replies: [] }];
   const live = view([
-    entry(10, "pi.user", annotationBlock([root])),
+    input(10, [root]),
     entry(11, "pi.assistant", "A"),
-    entry(12, "pi.user", annotationBlock([followUp])),
+    input(12, [followUp]),
     entry(13, "pi.assistant", "B"),
   ]);
   const [thread] = threadsOf(recorded, live);
@@ -130,7 +148,7 @@ test("follow-up items keep the passage and link to the latest sent turn", () => 
     feedback: "Another example?",
   });
   const regrouped = groupThreads(
-    mergeExchanges([], view([...live.entries, entry(14, "pi.user", annotationBlock([item]))])),
+    mergeExchanges([], view([...live.entries, input(14, [item])])),
     file,
   );
   assert.equal(regrouped.length, 1);
@@ -140,11 +158,12 @@ test("follow-up items keep the passage and link to the latest sent turn", () => 
 
 test("recorded threads still open and link without a live connection view", () => {
   const recorded = [
-    { entryId: 10, at: 1, text: annotationBlock([root]), replies: [] },
+    { entryId: 10, at: 1, text: "", annotations: [root], replies: [] },
     {
       entryId: 20,
       at: 3,
-      text: annotationBlock([{ source: { kind: "file", path: file.path } }]),
+      text: "",
+      annotations: [{ source: { kind: "file" as const, ...file } }],
       replies: [],
     },
   ];
@@ -156,18 +175,15 @@ test("recorded threads still open and link without a live connection view", () =
     replyTo: "eevee:m-10",
   });
   assert.deepEqual(wholeThread && followUpItem(wholeThread), {
-    source: { kind: "file", path: file.path },
+    source: { kind: "file", ...file },
     replyTo: "eevee:m-20",
   });
 });
 
 test("asking the same thing twice opens two threads, and other files stay out", () => {
-  const twice = [10, 12].map((id) => entry(id, "pi.user", annotationBlock([root])));
+  const twice = [10, 12].map((id) => input(id, [root]));
   const elsewhere: Annotation = { ...root, source: { ...source, path: "other.md" } };
-  const threads = threadsOf(
-    [],
-    view([...twice, entry(14, "pi.user", annotationBlock([elsewhere]))]),
-  );
+  const threads = threadsOf([], view([...twice, input(14, [elsewhere])]));
   assert.equal(threads.length, 2);
   assert.equal(new Set(threads.map(({ key }) => key)).size, 2);
 });
@@ -181,11 +197,11 @@ test("a passage in code follows its text when the lines move", () => {
 
 test("questions stay in append-only history and recorded entries are not duplicated", () => {
   const followUp: Annotation = { ...root, feedback: "What is DHCP?" };
-  const recorded = [{ entryId: 10, at: 1, text: annotationBlock([root]), replies: [] }];
+  const recorded = [{ entryId: 10, at: 1, text: "", annotations: [root], replies: [] }];
   const live = view([
-    entry(10, "pi.user", annotationBlock([root])),
+    input(10, [root]),
     entry(11, "pi.assistant", "Old"),
-    entry(12, "pi.user", annotationBlock([followUp])),
+    input(12, [followUp]),
     entry(14, "pi.assistant", "New"),
   ]);
   assert.deepEqual(

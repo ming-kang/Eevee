@@ -35,9 +35,15 @@ export const ProjectEnvSchema = unsafe<Record<string, string>>({
 });
 export type ProjectEnv = Static<typeof ProjectEnvSchema>;
 
+const workspacePath = str({ pattern: "\\S" });
+const revision = int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
+const WorkspaceSchema = obj({ key: WorkspaceKeySchema, path: workspacePath, binding: revision });
+export type Workspace = Static<typeof WorkspaceSchema>;
+
 export const PROJECT_FIELDS = {
   title: str({ minLength: 1 }),
-  workspaces: arr(str({ pattern: "\\S" }), { minItems: 1 }),
+  workspaceRevision: revision,
+  workspaces: arr(WorkspaceSchema, { minItems: 1 }),
   sharedInstructions: opt(str()),
   tools: opt(ToolsSettingsSchema),
 };
@@ -58,8 +64,10 @@ const ProjectDetailSchema = obj({
 export type ProjectDetail = Static<typeof ProjectDetailSchema>;
 
 export const CreateProjectRequestSchema = obj({
-  ...PROJECT_FIELDS,
   title: opt(PROJECT_FIELDS.title),
+  workspaces: arr(workspacePath, { minItems: 1 }),
+  tools: PROJECT_FIELDS.tools,
+  sharedInstructions: PROJECT_FIELDS.sharedInstructions,
   env: opt(ProjectEnvSchema),
 });
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
@@ -67,7 +75,10 @@ export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
 export const CreateProjectResponseSchema = obj({ project: ProjectSummarySchema });
 export type CreateProjectResponse = Static<typeof CreateProjectResponseSchema>;
 
-export const ListProjectsResponseSchema = obj({ projects: arr(ProjectSummarySchema) });
+export const ListProjectsResponseSchema = obj({
+  projects: arr(ProjectSummarySchema),
+  unreadable: arr(ProjectId.schema),
+});
 export type ListProjectsResponse = Static<typeof ListProjectsResponseSchema>;
 
 export const GetProjectResponseSchema = obj({ project: ProjectDetailSchema });
@@ -75,7 +86,12 @@ export type GetProjectResponse = Static<typeof GetProjectResponseSchema>;
 
 export const UpdateProjectRequestSchema = obj({
   title: opt(PROJECT_FIELDS.title),
-  workspaces: opt(PROJECT_FIELDS.workspaces),
+  workspaces: opt(
+    obj({
+      revision,
+      roots: arr(obj({ key: opt(WorkspaceKeySchema), path: workspacePath }), { minItems: 1 }),
+    }),
+  ),
   sharedInstructions: opt(nullable(str())),
   tools: opt(nullable(ToolsSettingsSchema)),
   env: opt(nullable(ProjectEnvSchema)),

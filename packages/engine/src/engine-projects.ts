@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Message } from "@earendil-works/pi-ai";
 import type {
   ContextEdit,
@@ -20,8 +20,10 @@ import {
   type EntryModelMessagePayload,
   type EntryRecordPayload,
   type GetProjectResponse,
+  isAnnotation,
   type ListEntriesResponse,
   type ListProjectFilesResponse,
+  type ListProjectsResponse,
   type ListPromptTemplatesResponse,
   type OkResponse,
   type ProjectFilesQuery,
@@ -32,25 +34,20 @@ import {
   type ResolveProjectFileQuery,
   type ResolveProjectFileResponse,
   type SendMessageRequest,
-  splitAnnotations,
   type UpdateProjectRequest,
 } from "@eevee/protocol";
 import { ProjectBlobStore } from "./conversation-blobs.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
-import {
-  type DataDirLayout,
-  prepareProjectDirectory,
-  projectPaths,
-  removeTrash,
-  trashProjectDirectory,
-} from "./data-dir.ts";
+import { createProjectDirectory, type DataDirLayout, projectPaths } from "./data-dir.ts";
 import { commitConfig } from "./engine-config.ts";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import { expandMessageSkills } from "./engine-skills.ts";
+import { createProjectAssets } from "./project-assets.ts";
+import { finishProjectDeletion } from "./project-deletion.ts";
 import type { ProjectOpsDeps } from "./project-ops-deps.ts";
 import { assertWorkspacesReady } from "./readiness.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
-import type { EngineStore, ProjectDeletion } from "./store.ts";
+import type { EngineStore } from "./store.ts";
 import { buildUserMessageContent } from "./workspace-attachments.ts";
 import { requireWorkspace, resolveWorkspaceRef } from "./workspace-files.ts";
 import { isDeletedWorkspaceFile } from "./workspace-git.ts";
@@ -104,24 +101,34 @@ function prepareEntriesQuery(
 }
 
 function routerSendOptions(input: SendMessageRequest) {
-  const { text = "", attachments = [], mode = "steer", requestId } = input;
-  const original = { text, ...(attachments.length && { attachments }) };
-  const options = { mode, original };
-  if (requestId === undefined) return options;
-  const fingerprint = createHash("sha256")
-    .update(canonicalJson({ text, attachments, mode }))
-    .digest("hex");
-  return { ...options, request: { requestId, fingerprint } };
+  const { text = "", attachments, annotations, mode = "steer", requestId, returnId } = input;
+  if (annotations?.some((item) => !isAnnotation(item)))
+    throw new EngineError("invalid_request", "Invalid message annotation.");
+  if (returnId !== undefined && !requestId)
+    throw new EngineError("invalid_request", "Resending a returned draft requires a request ID.");
+  const original = {
+    text,
+    ...(attachments?.length && { attachments }),
+    ...(annotations?.length && { annotations }),
+  };
+  const options = { mode, original, ...(returnId !== undefined && { returnId }) };
+  const fingerprint = createHash("sha256").update(canonicalJson(options)).digest("hex");
+  return { ...options, request: { requestId: requestId ?? randomUUID(), fingerprint } };
 }
 
 async function prepareMessageContent(
   deps: ProjectOpsDeps,
+  assets: ReturnType<typeof createProjectAssets>,
   projectId: ProjectId,
-  input: SendMessageRequest,
+  { original, request }: ReturnType<typeof routerSendOptions>,
 ) {
   const project = deps.requireProject(projectId);
-  const { annotations, body } = splitAnnotations(input.text ?? "");
-  const rawText = await expandPromptTemplate(deps.layout.root, project.workspaces, body);
+  const { annotations, text: body } = original;
+  const rawText = await expandPromptTemplate(
+    deps.layout.root,
+    project.workspaces.map((root) => root.path),
+    body,
+  );
   const expandedText =
     rawText.length > 0 ? await expandMessageSkills(deps.skills, projectId, rawText) : "";
   const routerModel = deps.knobs.current().modelSlots.router;
@@ -130,23 +137,20 @@ async function prepareMessageContent(
     : undefined;
   const content = await buildUserMessageContent({
     annotations: annotationBlock(annotations),
+    mentionText: body,
+    resolveAsset: (asset) => assets.resolve(projectId, asset),
     text: expandedText,
-    ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
+    requestId: request.requestId,
+    ...(original.attachments && { attachments: original.attachments }),
     workspaces: project.workspaces,
     model,
   });
-  deps.requireProject(projectId);
+  if (deps.requireProject(projectId).workspaceRevision !== project.workspaceRevision)
+    throw new EngineError(
+      "revision_conflict",
+      "Workspace list changed while preparing the message",
+    );
   return content;
-}
-
-async function finishProjectDeletion(
-  layout: DataDirLayout,
-  store: EngineStore,
-  deletion: ProjectDeletion,
-): Promise<string | undefined> {
-  const trash = await trashProjectDirectory(layout, deletion);
-  store.finishProjectDeletion(deletion);
-  return trash;
 }
 
 export async function sweepDeletedProjects(
@@ -160,11 +164,11 @@ export async function sweepDeletedProjects(
       console.warn(`Could not finish deletion of project "${deletion.id}":`, error);
     }
   }
-  await removeTrash(layout.trashDir);
 }
 
 export function createProjectsHandle(deps: ProjectOpsDeps) {
   const { assertOpen, pool } = deps;
+  const assets = createProjectAssets(deps);
   const inputQueue = new KeyedSerialQueue();
   const blobStores = new Map<ProjectId, ProjectBlobStore>();
 
@@ -179,17 +183,26 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
 
   return {
     create: guardAsync(assertOpen, async (input: CreateProjectRequest): Promise<ProjectSummary> => {
-      const ready = { ...input, workspaces: await assertWorkspacesReady(input.workspaces) };
+      const ready = {
+        ...input,
+        workspaces: [...new Set(await assertWorkspacesReady(input.workspaces))],
+      };
       const created = deps.store.transaction(() => {
         const project = deps.store.createProject(ready);
-        prepareProjectDirectory(deps.layout, project.id);
+        createProjectDirectory(deps.layout, project.id);
         return project;
       });
       pool.notifyProjectCreated(created.id);
       return created;
     }),
 
-    list: guardSync(assertOpen, () => deps.store.listProjects()),
+    list: guardSync(
+      assertOpen,
+      (): ListProjectsResponse => ({
+        projects: deps.store.listProjects(),
+        unreadable: deps.store.unreadableProjects(),
+      }),
+    ),
 
     get: deps.requireProject,
 
@@ -198,10 +211,15 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
       patch: UpdateProjectRequest,
     ): Promise<GetProjectResponse> => {
       deps.requireProject(projectId);
-      const ready = {
-        ...patch,
-        workspaces: patch.workspaces && (await assertWorkspacesReady(patch.workspaces)),
-      };
+      const ready = structuredClone(patch);
+      if (ready.workspaces) {
+        const { roots } = ready.workspaces;
+        const checked = await assertWorkspacesReady(roots.map(({ path }) => path));
+        for (const [i, path] of checked.entries()) {
+          const root = roots[i];
+          if (root) root.path = path;
+        }
+      }
       return commitConfig(deps, projectId, () => {
         const updated = deps.store.updateProject(projectId, ready);
         if (updated === undefined) {
@@ -213,11 +231,10 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
     },
 
     delete: guardAsync(assertOpen, async (projectId: ProjectId): Promise<DeleteProjectResponse> => {
-      const trash = await pool.deleteProject(projectId, (deletion) =>
+      await pool.deleteProject(projectId, (deletion) =>
         finishProjectDeletion(deps.layout, deps.store, deletion),
       );
       blobStores.delete(projectId);
-      if (trash !== undefined) await removeTrash(trash);
       return { ok: true, id: projectId };
     }),
 
@@ -262,7 +279,10 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
 
     listPromptTemplates: async (projectId: ProjectId): Promise<ListPromptTemplatesResponse> => {
       const { workspaces } = deps.requireProject(projectId);
-      const templates = await discoverPromptTemplates(deps.layout.root, workspaces);
+      const templates = await discoverPromptTemplates(
+        deps.layout.root,
+        workspaces.map((root) => root.path),
+      );
       return {
         templates: templates.map(({ name, description, argumentHint }) => ({
           name,
@@ -272,19 +292,32 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
       };
     },
 
+    assets,
+
     sendRouterMessage: (projectId: ProjectId, input: SendMessageRequest) =>
       inputQueue.enqueue(projectId, () =>
-        pool.withProject(projectId, ({ router }) =>
-          router.send(
-            () => prepareMessageContent(deps, projectId, input),
-            routerSendOptions(input),
-          ),
-        ),
+        pool.withProject(projectId, ({ router }) => {
+          const options = routerSendOptions(input);
+          return router.send(
+            () => prepareMessageContent(deps, assets, projectId, options),
+            options,
+          );
+        }),
       ),
 
     restoreRouterInputs: (projectId: ProjectId, id?: number) =>
       inputQueue.enqueue(projectId, () =>
         pool.withProject(projectId, ({ router }) => router.restoreInputs(id)),
+      ),
+
+    listRouterReturns: (projectId: ProjectId) =>
+      inputQueue.enqueue(projectId, () =>
+        pool.withProject(projectId, ({ router }) => router.listReturns()),
+      ),
+
+    dismissRouterReturn: (projectId: ProjectId, id: number) =>
+      inputQueue.enqueue(projectId, () =>
+        pool.withProject(projectId, ({ router }) => router.dismissReturn(id)),
       ),
 
     retryRouter: async (projectId: ProjectId): Promise<OkResponse> => {

@@ -22,8 +22,9 @@ import {
   ListProjectsResponseSchema,
   type ProjectState,
   parseWithSchema,
+  routerInputData,
   TicketId,
-  workspaceKey,
+  type Workspace,
 } from "@eevee/protocol";
 import {
   type ConversationStreamEvent,
@@ -170,7 +171,9 @@ test("GET ready and assertReady enforce workspace, router model/auth, and worker
         const projectId = (await client.createProject({ workspaces: [ws], title: "Gates" })).project
           .id;
         await assert.rejects(
-          client.updateProject(projectId, { workspaces: [missingDir] }),
+          client.updateProject(projectId, {
+            workspaces: { revision: 1, roots: [{ path: missingDir }] },
+          }),
           apiError(422, "workspace_missing"),
         );
 
@@ -217,9 +220,8 @@ test("GET ready and assertReady enforce workspace, router model/auth, and worker
         assert.equal(workerAuth?.role, "worker");
         assert.equal(workerAuth?.provider, "unauth-prov");
         assert.equal(workerAuth?.params?.role, "Worker (Balanced)");
-        assert.deepEqual(await client.sendRouterMessage(projectId, { text: "hello router" }), {
-          ok: true,
-        });
+        const received = await client.sendRouterMessage(projectId, { text: "hello router" });
+        assert.ok(received.ok && received.requestId && received.submissionId);
         using lease = await engine.acquireProject(projectId);
         const { handle } = lease;
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -405,19 +407,21 @@ test("Workspace previews and write-back stay within their binding, and workspace
       await symlink(join(dir, "outside.md"), join(extra, "linked.md"));
     await withTestEngine(
       async ({ client, url }) => {
-        const projectId = (
-          await client.createProject({ workspaces: [main, extra], title: "Drafts" })
-        ).project.id;
+        const {
+          project: { id: projectId, workspaces },
+        } = await client.createProject({ workspaces: [main, extra], title: "Drafts" });
+        const extraRoot = workspaces[1];
+        assert.ok(extraRoot);
         const raw = (path: string) =>
           fetch(
-            `${url}${API_PREFIX}/projects/${projectId}/files/raw?workspace=${workspaceKey(extra)}&relPath=${encodeURIComponent(path)}`,
+            `${url}${API_PREFIX}/projects/${projectId}/files/raw?workspace=${extraRoot.key}&relPath=${encodeURIComponent(path)}`,
           );
         const preview = await raw("sample.csv");
         assert.equal(preview.headers.get("content-type"), "text/csv");
         assert.equal(await preview.text(), "name,count\napple,2\n");
         const part = (range: string, path = "sample.csv") =>
           fetch(
-            `${url}${API_PREFIX}/projects/${projectId}/files/raw?workspace=${workspaceKey(extra)}&relPath=${encodeURIComponent(path)}`,
+            `${url}${API_PREFIX}/projects/${projectId}/files/raw?workspace=${extraRoot.key}&relPath=${encodeURIComponent(path)}`,
             { headers: { Range: range } },
           );
         const middle = await part("bytes=5-9");
@@ -466,15 +470,22 @@ test("Workspace previews and write-back stay within their binding, and workspace
         if (process.platform !== "win32") await symlink(outsideJs, join(wbReport, "escape.js"));
 
         const { project } = await client.createProject({ workspaces: [wbWorkspace] });
+        const [wb] = project.workspaces;
+        assert.ok(wb);
         const wbRaw = (path: string) =>
-          `${url}${API_PREFIX}/projects/${project.id}/files/raw?workspace=${workspaceKey(wbWorkspace)}&relPath=${encodeURIComponent(path)}`;
+          `${url}${API_PREFIX}/projects/${project.id}/files/raw?workspace=${wb.key}&relPath=${encodeURIComponent(path)}`;
         const read = await fetch(wbRaw("notes.md"));
         const mtime = read.headers.get("X-File-Mtime");
         assert.ok(mtime);
         assert.equal(await read.text(), "old");
-        const file = { workspace: workspaceKey(wbWorkspace), path: "notes.md" };
+        const file = { workspace: wb.key, path: "notes.md" };
         const content = "  实验\n\n";
+        assert.equal(
+          (await fetch(wbRaw("notes.md"), { method: "PUT", body: "missing binding" })).status,
+          400,
+        );
         const wbUpdated = await client.writeWorkspaceFile(project.id, file, content, {
+          binding: wb.binding,
           expectedMtime: Number(mtime),
         });
         assert.equal(wbUpdated.size, Buffer.byteLength(content));
@@ -485,7 +496,12 @@ test("Workspace previews and write-back stay within their binding, and workspace
           path: string,
           body: string | Uint8Array<ArrayBuffer>,
           headers?: Record<string, string>,
-        ) => fetch(wbRaw(path), { method: "PUT", body, headers: headers ?? {} });
+        ) =>
+          fetch(`${wbRaw(path)}&binding=${wb.binding}`, {
+            method: "PUT",
+            body,
+            headers: headers ?? {},
+          });
         assert.equal(
           (await put("notes.md", "stale", { "If-Match": `"${wbUpdated.mtimeMs}"` })).status,
           409,
@@ -497,9 +513,12 @@ test("Workspace previews and write-back stay within their binding, and workspace
         assert.equal((await put(".", "no")).status, 400);
         if (process.platform !== "win32") assert.equal((await put("escape.md", "no")).status, 400);
         assert.equal(await readFile(join(dir, "outside.md"), "utf8"), "outside");
-        assert.equal((await client.writeWorkspaceFile(project.id, file, "")).size, 0);
+        assert.equal(
+          (await client.writeWorkspaceFile(project.id, file, "", { binding: wb.binding })).size,
+          0,
+        );
 
-        const serve = `${url}${API_PREFIX}/projects/${project.id}/files/serve/${workspaceKey(wbWorkspace)}/`;
+        const serve = `${url}${API_PREFIX}/projects/${project.id}/files/serve/${wb.key}/`;
         const html = await fetch(`${serve}report/index.html`);
         assert.equal(html.status, 200);
         assert.ok(html.url.startsWith(`${serve}~`));
@@ -738,10 +757,6 @@ test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, Mark
         .project.id;
       using dedupeLease = await engine.acquireProject(dedupeProject);
       const dedupeHandle = dedupeLease.handle;
-      const routerText = async () =>
-        JSON.stringify(
-          await client.listAgentEntries(dedupeProject, { kind: "router" }, { limit: 200 }),
-        );
       const first = await client.sendRouterMessage(dedupeProject, {
         text: "idempotent hello",
         requestId: "req-1",
@@ -763,7 +778,11 @@ test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, Mark
         }),
         apiError(422, "idempotency_mismatch"),
       );
-      assert.equal((await routerText()).split("idempotent hello").length - 1, 1);
+      const { entries } = await client.listAgentEntries(dedupeProject, { kind: "router" });
+      assert.deepEqual(
+        entries.flatMap((entry) => routerInputData(entry)?.text ?? []),
+        ["idempotent hello"],
+      );
       const ticket = await work.create({ content: "# Ship it\n" });
       assert.equal(ticket.content, "# Ship it\n");
       const updated = await work.edit(ticket.id, {
@@ -1135,14 +1154,20 @@ test("every image in a stopped reply still opens the file it showed after worksp
     async ({ client, engine, dir, url }) => {
       const app = join(dir, "app");
       const docs = join(dir, "docs");
-      for (const [root, text] of [
-        [app, "app"],
-        [docs, "docs"],
-      ] as const) {
-        await mkdir(root);
-        for (const name of [...shown, ...unbound]) await writeFile(join(root, `${name}.png`), text);
-      }
-      const { id } = (await client.createProject({ workspaces: [app, docs] })).project;
+      await mkdir(app);
+      await mkdir(docs);
+      for (const name of [...shown, ...unbound]) await writeFile(join(app, `${name}.png`), "app");
+      const { project } = await client.createProject({ workspaces: [app, docs] });
+      const { id } = project;
+      const [appRoot, docsRoot] = project.workspaces;
+      assert.ok(appRoot && docsRoot);
+      let revision = project.workspaceRevision;
+      const reorder = async (...items: Workspace[]) => {
+        const { project: updated } = await client.updateProject(id, {
+          workspaces: { revision, roots: items.map(({ key, path }) => ({ key, path })) },
+        });
+        revision = updated.workspaceRevision;
+      };
       using lease = await engine.acquireProject(id);
       const { harness, root } = lease.handle;
       await client.sendRouterMessage(id, { text: "Show the page" });
@@ -1154,18 +1179,18 @@ test("every image in a stopped reply still opens the file it showed after worksp
       assert.ok(live?.run && live.generation);
       const routerGeneration = `${live.run.taskId}.${live.generation.attempt}`;
       const query = { path: "page.png", routerGeneration };
-      await client.updateProject(id, { workspaces: [docs, app] });
+      await reorder(docsRoot, appRoot);
       for (const name of shown) {
         const page = await client.resolveProjectFile(id, { ...query, path: `${name}.png` });
         assert.ok("file" in page);
-        assert.equal(page.file.workspace, workspaceKey(app));
+        assert.equal(page.file.workspace, appRoot.key);
       }
+      for (const name of shown) await writeFile(join(docs, `${name}.png`), "docs");
+      await assert.rejects(client.resolveProjectFile(id, { path: query.path }), apiError(404));
       await assert.rejects(
         client.resolveProjectFile(id, { ...query, routerGeneration: `${live.run.taskId}.99` }),
         apiError(404),
       );
-      await client.updateProject(id, { workspaces: [docs] });
-      await assert.rejects(client.resolveProjectFile(id, query), apiError(404));
       await client.stopRouter(id);
       await root.waitForIdle(BACKGROUND_CONTEXT);
 
@@ -1183,16 +1208,21 @@ test("every image in a stopped reply still opens the file it showed after worksp
         );
         return [workspace, response.headers.get("content-type"), await response.text()];
       };
-      const fromApp = [workspaceKey(app), "image/png", "app"];
+      const fromApp = [appRoot.key, "image/png", "app"];
       for (const workspaces of [
-        [app, docs],
-        [docs, app],
+        [appRoot, docsRoot],
+        [docsRoot, appRoot],
       ]) {
-        await client.updateProject(id, { workspaces });
+        await reorder(...workspaces);
         for (const name of shown) assert.deepEqual(await read(`${name}.png`), fromApp, name);
         for (const name of unbound) await assert.rejects(read(`${name}.png`), apiError(404), name);
       }
-      await client.updateProject(id, { workspaces: [docs] });
+      await reorder(docsRoot);
+      await assert.rejects(client.resolveProjectFile(id, query), apiError(404));
+      for (const name of shown) await assert.rejects(read(`${name}.png`), apiError(404), name);
+      await client.updateProject(id, {
+        workspaces: { revision, roots: [{ path: app }, { key: docsRoot.key, path: docs }] },
+      });
       for (const name of shown) await assert.rejects(read(`${name}.png`), apiError(404), name);
     },
     { faux, responseFactory: () => fauxAssistantMessage(reply) },

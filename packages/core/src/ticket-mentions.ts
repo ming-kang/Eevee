@@ -14,9 +14,11 @@ import {
   UserEntry,
 } from "@earendil-works/pi-durable";
 import {
+  type Annotation,
   clipText,
   extractContentText,
   type ProjectId,
+  routerInputData,
   splitAnnotations,
   TicketId,
   type TicketMention,
@@ -37,7 +39,6 @@ const MAX_STORED_PER_TICKET = 2000;
 
 function summarizeText(text: string): string {
   const plain = text
-    .replace(/<(?:file|ticket) [^\n>]*>[\s\S]*?<\/(?:file|ticket)>/g, " ")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/[`*_~#>]/g, " ")
@@ -46,8 +47,7 @@ function summarizeText(text: string): string {
   return clipText(plain, EXCERPT_CHARS);
 }
 
-function userExcerpt(text: string, ticketId: TicketId): string {
-  const { annotations, body } = splitAnnotations(text);
+function userExcerpt(body: string, annotations: readonly Annotation[], ticketId: TicketId): string {
   return (
     summarizeText(body) ||
     summarizeText(
@@ -96,7 +96,12 @@ async function collectMentions(
   workerCache: WorkerTicketCache,
   context: Context,
 ): Promise<void> {
-  const role = AssistantEntry.is(entry) ? "assistant" : UserEntry.is(entry) ? "user" : undefined;
+  const input = routerInputData(entry);
+  const role = AssistantEntry.is(entry)
+    ? "assistant"
+    : input || UserEntry.is(entry)
+      ? "user"
+      : undefined;
   if (!role) return;
   for (const [index, message] of (entry.model ?? []).entries()) {
     if (message.role !== role) continue;
@@ -105,9 +110,12 @@ async function collectMentions(
       (message.stopReason === "error" || message.stopReason === "aborted")
     )
       continue;
-    const text = extractContentText(message.content);
-    const { body, annotations } =
-      role === "user" ? splitAnnotations(text) : { body: text, annotations: [] };
+    const text = input?.text ?? extractContentText(message.content);
+    const { body, annotations } = input
+      ? { body: text, annotations: input.annotations ?? [] }
+      : role === "user"
+        ? splitAnnotations(text)
+        : { body: text, annotations: [] };
     if (!annotations.length && !body.includes("t-") && !body.includes("w-")) continue;
     const ids = new Set<TicketId>();
     for (const { source } of annotations) {
@@ -135,7 +143,7 @@ async function collectMentions(
         entryId: entry.id,
         index,
         role: message.role,
-        excerpt: message.role === "user" ? userExcerpt(text, id) : summarizeText(text),
+        excerpt: message.role === "user" ? userExcerpt(body, annotations, id) : summarizeText(text),
         ...(at !== undefined ? { at } : {}),
       });
       additions.set(id, locations);

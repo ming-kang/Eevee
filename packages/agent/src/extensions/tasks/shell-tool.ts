@@ -8,7 +8,6 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import {
-  type BashExecution,
   type BashToolOptions,
   createBashTool,
   createPowerShellTool,
@@ -19,8 +18,10 @@ import { BackgroundTaskId, type ShellToolDetails, type TaskShell } from "@eevee/
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../../shared/truncate.ts";
 import {
   type BackgroundShellInput,
+  type ShellEnvironment,
   type ShellResult,
   ShellTaskCountsDoc,
+  type TaskLogPath,
   trackActiveShellTask,
 } from "./docs.ts";
 import { ShellWaiter } from "./shell-handoff.ts";
@@ -45,7 +46,8 @@ type ShellMeta = {
 export type BackgroundShellToolDeps = {
   readonly shell: TaskShell;
   readonly baseOptions?: BashToolOptions | PowerShellToolOptions;
-  readonly extraEnv?: () => Record<string, string> | undefined;
+  readonly shellEnvironment?: ShellEnvironment;
+  readonly logPath: TaskLogPath;
   readonly backgroundAfterMs: () => number | undefined;
   readonly backgroundShellTask: BackgroundShellTask;
   readonly getHarness?: () => object;
@@ -124,9 +126,9 @@ async function inlineResult(
   result: ShellResult,
   meta: ShellMeta,
   api: ToolExecutionApi,
+  log: string | undefined,
 ): Promise<ToolExecutionResult> {
   const retained = api.retainedOutput();
-  const log = result.logError === undefined ? result.logPath : undefined;
   const spillPath = retained.truncated ? log : undefined;
   if (log !== undefined && spillPath === undefined) await rm(log, { force: true }).catch(() => {});
   if (spillPath !== undefined) {
@@ -190,26 +192,6 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
       ? "Use bash for builds, tests, and system commands. Quote paths with spaces, prefer non-interactive commands, and use POSIX shell syntax (/dev/null, not NUL or $null)."
       : "Use powershell for PowerShell scripts and Windows-native commands; prefer non-interactive commands, and use PowerShell syntax ($null rather than /dev/null or NUL).";
 
-  const preparedExecution = async (
-    command: string,
-    api: ToolExecutionApi,
-    context: Context,
-  ): Promise<BashExecution> => {
-    const env = api.env;
-    if (env === undefined) throw new Error("No execution environment is configured");
-    const execution: BashExecution = {
-      command:
-        baseOptions.commandPrefix !== undefined
-          ? `${baseOptions.commandPrefix}\n${command}`
-          : command,
-      cwd: env.cwd,
-      env: { ...deps.extraEnv?.() },
-      inheritEnv: true,
-    };
-    await baseOptions.prepare?.(execution, api, context);
-    return execution;
-  };
-
   const waitAttached = async (
     durableId: TaskId<ShellResult>,
     meta: ShellMeta,
@@ -227,7 +209,13 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
     if (first === false) return errorText("Command aborted", "aborted");
     const { outcome } = first.state;
     if (outcome.result?.detached) return handleResult(meta, taskId, api.retainedOutput());
-    if (outcome.result) return inlineResult(outcome.result, meta, api);
+    if (outcome.result) {
+      const log =
+        outcome.result.logReady && !outcome.result.logError
+          ? deps.logPath(api.conversationId, taskId)
+          : undefined;
+      return inlineResult(outcome.result, meta, api, log);
+    }
     if (outcome.status === "aborted") return errorText("Command aborted", "aborted");
     return errorText(outcome.error?.message ?? outcome.reason ?? "Command failed", "failed");
   };
@@ -291,18 +279,18 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
         ...(env.cwd === undefined ? {} : { cwd: env.cwd }),
         ...(args.timeout === undefined ? {} : { timeout: args.timeout }),
       };
-      const execution = await preparedExecution(args.command, api, context);
+      const envRevision = deps.shellEnvironment?.()?.revision;
       const afterMs = !args.async && api.caller === "model" ? deps.backgroundAfterMs() : undefined;
       const waiter = args.async
         ? undefined
         : new ShellWaiter(api.taskId, api.caller, (text) => api.output(text), deps.getHarness?.());
       const input: BackgroundShellInput = {
-        command: execution.command,
-        shell,
-        ...(execution.cwd === undefined ? {} : { cwd: execution.cwd }),
-        ...(args.timeout === undefined ? {} : { timeout: args.timeout }),
-        ...(Object.keys(execution.env).length === 0 ? {} : { env: execution.env }),
-        inheritEnv: execution.inheritEnv,
+        ...meta,
+        command:
+          baseOptions.commandPrefix === undefined
+            ? args.command
+            : `${baseOptions.commandPrefix}\n${args.command}`,
+        ...(envRevision === undefined ? {} : { envRevision }),
         caller: waiter?.caller ?? { mode: "async", toolTaskId: api.taskId },
         ...(afterMs === undefined ? {} : { handoffAt: api.now() + afterMs }),
       };

@@ -31,7 +31,6 @@ export function DocumentBody({
   preview,
   projectId,
   file,
-  directory,
   loaded,
   revision,
   url,
@@ -52,7 +51,6 @@ export function DocumentBody({
   preview: DocumentPreview;
   projectId: ProjectId;
   file: WorkspaceFile;
-  directory: string;
   loaded?: LoadedFile;
   revision: number;
   url: string;
@@ -72,8 +70,8 @@ export function DocumentBody({
 }) {
   const { path, workspace } = file;
   const resolveImage = useCallback(
-    (href: string) => workspaceImageUrl(projectId, directory, path, href),
-    [projectId, path, directory],
+    (href: string) => workspaceImageUrl(projectId, workspace, path, href),
+    [projectId, path, workspace],
   );
   const resolveLink = useCallback(
     (href: string) => workspaceLink(workspace, path, href),
@@ -86,7 +84,7 @@ export function DocumentBody({
           projectId={projectId}
           relPath={path}
           revision={revision}
-          quoteRoot={directory}
+          quoteRoot={workspace}
           quote={quote}
           focus={focus.target}
           found={find.target}
@@ -212,7 +210,7 @@ export function DocumentBody({
               relPath={path}
               name={file.name}
               content={preview.content}
-              quoteRoot={directory}
+              quoteRoot={workspace}
               quote={quote}
               focusRange={focus.range}
               found={find.target}

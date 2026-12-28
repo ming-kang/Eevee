@@ -903,9 +903,10 @@ test("provider, worker model, and global skills writes wait behind an in-flight 
         models: { workers: { Balanced: { provider: "concurrent-p", modelId: "conc-1" } } },
       });
       const putSkillsPromise = engine.skills.putPolicy({ policy: { concurrentSkill: "user" } });
-      rejectApply(new Error("simulated apply failure"));
+      const failure = new Error("simulated apply failure");
+      rejectApply(failure);
 
-      await assert.rejects(importPromise, /simulated apply failure/);
+      await assert.rejects(importPromise, { code: "config_pending", cause: failure });
       const [createdProvider, updatedSettings, updatedSkills] = await Promise.all([
         createProviderPromise,
         patchWorkersPromise,

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { API_PREFIX, workspaceKey } from "@eevee/protocol";
+import { API_PREFIX } from "@eevee/protocol";
 import { isApiError } from "@eevee/protocol/client";
 import {
   getProjectGitStatus,
@@ -14,7 +14,7 @@ import {
   parseGitStatusPorcelain,
   synthesizeUntrackedDiff,
 } from "../src/workspace-git.ts";
-import { waitFor, withTempDir, withTestEngine } from "./helpers.ts";
+import { roots, waitFor, withTempDir, withTestEngine } from "./helpers.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -45,7 +45,10 @@ test("a deleted file's diff resolves only in the workspace bound to the reply", 
         await git(root, "commit", "-m", "add notes");
         if (root === app) await unlink(join(root, "gone.md"));
       }
-      const { id } = (await client.createProject({ workspaces: [app, docs] })).project;
+      const { project } = await client.createProject({ workspaces: [app, docs] });
+      const { id, workspaceRevision } = project;
+      const [appRoot, docsRoot] = project.workspaces.map(({ key, path }) => ({ key, path }));
+      assert.ok(appRoot && docsRoot);
       await client.sendRouterMessage(id, { text: "Show the change" });
       await waitFor(
         async () => (await client.getProjectState(id)).router.activity === "idle",
@@ -56,26 +59,36 @@ test("a deleted file's diff resolves only in the workspace bound to the reply", 
         entry.model?.some((message) => message.role === "assistant"),
       );
       assert.ok(reply);
-      const ref = { path, routerEntryId: reply.id };
+      const ref = { path, routerEntryId: reply.id, workspace: "0" };
+      await assert.rejects(
+        client.resolveProjectFile(id, { path: "gone.md", routerEntryId: reply.id, diff: true }),
+        { status: 404 },
+      );
       await client.resolveProjectFile(id, ref);
       await unlink(join(app, path));
-      await client.updateProject(id, { workspaces: [docs, app] });
+      const { project: reordered } = await client.updateProject(id, {
+        workspaces: { revision: workspaceRevision, roots: [docsRoot, appRoot] },
+      });
       const diff = { ...ref, diff: true };
       const found = await client.resolveProjectFile(id, diff);
       assert.ok("file" in found);
-      assert.equal(found.file.workspace, workspaceKey(app));
+      assert.equal(found.file.workspace, appRoot.key);
       await assert.rejects(client.resolveProjectFile(id, ref), { status: 404 });
       const deleted = { ...diff, path: "gone.md" };
       const previous = await client.resolveProjectFile(id, deleted);
       assert.ok("file" in previous);
-      assert.equal(previous.file.workspace, workspaceKey(app));
-      await client.updateProject(id, { workspaces: [docs] });
+      assert.equal(previous.file.workspace, appRoot.key);
+      await client.updateProject(id, {
+        workspaces: { revision: reordered.workspaceRevision, roots: [docsRoot] },
+      });
       await assert.rejects(client.resolveProjectFile(id, diff), { status: 404 });
       await assert.rejects(client.resolveProjectFile(id, deleted), { status: 404 });
     },
     {
       responseFactory: () =>
-        fauxAssistantMessage("[notes](eevee:file/notes.md?diff) [gone](eevee:file/gone.md?diff)"),
+        fauxAssistantMessage(
+          "[notes](eevee:file/notes.md?workspace=0&diff) [gone](eevee:file/gone.md?workspace=0&diff) [ambiguous](eevee:file/gone.md?diff)",
+        ),
     },
   );
 });
@@ -171,10 +184,12 @@ test("git status and diff endpoints handle non-git workspaces, changes, traversa
     await withTestEngine(
       async ({ client, url }) => {
         const { project } = await client.createProject({ workspaces: [plainWs, gitWs] });
+        const [plainRoot, gitRoot] = project.workspaces;
+        assert.ok(plainRoot && gitRoot);
         const status = await client.getProjectGitStatus(project.id);
         assert.equal(status.workspaces.length, 2);
         assert.deepEqual(status.workspaces[0], {
-          workspace: workspaceKey(plainWs),
+          workspace: plainRoot.key,
           isGitRepo: false,
           entries: [],
         });
@@ -198,7 +213,7 @@ test("git status and diff endpoints handle non-git workspaces, changes, traversa
 
         const committed = (path: string) =>
           fetch(
-            `${url}${API_PREFIX}/projects/${project.id}/files/raw?${new URLSearchParams({ workspace: workspaceKey(gitWs), relPath: path, revision: "HEAD" })}`,
+            `${url}${API_PREFIX}/projects/${project.id}/files/raw?${new URLSearchParams({ workspace: gitRoot.key, relPath: path, revision: "HEAD" })}`,
           );
         const image = await committed("shot.png");
         assert.equal(image.headers.get("content-type"), "image/png");
@@ -208,7 +223,7 @@ test("git status and diff endpoints handle non-git workspaces, changes, traversa
         assert.equal((await committed("../outside.png")).status, 400);
 
         const modifiedDiff = await client.getWorkspaceGitDiff(project.id, {
-          workspace: workspaceKey(gitWs),
+          workspace: gitRoot.key,
           relPath: "src/tracked.ts",
         });
         assert.equal(modifiedDiff.status, "M");
@@ -217,7 +232,7 @@ test("git status and diff endpoints handle non-git workspaces, changes, traversa
         assert.equal(modifiedDiff.diff, "");
 
         const renamedDiff = await client.getWorkspaceGitDiff(project.id, {
-          workspace: workspaceKey(gitWs),
+          workspace: gitRoot.key,
           relPath: "src/after-rename.ts",
         });
         assert.equal(renamedDiff.status, "R");
@@ -228,7 +243,7 @@ test("git status and diff endpoints handle non-git workspaces, changes, traversa
         await assert.rejects(
           () =>
             client.getWorkspaceGitDiff(project.id, {
-              workspace: workspaceKey(gitWs),
+              workspace: gitRoot.key,
               relPath: "../outside.txt",
             }),
           (err) => isApiError(err, "path_outside_workspace"),
@@ -236,7 +251,7 @@ test("git status and diff endpoints handle non-git workspaces, changes, traversa
         await assert.rejects(
           () =>
             client.getWorkspaceGitDiff(project.id, {
-              workspace: workspaceKey(dir),
+              workspace: "ws-missing",
               relPath: "src/tracked.ts",
             }),
           (err) => isApiError(err, "workspace_not_found"),
@@ -245,7 +260,7 @@ test("git status and diff endpoints handle non-git workspaces, changes, traversa
           await assert.rejects(
             () =>
               client.getWorkspaceGitDiff(project.id, {
-                workspace: workspaceKey(gitWs),
+                workspace: gitRoot.key,
                 relPath: "escape.txt",
               }),
             (err) => isApiError(err, "path_outside_workspace"),
@@ -259,7 +274,7 @@ test("git status and diff endpoints handle non-git workspaces, changes, traversa
     const oldTrace = process.env.GIT_TRACE2_EVENT;
     process.env.GIT_TRACE2_EVENT = trace;
     try {
-      const diff = await getWorkspaceGitDiff([gitWs], workspaceKey(gitWs), "one.txt");
+      const diff = await getWorkspaceGitDiff(roots(gitWs), "ws-1", "one.txt");
       assert.equal(diff.oldContent, "before\n");
       assert.equal(diff.newContent, "after\n");
       assert.equal(diff.diff, "");
@@ -285,11 +300,11 @@ test("git status and diff endpoints handle non-git workspaces, changes, traversa
 
     await git(gitWs, "config", "core.filemode", "false");
     await git(gitWs, "update-index", "--chmod=+x", "mode.txt");
-    const mode = await getWorkspaceGitDiff([gitWs], workspaceKey(gitWs), "mode.txt");
+    const mode = await getWorkspaceGitDiff(roots(gitWs), "ws-1", "mode.txt");
     assert.match(mode.diff, /old mode 100644\nnew mode 100755/);
     await writeFile(join(gitWs, "empty.txt"), "");
     await git(gitWs, "add", "empty.txt");
-    const empty = await getWorkspaceGitDiff([gitWs], workspaceKey(gitWs), "empty.txt");
+    const empty = await getWorkspaceGitDiff(roots(gitWs), "ws-1", "empty.txt");
     assert.match(empty.diff, /new file mode/);
     assert.equal(empty.oldContent, null);
     assert.equal(empty.newContent, "");
@@ -298,20 +313,20 @@ test("git status and diff endpoints handle non-git workspaces, changes, traversa
     const cap = 512 * 1024;
     for (const scalar of ["é", "💡"]) {
       await writeFile(join(gitWs, "new.txt"), `${"a\n".repeat(cap / 2 - 1)}x${scalar}\n`);
-      const result = await getWorkspaceGitDiff([gitWs], workspaceKey(gitWs), "new.txt");
+      const result = await getWorkspaceGitDiff(roots(gitWs), "ws-1", "new.txt");
       assert.equal(result.binary, false);
       assert.equal(result.truncated, true);
       assert.match(result.diff, /@@/);
     }
     const content = "a\n".repeat(cap / 2);
     await writeFile(join(gitWs, "new.txt"), content);
-    const complete = await getWorkspaceGitDiff([gitWs], workspaceKey(gitWs), "new.txt");
+    const complete = await getWorkspaceGitDiff(roots(gitWs), "ws-1", "new.txt");
     assert.equal(complete.newContent, content);
     assert.equal(complete.truncated, false);
     assert.equal(complete.diff, "");
 
     await writeFile(join(gitWs, "large.txt"), "b\n".repeat(300_000));
-    const large = await getWorkspaceGitDiff([gitWs], workspaceKey(gitWs), "large.txt");
+    const large = await getWorkspaceGitDiff(roots(gitWs), "ws-1", "large.txt");
     assert.equal(large.status, "M");
     assert.equal(large.truncated, true);
     assert.equal(large.oldContent, undefined);
@@ -319,7 +334,7 @@ test("git status and diff endpoints handle non-git workspaces, changes, traversa
     assert.match(large.diff, /@@/);
     assert.ok(Buffer.byteLength(large.diff) <= 512 * 1024);
 
-    const direct = await getProjectGitStatus([gitWs]);
+    const direct = await getProjectGitStatus(roots(gitWs));
     assert.ok(direct.workspaces[0]?.entries.some((e) => e.relPath === "large.txt"));
   });
 });
@@ -335,15 +350,15 @@ test("a diff leaves out line endings Git ignores and keeps the ones it counts", 
     await writeFile(join(dir, "edited.txt"), "one\r\nTWO\r\nthree\r\n");
     await writeFile(join(dir, "same.txt"), "one\r\ntwo\r\n");
 
-    const counted = await getWorkspaceGitDiff([dir], workspaceKey(dir), "edited.txt");
+    const counted = await getWorkspaceGitDiff(roots(dir), "ws-1", "edited.txt");
     assert.equal(counted.oldContent, "one\ntwo\nthree\n");
     assert.equal(counted.newContent, "one\r\nTWO\r\nthree\r\n");
 
     await git(dir, "config", "core.autocrlf", "true");
-    const ignored = await getWorkspaceGitDiff([dir], workspaceKey(dir), "edited.txt");
+    const ignored = await getWorkspaceGitDiff(roots(dir), "ws-1", "edited.txt");
     assert.equal(ignored.oldContent, "one\ntwo\nthree\n");
     assert.equal(ignored.newContent, "one\nTWO\nthree\n");
-    const same = await getWorkspaceGitDiff([dir], workspaceKey(dir), "same.txt");
+    const same = await getWorkspaceGitDiff(roots(dir), "ws-1", "same.txt");
     assert.equal(same.oldContent, undefined);
     assert.equal(same.newContent, undefined);
     assert.equal(same.diff, "");
@@ -362,7 +377,7 @@ test("Git preserves literal POSIX backslashes through rename and nested workspac
     await git(dir, "commit", "-m", "initial");
     await git(workspace, "mv", "before\\name.txt", "after\\name.txt");
     await writeFile(join(workspace, "after\\name.txt"), "after\n");
-    const status = await getProjectGitStatus([workspace]);
+    const status = await getProjectGitStatus(roots(workspace));
     assert.deepEqual(
       status.workspaces[0]?.entries.map(({ relPath, prevRelPath, status }) => [
         relPath,
@@ -371,11 +386,7 @@ test("Git preserves literal POSIX backslashes through rename and nested workspac
       ]),
       [["after\\name.txt", "before\\name.txt", "R"]],
     );
-    const result = await getWorkspaceGitDiff(
-      [workspace],
-      workspaceKey(workspace),
-      "after\\name.txt",
-    );
+    const result = await getWorkspaceGitDiff(roots(workspace), "ws-1", "after\\name.txt");
     assert.equal(result.prevRelPath, "before\\name.txt");
     assert.equal(result.oldContent, "before\n");
     assert.equal(result.newContent, "after\n");
@@ -387,8 +398,8 @@ test("a cancelled git status request doesn't empty another one for the same fold
     await git(dir, "init");
     await writeFile(join(dir, "new.txt"), "new\n");
     const leaving = new AbortController();
-    const abandoned = getProjectGitStatus([dir], leaving.signal);
-    const wanted = getProjectGitStatus([dir]);
+    const abandoned = getProjectGitStatus(roots(dir), leaving.signal);
+    const wanted = getProjectGitStatus(roots(dir));
     leaving.abort();
     await abandoned;
     assert.deepEqual((await wanted).workspaces[0]?.entries, [{ relPath: "new.txt", status: "U" }]);

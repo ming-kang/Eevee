@@ -4,7 +4,7 @@ import {
   type ProjectId,
   type ProjectSummary,
 } from "@eevee/protocol";
-import { FolderOpen, Plus, Trash2 } from "lucide-react";
+import { ArrowUp, FolderOpen, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { api, deleteProject } from "./api.ts";
 import { characters } from "./characters.ts";
@@ -18,7 +18,9 @@ import { EnvEditor } from "./env-editor.tsx";
 import { checkFields } from "./form-errors.ts";
 import { FieldError, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
+import { ProjectAssets } from "./project-assets.tsx";
 import { type EnvRow, envRowsFromRecord, projectEnvFromRows } from "./project-env.ts";
+import { type FolderRow, moveUp, workspaceEdits, workspaceRows } from "./project-workspaces.ts";
 import { ConfirmDialog, Dialog, ErrorLine, Loading } from "./ui.tsx";
 import { useUnsavedForm } from "./unsaved-forms.tsx";
 
@@ -42,9 +44,11 @@ export function ProjectEditor({
   const [picking, setPicking] = useState(false);
   const character = characters.find(({ id }) => id === selected) ?? characters[0];
   const nameId = useId();
-  const [paths, setPaths] = useState(
-    (project?.workspaces ?? [""]).map((value, id) => ({ id, value })),
-  );
+  const [initial] = useState(() => ({
+    rows: workspaceRows(project?.workspaces),
+    revision: project?.workspaceRevision ?? 0,
+  }));
+  const [paths, setPaths] = useState(initial.rows);
   const [nextId, setNextId] = useState(paths.length);
   const projectId = project?.id;
   const [envLoad, setEnvLoad] = useState<"loading" | "ready" | "failed">(
@@ -70,12 +74,15 @@ export function ProjectEditor({
   const form = useFormAction();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [browsing, setBrowsing] = useState<{ id: number; value: string }>();
-  const setPath = (id: number, value: string) => {
-    setPaths((current) => current.map((item) => (item.id === id ? { id, value } : item)));
+  const setPath = (id: number, value: string, choice?: FolderRow["choice"]) => {
+    setPaths((current) =>
+      current.map((item) => (item.id === id ? { ...item, value, choice } : item)),
+    );
     form.clear(`workspace-${id}`);
     if (!project) form.clear("title");
   };
-  const workspaces = [...new Set(paths.map(({ value }) => value.trim()).filter(Boolean))];
+  const { roots, issues } = workspaceEdits(paths);
+  const workspaces = roots.map(({ path }) => path);
   const defaultTitle = project ? "" : resolveProjectTitle(undefined, workspaces[0] ?? "");
   const envResult = projectEnvFromRows(envRows);
   const env = envLoad === "ready" && "env" in envResult ? envResult.env : undefined;
@@ -84,10 +91,7 @@ export function ProjectEditor({
     (typedTitle ?? "") !== (project?.title ?? "") ||
       sharedInstructions !== (project?.sharedInstructions ?? "") ||
       selected !== (icon ?? "eevee") ||
-      !deepEqualJson(
-        paths.map(({ value }) => value),
-        project?.workspaces ?? [""],
-      ) ||
+      !deepEqualJson(paths, initial.rows) ||
       (envLoad === "ready" && !(env && deepEqualJson(env, loadedEnv))),
   );
   return (
@@ -106,9 +110,9 @@ export function ProjectEditor({
             void form.run(async () => {
               const title = typedTitle?.trim() || defaultTitle;
               checkFields({
-                [`workspace-${paths[0]?.id}`]: workspaces.length
-                  ? undefined
-                  : t("Choose a directory."),
+                ...Object.fromEntries(
+                  Object.entries(issues).map(([field, issue]) => [field, t(issue)]),
+                ),
                 title:
                   title || (!project && !workspaces.length)
                     ? undefined
@@ -118,18 +122,19 @@ export function ProjectEditor({
                     ? t(envResult.issue.message, envResult.issue.params)
                     : undefined,
               });
-              const fields = { title, workspaces };
               try {
                 const result = project
                   ? await api.updateProject(project.id, {
-                      ...fields,
+                      title,
+                      workspaces: { revision: initial.revision, roots },
                       sharedInstructions: sharedInstructions || null,
                       ...(env === undefined || deepEqualJson(env, loadedEnv)
                         ? {}
                         : { env: hasEnv ? env : null }),
                     })
                   : await api.createProject({
-                      ...fields,
+                      title,
+                      workspaces,
                       sharedInstructions,
                       ...(hasEnv ? { env } : {}),
                     });
@@ -149,7 +154,7 @@ export function ProjectEditor({
           <div className="stack project-form-body">
             <fieldset className="stack">
               <legend>{t("Workspace directories")}</legend>
-              {paths.map(({ id, value }, index) => (
+              {paths.map(({ id, value, original, choice }, index) => (
                 <div key={id} className="grid gap-1">
                   <div className="flex items-center gap-2">
                     <input
@@ -168,6 +173,17 @@ export function ProjectEditor({
                     >
                       <FolderOpen />
                     </button>
+                    {index > 0 && (
+                      <button
+                        type="button"
+                        className="icon"
+                        aria-label={t("Move up")}
+                        title={t("Move up")}
+                        onClick={() => setPaths(moveUp(paths, index))}
+                      >
+                        <ArrowUp />
+                      </button>
+                    )}
                     {paths.length > 1 && (
                       <button
                         type="button"
@@ -179,6 +195,31 @@ export function ProjectEditor({
                       </button>
                     )}
                   </div>
+                  {original && value.trim() && original.path !== value.trim() && (
+                    <fieldset className="grid gap-1 text-sm">
+                      <legend className="text-xs text-muted wrap-anywhere">
+                        {t("Previous folder: {path}", { path: original.path })}
+                        <br />
+                        {t("New location: {path}", { path: value.trim() })}
+                      </legend>
+                      {(["move", "replace"] as const).map((option) => (
+                        <label key={option} className="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name={`location-${id}`}
+                            value={option}
+                            checked={choice === option}
+                            onChange={() => setPath(id, value, option)}
+                          />
+                          {t(
+                            option === "move"
+                              ? "Same workspace, new location. Keep links and discussions."
+                              : "Different workspace. Start without the previous links and discussions.",
+                          )}
+                        </label>
+                      ))}
+                    </fieldset>
+                  )}
                   <FieldError
                     id={form.errorId(`workspace-${id}`)}
                     message={form.issues[`workspace-${id}`]}
@@ -260,6 +301,7 @@ export function ProjectEditor({
                 onChange={(event) => setSharedInstructions(event.target.value)}
               />
             </label>
+            {project && <ProjectAssets projectId={project.id} />}
             <ErrorLine message={form.error} />
           </div>
           <footer className="project-form-footer">
@@ -283,7 +325,7 @@ export function ProjectEditor({
         <ConfirmDialog
           title={t("Delete “{name}”?", { name: project.title })}
           message={t(
-            "This stops running work and permanently deletes the conversation, tickets, reports and usage, but not the files in your directories.",
+            "This stops running work and permanently deletes conversations, tickets, usage and uploaded files. Workspace files and local references stay on disk.",
           )}
           confirm={t("Delete project")}
           onClose={() => setConfirmDelete(false)}

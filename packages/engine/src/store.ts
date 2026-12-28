@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import { map, obj, opt, type Schema, type Static, str } from "@earendil-works/pi-schema";
 import {
   AGENT_ROLES,
@@ -22,10 +23,13 @@ import {
   type ToolsSettings,
   type UpdateProjectRequest,
 } from "@eevee/protocol";
+import { catalogExists } from "./data-dir.ts";
+import { initialWorkspaces, updateWorkspaces, validRoots } from "./workspace-bindings.ts";
 
 const StoredProjectDocSchema = obj({
   ...PROJECT_FIELDS,
   env: opt(ProjectEnvSchema),
+  envRevision: str({ minLength: 1 }),
   skillsPolicy: opt(SkillPolicyMapSchema),
   mcpServers: opt(map(McpServerEntryInputSchema)),
 });
@@ -54,8 +58,9 @@ type ProjectMcpEntry = {
 };
 
 export type ProjectDeletion = {
-  readonly id: string;
+  readonly id: ProjectId;
   readonly deletingAt: number;
+  readonly initialized: boolean;
 };
 
 export const KV_PENDING_IMPORT = "pending_config_import";
@@ -92,7 +97,10 @@ export function mergeToolsSettings(
   return tools;
 }
 
-function applyProjectSettings(doc: StoredProjectDoc, patch: UpdateProjectRequest) {
+function applyProjectSettings(
+  doc: StoredProjectDoc,
+  patch: Omit<UpdateProjectRequest, "workspaces">,
+) {
   const { sharedInstructions, env, tools, merge } = patch;
   if (sharedInstructions !== undefined) doc.sharedInstructions = sharedInstructions ?? undefined;
   if (tools !== undefined)
@@ -100,7 +108,11 @@ function applyProjectSettings(doc: StoredProjectDoc, patch: UpdateProjectRequest
       tools === null ? undefined : mergeToolsSettings(merge ? doc.tools : undefined, tools);
   if (env !== undefined) {
     const values = env && { ...(merge ? doc.env : undefined), ...env };
-    doc.env = values && Object.keys(values).length ? values : undefined;
+    const next = values && Object.keys(values).length ? values : undefined;
+    if (!isDeepStrictEqual(doc.env, next)) {
+      doc.env = next;
+      doc.envRevision = randomUUID();
+    }
   }
 }
 
@@ -109,7 +121,8 @@ function toProjectSummary(entry: CachedProjectEntry): ProjectSummary {
   return {
     id: entry.id,
     title: doc.title,
-    workspaces: [...doc.workspaces],
+    workspaceRevision: doc.workspaceRevision,
+    workspaces: doc.workspaces.map((root) => ({ ...root })),
     ...(doc.sharedInstructions === undefined ? {} : { sharedInstructions: doc.sharedInstructions }),
     ...(doc.tools === undefined ? {} : { tools: structuredClone(doc.tools) }),
     createdAt: entry.createdAt,
@@ -160,13 +173,20 @@ function readProjectActivity(row: ProjectRow): ProjectActivitySummary | undefine
 }
 
 function rowToProjectEntry(row: ProjectRow): CachedProjectEntry | undefined {
-  if (!ProjectId.is(row.id)) return undefined;
+  if (!ProjectId.is(row.id)) {
+    console.warn(`Skipping invalid project ID: ${JSON.stringify(row.id)}`);
+    return undefined;
+  }
   let doc: StoredProjectDoc;
   try {
     doc = readDoc(row.doc_json, StoredProjectDocSchema, `project "${row.id}" doc_json`);
   } catch (error) {
     if (!(error instanceof SyntaxError || error instanceof SchemaValidationError)) throw error;
     console.warn(`Skipping project "${row.id}": unreadable project document`);
+    return undefined;
+  }
+  if (!validRoots(doc.workspaces, doc.workspaceRevision)) {
+    console.warn(`Skipping project "${row.id}": conflicting workspace identities`);
     return undefined;
   }
   const activity = readProjectActivity(row);
@@ -179,6 +199,37 @@ function rowToProjectEntry(row: ProjectRow): CachedProjectEntry | undefined {
   };
 }
 
+function readProjectIndex(db: DatabaseSync) {
+  const projects = new Map<ProjectId, CachedProjectEntry>();
+  const unreadable: ProjectId[] = [];
+  const rows = db
+    .prepare(`SELECT id, doc_json, created_at, updated_at, activity_json
+       FROM projects WHERE deleting_at IS NULL ORDER BY rowid`)
+    .all() as ProjectRow[];
+  for (const row of rows) {
+    const entry = rowToProjectEntry(row);
+    if (entry) projects.set(entry.id, entry);
+    else if (ProjectId.is(row.id)) unreadable.push(row.id);
+  }
+  return { projects, unreadable, total: rows.length };
+}
+
+function inspectCatalog(path: string) {
+  try {
+    using db = new DatabaseSync(path, { readOnly: true });
+    db.prepare("SELECT session_initialized FROM projects LIMIT 0").all();
+    db.prepare("SELECT key, value_json FROM kv LIMIT 0").all();
+    if (db.prepare("PRAGMA quick_check(1)").get()?.quick_check !== "ok")
+      throw new Error("Catalog integrity check failed");
+    return readProjectIndex(db);
+  } catch (cause) {
+    throw new Error(
+      `Invalid Engine catalog. Back up the full Eevee data folder before recovery: ${path}`,
+      { cause },
+    );
+  }
+}
+
 type StoreChange =
   { readonly scope: "global" } | { readonly scope: "project"; readonly projectId: ProjectId };
 
@@ -186,7 +237,7 @@ export class EngineStore {
   readonly #db: DatabaseSync;
   readonly #stmts = new Map<string, StatementSync>();
   readonly #kvCache = new Map<string, unknown>();
-  #projectCache: Map<ProjectId, CachedProjectEntry> | undefined;
+  #projectCache: ReturnType<typeof readProjectIndex> | undefined;
   readonly #changeListeners = new Set<(change: StoreChange) => void>();
   readonly #pendingChanges = new Map<string, StoreChange>();
   readonly #journals: Array<Map<string, StoreChange | undefined>> = [];
@@ -275,11 +326,18 @@ export class EngineStore {
   }
 
   static open(dbPath: string): EngineStore {
-    if (dbPath !== ":memory:") mkdirSync(dirname(dbPath), { recursive: true });
+    const fresh = dbPath === ":memory:" || !catalogExists(dbPath);
+    const index = fresh ? undefined : inspectCatalog(dbPath);
+    if (index && index.total > 0 && !index.projects.size)
+      throw new Error(
+        `Cannot read any project records (${index.total} found). Data may be incompatible or damaged. Back up the full data folder. Use the matching build or a fresh EEVEE_HOME. Catalog: ${dbPath}`,
+      );
+    if (fresh && dbPath !== ":memory:") mkdirSync(dirname(dbPath), { recursive: true });
     const db = new DatabaseSync(dbPath, { timeout: 5000 });
     try {
       const store = new EngineStore(db);
-      store.transaction(() => initializeSchema(db));
+      store.#projectCache = index;
+      if (fresh) store.transaction(() => initializeSchema(db));
       db.exec(
         "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;",
       );
@@ -296,19 +354,17 @@ export class EngineStore {
     this.#projectCache = undefined;
   }
 
-  get #projects(): Map<ProjectId, CachedProjectEntry> {
-    if (this.#projectCache) return this.#projectCache;
-    const rows = this.#stmt(
-      `SELECT id, doc_json, created_at, updated_at, activity_json
-       FROM projects WHERE deleting_at IS NULL ORDER BY rowid`,
-    ).all() as ProjectRow[];
-    const projects = new Map<ProjectId, CachedProjectEntry>();
-    for (const row of rows) {
-      const entry = rowToProjectEntry(row);
-      if (entry) projects.set(entry.id, entry);
-    }
-    this.#projectCache = projects;
-    return projects;
+  get #index() {
+    this.#projectCache ??= readProjectIndex(this.#db);
+    return this.#projectCache;
+  }
+
+  get #projects() {
+    return this.#index.projects;
+  }
+
+  unreadableProjects(): ProjectId[] {
+    return [...this.#index.unreadable];
   }
 
   #mutateProject(
@@ -339,12 +395,16 @@ export class EngineStore {
   }
 
   createProject(input: CreateProjectRequest): ProjectSummary {
-    const workspaces = [...input.workspaces];
-    const firstWorkspace = workspaces[0] ?? "";
+    const roots = initialWorkspaces(input.workspaces);
+    const firstWorkspace = roots.workspaces[0]?.path ?? "";
     const title = input.title?.trim() || basename(firstWorkspace) || firstWorkspace;
     const id = ProjectId.parse(`p-${randomUUID()}`);
     const now = Date.now();
-    const doc: StoredProjectDoc = { title, workspaces };
+    const doc: StoredProjectDoc = {
+      title,
+      ...roots,
+      envRevision: randomUUID(),
+    };
     applyProjectSettings(doc, input);
     parseWithSchema(StoredProjectDocSchema, doc, "new project doc_json");
 
@@ -360,7 +420,7 @@ export class EngineStore {
         updatedAt: now,
         activity,
       };
-      this.#projectCache?.set(id, entry);
+      this.#projectCache?.projects.set(id, entry);
       this.#recordChange({ scope: "project", projectId: id });
       return toProjectSummary(entry);
     });
@@ -412,6 +472,12 @@ export class EngineStore {
     return Array.from(this.#projects.values(), toProjectSummary);
   }
 
+  projectEnvironment(id: ProjectId) {
+    const entry = this.#projects.get(id);
+    if (!entry) throw new Error(`Unknown project ${id}`);
+    return { revision: entry.doc.envRevision, values: { ...entry.doc.env } };
+  }
+
   getProject(id: ProjectId): ProjectDetail | undefined {
     const entry = this.#projects.get(id);
     return entry === undefined ? undefined : toProjectDetail(entry);
@@ -420,7 +486,7 @@ export class EngineStore {
   updateProject(id: ProjectId, patch: UpdateProjectRequest): ProjectDetail | undefined {
     const updated = this.#mutateProject(id, (doc) => {
       if (patch.title !== undefined) doc.title = patch.title.trim();
-      if (patch.workspaces !== undefined) doc.workspaces = [...patch.workspaces];
+      if (patch.workspaces) updateWorkspaces(doc, patch.workspaces);
       applyProjectSettings(doc, patch);
     });
     return updated === undefined ? undefined : toProjectDetail(updated);
@@ -429,26 +495,52 @@ export class EngineStore {
   markProjectDeleting(id: ProjectId): ProjectDeletion | undefined {
     return this.transaction(() => {
       if (!this.#projects.has(id)) return undefined;
+      const initialized = this.sessionInitialized(id);
       const deletingAt = Date.now();
-      this.#stmt("UPDATE projects SET deleting_at = ? WHERE id = ?").run(deletingAt, id);
+      this.#stmt("UPDATE projects SET deleting_at = ? WHERE id = ? AND deleting_at IS NULL").run(
+        deletingAt,
+        id,
+      );
       this.#projects.delete(id);
       this.#recordChange({ scope: "project", projectId: id });
-      return { id, deletingAt };
+      return { id, deletingAt, initialized };
     });
   }
 
   listDeletingProjects(): ProjectDeletion[] {
-    return this.#stmt(
-      "SELECT id, deleting_at AS deletingAt FROM projects WHERE deleting_at IS NOT NULL",
-    ).all() as ProjectDeletion[];
+    const rows = this.#stmt(
+      `SELECT id, doc_json, activity_json, created_at, updated_at, session_initialized,
+       CAST(deleting_at AS TEXT) AS stamp FROM projects WHERE deleting_at IS NOT NULL`,
+    ).all();
+    const pending: ProjectDeletion[] = [];
+    for (const row of rows) {
+      const deletingAt = Number(row.stamp);
+      if (
+        !ProjectId.is(row.id) ||
+        !Number.isSafeInteger(deletingAt) ||
+        deletingAt <= 0 ||
+        String(deletingAt) !== row.stamp ||
+        !rowToProjectEntry(row as ProjectRow)
+      ) {
+        console.warn(`Invalid deletion record for project ${JSON.stringify(row.id)}`);
+        continue;
+      }
+      pending.push({ id: row.id, deletingAt, initialized: row.session_initialized === 1 });
+    }
+    return pending;
   }
 
-  finishProjectDeletion({ id, deletingAt }: ProjectDeletion): boolean {
+  isDeleting({ id, deletingAt, initialized }: ProjectDeletion): boolean {
+    return !!this.#stmt(
+      "SELECT 1 FROM projects WHERE id = ? AND deleting_at = ? AND session_initialized = ?",
+    ).get(id, deletingAt, Number(initialized));
+  }
+
+  finishProjectDeletion({ id, deletingAt, initialized }: ProjectDeletion): boolean {
     return this.transaction(() => {
-      const result = this.#stmt("DELETE FROM projects WHERE id = ? AND deleting_at = ?").run(
-        id,
-        deletingAt,
-      );
+      const result = this.#stmt(
+        "DELETE FROM projects WHERE id = ? AND deleting_at = ? AND session_initialized = ?",
+      ).run(id, deletingAt, Number(initialized));
       return Number(result.changes) > 0;
     });
   }

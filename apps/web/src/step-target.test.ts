@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { workspaceKey } from "@eevee/protocol";
 import { stepTarget, targetName } from "./step-target.ts";
+import { roots } from "./workspace-fixture.test-helper.ts";
 
 test("a tool step points at the file, Ticket or Worker it worked on", () => {
-  const roots = ["C:\\work\\api", "C:\\work\\web"];
-  const target = (name: string, args: Record<string, unknown>) => stepTarget({ name, args }, roots);
+  const workspaces = roots("C:\\work\\api", "C:\\work\\web");
+  const target = (name: string, args: Record<string, unknown>) =>
+    stepTarget({ name, args }, workspaces);
   assert.deepEqual(target("edit", { path: "./src/a.ts" }), { kind: "file", path: "src/a.ts" });
   assert.deepEqual(target("read", { path: "c:\\Work\\web\\b.ts", offset: 5, limit: 10 }), {
     kind: "file",
     path: "b.ts",
-    workspace: workspaceKey("C:\\work\\web"),
+    workspace: "ws-2",
     start: 5,
     end: 14,
   });
@@ -24,6 +25,16 @@ test("a tool step points at the file, Ticket or Worker it worked on", () => {
   assert.equal(target("read", { path: "eevee:w-7/m-9" })?.kind, "message");
   assert.equal(target("read", { path: "eevee:m-1" })?.kind, "message");
   assert.equal(target("bash", { command: "ls" }), undefined);
+});
+
+test("an absolute tool path stays under the deepest matching root after reorder", () => {
+  const folders = roots("/work", "/work/docs");
+  for (const order of [folders, folders.toReversed()])
+    assert.deepEqual(stepTarget({ name: "read", args: { path: "/work/docs/note.md" } }, order), {
+      kind: "file",
+      path: "note.md",
+      workspace: "ws-2",
+    });
 });
 
 test("every step target has a name for its link", () => {

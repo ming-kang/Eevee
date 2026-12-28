@@ -80,7 +80,12 @@ test("only real user envelopes count, without hiding adjacent Markdown", () => {
 });
 
 test("workspace hints resolve indices, exact roots and unambiguous basenames", () => {
-  const roots = ["C:\\dev\\app\\", "/src/docs", "/src/app"];
+  const roots = [
+    { key: "ws-1", path: "C:\\dev\\app\\", binding: 1 },
+    { key: "ws-2", path: "/src/docs", binding: 1 },
+    { key: "ws-3", path: "/src/app", binding: 2 },
+  ] as const;
+  assert.equal(resolveWorkspaceIndex(roots, "ws-3"), 2);
   assert.equal(resolveWorkspaceIndex(roots, "0"), 0);
   assert.equal(resolveWorkspaceIndex(roots, "3"), undefined);
   assert.equal(resolveWorkspaceIndex(roots, "/src/app"), 2);

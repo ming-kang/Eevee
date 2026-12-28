@@ -1,4 +1,4 @@
-import { TicketId, workspaceKey } from "@eevee/protocol";
+import { TicketId, type Workspace } from "@eevee/protocol";
 import { type EeveeRef, parseEeveeRef } from "./eevee-links.ts";
 import type { ToolStep } from "./transcript.ts";
 import { asRecord } from "./transcript-tools.ts";
@@ -7,20 +7,24 @@ const slashed = (path: string) => path.replaceAll("\\", "/").replace(/\/+$/, "")
 const isAbsolute = (path: string) => /^(?:[a-z]:)?\//i.test(path);
 const comparable = (path: string) => (/^[a-z]:\//i.test(path) ? path.toLowerCase() : path);
 
-function workspaceFile(path: string, workspaces: readonly string[]) {
+function workspaceFile(path: string, workspaces: readonly Workspace[]) {
   const target = slashed(path);
   if (!isAbsolute(target)) return { path: target.replace(/^(?:\.\/)+/, "") };
+  const absolute = comparable(target);
+  let deepest = 0;
+  let match: Workspace | undefined;
   for (const workspace of workspaces) {
-    const root = `${slashed(workspace)}/`;
-    if (comparable(target).startsWith(comparable(root)))
-      return { path: target.slice(root.length), workspace: workspaceKey(workspace) };
+    const root = `${slashed(workspace.path)}/`;
+    if (root.length < deepest || !absolute.startsWith(comparable(root))) continue;
+    match = root.length === deepest ? undefined : workspace;
+    deepest = root.length;
   }
-  return undefined;
+  return match && { path: target.slice(deepest), workspace: match.key };
 }
 
 export function fileTarget(
   path: string,
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
   start?: number,
   count?: number,
 ): EeveeRef | undefined {
@@ -48,7 +52,7 @@ export function targetName(target: EeveeRef): string {
 
 export function stepTarget(
   { name, args, details }: Pick<ToolStep, "name" | "args" | "details">,
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
 ): EeveeRef | undefined {
   const text = (key: string) => {
     const value = args?.[key];

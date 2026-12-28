@@ -285,7 +285,7 @@ test("settings, worker model bindings, project updates, and instructions take ef
 
       const updatedProj = await client.updateProject(projectId, {
         title: "Beta",
-        workspaces: [ws2],
+        workspaces: { revision: 1, roots: [{ path: ws2 }] },
       });
       assert.equal(updatedProj.project.title, "Beta");
       assert.equal(updatedProj.project.sharedInstructions, "Shared directive v2");
@@ -388,11 +388,11 @@ test("project deletion closes open handle, removes its storage directory, and le
     {
       const projectId = (await client.createProject({ workspaces: [ws], title: "Temp" })).project
         .id;
-      using lease = await engine.acquireProject(projectId);
-      const { handle } = lease;
-      await client.sendRouterMessage(projectId, { text: "hi" });
-      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-
+      await engine.withProject(projectId, async (handle) => {
+        await client.sendRouterMessage(projectId, { text: "hi" });
+        await handle.root.waitForIdle(BACKGROUND_CONTEXT);
+      });
+      assert.equal(engine.isProjectOpen(projectId), true);
       const projectDataDir = join(home, "projects", projectId);
       assert.equal(existsSync(projectDataDir), true);
 
@@ -747,10 +747,20 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
         () => events.some((evt) => evt.type === "summary" && evt.projectId === p2),
         "summary event for p2",
       );
+      const { project: before } = await client.getProject(p2);
+      const [first] = before.workspaces;
+      assert.ok(first);
       const { project: updated } = await client.updateProject(p2, {
-        workspaces: [ws2, `${ws2}${sep}`, ws1],
+        workspaces: {
+          revision: before.workspaceRevision,
+          roots: [{ key: first.key, path: `${ws2}${sep}` }, { path: ws1 }],
+        },
       });
-      assert.deepEqual(updated.workspaces, [ws2, ws1]);
+      assert.deepEqual(
+        updated.workspaces.map((w) => w.path),
+        [ws2, ws1],
+      );
+      assert.deepEqual(updated.workspaces[0], first);
       await waitFor(
         () => events.some((evt) => evt.type === "updated" && evt.projectId === p2),
         "update event for p2",

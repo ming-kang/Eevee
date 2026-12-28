@@ -13,7 +13,6 @@ import {
   TicketId,
   type TicketSummary,
   WorkerId,
-  workspaceKey,
 } from "@eevee/protocol";
 import { type Translate, translate } from "./i18n-core.ts";
 import {
@@ -49,6 +48,7 @@ import {
   taskElapsed,
   updateTaskList,
 } from "./worker-tasks-core.ts";
+import { roots } from "./workspace-fixture.test-helper.ts";
 
 const TICKET = TicketId.from(1);
 const OTHER_TICKET = TicketId.from(2);
@@ -515,15 +515,15 @@ test("a missing Ticket is known at once, and leaving the project ends every retr
 
 test("a link to a folder opens the folder, and a heading survives resolving the file", async () => {
   const context = {
-    workspaces: ["/work/app", "/work/docs"],
+    workspaces: roots("/work/app", "/work/docs"),
     tickets: [],
     resolveWorker: async () => assert.fail(),
     resolveFile: async ({ path }: { path: string }): Promise<ResolveProjectFileResponse> =>
       path === "docs"
-        ? { directory: { workspace: workspaceKey("/work/docs"), path } }
+        ? { directory: { workspace: "ws-2", path } }
         : {
             file: {
-              workspace: workspaceKey("/work/app"),
+              workspace: "ws-1",
               path,
               name: path,
               dir: "",
@@ -535,14 +535,17 @@ test("a link to a folder opens the folder, and a heading survives resolving the 
   };
   assert.deepEqual(await resolveSource({ kind: "file", path: "docs" }, context), {
     kind: "directory",
-    workspace: workspaceKey("/work/docs"),
+    workspace: "ws-2",
     path: "docs",
   });
   const target = await resolveSource({ kind: "file", path: "a.md", heading: "setup" }, context);
   assert.ok(target.kind === "file" && target.focus.heading === "setup");
   for (const path of ["docs", "a.md"])
     assert.deepEqual(
-      await resolveSource({ kind: "file", path }, { ...context, workspaces: ["/work/other"] }),
+      await resolveSource(
+        { kind: "file", path },
+        { ...context, workspaces: roots("/work/app", "/work/docs", "/work/other").slice(2) },
+      ),
       { kind: "unavailable" },
       "a folder this page doesn't know yet is never taken for another",
     );

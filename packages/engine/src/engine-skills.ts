@@ -60,7 +60,7 @@ async function listSkills(deps: SkillsDeps, projectId?: ProjectId): Promise<Skil
   const effectivePolicy =
     projectId === undefined ? globalPolicy : effectiveSkillsPolicy(deps.store, projectId);
   const { skills, diagnostics } = await discoverSkillsWithDiagnostics({
-    ...(project === undefined ? {} : { workspaces: project.workspaces }),
+    ...(project === undefined ? {} : { workspaces: project.workspaces.map(({ path }) => path) }),
     ...(deps.userHomeDir === undefined ? {} : { userHomeDir: deps.userHomeDir }),
   });
 
@@ -132,7 +132,7 @@ export async function expandMessageSkills(
   if (!text.includes("/skill:")) return text;
   const project = deps.requireProject(projectId);
   const { skills } = await discoverSkillsWithDiagnostics({
-    workspaces: project.workspaces,
+    workspaces: project.workspaces.map(({ path }) => path),
     ...(deps.userHomeDir === undefined ? {} : { userHomeDir: deps.userHomeDir }),
   });
   deps.requireProject(projectId);

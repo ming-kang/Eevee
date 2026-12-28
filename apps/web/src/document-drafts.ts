@@ -4,6 +4,7 @@ export type DocumentDraft = {
   readonly content: string;
   readonly saved: string;
   readonly mtimeMs: number;
+  readonly binding: number;
 };
 
 export const isDirty = (draft: DocumentDraft | undefined) =>
@@ -35,9 +36,9 @@ export function createDocumentDrafts() {
   return {
     get,
     set,
-    saved(projectId: ProjectId, id: string, saved: string, mtimeMs: number) {
+    saved(projectId: ProjectId, id: string, saved: string, mtimeMs: number, binding: number) {
       const draft = get(projectId, id);
-      if (draft) set(projectId, id, { ...draft, saved, mtimeMs });
+      if (draft?.binding === binding) set(projectId, id, { ...draft, saved, mtimeMs });
     },
     dirty: (projectId: ProjectId) => dirty.get(projectId) ?? NONE,
     dirtyProjects: () => [...dirty.keys()],

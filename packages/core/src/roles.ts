@@ -10,9 +10,14 @@ import {
   wrapSection,
 } from "@earendil-works/pi-durable";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, type ModelChoice } from "@eevee/agent";
-import { type AgentRole, DEFAULT_DISABLED_TOOLS, type ToolsSettings } from "@eevee/protocol";
+import {
+  type AgentRole,
+  DEFAULT_DISABLED_TOOLS,
+  type ToolsSettings,
+  type Workspace,
+} from "@eevee/protocol";
 import { dateSection } from "./date-anchor.ts";
-import { wrapUniversalRead } from "./extensions/router-read.ts";
+import { type OpenInputAsset, wrapUniversalRead } from "./extensions/router-read.ts";
 import type { RouterHistoryAccess } from "./history/records.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 import type { ProjectConfig } from "./project-config.ts";
@@ -175,8 +180,9 @@ export function rolePromptParts(options: {
   readonly config: () => ProjectConfig;
   readonly role: AgentRole;
   readonly roleSections?: readonly PromptSection[];
-  readonly onWorkspaces?: (workspaces: readonly string[]) => void;
+  readonly onWorkspaces?: (workspaces: readonly Workspace[]) => void;
   readonly getIndex?: RouterHistoryAccess;
+  readonly openAsset?: OpenInputAsset | undefined;
 }): { readonly sections: PromptSection[]; readonly wraps: Wrap[] } {
   const { config, role } = options;
   return {
@@ -185,16 +191,18 @@ export function rolePromptParts(options: {
       section("project", () => {
         const { title, workspaces } = config();
         options.onWorkspaces?.(workspaces);
-        return [`Project: ${title}`, "Workspaces:", ...workspaces.map((dir) => `- ${dir}`)].join(
-          "\n",
-        );
+        return [
+          `Project: ${title}`,
+          "Workspaces:",
+          ...workspaces.map(({ key, path }) => `- ${key}: ${path}`),
+        ].join("\n");
       }),
       section(`${role}-role`, roles[role].instructions),
       ...(options.roleSections ?? []),
       section("shared-instructions", () => config().sharedInstructions?.trim() || undefined),
     ],
     wraps: [
-      wrapUniversalRead(role, () => config().genui !== false, options.getIndex),
+      wrapUniversalRead(role, () => config().genui !== false, options.getIndex, options.openAsset),
       wrapSection("preamble", (base) => ({ ...base, render: () => roles[role].preamble })),
     ],
   };

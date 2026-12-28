@@ -27,6 +27,7 @@ import {
   isTaskTerminalStatus,
   listConversationTasks,
   TASKS_TOOL_NAME,
+  type TaskLogPath,
 } from "./docs.ts";
 import {
   MAX_FILTER_SCAN_BYTES,
@@ -205,9 +206,10 @@ export async function killConversationTask(
   taskId: BackgroundTaskId,
   reason: TaskCancelReason,
   context: Context,
+  resolveLog?: TaskLogPath,
 ): Promise<KillConversationTaskResult> {
   const durableId = durableTaskIdOf(taskId);
-  const current = await getConversationTask(harness, conversationId, taskId, context);
+  const current = await getConversationTask(harness, conversationId, taskId, context, resolveLog);
   if (!current) {
     throw new Error(`Task ${taskId} is not a background shell task of this conversation`);
   }
@@ -216,7 +218,7 @@ export async function killConversationTask(
   }
   await abortBackgroundTask(harness, durableId, reason, context);
   await harness.waitForTask(durableId, context);
-  const record = await getConversationTask(harness, conversationId, taskId, context);
+  const record = await getConversationTask(harness, conversationId, taskId, context, resolveLog);
   return { status: record?.status ?? "cancelled", record };
 }
 
@@ -251,7 +253,10 @@ async function killTaskResult(
 }
 
 export function createTasksTool(
-  deps: { readonly getHarness?: () => KillConversationTaskOperations } = {},
+  deps: {
+    readonly getHarness?: () => KillConversationTaskOperations;
+    readonly logPath?: TaskLogPath;
+  } = {},
 ) {
   return defineTool({
     name: TASKS_TOOL_NAME,
@@ -341,11 +346,18 @@ export function createTasksTool(
           conversationId,
           context,
           args.status === "active",
+          deps.logPath,
         );
         return listTasksResult(records, args.status ?? "all", args.limit);
       }
       if (!args.taskId) return textResult(`tasks ${args.action} requires a taskId`, true);
-      const record = await getConversationTask(api, conversationId, args.taskId, context);
+      const record = await getConversationTask(
+        api,
+        conversationId,
+        args.taskId,
+        context,
+        deps.logPath,
+      );
       if (!record)
         return textResult(
           `Unknown task ${args.taskId}. Use tasks list to see available tasks.`,

@@ -1,16 +1,22 @@
 import type { ProjectId } from "../ids.ts";
-import { type OkResponse, OkResponseSchema } from "../schemas/common.ts";
+import { type OkResponse, OkResponseSchema, parseWithSchema } from "../schemas/common.ts";
 import {
+  type AssetAttachment,
+  AssetAttachmentSchema,
   type CompactConversationRequest,
   type CompactConversationResponse,
   CompactConversationResponseSchema,
   type ListPromptTemplatesResponse,
   ListPromptTemplatesResponseSchema,
+  type ProjectAssetUsage,
+  ProjectAssetUsageSchema,
   type RestoreRouterInputsResponse,
   RestoreRouterInputsResponseSchema,
   type SendMessageRequest,
   type SendRouterMessageResponse,
   SendRouterMessageResponseSchema,
+  type UploadAssetRequest,
+  UploadAssetRequestSchema,
 } from "../schemas/conversation.ts";
 import {
   type FileThreadsQuery,
@@ -28,7 +34,7 @@ import {
   RouterTurnsPageSchema,
   type RouterTurnsQuery,
 } from "../schemas/turns.ts";
-import { buildQuery, type HttpTransport } from "./transport.ts";
+import { buildQuery, EeveeConnectionError, type HttpTransport } from "./transport.ts";
 
 export function createRouterClient(transport: HttpTransport) {
   return {
@@ -42,6 +48,41 @@ export function createRouterClient(transport: HttpTransport) {
         signal,
       );
     },
+    projectAssetUsage(projectId: ProjectId, signal?: AbortSignal): Promise<ProjectAssetUsage> {
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/asset-usage`,
+        ProjectAssetUsageSchema,
+        signal,
+      );
+    },
+    discardProjectAsset(
+      projectId: ProjectId,
+      assetId: string,
+      signal?: AbortSignal,
+    ): Promise<OkResponse> {
+      return transport.del(
+        `/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`,
+        OkResponseSchema,
+        signal,
+      );
+    },
+    async uploadAsset(
+      projectId: ProjectId,
+      input: UploadAssetRequest,
+      file: Blob,
+      signal?: AbortSignal,
+    ): Promise<AssetAttachment> {
+      parseWithSchema(UploadAssetRequestSchema, input, "UploadAssetRequest");
+      if (input.size !== file.size) throw new Error("Attachment size does not match the upload.");
+      const path = `/projects/${encodeURIComponent(projectId)}/assets${buildQuery(input)}`;
+      try {
+        return await transport.postBlob(path, AssetAttachmentSchema, file, signal);
+      } catch (error) {
+        if (!(error instanceof EeveeConnectionError) || signal?.aborted) throw error;
+        return transport.get(path, AssetAttachmentSchema, signal);
+      }
+    },
+
     sendRouterMessage(
       projectId: ProjectId,
       input: SendMessageRequest,
@@ -72,6 +113,30 @@ export function createRouterClient(transport: HttpTransport) {
       return transport.post(
         `/projects/${encodeURIComponent(projectId)}/router/queue/withdraw`,
         RestoreRouterInputsResponseSchema,
+        { id },
+        signal,
+      );
+    },
+
+    listRouterReturns(
+      projectId: ProjectId,
+      signal?: AbortSignal,
+    ): Promise<RestoreRouterInputsResponse> {
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/router/returns`,
+        RestoreRouterInputsResponseSchema,
+        signal,
+      );
+    },
+
+    dismissRouterReturn(
+      projectId: ProjectId,
+      id: number,
+      signal?: AbortSignal,
+    ): Promise<OkResponse> {
+      return transport.post(
+        `/projects/${encodeURIComponent(projectId)}/router/returns/dismiss`,
+        OkResponseSchema,
         { id },
         signal,
       );

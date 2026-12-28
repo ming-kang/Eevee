@@ -375,7 +375,8 @@ test("all view pages mixed tool calls and failed or interrupted calls with safe 
 
       const longQuote = "quoted line ".repeat(80);
       await client.sendRouterMessage(id, {
-        text: `<annotations>\n{"excerpt":${JSON.stringify(longQuote)},"feedback":"用户批注原话"}\n</annotations>\n\nUser own words stay visible`,
+        text: "User own words stay visible",
+        annotations: [{ excerpt: longQuote, feedback: "用户批注原话" }],
       });
       await lease.handle.root.waitForIdle(context);
       const userRows = await client.getRouterTree(id, { mode: "user", limit: 1 });
@@ -388,23 +389,114 @@ test("all view pages mixed tool calls and failed or interrupted calls with safe 
   );
 });
 
-test("placing a context reset clears all marks and pre-reset history", async () => {
-  await withTestEngine(async ({ client, engine, dir }) => {
-    const { id } = (await client.createProject({ workspaces: [dir] })).project;
-    using lease = await engine.acquireProject(id);
-    const project = lease.handle;
-    await talk(project, "Before reset request");
-    const marked = (await client.getRouterTree(id, { mode: "user" })).rows[0];
-    assert.ok(marked);
-    await client.markRouterMessage(id, { entryId: marked.entryId, text: "bookmark before reset" });
-    assert.equal((await client.getRouterTree(id, { mode: "marked" })).rows.length, 1);
-
-    await project.root.reset("After reset", context);
-    await project.root.waitForIdle(context);
-
-    assert.deepEqual((await client.getRouterTree(id, { mode: "marked" })).rows, []);
-    const all = await client.getRouterTree(id, { mode: "all" });
-    assert.ok(all.rows.every((row) => row.entryId > marked.entryId));
-    assert.equal((await client.getRouterTree(id, { query: "bookmark" })).rows.length, 0);
+test("rebuilding the index after multiple resets preserves marks without editing the session", async () => {
+  await withTempDir(async (dir) => {
+    const options = {
+      dir,
+      faux: fauxProvider({ models: [{ id: MODEL_ID }] }),
+      responseFactory: () => reply("ok"),
+    };
+    let id: ProjectId;
+    let index = "";
+    let latest = 0;
+    await withTestEngine(async ({ client, engine }) => {
+      id = (await client.createProject({ workspaces: [dir] })).project.id;
+      index = projectPaths(engine.layout, id).routerIndex;
+      using lease = await engine.acquireProject(id);
+      const project = lease.handle;
+      for (const text of ["first", "second", "third"]) {
+        if (latest) {
+          await project.root.reset(undefined, context);
+          await project.root.waitForIdle(context);
+        }
+        await talk(project, text);
+        const user = (await client.getRouterTree(id, { mode: "user" })).rows[0];
+        assert.ok(user);
+        latest = user.entryId;
+        await project.router.mark({ entryId: latest, text });
+      }
+    }, options);
+    for (let round = 0; round < 3; round++) {
+      await rm(index);
+      await withTestEngine(async ({ client, engine }) => {
+        using lease = await engine.acquireProject(id);
+        let commits = 0;
+        const observer = lease.handle.harness.observeCommits({
+          advance: () => {
+            commits++;
+          },
+          end: () => {},
+        });
+        const marked = await client.getRouterTree(id, { mode: "marked" });
+        observer.detach();
+        assert.equal(commits, 0);
+        assert.deepEqual(
+          marked.rows.map((row) => row.entryId),
+          [latest],
+        );
+        assert.equal(marked.rows[0]?.marks[0]?.text, "third");
+        const all = await client.getRouterTree(id, { mode: "all" });
+        assert.ok(all.rows.every((row) => row.entryId >= latest));
+      }, options);
+    }
   });
+});
+
+test("a committed reset fences marks before index sync and history even after compaction", async () => {
+  let recalled = "";
+  const responseFactory: FauxResponseFactory = (ctx) => {
+    const last = lastMessage(ctx);
+    if (last?.role === "toolResult") recalled = messageText(last);
+    if (last?.role === "user" && messageText(last) === "Recall")
+      return reply([fauxToolCall("history", { action: "read", range: "1..999" })], {
+        stopReason: "toolUse",
+      });
+    return reply("ok");
+  };
+  await withTestEngine(
+    async ({ client, engine, dir }) => {
+      const { id } = (await client.createProject({ workspaces: [dir] })).project;
+      using lease = await engine.acquireProject(id);
+      const project = lease.handle;
+      await talk(project, "Before reset request");
+      const marked = (await client.getRouterTree(id, { mode: "user" })).rows[0];
+      assert.ok(marked);
+      await client.markRouterMessage(id, {
+        entryId: marked.entryId,
+        text: "bookmark before reset",
+      });
+      assert.equal((await client.getRouterTree(id, { mode: "marked" })).rows.length, 1);
+
+      await project.root.reset("After reset", context);
+      await project.root.waitForIdle(context);
+
+      await assert.rejects(
+        project.router.mark({ entryId: marked.entryId }),
+        /No such Router message/,
+      );
+      await talk(project, "Current request");
+      const current = (await project.root.entries({}, 10, undefined, context)).items.find(
+        (entry) => entry.model?.[0]?.role === "user",
+      );
+      assert.ok(current);
+      await assert.rejects(
+        project.router.mark({ entryId: current.id, references: [marked.entryId] }),
+        /No such Router message/,
+      );
+      assert.deepEqual((await client.getRouterTree(id, { mode: "marked" })).rows, []);
+      const all = await client.getRouterTree(id, { mode: "all" });
+      assert.ok(all.rows.every((row) => row.entryId > marked.entryId));
+      assert.equal((await client.getRouterTree(id, { query: "bookmark" })).rows.length, 0);
+      assert.equal((await project.router.compact()).compacted, true);
+      await project.router.mark({ entryId: current.id });
+      await assert.rejects(
+        project.router.mark({ entryId: marked.entryId }),
+        /No such Router message/,
+      );
+      await talk(project, "Recall");
+      assert.match(recalled, /Current request/);
+      assert.doesNotMatch(recalled, /Before reset request/);
+    },
+    { responseFactory },
+  );
 });

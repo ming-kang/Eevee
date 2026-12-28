@@ -1,5 +1,8 @@
 import type { AgentState, InboxState, LiveState } from "@earendil-works/pi-durable";
 
+import type { Annotation } from "./annotations.ts";
+import { routerInputData } from "./schemas/router-input.ts";
+
 export type {
   AgentState,
   InboxItem,
@@ -27,7 +30,8 @@ export type QueuedConversationInput = {
   readonly id: number;
   readonly mode: "steer" | "followUp";
   readonly text: string;
-  readonly images?: number;
+  readonly attachmentCount?: number;
+  readonly annotations?: readonly Annotation[];
   readonly entryKind?: string;
 };
 
@@ -52,12 +56,16 @@ export function selectQueuedInputs(inbox: InboxState): readonly QueuedConversati
   const queued: QueuedConversationInput[] = [];
   for (const item of inbox.items ?? []) {
     if (item.mode === "write") continue;
-    const images = countImages(item.content);
+    const input = routerInputData(item.entry);
+    const attachmentCount = input
+      ? (input.files ?? input.attachments ?? []).length
+      : countImages(item.content);
     queued.push({
       id: Number(item.id),
       mode: item.mode,
-      text: extractContentText(item.content),
-      ...(images > 0 ? { images } : {}),
+      text: input?.text ?? extractContentText(item.content),
+      ...(input?.annotations && { annotations: input.annotations }),
+      ...(attachmentCount > 0 && { attachmentCount }),
       ...(item.entry?.kind !== undefined ? { entryKind: item.entry.kind } : {}),
     });
   }

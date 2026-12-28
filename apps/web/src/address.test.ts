@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BackgroundTaskId, QuestionId, TicketId, WorkerId, workspaceKey } from "@eevee/protocol";
+import {
+  BackgroundTaskId,
+  publicWorkspaceHint,
+  QuestionId,
+  TicketId,
+  WorkerId,
+} from "@eevee/protocol";
 import {
   addressOf,
   formatAddress,
@@ -15,6 +21,7 @@ import {
 } from "./address.ts";
 import { type Place, START, ticketPlace } from "./place.ts";
 import { projectA, projectB } from "./test-projects.ts";
+import { roots } from "./workspace-fixture.test-helper.ts";
 
 const project = projectSlug(projectA);
 const id = TicketId.from(17);
@@ -120,9 +127,12 @@ test("an unresolved hint survives missing workspaces without exposing absolute p
   assert.equal(addressOf(ref, projectA), `#/${project}/files/a.md?in=notes`);
   const root = "C:\\work\\notes";
   assert.equal(
-    addressOf({ ...ref, workspace: root }, projectA),
-    `#/${project}/files/a.md?key=${workspaceKey(root)}`,
+    addressOf({ ...ref, workspace: root }, projectA, undefined, roots(root)),
+    `#/${project}/files/a.md?key=ws-1`,
   );
+  const unknown = addressOf({ ...ref, workspace: root }, projectA);
+  assert.ok(!decodeURIComponent(unknown).includes(root));
+  assert.ok(parseAddress(unknown).lost);
   for (const invalid of ["key=0", "key=ws-app&in=docs", "from=0", "from=1&key=ws-app", "in="]) {
     assert.equal(parseAddress(`#/${project}/files/a.md?${invalid}`).lost, true);
   }
@@ -140,12 +150,12 @@ test("a historical href names the reply, not the folder that now occupies its in
   assert.ok(!decodeURIComponent(privatePath).includes(root));
   assert.deepEqual(parseAddress(privatePath).place.file, {
     ...file,
-    workspace: workspaceKey(root),
+    workspace: publicWorkspaceHint(root),
   });
 });
 
 test("a resolved location stays pinned even with a single or numeric folder name", () => {
-  const key = workspaceKey("/x/0");
+  const key = "ws-1" as const;
   const file = { path: "q.md", key };
   const href = formatAddress(project, { ...START, center: "document", file });
   assert.deepEqual(parseAddress(href).place.file, file);
@@ -193,23 +203,33 @@ test("a copied link pasted into the conversation becomes a reference the Router 
     assert.equal(quote(kept), link(kept));
 });
 
+test("a pinned link follows a move but not a replacement at the same path", () => {
+  const key = "ws-1";
+  const href = addressOf({ kind: "file", path: "a.md", workspace: key }, projectA);
+  assert.equal(href, `#/${project}/files/a.md?key=${key}`);
+  const spot = parseAddress(href).place.file;
+  assert.ok(spot);
+  assert.equal(spotRoot([{ key, path: "/moved", binding: 2 }], spot)?.path, "/moved");
+  assert.equal(spotRoot([{ key: "ws-2", path: "/moved", binding: 1 }], spot), undefined);
+});
+
 test("an address keeps naming the same folder however the workspaces are ordered", () => {
-  const roots = ["/x/docs", "/y/docs", "/srv/site", "/x/0"];
-  for (const root of roots) {
-    const file = { key: workspaceKey(root), path: "a.md" };
+  const workspaces = roots("/x/docs", "/y/docs", "/srv/site", "/x/0");
+  for (const root of workspaces) {
+    const file = { key: root.key, path: "a.md" };
     const parsed = parseAddress(formatAddress(project, { ...START, center: "document", file }))
       .place.file;
     assert.ok(parsed);
-    assert.equal(spotRoot(roots.toReversed(), parsed), root);
+    assert.equal(spotRoot(workspaces.toReversed(), parsed), root);
     assert.equal(
       spotRoot(
-        roots.filter((x) => x !== root),
+        workspaces.filter((x) => x !== root),
         parsed,
       ),
       undefined,
     );
   }
-  assert.equal(hintedWorkspace(roots, "site"), "/srv/site");
-  assert.equal(hintedWorkspace(roots, "docs"), undefined);
-  assert.equal(hintedWorkspace(roots, undefined), "/x/docs");
+  assert.equal(hintedWorkspace(workspaces, "site"), workspaces[2]);
+  assert.equal(hintedWorkspace(workspaces, "docs"), undefined);
+  assert.equal(hintedWorkspace(workspaces, undefined), workspaces[0]);
 });

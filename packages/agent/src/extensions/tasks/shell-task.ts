@@ -30,9 +30,11 @@ import {
   describeTaskOutcome,
   isOwnedShellTask,
   LOST_TASK_HANDLE_DETAIL,
+  type ShellEnvironment,
   type ShellResult,
   ShellTaskCountsDoc,
   settleActiveShellTask,
+  type TaskLogPath,
   trackActiveShellTask,
 } from "./docs.ts";
 import { readOutputFileSlice } from "./output.ts";
@@ -61,7 +63,8 @@ export type TaskCompletionNotifier = (
 ) => void | Promise<void>;
 
 export type ShellTaskDeps = {
-  readonly logPath?: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
+  readonly logPath?: TaskLogPath;
+  readonly shellEnvironment?: ShellEnvironment;
   readonly maxLogBytes?: number;
   readonly bash?: BashToolOptions;
   readonly maxActivePerConversation?: number;
@@ -201,12 +204,16 @@ async function publishCompletion(
   result: ShellResult,
   tail: string,
   notify: TaskCompletionNotifier | undefined,
+  resolveLog: TaskLogPath | undefined,
 ): Promise<void> {
-  const record = backgroundTaskRecordFromTask({
-    ...current,
-    memos: undefined,
-    state: { status: "terminal", outcome: { status: "completed", result } },
-  });
+  const record = backgroundTaskRecordFromTask(
+    {
+      ...current,
+      memos: undefined,
+      state: { status: "terminal", outcome: { status: "completed", result } },
+    },
+    resolveLog,
+  );
   const data: TaskNotification = {
     taskId: record.id,
     command: current.input.command,
@@ -214,8 +221,8 @@ async function publishCompletion(
     ...(result.exitCode === undefined ? {} : { exitCode: result.exitCode }),
     ...(result.error === undefined ? {} : { error: result.error }),
     ...(result.cancelReason === undefined ? {} : { cancelReason: result.cancelReason }),
-    ...(result.status === "interrupted" && result.logPath !== undefined
-      ? { logPath: result.logPath }
+    ...(result.status === "interrupted" && record.logPath !== undefined
+      ? { logPath: record.logPath }
       : {}),
     ...(result.logBytes === undefined ? {} : { logBytes: result.logBytes }),
   };
@@ -266,7 +273,7 @@ async function detach(
       checkpoint: {
         ...checkpoint,
         detached: true,
-        ...(checkpoint.phase === "run" && log?.ready ? { logPath: log.path } : {}),
+        ...(checkpoint.phase === "run" && log?.ready ? { logReady: true } : {}),
       },
     };
   }, context);
@@ -285,6 +292,9 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
   const maxLogBytes = clampPositiveInt(options.maxLogBytes, DEFAULT_MAX_LOG_BYTES);
   const powerShell = typeof options.powerShell === "object" ? options.powerShell : undefined;
 
+  const logPathOf = (runtime: ShellRuntime) =>
+    options.logPath?.(runtime.conversationId, BackgroundTaskId.from(runtime.taskId));
+
   const finish = async (
     runtime: ShellRuntime,
     result: ShellResult,
@@ -294,7 +304,7 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
     if (runtime.signal.aborted) return;
     const [conversation, tail] = await Promise.all([
       runtime.conversation(runtime.conversationId, context),
-      result.status === "interrupted" ? "" : readLogTail(result.logPath),
+      result.status === "interrupted" || !result.logReady ? "" : readLogTail(logPathOf(runtime)),
     ]);
     await runtime.commit(async (tx, current) => {
       const counted = current.state.checkpoint.detached;
@@ -315,7 +325,15 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
             final.cancelReason === "user" ||
             final.cancelReason === "shutdown")
         ) {
-          await publishCompletion(tx, conversation, current, final, tail, options.notifyCompletion);
+          await publishCompletion(
+            tx,
+            conversation,
+            current,
+            final,
+            tail,
+            options.notifyCompletion,
+            options.logPath,
+          );
         }
       }
       return {
@@ -355,12 +373,19 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
           checkpoint: {
             phase: "run",
             detached,
-            ...(detached && log?.ready ? { logPath: log.path } : {}),
+            ...(detached && log?.ready ? { logReady: true } : {}),
           },
         };
       }, context);
       if (!authorized || signal.aborted) return cancelled;
-      return await runShell(env, task.input, powerShell?.programs, onOutput, context);
+      return await runShell(
+        env,
+        task.input,
+        options.shellEnvironment,
+        powerShell?.programs,
+        onOutput,
+        context,
+      );
     } finally {
       release();
     }
@@ -372,7 +397,7 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
     initial: (input) => ({ phase: "queued", detached: input.caller?.mode === "async" }),
     phases: {
       queued: async (task, runtime, context) => {
-        const { input, conversationId, id } = task;
+        const { input } = task;
         let waiter: ShellWaiter | undefined;
         if (!task.state.checkpoint.detached) {
           if (input.caller && input.caller.mode !== "async") {
@@ -383,7 +408,7 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
           }
         }
 
-        const logPath = options.logPath?.(conversationId, BackgroundTaskId.from(id));
+        const logPath = logPathOf(runtime);
         const log =
           logPath === undefined
             ? undefined
@@ -450,7 +475,7 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
           runtime,
           {
             ...result,
-            ...(log?.ready ? { logPath: log.path } : {}),
+            ...(log?.ready ? { logReady: true } : {}),
             ...(status?.logTruncated ? { logTruncated: true } : {}),
             ...(status?.logError === undefined ? {} : { logError: status.logError }),
             ...(lastOutputAt === undefined ? {} : { lastOutputAt }),
@@ -459,14 +484,14 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
         );
       },
       run: async (task, runtime, context) => {
-        const { logPath } = task.state.checkpoint;
-        const logBytes = await fileSize(logPath);
+        const { logReady } = task.state.checkpoint;
+        const logBytes = logReady ? await fileSize(logPathOf(runtime)) : undefined;
         await finish(
           runtime,
           {
             status: "interrupted",
             error: LOST_TASK_HANDLE_DETAIL,
-            ...(logPath === undefined ? {} : { logPath }),
+            ...(logReady ? { logReady } : {}),
             ...(logBytes === undefined ? {} : { logBytes }),
           },
           context,
@@ -475,12 +500,12 @@ export function createBackgroundShellTask(options: ShellTaskDeps = {}): Backgrou
     },
     abort: async (task, runtime, context) => {
       const { checkpoint } = task.state;
-      const logPath = checkpoint.phase === "run" ? checkpoint.logPath : undefined;
+      const logReady = checkpoint.phase === "run" && checkpoint.logReady;
       await finish(
         runtime,
         {
           ...cancelled,
-          ...(logPath === undefined ? {} : { logPath }),
+          ...(logReady ? { logReady } : {}),
         },
         context,
         true,

@@ -70,6 +70,7 @@ export function createCompactionUsageRecorder(
 type ProjectExtensionsOptions = {
   readonly registry: Registry;
   readonly routerHistory?: RouterHistoryAccess;
+  readonly openAsset?: OpenProjectDeps["openAsset"];
   readonly onRouterRequest?: RouterTicketDeps["onRequest"];
   readonly config: () => ProjectConfig;
   readonly work: Pick<
@@ -101,14 +102,14 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
   const extensions: Extension[] = [
     createBaseExtension({
       ...options.contextDirs,
-      workspaces: () => config().workspaces,
+      workspaces: () => config().workspaces.map(({ path }) => path),
       skillPolicy: () => config().skillPolicy,
     }),
     createCodingToolsExtension({ powerShell: true, searchTools: true, images: processor }),
     createCodemodeExtension(),
     createTasksExtension({
       backgroundAfterMs: () => config().limits.backgroundAfterMs,
-      env: () => config().env,
+      shellEnvironment: () => config().shellEnvironment?.(),
       powerShell: true,
       ...(options.taskLogPath === undefined ? {} : { logPath: options.taskLogPath }),
       ...(options.tasks ?? {}),
@@ -129,6 +130,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       {
         config,
         ...options.work,
+        openAsset: options.openAsset,
         onRequest: options.onRouterRequest,
       },
       options.routerHistory,

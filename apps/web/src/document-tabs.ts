@@ -1,4 +1,11 @@
-import { type ProjectId, TicketId, type WorkspaceFile, workspaceKey } from "@eevee/protocol";
+import {
+  type ProjectId,
+  TicketId,
+  type Workspace,
+  type WorkspaceFile,
+  type WorkspaceKey,
+  workspaceRoot,
+} from "@eevee/protocol";
 import { spotRoot } from "./address.ts";
 import type { BoardSelection } from "./board.ts";
 import {
@@ -15,7 +22,7 @@ import {
 import { asRecord } from "./transcript-tools.ts";
 
 export type DocumentTab = {
-  workspaceId: string;
+  root: Workspace;
   file: Omit<WorkspaceFile, "workspace">;
   visit?: number;
 };
@@ -42,9 +49,13 @@ export type OpenTabs = SavedTabs & {
 
 export const openTabsKey = (projectId: ProjectId) => `eevee:open-tabs:${projectId}`;
 
-const documentId = (workspaceId: string, path: string) =>
+const documentId = (workspaceId: WorkspaceKey, path: string) =>
   `${encodeURIComponent(workspaceId)}:${path}`;
-export const documentTabId = (tab: DocumentTab) => documentId(tab.workspaceId, tab.file.path);
+export const documentTabId = (tab: DocumentTab) => documentId(tab.root.key, tab.file.path);
+export function isTabBound(workspaces: readonly Workspace[], { root }: DocumentTab) {
+  return workspaceRoot(workspaces, root.key)?.binding === root.binding;
+}
+
 export function tabId(tab: CenterTab) {
   if ("reader" in tab) return tab.reader;
   return "ticketId" in tab ? tab.ticketId : documentTabId(tab);
@@ -55,18 +66,20 @@ export function tabPlace(tab: CenterTab) {
 }
 
 /** The project's workspaces, then those only an open tab still belongs to. */
-export const openRoots = (workspaces: readonly string[], documents: readonly DocumentTab[]) => [
-  ...new Set([...workspaces, ...documents.map(({ workspaceId }) => workspaceId)]),
-];
+export function openRoots(workspaces: readonly Workspace[], documents: readonly DocumentTab[]) {
+  const roots = new Map(workspaces.map((root) => [root.key, root]));
+  for (const { root } of documents) if (!roots.has(root.key)) roots.set(root.key, root);
+  return [...roots.values()];
+}
 
-export function spotId(workspaces: readonly string[], file: FileSpot | undefined) {
+export function spotId(workspaces: readonly Workspace[], file: FileSpot | undefined) {
   if (!file) return;
-  const workspaceId = spotRoot(workspaces, file);
-  return workspaceId === undefined ? undefined : documentId(workspaceId, file.path);
+  const root = spotRoot(workspaces, file);
+  return root && documentId(root.key, file.path);
 }
 
 export function tabSpot(tab: DocumentTab): FileSpot {
-  return { path: tab.file.path, key: workspaceKey(tab.workspaceId) };
+  return { path: tab.file.path, key: tab.root.key };
 }
 
 export function fileSpot({ workspace, path }: Pick<WorkspaceFile, "workspace" | "path">): FileSpot {
@@ -103,7 +116,7 @@ export function openDocumentTab(tabs: OpenTabs, tab: DocumentTab): OpenTabs {
   const known = tabs.items.find(
     (item): item is DocumentTab => "file" in item && documentTabId(item) === id,
   );
-  const opened = { ...tab, visit: (known?.visit ?? 0) + 1 };
+  const opened = { ...tab, root: known?.root ?? tab.root, visit: (known?.visit ?? 0) + 1 };
   return {
     ...tabs,
     items: known
@@ -159,11 +172,11 @@ export function closeOtherTabs(tabs: OpenTabs, kept: ReadonlySet<string>): OpenT
 
 export function lastClosedTab(
   { items, closed }: OpenTabs,
-  workspaces: readonly string[],
+  workspaces: readonly Workspace[],
 ): CenterTab | undefined {
   const open = new Set(items.map(tabId));
   return closed.find(
-    (tab) => !open.has(tabId(tab)) && (!("file" in tab) || workspaces.includes(tab.workspaceId)),
+    (tab) => !open.has(tabId(tab)) && (!("file" in tab) || workspaceRoot(workspaces, tab.root.key)),
   );
 }
 
@@ -176,7 +189,7 @@ export function documentTabLabels(tabs: readonly DocumentTab[]) {
     }
     const parents = group.map((tab) => ({
       tab,
-      parts: [...tab.workspaceId.split(/[\\/]/), ...tab.file.path.split("/").slice(0, -1)].filter(
+      parts: [...tab.root.path.split(/[\\/]/), ...tab.file.path.split("/").slice(0, -1)].filter(
         Boolean,
       ),
     }));
@@ -197,27 +210,41 @@ export function documentTabLabels(tabs: readonly DocumentTab[]) {
 
 export function pruneDocumentTabs(
   tabs: OpenTabs,
-  workspaceIds: ReadonlySet<string>,
+  workspaces: readonly Workspace[],
   dirty: ReadonlySet<string>,
 ): OpenTabs {
-  const items = tabs.items.filter(
-    (tab) => !("file" in tab) || workspaceIds.has(tab.workspaceId) || dirty.has(documentTabId(tab)),
-  );
-  return items.length === tabs.items.length ? tabs : { ...tabs, items };
+  const items: CenterTab[] = [];
+  for (const tab of tabs.items) {
+    if (!("file" in tab) || dirty.has(documentTabId(tab))) {
+      items.push(tab);
+      continue;
+    }
+    const root = workspaceRoot(workspaces, tab.root.key);
+    if (root) items.push(root.binding === tab.root.binding ? tab : { ...tab, root });
+  }
+  return items.length === tabs.items.length && items.every((tab, i) => tab === tabs.items[i])
+    ? tabs
+    : { ...tabs, items };
 }
 
-export function rememberedPlace(saved: SavedTabs, workspaces: readonly string[]): Place {
+export function rememberedPlace(saved: SavedTabs, workspaces: readonly Workspace[]): Place {
   const tab = saved.items.find((item) => tabId(item) === saved.active);
-  if (!tab || ("file" in tab && !workspaces.includes(tab.workspaceId))) return START;
+  if (!tab || ("file" in tab && !workspaceRoot(workspaces, tab.root.key))) return START;
   return tabPlace(tab);
 }
 
 function parseDocumentTab(value: unknown): DocumentTab | undefined {
-  const { workspaceId, file } = asRecord(value);
+  const { root, file } = asRecord(value);
+  const { key, path: directory, binding } = asRecord(root);
   const { path, name, dir, label, mimeType, size } = asRecord(file);
   const filled = (text: unknown): text is string => typeof text === "string" && text !== "";
   if (
-    !filled(workspaceId) ||
+    !filled(key) ||
+    !/^ws-[0-9a-z]+$/.test(key) ||
+    !filled(directory) ||
+    typeof binding !== "number" ||
+    !Number.isSafeInteger(binding) ||
+    binding < 1 ||
     !filled(path) ||
     !filled(name) ||
     typeof dir !== "string" ||
@@ -228,7 +255,10 @@ function parseDocumentTab(value: unknown): DocumentTab | undefined {
     size < 0
   )
     return;
-  return { workspaceId, file: { path, name, dir, label, mimeType, size } };
+  return {
+    root: { key: key as WorkspaceKey, path: directory, binding },
+    file: { path, name, dir, label, mimeType, size },
+  };
 }
 
 export function parseSavedTabs(raw: string | null): SavedTabs {

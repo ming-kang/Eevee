@@ -31,7 +31,7 @@ import type {
 import { isRetryTaskSleep } from "./agent-state.ts";
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
 import { waitForIdleCompaction } from "./compaction-pressure.ts";
-import { AgentScheduleDoc, RouterSubmissionsDoc } from "./docs.ts";
+import { AgentScheduleDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { MarksDoc, marksIndexView } from "./history/marks.ts";
 import { syncEvents } from "./history/projection.ts";
@@ -56,6 +56,7 @@ import {
   type RouterInput,
   type RouterSendOptions,
   replayRouterMessage,
+  trackRouterReturns,
 } from "./submissions.ts";
 import { sendTicket } from "./ticket-dispatch.ts";
 import { TicketMentionIndexSync } from "./ticket-mentions.ts";
@@ -82,7 +83,7 @@ export class ProjectRuntime {
   readonly #livingContext: Context;
   readonly #registry: Registry;
   readonly #launcher: WorkerLauncher;
-  readonly #taskLogPath: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
+  readonly taskLogPath: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;
   readonly #environments = new Map<string, NodeExecutionEnv>();
 
   #applied: { config: ProjectConfig; generation: number } | undefined;
@@ -128,7 +129,7 @@ export class ProjectRuntime {
           await this.#routerIndexSyncing;
         }
         const marks = await this.#requireHarness().snapshot(MarksDoc, context);
-        return marksIndexView(this.#routerIndex, marks ?? { byEntry: {}, resetFrom: 0 });
+        return marksIndexView(this.#routerIndex, marks ?? { byEntry: {} });
       };
     }
     this.#livingContext = withAbortSignal(this.#living.signal, BACKGROUND_CONTEXT);
@@ -143,7 +144,8 @@ export class ProjectRuntime {
         : { settingsCompaction: deps.settings.compaction }),
       ...(deps.assertReady === undefined ? {} : { assertReady: deps.assertReady }),
     });
-    this.#taskLogPath =
+    this.taskLogPath =
+      deps.tasks?.logPath ??
       deps.taskLogPath ??
       ((conversationId, taskId) =>
         join(tmpdir(), "eevee-tasks", deps.projectId, `${conversationId}-${taskId}.log`));
@@ -170,7 +172,7 @@ export class ProjectRuntime {
         work: this.work,
         contextDirs: this.#deps.contextDirs,
         extensions: this.#deps.extensions,
-        taskLogPath: this.#taskLogPath,
+        taskLogPath: this.taskLogPath,
         ...(this.#deps.tasks === undefined ? {} : { tasks: this.#deps.tasks }),
         onCompactionFailure: (id, task) => {
           if (id === ROOT_CONVERSATION_ID) this.failedRouterCompaction = task;
@@ -187,6 +189,7 @@ export class ProjectRuntime {
         }),
         ...(this.#deps.imageProcessor ? { imageProcessor: this.#deps.imageProcessor } : {}),
         routerHistory: this.historyIndex,
+        openAsset: this.#deps.openAsset,
         onRouterRequest: async (workspaces, context) => this.#files?.begin(workspaces, context),
         workerCleanupTask: this.workerCleanupTask,
       });
@@ -234,6 +237,7 @@ export class ProjectRuntime {
       const config = this.#config();
       const root = await this.#reconcileRoles(config);
       this.#root = root;
+      await trackRouterReturns(harness, this.#livingContext, this.#deps.onError);
       this.#usageTracker = new DailyUsageTracker(
         harness,
         root.id,
@@ -355,12 +359,15 @@ export class ProjectRuntime {
   ): Promise<SendRouterMessageResponse> {
     const context = BACKGROUND_CONTEXT;
     const harness = this.#requireHarness();
-    if (options.request) {
-      const submissions = await harness.snapshot(RouterSubmissionsDoc, context);
-      const replay = replayRouterMessage(submissions?.receipts ?? [], options.request);
+    const { request } = options;
+    if (request) {
+      const replay = await replayRouterMessage(harness, request, context);
       if (replay) return replay;
     }
-    const content = typeof input === "function" ? await input() : input;
+    const prepared = typeof input === "function" ? await input() : input;
+    const message =
+      typeof prepared === "object" && "content" in prepared ? prepared : { content: prepared };
+    const { content } = message;
     if (typeof content === "string" ? content.trim() === "" : content.length === 0) {
       throw new ProjectError("message_empty", "Message content must not be empty.");
     }
@@ -375,7 +382,7 @@ export class ProjectRuntime {
     const root = this.#requireRoot();
     await waitForIdleCompaction(harness, root, content, this.#livingContext, this.#deps);
     const genui = this.#config().genui !== false;
-    return admitRouterMessage(harness, root, content, { ...options, genui }, context);
+    return admitRouterMessage(harness, root, message, { ...options, genui }, context);
   }
 
   readonly readable = (reply: string): string =>
@@ -473,7 +480,7 @@ export class ProjectRuntime {
   }
 
   #envForTarget(targetCwd: string | undefined): NodeExecutionEnv {
-    const primary = this.#config().workspaces[0];
+    const primary = this.#config().workspaces[0].path;
     const cwd = targetCwd === undefined ? primary : resolve(primary, targetCwd);
     let environment = this.#environments.get(cwd);
     if (environment === undefined) {

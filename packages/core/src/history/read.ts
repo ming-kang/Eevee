@@ -1,16 +1,11 @@
-import {
-  type Cursor,
-  type EntryId,
-  ROOT_CONVERSATION_ID,
-  type Tx,
-} from "@earendil-works/pi-durable";
+import { type Cursor, type EntryId, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { type HistoryToolDetails, isHistoryMessage } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
 import { historyResultRow } from "./excerpt.ts";
-import type { MarksState } from "./marks.ts";
 import { projectExchanges } from "./projection.ts";
 import { eventText, type RouterHistoryEvent, type RouterHistoryIndex } from "./records.ts";
 import { boundary } from "./text.ts";
+import { type HistoryReader, latestReset } from "./visibility.ts";
 
 const PAGE_CHARS = 16_000;
 const PAGE_EVENTS = 64;
@@ -49,19 +44,15 @@ function blockFor(events: readonly Omit<RouterHistoryEvent, "id">[]): Block | un
   };
 }
 
-type Reader = Pick<Tx, "scanEntries">;
-
 async function rangeBlocks(
-  tx: Reader,
-  state: MarksState,
-  minEntryId: number | undefined,
+  tx: HistoryReader,
+  minEntryId: number,
   maxEntryId: number | undefined,
   order: "ascending" | "descending",
   maxBlocks: number,
 ): Promise<Block[]> {
   if (maxBlocks <= 0) return [];
-  if (minEntryId !== undefined && minEntryId < 1) minEntryId = 1;
-  if (maxEntryId !== undefined && maxEntryId < 1) return [];
+  if (maxEntryId !== undefined && maxEntryId < minEntryId) return [];
   const blocks: Block[] = [];
   let cursor: Cursor | undefined;
   do {
@@ -69,14 +60,13 @@ async function rangeBlocks(
       {
         conversationId: ROOT_CONVERSATION_ID,
         order,
-        ...(minEntryId !== undefined ? { minEntryId: minEntryId as EntryId } : {}),
+        minEntryId: minEntryId as EntryId,
         ...(maxEntryId !== undefined ? { maxEntryId: maxEntryId as EntryId } : {}),
       },
       SCAN_LIMIT,
       cursor,
     );
     for (const entry of page.items) {
-      if (entry.id <= state.resetFrom) continue;
       const block = blockFor(projectExchanges(entry));
       if (block) blocks.push(block);
       if (blocks.length >= maxBlocks) break;
@@ -132,19 +122,20 @@ function readPage(blocks: Block[], more = "") {
   return { text: blocks.map((block) => block.text).join("\n\n") + more, details };
 }
 
-export async function readRange(
-  tx: Reader,
-  state: MarksState,
-  range: string,
-  around: number,
-  offset: number,
-) {
+export async function readRange(tx: HistoryReader, range: string, around: number, offset: number) {
   const [first, last] = parseRange(range);
-  const collected = await rangeBlocks(tx, state, first, last, "ascending", PAGE_EVENTS + 1);
+  const start = (await latestReset(tx)) + 1;
+  const collected = await rangeBlocks(
+    tx,
+    Math.max(start, first),
+    last,
+    "ascending",
+    PAGE_EVENTS + 1,
+  );
   if (collected.length === 0) {
     const [before, after] = await Promise.all([
-      rangeBlocks(tx, state, undefined, first - 1, "descending", 1),
-      rangeBlocks(tx, state, first, undefined, "ascending", 1),
+      rangeBlocks(tx, start, first - 1, "descending", 1),
+      rangeBlocks(tx, Math.max(start, first), undefined, "ascending", 1),
     ]);
     const nearby = [...before, ...after];
     const nearest = nearby.map(({ entryId }) => `m-${entryId}`).join(" and ");
@@ -172,8 +163,8 @@ export async function readRange(
   }
   if (unread) return readPage(blocks, `\n[Continue with range=${from(unread.entryId)}]`);
   const [before, after] = await Promise.all([
-    rangeBlocks(tx, state, undefined, first - 1, "descending", around),
-    rangeBlocks(tx, state, last + 1, undefined, "ascending", around),
+    rangeBlocks(tx, start, first - 1, "descending", around),
+    rangeBlocks(tx, last + 1, undefined, "ascending", around),
   ]);
   shortenNeighbors(before, after, remaining);
   return readPage([...before, ...blocks, ...after]);

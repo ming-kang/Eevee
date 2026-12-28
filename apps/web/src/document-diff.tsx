@@ -1,4 +1,4 @@
-import { mimeForFilename, type ProjectId, workspaceKey } from "@eevee/protocol";
+import { mimeForFilename, type ProjectId, type WorkspaceKey } from "@eevee/protocol";
 import type { SelectedLineRange } from "@pierre/diffs";
 import { memo, type ReactNode, Suspense, useCallback } from "react";
 import { api, useQuery } from "./api.ts";
@@ -32,7 +32,7 @@ export const DiffView = memo(function DiffView({
   projectId: ProjectId;
   relPath: string;
   revision: number;
-  quoteRoot: string;
+  quoteRoot: WorkspaceKey;
   quote?: Quote;
   focus?: FileFocus;
   found?: SelectedLineRange;
@@ -44,7 +44,7 @@ export const DiffView = memo(function DiffView({
   const { t } = useI18n();
   const loadDiff = useCallback(
     (signal: AbortSignal) =>
-      api.getWorkspaceGitDiff(projectId, { workspace: workspaceKey(quoteRoot), relPath }, signal),
+      api.getWorkspaceGitDiff(projectId, { workspace: quoteRoot, relPath }, signal),
     [projectId, quoteRoot, relPath],
   );
   const { data, error } = useQuery(loadDiff, revision);

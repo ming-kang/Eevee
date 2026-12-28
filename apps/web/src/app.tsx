@@ -63,6 +63,8 @@ const ProjectEditor = lazyPart(() =>
 const Settings = lazyPart(() => import("./settings.tsx").then((m) => ({ default: m.Settings })));
 
 const projectKey = "eevee:selected-project";
+const unreadableWarning =
+  "Some projects couldn’t be read. They haven’t been deleted. Back up the Eevee data folder and check the Engine log.";
 
 const rememberedProject = ({ id, workspaces }: ProjectSummary) =>
   rememberedPlace(parseSavedTabs(readStorage(openTabsKey(id))), workspaces);
@@ -81,6 +83,11 @@ export function App() {
   const attention = useReadiness();
   const loaded = useQuery(api.listProjects, useProjectsRevision());
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const unreadable = loaded.data?.unreadable;
+  const skipped = unreadable?.join(",");
+  useEffect(() => {
+    if (skipped) showError(unreadableWarning);
+  }, [skipped]);
   const previousProjectList = useRef<readonly ProjectSummary[]>([]);
   const shownProjects = useRef<readonly ProjectSummary[]>([]);
   const announcedRemovals = useRef<ReadonlySet<string>>(new Set());
@@ -107,13 +114,15 @@ export function App() {
   const project = projects.find(({ id }) => projectSlug(id) === visit.project);
   useLayoutEffect(() => {
     const ids = new Set(projects.map(({ id }) => id));
-    const gone = shownProjects.current.filter(({ id }) => !ids.has(id));
+    const gone = shownProjects.current.filter(
+      ({ id }) => !ids.has(id) && !unreadable?.includes(id),
+    );
     shownProjects.current = projects;
     setShownProjects(projects);
     announcedRemovals.current = new Set(gone.map(({ id }) => projectSlug(id)));
     for (const { id, title } of gone)
       if (!deletedInThisWindow(id)) showToast("“{message}” was deleted elsewhere.", title);
-  }, [projects]);
+  }, [projects, unreadable]);
   useLayoutEffect(() => {
     const announced = announcedRemovals.current;
     announcedRemovals.current = new Set();
@@ -123,12 +132,16 @@ export function App() {
       return;
     }
     if (!listed || project) return;
-    if (visit.project && !announced.has(visit.project))
+    if (
+      visit.project &&
+      !announced.has(visit.project) &&
+      !unreadable?.some((id) => projectSlug(id) === visit.project)
+    )
       showError("This project no longer exists", "");
     const last = readStorage(projectKey);
     const next = projects.find(({ id }) => id === last) ?? projects[0];
     if (next) navigation.leave(rememberedProject(next), { project: projectSlug(next.id) });
-  }, [listed, project, projects, visit]);
+  }, [listed, project, projects, visit, unreadable]);
   const [composerFocus, setComposerFocus] = useState<ProjectId>();
   useEffect(() => {
     if (!composerFocus) return;
@@ -204,7 +217,7 @@ export function App() {
   useEffect(() => {
     if (!loaded.data) return;
     const next = loaded.data.projects;
-    const ids = new Set(next.map(({ id }) => id));
+    const ids = new Set([...next.map(({ id }) => id), ...loaded.data.unreadable]);
     for (const { id } of previousProjectList.current) {
       if (!ids.has(id)) retireProject(id);
     }
@@ -376,7 +389,12 @@ export function App() {
             loaded.data?.projects.some(({ id }) => !isRetiredProject(id)),
             visit.project || (loaded.data ? null : readStorage(projectKey)),
           )}
-          error={loaded.error}
+          error={
+            loaded.error ??
+            (skipped && !loaded.data?.projects.length
+              ? { text: unreadableWarning, detail: unreadable?.join("\n") }
+              : undefined)
+          }
           retry={() => refreshProjects()}
           covered={dialog !== undefined || overlay !== undefined}
           openSettings={openSettings}

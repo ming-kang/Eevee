@@ -48,13 +48,16 @@ function openDraft(key: string) {
   const listeners = new Set<() => void>();
   let persistTimer: ReturnType<typeof setTimeout> | undefined;
   let dirty = false;
+  let generation = 0;
+  let revision = 0;
 
   function update(next: Partial<typeof state>) {
     state = { ...state, ...next };
     for (const listener of listeners) listener();
   }
 
-  function persistNow(target: Draft) {
+  async function persistNow(target: Draft) {
+    const writing = ++revision;
     if (persistTimer !== undefined) {
       clearTimeout(persistTimer);
       persistTimer = undefined;
@@ -68,21 +71,20 @@ function openDraft(key: string) {
       if (state.draft === target && state.storageError) {
         update({ storageError: undefined });
       }
-    } else if (writeDraftOverflow(undefined, key, target.text)) {
-      overflow = true;
-      if (state.draft === target && state.storageError) {
-        update({ storageError: undefined });
-      }
-      void storeOverflow(key, target).catch(() => {
+    } else {
+      try {
+        await storeOverflow(key, target);
+        if (revision !== writing) return;
+        overflow = writeDraftOverflow(undefined, key);
+        if (state.draft === target) update({ storageError: overflow ? undefined : unsaved });
+      } catch {
         if (state.draft === target) update({ storageError: unsaved });
-      });
-    } else if (state.draft === target) {
-      update({ storageError: unsaved });
+      }
     }
   }
 
   function flush() {
-    if (dirty) persistNow(state.draft);
+    if (dirty) void persistNow(state.draft);
   }
 
   function schedulePersist(target: Draft) {
@@ -92,7 +94,7 @@ function openDraft(key: string) {
     if (persistTimer !== undefined) clearTimeout(persistTimer);
     persistTimer = setTimeout(() => {
       persistTimer = undefined;
-      if (dirty) persistNow(state.draft);
+      if (dirty) void persistNow(state.draft);
     }, PERSIST_DEBOUNCE_MS);
     update({
       draft: target,
@@ -106,10 +108,15 @@ function openDraft(key: string) {
       listeners.add(listener);
       if (overflow && !restored) {
         restored = true;
+        const loading = revision;
         void loadOverflow(key).then(
-          (saved) =>
-            update({ ...(saved ? { draft: saved } : { storageError: unsaved }), busy: false }),
-          () => update({ storageError: unsaved, busy: false }),
+          (saved) => {
+            if (loading === revision)
+              update({ ...(saved ? { draft: saved } : { storageError: unsaved }), busy: false });
+          },
+          () => {
+            if (loading === revision) update({ storageError: unsaved, busy: false });
+          },
         );
       }
       return () => {
@@ -117,29 +124,36 @@ function openDraft(key: string) {
       };
     },
     snapshot: () => state,
+    generation: () => generation,
     change(next: (draft: Draft) => Draft) {
       if (!state.busy) schedulePersist(reviseDraft(state.draft, next(state.draft)));
     },
     swap(next: (draft: Draft) => Draft) {
-      if (!state.busy) schedulePersist(next(state.draft));
+      if (state.busy) return;
+      generation++;
+      schedulePersist(next(state.draft));
     },
     async send(send: (draft: Draft) => Promise<unknown>, mode: InputMode = "steer") {
       if (state.busy || !hasDraft(state.draft)) return;
       const submitted = withRequestId(state.draft, () => crypto.randomUUID(), mode);
       const firstAttempt = submitted !== state.draft;
       update({ draft: submitted, busy: true, error: undefined });
-      if (firstAttempt) persistNow(submitted);
+      if (firstAttempt) await persistNow(submitted);
+      if (state.draft !== submitted) return;
       try {
         await send(submitted);
         if (state.draft !== submitted) return;
         const cleared = leaveDraft(submitted);
+        generation++;
         update({ draft: cleared, busy: false });
-        persistNow(cleared);
+        await persistNow(cleared);
       } catch (error) {
         if (state.draft === submitted) update({ error: toProblem(error), busy: false });
       }
     },
     discard() {
+      generation++;
+      revision++;
       if (persistTimer !== undefined) {
         clearTimeout(persistTimer);
         persistTimer = undefined;

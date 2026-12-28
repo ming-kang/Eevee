@@ -19,8 +19,10 @@ import {
   QuestionId,
   REPLY_RECOVERY_ENTRY_KIND,
   ROUTER_MESSAGE_ENTRY_KIND,
+  type RouterInputData,
   type RouterQuestion,
   routerGeneration,
+  routerInputData,
   TASK_NOTIFICATION_ENTRY_KIND,
   type TaskNotification,
   type TicketId,
@@ -30,9 +32,9 @@ import {
   toolResultOutputText,
   type WorkerId,
 } from "@eevee/protocol";
-import { parseUserReferences, type UserReference } from "./message-references.ts";
+import { inputProse, type UserReference } from "./message-references.ts";
 import { isConversationBlobUrl } from "./preview.ts";
-import { type Annotation, splitAnnotations } from "./quote.ts";
+import type { Annotation } from "./quote.ts";
 import { settledTps } from "./tps.ts";
 import { asRecord, cleanOutput, nestedSteps } from "./transcript-tools.ts";
 
@@ -216,6 +218,7 @@ export function toolCallStep(
 }
 
 type FlatMessage = {
+  input?: RouterInputData;
   entry: EntryRecordPayload;
   markEntryId?: number;
   message: EntryModelMessagePayload;
@@ -371,7 +374,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
     cursor.lastActivityAt = lastActivityAt;
     cursor.lastDate = lastDate;
 
-    const text = extractContentText(message.content);
+    const text = entry.input?.text ?? extractContentText(message.content);
     const at = message.timestamp;
     if (kind === GENUI_CHECK_ENTRY_KIND) {
       if (!first || !text.trim()) continue;
@@ -402,26 +405,17 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
       turnStartedAt = at;
       lastActivityAt = at;
       const routed = parseRouterMessageData(data);
-      const parsed = parseUserReferences(routed?.text ?? text);
-      const references: UserReference[] = [
-        ...(routed?.assignment
-          ? [
-              {
-                kind: "ticket" as const,
-                label: routed.assignment.title,
-                detail: routed.assignment.ticketId,
-              },
-            ]
-          : []),
-        ...parsed.references,
-      ];
-      if (parsed.text.trim() || references.length) {
+      const body = routed?.text ?? text;
+      const assignment = routed?.assignment;
+      if (body.trim() || assignment) {
         items.push({
           kind: "notice",
           key,
-          text: parsed.text,
+          text: body,
           from: "router",
-          ...(references.length ? { references } : {}),
+          ...(assignment && {
+            references: [{ kind: "ticket", label: assignment.title, detail: assignment.ticketId }],
+          }),
           ...(at !== undefined ? { at } : {}),
         });
       }
@@ -478,20 +472,16 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
       }
     } else if (message.role === "user") {
       finishGroup(false);
-      if (first && kind === "pi.user") pushDateDivider(at);
+      if (first && (entry.input || kind === "pi.user")) pushDateDivider(at);
       turnStartedAt = at;
       lastActivityAt = at;
-      const images = messageImages(message.content);
-      const { body, annotations } = splitAnnotations(text);
-      const user = parseUserReferences(body);
-      if (user.text.trim() || user.references.length || images.length || annotations.length)
+      const images = entry.input ? [] : messageImages(message.content);
+      if (entry.input || text.trim() || images.length)
         items.push({
           kind: "user",
           key,
-          text: user.text,
+          ...(entry.input ? inputProse(entry.input) : { text }),
           ...(entry.markEntryId && { markEntryId: entry.markEntryId }),
-          ...(annotations.length ? { annotations } : {}),
-          ...(user.references.length ? { references: user.references } : {}),
           ...(at !== undefined ? { at } : {}),
           ...(images.length ? { images } : {}),
         });
@@ -739,12 +729,18 @@ export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]):
     if (entry.kind === REPLY_RECOVERY_ENTRY_KIND) continue;
     const notice = entry.kind === "eevee.notice" || entry.kind === TASK_NOTIFICATION_ENTRY_KIND;
     const compaction = isCompactionEntry(entry);
-    const list = entry.model?.length ? entry.model : [{ role: "" }];
+    const input = routerInputData(entry);
+    const list: readonly EntryModelMessagePayload[] = input
+      ? [{ role: "user", timestamp: entry.model?.[0]?.timestamp }]
+      : entry.model?.length
+        ? entry.model
+        : [{ role: "" }];
     for (let index = 0; index < list.length; index++) {
       const message = list[index];
       if (!message) continue;
       messages.push({
         entry,
+        input,
         message,
         key: `${entry.id}:${index}`,
         markEntryId:
@@ -754,7 +750,7 @@ export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]):
           !message.isError &&
           !message.errorMessage &&
           (!message.stopReason || message.stopReason === "stop") &&
-          ((entry.kind === "pi.user" && message.role === "user") ||
+          (((input || entry.kind === "pi.user") && message.role === "user") ||
             (entry.kind === "pi.assistant" && message.role === "assistant"))
             ? entry.id
             : undefined,

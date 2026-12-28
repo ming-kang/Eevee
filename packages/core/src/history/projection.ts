@@ -11,12 +11,12 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   isCompactionEntry,
-  parseFilePart,
   parseTaskNotification,
+  type RouterInputData,
+  routerInputData,
   TASK_NOTIFICATION_ENTRY_KIND,
 } from "@eevee/protocol";
 import { NoticeEntry, RouterDispatchEntry } from "../docs.ts";
-import { cleanMarksForHistory } from "./marks.ts";
 import type {
   HistoryActivity,
   HistoryUpdate,
@@ -36,14 +36,27 @@ function userContent(content: UserMessage["content"]) {
       imageCount++;
       continue;
     }
-    const file = parseFilePart(part.text);
-    parts.push(file ? `[file: ${file.path ?? file.name}]` : part.text);
+    parts.push(part.text);
   }
   return { text: parts.join("\n"), ...(imageCount && { imageCount }) };
 }
 
+export function originalInput(input: RouterInputData) {
+  const files = input.files ?? input.attachments ?? [];
+  const imageCount = files.filter((file) => file.mimeType?.startsWith("image/")).length;
+  const references = files.map((file) => {
+    if (file.kind === "asset") return `[file: ${file.name} · eevee:asset/${file.assetId}]`;
+    if (file.kind === "local") return `[local: ${file.path}]`;
+    return `[file: ${file.path} · ${file.workspace}]`;
+  });
+  const text = [input.text, ...references].filter(Boolean).join("\n");
+  return { text, annotations: input.annotations ?? [], ...(imageCount && { imageCount }) };
+}
+
 function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
   const base = { entryId: entry.id, at: message.timestamp };
+  const input = routerInputData(entry);
+  if (input) return [{ ...base, source: "user", ...originalInput(input) }];
   if (UserEntry.is(entry)) {
     const content = userContent(message.content);
     return content.text.trim() || content.imageCount
@@ -128,7 +141,7 @@ function activityFor(entry: EntryRecord): HistoryActivity | undefined {
 }
 
 export async function syncEvents(
-  root: Conversation,
+  root: Pick<Conversation, "entries">,
   index: RouterHistoryIndex,
   context: Context,
 ): Promise<void> {
@@ -153,10 +166,6 @@ export async function syncEvents(
     const events = tail.map((event, i) => ({ ...event, id: start + i }));
     index.replaceTail(start, events, last.id, update);
     count = start + events.length;
-    const resetFrom = reset >= 0 ? page.items[reset]?.id : undefined;
-    if (resetFrom !== undefined) {
-      await root.commit((tx) => cleanMarksForHistory(tx, resetFrom), context);
-    }
     cursor = page.next;
   } while (cursor !== undefined);
 }

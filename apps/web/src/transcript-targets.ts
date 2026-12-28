@@ -26,15 +26,11 @@ function sections(
   row: Exclude<TranscriptItem, { kind: "worked" | "date" | "gap" | "genui-check" | "compaction" }>,
 ): Section[] {
   const { key } = row;
-  if (row.kind === "user" && row.annotations?.length) {
-    return [
-      {
-        target: { key },
-        text: [...row.annotations.flatMap((item) => [item.excerpt, item.feedback]), row.text].join(
-          "\n",
-        ),
-      },
-    ];
+  if (row.kind === "user") {
+    const notes = row.annotations?.flatMap(({ excerpt, feedback }) => [excerpt, feedback]) ?? [];
+    const files =
+      row.references?.map(({ file, label }) => (file?.kind === "local" ? file.path : label)) ?? [];
+    return [{ target: { key }, text: [...notes, row.text, ...files].join(BREAK) }];
   }
   if (row.kind !== "question") return [{ text: row.text, target: { key } }];
   return row.item.items.map(({ question }, questionIndex) => ({

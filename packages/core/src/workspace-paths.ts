@@ -1,17 +1,12 @@
 import type { Stats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { type Workspace, type WorkspaceKey, workspaceRoot } from "@eevee/protocol";
 
 export type WorkspaceFileRef = { readonly workspace?: string; readonly path: string };
-export type WorkspacePath = { readonly workspace: string; readonly path: string };
+export type WorkspacePath = { readonly workspace: WorkspaceKey; readonly path: string };
 
-const caseInsensitive = process.platform === "win32";
-
-function samePath(a: string, b: string): boolean {
-  const left = resolve(a);
-  const right = resolve(b);
-  return caseInsensitive ? left.toLowerCase() === right.toLowerCase() : left === right;
-}
+type WorkspaceMatch = { target: WorkspacePath; stats?: Stats };
 
 function within(root: string, target: string): string | undefined {
   const rel = relative(resolve(root), target);
@@ -19,57 +14,65 @@ function within(root: string, target: string): string | undefined {
   return rel.split(sep).join("/");
 }
 
-function deepestWorkspace(workspaces: readonly string[], target: string): WorkspacePath[] {
-  let best: { root: string; path: string } | undefined;
-  for (const root of workspaces) {
+function deepestWorkspace(workspaces: readonly Workspace[], target: string): WorkspacePath[] {
+  let best: WorkspacePath | undefined;
+  let depth = -1;
+  for (const workspace of workspaces) {
+    const root = resolve(workspace.path);
     const path = within(root, target);
-    if (path !== undefined && (!best || resolve(root).length > resolve(best.root).length))
-      best = { root, path };
+    if (path !== undefined && root.length > depth) {
+      best = { workspace: workspace.key, path };
+      depth = root.length;
+    }
   }
-  return best ? [{ workspace: best.root, path: best.path }] : [];
+  return best ? [best] : [];
 }
 
-export function workspacePathCandidates(
-  workspaces: readonly string[],
-  ref: WorkspaceFileRef,
+function workspacePathCandidates(
+  workspaces: readonly Workspace[],
+  { workspace, path }: WorkspaceFileRef,
 ): WorkspacePath[] {
-  const path = ref.path.trim();
   if (!path || path.includes("\0")) return [];
-  if (ref.workspace !== undefined) {
-    const base = ref.workspace;
-    if (!isAbsolute(base)) return [];
-    return deepestWorkspace(workspaces, resolve(base, path));
+  if (workspace !== undefined) {
+    const root = workspaceRoot(workspaces, workspace);
+    return root ? deepestWorkspace([root], resolve(root.path, path)) : [];
   }
   if (isAbsolute(path)) return deepestWorkspace(workspaces, resolve(path));
-  const [primary] = workspaces;
-  const candidates =
-    primary === undefined ? [] : deepestWorkspace([primary], resolve(primary, path));
   const [name, ...rest] = path.replaceAll("\\", "/").replace(/^\.\//, "").split("/");
-  const named = workspaces.filter((root) => basename(resolve(root)) === name);
-  const [root] = named;
-  if (workspaces.length > 1 && named.length === 1 && root !== undefined && rest.length) {
+  const candidates: WorkspacePath[] = [];
+  for (const { path: root, key } of workspaces) {
+    const direct = within(root, resolve(root, path));
+    if (direct) candidates.push({ workspace: key, path: direct });
+    if (!rest.length || basename(resolve(root)) !== name) continue;
     const labelled = within(root, resolve(root, rest.join("/")));
-    if (
-      labelled !== undefined &&
-      !candidates.some((item) => samePath(item.workspace, root) && item.path === labelled)
-    )
-      candidates.push({ workspace: root, path: labelled });
+    if (labelled && labelled !== direct) candidates.push({ workspace: key, path: labelled });
   }
   return candidates;
 }
 
-export async function pinWorkspacePath(
-  workspaces: readonly string[],
-  path: string,
-  accepts: (found: Stats) => boolean = (found) => found.isFile() || found.isDirectory(),
-): Promise<WorkspacePath | undefined> {
-  for (const candidate of workspacePathCandidates(workspaces, { path })) {
-    const root = await realpath(candidate.workspace).catch(() => undefined);
+export async function resolveUniqueWorkspacePath(
+  workspaces: readonly Workspace[],
+  ref: WorkspaceFileRef,
+  isDeleted?: (workspace: string, path: string) => Promise<boolean>,
+  snapshot: readonly Workspace[] = workspaces,
+): Promise<WorkspaceMatch | undefined> {
+  let match: WorkspaceMatch | undefined;
+  for (const target of workspacePathCandidates(snapshot, ref)) {
+    const workspace = workspaceRoot(workspaces, target.workspace);
+    if (!workspace) return;
+    const root = await realpath(workspace.path).catch(() => undefined);
     if (!root) continue;
-    const target = await realpath(resolve(root, candidate.path)).catch(() => undefined);
-    if (!target || !within(root, target)) continue;
-    const found = await stat(target).catch(() => undefined);
-    if (found && accepts(found)) return candidate;
+    const file = await realpath(resolve(root, target.path)).catch(() => undefined);
+    if (file) {
+      if (!within(root, file)) continue;
+      const stats = await stat(file).catch(() => undefined);
+      if (!stats?.isFile() && !stats?.isDirectory()) continue;
+      if (match) return;
+      match = { target, stats };
+    } else if (await isDeleted?.(workspace.path, target.path)) {
+      if (match) return;
+      match = { target };
+    }
   }
-  return undefined;
+  return match;
 }

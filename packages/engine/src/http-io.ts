@@ -6,6 +6,7 @@ import { bool, int, obj, opt, type Schema, type Static } from "@earendil-works/p
 import { errorMessage } from "@eevee/agent";
 import type { OutputReadOptions } from "@eevee/core";
 import {
+  AssetIdSchema,
   BackgroundTaskId,
   type CodedError,
   type EntriesQuery,
@@ -16,6 +17,7 @@ import {
   type ListDirectoriesQuery,
   ListDirectoriesQuerySchema,
   ListTasksQuerySchema,
+  MAX_ASSET_BYTES,
   ModelsQuerySchema,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
@@ -40,6 +42,7 @@ import {
   TicketMentionsQuerySchema,
   type TreeQuery,
   TreeQuerySchema,
+  UploadAssetRequestSchema,
   validateTaskReadOptions,
   validateWithSchema,
   WindowQuerySchema,
@@ -220,6 +223,25 @@ function parseQueryWithSchema<S extends Schema>(
 
 export type { StreamTaskQuery };
 
+export function parseUploadQuery(url: URL) {
+  const fields = {
+    requestId: queryString,
+    name: queryString,
+    mimeType: queryString,
+    size: queryInt,
+  };
+  validateQueryKeys(url, fields);
+  const size = url.searchParams.get("size");
+  if (size !== null && queryInt(size, "size") > MAX_ASSET_BYTES)
+    throw new EngineError("attachment_too_large", "Upload too large", {
+      params: {
+        name: url.searchParams.get("name") ?? "file",
+        limitMb: MAX_ASSET_BYTES / 1_000_000,
+      },
+    });
+  return parseQueryWithSchema(url, UploadAssetRequestSchema, fields);
+}
+
 export function parseEntriesQuery(url: URL): EntriesQuery {
   return parseQueryWithSchema(url, EntriesQuerySchema, {
     order: queryString,
@@ -346,11 +368,18 @@ export function parseProjectHistoryQuery(url: URL): ProjectHistoryCursor {
 }
 
 export function parseListDirectoriesQuery(url: URL): ListDirectoriesQuery {
-  return parseQueryWithSchema(url, ListDirectoriesQuerySchema, {
+  const fields = {
+    mode: queryString,
+    offset: queryInt,
+    sort: queryString,
+    order: queryString,
+    inspect: queryBool,
     path: queryString,
     q: queryString,
     limit: queryInt,
-  });
+  };
+  validateQueryKeys(url, fields);
+  return parseQueryWithSchema(url, ListDirectoriesQuerySchema, fields);
 }
 
 const ExportConfigQuerySchema = obj({
@@ -407,6 +436,7 @@ type PathParams = {
   readonly serverName: string;
   readonly taskId: BackgroundTaskId;
   readonly blobId: string;
+  readonly assetId: string;
   readonly entryId: number;
 };
 
@@ -424,6 +454,7 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   taskId: (raw) => parseWithSchema(BackgroundTaskId.schema, raw, "taskId"),
   entryId: (raw) =>
     parseWithSchema(int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }), Number(raw), "entryId"),
+  assetId: (raw) => parseWithSchema(AssetIdSchema, raw, "assetId"),
   blobId: (raw) => {
     if (!isBlobId(raw)) throw new EngineError("invalid_request", "Invalid blob ID");
     return raw;

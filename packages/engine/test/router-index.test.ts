@@ -114,7 +114,6 @@ test("mixed activity pages by entry without exposing tool calls to recall", () =
   };
   const state: MarksState = {
     byEntry: { "3": { user: { text: "Review", references: [] } } },
-    resetFrom: 0,
   };
   try {
     index.replaceTail(0, [prompt, reply], 4, {
@@ -217,7 +216,6 @@ test("every search word must match the message or its marks, and quotes keep a p
       "3": { user: { text: "赞助前先看", references: [] } },
       "2": { router: { text: "备选颜色", references: [] } },
     },
-    resetFrom: 0,
   };
   const markedIndex = marksIndexView(index, state);
   const found = (query: string) =>

@@ -6,6 +6,7 @@ import type {
   ResolveProjectFileResponse,
   TicketId,
   TicketSummary,
+  Workspace,
 } from "@eevee/protocol";
 import { ArrowUpRight, ChevronRight, FileText, Folder, Globe, ImageOff } from "lucide-react";
 import { createContext, memo, useContext, useState } from "react";
@@ -33,7 +34,7 @@ import { PlaceLink } from "./place-link.tsx";
 export type RichMarkdownEnv = {
   readonly projectId: ProjectId;
   readonly projects: readonly ProjectSummary[];
-  readonly workspaces: readonly string[];
+  readonly workspaces: readonly Workspace[];
   readonly tickets: ReadonlyMap<string, TicketSummary>;
   readonly waitingTickets?: ReadonlySet<string>;
   readonly openBoardRef: (ref: BoardRef) => void;
@@ -77,7 +78,7 @@ function FileCard({
   return (
     <PlaceLink
       className="eevee-card eevee-card-file"
-      href={addressOf(refData, env.projectId)}
+      href={addressOf(refData, env.projectId, undefined, env.workspaces)}
       title={formatFileRefLocation(refData)}
       open={() => env.openFileRef(refData)}
     >
