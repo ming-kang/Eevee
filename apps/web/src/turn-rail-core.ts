@@ -176,16 +176,23 @@ export class TurnPositionIndex {
     return index >= 0 ? this.keys[index] : undefined;
   }
 
-  spansScreens(panel: RailPanel, index: number) {
-    if (index < 0 || panel.scrollHeight <= panel.clientHeight * 2) return false;
+  scrollRange(panel: RailPanel, index: number) {
+    const { clientHeight, scrollHeight, scrollTop } = panel;
+    if (index < 0 || scrollHeight <= clientHeight * 2) return;
     if (!this.synced) this.syncRows(panel);
     const row = this.rows.get(this.keys[index] ?? "");
-    if (!row) return true;
     const next = this.rows.get(this.keys[index + 1] ?? "");
-    const end =
-      next?.getBoundingClientRect().top ??
-      panel.getBoundingClientRect().top + panel.scrollHeight - panel.scrollTop;
-    return end - row.getBoundingClientRect().top > panel.clientHeight * 2;
+    if (!row || (!next && index + 1 < this.keys.length)) return;
+    const origin = scrollTop - panel.getBoundingClientRect().top;
+    const top = origin + row.getBoundingClientRect().top;
+    const bottom = next ? origin + next.getBoundingClientRect().top : scrollHeight;
+    if (bottom - top <= clientHeight * 2) return;
+    const anchor = clientHeight * READING_ANCHOR;
+    const start = Math.max(index ? START_SLACK_PX + 1 : 0, Math.ceil(top - anchor) + 1);
+    const end = next
+      ? Math.min(scrollHeight - clientHeight - END_SLACK_PX, Math.floor(bottom - anchor) - 1)
+      : scrollHeight - clientHeight;
+    return { start, end };
   }
 
   active(panel: RailPanel, edgeTurn?: EdgeTurn): number {

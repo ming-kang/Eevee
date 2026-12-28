@@ -3,6 +3,7 @@ import {
   memo,
   type PointerEvent,
   type RefObject,
+  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -19,21 +20,13 @@ import {
   type TurnPreview,
   turnPreviews,
 } from "./turn-rail-core.ts";
-import { turnScale } from "./turn-rail-track.ts";
-import { type Choice, type RouterRail, useTurnWindow } from "./turn-rail-window.ts";
-
-function systemUsesOverlay() {
-  const host = document.createElement("div");
-  const probe = document.createElement("div");
-  probe.style.cssText = "position:fixed;visibility:hidden;width:50px;height:50px;overflow:scroll";
-  host.attachShadow({ mode: "closed" }).append(probe);
-  document.body.append(host);
-  const overlay = probe.offsetWidth === probe.clientWidth;
-  host.remove();
-  return overlay;
-}
-
-type Viewport = { height: number; index: number; long: boolean };
+import type { Choice } from "./turn-rail-track.ts";
+import {
+  type RouterRail,
+  type ScrollRange,
+  useTurnWindow,
+  type Viewport,
+} from "./turn-rail-window.ts";
 
 export const TurnRail = memo(function TurnRail({
   items,
@@ -65,14 +58,19 @@ export const TurnRail = memo(function TurnRail({
     const height = panel.clientHeight;
     const index = positions.active(panel, edgeTurn);
     if (currentTurnRef && height) currentTurnRef.current = positions.keyAt(index);
-    if (!height || panel.clientWidth < 280) {
+    if (!height || panel.offsetWidth < 280) {
       setViewport(undefined);
       return;
     }
     if (!resize && viewport?.index === index) return;
-    const long = index < 0 || positions.spansScreens(panel, index);
-    if (viewport?.height !== height || viewport.index !== index || viewport.long !== long)
-      setViewport({ height, index, long });
+    const range = router && positions.scrollRange(panel, index);
+    if (
+      viewport?.height !== height ||
+      viewport.index !== index ||
+      viewport.range?.start !== range?.start ||
+      viewport.range?.end !== range?.end
+    )
+      setViewport({ height, index, range });
   });
   useLayoutEffect(() => {
     positions.setKeys(turns.map((turn) => turn.key));
@@ -108,6 +106,7 @@ export const TurnRail = memo(function TurnRail({
     <TurnTrack
       key={`${router?.projectId}:${router?.conversationId}`}
       router={router && { ...router, contiguous }}
+      scrollRef={scrollRef}
       turns={turns}
       viewport={viewport}
       onJump={onJump}
@@ -117,21 +116,26 @@ export const TurnRail = memo(function TurnRail({
 
 function TurnTrack({
   router,
+  scrollRef,
   turns,
   viewport,
   onJump,
 }: {
   router?: RouterRail;
+  scrollRef: RefObject<HTMLElement | null>;
   turns: readonly TurnPreview[];
   viewport: Viewport;
   onJump: (key: string) => void;
 }) {
   const { t } = useI18n();
-  const [overlay, setOverlay] = useState(false);
-  useEffect(() => setOverlay(systemUsesOverlay()), []);
   const [choice, choose] = useState<Choice>();
   const drag = useRef<number>(undefined);
-  const { active, total, at, key, failed } = useTurnWindow(router, turns, viewport.index, choice);
+  const { active, total, turn, scale, selected, rows, key, failed } = useTurnWindow(
+    router,
+    turns,
+    viewport,
+    choice,
+  );
   const jump = useEffectEvent(onJump);
   useLayoutEffect(() => {
     if (choice?.jump && key) {
@@ -139,25 +143,34 @@ function TurnTrack({
       jump(key);
     }
   }, [choice, key]);
-  if (total < 4) return null;
-  const scale = turnScale(total, viewport.height);
-  const turn = choice?.turn ?? active;
+  const rail = useCallback(
+    (track: HTMLDivElement | null) => {
+      if (!track) return;
+      const wheel = (event: WheelEvent) => {
+        const panel = scrollRef.current;
+        if (!panel || event.ctrlKey || !event.deltaY) return;
+        event.preventDefault();
+        const unit = event.deltaMode === 2 ? panel.clientHeight : event.deltaMode === 1 ? 16 : 1;
+        panel.scrollTop += event.deltaY * unit;
+      };
+      track.addEventListener("wheel", wheel, { passive: false });
+      return () => track.removeEventListener("wheel", wheel);
+    },
+    [scrollRef],
+  );
+  if (!scale) return null;
   const focus = scale.tick(turn);
-  const range = scale.ticks[focus];
-  const preview = at(turn);
   const label = (row: TurnPreview) =>
     [row.question, row.imageCount ? `${t("Image")} × ${row.imageCount}` : ""]
       .filter(Boolean)
       .join(" · ") || t("Attachment");
-  const value = preview ? `${turn + 1} / ${total} · ${label(preview)}` : `${turn + 1} / ${total}`;
-  const number =
-    range && scale.dense && !preview ? `${range.start + 1}–${range.end + 1}` : turn + 1;
-  const nearby =
-    !scale.dense || viewport.height < 250
-      ? [0]
-      : viewport.height < 360
-        ? [-1, 0, 1]
-        : [-2, -1, 0, 1, 2];
+  const number = `${turn + 1} / ${total}`;
+  const message = selected
+    ? label(selected)
+    : failed
+      ? t("Couldn’t load the message.")
+      : t("Loading…");
+  const value = selected || choice ? `${number} · ${message}` : number;
   const top = scale.offset(turn);
   const select = (next: number) => choose({ turn: next, jump: true });
   const point = (next: number) => {
@@ -169,7 +182,7 @@ function TurnTrack({
   };
   const atPointer = (event: PointerEvent<HTMLInputElement>) =>
     scale.at(event.clientY - event.currentTarget.getBoundingClientRect().top);
-  function keyDown(event: KeyboardEvent<HTMLInputElement>) {
+  const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     const next = scale.step(event.key, turn);
     if (next !== undefined) point(next);
     else if (event.key === "Enter" || event.key === " ") select(turn);
@@ -177,12 +190,13 @@ function TurnTrack({
     else return;
     event.preventDefault();
     event.stopPropagation();
-  }
+  };
   return (
     <div
       className="turn-rail"
       style={{ height: scale.height }}
-      data-overlay={(router && overlay && !viewport.long && !failed) || undefined}
+      ref={rail}
+      data-router={router ? true : undefined}
       onPointerLeave={() => {
         if (drag.current === undefined && (!choice?.jump || failed)) choose(undefined);
       }}
@@ -225,7 +239,9 @@ function TurnTrack({
           if (!event.isPrimary || (choice?.jump && !failed)) return;
           if (
             drag.current !== undefined &&
-            event.clientX > event.currentTarget.getBoundingClientRect().right
+            (router
+              ? event.clientX < event.currentTarget.getBoundingClientRect().left
+              : event.clientX > event.currentTarget.getBoundingClientRect().right)
           )
             return;
           point(atPointer(event));
@@ -233,54 +249,124 @@ function TurnTrack({
         onPointerUp={(event) => {
           if (drag.current !== event.pointerId) return;
           drag.current = undefined;
-          const row = document
-            .elementFromPoint(event.clientX, event.clientY)
-            ?.closest<HTMLElement>("[data-rail-turn]");
-          select(
-            row && event.currentTarget.parentElement?.contains(row)
-              ? Number(row.dataset.railTurn)
-              : atPointer(event),
-          );
+          const target = document.elementFromPoint(event.clientX, event.clientY);
+          const preview = target?.closest(".turn-rail-preview");
+          if (preview && event.currentTarget.parentElement?.contains(preview)) {
+            const row = target?.closest<HTMLElement>("[data-rail-turn]");
+            if (row) select(Number(row.dataset.railTurn));
+            else cancel();
+          } else select(atPointer(event));
         }}
         onPointerCancel={cancel}
         onLostPointerCapture={() => {
           if (drag.current !== undefined) cancel();
         }}
       />
+      {viewport.range && (
+        <TurnScroll
+          scrollRef={scrollRef}
+          range={viewport.range}
+          top={scale.offset(active) + 10}
+          height={scale.slot - 10}
+          onHover={() => {
+            if (!choice?.jump) choose(undefined);
+          }}
+        />
+      )}
       {choice && (
         <div
           className="turn-rail-preview"
+          aria-busy={(!selected && !failed) || undefined}
           style={{
             top,
             transform: `translateY(-${(100 * top) / scale.height}%)`,
             maxHeight: viewport.height - 32,
           }}
         >
-          <div>
-            {number} / {total}
-          </div>
-          {preview
-            ? nearby.map((delta) => {
-                const row = at(turn + delta);
-                if (!row) return null;
-                return (
-                  <button
-                    key={row.key}
-                    type="button"
-                    tabIndex={-1}
-                    data-rail-turn={turn + delta}
-                    data-selected={delta === 0 || undefined}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => select(turn + delta)}
-                  >
-                    <strong>{label(row)}</strong>
-                    {!delta && !row.question && row.answer && <span>{row.answer}</span>}
-                  </button>
-                );
-              })
-            : failed && <span>{t("Couldn’t load the message.")}</span>}
+          <div>{number}</div>
+          {rows.map(({ turn: index, row }) => {
+            const current = index === turn;
+            if (!row) {
+              if (failed)
+                return current ? (
+                  <span role="status" key={index}>
+                    {message}
+                  </span>
+                ) : null;
+              return (
+                <span
+                  key={index}
+                  className="turn-placeholder"
+                  data-selected={current || undefined}
+                  aria-hidden="true"
+                />
+              );
+            }
+            return (
+              <button
+                key={row.key}
+                type="button"
+                tabIndex={-1}
+                data-rail-turn={index}
+                data-selected={current || undefined}
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => select(index)}
+              >
+                <strong>{label(row)}</strong>
+                {current && !row.question && row.answer && <span>{row.answer}</span>}
+              </button>
+            );
+          })}
         </div>
       )}
     </div>
+  );
+}
+
+function TurnScroll({
+  scrollRef,
+  range,
+  top,
+  height,
+  onHover,
+}: {
+  scrollRef: RefObject<HTMLElement | null>;
+  range: ScrollRange;
+  top: number;
+  height: number;
+  onHover: () => void;
+}) {
+  const { t } = useI18n();
+  const input = useRef<HTMLInputElement>(null);
+  const { start, end } = range;
+  useLayoutEffect(() => {
+    const panel = scrollRef.current;
+    const slider = input.current;
+    if (!panel || !slider) return;
+    const update = () => {
+      slider.valueAsNumber = ((panel.scrollTop - start) / (end - start)) * 100;
+      slider.ariaValueText = `${Math.round(slider.valueAsNumber)}%`;
+    };
+    update();
+    panel.addEventListener("scroll", update, { passive: true });
+    return () => panel.removeEventListener("scroll", update);
+  }, [scrollRef, start, end]);
+  return (
+    <input
+      ref={input}
+      className="turn-scroll"
+      type="range"
+      step="any"
+      aria-orientation="vertical"
+      aria-label={t("Position in this turn")}
+      title={t("Position in this turn")}
+      style={{ top, height }}
+      onPointerEnter={onHover}
+      onChange={(event) => {
+        const panel = scrollRef.current;
+        if (panel)
+          panel.scrollTop = start + ((end - start) * event.currentTarget.valueAsNumber) / 100;
+      }}
+    />
   );
 }

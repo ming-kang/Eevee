@@ -1,10 +1,12 @@
 import type { RouterTurnsPage } from "@eevee/protocol";
 
-export function turnScale(total: number, panelHeight: number) {
+export function turnScale(total: number, panelHeight: number, expanded?: number) {
   const spacing = 24;
   const inset = 16;
-  const length = Math.min((total - 1) * spacing, panelHeight - 64);
+  const slot = expanded === undefined ? 0 : Math.floor(panelHeight / 3);
+  const length = Math.min((total - 1) * spacing, panelHeight - 64 - slot);
   const count = Math.min(total, 41, 1 + Math.floor(length / 14));
+  const radius = total <= count || panelHeight < 250 ? 0 : panelHeight < 360 ? 1 : 2;
   const clamp = (turn: number) => Math.max(0, Math.min(total - 1, turn));
   const ticks = Array.from({ length: count }, (_, index) => {
     const start = Math.ceil(((2 * index - 1) * (total - 1)) / (2 * (count - 1)));
@@ -12,13 +14,27 @@ export function turnScale(total: number, panelHeight: number) {
     return { index, start: clamp(start), end: clamp(next - 1) };
   });
   const tick = (turn: number) => Math.round((turn * (count - 1)) / (total - 1));
+  const offset = (turn: number) => inset + (tick(turn) * length) / (count - 1);
+  const split = offset(expanded ?? 0);
+  const ordinal = (y: number) => clamp(Math.round(((y - inset) * (total - 1)) / length));
   return {
     ticks,
     tick,
-    height: length + 2 * inset,
+    slot,
+    height: length + 2 * inset + slot,
     dense: total > count,
-    offset: (turn: number) => inset + (tick(turn) * length) / (count - 1),
-    at: (offset: number) => clamp(Math.round(((offset - inset) * (total - 1)) / length)),
+    preview(turn: number) {
+      const start = clamp(turn - radius);
+      const end = clamp(turn + radius);
+      return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+    },
+    offset: (turn: number) => offset(turn) + (offset(turn) > split ? slot : 0),
+    at(y: number) {
+      if (expanded === undefined) return ordinal(y);
+      if (y < split) return Math.min(expanded, ordinal(y));
+      if (y > split + slot) return Math.max(expanded, ordinal(y - slot));
+      return expanded;
+    },
     step(key: string, turn: number) {
       const page = Math.ceil(total / count);
       switch (key) {
@@ -41,6 +57,15 @@ export function turnScale(total: number, panelHeight: number) {
       }
     },
   };
+}
+
+export type Choice = { turn: number; jump?: boolean };
+export const PREVIEW_LIMIT = 17;
+
+export function previewRequest(choice: Choice, visible: readonly number[], pending?: Choice) {
+  if (pending && visible.every((row) => Math.abs(row - pending.turn) <= PREVIEW_LIMIT / 2))
+    return pending;
+  return choice;
 }
 
 export function loadedTurnStart(

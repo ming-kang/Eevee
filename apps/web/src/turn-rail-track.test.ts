@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { RouterTurnsPage } from "@eevee/protocol";
-import { loadedTurnStart, loadTurnWindow, turnForEntry, turnScale } from "./turn-rail-track.ts";
+import {
+  loadedTurnStart,
+  loadTurnWindow,
+  previewRequest,
+  turnForEntry,
+  turnScale,
+} from "./turn-rail-track.ts";
 
 test("the rail covers every ordinal once with bounded ticks and usable end targets", () => {
   for (const total of [4, 7, 29, 40, 41, 42, 5000, 30000]) {
@@ -44,6 +50,24 @@ test("dense dragging is monotone and the keyboard can refine or cross the full r
   assert.equal(scale.step("Tab", 4998), undefined);
 });
 
+test("opening the current turn keeps ordinal targets ordered around the scroll slot", () => {
+  for (const total of [4, 5000]) {
+    for (const active of [0, Math.floor(total / 2), total - 1]) {
+      const scale = turnScale(total, 720, active);
+      const top = scale.offset(active);
+      assert.ok(scale.slot >= 120);
+      assert.ok(scale.height <= 720 - 32);
+      assert.equal(scale.at(top + scale.slot / 2), active);
+      assert.equal(scale.at(0), 0);
+      assert.equal(scale.at(scale.height), total - 1);
+      for (let y = 1; y < scale.height; y++) assert.ok(scale.at(y) >= scale.at(y - 1));
+      for (const { index, start } of scale.ticks) {
+        assert.equal(scale.tick(scale.at(scale.offset(start))), index);
+      }
+    }
+  }
+});
+
 const page: RouterTurnsPage = {
   conversationId: 2,
   through: 1_000_000,
@@ -82,6 +106,29 @@ test("continuous scroll tracks every loaded user past the preview window, but ne
   assert.equal(loadedTurnStart(end, 99413, 55), undefined);
   assert.equal(loadedTurnStart(page, 99412, 55), undefined);
   assert.equal(loadedTurnStart(end, 99412, 3100), undefined);
+});
+
+test("a cold preview keeps the same message slots while scrubbing and clips them at the ends", () => {
+  const scale = turnScale(75, 720);
+  assert.equal(scale.tick(35), scale.tick(36));
+  assert.deepEqual(scale.preview(36), [34, 35, 36, 37, 38]);
+  assert.deepEqual(scale.preview(0), [0, 1, 2]);
+  assert.deepEqual(scale.preview(74), [72, 73, 74]);
+  assert.deepEqual(turnScale(75, 310).preview(36), [35, 36, 37]);
+  assert.deepEqual(turnScale(75, 210).preview(36), [36]);
+  assert.deepEqual(turnScale(7, 720).preview(4), [4]);
+});
+
+test("moving from message 36 to 37 reuses an in-flight window until a visible row is outside it", () => {
+  const scale = turnScale(75, 720);
+  const request = previewRequest({ turn: 35 }, scale.preview(35));
+  assert.equal(request.turn, 35);
+  for (let turn = 29; turn <= 41; turn++) {
+    assert.equal(previewRequest({ turn }, scale.preview(turn), request), request);
+  }
+  assert.equal(previewRequest({ turn: 36, jump: true }, scale.preview(36), request), request);
+  assert.equal(previewRequest({ turn: 42 }, scale.preview(42), request).turn, 42);
+  assert.equal(previewRequest({ turn: 28 }, scale.preview(28), request).turn, 28);
 });
 
 test("scrubbing coalesces requests, aborts on replacement, and ignores stale successes and failures", async (t) => {

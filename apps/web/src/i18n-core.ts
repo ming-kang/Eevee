@@ -192,6 +192,7 @@ export const zhCN = {
   "Next match": "下一处",
   "Close find": "关闭查找",
   "Conversation turns": "对话轮次",
+  "Position in this turn": "本轮阅读位置",
   "Earlier messages": "更早的消息",
   "Load messages in between": "加载中间的消息",
   "Find in loaded messages": "在已加载的消息中查找",

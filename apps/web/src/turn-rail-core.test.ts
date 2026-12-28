@@ -112,7 +112,7 @@ test("turn lookup picks the last tick at a shared top", () => {
   assert.equal(at(2000), 4);
 });
 
-test("long turns keep continuous native scrolling when the ordinal alone cannot locate the reader", () => {
+test("continuous travel stays inside a long turn, including its endpoints", () => {
   const { panel, rows, layout } = makePanel(20);
   const index = new TurnPositionIndex();
   index.setKeys(rows.map((row) => row.key));
@@ -120,16 +120,29 @@ test("long turns keep continuous native scrolling when the ordinal alone cannot 
   assert.ok(long);
   long.height = panel.clientHeight * 32;
   layout();
-  assert.equal(index.spansScreens(asPanel(panel), 6), false);
+  assert.equal(index.scrollRange(asPanel(panel), 6), undefined);
+  const range = index.scrollRange(asPanel(panel), 7);
+  assert.ok(range);
+  assert.ok(range.end - range.start > 31 * panel.clientHeight);
+  for (const edge of [range.start, range.end]) {
+    panel.scrollTop = edge;
+    assert.equal(index.active(asPanel(panel)), 7);
+  }
   for (let i = 0; i < 31; i++) {
     panel.scrollTop = long.top + i * panel.clientHeight;
     const active = index.active(asPanel(panel));
     assert.equal(active, 7);
-    assert.equal(index.spansScreens(asPanel(panel), active), true);
+    assert.deepEqual(index.scrollRange(asPanel(panel), active), range);
   }
   long.height = 200;
   layout();
-  assert.equal(index.spansScreens(asPanel(panel), 7), false);
+  assert.equal(index.scrollRange(asPanel(panel), 7), undefined);
+  long.height = panel.clientHeight * 4;
+  index.setKeys([long.key]);
+  panel.rows = [long];
+  long.top = 0;
+  panel.scrollHeight = long.height;
+  assert.deepEqual(index.scrollRange(asPanel(panel), 0), { start: 0, end: panel.clientHeight * 3 });
 });
 
 test("a chosen question lands on the reading line even when several short turns fit above it", () => {

@@ -2,20 +2,30 @@
   .turn-rail {
     @apply absolute top-1/2 left-0 z-10 w-8 -translate-y-1/2 select-none;
   }
+  .turn-rail[data-router] { @apply right-0 left-auto hidden; }
   .turn-rail > input {
-    @apply absolute inset-0 m-0 size-full cursor-pointer touch-none opacity-0;
+    @apply absolute inset-0 m-0 size-full cursor-pointer touch-none;
     writing-mode: vertical-lr;
   }
+  .turn-rail > input:first-of-type { @apply opacity-0; }
+  .turn-scroll {
+    @apply cursor-grab appearance-none border-none p-0;
+    background: linear-gradient(var(--ev-border-strong), var(--ev-border-strong)) center / 2px 100% no-repeat;
+  }
+  .turn-scroll::-webkit-slider-thumb { @apply h-6 w-1.5 appearance-none rounded-full bg-subtle; }
+  .turn-scroll::-moz-range-thumb { @apply h-6 w-1.5 rounded-full border-0 bg-subtle; }
+  .turn-scroll:focus-visible { outline: 2px solid var(--ev-accent); }
   .turn-rail > input:active { cursor: grabbing; }
   .turn-ticks > span {
     @apply absolute left-2 h-0.5 w-2.5 -translate-y-1/2 rounded-full opacity-60 transition-[width,opacity] duration-150;
     background: var(--ev-faint);
   }
+  .turn-rail[data-router] .turn-ticks > span { @apply right-2 left-auto; }
   .turn-ticks > span[data-distance="2"] { @apply w-3 opacity-75; }
   .turn-ticks > span[data-distance="1"] { @apply w-3.5 opacity-95; }
   .turn-ticks > span[data-distance="0"] { @apply w-4 opacity-100; background: var(--ev-subtle); }
   .turn-ticks > span[data-current] { @apply h-[3px] w-5 opacity-100; background: var(--ev-fg); }
-  .turn-rail:has(input:focus-visible) .turn-ticks > span[data-distance="0"] {
+  .turn-rail:has(input:first-of-type:focus-visible) .turn-ticks > span[data-distance="0"] {
     outline: 2px solid var(--ev-accent);
     outline-offset: 3px;
   }
@@ -29,34 +39,58 @@
     line-height: 1.45;
     color: var(--ev-subtle);
   }
-  .turn-rail-preview > :is(div, span) { @apply px-2 py-1; }
-  .turn-rail-preview button {
-    @apply block min-h-0 overflow-hidden rounded-lg px-2 py-1.5 text-left;
+  .turn-rail[data-router] .turn-rail-preview { @apply right-full left-auto; }
+  .turn-rail-preview > :is(div, [role="status"]) { @apply px-2.5 py-1; }
+  .turn-rail-preview :is(button, .turn-placeholder) {
+    @apply relative block min-h-0 overflow-hidden rounded-lg px-2.5 py-1.5 text-left;
     color: var(--ev-muted);
   }
-  .turn-rail-preview button[data-selected] {
+  .turn-rail-preview button:hover:not([data-selected]) { background: var(--ev-hover); }
+  .turn-rail-preview [data-selected] {
     @apply shrink-0;
+    background: var(--ev-accent-soft);
     color: var(--ev-fg);
     font-size: var(--ev-reading-detail);
   }
-  .turn-rail-preview button:hover { background: var(--ev-hover); }
+  .turn-rail-preview [data-selected]::before {
+    content: "";
+    @apply absolute inset-y-2 left-0.5 w-0.5 rounded-full bg-accent;
+  }
   .turn-rail-preview strong { @apply block truncate font-normal; }
   .turn-rail-preview button[data-selected] strong { @apply line-clamp-2 whitespace-normal font-medium; overflow-wrap: anywhere; }
   .turn-rail-preview button > span { @apply line-clamp-1 text-muted; font-size: var(--ev-reading-meta); }
-  @container (min-width: 280px) {
-    .transcript:has(~ .turn-rail) .transcript-inner { padding-left: max(var(--ev-gutter), 2.125rem); }
-    @media (forced-colors: none) and (prefers-contrast: no-preference) {
-      .transcript:has(~ .turn-rail[data-overlay]) { scrollbar-width: none; }
+  .turn-placeholder::after {
+    content: "";
+    @apply block w-4/5 rounded-full;
+    margin-block: 0.225lh;
+    height: 0.55lh;
+    background: var(--ev-selected);
+  }
+  .turn-placeholder:nth-child(odd)::after { @apply w-3/5; }
+  .turn-rail-preview[aria-busy]:not(:has(button)) {
+    transition: opacity 100ms step-end;
+    @starting-style { opacity: 0; }
+  }
+  .transcript:has(~ .turn-rail:not([data-router])) .transcript-inner {
+    padding-left: max(var(--ev-gutter), 2.125rem);
+  }
+  @media (forced-colors: none) and (prefers-contrast: no-preference) {
+    .turn-rail[data-router] { display: block; }
+    .transcript:has(~ .turn-rail[data-router]) { scrollbar-width: none; }
+    .transcript:has(~ .turn-rail[data-router]) .transcript-inner {
+      padding-right: max(var(--ev-gutter), 2.25rem);
+      @media (pointer: coarse) { padding-right: max(var(--ev-gutter), 3.5rem); }
     }
   }
   @media (pointer: coarse) {
     .turn-rail { @apply w-10; }
-    .transcript:has(~ .turn-rail) .transcript-inner { padding-left: max(var(--ev-gutter), 2.5rem); }
-    .turn-rail-preview button { @apply min-h-10; }
+    .transcript:has(~ .turn-rail:not([data-router])) .transcript-inner { padding-left: max(var(--ev-gutter), 2.5rem); }
+    .turn-rail-preview :is(button, .turn-placeholder) { @apply min-h-10; }
   }
   @media (forced-colors: active) {
     .turn-ticks > span { forced-color-adjust: none; background: CanvasText; }
     .turn-ticks > span[data-current] { background: Highlight; }
     .turn-rail-preview { outline: 1px solid CanvasText; }
+    .turn-rail-preview button[data-selected] { outline: 2px solid Highlight; outline-offset: -2px; }
   }
 }

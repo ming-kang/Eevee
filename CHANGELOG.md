@@ -14,7 +14,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Conversation history (Alt+3) groups turns by day in the center pane. Search messages and marks, filter by month or day, and read the surrounding conversation without leaving your results. Switch to **Full record** to inspect individual calls.
 - Expand a file or Ticket edit to see what changed at the time. Open a specific Router or Worker call to inspect its recorded inputs and results. Code Mode shows failed calls first and reveals the rest in batches.
 - Background tasks (Alt+4) open in a center tab with running tasks first. Recent commands open inline with their output, with longer logs available on demand. The Router header shows a shortcut when there are tasks to review.
-- Use the Router’s left margin to preview and jump to any turn, even before older messages load. Drag across the conversation or use the arrow keys and Enter, then return to where you were reading.
+- Use the Router’s right-hand outline to jump to any turn before older messages load. The preview highlights the exact message under the pointer and holds its place while loading. Drag within a long turn to fine-tune your position. The outline replaces the scrollbar where space allows.
 - Scrollbars appear only in the area you scroll or when you interact with a thumb. Resize handles sit between the rounded panes instead of running to the screen edges.
 - Opening a project makes fewer requests. Long conversations do less work during tool calls, streaming and keyboard navigation.
 - Large file trees refresh faster and use less memory. Unrelated activity no longer reloads the Ticket you’re reading or the Router’s task list.

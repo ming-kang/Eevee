@@ -1,9 +1,17 @@
 import type { ProjectId, RouterTurnsPage } from "@eevee/protocol";
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useMemo, useState } from "react";
 import { api } from "./api.ts";
 import { entryIdFromKey } from "./transcript-history.ts";
 import type { TurnPreview } from "./turn-rail-core.ts";
-import { loadedTurnStart, loadTurnWindow, turnForEntry } from "./turn-rail-track.ts";
+import {
+  type Choice,
+  loadedTurnStart,
+  loadTurnWindow,
+  PREVIEW_LIMIT,
+  previewRequest,
+  turnForEntry,
+  turnScale,
+} from "./turn-rail-track.ts";
 
 export type RouterRail = {
   projectId: ProjectId;
@@ -11,16 +19,18 @@ export type RouterRail = {
   latestEntryId?: number;
   contiguous?: boolean;
 };
-export type Choice = { turn: number; jump?: boolean };
+export type ScrollRange = { start: number; end: number };
+export type Viewport = { height: number; index: number; range?: ScrollRange };
 
 export function useTurnWindow(
   router: RouterRail | undefined,
   local: readonly TurnPreview[],
-  index: number,
+  { index, height, range }: Viewport,
   choice?: Choice,
 ) {
   const [reading, setReading] = useState<RouterTurnsPage>();
   const [preview, setPreview] = useState<RouterTurnsPage>();
+  const [pending, setPending] = useState<Choice>();
   const [failed, setFailed] = useState<Choice>();
   const { projectId, conversationId } = router ?? {};
   const entryId = entryIdFromKey(local[index]?.key ?? "") ?? router?.latestEntryId;
@@ -28,16 +38,16 @@ export function useTurnWindow(
   const nearby = preview?.firstEntryId === reading?.firstEntryId ? preview : undefined;
   const start =
     reading && loadedTurnStart(reading, latest, router?.contiguous ? local.length : undefined);
-  const active =
+  const position =
     start !== undefined
       ? start + index
       : reading && entryId
         ? turnForEntry(reading, entryId)
         : undefined;
   const alternative = nearby && entryId ? turnForEntry(nearby, entryId) : undefined;
-  const covered = active !== undefined && reading && latest && reading.through >= latest;
-  if (reading && active !== undefined && reading.focus !== active) {
-    setReading({ ...reading, focus: active });
+  const covered = position !== undefined && reading && latest && reading.through >= latest;
+  if (reading && position !== undefined && reading.focus !== position) {
+    setReading({ ...reading, focus: position });
   }
 
   useLayoutEffect(() => {
@@ -73,35 +83,39 @@ export function useTurnWindow(
       }
     );
   }
-  const key =
-    choice &&
-    (at(choice.turn)?.key ??
-      (choice.turn === 0 && reading?.firstEntryId ? `${reading.firstEntryId}:0` : undefined));
+  const active = router ? (position ?? alternative ?? reading?.focus ?? 0) : index;
+  const total = router ? (entryId && reading?.total) || 0 : local.length;
+  const scale = total >= 4 ? turnScale(total, height, range ? active : undefined) : undefined;
+  const turn = choice?.turn ?? active;
+  const selected = at(turn);
   const firstEntryId = reading?.firstEntryId;
-  const missing = choice && !at(choice.turn) && !(choice.jump && key);
+  const key = selected?.key ?? (turn === 0 && firstEntryId ? `${firstEntryId}:0` : undefined);
+  const visible = choice && scale ? scale.preview(turn) : [];
+  const rows = visible.map((turn) => ({ turn, row: at(turn) }));
+  const missing = choice?.jump ? !key : rows.some(({ row }) => !row);
+  const request =
+    choice && choice !== failed && missing ? previewRequest(choice, visible, pending) : undefined;
+  if (request !== pending) setPending(request);
+  const receive = useEffectEvent((page?: RouterTurnsPage) => {
+    if (
+      page &&
+      page.conversationId === conversationId &&
+      page.firstEntryId === firstEntryId &&
+      page.focus === request?.turn &&
+      visible.every((turn) => page.rows.some((row) => row.turn === turn))
+    )
+      setPreview(page);
+    else setFailed(choice);
+  });
   useLayoutEffect(() => {
-    if (!projectId || !firstEntryId || !missing || !choice) return;
+    if (!projectId || !firstEntryId || !request) return;
     return loadTurnWindow(
-      (signal) => api.getRouterTurns(projectId, { turn: choice.turn }, signal),
-      (page) => {
-        if (
-          page &&
-          page.conversationId === conversationId &&
-          page.firstEntryId === firstEntryId &&
-          page.focus === choice.turn
-        )
-          setPreview(page);
-        else setFailed(choice);
-      },
-      choice.jump ? 0 : 130,
+      (signal) =>
+        api.getRouterTurns(projectId, { turn: request.turn, limit: PREVIEW_LIMIT }, signal),
+      receive,
+      request.jump ? 0 : 50,
     );
-  }, [projectId, conversationId, firstEntryId, missing, choice]);
+  }, [projectId, firstEntryId, request]);
 
-  return {
-    active: router ? (active ?? alternative ?? reading?.focus ?? 0) : index,
-    total: router ? (entryId && reading?.total) || 0 : local.length,
-    failed: !!choice && choice === failed,
-    at,
-    key,
-  };
+  return { active, total, turn, scale, selected, rows, key, failed: !!choice && choice === failed };
 }
