@@ -5,6 +5,7 @@ import {
   isClosedTicket,
   type Ticket,
   TicketId,
+  type TicketListDetails,
   type TicketTextEditRequest,
   ticketTitle,
   validateWithSchema,
@@ -75,11 +76,13 @@ export function createRouterTicketTool(
     ticketId: ticket.id,
     summary: ticketLabel(ticket),
   });
-  const receipt = (action: string, ticket: Ticket) =>
-    toolResult(
+  const receipt = (action: string, ticket: Ticket) => ({
+    ...toolResult(
       `${action} ${ticket.id} · ${singleLine(ticketTitle(ticket.content) || "Untitled")}`,
       ticketSummary(ticket),
-    );
+    ),
+    details: { ticketId: ticket.id, title: ticketTitle(ticket.content) },
+  });
   return defineTool({
     name: "ticket",
     callers: ["model"],
@@ -109,10 +112,21 @@ export function createRouterTicketTool(
             .slice(0, 20);
           const shown = [...open, ...closed];
           const tickets = shown.map(ticketSummary);
-          return toolResult(
-            tickets.map((item) => `- ${item.summary}`).join("\n") || "No tickets.",
-            { tickets },
-          );
+          const details: TicketListDetails = {
+            kind: "tickets",
+            tickets: shown.slice(0, 100).map((ticket) => ({
+              ticketId: ticket.id,
+              title: ticketTitle(ticket.content),
+              closed: isClosedTicket(ticket),
+            })),
+            ...(shown.length > 100 && { truncated: true }),
+          };
+          return {
+            ...toolResult(tickets.map((item) => `- ${item.summary}`).join("\n") || "No tickets.", {
+              tickets,
+            }),
+            details,
+          };
         }
         if (input.action === "open") {
           const ticket =

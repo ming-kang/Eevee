@@ -348,10 +348,15 @@
   }
   .worked-step { @apply flex min-w-0 flex-col gap-1; scroll-margin: 12px; }
   .worked-step > :is(.tool-preview, .tool-arguments, .tool-children) { @apply ml-0; }
-  .worked-thought { @apply min-w-0 py-0.5; font-family: var(--ev-font-prose); font-size: var(--ev-reading-detail); line-height: 1.65; }
-  .worked-thought .thoughts { @apply mb-0; font-family: inherit; font-size: inherit; line-height: inherit; }
-  .worked-thought .thoughts-label { font-size: var(--ev-reading-meta); }
-  .worked-thought .thoughts-body { font-size: inherit; line-height: inherit; }
+  .worked-thought { @apply min-w-0; }
+  .worked-thought .thoughts { @apply mb-0; }
+  .worked-thought .thoughts-label, .tool-heading-line {
+    @apply flex min-h-7 items-center gap-1.5 font-normal text-muted;
+    font-family: var(--ev-font-system-sans);
+    font-size: var(--ev-reading-detail);
+    line-height: 1.5;
+  }
+  .worked-thought .thoughts-label svg, .tool-chevron { @apply size-3.5 shrink-0 text-subtle transition-transform; }
   .worked-collapse { @apply flex min-h-7 w-full items-center gap-1.5 rounded-lg text-left text-subtle can-hover-or-open:text-muted; font-size: inherit; }
   .worked-collapse > svg { @apply size-3.5; }
   .worked-dispatch {
@@ -418,16 +423,22 @@
   .tool-copy { @apply absolute top-2 right-2 grid size-7 place-items-center rounded-lg text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink focus-visible:opacity-100 pointer-coarse:size-9 pointer-coarse:opacity-100; background: var(--ev-code-bg); }
   .tool-block:is(:hover, :focus-within) > .tool-copy { @apply opacity-100; }
   .tool-copy > svg { @apply size-3.5; }
-  .tool-heading { @apply flex min-h-7 min-w-0 flex-1 flex-col justify-center gap-1 rounded-md py-0.5 text-left text-subtle; line-height: inherit; }
-  .tool-heading-line { @apply flex w-full min-w-0 items-center gap-x-2; }
+  .tool-heading { @apply flex min-h-7 min-w-0 flex-1 flex-col justify-center gap-1 rounded-md text-left text-subtle; line-height: inherit; }
+  .tool-heading-line { @apply w-full min-w-0; }
+  div.tool-heading > .tool-heading-line { @apply pl-5; }
   button.tool-heading { @apply cursor-pointer transition-colors can-hover-or-open:text-muted; }
   button.tool-heading:hover .tool-name { @apply text-ink; }
-  .tool-chevron { @apply size-3.5 shrink-0 text-faint transition; }
-  button.tool-heading:is(:hover, :focus-visible) .tool-chevron { @apply text-subtle; }
+  button.tool-heading:is(:hover, :focus-visible) .tool-chevron { @apply text-muted; }
   button.tool-heading[aria-expanded="true"] .tool-chevron { @apply rotate-90 text-subtle; }
   .tool-name { @apply min-w-0 shrink truncate font-normal text-muted; }
   .tool-summary { @apply min-w-0 flex-1 truncate; font-family: inherit; font-size: inherit; font-weight: inherit; color: var(--ev-subtle); }
   .tool-summary[data-mono="true"] { font-family: var(--ev-font-mono); }
+  .worked-step:is([data-history], [data-file]) > .tool-row .tool-name { @apply whitespace-normal wrap-anywhere; }
+  .worked-step[data-history] > .tool-row .tool-summary { @apply flex-initial whitespace-normal wrap-anywhere; }
+  .worked-step[data-file] > .tool-row .tool-summary { @apply flex flex-initial items-center; }
+  .tool-path-tail { @apply min-w-0 truncate; direction: rtl; text-align: left; }
+  .tool-record { @apply cursor-pointer; }
+  .tool-row .tool-record:is(:hover, :focus-visible) { @apply text-accent; }
   .tool-meta { @apply ml-auto flex shrink-0 items-center gap-2 empty:hidden; }
   .tool-name + .tool-summary[data-mono="true"]::before { display: none; }
   .tool-children { @apply grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 border-l border-line pl-2.5; }

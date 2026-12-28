@@ -40,6 +40,17 @@ test("persists and restores the chosen language", () => {
   assert.equal(readLocale(storage, "zh"), "en");
 });
 
+test("Chinese labels name what the person can do in each context", () => {
+  const zh = (key: LocaleKey) => translate("zh-CN", key);
+  assert.equal(zh("My messages"), "我的消息");
+  assert.equal(zh("Needs attention"), "待回复");
+  assert.equal(zh("Configuration issues"), "配置问题");
+  assert.equal(zh("Your own answer"), "其他答案");
+  assert.equal(zh("Other…"), "其他…");
+  assert.equal(zh("Compare your edits"), "对比修改");
+  assert.equal(zh("Background task cancelled"), "后台任务已取消");
+});
+
 test("English messages agree with a count of one", () => {
   const plural = /(?<!Variable )\b1 (?:(?:more|new|pending|queued|tool) )?(?!ms\b)\w+s\b/;
   const wrong = (Object.keys(zhCN) as LocaleKey[]).filter(

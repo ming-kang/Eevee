@@ -1,5 +1,6 @@
+import type { HistoryCalendar, HistoryToolDetails } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
-import { searchPreview } from "./excerpt.ts";
+import { centeredExcerpt, historyResultRow, searchPreview, userTextForPreview } from "./excerpt.ts";
 import {
   eventDay,
   type RouterHistoryFilter,
@@ -32,7 +33,7 @@ export function periodRange(date?: string): RouterHistoryFilter {
   return { from, until: start.setHours(0, 0, 0, 0) };
 }
 
-export function listExchanges(index: RouterHistoryIndex, query: RouterHistoryQuery): string {
+export function listExchanges(index: RouterHistoryIndex, query: RouterHistoryQuery) {
   const rows = index.search({ ...query, limit: query.limit + 1 });
   const lines: string[] = [];
   let length = 0;
@@ -42,21 +43,27 @@ export function listExchanges(index: RouterHistoryIndex, query: RouterHistoryQue
     lines.push(preview);
     length += preview.length;
   }
+  const details: HistoryToolDetails = {
+    kind: "history",
+    rows: rows.slice(0, lines.length).map((event) => historyResultRow(event, query.query)),
+  };
   const last = rows[lines.length - 1];
   if (last && rows.length > lines.length)
     lines.push(`[Continue with the same filters and cursor=${last.id}]`);
   if (!lines.length)
-    return searchTerms(query.query).length > 1
-      ? "No exchange contains all of these words. Try fewer or other words, or browse by date."
-      : "No matching history.";
-  return lines.join(query.query ? "\n\n" : "\n");
+    lines.push(
+      searchTerms(query.query).length > 1
+        ? "No exchange contains all of these words. Try fewer or other words, or browse by date."
+        : "No matching history.",
+    );
+  return { text: lines.join(query.query ? "\n\n" : "\n"), details };
 }
 
 export function browseHistory(
   index: RouterHistoryIndex,
   date: string | undefined,
   query: RouterHistoryQuery,
-): string {
+) {
   if (date !== undefined && !/^\d{4}(-\d{2}(-\d{2})?)?$/.test(date))
     throw new Error("Browse by YYYY, YYYY-MM or YYYY-MM-DD, or omit date to list years.");
   if (date?.length === 10)
@@ -70,10 +77,22 @@ export function browseHistory(
     ...periodRange(date),
   };
   const periods = index.calendar(unit, filter);
-  if (!periods.length) return "No matching history.";
+  const details: HistoryCalendar = {
+    kind: "calendar",
+    periods: periods.slice(0, 100).map(({ date, total, firstUser }) => ({
+      date,
+      total,
+      preview: firstUser ? centeredExcerpt(userTextForPreview(firstUser).body, undefined, 120) : "",
+    })),
+    ...(periods.length > 100 && { truncated: true }),
+  };
+  if (!periods.length) return { text: "No matching history.", details };
   const lines = periods.map(({ date, total, users, replies, firstUser }) => {
     const sample = firstUser ? ` | ${firstUser.replace(/\s+/g, " ").trim()}` : "";
     return `${date}  ${total} events (${users} user, ${replies} replies)${sample}`;
   });
-  return ["Browse a date below for details. Counts and first user excerpts:", ...lines].join("\n");
+  return {
+    text: ["Browse a date below for details. Counts and first user excerpts:", ...lines].join("\n"),
+    details,
+  };
 }

@@ -55,6 +55,9 @@ function highlightMatch(target: HTMLElement, query: string, occurrence: number) 
     block.setAttribute("data-match", "true");
     return () => block.removeAttribute("data-match");
   }
+  range.startContainer.parentElement
+    ?.closest(".tool-result")
+    ?.scrollIntoView({ block: "nearest", behavior: "instant" });
   const cover = uncoverRange(range);
   const scroller = range.startContainer.parentElement?.closest<HTMLElement>(SCROLLERS);
   if (scroller) {
@@ -298,6 +301,7 @@ export function useTranscriptViewport({
       if (!onReturn || returning.current) return;
       const pinned = isPinnedToBottom(panel);
       const origin = pinned ? undefined : readingAnchor(panel);
+      const action = document.activeElement?.closest<HTMLElement>(".tool-result");
       const top = panel.scrollTop;
       returning.current = true;
       onReturn({
@@ -307,6 +311,7 @@ export function useTranscriptViewport({
           held.current = undefined;
           if (pinned) panel.scrollTop = panel.scrollHeight;
           else if (!origin || !placeAnchor(panel, origin)) panel.scrollTop = top;
+          if (action && panel.contains(action)) action.focus({ preventScroll: true });
           setFlashingKey(undefined);
           rememberPosition(panel);
         },

@@ -5,7 +5,7 @@ import type { LocaleKey } from "../i18n-core.ts";
 export const globalMcp = api.mcp(undefined);
 
 export const MCP_STATUS_LABELS = {
-  idle: "Idle",
+  idle: "Not connected",
   connecting: "Connecting…",
   connected: "Connected",
   auth_required: "Sign in to use this server",

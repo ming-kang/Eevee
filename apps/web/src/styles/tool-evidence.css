@@ -12,6 +12,40 @@
   .tool-record-actions svg { @apply size-3.5 shrink-0; }
   .tool-preview[data-kind="command"], .tool-preview[data-kind="input"] { @apply whitespace-pre-wrap wrap-anywhere text-ink; }
   .tool-block > .tool-preview:is([data-kind="input"], [data-kind="script"]) { @apply pr-3.5; }
+  .tool-preview[data-prose] {
+    @apply m-0 max-h-32 whitespace-pre-wrap wrap-anywhere rounded-lg py-1.5 pl-2 text-muted;
+    font-family: var(--ev-font-prose);
+    font-size: var(--ev-reading-detail);
+    line-height: 1.6;
+    background: var(--ev-hover);
+  }
+  .tool-results { @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 pl-4; }
+  .tool-result {
+    @apply col-span-full grid min-w-0 grid-cols-subgrid items-baseline rounded-lg px-1.5 py-1.5 text-left text-muted pointer-coarse:min-h-10;
+    line-height: 1.6;
+  }
+  :is(a, button).tool-result { @apply cursor-pointer transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
+  .tool-result-lead, .tool-result-note, .tool-result-author, .tool-result-context, .tool-show-more {
+    @apply min-w-0 text-subtle tabular-nums;
+    font-size: var(--ev-reading-meta);
+  }
+  .tool-result-author { @apply mr-1.5; }
+  .tool-result-body { @apply min-w-0 wrap-anywhere; }
+  .tool-result-text { font-family: var(--ev-font-prose); }
+  .tool-result-context { @apply block; }
+  .tool-result-note { @apply justify-self-end whitespace-nowrap; }
+  .tool-result mark { background: var(--ev-accent-soft); color: var(--ev-accent); }
+  .tool-results:not([data-reveal]) .tool-result-body:not(:has(.tool-result-context)) { @apply line-clamp-3; }
+  .tool-results:not([data-reveal]) .tool-result-body:has(.tool-result-context) :is(.tool-result-text, .tool-result-context) { @apply line-clamp-2; }
+  .tool-results[data-files] { @apply grid-cols-[minmax(0,1fr)]; }
+  .tool-results[data-files] .tool-result-lead { @apply truncate; direction: rtl; text-align: left; }
+  .tool-results[data-files] .tool-result-body { font-family: var(--ev-font-mono); }
+  .tool-results[data-files] .tool-result-text { @apply whitespace-pre-wrap; font-family: inherit; }
+  .tool-show-more { @apply col-span-full min-h-7 w-fit cursor-pointer px-1.5 text-left can-hover-or-open:text-ink pointer-coarse:min-h-10; }
+  @container (max-width: 360px) {
+    .tool-results { @apply pl-0; }
+    .tool-result-note { @apply col-start-2 justify-self-start; }
+  }
   .tool-edit { @apply min-w-0; }
   .tool-edit-lines { @apply grid grid-cols-[minmax(max-content,1fr)] px-0 py-1.5; }
   .tool-edit-lines[data-expanded] { max-height: 60vh; }

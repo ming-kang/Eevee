@@ -27,7 +27,7 @@ import {
 } from "@eevee/protocol";
 import { NoticeEntry, RouterDispatchEntry } from "../src/docs.ts";
 import { resourceLines } from "../src/extensions/router-read.ts";
-import { browseHistory } from "../src/history/browse.ts";
+import { browseHistory, listExchanges } from "../src/history/browse.ts";
 import { searchPreview } from "../src/history/excerpt.ts";
 import type { MarksState } from "../src/history/marks.ts";
 import { projectExchanges } from "../src/history/projection.ts";
@@ -242,12 +242,19 @@ test("character paging keeps the message address and never splits a Unicode char
   const text = `${"a".repeat(15_999 - header.length)}🚀 end`;
   const reader = eventReader([{ entryId: 27, source: "user", text }]);
   const state: MarksState = { byEntry: {}, resetFrom: 0 };
-  const first = await readRange(reader, state, "eevee:m-27", 0, 0);
+  const { text: first } = await readRange(reader, state, "eevee:m-27", 0, 0);
   assert.ok(first.isWellFormed());
   const continuation = /\n\[Continue with range=(m-27) offset=(\d+)\]$/.exec(first);
   assert.ok(continuation?.[1]);
-  const second = await readRange(reader, state, continuation[1], 0, Number(continuation[2]));
+  const { text: second, details } = await readRange(
+    reader,
+    state,
+    continuation[1],
+    0,
+    Number(continuation[2]),
+  );
   assert.equal(first.slice(0, continuation.index) + second, header + text);
+  assert.equal(details.rows[0]?.preview, "🚀 end");
 });
 
 function eventReader(events: readonly Pick<RouterHistoryEvent, "entryId" | "source" | "text">[]) {
@@ -328,7 +335,8 @@ test("history reads address messages by their own number, alone or as a range", 
     { entryId: 21, source: "reply", text: "Worker findings" },
     { entryId: 21, source: "reply", text: "More findings" },
   ]);
-  const read = (range: string, around = 0) => readRange(index, emptyMarks, range, around, 0);
+  const read = async (range: string, around = 0) =>
+    (await readRange(index, emptyMarks, range, around, 0)).text;
   const pair = await read("eevee:m-16..eevee:m-17");
   assert.match(
     pair,
@@ -344,13 +352,33 @@ test("history reads address messages by their own number, alone or as a range", 
   await assert.rejects(read("yesterday"), /such as m-42/);
 });
 
+test("a shortened page of multiple replies does not expose a reply on the next page", async () => {
+  const index = eventReader([
+    { entryId: 7, source: "reply", text: "long reply".repeat(2_000) },
+    { entryId: 7, source: "reply", text: "not on this page" },
+  ]);
+  const page = await readRange(index, emptyMarks, "m-7", 0, 0);
+  assert.doesNotMatch(page.text, /not on this page/);
+  assert.equal(page.details.rows.length, 1);
+});
+
 test("history range reads stop at the reset boundary", async () => {
   const index = eventReader([
     { entryId: 12, source: "user", text: "Before reset" },
     { entryId: 16, source: "user", text: "Still before" },
     { entryId: 17, source: "user", text: "After reset" },
   ]);
-  const text = await readRange(index, { byEntry: {}, resetFrom: 16 }, "m-12..m-17", 0, 0);
+  const { text, details } = await readRange(
+    index,
+    { byEntry: {}, resetFrom: 16 },
+    "m-12..m-17",
+    0,
+    0,
+  );
+  assert.deepEqual(
+    details.rows.map((row) => row.entryId),
+    [17],
+  );
   assert.equal(text.includes("Before reset"), false);
   assert.equal(text.includes("Still before"), false);
   assert.match(text, /After reset/);
@@ -364,7 +392,7 @@ test("nearby exchanges give way to the requested message, the farthest first", a
     { entryId: 3, source: "user", text: "Explain book repair" },
     { entryId: 4, source: "assistant", text: essay("after") },
   ]);
-  const text = await readRange(index, emptyMarks, "m-3", 2, 0);
+  const { text } = await readRange(index, emptyMarks, "m-3", 2, 0);
   assert.match(text, /Earlier question/);
   assert.match(text, /before 字+… \[\+\d+ characters: range=m-2\]/);
   assert.match(text, /Explain book repair[\s\S]*after ending$/);
@@ -392,6 +420,30 @@ test("search shows the matching passage without losing the speaker, Ticket or or
   assert.ok(estimateTokens(preview) <= 200);
 });
 
+test("history results keep only the returned page with exact targets, separate quotes and image counts", () => {
+  const text = `<annotations>\n{"excerpt":"大纲原文"}\n</annotations>\n\n${"早期".repeat(300)}大纲应该靠右`;
+  const index = {
+    search: () => [
+      { id: 6, entryId: 15, source: "user", text, at: now, imageCount: 2 },
+      { id: 5, entryId: 12, source: "user", text: "", at: now, imageCount: 1 },
+      { id: 4, entryId: 11, source: "user", text: "Not on this page", at: now },
+    ],
+  } as unknown as RouterHistoryIndex;
+  const page = listExchanges(index, { limit: 2, query: "大纲" });
+  assert.match(page.text, /cursor=5/);
+  assert.deepEqual(
+    page.details.rows.map((row) => row.entryId),
+    [15, 12],
+  );
+  const [first, second] = page.details.rows;
+  assert.equal(first?.quote, "大纲原文");
+  assert.match(first?.preview ?? "", /^….{1,120}大纲应该靠右$/);
+  assert.equal(first?.imageCount, 2);
+  assert.equal(second?.preview, "");
+  assert.equal(second?.imageCount, 1);
+  assert.doesNotMatch(JSON.stringify(page.details), /cursor|annotations|Not on this page/);
+});
+
 test("calendar summaries count raw replies without calling them reports", () => {
   assert.ok(ROUTER_HISTORY_SOURCES.includes("reply"));
   assert.ok(!(ROUTER_HISTORY_SOURCES as readonly string[]).includes("report"));
@@ -400,7 +452,7 @@ test("calendar summaries count raw replies without calling them reports", () => 
       { date: "2026-12-14", total: 3, users: 1, replies: 2, firstUser: "Check the layout" },
     ],
   } as unknown as RouterHistoryIndex;
-  const summary = browseHistory(index, "2026-12", { limit: 10, source: "reply" });
+  const { text: summary } = browseHistory(index, "2026-12", { limit: 10, source: "reply" });
   assert.match(summary, /2026-12-14 {2}3 events \(1 user, 2 replies\) \| Check the layout/);
   assert.doesNotMatch(summary, /report/i);
 });

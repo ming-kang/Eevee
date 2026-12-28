@@ -266,6 +266,7 @@ export const WorkedGroup = memo(function WorkedGroup({
   flashing,
   onExpand,
   openRecord,
+  jumpResult,
   onOpenTask,
 }: {
   item: Worked;
@@ -274,6 +275,7 @@ export const WorkedGroup = memo(function WorkedGroup({
   flashing: boolean;
   onExpand: () => void;
   openRecord?: (entryId: number, toolCallId: string) => void;
+  jumpResult: (key: string) => void;
   onOpenTask: (taskId: BackgroundTaskId) => void;
 }) {
   const { t, locale } = useI18n();
@@ -406,6 +408,7 @@ export const WorkedGroup = memo(function WorkedGroup({
                   matchKey={matchKey}
                   live={item.live}
                   onOpenRecord={openRecord ? showRecord : undefined}
+                  jumpResult={jumpResult}
                   onOpenTask={onOpenTask}
                 />
               ),

@@ -8,9 +8,9 @@ import {
   TURN_PREVIEW_LENGTH,
 } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
+import { userTextForPreview } from "./excerpt.ts";
 import type { RouterHistoryIndex } from "./records.ts";
 import { excerpt } from "./text.ts";
-import { userTextForPreview } from "./tree.ts";
 
 function turnPreview(text: string) {
   const { body, quote } = userTextForPreview(text);

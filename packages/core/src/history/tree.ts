@@ -1,7 +1,6 @@
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import {
   parseWithSchema,
-  splitAnnotations,
   type TreePage,
   type TreeQuery,
   TreeQuerySchema,
@@ -10,22 +9,10 @@ import {
 } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
 import { periodRange } from "./browse.ts";
-import { centeredExcerpt } from "./excerpt.ts";
+import { centeredExcerpt, userTextForPreview } from "./excerpt.ts";
 import type { RouterHistoryIndex, TreeEntry } from "./records.ts";
 
 type Readable = (reply: string) => string;
-
-export function userTextForPreview(text: string): { body: string; quote?: string } {
-  const { annotations, body } = splitAnnotations(text);
-  const feedback = annotations.flatMap((item) =>
-    item.feedback?.trim() ? [item.feedback.trim()] : [],
-  );
-  const own = [...feedback, body.trim()].filter(Boolean).join("\n");
-  const excerpts = annotations.flatMap((item) =>
-    item.excerpt?.trim() ? [item.excerpt.trim()] : [],
-  );
-  return { body: own, ...(excerpts.length ? { quote: excerpts.join("\n") } : {}) };
-}
 
 function toolPreview(tools: readonly TreeToolSummary[], query?: string): string {
   const text = tools

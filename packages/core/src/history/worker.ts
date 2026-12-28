@@ -9,6 +9,7 @@ import {
   UserEntry,
 } from "@earendil-works/pi-durable";
 import { int, obj, opt, type Static, str } from "@earendil-works/pi-schema";
+import type { HistoryResultRow, HistoryToolDetails } from "@eevee/protocol";
 import { RouterMessageEntry } from "../docs.ts";
 import { projectToolError, toolErrorResult } from "../extensions/tool-result.ts";
 import { centeredExcerpt } from "./excerpt.ts";
@@ -53,15 +54,30 @@ const parameters = obj({
 
 type HistoryRequest = Static<typeof parameters>;
 
-function original(entry: EntryRecord) {
+type Original = {
+  source: string;
+  text: string;
+  at: number;
+  author: HistoryResultRow["source"];
+  message?: string;
+  imageCount?: number;
+};
+
+function original(entry: EntryRecord): Original | undefined {
   const message = entry.model?.[0];
   if (message?.role === "user") {
-    const source = RouterMessageEntry.is(entry)
-      ? "Router"
-      : UserEntry.is(entry)
-        ? "User"
-        : undefined;
-    if (source) return { source, text: contentText(message.content) };
+    const routed = RouterMessageEntry.is(entry) ? entry.data : undefined;
+    if (routed || UserEntry.is(entry))
+      return {
+        source: routed ? "Router" : "User",
+        text: contentText(message.content),
+        at: message.timestamp,
+        author: routed ? "router" : "user",
+        message: routed?.text,
+        imageCount: Array.isArray(message.content)
+          ? message.content.filter((item) => item.type === "image").length
+          : 0,
+      };
   }
   if (message?.role === "assistant") {
     const text = message.content
@@ -72,15 +88,36 @@ function original(entry: EntryRecord) {
         return [];
       })
       .join("\n");
-    return { source: "Worker", text };
+    const prose = message.content.every((part) => part.type !== "toolCall") && text.trim();
+    return {
+      source: "Worker",
+      text,
+      at: message.timestamp,
+      author: prose ? "worker" : "tool",
+    };
   }
   if (message?.role === "toolResult" && message.toolName !== "history") {
     return {
       source: `Tool: ${message.toolName.slice(0, 100)}${message.isError ? " (error)" : ""}`,
       text: contentText(message.content),
+      author: "tool",
+      at: message.timestamp,
     };
   }
   return undefined;
+}
+
+function workerRow(
+  entryId: number,
+  part: Original,
+  query?: string,
+  from = 0,
+  to = part.text.length,
+): HistoryResultRow {
+  const { author, at, imageCount, message, text } = part;
+  const body = message === undefined ? from : Math.max(from, text.length - message.length);
+  const preview = centeredExcerpt(text.slice(body, to), query, 120).trim();
+  return { entryId, at, source: author, preview, ...(imageCount && { imageCount }) };
 }
 
 function entryQuery(viewer: ConversationId, args: HistoryRequest) {
@@ -92,17 +129,13 @@ function entryQuery(viewer: ConversationId, args: HistoryRequest) {
   };
 }
 
-async function search(
-  tx: Tx,
-  viewer: ConversationId,
-  args: HistoryRequest,
-  query: string,
-): Promise<{ hits: string[]; next?: number; to: number }> {
+async function search(tx: Tx, viewer: ConversationId, args: HistoryRequest, query: string) {
   const to = args.to ?? (await tx.latestEntryId(viewer)) ?? 0;
   const limit = args.limit ?? 10;
   const terms = searchTerms(query);
   const querySpec = entryQuery(viewer, args);
   const hits: string[] = [];
+  const rows: HistoryResultRow[] = [];
   let cursor: Cursor | undefined;
   let scanned = 0;
   let lastId: number | undefined;
@@ -123,6 +156,7 @@ async function search(
         const lower = text.toLowerCase();
         if (terms.every((term) => lower.includes(term))) {
           hits.push(`#${entry.id} ${source}: ${centeredExcerpt(text, query, 200)}`);
+          rows.push(workerRow(entry.id, part, query));
           if (hits.length === limit) break scan;
         }
       }
@@ -136,17 +170,14 @@ async function search(
   }
   return {
     hits,
+    rows,
     ...(lastId !== undefined && more ? { next: lastId + 1 } : {}),
     to,
   };
 }
 
-async function read(
-  tx: Tx,
-  viewer: ConversationId,
-  args: HistoryRequest,
-  lines: string[],
-): Promise<{ next?: number; offset?: number; to: number } | undefined> {
+async function read(tx: Tx, viewer: ConversationId, args: HistoryRequest, lines: string[]) {
+  const rows: HistoryResultRow[] = [];
   const to = args.to ?? (await tx.latestEntryId(viewer)) ?? 0;
   const page = await tx.scanEntries(entryQuery(viewer, args), BATCH_SIZE);
   let next = page.next !== undefined ? (page.items.at(-1)?.id ?? 0) + 1 : undefined;
@@ -170,6 +201,7 @@ async function read(
     const end = boundary(text, start + remaining - label.length);
     const line = label + text.slice(start, end);
     lines.push(line);
+    rows.push(workerRow(entry.id, part, undefined, start, end));
     if (end < text.length) {
       next = entry.id;
       offset = end;
@@ -179,18 +211,28 @@ async function read(
     start = 0;
   }
   return {
+    rows,
     ...(next !== undefined ? { next } : {}),
     ...(offset !== undefined ? { offset } : {}),
     to,
   };
 }
 
-function render(lines: string[], to: number, next?: number, offset?: number) {
+function render(
+  lines: string[],
+  {
+    rows,
+    to,
+    next,
+    offset,
+  }: { rows: HistoryResultRow[]; to: number; next?: number; offset?: number },
+) {
   if (next !== undefined)
     lines.push(
       `Continue with from=${next} to=${to}${offset ? ` offset=${offset}` : ""}. Keep the other arguments unchanged.`,
     );
-  return { output: [{ type: "text" as const, text: lines.join("\n\n") }] };
+  const details: HistoryToolDetails = { kind: "history", rows };
+  return { output: [{ type: "text" as const, text: lines.join("\n\n") }], details };
 }
 
 export const workerHistoryTool = defineTool({
@@ -223,7 +265,7 @@ export const workerHistoryTool = defineTool({
               ? "No matches."
               : "No matches in the scanned portion. More entries remain.",
           );
-        return render(lines, result.to, result.next);
+        return render(lines, result);
       }
       const result = await api.commit(async (tx) => {
         const page = await read(tx, api.conversationId, args, lines);
@@ -231,7 +273,7 @@ export const workerHistoryTool = defineTool({
         return page;
       }, context);
       if (!result) return toolErrorResult("Use the entry ID and offset from the previous page.");
-      return render(lines, result.to, result.next, result.offset);
+      return render(lines, result);
     } catch (error) {
       return projectToolError(error, api, context);
     }

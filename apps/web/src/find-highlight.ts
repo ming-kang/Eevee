@@ -7,6 +7,7 @@ const SKIPPED = [
   ".tool-meta",
   ".tool-outcome",
   ".tool-copy",
+  ".tool-show-more",
   ".fence-toolbar",
   ".fence-expand",
   ".row-time",
@@ -23,7 +24,7 @@ const SKIPPED = [
   ".genui-pending",
 ].join(",");
 const BLOCK =
-  "p,li,td,th,pre,h1,h2,h3,h4,h5,h6,div,dt,dd,section,article,summary,button,ul,ol,.tool-summary";
+  "p,li,td,th,pre,h1,h2,h3,h4,h5,h6,div,dt,dd,section,article,summary,button,ul,ol,.tool-summary,.tool-result span,.task-notice code";
 
 type Piece = { readonly node: Text; readonly start: number };
 

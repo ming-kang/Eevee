@@ -1,8 +1,10 @@
 import { guidePath, parseEeveeRef, TicketId, WorkerId } from "@eevee/protocol";
+import { historyHeading } from "./history-heading.ts";
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import { formatRunError } from "./run-feedback.ts";
 import { backgroundTask, editPreview, previewText, stepContent } from "./tool-evidence.ts";
 import { recordedChanges } from "./tool-evidence-edit.ts";
+import { resultText } from "./tool-results.ts";
 import {
   isThoughtStep,
   isToolStep,
@@ -234,7 +236,7 @@ export function stepSearchText(step: ToolStep, locale: Locale = "en"): string {
   const cached = searchPreviews.get(step);
   if (cached?.locale === locale) return cached.value;
   const { label, detail } = stepHeading(step, locale);
-  const { command, code, input, edit, output } = stepContent(step);
+  const { command, code, input, edit, output, results } = stepContent(step, locale);
   const shown = previewText(output, isShell(step.name)).text;
   const notes = toolNotes(step, shown);
   const value = [
@@ -246,6 +248,7 @@ export function stepSearchText(step: ToolStep, locale: Locale = "en"): string {
         .shown.map((line) => line.text)
         .join("\n"),
     shown,
+    results && resultText(results, locale),
     previewText(code).text,
     backgroundTask(step),
     ...notes.errors,
@@ -351,6 +354,8 @@ export function stepHeading(
   }
   const label = toolAction(step.name, step, locale);
   if (label === undefined) return { label: step.name, detail: "", mono: false };
+  if (step.name === "history" && (step.args?.action === "browse" || step.args?.action === "search"))
+    return historyHeading(step, label, locale);
   if (uncertain) {
     const action = text(step.args, "action");
     const title =
@@ -374,6 +379,11 @@ export function stepHeading(
     step.args.oldText === step.args.newText
   ) {
     return { label: translate(locale, "Ticket"), detail: toolSummary(step), mono: false };
+  }
+  if (step.name === "ticket" && step.args?.action === "open" && step.status === "done") {
+    const { ticketId, title } = asRecord(step.details);
+    if (TicketId.is(ticketId))
+      return { label, detail: [ticketId, title].filter(Boolean).join(" · "), mono: false };
   }
   if (step.name === "message_router" || (step.name === "worker" && step.args?.action === "send")) {
     return { label, detail: text(step.args, "workerId") ?? "", mono: false };

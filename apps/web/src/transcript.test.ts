@@ -628,9 +628,9 @@ test("Router and Worker history share localized actions and a single work summar
     ],
     [
       { action: "search", query: "sidebar", ticketId: "t-1", from: "2026-03-01" },
-      "Searched history",
+      "Searched history for “sidebar”",
       "正在搜索历史记录",
-      "sidebar · t-1 · 2026-03-01..",
+      "t-1 · From 2026-03-01",
     ],
     [
       { action: "read", range: "12..17", ticketId: "ignored" },
@@ -640,9 +640,9 @@ test("Router and Worker history share localized actions and a single work summar
     ],
     [
       { action: "search", workerId: "w-1", query: "test", to: 18 },
-      "Searched history",
+      "Searched history for “test”",
       "正在搜索历史记录",
-      "w-1 · test · ..18",
+      "#1–18",
     ],
     [
       { action: "read", workerId: "w-1", from: 12, to: 17, offset: 5 },
@@ -664,7 +664,7 @@ test("Router and Worker history share localized actions and a single work summar
     return step;
   });
   assert.equal(summarizeWork(steps), "Checked history");
-  assert.equal(summarizeWork(steps, 3, "zh-CN"), "已查看历史记录");
+  assert.equal(summarizeWork(steps, 3, "zh-CN"), "查看历史");
 });
 
 test("history mark changes are distinct from history reads in tool headings and work summaries", () => {
@@ -736,8 +736,8 @@ test("semantic tool summaries and progressive labels, representative per verb", 
 test("model operation labels and summaries identify the acted-on Ticket, Worker, or request", () => {
   const cases = [
     ["ticket", { action: "list" }, "Listed tickets", ""],
-    ["ticket", { action: "open", content: "# Verify input" }, "Opened ticket", ""],
-    ["ticket", { action: "open", ticketId: "t-1" }, "Opened ticket", "t-1"],
+    ["ticket", { action: "open", content: "# Verify input" }, "Created ticket", ""],
+    ["ticket", { action: "open", ticketId: "t-1" }, "Reopened ticket", "t-1"],
     ["read", { path: "eevee:t-1" }, "Read ticket", "eevee:t-1"],
     ["ticket", { action: "edit", ticketId: "t-1" }, "Edited ticket", "t-1"],
     ["ticket", { action: "close", ticketId: "t-1" }, "Closed ticket", "t-1"],
@@ -803,9 +803,9 @@ test("step headings and outcomes are localized, including file names and nested 
   });
   assert.deepEqual(
     stepHeading(step("read", { args: { path: "src/csv.ts", offset: 3, limit: 4 } }), "zh-CN"),
-    { label: "已读取 csv.ts", detail: "src · 从第 3 行起", mono: false },
+    { label: "读取 csv.ts", detail: "src · 从第 3 行起", mono: false },
   );
-  assert.equal(toolAction("mcp__docs__find", {}, "zh-CN"), "已调用 docs 的 find");
+  assert.equal(toolAction("mcp__docs__find", {}, "zh-CN"), "调用 docs 的 find");
   const code = step("codemode", { runsCode: true, children: [step("read")] });
   assert.equal(stepHeading(code).label, "Ran code · 1 tool call");
   assert.equal(
@@ -844,7 +844,7 @@ test("the transcript renders live actions, finished steps and grouped work in Ch
       3,
       "zh-CN",
     ),
-    "请求关闭 Worker，已关闭 1 张工单，已给 Router 发消息",
+    "请求关闭 Worker，关闭 1 张工单，给 Router 发消息",
   );
 });
 test("work summaries distinguish model operations and count distinct subjects", () => {
@@ -1605,9 +1605,9 @@ test("reading the GenUI guide is named for what it is, not shown as a file", () 
   );
   assert.ok(guide);
   assert.deepEqual(stepHeading(guide, "zh-CN"), {
-    label: "已查阅 GenUI 指南",
+    label: "查阅 GenUI 指南",
     detail: "",
     mono: false,
   });
-  assert.equal(summarizeWork([guide, guide], 3, "zh-CN"), "已查阅 GenUI 指南");
+  assert.equal(summarizeWork([guide, guide], 3, "zh-CN"), "查阅 GenUI 指南");
 });

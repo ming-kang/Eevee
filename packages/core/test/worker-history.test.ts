@@ -85,7 +85,11 @@ function probeBrain(
           .filter((message) => message.role === "toolResult")
           .map((message) => [
             message.toolCallId,
-            { error: message.isError, text: contentText(message.content) },
+            {
+              error: message.isError,
+              text: contentText(message.content),
+              details: message.details,
+            },
           ]),
       );
       const results = calls.map((toolCall) => {
@@ -136,6 +140,11 @@ test("worker history parameters have no workerId and never return a peer's entri
   assert.doesNotMatch(results[1]?.text ?? "", /Alpha secret zebra/);
   assert.match(results[1]?.text ?? "", /Beta own prompt\./);
   assert.match(results[2]?.text ?? "", /Beta own prompt\./);
+  assert.deepEqual(results[0]?.details, { kind: "history", rows: [] });
+  assert.doesNotMatch(JSON.stringify(results[1]?.details), /Alpha secret zebra/);
+  assert.match(JSON.stringify(results[2]?.details), /Beta own prompt\./);
+  assert.doesNotMatch(JSON.stringify(results[2]?.details), /<\/?ticket|\[Assignment\]|\[Router\]/);
+  assert.match(results[2]?.text ?? "", /\[Assignment\]/);
 });
 
 test("self history follows its own conversation across compaction, later runs and restart", async (t) => {

@@ -1,6 +1,7 @@
-import { workspaceKey } from "@eevee/protocol";
+import { TicketId, workspaceKey } from "@eevee/protocol";
 import { type EeveeRef, parseEeveeRef } from "./eevee-links.ts";
 import type { ToolStep } from "./transcript.ts";
+import { asRecord } from "./transcript-tools.ts";
 
 const slashed = (path: string) => path.replaceAll("\\", "/").replace(/\/+$/, "");
 const isAbsolute = (path: string) => /^(?:[a-z]:)?\//i.test(path);
@@ -17,6 +18,21 @@ function workspaceFile(path: string, workspaces: readonly string[]) {
   return undefined;
 }
 
+export function fileTarget(
+  path: string,
+  workspaces: readonly string[],
+  start?: number,
+  count?: number,
+): EeveeRef | undefined {
+  const file = workspaceFile(path, workspaces);
+  if (!file?.path || file.path.split("/").includes("..")) return undefined;
+  return {
+    kind: "file",
+    ...file,
+    ...(start && { start, ...(count && { end: start + count - 1 }) }),
+  };
+}
+
 export function targetName(target: EeveeRef): string {
   switch (target.kind) {
     case "file":
@@ -31,7 +47,7 @@ export function targetName(target: EeveeRef): string {
 }
 
 export function stepTarget(
-  { name, args }: Pick<ToolStep, "name" | "args">,
+  { name, args, details }: Pick<ToolStep, "name" | "args" | "details">,
   workspaces: readonly string[],
 ): EeveeRef | undefined {
   const text = (key: string) => {
@@ -41,18 +57,13 @@ export function stepTarget(
   if (name === "read" || name === "edit" || name === "write") {
     const path = text("path");
     if (name === "read" && path?.startsWith("eevee:")) return parseEeveeRef(path);
-    const file = path ? workspaceFile(path, workspaces) : undefined;
-    if (!file?.path || file.path.startsWith("../")) return undefined;
     const start = name === "read" && typeof args?.offset === "number" ? args.offset : undefined;
     const count = typeof args?.limit === "number" ? args.limit : undefined;
-    return {
-      kind: "file",
-      ...file,
-      ...(start && { start, ...(count && { end: start + count - 1 }) }),
-    };
+    return path ? fileTarget(path, workspaces, start, count) : undefined;
   }
   if (name === "ticket" || name === "worker") {
-    const id = text("workerId") ?? text("ticketId");
+    const created = name === "ticket" && args?.action === "open" && asRecord(details).ticketId;
+    const id = text("workerId") ?? text("ticketId") ?? (TicketId.is(created) ? created : undefined);
     const ref = id && parseEeveeRef(`eevee:${id}`);
     return ref || undefined;
   }

@@ -333,6 +333,12 @@ export const Transcript = memo(function Transcript({
     },
     [conversationId, destination],
   );
+  const jumpResult = useCallback(
+    (key: string) => {
+      if (conversationId) navigate({ destination, target: { key, conversationId } });
+    },
+    [conversationId, destination],
+  );
   const selected =
     target && target.conversationId === conversationId && !ticketId
       ? questionIdFromKey(target.key)
@@ -570,6 +576,7 @@ export const Transcript = memo(function Transcript({
               foldKey={JSON.stringify([projectId, conversationId, item.key])}
               matchKey={match?.groupKey === item.key ? matchKey : undefined}
               openRecord={openRecord}
+              jumpResult={jumpResult}
               onOpenTask={onOpenTask}
               onExpand={handleWorkedExpand}
             />
@@ -628,6 +635,7 @@ export const Transcript = memo(function Transcript({
       conversationId,
       handleWorkedExpand,
       openRecord,
+      jumpResult,
       onOpenTask,
       chat,
       locale,
@@ -685,7 +693,7 @@ export const Transcript = memo(function Transcript({
           <button
             type="button"
             className="transcript-action"
-            aria-label={t(loadError ? "Dismiss" : "Cancel")}
+            aria-label={t(loadError ? "Close" : "Cancel")}
             onClick={() => {
               if (storageKey && target?.offset !== undefined) savePosition(storageKey);
               navigate({ destination, target: undefined });

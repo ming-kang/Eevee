@@ -63,6 +63,7 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
       .filter((message) => message.role === "toolResult")
       .map((message) => ({
         name: message.toolName,
+        details: message.details,
         isError: message.isError,
         text: messageText(message),
       }));
@@ -180,6 +181,10 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
     ]);
     const list = pick(lookup, "ticket", false, `t-1 [open]`);
     assert.ok(list.text.includes("Audit") && !list.text.includes("Private ticket body"));
+    assert.deepEqual(list.details, {
+      kind: "tickets",
+      tickets: [{ ticketId: createdTicketId, title: "Audit", closed: false }],
+    });
     pick(lookup, "read", true, /t-999/);
     const ticketView = pick(lookup, "read", false, "Private ticket body");
     assert.match(ticketView.text, /Open Workers: \d+/);

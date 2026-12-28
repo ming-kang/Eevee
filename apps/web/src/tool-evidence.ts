@@ -1,6 +1,7 @@
-import { BackgroundTaskId, WorkerId } from "@eevee/protocol";
-import type { LocaleKey } from "./i18n-core.ts";
+import { BackgroundTaskId, TicketId, WorkerId } from "@eevee/protocol";
+import type { Locale, LocaleKey } from "./i18n-core.ts";
 import { type EditLine, editEvidence } from "./tool-evidence-edit.ts";
+import { toolResults } from "./tool-results.ts";
 import type { ToolStep } from "./transcript.ts";
 import { asRecord, isShell, summarizeArguments, toolAction } from "./transcript-tools.ts";
 
@@ -55,7 +56,7 @@ function inputPreview(
     };
   }
   if (name === "ticket" && args.action === "open" && typeof args.content === "string")
-    return { text: args.content };
+    return { text: args.content, replacesReceipt: TicketId.is(asRecord(step.details).ticketId) };
   if (name === "worker" && args.action === "start" && typeof args.prompt === "string") {
     return { text: args.prompt, replacesReceipt: WorkerId.is(asRecord(step.details).workerId) };
   }
@@ -71,7 +72,7 @@ function inputPreview(
   }
 }
 
-export function stepContent(step: ToolStep) {
+export function stepContent(step: ToolStep, locale: Locale = "en") {
   const { name, args, status } = step;
   const shell = isShell(name);
   const command = shell && typeof args?.command === "string" ? args.command : "";
@@ -83,6 +84,7 @@ export function stepContent(step: ToolStep) {
     ((edit && !edit.requested) ||
       input?.replacesReceipt ||
       (shell && args?.async === true && backgroundTask(step)));
-  const output = receipt ? "" : step.output;
-  return { command, code, input, edit, output };
+  const results = toolResults(step, locale);
+  const output = receipt || results ? "" : step.output;
+  return { command, code, input, edit, output, results };
 }

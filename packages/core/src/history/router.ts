@@ -120,7 +120,7 @@ export function routerHistoryTool(getIndex: RouterHistoryAccess) {
           return toolErrorResult("Use target, text or references with a mark action.");
         const index = await getIndex(context);
         if (args.action === "read") {
-          const text = await api.commit(
+          const { text, details } = await api.commit(
             async (tx) =>
               readRange(
                 tx,
@@ -131,7 +131,7 @@ export function routerHistoryTool(getIndex: RouterHistoryAccess) {
               ),
             context,
           );
-          return { output: [{ type: "text", text }] };
+          return { output: [{ type: "text", text }], details };
         }
         const options = {
           marked,
@@ -140,7 +140,7 @@ export function routerHistoryTool(getIndex: RouterHistoryAccess) {
           limit: args.limit ?? 10,
           cursor: args.cursor,
         };
-        const text =
+        const { text, details } =
           args.action === "browse"
             ? browseHistory(index, args.date, options)
             : listExchanges(index, {
@@ -148,7 +148,7 @@ export function routerHistoryTool(getIndex: RouterHistoryAccess) {
                 ...dateRange(args.from, args.to),
                 query: args.query?.trim(),
               });
-        return { output: [{ type: "text", text }] };
+        return { output: [{ type: "text", text }], details };
       } catch (error) {
         context.abortSignal?.throwIfAborted();
         return toolErrorResult(error instanceof Error ? error.message : "Could not read history.");

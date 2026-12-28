@@ -1,4 +1,4 @@
-import { estimateTokens } from "@eevee/protocol";
+import { estimateTokens, type HistoryResultRow, splitAnnotations } from "@eevee/protocol";
 import { eventHeader, type HistoryHit, type RouterHistoryEvent } from "./records.ts";
 import { boundary, excerpt, searchTerms } from "./text.ts";
 
@@ -41,6 +41,46 @@ function around(text: string, center: number, length: number) {
 
 export function centeredExcerpt(text: string, query: string | undefined, length: number) {
   return around(text, query ? matchCenter(text, query) : 0, length);
+}
+
+export function userTextForPreview(text: string): { body: string; quote?: string } {
+  const { annotations, body } = splitAnnotations(text);
+  const feedback = annotations.flatMap((item) =>
+    item.feedback?.trim() ? [item.feedback.trim()] : [],
+  );
+  const own = [...feedback, body.trim()].filter(Boolean).join("\n");
+  const excerpts = annotations.flatMap((item) =>
+    item.excerpt?.trim() ? [item.excerpt.trim()] : [],
+  );
+  return { body: own, ...(excerpts.length ? { quote: excerpts.join("\n") } : {}) };
+}
+
+export function historyResultRow(event: Omit<HistoryHit, "id">, query?: string): HistoryResultRow {
+  const { entryId, at, source, imageCount, questionId, workerId, reply } = event;
+  const user = source === "user" ? userTextForPreview(event.text) : undefined;
+  const snippet = (text: string) => {
+    const start = query ? Math.max(0, Math.floor(matchCenter(text, query)) - 18) : 0;
+    return excerpt(text, start, start + 120)
+      .replace(/\s+/g, " ")
+      .trim();
+  };
+  const preview = snippet(user?.body ?? event.text);
+  const terms = searchTerms(query);
+  const matches = (text: string) => terms.some((term) => text.toLowerCase().includes(term));
+  const quote = user?.quote && (!preview || matches(user.quote)) ? snippet(user.quote) : undefined;
+  const mark = event.marks?.find((item) => matches(item.text));
+  return {
+    entryId,
+    at,
+    source,
+    preview,
+    ...(quote && { quote }),
+    ...(mark && { mark: snippet(mark.text) }),
+    ...(imageCount && { imageCount }),
+    ...(questionId && { questionId }),
+    ...(workerId && { workerId }),
+    ...(reply?.answerEntryId && { answerEntryId: reply.answerEntryId }),
+  };
 }
 
 export function searchPreview(event: HistoryHit, query?: string) {

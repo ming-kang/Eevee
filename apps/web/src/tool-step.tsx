@@ -1,5 +1,5 @@
 import type { BackgroundTaskId } from "@eevee/protocol";
-import { ArrowUpRight, ChevronRight, OctagonAlert, SquareTerminal } from "lucide-react";
+import { ArrowUpRight, ChevronRight, FileText, OctagonAlert, SquareTerminal } from "lucide-react";
 import {
   memo,
   type ReactNode,
@@ -23,6 +23,7 @@ import { stepTarget, targetName } from "./step-target.ts";
 import { showError } from "./toast.ts";
 import { backgroundTask, nestedPreview, previewText } from "./tool-evidence.ts";
 import { ToolEditEvidence } from "./tool-evidence-diff.tsx";
+import { ToolResultRows } from "./tool-result-rows.tsx";
 import { type ToolStep, toolAnchor } from "./transcript.ts";
 import { isShell, toolAction } from "./transcript-tools.ts";
 import {
@@ -42,10 +43,12 @@ const PINNED_SLACK_PX = 24;
 function PreviewText({
   text,
   fromEnd = false,
+  prose,
   kind,
 }: {
   text: string;
   fromEnd?: boolean;
+  prose?: boolean;
   kind: "command" | "input" | "output" | "script";
 }) {
   const { t } = useI18n();
@@ -62,6 +65,7 @@ function PreviewText({
         ref={output}
         className="tool-preview"
         data-kind={kind}
+        data-prose={prose || undefined}
         onScroll={({ currentTarget: node }) => {
           pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < PINNED_SLACK_PX;
         }}
@@ -98,7 +102,15 @@ function StepLink({ target, env }: { target: EeveeRef; env: RichMarkdownEnv }) {
   );
 }
 
-function DeferredBody({ open, children }: { open: boolean; children: ReactNode }) {
+function DeferredBody({
+  open,
+  reveal,
+  children,
+}: {
+  open: boolean;
+  reveal: boolean;
+  children: ReactNode;
+}) {
   const [ready, setReady] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
@@ -111,7 +123,7 @@ function DeferredBody({ open, children }: { open: boolean; children: ReactNode }
     return () => cancelAnimationFrame(frame);
   }, [open, ready]);
   if (!open) return null;
-  if (!ready) return <div className="tool-body-pending" aria-hidden="true" />;
+  if (!ready && !reveal) return <div className="tool-body-pending" aria-hidden="true" />;
   return children;
 }
 
@@ -173,6 +185,7 @@ type ToolViewProps = {
   matchKey?: string;
   live?: boolean;
   onOpenRecord?: (step: ToolStep) => void;
+  jumpResult?: (key: string) => void;
   onOpenTask?: (taskId: BackgroundTaskId) => void;
 };
 
@@ -211,9 +224,13 @@ export function NestedCalls({
   );
 }
 
-function ToolBody({ step, matchKey, onOpenTask, onOpenRecord }: ToolViewProps) {
-  const { t } = useI18n();
-  const { command, code, input, edit, output } = stepContent(step);
+function ToolBody({ step, matchKey, onOpenTask, jumpResult }: ToolViewProps) {
+  const { t, locale } = useI18n();
+  const { command, code, input, edit, output, results } = stepContent(step, locale);
+  const prose =
+    step.name === "read"
+      ? typeof step.args?.path === "string" && /^(?:eevee:)|\.(?:txt|md|mdx)$/i.test(step.args.path)
+      : !isShell(step.name) && !step.runsCode && step.name !== "tasks";
   const taskId = backgroundTask(step);
   const failed = step.status === "failed";
   const notes = (
@@ -222,7 +239,12 @@ function ToolBody({ step, matchKey, onOpenTask, onOpenRecord }: ToolViewProps) {
   const result = (
     <>
       {step.images && <MessageImages images={step.images} />}
-      {output && <PreviewText kind="output" text={output} fromEnd={isShell(step.name)} />}
+      {results && (
+        <ToolResultRows results={results} reveal={matchKey === step.key} jump={jumpResult} />
+      )}
+      {output && (
+        <PreviewText kind="output" text={output} fromEnd={isShell(step.name)} prose={prose} />
+      )}
     </>
   );
   return (
@@ -235,7 +257,13 @@ function ToolBody({ step, matchKey, onOpenTask, onOpenRecord }: ToolViewProps) {
         <>
           {input.label && <div className="tool-caption">{t(input.label)}</div>}
           {input.text ? (
-            <PreviewText kind="input" text={input.text} />
+            <PreviewText
+              kind="input"
+              text={input.text}
+              prose={
+                step.name === "worker" || step.name === "message_router" || step.name === "ticket"
+              }
+            />
           ) : (
             <div className="tool-caption">{t("Empty content")}</div>
           )}
@@ -245,6 +273,7 @@ function ToolBody({ step, matchKey, onOpenTask, onOpenRecord }: ToolViewProps) {
       {!failed && notes}
       {step.status === "done" &&
         !output &&
+        !results &&
         !input &&
         !edit &&
         !taskId &&
@@ -259,21 +288,15 @@ function ToolBody({ step, matchKey, onOpenTask, onOpenRecord }: ToolViewProps) {
           <PreviewText kind="script" text={code} />
         </details>
       )}
-      {(onOpenRecord || taskId) && (
+      {taskId && (
         <div className="tool-record-actions">
-          {taskId &&
-            (onOpenTask ? (
-              <button type="button" onClick={() => onOpenTask(taskId)}>
-                <SquareTerminal />
-                {taskId}
-              </button>
-            ) : (
-              <span>{taskId}</span>
-            ))}
-          {onOpenRecord && (
-            <button type="button" onClick={() => onOpenRecord(step)}>
-              {t("View call record")} <ArrowUpRight />
+          {onOpenTask ? (
+            <button type="button" onClick={() => onOpenTask(taskId)}>
+              <SquareTerminal />
+              {taskId}
             </button>
+          ) : (
+            <span>{taskId}</span>
           )}
         </div>
       )}
@@ -286,9 +309,10 @@ export const ToolView = memo(function ToolView({
   matchKey,
   live = false,
   onOpenRecord,
+  jumpResult,
   onOpenTask,
 }: ToolViewProps) {
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
   const env = useRichMarkdown();
   const handoffTaskId = shellHandoffTaskId(step, live);
   const reveal = matchKey === step.key;
@@ -328,12 +352,19 @@ export const ToolView = memo(function ToolView({
   const toggle = () => setExpanded(!open);
   const heading = (
     <span className="tool-heading-line">
-      <span className="tool-name" title={step.name}>
+      {expandable && <ChevronRight className="tool-chevron" aria-hidden="true" />}
+      <span className="tool-name" title={label}>
         {label}
       </span>
       {detail && !(open && mono && args?.command) && (
         <code className="tool-summary" data-mono={mono || undefined} title={detail}>
-          {detail.slice(0, 512)}
+          {target?.kind === "file" ? (
+            <span className="tool-path-tail">
+              <bdi dir="ltr">{detail}</bdi>
+            </span>
+          ) : (
+            detail.slice(0, 512)
+          )}
         </code>
       )}
       <span className="tool-meta">
@@ -351,7 +382,6 @@ export const ToolView = memo(function ToolView({
           </span>
         )}
       </span>
-      {expandable && <ChevronRight className="tool-chevron" aria-hidden="true" />}
     </span>
   );
   return (
@@ -362,6 +392,8 @@ export const ToolView = memo(function ToolView({
       data-match={reveal || undefined}
       data-running={RUNNING_STATUSES.has(step.status) || undefined}
       data-open={open || undefined}
+      data-history={step.name === "history" || undefined}
+      data-file={target?.kind === "file" || undefined}
     >
       <div className="tool-row">
         {expandable ? (
@@ -382,10 +414,21 @@ export const ToolView = memo(function ToolView({
           <div className="tool-heading">{heading}</div>
         )}
         {handoffTaskId && <ShellHandoffButton taskId={handoffTaskId} />}
+        {open && record && (
+          <button
+            type="button"
+            className="tool-open tool-record"
+            title={t("View call record")}
+            aria-label={t("View call record")}
+            onClick={() => record(step)}
+          >
+            <FileText aria-hidden="true" />
+          </button>
+        )}
         {target && <StepLink target={target} env={env} />}
       </div>
-      <DeferredBody open={open}>
-        <ToolBody step={step} matchKey={matchKey} onOpenRecord={record} onOpenTask={onOpenTask} />
+      <DeferredBody open={open} reveal={matchKey !== undefined}>
+        <ToolBody step={step} matchKey={matchKey} jumpResult={jumpResult} onOpenTask={onOpenTask} />
       </DeferredBody>
     </article>
   );

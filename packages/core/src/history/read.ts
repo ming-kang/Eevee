@@ -4,8 +4,9 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { isHistoryMessage } from "@eevee/protocol";
+import { type HistoryToolDetails, isHistoryMessage } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
+import { historyResultRow } from "./excerpt.ts";
 import type { MarksState } from "./marks.ts";
 import { projectExchanges } from "./projection.ts";
 import { eventText, type RouterHistoryEvent, type RouterHistoryIndex } from "./records.ts";
@@ -17,7 +18,7 @@ const NEIGHBOR_CHARS = 240;
 const SCAN_LIMIT = 128;
 
 type History = Pick<RouterHistoryIndex, "byEntry">;
-type Block = { entryId: number; text: string };
+type Block = { entryId: number; text: string; events: readonly Omit<RouterHistoryEvent, "id">[] };
 
 export function routerMessage(index: History, entryId: number) {
   const event = index.byEntry(entryId).find(isHistoryMessage);
@@ -43,6 +44,7 @@ function blockFor(events: readonly Omit<RouterHistoryEvent, "id">[]): Block | un
   if (!first) return;
   return {
     entryId: first.entryId,
+    events,
     text: events.map((event) => eventText({ ...event, id: 0 })).join("\n\n"),
   };
 }
@@ -85,13 +87,30 @@ async function rangeBlocks(
   return order === "descending" ? blocks.toReversed() : blocks;
 }
 
-function shorten(block: Block) {
-  const end = boundary(block.text, NEIGHBOR_CHARS);
-  if (end < block.text.length)
-    block.text = `${block.text.slice(0, end)}… [+${block.text.length - end} characters: range=m-${block.entryId}]`;
+function clipBlock(block: Block, start: number, end: number) {
+  if (!start && end >= block.text.length) return;
+  let offset = 0;
+  block.events = block.events.flatMap((event) => {
+    const from = offset;
+    const to = from + eventText({ ...event, id: 0 }).length;
+    offset = to + 2;
+    if (from >= end || to <= start) return [];
+    const body = to - event.text.length;
+    return [{ ...event, text: block.text.slice(Math.max(start, body), Math.min(end, to)) }];
+  });
+  block.text = block.text.slice(start, end);
 }
 
-function withNeighbors(before: Block[], target: string[], after: Block[], budget: number): string {
+function shorten(block: Block) {
+  const end = boundary(block.text, NEIGHBOR_CHARS);
+  const hidden = block.text.length - end;
+  if (hidden > 0) {
+    clipBlock(block, 0, end);
+    block.text += `… [+${hidden} characters: range=m-${block.entryId}]`;
+  }
+}
+
+function shortenNeighbors(before: Block[], after: Block[], budget: number) {
   const size = (blocks: Block[]) => blocks.reduce((sum, { text }) => sum + text.length + 2, 0);
   const farthestFirst = [
     ...before.map((block, i) => ({ block, distance: before.length - i })),
@@ -101,8 +120,16 @@ function withNeighbors(before: Block[], target: string[], after: Block[], budget
     if (size(before) + size(after) <= budget) break;
     shorten(block);
   }
-  const text = (blocks: Block[]) => blocks.map((block) => block.text);
-  return [...text(before), ...target, ...text(after)].join("\n\n");
+}
+
+function readPage(blocks: Block[], more = "") {
+  const events = blocks.flatMap((block) => block.events);
+  const details: HistoryToolDetails = {
+    kind: "history",
+    rows: events.slice(0, PAGE_EVENTS).map((event) => historyResultRow(event)),
+    ...(events.length > PAGE_EVENTS && { truncated: true }),
+  };
+  return { text: blocks.map((block) => block.text).join("\n\n") + more, details };
 }
 
 export async function readRange(
@@ -111,7 +138,7 @@ export async function readRange(
   range: string,
   around: number,
   offset: number,
-): Promise<string> {
+) {
   const [first, last] = parseRange(range);
   const collected = await rangeBlocks(tx, state, first, last, "ascending", PAGE_EVENTS + 1);
   if (collected.length === 0) {
@@ -127,24 +154,27 @@ export async function readRange(
   const blocks = collected.slice(0, PAGE_EVENTS);
   const unread = hasMore && blocks.length > 1 ? blocks.pop() : undefined;
   const from = (entryId: number) => (entryId === last ? `m-${last}` : `m-${entryId}..m-${last}`);
-  const lines: string[] = [];
   let remaining = PAGE_CHARS;
   for (const [i, block] of blocks.entries()) {
     const skip = i === 0 ? boundary(block.text, offset) : 0;
     const text = block.text.slice(skip);
     if (text.length > remaining) {
-      if (lines.length)
-        return `${lines.join("\n\n")}\n[Continue with range=${from(block.entryId)}]`;
+      if (i) return readPage(blocks.slice(0, i), `\n[Continue with range=${from(block.entryId)}]`);
       const length = boundary(text, remaining);
-      return `${text.slice(0, length)}\n[Continue with range=${from(block.entryId)} offset=${skip + length}]`;
+      clipBlock(block, skip, skip + length);
+      return readPage(
+        [block],
+        `\n[Continue with range=${from(block.entryId)} offset=${skip + length}]`,
+      );
     }
-    lines.push(text);
+    clipBlock(block, skip, block.text.length);
     remaining -= text.length + 2;
   }
-  if (unread) return `${lines.join("\n\n")}\n[Continue with range=${from(unread.entryId)}]`;
+  if (unread) return readPage(blocks, `\n[Continue with range=${from(unread.entryId)}]`);
   const [before, after] = await Promise.all([
     rangeBlocks(tx, state, undefined, first - 1, "descending", around),
     rangeBlocks(tx, state, last + 1, undefined, "ascending", around),
   ]);
-  return withNeighbors(before, lines, after, remaining);
+  shortenNeighbors(before, after, remaining);
+  return readPage([...before, ...blocks, ...after]);
 }

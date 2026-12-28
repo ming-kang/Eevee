@@ -80,7 +80,7 @@ export function QueueTray({
   function actions(item: TrayItem, index: number) {
     const pending = "id" in item;
     const editLabel = t(pending ? "Edit queued message" : "Edit draft");
-    const removeLabel = t(pending ? "Remove queued message" : "Dismiss");
+    const removeLabel = t(pending ? "Remove queued message" : "Remove draft");
     return (
       <>
         {pending && item.mode === "followUp" && (

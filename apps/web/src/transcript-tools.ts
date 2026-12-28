@@ -153,7 +153,7 @@ export function toolSummary(step: ToolStep): string {
     case "ls":
       return join(text("path") ?? ".");
     case "ticket":
-      return join(actionOperand("ticket"), text("ticketId"));
+      return join(actionOperand("ticket"), text("ticketId"), text("query"));
     case "worker":
       return join(
         actionOperand("worker"),
@@ -170,19 +170,13 @@ export function toolSummary(step: ToolStep): string {
       return join(text("ticketId"), question);
     }
     case "history": {
-      if (args.action === "browse") return join(text("date"), text("ticketId"), text("source"));
-      const bound = (key: "from" | "to") => {
-        if (typeof args[key] === "number") return args[key];
-        return args.action === "search" ? text(key) : undefined;
-      };
-      const from = bound("from");
-      const to = bound("to");
-      const span =
-        from !== undefined || to !== undefined ? `${from ?? ""}..${to ?? ""}` : undefined;
-      if (args.action === "read") return join(text("workerId"), text("range") ?? span);
-      if (args.action === "search")
-        return join(text("workerId"), text("query"), text("ticketId"), text("source"), span);
-      return join(actionOperand("history"));
+      if (args.action === "read") {
+        const from = typeof args.from === "number" ? args.from : undefined;
+        const to = typeof args.to === "number" ? args.to : undefined;
+        const span = from || to ? `${from ?? ""}..${to ?? ""}` : undefined;
+        return join(text("workerId"), text("range") ?? span);
+      }
+      return join(actionOperand("history"), text("target"));
     }
     case "tasks":
       return join(actionOperand("tasks"), text("taskId") ?? text("status"), text("filter"));
@@ -270,7 +264,7 @@ function toolOperandVerb(
   const base = path?.split(/[\\/]/).pop();
   if (base && (name === "read" || name === "edit" || name === "write")) {
     const { doing, done } = fileActions[name];
-    return translate(locale, inProgress ? doing : done, { name: shortOperand(base) });
+    return translate(locale, inProgress ? doing : done, { name: base });
   }
   if (name === "grep") {
     const pattern = text("pattern");
@@ -304,6 +298,12 @@ export function toolAction(
   const manage = manageActions[name as keyof typeof manageActions];
   if (manage) {
     const action = asRecord(step?.args).action;
+    if (name === "ticket" && action === "open") {
+      if (typeof step?.args?.ticketId === "string")
+        return actionLabel({ doing: "Reopening ticket", done: "Reopened ticket" });
+      if (typeof step?.args?.content === "string")
+        return actionLabel({ doing: "Creating ticket", done: "Created ticket" });
+    }
     if (typeof action === "string" && Object.hasOwn(manage, action))
       return actionLabel(manage[action as keyof typeof manage]);
   }

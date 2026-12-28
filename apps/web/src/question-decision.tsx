@@ -279,7 +279,7 @@ export function QuestionDecision({
                     <input
                       name={`${id}-question-${questionIndex}`}
                       type={question.multiSelect ? "checkbox" : "radio"}
-                      aria-label={t("Other…")}
+                      aria-label={t("Your own answer")}
                       checked={ownChosen}
                       onClick={() => {
                         if (!question.multiSelect && ownChosen) choose("own");

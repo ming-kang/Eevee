@@ -24,6 +24,139 @@ const call = (name: string, args: ToolStep["args"], extra: Partial<ToolStep> = {
 const edit = (oldText: string, newText: string, extra?: Partial<ToolStep>) =>
   call("ticket", { action: "edit", ticketId: "t-8", oldText, newText }, extra);
 
+test("history headings describe the requested search, not a hit count or a first-person filter", () => {
+  const list = call("history", { action: "search", source: "user", limit: 2 });
+  assert.equal(stepHeading(list, "zh-CN").label, "查看最近 2 条用户消息");
+  const query = call("history", {
+    action: "search",
+    source: "user",
+    query: "大纲",
+    marked: true,
+    ticketId: "t-3",
+    from: "2026-12-01",
+  });
+  const { label, detail } = stepHeading(query, "zh-CN");
+  assert.equal(label, "在用户消息中搜索「大纲」");
+  assert.match(detail, /已标记.*t-3.*2026-12-01/);
+  assert.doesNotMatch(
+    stepHeading(call("history", { ...list.args, cursor: 0 }), "zh-CN").label,
+    /最近/,
+  );
+  assert.match(stepHeading({ ...query, status: "running" }, "zh-CN").label, /正在.*大纲/);
+});
+
+test("a long file name and its line range survive the compact heading", () => {
+  const file = "worker-transcript-history-result-targets.test.ts";
+  const step = call("read", { path: `packages/web/src/${file}`, offset: 42, limit: 1 });
+  const heading = stepHeading(step, "zh-CN");
+  assert.equal(heading.label, `读取 ${file}`);
+  assert.match(heading.detail, /42/);
+  assert.match(stepSearchText(step), /targets\.test\.ts/);
+});
+
+test("a new ticket is distinct from reopening an existing one", () => {
+  assert.equal(
+    stepHeading(call("ticket", { action: "open", content: "# Plan" }), "zh-CN").label,
+    "新建工单",
+  );
+  assert.equal(
+    stepHeading(call("ticket", { action: "open", ticketId: "t-6" }), "zh-CN").label,
+    "重新打开工单",
+  );
+  assert.equal(
+    stepHeading(call("read", { path: "src/example.ts" }), "zh-CN").label,
+    "读取 example.ts",
+  );
+});
+
+test("search uses the recorded snippets and typed targets, not URIs or cursors in the raw output", () => {
+  const row = {
+    entryId: 16,
+    at: 100,
+    source: "user",
+    preview: "大纲建议",
+    quote: "原文",
+    imageCount: 3,
+  };
+  const step = call(
+    "history",
+    { action: "search", query: "大纲" },
+    {
+      output: "eevee:m-202 [Continue with cursor=100]",
+      details: {
+        kind: "history",
+        rows: [row, { ...row, entryId: 33, source: "tool", preview: "eevee:m-999" }],
+      },
+    },
+  );
+  const content = stepContent(step, "zh-CN");
+  assert.equal(content.output, "");
+  assert.deepEqual(content.results?.rows[0]?.target, { kind: "local", key: "16:0" });
+  assert.equal(content.results?.rows[1]?.target, undefined);
+  const search = stepSearchText(step, "zh-CN");
+  assert.match(search, /大纲建议.*引用 · 原文.*3 张图片/);
+  assert.doesNotMatch(search, /202|Continue|cursor/);
+  for (const details of [undefined, { kind: "history", rows: [{ ...row, entryId: -2 }] }]) {
+    assert.equal(stepContent({ ...step, details }).results, undefined);
+    assert.equal(stepContent({ ...step, details }).output, step.output);
+  }
+  assert.equal(stepContent({ ...step, status: "failed" }).output, step.output);
+});
+
+test("ticket list results retain their recorded titles and states; grep resolves paths in its scope", () => {
+  const list = call(
+    "ticket",
+    { action: "list" },
+    {
+      details: { kind: "tickets", tickets: [{ ticketId: "t-7", title: "原始标题", closed: true }] },
+    },
+  );
+  const row = stepContent(list, "zh-CN").results?.rows[0];
+  assert.equal(row?.text, "原始标题");
+  assert.equal(row?.target?.kind, "ticket");
+  assert.match(stepSearchText(list, "zh-CN"), /t-7.*原始标题.*已关闭/);
+  const grep = call(
+    "grep",
+    { path: "src" },
+    {
+      details: { kind: "grep", matches: [{ file: "short.ts", line: 42, text: "found" }] },
+    },
+  );
+  assert.deepEqual(stepContent(grep).results?.rows[0]?.target, {
+    kind: "match",
+    path: "src/short.ts",
+    line: 42,
+  });
+});
+
+test("history targets distinguish questions, Worker replies, and unsent or missing replies", () => {
+  const event = { entryId: 8, at: 90, preview: "notes" };
+  const step = call(
+    "history",
+    { action: "read", range: "m-8..m-11" },
+    {
+      details: {
+        kind: "history",
+        rows: [
+          { ...event, source: "question", questionId: "q-3" },
+          { ...event, source: "reply", workerId: "w-7", answerEntryId: 25 },
+          { ...event, source: "reply", workerId: "w-9" },
+          { ...event, source: "router", entryId: 11 },
+        ],
+      },
+    },
+  );
+  assert.deepEqual(
+    stepContent(step).results?.rows.map((row) => row.target),
+    [
+      { kind: "local", key: "question:q-3" },
+      { kind: "message", workerId: "w-7", entryId: 25 },
+      undefined,
+      { kind: "local", key: "11:0" },
+    ],
+  );
+});
+
 test("ticket replacements keep common context without inventing document line numbers", () => {
   const step = edit("# title\nold\ncontext\nremove", "# title\nnew\ncontext");
   assert.deepEqual(stepChanges(step), { added: 1, removed: 2 });
