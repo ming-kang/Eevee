@@ -91,7 +91,7 @@ test("EngineStore.subscribe reports each changed scope once, after the outermost
   });
 });
 
-test("project settings survive independent updates, clearing fields and reopening", async () => {
+test("project settings survive independent updates and reopening", async () => {
   await withTempDir(async (dir) => {
     const path = join(dir, "engine.sqlite");
     const store = EngineStore.open(path);
@@ -100,7 +100,6 @@ test("project settings survive independent updates, clearing fields and reopenin
       title: "Fresh",
       env: { API_MODE: "local" },
       sharedInstructions: "For both roles",
-      routerInstructions: "Router only",
     });
     try {
       store.setProjectSkillsPolicy(id, { foo: "disabled" });
@@ -112,7 +111,6 @@ test("project settings survive independent updates, clearing fields and reopenin
       });
       store.updateProject(id, {
         tools: { worker: { grep: false } },
-        routerInstructions: null,
         merge: true,
       });
     } finally {
@@ -124,7 +122,6 @@ test("project settings survive independent updates, clearing fields and reopenin
       assert.equal(project?.title, "Fresh");
       assert.deepEqual(project?.env, { API_MODE: "local", NODE_ENV: "test" });
       assert.equal(project?.sharedInstructions, "For both roles");
-      assert.equal(project?.routerInstructions, undefined);
       assert.deepEqual(project?.tools, { router: { ls: true }, worker: { grep: false } });
       assert.deepEqual(reopened.getProjectSkillsPolicy(id), { foo: "disabled" });
       assert.deepEqual(reopened.getProjectMcpServers(id), { srv: { command: "cmd" } });

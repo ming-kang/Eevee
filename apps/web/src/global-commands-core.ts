@@ -60,7 +60,6 @@ export function settingsCommands(
     [
       ["appearance", "Appearance", "theme font reading size language 外观 字号 字体 语言"],
       ["input", "Input and notifications", "send shortcut notifications enter 发送 快捷键 通知"],
-      ["router", "Default Router instructions", "router instructions prompt 指令 提示词"],
       ["network", "Network proxy", "network proxy http 网络 代理"],
       ["backup", "Backup", "backup export import config 导出 导入 备份"],
       ["diagnostics", "Diagnostics", "diagnostics logs version 日志 版本 诊断"],

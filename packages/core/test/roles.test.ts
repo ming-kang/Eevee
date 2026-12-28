@@ -5,9 +5,6 @@ import { obj } from "@earendil-works/pi-schema";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, createCodemodeExtension } from "@eevee/agent";
 import {
   buildRoleAgent,
-  composeRoleInstructions,
-  DEFAULT_ROUTER_INSTRUCTIONS,
-  DEFAULT_WORKER_INSTRUCTIONS,
   ROUTER_EXTENSIONS,
   resolveRoleExtensions,
   resolveRoleToolFilters,
@@ -98,20 +95,18 @@ test("resolveRoleToolFilters applies Worker defaults and per-tool overrides", ()
   assert.deepEqual(removedToolNames(withGrep.tools), ["powershell", "ls", "find"]);
 });
 
-test("Router defaults enable read write edit bash while codemode serves searches without advertising them", () => {
+test("Router and Worker offer Code Mode by default, with search tools callable only from scripts", () => {
   const registry = policyRegistry();
   registry.install(createCodemodeExtension());
   const selection = { snapshot: registry.snapshot() };
-  const routerDefault = resolveRoleExtensions("router", selection);
-  assert.equal(
-    routerDefault.some((extension) => extension.tools?.some((tool) => tool.name === "codemode")),
-    false,
-  );
-  const defaultFilters = resolveRoleToolFilters("router", routerDefault);
-  assert.deepEqual(removedToolNames(defaultFilters.tools), ["powershell", "ls", "find", "grep"]);
-  assert.equal(defaultFilters.modelTools, null);
-  const routerPolicy = { router: { codemode: true, write: false } };
-  const router = resolveRoleExtensions("router", { ...selection, toolPolicy: routerPolicy });
+  const router = resolveRoleExtensions("router", selection);
+  const disabled = { router: { codemode: false } };
+  const direct = resolveRoleExtensions("router", { ...selection, toolPolicy: disabled });
+  const directFilters = resolveRoleToolFilters("router", direct, disabled);
+  assert.equal(directFilters.registered.has("codemode"), false);
+  assert.deepEqual(removedToolNames(directFilters.tools), ["powershell", "ls", "find", "grep"]);
+  assert.equal(directFilters.modelTools, null);
+  const routerPolicy = { router: { write: false } };
   const worker = resolveRoleExtensions("worker", selection);
   assert.ok(router.some((extension) => extension.tools?.some((tool) => tool.name === "codemode")));
   assert.ok(worker.some((extension) => extension.tools?.some((tool) => tool.name === "codemode")));
@@ -131,18 +126,6 @@ test("Router defaults enable read write edit bash while codemode serves searches
   });
   assert.deepEqual(removedToolNames(explicit.tools), ["powershell", "find"]);
   assert.deepEqual(removedToolNames(explicit.modelTools), ["ls"]);
-});
-
-test("composeRoleInstructions appends trimmed custom instructions and defaults omit stale protocols", () => {
-  assert.equal(composeRoleInstructions("Base"), "Base");
-  assert.equal(composeRoleInstructions("Base", "   "), "Base");
-  assert.equal(
-    composeRoleInstructions("Base", "  Custom rule.  "),
-    "Base\n\nAdditional instructions:\nCustom rule.",
-  );
-  for (const instructions of [DEFAULT_ROUTER_INSTRUCTIONS, DEFAULT_WORKER_INSTRUCTIONS]) {
-    assert.doesNotMatch(instructions, /ask_router|\breport tool\b|ticket read|worker read/);
-  }
 });
 
 test("role configuration keeps explicit clears distinct from Worker model snapshots", () => {

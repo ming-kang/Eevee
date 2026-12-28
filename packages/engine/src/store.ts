@@ -93,10 +93,8 @@ export function mergeToolsSettings(
 }
 
 function applyProjectSettings(doc: StoredProjectDoc, patch: UpdateProjectRequest) {
-  const { sharedInstructions, routerInstructions, env, tools, merge } = patch;
+  const { sharedInstructions, env, tools, merge } = patch;
   if (sharedInstructions !== undefined) doc.sharedInstructions = sharedInstructions ?? undefined;
-  if (routerInstructions !== undefined)
-    doc.routerInstructions = routerInstructions?.trim() ? routerInstructions : undefined;
   if (tools !== undefined)
     doc.tools =
       tools === null ? undefined : mergeToolsSettings(merge ? doc.tools : undefined, tools);
@@ -114,7 +112,6 @@ function toProjectSummary(entry: CachedProjectEntry): ProjectSummary {
     workspaces: [...doc.workspaces],
     ...(doc.sharedInstructions === undefined ? {} : { sharedInstructions: doc.sharedInstructions }),
     ...(doc.tools === undefined ? {} : { tools: structuredClone(doc.tools) }),
-    ...(doc.routerInstructions === undefined ? {} : { routerInstructions: doc.routerInstructions }),
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
   };

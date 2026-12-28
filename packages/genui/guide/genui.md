@@ -14,7 +14,7 @@ Decide what the user should understand, compare, or try, then use the plainest f
 - The effect of an input: a control next to what it changes.
 - A closer look at one of the items shown: let the user pick it in the `Chart` or `Table` itself. Don't repeat the items as buttons, or add a slider that only steps through them.
 - Several views of one subject: `Tabs`. If something outside must follow the view, give them `value` and `onChange`; don't add buttons or a Select for the same choice. What the user should compare goes side by side, not behind tabs.
-- A decision the work must wait for: `ask_user`. A click in a block doesn't reach you.
+- If work depends on the user's decision, ask outside the block. Clicks in a block don't reach you.
 - If the user asks for a block, write one even where Markdown would do.
 
 Give the main answer in Markdown before the block, so it makes sense without the block. Put text that changes with a control beside it in the block.

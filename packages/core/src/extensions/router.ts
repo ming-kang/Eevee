@@ -23,14 +23,7 @@ import { guideIndex } from "../guides.ts";
 import type { RouterHistoryAccess } from "../history/records.ts";
 import { routerHistoryTool } from "../history/router.ts";
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
-import {
-  composeRoleInstructions,
-  DEFAULT_ROUTER_INSTRUCTIONS,
-  formatRouterReferences,
-  ROUTER_EXTENSION,
-  ROUTER_PREAMBLE,
-  rolePromptParts,
-} from "../roles.ts";
+import { formatRouterReferences, ROUTER_EXTENSION, rolePromptParts } from "../roles.ts";
 import type { CreateTicketInput } from "../ticket-ops.ts";
 import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
 import { createRouterTicketTool } from "./router-ticket.ts";
@@ -84,8 +77,9 @@ export function createRouterExtension(
       createWithdrawQuestionTool(),
       defineTool({
         name: "end_turn",
+        callers: ["model"],
         description:
-          "End this turn silently without sending a message to the user. Call alone when routine coordination needs no update or an ask_user question is already visible. Pending work continues.",
+          "End silently when the user needs no update. Call alone. Pending work continues.",
         parameters: obj({}),
         execute: async () => ({
           output: [{ type: "text", text: "Turn ended silently." }],
@@ -96,18 +90,19 @@ export function createRouterExtension(
     ],
     ...rolePromptParts({
       config,
-      preamble: ROUTER_PREAMBLE,
+      role: "router",
       onWorkspaces: (workspaces) => {
         promptWorkspaces = workspaces;
       },
       getIndex,
       roleSections: [
-        section("router-role", () =>
-          composeRoleInstructions(DEFAULT_ROUTER_INSTRUCTIONS, config().routerInstructions),
-        ),
         section("references", () => formatRouterReferences(config().workspaces.length)),
         section("guides", ({ agent }) => (genui() ? guideIndex(agent.tools) : undefined)),
-        section("model-profiles", () => formatModelProfiles(config().modelProfiles)),
+        section("model-profiles", ({ agent }) =>
+          agent.tools.some((tool) => tool.name === "worker")
+            ? formatModelProfiles(config().modelProfiles)
+            : undefined,
+        ),
       ],
     }),
   });

@@ -82,16 +82,13 @@ export async function sendTicket(
     throw new ProjectError("invalid_request", "Ticket message must not be empty.");
   const before = await readStoredTicket(harness, id, context);
   if (normalized.kind === "start" && isClosedTicket(before))
-    throw new ProjectError(
-      "ticket_busy",
-      `Ticket ${id} is closed. Reopen it with ticket open before starting a Worker.`,
-    );
+    throw new ProjectError("ticket_busy", `Ticket ${id} is closed.`);
   const existing =
     normalized.kind === "send" ? requireWorker(before, normalized.workerId) : undefined;
   if (existing?.closedAt !== undefined)
     throw new ProjectError(
       "ticket_busy",
-      `Worker ${existing.id} is closed and cannot receive messages. Start a new Worker instead.`,
+      `Worker ${existing.id} is closed and cannot receive messages.`,
     );
   const plan =
     normalized.kind === "start"
@@ -121,11 +118,7 @@ export async function sendTicket(
     const now = Date.now();
     let worker: StoredWorker;
     if (normalized.kind === "start") {
-      if (isClosedTicket(ticket))
-        throw new ProjectError(
-          "ticket_busy",
-          `Ticket ${id} is closed. Reopen it with ticket open before starting a Worker.`,
-        );
+      if (isClosedTicket(ticket)) throw new ProjectError("ticket_busy", `Ticket ${id} is closed.`);
       if (!plan)
         throw new ProjectError("ticket_busy", `Worker launch plan for ${id} is unavailable.`);
       worker = await startWorker(tx, ticket, normalized, plan, now);
@@ -140,7 +133,7 @@ export async function sendTicket(
       if (!conversation || worker.closedAt !== undefined)
         throw new ProjectError(
           "ticket_busy",
-          `Worker ${worker.id} is closed and cannot receive messages. Start a new Worker instead.`,
+          `Worker ${worker.id} is closed and cannot receive messages.`,
         );
       await submitInput(tx, conversation, {
         conversationId: conversation.id,

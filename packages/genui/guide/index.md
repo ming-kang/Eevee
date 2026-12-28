@@ -8,4 +8,4 @@ const seconds = 2 ** n - 1
 <Text>{n} retries wait {seconds} seconds in total.</Text>
 ```
 
-A block of only these two components needs no guide. For anything else, such as a button, a chart, or a list, read `eevee:guide/genui` first unless it is already in your context; HTML tags and styles don't work. Use Mermaid for graphs and `ask_user` for decisions you must wait on.
+A block of only these two components needs no guide. For anything else, such as a button, a chart, or a list, read `eevee:guide/genui` first unless it is already in your context; HTML tags and styles don't work. Use Mermaid for graphs.

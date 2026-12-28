@@ -40,7 +40,6 @@ export const PROJECT_FIELDS = {
   workspaces: arr(str({ pattern: "\\S" }), { minItems: 1 }),
   sharedInstructions: opt(str()),
   tools: opt(ToolsSettingsSchema),
-  routerInstructions: opt(str()),
 };
 
 const PROJECT_SUMMARY_PROPERTIES = {
@@ -80,7 +79,6 @@ export const UpdateProjectRequestSchema = obj({
   sharedInstructions: opt(nullable(str())),
   tools: opt(nullable(ToolsSettingsSchema)),
   env: opt(nullable(ProjectEnvSchema)),
-  routerInstructions: opt(nullable(str())),
   merge: opt(bool()),
 });
 export type UpdateProjectRequest = Static<typeof UpdateProjectRequestSchema>;

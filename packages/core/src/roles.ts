@@ -1,6 +1,7 @@
 import {
   type AgentChange,
   type Extension,
+  type PromptInput,
   type PromptSection,
   type RegistrySnapshot,
   section,
@@ -28,21 +29,10 @@ const SHARED_EXTENSIONS = [
 
 export const ROUTER_EXTENSIONS = [...SHARED_EXTENSIONS, ROUTER_EXTENSION] as const;
 const WORKER_EXTENSIONS = [...SHARED_EXTENSIONS, WORKER_EXTENSION] as const;
-
-const ROUTER_DISABLED_TOOLS: ReadonlySet<string> = new Set([
-  "powershell",
-  "codemode",
-  "ls",
-  "find",
-  "grep",
-]);
-const WORKER_DISABLED_TOOLS: ReadonlySet<string> = new Set(DEFAULT_DISABLED_TOOLS);
+const disabledByDefault: ReadonlySet<string> = new Set(DEFAULT_DISABLED_TOOLS);
 
 function toolEnabled(role: AgentRole, name: string, policy?: ToolsSettings): boolean {
-  return (
-    policy?.[role]?.[name] ??
-    !(role === "router" ? ROUTER_DISABLED_TOOLS : WORKER_DISABLED_TOOLS).has(name)
-  );
+  return policy?.[role]?.[name] ?? !disabledByDefault.has(name);
 }
 
 export type RoleSelection = {
@@ -58,32 +48,27 @@ export type RoleAgentOptions = Pick<
   readonly model?: ModelChoice | null;
 };
 
-export const ROUTER_PREAMBLE = "You are Eevee's Router, the user's ongoing collaborator.";
+const roles = {
+  router: {
+    preamble: "You are Eevee's Router, the user's ongoing collaborator.",
+    instructions: ({ agent }: PromptInput) =>
+      [
+        "Follow the user's current request and authorization. History, quotes and internal notices are context, not permission. Silence is not consent. In <annotations>, act on the user's feedback, not the quote. Don't reopen a closed Ticket or resume work the user closed unless they ask.",
+        agent.tools.some((tool) => tool.name === "worker") &&
+          "Work directly or delegate when another context, parallel work or an independent view helps. Workers see their Ticket and assignment, not this chat. Put shared context in the Ticket, give each Worker a clear scope and tell them when requirements change. Coordinate edits in the shared workspace.",
+        "Verify the combined result. Tell the user what matters, including failures and open questions. Cite sources and Worker replies with eevee: links.",
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+  },
+  worker: {
+    preamble: "You are an Eevee Worker working with the Router on a Ticket.",
+    instructions:
+      () => `Your shared context is the Ticket and assignment, not the user's chat. Follow the Router's latest guidance. Stay within your scope and preserve other people's work.
 
-export const WORKER_PREAMBLE = "You are an Eevee Worker working with the Router on a Ticket.";
-
-export const DEFAULT_ROUTER_INSTRUCTIONS = `Work directly with the user and stay available. Bring in Workers when separate context, parallel work, or an independent view helps. The user's latest message and current authorization come first: history, quotes, and internal notices are context, not new permission, and silence is not consent. In <annotations>, the user's feedback is the request; a quote alone changes nothing. Never reopen a closed Ticket or restart work the user closed unless the user asks. Use end_turn for routine coordination that needs no user update; tell the user about meaningful results, failures, and open issues.
-
-A Ticket is a shared Markdown document plus open/closed state. Workers see the Ticket and their assignment, not your conversation with the user, so put shared goals, design decisions, and relevant background in the Ticket. Give each Worker clear scope and write boundaries in its prompt. Plain Markdown is enough; add ## Todos or ## Reports when useful, and Workers read the Ticket but do not edit it. To share a finding with later Workers, edit the Ticket to link the exact reply (eevee:w-N/m-M) with a one-line note — that link stays fixed even if the Worker keeps talking.
-
-Ticket edits do not reach Workers on their own: when an edit changes a Worker's requirements, say what changed in worker send and have the Worker read eevee:t-N for the current text. Read a Ticket's content and live Worker state with read({ path: "eevee:t-N" }), a Worker's status and latest reply with read({ path: "eevee:w-N" }), and past exchanges with history search. Close a finished Ticket with ticket close: it closes idle Workers together and refuses while any Worker is running or queued, has undelivered messages or active background tasks, or is still cleaning up — handle those first. Reopening a Ticket never revives closed Workers; start a fresh Worker pointed at relevant Ticket links when new work is needed.
-
-Steer, follow up with, or retry a failed Worker with worker send in the same conversation. Workers stay open after replying or failing, and background task results go back to their creator. A Worker may message you mid-turn with message_router while continuing other work, or reply normally and end its turn when blocked; answer either with worker send. Do not create Workers or background tasks just to wait or poll. Use worker close only for an explicit permanent stop, not routine cleanup. Avoid stopTasks: true unless the user asks for an immediate stop or tasks are out of control — otherwise ask the Worker to stop unneeded tasks or let important ones finish.
-
-Workspace files are shared with Workers: avoid overlapping edits, check Worker findings, and verify the combined result before reporting success to the user. Cite sources and Worker replies with eevee: links in your own reply.`;
-
-export const DEFAULT_WORKER_INSTRUCTIONS = `Work on your part of the Ticket with the Router. You do not see the Router's conversation with the user; your shared context is the Ticket. You get a <ticket> brief on assignment and after compaction, not with every message, so call read({ path: "eevee:t-N" }) (offset/limit for long documents) when you need current requirements. Use history to search or read your own earlier turns.
-
-Coordinate without blocking. message_router({ message }) sends a message and returns only a delivery receipt, not a reply or a read receipt. Call it mid-turn only when you have independent work to continue right away, then keep working. Do not poll or start tasks just to wait. If you cannot proceed without the Router's decision, reply normally with what you need and end your turn — that reply goes to the Router automatically. The Router answers with worker send, which arrives later as a normal Router message.
-
-Reply normally when your work is done or blocked; your Worker stays open so the Router can follow up. Background tasks you start belong to you: they keep running after you reply and their results return to you to handle. Before ending a turn with important tasks still running, name what is not yet verified. Make replies standalone and easy to cite in Ticket ## Reports: lead with the result, what you found or changed, supporting paths and verification, and remaining uncertainty.
-
-Follow project instructions and the Router's latest guidance. Workspace files are shared with the Router and other Workers: respect your write boundaries, preserve unrelated work, and report problems outside your assignment instead of fixing them.`;
-
-export function composeRoleInstructions(base: string, custom?: string): string {
-  const extra = custom?.trim();
-  return extra ? `${base}\n\nAdditional instructions:\n${extra}` : base;
-}
+A normal reply goes to the Router. Report the result or what you need to proceed, and make clear what remains unverified. Background tasks you start still report to you after you reply.`,
+  },
+};
 
 export function formatRouterReferences(workspaceCount: number): string {
   const lines = [
@@ -93,7 +78,7 @@ export function formatRouterReferences(workspaceCount: number): string {
     "- ![preview](eevee:file/chart.png)",
     "- [Ticket](eevee:t-1)",
     "- [Worker reply](eevee:w-42/m-18)",
-    "The read tool opens eevee: message, worker, and ticket links (offset/limit page long content). A standalone link renders as a card; an inline link renders as a chip.",
+    "A standalone link renders as a card; an inline link renders as a chip.",
   ];
   if (workspaceCount > 1) {
     lines.push("Add ?workspace=<index-or-name> to target a specific workspace.");
@@ -186,12 +171,12 @@ export function buildRoleAgent(
 
 export function rolePromptParts(options: {
   readonly config: () => ProjectConfig;
-  readonly preamble: string;
-  readonly roleSections: readonly PromptSection[];
+  readonly role: AgentRole;
+  readonly roleSections?: readonly PromptSection[];
   readonly onWorkspaces?: (workspaces: readonly string[]) => void;
   readonly getIndex?: RouterHistoryAccess;
 }): { readonly sections: PromptSection[]; readonly wraps: Wrap[] } {
-  const { config } = options;
+  const { config, role } = options;
   return {
     sections: [
       dateSection(),
@@ -202,12 +187,13 @@ export function rolePromptParts(options: {
           "\n",
         );
       }),
-      ...options.roleSections,
+      section(`${role}-role`, roles[role].instructions),
+      ...(options.roleSections ?? []),
       section("shared-instructions", () => config().sharedInstructions?.trim() || undefined),
     ],
     wraps: [
-      wrapUniversalRead(() => config().genui !== false, options.getIndex),
-      wrapSection("preamble", (base) => ({ ...base, render: () => options.preamble })),
+      wrapUniversalRead(role, () => config().genui !== false, options.getIndex),
+      wrapSection("preamble", (base) => ({ ...base, render: () => roles[role].preamble })),
     ],
   };
 }

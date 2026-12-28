@@ -81,7 +81,8 @@ test("ticket tool implements Markdown open, edit, close, list and atomic idle cl
     },
   ]);
   assert.equal(opened[0]?.isError, false);
-  assert.match(opened[0]?.text ?? "", /Opened t-1 \[open\] Plan/);
+  assert.equal(opened[0]?.text, "Opened t-1 · Plan");
+  assert.deepEqual((await project.tickets.get(TicketId.from(1))).workers, []);
   const ticketId = TicketId.from(1);
 
   const toggled = await invoke([
@@ -91,10 +92,16 @@ test("ticket tool implements Markdown open, edit, close, list and atomic idle cl
     },
   ]);
   assert.equal(toggled[0]?.isError, false);
+  assert.equal(toggled[0]?.text, "Updated t-1 · Plan");
   assert.deepEqual(ticketTodoProgress((await project.tickets.get(ticketId)).content), {
     total: 3,
     completed: 1,
   });
+
+  const unchanged = await invoke([
+    { name: "ticket", args: { action: "edit", ticketId, oldText: "first", newText: "first" } },
+  ]);
+  assert.equal(unchanged[0]?.text, "Unchanged t-1 · Plan");
 
   const badEdits = await invoke([
     { name: "ticket", args: { action: "edit", ticketId, oldText: "absent", newText: "x" } },
@@ -103,6 +110,7 @@ test("ticket tool implements Markdown open, edit, close, list and atomic idle cl
   assert.ok(badEdits.every((result) => result.isError));
   assert.match(badEdits[0]?.text ?? "", /oldText was not found/);
   assert.match(badEdits[1]?.text ?? "", /occurs 2 times/);
+  for (const result of badEdits) assert.doesNotMatch(result.text, /Read eevee:|retry/);
 
   await invoke([
     {
@@ -131,6 +139,8 @@ test("ticket tool implements Markdown open, edit, close, list and atomic idle cl
 
   const closeBlocked = await invoke([{ name: "ticket", args: { action: "close", ticketId } }]);
   assert.equal(closeBlocked[0]?.isError, true);
+  assert.match(closeBlocked[0]?.text ?? "", new RegExp(`${w2Id} .*active background tasks`));
+  assert.doesNotMatch(closeBlocked[0]?.text ?? "", /use worker close/);
   assert.equal((await project.tickets.get(ticketId)).closedAt, undefined);
   const afterRefusal = await project.tickets.get(ticketId);
   assert.ok(afterRefusal.workers.every((worker) => worker.closedAt === undefined));
@@ -148,6 +158,7 @@ test("ticket tool implements Markdown open, edit, close, list and atomic idle cl
 
   const closedTicket = await invoke([{ name: "ticket", args: { action: "close", ticketId } }]);
   assert.equal(closedTicket[0]?.isError, false);
+  assert.equal(closedTicket[0]?.text, "Closed t-1 · Plan");
   const afterClose = await project.tickets.get(ticketId);
   assert.ok(afterClose.workers.every((worker) => worker.closedAt !== undefined));
   const firstClosedAt = afterClose.closedAt;
@@ -161,6 +172,7 @@ test("ticket tool implements Markdown open, edit, close, list and atomic idle cl
   ]);
   assert.equal(editClosed[0]?.isError, true);
   assert.match(editClosed[0]?.text ?? "", /is closed/);
+  assert.doesNotMatch(editClosed[0]?.text ?? "", /reopen/i);
 
   const reopened = await invoke([{ name: "ticket", args: { action: "open", ticketId } }]);
   assert.equal(reopened[0]?.isError, false);

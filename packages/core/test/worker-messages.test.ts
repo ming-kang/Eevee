@@ -97,7 +97,7 @@ test("a Worker message notice and normal reply survive restart, inspection, and 
   assert.equal((await p.tickets.get(id)).workers[0]?.closedAt, undefined);
   assert.equal(messageNotices, 1);
   assert.equal(followUps, 1);
-  assert.match(receipt, /Delivered to the Router/);
+  assert.equal(receipt, "Sent to Router.");
   assert.equal((await p.tickets.get(id)).workers.length, 1);
 });
 

@@ -100,10 +100,6 @@ function mergeEngineSettings(current: EngineSettings, patch: EngineSettingsPatch
   else if (patch.tools)
     next.tools =
       patch.merge === false ? patch.tools : mergeToolsSettings(current.tools, patch.tools);
-  if (patch.routerInstructions !== undefined) {
-    if (patch.routerInstructions?.trim()) next.routerInstructions = patch.routerInstructions;
-    else delete next.routerInstructions;
-  }
   if (patch.genui !== undefined) next.genui = patch.genui;
   if (patch.proxy === null) delete next.proxy;
   else if (patch.proxy) next.proxy = normalizeNetworkProxy(patch.proxy);
@@ -141,7 +137,6 @@ type EngineKnobsSnapshot = {
   readonly modelSlots: ModelSlots;
   readonly limits: ProjectLimits;
   readonly tools?: ToolsSettings;
-  readonly routerInstructions?: string;
   readonly genui: boolean;
 };
 
@@ -160,7 +155,6 @@ export function engineKnobs(store: EngineStore, defaults: EngineDefaults): Engin
       modelSlots: mergeModelSlots(defaults.defaultModelSlots, settings.models) ?? {},
       limits: resolveProjectLimits(defaults, settings),
       tools: settings.tools,
-      routerInstructions: settings.routerInstructions,
       genui: settings.genui !== false,
     };
     cachedRev = rev;

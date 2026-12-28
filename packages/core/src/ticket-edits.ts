@@ -15,10 +15,7 @@ function countOccurrences(content: string, needle: string): number {
 
 export function editTicketInTx(ticket: StoredTicket, input: TicketTextEditRequest): boolean {
   if (isClosedTicket(ticket))
-    throw new ProjectError(
-      "invalid_request",
-      `Ticket ${ticket.id} is closed. Reopen it with ticket open before editing.`,
-    );
+    throw new ProjectError("invalid_request", `Ticket ${ticket.id} is closed.`);
   if (typeof input.oldText !== "string" || input.oldText.length === 0)
     throw new ProjectError("invalid_request", "Ticket edit requires a non-empty oldText.");
   if (typeof input.newText !== "string")
@@ -28,8 +25,8 @@ export function editTicketInTx(ticket: StoredTicket, input: TicketTextEditReques
     throw new ProjectError(
       "invalid_request",
       count === 0
-        ? `oldText was not found in Ticket ${ticket.id}. Read eevee:${ticket.id} and retry with exact current text.`
-        : `oldText occurs ${count} times in Ticket ${ticket.id}; it must match exactly once. Read eevee:${ticket.id} and retry with more context.`,
+        ? `oldText was not found in Ticket ${ticket.id}.`
+        : `oldText occurs ${count} times in Ticket ${ticket.id}; it must match exactly once.`,
     );
   const at = ticket.content.indexOf(input.oldText);
   const content =

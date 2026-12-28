@@ -158,7 +158,8 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
       assert.ok(toolNames(initial.agent).includes(name), `initial Worker offers ${name}`);
     }
     assert.equal(toolNames(initial.agent).includes("ask_router"), false);
-    assert.ok(initial.agent.callable.some((tool) => tool.name === "message_router"));
+    assert.ok(!initial.agent.callable.some((tool) => tool.name === "message_router"));
+    assert.doesNotMatch(initial.sections.codemode ?? "", /\bmessage_router\b/);
     for (const name of ["ticket", "report"]) {
       assert.equal(toolNames(initial.agent).includes(name), false, `Worker lacks ${name}`);
     }
@@ -178,25 +179,30 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
     assert.ok(initial.sections.skills?.includes("Use read to load"));
 
     const initialRouter = await renderAgentSections(project, project.root);
-    for (const name of ["read", "write", "edit", "bash", "tasks", "ticket", "ask_user"]) {
-      assert.ok(toolNames(initialRouter.agent).includes(name), `Router offers ${name}`);
-      assert.ok(
-        initialRouter.agent.callable.some((tool) => tool.name === name),
-        `Router can call ${name}`,
-      );
+    const offered = new Set(toolNames(initialRouter.agent));
+    const nested = new Set(initialRouter.agent.callable.map((tool) => tool.name));
+    for (const name of ["read", "write", "edit", "bash", "tasks"]) {
+      assert.ok(offered.has(name) && nested.has(name), `Router can also call ${name} in scripts`);
     }
-    for (const name of ["powershell", "codemode", "ls", "find", "grep"]) {
-      assert.equal(
-        toolNames(initialRouter.agent).includes(name),
-        false,
-        `default Router hides ${name}`,
-      );
-      assert.equal(
-        initialRouter.agent.callable.some((tool) => tool.name === name),
-        false,
-        `default Router cannot call ${name}`,
-      );
+    for (const name of [
+      "codemode",
+      "ticket",
+      "worker",
+      "ask_user",
+      "withdraw_question",
+      "end_turn",
+    ]) {
+      assert.ok(offered.has(name) && !nested.has(name), `Router calls ${name} directly`);
     }
+    for (const name of ["ls", "find", "grep"]) {
+      assert.ok(!offered.has(name) && nested.has(name), `Router scripts can call ${name}`);
+    }
+    assert.ok(!offered.has("powershell") && !nested.has("powershell"));
+    assert.match(initialRouter.sections.codemode ?? "", /\bgrep\b/);
+    assert.doesNotMatch(
+      initialRouter.sections.codemode ?? "",
+      /\b(?:ticket|worker|ask_user|withdraw_question|end_turn)\b/,
+    );
     assert.ok(initialRouter.sections.skills?.includes("Use read to load"));
 
     config.update((current) => ({
@@ -272,8 +278,16 @@ test("live tool policy reconfigures queued Workers, prompts, and newly dispatche
     assert.match(limited.sections.codemode ?? "", /\bfind\b/);
     assert.doesNotMatch(limited.sections.codemode ?? "", /\bgrep\b|\btasks\b/);
     assert.doesNotMatch(limited.sections.rules ?? "", /\bgrep\b|\btasks\b/);
-    config.update((current) => ({ ...current, toolPolicy: { worker: { codemode: false } } }));
+    config.update((current) => ({
+      ...current,
+      toolPolicy: { worker: { codemode: false }, router: { codemode: false, find: true } },
+    }));
     await project.configApplied();
+    const routerDirect = await renderAgentSections(project, project.root);
+    assert.equal(routerDirect.sections.codemode, undefined);
+    assert.ok(!toolNames(routerDirect.agent).includes("codemode"));
+    assert.ok(toolNames(routerDirect.agent).includes("find"));
+    assert.ok(!routerDirect.agent.callable.some((tool) => tool.name === "grep"));
     const direct = await renderAgentSections(project, firstConversation);
     assert.equal(direct.sections.codemode, undefined);
     assert.doesNotMatch(direct.sections.rules ?? "", /codemode|api\(/i);

@@ -88,10 +88,10 @@ test("project MCP init does not block other projects, export, or same-project sa
       await waitFor(() => !engine.isProjectOpen(b.id), "independent project idle eviction");
       assert.equal(engine.isProjectOpen(a.id), true);
       const saveA1 = engine.projects.update(a.id, { title: "A1" });
-      const saveA2 = engine.projects.update(a.id, { routerInstructions: "Second" });
+      const saveA2 = engine.projects.update(a.id, { sharedInstructions: "Second" });
       pending.push(saveA1, saveA2);
       await waitFor(
-        () => engine.projects.get(a.id).routerInstructions === "Second",
+        () => engine.projects.get(a.id).sharedInstructions === "Second",
         "A commits",
         1_500,
       );
@@ -102,9 +102,9 @@ test("project MCP init does not block other projects, export, or same-project sa
       const [appliedA, r1, r2] = await withTimeout(aAll, 2_000, "A saves after release");
       const finalA = engine.projects.get(a.id);
       assert.deepEqual([aDone, appliedA.status[0]?.status], [true, "connected"]);
-      assert.deepEqual([r1.project.title, r1.project.routerInstructions], ["A1", undefined]);
-      assert.deepEqual([r2.project.title, r2.project.routerInstructions], ["A1", "Second"]);
-      assert.deepEqual([finalA.title, finalA.routerInstructions], ["A1", "Second"]);
+      assert.deepEqual([r1.project.title, r1.project.sharedInstructions], ["A1", undefined]);
+      assert.deepEqual([r2.project.title, r2.project.sharedInstructions], ["A1", "Second"]);
+      assert.deepEqual([finalA.title, finalA.sharedInstructions], ["A1", "Second"]);
       using projectA = await engine.acquireProject(a.id);
       assert.equal(projectA.handle, opened[0]?.handle);
       const tools = (await projectA.handle.root.agent(BACKGROUND_CONTEXT)).tools.map((t) => t.name);

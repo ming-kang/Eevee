@@ -33,7 +33,7 @@ export async function closeTicketInTx(tx: Tx, ticket: StoredTicket, at: number):
       if (schedule.deliveryFrom[conversationId] !== undefined) reasons.push("undelivered result");
       if ((await tx.doc(InboxDoc, conversationId)).items.length > 0)
         reasons.push(
-          "unread guidance: another worker send makes it continue, worker close discards it",
+          "unread guidance: resuming the Worker delivers it; closing the Worker discards it",
         );
     }
     if (reasons.length > 0) blocked.push(`${worker.id} (${reasons.join(", ")})`);
@@ -41,7 +41,7 @@ export async function closeTicketInTx(tx: Tx, ticket: StoredTicket, at: number):
   if (blocked.length > 0)
     throw new ProjectError(
       "ticket_busy",
-      `Cannot close Ticket ${ticket.id} while Workers are not ready to seal: ${blocked.join("; ")}. Finish their work or use worker close to stop them explicitly.`,
+      `Cannot close Ticket ${ticket.id}: ${blocked.join("; ")}.`,
     );
   for (const worker of ticket.workers) worker.closedAt ??= at;
   await setTicketClosed(tx, ticket, true);

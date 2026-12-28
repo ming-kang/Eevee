@@ -41,17 +41,13 @@ export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
   const guardedRead = guard.read(read);
   const readTool = {
     ...guardedRead,
-    description: `${guardedRead.description} Use read rather than cat for file contents, with offset and limit for large files.`,
+    description: `${guardedRead.description} Use read rather than cat for file contents.`,
   };
-  const guardedWrite = guard.write(createWriteTool());
-  const writeTool = {
-    ...guardedWrite,
-    description: `${guardedWrite.description} Use write for new files or complete rewrites of files you have read.`,
-  };
+  const writeTool = guard.write(createWriteTool());
   const guardedEdit = guard.edit(createEditTool());
   const editTool = {
     ...guardedEdit,
-    description: `${guardedEdit.description} Include multiple disjoint edits in one call. Batch targeted edits to one file in one call, keeping each oldText match short, unique and non-overlapping.`,
+    description: `${guardedEdit.description} Batch multiple disjoint edits to the same file in one call.`,
   };
   const bashBase = createBashTool(options.bash);
   const bashTool = {

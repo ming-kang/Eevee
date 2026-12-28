@@ -277,10 +277,7 @@ test("settings, model profiles, project updates, and instructions take effect li
       assert.deepEqual(usage.byRole.worker, { totalTokens: 0, cost: 0 });
       assert.equal(usage.daily[0]?.totalTokens, usage.byRole.router.totalTokens);
 
-      await client.updateProject(projectId, {
-        sharedInstructions: "Shared directive v2",
-        routerInstructions: "Project Router directive",
-      });
+      await client.updateProject(projectId, { sharedInstructions: "Shared directive v2" });
 
       await client.putModelProfiles({
         profiles: [
@@ -299,19 +296,16 @@ test("settings, model profiles, project updates, and instructions take effect li
       });
       assert.equal(updatedProj.project.title, "Beta");
       assert.equal(updatedProj.project.sharedInstructions, "Shared directive v2");
-      assert.equal(updatedProj.project.routerInstructions, "Project Router directive");
       assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).cwd, ws2);
 
       await client.patchSettings({
         backgroundAfterMs: 5,
-        routerInstructions: "Global Router directive",
         models: { router: { provider: "faux", modelId: "faux-2" } },
       });
 
       await sendAndWait("turn 2");
       assert.ok(seenPrompts[1]?.includes("Shared directive v2"));
-      assert.ok(seenPrompts[1]?.includes("Project Router directive"));
-      assert.equal(seenPrompts[1]?.includes("Global Router directive"), false);
+      assert.equal(seenPrompts[1]?.includes("Shared directive v1"), false);
       assert.ok(seenPrompts[1]?.includes("Project: Beta"));
       assert.ok(seenPrompts[1]?.includes("- fast-worker: Quick edits"));
       assert.ok(seenPrompts[1]?.includes("Prefer fast-worker for simple tasks."));
@@ -319,17 +313,11 @@ test("settings, model profiles, project updates, and instructions take effect li
       assert.equal(seenPrompts[1]?.includes("WS1_ONLY_CONTEXT_MARKER"), false);
       assert.equal(seenModels[1], "faux-2");
 
-      const cleared = await client.updateProject(projectId, {
-        sharedInstructions: null,
-        routerInstructions: null,
-      });
+      const cleared = await client.updateProject(projectId, { sharedInstructions: null });
       assert.equal(cleared.project.sharedInstructions, undefined);
-      assert.equal(cleared.project.routerInstructions, undefined);
       await sendAndWait("turn 3");
       assert.equal(seenPrompts[2]?.includes("Shared directive v2"), false);
-      assert.equal(seenPrompts[2]?.includes("Project Router directive"), false);
-      assert.ok(seenPrompts[2]?.includes("Global Router directive"));
-      await client.patchSettings({ routerInstructions: null });
+      assert.ok(seenPrompts[2]?.includes("WS2_LIVE_CONTEXT_MARKER"));
     }
   });
 });
@@ -495,6 +483,43 @@ test("Worker usage is merged into project totals and attributed to its own role"
     },
     { responseFactory: () => fauxAssistantMessage("done") },
   );
+});
+
+test("project instructions stay separate in one workspace across restart and global config restore", async () => {
+  await withTempDir(async (dir) => {
+    const options = { dir, userHomeDir: null };
+    const workspace = join(dir, "workspace");
+    await mkdir(workspace);
+    const workspaces = [workspace];
+    const { a, b, backup } = await withTestEngine(async ({ client }) => {
+      const { project: a } = await client.createProject({
+        workspaces,
+        sharedInstructions: "RULE_A",
+      });
+      const { project: b } = await client.createProject({
+        workspaces,
+        sharedInstructions: "RULE_B",
+      });
+      await client.putSettings({ backgroundAfterMs: 250 });
+      const backup = await client.exportConfig();
+      assert.doesNotMatch(JSON.stringify(backup), /RULE_A|RULE_B/);
+      assert.doesNotMatch(
+        JSON.stringify(await client.exportConfig({ includeSecrets: true })),
+        /RULE_A|RULE_B/,
+      );
+      await client.updateProject(a.id, { sharedInstructions: null });
+      assert.equal((await client.getProject(b.id)).project.sharedInstructions, "RULE_B");
+      await client.putSettings({ backgroundAfterMs: 500 });
+      return { a, b, backup };
+    }, options);
+
+    await withTestEngine(async ({ client }) => {
+      await client.importConfig(backup);
+      assert.equal((await client.getSettings()).backgroundAfterMs, 250);
+      assert.equal((await client.getProject(a.id)).project.sharedInstructions, undefined);
+      assert.equal((await client.getProject(b.id)).project.sharedInstructions, "RULE_B");
+    }, options);
+  });
 });
 
 test("config export omits auth.json secrets and round-trips into a fresh home", async () => {

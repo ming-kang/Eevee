@@ -294,8 +294,9 @@ test("Router worker close tool returns structured refusal guidance and stopTasks
     assert.match(refusedText, /background_tasks_active/);
     assert.match(refusedText, /\[(running|queued)\]/);
     assert.match(refusedText, /tool-close-svc/);
-    assert.match(refusedText, /worker send/);
-    assert.match(refusedText, /stopTasks: true/);
+    assert.ok(refusedText.includes(a.workerId));
+    assert.match(refusedText, /task-\d+/);
+    assert.doesNotMatch(refusedText, /stopTasks|worker send/);
     assert.equal((await p.tickets.get(a.id)).workers[0]?.closedAt, undefined);
 
     const stoppedText = await invoke({ action: "close", workerId: a.workerId, stopTasks: true });

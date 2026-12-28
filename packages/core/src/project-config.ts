@@ -49,8 +49,6 @@ export type ProjectConfig = {
   readonly workspaces: readonly [string, ...string[]];
   readonly env?: Readonly<Record<string, string>>;
   readonly sharedInstructions?: string;
-  readonly routerInstructions?: string;
-  readonly workerInstructions?: string;
   readonly genui?: boolean;
   readonly modelSlots?: ModelSlots;
   readonly modelProfiles?: ModelProfilesDocument;
@@ -69,11 +67,11 @@ export function formatModelProfiles(doc: ModelProfilesDocument | undefined): str
   const notes = doc?.notes?.trim();
   const lines = profiles.length
     ? [
-        "Worker model profiles (every Worker needs one: set `profile` on `worker start` or the Ticket):",
+        "Worker profiles (set `profile` on the Ticket or `worker start`):",
         ...profiles.map(({ id, description }) => `- ${id}: ${description}`),
       ]
     : [
-        "No Worker profile has a model, so Workers can't be started. When work needs one, ask the user to choose a model for a Worker profile in Settings → Models.",
+        "No Worker profile has a model. Workers cannot start until one is set in Settings → Models.",
       ];
   if (notes) lines.push("", notes);
   return lines.join("\n");

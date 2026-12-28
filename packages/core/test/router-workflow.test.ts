@@ -51,7 +51,7 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
           errors.push(text);
           return reply("Tool failed.");
         }
-        if (text.startsWith("Opened t-") && !text.includes("[closed]")) {
+        if (last.toolName === "ticket" && text.startsWith("Opened t-")) {
           ticketId = TicketId.parse(/t-\d+/.exec(text)?.[0]);
           if (!reopenedOnce) {
             reopenedOnce = true;
@@ -78,11 +78,7 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
           workerId = WorkerId.parse(/Started Worker (w-\d+)/.exec(text)?.[1]);
           return tool("end_turn");
         }
-        if (
-          text.startsWith("Updated t-") &&
-          last.toolName === "ticket" &&
-          /\| open Workers /.test(text)
-        ) {
+        if (last.toolName === "ticket" && text.startsWith("Updated t-")) {
           return tool("worker", {
             action: "send",
             workerId,
@@ -92,11 +88,7 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
         if (last.toolName === "worker" && text.startsWith("Closed Worker")) {
           return tool("ticket", { action: "close", ticketId });
         }
-        if (
-          last.toolName === "ticket" &&
-          text.startsWith("Updated t-") &&
-          text.includes("[closed]")
-        ) {
+        if (last.toolName === "ticket" && text.startsWith("Closed t-")) {
           return reply(`Check complete. [Reply](${replyLink}) differs from the data.`);
         }
         return tool("end_turn");

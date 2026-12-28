@@ -82,8 +82,12 @@ test("Worker replies, failures and individual closes never close their Ticket; c
 
   await assert.rejects(
     routerSendTicket(p, id, { kind: "start", title: "Late start" }, "New work"),
-    /closed/,
+    { code: "ticket_busy", message: `Ticket ${id} is closed.` },
   );
+  await assert.rejects(routerSendTicket(p, id, { kind: "send", workerId }, "Late message"), {
+    code: "ticket_busy",
+    message: `Worker ${workerId} is closed and cannot receive messages.`,
+  });
 
   await p.tickets.close(id);
   assert.equal((await p.tickets.get(id)).closedAt, closedAt);

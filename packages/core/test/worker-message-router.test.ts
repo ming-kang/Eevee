@@ -62,8 +62,8 @@ test("message_router returns an immediate receipt, continues independent work, a
   );
   await waitFor(() => isProjectQuiet(project), "Router handled both notices");
 
-  assert.match(receipt, /^Delivered to the Router for t-\d+ \(w-\d+\)\./);
-  assert.match(receipt, /does not wait for a reply/);
+  assert.match(receipt, /\bRouter\b/);
+  assert.doesNotMatch(receipt, /wait|continue|end your turn/i);
   assert.equal((await project.tickets.get(started.id)).workers[0]?.activity, "idle");
   assert.deepEqual((await project.tickets.result(started.id, started.workerId)).editedPaths, [
     "checks.txt",
@@ -124,10 +124,7 @@ test("message_router deduplicates retries by task in the notice commit and rejec
   const first = await tool.execute({ message: "  Retry-safe update  " }, fakeApi, context);
   const replay = await tool.execute({ message: "  Retry-safe update  " }, fakeApi, context);
   assert.deepEqual(first, replay);
-  assert.equal(
-    first.structuredOutput && JSON.stringify(first.structuredOutput),
-    '{"delivered":true}',
-  );
+  assert.deepEqual(first.structuredOutput, { delivered: true });
 
   const blank = await tool.execute({ message: "   " }, fakeApi, context);
   assert.equal(blank.isError, true);
@@ -149,46 +146,35 @@ test("message_router deduplicates retries by task in the notice commit and rejec
   );
 });
 
-test("message_router is callable from Code Mode and delivers each nested message without waiting", async (t) => {
-  let sawReceipt = "";
+test("Worker Code Mode cannot send a message_router notice", async (t) => {
+  const code = 'return await tools.message_router({ message: "Nested note" });';
   const f = await openTestProject({
-    responses: fauxResponses((ctx) => {
-      const last = lastNonSystem(ctx);
-      const text = last ? messageText(last) : "";
-      if (last?.role === "user" && text.endsWith("Notify twice.")) {
-        const code = [
-          'const a = await tools.message_router({ message: "First Code Mode note" });',
-          'const b = await tools.message_router({ message: "Second Code Mode note" });',
-          'if (!a.delivered || !b.delivered) throw new Error("missing delivery receipt");',
-          'return "CODE-MODE-DELIVERED";',
-        ].join("\n");
-        return reply([call("codemode", { code })], { stopReason: "toolUse" });
-      }
-      if (last?.role === "toolResult" && last.toolName === "codemode") {
-        sawReceipt = text;
-        return reply("Sent both notes from Code Mode.");
-      }
-      return reply("Noted.");
-    }),
+    responses: [
+      reply([call("codemode", { code })], { stopReason: "toolUse" }),
+      ...fauxResponses(() => reply("Noted.")),
+    ],
   });
   t.after(() => f.close());
   const { project } = f;
-  const started = await startTicket(project, { title: "CM", prompt: "Notify twice." });
-  await waitFor(
-    async () =>
-      sawReceipt.includes("CODE-MODE-DELIVERED") &&
-      (await project.tickets.result(started.id, started.workerId)).text ===
-        "Sent both notes from Code Mode.",
-    "Code Mode delivery",
+  const { id, workerId } = await startTicket(project, {
+    title: "CM",
+    prompt: "Try a nested message.",
+  });
+  await waitFor(() => isProjectQuiet(project), "Worker reply");
+  const worker = await project.agents.entries(
+    { kind: "worker", ticketId: id, workerId },
+    { order: "ascending" },
+    100,
   );
-  await waitFor(() => isProjectQuiet(project), "quiet after Code Mode notes");
-
-  const notices = (
-    await project.agents.entries({ kind: "router" }, { order: "ascending" }, 100)
-  ).items
-    .map((entry) => parseNoticeData(entry.data))
-    .filter((data) => data?.type === "ticket_message")
-    .map((data) => data.body)
-    .sort();
-  assert.deepEqual(notices, ["First Code Mode note", "Second Code Mode note"]);
+  const result = worker.items
+    .flatMap((entry) => entry.model ?? [])
+    .find((m) => m.role === "toolResult");
+  assert.ok(result);
+  assert.equal(result.isError, true, messageText(result));
+  assert.match(messageText(result), /message_router/);
+  const { items } = await project.agents.entries({ kind: "router" }, { order: "ascending" }, 100);
+  assert.equal(
+    items.some((entry) => parseNoticeData(entry.data)?.type === "ticket_message"),
+    false,
+  );
 });

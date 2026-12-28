@@ -635,7 +635,7 @@ export const zhCN = {
   "Project name": "项目名称",
   "Workspace directories": "工作区目录",
   "Absolute path": "绝对路径",
-  "Router and Worker instructions": "Router 和 Worker 指令",
+  "Project instructions": "项目指令",
   "Environment variables": "环境变量",
   Name: "名称",
   "Add variable": "添加变量",
@@ -682,8 +682,6 @@ export const zhCN = {
     "Eevee 可以修改整个主目录或磁盘里的任何文件。",
   "This can’t be undone.": "此操作无法撤销。",
   "Input and notifications": "输入与通知",
-  "Default Router instructions": "默认 Router 指令",
-  "Router instructions": "Router 指令",
   "Network proxy": "网络代理",
   Backup: "备份",
   "Added {done}. “{name}” failed, so what’s left is still in the box.":

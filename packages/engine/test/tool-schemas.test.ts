@@ -112,17 +112,9 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
   try {
     const routerTools = router.tools ?? [];
     const workerTools = worker.tools ?? [];
-    const description = (name: string) =>
-      routerTools.find((tool) => tool.name === name)?.description ?? "";
-    assert.match(description("ticket"), /oldText/);
-    assert.match(description("ticket"), /eevee:t-N/);
-    assert.match(description("ticket"), /idle Workers/);
-    assert.match(description("worker"), /eevee:w-N/);
-    assert.match(description("worker"), /background_tasks_active/);
-    assert.match(description("worker"), /history search/);
-    assert.match(description("history"), /read the original before relying/);
-    for (const name of ["ticket", "worker"]) {
-      assert.doesNotMatch(description(name), /same commit|closedAt|precheck|durable cleanup/);
+    for (const tool of [...routerTools, ...workerTools]) {
+      assert.ok(tool.description.trim(), `${tool.name} needs a description`);
+      if (tool.name !== "history") assert.deepEqual(tool.callers, ["model"], tool.name);
     }
     assert.deepEqual(
       new Set(workerTools.map((tool) => tool.name)),

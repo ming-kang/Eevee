@@ -105,9 +105,7 @@ async function deliver(
   const body =
     result.status === "replied"
       ? clipWorkerReportBody(result.text)
-      : result.answer !== undefined
-        ? failureNoticeBody(result.failure)
-        : `Worker ${worker.id} on ${ticket.id} failed: ${failureNoticeBody(result.failure)}. Read eevee:${worker.id} to inspect or use worker send to retry.`;
+      : failureNoticeBody(result.failure);
   const notice: WorkerReplyNoticeData = {
     ticketId: ticket.id,
     title: ticketTitle(ticket.content) || "Untitled",

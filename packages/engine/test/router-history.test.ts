@@ -422,7 +422,7 @@ test("recall sees settled events during a tool turn without overriding Router co
   });
 });
 
-test("Router records exact direct and Code Mode dispatches once and rebuilds their original order", async () => {
+test("Router history rebuilds direct dispatches in order without failed sends or blocked Code Mode calls", async () => {
   await withTempDir(async (dir) => {
     let projectId: ProjectId;
     let ticketId: TicketId;
@@ -482,7 +482,7 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
         return reply(
           [
             fauxToolCall("codemode", {
-              code: `await tools.worker(${JSON.stringify({ action: "start", profile: "Balanced", ticketId, title: "Nested dispatch", prompt: nested })}); throw new Error("later failure");`,
+              code: `await tools.worker(${JSON.stringify({ action: "start", profile: "Balanced", ticketId, title: "Nested dispatch", prompt: nested })});`,
             }),
           ],
           { stopReason: "toolUse" },
@@ -515,22 +515,22 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       await talk(project, "Dispatch through Code Mode");
       const beforeRebuild = recalls.at(-1) ?? "";
       assert.equal(occurrences(beforeRebuild, direct), 1);
-      assert.equal(occurrences(beforeRebuild, nested), 1);
-      assert.ok(beforeRebuild.indexOf(direct) < beforeRebuild.indexOf(nested));
+      assert.equal(occurrences(beforeRebuild, nested), 0);
       assert.doesNotMatch(beforeRebuild, new RegExp(failed));
 
       await work.send(ticketId, { kind: "start", title: "User dispatch" }, userOnly);
       await talk(project, "Recall");
-      assert.match(recalls.at(-1) ?? "", new RegExp(userOnly));
+      const accepted = recalls.at(-1) ?? "";
+      assert.equal(occurrences(accepted, userOnly), 1);
+      assert.ok(accepted.indexOf(direct) < accepted.indexOf(userOnly));
       const entries = await project.root.entries({ order: "ascending" }, 200, undefined, context);
       const facts = entries.items.filter((entry) => entry.kind === "eevee.router-dispatch");
-      assert.equal(facts.length, 3);
+      assert.equal(facts.length, 2);
       const data = facts.map((entry) => entry.data as { ticketId: TicketId; text: string });
       assert.deepEqual(
         data.map((fact) => ({ ticketId: fact.ticketId, text: fact.text })),
         [
           { ticketId, text: direct },
-          { ticketId, text: nested },
           { ticketId, text: userOnly },
         ],
       );
@@ -549,8 +549,10 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       await talk(project, "Recall");
       const rebuilt = recalls.at(-1) ?? "";
       assert.equal(occurrences(rebuilt, direct), 1);
-      assert.equal(occurrences(rebuilt, nested), 1);
-      assert.ok(rebuilt.indexOf(direct) < rebuilt.indexOf(nested));
+      assert.equal(occurrences(rebuilt, nested), 0);
+      assert.equal(occurrences(rebuilt, failed), 0);
+      assert.equal(occurrences(rebuilt, userOnly), 1);
+      assert.ok(rebuilt.indexOf(direct) < rebuilt.indexOf(userOnly));
     }, options);
   });
 });

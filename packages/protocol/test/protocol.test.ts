@@ -14,9 +14,12 @@ import {
   assertProviderBaseUrl,
   buildTaskLineMatcher,
   ConfigBundleSchema,
+  CreateProjectRequestSchema,
   DeltaOpSchema,
   deepEqualJson,
   describeProviderConnectionNote,
+  EngineSettingsPatchSchema,
+  EngineSettingsSchema,
   EntriesQuerySchema,
   effectiveContextTokens,
   estimateTokens,
@@ -57,6 +60,7 @@ import {
   TicketId,
   TicketUpdateNoticeDataSchema,
   TreeQuerySchema,
+  UpdateProjectRequestSchema,
   validateProviderBaseUrlCode,
   validateTaskReadOptions,
   WorkerReplyNoticeDataSchema,
@@ -616,6 +620,20 @@ test("context-budget, deepEqualJson, validateProviderBaseUrlCode", () => {
       code: code === "required" ? "base_url_required" : "base_url_invalid",
       message: PROVIDER_BASE_URL_ERRORS[code],
     });
+  }
+});
+
+test("instructions are shared by both roles and scoped to a project", () => {
+  const shared = { sharedInstructions: "Project rule" };
+  const roleOnly = { routerInstructions: "Role rule" };
+  ok(CreateProjectRequestSchema, { workspaces: ["."], ...shared });
+  ok(UpdateProjectRequestSchema, shared);
+  ok(UpdateProjectRequestSchema, { sharedInstructions: null });
+  bad(CreateProjectRequestSchema, { workspaces: ["."], ...roleOnly });
+  bad(UpdateProjectRequestSchema, roleOnly);
+  for (const schema of [EngineSettingsSchema, EngineSettingsPatchSchema]) {
+    bad(schema, shared);
+    bad(schema, roleOnly);
   }
 });
 

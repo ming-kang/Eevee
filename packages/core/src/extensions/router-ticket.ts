@@ -6,24 +6,19 @@ import {
   type Ticket,
   TicketId,
   type TicketTextEditRequest,
+  ticketTitle,
   validateWithSchema,
 } from "@eevee/protocol";
 import { ticketLabel } from "../router-tickets.ts";
 import { listStoredTickets } from "../ticket-store.ts";
 import type { RouterTicketDeps } from "./router.ts";
-import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
+import { projectToolError, singleLine, toolErrorResult, toolResult } from "./tool-result.ts";
 
 const ticketId = {
   ...TicketId.schema,
-  description: "Ticket ID (e.g. t-1). Used by open to reopen, edit, and close.",
+  description: "Ticket ID, e.g. t-1.",
 };
-const content = {
-  ...str({
-    minLength: 1,
-    description:
-      "open (new): Markdown body. Free structure; ## Todos and ## Reports are optional conventions.",
-  }),
-};
+const content = str({ minLength: 1, description: "open: Markdown for a new Ticket." });
 const profile = opt(
   str({
     minLength: 1,
@@ -33,7 +28,8 @@ const profile = opt(
 
 const parameters = obj({
   action: StringEnum(["open", "edit", "close", "list"] as const, {
-    description: "open: create or reopen. edit: replace text. close: close. list: list Tickets.",
+    description:
+      "open: content to create or ticketId to reopen. edit/close: ticketId. list: open and up to 20 recently closed Tickets.",
   }),
   ticketId: opt(ticketId),
   content: opt(content),
@@ -86,10 +82,16 @@ export function createRouterTicketTool(
     ticketId: ticket.id,
     summary: ticketLabel(ticket),
   });
+  const receipt = (action: string, ticket: Ticket) =>
+    toolResult(
+      `${action} ${ticket.id} · ${singleLine(ticketTitle(ticket.content) || "Untitled")}`,
+      ticketSummary(ticket),
+    );
   return defineTool({
     name: "ticket",
+    callers: ["model"],
     description:
-      'Manage a Ticket, the Markdown document shared with its Workers. open creates a Ticket from content or reopens a closed Ticket by ticketId (closed Workers stay closed). edit replaces oldText (unique match) in an open Ticket; editing does not notify Workers, so tell affected Workers with worker send when a change matters to their work. close closes the Ticket and its idle Workers together; it is refused while any Worker is running or queued, has undelivered messages or active background tasks, or is still cleaning up — handle those first rather than closing idle Workers one by one. list shows open Tickets and up to 20 recent closed ones. Read a Ticket\'s content and live Worker state with read({ path: "eevee:t-N" }).',
+      "Keep a plan or shared brief in Markdown. Edits do not notify Workers. Close a finished Ticket to close its idle Workers together and withdraw its pending questions. Reopening does not revive Workers.",
     parameters,
     structuredOutputSchema: union([
       obj({ ticketId, summary: str() }),
@@ -130,20 +132,13 @@ export function createRouterTicketTool(
                   context,
                 )
               : await deps.open(input.ticketId, "router", context);
-          const summary = ticketSummary(ticket);
-          return toolResult(`Opened ${summary.summary}. Start work with worker start.`, summary);
+          return receipt("Opened", ticket);
         }
-        let ticket: Ticket;
-        if (input.action === "edit") {
-          const edit: TicketTextEditRequest = {
-            oldText: input.oldText,
-            newText: input.newText,
-          };
-          ticket = await deps.edit(input.ticketId, edit, context);
-        } else {
-          ticket = await deps.close(input.ticketId, "router", context);
-        }
-        return toolResult(`Updated ${ticketLabel(ticket)}`, ticketSummary(ticket));
+        if (input.action === "close")
+          return receipt("Closed", await deps.close(input.ticketId, "router", context));
+        const edit: TicketTextEditRequest = { oldText: input.oldText, newText: input.newText };
+        const ticket = await deps.edit(input.ticketId, edit, context);
+        return receipt(edit.oldText === edit.newText ? "Unchanged" : "Updated", ticket);
       } catch (error) {
         return projectToolError(error, api, context);
       }

@@ -56,8 +56,8 @@ function formatQuestionAnsweredNotice(item: RouterQuestion): string {
   return lines.join("\n");
 }
 
-export function formatQuestionCreated(item: RouterQuestion): string {
-  return `Question ${item.id}${aboutTicket(item)} is visible to the user. Do not repeat it; the answer arrives automatically. Withdraw ${item.id} with withdraw_question if it becomes unnecessary.`;
+export function formatQuestionReceipt(item: RouterQuestion): string {
+  return `Question ${item.id}${aboutTicket(item)} · ${item.status}.`;
 }
 
 export function questionSubject(item: RouterQuestion): string {

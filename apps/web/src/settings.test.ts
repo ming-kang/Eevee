@@ -9,6 +9,8 @@ import {
   type ProjectUsageResponse,
   REDACTED_SECRET,
 } from "@eevee/protocol";
+import { filterCommands } from "./command-palette.ts";
+import { settingsCommands } from "./global-commands-core.ts";
 import { readLocale, translate, writeLocale } from "./i18n-core.ts";
 import { proxySetting } from "./network-proxy-core.ts";
 import { parseEnvText, pasteEnvRows, projectEnvFromRows } from "./project-env.ts";
@@ -108,6 +110,17 @@ test("reading preferences persist, apply immediately, and match the index.html b
   assert.equal(bootDataset.proseFont, "wenkai");
   assert.equal(bootDataset.fontSize, "15");
   assert.equal(bootStyles["--ev-reading-size"], "0.9375rem");
+});
+
+test("the settings palette has no global instruction editor in either language", () => {
+  for (const locale of ["en", "zh-CN"] as const) {
+    const commands = settingsCommands(
+      (key) => translate(locale, key),
+      () => {},
+    );
+    assert.deepEqual(filterCommands(commands, "router instructions"), []);
+    assert.deepEqual(filterCommands(commands, "指令"), []);
+  }
 });
 
 test("a proxy without an address is off, and equivalent input counts as unchanged", () => {

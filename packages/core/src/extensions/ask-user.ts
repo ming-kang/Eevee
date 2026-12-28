@@ -14,7 +14,7 @@ import {
 } from "@eevee/protocol";
 import {
   createRouterQuestion,
-  formatQuestionCreated,
+  formatQuestionReceipt,
   withdrawRouterQuestion,
 } from "../question-ops.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
@@ -26,17 +26,17 @@ const ticketId = opt({
 const questions = arr(QuestionItemSchema, {
   minItems: 1,
   maxItems: 6,
-  description:
-    "One or more questions, each with optional labelled options. Up to 16 KB in total, previews included.",
+  description: "Up to 16 KB in total, including previews.",
 });
 const inputSchema = obj({ ticketId, questions });
 
 export function createAskUserTool() {
   return defineTool({
     name: "ask_user",
+    callers: ["model"],
     description:
-      "Ask the user a structured decision question that changes what happens next. Returns immediately; the answer arrives later as a notice. Batch related ask_user questions, link the Ticket when relevant, and keep working meanwhile. Explain deliveries and failures instead of asking about them. Treat answers as final decisions unless circumstances change.",
-    parameters: obj({ ticketId, questions }),
+      "Ask the user for decisions that affect what happens next. Group related questions. Answers arrive later.",
+    parameters: inputSchema,
     structuredOutputSchema: obj({
       questionId: QuestionId.schema,
       status: RouterQuestionStatusSchema,
@@ -45,7 +45,9 @@ export function createAskUserTool() {
     execute: async (args, api, context): Promise<ToolExecutionResult<AskUserToolDetails>> => {
       const parsed = validateWithSchema(inputSchema, args);
       if (!parsed.ok)
-        return toolErrorResult("Provide questions as structured items. Do not mix them.");
+        return toolErrorResult(
+          "Provide an array of questions with labelled options when applicable.",
+        );
       try {
         const item = await createRouterQuestion(
           api,
@@ -53,7 +55,7 @@ export function createAskUserTool() {
           context,
         );
         return {
-          output: [{ type: "text", text: formatQuestionCreated(item) }],
+          output: [{ type: "text", text: formatQuestionReceipt(item) }],
           structuredOutput: {
             questionId: item.id,
             status: item.status,
@@ -71,12 +73,12 @@ export function createAskUserTool() {
 export function createWithdrawQuestionTool() {
   return defineTool({
     name: "withdraw_question",
-    description:
-      "Withdraw a stale pending question that no longer needs an answer. Withdrawal is not a user decision and sends no notice.",
+    callers: ["model"],
+    description: "Withdraw a pending question. This is not a user answer.",
     parameters: obj({
       questionId: {
         ...QuestionId.schema,
-        description: "Pending question to withdraw, e.g. q-1, returned by ask_user.",
+        description: "Pending question ID, e.g. q-1.",
       },
     }),
     structuredOutputSchema: obj({
@@ -91,14 +93,11 @@ export function createWithdrawQuestionTool() {
         return toolErrorResult(`Unknown question ${args.questionId}`);
       try {
         const item = await withdrawRouterQuestion(api, args.questionId, context);
-        return toolResult(
-          `Question ${item.id} withdrawn. It is no longer awaiting the user and this is not a user answer.`,
-          {
-            questionId: item.id,
-            status: item.status,
-            ...(item.ticketId && { ticketId: item.ticketId }),
-          },
-        );
+        return toolResult(formatQuestionReceipt(item), {
+          questionId: item.id,
+          status: item.status,
+          ...(item.ticketId && { ticketId: item.ticketId }),
+        });
       } catch (error) {
         return projectToolError(error, api, context);
       }

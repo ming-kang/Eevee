@@ -862,7 +862,6 @@ test("HTTP controls: settings patch, project merge and context settings, env val
       assert.equal(p1Active?.pendingQuestions, 1);
       await client.answerQuestion(projectId, question.id, { answers: ["Proceed."] });
 
-      await client.patchSettings({ routerInstructions: "Prefer concise bullet answers." });
       const patchedSlice = await client.patchSettings({
         backgroundAfterMs: 5,
         models: {
@@ -873,7 +872,6 @@ test("HTTP controls: settings patch, project merge and context settings, env val
       });
       assert.equal(patchedSlice.backgroundAfterMs, 5);
       assert.deepEqual(patchedSlice.models?.router, { provider: "faux", modelId: MODEL_ID });
-      assert.equal(patchedSlice.routerInstructions, "Prefer concise bullet answers.");
       const patchedContext = await client.patchSettings({
         models: { router: null },
         routerContextTokens: 360_000,
@@ -887,10 +885,6 @@ test("HTTP controls: settings patch, project merge and context settings, env val
       assert.equal(clearedRouter.workerContextTokens, 320_000);
       const resetWorker = await client.patchSettings({ workerContextTokens: null });
       assert.equal(resetWorker.workerContextTokens, undefined);
-      assert.equal(
-        (await client.patchSettings({ routerInstructions: null })).routerInstructions,
-        undefined,
-      );
       assert.equal((await client.patchSettings({ genui: false })).genui, false);
       assert.equal((await client.patchSettings({ backgroundAfterMs: 5 })).genui, false);
       assert.equal((await client.patchSettings({ genui: true })).genui, true);
@@ -926,7 +920,7 @@ test("HTTP controls: settings patch, project merge and context settings, env val
       );
       const updatedProject = await client.updateProject(projectId, {
         env: { EEVEE_TEST_ENV: "project-env-value-not-for-summaries" },
-        routerInstructions: "Project-specific Router rule",
+        sharedInstructions: "Project rule",
       });
       assert.deepEqual(updatedProject.project.env, {
         EEVEE_TEST_ENV: "project-env-value-not-for-summaries",
@@ -948,10 +942,10 @@ test("HTTP controls: settings patch, project merge and context settings, env val
       );
       const clearedProject = await client.updateProject(projectId, {
         env: null,
-        routerInstructions: null,
+        sharedInstructions: null,
       });
       assert.equal(clearedProject.project.env, undefined);
-      assert.equal(clearedProject.project.routerInstructions, undefined);
+      assert.equal(clearedProject.project.sharedInstructions, undefined);
 
       const diagAfter = await client.getDiagnostics();
       assert.equal(diagAfter.projects.find((p) => p.id === projectId)?.pendingQuestions, 0);

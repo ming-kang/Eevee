@@ -27,32 +27,24 @@ const workerParameters = obj({
   prompt: opt(
     str({
       minLength: 1,
-      description:
-        "start: assignment, relevant context, and write boundaries. Workers see the Ticket and this prompt, not your chat with the user.",
+      description: "start: assignment and write boundaries.",
     }),
   ),
   profile: opt(
     str({
       minLength: 1,
-      description:
-        "start: model profile ID (defaults to the Ticket profile; a model profile is required).",
+      description: "start: model profile ID, required unless the Ticket has one.",
     }),
   ),
   workerId: opt({
     ...WorkerId.schema,
-    description: "Target Worker ID (e.g. w-42) for send, close, or trace.",
+    description: "Worker ID, e.g. w-42.",
   }),
-  message: opt(
-    str({
-      minLength: 1,
-      description:
-        "send: guidance, answer, or follow-up delivered as a normal Router message in that Worker's conversation.",
-    }),
-  ),
+  message: opt(str({ minLength: 1, description: "send: guidance for the Worker." })),
   stopTasks: opt(
     bool({
       description:
-        "close: cancel running and queued background tasks and close immediately without completion notices. Omit to refuse close while background tasks are active.",
+        "close: cancel active tasks without completion notices. Omit to keep the Worker open while tasks run.",
     }),
   ),
   turns: opt(
@@ -118,10 +110,7 @@ type DispatchMemo = { workerId: WorkerId; ticketId: TicketId };
 
 function startedWorker(details: DispatchMemo) {
   return {
-    ...toolResult(
-      `Started Worker ${details.workerId} on ${details.ticketId}. Its reply arrives as a notice; don't poll.`,
-      details,
-    ),
+    ...toolResult(`Started Worker ${details.workerId} on ${details.ticketId}.`, details),
     details,
   };
 }
@@ -145,8 +134,9 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
   return defineTool({
     name: "worker",
     replay: "safe",
+    callers: ["model"],
     description:
-      'Delegate and steer Workers on an open Ticket. start creates a Worker; its reply arrives later as a notice, so don\'t poll. send messages a running, idle, or failed open Worker in the same conversation to steer it, answer a message_router note, or give guidance after a failure (failed runs do not retry until you send guidance). Workers stay open after replying or failing. Background task results go back to whoever started them, even after that Worker replies. close permanently stops one Worker, even mid-run, and is refused with closed: false and reason background_tasks_active (plus task details) while background tasks run or queue, unless stopTasks: true cancels them without completion notices. Closed Workers never reopen; cleanup continues after close returns. Use ticket close to finish a Ticket rather than closing idle Workers one by one. trace shows recent turns without waking the Worker. Inspect state, tasks, failure, and latest reply with read({ path: "eevee:w-N" }); find past exchanges with history search.',
+      "Start a Worker on an open Ticket. Replies arrive automatically; no polling needed. Send guidance to continue the same conversation, including after failure. Trace reads recent activity without waking the Worker. Close permanently stops a Worker and discards unread guidance.",
     parameters: workerParameters,
     structuredOutputSchema: workerResult,
     execute: async (args, api, context) => {
@@ -200,9 +190,8 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
             const lines = [
               `closed: false`,
               `reason: background_tasks_active`,
-              `Worker ${input.workerId} on ${ticket.id} stays open with ${tasks.length} active background task(s):`,
+              `Worker ${input.workerId} on ${ticket.id} remains open:`,
               ...tasks.map((task) => `- ${task.id} [${task.status}] ${task.command}`),
-              "Ask the Worker with worker send to stop unnecessary tasks or explain why they are needed, then retry close. Or pass stopTasks: true to cancel them without completion notices and close now.",
             ];
             return toolResult(lines.join("\n"), {
               workerId: input.workerId,

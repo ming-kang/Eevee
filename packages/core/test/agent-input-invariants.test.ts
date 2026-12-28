@@ -258,7 +258,7 @@ test("4a. message_router returns a receipt, normal reply auto-delivers, and guid
     8000,
   );
   await waitFor(() => isProjectQuiet(f.project), "Worker and Router idle", 8000);
-  assert.match(receipt, /Delivered to the Router/);
+  assert.equal(receipt, "Sent to Router.");
   assert.equal((await workerOf(f.project, a.id, a.workerId)).activity, "idle");
 
   await routerSendTicket(f.project, a.id, { kind: "send", workerId: a.workerId }, "用 PostgreSQL");

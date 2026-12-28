@@ -163,7 +163,7 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
     assert.match(ticketView.text, /Open Workers: \d+/);
     const start = pick(lookup, "worker", false, "Started Worker");
     const workerId = WorkerId.parse(/Started Worker (w-\d+)/.exec(start.text)?.[1]);
-    assert.ok(workerId, start.text);
+    assert.equal(start.text, `Started Worker ${workerId} on ${createdTicketId}.`);
 
     await waitFor(() => isProjectQuiet(project), "Worker reply settles");
     const tickets = await project.tickets.list();
@@ -252,6 +252,7 @@ test("end_turn finishes silent coordination without inventing an assistant reply
 });
 
 test("the Router can withdraw a question using only the id it read from ask_user", async (t) => {
+  const receipts: string[] = [];
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
@@ -260,6 +261,7 @@ test("the Router can withdraw a question using only the id it read from ask_user
           [fauxToolCall("ask_user", { questions: [{ question: "Which dataset?" }] })],
           { stopReason: "toolUse" },
         );
+      if (last?.role === "toolResult") receipts.push(messageText(last));
       if (last?.role === "toolResult" && last.toolName === "ask_user") {
         const questionId = messageText(last).match(/\bq-\d+\b/)?.[0];
         if (questionId)
@@ -275,6 +277,10 @@ test("the Router can withdraw a question using only the id it read from ask_user
   await f.project.root.waitForIdle(BACKGROUND_CONTEXT);
   const [question] = await f.project.questions.list();
   assert.equal(question?.status, "withdrawn");
+  assert.deepEqual(receipts, [
+    `Question ${question.id} · pending.`,
+    `Question ${question.id} · withdrawn.`,
+  ]);
 });
 
 test("ask_user rejects mixed requests and withdraw_question removes a stale question without a notice", async (t) => {

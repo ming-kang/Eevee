@@ -6,7 +6,7 @@ import {
 } from "@eevee/protocol";
 import { FolderOpen, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
-import { api, deleteProject, useQuery } from "./api.ts";
+import { api, deleteProject } from "./api.ts";
 import { characters } from "./characters.ts";
 import { BroadDirectoryNote, DirectoryBrowser } from "./directory-browser.tsx";
 import {
@@ -38,12 +38,10 @@ export function ProjectEditor({
   const { t } = useI18n();
   const [typedTitle, setTypedTitle] = useState(project?.title);
   const [sharedInstructions, setSharedInstructions] = useState(project?.sharedInstructions ?? "");
-  const [routerInstructions, setRouterInstructions] = useState(project?.routerInstructions ?? "");
   const [selected, setSelected] = useState(icon ?? "eevee");
   const [picking, setPicking] = useState(false);
   const character = characters.find(({ id }) => id === selected) ?? characters[0];
   const nameId = useId();
-  const { data: settings } = useQuery(api.getSettings);
   const [paths, setPaths] = useState(
     (project?.workspaces ?? [""]).map((value, id) => ({ id, value })),
   );
@@ -85,7 +83,6 @@ export function ProjectEditor({
   useUnsavedForm(
     (typedTitle ?? "") !== (project?.title ?? "") ||
       sharedInstructions !== (project?.sharedInstructions ?? "") ||
-      routerInstructions !== (project?.routerInstructions ?? "") ||
       selected !== (icon ?? "eevee") ||
       !deepEqualJson(
         paths.map(({ value }) => value),
@@ -127,7 +124,6 @@ export function ProjectEditor({
                   ? await api.updateProject(project.id, {
                       ...fields,
                       sharedInstructions: sharedInstructions || null,
-                      routerInstructions: routerInstructions.trim() ? routerInstructions : null,
                       ...(env === undefined || deepEqualJson(env, loadedEnv)
                         ? {}
                         : { env: hasEnv ? env : null }),
@@ -135,7 +131,6 @@ export function ProjectEditor({
                   : await api.createProject({
                       ...fields,
                       sharedInstructions,
-                      ...(routerInstructions.trim() && { routerInstructions }),
                       ...(hasEnv ? { env } : {}),
                     });
                 saved(result.project, selected);
@@ -257,22 +252,12 @@ export function ProjectEditor({
               {envLoad === "ready" && <EnvEditor rows={envRows} change={setEnvRows} />}
             </fieldset>
             <label>
-              {t("Router and Worker instructions")}
+              {t("Project instructions")}
               <textarea
                 name="sharedInstructions"
                 rows={6}
                 value={sharedInstructions}
                 onChange={(event) => setSharedInstructions(event.target.value)}
-              />
-            </label>
-            <label>
-              {t("Router instructions")}
-              <textarea
-                name="routerInstructions"
-                rows={4}
-                placeholder={settings?.routerInstructions}
-                value={routerInstructions}
-                onChange={(event) => setRouterInstructions(event.target.value)}
               />
             </label>
             <ErrorLine message={form.error} />

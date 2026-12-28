@@ -10,7 +10,7 @@ const seconds = 2 ** n - 1
 <Text>{n} retries wait {seconds} seconds in total.</Text>
 \`\`\`
 
-A block of only these two components needs no guide. For anything else, such as a button, a chart, or a list, read \`eevee:guide/genui\` first unless it is already in your context; HTML tags and styles don't work. Use Mermaid for graphs and \`ask_user\` for decisions you must wait on.`,
+A block of only these two components needs no guide. For anything else, such as a button, a chart, or a list, read \`eevee:guide/genui\` first unless it is already in your context; HTML tags and styles don't work. Use Mermaid for graphs.`,
   main: `# GenUI
 
 A \`genui\` block is part of your reply: text, figures, and local controls composed for the question at hand. Eevee gives it no frame or heading. It cannot change Eevee's data, start work, or send a message.
@@ -27,7 +27,7 @@ Decide what the user should understand, compare, or try, then use the plainest f
 - The effect of an input: a control next to what it changes.
 - A closer look at one of the items shown: let the user pick it in the \`Chart\` or \`Table\` itself. Don't repeat the items as buttons, or add a slider that only steps through them.
 - Several views of one subject: \`Tabs\`. If something outside must follow the view, give them \`value\` and \`onChange\`; don't add buttons or a Select for the same choice. What the user should compare goes side by side, not behind tabs.
-- A decision the work must wait for: \`ask_user\`. A click in a block doesn't reach you.
+- If work depends on the user's decision, ask outside the block. Clicks in a block don't reach you.
 - If the user asks for a block, write one even where Markdown would do.
 
 Give the main answer in Markdown before the block, so it makes sense without the block. Put text that changes with a control beside it in the block.

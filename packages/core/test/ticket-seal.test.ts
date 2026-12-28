@@ -311,7 +311,7 @@ test("failed Worker with retained Inbox guidance blocks close without swallowing
 
   await assert.rejects(p.tickets.close(id), {
     code: "ticket_busy",
-    message: /unread guidance.*worker send.*worker close/,
+    message: /unread guidance.*resuming.*closing.*discards/i,
   });
   assert.equal((await p.tickets.get(id)).closedAt, undefined);
   assert.equal(

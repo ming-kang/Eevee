@@ -17,6 +17,8 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - The side turn index fades toward edges with more turns and keeps the current tick clear as you scroll. Resize handles now sit between the rounded panes instead of running to the screen edges.
 - Opening a project makes fewer requests. Long conversations do less work during tool calls, streaming and keyboard navigation.
 - Large file trees refresh faster and use less memory. Unrelated activity no longer reloads the Ticket you’re reading or the Router’s task list.
+- **Breaking:** Set project instructions once for the Router and all Workers. The separate Router instructions in Settings and project settings are gone. The API uses `sharedInstructions` on the project.
+- Code Mode is on by default for the Router as well as Workers. Scripts can batch searches and filter results, but only direct calls can manage Tickets, delegate work, ask or withdraw questions, message the Router or end a turn.
 
 ### Fixed
 - History previews show your words separately from quoted passages and marks instead of displaying annotation data.

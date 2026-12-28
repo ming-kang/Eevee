@@ -7,7 +7,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { createReadTool, type ReadToolInput } from "@earendil-works/pi-durable/tools";
 import { DEFAULT_MAX_BYTES, truncateHead, utf8HeadClip } from "@eevee/agent";
-import { guidePath, parseEeveeRef, WorkerId } from "@eevee/protocol";
+import { type AgentRole, guidePath, parseEeveeRef, WorkerId } from "@eevee/protocol";
 import { guideText } from "../guides.ts";
 import { routerMessage } from "../history/read.ts";
 import type { RouterHistoryAccess } from "../history/records.ts";
@@ -17,10 +17,18 @@ import { requireTicketInTx, requireWorkerInTx, workerInTx } from "../ticket-stor
 import { workerConversationId } from "../ticket-workers.ts";
 import { toolErrorResult } from "./tool-result.ts";
 
-export function wrapUniversalRead(genui: () => boolean, getIndex?: RouterHistoryAccess) {
+export function wrapUniversalRead(
+  role: AgentRole,
+  genui: () => boolean,
+  getIndex?: RouterHistoryAccess,
+) {
+  const links =
+    role === "router"
+      ? `Open a Ticket with live work (eevee:t-1), a Worker with its latest reply (eevee:w-2), or an exact message (eevee:w-2/m-4${getIndex ? ", eevee:m-3" : ""}).`
+      : "Read your Ticket (eevee:t-1), a Worker on it (eevee:w-2), or a message on that Ticket (eevee:w-2/m-4).";
   return wrapTool(createReadTool(), (files) => ({
     ...files,
-    description: `${files.description} Also reads Eevee links by path: eevee:t-1 (Ticket), eevee:w-3 (Worker), eevee:w-3/m-42 or eevee:m-42 (message); offset/limit page lines. Router Ticket reads include live Worker and background task state; Router Worker reads include activity, tasks, failure, latest-reply link, and full reply, even when closed. Workers may read only their own Ticket and same-Ticket Workers; cross-Ticket resources and root messages (eevee:m-N) are denied.`,
+    description: `${files.description} ${links}`,
     async execute(args, api, context) {
       try {
         return await executeUniversalRead(args, api, context, files, genui, getIndex);

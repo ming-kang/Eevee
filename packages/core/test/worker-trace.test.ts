@@ -211,7 +211,7 @@ test("worker trace inspects a running Worker after message_router without waking
   await waitFor(() => routerPhase === 2, "router read live trace");
   assert.ok(liveTrace.includes(`Worker ${workerId} [open] Asker (turn 1 of 1)`), liveTrace);
   assert.ok(liveTrace.includes("tool message_router(Should I proceed with V2?): ok"), liveTrace);
-  assert.doesNotMatch(liveTrace, /Delivered to the Router/);
+  assert.doesNotMatch(liveTrace, /Sent to Router\./);
   assert.equal(workerCalls, 2);
   assert.equal(workerCallsAtTrace, 2, "trace must not trigger another LLM turn on the Worker");
   assert.equal((await f.project.tickets.get(ticket.id)).workers[0]?.activity, "running");
@@ -371,9 +371,11 @@ test("worker trace surfaces failure details on a failed Worker and validates par
   let workerId = "";
   let workerCalls = 0;
   let routerPhase = 0;
+  let failureNotice = "";
   let results: Array<{ text: string; isError: boolean }> = [];
 
   const f = await openTestProject({
+    config: { toolPolicy: { router: { read: false } } },
     setup: (dir) => writeFile(join(dir, "before-crash.txt"), "before crash data"),
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
@@ -396,6 +398,7 @@ test("worker trace surfaces failure details on a failed Worker and validates par
       }
 
       if (text.startsWith("[Worker failed:") && routerPhase === 0) {
+        failureNotice = text;
         routerPhase = 1;
         return fauxAssistantMessage(
           [
@@ -434,6 +437,8 @@ test("worker trace surfaces failure details on a failed Worker and validates par
   await waitFor(() => routerPhase === 2, "router inspected failed worker trace");
   await waitFor(() => isProjectQuiet(f.project), "project quiet");
 
+  assert.match(failureNotice, /400 Bad Request: invalid parameter/);
+  assert.doesNotMatch(failureNotice, /Read eevee:|worker send/);
   assert.equal(results.length, 3);
   assert.equal(results[0]?.isError, false);
   assert.ok(results[0]?.text.includes(`Worker ${workerId} [open] Crasher`), results[0]?.text);

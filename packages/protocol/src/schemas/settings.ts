@@ -36,7 +36,6 @@ const settingsFields = {
   workerContextTokens: opt(int({ minimum: 1 })),
   models: opt(ModelSlotsSchema),
   tools: opt(ToolsSettingsSchema),
-  routerInstructions: opt(str()),
   genui: opt(bool()),
   proxy: opt(NetworkProxySchema),
 };
@@ -51,7 +50,6 @@ export const EngineSettingsPatchSchema = obj({
   models: opt(nullable(ModelSlotsPatchSchema)),
   tools: opt(nullable(ToolsSettingsSchema)),
   merge: opt(bool()),
-  routerInstructions: opt(nullable(str())),
   genui: opt(bool()),
   proxy: opt(nullable(NetworkProxySchema)),
 });

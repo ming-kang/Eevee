@@ -9,14 +9,13 @@ import {
   setNotificationsEnabled,
 } from "./attention.ts";
 import { readSendShortcut, type SendShortcut, writeSendShortcut } from "./composer-gates.ts";
-import { FieldError, useFormAction } from "./form-fields.tsx";
+import { FieldError } from "./form-fields.tsx";
 import { saveGenuiEnabled } from "./genui/enabled.ts";
 import { useI18n } from "./i18n.tsx";
 import { normalizeProxyInput, proxySetting } from "./network-proxy-core.ts";
 import { refreshReadiness } from "./readiness.tsx";
 import { ConfigBackup } from "./settings-backup.tsx";
 import { DiagnosticsPanel } from "./settings-diagnostics.tsx";
-import { SettingsForm } from "./settings-form.tsx";
 import { shortcutLabel } from "./shortcuts.ts";
 import { ErrorLine, Loading } from "./ui.tsx";
 import { useUnsavedForm } from "./unsaved-forms.tsx";
@@ -228,33 +227,7 @@ function GenuiSetting({ saved }: { saved: boolean }) {
   );
 }
 
-function RouterInstructionsForm({ instructions }: { instructions: string | undefined }) {
-  const { t } = useI18n();
-  const [text, setText] = useState(instructions ?? "");
-  const form = useFormAction();
-  return (
-    <SettingsForm
-      form={form}
-      values={text}
-      save={async () => {
-        await api.patchSettings({ routerInstructions: text.trim() ? text : null });
-      }}
-    >
-      <label>
-        {t("Default Router instructions")}
-        <textarea
-          name="routerInstructions"
-          rows={5}
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-        />
-      </label>
-    </SettingsForm>
-  );
-}
-
-export type GeneralSetting =
-  "appearance" | "input" | "router" | "network" | "backup" | "diagnostics";
+export type GeneralSetting = "appearance" | "input" | "network" | "backup" | "diagnostics";
 
 function scrollOnOpen(element: HTMLElement | null) {
   if (!element) return;
@@ -290,14 +263,9 @@ export function GeneralTab({ target }: { target?: string }) {
       <ErrorLine message={error} />
       {loading && <Loading />}
       {settings && (
-        <section
-          ref={anchor("router")}
-          className="settings-group"
-          aria-labelledby="settings-router"
-        >
+        <section className="settings-group" aria-labelledby="settings-router">
           <h4 id="settings-router">{t("Router")}</h4>
           <GenuiSetting saved={settings.genui !== false} />
-          <RouterInstructionsForm instructions={settings.routerInstructions} />
         </section>
       )}
       <section className="settings-group" aria-labelledby="settings-advanced">
