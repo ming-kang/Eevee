@@ -1,4 +1,4 @@
-import type { CompactionSummary } from "@eevee/protocol";
+import type { AgentRef, CompactionSummary } from "@eevee/protocol";
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import { searchable, visibleText } from "./visible-text.ts";
 
@@ -7,7 +7,6 @@ const labels = {
   directions: "Related messages",
   assignment: "Original assignment",
   ticket: "Ticket snapshot",
-  opening: "Work snapshot",
   "background-tasks": "Background tasks",
 } as const satisfies Record<CompactionSectionData["kind"], LocaleKey>;
 
@@ -24,50 +23,10 @@ export function compactionSectionLabelKey(kind: CompactionSectionData["kind"]) {
 
 export type CompactionSectionPart =
   | { readonly kind: "markdown"; readonly text: string }
-  | {
-      readonly kind: "source";
-      readonly label: string;
-      readonly labelKey: LocaleKey;
-      readonly entryId?: number;
-    }
+  | { readonly kind: "source"; readonly label: string }
   | { readonly kind: "note"; readonly textKey: LocaleKey };
 
-export function compactionPartMarkdown(part: CompactionSectionPart): string | undefined {
-  if (part.kind === "markdown") return part.text;
-  return undefined;
-}
-
-function safeEntryId(raw: string): number | undefined {
-  const id = Number(raw);
-  return Number.isSafeInteger(id) && id > 0 ? id : undefined;
-}
-
-function directionHeader(line: string, canJump: boolean): CompactionSectionPart | undefined {
-  const mRef = /^\[(User|Router) eevee:m-([1-9]\d*)\]$/.exec(line);
-  if (mRef?.[1] && mRef[2]) {
-    const entryId = canJump ? safeEntryId(mRef[2]) : undefined;
-    return {
-      kind: "source",
-      labelKey: mRef[1] === "User" ? "User" : "Router",
-      label: `m-${mRef[2]}`,
-      ...(entryId !== undefined ? { entryId } : {}),
-    };
-  }
-  const numberRef = /^\[(User|Router) #([1-9]\d*)\]$/.exec(line);
-  if (numberRef?.[1] && numberRef[2])
-    return {
-      kind: "source",
-      labelKey: numberRef[1] === "User" ? "User" : "Router",
-      label: `#${numberRef[2]}`,
-    };
-  const answer = /^\[User answer ([^\];]+?)(?:;[^\]]*)?\]$/.exec(line);
-  if (answer?.[1]) return { kind: "source", labelKey: "User answer", label: answer[1] };
-  const ticket = /^\[Ticket notice ([^\]\n]+)\]$/.exec(line);
-  if (ticket?.[1]) return { kind: "source", labelKey: "Ticket notice", label: ticket[1] };
-  return undefined;
-}
-
-function directionParts(text: string, canJump: boolean): CompactionSectionPart[] {
+function directionParts(text: string): CompactionSectionPart[] {
   const parts: CompactionSectionPart[] = [];
   let lines: string[] = [];
   const flushEntry = () => {
@@ -80,10 +39,10 @@ function directionParts(text: string, canJump: boolean): CompactionSectionPart[]
   for (let index = 0; index < rawLines.length; index++) {
     const rawLine = rawLines[index] ?? "";
     const trimmed = rawLine.trim();
-    const header = directionHeader(trimmed, canJump);
-    if (header) {
+    const header = /^\[Router (#[1-9]\d*)\]$/.exec(trimmed);
+    if (header?.[1]) {
       flushEntry();
-      parts.push(header);
+      parts.push({ kind: "source", label: header[1] });
     } else if (index === 0 && trimmed.startsWith("Earlier messages are omitted.")) {
       flushEntry();
       parts.push({ kind: "note", textKey: "Earlier messages are omitted." });
@@ -110,7 +69,6 @@ function assignmentParts(text: string): CompactionSectionPart[] {
   return [
     {
       kind: "source",
-      labelKey: "Router",
       label: `#${header[1]}`,
     },
     ...(body ? [{ kind: "markdown" as const, text: body }] : []),
@@ -118,36 +76,21 @@ function assignmentParts(text: string): CompactionSectionPart[] {
 }
 
 const activity: Record<string, LocaleKey> = {
-  idle: "Idle",
   running: "Running",
   queued: "Queued",
-  pending: "Waiting for you",
   stopping: "Stopping",
 };
 
-function snapshotMarkdown(text: string, locale: Locale) {
+function backgroundTasksMarkdown(text: string, locale: Locale) {
   return text
     .split(/\r?\n/)
     .map((line) => {
       if (line.startsWith("Background tasks still running;")) return "";
-      const match = /^( *)- ((?:t|w|q|task)-\d+) \[([^\]]+)\]: (.*)$/.exec(line);
-      if (!match?.[2] || !match[3]) return line;
-      const id = match[2];
-      const fields = match[3].split(", ");
-      const reply = fields.find((field) => /^eevee:w-\d+\/m-\d+$/.test(field));
-      const ticket = fields.find((field) => /^t-\d+$/.test(field));
-      const link = reply ?? (/^[tw]-/.test(id) ? `eevee:${id}` : undefined);
-      const label = link ? `[${id}](${link})` : id;
-      const title = (match[4] ?? "").replace(/[\\`*_[\]<>$~|]/g, "\\$&");
-      const parts = [`${match[1]}- ${label} ${title}`];
-      if (ticket) parts.push(`[${ticket}](eevee:${ticket})`);
-      for (const field of fields) {
-        const key = field === "idle" && reply ? "Replied" : activity[field];
-        if (key) parts.push(translate(locale, key));
-        if (field.startsWith("tasks="))
-          parts.push(`${translate(locale, "Background tasks")} ${field.slice(6)}`);
-      }
-      return parts.join(" · ");
+      const match = /^- (task-\d+) \[([^\]]+)\]: (.*)$/.exec(line);
+      const state = match?.[2] && activity[match[2]];
+      if (!match || !state) return line;
+      const command = (match[3] ?? "").replace(/[\\`*_[\]<>$~|]/g, "\\$&");
+      return `- ${match[1]} ${command} · ${translate(locale, state)}`;
     })
     .join("\n")
     .trim();
@@ -156,12 +99,11 @@ function snapshotMarkdown(text: string, locale: Locale) {
 export function compactionSectionParts(
   kind: CompactionSectionData["kind"],
   text: string,
-  canJump: boolean,
   locale: Locale = "en",
 ): CompactionSectionPart[] {
-  if (kind === "directions") return directionParts(text, canJump);
+  if (kind === "directions") return directionParts(text);
   if (kind === "assignment") return assignmentParts(text);
-  const body = kind === "ticket" ? text.trim() : snapshotMarkdown(text, locale);
+  const body = kind === "ticket" ? text.trim() : backgroundTasksMarkdown(text, locale);
   return body ? [{ kind: "markdown", text: body }] : [];
 }
 
@@ -171,9 +113,8 @@ export function compactionSearchSegments(
 ): { fold?: number; text: string }[] {
   const segments: { fold?: number; text: string }[] = data.text.trim() ? [{ text: data.text }] : [];
   orderedCompactionSections(data.sections).forEach(({ section }, fold) => {
-    for (const part of compactionSectionParts(section.kind, section.text, false, locale)) {
-      const markdown = compactionPartMarkdown(part);
-      if (markdown !== undefined) segments.push({ fold, text: markdown });
+    for (const part of compactionSectionParts(section.kind, section.text, locale)) {
+      if (part.kind === "markdown") segments.push({ fold, text: part.text });
     }
   });
   return segments;
@@ -196,6 +137,6 @@ export function compactionMatchFold(
   return undefined;
 }
 
-export function hasCompactionFiles(files: CompactionSummary["files"]): boolean {
-  return !!files && (files.read > 0 || files.modified > 0 || files.paths.length > 0);
+export function showCompactionFiles(owner: AgentRef["kind"], files: CompactionSummary["files"]) {
+  return owner === "router" || (!!files && (files.read > 0 || files.modified > 0));
 }

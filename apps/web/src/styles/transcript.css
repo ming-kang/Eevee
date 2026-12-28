@@ -302,7 +302,7 @@
   .compaction-fold > summary { @apply w-fit max-w-full cursor-pointer py-0.5 text-muted can-hover-or-open:text-ink; overflow-wrap: anywhere; }
   .compaction-fold-content { @apply mt-1 min-w-0 pl-2; }
   .compaction-source-meta { @apply mt-1.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted; font-size: var(--ev-reading-meta); }
-  .compaction-source-link, .compaction-file-link { @apply cursor-pointer underline decoration-dotted underline-offset-2 can-hover-or-open:text-ink; }
+  .compaction-file-link { @apply cursor-pointer underline decoration-dotted underline-offset-2 can-hover-or-open:text-ink; }
   .compaction-note { @apply mt-1 text-muted; font-size: var(--ev-reading-meta); }
   .compaction-ticket-ref { @apply mb-1 text-muted; }
   .compaction-files-body { @apply min-w-0; }

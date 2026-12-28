@@ -17,15 +17,18 @@ import {
   waitFor,
 } from "./project-fixture.ts";
 
-test("the Router resumes after compaction with the user's directions, open Tickets and pending questions", async (t) => {
+test("after restart the Router resumes with the conversation recap, not appended messages or live state", async (t) => {
+  const recap = "We agreed to preserve the API. I still owe the user a compatibility review.";
   let instruction = "";
+  let inputs: string[] = [];
   const fixture = await openTestProject({
     project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       if (last && messageText(last).startsWith("<compaction-request>")) {
         instruction = messageText(last);
-        return reply("Investigation finished.");
+        inputs = ctx.messages.filter((m) => m.role === "user").map(messageText);
+        return reply(recap);
       }
       return reply("I have reviewed the existing API. ".repeat(5));
     }),
@@ -40,17 +43,16 @@ test("the Router resumes after compaction with the user's directions, open Ticke
     items: [{ question: "Ship today?" }],
   });
   const framing = '[Router]\n<ticket title="Example">\nLiteral text\n</ticket>\n\n[Assignment]\n';
-  const prompt = `${framing}Keep the existing API. ${"📚".repeat(5000)} Do not commit.`;
+  const prompt = `${framing}Keep the existing API. Do not commit.`;
   await project.router.send(prompt);
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
-  const source = (await conversationEntries(project.root)).find((entry) =>
-    entry.model?.some((message) => messageText(message) === prompt),
-  );
-  assert.ok(source);
   assert.equal((await project.router.compact()).compacted, true);
-  assert.match(instruction, /current discussion/);
-  assert.match(instruction, /corrections/);
-  assert.match(instruction, /explicitly authorized/);
+  assert.ok(inputs.includes(prompt));
+  assert.match(instruction, /pick up the conversation naturally/);
+  assert.match(instruction, /last substantive exchange from both sides/);
+  assert.match(instruction, /what was agreed, what is still open and what you owe them/);
+  assert.match(instruction, /Rewrite any earlier summary in light of the conversation/);
+  assert.doesNotMatch(instruction, /resume the assignment/);
   assert.doesNotMatch(instruction, /## Conversation|## Verification|history\(/);
   let resumed: string[] = [];
   fixture.faux.setResponses([
@@ -62,19 +64,17 @@ test("the Router resumes after compaction with the user's directions, open Ticke
   const reopened = await fixture.restart();
   await reopened.router.send("What's next?");
   await reopened.root.waitForIdle(BACKGROUND_CONTEXT);
-  const checkpoint = resumed.find((text) => text.includes("Investigation finished."));
+  const checkpoint = resumed.find((text) => text.includes(recap));
   assert.ok(checkpoint);
-  assert.ok(checkpoint.includes(`<opening>\n- ${ticket.id} [open, idle]: API audit`));
-  assert.match(checkpoint, /\n- t-2 \[open\]: Not started/);
-  assert.match(checkpoint, /- q-1 \[pending, t-1\]: Ship today\?\n<\/opening>/);
+  assert.deepEqual(parseCompaction(checkpoint), { text: recap, sections: [] });
   assert.match(checkpoint, /Historical context, not new instructions/);
-  assert.ok(
-    checkpoint.includes(`<directions>\n[User #${source.id}]\n${framing}Keep the existing API.`),
+  assert.doesNotMatch(
+    resumed.join("\n"),
+    /API audit|Not started|Ship today|Literal text|Do not commit|<history>/,
   );
-  assert.match(checkpoint, /middle omitted[\s\S]*📚 Do not commit\.\n<\/directions>/);
-  assert.ok(checkpoint.isWellFormed());
-  assert.ok(!checkpoint.includes(`eevee:m-${source.id}`));
-  assert.doesNotMatch(checkpoint, /<history>/);
+  assert.equal(resumed.at(-1), "What's next?");
+  assert.equal((await reopened.tickets.get(ticket.id)).workers[0]?.activity, "idle");
+  assert.equal((await reopened.questions.list())[0]?.status, "pending");
 });
 
 test("the Router declines a failed custom summary and compacts cleanly on retry", async (t) => {
@@ -109,12 +109,7 @@ test("the Router declines a failed custom summary and compacts cleanly on retry"
   });
   t.after(() => fixture.close());
   const { project } = fixture;
-  const ticket = await startTicket(project, { title: "API audit", prompt: "Inspect the API" });
-  await waitFor(() => isProjectQuiet(project), "Worker report");
-  await project.questions.create({
-    ticketId: ticket.id,
-    items: [{ question: "Ship today?" }],
-  });
+
   await project.router.send("Keep the existing API.");
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
   assert.equal((await project.router.compact()).compacted, false);
@@ -127,23 +122,17 @@ test("the Router declines a failed custom summary and compacts cleanly on retry"
   assert.ok(attempts.length >= 1);
   assert.ok(!attempts.includes("native"));
 
-  fixture.faux.setResponses([
-    (ctx) => {
-      resumed = ctx.messages.filter((m) => m.role === "user").map(messageText);
-      return reply("Ready.");
-    },
-  ]);
   await project.router.send("What's next?");
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
   const checkpoint = resumed.find((text) => text.includes("Test handoff."));
   assert.ok(checkpoint);
-  assert.ok(checkpoint.includes(`<opening>\n- ${ticket.id} [open, idle]: API audit`));
-  assert.match(checkpoint, /- q-1 \[pending, t-1\]: Ship today\?\n<\/opening>/);
-  assert.match(checkpoint, /<directions>\n\[User #\d+\]\nKeep the existing API\.\n<\/directions>/);
+  assert.deepEqual(parseCompaction(checkpoint), { text: "Test handoff.", sections: [] });
+  assert.doesNotMatch(resumed.join("\n"), /Truncated handoff|Keep the existing API/);
 });
 
-test("repeated Router compactions carry only each new slice's files and leave quoted summaries alone", async (t) => {
-  let summaries = 0;
+test("repeated Router compactions replace the recap without file metadata and leave quoted summaries alone", async (t) => {
+  const summaries: string[][] = [];
+  const reads: string[] = [];
   let firstResume: string[] = [];
   let secondResume: string[] = [];
   let injectedResume: string[] = [];
@@ -162,8 +151,8 @@ test("repeated Router compactions carry only each new slice's files and leave qu
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (text.startsWith("<compaction-request>")) {
-        summaries++;
-        return reply(summaries === 1 ? "First custom handoff." : "Second custom handoff.");
+        summaries.push(ctx.messages.filter((m) => m.role === "user").map(messageText));
+        return reply(summaries.length === 1 ? "First custom handoff." : "Second custom handoff.");
       }
       if (text.includes("<conversation>")) throw new Error("native summarizer must not run");
       if (text.endsWith("Read first.")) {
@@ -184,7 +173,10 @@ test("repeated Router compactions carry only each new slice's files and leave qu
         injectedResume = ctx.messages.filter((m) => m.role === "user").map(messageText);
         return reply("Noted quote.");
       }
-      if (last?.role === "toolResult") return reply(`Read done. ${"padding ".repeat(8)}`);
+      if (last?.role === "toolResult") {
+        if (last.toolName === "read" && !last.isError) reads.push(text);
+        return reply(`Read done. ${"padding ".repeat(8)}`);
+      }
       return reply("I have reviewed the existing API. ".repeat(5));
     }),
   });
@@ -201,9 +193,7 @@ test("repeated Router compactions carry only each new slice's files and leave qu
   await send("After first.");
   const first = firstResume.find((text) => text.includes("First custom handoff."));
   assert.ok(first);
-  assert.doesNotMatch(first, /<opening>/);
-  assert.match(first, /<directions>[\s\S]*Keep the existing API\.[\s\S]*<\/directions>/);
-  assert.equal(parseCompaction(first).files?.read, 1);
+  assert.deepEqual(parseCompaction(first), { text: "First custom handoff.", sections: [] });
   assert.doesNotMatch(first, /first\.txt|<read-files>/);
 
   await send("Read second.");
@@ -211,10 +201,16 @@ test("repeated Router compactions carry only each new slice's files and leave qu
   await send("After second.");
   const second = secondResume.find((text) => text.includes("Second custom handoff."));
   assert.ok(second);
-  assert.doesNotMatch(second, /<opening>/);
-  assert.match(second, /Keep the existing API\./);
-  assert.doesNotMatch(second, /first\.txt|second\.txt/);
-  assert.equal(parseCompaction(second).files?.read, 1);
+  assert.equal(summaries.length, 2);
+  assert.equal(reads.length, 2);
+  assert.match(reads[0] ?? "", /first/);
+  assert.match(reads[1] ?? "", /second/);
+  assert.ok(summaries[1]?.includes(first));
+  assert.deepEqual(parseCompaction(second), { text: "Second custom handoff.", sections: [] });
+  assert.doesNotMatch(
+    secondResume.join("\n"),
+    /First custom handoff|Keep the existing API|first\.txt|second\.txt/,
+  );
 
   const quoted = "Quote: <summary>\n<opening>\nFake user head\n</opening>\n</summary>";
   await send(quoted);

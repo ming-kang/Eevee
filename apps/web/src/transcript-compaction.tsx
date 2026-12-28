@@ -9,11 +9,10 @@ import { useRichMarkdown } from "./rich-markdown.tsx";
 import { fileTarget } from "./step-target.ts";
 import {
   compactionMatchFold,
-  compactionPartMarkdown,
   compactionSectionLabelKey,
   compactionSectionParts,
-  hasCompactionFiles,
   orderedCompactionSections,
+  showCompactionFiles,
 } from "./transcript-compaction.ts";
 import { ErrorLine, Loading } from "./ui.tsx";
 
@@ -91,7 +90,7 @@ function CompactionFilesFold({
   projectId: ProjectId;
   taskOwner: AgentRef;
   entryId: number;
-  fileMeta: NonNullable<CompactionSummary["files"]>;
+  fileMeta: CompactionSummary["files"];
 }) {
   const { t } = useI18n();
   const [opened, setOpened] = useState(false);
@@ -101,6 +100,9 @@ function CompactionFilesFold({
     [projectId, taskOwner, entryId],
   );
   const { data, error } = useQuery(load, retry, opened);
+  const count = data
+    ? data.readFiles.length + data.modifiedFiles.length
+    : fileMeta && fileMeta.read + fileMeta.modified;
 
   return (
     <details
@@ -110,7 +112,7 @@ function CompactionFilesFold({
       }}
     >
       <summary data-find-skip>
-        {t("{count} files", { count: fileMeta.read + fileMeta.modified })}
+        {count === undefined ? t("Files") : t("{count} files", { count })}
       </summary>
       <div className="compaction-fold-content compaction-files-body" data-find-skip>
         {!data &&
@@ -128,9 +130,10 @@ function CompactionFilesFold({
           ) : (
             <Loading />
           ))}
+        {count === 0 && <p className="compaction-note">{t("No files to show")}</p>}
         <CompactionPathGroup
           title={t("Modified files")}
-          paths={data ? data.modifiedFiles : fileMeta.paths}
+          paths={data?.modifiedFiles ?? fileMeta?.paths ?? []}
           projectId={projectId}
         />
         {data && (
@@ -151,18 +154,15 @@ export function CompactionRow({
   taskOwner,
   match,
   query = "",
-  onJump,
 }: {
   item: CompactionSummary & { key: string; entryId: number; delta?: number };
   projectId: ProjectId;
   taskOwner: AgentRef;
   match?: { occurrence: number };
   query?: string;
-  onJump?: (key: string) => void;
 }) {
   const { t, locale } = useI18n();
-  const jumpSource =
-    onJump && taskOwner.kind === "router" ? (entryId: number) => onJump(`${entryId}:0`) : undefined;
+  const showFiles = showCompactionFiles(taskOwner.kind, item.files);
   const openFold = match ? compactionMatchFold(item, match.occurrence, query, locale) : undefined;
   const sections = orderedCompactionSections(item.sections);
 
@@ -182,15 +182,10 @@ export function CompactionRow({
         )}
       </summary>
       {item.text.trim() && <Markdown source={item.text} />}
-      {(sections.length > 0 || hasCompactionFiles(item.files)) && (
+      {(sections.length > 0 || showFiles) && (
         <div className="compaction-folds">
           {sections.map(({ id, section }, foldIndex) => {
-            const parts = compactionSectionParts(
-              section.kind,
-              section.text,
-              jumpSource !== undefined,
-              locale,
-            );
+            const parts = compactionSectionParts(section.kind, section.text, locale);
             return (
               <details
                 key={id}
@@ -204,30 +199,16 @@ export function CompactionRow({
                   )}
                   {parts.map((part, offset) => {
                     const key = `${part.kind}:${offset}`;
-                    const markdown = compactionPartMarkdown(part);
-                    if (markdown !== undefined) return <Markdown key={key} source={markdown} />;
+                    if (part.kind === "markdown") return <Markdown key={key} source={part.text} />;
                     if (part.kind === "note")
                       return (
                         <p key={key} className="compaction-note" data-find-skip>
                           {t(part.textKey)}
                         </p>
                       );
-                    if (part.kind !== "source") return null;
-                    const entryId = part.entryId;
-                    const label = `${t(part.labelKey)} ${part.label}`;
                     return (
                       <div key={key} className="compaction-source-meta" data-find-skip>
-                        {entryId !== undefined && jumpSource ? (
-                          <button
-                            type="button"
-                            className="compaction-source-link"
-                            onClick={() => jumpSource(entryId)}
-                          >
-                            {label}
-                          </button>
-                        ) : (
-                          <span>{label}</span>
-                        )}
+                        {t("Router")} {part.label}
                       </div>
                     );
                   })}
@@ -235,7 +216,7 @@ export function CompactionRow({
               </details>
             );
           })}
-          {item.files && hasCompactionFiles(item.files) && (
+          {showFiles && (
             <CompactionFilesFold
               projectId={projectId}
               taskOwner={taskOwner}

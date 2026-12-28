@@ -3,43 +3,34 @@ import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
   type Cursor,
   type EntryId,
-  type EntryRecord,
   type Harness,
   type HookApi,
+  LiveDoc,
   ResetEntry,
   ROOT_CONVERSATION_ID,
   type TypedEntry,
-  UserEntry,
 } from "@earendil-works/pi-durable";
 import { type CheckpointProvider, runningTasksNote } from "@eevee/agent";
 import {
-  annotationBlock,
   estimateTokens,
-  extractContentText,
   formatEeveeRef,
-  INPUT_ENTRY_KIND,
   isCompactionEntry,
-  type NoticeData,
   type RouterMessageData,
-  routerInputData,
 } from "@eevee/protocol";
 import { formatTicketBrief } from "./agent-input.ts";
-import { NoticeEntry, RouterMessageEntry, WorkerRunDoc } from "./docs.ts";
-import { centeredExcerpt, userTextForPreview } from "./history/excerpt.ts";
-import { originalInput } from "./history/projection.ts";
+import { RouterMessageEntry, WorkerRunDoc } from "./docs.ts";
+import { projectExchanges } from "./history/projection.ts";
 import { eventBody } from "./history/records.ts";
 import { boundary } from "./history/text.ts";
-import { routerOpening } from "./router-opening.ts";
+import { retryableFailure } from "./router-retry.ts";
 import { ticketForConversation } from "./ticket-store.ts";
 
 const MAX_BLOCK_TOKENS = 4096;
 const DIRECTION_HEADER_TOKENS = 64;
 const MAX_MESSAGE_TOKENS = 1024;
-const RECENT_USER_MESSAGES = 8;
 const SCAN_PAGE_SIZE = 64;
 
-const ROUTER_HANDOFF = `Focus on the current discussion: what the user wants and which reasons or corrections changed the understanding. Keep distinctive wording or source references from the exchange so the Router can check the original.
-Distinguish proposals from what the user explicitly authorized, and Worker reports from verified results. End where the conversation left off, including anything the user is still waiting for.`;
+const ROUTER_HANDOFF = `Help your future self pick up the conversation naturally. Capture what matters to the user and how the exchange shaped your shared understanding. Keep the last substantive exchange from both sides, especially the proposal, question or wording the user might refer back to. Make clear what was agreed, what is still open and what you owe them.`;
 
 function excerpt(body: string): string {
   return clip(body).replace(/^([^\S\n\r]*)\[(?=(?:User|Router|Ticket notice) )/gm, "$1\\[");
@@ -54,19 +45,6 @@ function clip(text: string): string {
   const start = text.slice(0, boundary(text, side)).trimEnd();
   const end = text.slice(boundary(text, text.length - side)).trimStart();
   return `${start}${gap}${end}`;
-}
-
-function inputText(entry: EntryRecord): string | undefined {
-  const message = entry.model?.[0];
-  if (message?.role !== "user") return undefined;
-  const input = routerInputData(entry);
-  if (!input) return extractContentText(message.content);
-  const original = originalInput(input);
-  const text = eventBody(original);
-  if (!original.annotations.length || estimateTextTokens(text) <= MAX_MESSAGE_TOKENS) return text;
-  const { body, quote } = userTextForPreview(original.text, original.annotations);
-  const preview = quote && annotationBlock([{ excerpt: centeredExcerpt(quote, undefined, 120) }]);
-  return [preview, body].filter(Boolean).join("\n\n");
 }
 
 function originalAssignment(
@@ -85,6 +63,42 @@ ${excerpt(original)}
 }
 
 type CompactedSlice = Parameters<CheckpointProvider>[0];
+
+async function failedTurnQuote(
+  { reason, firstKept }: CompactedSlice,
+  api: HookApi,
+  context: Context,
+) {
+  if (reason !== "manual") return;
+  const live = await api.snapshot(LiveDoc, api.conversationId, context);
+  const first = retryableFailure(live)?.first;
+  if (first === undefined || first >= firstKept) return;
+  let cursor: Cursor | undefined;
+  do {
+    const page = await api.entries(
+      { minEntryId: first, order: "descending" },
+      SCAN_PAGE_SIZE,
+      cursor,
+      context,
+    );
+    for (const entry of page.items) {
+      if (ResetEntry.is(entry)) return;
+      if (entry.conversationId !== api.conversationId || entry.model?.[0]?.role !== "user")
+        continue;
+      const [input] = projectExchanges(entry);
+      if (!input || (input.source !== "user" && input.source !== "question")) continue;
+      if (entry.id >= firstKept) return;
+      const text = clip(eventBody(input).trim());
+      if (!text) return;
+      const source =
+        input.source === "question"
+          ? (input.questionId ?? `m-${entry.id}`)
+          : formatEeveeRef({ kind: "message", entryId: entry.id });
+      return { attribution: `Last user input in the failed turn (${source}):`, text };
+    }
+    cursor = page.next;
+  } while (cursor !== undefined);
+}
 
 async function hasResetBetween(
   fromId: EntryId,
@@ -144,85 +158,43 @@ async function* directionPages({ entries }: CompactedSlice, api: HookApi, contex
   } while (cursor !== undefined);
 }
 
-function noticeDirectionText(
-  entry: TypedEntry<NoticeData>,
-  hasHistory: boolean,
-): string | undefined {
-  const notice = entry.data;
-  if (!notice) return undefined;
-  if (notice.type === "question_answered") {
-    const items = notice.questions.map(
-      (question, index) => `${index + 1}. ${question}\n   Answer: ${notice.answers[index] ?? ""}`,
-    );
-    const source = hasHistory ? `; history(action="read", range="m-${entry.id}")` : "";
-    return `[User answer ${notice.questionId}${source}]\n${excerpt(items.join("\n"))}`;
-  }
-  if (notice.type === "ticket_update") {
-    return `[Ticket notice ${notice.ticketId}]\n${excerpt(notice.body)}`;
-  }
-  return undefined;
-}
-
 async function directions(
   slice: CompactedSlice,
   api: HookApi,
   context: Context,
   hasHistory: boolean,
 ) {
-  const root = api.conversationId === ROOT_CONVERSATION_ID;
   let assignment: TypedEntry<RouterMessageData> | undefined;
   const kept: string[] = [];
-  let userMessages = 0;
   let budget = MAX_BLOCK_TOKENS - DIRECTION_HEADER_TOKENS;
   let omittedThrough: EntryId | undefined;
   scan: for await (const page of directionPages(slice, api, context)) {
     for (const entry of page) {
       if (ResetEntry.is(entry)) break scan;
       if (entry.id >= slice.firstKept) continue;
-      const router = RouterMessageEntry.is(entry);
-      if (router && entry.conversationId !== api.conversationId) continue;
-      if (router && entry.data?.assignment) {
+      if (!RouterMessageEntry.is(entry) || entry.conversationId !== api.conversationId) continue;
+      if (entry.data?.assignment) {
         assignment = entry;
         break scan;
       }
-      let text: string | undefined;
-      if (NoticeEntry.is(entry)) {
-        text = noticeDirectionText(entry, root && hasHistory);
-        if (!text) continue;
-      } else {
-        if (!router && !UserEntry.is(entry) && entry.kind !== INPUT_ENTRY_KIND) continue;
-        const body = (router ? entry.data?.text : inputText(entry))?.trim();
-        if (!body) continue;
-        const source =
-          root && hasHistory
-            ? formatEeveeRef({ kind: "message", entryId: entry.id })
-            : `#${entry.id}`;
-        text = `[${router ? "Router" : "User"} ${source}]\n${excerpt(body)}`;
-      }
+      const body = entry.data?.text.trim();
+      if (!body) continue;
+      const text = `[Router #${entry.id}]\n${excerpt(body)}`;
       const tokens = estimateTokens(`${text}\n\n`);
       if (tokens > budget) {
         omittedThrough = entry.id;
         break scan;
       }
       budget -= tokens;
-      if (
-        root &&
-        hasHistory &&
-        (UserEntry.is(entry) || entry.kind === INPUT_ENTRY_KIND) &&
-        ++userMessages > RECENT_USER_MESSAGES
-      ) {
-        omittedThrough ??= entry.id;
-        continue;
-      }
       kept.unshift(text);
     }
   }
   if (omittedThrough !== undefined) {
-    if (!root) assignment = await storedAssignment(slice, api, context);
-    let check = `Confirm unclear permissions with the ${root ? "user" : "Router"}.`;
-    if (hasHistory && root) check = "Use history to check earlier decisions and wording.";
-    if (hasHistory && assignment)
-      check = `Check intervening guidance: history(action="read", from=${assignment.id + 1}, to=${omittedThrough})`;
+    assignment = await storedAssignment(slice, api, context);
+    const check =
+      hasHistory && assignment
+        ? `Check intervening guidance: history(action="read", from=${assignment.id + 1}, to=${omittedThrough})`
+        : "Confirm unclear permissions with the Router.";
     kept.unshift(`Earlier messages are omitted. ${check}`);
   }
   return [
@@ -247,17 +219,14 @@ async function backgroundTasks(
 
 export function createCompactionCheckpoint(getHarness: () => Harness): CheckpointProvider {
   return async (slice, api, context) => {
-    const hasHistory = (await api.agent(context)).tools.some((tool) => tool.name === "history");
-    if (api.conversationId === ROOT_CONVERSATION_ID) {
-      const [opening, recentDirections] = await Promise.all([
-        routerOpening(getHarness(), context),
-        directions(slice, api, context, hasHistory),
-      ]);
+    if (api.conversationId === ROOT_CONVERSATION_ID)
       return {
         outline: ROUTER_HANDOFF,
-        blocks: [opening, ...recentDirections].filter((block) => block !== undefined),
+        blocks: [],
+        includeFiles: false,
+        quote: await failedTurnQuote(slice, api, context),
       };
-    }
+    const hasHistory = (await api.agent(context)).tools.some((tool) => tool.name === "history");
     const [brief, messages, tasks] = await Promise.all([
       ticket(api, context),
       directions(slice, api, context, hasHistory),

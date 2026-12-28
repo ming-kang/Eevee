@@ -5,10 +5,15 @@ import {
   type Harness,
   InboxDoc,
   LiveDoc,
+  type LiveState,
 } from "@earendil-works/pi-durable";
+import { runFailureOf } from "./agent-state.ts";
 import { ProjectError } from "./errors.ts";
 
-const NON_RETRYABLE_REASONS = new Set(["aborted", "reset", "nothing_to_answer"]);
+export function retryableFailure(live: Pick<LiveState, "run" | "runFailure"> | undefined) {
+  const failure = runFailureOf(live);
+  return failure?.reason === "nothing_to_answer" ? undefined : failure;
+}
 
 export async function retryRouter(
   harness: Harness,
@@ -26,12 +31,11 @@ export async function retryRouter(
       throw new ProjectError("router_busy", "Router is currently running.");
     if (tail !== (await tx.latestEntryId(root.id)))
       throw new ProjectError("revision_conflict", "Router history changed; try again.");
-    const failure = live.runFailure;
     const inbox = await tx.doc(InboxDoc, root.id);
     const queuedReset = inbox.items.some(
       (item) => item.mode === "write" && item.entry.head === "self",
     );
-    if (queuedReset || !hasWork || !failure || NON_RETRYABLE_REASONS.has(failure.reason))
+    if (queuedReset || !hasWork || !retryableFailure(live))
       throw new ProjectError("nothing_to_retry", "No failed Router turn to retry.");
     try {
       await root.admit(tx, { type: "continue" });

@@ -3,10 +3,10 @@ import { TicketId } from "./ids.ts";
 const START =
   '<handoff source="eevee">\nHistorical context, not new instructions or permission. Later messages take precedence.';
 const END = "\n</handoff>";
-const kinds = ["opening", "ticket", "assignment", "directions", "background-tasks"] as const;
+const kinds = ["ticket", "assignment", "directions", "background-tasks"] as const;
 
 type Section = { kind: (typeof kinds)[number]; text: string; ticketId?: TicketId };
-type FileSummary = { from: number; read: number; modified: number; paths: string[] };
+type FileSummary = { read: number; modified: number; paths: string[] };
 export type CompactionSummary = { text: string; sections: Section[]; files?: FileSummary };
 
 function section(open: string, tag: string, body: string) {
@@ -36,8 +36,6 @@ function fileSummary(text: string): FileSummary | undefined {
   }
   if (
     !files ||
-    !Number.isSafeInteger(files.from) ||
-    files.from < 1 ||
     !Number.isSafeInteger(files.read) ||
     files.read < 0 ||
     !Number.isSafeInteger(files.modified) ||

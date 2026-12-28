@@ -10,6 +10,7 @@ import {
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { LiveDoc, UserEntry } from "@earendil-works/pi-durable";
+import { parseCompaction } from "@eevee/protocol";
 import { conversationEntries, messageText, openTestProject } from "./project-fixture.ts";
 
 test("a failed retry uses Pi continue and keeps prior messages, tool results, and read state", async (t) => {
@@ -124,10 +125,149 @@ test("retry after compaction keeps the failed request and its completed write", 
   assert.equal(requests.length, 5);
   const request = requests[4]?.join("\n") ?? "";
   assert.match(request, /Compacted earlier work\./);
+  const input = (await conversationEntries(root)).filter(UserEntry.is);
+  assert.equal(input.length, 2);
+  assert.ok(request.includes(`eevee:m-${input[1]?.id}`));
+  assert.doesNotMatch(request, /Earlier prompt\.|<directions>/);
   assert.equal(request.split("Write note.txt once.").length, 2);
   assert.match(request, /Successfully wrote to note\.txt/);
   assert.equal(await readFile(notePath, "utf8"), "edited by the user");
   assert.equal((await root.context(context)).messages.map(messageText).at(-1), "Recovered answer.");
+});
+
+test("repeated failed retries carry only the last correction, not the superseded request", async (t) => {
+  const started = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
+  const read = () => reply([fauxToolCall("read", { path: "note.txt" })], { stopReason: "toolUse" });
+  const fail = () => reply("", { stopReason: "error", errorMessage: "fixture error" });
+  const retries: string[] = [];
+  const correction = "Read only. Do not write.";
+  const fixture = await openTestProject({
+    setup: (dir) => writeFile(join(dir, "note.txt"), "original"),
+    project: { settings: { compaction: { keepRecentTokens: 1, backgroundTokens: 0 } } },
+    responses: [
+      async () => {
+        started.resolve();
+        await proceed.promise;
+        return read();
+      },
+      read(),
+      fail(),
+      reply("A correction arrived."),
+      (ctx) => {
+        retries.push(ctx.messages.map(messageText).join("\n"));
+        return read();
+      },
+      fail(),
+      reply("Work interrupted."),
+      (ctx) => {
+        retries.push(ctx.messages.map(messageText).join("\n"));
+        return reply("Recovered.");
+      },
+    ],
+  });
+  t.after(() => fixture.close());
+  const { router, root } = fixture.project;
+  await router.send("Change note.txt.");
+  await started.promise;
+  try {
+    await router.send(correction, { original: { text: correction } });
+  } finally {
+    proceed.resolve();
+  }
+  await root.waitForIdle(context);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await router.compact()).compacted, true);
+    const head = (await root.context(context)).head?.model?.[0];
+    assert.ok(head);
+    const recap = parseCompaction(messageText(head));
+    assert.deepEqual(recap.sections, []);
+    assert.match(recap.text, /failed turn.*eevee:m-\d+/);
+    await router.retry();
+    await root.waitForIdle(context);
+  }
+  assert.equal(retries.length, 2);
+  for (const request of retries) {
+    assert.equal(request.split(correction).length, 2);
+    assert.doesNotMatch(request, /Change note\.txt\./);
+  }
+});
+
+test("a failed request still in the retained tail is not quoted again", async (t) => {
+  const fixture = await openTestProject({
+    project: { settings: { compaction: { keepRecentTokens: 1, backgroundTokens: 0 } } },
+    responses: [
+      reply("Earlier."),
+      reply("", { stopReason: "error", errorMessage: "fixture error" }),
+      reply("Earlier recap."),
+      reply("Recovered."),
+    ],
+  });
+  t.after(() => fixture.close());
+  const { router, root } = fixture.project;
+  for (const prompt of ["First.", "Keep this verbatim."]) {
+    await router.send(prompt);
+    await root.waitForIdle(context);
+  }
+  assert.equal((await router.compact()).compacted, true);
+  const messages = (await root.context(context)).messages.map(messageText);
+  assert.equal(messages.at(-1), "Keep this verbatim.");
+  assert.equal(messages.join("\n").split("Keep this verbatim.").length, 2);
+  await router.retry();
+  await root.waitForIdle(context);
+});
+
+test("a failed turn started by an answer cites the question, not a message link", async (t) => {
+  const fixture = await openTestProject({
+    project: { settings: { compaction: { keepRecentTokens: 1, backgroundTokens: 0 } } },
+    responses: [
+      reply([fauxToolCall("read", { path: "note.txt" })], { stopReason: "toolUse" }),
+      reply("", { stopReason: "error", errorMessage: "fixture error" }),
+      reply("Interrupted."),
+    ],
+  });
+  t.after(() => fixture.close());
+  const { router, root, questions } = fixture.project;
+  const question = await questions.create({ items: [{ question: "Ship?" }] });
+  await questions.answer(question.id, { answers: ["No, review only."] });
+  await root.waitForIdle(context);
+  assert.equal((await router.compact()).compacted, true);
+  const head = (await root.context(context)).head?.model?.[0];
+  assert.ok(head);
+  const { text } = parseCompaction(messageText(head));
+  assert.ok(text.includes(`failed turn (${question.id})`));
+  assert.match(text, /No, review only\./);
+  assert.doesNotMatch(text, /eevee:m-/);
+});
+
+test("manual compaction does not bring a stopped turn back as an unanswered request", async (t) => {
+  const started = Promise.withResolvers<void>();
+  const fixture = await openTestProject({
+    project: { settings: { compaction: { keepRecentTokens: 1, backgroundTokens: 0 } } },
+    responses: [
+      reply([fauxToolCall("read", { path: "note.txt" })], { stopReason: "toolUse" }),
+      async (_, options) => {
+        assert.ok(options?.signal);
+        started.resolve();
+        await once(options.signal, "abort");
+        return reply("", { stopReason: "aborted" });
+      },
+      reply("Stopped."),
+    ],
+  });
+  t.after(() => fixture.close());
+  const { router, root, harness } = fixture.project;
+  await router.send("Abandoned request.");
+  await started.promise;
+  await root.abort(context);
+  await root.waitForIdle(context);
+  assert.equal((await harness.snapshot(LiveDoc, root.id, context))?.runFailure?.reason, "aborted");
+  assert.equal((await router.compact()).compacted, true);
+  assert.doesNotMatch(
+    (await root.context(context)).messages.map(messageText).join("\n"),
+    /Abandoned request/,
+  );
+  await assert.rejects(router.retry(), { code: "nothing_to_retry" });
 });
 
 test("retry rejects completed, nothing-to-answer, and post-reset turns without a model request", async (t) => {

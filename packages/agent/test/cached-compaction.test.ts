@@ -159,8 +159,11 @@ test("the summary request and its optional focus are not user directions to the 
   assert.doesNotMatch(prompt, /Stop working|Do not call any tools|focus from the user/i);
   assert.match(prompt, /^<compaction-request>/);
   assert.match(prompt, /outside the conversation/);
-  assert.match(prompt, /assignment/);
-  assert.match(prompt, /verification/i);
+  assert.match(prompt, /resume the assignment without repeating work/);
+  assert.match(prompt, /evidence established or ruled out/);
+  assert.match(prompt, /still running or awaiting verification/);
+  assert.match(prompt, /Rewrite any earlier summary in light of the conversation/);
+  assert.match(prompt, /Newer messages follow verbatim/);
   assert.match(prompt, /Summary focus only:\nkeep error traces/);
 });
 
@@ -209,8 +212,6 @@ test("extractFileOps and checkpointSummary ignore prior handoff file tags and tr
   const result = checkpointSummary(
     "## Goal\nShip it\n\n<files>\nhallucinated.ts\n</files>",
     extractFileOps(entries),
-    [],
-    2,
   );
   assert.deepEqual(result.readFiles, ["new-read.ts"]);
   assert.deepEqual(result.modifiedFiles, ["shared.ts", "written.ts"]);
@@ -219,7 +220,6 @@ test("extractFileOps and checkpointSummary ignore prior handoff file tags and tr
   assert.ok(!result.summary.includes("old-mod.ts"));
   assert.doesNotMatch(result.summary, /new-read\.ts|read-files/);
   assert.deepEqual(parseCompaction(result.summary).files, {
-    from: 2,
     read: 1,
     modified: 2,
     paths: ["shared.ts", "written.ts"],
@@ -245,7 +245,7 @@ test("checkpoint summaries retain file counts and a bounded sample of complete m
     written: new Set<string>(),
     edited: new Set(modified),
   });
-  const crowded = checkpointSummary("Body.", fileOps(manyModified, manyRead), [], 42);
+  const crowded = checkpointSummary("Body.", fileOps(manyModified, manyRead));
   assert.deepEqual(crowded.modifiedFiles, [...manyModified].sort());
   assert.deepEqual(crowded.readFiles, [...manyRead].sort());
   const preview = parseCompaction(crowded.summary).files;
@@ -256,9 +256,8 @@ test("checkpoint summaries retain file counts and a bounded sample of complete m
   assert.deepEqual(preview.paths, manyModified.slice(0, preview.paths.length));
   assert.ok(estimateTokens(JSON.stringify(preview.paths)) <= 256);
   assert.doesNotMatch(crowded.summary, /read-00/);
-  const oversized = checkpointSummary("Body.", fileOps(["a".repeat(10000)], []), [], 2);
+  const oversized = checkpointSummary("Body.", fileOps(["a".repeat(10000)], []));
   assert.deepEqual(parseCompaction(oversized.summary).files, {
-    from: 2,
     read: 0,
     modified: 1,
     paths: [],
@@ -394,6 +393,50 @@ test("manual compaction hits cached prefix with same sessionId, tracks file ops,
   }
 });
 
+test("a recap-only checkpoint omits file metadata without hiding file operations from observers", async (t) => {
+  const events: CachedCompactionEvent[] = [];
+  const calls: CapturedCall[] = [];
+  const th = await compactionHarness(
+    events,
+    {},
+    {
+      checkpoint: async () => ({ blocks: [], outline: "Keep the proposal.", includeFiles: false }),
+    },
+  );
+  t.after(() => th.cleanup());
+  const conversation = await th.createConversation();
+  await runTurn(
+    th,
+    conversation,
+    [
+      fauxAssistantMessage([fauxToolCall("write", { path: "scratch.txt", content: "note" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("I propose waiting."),
+    ],
+    "What do you propose?",
+  );
+  await runTurn(th, conversation, [fauxAssistantMessage("Still waiting. ".repeat(20))], "Thanks.");
+  th.faux.setResponses([captureFactory(calls)(fauxAssistantMessage("Waiting was proposed."))]);
+  const task = await conversation.compact("Keep the reason", BACKGROUND_CONTEXT);
+  await th.harness.waitForTask(task, BACKGROUND_CONTEXT);
+  await conversation.waitForIdle(BACKGROUND_CONTEXT);
+  const request = calls[0]?.messages.at(-1);
+  assert.equal(request?.role, "user");
+  const prompt = contentText(request.content);
+  assert.match(prompt, /Keep the proposal\./);
+  assert.match(prompt, /Rewrite any earlier summary/);
+  assert.match(prompt, /Summary focus only:\nKeep the reason/);
+  assert.doesNotMatch(prompt, /resume the assignment|Eevee adds/);
+  const [entry] = await compactionEntries(conversation);
+  assert.ok(entry);
+  assert.deepEqual(parseCompaction(entryText(entry)), {
+    text: "Waiting was proposed.",
+    sections: [],
+  });
+  assert.deepEqual(events[0]?.modifiedFiles, ["scratch.txt"]);
+});
+
 test("zero retention keeps the last legal boundary and work added while summarizing", async (t) => {
   const th = await compactionHarness([], { settings: { compaction: { keepRecentTokens: 0 } } });
   const release = Promise.withResolvers<void>();
@@ -499,12 +542,23 @@ test("a handoff wrapped in its own tags keeps the summary and drops only the car
   const { summary } = checkpointSummary(
     '<handoff source="eevee">\n<ticket>Restated scope</ticket>\n\n## Goal\nShip it.\n</handoff>',
     extractFileOps([]),
-    ["<ticket>Keep the scope</ticket>"],
+    { blocks: ["<ticket>Keep the scope</ticket>"] },
   );
   assert.deepEqual(parseCompaction(summary), {
     text: "## Goal\nShip it.",
     sections: [{ kind: "ticket", text: "Keep the scope" }],
   });
+});
+
+test("a historical quote stays inside the recap and is not duplicated on a rewrite", () => {
+  const quote = { attribution: "Earlier input:", text: "Read only.\nDo not edit." };
+  const checkpoint = { blocks: [], quote };
+  const recap = (text: string) =>
+    parseCompaction(checkpointSummary(text, undefined, checkpoint).summary).text;
+  const first = recap("Interrupted.");
+  assert.equal(first, "Interrupted.\n\nEarlier input:\n> Read only.\n> Do not edit.");
+  assert.equal(recap(first), first);
+  assert.equal(recap(quote.text), quote.text);
 });
 
 test("literal labels in Markdown survive while an echoed compaction request is removed", () => {
@@ -517,7 +571,7 @@ test("literal labels in Markdown survive while an echoed compaction request is r
   const { summary } = checkpointSummary(
     `${summaryInstruction("Trace the boundary")}\n\n${text}`,
     extractFileOps([]),
-    ["<ticket>Scope</ticket>"],
+    { blocks: ["<ticket>Scope</ticket>"] },
   );
   assert.equal(parseCompaction(summary).text, text);
 });
@@ -966,6 +1020,8 @@ test("sequential compactions keep leading system prefix and carry only each new 
     assert.ok(compact2Call);
     const prefix = compact2Call.messages.slice(0, -1);
     assert.deepEqual(prefix, lastGenBeforeC2.messages.slice(0, prefix.length));
+    assert.match(JSON.stringify(prefix), /Checkpoint one/);
+    assert.match(JSON.stringify(compact2Call.messages.at(-1)), /Rewrite any earlier summary/);
     assert.doesNotMatch(JSON.stringify(compact2Call.messages), /Round 4/);
     assert.equal(events.length, 2);
     assert.deepEqual(events[0]?.readFiles, ["a.txt"]);

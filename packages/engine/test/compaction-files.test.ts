@@ -54,6 +54,16 @@ test("compaction files are scoped to the selected passive or blocking slice", as
       });
       const ordinary = (await root.context(context)).entries.find(routerInputData);
       assert.ok(ordinary);
+      await root.configure({ compaction: { ...compact, reserveTokens: 1000 } }, context);
+      await send("Discuss the proposal");
+      await send("What next?");
+      assert.equal((await client.compactRouter(id)).compacted, true);
+      const empty = (await root.context(context)).head;
+      assert.ok(empty);
+      assert.deepEqual(await client.getCompactionFiles(id, router, empty.id), {
+        readFiles: [],
+        modifiedFiles: [],
+      });
       for (const entryId of [0, ordinary.id, Number.MAX_SAFE_INTEGER]) {
         await assert.rejects(
           client.getCompactionFiles(id, router, entryId),

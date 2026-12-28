@@ -6,12 +6,11 @@ import { fileTarget } from "./step-target.ts";
 import { reduceTranscript } from "./transcript.ts";
 import {
   compactionMatchFold,
-  compactionPartMarkdown,
   compactionSearchSegments,
   compactionSectionLabelKey,
   compactionSectionParts,
-  hasCompactionFiles,
   orderedCompactionSections,
+  showCompactionFiles,
 } from "./transcript-compaction.ts";
 import { findMatches } from "./transcript-targets.ts";
 import { roots } from "./workspace-fixture.test-helper.ts";
@@ -31,14 +30,11 @@ const directionsBlock = [
   "<directions>",
   'Earlier messages are omitted. Check intervening guidance: history(action="read", from=3, to=9).',
   "",
-  "[User eevee:m-12]",
+  "[Router #42]",
   "Keep **Active Recall** restrained.",
   "",
-  "[Router eevee:m-18]",
+  "[Router #48]",
   "Compare m-999 in this body without turning it into a source label.",
-  "",
-  '[User answer q-3; history(action="read", range="m-21")]',
-  "1. Continue?\n   Answer: Yes",
   "</directions>",
 ].join("\n");
 
@@ -50,25 +46,17 @@ const assignmentBlock = [
   "</assignment>",
 ].join("\n");
 
-const openingBlock = [
-  "<opening>",
-  "- t-3 [open, running, tasks=2]: Active Recall UI",
-  "  - w-4 [idle, eevee:w-4/m-22]: Check [tool](https://example.org)",
-  "- q-7 [pending, t-3]: Ship?",
-  "</opening>",
-].join("\n");
-
 const taskBlocks = [
   '<ticket id="t-3" title="Active Recall">\nImplement Active Recall UI.\n</ticket>',
   "<background-tasks>\nBackground tasks still running; do not restart them:\n- task-1 [running]: npm test\n</background-tasks>",
 ];
 
 function compactionItem(kind = "pi.compaction", id = 50) {
-  const files = { from: 4, read: 140, modified: 2, paths: ["apps/web/src/body.ts"] };
+  const files = { read: 140, modified: 2, paths: ["apps/web/src/body.ts"] };
   const raw = piEnvelope(
     formatCompaction(
       "## Continuation\n\nFinish the **active recall** UI.",
-      [openingBlock, assignmentBlock, directionsBlock, ...taskBlocks],
+      [assignmentBlock, directionsBlock, ...taskBlocks],
       files,
     ),
   );
@@ -82,9 +70,8 @@ test("both compaction markers share parseCompaction and keep sections, files met
     const item = compactionItem(kind, 61);
     assert.equal(item.entryId, 61);
     assert.equal(item.text, "## Continuation\n\nFinish the **active recall** UI.");
-    assert.equal(item.sections.length, 5);
+    assert.equal(item.sections.length, 4);
     assert.deepEqual(item.files, {
-      from: 4,
       read: 140,
       modified: 2,
       paths: ["apps/web/src/body.ts"],
@@ -103,46 +90,37 @@ test("both compaction markers share parseCompaction and keep sections, files met
       entry(
         63,
         kind,
-        piEnvelope(
-          formatCompaction("", [openingBlock], { from: 4, read: 0, modified: 0, paths: [] }),
-        ),
+        piEnvelope(formatCompaction("", [assignmentBlock], { read: 0, modified: 0, paths: [] })),
         { tokensBefore: 800, tokensAfter: 500 },
       ),
     ])[0];
     assert.ok(emptyRecap?.kind === "compaction");
     assert.equal(emptyRecap.text, "");
-    assert.equal(emptyRecap.sections[0]?.kind, "opening");
+    assert.equal(emptyRecap.sections[0]?.kind, "assignment");
     assert.equal(emptyRecap.delta, 300);
-    assert.equal(hasCompactionFiles(emptyRecap.files), false);
+    assert.equal(showCompactionFiles("worker", emptyRecap.files), false);
   }
 });
 
-test("repeated compactions remain distinct rows and do not merge program blocks into later recaps", () => {
-  const firstRaw = piEnvelope(formatCompaction("First summary only.", [openingBlock]));
-  const secondRaw = piEnvelope(
-    formatCompaction("Second summary only.", [
-      "<directions>\n[User eevee:m-70]\nLater rule.\n</directions>",
-    ]),
+test("Router recaps stay separate and offer files without adding file metadata to search", () => {
+  const rows = reduceTranscript(
+    [50, 70].map((id) =>
+      entry(id, "pi.compaction", piEnvelope(formatCompaction(`Recap ${id}`, []))),
+    ),
   );
-  const rows = reduceTranscript([
-    entry(50, "pi.compaction", firstRaw),
-    entry(70, "eevee.compaction", secondRaw),
-  ]);
   assert.equal(rows.length, 2);
-  const [first, second] = rows;
-  assert.ok(first?.kind === "compaction" && second?.kind === "compaction");
-  assert.equal(first.key, "50:0");
-  assert.equal(second.key, "70:0");
-  assert.equal(first.text, "First summary only.");
-  assert.deepEqual(
-    first.sections.map(({ kind }) => kind),
-    ["opening"],
-  );
-  assert.equal(second.text, "Second summary only.");
-  assert.deepEqual(
-    second.sections.map(({ kind }) => kind),
-    ["directions"],
-  );
+  for (const row of rows) {
+    assert.ok(row.kind === "compaction");
+    assert.equal(row.key, `${row.entryId}:0`);
+    assert.deepEqual(row.sections, []);
+    assert.equal(row.files, undefined);
+    assert.equal(showCompactionFiles("router", row.files), true);
+    assert.deepEqual(compactionSearchSegments(row), [{ text: `Recap ${row.entryId}` }]);
+  }
+  assert.equal(findMatches(rows, "Files").length, 0);
+  assert.equal(findMatches(rows, "Recap").length, 2);
+  assert.equal(showCompactionFiles("worker", undefined), false);
+  assert.equal(showCompactionFiles("worker", compactionItem().files), true);
 });
 
 test("section folds put related messages before snapshots, omit empties and use restrained localized labels", () => {
@@ -150,11 +128,10 @@ test("section folds put related messages before snapshots, omit empties and use 
   const ordered = orderedCompactionSections(item.sections);
   assert.deepEqual(
     ordered.map(({ section }) => section.kind),
-    ["directions", "assignment", "ticket", "opening", "background-tasks"],
+    ["directions", "assignment", "ticket", "background-tasks"],
   );
   const emptySections: CompactionSummary["sections"] = [
     { kind: "directions", text: "  " },
-    { kind: "opening", text: "" },
     { kind: "ticket", text: "", ticketId: TicketId.parse("t-9") },
   ];
   assert.deepEqual(
@@ -169,119 +146,53 @@ test("section folds put related messages before snapshots, omit empties and use 
   assert.equal(translate("zh-CN", "Related messages"), "相关消息");
 });
 
-test("source jumps come only from unescaped m labels when allowed, with localized label keys", () => {
+test("Worker directions distinguish source labels from literal text and omit only the leading notice", () => {
   const directions = compactionItem().sections.find((section) => section.kind === "directions");
   assert.ok(directions);
-  const routerParts = compactionSectionParts(directions.kind, directions.text, true);
-  const jumps = routerParts.flatMap((part) =>
-    part.kind === "source" && part.entryId !== undefined ? [part.entryId] : [],
-  );
-  assert.deepEqual(jumps, [12, 18]);
-  assert.deepEqual(
-    routerParts.find((part) => part.kind === "source" && part.entryId === 12),
-    { kind: "source", labelKey: "User", label: "m-12", entryId: 12 },
-  );
-  assert.deepEqual(
-    routerParts.find((part) => part.kind === "source" && part.labelKey === "User answer"),
-    { kind: "source", labelKey: "User answer", label: "q-3" },
-  );
-  for (const part of routerParts) {
-    const markdown = compactionPartMarkdown(part);
-    if (markdown !== undefined) assert.ok(!markdown.includes("history(action="));
-  }
-  assert.ok(
-    routerParts.some(
-      (part) => part.kind === "markdown" && part.text.includes("m-999 in this body"),
-    ),
-  );
-
-  const workerParts = compactionSectionParts(directions.kind, directions.text, false);
-  assert.deepEqual(
-    workerParts.flatMap((part) =>
-      part.kind === "source" && part.entryId !== undefined ? [part.entryId] : [],
-    ),
-    [],
-  );
-});
-
-test("escaped spoofed source labels stay body text and omitted notice is removed only at line zero", () => {
-  const text = [
-    'Earlier messages are omitted. Check history(action="read").',
-    "[User eevee:m-1]",
-    "Earlier messages are omitted. This phrase is the user's own sentence.",
-    "\\[User eevee:m-99]",
-    "Still original body.",
-    "  \\[Router eevee:m-98]",
-    "Not a program header either.",
-  ].join("\n");
-  const parts = compactionSectionParts("directions", text, true);
+  const parts = compactionSectionParts(directions.kind, directions.text);
   assert.deepEqual(parts[0], { kind: "note", textKey: "Earlier messages are omitted." });
-  const jumps = parts.flatMap((part) =>
-    part.kind === "source" && part.entryId !== undefined ? [part.entryId] : [],
-  );
-  assert.deepEqual(jumps, [1]);
-  const body = parts
-    .map(compactionPartMarkdown)
-    .filter((value): value is string => value !== undefined)
-    .join("\n");
-  assert.ok(body.includes("Earlier messages are omitted. This phrase is the user's own sentence."));
-  assert.ok(body.includes("\\[User eevee:m-99]"));
-  assert.ok(body.includes("\\[Router eevee:m-98]"));
-
-  const noOmittedAtStart = compactionSectionParts(
-    "directions",
-    "[User eevee:m-2]\nEarlier messages are omitted. Keep me.",
-    true,
-  );
-  assert.ok(noOmittedAtStart.some((part) => part.kind === "note") === false);
-});
-
-test("typed annotations in compacted directions stay literal", () => {
-  const annotation = { excerpt: "被引用的原话", feedback: "批注内的补充" };
-  const text = [
-    `[User eevee:m-42]`,
-    `<annotations>\n${JSON.stringify(annotation)}\n</annotations>`,
-    "",
-    "用户自己的反馈",
-  ].join("\n");
-  const parts = compactionSectionParts("directions", text, true);
-  const markdowns = parts
-    .map(compactionPartMarkdown)
-    .filter((value): value is string => value !== undefined);
-  const body = text.slice(text.indexOf("\n") + 1);
-  assert.deepEqual(markdowns, [body]);
-  const segments = compactionSearchSegments({ text: "", sections: [{ kind: "directions", text }] });
   assert.deepEqual(
-    segments.map((segment) => segment.text),
-    [body],
+    parts.filter((part) => part.kind === "source"),
+    [
+      { kind: "source", label: "#42" },
+      { kind: "source", label: "#48" },
+    ],
   );
-  assert.equal(translate("zh-CN", "User answer"), "用户回答");
-  assert.equal(translate("zh-CN", "Ticket notice"), "工单通知");
+  const body = [
+    "Earlier messages are omitted. Keep me.",
+    "\\[Router #99]",
+    "<annotations>引用</annotations>",
+    "</directions>",
+  ].join("\n");
+  const text = `[Router #8]\n${body}`;
+  assert.deepEqual(compactionSectionParts("directions", text), [
+    { kind: "source", label: "#8" },
+    { kind: "markdown", text: body },
+  ]);
+  assert.deepEqual(
+    compactionSearchSegments({ text: "", sections: [{ kind: "directions", text }] }),
+    [{ fold: 0, text: body }],
+  );
 });
 
-test("assignment and opening keep their content without program wrapper text or tool calls", () => {
+test("assignment and background tasks keep their content without program wrapper text or tool calls", () => {
   const item = compactionItem();
   const assignment = item.sections.find((section) => section.kind === "assignment");
   assert.ok(assignment);
-  const parts = compactionSectionParts(assignment.kind, assignment.text, true);
+  const parts = compactionSectionParts(assignment.kind, assignment.text);
   assert.deepEqual(parts[0], {
     kind: "source",
-    labelKey: "Router",
     label: "#40",
   });
   assert.deepEqual(parts.slice(1), [
     { kind: "markdown", text: "Inspect the compaction display and preserve exact wording." },
   ]);
 
-  const opening = item.sections.find((section) => section.kind === "opening");
-  assert.ok(opening);
-  const local = compactionSectionParts(opening.kind, opening.text, true, "zh-CN");
-  const snapshot = local.map(compactionPartMarkdown).join("\n");
-  assert.match(snapshot, /\[t-3\]\(eevee:t-3\).*Active Recall UI.*运行中.*2/);
-  assert.match(snapshot, /\[w-4\]\(eevee:w-4\/m-22\).*已回复/);
-  assert.doesNotMatch(snapshot, /\[tool\]\(https/);
-  assert.match(snapshot, /q-7.*Ship\?.*待回复/);
-  assert.doesNotMatch(snapshot, /\[idle|\[pending|\[open|tasks=/);
+  const tasks = item.sections.find((section) => section.kind === "background-tasks");
+  assert.ok(tasks);
+  assert.deepEqual(compactionSectionParts(tasks.kind, tasks.text, "zh-CN"), [
+    { kind: "markdown", text: "- task-1 npm test · 运行中" },
+  ]);
 });
 
 test("search covers recap and folded section Markdown in DOM order without files and opens the matching fold", () => {
@@ -289,15 +200,15 @@ test("search covers recap and folded section Markdown in DOM order without files
     text: "alpha needle",
     sections: [
       {
-        kind: "opening" as const,
-        text: "- t-3 [open]: opening-only needle",
+        kind: "ticket" as const,
+        text: "ticket-only needle",
       },
       {
         kind: "directions" as const,
-        text: "[User eevee:m-9]\ndirection needle\n\n[Router #8]\nbody m-10",
+        text: "[Router #7]\ndirection needle\n\n[Router #8]\nbody m-10",
       },
     ],
-    files: { from: 1, read: 1, modified: 1, paths: ["needle-only-path.ts"] },
+    files: { read: 1, modified: 1, paths: ["needle-only-path.ts"] },
   };
   const segments = compactionSearchSegments(data);
   assert.deepEqual(
@@ -314,7 +225,7 @@ test("search covers recap and folded section Markdown in DOM order without files
         formatCompaction(
           data.text,
           [
-            `<opening>\n${data.sections[0]?.text}\n</opening>`,
+            `<ticket>\n${data.sections[0]?.text}\n</ticket>`,
             `<directions>\n${data.sections[1]?.text}\n</directions>`,
           ],
           data.files,

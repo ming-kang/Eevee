@@ -5,7 +5,6 @@ import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-w
 import { InboxDoc } from "@earendil-works/pi-durable";
 import { parseNoticeData, type TicketId, ticketTodoProgress } from "@eevee/protocol";
 import { AgentScheduleDoc, WorkerRunDoc } from "../src/docs.ts";
-import { routerOpening } from "../src/router-opening.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -194,16 +193,7 @@ test("running Workers receive explicit sends without auto Ticket briefs and noti
   assert.match(allNoticeText, new RegExp(`Reply link: \\[eevee:${b.workerId}/m-\\d+\\]`));
   assert.doesNotMatch(allNoticeText, /spec v\d|current v\d|Worker blocked/);
   assert.equal(await p.questions.list().then((q) => q.length), 0);
-
-  const opening = await routerOpening(p.harness, BACKGROUND_CONTEXT);
-  assert.ok(opening);
-  assert.match(opening, new RegExp(`- ${a.workerId} \\[idle, eevee:${a.workerId}/m-\\d+\\]`));
-});
-
-test("the Router omits the opening when there is no active work", async (t) => {
-  const f = await openTestProject({ responses: [] });
-  t.after(() => f.close());
-  assert.equal(await routerOpening(f.project.harness, BACKGROUND_CONTEXT), undefined);
+  assert.equal(current.workers[0]?.activity, "idle");
 });
 
 test("editing Ticket Markdown leaves queued reply notice intact and follow-up does not withdraw it", async (t) => {

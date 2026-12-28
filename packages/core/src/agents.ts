@@ -7,6 +7,7 @@ import {
   type EntryQuery,
   type Harness,
   ROOT_CONVERSATION_ID,
+  type Storage,
   type Tx,
 } from "@earendil-works/pi-durable";
 import type { AgentRef } from "@eevee/protocol";
@@ -32,7 +33,12 @@ export async function resolveAgentId(
   return harness.commit((tx) => resolveWorkerIdInTx(tx, ref), context);
 }
 
-export function agentOperations(harness: Harness, root: Conversation, context: Context) {
+export function agentOperations(
+  harness: Harness,
+  root: Conversation,
+  storage: Storage,
+  context: Context,
+) {
   async function conversation(ref: AgentRef) {
     const id = await resolveAgentId(harness, ref, context);
     if (id === root.id) return root;
@@ -48,7 +54,7 @@ export function agentOperations(harness: Harness, root: Conversation, context: C
       cursor?: Cursor,
     ) => (await conversation(ref)).entries(query, limit, cursor, context),
     compactionFiles: async (ref: AgentRef, entryId: number) =>
-      compactionFiles(await conversation(ref), entryId, context),
+      compactionFiles(storage, (await conversation(ref)).id, entryId, context),
     watch: async (ref: AgentRef, window?: ConversationWindow) =>
       (await conversation(ref)).watch(context, window),
   };

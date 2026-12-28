@@ -111,13 +111,14 @@ export type ProjectHandle = ProjectSession & ReturnType<typeof projectOperations
 export async function openProject(storage: Storage, deps: OpenProjectDeps): Promise<ProjectHandle> {
   const runtime = new ProjectRuntime(deps);
   const session = await runtime.start(storage);
-  return Object.assign(projectOperations(deps.projectId, runtime, session), session);
+  return Object.assign(projectOperations(deps.projectId, runtime, session, storage), session);
 }
 
 function projectOperations(
   projectId: ProjectId,
   runtime: ProjectRuntime,
   { harness, root }: ProjectSession,
+  storage: Storage,
 ) {
   const context = BACKGROUND_CONTEXT;
 
@@ -217,7 +218,7 @@ function projectOperations(
   };
 
   return {
-    agents: agentOperations(harness, root, context),
+    agents: agentOperations(harness, root, storage, context),
     router,
     tickets,
     backgroundTasks,

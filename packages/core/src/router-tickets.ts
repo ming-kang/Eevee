@@ -20,7 +20,7 @@ export function workerReplyLink(worker: Pick<StoredWorker, "id" | "reply">): str
     : undefined;
 }
 
-export function ticketState(ticket: { readonly closedAt?: number }): "open" | "closed" {
+function ticketState(ticket: { readonly closedAt?: number }): "open" | "closed" {
   return isClosedTicket(ticket) ? "closed" : "open";
 }
 

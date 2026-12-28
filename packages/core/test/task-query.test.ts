@@ -9,23 +9,19 @@ import type {
   TaskId,
   TaskRecord,
 } from "@earendil-works/pi-durable";
-import { LiveDoc } from "@earendil-works/pi-durable";
 import {
   BACKGROUND_SHELL_TASK_NAME,
   type BackgroundTaskRecord,
   durableTaskIdOf,
 } from "@eevee/agent";
-import { BackgroundTaskId, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
+import { BackgroundTaskId, TicketId, WorkerId } from "@eevee/protocol";
 import {
-  ProjectIndexDoc,
-  RouterQuestionDoc,
   type StoredTicket,
   type StoredWorker,
   TicketDoc,
   TicketIndexDoc,
   WorkerRunDoc,
 } from "../src/docs.ts";
-import { routerOpening } from "../src/router-opening.ts";
 import { handoffTask, killTask, listTasks, readTaskOutput } from "../src/task-ops.ts";
 
 function worker(serial: number): StoredWorker {
@@ -168,12 +164,6 @@ function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRec
 }
 
 const a = TicketId.from(1);
-const b = TicketId.from(2);
-const history = Array.from({ length: 100 }, (_, i) => ({
-  ...worker(1000 + i),
-  closedAt: 5,
-}));
-
 test("active task limits choose the newest id across live Pi states", async () => {
   const older = piTask(1, task(10));
   const newer = {
@@ -198,60 +188,6 @@ test("active task limits choose the newest id across live Pi states", async () =
     tasks.map((t) => t.id),
     [BackgroundTaskId.from(2)],
   );
-});
-
-test("Router opening limits old Workers without hiding active work or reading closed questions", async () => {
-  const current = ticket(a, [
-    worker(10),
-    worker(11),
-    ...Array.from({ length: 12 }, (_, i) => worker(100 + i)),
-    ...history,
-  ]);
-  const ticketReads: string[] = [];
-  const questionReads: string[] = [];
-  const reader = {
-    async commit<T>(change: (tx: unknown) => T) {
-      return change({ scanTasks: async () => ({ items: [] }) });
-    },
-    async snapshot(doc: unknown, id: string) {
-      if (doc === TicketIndexDoc) {
-        return { openIds: [current.id], closedIds: [b], blockedCount: 0 };
-      }
-      if (doc === TicketDoc) {
-        ticketReads.push(id);
-        if (id === current.id) return { ticket: current };
-        if (id === b) return { ticket: { ...ticket(b, []), closedAt: 50 } };
-        return undefined;
-      }
-      if (doc === WorkerRunDoc) return runOf([current], Number(id));
-      if (doc === LiveDoc)
-        return ["10", "111"].includes(String(id))
-          ? { run: { taskId: 1, inputs: [], turns: 0 } }
-          : {};
-      if (doc === ProjectIndexDoc)
-        return { lastQuestion: 1000, pendingQuestionIds: [QuestionId.from(999)] };
-      if (doc !== RouterQuestionDoc) return;
-      questionReads.push(id);
-      return {
-        id,
-        status: "pending",
-        items: [{ question: "Ship?" }],
-        createdAt: 1,
-        updatedAt: 1,
-      };
-    },
-  } as unknown as DocumentReader & Pick<Harness, "commit">;
-  const opening = await routerOpening(reader, context);
-  assert.ok(opening);
-  assert.deepEqual(ticketReads, [current.id]);
-  assert.deepEqual(questionReads, ["q-999"]);
-  assert.match(opening, /q-999 \[pending\]: Ship\?/);
-  assert.ok(opening.includes(`- ${current.id} [open, running]`));
-  assert.match(opening, /- w-10 \[running\]/);
-  assert.match(opening, /- w-105 /);
-  assert.doesNotMatch(opening, /- w-106 |- w-1094 |- w-1095 /);
-  assert.match(opening, /- w-111 \[running\]/);
-  assert.doesNotMatch(opening, /Recently closed Tickets:|t-2/);
 });
 
 test("task operations require an exact board-visible ID of a shell Pi task owned by that conversation", async () => {

@@ -232,6 +232,7 @@ for (const native of [false, true]) {
   test(`a Worker checkpoint carries its Ticket and attributed directions across ${native ? "overflow" : "direct compaction"}`, async () => {
     let ticketId: TicketId;
     let overflow = native;
+    let instruction = "";
     const requests: string[][] = [];
     const initialReply = "Completed initial investigation. ".repeat(5).trim();
     const oldReply = "Recorded old direction. ".repeat(5).trim();
@@ -247,6 +248,7 @@ for (const native of [false, true]) {
         const last = lastNonSystem(ctx);
         const text = last ? messageText(last) : "";
         if (text.startsWith("<compaction-request>")) {
+          instruction = text;
           return reply("Summary without details.");
         }
         if (text === "Delegate it") {
@@ -336,6 +338,11 @@ for (const native of [false, true]) {
       await routerSendTicket(project, ticketId, target, "Continue now");
       await waitFor(() => isProjectQuiet(project), "continued after lossy summary");
       assert.equal(requests.length, 2);
+      assert.match(instruction, /resume the assignment without repeating work/);
+      assert.match(instruction, /what the evidence established or ruled out/);
+      assert.match(instruction, /still running or awaiting verification/);
+      assert.match(instruction, /Rewrite any earlier summary in light of the conversation/);
+      assert.doesNotMatch(instruction, /pick up the conversation naturally/);
       const { items } = await project.agents.entries(
         { kind: "worker", ticketId, workerId: worker.id },
         { order: "ascending" },

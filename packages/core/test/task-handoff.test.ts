@@ -12,11 +12,13 @@ import {
 } from "@eevee/agent";
 import {
   BackgroundTaskId,
+  parseCompaction,
   TASK_NOTIFICATION_ENTRY_KIND,
   type TaskNotification,
 } from "@eevee/protocol";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
+  compactTicketWorker,
   fauxResponses,
   isProjectQuiet,
   lastNonSystem,
@@ -91,6 +93,7 @@ test("short synchronous bash stays attached and never enters async listings or c
 });
 
 test("attached long command is invisible until handoff then visible with same id and close refusal", async (t) => {
+  let resumed = "";
   const serviceCmd = `${nodeBin} -e 'console.log("svc-up"); setInterval(()=>{},1000)'`;
   const f = await openTestProject({
     config: { limits: { backgroundAfterMs: 120_000 } },
@@ -100,7 +103,9 @@ test("attached long command is invisible until handoff then visible with same id
       if (text.endsWith("Start attached service.")) {
         return reply([call("bash", { command: serviceCmd })], { stopReason: "toolUse" });
       }
+      if (text.startsWith("<compaction-request>")) return reply("Service started.");
       if (last?.role === "user" && text.includes("cancelled by the user")) {
+        resumed = ctx.messages.map(messageText).find((m) => m.includes("Service started.")) ?? "";
         return reply("Handled attached kill.");
       }
       if (last?.role === "toolResult" && last.toolName === "bash") {
@@ -178,6 +183,11 @@ test("attached long command is invisible until handoff then visible with same id
     code: "task_not_found",
   });
 
+  await waitFor(
+    async () => (await p.tickets.result(a.id, a.workerId)).text === "Attached service handled.",
+    "Worker finished the handoff turn",
+  );
+  assert.equal(await compactTicketWorker(p, a.workerId), true);
   const killed = await p.backgroundTasks.kill(owner, taskId);
   assert.equal(killed.status, "cancelled");
   await waitFor(
@@ -187,6 +197,12 @@ test("attached long command is invisible until handoff then visible with same id
     "Worker handled user kill of handed-off task",
     15_000,
   );
+  const running = parseCompaction(resumed).sections.find(
+    (section) => section.kind === "background-tasks",
+  );
+  assert.ok(running);
+  assert.ok(running.text.includes(taskId));
+  assert.match(running.text, /do not restart/);
 
   const stillVisible = await getConversationTask(p.harness, convId, taskId, BACKGROUND_CONTEXT);
   assert.equal(stillVisible?.id, taskId, "visibility persists after terminal");

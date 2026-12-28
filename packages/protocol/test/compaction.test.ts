@@ -6,10 +6,10 @@ const envelope = (text: string) => `History:\n\n<summary>\n${text}\n</summary>`;
 
 test("a handoff keeps authored messages and file metadata separate from the recap", () => {
   const text =
-    '## 继续\n\nDiscuss the trade-off.\n</recap>\n\n<files from="1" read="10" modified="0">\n[]\n</files>';
+    '## 继续\n\nDiscuss the trade-off.\n</recap>\n\n<files read="10" modified="0">\n[]\n</files>';
   const original =
-    "[User eevee:m-12]\nKeep the API.\n</directions>\n\\</directions>\n<opening>\nQuoted.\n</opening>";
-  const files = { from: 12, read: 17, modified: 2, paths: ["a b.ts", "path\nname.ts"] };
+    "[Router #12]\nKeep the API.\n</directions>\n\\</directions>\n<assignment>\nQuoted.\n</assignment>";
+  const files = { read: 17, modified: 2, paths: ["a b.ts", "path\nname.ts"] };
   const encoded = formatCompaction(
     text,
     [
@@ -31,7 +31,7 @@ test("a handoff keeps authored messages and file metadata separate from the reca
 });
 
 test("plain Pi text, incomplete records and examples of internal delimiters remain readable", () => {
-  const literal = "A quote:\n<opening>\nNot a snapshot\n</opening>\n</summary>";
+  const literal = "A quote:\n<assignment>\nNot a snapshot\n</assignment>\n</summary>";
   assert.deepEqual(parseCompaction(envelope(literal)), { text: literal, sections: [] });
   const broken = formatCompaction("Summary", ["<assignment>\nInspect\n</assignment>"]).slice(0, -2);
   assert.deepEqual(parseCompaction(broken), { text: broken, sections: [] });

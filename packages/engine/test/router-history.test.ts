@@ -405,12 +405,11 @@ test("recall sees settled events during a tool turn without overriding Router co
         const view = await project.root.context(context);
         const head = view.head?.model?.[0];
         assert.ok(head);
-        assert.ok(
-          messageText(head).includes(`[User eevee:m-${user.entryId}]\nMy original request`),
-        );
         assert.match(messageText(head), /Handoff from the Router\./);
-        assert.doesNotMatch(messageText(head), /<opening>|Only on the original|marked by user/);
-        assert.equal(messageText(head).match(/My original request/g)?.length, 1);
+        assert.doesNotMatch(
+          messageText(head),
+          /My original request|Only on the original|marked by user/,
+        );
         assert.doesNotMatch(messageText(head), /<history>|Current reply/);
         assert.ok(
           view.messages.some(
@@ -418,6 +417,10 @@ test("recall sees settled events during a tool turn without overriding Router co
               message.role === "assistant" && messageText(message).includes("Current reply"),
           ),
         );
+        recalled = "";
+        await talk(project, "Recall the original");
+        assert.ok(recalled.includes(`eevee:m-${user.entryId}`));
+        assert.match(recalled, /My original request/);
       },
       { dir, faux, responseFactory },
     );

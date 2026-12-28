@@ -32,6 +32,7 @@ import { AGENT_EXTENSIONS } from "../index.ts";
 import { compactionBarrierHook, compactionBarrierTask } from "./barrier.ts";
 import {
   blockTag,
+  type Checkpoint,
   checkpointSummary,
   extractFileOps,
   handoffBody,
@@ -50,13 +51,10 @@ export type CachedCompactionEvent = {
 };
 
 export type CheckpointProvider = (
-  compaction: Pick<Compaction, "firstKept" | "entries">,
+  compaction: Pick<Compaction, "reason" | "firstKept" | "entries">,
   api: HookApi,
   context: Context,
-) => Promise<{
-  readonly blocks: readonly string[];
-  readonly outline?: string;
-}>;
+) => Promise<Checkpoint>;
 
 export type CachedCompactionOptions = {
   readonly place?: (
@@ -229,9 +227,11 @@ async function summarizeSlice(
   }
   if (!result.ok) return;
   signal.throwIfAborted();
-  const files = extractFileOps(compaction.entries);
-  const from = compaction.entries.find((entry) => entry.head === undefined)?.id;
-  const { summary, readFiles, modifiedFiles } = checkpointSummary(result.text, files, blocks, from);
+  const files =
+    facts?.includeFiles !== false || options.onCompact
+      ? extractFileOps(compaction.entries)
+      : undefined;
+  const { summary, readFiles, modifiedFiles } = checkpointSummary(result.text, files, facts);
   return {
     summary,
     event: {

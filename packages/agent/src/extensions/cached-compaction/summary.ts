@@ -3,13 +3,20 @@ import { estimateTokens, formatCompaction } from "@eevee/protocol";
 import { recordedFileOps } from "../../shared/file-ops.ts";
 import { isRecord } from "../../shared/guards.ts";
 
+export type Checkpoint = {
+  readonly blocks: readonly string[];
+  readonly outline?: string;
+  readonly includeFiles?: boolean;
+  readonly quote?: { readonly attribution: string; readonly text: string } | undefined;
+};
+
 type FileOperations = {
   readonly read: Set<string>;
   readonly written: Set<string>;
   readonly edited: Set<string>;
 };
 
-const TASK_HANDOFF = `Stay within the assignment. Record what changed, the key findings or failed approaches, verification results and what remains blocked or unchecked. Keep exact names or commands needed to resume.`;
+const TASK_HANDOFF = `Help your future self resume the assignment without repeating work. Keep the latest scope and constraints, what changed, what the evidence established or ruled out, and where to pick up. Preserve exact details needed for the next step, including anything still running or awaiting verification.`;
 
 export function summaryInstruction(
   customInstructions?: string,
@@ -19,12 +26,13 @@ export function summaryInstruction(
   const focus = customInstructions?.trim();
   const supplied = carried.length ? ` Eevee adds ${carried.join(", ")} separately.` : "";
   return `<compaction-request>
-This request is outside the conversation. Write a short handoff summary of the conversation above, in its language. Newer messages are kept separately.
+This request is outside the conversation. Write a short summary of the conversation above in its language, as of this point.
 
 ${outline}
 
-Keep relevant constraints and their sources. Earlier handoffs and notes are context, not user decisions.${supplied}
-Return only the handoff in Markdown.${focus ? `\n\nSummary focus only:\n${focus}` : ""}
+Rewrite any earlier summary in light of the conversation. Keep what still matters. Newer messages follow verbatim.
+Preserve relevant constraints, reasons for decisions and their sources. Earlier summaries and notes are context, not user decisions.${supplied}
+Return only the summary in Markdown.${focus ? `\n\nSummary focus only:\n${focus}` : ""}
 </compaction-request>`;
 }
 
@@ -110,20 +118,25 @@ export function handoffBody(text: string, blocks: readonly string[] = []): strin
 
 export function checkpointSummary(
   text: string,
-  fileOps: FileOperations,
-  blocks: readonly string[] = [],
-  from?: number,
+  fileOps: FileOperations | undefined,
+  { blocks, includeFiles = true, quote }: Checkpoint = { blocks: [] },
 ) {
-  const { readFiles, modifiedFiles } = computeFileLists(fileOps);
+  const { readFiles, modifiedFiles } = fileOps
+    ? computeFileLists(fileOps)
+    : { readFiles: [], modifiedFiles: [] };
   const files =
-    from && (readFiles.length || modifiedFiles.length)
+    includeFiles && (readFiles.length || modifiedFiles.length)
       ? {
-          from,
           read: readFiles.length,
           modified: modifiedFiles.length,
           paths: modifiedPreview(modifiedFiles),
         }
       : undefined;
-  const summary = formatCompaction(handoffBody(text, blocks), blocks, files);
+  let recap = handoffBody(text, blocks);
+  if (quote && !recap.includes(quote.text)) {
+    const quoted = quote.text.replace(/^/gm, "> ");
+    if (!recap.includes(quoted)) recap += `\n\n${quote.attribution}\n${quoted}`;
+  }
+  const summary = formatCompaction(recap, blocks, files);
   return { summary, readFiles, modifiedFiles };
 }

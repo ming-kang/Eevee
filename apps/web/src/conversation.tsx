@@ -609,7 +609,6 @@ export const Transcript = memo(function Transcript({
               taskOwner={taskOwner}
               match={match?.key === item.key ? match : undefined}
               query={match?.key === item.key ? query : ""}
-              onJump={jumpResult}
             />
           );
       }

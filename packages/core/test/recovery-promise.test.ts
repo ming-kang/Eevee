@@ -11,7 +11,6 @@ import {
 } from "@earendil-works/pi-durable";
 import { WorkerRunDoc } from "../src/docs.ts";
 import { storageHasUnfinishedWork } from "../src/project-session.ts";
-import { routerOpening } from "../src/router-opening.ts";
 import { routerTicketViewInTx } from "../src/router-tickets.ts";
 import { requireTicketInTx } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
@@ -115,10 +114,6 @@ test("retained guidance after model failure is idle, evictable, and runs only af
   );
   assert.ok(routerText.includes(`Worker ${workerId} [idle]`), routerText);
   assert.ok(!routerText.includes("[queued]"), routerText);
-  const opening = await routerOpening(p.harness, CTX);
-  assert.ok(opening);
-  assert.ok(opening.includes("[open, idle]"), opening);
-
   await assert.rejects(userCloseTicket(p, ticketId), { code: "ticket_busy" });
 
   const reopened = await f.restart(async (storage) => {
