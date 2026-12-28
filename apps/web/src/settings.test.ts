@@ -19,6 +19,11 @@ import {
   type Diagnostics,
   diagnosticsReport,
 } from "./settings-general-core.ts";
+import {
+  addedProviderNeedsDetail,
+  attentionTarget,
+  settingsLocation,
+} from "./settings-models-core.ts";
 import { lastUsageDays, usageCostLabel, usageReport } from "./settings-usage-core.ts";
 import { resolveTheme, setFontSize, setProseFont } from "./theme.ts";
 
@@ -122,6 +127,97 @@ test("the settings palette has no global instruction editor in either language",
     assert.deepEqual(filterCommands(commands, "指令"), []);
     assert.deepEqual(filterCommands(commands, "custom profile"), []);
   }
+});
+
+test("providers deep links land on provider management inside the merged Models section", () => {
+  assert.deepEqual(settingsLocation("providers", "acme"), {
+    tab: "models",
+    modelView: "providers",
+    target: "acme",
+  });
+  assert.deepEqual(settingsLocation("providers", undefined), {
+    tab: "models",
+    modelView: "providers",
+    target: undefined,
+  });
+  assert.deepEqual(settingsLocation("models", undefined), {
+    tab: "models",
+    modelView: "daily",
+    target: undefined,
+  });
+  assert.deepEqual(settingsLocation("general", "network"), {
+    tab: "general",
+    modelView: "daily",
+    target: "network",
+  });
+});
+
+test("attention actions are hidden where the fix is on screen and return to the right subview", () => {
+  const daily = settingsLocation("models");
+  const providers = settingsLocation("providers", "acme");
+  const otherProvider = settingsLocation("providers", "demo");
+  assert.equal(attentionTarget(daily, { section: "models" }), undefined);
+  assert.equal(attentionTarget(daily, { section: "providers", provider: "acme" })?.target, "acme");
+  assert.equal(attentionTarget(providers, { section: "providers", provider: "acme" }), undefined);
+  assert.deepEqual(attentionTarget(otherProvider, { section: "providers", provider: "acme" }), {
+    section: "providers",
+    target: "acme",
+  });
+  assert.deepEqual(attentionTarget(providers, { section: "models" }), {
+    section: "models",
+    target: undefined,
+  });
+  assert.equal(attentionTarget(daily, {}), undefined);
+});
+
+test("adding a provider only detours through its detail when auth or models are still missing", () => {
+  const base = {
+    configured: true,
+    authMethods: { apiKey: true, apiKeyLogin: true, oauth: false },
+  };
+  assert.equal(addedProviderNeedsDetail({ ...base, models: [{ id: "m" }] }), false);
+  assert.equal(addedProviderNeedsDetail({ ...base, models: [] }), true);
+  assert.equal(
+    addedProviderNeedsDetail({
+      ...base,
+      configured: false,
+      authMethods: { apiKey: false, apiKeyLogin: false, oauth: true },
+      models: [{ id: "m" }],
+    }),
+    true,
+  );
+  assert.equal(
+    addedProviderNeedsDetail({
+      ...base,
+      configured: false,
+      authMethods: { apiKey: false, apiKeyLogin: false, oauth: false },
+      models: [{ id: "m" }],
+    }),
+    false,
+  );
+});
+
+test("palette commands keep direct Providers and Models destinations without extra model tabs", () => {
+  const opened: [string, string | undefined][] = [];
+  const commands = settingsCommands(
+    (key) => translate("zh-CN", key),
+    (tab, target) => opened.push([tab, target]),
+  );
+  const providers = commands.find((command) => command.id === "settings-providers");
+  const models = commands.find((command) => command.id === "settings-models");
+  assert.ok(providers && models);
+  providers.run();
+  models.run();
+  assert.deepEqual(opened, [
+    ["providers", undefined],
+    ["models", undefined],
+  ]);
+  assert.deepEqual(
+    filterCommands(commands, "供应商").map((c) => c.id),
+    ["settings-providers"],
+  );
+  assert.ok(filterCommands(commands, "模型").some((c) => c.id === "settings-models"));
+  assert.deepEqual(filterCommands(commands, "custom profile"), []);
 });
 
 test("a proxy without an address is off, and equivalent input counts as unchanged", () => {

@@ -75,8 +75,8 @@ export function settingsCommands(
   const tabs = (
     [
       ["general", "settings-general", "General", "settings"],
-      ["providers", "settings-providers", "Providers", "api key oauth"],
-      ["models", "settings-models", "Models", "router worker"],
+      ["providers", "settings-providers", "Providers", "api key oauth 供应商"],
+      ["models", "settings-models", "Models", "router worker 模型"],
       ["mcp", "settings-mcp", "MCP", "servers tools"],
       ["skills", "settings-skills", "Skills", ""],
       ["usage", "settings-usage", "Usage", "tokens cost"],

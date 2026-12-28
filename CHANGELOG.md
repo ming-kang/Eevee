@@ -10,7 +10,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Read and quote the Ticket document directly, including interactive GenUI previews. Jump to Worker reports and return to the same reading position.
 - Reading size now scales messages, Tickets, drafts, tool output and code together without resizing the menus, file tree or tabs. Dark diffs make changed lines and words easier to distinguish.
 - Queued messages sit behind the composer in one expandable row. Restored drafts stay separate, and the context ring shows details on demand.
-- Settings group related controls. Deferred questions collapse to a single line without losing your draft.
+- Manage providers in Settings → Models, alongside Router and Worker choices. If no models are available, add a provider there. Deferred questions collapse to a single line without losing your draft.
 - Open conversation history and background tasks in center tabs without leaving the Router. Jump from a work summary to the full record, inspect individual tool calls, or search by command or file name. Return to your reading position after following a message.
 - Running tasks come first. Recent commands open inline with their output, with longer logs available on demand. Open conversation history with Alt+3 and background tasks with Alt+4.
 - Scrollbars appear only in the area you scroll or when you interact with a thumb.

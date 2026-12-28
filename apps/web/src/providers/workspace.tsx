@@ -21,7 +21,13 @@ import { ProviderConfig } from "./config.tsx";
 import { providerName } from "./login-text.ts";
 import { ProviderModels } from "./models.tsx";
 
-export function ProvidersTab({ initialProvider }: { initialProvider?: string }) {
+export function ProvidersTab({
+  initialProvider,
+  editModels,
+}: {
+  initialProvider?: string;
+  editModels?: () => void;
+}) {
   const { t } = useI18n();
   const [selection, setSelection] = useState(initialProvider);
   const [created, setCreated] = useState<ProviderDetail>();
@@ -132,6 +138,7 @@ export function ProvidersTab({ initialProvider }: { initialProvider?: string }) 
             created={created?.id === id ? created : undefined}
             catalog={catalog.data}
             reloadList={reloadList}
+            editModels={editModels}
             deleted={async () => {
               await reloadList();
               setCreated(undefined);
@@ -176,12 +183,14 @@ function ProviderPane({
   created,
   catalog,
   reloadList,
+  editModels,
   deleted,
 }: {
   id: string;
   created?: ProviderDetail;
   catalog?: ProviderCatalogResponse;
   reloadList: () => Promise<void>;
+  editModels?: () => void;
   deleted: () => Promise<void>;
 }) {
   const { t } = useI18n();
@@ -303,6 +312,11 @@ function ProviderPane({
               {affectedText(reference, provider, t)}
             </p>
           ))}
+          {editModels && (
+            <button type="button" className="button provider-affected-action" onClick={editModels}>
+              {t("Open model settings")}
+            </button>
+          )}
         </div>
       )}
       <ProviderAuth provider={provider} refresh={refresh} />

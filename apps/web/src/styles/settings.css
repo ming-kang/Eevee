@@ -108,6 +108,10 @@
   }
   .settings-model-row > .picker-trigger { @apply w-full justify-between; background: var(--ev-control-bg); }
   .settings-model-row > .error { @apply col-span-full mx-0; }
+  .settings-model-actions { @apply mt-5 flex flex-wrap items-center gap-2; }
+  .settings-model-setup { @apply max-w-xl; }
+  .settings-subview-bar { @apply flex shrink-0 items-center pb-1.5; }
+  .provider-affected-action { @apply mt-2; }
   @container (max-width: 32rem) {
     .settings-model-row { @apply grid-cols-1 py-2.5; }
     .appearance-presets { @apply grid-cols-2; }
