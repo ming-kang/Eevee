@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   documentTabId,
@@ -12,6 +13,16 @@ import {
 } from "./document-tabs.ts";
 import { START } from "./place.ts";
 import { roots } from "./workspace-fixture.test-helper.ts";
+
+test("the tab strip measures capped titles and scrolls the summary with regular tabs", () => {
+  const tabs = readFileSync(new URL("./center-tabs.tsx", import.meta.url), "utf8");
+  const strip = tabs.split('className="document-tab-strip"')[1]?.split("</div>")[0] ?? "";
+  assert.match(strip, /tabs\.map/);
+  assert.match(strip, /Conversation summary/);
+  const css = readFileSync(new URL("./style.css", import.meta.url), "utf8");
+  assert.match(css, /\.document-tab > button:first-child\s*\{[^}]*max-w-\[\d+rem\]/);
+  assert.match(css, /\.document-tab\s*\{[^}]*max-w-full/);
+});
 
 test("moving a workspace follows the key but never rebinds an unsaved editor", () => {
   const [root, replacement] = roots("/old", "/old");

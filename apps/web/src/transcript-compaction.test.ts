@@ -10,7 +10,7 @@ import {
   compactionSectionLabelKey,
   compactionSectionParts,
   orderedCompactionSections,
-  showCompactionFiles,
+  summaryPage,
 } from "./transcript-compaction.ts";
 import { findMatches } from "./transcript-targets.ts";
 import { roots } from "./workspace-fixture.test-helper.ts";
@@ -98,11 +98,10 @@ test("both compaction markers share parseCompaction and keep sections, files met
     assert.equal(emptyRecap.text, "");
     assert.equal(emptyRecap.sections[0]?.kind, "assignment");
     assert.equal(emptyRecap.delta, 300);
-    assert.equal(showCompactionFiles("worker", emptyRecap.files), false);
   }
 });
 
-test("Router recaps stay separate and offer files without adding file metadata to search", () => {
+test("Router recaps stay separate without adding file metadata to search", () => {
   const rows = reduceTranscript(
     [50, 70].map((id) =>
       entry(id, "pi.compaction", piEnvelope(formatCompaction(`Recap ${id}`, []))),
@@ -114,13 +113,26 @@ test("Router recaps stay separate and offer files without adding file metadata t
     assert.equal(row.key, `${row.entryId}:0`);
     assert.deepEqual(row.sections, []);
     assert.equal(row.files, undefined);
-    assert.equal(showCompactionFiles("router", row.files), true);
     assert.deepEqual(compactionSearchSegments(row), [{ text: `Recap ${row.entryId}` }]);
   }
   assert.equal(findMatches(rows, "Files").length, 0);
+  assert.equal(translate("zh-CN", "Conversation summary"), "对话摘要");
   assert.equal(findMatches(rows, "Recap").length, 2);
-  assert.equal(showCompactionFiles("worker", undefined), false);
-  assert.equal(showCompactionFiles("worker", compactionItem().files), true);
+});
+
+test("reading a summary keeps its source key, inline file links and Worker context but not the file inventory", () => {
+  const item = compactionItem();
+  const text = "Read [notes](notes.md) for the decision.";
+  const page = summaryPage({ ...item, text });
+  assert.deepEqual(page, { key: "50:0", text, sections: item.sections });
+  assert.equal(
+    compactionSearchSegments(page).some((part) => part.text.includes("notes.md")),
+    true,
+  );
+  assert.equal(
+    compactionSearchSegments(page).some((part) => part.text.includes("apps/web/src/body.ts")),
+    false,
+  );
 });
 
 test("section folds put related messages before snapshots, omit empties and use restrained localized labels", () => {

@@ -45,12 +45,12 @@ function ClosableTab({
   hint?: string;
   name?: string;
   folder?: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   selected: boolean;
   dirty?: boolean;
   open: () => void;
   close: () => void;
-  showMenu: (event: MouseEvent) => void;
+  showMenu?: (event: MouseEvent) => void;
 }) {
   const { t } = useI18n();
   return (
@@ -116,6 +116,7 @@ export const CenterTabs = memo(function CenterTabs({
   inert,
   start,
   actions,
+  summary,
   end,
 }: {
   project: ProjectSummary;
@@ -133,6 +134,7 @@ export const CenterTabs = memo(function CenterTabs({
   inert: boolean;
   start?: ReactNode;
   actions?: ReactNode;
+  summary?: () => void;
   end?: ReactNode;
 }) {
   const { t } = useI18n();
@@ -180,7 +182,7 @@ export const CenterTabs = memo(function CenterTabs({
           <button
             type="button"
             className="center-tab board-tab"
-            aria-pressed={shown === "board"}
+            aria-pressed={!summary && shown === "board"}
             title={shortcutHint(t("Board"), "board")}
             onClick={openBoard}
           >
@@ -192,7 +194,7 @@ export const CenterTabs = memo(function CenterTabs({
           <button
             type="button"
             className="center-tab"
-            aria-pressed={active === undefined}
+            aria-pressed={!summary && active === undefined}
             title={t("Files")}
             onClick={browse}
           >
@@ -218,7 +220,7 @@ export const CenterTabs = memo(function CenterTabs({
                       : name
                 }
                 icon={icon(tab)}
-                selected={active === id}
+                selected={!summary && active === id}
                 dirty={dirty.has(id)}
                 open={() => openTab(tab)}
                 close={close}
@@ -237,6 +239,14 @@ export const CenterTabs = memo(function CenterTabs({
               />
             );
           })}
+          {summary && (
+            <ClosableTab
+              title={t("Conversation summary")}
+              selected
+              open={() => document.querySelector<HTMLElement>(".summary-scroll")?.focus()}
+              close={summary}
+            />
+          )}
         </div>
         {(tabs.length > 1 || reopen) && (
           <ActionMenu

@@ -2,7 +2,8 @@ import { type RefObject, useEffect, useEffectEvent } from "react";
 import { matchesShortcut } from "./shortcuts.ts";
 
 const PANES = ".workbench-center, .chat";
-const VIEWS = ".transcript-frame, [data-document-find], .history-tree, .task-reader";
+const VIEWS =
+  ".summary-reader, .transcript-frame, [data-document-find], .history-tree, .task-reader";
 
 let recentPane: WeakRef<Element> | undefined;
 function rememberPane({ target }: Event) {

@@ -31,6 +31,10 @@ export function useTranscriptFind(
   const [query, setQuery] = useState("");
   const [selection, select] = useState<FindMatch>();
   const findInput = useRef<HTMLInputElement>(null);
+  const attachInput = useCallback((input: HTMLInputElement | null) => {
+    findInput.current = input;
+    input?.focus({ preventScroll: true });
+  }, []);
   const previousFocus = useRef<HTMLElement | null>(null);
 
   const prefixMatches = useMemo(
@@ -94,7 +98,7 @@ export function useTranscriptFind(
 
   const bar = findOpen ? (
     <FindBar
-      input={findInput}
+      input={attachInput}
       name="conversationFind"
       label={t("Find in conversation")}
       placeholder={t(incomplete ? "Find in loaded messages" : "Find in conversation")}
@@ -116,5 +120,5 @@ export function useTranscriptFind(
       close={closeFind}
     />
   ) : null;
-  return { frame, bar, match, query };
+  return { frame, bar, match, query, openFind };
 }

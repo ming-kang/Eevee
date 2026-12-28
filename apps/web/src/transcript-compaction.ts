@@ -1,6 +1,10 @@
-import type { AgentRef, CompactionSummary } from "@eevee/protocol";
+import type { CompactionSummary } from "@eevee/protocol";
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import { searchable, visibleText } from "./visible-text.ts";
+
+export function summaryPage({ key, text, sections }: CompactionSummary & { key: string }) {
+  return { key, text, sections };
+}
 
 export type CompactionSectionData = CompactionSummary["sections"][number];
 const labels = {
@@ -135,8 +139,4 @@ export function compactionMatchFold(
     remaining -= count;
   }
   return undefined;
-}
-
-export function showCompactionFiles(owner: AgentRef["kind"], files: CompactionSummary["files"]) {
-  return owner === "router" || (!!files && (files.read > 0 || files.modified > 0));
 }

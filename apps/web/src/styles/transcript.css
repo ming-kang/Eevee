@@ -37,11 +37,11 @@
   .history-button > svg, .history-progress > svg { @apply size-3.5 shrink-0; }
   @media (pointer: coarse) { .history-button, .history-progress { @apply min-h-11; } }
   .transcript-frame[data-mode="chat"] .transcript-inner { @apply gap-4 pt-6 pb-4; }
-  .transcript-inner > :is(.message, .worked, .notice, .date-divider, .compaction-row) {
+  .transcript-inner > :is(.message, .worked, .notice, .date-divider, .summary-divider, .genui-check-row) {
     animation: ev-row-in 250ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   @media (prefers-reduced-motion: reduce) {
-    .transcript-inner > :is(.message, .worked, .notice, .date-divider, .compaction-row) {
+    .transcript-inner > :is(.message, .worked, .notice, .date-divider, .summary-divider, .genui-check-row) {
       animation: none;
     }
   }
@@ -293,33 +293,48 @@
   .transcript-frame .error { font-family: var(--ev-font-prose); font-size: var(--ev-reading-detail); line-height: 1.6; }
   .transcript-frame .problem-details { font-size: var(--ev-reading-meta); }
   .transcript-frame .problem-details pre { font-family: inherit; font-size: inherit; }
-  .compaction-row { @apply min-w-0 py-1 text-subtle; font-family: var(--ev-font-prose); font-size: var(--ev-reading-detail); line-height: 1.6; }
-  .compaction-row .markdown { font-size: inherit; line-height: inherit; }
-  .compaction-row > summary, .run-feedback summary { @apply w-fit cursor-pointer can-hover-or-open:text-ink; }
-  .compaction-row > .markdown { @apply mt-2; }
-  .compaction-folds { @apply mt-2 flex min-w-0 flex-col gap-1; }
+  .genui-check-row { @apply min-w-0 py-1 text-subtle; font-family: var(--ev-font-prose); font-size: var(--ev-reading-detail); line-height: 1.6; }
+  .genui-check-row > summary, .run-feedback summary { @apply w-fit cursor-pointer can-hover-or-open:text-ink; }
+  .summary-divider {
+    @apply flex w-full min-h-9 items-center gap-3 rounded-md text-accent pointer-coarse:min-h-11;
+    font-size: var(--ev-reading-meta);
+  }
+  .summary-divider::before, .summary-divider::after {
+    content: "";
+    @apply h-px flex-1 bg-accent/20 transition-colors;
+  }
+  .summary-divider > span { @apply font-medium underline decoration-accent/45 underline-offset-4; }
+  .summary-divider:is(:hover,:focus-visible,[aria-pressed=true]) > span { @apply decoration-current; }
+  .summary-divider:is(:hover,:focus-visible,[aria-pressed=true])::before,
+  .summary-divider:is(:hover,:focus-visible,[aria-pressed=true])::after { @apply bg-accent/55; }
+  .center-pages { @apply relative; }
+  .center-pages > [inert] { visibility: hidden; }
+  .summary-host { @apply absolute inset-0 bg-canvas; }
+  .summary-scroll { @apply min-h-0 flex-1 overflow-auto outline-none; }
+  .summary-prose {
+    width: min(calc(100% - 3rem), var(--ev-prose-width));
+    @apply mx-auto pt-7 pb-16 text-ink;
+    font-family: var(--ev-font-prose);
+    font-size: var(--ev-reading-size);
+    line-height: 1.8;
+  }
+  .summary-prose .markdown { font-size: inherit; line-height: inherit; }
+  .compaction-folds { @apply mt-7 flex min-w-0 flex-col gap-2 border-t border-line pt-4; }
   .compaction-fold { @apply min-w-0; }
   .compaction-fold > summary { @apply w-fit max-w-full cursor-pointer py-0.5 text-muted can-hover-or-open:text-ink; overflow-wrap: anywhere; }
   .compaction-fold-content { @apply mt-1 min-w-0 pl-2; }
   .compaction-source-meta { @apply mt-1.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted; font-size: var(--ev-reading-meta); }
-  .compaction-file-link { @apply cursor-pointer underline decoration-dotted underline-offset-2 can-hover-or-open:text-ink; }
   .compaction-note { @apply mt-1 text-muted; font-size: var(--ev-reading-meta); }
   .compaction-ticket-ref { @apply mb-1 text-muted; }
-  .compaction-files-body { @apply min-w-0; }
-  .compaction-file-group + .compaction-file-group { @apply mt-2; }
-  .compaction-file-heading { @apply mb-1 text-muted; font-size: var(--ev-reading-meta); }
-  .compaction-file-list { @apply m-0 flex min-w-0 list-none flex-col gap-0.5 p-0; }
-  .compaction-file-list li, .compaction-file-link { @apply min-w-0 max-w-full; overflow-wrap: anywhere; word-break: break-word; }
-  .compaction-retry { @apply mt-1 min-h-7; }
-  .transcript-frame[data-mode="chat"] .compaction-row {
+  .transcript-frame[data-mode="chat"] .genui-check-row {
     @apply mx-auto my-0.5 max-w-full text-subtle;
     font-size: var(--ev-reading-meta);
     background: var(--ev-hover);
   }
-  .transcript-frame[data-mode="chat"] .compaction-row:not([open]) { @apply w-fit rounded-full px-3.5 py-1 text-center; }
-  .transcript-frame[data-mode="chat"] .compaction-row[open] { @apply w-full rounded-xl p-3 text-left; }
-  .transcript-frame[data-mode="chat"] .compaction-row > summary { @apply mx-auto; }
-  .transcript-frame[data-mode="chat"] .compaction-row[open] > summary { @apply mx-0; }
+  .transcript-frame[data-mode="chat"] .genui-check-row:not([open]) { @apply w-fit rounded-full px-3.5 py-1 text-center; }
+  .transcript-frame[data-mode="chat"] .genui-check-row[open] { @apply w-full rounded-xl p-3 text-left; }
+  .transcript-frame[data-mode="chat"] .genui-check-row > summary { @apply mx-auto; }
+  .transcript-frame[data-mode="chat"] .genui-check-row[open] > summary { @apply mx-0; }
   .worked {
     @apply flex min-w-0 flex-col gap-1;
     font-family: var(--ev-font-system-sans);

@@ -36,8 +36,8 @@
       linear-gradient(to left, var(--ev-border), transparent) right / 8px 100% scroll;
     background-repeat: no-repeat;
   }
-  .document-tab { max-width: min(13rem, 100%); }
-  .document-tab > button:first-child { @apply flex h-full min-w-0 items-center gap-1.5 rounded-lg pl-2.5 pr-1; }
+  .document-tab { @apply max-w-full; }
+  .document-tab > button:first-child { @apply flex h-full min-w-0 max-w-[11rem] items-center gap-1.5 rounded-lg pl-2.5 pr-1; }
   .document-tab-folder { @apply max-w-[45%] shrink-0 text-[0.8125rem] font-normal text-subtle; }
   .document-tab-close {
     @apply mr-0.5 grid size-7 shrink-0 place-items-center rounded-md text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink;

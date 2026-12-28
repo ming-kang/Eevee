@@ -46,7 +46,12 @@ function paint(name: string, ranges: Range[]) {
   };
 }
 
-function highlightMatch(target: HTMLElement, query: string, occurrence: number) {
+export function highlightMatch(
+  target: HTMLElement,
+  query: string,
+  occurrence: number,
+  panel?: HTMLElement,
+) {
   const range = findRanges(target, query)[occurrence];
   if (!range) return undefined;
   const block = matchedBlock(range);
@@ -67,6 +72,11 @@ function highlightMatch(target: HTMLElement, query: string, occurrence: number) 
     if (hit.right > box.right || hit.left < box.left)
       scroller.scrollLeft += hit.left - box.left - 12;
   }
+  if (panel)
+    panel.scrollTop +=
+      range.getBoundingClientRect().top -
+      panel.getBoundingClientRect().top -
+      panel.clientHeight / 3;
   const clear = paint(CURRENT_MATCH, [range]);
   return () => {
     clear?.();

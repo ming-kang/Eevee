@@ -53,7 +53,7 @@ import {
   type TranscriptItem,
 } from "./transcript.ts";
 import { LivePhase, RunFeedback, TypingDots, useTranscriptTps } from "./transcript-awareness.tsx";
-import { CompactionRow } from "./transcript-compaction.tsx";
+import { useSummaryReader } from "./transcript-compaction.tsx";
 import { useTranscriptFind } from "./transcript-find.tsx";
 import type { ReadEntries } from "./transcript-history.ts";
 import { Message, type RetryAction } from "./transcript-message.tsx";
@@ -401,7 +401,7 @@ export const Transcript = memo(function Transcript({
     () => (chat ? buildQuotedTargets(navigationRows, extractLeadingQuote, readReply) : undefined),
     [chat, navigationRows, readReply],
   );
-  const { frame, bar, query, match } = useTranscriptFind(
+  const find = useTranscriptFind(
     findRef,
     hidden,
     canLoadEarlier || !!past.length,
@@ -410,6 +410,7 @@ export const Transcript = memo(function Transcript({
     tail,
     searchHistory,
   );
+  const { frame, bar, query, match } = find;
   const matchKey = match?.key;
   const visibleItems = useMemo(() => (tail.length ? [...prefix, ...tail] : prefix), [prefix, tail]);
   const unreadKey = useMemo(
@@ -493,6 +494,20 @@ export const Transcript = memo(function Transcript({
     },
     [conversationId, ticketId],
   );
+  const {
+    show,
+    activeKey,
+    reader: summaryReader,
+    findBar,
+  } = useSummaryReader({
+    projectId,
+    items: visibleItems,
+    find,
+    chat,
+    hidden,
+    quote,
+    source,
+  });
   const renderMessage = useCallback(
     ({ key, ...prose }: Prose, grouped: boolean, groupedNext: boolean) => (
       <Message
@@ -594,7 +609,7 @@ export const Transcript = memo(function Transcript({
           );
         case "genui-check":
           return (
-            <details className="compaction-row" data-transcript-key={item.key}>
+            <details className="genui-check-row" data-transcript-key={item.key}>
               <summary>
                 {t("Told the Router about {count} blocks with problems", { count: item.blocks })}
               </summary>
@@ -603,13 +618,16 @@ export const Transcript = memo(function Transcript({
           );
         case "compaction":
           return (
-            <CompactionRow
-              item={item}
-              projectId={projectId}
-              taskOwner={taskOwner}
-              match={match?.key === item.key ? match : undefined}
-              query={match?.key === item.key ? query : ""}
-            />
+            <button
+              type="button"
+              className="summary-divider"
+              data-transcript-key={item.key}
+              data-find-skip
+              aria-pressed={activeKey === item.key}
+              onClick={(event) => show(item, event.currentTarget)}
+            >
+              <span>{t("Conversation summary")}</span>
+            </button>
           );
       }
       return renderMessage(item, grouped, groupedNext);
@@ -619,8 +637,8 @@ export const Transcript = memo(function Transcript({
       loadError,
       load,
       projectId,
-      taskOwner,
-      query,
+      show,
+      activeKey,
       jump,
       matchKey,
       match,
@@ -703,7 +721,8 @@ export const Transcript = memo(function Transcript({
           </div>
         )
       )}
-      {bar}
+      {findBar}
+      {summaryReader}
       <div className="transcript scroll" ref={transcriptRef} {...viewport.events}>
         <div className="transcript-inner" ref={inner}>
           {canLoadEarlier && (

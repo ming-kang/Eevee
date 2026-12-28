@@ -28,7 +28,8 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Ctrl+P and Ctrl+K switch between files and actions without clearing your search. Ctrl+F searches the focused conversation, document or history view.
 - Conversation history (Alt+3) groups turns by day in the center pane. Search messages and marks, filter by month or day, and read the surrounding conversation without leaving your results. Switch to **Full record** to inspect individual calls.
 - The Router is prompted to look up relevant earlier exchanges before guessing. Marks remain searchable instead of being copied into every handoff.
-- Router summaries now focus on the conversation, decisions and unanswered questions instead of appending old messages and a work snapshot. Expand **Files** to see what was viewed or changed. Worker summaries keep the assignment, recent instructions and running tasks.
+- Router summaries now focus on the conversation, decisions and unanswered questions instead of appending old messages and a work snapshot. Worker summaries keep the assignment, recent instructions and running tasks.
+- In the Web app, select **Conversation summary** to read a Router or Worker summary in a temporary center tab without a file list. Close the tab or press Esc to return without losing your place.
 - Expand history searches, Ticket lists and file matches to see the recorded results and jump to the source. File and Ticket edits show what changed at the time. Open the call record for original inputs and output. Code Mode shows failed calls first and reveals the rest in batches.
 - Background tasks (Alt+4) open in a center tab with running tasks first. Switch between a Worker’s conversation and its tasks without losing your place. Open a task notice to read the command and its output.
 - Use the Router’s right-hand outline to jump to any turn before older messages load. The preview highlights the exact message under the pointer and holds its place while loading. Drag within a long turn to fine-tune your position. The outline replaces the scrollbar where space allows.
@@ -41,6 +42,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - **Breaking:** The Router and Workers now start summarizing older messages in the background based on each model’s context window. The separate context limits are gone from Settings and the API. The conversation can continue while the summary is prepared, and new messages stay verbatim.
 
 ### Fixed
+- Long tab titles no longer leave a wide gap before the next tab or the tab menu in the center pane.
 - Withdrawing a queued message or stopping a turn keeps unsent messages available after a disconnect or restart. Editing a returned message preserves your current draft.
 - Long messages no longer disconnect the live conversation at 4 MiB. The Router can look up the full text when only an excerpt fits.
 - Ambiguous file links no longer silently select the first workspace. Moving the data directory no longer sends task log lookups back to its old location.
