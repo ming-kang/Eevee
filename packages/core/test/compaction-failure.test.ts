@@ -16,7 +16,7 @@ test("manual compaction reports a failed summary as failed and an empty conversa
     },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
-      if (!last || !messageText(last).startsWith("Stop working on the current task."))
+      if (!last || !messageText(last).startsWith("<compaction-request>"))
         return reply("word ".repeat(50));
       attempts++;
       return reply("", { stopReason: "error", errorMessage: "503 Service Unavailable" });
@@ -46,7 +46,7 @@ test("a declined summary cannot send an oversized request, and the input survive
       const last = lastNonSystem(ctx);
       assert.ok(last);
       const text = messageText(last);
-      if (text.startsWith("Stop working on the current task.")) {
+      if (text.startsWith("<compaction-request>")) {
         summaries++;
         return truncated ? reply("Partial", { stopReason: "length" }) : reply("Old work.");
       }

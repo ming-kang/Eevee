@@ -1,5 +1,6 @@
 import type { ReplyEnd } from "@eevee/genui";
 import {
+  type CompactionSummary,
   type EntryModelMessagePayload,
   type EntryRecordPayload,
   extractContentText,
@@ -11,6 +12,7 @@ import {
   type LiveState,
   messageTotalTokens,
   type NoticeData,
+  parseCompaction,
   parseNoticeData,
   parseRouterMessageData,
   parseTaskNotification,
@@ -136,7 +138,12 @@ export type Prose = {
   end?: ReplyEnd;
 };
 
-type Compaction = { kind: "compaction"; key: string; text: string; delta?: number };
+type Compaction = CompactionSummary & {
+  kind: "compaction";
+  key: string;
+  entryId: number;
+  delta?: number;
+};
 type DateAnchor = { kind: "date"; key: string; date: string; weekday?: string };
 type GenuiCheck = { kind: "genui-check"; key: string; text: string; blocks: number };
 export type TranscriptImages = readonly {
@@ -383,12 +390,8 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
       items.push({
         kind: "compaction",
         key,
-        text: text
-          .replace(
-            /^[\s\S]*?<summary>\s*(?:<handoff source="eevee">\s*)?|\s*(?:<\/handoff>\s*)?<\/summary>\s*$/g,
-            "",
-          )
-          .trim(),
+        entryId: entry.entry.id,
+        ...parseCompaction(text),
         delta:
           typeof tokensBefore === "number" && typeof tokensAfter === "number"
             ? tokensBefore - tokensAfter

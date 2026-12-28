@@ -14,6 +14,8 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Image previews use the full window for zooming and panning. Click outside the image or press Esc to return to your reading position.
 - Ctrl+P and Ctrl+K switch between files and actions without clearing your search. Ctrl+F searches the focused conversation, document or history view.
 - Conversation history (Alt+3) groups turns by day in the center pane. Search messages and marks, filter by month or day, and read the surrounding conversation without leaving your results. Switch to **Full record** to inspect individual calls.
+- The Router is prompted to look up relevant earlier exchanges before guessing. Marks remain searchable instead of being copied into every handoff.
+- Expand a compaction to read the summary first. Open related messages, the work snapshot or the file list separately, and jump back to the original conversation.
 - Expand history searches, Ticket lists and file matches to see the recorded results and jump to the source. File and Ticket edits show what changed at the time. Open the call record for original inputs and output. Code Mode shows failed calls first and reveals the rest in batches.
 - Background tasks (Alt+4) open in a center tab with running tasks first. Switch between a Worker’s conversation and its tasks without losing your place. Open a task notice to read the command and its output.
 - Use the Router’s right-hand outline to jump to any turn before older messages load. The preview highlights the exact message under the pointer and holds its place while loading. Drag within a long turn to fine-tune your position. The outline replaces the scrollbar where space allows.

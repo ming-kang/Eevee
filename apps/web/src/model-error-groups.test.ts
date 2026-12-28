@@ -224,7 +224,7 @@ test("notice, question and gap are boundaries for cross-task continuation recove
     [{ kind: "notice", key: "n", text: "Worker replied" }],
     [{ kind: "notice", key: "n", text: "Answered", questionId: 1 as never }],
     [{ kind: "gap", key: "gap:2:4", after: 2, before: 4 }],
-    [{ kind: "compaction", key: "c", text: "summary" }],
+    [{ kind: "compaction", key: "c", entryId: 1, text: "summary", sections: [] }],
   ];
   for (const middle of middleCases) {
     const all = [...itemsOf(base), ...middle, ...itemsOf([tailAssistant])];

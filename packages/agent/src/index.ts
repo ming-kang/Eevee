@@ -13,6 +13,7 @@ export {
   checkpointSummary,
   computeFileLists,
   createCachedCompactionExtension,
+  createFileOpsCollector,
   extractFileOps,
 } from "./extensions/cached-compaction/index.ts";
 export { createCodemodeExtension } from "./extensions/codemode/index.ts";

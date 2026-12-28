@@ -1,4 +1,5 @@
 export * from "./annotations.ts";
+export * from "./compaction.ts";
 export * from "./context-budget.ts";
 export * from "./conversation-view.ts";
 export * from "./eevee-links.ts";

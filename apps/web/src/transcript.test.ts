@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type EntryModelMessagePayload, type LiveState, workspaceKey } from "@eevee/protocol";
+import {
+  type EntryModelMessagePayload,
+  formatCompaction,
+  type LiveState,
+  workspaceKey,
+} from "@eevee/protocol";
 import { contextUsage } from "./context-meter.ts";
 import { parseUserReferences as parseRefs } from "./message-references.ts";
 import { livePhaseLabel } from "./run-feedback.ts";
@@ -608,7 +613,7 @@ test("the meter discards old usage only once the summary is placed and counts th
 
 test("compaction shows the body of native and cached summaries without their envelopes", () => {
   const body = "## Progress\n\nRelease checked.";
-  for (const summary of [body, `<handoff source="eevee">\n${body}\n</handoff>`]) {
+  for (const summary of [body, formatCompaction(body, [])]) {
     const content = `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${summary}\n</summary>`;
     for (const kind of ["pi.compaction", "eevee.compaction"]) {
       const [item] = reduce([e(1, [u(content)], kind)]);

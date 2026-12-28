@@ -35,7 +35,7 @@ for (const ready of [true, false]) {
       setup: (dir) => writeFile(join(dir, "sample.txt"), "Result after the cut"),
       responses: fauxResponses(async (input) => {
         const last = lastNonSystem(input);
-        if (last && messageText(last).startsWith("Stop working on the current task.")) {
+        if (last && messageText(last).startsWith("<compaction-request>")) {
           summaries.push(input.messages);
           await releaseSummary.promise;
           return reply("Earlier work summarized.");

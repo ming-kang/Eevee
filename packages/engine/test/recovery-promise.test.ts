@@ -351,7 +351,7 @@ async function withCompactionBackoff(
     const attempts: number[] = [];
     const { models, slot } = makeModels((ctx) => {
       const last = lastMessage(ctx);
-      if (!last || !messageText(last).startsWith("Stop working on the current task."))
+      if (!last || !messageText(last).startsWith("<compaction-request>"))
         return fauxAssistantMessage("z".repeat(12_000));
       attempts.push(Date.now());
       return attempts.length === 1

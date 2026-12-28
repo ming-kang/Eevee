@@ -262,7 +262,7 @@ export const workerHistoryTool = defineTool({
         if (!result.hits.length)
           lines.push(
             result.next === undefined
-              ? "No matches."
+              ? "No matches. Try fewer or other words, or read a nearby range."
               : "No matches in the scanned portion. More entries remain.",
           );
         return render(lines, result);

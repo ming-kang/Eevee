@@ -175,7 +175,7 @@ export class ProjectRuntime {
         onCompactionFailure: (id, task) => {
           if (id === ROOT_CONVERSATION_ID) this.failedRouterCompaction = task;
         },
-        checkpoint: createCompactionCheckpoint(() => this.#requireHarness(), this.historyIndex),
+        checkpoint: createCompactionCheckpoint(() => this.#requireHarness()),
         getHarness: () => this.#requireHarness(),
         signal: this.#living.signal,
         onError: this.#deps.onError,

@@ -23,7 +23,7 @@ import {
   type EntryRecord,
   type HookApi,
 } from "@earendil-works/pi-durable";
-import { estimateTokens } from "@eevee/protocol";
+import { estimateTokens, parseCompaction } from "@eevee/protocol";
 import {
   type CachedCompactionEvent,
   summaryInstruction,
@@ -33,6 +33,7 @@ import {
   checkpointSummary,
   createCachedCompactionExtension,
   createCodingToolsExtension,
+  createFileOpsCollector,
   extractFileOps,
 } from "../src/index.ts";
 import {
@@ -153,13 +154,14 @@ const compactionSettings = {
   compaction: { enabled: true, keepRecentTokens: 20, reserveTokens: 1000, backgroundTokens: 0 },
 } as const;
 
-test("summaryInstruction keeps the user focus and role outline", () => {
+test("the summary request and its optional focus are not user directions to the next agent", () => {
   const prompt = summaryInstruction("keep error traces");
-  assert.ok(prompt.includes("keep error traces"));
-  assert.match(
-    prompt,
-    /## Current State[\s\S]*## Decisions & Failed Approaches[\s\S]*## Verification[\s\S]*## Continuation/,
-  );
+  assert.doesNotMatch(prompt, /Stop working|Do not call any tools|focus from the user/i);
+  assert.match(prompt, /^<compaction-request>/);
+  assert.match(prompt, /outside the conversation/);
+  assert.match(prompt, /assignment/);
+  assert.match(prompt, /verification/i);
+  assert.match(prompt, /Summary focus only:\nkeep error traces/);
 });
 
 test("extractFileOps and checkpointSummary ignore prior handoff file tags and track only new tool ops", () => {
@@ -183,6 +185,7 @@ test("extractFileOps and checkpointSummary ignore prior handoff file tags and tr
           { type: "toolCall", id: "c5", name: "edit", arguments: { path: "failed.ts" } },
           { type: "toolCall", id: "c6", name: "read", arguments: { path: "eevee:m-27" } },
           { type: "toolCall", id: "c7", name: "read", arguments: { path: "eevee:guide/genui" } },
+          { type: "toolCall", id: "c8", name: "read", arguments: { path: "eevee:t-1" } },
         ],
         "toolUse",
       ),
@@ -194,6 +197,7 @@ test("extractFileOps and checkpointSummary ignore prior handoff file tags and tr
       { ...toolResultMsg("c5", "edit", "failed"), isError: true },
       toolResultMsg("c6", "read", "original"),
       toolResultMsg("c7", "read", "guide"),
+      toolResultMsg("c8", "read", "ticket"),
     ]),
     makeEntry(4, "pi.assistant", [
       assistantMsg(
@@ -203,19 +207,30 @@ test("extractFileOps and checkpointSummary ignore prior handoff file tags and tr
     ]),
   ];
   const result = checkpointSummary(
-    "## Goal\nShip it\n\n<read-files>\nhallucinated.ts\n</read-files>",
+    "## Goal\nShip it\n\n<files>\nhallucinated.ts\n</files>",
     extractFileOps(entries),
+    [],
+    2,
   );
   assert.deepEqual(result.readFiles, ["new-read.ts"]);
   assert.deepEqual(result.modifiedFiles, ["shared.ts", "written.ts"]);
   assert.ok(!result.summary.includes("hallucinated.ts"));
   assert.ok(!result.summary.includes("old-read.ts"));
   assert.ok(!result.summary.includes("old-mod.ts"));
-  assert.ok(result.summary.includes("<read-files>\nnew-read.ts\n</read-files>"));
-  assert.ok(result.summary.includes("<modified-files>\nshared.ts\nwritten.ts\n</modified-files>"));
+  assert.doesNotMatch(result.summary, /new-read\.ts|read-files/);
+  assert.deepEqual(parseCompaction(result.summary).files, {
+    from: 2,
+    read: 1,
+    modified: 2,
+    paths: ["shared.ts", "written.ts"],
+  });
+  const collector = createFileOpsCollector();
+  collector.add(entries.slice(0, 2));
+  collector.add(entries.slice(2));
+  assert.deepEqual(collector.finish(), extractFileOps(entries));
 });
 
-test("checkpointSummary bounds file lists, prioritizes whole modified paths and marks omission", () => {
+test("checkpoint summaries retain file counts and a bounded sample of complete modified paths", () => {
   const dir = "packages/a-very-long-workspace-directory-name/another-nested-module-directory-xy";
   const manyModified = Array.from(
     { length: 50 },
@@ -230,39 +245,24 @@ test("checkpointSummary bounds file lists, prioritizes whole modified paths and 
     written: new Set<string>(),
     edited: new Set(modified),
   });
-  const fileTokens = (summary: string) =>
-    estimateTokens(
-      summary.slice(summary.indexOf("<read-files>"), summary.lastIndexOf("\n</handoff>")),
-    );
-
-  const crowded = checkpointSummary("Body.", fileOps(manyModified, manyRead));
+  const crowded = checkpointSummary("Body.", fileOps(manyModified, manyRead), [], 42);
   assert.deepEqual(crowded.modifiedFiles, [...manyModified].sort());
   assert.deepEqual(crowded.readFiles, [...manyRead].sort());
-  const crowdedModified = crowded.summary.match(
-    /<modified-files>\n([\s\S]*?)\n<\/modified-files>/,
-  )?.[1];
-  const crowdedRead = crowded.summary.match(/<read-files>\n([\s\S]*?)\n<\/read-files>/)?.[1];
-  const modifiedLines = crowdedModified?.split("\n") ?? [];
-  assert.match(modifiedLines.at(-1) ?? "", /^\(\+\d+ more\)$/);
-  assert.ok(modifiedLines.length > 5);
-  for (const line of modifiedLines.slice(0, -1)) assert.ok(manyModified.includes(line));
-  const crowdedReadLines = crowdedRead?.split("\n") ?? [];
-  assert.equal(crowdedReadLines.at(-1), `(+${manyRead.length - crowdedReadLines.length + 1} more)`);
-  assert.ok(crowdedReadLines.length <= 2);
-  assert.ok(modifiedLines.length > crowdedReadLines.length * 10);
-  assert.ok(fileTokens(crowded.summary) <= 1024);
-
-  const partial = checkpointSummary("Body.", fileOps(manyModified.slice(0, 5), manyRead));
-  const partialRead = partial.summary.match(/<read-files>\n([\s\S]*?)\n<\/read-files>/)?.[1];
-  const partialReadLines = partialRead?.split("\n") ?? [];
-  assert.match(partialReadLines.at(-1) ?? "", /^\(\+\d+ more\)$/);
-  for (const line of partialReadLines.slice(0, -1)) assert.ok(manyRead.includes(line));
-  assert.ok(
-    partial.summary.includes(
-      `<modified-files>\n${manyModified.slice(0, 5).join("\n")}\n</modified-files>`,
-    ),
-  );
-  assert.ok(fileTokens(partial.summary) <= 1024);
+  const preview = parseCompaction(crowded.summary).files;
+  assert.ok(preview);
+  assert.equal(preview.modified, manyModified.length);
+  assert.equal(preview.read, manyRead.length);
+  assert.ok(preview.paths.length > 0 && preview.paths.length <= 8);
+  assert.deepEqual(preview.paths, manyModified.slice(0, preview.paths.length));
+  assert.ok(estimateTokens(JSON.stringify(preview.paths)) <= 256);
+  assert.doesNotMatch(crowded.summary, /read-00/);
+  const oversized = checkpointSummary("Body.", fileOps(["a".repeat(10000)], []), [], 2);
+  assert.deepEqual(parseCompaction(oversized.summary).files, {
+    from: 2,
+    read: 0,
+    modified: 1,
+    paths: [],
+  });
 });
 
 test("a completed compaction does not regenerate its checkpoint on later requests", async (t) => {
@@ -274,7 +274,7 @@ test("a completed compaction does not regenerate its checkpoint on later request
     {
       checkpoint: async () => {
         checkpointCalls++;
-        return { blocks: ["<scope>Keep the public API.</scope>"] };
+        return { blocks: ["<directions>Keep the public API.</directions>"] };
       },
     },
   );
@@ -380,8 +380,10 @@ test("manual compaction hits cached prefix with same sessionId, tracks file ops,
     assert.ok(onlySummary);
     const summaryText = entryText(onlySummary);
     assert.ok(summaryText.includes("## Goal\nVerify cached compaction works cleanly."));
-    assert.ok(summaryText.includes("<read-files>\nalpha.txt\n</read-files>"));
-    assert.ok(summaryText.includes("<modified-files>\nbeta.txt\n</modified-files>"));
+    assert.doesNotMatch(summaryText, /alpha\.txt|compaction-request|focus on auth/);
+    const { files } = parseCompaction(summaryText);
+    assert.equal(files?.read, 1);
+    assert.deepEqual(files?.paths, ["beta.txt"]);
     assert.equal(events.length, 1);
     assert.equal(events[0]?.reason, "manual");
     assert.deepEqual(events[0]?.model, { provider: "faux", modelId: "faux-1" });
@@ -487,7 +489,10 @@ test("summary requests use only the selected history and keep the same checkpoin
   assert.doesNotMatch(input, /unrelated work|Retained work|<kept-start>/);
   const [summary] = await compactionEntries(conversation);
   assert.ok(summary);
-  assert.match(entryText(summary), /<ticket>Keep the scope<\/ticket>\s+Recorded earlier work\./);
+  assert.deepEqual(parseCompaction(entryText(summary)), {
+    text: "Recorded earlier work.",
+    sections: [{ kind: "ticket", text: "Keep the scope" }],
+  });
 });
 
 test("a handoff wrapped in its own tags keeps the summary and drops only the carried blocks", () => {
@@ -496,10 +501,25 @@ test("a handoff wrapped in its own tags keeps the summary and drops only the car
     extractFileOps([]),
     ["<ticket>Keep the scope</ticket>"],
   );
-  assert.equal(
-    summary,
-    '<handoff source="eevee">\n<ticket>Keep the scope</ticket>\n\n## Goal\nShip it.\n</handoff>',
+  assert.deepEqual(parseCompaction(summary), {
+    text: "## Goal\nShip it.",
+    sections: [{ kind: "ticket", text: "Keep the scope" }],
+  });
+});
+
+test("literal labels in Markdown survive while an echoed compaction request is removed", () => {
+  const text = [
+    "The user asked about `<files>sample</files>` and `<ticket>title</ticket>`.",
+    "```xml",
+    "<ticket>example</ticket>",
+    "```",
+  ].join("\n");
+  const { summary } = checkpointSummary(
+    `${summaryInstruction("Trace the boundary")}\n\n${text}`,
+    extractFileOps([]),
+    ["<ticket>Scope</ticket>"],
   );
+  assert.equal(parseCompaction(summary).text, text);
 });
 
 test("a handoff that only restates carried blocks is written again from the older range", async (t) => {
@@ -527,7 +547,10 @@ test("a handoff that only restates carried blocks is written again from the olde
   await conversation.waitForIdle(BACKGROUND_CONTEXT);
   const [summary] = await compactionEntries(conversation);
   assert.ok(summary);
-  assert.match(entryText(summary), /<ticket>Keep the scope<\/ticket>\s+## Goal\nRecovered\./);
+  assert.deepEqual(parseCompaction(entryText(summary)), {
+    text: "## Goal\nRecovered.",
+    sections: [{ kind: "ticket", text: "Keep the scope" }],
+  });
   assert.equal(events.length, 1);
 });
 
@@ -633,7 +656,7 @@ test("declined compaction leaves transcript unpatched and a later retry writes o
       retry: () => ({ enabled: false, maxRetries: 0, baseDelayMs: 1 }),
       checkpoint: async () => {
         checkpointCalls++;
-        return { blocks: ["<scope>Keep the public API.</scope>"] };
+        return { blocks: ["<directions>Keep the public API.</directions>"] };
       },
     },
   );
@@ -673,11 +696,12 @@ test("declined compaction leaves transcript unpatched and a later retry writes o
     handoff,
     /^The conversation history before this point was compacted into the following summary:\n\n<summary>\n<handoff source="eevee">/,
   );
-  assert.ok(handoff.includes("<scope>Keep the public API.</scope>"));
+  assert.ok(handoff.includes("<directions>\nKeep the public API.\n</directions>"));
   assert.ok(handoff.includes("## Goal\nSecond attempt handoff."));
-  assert.ok(handoff.includes("<read-files>\nalpha.txt\n</read-files>"));
+  assert.equal(parseCompaction(handoff).files?.read, 1);
+  assert.doesNotMatch(handoff, /alpha\.txt/);
   assert.ok(!handoff.includes("Truncated cached."));
-  assert.equal(handoff.split("<scope>").length, 2);
+  assert.equal(handoff.split("<directions>").length, 2);
   assert.ok(events.length >= 1);
   assert.ok(checkpointCalls >= 2);
 
@@ -784,7 +808,7 @@ test("memoized summary replay does not re-call model or re-report usage after cr
   } as unknown as HookApi;
   const extension = createCachedCompactionExtension({
     retry: () => ({ enabled: true, maxRetries: 2, baseDelayMs: 1 }),
-    checkpoint: async () => ({ blocks: ["<scope>Durable scope</scope>"] }),
+    checkpoint: async () => ({ blocks: ["<directions>Durable scope</directions>"] }),
     onUsage: () => {
       usageReports++;
     },
@@ -953,8 +977,8 @@ test("sequential compactions keep leading system prefix and carry only each new 
     const secondEntry = summaries[1];
     assert.ok(secondEntry);
     const second = entryText(secondEntry);
-    assert.match(second, /<read-files>\nc\.txt\n<\/read-files>/);
-    assert.doesNotMatch(second, /a\.txt|b\.txt|modified-files/);
+    assert.equal(parseCompaction(second).files?.read, 1);
+    assert.doesNotMatch(second, /a\.txt|b\.txt|c\.txt|modified-files|read-files/);
   } finally {
     await th.cleanup();
   }

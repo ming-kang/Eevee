@@ -230,7 +230,8 @@ async function summarizeSlice(
   if (!result.ok) return;
   signal.throwIfAborted();
   const files = extractFileOps(compaction.entries);
-  const { summary, readFiles, modifiedFiles } = checkpointSummary(result.text, files, blocks);
+  const from = compaction.entries.find((entry) => entry.head === undefined)?.id;
+  const { summary, readFiles, modifiedFiles } = checkpointSummary(result.text, files, blocks, from);
   return {
     summary,
     event: {
@@ -286,6 +287,7 @@ export function createCachedCompactionExtension(options: CachedCompactionOptions
 export {
   checkpointSummary,
   computeFileLists,
+  createFileOpsCollector,
   extractFileOps,
   summaryInstruction,
 } from "./summary.ts";

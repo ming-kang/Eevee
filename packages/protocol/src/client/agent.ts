@@ -1,6 +1,10 @@
 import type { ProjectId } from "../ids.ts";
 import type { AgentRef } from "../schemas/common.ts";
-import type { ListEntriesResponse } from "../schemas/conversation.ts";
+import {
+  type CompactionFiles,
+  CompactionFilesSchema,
+  type ListEntriesResponse,
+} from "../schemas/conversation.ts";
 import {
   type ConversationStreamEvent,
   type ListEntriesOptions,
@@ -25,6 +29,19 @@ export function createAgentClient(transport: HttpTransport) {
       opts?: ListEntriesOptions,
     ): Promise<ListEntriesResponse> {
       return listConversationEntries(transport, `${agentPath(projectId, ref)}/entries`, opts);
+    },
+
+    getCompactionFiles(
+      projectId: ProjectId,
+      ref: AgentRef,
+      entryId: number,
+      signal?: AbortSignal,
+    ): Promise<CompactionFiles> {
+      return transport.get(
+        `${agentPath(projectId, ref)}/entries/${entryId}/files`,
+        CompactionFilesSchema,
+        signal,
+      );
     },
 
     streamAgent(

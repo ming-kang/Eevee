@@ -51,7 +51,7 @@ async function scenario(t: TestContext) {
     responses: fauxResponses(async (ctx, options) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.startsWith("Stop working on the current task.")) {
+      if (text.startsWith("<compaction-request>")) {
         await summary.hold(options?.signal);
         return reply("Earlier work summarized.");
       }

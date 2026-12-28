@@ -61,10 +61,7 @@ async function start(t: TestContext, mode: "large" | "small" | "manual") {
   const current = "c".repeat(Math.floor((26_000 - used) * 3.5));
   const respond: FauxResponseFactory = async ({ messages }) => {
     const last = messages.findLast((m) => m.role !== "system");
-    if (
-      last?.role === "user" &&
-      contentText(last.content).startsWith("Stop working on the current task.")
-    ) {
+    if (last?.role === "user" && contentText(last.content).startsWith("<compaction-request>")) {
       if (++summaries === 1) await summary.promise;
       return reply("BACKGROUND HANDOFF");
     }

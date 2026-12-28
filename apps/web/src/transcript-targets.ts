@@ -2,6 +2,7 @@ import type { ReplyPart } from "@eevee/genui";
 import { plainReply, type ReadReply, replyText } from "./genui/readable.ts";
 import type { Locale } from "./i18n-core.ts";
 import { isMarginal, isThoughtStep, type TranscriptItem, toolAnchor } from "./transcript.ts";
+import { compactionSearchSegments } from "./transcript-compaction.ts";
 import { BREAK, searchable, visibleText } from "./visible-text.ts";
 import { stepSearchText } from "./work-summary.ts";
 import { taskOutcome } from "./worker-tasks-core.ts";
@@ -22,7 +23,7 @@ export function focusRowKey(items: readonly TranscriptItem[], key: string): stri
 type Section = { text: string; target: TranscriptTarget };
 
 function sections(
-  row: Exclude<TranscriptItem, { kind: "worked" | "date" | "gap" | "genui-check" }>,
+  row: Exclude<TranscriptItem, { kind: "worked" | "date" | "gap" | "genui-check" | "compaction" }>,
 ): Section[] {
   const { key } = row;
   if (row.kind === "user" && row.annotations?.length) {
@@ -73,6 +74,14 @@ export function findMatches(
       collect(inProse([taskOutcome(item.task, locale), item.task.command].join(BREAK)), {
         key: item.key,
       });
+    } else if (item.kind === "compaction") {
+      collect(
+        compactionSearchSegments(item, locale).map(({ text }) => ({
+          kind: "markdown",
+          text: visibleText(text),
+        })),
+        { key: item.key },
+      );
     } else if (item.kind !== "worked") {
       for (const { text, target } of sections(item))
         collect(inProse(item.kind === "user" ? text : visibleText(text)), target);

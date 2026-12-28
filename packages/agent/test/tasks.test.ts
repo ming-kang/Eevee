@@ -561,7 +561,11 @@ test("a compaction checkpoint lists background tasks still running", async () =>
     try {
       th.faux.setResponses([
         () => textMessage("First turn response with plenty of tokens to compact later."),
-        () => toolMessage("bash", { command: "sleep 60", async: true }),
+        () =>
+          toolMessage("bash", {
+            command: `sleep 60 # ${"long argument ".repeat(100)}\ncommand tail`,
+            async: true,
+          }),
         () => textMessage("Background task started and running."),
         () => textMessage("## Goal\nCompacted summary."),
         (ctx: { messages: readonly unknown[] }) => {
@@ -584,7 +588,8 @@ test("a compaction checkpoint lists background tasks still running", async () =>
       const text = JSON.stringify(checkpoint?.model ?? []);
       assert.match(text, /<background-tasks>/);
       assert.ok(text.includes(`${id} [running]: sleep 60`), text);
-      assert.ok(text.indexOf("<background-tasks>") < text.indexOf("## Goal"));
+      assert.doesNotMatch(text, /command tail/);
+      assert.ok(text.indexOf("<background-tasks>") > text.indexOf("## Goal"));
       assert.equal(captured.length, 1);
       assert.ok(JSON.stringify(captured[0]?.messages).includes(`${id} [running]: sleep 60`));
     } finally {

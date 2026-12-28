@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fauxToolCall, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { estimateTokens, isCompactionEntry } from "@eevee/protocol";
+import { estimateTokens, isCompactionEntry, parseCompaction } from "@eevee/protocol";
 import {
   compactTicketWorker,
   fauxResponses,
@@ -44,10 +44,8 @@ test("successful Code Mode writes reach both the Worker report and the handoff",
     50,
   );
   const checkpoint = items.find(isCompactionEntry);
-  assert.match(
-    checkpoint?.model?.map(messageText).join("") ?? "",
-    /<modified-files>\nlayout\.md\n<\/modified-files>/,
-  );
+  const summary = parseCompaction(checkpoint?.model?.map(messageText).join("") ?? "");
+  assert.deepEqual(summary.files?.paths, ["layout.md"]);
 });
 
 test("Worker report keeps every real edited path independent of the bounded handoff file list", async (t) => {
@@ -63,7 +61,7 @@ test("Worker report keeps every real edited path independent of the bounded hand
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.startsWith("Stop working on the current task.")) {
+      if (text.startsWith("<compaction-request>")) {
         return reply("Handoff after many edits.");
       }
       if (text.endsWith("Change many files.")) {
@@ -105,17 +103,14 @@ test("Worker report keeps every real edited path independent of the bounded hand
   );
   const checkpoint = items.find(isCompactionEntry);
   const handoff = checkpoint?.model?.map(messageText).join("") ?? "";
-  const start = handoff.indexOf("<read-files>");
-  const end = handoff.lastIndexOf("</modified-files>") + "</modified-files>".length;
-  assert.ok(start >= 0 && end > start);
-  assert.ok(estimateTokens(handoff.slice(start, end)) <= 1024);
-  const modifiedBlock =
-    handoff.match(/<modified-files>\n([\s\S]*?)\n<\/modified-files>/)?.[1] ?? "";
-  const modifiedLines = modifiedBlock.split("\n");
-  assert.match(modifiedLines.at(-1) ?? "", /^\(\+\d+ more\)$/);
-  for (const line of modifiedLines.slice(0, -1)) assert.ok(expected.includes(line));
-  assert.doesNotMatch(handoff, /missing\.ts/);
-  assert.match(handoff, /<read-files>\nexisting\.txt\n<\/read-files>/);
+  const files = parseCompaction(handoff).files;
+  assert.ok(files);
+  assert.equal(files.modified, expected.length);
+  assert.equal(files.read, 1);
+  assert.ok(files.paths.length > 0 && files.paths.length < expected.length);
+  assert.ok(estimateTokens(JSON.stringify(files.paths)) <= 256);
+  assert.deepEqual(files.paths, expected.slice(0, files.paths.length));
+  assert.doesNotMatch(handoff, /missing\.ts|existing\.txt/);
 });
 
 test("a truncated Worker handoff declines compaction and a later retry carries Ticket and guidance", async (t) => {
@@ -127,7 +122,7 @@ test("a truncated Worker handoff declines compaction and a later retry carries T
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.startsWith("Stop working on the current task.")) {
+      if (text.startsWith("<compaction-request>")) {
         if (truncated) return reply("Incomplete handoff", { stopReason: "length" });
         return reply("Complete handoff.");
       }
@@ -145,7 +140,8 @@ test("a truncated Worker handoff declines compaction and a later retry carries T
         return reply("Noted review request.");
       }
       if (text.endsWith("Continue here")) {
-        resumed = ctx.messages.map(messageText).join("\n");
+        resumed =
+          ctx.messages.map(messageText).find((text) => text.includes("Complete handoff.")) ?? "";
       }
       if (text.endsWith("Only edit documentation.")) {
         return reply([fauxToolCall("write", { path: "notes.md", content: "Review the layout." })], {
@@ -195,5 +191,5 @@ test("a truncated Worker handoff declines compaction and a later retry carries T
     /<assignment>\n\[Router #\d+\][^<]*Only edit documentation\.\n<\/assignment>/,
   );
   assert.match(resumed, /Complete handoff\./);
-  assert.match(resumed, /<modified-files>\nnotes\.md\n<\/modified-files>/);
+  assert.deepEqual(parseCompaction(resumed).files?.paths, ["notes.md"]);
 });

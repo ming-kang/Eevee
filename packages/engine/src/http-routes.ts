@@ -8,6 +8,7 @@ import {
   BuiltinModelMatchRequestSchema,
   CloseWorkerRequestSchema,
   CompactConversationRequestSchema,
+  type CompactionFiles,
   CreateDirectoryRequestSchema,
   CreateProjectRequestSchema,
   CreateProviderRequestSchema,
@@ -703,6 +704,11 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       agentRoute("GET", "/entries", async ({ res, url, params }) => {
         const query = parseEntriesQuery(url);
         sendJson(res, 200, await projects.listEntries(params.projectId, agentRef(params), query));
+      }),
+      agentRoute("GET", "/entries/:entryId/files", async ({ res, params }) => {
+        await sendFrom<CompactionFiles>(res, params.projectId, ({ agents }) =>
+          agents.compactionFiles(agentRef(params), params.entryId),
+        );
       }),
       agentRoute("GET", "/tasks", async ({ res, url, params }) => {
         const query = parseListTasksQuery(url);

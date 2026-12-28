@@ -5,7 +5,7 @@ import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-w
 import { InboxDoc } from "@earendil-works/pi-durable";
 import { parseNoticeData, type TicketId, ticketTodoProgress } from "@eevee/protocol";
 import { WorkerRunDoc } from "../src/docs.ts";
-import { LISTED_MARKS, routerOpening } from "../src/router-opening.ts";
+import { routerOpening } from "../src/router-opening.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -196,33 +196,14 @@ test("running Workers receive explicit sends without auto Ticket briefs and noti
   assert.equal(await p.questions.list().then((q) => q.length), 0);
 
   const opening = await routerOpening(p.harness, BACKGROUND_CONTEXT);
-  assert.match(opening, new RegExp(`Worker ${a.workerId} \\(idle\\).*eevee:${a.workerId}/m-\\d+`));
+  assert.ok(opening);
+  assert.match(opening, new RegExp(`- ${a.workerId} \\[idle, eevee:${a.workerId}/m-\\d+\\]`));
 });
 
-test("the Router's opening lists recent marks with their notes and points to older ones", async (t) => {
+test("the Router omits the opening when there is no active work", async (t) => {
   const f = await openTestProject({ responses: [] });
   t.after(() => f.close());
-  const marked = Array.from({ length: LISTED_MARKS + 1 }, (_, id) => ({
-    id,
-    entryId: 90 - id,
-    at: 0,
-    source: "assistant" as const,
-    text: `Banned words, list ${id}`,
-    marks: [
-      { author: "user" as const, text: id ? "" : "Check before\nany public copy", references: [] },
-    ],
-  }));
-  const opening = await routerOpening(f.project.harness, BACKGROUND_CONTEXT, marked);
-  assert.match(
-    opening,
-    /- eevee:m-90 assistant: Banned words, list 0 \[marked by user: Check before any public copy\]/,
-  );
-  assert.match(opening, /- eevee:m-89 assistant: Banned words, list 1 \[marked by user\]/);
-  assert.match(
-    opening,
-    /list 9 \[marked by user\]\n- Older marks: use history search with marked=true/,
-  );
-  assert.doesNotMatch(await routerOpening(f.project.harness, BACKGROUND_CONTEXT), /Marked/);
+  assert.equal(await routerOpening(f.project.harness, BACKGROUND_CONTEXT), undefined);
 });
 
 test("editing Ticket Markdown leaves queued reply notice intact and follow-up does not withdraw it", async (t) => {

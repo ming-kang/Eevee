@@ -50,12 +50,18 @@ export function listExchanges(index: RouterHistoryIndex, query: RouterHistoryQue
   const last = rows[lines.length - 1];
   if (last && rows.length > lines.length)
     lines.push(`[Continue with the same filters and cursor=${last.id}]`);
-  if (!lines.length)
-    lines.push(
+  if (!lines.length) {
+    const miss =
       searchTerms(query.query).length > 1
-        ? "No exchange contains all of these words. Try fewer or other words, or browse by date."
-        : "No matching history.",
-    );
+        ? "No exchange contains all of these words."
+        : "No matching history.";
+    const hints = [
+      ...(query.query ? ["try fewer or other words"] : []),
+      "browse by date",
+      ...(query.marked ? ["omit marked to include unmarked messages"] : []),
+    ];
+    lines.push(`${miss} You can ${hints.join(", or ")}.`);
+  }
   return { text: lines.join(query.query ? "\n\n" : "\n"), details };
 }
 
@@ -86,7 +92,11 @@ export function browseHistory(
     })),
     ...(periods.length > 100 && { truncated: true }),
   };
-  if (!periods.length) return { text: "No matching history.", details };
+  if (!periods.length)
+    return {
+      text: "No matching history in this range. Browse a wider date range or search by keyword.",
+      details,
+    };
   const lines = periods.map(({ date, total, users, replies, firstUser }) => {
     const sample = firstUser ? ` | ${firstUser.replace(/\s+/g, " ").trim()}` : "";
     return `${date}  ${total} events (${users} user, ${replies} replies)${sample}`;

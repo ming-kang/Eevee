@@ -291,6 +291,20 @@
   .compaction-row .markdown { font-size: inherit; line-height: inherit; }
   .compaction-row > summary, .run-feedback summary { @apply w-fit cursor-pointer can-hover-or-open:text-ink; }
   .compaction-row > .markdown { @apply mt-2; }
+  .compaction-folds { @apply mt-2 flex min-w-0 flex-col gap-1; }
+  .compaction-fold { @apply min-w-0; }
+  .compaction-fold > summary { @apply w-fit max-w-full cursor-pointer py-0.5 text-muted can-hover-or-open:text-ink; overflow-wrap: anywhere; }
+  .compaction-fold-content { @apply mt-1 min-w-0 pl-2; }
+  .compaction-source-meta { @apply mt-1.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted; font-size: var(--ev-reading-meta); }
+  .compaction-source-link, .compaction-file-link { @apply cursor-pointer underline decoration-dotted underline-offset-2 can-hover-or-open:text-ink; }
+  .compaction-note { @apply mt-1 text-muted; font-size: var(--ev-reading-meta); }
+  .compaction-ticket-ref { @apply mb-1 text-muted; }
+  .compaction-files-body { @apply min-w-0; }
+  .compaction-file-group + .compaction-file-group { @apply mt-2; }
+  .compaction-file-heading { @apply mb-1 text-muted; font-size: var(--ev-reading-meta); }
+  .compaction-file-list { @apply m-0 flex min-w-0 list-none flex-col gap-0.5 p-0; }
+  .compaction-file-list li, .compaction-file-link { @apply min-w-0 max-w-full; overflow-wrap: anywhere; word-break: break-word; }
+  .compaction-retry { @apply mt-1 min-h-7; }
   .transcript-frame[data-mode="chat"] .compaction-row {
     @apply mx-auto my-0.5 max-w-full text-subtle;
     font-size: var(--ev-reading-meta);

@@ -10,6 +10,7 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import type { AgentRef } from "@eevee/protocol";
+import { compactionFiles } from "./compaction-files.ts";
 import { ProjectError } from "./errors.ts";
 import { requireWorkerInTx } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
@@ -46,6 +47,8 @@ export function agentOperations(harness: Harness, root: Conversation, context: C
       limit: number,
       cursor?: Cursor,
     ) => (await conversation(ref)).entries(query, limit, cursor, context),
+    compactionFiles: async (ref: AgentRef, entryId: number) =>
+      compactionFiles(await conversation(ref), entryId, context),
     watch: async (ref: AgentRef, window?: ConversationWindow) =>
       (await conversation(ref)).watch(context, window),
   };

@@ -11,7 +11,7 @@ import {
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { isCompactionEntry, type TicketId } from "@eevee/protocol";
+import { isCompactionEntry, parseCompaction, type TicketId } from "@eevee/protocol";
 import { formatTicketBrief } from "../src/agent-input.ts";
 import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
 import { resolveProjectLimits } from "../src/project-config.ts";
@@ -47,7 +47,7 @@ test("a 32K Worker reads four files without summarizing each result, then compac
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (last?.role === "user" && text.startsWith("Stop working on the current task.")) {
+      if (last?.role === "user" && text.startsWith("<compaction-request>")) {
         assert.doesNotMatch(
           ctx.messages.map(messageText).join("\n"),
           /Continue with extra context/,
@@ -106,7 +106,8 @@ test("a 32K Worker reads four files without summarizing each result, then compac
     assert.equal(checkpoints.length, 1);
     const handoff = checkpoints[0]?.model?.map(messageText).join("") ?? "";
     assert.match(handoff, /Early work was summarized\./);
-    assert.match(handoff, /<read-files>\na\.ts\nb\.ts\nc\.ts\nd\.ts\n<\/read-files>/);
+    assert.equal(parseCompaction(handoff).files?.read, 4);
+    assert.doesNotMatch(handoff, /<read-files>/);
     assert.equal((await project.tickets.get(ticket.id)).workers[0]?.activity, "idle");
     assert.equal((await project.tickets.get(ticket.id)).workers.length, 1);
   } finally {
@@ -148,7 +149,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
       responses: fauxResponses((ctx) => {
         const last = lastNonSystem(ctx);
         const text = last ? messageText(last) : "";
-        if (text.startsWith("Stop working on the current task.")) {
+        if (text.startsWith("<compaction-request>")) {
           return reply(
             variant === "present" ? `Earlier work finished.\n\n${brief}` : "Earlier work finished.",
           );
@@ -243,7 +244,7 @@ for (const native of [false, true]) {
       responses: fauxResponses((ctx) => {
         const last = lastNonSystem(ctx);
         const text = last ? messageText(last) : "";
-        if (text.startsWith("Stop working on the current task.")) {
+        if (text.startsWith("<compaction-request>")) {
           return reply("Summary without details.");
         }
         if (text === "Delegate it") {
@@ -410,7 +411,7 @@ test("the original Assignment survives a full directions budget without scanning
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
-      if (text.startsWith("Stop working on the current task.")) return reply("Work paused.");
+      if (text.startsWith("<compaction-request>")) return reply("Work paused.");
       if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
       if (text.endsWith("Finish now.")) return reply("Finished.");
       const match = /Direction (\d):/.exec(text);

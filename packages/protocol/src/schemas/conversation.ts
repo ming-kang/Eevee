@@ -156,6 +156,12 @@ const MessageAttachmentSchema = union([
 ]);
 export type MessageAttachment = Static<typeof MessageAttachmentSchema>;
 
+export const CompactionFilesSchema = obj({
+  readFiles: arr(str()),
+  modifiedFiles: arr(str()),
+});
+export type CompactionFiles = Static<typeof CompactionFilesSchema>;
+
 export const CompactConversationRequestSchema = obj({
   instructions: opt(str()),
 });

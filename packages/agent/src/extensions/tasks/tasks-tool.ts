@@ -16,7 +16,7 @@ import {
   type TaskListStatusFilter,
 } from "@eevee/protocol";
 import { errorMessage } from "../../shared/guards.ts";
-import { formatSize } from "../../shared/truncate.ts";
+import { formatSize, truncateLine } from "../../shared/truncate.ts";
 import {
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
@@ -67,7 +67,8 @@ export function textResult(text: string, isError = false): ToolExecutionResult {
 }
 
 export function formatTaskSummaryLine(record: BackgroundTaskRecord): string {
-  return `- ${record.id} [${describeTaskOutcome(record)}]: ${record.command}`;
+  const command = truncateLine(record.command.replace(/\s+/g, " ").trim(), 120);
+  return `- ${record.id} [${describeTaskOutcome(record)}]: ${command.text}`;
 }
 
 export async function runningTasksNote(

@@ -115,7 +115,8 @@ test("retained guidance after model failure is idle, evictable, and runs only af
   assert.ok(routerText.includes(`Worker ${workerId} [idle]`), routerText);
   assert.ok(!routerText.includes("[queued]"), routerText);
   const opening = await routerOpening(p.harness, CTX);
-  assert.ok(opening.includes("(open, idle)"), opening);
+  assert.ok(opening);
+  assert.ok(opening.includes("[open, idle]"), opening);
 
   await assert.rejects(p.tickets.close(ticketId), { code: "ticket_busy" });
 

@@ -22,6 +22,7 @@ const SKIPPED = [
   ".sr-only",
   ".genui",
   ".genui-pending",
+  "[data-find-skip]",
 ].join(",");
 const BLOCK =
   "p,li,td,th,pre,h1,h2,h3,h4,h5,h6,div,dt,dd,section,article,summary,button,ul,ol,.tool-summary,.tool-result span,.task-notice code";

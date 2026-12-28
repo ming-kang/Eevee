@@ -14,7 +14,7 @@ import {
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import type { ProjectHandle } from "@eevee/core";
-import { type ProjectId, TicketId, WorkerId } from "@eevee/protocol";
+import { annotationBlock, type ProjectId, TicketId, WorkerId } from "@eevee/protocol";
 import { projectPaths } from "../src/data-dir.ts";
 import {
   createRouterWork,
@@ -372,10 +372,7 @@ test("recall sees settled events during a tool turn without overriding Router co
     let recalled = "";
     const responseFactory: FauxResponseFactory = (ctx) => {
       const last = lastMessage(ctx);
-      if (
-        last?.role === "user" &&
-        messageText(last).startsWith("Stop working on the current task.")
-      )
+      if (last?.role === "user" && messageText(last).startsWith("<compaction-request>"))
         return reply("Handoff from the Router.");
       if (last?.role === "toolResult") {
         recalled = messageText(last);
@@ -408,10 +405,11 @@ test("recall sees settled events during a tool turn without overriding Router co
         const view = await project.root.context(context);
         const head = view.head?.model?.[0];
         assert.ok(head);
-        assert.match(
-          messageText(head),
-          /<opening>[\s\S]*eevee:m-\d+ user \[marked by user: Only on the original\][\s\S]*<\/opening>[\s\S]*My original request[\s\S]*Handoff from the Router\./,
+        assert.ok(
+          messageText(head).includes(`[User eevee:m-${user.entryId}]\nMy original request`),
         );
+        assert.match(messageText(head), /Handoff from the Router\./);
+        assert.doesNotMatch(messageText(head), /<opening>|Only on the original|marked by user/);
         assert.equal(messageText(head).match(/My original request/g)?.length, 1);
         assert.doesNotMatch(messageText(head), /<history>|Current reply/);
         assert.ok(
@@ -590,7 +588,7 @@ test("file reads leave the index closed, and recall recovers pre-compaction exch
       return reply([fauxToolCall("codemode", { code })], { stopReason: "toolUse" });
     }
     if (text === "Recall") return ask({ action: "read", range });
-    if (text?.startsWith("Stop working on the current task.")) return reply("Handoff only.");
+    if (text?.startsWith("<compaction-request>")) return reply("Handoff only.");
     return reply("Original answer.");
   };
   await withTestEngine(
@@ -634,5 +632,72 @@ test("file reads leave the index closed, and recall recovers pre-compaction exch
       assert.doesNotMatch(recalled, /Original request|End of request/);
     },
     { faux, responseFactory },
+  );
+});
+
+test("recall finds annotation words after compaction and Mark edits retire stale keywords", async () => {
+  const results: string[] = [];
+  let target = "";
+  const responseFactory: FauxResponseFactory = (ctx) => {
+    const last = lastMessage(ctx);
+    if (last?.role === "toolResult") {
+      results.push(messageText(last));
+      return reply("Checked.");
+    }
+    const text = last && messageText(last);
+    if (text?.startsWith("<compaction-request>")) return reply("Handoff summary.");
+    const history = (input: Parameters<typeof fauxToolCall>[1]) =>
+      reply([fauxToolCall("history", input)], { stopReason: "toolUse" });
+    if (text === "Recall annotated") return history({ action: "search", query: "muted-cedar" });
+    if (text === "Mark old") return history({ action: "mark", target, text: "cobalt-tag" });
+    if (text === "Mark new") return history({ action: "mark", target, text: "amber-tag" });
+    if (text === "Find old") return history({ action: "search", query: "cobalt-tag" });
+    if (text === "Find new") return history({ action: "search", query: "amber-tag" });
+    if (text === "Read original") return history({ action: "read", range: target, around: 1 });
+    return reply("Noted.");
+  };
+  await withTestEngine(
+    async ({ engine, client, dir }) => {
+      const id = (await client.createProject({ title: "Marks", workspaces: [dir] })).project.id;
+      using lease = await engine.acquireProject(id);
+      const project = lease.handle;
+      await project.root.configure(
+        { compaction: { keepRecentTokens: 1, backgroundTokens: 0 } },
+        context,
+      );
+      const annotation = annotationBlock([
+        { excerpt: "Try a bright border", feedback: "keep it muted-cedar" },
+      ]);
+      await talk(project, `${annotation}\n\nPanel styling`);
+      const [user] = (await client.getRouterTree(id, { mode: "user" })).rows;
+      assert.ok(user);
+      target = `eevee:m-${user.entryId}`;
+      await talk(project, "Recall annotated");
+      assert.match(results.at(-1) ?? "", /Panel styling/);
+      await talk(project, "Mark old");
+      await talk(project, "Find old");
+      assert.match(results.at(-1) ?? "", /\[Mark by router\] cobalt-tag/);
+      await talk(project, "Mark new");
+      await talk(project, "Find old");
+      assert.match(results.at(-1) ?? "", /No matching history\..*other words/);
+      await talk(project, "Find new");
+      assert.match(results.at(-1) ?? "", /\[Mark by router\] amber-tag/);
+      for (let i = 0; i < 4; i++) await talk(project, `Other work ${i}`);
+      assert.equal((await project.router.compact()).compacted, true);
+      const summary = (await project.root.context(context)).head?.model?.[0];
+      assert.ok(summary);
+      assert.doesNotMatch(messageText(summary), /Panel styling|muted-cedar|amber-tag/);
+      await talk(project, "Recall annotated");
+      assert.ok(results.at(-1)?.includes(target));
+      assert.match(results.at(-1) ?? "", /Panel styling/);
+      await talk(project, "Find new");
+      assert.ok(results.at(-1)?.includes(target));
+      await talk(project, "Read original");
+      assert.match(
+        results.at(-1) ?? "",
+        /Try a bright border[\s\S]*keep it muted-cedar[\s\S]*Panel styling[\s\S]*Noted\./,
+      );
+    },
+    { responseFactory },
   );
 });

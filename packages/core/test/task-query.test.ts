@@ -215,7 +215,9 @@ test("Router opening limits old Workers without hiding active work or reading cl
         return undefined;
       }
       if (doc === LiveDoc)
-        return String(id) === "10" ? { run: { taskId: 1, inputs: [], turns: 0 } } : {};
+        return ["10", "111"].includes(String(id))
+          ? { run: { taskId: 1, inputs: [], turns: 0 } }
+          : {};
       if (doc === ProjectIndexDoc)
         return { lastQuestion: 1000, pendingQuestionIds: [QuestionId.from(999)] };
       if (doc !== RouterQuestionDoc) return;
@@ -230,15 +232,16 @@ test("Router opening limits old Workers without hiding active work or reading cl
     },
   } as unknown as DocumentReader & Pick<Harness, "commit">;
   const opening = await routerOpening(reader, context);
-  assert.deepEqual(ticketReads, [current.id, b]);
+  assert.ok(opening);
+  assert.deepEqual(ticketReads, [current.id]);
   assert.deepEqual(questionReads, ["q-999"]);
-  assert.match(opening, /q-999: Ship\?/);
-  assert.match(opening, new RegExp(`- ${current.id} \\(open, running\\)`));
-  assert.match(opening, /Worker w-10 \(running\)/);
-  assert.match(opening, /Worker w-105 /);
-  assert.doesNotMatch(opening, /Worker w-106 |Worker w-1094 |Worker w-1095 /);
-  assert.match(opening, /Recently closed Tickets:/);
-  assert.match(opening, /- t-2 \[closed\]/);
+  assert.match(opening, /q-999 \[pending\]: Ship\?/);
+  assert.ok(opening.includes(`- ${current.id} [open, running]`));
+  assert.match(opening, /- w-10 \[running\]/);
+  assert.match(opening, /- w-105 /);
+  assert.doesNotMatch(opening, /- w-106 |- w-1094 |- w-1095 /);
+  assert.match(opening, /- w-111 \[running\]/);
+  assert.doesNotMatch(opening, /Recently closed Tickets:|t-2/);
 });
 
 test("task operations require an exact board-visible ID of a shell Pi task owned by that conversation", async () => {

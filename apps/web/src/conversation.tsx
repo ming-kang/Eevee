@@ -34,7 +34,6 @@ import { type Problem, problemText } from "./error-messages.ts";
 import { selectionText } from "./genui/selection.ts";
 import { useReadReply } from "./genui/use-read-reply.ts";
 import { useI18n } from "./i18n.tsx";
-import { Markdown } from "./markdown.tsx";
 import { displayedFailure, groupModelErrorItems } from "./model-error-groups.ts";
 import { useReadingMemory } from "./navigation.ts";
 import { QuestionTurn, useQuestionRows } from "./question-turn.tsx";
@@ -54,6 +53,7 @@ import {
   type TranscriptItem,
 } from "./transcript.ts";
 import { LivePhase, RunFeedback, TypingDots, useTranscriptTps } from "./transcript-awareness.tsx";
+import { CompactionRow } from "./transcript-compaction.tsx";
 import { useTranscriptFind } from "./transcript-find.tsx";
 import type { ReadEntries } from "./transcript-history.ts";
 import { Message, type RetryAction } from "./transcript-message.tsx";
@@ -603,22 +603,14 @@ export const Transcript = memo(function Transcript({
           );
         case "compaction":
           return (
-            <details
-              className="compaction-row"
-              data-transcript-key={item.key}
-              open={matchKey === item.key || undefined}
-            >
-              <summary>
-                {t("Context compacted")}
-                {item.delta !== undefined && item.delta > 0 && (
-                  <span className="tabular-nums">
-                    {" "}
-                    · {t("{count} tokens saved", { count: item.delta })}
-                  </span>
-                )}
-              </summary>
-              {item.text && <Markdown source={item.text} />}
-            </details>
+            <CompactionRow
+              item={item}
+              projectId={projectId}
+              taskOwner={taskOwner}
+              match={match?.key === item.key ? match : undefined}
+              query={match?.key === item.key ? query : ""}
+              onJump={jumpResult}
+            />
           );
       }
       return renderMessage(item, grouped, groupedNext);
@@ -628,6 +620,8 @@ export const Transcript = memo(function Transcript({
       loadError,
       load,
       projectId,
+      taskOwner,
+      query,
       jump,
       matchKey,
       match,

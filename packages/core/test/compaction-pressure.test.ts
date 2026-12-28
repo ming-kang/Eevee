@@ -34,7 +34,7 @@ async function heldSummary(t: TestContext) {
     },
     responses: fauxResponses(async (ctx) => {
       const last = lastNonSystem(ctx);
-      if (last && messageText(last).startsWith("Stop working on the current task.")) {
+      if (last && messageText(last).startsWith("<compaction-request>")) {
         if (++summaries === 1) await release.promise;
         return reply("Earlier work summarized.");
       }

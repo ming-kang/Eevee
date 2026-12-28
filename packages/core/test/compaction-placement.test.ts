@@ -20,7 +20,7 @@ async function holdFirstSummary(t: TestContext) {
     project: { settings: { compaction: { keepRecentTokens: 1, backgroundTokens: 0 } } },
     responses: fauxResponses(async (ctx, options) => {
       const last = lastNonSystem(ctx);
-      if (!last || !messageText(last).startsWith("Stop working on the current task."))
+      if (!last || !messageText(last).startsWith("<compaction-request>"))
         return reply("Turn finished.");
       if (++attempts > 1) return reply("Newer summary.");
       options?.signal?.addEventListener("abort", () => release.resolve(), { once: true });
