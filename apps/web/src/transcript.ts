@@ -98,12 +98,23 @@ export type Worked = {
 
 export type TicketSource = { ticketId: TicketId; title?: string };
 
+export type ModelAttempt = {
+  entryId: number;
+  at?: number;
+  text: string;
+  partial?: string;
+};
+
 export type Prose = {
   markEntryId?: number;
   kind: "user" | "assistant" | "notice" | "error";
   key: string;
   text: string;
   at?: number;
+  byTaskId?: number;
+  failedAttempt?: boolean;
+  resolved?: boolean;
+  attempts?: readonly ModelAttempt[];
   images?: TranscriptImages;
   references?: UserReference[];
   annotations?: Annotation[];
@@ -215,6 +226,7 @@ type LoopState = {
   results: Map<string, ResultMatch>;
   resultEntriesById: Map<number, ResultMatch>;
   pairedResults: Set<string>;
+  resolvedTaskIds?: ReadonlySet<number>;
   openWork?: Worked;
   prefixUsed?: ReadonlySet<string>;
   turnStartedAt?: number;
@@ -494,6 +506,8 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
             ? "empty"
             : undefined;
       const end = REPLY_ENDS[message.stopReason ?? ""];
+      const failed = message.stopReason === "error" || Boolean(message.errorMessage);
+      const byTaskId = entry.entry.byTaskId;
       if (calls.length) {
         if (text.trim()) {
           finishGroup(true);
@@ -505,9 +519,11 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
             ...(completion ? { completion } : { interim: true }),
             ...(end && { end }),
             ...(at !== undefined ? { at } : {}),
+            ...(byTaskId !== undefined ? { byTaskId } : {}),
+            ...(failed ? { failedAttempt: true } : {}),
           });
           turnStartedAt = at ?? turnStartedAt;
-        } else if (thinking)
+        } else if (thinking && !failed)
           pendingNote = {
             key: `thought:${key}`,
             thinking,
@@ -520,6 +536,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
             text: "",
             completion,
             ...(at !== undefined ? { at } : {}),
+            ...(byTaskId !== undefined ? { byTaskId } : {}),
           });
       } else if (text.trim() || thinking || completion) {
         finishGroup(!!text.trim() && !message.errorMessage);
@@ -548,9 +565,13 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
           ...(thinking ? { thinking } : {}),
           ...(speed === undefined ? {} : { speed }),
           ...(tokens === undefined ? {} : { tokens }),
+          ...(byTaskId !== undefined ? { byTaskId } : {}),
+          ...(failed ? { failedAttempt: true } : {}),
         });
       }
-      for (const call of calls) addCall(call.id, call.name, call.arguments, { at, entryKey: key });
+      if (!failed)
+        for (const call of calls)
+          addCall(call.id, call.name, call.arguments, { at, entryKey: key });
       if (pendingNote) {
         const note = pendingNote;
         pendingNote = undefined;
@@ -597,8 +618,27 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
       }
       lastActivityAt = at ?? lastActivityAt;
     }
-    if (message.errorMessage)
-      items.push({ kind: "error", key: `error:${key}`, text: message.errorMessage });
+    if (message.errorMessage || message.stopReason === "error") {
+      const byTaskId = entry.entry.byTaskId;
+      const resolved = byTaskId !== undefined && state.resolvedTaskIds?.has(byTaskId);
+      const error = message.errorMessage ?? "";
+      items.push({
+        kind: "error",
+        key: `error:${key}`,
+        text: error,
+        attempts: [
+          {
+            entryId: entry.entry.id,
+            text: error,
+            ...(at !== undefined && { at }),
+            ...(text && { partial: text }),
+          },
+        ],
+        ...(byTaskId !== undefined ? { byTaskId } : {}),
+        ...(resolved ? { resolved: true } : {}),
+        ...(at !== undefined ? { at } : {}),
+      });
+    }
   }
 
   const capturedOpenGroup = openGroup;
@@ -660,6 +700,7 @@ export type SettledTranscript = {
   prefixUnpairedCallIds: Set<string>;
   prefixCodemodeIds: Set<string>;
   prefixUnpairedResultIds: Set<string>;
+  resolvedTaskIds: ReadonlySet<number>;
 };
 
 export function latestRouterContinueKey(
@@ -734,8 +775,14 @@ export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]):
     }
   }
 
+  const resolvedTaskIds = recoveredByTools(messages);
   const { items, capturedOpenGroup, used, endTurnStartedAt, endLastActivityAt, endLastDate } =
-    reduceMessagesSlice(messages, { results, resultEntriesById, pairedResults });
+    reduceMessagesSlice(messages, {
+      results,
+      resultEntriesById,
+      pairedResults,
+      resolvedTaskIds,
+    });
   if (capturedOpenGroup) {
     for (const id of capturedOpenGroup.addedIds) used.delete(id);
   }
@@ -782,7 +829,25 @@ export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]):
     prefixUnpairedCallIds,
     prefixCodemodeIds,
     prefixUnpairedResultIds,
+    resolvedTaskIds,
   };
+}
+
+function recoveredByTools(messages: readonly FlatMessage[]): Set<number> {
+  const pending = new Set<number>();
+  const resolved = new Set<number>();
+  for (const { entry, message, compaction, notice } of messages) {
+    if (notice || (!compaction && message.role === "user" && !isFramingEntry(entry)))
+      pending.clear();
+    if (message.role !== "assistant") continue;
+    if (message.stopReason === "error" || message.errorMessage) {
+      if (entry.byTaskId !== undefined) pending.add(entry.byTaskId);
+    } else {
+      if (message.stopReason === "toolUse") for (const id of pending) resolved.add(id);
+      pending.clear();
+    }
+  }
+  return resolved;
 }
 
 const NO_TAIL: readonly TranscriptItem[] = [];
@@ -834,6 +899,7 @@ export function splitLiveTranscript(
       results: settled.results,
       resultEntriesById: settled.resultEntriesById,
       pairedResults: settled.pairedResults,
+      resolvedTaskIds: settled.resolvedTaskIds,
       ...(!touchesPrefix && {
         prefixUsed: settled.prefixUsed,
         turnStartedAt: settled.tailTurnStartedAt,

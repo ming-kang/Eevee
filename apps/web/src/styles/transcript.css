@@ -1,7 +1,15 @@
 @layer components {
   .router-bar { @apply pr-2.5 pl-4; }
   .router-contact-info { @apply flex min-w-0 items-center gap-3; }
-  .router-contact-info h2 > svg { @apply text-muted; }
+  .router-contact-info h2 { @apply shrink-0; }
+  .router:not(:has(.router-retry)):has(.transcript-find) > .router-bar { display: none; }
+  .router .transcript-find { @apply h-(--ev-header-h) bg-canvas; }
+  .router-retry { @apply flex min-h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs whitespace-nowrap tabular-nums can-hover-or-open:bg-fill; color: var(--ev-warning-fg); }
+  .router-retry > span:last-child { @apply shrink-0; }
+  @container chat (max-width: 362px) {
+    .router-retry > span:first-child { display: none; }
+    .router-contact-info:has(.router-retry) h2 { display: none; }
+  }
   .router-bar .header-actions { @apply gap-0.5; }
   .router-presence { @apply flex min-w-0 items-center gap-1.5 text-xs leading-tight text-subtle; }
   :root[data-layout="mobile"] .router-contact-info { @apply grid grid-cols-1 gap-0.5; }
@@ -277,9 +285,6 @@
   .transcript-frame .error { font-family: var(--ev-font-prose); font-size: var(--ev-reading-detail); line-height: 1.6; }
   .transcript-frame .problem-details { font-size: var(--ev-reading-meta); }
   .transcript-frame .problem-details pre { font-family: inherit; font-size: inherit; }
-  .run-error { @apply min-w-0 whitespace-pre-wrap wrap-anywhere; font-family: var(--ev-font-prose); font-size: var(--ev-reading-detail); line-height: 1.6; }
-  .run-error details { @apply mt-1 text-muted; font-size: var(--ev-reading-meta); }
-  .run-error pre { @apply mt-1 max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere; font-family: inherit; font-size: inherit; }
   .compaction-row { @apply min-w-0 py-1 text-subtle; font-family: var(--ev-font-prose); font-size: var(--ev-reading-detail); line-height: 1.6; }
   .compaction-row .markdown { font-size: inherit; line-height: inherit; }
   .compaction-row > summary, .run-feedback summary { @apply w-fit cursor-pointer can-hover-or-open:text-ink; }

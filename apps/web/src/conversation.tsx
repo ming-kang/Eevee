@@ -35,6 +35,7 @@ import { selectionText } from "./genui/selection.ts";
 import { useReadReply } from "./genui/use-read-reply.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
+import { displayedFailure, groupModelErrorItems } from "./model-error-groups.ts";
 import { useReadingMemory } from "./navigation.ts";
 import { QuestionTurn, useQuestionRows } from "./question-turn.tsx";
 import { type MessageFocus, type Quote, type QuoteAnchor, splitLeadingQuote } from "./quote.ts";
@@ -341,13 +342,7 @@ export const Transcript = memo(function Transcript({
     [openSettings, provider],
   );
   const { speed, settled } = useTranscriptTps(view, live);
-  const failure =
-    live?.run !== undefined ||
-    live?.runFailure?.reason === "aborted" ||
-    live?.runFailure?.reason === "reset" ||
-    live?.runFailure?.reason === "nothing_to_answer"
-      ? undefined
-      : live?.runFailure;
+  const failure = displayedFailure(live);
   const retryAt = live?.generation?.retry?.at;
   const busy = live?.run !== undefined;
   const failureDetail = failure?.detail ?? live?.generation?.retry?.error;
@@ -371,8 +366,12 @@ export const Transcript = memo(function Transcript({
     () => (past.length ? past.concat(rows.prefix) : rows.prefix),
     [past, rows.prefix],
   );
+  const grouped = useMemo(
+    () => groupModelErrorItems(settledRows, rows.tail, live),
+    [settledRows, rows.tail, live],
+  );
   const { prefix, tail, background } = useQuestionRows({
-    rows: { prefix: settledRows, tail: rows.tail },
+    rows: grouped,
     questions,
     selected,
     reveal: target?.conversationId === conversationId ? target?.key : undefined,
@@ -604,8 +603,6 @@ export const Transcript = memo(function Transcript({
               {item.text && <Markdown source={item.text} />}
             </details>
           );
-        case "error":
-          if (item.text === failureDetail) return null;
       }
       return renderMessage(item, grouped, groupedNext);
     },
@@ -625,7 +622,6 @@ export const Transcript = memo(function Transcript({
       chat,
       locale,
       t,
-      failureDetail,
       renderMessage,
     ],
   );
@@ -746,10 +742,11 @@ export const Transcript = memo(function Transcript({
               {t("Stopped")}
             </p>
           )}
-          {(failure || retryAt !== undefined) && (
+          {(failure || (!chat && retryAt !== undefined)) && (
             <RunFeedback
               reason={failure?.reason}
               detail={failureDetail}
+              attempts={grouped.attempts}
               retryAt={retryAt}
               attempt={live?.generation?.attempt}
               retry={failure ? retry : undefined}

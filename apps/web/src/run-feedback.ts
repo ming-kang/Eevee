@@ -9,8 +9,22 @@ import type { LocaleKey, Translate } from "./i18n-core.ts";
 
 export function livePhaseLabel(live?: LiveState): LocaleKey {
   if (live?.compactions?.some((task) => task.blocking)) return "Compacting";
-  if (live?.tools?.some((tool) => tool.status !== "done") || partialToolCallsOf(live).length)
-    return "Running tools";
+  const active = live?.tools?.filter((tool) => tool.status !== "done");
+  const tool = active?.length === 1 ? active[0] : undefined;
+  if (tool?.status === "running") {
+    switch (tool.name) {
+      case "bash":
+      case "powershell":
+        return "Running shell command";
+      case "edit":
+        return "Editing file";
+      case "write":
+        return "Writing file";
+      case "grep":
+        return "Searching file contents";
+    }
+  }
+  if (active?.length || partialToolCallsOf(live).length) return "Running tools";
   if (partialTextOf(live)) return "Generating";
   return partialThinkingOf(live) ? "Thinking…" : "Waiting for model";
 }

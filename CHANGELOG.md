@@ -26,6 +26,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - A late summary no longer resumes a stopped or failed conversation or sends its queued messages. Manual compaction reports success only after the summary is applied.
 - Handoffs keep both ends of long instructions and point back to the original messages when available.
 - History previews distinguish your words, quoted passages, marks and attached images. Searching no longer pairs hits from different turns as a question and answer.
+- Automatic model retries share one countdown in the Router header instead of filling the conversation with errors. Recovered attempts disappear from the transcript. A final failure offers actions and expandable details in one place.
 - Failed or unmatched edits no longer count as applied changes. Writing a file no longer counts every line as new, and sending a command to the background no longer implies it finished. Tool steps omit model-facing paging notes and repeated errors.
 - Ctrl+K ranks matches across groups. Suggestions respect send and newline shortcuts, and moving between keyboard and mouse leaves only one menu item highlighted.
 - Active tabs and their close buttons stay in view when narrowing the workspace. Markdown checklists no longer show duplicate bullets, and copying a table doesn’t cover its last heading.

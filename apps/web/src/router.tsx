@@ -20,7 +20,6 @@ import {
   FolderSearch,
   ListChecks,
   Map as MapIcon,
-  MessageSquareText,
   Square,
   Undo2,
 } from "lucide-react";
@@ -62,7 +61,7 @@ import { useRouterConversation } from "./router-conversation.tsx";
 import { ROUTER_OWNER, RouterTasksButton } from "./router-tasks.tsx";
 import { shortcutHint } from "./shortcuts.ts";
 import { showToast } from "./toast.ts";
-import { useStableLivePhase } from "./transcript-awareness.tsx";
+import { RouterRetry, useStableLivePhase } from "./transcript-awareness.tsx";
 import type { ReturnToReading } from "./transcript-viewport.ts";
 import { ErrorLine } from "./ui.tsx";
 import { getDraftStore, useDraft } from "./use-draft.ts";
@@ -270,7 +269,8 @@ export const Router = memo(function Router({
   const liveBusy = live?.run !== undefined;
   const compacting =
     live?.compactions?.some((task) => task.blocking || task.trigger === "manual") ?? false;
-  const presence = liveBusy && live?.generation?.retry === undefined ? t(stablePhase) : undefined;
+  const backoff = live?.generation?.retry;
+  const presence = liveBusy ? t(stablePhase) : undefined;
   const restore = useCallback(
     (request: () => Promise<RestoreRouterInputsResponse>) => {
       const store = getDraftStore(draftKey);
@@ -399,15 +399,14 @@ export const Router = memo(function Router({
     <section className="pane router" hidden={hidden} aria-label={t("Router")}>
       <header className="bar router-bar">
         <div className="router-contact-info flex-1">
-          {mobile ? (
-            <h1 className="truncate">{project.title}</h1>
-          ) : (
-            <h2>
-              <MessageSquareText aria-hidden="true" />
-              {t("Router")}
-            </h2>
-          )}
-          {resume ? (
+          {mobile ? <h1 className="truncate">{project.title}</h1> : <h2>{t("Router")}</h2>}
+          {backoff ? (
+            <RouterRetry
+              at={backoff.at}
+              attempt={live?.generation?.attempt}
+              error={backoff.error}
+            />
+          ) : resume ? (
             <button
               type="button"
               className="router-resume"

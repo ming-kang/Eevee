@@ -229,7 +229,7 @@ export const Message = memo(function Message({
       {item.kind === "user" ? (
         userContent()
       ) : item.kind === "error" ? (
-        <RunError detail={item.text} />
+        <RunError detail={item.text} attempts={item.attempts} />
       ) : (
         <>
           {routerNoticeHead ? (

@@ -945,6 +945,7 @@ export const zhCN = {
   "Thinking…": "思考中…",
   Thoughts: "思考过程",
   "Waiting for model": "等待模型",
+  "Retry in {seconds}s": "{seconds} 秒后重试",
   Generating: "生成中",
   "Running tools": "正在运行工具",
   "{speed} tok/s": "{speed} tok/s",

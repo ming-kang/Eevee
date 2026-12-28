@@ -10,17 +10,18 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { Markdown } from "./markdown.tsx";
+import type { ModelAttempt } from "./model-error-groups.ts";
 import { ProblemDetails } from "./problem-details.tsx";
+import { useNow } from "./project-events.tsx";
 import {
   failureDetail,
   failureLabels,
   failureSection,
-  formatRunError,
   livePhaseLabel,
   retryCountdown,
 } from "./run-feedback.ts";
 import { settledTps, TpsTracker } from "./tps.ts";
-import { ErrorLine } from "./ui.tsx";
+import { Dialog } from "./ui.tsx";
 import { useShineGate } from "./use-shine-gate.ts";
 
 export function useTranscriptTps(view?: ConversationViewPayload, live?: LiveState) {
@@ -193,11 +194,7 @@ export const TypingDots = memo(function TypingDots({ live }: { live?: LiveState 
 
 function Countdown({ at, attempt }: { at: number; attempt?: number }) {
   const { t } = useI18n();
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useNow(1000);
   return (
     <span className="tabular-nums">
       {t("Retrying (attempt {attempt}) in {seconds}s…", retryCountdown(at, attempt, now))}
@@ -205,26 +202,63 @@ function Countdown({ at, attempt }: { at: number; attempt?: number }) {
   );
 }
 
-export function RunError({ detail, standalone = true }: { detail: string; standalone?: boolean }) {
+export function RouterRetry({
+  at,
+  attempt,
+  error,
+}: {
+  at: number;
+  attempt?: number;
+  error: string;
+}) {
   const { t } = useI18n();
-  const error = formatRunError(detail);
-  if (standalone)
-    return (
-      <ErrorLine
-        message={{ text: failureLabels(undefined, detail)[0], detail: error.raw ?? error.message }}
-      />
-    );
+  const [open, setOpen] = useState(false);
+  const label = t(failureLabels(undefined, error)[0]);
+  const countdown = retryCountdown(at, attempt, useNow(1000));
+  const title = `${label} · ${t("Retrying (attempt {attempt}) in {seconds}s…", countdown)}`;
   return (
-    <div className="run-error">
-      <p>{error.message}</p>
-      {error.raw && (
-        <details>
-          <summary>{t("Technical details")}</summary>
-          <pre>{error.raw}</pre>
-        </details>
+    <>
+      <button
+        type="button"
+        className="router-retry"
+        title={title}
+        aria-label={title}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <span className="truncate">{label}</span>
+        <span>{t("Retry in {seconds}s", countdown)}</span>
+      </button>
+      {open && (
+        <Dialog title={label} onClose={() => setOpen(false)}>
+          <p>{t("Retrying (attempt {attempt}) in {seconds}s…", countdown)}</p>
+          <ProblemDetails detail={error} />
+        </Dialog>
       )}
-    </div>
+    </>
   );
+}
+
+function diagnostics(detail: string | undefined, attempts?: readonly ModelAttempt[]) {
+  if (!attempts?.length) return detail;
+  const messages = attempts.map(({ entryId, at, text, partial }) => {
+    const time = at ? new Date(at).toLocaleTimeString() : "";
+    return [`#${entryId} ${time}`, text, partial].filter(Boolean).join("\n");
+  });
+  if (detail && detail !== attempts.at(-1)?.text) messages.push(detail);
+  return messages.join("\n\n");
+}
+
+export function RunError({
+  detail,
+  attempts,
+}: {
+  detail: string;
+  attempts?: readonly ModelAttempt[];
+}) {
+  const { t } = useI18n();
+  const label = t(failureLabels(undefined, detail)[0]);
+  return <ProblemDetails label={label} detail={diagnostics(detail, attempts)} />;
 }
 
 export const RunFeedback = memo(function RunFeedback({
@@ -232,6 +266,7 @@ export const RunFeedback = memo(function RunFeedback({
   detail,
   retryAt,
   attempt,
+  attempts,
   retry,
   openSettings,
 }: {
@@ -239,6 +274,7 @@ export const RunFeedback = memo(function RunFeedback({
   detail?: string;
   retryAt?: number;
   attempt?: number;
+  attempts?: readonly ModelAttempt[];
   retry?: { run: () => void; busy: boolean };
   openSettings?: (section: "providers" | "models") => void;
 }) {
@@ -252,13 +288,9 @@ export const RunFeedback = memo(function RunFeedback({
         {retryAt !== undefined && <Countdown at={retryAt} attempt={attempt} />}
       </div>
       {hint && <p>{t(hint)}</p>}
-      {detail &&
-        failureDetail({ reason, detail }) &&
-        (hint ? (
-          <ProblemDetails detail={detail} />
-        ) : (
-          <RunError detail={detail} standalone={false} />
-        ))}
+      <ProblemDetails
+        detail={diagnostics(failureDetail({ reason, detail }) ? detail : undefined, attempts)}
+      />
       {(retry || section) && (
         <div className="run-feedback-actions">
           {retry && (
