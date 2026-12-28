@@ -4,13 +4,18 @@
     font: 400 var(--ev-ui-size)/1.4 var(--ev-font-system-sans);
   }
   .palette-input { @apply flex items-center gap-2.5 border-b border-line px-4 py-2; }
-  .palette-input:focus-within { border-color: var(--ev-focus); }
+  .palette-scope { @apply relative shrink-0; }
+  .palette-scope select {
+    @apply h-7 cursor-pointer appearance-none border-0 py-0 pr-7 text-muted pointer-coarse:h-10;
+    background: var(--ev-hover);
+  }
+  .palette-scope > svg { @apply pointer-events-none absolute top-1/2 right-2 size-3 -translate-y-1/2 text-muted; }
   .palette-input > svg { @apply size-4 shrink-0 text-subtle; }
   .palette-input input:not([type="file"], [type="checkbox"]) { @apply min-h-8 border-0 bg-transparent p-0 shadow-none outline-none pointer-coarse:min-h-10; }
   .palette-results { @apply max-h-[min(27rem,65dvh)] overflow-y-auto overscroll-contain p-2; }
   .palette-results fieldset { @apply min-w-0; }
   .palette-results h3 { @apply px-2.5 pt-2 pb-1 text-xs font-normal text-caption; }
-  .palette-results .row { @apply rounded-lg transition-none pointer-coarse:min-h-11; }
+  .palette-results .row { @apply min-h-9.5 rounded-lg transition-none pointer-coarse:min-h-11; }
   .palette-results .row[aria-selected="true"] { background: var(--ev-selected); }
   .palette-results .ticket-state { @apply size-4; }
   .palette-results .project-avatar { @apply size-5 rounded-md; }

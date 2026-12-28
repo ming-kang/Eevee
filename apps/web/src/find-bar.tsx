@@ -32,7 +32,7 @@ export function FindBar({
     <search
       className="transcript-find"
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
         if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
           event.preventDefault();
           move(event.shiftKey ? -1 : 1);

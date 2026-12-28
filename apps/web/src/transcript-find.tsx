@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useOverlay } from "./escape-stack.ts";
 import { FindBar } from "./find-bar.tsx";
-import { answersFind } from "./find-shortcut.ts";
+import { useFindShortcut } from "./find-shortcut.ts";
 import type { ReadReply } from "./genui/readable.ts";
 import { useI18n } from "./i18n.tsx";
 import type { TranscriptItem } from "./transcript.ts";
@@ -84,15 +84,7 @@ export function useTranscriptFind(
   }
   useOverlay(findOpen && !hidden, closeFind);
 
-  useEffect(() => {
-    function shortcut(event: KeyboardEvent) {
-      if (!answersFind(event, frame.current)) return;
-      event.preventDefault();
-      openFind();
-    }
-    window.addEventListener("keydown", shortcut);
-    return () => window.removeEventListener("keydown", shortcut);
-  }, [openFind]);
+  useFindShortcut(frame, !hidden, openFind);
   useLayoutEffect(() => {
     if (findOpen) {
       findInput.current?.focus();

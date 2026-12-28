@@ -291,12 +291,13 @@ export function App() {
     const toggle = (name: "palette" | "quick-open") => () =>
       setOverlay((current) => (current === name ? undefined : name));
     function shortcut(event: KeyboardEvent) {
+      if (event.keyCode === 229) return;
       const typing =
         event.target instanceof HTMLElement &&
         (event.target.isContentEditable || event.target.closest("input, textarea, select"));
       runShortcut(event, {
         palette: toggle("palette"),
-        quickOpen: toggle("quick-open"),
+        quickOpen: !!activeProjectId && toggle("quick-open"),
         settings: () =>
           leaveForms(() =>
             setDialog((current) =>

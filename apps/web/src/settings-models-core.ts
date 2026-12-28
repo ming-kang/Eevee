@@ -1,3 +1,6 @@
+import type { ModelChoice, ModelInfo, ThinkingLevel } from "@eevee/protocol";
+import { thinkingLevels } from "./model-picker-core.ts";
+
 export type ModelSettingsView = "daily" | "providers";
 
 export type CanonicalSettingsSection = "general" | "models" | "skills" | "mcp" | "usage";
@@ -41,4 +44,18 @@ export function addedProviderNeedsDetail(provider: {
   if (!provider.configured && (provider.authMethods.apiKey || provider.authMethods.oauth))
     return true;
   return provider.models.length === 0;
+}
+
+export function hasThinkingChoice(model: ModelInfo | undefined) {
+  return thinkingLevels(model).length > 1;
+}
+
+export function effectiveThinkingLevel(
+  model: ModelInfo,
+  choice: ModelChoice,
+): ThinkingLevel | undefined {
+  const levels = thinkingLevels(model);
+  if (choice.thinkingLevel && levels.includes(choice.thinkingLevel)) return choice.thinkingLevel;
+  if (levels.includes("off")) return "off";
+  return levels[0];
 }

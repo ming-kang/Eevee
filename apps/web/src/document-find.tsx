@@ -3,7 +3,7 @@ import { type FindLine, findInLines, type LineMatch } from "./document-find-core
 import { useOverlay } from "./escape-stack.ts";
 import { FindBar } from "./find-bar.tsx";
 import { findRanges, uncoverRange } from "./find-highlight.ts";
-import { answersFind } from "./find-shortcut.ts";
+import { useFindShortcut } from "./find-shortcut.ts";
 import { useI18n } from "./i18n.tsx";
 
 const ALL = "eevee-find";
@@ -98,18 +98,7 @@ export function useDocumentFind({
     returnTo.current?.focus({ preventScroll: true });
   };
   useOverlay(shown, close);
-  const begin = useRef(start);
-  begin.current = start;
-  useEffect(() => {
-    if (!active || source === undefined) return;
-    const shortcut = (event: KeyboardEvent) => {
-      if (!answersFind(event, scope.current)) return;
-      event.preventDefault();
-      begin.current();
-    };
-    window.addEventListener("keydown", shortcut);
-    return () => window.removeEventListener("keydown", shortcut);
-  }, [active, source, scope]);
+  useFindShortcut(scope, active && source !== undefined, start);
 
   useEffect(() => {
     const root = scope.current;

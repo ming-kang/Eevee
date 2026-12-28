@@ -103,6 +103,19 @@ export function withRecent<T extends { id: string; group: string; detail?: strin
   ];
 }
 
+export function paletteSelection(
+  items: readonly { id: string }[],
+  selectedId: string | undefined,
+  step: -1 | 0 | 1 = 0,
+) {
+  if (!items.length) return -1;
+  const index = Math.max(
+    0,
+    items.findIndex(({ id }) => id === selectedId),
+  );
+  return (index + step + items.length) % items.length;
+}
+
 export function parseQuickOpen(query: string): { search: string; line?: number } {
   const [, path, line] = /^(.*?[^\s:]):([1-9]\d{0,8})?(?::\d*)?$/.exec(query.trim()) ?? [];
   if (path === undefined || /^[a-z]$/i.test(path)) return { search: query.trim() };

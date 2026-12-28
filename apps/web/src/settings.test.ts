@@ -8,6 +8,7 @@ import {
   ProjectId,
   type ProjectUsageResponse,
   REDACTED_SECRET,
+  type ThinkingLevel,
 } from "@eevee/protocol";
 import { filterCommands } from "./command-palette.ts";
 import { settingsCommands } from "./global-commands-core.ts";
@@ -22,6 +23,8 @@ import {
 import {
   addedProviderNeedsDetail,
   attentionTarget,
+  effectiveThinkingLevel,
+  hasThinkingChoice,
   settingsLocation,
 } from "./settings-models-core.ts";
 import { lastUsageDays, usageCostLabel, usageReport } from "./settings-usage-core.ts";
@@ -194,6 +197,42 @@ test("adding a provider only detours through its detail when auth or models are 
       models: [{ id: "m" }],
     }),
     false,
+  );
+});
+
+test("thinking choices appear only for multi-level reasoning models and never invent levels", () => {
+  const base = {
+    provider: "openai",
+    id: "gpt",
+    name: "GPT",
+    api: "openai-responses",
+    contextWindow: 128_000,
+    maxTokens: 8192,
+    cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+    available: true,
+  };
+  const reasoning = {
+    ...base,
+    reasoning: true,
+    supportedThinkingLevels: ["off", "low", "medium", "high", "max"] as ThinkingLevel[],
+  };
+  assert.equal(hasThinkingChoice(undefined), false);
+  assert.equal(
+    hasThinkingChoice({ ...base, reasoning: false, supportedThinkingLevels: ["off"] }),
+    false,
+  );
+  assert.equal(hasThinkingChoice({ ...base, reasoning: true }), false);
+  assert.equal(hasThinkingChoice({ ...reasoning, supportedThinkingLevels: ["off"] }), false);
+  assert.equal(hasThinkingChoice(reasoning), true);
+  assert.equal(hasThinkingChoice({ ...reasoning, supportedThinkingLevels: ["off", "max"] }), true);
+
+  const choice = { provider: "openai", modelId: "gpt" };
+  assert.equal(effectiveThinkingLevel(reasoning, choice), "off");
+  assert.equal(effectiveThinkingLevel(reasoning, { ...choice, thinkingLevel: "max" }), "max");
+  assert.equal(effectiveThinkingLevel(reasoning, { ...choice, thinkingLevel: "xhigh" }), "off");
+  assert.equal(
+    effectiveThinkingLevel({ ...reasoning, supportedThinkingLevels: ["low", "high"] }, choice),
+    "low",
   );
 });
 

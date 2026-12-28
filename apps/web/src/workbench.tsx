@@ -33,7 +33,7 @@ import { type RouterFocus, routerFocusKey } from "./eevee-links.ts";
 import { FILE_SEARCH_ID, FileExplorer } from "./file-explorer.tsx";
 import { useGenuiEnabled } from "./genui/enabled.ts";
 import { fillRouterDraft } from "./genui/fill-draft.ts";
-import { CommandPalette, QuickOpen } from "./global-commands.tsx";
+import { CommandPalette } from "./global-commands.tsx";
 import type { Command } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
@@ -840,29 +840,27 @@ export function Workbench({
               />
             )}
             {confirmLeave}
-            {overlay === "palette" && (
+            {(overlay === "palette" || overlay === "quick-open") && (
               <CommandPalette
-                items={buildCommands()}
+                scope={overlay}
+                changeScope={setOverlay}
+                items={overlay === "palette" ? buildCommands() : []}
                 tickets={{ projectId: project.id, command: commandForTicket }}
                 searchHistory={removed ? undefined : searchHistory}
-                close={() => setOverlay(undefined)}
-              />
-            )}
-            {overlay === "quick-open" && (
-              <QuickOpen
-                projectId={project.id}
-                workspaces={project.workspaces}
-                openFiles={openFiles}
-                openFile={openFile}
-                openAt={(file, line) =>
-                  openQuoteAnchor({
-                    kind: "file",
-                    path: file.path,
-                    workspace: workspaceRoot(project.workspaces, file.workspace),
-                    start: line,
-                  })
-                }
-                resolveFile={resolveFile}
+                files={{
+                  projectId: project.id,
+                  workspaces: project.workspaces,
+                  openFiles,
+                  openFile,
+                  openAt: (file, line) =>
+                    openQuoteAnchor({
+                      kind: "file",
+                      path: file.path,
+                      workspace: workspaceRoot(project.workspaces, file.workspace),
+                      start: line,
+                    }),
+                  resolveFile,
+                }}
                 close={() => setOverlay(undefined)}
               />
             )}

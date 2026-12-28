@@ -18,6 +18,7 @@ import {
 } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
+import { useFindShortcut } from "./find-shortcut.ts";
 import { HistoryMarkEditor } from "./history-reader-mark-editor.tsx";
 import { HistoryRow, HistoryTurnItem, toolDetailKey } from "./history-reader-row.tsx";
 import {
@@ -101,6 +102,11 @@ export default function HistoryTree({
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const scope = useRef<HTMLElement>(null);
+  useFindShortcut(scope, !hidden, () => {
+    searchRef.current?.focus({ preventScroll: true });
+    searchRef.current?.select();
+  });
   const dateBoxRef = useRef<HTMLDivElement>(null);
   const topOnLoad = useRef(false);
   const firstRequest = useRef(true);
@@ -410,6 +416,7 @@ export default function HistoryTree({
 
   return (
     <section
+      ref={scope}
       className="history-tree"
       hidden={hidden}
       aria-label={t("Conversation history")}

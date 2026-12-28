@@ -7,38 +7,45 @@ import type {
   ProviderDetail,
   SkillsListResponse,
   SkillTriggerMode,
+  ThinkingLevel,
   WorkerModels,
-  WorkerProfile,
 } from "@eevee/protocol";
-import { WORKER_PROFILE_DESCRIPTIONS, WORKER_PROFILES } from "@eevee/protocol";
+import { WORKER_PROFILES } from "@eevee/protocol";
 import {
   ArrowLeft,
   BarChart3,
+  ChevronRight,
   CircleAlert,
   Plug,
+  Plus,
   Search,
   Settings2,
   Sparkles,
   Workflow,
 } from "lucide-react";
-import { type Ref, useEffect, useId, useRef, useState } from "react";
+import { type Ref, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, invalidateModelCatalog, useAction, useModelCatalog, useQuery } from "./api.ts";
 import { type Problem, problemText } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { McpTab } from "./mcp/workspace.tsx";
 import { ModelCascader } from "./model-picker.tsx";
+import { thinkingLevels } from "./model-picker-core.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
-import { SEARCH_THRESHOLD } from "./provider-form.ts";
-import { AddProvider } from "./providers/add-provider.tsx";
+import { configuredProviders, SEARCH_THRESHOLD } from "./provider-form.ts";
+import { AddProvider, AddProviderDialog } from "./providers/add-provider.tsx";
+import { providerName } from "./providers/login-text.ts";
 import { ProvidersTab } from "./providers/workspace.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import { problemsElsewhere, type ReadinessProblem } from "./readiness-core.ts";
+import { Select } from "./select.tsx";
 import { GeneralTab } from "./settings-general.tsx";
 import { workerModelPatch } from "./settings-general-core.ts";
 import {
   addedProviderNeedsDetail,
   attentionTarget,
+  effectiveThinkingLevel,
+  hasThinkingChoice,
   type ModelSettingsView,
   type SettingsLocation,
   type SettingsSection,
@@ -50,112 +57,166 @@ import { leaveForms, useFormsDirty } from "./unsaved-forms.tsx";
 
 export type { SettingsSection } from "./settings-models-core.ts";
 
-function RouterModel({
-  settings,
+function ModelBindingRow({
+  role,
+  label,
+  initialChoice,
+  clearLabel,
   models,
+  providerLabel,
   manage,
+  save,
   rowRef,
 }: {
-  settings: EngineSettings;
+  role: string;
+  label: string;
+  initialChoice: ModelChoice | null;
+  clearLabel: "Not selected" | "Not set";
   models: ModelInfo[];
+  providerLabel: (provider: string) => string;
   manage: () => void;
+  save: (next: ModelChoice | null) => Promise<ModelChoice | null>;
   rowRef?: Ref<HTMLDivElement>;
 }) {
   const { t } = useI18n();
   const action = useAction();
-  const [choice, setChoice] = useState(settings.models?.router ?? null);
+  const [choice, setChoice] = useState(initialChoice);
+  useEffect(() => setChoice(initialChoice), [initialChoice]);
+  const current = choice
+    ? models.find((model) => model.provider === choice.provider && model.id === choice.modelId)
+    : undefined;
+  const showThinking = hasThinkingChoice(current) && choice !== null;
 
-  function choose(model: ModelChoice | null) {
-    setChoice(model);
+  function apply(next: ModelChoice | null) {
+    const previous = choice;
+    setChoice(next);
     void action.run(async () => {
       try {
-        const saved = await api.patchSettings({ models: { router: model } });
-        setChoice(saved.models?.router ?? null);
+        const saved = await save(next);
+        setChoice(saved);
         refreshReadiness();
       } catch (error) {
-        setChoice(choice);
+        setChoice(previous);
         throw error;
       }
     });
   }
 
+  function chooseLevel(nextLevel: ThinkingLevel) {
+    if (!choice) return;
+    apply({ ...choice, thinkingLevel: nextLevel });
+  }
+
   return (
     <>
-      <div ref={rowRef} className="settings-model-row">
+      <div
+        ref={rowRef}
+        className="settings-model-row"
+        data-bound={choice ? "true" : "false"}
+        data-thinking={showThinking ? "true" : "false"}
+      >
         <div className="settings-row-label">
-          <strong>{t("Router")}</strong>
+          <strong>{role}</strong>
         </div>
         <ModelCascader
-          label={t("Router model")}
+          appearance="slot"
+          label={label}
           allowDefault
-          emptyLabel="Not selected"
+          emptyLabel={clearLabel}
           value={choice}
           models={models}
+          providerLabel={providerLabel}
           manage={manage}
           disabled={action.busy}
-          onChange={choose}
+          onChange={apply}
         />
+        {showThinking && current && choice && (
+          <div className="settings-thinking">
+            <Select
+              options={thinkingLevels(current).map((level) => ({ value: level, label: level }))}
+              value={effectiveThinkingLevel(current, choice) ?? "off"}
+              ariaLabel={`${role} · ${t("Thinking effort")}`}
+              variant="compact"
+              minWidth={0}
+              disabled={action.busy}
+              className="settings-thinking-select"
+              onChange={chooseLevel}
+            />
+          </div>
+        )}
       </div>
       <ErrorLine message={action.error} />
     </>
   );
 }
 
+function RouterModel({
+  settings,
+  models,
+  providerLabel,
+  manage,
+  rowRef,
+}: {
+  settings: EngineSettings;
+  models: ModelInfo[];
+  providerLabel: (provider: string) => string;
+  manage: () => void;
+  rowRef?: Ref<HTMLDivElement>;
+}) {
+  const { t } = useI18n();
+  return (
+    <ModelBindingRow
+      role={t("Router")}
+      label={t("Router model")}
+      initialChoice={settings.models?.router ?? null}
+      clearLabel="Not selected"
+      models={models}
+      providerLabel={providerLabel}
+      manage={manage}
+      rowRef={rowRef}
+      save={async (next) => {
+        const saved = await api.patchSettings({ models: { router: next } });
+        return saved.models?.router ?? null;
+      }}
+    />
+  );
+}
+
 function WorkerSection({
   initialWorkers,
   models,
+  providerLabel,
   manage,
 }: {
   initialWorkers: WorkerModels | undefined;
   models: ModelInfo[];
+  providerLabel: (provider: string) => string;
   manage: () => void;
 }) {
   const { t } = useI18n();
-  const action = useAction();
-  const [workers, setWorkers] = useState(initialWorkers ?? {});
-
-  function saveWorker(id: WorkerProfile, model: ModelChoice | null) {
-    const previous = workers;
-    const next = { ...workers };
-    if (model) next[id] = model;
-    else delete next[id];
-    setWorkers(next);
-    void action.run(async () => {
-      try {
-        const saved = await api.patchSettings({
-          models: { workers: workerModelPatch(id, model) },
-        });
-        setWorkers(saved.models?.workers ?? {});
-        refreshReadiness();
-      } catch (error) {
-        setWorkers(previous);
-        throw error;
-      }
-    });
-  }
-
   return (
-    <section className="settings-group" aria-label={t("Worker")}>
-      <h4>{t("Worker")}</h4>
-      {WORKER_PROFILES.map((id) => (
-        <div key={id} className="settings-model-row">
-          <div className="settings-row-label">
-            <strong>{id}</strong>
-            <p>{t(WORKER_PROFILE_DESCRIPTIONS[id])}</p>
-          </div>
-          <ModelCascader
+    <section className="models-group" aria-label={t("Worker Profile")}>
+      <h4>{t("Worker Profile")}</h4>
+      <div className="models-card">
+        {WORKER_PROFILES.map((id) => (
+          <ModelBindingRow
+            key={id}
+            role={id}
             label={id}
-            allowDefault
-            value={workers[id] ?? null}
+            initialChoice={initialWorkers?.[id] ?? null}
+            clearLabel="Not set"
             models={models}
-            emptyLabel="Not set"
-            disabled={action.busy}
+            providerLabel={providerLabel}
             manage={manage}
-            onChange={(next) => saveWorker(id, next)}
+            save={async (next) => {
+              const saved = await api.patchSettings({
+                models: { workers: workerModelPatch(id, next) },
+              });
+              return saved.models?.workers?.[id] ?? null;
+            }}
           />
-        </div>
-      ))}
-      <ErrorLine message={action.error} />
+        ))}
+      </div>
     </section>
   );
 }
@@ -179,26 +240,49 @@ function ModelsTab({
   const { data: settings, error: settingsError } = useQuery(api.getSettings, revision, daily);
   const { data: catalog, error: modelError } = useModelCatalog(daily ? "available" : undefined);
   const setup = daily && catalog?.models.length === 0;
-  const { data: providerList, error: listError } = useQuery(api.listProviders, revision, setup);
-  const providerCatalog = useQuery(api.getProviderCatalog, 0, setup);
+  const [adding, setAdding] = useState(false);
+  const { data: providerList, error: listError } = useQuery(api.listProviders, revision, daily);
+  const providerCatalog = useQuery(api.getProviderCatalog, 0, setup || adding);
   const [focusRouter, setFocusRouter] = useState(false);
+  const [focusProvider, setFocusProvider] = useState<string>();
   const backRef = useRef<HTMLButtonElement>(null);
   const routerRowRef = useRef<HTMLDivElement>(null);
+  const addProviderRef = useRef<HTMLButtonElement>(null);
+  const dailyRef = useRef<HTMLDivElement>(null);
+  const returnProvider = useRef<string | undefined>(undefined);
   const previousView = useRef(view);
+  const providerNames = useMemo(() => {
+    const names = new Map(providerList?.providers.map((p) => [p.id, providerName(p, t)]));
+    return (provider: string) => names.get(provider) ?? provider;
+  }, [providerList, t]);
 
   useEffect(() => {
     if (previousView.current === view) return;
     previousView.current = view;
-    if (view === "providers") backRef.current?.focus({ preventScroll: true });
-    else setFocusRouter(true);
+    if (view === "providers") {
+      backRef.current?.focus({ preventScroll: true });
+    } else if (returnProvider.current) {
+      setFocusProvider(returnProvider.current);
+      returnProvider.current = undefined;
+    } else {
+      setFocusRouter(true);
+    }
   }, [view]);
 
   useEffect(() => {
     if (!daily || !focusRouter || !catalog?.models.length) return;
-    const trigger = routerRowRef.current?.querySelector<HTMLButtonElement>(".picker-trigger");
+    const trigger = routerRowRef.current?.querySelector<HTMLButtonElement>(".model-slot-trigger");
     trigger?.focus({ preventScroll: true });
     setFocusRouter(false);
   }, [daily, focusRouter, catalog]);
+
+  useEffect(() => {
+    if (!daily || !focusProvider || !providerList || !catalog?.models.length) return;
+    const rows = dailyRef.current?.querySelectorAll<HTMLButtonElement>("[data-provider-row]");
+    const target = Array.from(rows ?? []).find((row) => row.dataset.providerRow === focusProvider);
+    (target ?? addProviderRef.current)?.focus({ preventScroll: true });
+    setFocusProvider(undefined);
+  }, [daily, focusProvider, providerList, catalog]);
 
   if (view === "providers") {
     return (
@@ -222,6 +306,7 @@ function ModelsTab({
   if (!settings || !catalog) return <Loading />;
 
   function added(provider: ProviderDetail) {
+    setAdding(false);
     invalidateModelCatalog();
     refreshReadiness();
     setRevision((value) => value + 1);
@@ -234,36 +319,105 @@ function ModelsTab({
     if (listError) return <ErrorLine message={listError} />;
     if (!providerList) return <Loading />;
     return (
-      <section className="settings-group settings-model-setup" aria-label={t("Connect a provider")}>
-        <div className="settings-section-head mb-3">
-          <h4>{t("Connect a provider")}</h4>
-          {providerList.providers.length > 0 && (
-            <button type="button" className="button" onClick={() => onOpenProviders()}>
-              {t("Manage providers…")}
-            </button>
-          )}
-        </div>
-        <AddProvider
-          catalog={providerCatalog.data}
-          taken={new Set(providerList.providers.map(({ id }) => id))}
-          added={added}
-          error={providerCatalog.error}
-        />
-      </section>
+      <div className="models-settings">
+        <section
+          className="settings-group settings-model-setup"
+          aria-label={t("Connect a provider")}
+        >
+          <div className="settings-section-head mb-3">
+            <h4>{t("Connect a provider")}</h4>
+            {providerList.providers.length > 0 && (
+              <button type="button" className="button" onClick={() => onOpenProviders()}>
+                {t("Manage providers…")}
+              </button>
+            )}
+          </div>
+          <AddProvider
+            catalog={providerCatalog.data}
+            taken={new Set(providerList.providers.map(({ id }) => id))}
+            added={added}
+            error={providerCatalog.error}
+          />
+        </section>
+      </div>
     );
   }
-  const manage = () => onOpenProviders();
+  const manage = () => {
+    returnProvider.current = undefined;
+    onOpenProviders();
+  };
+  const providers = providerList ? configuredProviders(providerList.providers, "") : [];
   return (
-    <div className="settings-model-sections">
-      <section className="settings-group" aria-label={t("Router")}>
-        <RouterModel settings={settings} models={models} manage={manage} rowRef={routerRowRef} />
-      </section>
-      <WorkerSection initialWorkers={settings.models?.workers} models={models} manage={manage} />
-      <div className="settings-model-actions">
-        <button type="button" className="button" onClick={manage}>
-          {t("Manage providers…")}
-        </button>
+    <div className="models-settings" ref={dailyRef}>
+      <div className="models-columns" aria-hidden="true">
+        <span />
+        <span>{t("Choose model")}</span>
+        <span>{t("Thinking effort")}</span>
       </div>
+      <section className="models-group models-router-group" aria-label={t("Router")}>
+        <div className="models-card">
+          <RouterModel
+            settings={settings}
+            models={models}
+            providerLabel={providerNames}
+            manage={manage}
+            rowRef={routerRowRef}
+          />
+        </div>
+      </section>
+      <WorkerSection
+        initialWorkers={settings.models?.workers}
+        models={models}
+        providerLabel={providerNames}
+        manage={manage}
+      />
+      <section className="models-group models-providers-group" aria-label={t("Providers")}>
+        <div className="models-group-head">
+          <h4>{t("Providers")}</h4>
+          <button
+            ref={addProviderRef}
+            type="button"
+            className="models-add-provider"
+            onClick={() => setAdding(true)}
+          >
+            <Plus aria-hidden="true" className="size-3.5" /> {t("Add")}
+          </button>
+        </div>
+        <div className="models-card">
+          {!providerList && !listError && <Loading />}
+          {providers.map((provider) => (
+            <button
+              type="button"
+              key={provider.id}
+              className="models-provider-row"
+              data-provider-row={provider.id}
+              onClick={() => {
+                returnProvider.current = provider.id;
+                onOpenProviders(provider.id);
+              }}
+            >
+              <span className="models-provider-name truncate">{providerName(provider, t)}</span>
+              {!provider.configured && (
+                <span className="models-provider-note">{t("Not configured")}</span>
+              )}
+              <span className="models-provider-count">
+                {t("{count} models", { count: provider.modelCount })}
+              </span>
+              <ChevronRight aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+        <ErrorLine message={listError} />
+      </section>
+      {adding && (
+        <AddProviderDialog
+          catalog={providerCatalog.data}
+          taken={new Set(providerList?.providers.map(({ id }) => id) ?? [])}
+          added={added}
+          error={providerCatalog.error}
+          close={() => setAdding(false)}
+        />
+      )}
     </div>
   );
 }
@@ -394,7 +548,7 @@ function NeedsAttention({
   const { t } = useI18n();
   if (!problems.length) return null;
   return (
-    <section className="settings-attention" aria-label={t("Needs attention")}>
+    <section className="settings-attention" aria-label={t("Configuration issues")}>
       {problems.map(({ problem, section, provider, projectId }) => {
         const project = projects.find(({ id }) => id === projectId);
         const text = problemText(problem, t);
@@ -499,7 +653,9 @@ export function Settings({
         className={
           providersPage || tab === "mcp"
             ? "settings-content settings-split-page"
-            : "settings-content scroll"
+            : tab === "models"
+              ? "settings-content settings-content-models scroll"
+              : "settings-content scroll"
         }
         key={tab}
         aria-labelledby={titleId}

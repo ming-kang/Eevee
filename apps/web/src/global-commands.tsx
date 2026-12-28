@@ -5,7 +5,7 @@ import type {
   TicketSummary,
   WorkspaceFile,
 } from "@eevee/protocol";
-import { MessagesSquare, Search } from "lucide-react";
+import { ChevronDown, MessagesSquare, Search } from "lucide-react";
 import {
   type KeyboardEvent,
   useCallback,
@@ -20,6 +20,7 @@ import { api, useQuery } from "./api.ts";
 import {
   filterCommands,
   filterQuickOpen,
+  paletteSelection,
   parseQuickOpen,
   type QuickOpenCandidate,
   rememberRecent,
@@ -69,28 +70,137 @@ function usePaletteScroll(query: string, selected: number) {
   return { results, scrollSelected };
 }
 
-export function CommandPalette({
-  items,
-  tickets,
-  searchHistory,
-  close,
-}: {
+type FileSearch = {
+  projectId: ProjectId;
+  workspaces: readonly string[];
+  openFiles: readonly WorkspaceFile[];
+  openFile: (file: WorkspaceFile) => void;
+  openAt: (file: WorkspaceFile, line: number) => void;
+  resolveFile: (ref: ResolveProjectFileQuery) => Promise<ResolveProjectFileResponse>;
+};
+type PaletteScope = "palette" | "quick-open";
+type PaletteItem = Command & { path?: string; line?: number };
+
+const QUICK_OPEN_LIMIT = 100;
+
+type QuickOpenFile = QuickOpenCandidate & { id: string; file: WorkspaceFile; detail?: string };
+
+function useFileResults(options: FileSearch | undefined, query: string) {
+  const { t } = useI18n();
+  const { projectId, resolveFile } = options ?? {};
+  const { search, line } = parseQuickOpen(options ? query : "");
+  const [settledQuery, setSettledQuery] = useState(search);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!projectId || search === settledQuery) return;
+    const timer = setTimeout(() => setSettledQuery(search), search ? 100 : 0);
+    return () => clearTimeout(timer);
+  }, [projectId, search, settledQuery]);
+
+  const loadFiles = useCallback(
+    async (signal: AbortSignal) => {
+      if (!projectId) return [];
+      const { files } = await api.listProjectFiles(projectId, {
+        ...(settledQuery ? { q: settledQuery } : {}),
+        limit: QUICK_OPEN_LIMIT,
+        signal,
+      });
+      noticeWorkspaces(projectId, files);
+      return files;
+    },
+    [projectId, settledQuery],
+  );
+  const settled = !!projectId && search === settledQuery;
+  const fileSearch = useQuery(loadFiles, attempt, settled, {
+    cacheKey: projectId ? `quick-open:${projectId}:${settledQuery}` : undefined,
+    staleTimeMs: 10_000,
+  });
+  const found = settled ? fileSearch.data : undefined;
+  const loadExact = useCallback(async () => {
+    if (!resolveFile) return [];
+    const target = await resolveFile({ path: settledQuery }).catch(() => undefined);
+    return target && "file" in target ? [target.file] : [];
+  }, [resolveFile, settledQuery]);
+  const exact = useQuery(loadExact, 0, found?.length === 0 && settledQuery !== "");
+  const files = found?.length === 0 ? (exact.data ?? found) : found;
+  const error = settled && fileSearch.error;
+  const loading = !found || (found.length === 0 && settledQuery !== "" && !exact.data);
+
+  const items = useMemo(() => {
+    if (!options) return [];
+    const { workspaces, openFiles, openFile, openAt } = options;
+    const seen = new Set<string>();
+    const fileEntries: QuickOpenFile[] = [];
+    for (const file of [...openFiles, ...knownItems(workspaces, files ?? [])]) {
+      const id = `file:${file.workspace}:${file.path}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      fileEntries.push({
+        id,
+        name: file.name,
+        path: file.label,
+        detail: file.dir || undefined,
+        file,
+      });
+    }
+    return filterQuickOpen(fileEntries, search).map(
+      ({ id, name, path, detail, file }): PaletteItem => ({
+        id,
+        label: name,
+        group: "",
+        icon: <FileIcon path={name} />,
+        path,
+        detail,
+        line,
+        run: () => (line ? openAt(file, line) : openFile(file)),
+      }),
+    );
+  }, [files, options, search, line]);
+
+  const problem = error && (
+    <div className="palette-problem" role="alert">
+      <span>{problemText(error, t)}</span>
+      <button type="button" className="tab" onClick={() => setAttempt((count) => count + 1)}>
+        {t("Retry")}
+      </button>
+    </div>
+  );
+  const note = (found?.length ?? 0) >= QUICK_OPEN_LIMIT && (
+    <p className="palette-note">
+      {t("Showing the first {count} files.", { count: QUICK_OPEN_LIMIT })}
+    </p>
+  );
+  return {
+    items,
+    problem,
+    note,
+    loading,
+    empty: error ? null : t(loading ? "Loading…" : "No matching files."),
+  };
+}
+
+type PaletteProps = {
   items: readonly Command[];
+  files?: FileSearch;
+  scope?: PaletteScope;
+  changeScope?: (scope: PaletteScope) => void;
   searchHistory?: (query: string) => void;
   tickets?: { projectId: ProjectId; command: (ticket: TicketSummary) => Command };
   close: () => void;
-}) {
+};
+
+function useActionResults(options: PaletteProps | undefined, query: string) {
   const { t } = useI18n();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const listId = useId();
-  const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState<string>();
-  const search = useTicketSearch(tickets?.projectId, query);
+  const search = useTicketSearch(options?.tickets?.projectId, options ? query : "");
+  const active = !!options;
+  const recent = useMemo(() => (active ? recentCommands() : []), [active]);
+  if (!options) return;
+  const { items, tickets, searchHistory } = options;
   const found = tickets ? search.tickets.map(tickets.command) : [];
-  const [recent] = useState(recentCommands);
   const words = query.trim();
   const listed = words ? items : withRecent(items, recent, t("Recently used"));
-  const filtered = filterCommands(listed, query, found);
+  const filtered: PaletteItem[] = filterCommands(listed, query, found);
   if (words && searchHistory)
     filtered.push({
       id: "search-history",
@@ -99,35 +209,79 @@ export function CommandPalette({
       icon: <MessagesSquare aria-hidden="true" />,
       run: () => searchHistory(words),
     });
-  const chosen = filtered.findIndex(({ id }) => id === selectedId);
-  const selected = chosen < 0 ? Math.min(0, filtered.length - 1) : chosen;
-  const { results, scrollSelected } = usePaletteScroll(query, selected);
+
+  const note = (
+    <>
+      {search.more && <p className="palette-note">{t("More tickets match.")}</p>}
+      {search.error && (
+        <p className="palette-note" role="alert">
+          {t("Couldn’t search older tickets.")} {problemText(search.error, t)}
+        </p>
+      )}
+    </>
+  );
+  function remember(item: Command) {
+    if (!item.ticketId && item.id !== "search-history")
+      writeStorage(RECENT_COMMANDS_KEY, JSON.stringify(rememberRecent(recent, item.id)));
+  }
+  return {
+    items: filtered,
+    note,
+    loading: search.pending,
+    problem: null,
+    empty: search.error ? null : t(search.pending ? "Searching…" : "No matching commands."),
+    remember,
+  };
+}
+
+export function CommandPalette(props: PaletteProps) {
+  const { files, scope = "palette", changeScope, tickets, close } = props;
+  const { t } = useI18n();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const listId = useId();
+  const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState<string>();
+
+  const input = useRef<HTMLInputElement>(null);
+  const fileMode = scope === "quick-open";
+  const fileResults = useFileResults(fileMode ? files : undefined, query);
+
+  const actions = useActionResults(fileMode ? undefined : props, query);
+  const { items: filtered, note, loading, problem, empty } = actions ?? fileResults;
+  const words = query.trim();
+  const selected = paletteSelection(filtered, selectedId);
+  const { results, scrollSelected } = usePaletteScroll(scope + query, selected);
   useOverlay(true, close);
-  useModal(dialog);
+  useModal(dialog, () => input.current?.focus());
+  useLayoutEffect(() => {
+    void scope;
+    setSelectedId(undefined);
+    input.current?.focus();
+  }, [scope]);
 
   function choose(item: Command | undefined) {
     if (!item) return;
-    if (!item.ticketId && item.id !== "search-history")
-      writeStorage(RECENT_COMMANDS_KEY, JSON.stringify(rememberRecent(recent, item.id)));
-    close();
+    actions?.remember(item);
+    if (item.id !== "quick-open") close();
     item.run();
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.key === "Enter") {
       event.preventDefault();
       choose(filtered[selected]);
     } else if (filtered.length > 1 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
       scrollSelected.current = true;
       const step = event.key === "ArrowDown" ? 1 : -1;
-      setSelectedId(filtered[(selected + step + filtered.length) % filtered.length]?.id);
+      setSelectedId(filtered[paletteSelection(filtered, selectedId, step)]?.id);
     }
   }
 
-  function renderCommand(item: Command, row: number) {
-    const detail = item.detail ?? (words && item.group !== item.label ? item.group : undefined);
+  function renderCommand(item: PaletteItem, row: number) {
+    const detail =
+      item.detail ?? (!fileMode && words && item.group !== item.label ? item.group : undefined);
     return (
       <button
         key={item.id}
@@ -143,8 +297,16 @@ export function CommandPalette({
         onClick={() => choose(item)}
       >
         {item.icon}
-        <span className="grow truncate">{item.label}</span>
-        {detail && <span className="palette-detail truncate">{detail}</span>}
+        <span className={fileMode ? "truncate" : "grow truncate"}>{item.label}</span>
+        {item.line && row === selected && <span className="palette-detail">:{item.line}</span>}
+        {detail &&
+          (fileMode ? (
+            <span className="palette-path truncate" title={item.path}>
+              {detail}
+            </span>
+          ) : (
+            <span className="palette-detail truncate">{detail}</span>
+          ))}
         {item.shortcut && <kbd>{shortcutLabel(SHORTCUTS[item.shortcut][0])}</kbd>}
       </button>
     );
@@ -154,20 +316,43 @@ export function CommandPalette({
     <dialog
       ref={dialog}
       className="modal command-palette"
-      aria-label={t("Command palette")}
+      aria-label={t(fileMode ? "Quick open" : "Command palette")}
       onCancel={close}
-      onKeyDown={onKeyDown}
     >
       <div className="palette-input">
-        <Search aria-hidden="true" />
+        {files && changeScope ? (
+          <div className="palette-scope">
+            <select
+              aria-label={t("Search scope")}
+              value={scope}
+              onChange={(event) =>
+                changeScope(event.target.value === "quick-open" ? "quick-open" : "palette")
+              }
+            >
+              <option value="palette">{t("Actions")}</option>
+              <option value="quick-open">{t("Files")}</option>
+            </select>
+            <ChevronDown aria-hidden="true" />
+          </div>
+        ) : (
+          <Search aria-hidden="true" />
+        )}
         <input
-          name="commandSearch"
+          ref={input}
+          onKeyDown={onKeyDown}
+          name={fileMode ? "quickOpenSearch" : "commandSearch"}
           role="combobox"
           aria-expanded="true"
           aria-controls={listId}
           aria-activedescendant={selected >= 0 ? `${listId}-${selected}` : undefined}
-          aria-label={t("Search commands")}
-          placeholder={t(tickets ? "Search commands and tickets…" : "Search commands")}
+          aria-label={t(fileMode ? "Quick open file" : "Search commands")}
+          placeholder={t(
+            fileMode
+              ? "Search files…"
+              : tickets
+                ? "Search commands and tickets…"
+                : "Search commands",
+          )}
           autoComplete="off"
           value={query}
           onChange={(event) => {
@@ -178,13 +363,14 @@ export function CommandPalette({
         <kbd>Esc</kbd>
       </div>
       <div className="palette-results" ref={results}>
-        {!filtered.length && !search.error && (
-          <p className="empty" data-pending={search.pending || undefined}>
-            {t(search.pending ? "Searching…" : "No matching commands.")}
+        {problem}
+        {!filtered.length && empty && (
+          <p className="empty" data-pending={loading || undefined}>
+            {empty}
           </p>
         )}
-        <div role="listbox" id={listId} aria-label={t("Command palette")}>
-          {words
+        <div role="listbox" id={listId} aria-label={t(fileMode ? "Quick open" : "Command palette")}>
+          {fileMode || words
             ? filtered.map(renderCommand)
             : commandGroups(filtered).map(({ group, items }) => (
                 <fieldset key={group} aria-label={group}>
@@ -193,198 +379,7 @@ export function CommandPalette({
                 </fieldset>
               ))}
         </div>
-        {search.more && <p className="palette-note">{t("More tickets match.")}</p>}
-        {search.error && (
-          <p className="palette-note" role="alert">
-            {t("Couldn’t search older tickets.")} {problemText(search.error, t)}
-          </p>
-        )}
-      </div>
-      <ToastHost inDialog />
-    </dialog>
-  );
-}
-
-const QUICK_OPEN_LIMIT = 100;
-
-type QuickOpenFile = QuickOpenCandidate & { id: string; file: WorkspaceFile; detail?: string };
-
-export function QuickOpen({
-  projectId,
-  workspaces,
-  openFiles = [],
-  openFile,
-  openAt,
-  resolveFile,
-  close,
-}: {
-  projectId: ProjectId;
-  workspaces: readonly string[];
-  openFiles?: readonly WorkspaceFile[];
-  openFile: (file: WorkspaceFile) => void;
-  openAt: (file: WorkspaceFile, line: number) => void;
-  resolveFile: (ref: ResolveProjectFileQuery) => Promise<ResolveProjectFileResponse>;
-  close: () => void;
-}) {
-  const { t } = useI18n();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const listId = useId();
-  const [query, setQuery] = useState("");
-  const [settledQuery, setSettledQuery] = useState("");
-  const [index, setIndex] = useState(0);
-  const [attempt, setAttempt] = useState(0);
-  const { search, line } = useMemo(() => parseQuickOpen(query), [query]);
-  useOverlay(true, close);
-  useModal(dialog);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setSettledQuery(search), search ? 100 : 0);
-    return () => clearTimeout(timer);
-  }, [search]);
-
-  const loadFiles = useCallback(
-    async (signal: AbortSignal) => {
-      const { files } = await api.listProjectFiles(projectId, {
-        ...(settledQuery ? { q: settledQuery } : {}),
-        limit: QUICK_OPEN_LIMIT,
-        signal,
-      });
-      noticeWorkspaces(projectId, files);
-      return files;
-    },
-    [projectId, settledQuery],
-  );
-  const settled = search === settledQuery;
-  const fileSearch = useQuery(loadFiles, attempt, settled, {
-    cacheKey: `quick-open:${projectId}:${settledQuery}`,
-    staleTimeMs: 10_000,
-  });
-  const found = settled ? fileSearch.data : undefined;
-  const [lastFound, setLastFound] = useState<readonly WorkspaceFile[]>();
-  if (found && found !== lastFound) setLastFound(found);
-  const loadExact = useCallback(async () => {
-    const target = await resolveFile({ path: settledQuery }).catch(() => undefined);
-    return target && "file" in target ? [target.file] : [];
-  }, [resolveFile, settledQuery]);
-  const exact = useQuery(loadExact, 0, found?.length === 0 && settledQuery !== "");
-  const files = found?.length === 0 ? (exact.data ?? found) : (found ?? lastFound);
-  const error = settled && fileSearch.error;
-  const loading = !found || (found.length === 0 && settledQuery !== "" && !exact.data);
-
-  const items = useMemo(() => {
-    const seen = new Set<string>();
-    const fileEntries: QuickOpenFile[] = [];
-    for (const file of [...openFiles, ...knownItems(workspaces, files ?? [])]) {
-      const id = `file:${file.workspace}:${file.path}`;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      fileEntries.push({
-        id,
-        name: file.name,
-        path: file.label,
-        detail: file.dir || undefined,
-        file,
-      });
-    }
-    return filterQuickOpen(fileEntries, search);
-  }, [files, openFiles, workspaces, search]);
-
-  const selected = items.length ? Math.min(index, items.length - 1) : -1;
-  const { results, scrollSelected } = usePaletteScroll(query, selected);
-
-  function choose(item: QuickOpenFile | undefined) {
-    if (!item) return;
-    close();
-    if (line) openAt(item.file, line);
-    else openFile(item.file);
-  }
-
-  function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
-      event.preventDefault();
-      choose(items[selected]);
-    } else if (items.length > 1 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-      event.preventDefault();
-      scrollSelected.current = true;
-      setIndex((selected + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length);
-    }
-  }
-
-  return (
-    <dialog
-      ref={dialog}
-      className="modal command-palette"
-      aria-label={t("Quick open")}
-      onCancel={close}
-      onKeyDown={onKeyDown}
-    >
-      <div className="palette-input">
-        <Search aria-hidden="true" />
-        <input
-          name="quickOpenSearch"
-          role="combobox"
-          aria-expanded="true"
-          aria-controls={listId}
-          aria-activedescendant={selected >= 0 ? `${listId}-${selected}` : undefined}
-          aria-label={t("Quick open file")}
-          placeholder={t("Search files…")}
-          autoComplete="off"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setIndex(0);
-          }}
-        />
-        <kbd>Esc</kbd>
-      </div>
-      <div className="palette-results" ref={results}>
-        {error && (
-          <div className="palette-problem" role="alert">
-            <span>{problemText(error, t)}</span>
-            <button type="button" className="tab" onClick={() => setAttempt((count) => count + 1)}>
-              {t("Retry")}
-            </button>
-          </div>
-        )}
-        {!error && !items.length && (
-          <p className="empty" data-pending={loading || undefined}>
-            {loading ? t("Loading…") : t("No matching files.")}
-          </p>
-        )}
-        <div role="listbox" id={listId} aria-label={t("Quick open")}>
-          {items.map((item, row) => (
-            <button
-              key={item.id}
-              type="button"
-              role="option"
-              className="row"
-              tabIndex={-1}
-              id={`${listId}-${row}`}
-              aria-selected={row === selected}
-              onPointerMove={(event) => {
-                if (event.pointerType !== "touch") setIndex(row);
-              }}
-              onClick={() => choose(item)}
-            >
-              <FileIcon path={item.name} />
-              <span className="truncate">{item.name}</span>
-              {line && row === selected && <span className="palette-detail">:{line}</span>}
-              {item.detail && (
-                <span className="palette-path truncate" title={item.path}>
-                  {item.detail}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-        {(found?.length ?? 0) >= QUICK_OPEN_LIMIT && (
-          <p className="palette-note">
-            {t("Showing the first {count} files.", {
-              count: QUICK_OPEN_LIMIT,
-            })}
-          </p>
-        )}
+        {note}
       </div>
       <ToastHost inDialog />
     </dialog>

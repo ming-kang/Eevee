@@ -1,5 +1,5 @@
 import type { ModelChoice, ModelInfo, ThinkingLevel } from "@eevee/protocol";
-import { Check, ChevronDown, ChevronRight, Search, Settings2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Plus, Search, Settings2 } from "lucide-react";
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -46,6 +46,8 @@ export function ModelCascader({
   disabled,
   label: field,
   error,
+  appearance = "default",
+  providerLabel,
 }: {
   models: readonly ModelInfo[];
   value: ModelChoice | null;
@@ -56,6 +58,8 @@ export function ModelCascader({
   disabled?: boolean;
   label?: string;
   error?: string;
+  appearance?: "default" | "slot";
+  providerLabel?: (provider: string) => string;
 }) {
   const { t } = useI18n();
   const { open, setOpen, close, position, trigger, popover } = usePickerPopover("down", 276);
@@ -84,9 +88,13 @@ export function ModelCascader({
         : undefined,
     [models, value],
   );
-  const name =
-    current?.name ?? value?.modelId ?? t(emptyLabel ?? (allowDefault ? "Default" : "Choose model"));
-  const level = !current || current.reasoning ? value?.thinkingLevel : undefined;
+  const slot = appearance === "slot";
+  const name = slot
+    ? (current?.name ?? value?.modelId ?? t("Choose model"))
+    : (current?.name ??
+      value?.modelId ??
+      t(emptyLabel ?? (allowDefault ? "Default" : "Choose model")));
+  const level = slot ? undefined : !current || current.reasoning ? value?.thinkingLevel : undefined;
   const label = [name, level].filter(Boolean).join(" · ");
   const rowButton = (row: number) =>
     popover.current?.querySelector<HTMLButtonElement>(`[data-model-row="${row}"]`);
@@ -111,9 +119,13 @@ export function ModelCascader({
     setSubmenu(undefined);
   }
 
+  function rowLevels(model?: ModelInfo) {
+    return slot ? [] : thinkingLevels(model);
+  }
+
   function setMenu(row: number, inline = false) {
     clearTimeout(pending.current);
-    const levels = thinkingLevels(rows[row] ?? undefined);
+    const levels = rowLevels(rows[row] ?? undefined);
     const button = rowButton(row);
     const primary = popover.current?.getBoundingClientRect();
     if (levels.length < 2 || !button || !primary) {
@@ -209,7 +221,7 @@ export function ModelCascader({
     const inLevels = target?.dataset.level;
     const row =
       inLevels !== undefined ? (submenu?.row ?? -1) : Number(target?.dataset.modelRow ?? -1);
-    const levels = thinkingLevels(rows[row] ?? undefined);
+    const levels = rowLevels(rows[row] ?? undefined);
     const command = pickerKey(
       event.key,
       { row, level: inLevels === undefined ? null : Number(inLevels) },
@@ -255,7 +267,7 @@ export function ModelCascader({
         style={inline ? undefined : { left: submenu.left, top: submenu.top }}
         aria-label={t("Reasoning")}
       >
-        {thinkingLevels(model).map((level, index) => (
+        {rowLevels(model).map((level, index) => (
           <button
             type="button"
             className="picker-row"
@@ -275,20 +287,29 @@ export function ModelCascader({
   }
 
   function renderRow(model: ModelInfo | null, row: number) {
-    const hasSubmenu = thinkingLevels(model ?? undefined).length >= 2;
+    const hasSubmenu = rowLevels(model ?? undefined).length >= 2;
     return (
       <div key={model ? modelKey(model) : "default"}>
         <div className="model-slot" data-model-slot={row}>
           <button
             type="button"
-            className="picker-row"
+            className={model && providerLabel && query.trim() ? "picker-row py-1" : "picker-row"}
             data-model-row={row}
             aria-pressed={isCurrent(model)}
             title={model ? `${model.provider}/${model.id}` : undefined}
             onClick={() => choose(row)}
           >
             <span className="picker-check">{isCurrent(model) && <Check />}</span>
-            <span className="truncate">{model?.name ?? t(emptyLabel ?? "Default")}</span>
+            {model && providerLabel && query.trim() ? (
+              <span className="flex min-w-0 flex-col items-start">
+                <span className="max-w-full truncate">{model.name}</span>
+                <span className="max-w-full truncate text-xs text-muted">
+                  {providerLabel(model.provider)}
+                </span>
+              </span>
+            ) : (
+              <span className="truncate">{model?.name ?? t(emptyLabel ?? "Default")}</span>
+            )}
           </button>
           {hasSubmenu && (
             <button
@@ -315,12 +336,18 @@ export function ModelCascader({
     <>
       <button
         type="button"
-        className="button picker-trigger"
+        className={
+          slot
+            ? `button picker-trigger model-slot-trigger${value ? "" : " model-slot-unset"}`
+            : "button picker-trigger"
+        }
         ref={trigger}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         aria-haspopup="dialog"
-        title={label}
+        title={
+          slot && value && providerLabel ? `${name} · ${providerLabel(value.provider)}` : label
+        }
         aria-label={field || error ? [field, label, error].filter(Boolean).join(" · ") : undefined}
         data-invalid={error ? true : undefined}
         aria-disabled={disabled}
@@ -332,11 +359,32 @@ export function ModelCascader({
           setOpen(!open);
         }}
       >
-        <span className="model-label">
-          <span className="truncate">{name}</span>
-          {level && <span>· {level}</span>}
-        </span>
-        <ChevronDown />
+        {slot ? (
+          value ? (
+            <>
+              <span className="model-slot-text">
+                <span className="truncate">{name}</span>
+                <span className="model-slot-provider truncate">
+                  {providerLabel ? providerLabel(value.provider) : value.provider}
+                </span>
+              </span>
+              <ChevronDown />
+            </>
+          ) : (
+            <>
+              <Plus aria-hidden="true" />
+              <span>{t("Choose model")}</span>
+            </>
+          )
+        ) : (
+          <>
+            <span className="model-label">
+              <span className="truncate">{name}</span>
+              {level && <span>· {level}</span>}
+            </span>
+            <ChevronDown />
+          </>
+        )}
       </button>
       {open && (
         <div
@@ -383,7 +431,11 @@ export function ModelCascader({
               let rowIndex = rows[0] === null ? 1 : 0;
               return groups.map(({ provider, models: group }) => (
                 <div key={provider ?? "matches"}>
-                  {provider && <div className="picker-group">{provider}</div>}
+                  {provider && (
+                    <div className="picker-group">
+                      {providerLabel ? providerLabel(provider) : provider}
+                    </div>
+                  )}
                   {group.map((model) => renderRow(model, rowIndex++))}
                 </div>
               ));

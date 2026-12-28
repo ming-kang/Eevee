@@ -1,33 +1,57 @@
+import { type RefObject, useEffect, useEffectEvent } from "react";
 import { matchesShortcut } from "./shortcuts.ts";
 
-const TRANSCRIPT = ".transcript-frame";
-const DOCUMENT = "[data-document-find]";
+const PANES = ".workbench-center, .chat";
+const VIEWS = ".transcript-frame, [data-document-find], .history-tree, .task-reader";
 
-let touched: Element | undefined;
-globalThis.window?.addEventListener(
-  "pointerdown",
-  ({ target }) => {
-    if (target instanceof Element) touched = target;
-  },
-  { capture: true, passive: true },
-);
+let recentPane: WeakRef<Element> | undefined;
+function rememberPane({ target }: Event) {
+  if (!(target instanceof Element)) return;
+  const pane = target.closest(PANES);
+  if (pane && pane !== recentPane?.deref()) recentPane = new WeakRef(pane);
+}
+for (const name of ["focusin", "pointerdown", "wheel"]) {
+  globalThis.window?.addEventListener(name, rememberPane, { capture: true, passive: true });
+}
 
-const reach = (view: HTMLElement) => (view.matches(TRANSCRIPT) ? view.parentElement : view);
-
-export function answersFind(event: KeyboardEvent, view: HTMLElement | null) {
+export function findTarget(root: Document, recent?: Element) {
   if (
-    !view ||
-    event.defaultPrevented ||
-    event.isComposing ||
-    !matchesShortcut(event, "find") ||
-    document.activeElement?.closest("dialog[open]")
+    root.querySelector("dialog[open]") ||
+    root.activeElement?.closest('[role="menu"], [role="dialog"]')
   )
-    return false;
-  const visible = Array.from(
-    document.querySelectorAll<HTMLElement>(`${TRANSCRIPT}, ${DOCUMENT}`),
-  ).filter((element) => !element.closest("[hidden], [inert]") && element.clientHeight > 0);
-  const holding = (node: Element | null | undefined) =>
-    node && visible.find((element) => reach(element)?.contains(node));
-  const target = holding(document.activeElement) ?? holding(touched) ?? visible[0];
-  return target === view;
+    return;
+  const focused = root.activeElement?.closest(PANES);
+  const visible = Array.from(root.querySelectorAll<HTMLElement>(VIEWS)).filter(
+    (view) => !view.closest("[hidden], [inert]") && view.clientHeight > 0,
+  );
+  return (
+    visible.find((view) => focused?.contains(view)) ??
+    visible.find((view) => recent?.contains(view)) ??
+    visible[0]
+  );
+}
+
+export function useFindShortcut(
+  view: RefObject<HTMLElement | null>,
+  enabled: boolean,
+  open: () => void,
+) {
+  const run = useEffectEvent(open);
+  useEffect(() => {
+    if (!enabled) return;
+    function shortcut(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        !matchesShortcut(event, "find")
+      )
+        return;
+      if (!view.current || findTarget(document, recentPane?.deref()) !== view.current) return;
+      event.preventDefault();
+      run();
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [view, enabled]);
 }
