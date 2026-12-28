@@ -7,6 +7,7 @@ import {
   TicketId,
   validateWithSchema,
   WorkerId,
+  WorkerProfileSchema,
   WorkerTitleSchema,
 } from "@eevee/protocol";
 import { workerForId } from "../ticket-store.ts";
@@ -33,7 +34,7 @@ const workerParameters = obj({
   profile: opt(
     str({
       minLength: 1,
-      description: "start: model profile ID, required unless the Ticket has one.",
+      description: "start: configured Worker preset, required unless the Ticket has one.",
     }),
   ),
   workerId: opt({
@@ -68,7 +69,7 @@ const workerInput = union([
     ticketId: TicketId.schema,
     title: WorkerTitleSchema,
     prompt: str({ minLength: 1 }),
-    profile: opt(str({ minLength: 1 })),
+    profile: opt(WorkerProfileSchema),
   }),
   obj({ action: lit("send"), workerId: WorkerId.schema, message: str({ minLength: 1 }) }),
   obj({ action: lit("close"), workerId: WorkerId.schema, stopTasks: opt(bool()) }),

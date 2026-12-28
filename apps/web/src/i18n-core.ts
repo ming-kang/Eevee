@@ -737,7 +737,6 @@ export const zhCN = {
   "Copy {command}": "复制 {command}",
   Worker: "Worker",
   "Worker Profile": "Worker 预设",
-  "Add profile": "添加预设",
   "Not set": "未设置",
   "Fast, lightweight model for simple, well-scoped tasks.":
     "快速、轻量的模型，适合简单、范围明确的任务。",
@@ -745,9 +744,6 @@ export const zhCN = {
     "通用模型，适合日常的调研、写作和执行。",
   "High-capability model for complex reasoning and high-stakes work.":
     "能力更强的模型，适合复杂推理和重要工作。",
-  "Each profile needs a name, description and model.": "每个预设都需要名称、描述和模型。",
-  "Profile name conflicts with a built-in profile.": "预设名称与内置预设冲突。",
-  "Duplicate profile name: {name}": "预设名称重复：{name}",
   Skills: "技能",
   MCP: "MCP",
   "Settings sections": "设置分类",
@@ -849,10 +845,7 @@ export const zhCN = {
   "Search…": "搜索…",
   "No matching models": "没有匹配的模型",
   "Manage providers…": "管理供应商…",
-  "Profile name": "预设名称",
-  "Description in English": "英文描述",
   "Model profile": "模型预设",
-  "Remove profile": "移除预设",
   "Open {source}": "打开 {source}",
   "Quoted source is unavailable": "引用的来源不可用",
   "This link leads nowhere": "这个链接打不开",

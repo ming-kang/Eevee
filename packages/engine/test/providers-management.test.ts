@@ -13,7 +13,12 @@ import {
   type ModelRuntime,
 } from "@eevee/agent/models";
 import type { ProjectHandle } from "@eevee/core";
-import { type AffectedModelReference, REDACTED_SECRET, WorkerId } from "@eevee/protocol";
+import {
+  type AffectedModelReference,
+  REDACTED_SECRET,
+  WORKER_PROFILE_DESCRIPTIONS,
+  WorkerId,
+} from "@eevee/protocol";
 import type { ProviderDeps } from "../src/engine-providers.ts";
 import { getProviderDetail } from "../src/engine-providers-read.ts";
 import {
@@ -341,7 +346,7 @@ test("saved-provider probe, atomic model import, and smoke test work against an 
   }
 });
 
-test("provider and model update/delete report affectedRoles across the Router and model profiles", async () => {
+test("provider and model update/delete report affectedRoles across the Router and worker profiles", async () => {
   const { client } = shared;
   await client.createProvider({
     id: "role-provider",
@@ -360,14 +365,10 @@ test("provider and model update/delete report affectedRoles across the Router an
       router: { provider: "role-provider", modelId: "m-main" },
     },
   });
-  await client.putModelProfiles({
-    profiles: [
-      {
-        id: "fast",
-        model: { provider: "role-provider", modelId: "m-side" },
-        description: "Fast worker",
-      },
-    ],
+  await client.patchSettings({
+    models: {
+      workers: { Quick: { provider: "role-provider", modelId: "m-side" } },
+    },
   });
 
   const rolesOf = (result: { affectedRoles?: AffectedModelReference[] }) =>
@@ -385,7 +386,7 @@ test("provider and model update/delete report affectedRoles across the Router an
   ]);
   const providerRoles = [
     { role: "router", target: "settings.models.router", modelId: "m-main" },
-    { role: "profile", target: "profile:fast", modelId: "m-side" },
+    { role: "profile", target: "profile:Quick", modelId: "m-side" },
   ];
   const providerUpdated = await client.updateProvider("role-provider", {
     name: "Role Provider v2",
@@ -393,14 +394,13 @@ test("provider and model update/delete report affectedRoles across the Router an
   assert.deepEqual(rolesOf(providerUpdated), providerRoles);
   const sideDeleted = await client.deleteProviderModel("role-provider", "m-side");
   assert.deepEqual(rolesOf(sideDeleted), [
-    { role: "profile", target: "profile:fast", modelId: "m-side" },
+    { role: "profile", target: "profile:Quick", modelId: "m-side" },
   ]);
   assert.ok(sideDeleted.affectedRoles?.every((r) => r.impact === "missing"));
 
   const providerDeleted = await client.deleteProvider("role-provider");
   assert.deepEqual(rolesOf(providerDeleted), providerRoles);
-  await client.patchSettings({ models: { router: null } });
-  await client.putModelProfiles({ profiles: [] });
+  await client.patchSettings({ models: { router: null, workers: null } });
 });
 
 test("provider detail and config export redact secrets by default while preserving stored secrets on redacted writes and imports", async () => {
@@ -572,7 +572,6 @@ test("importConfig applies prepared models config on success and rejects invalid
         client.importConfig({
           version: 1,
           settings: { backgroundAfterMs: 11 },
-          modelProfiles: { profiles: [] },
           mcpServers: {},
           modelsConfig: {
             providers: {
@@ -595,7 +594,6 @@ test("importConfig applies prepared models config on success and rejects invalid
       const imported = await client.importConfig({
         version: 1,
         settings: { backgroundAfterMs: 12 },
-        modelProfiles: { profiles: [] },
         mcpServers: {},
         modelsConfig: {
           providers: {
@@ -663,7 +661,7 @@ for (const failure of ["hydration", "SQLite", "SQLite without prior file"] as co
         } else {
           using db = new DatabaseSync(engine.layout.engineDb);
           db.exec(`
-            CREATE TRIGGER abort_import BEFORE INSERT ON kv WHEN NEW.key = 'model_profiles'
+            CREATE TRIGGER abort_import BEFORE UPDATE ON kv WHEN NEW.key = 'settings'
             BEGIN SELECT RAISE(ABORT, 'simulated SQLite failure'); END;
           `);
         }
@@ -672,7 +670,6 @@ for (const failure of ["hydration", "SQLite", "SQLite without prior file"] as co
           engine.settings.importConfig({
             version: 1,
             settings: { backgroundAfterMs: 22 },
-            modelProfiles: { profiles: [] },
             mcpServers: {},
             modelsConfig: {
               providers: {
@@ -844,17 +841,11 @@ test("getProviderDetail only inspects the requested provider without scanning un
   assert.deepEqual(checkAuthCalls, ["target-p"]);
 });
 
-test("provider, model profile, and global skills writes wait behind an in-flight importConfig", async () => {
+test("provider, worker model, and global skills writes wait behind an in-flight importConfig", async () => {
   await withTestEngine(
     async ({ engine, dir, home }) => {
-      await engine.settings.putModelProfiles({
-        profiles: [
-          {
-            id: "initial-prof",
-            model: { provider: "init-p", modelId: "init-1" },
-            description: "Initial profile",
-          },
-        ],
+      await engine.settings.patch({
+        models: { workers: { Quick: { provider: "init-p", modelId: "init-1" } } },
       });
       await engine.skills.putPolicy({ policy: { baseSkill: "disabled" } });
       const workspace = join(dir, "workspace");
@@ -885,7 +876,6 @@ test("provider, model profile, and global skills writes wait behind an in-flight
       const importPromise = engine.settings.importConfig({
         version: 1,
         settings: { backgroundAfterMs: 9 },
-        modelProfiles: { profiles: [] },
         skillsPolicy: { importedSkill: "model" },
         mcpServers: { bad: { command: "bad-cmd", exposure: "direct" } },
         modelsConfig: {
@@ -909,22 +899,16 @@ test("provider, model profile, and global skills writes wait behind an in-flight
         apiKey: "conc-key",
         models: [{ id: "conc-1", name: "Concurrent Model" }],
       });
-      const putProfilesPromise = engine.settings.putModelProfiles({
-        profiles: [
-          {
-            id: "conc-prof",
-            model: { provider: "concurrent-p", modelId: "conc-1" },
-            description: "Concurrent profile",
-          },
-        ],
+      const patchWorkersPromise = engine.settings.patch({
+        models: { workers: { Balanced: { provider: "concurrent-p", modelId: "conc-1" } } },
       });
       const putSkillsPromise = engine.skills.putPolicy({ policy: { concurrentSkill: "user" } });
       rejectApply(new Error("simulated apply failure"));
 
       await assert.rejects(importPromise, /simulated apply failure/);
-      const [createdProvider, updatedProfiles, updatedSkills] = await Promise.all([
+      const [createdProvider, updatedSettings, updatedSkills] = await Promise.all([
         createProviderPromise,
-        putProfilesPromise,
+        patchWorkersPromise,
         putSkillsPromise,
       ]);
       assert.equal(createdProvider.provider.id, "concurrent-p");
@@ -934,8 +918,11 @@ test("provider, model profile, and global skills writes wait behind an in-flight
       assert.deepEqual(Object.keys(diskModels.providers).sort(), ["concurrent-p", "imported"]);
       assert.ok(engine.models().getModel("imported", "imp-1"));
       assert.ok(engine.models().getModel("concurrent-p", "conc-1"));
-      assert.deepEqual(engine.settings.get(), { backgroundAfterMs: 9 });
-      assert.deepEqual(engine.settings.getModelProfiles(), updatedProfiles);
+      assert.deepEqual(engine.settings.get(), updatedSettings);
+      assert.deepEqual(updatedSettings, {
+        backgroundAfterMs: 9,
+        models: { workers: { Balanced: { provider: "concurrent-p", modelId: "conc-1" } } },
+      });
       assert.deepEqual((await engine.skills.list()).globalPolicy, updatedSkills.globalPolicy);
       assert.deepEqual(updatedSkills.globalPolicy, { concurrentSkill: "user" });
     },
@@ -972,9 +959,8 @@ test("catalog updates, reload and import reconcile open roles with fresh project
         models: [{ id: choice.modelId, reasoning: true, contextWindow: 128_000, maxTokens: 4096 }],
       };
       await client.createProvider({ ...provider, id: choice.provider, apiKey: "local-key" });
-      await client.putSettings({ models: { router: choice } });
-      await client.putModelProfiles({
-        profiles: [{ id: "Balanced", description: "Everyday work", model: choice }],
+      await client.putSettings({
+        models: { router: choice, workers: { Balanced: choice } },
       });
       const open = async () => {
         const { project } = await client.createProject({ workspaces: [dir] });
@@ -1072,13 +1058,11 @@ test("the Router sees only saved profiles, and a closed project stops refreshing
           );
       };
       assert.match((await profiles()) ?? "", /No Worker profile has a model/);
-      await client.putModelProfiles({
-        profiles: [
-          { id: "Quick", description: "Small tasks", model: { provider: "p", modelId: "m" } },
-        ],
+      await client.patchSettings({
+        models: { workers: { Quick: { provider: "p", modelId: "m" } } },
       });
       await handle.configApplied();
-      assert.match((await profiles()) ?? "", /- Quick: Small tasks/);
+      assert.ok((await profiles())?.includes(`- Quick: ${WORKER_PROFILE_DESCRIPTIONS.Quick}`));
       await client.deleteProject(id);
       const previous = handle.configStatus;
       await client.reloadModels();

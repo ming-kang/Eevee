@@ -4,13 +4,14 @@ import {
   ProjectId,
   TicketId,
   type TicketSummary,
+  WORKER_PROFILES,
   WorkerId,
+  type WorkerProfile,
 } from "@eevee/protocol";
 import { useState } from "react";
 import { BoardList } from "./board-list.tsx";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
-import type { BuiltinProfileId } from "./model-profiles-core.ts";
 import type { OnboardingStep } from "./onboarding-core.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import { Message } from "./transcript-message.tsx";
@@ -19,13 +20,13 @@ const SAMPLE_WORK = {
   Quick: "Check every link in the docs",
   Balanced: "Draft the release notes",
   Precise: "Review the breaking changes",
-} as const satisfies Record<BuiltinProfileId, LocaleKey>;
+} as const satisfies Record<WorkerProfile, LocaleKey>;
 
 const SAMPLE_PROJECT = ProjectId.parse("p-00000000-0000-4000-8000-000000000000");
 const nothing = () => {};
 const noSource = () => undefined;
 
-type PreviewProfile = { readonly id: string; readonly model: ModelChoice | null };
+type PreviewProfile = { readonly id: WorkerProfile; readonly model: ModelChoice | null };
 
 export function WelcomePreview({
   step,
@@ -47,8 +48,8 @@ export function WelcomePreview({
   const modelName = (choice: ModelChoice) =>
     models.find(({ provider, id }) => provider === choice.provider && id === choice.modelId)
       ?.name ?? choice.modelId;
-  const staffed = (Object.keys(SAMPLE_WORK) as BuiltinProfileId[]).flatMap<{
-    id: BuiltinProfileId;
+  const staffed = WORKER_PROFILES.flatMap<{
+    id: WorkerProfile;
     model: ModelChoice | null;
   }>((id) => {
     if (!profiles) return [];

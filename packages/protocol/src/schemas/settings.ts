@@ -20,7 +20,6 @@ import {
 } from "./common.ts";
 import { McpServerConfigSchema } from "./mcp.ts";
 import { ModelsConfigInputSchema } from "./models.ts";
-import { ModelProfilesDocumentSchema } from "./providers.ts";
 import { SkillPolicyMapSchema } from "./skills.ts";
 
 const NetworkProxySchema = obj({
@@ -53,7 +52,6 @@ export type EngineSettingsPatch = Static<typeof EngineSettingsPatchSchema>;
 
 const bundleFields = {
   version: lit(1),
-  modelProfiles: ModelProfilesDocumentSchema,
   mcpServers: map(McpServerConfigSchema),
   skillsPolicy: opt(SkillPolicyMapSchema),
   modelsConfig: opt(ModelsConfigInputSchema),

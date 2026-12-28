@@ -21,7 +21,7 @@ import {
   str,
   unknown,
 } from "@earendil-works/pi-schema";
-import { ApiProblemSchema, ModelChoiceSchema, ThinkingLevelSchema } from "./common.ts";
+import { ApiProblemSchema, ThinkingLevelSchema } from "./common.ts";
 
 export { ModelCostSchema, ModelInputLimitsSchema, ModelPromptCacheSchema, ThinkingLevelMapSchema };
 
@@ -286,31 +286,3 @@ export const ReloadModelsResponseSchema = obj({
   diagnostics: arr(ModelsConfigDiagnosticSchema),
 });
 export type ReloadModelsResponse = Static<typeof ReloadModelsResponseSchema>;
-
-const ModelProfileSchema = obj({
-  id: str({ minLength: 1 }),
-  model: ModelChoiceSchema,
-  description: str({ minLength: 1 }),
-});
-export type ModelProfile = Static<typeof ModelProfileSchema>;
-
-export const ModelProfilesDocumentSchema = obj({
-  profiles: arr(ModelProfileSchema),
-  notes: opt(str()),
-});
-export type ModelProfilesDocument = Static<typeof ModelProfilesDocumentSchema>;
-
-export const DEFAULT_MODEL_PROFILE_PRESETS = [
-  {
-    id: "Quick",
-    description: "Fast, lightweight model for simple, well-scoped tasks.",
-  },
-  {
-    id: "Balanced",
-    description: "General-purpose model for everyday research, writing, and execution.",
-  },
-  {
-    id: "Precise",
-    description: "High-capability model for complex reasoning and high-stakes work.",
-  },
-] as const;

@@ -71,14 +71,14 @@ test("reusing a title never revives an old URL or cursor", async () => {
     const input = { title: "Naming", workspaces: [workspace] };
     const first = await engine.projects.create(input);
     {
-      using work = await createRouterWork(engine, first.id);
-      await work.create({ content: `# First\n` });
+      using lease = await engine.acquireProject(first.id);
+      await lease.handle.router.work.create({ content: `# First\n` });
     }
     await engine.projects.delete(first.id);
     const second = await engine.projects.create(input);
     {
-      using work = await createRouterWork(engine, second.id);
-      await work.create({ content: `# Second\n` });
+      using lease = await engine.acquireProject(second.id);
+      await lease.handle.router.work.create({ content: `# Second\n` });
     }
     assert.notEqual(first.id, second.id);
     await assert.rejects(engine.acquireProject(first.id), isNotFound);
@@ -167,10 +167,10 @@ test("a committed session self-heals when its initialization flag was never writ
   let id: ProjectId;
   try {
     id = (await first.projects.create({ workspaces: [workspace], title: "Heal" })).id;
-    using work = await createRouterWork(first, id);
-    const ticket = await work.create({ content: "# First\n" });
+    using lease = await first.acquireProject(id);
+    const ticket = await lease.handle.router.work.create({ content: "# First\n" });
     assert.equal(ticket.id, "t-1");
-    await work.handle.settled();
+    await lease.handle.settled();
   } finally {
     await first.close();
   }
@@ -249,8 +249,8 @@ for (const phase of ["marked", "renamed"] as const) {
       assert.ok(ProjectId.is(project.id));
       oldId = project.id;
       const oldPaths = projectPaths(layout, project.id);
-      using work = await createRouterWork(engine, project.id);
-      await work.create({ content: `# Old project data\n` });
+      using lease = await engine.acquireProject(project.id);
+      await lease.handle.router.work.create({ content: `# Old project data\n` });
       assert.equal(
         (await engine.withProject(project.id, ({ snapshot }) => snapshot())).tickets.length,
         1,
@@ -297,9 +297,9 @@ test("opening a project refuses a session copied from another project", async (t
   try {
     firstId = (await seed.projects.create({ workspaces: [workspace], title: "First" })).id;
     secondId = (await seed.projects.create({ workspaces: [workspace], title: "Second" })).id;
-    using work = await createRouterWork(seed, firstId);
-    await work.create({ content: "# Owned\n" });
-    await work.handle.settled();
+    using lease = await seed.acquireProject(firstId);
+    await lease.handle.router.work.create({ content: "# Owned\n" });
+    await lease.handle.settled();
   } finally {
     await seed.close();
   }
@@ -405,10 +405,7 @@ async function openIdleEngine(
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   const model = options.defaultModelSlots?.router;
-  if (model)
-    await engine.settings.putModelProfiles({
-      profiles: [{ id: "Balanced", description: "Everyday work", model }],
-    });
+  if (model) await engine.settings.patch({ models: { workers: { Balanced: model } } });
   const { id } = await engine.projects.create({ workspaces: [dir] });
   return { engine, id };
 }

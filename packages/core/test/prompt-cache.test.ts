@@ -52,15 +52,6 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     config: {
       title: "Prompt Cache Project",
       sharedInstructions: "Initial shared directive.",
-      modelProfiles: {
-        profiles: [
-          {
-            id: "Balanced",
-            description: "Everyday",
-            model: { provider: "faux", modelId: "faux-1" },
-          },
-        ],
-      },
     },
     project: { mcp },
   });

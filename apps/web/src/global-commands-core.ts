@@ -77,7 +77,6 @@ export function settingsCommands(
       ["general", "settings-general", "General", "settings"],
       ["providers", "settings-providers", "Providers", "api key oauth"],
       ["models", "settings-models", "Models", "router worker"],
-      ["models", "settings-profiles", "Worker Profile", "custom profile"],
       ["mcp", "settings-mcp", "MCP", "servers tools"],
       ["skills", "settings-skills", "Skills", ""],
       ["usage", "settings-usage", "Usage", "tokens cost"],

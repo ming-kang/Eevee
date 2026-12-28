@@ -1,9 +1,15 @@
-import type { ModelChoice, ModelInfo, ModelProfilesDocument } from "@eevee/protocol";
+import type {
+  ModelChoice,
+  ModelInfo,
+  WorkerModels,
+  WorkerModelsPatch,
+  WorkerProfile,
+} from "@eevee/protocol";
 import {
-  type BuiltinProfileId,
-  splitModelProfiles,
-  updateBuiltinProfileModel,
-} from "./model-profiles-core.ts";
+  configuredWorkerProfiles,
+  WORKER_PROFILE_DESCRIPTIONS,
+  WORKER_PROFILES,
+} from "@eevee/protocol";
 import { readStorageJson, removeStorage, writeStorage } from "./storage.ts";
 
 const ONBOARDING_KEY = "eevee:onboarding";
@@ -57,17 +63,17 @@ export function isModelAvailable(
   );
 }
 
-const hasUsableProfile = (document: ModelProfilesDocument, models: readonly ModelInfo[]) =>
-  document.profiles.some(({ model }) => isModelAvailable(model, models));
+const hasUsableProfile = (workers: WorkerModels | undefined, models: readonly ModelInfo[]) =>
+  configuredWorkerProfiles(workers).some(({ model }) => isModelAvailable(model, models));
 
 export function firstUnfinishedStep(
   models: readonly ModelInfo[],
   router: ModelChoice | null | undefined,
-  profiles: ModelProfilesDocument,
+  workers: WorkerModels | undefined,
 ): OnboardingStep {
   if (!models.length) return "providers";
   if (!isModelAvailable(router, models)) return "router";
-  return hasUsableProfile(profiles, models) ? "project" : "workers";
+  return hasUsableProfile(workers, models) ? "project" : "workers";
 }
 
 export function shownStep(
@@ -79,31 +85,26 @@ export function shownStep(
   return isPast ? unfinished : wanted;
 }
 
-export type PickedProfiles = Partial<Record<BuiltinProfileId, ModelChoice | null>>;
+export type PickedProfiles = Partial<Record<WorkerProfile, ModelChoice | null>>;
 
 export function onboardingProfiles(
-  document: ModelProfilesDocument,
+  workers: WorkerModels | undefined,
   picked: PickedProfiles,
   router: ModelChoice | null | undefined,
   models: readonly ModelInfo[],
 ) {
-  const { builtins, custom } = splitModelProfiles(document.profiles);
-  const suggested = hasUsableProfile(document, models) ? null : (router ?? null);
-  const rows = builtins.map((profile) => {
-    const saved = profile.id === "Balanced" && suggested ? suggested : profile.model;
-    const model = profile.id in picked ? picked[profile.id] : saved;
-    return { ...profile, model: isModelAvailable(model, models) ? model : null };
+  const patch: WorkerModelsPatch = {};
+  if (!hasUsableProfile(workers, models) && isModelAvailable(router, models))
+    patch.Balanced = router;
+  const rows = WORKER_PROFILES.map((id) => {
+    const choice = picked[id];
+    if (choice === null || isModelAvailable(choice, models)) patch[id] = choice;
+    const model = id in patch ? patch[id] : workers?.[id];
+    return {
+      id,
+      description: WORKER_PROFILE_DESCRIPTIONS[id],
+      model: isModelAvailable(model, models) ? model : null,
+    };
   });
-  const usable = custom.filter(({ model }) => isModelAvailable(model, models));
-  return { rows, custom: usable, ready: usable.length > 0 || rows.some(({ model }) => model) };
-}
-
-export function saveOnboardingProfiles(
-  document: ModelProfilesDocument,
-  rows: ReturnType<typeof onboardingProfiles>["rows"],
-  picked: PickedProfiles,
-): ModelProfilesDocument {
-  return rows
-    .filter(({ id, model }) => model || id in picked)
-    .reduce((next, { id, model }) => updateBuiltinProfileModel(next, id, model), document);
+  return { rows, patch, ready: rows.some(({ model }) => model) };
 }

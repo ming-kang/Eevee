@@ -12,9 +12,8 @@ import {
   type EngineSettingsPatch,
   EngineSettingsPatchSchema,
   EngineSettingsSchema,
-  type ModelProfilesDocument,
-  ModelProfilesDocumentSchema,
   type ModelSlots,
+  type ModelSlotsPatch,
   type ModelsConfigInput,
   type ProjectId,
   parseConfigBackup,
@@ -22,6 +21,9 @@ import {
   type SkillPolicyMap,
   SkillPolicyMapSchema,
   type ToolsSettings,
+  WORKER_PROFILES,
+  type WorkerModels,
+  type WorkerModelsPatch,
 } from "@eevee/protocol";
 import {
   redactEngineSettings,
@@ -46,7 +48,6 @@ import type { KeyedSerialQueue } from "./serial-queue.ts";
 import { type EngineStore, KV_PENDING_IMPORT, mergeToolsSettings } from "./store.ts";
 
 export const KV_SETTINGS = "settings";
-const KV_MODEL_PROFILES = "model_profiles";
 export const KV_SKILLS_POLICY = "skills_policy";
 
 export type EngineDefaults = {
@@ -57,10 +58,6 @@ export type EngineDefaults = {
 
 export function readEngineSettings(store: EngineStore): EngineSettings {
   return store.getKvParsed(KV_SETTINGS, EngineSettingsSchema) ?? {};
-}
-
-export function readModelProfiles(store: EngineStore): ModelProfilesDocument {
-  return store.getKvParsed(KV_MODEL_PROFILES, ModelProfilesDocumentSchema) ?? { profiles: [] };
 }
 
 export function readGlobalSkillsPolicy(store: EngineStore): SkillPolicyMap {
@@ -74,13 +71,35 @@ export function effectiveSkillsPolicy(store: EngineStore, projectId: ProjectId):
   return { ...globalPolicy, ...projectPolicy };
 }
 
+function mergeWorkerModels(
+  base: WorkerModels | undefined,
+  patch: WorkerModelsPatch | null | undefined,
+): WorkerModels | undefined {
+  if (patch === null) return undefined;
+  if (patch === undefined) return base;
+  const next: WorkerModels = { ...base };
+  for (const id of WORKER_PROFILES) {
+    const choice = patch[id];
+    if (choice === undefined) continue;
+    if (choice === null) delete next[id];
+    else next[id] = choice;
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
 function mergeModelSlots(
   base: ModelSlots | undefined,
-  patch: EngineSettingsPatch["models"],
+  patch: ModelSlotsPatch | null | undefined,
 ): ModelSlots | undefined {
   if (patch === null) return undefined;
-  if (patch?.router === undefined) return base;
-  return patch.router === null ? undefined : { router: patch.router };
+  if (patch === undefined) return base;
+  const router = patch.router === undefined ? base?.router : (patch.router ?? undefined);
+  const workers = mergeWorkerModels(base?.workers, patch.workers);
+  if (router === undefined && workers === undefined) return undefined;
+  return {
+    ...(router === undefined ? {} : { router }),
+    ...(workers === undefined ? {} : { workers }),
+  };
 }
 
 function mergeEngineSettings(current: EngineSettings, patch: EngineSettingsPatch): EngineSettings {
@@ -104,12 +123,6 @@ function normalizeEngineSettings(settings: EngineSettings): EngineSettings {
   return settings.proxy === undefined
     ? settings
     : { ...settings, proxy: normalizeNetworkProxy(settings.proxy) };
-}
-
-function putModelProfiles(store: EngineStore, doc: ModelProfilesDocument): ModelProfilesDocument {
-  const validated = parseWithSchema(ModelProfilesDocumentSchema, doc, "ModelProfilesDocument");
-  store.setKv(KV_MODEL_PROFILES, validated);
-  return validated;
 }
 
 function patchEngineSettings(store: EngineStore, patch: EngineSettingsPatch): EngineSettings {
@@ -188,7 +201,6 @@ async function exportEngineConfig(
   return {
     version: 1,
     settings: includeSecrets ? settings : redactEngineSettings(settings),
-    modelProfiles: readModelProfiles(deps.store),
     mcpServers,
     ...(skillsPolicy === undefined ? {} : { skillsPolicy }),
     ...(modelsConfig === undefined ? {} : { modelsConfig }),
@@ -239,7 +251,6 @@ function modelsHash(text: string): string {
 function commitImport(store: EngineStore, config: ConfigBundle): void {
   store.transaction(() => {
     store.setKv(KV_SETTINGS, config.settings);
-    store.setKv(KV_MODEL_PROFILES, config.modelProfiles);
     if (config.skillsPolicy === undefined) store.deleteKv(KV_SKILLS_POLICY);
     else store.setKv(KV_SKILLS_POLICY, config.skillsPolicy);
     store.setKv(KV_MCP_SERVERS, config.mcpServers);
@@ -312,8 +323,6 @@ export type SettingsHandle = {
   get(): EngineSettings;
   patch(patch: EngineSettingsPatch): Promise<EngineSettings>;
   put(next: EngineSettings): Promise<EngineSettings>;
-  getModelProfiles(): ModelProfilesDocument;
-  putModelProfiles(doc: ModelProfilesDocument): Promise<ModelProfilesDocument>;
   exportConfig(opts?: ExportConfigOptions): Promise<ConfigBundle>;
   importConfig(input: ConfigBundle): Promise<ConfigBundle>;
 };
@@ -326,10 +335,6 @@ export function createSettingsHandle(deps: ImportConfigDeps): SettingsHandle {
     ),
     put: guardAsync(deps.assertOpen, (next) =>
       commitConfig(deps, undefined, () => putEngineSettings(deps.store, next)),
-    ),
-    getModelProfiles: guardSync(deps.assertOpen, () => readModelProfiles(deps.store)),
-    putModelProfiles: guardAsync(deps.assertOpen, (doc) =>
-      commitConfig(deps, undefined, () => putModelProfiles(deps.store, doc)),
     ),
     exportConfig: guardAsync(deps.assertOpen, (opts) =>
       enqueueConfigMutation(deps, () => exportEngineConfig(deps, opts)),

@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  DEFAULT_MODEL_PROFILE_PRESETS,
-  type ModelChoice,
-  type ModelInfo,
-  type ModelProfilesDocument,
-  type ThinkingLevel,
-} from "@eevee/protocol";
+import type { ModelChoice, ModelInfo, ThinkingLevel } from "@eevee/protocol";
 import {
   directModelChoice,
   groupModels,
@@ -14,11 +8,7 @@ import {
   pickerKey,
   thinkingLevels,
 } from "./model-picker-core.ts";
-import {
-  replaceCustomModelProfiles,
-  splitModelProfiles,
-  updateBuiltinProfileModel,
-} from "./model-profiles-core.ts";
+import { workerModelPatch } from "./settings-general-core.ts";
 
 const fixture = (
   provider: string,
@@ -109,64 +99,12 @@ test("keyboard moves between search, model rows, and only nontrivial submenus", 
   assert.deepEqual(pickerKey("ArrowLeft", level, 4, 3), { kind: "focus", focus: row });
 });
 
-const fastModel: ModelChoice = { provider: "openai", modelId: "gpt-5-mini" };
-const balancedModel: ModelChoice = {
-  provider: "anthropic",
-  modelId: "claude-sonnet-4-6",
-  thinkingLevel: "medium",
-};
-const preciseModel: ModelChoice = {
-  provider: "anthropic",
-  modelId: "claude-opus-4-6",
-  thinkingLevel: "high",
-};
-const customModel: ModelChoice = { provider: "openai", modelId: "o4-mini" };
-test("splitModelProfiles keeps canonical built-in order and descriptions and isolates customs", () => {
-  const { builtins, custom } = splitModelProfiles([
-    { id: "Precise", description: "stale text", model: preciseModel },
-    { id: "Research", description: "Long context research", model: customModel },
-  ]);
-  assert.deepEqual(
-    builtins.map(({ id }) => id),
-    ["Quick", "Balanced", "Precise"],
-  );
-  assert.equal(builtins[2]?.model, preciseModel);
-  assert.equal(builtins[2]?.description, DEFAULT_MODEL_PROFILE_PRESETS[2].description);
-  assert.deepEqual(custom, [
-    { id: "Research", description: "Long context research", model: customModel },
-  ]);
-});
-
-test("setting/clearing built-ins enforces canonical order; custom replace keeps built-ins", () => {
-  const initial: ModelProfilesDocument = {
-    profiles: [{ id: "Research", description: "Custom profile", model: customModel }],
-    notes: "keep notes",
+test("worker model patches set or clear only the selected preset", () => {
+  const precise: ModelChoice = {
+    provider: "anthropic",
+    modelId: "claude-opus-4-6",
+    thinkingLevel: "high",
   };
-  const withBalanced = updateBuiltinProfileModel(initial, "Balanced", balancedModel);
-  assert.equal(withBalanced.notes, "keep notes");
-  assert.deepEqual(
-    withBalanced.profiles.map((i) => i.id),
-    ["Balanced", "Research"],
-  );
-  const withQuick = updateBuiltinProfileModel(withBalanced, "Quick", fastModel);
-  assert.deepEqual(
-    withQuick.profiles.map((i) => i.id),
-    ["Quick", "Balanced", "Research"],
-  );
-  assert.deepEqual(
-    updateBuiltinProfileModel(withQuick, "Balanced", null).profiles.map((i) => i.id),
-    ["Quick", "Research"],
-  );
-  const doc: ModelProfilesDocument = {
-    profiles: [
-      { id: "Quick", description: DEFAULT_MODEL_PROFILE_PRESETS[0].description, model: fastModel },
-      { id: "OldCustom", description: "Old", model: customModel },
-    ],
-  };
-  assert.deepEqual(
-    replaceCustomModelProfiles(doc, [
-      { id: "Reviewer", description: "Code review", model: balancedModel },
-    ]).profiles.map((i) => i.id),
-    ["Quick", "Reviewer"],
-  );
+  assert.deepEqual(workerModelPatch("Precise", precise), { Precise: precise });
+  assert.deepEqual(workerModelPatch("Balanced", null), { Balanced: null });
 });

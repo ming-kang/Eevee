@@ -19,7 +19,7 @@ import { AgentDoc, UsageDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AuthStorage } from "@eevee/agent/models";
 import type { ConfigBundle, NetworkProxy } from "@eevee/protocol";
-import { API_PREFIX, type ProjectId } from "@eevee/protocol";
+import { API_PREFIX, type ProjectId, WORKER_PROFILE_DESCRIPTIONS } from "@eevee/protocol";
 import type { LoginStreamEvent } from "@eevee/protocol/client";
 import { Engine } from "../src/engine.ts";
 import { engineKnobs, KV_SETTINGS } from "../src/engine-config.ts";
@@ -227,7 +227,7 @@ test("providers list, API key login/logout, interactive OAuth, cancel, and the a
   });
 });
 
-test("settings, model profiles, project updates, and instructions take effect live on the next LLM request", async () => {
+test("settings, worker model bindings, project updates, and instructions take effect live on the next LLM request", async () => {
   await withTempDir(async (dir) => {
     const ws1 = join(dir, "ws1");
     const ws2 = join(dir, "ws2");
@@ -279,15 +279,8 @@ test("settings, model profiles, project updates, and instructions take effect li
 
       await client.updateProject(projectId, { sharedInstructions: "Shared directive v2" });
 
-      await client.putModelProfiles({
-        profiles: [
-          {
-            id: "fast-worker",
-            model: { provider: "faux", modelId: "faux-2" },
-            description: "Quick edits",
-          },
-        ],
-        notes: "Prefer fast-worker for simple tasks.",
+      await client.patchSettings({
+        models: { workers: { Quick: { provider: "faux", modelId: "faux-2" } } },
       });
 
       const updatedProj = await client.updateProject(projectId, {
@@ -307,8 +300,7 @@ test("settings, model profiles, project updates, and instructions take effect li
       assert.ok(seenPrompts[1]?.includes("Shared directive v2"));
       assert.equal(seenPrompts[1]?.includes("Shared directive v1"), false);
       assert.ok(seenPrompts[1]?.includes("Project: Beta"));
-      assert.ok(seenPrompts[1]?.includes("- fast-worker: Quick edits"));
-      assert.ok(seenPrompts[1]?.includes("Prefer fast-worker for simple tasks."));
+      assert.ok(seenPrompts[1]?.includes(`- Quick: ${WORKER_PROFILE_DESCRIPTIONS.Quick}`));
       assert.ok(seenPrompts[1]?.includes("WS2_LIVE_CONTEXT_MARKER"));
       assert.equal(seenPrompts[1]?.includes("WS1_ONLY_CONTEXT_MARKER"), false);
       assert.equal(seenModels[1], "faux-2");
@@ -421,16 +413,141 @@ test("the Router model in settings overrides the default until it is cleared", a
     try {
       const fallback = { provider: "faux", modelId: MODEL_ID };
       const router = { provider: "faux", modelId: "custom-router" };
-      const knobs = engineKnobs(store, { defaultModelSlots: { router: fallback } });
-      assert.deepEqual(knobs.current().modelSlots, { router: fallback });
-      store.setKv(KV_SETTINGS, { models: { router } });
-      assert.deepEqual(knobs.current().modelSlots, { router });
+      const knobs = engineKnobs(store, {
+        defaultModelSlots: { router: fallback, workers: { Balanced: fallback } },
+      });
+      assert.deepEqual(knobs.current().modelSlots, {
+        router: fallback,
+        workers: { Balanced: fallback },
+      });
+      store.setKv(KV_SETTINGS, { models: { router, workers: { Balanced: router } } });
+      assert.deepEqual(knobs.current().modelSlots, {
+        router,
+        workers: { Balanced: router },
+      });
       store.setKv(KV_SETTINGS, {});
-      assert.deepEqual(knobs.current().modelSlots, { router: fallback });
+      assert.deepEqual(knobs.current().modelSlots, {
+        router: fallback,
+        workers: { Balanced: fallback },
+      });
     } finally {
       store.close();
     }
   });
+});
+
+test("worker model patches merge per tier, clear tiers independently, and reject unknown keys", async () => {
+  const router = { provider: "faux", modelId: "router-model" };
+  const quick = { provider: "faux", modelId: "quick-model" };
+  const balanced = { provider: "faux", modelId: "balanced-model", thinkingLevel: "low" as const };
+  const precise = { provider: "faux", modelId: "precise-model" };
+
+  await withTestEngine(async ({ client, url }) => {
+    assert.deepEqual((await client.patchSettings({ models: { router } })).models, { router });
+    assert.deepEqual(
+      (await client.patchSettings({ models: { workers: { Balanced: balanced } } })).models,
+      { router, workers: { Balanced: balanced } },
+    );
+    assert.deepEqual(
+      (await client.patchSettings({ models: { workers: { Quick: quick } } })).models,
+      { router, workers: { Quick: quick, Balanced: balanced } },
+    );
+    const clearedBalanced = await client.patchSettings({
+      models: { workers: { Balanced: null } },
+    });
+    assert.deepEqual(clearedBalanced.models, { router, workers: { Quick: quick } });
+
+    for (const bad of [
+      { workers: { Turbo: quick } },
+      { workers: { quick } },
+      { profiles: { Quick: quick } },
+    ]) {
+      const res = await fetch(`${url}${API_PREFIX}/settings`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ models: bad }),
+      });
+      assert.equal(res.status, 400);
+    }
+    assert.deepEqual((await client.getSettings()).models, { router, workers: { Quick: quick } });
+
+    assert.deepEqual(
+      (await client.patchSettings({ models: { workers: { Precise: precise } } })).models,
+      { router, workers: { Quick: quick, Precise: precise } },
+    );
+    assert.deepEqual((await client.patchSettings({ models: { workers: null } })).models, {
+      router,
+    });
+
+    await client.patchSettings({ models: { workers: { Quick: quick } } });
+    assert.deepEqual(
+      (await client.patchSettings({ models: { workers: { Quick: null } } })).models,
+      { router },
+    );
+
+    await client.patchSettings({ models: { workers: { Balanced: balanced } } });
+    assert.equal((await client.patchSettings({ models: null })).models, undefined);
+    assert.deepEqual(await client.getSettings(), {});
+
+    assert.equal((await fetch(`${url}${API_PREFIX}/models/profiles`)).status, 404);
+    assert.equal(
+      (
+        await fetch(`${url}${API_PREFIX}/models/profiles`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ profiles: [] }),
+        })
+      ).status,
+      404,
+    );
+  });
+});
+
+test("readiness and dispatch work with only one worker tier configured", async () => {
+  const model = { provider: "faux", modelId: MODEL_ID };
+  await withTestEngine(
+    async ({ client, engine, dir }) => {
+      const initial = await client.ready();
+      assert.equal(initial.ready, false);
+      assert.deepEqual(
+        initial.issues.map(({ area, code, params }) => [area, code, params?.role]),
+        [["worker_model", "model_unconfigured", "Worker"]],
+      );
+
+      await client.patchSettings({ models: { workers: { Quick: model } } });
+      assert.deepEqual(await client.ready(), { ready: true, issues: [] });
+
+      const { project } = await client.createProject({ workspaces: [dir], title: "OneTier" });
+      using work = await createRouterWork(engine, project.id);
+      const ticket = await work.create({ content: "# Quick only\n", profile: "Quick" });
+      const started = await work.send(
+        ticket.id,
+        { kind: "start", title: "Quick job", profile: "Quick" },
+        "Do quick work",
+      );
+      assert.equal(started.ticket.workers[0]?.profile, "Quick");
+      await waitFor(
+        async () =>
+          (await client.getTicket(project.id, ticket.id)).ticket.workers.some(
+            (worker) => worker.reply !== undefined,
+          ),
+        "Quick worker reply",
+      );
+
+      await assert.rejects(
+        work.send(
+          ticket.id,
+          { kind: "start", title: "Unconfigured Balanced", profile: "Balanced" },
+          "Should not start",
+        ),
+        /Worker profile "Balanced" has no model/,
+      );
+    },
+    {
+      defaultModelSlots: { router: model },
+      responseFactory: () => fauxAssistantMessage("done"),
+    },
+  );
 });
 
 test("project usage accepts image tokens as part of output, not extra spend", async () => {
@@ -557,21 +674,16 @@ test("config export omits auth.json secrets and round-trips into a fresh home", 
       async ({ client }) => {
         await client.putSettings({
           backgroundAfterMs: 12_000,
-          models: { router: { provider: "custom", modelId: "custom-1" } },
+          models: {
+            router: { provider: "custom", modelId: "custom-1" },
+            workers: {
+              Precise: { provider: "custom", modelId: "custom-1", thinkingLevel: "medium" },
+            },
+          },
           tools: {
             router: { ls: false, grep: true },
             worker: { bash: false, powershell: true },
           },
-        });
-        await client.putModelProfiles({
-          profiles: [
-            {
-              id: "coder",
-              model: { provider: "custom", modelId: "custom-1", thinkingLevel: "medium" },
-              description: "Primary coder",
-            },
-          ],
-          notes: "Use coder profile.",
         });
         await client.mcp().putConfig({
           servers: { tools: { command: "tools-mcp", exposure: "direct" } },
@@ -641,11 +753,7 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
       );
       using work = await createRouterWork(engine, p1);
       const ticket = await work.create({ content: `# Job\n` });
-      await work.send(
-        ticket.id,
-        { kind: "start", title: "Do job", profile: "fast-worker" },
-        "Do job",
-      );
+      await work.send(ticket.id, { kind: "start", title: "Do job", profile: "Balanced" }, "Do job");
       await waitFor(
         () =>
           events.some(

@@ -24,6 +24,7 @@ import {
   type RunFailureSummary,
   type TicketId,
   type WorkerId,
+  type WorkerProfile,
 } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
 import type { MessageReceipt, StoredDraft } from "./submissions.ts";
@@ -57,7 +58,7 @@ export type StoredWorker = {
   title: string;
   cwd: string;
   model?: ModelChoice;
-  profile?: string;
+  profile?: WorkerProfile;
   closedAt?: number;
   reply?: { entryId: number; summary?: string };
   failure?: RunFailureSummary;
@@ -69,7 +70,7 @@ export type StoredTicket = {
   id: TicketId;
   content: string;
   closedAt?: number;
-  profile?: string;
+  profile?: WorkerProfile;
   workers: StoredWorker[];
   createdAt: number;
   updatedAt: number;

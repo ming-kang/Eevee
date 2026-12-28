@@ -18,6 +18,7 @@ import {
   RunFailureSummarySchema,
   TicketId,
   WorkerId,
+  WorkerProfileSchema,
   WorkerTitleSchema,
 } from "./common.ts";
 
@@ -60,7 +61,7 @@ export const TicketWorkerSchema = obj({
   title: WorkerTitleSchema,
   cwd: str({ minLength: 1 }),
   model: opt(ModelChoiceSchema),
-  profile: opt(str()),
+  profile: opt(WorkerProfileSchema),
   closedAt: opt(num()),
   activity: TicketWorkerActivitySchema,
   reply: opt(TicketWorkerReplySchema),
@@ -72,7 +73,7 @@ export type TicketWorker = Static<typeof TicketWorkerSchema>;
 export const TicketSchema = obj({
   id: TicketId.schema,
   content: str(),
-  profile: opt(str({ minLength: 1 })),
+  profile: opt(WorkerProfileSchema),
   closedAt: opt(num()),
   workers: arr(TicketWorkerSchema),
   activeTasks: int({ minimum: 0 }),

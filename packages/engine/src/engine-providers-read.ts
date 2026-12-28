@@ -22,6 +22,7 @@ import {
   type AffectedModelRole,
   type BuiltinModelMatchRequest,
   type BuiltinModelMatchResponse,
+  configuredWorkerProfiles,
   describeProviderConnectionNote,
   type ListModelsResponse,
   type ListProvidersResponse,
@@ -34,7 +35,7 @@ import {
   type ProviderSummary,
   redactHeaders,
 } from "@eevee/protocol";
-import { readEngineSettings, readModelProfiles } from "./engine-config.ts";
+import { readEngineSettings } from "./engine-config.ts";
 import {
   hasLiteralApiKey,
   modelOrThrow,
@@ -330,7 +331,7 @@ export function findAffectedModelRoles(
   if (store === undefined) return [];
   const models = deps.models();
   const settingsModels = readEngineSettings(store).models;
-  const profiles = readModelProfiles(store).profiles;
+  const workerModels = configuredWorkerProfiles(settingsModels?.workers);
   const affected: AffectedModelReference[] = [];
 
   const inspect = (
@@ -351,8 +352,8 @@ export function findAffectedModelRoles(
   };
 
   inspect("router", "settings.models.router", settingsModels?.router);
-  for (const profile of profiles) {
-    inspect("profile", `profile:${profile.id}`, profile.model);
+  for (const { id, model } of workerModels) {
+    inspect("profile", `profile:${id}`, model);
   }
   return affected;
 }

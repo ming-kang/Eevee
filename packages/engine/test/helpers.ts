@@ -26,13 +26,14 @@ import type {
   TicketId,
   TicketTextEditRequest,
   WorkerId,
+  WorkerProfile,
   WorkerTarget,
 } from "@eevee/protocol";
 import { ProjectId } from "@eevee/protocol";
 import { createEeveeClient, EeveeApiError, type EeveeClient } from "@eevee/protocol/client";
 import { dataDirLayout } from "../src/data-dir.ts";
 import type { Engine } from "../src/engine.ts";
-import { readModelProfiles } from "../src/engine-config.ts";
+import { KV_SETTINGS, readEngineSettings } from "../src/engine-config.ts";
 import { startForegroundEngine } from "../src/index.ts";
 import type { ForegroundEngineHandle, StartForegroundEngineOptions } from "../src/server.ts";
 import { EngineStore } from "../src/store.ts";
@@ -49,7 +50,7 @@ export function apiError(status: number, code?: string): (error: unknown) => boo
 
 export type RouterWorkFixture = Disposable & {
   readonly handle: ProjectHandle;
-  create(input: { readonly content: string; readonly profile?: string }): Promise<Ticket>;
+  create(input: { readonly content: string; readonly profile?: WorkerProfile }): Promise<Ticket>;
   open(ticketId: TicketId): Promise<Ticket>;
   edit(ticketId: TicketId, input: TicketTextEditRequest): Promise<Ticket>;
   close(ticketId: TicketId): Promise<Ticket>;
@@ -345,10 +346,15 @@ export type TestEngineContext = {
 export function seedWorkerProfile(home: string, model: ModelChoice) {
   const store = EngineStore.open(dataDirLayout(home).engineDb);
   try {
-    if (readModelProfiles(store).profiles.length === 0)
-      store.setKv("model_profiles", {
-        profiles: [{ id: "Balanced", description: "Everyday work", model }],
-      });
+    const settings = readEngineSettings(store);
+    if (settings.models?.workers?.Balanced !== undefined) return;
+    store.setKv(KV_SETTINGS, {
+      ...settings,
+      models: {
+        ...settings.models,
+        workers: { ...settings.models?.workers, Balanced: model },
+      },
+    });
   } finally {
     store.close();
   }
@@ -381,7 +387,8 @@ export async function startTestEngine(options: TestEngineOptions = {}): Promise<
   }
 
   const slot = faux && { provider: faux.provider.id, modelId: MODEL_ID };
-  const defaultModelSlots = options.defaultModelSlots ?? (slot && { router: slot });
+  const defaultModelSlots =
+    options.defaultModelSlots ?? (slot && { router: slot, workers: { Balanced: slot } });
 
   const {
     dir: _dir,
@@ -393,8 +400,6 @@ export async function startTestEngine(options: TestEngineOptions = {}): Promise<
     models: _models,
     ...engineOptions
   } = options;
-  const model = defaultModelSlots?.router;
-  if (model) seedWorkerProfile(home, model);
   const foreground = await startForegroundEngine({
     ...engineOptions,
     port: 0,

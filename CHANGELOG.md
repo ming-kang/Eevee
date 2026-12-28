@@ -19,6 +19,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Large file trees refresh faster and use less memory. Unrelated activity no longer reloads the Ticket you’re reading or the Router’s task list.
 - **Breaking:** Set project instructions once for the Router and all Workers. The separate Router instructions in Settings and project settings are gone. The API uses `sharedInstructions` on the project.
 - Code Mode is on by default for the Router as well as Workers. Scripts can batch searches and filter results, but only direct calls can manage Tickets, delegate work, ask or withdraw questions, message the Router or end a turn.
+- **Breaking:** Workers now use three fixed presets: Quick, Balanced and Precise. Choose a model and thinking level for just the presets you need in Settings → Models. The API and config backups use `settings.models.workers` instead of a separate profile list.
 - **Breaking:** The Router and Workers now start summarizing older messages in the background based on each model’s context window. The separate context limits are gone from Settings and the API. The conversation can continue while the summary is prepared, and new messages stay verbatim.
 
 ### Fixed

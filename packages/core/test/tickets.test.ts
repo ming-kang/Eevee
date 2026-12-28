@@ -507,28 +507,21 @@ test("Ticket profile persists and chooses default Worker model while start profi
     faux,
     prefix: "eevee-ticket-profiles-",
     config: {
-      modelProfiles: {
-        profiles: [
-          {
-            id: "quick",
-            description: "Fast",
-            model: { provider: faux.provider.id, modelId: MODEL_ID },
-          },
-          {
-            id: "precise",
-            description: "Careful",
-            model: { provider: faux.provider.id, modelId: "faux-2" },
-          },
-        ],
+      modelSlots: {
+        router: { provider: faux.provider.id, modelId: MODEL_ID },
+        workers: {
+          Quick: { provider: faux.provider.id, modelId: MODEL_ID },
+          Precise: { provider: faux.provider.id, modelId: "faux-2" },
+        },
       },
     },
     responses: fauxResponses(() => fauxAssistantMessage("Done"), 20),
   });
   const project = fixture.project;
   try {
-    const draft = await routerCreateTicket(project, { content: "# Draft\n", profile: "quick" });
-    assert.equal(draft.profile, "quick");
-    assert.equal((await project.tickets.list())[0]?.profile, "quick");
+    const draft = await routerCreateTicket(project, { content: "# Draft\n", profile: "Quick" });
+    assert.equal(draft.profile, "Quick");
+    assert.equal((await project.tickets.list())[0]?.profile, "Quick");
 
     const started = await routerSendTicket(
       project,
@@ -536,24 +529,24 @@ test("Ticket profile persists and chooses default Worker model while start profi
       { kind: "start", title: "Default profile" },
       "Start",
     );
-    assert.equal(started.ticket.workers[0]?.profile, "quick");
+    assert.equal(started.ticket.workers[0]?.profile, "Quick");
     assert.equal(started.ticket.workers[0]?.model?.modelId, MODEL_ID);
 
     const override = await routerSendTicket(
       project,
       draft.id,
-      { kind: "start", title: "Override", profile: "precise" },
+      { kind: "start", title: "Override", profile: "Precise" },
       "Start precise",
     );
     const preciseWorker = override.ticket.workers.find((w) => w.id === override.workerId);
-    assert.equal(preciseWorker?.profile, "precise");
+    assert.equal(preciseWorker?.profile, "Precise");
     assert.equal(preciseWorker?.model?.modelId, "faux-2");
 
-    const trimmed = await routerCreateTicket(project, {
-      content: "# Trimmed\n",
-      profile: "  precise  ",
-    });
-    assert.equal(trimmed.profile, "precise");
+    await assert.rejects(
+      routerCreateTicket(project, { content: "# Invalid", profile: "Custom" as never }),
+      { code: "invalid_request" },
+    );
+    assert.equal((await project.tickets.list()).length, 1);
   } finally {
     await fixture.close();
   }

@@ -186,8 +186,11 @@ test("GET ready and assertReady enforce workspace, router model/auth, and worker
         });
 
         using work = await createRouterWork(engine, projectId);
-        const draft = await work.create({ content: "# Draft without worker\n\nv1\n" });
-        const sendDraft = () => work.send(draft.id, { kind: "start", title: "Work" }, "work");
+        const draft = await work.handle.router.work.create({
+          content: "# Draft without worker\n\nv1\n",
+        });
+        const sendDraft = () =>
+          work.send(draft.id, { kind: "start", title: "Work", profile: "Balanced" }, "work");
         await assert.rejects(sendDraft(), { code: "model_unconfigured" });
 
         await client.patchSettings({
@@ -206,14 +209,8 @@ test("GET ready and assertReady enforce workspace, router model/auth, and worker
             router: { provider: faux.provider.id, modelId: MODEL_ID },
           },
         });
-        await client.putModelProfiles({
-          profiles: [
-            {
-              id: "Balanced",
-              description: "Everyday work",
-              model: { provider: "unauth-prov", modelId: "unauth-1" },
-            },
-          ],
+        await client.patchSettings({
+          models: { workers: { Balanced: { provider: "unauth-prov", modelId: "unauth-1" } } },
         });
         const authReady = await client.ready();
         const workerAuth = authReady.issues.find((issue) => issue.area === "auth");
@@ -233,14 +230,8 @@ test("GET ready and assertReady enforce workspace, router model/auth, and worker
             router: { provider: "unauth-prov", modelId: "unauth-1" },
           },
         });
-        await client.putModelProfiles({
-          profiles: [
-            {
-              id: "Balanced",
-              description: "Everyday work",
-              model: { provider: faux.provider.id, modelId: MODEL_ID },
-            },
-          ],
+        await client.patchSettings({
+          models: { workers: { Balanced: { provider: faux.provider.id, modelId: MODEL_ID } } },
         });
         const routerAuth = (await client.ready()).issues.find((issue) => issue.area === "auth");
         assert.equal(routerAuth?.role, "router");
@@ -735,15 +726,8 @@ test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, Mark
       const fallback = await work.send(draft.id, { kind: "start", title: "More" }, "Do more");
       assert.equal(fallback.ticket.workers.at(-1)?.profile, "Balanced");
       await assert.rejects(
-        (async () => {
-          const ticket = await work.create({ content: `# More work\n`, profile: "Missing" });
-          await work.send(
-            ticket.id,
-            { kind: "start", title: "Do more work", profile: "Missing" },
-            "Do more work",
-          );
-        })(),
-        /Unknown model profile "Missing"/,
+        work.create({ content: `# More work\n`, profile: "Precise" }),
+        /Worker profile "Precise" has no model/,
       );
       const dedupeProject = (await client.createProject({ workspaces: [ws], title: "Dedupe" }))
         .project.id;

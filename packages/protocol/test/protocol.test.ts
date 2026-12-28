@@ -654,11 +654,27 @@ test("role context limits cannot be set or patched", () => {
   }
 });
 
+test("Worker presets accept model choices, not custom names, notes or descriptions", () => {
+  const model = { provider: "custom", modelId: "main", thinkingLevel: "high" };
+  const models = { router: model, workers: { Quick: model, Balanced: model, Precise: model } };
+  ok(EngineSettingsSchema, { models });
+  ok(EngineSettingsPatchSchema, { models: { workers: { Quick: null, Precise: model } } });
+  ok(EngineSettingsPatchSchema, { models: { workers: null } });
+  bad(EngineSettingsSchema, { models: { workers: { Quick: null } } });
+  for (const schema of [EngineSettingsSchema, EngineSettingsPatchSchema]) {
+    bad(schema, { models: { workers: { Custom: model } } });
+    bad(schema, { models: { workers: { Balanced: { ...model, description: "My rules" } } } });
+    bad(schema, { models: { workers: { notes: "My rules" } } });
+  }
+  const bundle = { version: 1, settings: { models }, mcpServers: {} };
+  ok(ConfigBundleSchema, bundle);
+  bad(ConfigBundleSchema, { ...bundle, modelProfiles: { profiles: [] } });
+});
+
 test("config backups and PATCH schemas reject malformed fields", () => {
   const bundle = {
     version: 1 as const,
     settings: {},
-    modelProfiles: { profiles: [] },
     mcpServers: {},
   };
   const modelsBackup = {
@@ -686,7 +702,6 @@ test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles",
   const bundle = {
     version: 1 as const,
     settings: {},
-    modelProfiles: { profiles: [] },
     mcpServers: {},
   };
   const affectedRoles = [

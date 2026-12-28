@@ -182,19 +182,12 @@ test("follow-ups to queued Workers always use the chosen Worker's own model", as
     faux,
     config: {
       limits: { maxActiveWorkers: 0 },
-      modelProfiles: {
-        profiles: [
-          {
-            id: "Balanced",
-            description: "Images",
-            model: { provider: faux.provider.id, modelId: "faux-1" },
-          },
-          {
-            id: "writer",
-            description: "Text",
-            model: { provider: faux.provider.id, modelId: "plain" },
-          },
-        ],
+      modelSlots: {
+        router: { provider: faux.provider.id, modelId: "faux-1" },
+        workers: {
+          Balanced: { provider: faux.provider.id, modelId: "faux-1" },
+          Quick: { provider: faux.provider.id, modelId: "plain" },
+        },
       },
     },
     responses: fauxResponses(() => reply("Okay.")),
@@ -205,7 +198,7 @@ test("follow-ups to queued Workers always use the chosen Worker's own model", as
   const a = await routerSendTicket(
     project,
     id,
-    { kind: "start", title: "Read the text", profile: "writer" },
+    { kind: "start", title: "Read the text", profile: "Quick" },
     "Read.",
   );
   assert.equal(a.ticket.workers.at(-1)?.model?.modelId, "plain");

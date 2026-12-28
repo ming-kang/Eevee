@@ -8,6 +8,7 @@ import {
   type TicketTextEditRequest,
   ticketTitle,
   validateWithSchema,
+  WorkerProfileSchema,
 } from "@eevee/protocol";
 import { ticketLabel } from "../router-tickets.ts";
 import { listStoredTickets } from "../ticket-store.ts";
@@ -20,10 +21,7 @@ const ticketId = {
 };
 const content = str({ minLength: 1, description: "open: Markdown for a new Ticket." });
 const profile = opt(
-  str({
-    minLength: 1,
-    description: "open (new): default model profile ID for Workers on this Ticket.",
-  }),
+  str({ minLength: 1, description: "open (new): default Worker preset for this Ticket." }),
 );
 
 const parameters = obj({
@@ -45,7 +43,7 @@ const parameters = obj({
 });
 
 const inputSchema = union([
-  obj({ action: lit("open"), content: str({ minLength: 1 }), profile: opt(str({ minLength: 1 })) }),
+  obj({ action: lit("open"), content: str({ minLength: 1 }), profile: opt(WorkerProfileSchema) }),
   obj({ action: lit("open"), ticketId }),
   obj({ action: lit("edit"), ticketId, oldText: str({ minLength: 1 }), newText: str() }),
   obj({ action: lit("close"), ticketId }),

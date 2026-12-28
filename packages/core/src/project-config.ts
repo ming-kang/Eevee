@@ -1,9 +1,11 @@
 import { DEFAULT_BACKGROUND_AFTER_MS } from "@eevee/agent";
-import type {
-  ModelProfilesDocument,
-  ModelSlots,
-  SkillPolicyMap,
-  ToolsSettings,
+import {
+  configuredWorkerProfiles,
+  type ModelSlots,
+  type SkillPolicyMap,
+  type ToolsSettings,
+  WORKER_PROFILE_DESCRIPTIONS,
+  type WorkerModels,
 } from "@eevee/protocol";
 
 export type ProjectLimits = {
@@ -43,7 +45,6 @@ export type ProjectConfig = {
   readonly sharedInstructions?: string;
   readonly genui?: boolean;
   readonly modelSlots?: ModelSlots;
-  readonly modelProfiles?: ModelProfilesDocument;
   readonly toolPolicy?: ToolsSettings;
   readonly skillPolicy?: SkillPolicyMap;
   readonly limits: ProjectLimits;
@@ -54,17 +55,12 @@ export type ProjectConfigSource = {
   subscribe(listener: () => void): () => void;
 };
 
-export function formatModelProfiles(doc: ModelProfilesDocument | undefined): string {
-  const profiles = doc?.profiles ?? [];
-  const notes = doc?.notes?.trim();
-  const lines = profiles.length
-    ? [
-        "Worker profiles (set `profile` on the Ticket or `worker start`):",
-        ...profiles.map(({ id, description }) => `- ${id}: ${description}`),
-      ]
-    : [
-        "No Worker profile has a model. Workers cannot start until one is set in Settings → Models.",
-      ];
-  if (notes) lines.push("", notes);
-  return lines.join("\n");
+export function formatWorkerProfiles(workers: WorkerModels | undefined): string {
+  const profiles = configuredWorkerProfiles(workers);
+  if (!profiles.length)
+    return "No Worker profile has a model. Workers cannot start until one is set in Settings → Models.";
+  return [
+    "Available Worker profiles (set `profile` on the Ticket or `worker start`):",
+    ...profiles.map(({ id }) => `- ${id}: ${WORKER_PROFILE_DESCRIPTIONS[id]}`),
+  ].join("\n");
 }

@@ -15,6 +15,7 @@ import {
   type ProjectConfig,
 } from "@eevee/core";
 import { adaptMcpTools, createMcpResourceTools, McpConnectionPool, McpView } from "@eevee/mcp";
+import { WORKER_PROFILES } from "@eevee/protocol";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -65,7 +66,6 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
     workspaces: ["."],
     limits: DEFAULT_PROJECT_LIMITS,
     modelSlots: {},
-    modelProfiles: { profiles: [] },
     skillPolicy: {},
   });
   const router = createRouterExtension(
@@ -136,6 +136,20 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       ["open", "edit", "close", "list"],
       ["start", "send", "close", "trace"],
     ]);
+    const profileParameters = routerTools
+      .filter((tool) => tool.name === "ticket" || tool.name === "worker")
+      .map((tool) => {
+        const parameters = tool.parameters as Record<string, unknown>;
+        const properties = parameters.properties as Record<string, unknown>;
+        assert.ok("profile" in properties);
+        return JSON.stringify(properties.profile);
+      });
+    assert.equal(profileParameters.length, 2);
+    for (const serialized of profileParameters) {
+      for (const profile of WORKER_PROFILES) {
+        assert.equal(serialized.includes(profile), false, serialized);
+      }
+    }
     const allTools: ToolRegistration[] = [
       ...routerTools,
       ...workerTools,

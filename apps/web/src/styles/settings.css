@@ -108,9 +108,6 @@
   }
   .settings-model-row > .picker-trigger { @apply w-full justify-between; background: var(--ev-control-bg); }
   .settings-model-row > .error { @apply col-span-full mx-0; }
-  .settings-profile-fields { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5; }
-  .settings-profile-fields > .icon { @apply col-start-2 row-span-2 row-start-1; }
-  .settings-model-sections .settings-form > fieldset { @apply gap-0; }
   @container (max-width: 32rem) {
     .settings-model-row { @apply grid-cols-1 py-2.5; }
     .appearance-presets { @apply grid-cols-2; }

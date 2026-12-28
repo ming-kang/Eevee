@@ -22,7 +22,7 @@ import type {
 import { guideIndex } from "../guides.ts";
 import type { RouterHistoryAccess } from "../history/records.ts";
 import { routerHistoryTool } from "../history/router.ts";
-import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
+import { formatWorkerProfiles, type ProjectConfig } from "../project-config.ts";
 import { formatRouterReferences, ROUTER_EXTENSION, rolePromptParts } from "../roles.ts";
 import type { CreateTicketInput } from "../ticket-ops.ts";
 import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
@@ -100,7 +100,7 @@ export function createRouterExtension(
         section("guides", ({ agent }) => (genui() ? guideIndex(agent.tools) : undefined)),
         section("model-profiles", ({ agent }) =>
           agent.tools.some((tool) => tool.name === "worker")
-            ? formatModelProfiles(config().modelProfiles)
+            ? formatWorkerProfiles(config().modelSlots?.workers)
             : undefined,
         ),
       ],

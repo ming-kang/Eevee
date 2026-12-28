@@ -1,7 +1,7 @@
 import type { ProjectConfig, ProjectConfigSource } from "@eevee/core";
 import type { McpServerEntry } from "@eevee/mcp";
 import type { ProjectDetail, ProjectId } from "@eevee/protocol";
-import { type EngineKnobs, effectiveSkillsPolicy, readModelProfiles } from "./engine-config.ts";
+import { type EngineKnobs, effectiveSkillsPolicy } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
 import { projectMcpEntries } from "./mcp-config.ts";
 import { type EngineStore, mergeToolsSettings } from "./store.ts";
@@ -33,7 +33,6 @@ function readProjectConfig(
     sharedInstructions: project.sharedInstructions,
     genui,
     modelSlots,
-    modelProfiles: readModelProfiles(store),
     toolPolicy: mergeToolsSettings(tools, project.tools),
     skillPolicy: effectiveSkillsPolicy(store, project.id),
     limits,

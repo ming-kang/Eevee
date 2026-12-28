@@ -120,6 +120,7 @@ test("the settings palette has no global instruction editor in either language",
     );
     assert.deepEqual(filterCommands(commands, "router instructions"), []);
     assert.deepEqual(filterCommands(commands, "指令"), []);
+    assert.deepEqual(filterCommands(commands, "custom profile"), []);
   }
 });
 
@@ -177,15 +178,22 @@ test("pasting several variables fills existing names and replaces the blank row"
 test("an import lists what it replaces, including what it would empty, and says when keys are missing", () => {
   const bundle: ConfigBundle = {
     version: 1,
-    settings: {},
-    modelProfiles: { profiles: [] },
+    settings: {
+      models: {
+        router: { provider: "acme", modelId: "r" },
+        workers: {
+          Precise: { provider: "acme", modelId: "p" },
+          Quick: { provider: "acme", modelId: "q" },
+        },
+      },
+    },
     mcpServers: {},
     modelsConfig: { providers: { acme: { apiKey: REDACTED_SECRET } } },
   };
   assert.deepEqual(configImportSummary(bundle), {
     parts: [
       { label: "Providers", names: ["acme"] },
-      { label: "Worker Profile", names: [] },
+      { label: "Worker Profile", names: ["Quick", "Precise"] },
       { label: "MCP servers", names: [] },
     ],
     keysLeftOut: true,

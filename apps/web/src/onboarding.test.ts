@@ -1,18 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ModelInfo, ModelProfilesDocument } from "@eevee/protocol";
+import type { ModelInfo, WorkerModels, WorkerProfile } from "@eevee/protocol";
 import { directoryName, isBroadDirectory, resolveProjectTitle } from "./directory-browser-core.ts";
 import { checkFields, FieldErrors } from "./form-errors.ts";
 import { translate } from "./i18n-core.ts";
 import { mcpConfigFromForm, mcpFormFromConfig } from "./mcp/form.ts";
-import { validateCustomProfiles } from "./model-profiles-core.ts";
 import {
   firstUnfinishedStep,
   isModelAvailable,
   onboardingPhase,
   onboardingProfiles,
   readOnboardingDraft,
-  saveOnboardingProfiles,
   shownStep,
   writeOnboardingDraft,
 } from "./onboarding-core.ts";
@@ -79,11 +77,8 @@ test("a typed name survives a directory change, and clearing it falls back to th
 
 const small = { provider: "local", modelId: "small" };
 const gone = { provider: "gone", modelId: "small" };
-const noProfiles = { profiles: [] } as unknown as ModelProfilesDocument;
-const withProfile = (id: string, model = small): ModelProfilesDocument => ({
-  ...noProfiles,
-  profiles: [{ id, description: "Work", model }],
-});
+const noWorkers: WorkerModels | undefined = undefined;
+const withWorker = (id: WorkerProfile, model = small): WorkerModels => ({ [id]: model });
 
 test("only a first visit preloads setup before the project list arrives", () => {
   assert.equal(onboardingPhase(undefined, null), "preload");
@@ -95,12 +90,12 @@ test("only a first visit preloads setup before the project list arrives", () => 
 });
 
 test("setup asks for a provider, the Router model, a Worker profile, then the project", () => {
-  assert.equal(firstUnfinishedStep([], small, withProfile("Balanced")), "providers");
-  assert.equal(firstUnfinishedStep(models, undefined, noProfiles), "router");
-  assert.equal(firstUnfinishedStep(models, gone, withProfile("Balanced")), "router");
-  assert.equal(firstUnfinishedStep(models, small, noProfiles), "workers");
-  assert.equal(firstUnfinishedStep(models, small, withProfile("Balanced", gone)), "workers");
-  assert.equal(firstUnfinishedStep(models, small, withProfile("Mine")), "project");
+  assert.equal(firstUnfinishedStep([], small, withWorker("Balanced")), "providers");
+  assert.equal(firstUnfinishedStep(models, undefined, noWorkers), "router");
+  assert.equal(firstUnfinishedStep(models, gone, withWorker("Balanced")), "router");
+  assert.equal(firstUnfinishedStep(models, small, noWorkers), "workers");
+  assert.equal(firstUnfinishedStep(models, small, withWorker("Balanced", gone)), "workers");
+  assert.equal(firstUnfinishedStep(models, small, withWorker("Quick")), "project");
 });
 
 test("setup starts with providers and reopens where it was left, but never past an unfinished step", () => {
@@ -114,28 +109,19 @@ test("Balanced starts with the Router model until a Worker profile is usable", (
   const chosen = (...args: Parameters<typeof onboardingProfiles>) =>
     Object.fromEntries(onboardingProfiles(...args).rows.map(({ id, model }) => [id, model]));
   const suggested = { Quick: null, Balanced: small, Precise: null };
-  assert.deepEqual(chosen(noProfiles, {}, small, models), suggested);
-  assert.deepEqual(chosen(withProfile("Balanced", gone), {}, small, models), suggested);
-  assert.equal(chosen(withProfile("Quick"), {}, small, models).Balanced, null);
-  assert.equal(onboardingProfiles(noProfiles, { Balanced: null }, small, models).ready, false);
-  assert.equal(onboardingProfiles(withProfile("Mine"), {}, small, models).ready, true);
+  assert.deepEqual(chosen(noWorkers, {}, small, models), suggested);
+  assert.deepEqual(chosen(withWorker("Balanced", gone), {}, small, models), suggested);
+  assert.equal(chosen(withWorker("Quick"), {}, small, models).Balanced, null);
+  assert.equal(onboardingProfiles(noWorkers, { Balanced: null }, small, models).ready, false);
+  assert.equal(onboardingProfiles(withWorker("Precise"), {}, small, models).ready, true);
 });
 
-test("saving setup keeps custom profiles and ones it could not show", () => {
-  const stored: ModelProfilesDocument = {
-    ...noProfiles,
-    profiles: [...withProfile("Precise", gone).profiles, ...withProfile("Mine").profiles],
-  };
-  const picked = { Quick: small };
-  const { rows } = onboardingProfiles(stored, picked, small, models);
-  assert.deepEqual(
-    saveOnboardingProfiles(stored, rows, picked).profiles.map(({ id, model }) => [id, model]),
-    [
-      ["Quick", small],
-      ["Precise", gone],
-      ["Mine", small],
-    ],
-  );
+test("saving setup patches only chosen or suggested slots and leaves unchosen ones alone", () => {
+  const stored = withWorker("Precise", gone);
+  const picked = { Quick: small, Balanced: null };
+  assert.deepEqual(onboardingProfiles(stored, picked, small, models).patch, picked);
+  assert.deepEqual(onboardingProfiles(withWorker("Precise"), picked, small, models).patch, picked);
+  assert.deepEqual(onboardingProfiles(noWorkers, {}, small, models).patch, { Balanced: small });
 });
 
 test("setup resumes from storage and ignores damaged values", () => {
@@ -175,15 +161,6 @@ test("form checks report every failing field in order", () => {
 });
 
 test("settings validation names the field to correct", () => {
-  const profile = { id: "Deep", description: "Long work", model: { provider: "a", modelId: "b" } };
-  assert.deepEqual(
-    failedFields(() => validateCustomProfiles([profile, { ...profile, id: "", model: null }], t)),
-    ["1-id", "1-model"],
-  );
-  assert.deepEqual(
-    failedFields(() => validateCustomProfiles([profile, profile], t)),
-    ["1-id"],
-  );
   assert.deepEqual(
     parseHeaders(
       [

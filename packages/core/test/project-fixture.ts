@@ -30,6 +30,7 @@ import {
   type TicketTextEditRequest,
   type TicketWorker,
   type WorkerId,
+  type WorkerProfile,
   type WorkerTarget,
 } from "@eevee/protocol";
 import { compactionResult } from "../src/compaction-placement.ts";
@@ -175,7 +176,7 @@ export async function startTicket(
   input: {
     readonly title: string;
     readonly prompt: string;
-    readonly profile?: string;
+    readonly profile?: WorkerProfile;
     readonly workerTitle?: string;
     readonly content?: string;
   },
@@ -307,8 +308,7 @@ export async function openTestProject(options: OpenTestProjectOptions = {}) {
   const slot = { provider: faux.provider.id, modelId };
   const config = createProjectConfigCell({
     workspaces: [dir] as [string, ...string[]],
-    modelSlots: { router: slot },
-    modelProfiles: { profiles: [{ id: "Balanced", description: "Everyday work", model: slot }] },
+    modelSlots: { router: slot, workers: { Balanced: slot } },
     ...(typeof options.config === "function" ? options.config(dir) : options.config),
   });
   const projectId = ProjectId.parse(`p-${randomUUID()}`);

@@ -9,7 +9,6 @@ import { interruptEngine, withTempDir } from "./helpers.ts";
 const bundle: ConfigBundle = {
   version: 1,
   settings: { models: { router: { provider: "imported", modelId: "imp-model" } } },
-  modelProfiles: { profiles: [] },
   mcpServers: {},
   modelsConfig: {
     providers: {

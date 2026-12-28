@@ -93,13 +93,45 @@ export const ModelChoiceSchema = obj({
 });
 export type ModelChoice = Static<typeof ModelChoiceSchema>;
 
+export const WORKER_PROFILES = ["Quick", "Balanced", "Precise"] as const;
+export const WorkerProfileSchema = oneOf(WORKER_PROFILES);
+export type WorkerProfile = Static<typeof WorkerProfileSchema>;
+
+export const WORKER_PROFILE_DESCRIPTIONS = {
+  Quick: "Fast, lightweight model for simple, well-scoped tasks.",
+  Balanced: "General-purpose model for everyday research, writing, and execution.",
+  Precise: "High-capability model for complex reasoning and high-stakes work.",
+} as const satisfies Record<WorkerProfile, string>;
+
+function workerModels<T>(choice: Schema<T>) {
+  return obj({
+    Quick: opt(choice),
+    Balanced: opt(choice),
+    Precise: opt(choice),
+  });
+}
+
+const WorkerModelsSchema = workerModels(ModelChoiceSchema);
+export type WorkerModels = Static<typeof WorkerModelsSchema>;
+const WorkerModelsPatchSchema = workerModels(nullable(ModelChoiceSchema));
+export type WorkerModelsPatch = Static<typeof WorkerModelsPatchSchema>;
+
+export function configuredWorkerProfiles(workers: WorkerModels | undefined) {
+  return WORKER_PROFILES.flatMap((id) => {
+    const model = workers?.[id];
+    return model ? [{ id, model }] : [];
+  });
+}
+
 export const ModelSlotsSchema = obj({
   router: opt(ModelChoiceSchema),
+  workers: opt(WorkerModelsSchema),
 });
 export type ModelSlots = Static<typeof ModelSlotsSchema>;
 
 export const ModelSlotsPatchSchema = obj({
   router: opt(nullable(ModelChoiceSchema)),
+  workers: opt(nullable(WorkerModelsPatchSchema)),
 });
 export type ModelSlotsPatch = Static<typeof ModelSlotsPatchSchema>;
 

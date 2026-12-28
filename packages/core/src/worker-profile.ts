@@ -1,12 +1,11 @@
-import type { Models } from "@earendil-works/pi-ai";
-import type { ModelProfile } from "@eevee/protocol";
+import { configuredWorkerProfiles, type WorkerModels, type WorkerProfile } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
 
 export function resolveWorkerProfile(
-  profiles: readonly ModelProfile[],
-  requested: string | undefined,
-  models: Models,
-): ModelProfile {
+  workers: WorkerModels | undefined,
+  requested: WorkerProfile | undefined,
+) {
+  const profiles = configuredWorkerProfiles(workers);
   if (profiles.length === 0) {
     throw new ProjectError(
       "model_unconfigured",
@@ -14,19 +13,14 @@ export function resolveWorkerProfile(
       { params: { role: "Worker" } },
     );
   }
-  const id = requested?.trim();
-  const available = `Available profiles: ${profiles.map((profile) => profile.id).join(", ")}.`;
-  if (!id) throw new ProjectError("invalid_request", `Choose a Worker profile. ${available}`);
-  const profile =
-    profiles.find((entry) => entry.id === id) ??
-    profiles.find((entry) => entry.id.toLowerCase() === id.toLowerCase());
-  if (!profile)
-    throw new ProjectError("invalid_request", `Unknown model profile "${id}". ${available}`);
-  const { provider, modelId } = profile.model;
-  if (models.getModel(provider, modelId) === undefined) {
+  const profile = profiles.find(({ id }) => id === requested);
+  if (!profile) {
+    const problem = requested
+      ? `Worker profile "${requested}" has no model.`
+      : "Choose a Worker profile.";
     throw new ProjectError(
       "invalid_request",
-      `Model profile "${profile.id}" references unknown model ${provider}/${modelId}.`,
+      `${problem} Available profiles: ${profiles.map(({ id }) => id).join(", ")}.`,
     );
   }
   return profile;

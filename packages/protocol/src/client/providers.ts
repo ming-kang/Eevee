@@ -22,8 +22,6 @@ import {
   type LoginInputRequest,
   type LoginPromptEvent,
   LoginPromptEventSchema,
-  type ModelProfilesDocument,
-  ModelProfilesDocumentSchema,
   type ProbeProviderRequest,
   type ProbeProviderResponse,
   ProbeProviderResponseSchema,
@@ -327,17 +325,6 @@ export function createProvidersClient(transport: HttpTransport) {
 
     reloadModels(signal?: AbortSignal): Promise<ReloadModelsResponse> {
       return transport.post("/models/reload", ReloadModelsResponseSchema, undefined, signal);
-    },
-
-    getModelProfiles(signal?: AbortSignal): Promise<ModelProfilesDocument> {
-      return transport.get("/models/profiles", ModelProfilesDocumentSchema, signal);
-    },
-
-    putModelProfiles(
-      input: ModelProfilesDocument,
-      signal?: AbortSignal,
-    ): Promise<ModelProfilesDocument> {
-      return transport.put("/models/profiles", ModelProfilesDocumentSchema, input, signal);
     },
   };
 }

@@ -6,7 +6,14 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
-import { parseNoticeData, TicketId, validateWithSchema, WorkerId } from "@eevee/protocol";
+import {
+  parseNoticeData,
+  TicketId,
+  validateWithSchema,
+  WORKER_PROFILE_DESCRIPTIONS,
+  WorkerId,
+  type WorkerProfile,
+} from "@eevee/protocol";
 import { createAskUserTool } from "../src/extensions/ask-user.ts";
 import {
   fauxResponses,
@@ -411,7 +418,7 @@ test("reopening a closed Ticket with open and editing it preserves unique Markdo
 
 test("the Router starts Workers only from profiles with a model, and sees changes mid-conversation", async () => {
   const fixture = await openTestProject({
-    config: { modelProfiles: { profiles: [] } },
+    config: { modelSlots: { router: { provider: "faux", modelId: "faux-1" } } },
     responses: Array.from({ length: 6 }, () => fauxAssistantMessage("ok")),
   });
   try {
@@ -428,7 +435,7 @@ test("the Router starts Workers only from profiles with a model, and sees change
       return shown.findLast((text) => text !== undefined) ?? "";
     };
     const { id } = await project.router.work.create({ content: "# Work\n" });
-    const start = (profile?: string) =>
+    const start = (profile?: WorkerProfile) =>
       routerSendTicket(
         project,
         id,
@@ -441,15 +448,19 @@ test("the Router starts Workers only from profiles with a model, and sees change
 
     config.update((current) => ({
       ...current,
-      modelProfiles: { profiles: [{ id: "Quick", description: "Small tasks", model }] },
+      modelSlots: { ...current.modelSlots, workers: { Quick: model } },
     }));
     await project.configApplied();
     const updated = await section();
-    assert.match(updated, /- Quick: Small tasks/);
+    assert.ok(updated.includes(`- Quick: ${WORKER_PROFILE_DESCRIPTIONS.Quick}`));
     assert.doesNotMatch(updated, /No Worker profile|Balanced/);
     await assert.rejects(start(), /Choose a Worker profile\. Available profiles: Quick\./);
-    await assert.rejects(start(`${model.provider}/${model.modelId}`), /Unknown model profile/);
-    const { ticket } = await start("quick");
+    await assert.rejects(start("Precise"), /Available profiles: Quick\./);
+    await assert.rejects(
+      project.router.work.create({ content: "# Unknown", profile: "Precise" }),
+      /Available profiles: Quick\./,
+    );
+    const { ticket } = await start("Quick");
     assert.equal(ticket.workers[0]?.profile, "Quick");
     assert.deepEqual(ticket.workers[0]?.model, model);
   } finally {

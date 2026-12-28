@@ -682,7 +682,6 @@ test("importConfig keeps the imported config when a live project fails to apply 
         engine.settings.importConfig({
           version: 1,
           settings: { backgroundAfterMs: 9 },
-          modelProfiles: { profiles: [] },
           mcpServers: { g2: { command: "g2-cmd", exposure: "direct" } },
         }),
         /simulated import apply failure/,

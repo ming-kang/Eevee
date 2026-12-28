@@ -2,46 +2,38 @@ import type {
   EngineSettings,
   ModelChoice,
   ModelInfo,
-  ModelProfilesDocument,
   ProjectId,
   ProjectSummary,
   SkillsListResponse,
   SkillTriggerMode,
+  WorkerModels,
+  WorkerProfile,
 } from "@eevee/protocol";
+import { WORKER_PROFILE_DESCRIPTIONS, WORKER_PROFILES } from "@eevee/protocol";
 import {
   BarChart3,
   CircleAlert,
   Cpu,
   Plug,
-  Plus,
   Search,
   Settings2,
   Sparkles,
-  Trash2,
   Workflow,
 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { api, useAction, useModelCatalog, useQuery } from "./api.ts";
 import { type Problem, problemText } from "./error-messages.ts";
-import { FieldError, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { McpTab } from "./mcp/workspace.tsx";
 import { ModelCascader } from "./model-picker.tsx";
-import {
-  type BuiltinProfileId,
-  replaceCustomModelProfiles,
-  splitModelProfiles,
-  updateBuiltinProfileModel,
-  validateCustomProfiles,
-} from "./model-profiles-core.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { SEARCH_THRESHOLD } from "./provider-form.ts";
 import { ProvidersTab } from "./providers/workspace.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import { problemsElsewhere, type ReadinessProblem } from "./readiness-core.ts";
-import { SettingsForm } from "./settings-form.tsx";
 import { GeneralTab } from "./settings-general.tsx";
+import { workerModelPatch } from "./settings-general-core.ts";
 import { UsageTab } from "./settings-usage.tsx";
 import { Dialog, Empty, ErrorLine, Loading } from "./ui.tsx";
 import { leaveForms, useFormsDirty } from "./unsaved-forms.tsx";
@@ -94,150 +86,60 @@ function RouterModel({
 }
 
 function WorkerSection({
-  document,
+  initialWorkers,
   models,
   manage,
 }: {
-  document: ModelProfilesDocument;
+  initialWorkers: WorkerModels | undefined;
   models: ModelInfo[];
   manage: () => void;
 }) {
   const { t } = useI18n();
-  const builtinAction = useAction();
-  const [persisted, setPersisted] = useState(document);
-  const { builtins, custom: persistedCustom } = splitModelProfiles(persisted.profiles);
-  const [custom, setCustom] = useState<
-    { key: number; id: string; model: ModelChoice | null; description: string }[]
-  >(() => persistedCustom.map((profile, key) => ({ ...profile, key })));
-  const [nextKey, setNextKey] = useState(persistedCustom.length);
-  const form = useFormAction();
+  const action = useAction();
+  const [workers, setWorkers] = useState(initialWorkers ?? {});
 
-  function saveBuiltin(id: BuiltinProfileId, model: ModelChoice | null) {
-    const previous = persisted;
-    const next = updateBuiltinProfileModel(previous, id, model);
-    setPersisted(next);
-    void builtinAction.run(async () => {
+  function saveWorker(id: WorkerProfile, model: ModelChoice | null) {
+    const previous = workers;
+    const next = { ...workers };
+    if (model) next[id] = model;
+    else delete next[id];
+    setWorkers(next);
+    void action.run(async () => {
       try {
-        const saved = await api.putModelProfiles(next);
-        setPersisted(saved);
+        const saved = await api.patchSettings({
+          models: { workers: workerModelPatch(id, model) },
+        });
+        setWorkers(saved.models?.workers ?? {});
         refreshReadiness();
       } catch (error) {
-        setPersisted(previous);
+        setWorkers(previous);
         throw error;
       }
     });
   }
 
-  const showCustomForm = custom.length > 0 || persistedCustom.length > 0;
-
   return (
     <section className="settings-group" aria-label={t("Worker")}>
-      <header className="settings-section-head">
-        <h4>{t("Worker")}</h4>
-        <button
-          type="button"
-          className="button"
-          onClick={() => {
-            setCustom([...custom, { key: nextKey, id: "", model: null, description: "" }]);
-            setNextKey(nextKey + 1);
-          }}
-        >
-          <Plus /> {t("Add profile")}
-        </button>
-      </header>
-      {builtins.map(({ id, description, model }) => (
+      <h4>{t("Worker")}</h4>
+      {WORKER_PROFILES.map((id) => (
         <div key={id} className="settings-model-row">
           <div className="settings-row-label">
             <strong>{id}</strong>
-            <p>{t(description)}</p>
+            <p>{t(WORKER_PROFILE_DESCRIPTIONS[id])}</p>
           </div>
           <ModelCascader
             label={id}
             allowDefault
-            value={model}
+            value={workers[id] ?? null}
             models={models}
             emptyLabel="Not set"
-            disabled={builtinAction.busy}
+            disabled={action.busy}
             manage={manage}
-            onChange={(next) => saveBuiltin(id, next)}
+            onChange={(next) => saveWorker(id, next)}
           />
         </div>
       ))}
-      <ErrorLine message={builtinAction.error} />
-      {showCustomForm && (
-        <SettingsForm
-          form={form}
-          values={custom}
-          reset={setCustom}
-          disabled={builtinAction.busy}
-          save={async () => {
-            const validated = validateCustomProfiles(custom, t);
-            const next = replaceCustomModelProfiles(persisted, validated);
-            const saved = await api.putModelProfiles(next);
-            setPersisted(saved);
-          }}
-        >
-          {custom.map((profile, index) => {
-            const errorId = form.errorId(`${index}`);
-            const error =
-              form.issues[`${index}-id`] ??
-              form.issues[`${index}-description`] ??
-              form.issues[`${index}-model`];
-            const update = (fields: Partial<typeof profile>) =>
-              setCustom((current) =>
-                current.map((item) => (item.key === profile.key ? { ...item, ...fields } : item)),
-              );
-            return (
-              <div key={profile.key} className="settings-model-row">
-                <div className="settings-profile-fields">
-                  <input
-                    name={`customProfileId-${profile.key}`}
-                    {...form.field(`${index}-id`)}
-                    aria-describedby={form.issues[`${index}-id`] ? errorId : undefined}
-                    aria-label={t("Profile name")}
-                    placeholder={t("Profile name")}
-                    value={profile.id}
-                    onChange={(event) => update({ id: event.target.value })}
-                  />
-                  <input
-                    name={`customProfileDescription-${profile.key}`}
-                    {...form.field(`${index}-description`)}
-                    aria-describedby={form.issues[`${index}-description`] ? errorId : undefined}
-                    aria-label={t("Description")}
-                    placeholder={t("Description in English")}
-                    value={profile.description}
-                    onChange={(event) => update({ description: event.target.value })}
-                  />
-                  <button
-                    className="icon"
-                    type="button"
-                    aria-label={t("Remove profile")}
-                    title={t("Remove profile")}
-                    onClick={() => {
-                      setCustom(custom.filter((item) => item.key !== profile.key));
-                      form.reset();
-                    }}
-                  >
-                    <Trash2 />
-                  </button>
-                </div>
-                <ModelCascader
-                  label={profile.id.trim() || t("Worker Profile")}
-                  value={profile.model}
-                  models={models}
-                  manage={manage}
-                  error={form.issueText(`${index}-model`)}
-                  onChange={(model) => {
-                    update({ model });
-                    form.clear(`${index}-model`);
-                  }}
-                />
-                <FieldError id={errorId} message={error} />
-              </div>
-            );
-          })}
-        </SettingsForm>
-      )}
+      <ErrorLine message={action.error} />
     </section>
   );
 }
@@ -245,11 +147,10 @@ function WorkerSection({
 function ModelsTab({ manage }: { manage: () => void }) {
   const { t } = useI18n();
   const { data: settings, error: settingsError } = useQuery(api.getSettings);
-  const { data: profiles, error: profilesError } = useQuery(api.getModelProfiles);
   const { data: catalog, error: modelError } = useModelCatalog("available");
-  const error = settingsError || profilesError || modelError;
+  const error = settingsError || modelError;
   if (error) return <ErrorLine message={error} />;
-  if (!settings || !profiles || !catalog) return <Loading />;
+  if (!settings || !catalog) return <Loading />;
   const { models } = catalog;
   return (
     <div className="settings-model-sections">
@@ -257,7 +158,7 @@ function ModelsTab({ manage }: { manage: () => void }) {
         <h4>{t("Router")}</h4>
         <RouterModel settings={settings} models={models} manage={manage} />
       </section>
-      <WorkerSection document={profiles} models={models} manage={manage} />
+      <WorkerSection initialWorkers={settings.models?.workers} models={models} manage={manage} />
     </div>
   );
 }

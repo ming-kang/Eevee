@@ -323,12 +323,12 @@ test("running and queued Workers retain their model and its budget when profiles
     faux,
     config: {
       limits: { maxActiveWorkers: 1 },
-      modelProfiles: {
-        profiles: ["faux-1", "small"].map((modelId) => ({
-          id: modelId === "small" ? "Quick" : "Balanced",
-          description: modelId,
-          model: { provider: faux.provider.id, modelId },
-        })),
+      modelSlots: {
+        router: { provider: faux.provider.id, modelId: "faux-1" },
+        workers: {
+          Balanced: { provider: faux.provider.id, modelId: "faux-1" },
+          Quick: { provider: faux.provider.id, modelId: "small" },
+        },
       },
     },
     responses: fauxResponses(async () => {
@@ -348,14 +348,9 @@ test("running and queued Workers retain their model and its budget when profiles
     });
     config.update((current) => ({
       ...current,
-      modelProfiles: {
-        profiles: [
-          {
-            id: "Balanced",
-            description: "Everyday work",
-            model: { provider: faux.provider.id, modelId: "small" },
-          },
-        ],
+      modelSlots: {
+        ...current.modelSlots,
+        workers: { Balanced: { provider: faux.provider.id, modelId: "small" } },
       },
     }));
     await project.configApplied();

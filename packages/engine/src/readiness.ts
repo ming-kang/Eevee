@@ -4,8 +4,14 @@ import { resolve } from "node:path";
 import type { Models } from "@earendil-works/pi-ai";
 import { errorCode, errorMessage, expandHome } from "@eevee/agent";
 import { type AssertReadyFn, ProjectError } from "@eevee/core";
-import type { AgentRole, ModelChoice, ReadinessIssue, ReadinessReport } from "@eevee/protocol";
-import { type EngineKnobs, readModelProfiles } from "./engine-config.ts";
+import {
+  type AgentRole,
+  configuredWorkerProfiles,
+  type ModelChoice,
+  type ReadinessIssue,
+  type ReadinessReport,
+} from "@eevee/protocol";
+import type { EngineKnobs } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
 import type { EngineStore } from "./store.ts";
 
@@ -163,8 +169,8 @@ type ReadinessReportDeps = {
 export async function computeReadinessReport(deps: ReadinessReportDeps): Promise<ReadinessReport> {
   const issues: ReadinessIssue[] = [];
   const models = deps.models();
-  const { router } = deps.knobs.current().modelSlots;
-  const { profiles } = readModelProfiles(deps.store);
+  const { router, workers } = deps.knobs.current().modelSlots;
+  const configuredWorkers = configuredWorkerProfiles(workers);
   const projects = deps.store.listProjects();
 
   const workspaceChecks = new Map<string, Promise<ProjectError | undefined>>();
@@ -184,14 +190,16 @@ export async function computeReadinessReport(deps: ReadinessReportDeps): Promise
 
   const [routerIssue, ...workerIssues] = await Promise.all([
     checkModelSlotReady(models, router, "Router"),
-    ...(profiles.length
-      ? profiles.map(({ id, model }) => checkModelSlotReady(models, model, workerLabel(id)))
+    ...(configuredWorkers.length
+      ? configuredWorkers.map(({ id, model }) =>
+          checkModelSlotReady(models, model, workerLabel(id)),
+        )
       : [checkModelSlotReady(models, undefined, workerLabel(undefined))]),
   ]);
   if (routerIssue) issues.push(modelIssue(routerIssue, "router", router?.provider));
   for (const [index, error] of workerIssues.entries()) {
     if (!error) continue;
-    const issue = modelIssue(error, "worker", profiles[index]?.model.provider);
+    const issue = modelIssue(error, "worker", configuredWorkers[index]?.model.provider);
     const reported = issues.some(
       ({ area, provider }) => area === "auth" && provider === issue.provider,
     );

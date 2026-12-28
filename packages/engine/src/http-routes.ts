@@ -21,7 +21,6 @@ import {
   MAX_PREVIEW_BYTES,
   MarkRequestSchema,
   type McpStateResponse,
-  ModelProfilesDocumentSchema,
   OpenWorkspaceFileRequestSchema,
   ProbeProviderRequestSchema,
   type ProjectHistoryPage,
@@ -378,13 +377,6 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
     route("POST", "/models/reload", async ({ req, res }) => {
       await readOptionalJsonBody(req);
       sendJson(res, 200, await providers.reloadModels());
-    }),
-    route("GET", "/models/profiles", ({ res }) => {
-      sendJson(res, 200, settings.getModelProfiles());
-    }),
-    route("PUT", "/models/profiles", async ({ req, res }) => {
-      const input = await readBody(req, ModelProfilesDocumentSchema, "ModelProfilesDocument");
-      sendJson(res, 200, await settings.putModelProfiles(input));
     }),
   ];
 

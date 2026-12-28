@@ -73,7 +73,14 @@ function ticket(overrides: Partial<Ticket> = {}): Ticket {
 }
 
 test("Worker targets drop history and Worker records use activity, closedAt and reply", () => {
-  ok(WorkerTargetSchema, { kind: "start", title: "Input", profile: "Balanced" });
+  for (const profile of ["Quick", "Balanced", "Precise"]) {
+    ok(WorkerTargetSchema, { kind: "start", title: "Input", profile });
+    ok(TicketWorkerSchema, { ...worker(), profile });
+    ok(TicketSchema, { ...ticket(), profile });
+  }
+  bad(WorkerTargetSchema, { kind: "start", title: "Input", profile: "Custom" });
+  bad(TicketWorkerSchema, { ...worker(), profile: "Custom" });
+  bad(TicketSummarySchema, { ...summarizeTicket(ticket()), profile: "Custom" });
   ok(WorkerTargetSchema, { kind: "start", title: "x" });
   ok(WorkerTargetSchema, { kind: "send", workerId: "w-2" });
   bad(WorkerTargetSchema, { kind: "start", title: "Input", history: "own" });
@@ -111,7 +118,8 @@ test("Worker targets drop history and Worker records use activity, closedAt and 
   bad(TicketWorkerSchema, worker({ activity: "replied" as TicketWorker["activity"] }));
 
   ok(TicketSchema, ticket());
-  ok(TicketSchema, ticket({ closedAt: 200, profile: "Deep" }));
+  ok(TicketSchema, ticket({ closedAt: 200, profile: "Precise" }));
+  bad(TicketSchema, { ...ticket(), profile: "Deep" });
   bad(TicketSchema, { ...ticket(), title: "Old title", body: "Old body" });
   bad(TicketSchema, { ...ticket(), todos: [] });
   bad(TicketSchema, { ...ticket(), specVersion: 1 });
@@ -234,7 +242,7 @@ test("ticketTitle, isClosedTicket and ticketTodoProgress follow Markdown convent
 test("summarizeTicket derives title, preview, todoProgress, activity and lastWorker", () => {
   const openTicket = ticket({
     content: "Plain lead\n\n- [ ] a\n- [x] b\n- [X] c",
-    profile: "Fast",
+    profile: "Quick",
   });
   const untitled = summarizeTicket(ticket({ content: "" }));
   ok(TicketSummarySchema, untitled);
@@ -246,7 +254,7 @@ test("summarizeTicket derives title, preview, todoProgress, activity and lastWor
   assert.equal(open.title, "Plain lead");
   assert.equal(open.activity, undefined);
   assert.deepEqual(open.todoProgress, { total: 3, completed: 2 });
-  assert.equal(open.profile, "Fast");
+  assert.equal(open.profile, "Quick");
   assert.ok(open.preview?.startsWith("Plain lead"));
 
   const running = worker({ activity: "running", startedAt: 20 });

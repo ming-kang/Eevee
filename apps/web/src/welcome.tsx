@@ -1,9 +1,9 @@
 import type {
   ModelChoice,
   ModelInfo,
-  ModelProfilesDocument,
   ProjectSummary,
   ProviderDetail,
+  WorkerModels,
 } from "@eevee/protocol";
 import { ArrowLeft, ChevronRight, FolderOpen, Languages, Plug, Plus, RotateCw } from "lucide-react";
 import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react";
@@ -32,7 +32,6 @@ import {
   onboardingProfiles,
   type PickedProfiles,
   readOnboardingDraft,
-  saveOnboardingProfiles,
   shownStep,
   writeOnboardingDraft,
 } from "./onboarding-core.ts";
@@ -56,7 +55,7 @@ const SignInDialog = lazyPart(() =>
 
 type OpenSettings = (section?: SettingsSection, provider?: string) => void;
 
-type SetupConfig = { router: ModelChoice | null; profiles: ModelProfilesDocument };
+type SetupConfig = { router: ModelChoice | null; workers: WorkerModels | undefined };
 
 export function Welcome({
   phase,
@@ -78,7 +77,6 @@ export function Welcome({
   const catalog = useModelCatalog(loadSetup ? "available" : undefined);
   const [revision, setRevision] = useState(0);
   const settings = useQuery(api.getSettings, revision, loadSetup);
-  const profiles = useQuery(api.getModelProfiles, revision, loadSetup);
   const [config, setConfig] = useState<SetupConfig>();
   const wasCovered = useRef(covered);
   useEffect(() => {
@@ -86,10 +84,13 @@ export function Welcome({
     wasCovered.current = covered;
   }, [covered]);
   useEffect(() => {
-    if (settings.data && profiles.data)
-      setConfig({ router: settings.data.models?.router ?? null, profiles: profiles.data });
-  }, [settings.data, profiles.data]);
-  const failure = error || catalog.error || settings.error || profiles.error;
+    if (settings.data)
+      setConfig({
+        router: settings.data.models?.router ?? null,
+        workers: settings.data.models?.workers,
+      });
+  }, [settings.data]);
+  const failure = error || catalog.error || settings.error;
   return (
     <main className="welcome">
       <header className="welcome-bar">
@@ -159,7 +160,7 @@ function Setup({
   const [pickedRouter, setPickedRouter] = useState<ModelChoice>();
   const [picked, setPicked] = useState<PickedProfiles>({});
   const [back, setBack] = useState(false);
-  const unfinished = firstUnfinishedStep(models, config.router, config.profiles);
+  const unfinished = firstUnfinishedStep(models, config.router, config.workers);
   const step = shownStep(draft.step, unfinished);
   const reached = ONBOARDING_STEPS.indexOf(step);
   const [only] = models.length === 1 ? models : [];
@@ -167,7 +168,7 @@ function Setup({
     [pickedRouter, config.router, only && { provider: only.provider, modelId: only.id }].find(
       (choice) => isModelAvailable(choice, models),
     ) ?? null;
-  const profiles = onboardingProfiles(config.profiles, picked, router, models);
+  const profiles = onboardingProfiles(config.workers, picked, router, models);
   const manage = () => openSettings("providers");
   const stage = useRef<HTMLDivElement>(null);
   const previousStep = useRef(step);
@@ -218,10 +219,10 @@ function Setup({
             manage={manage}
             back={() => go("router")}
             save={async () => {
-              const saved = await api.putModelProfiles(
-                saveOnboardingProfiles(await api.getModelProfiles(), profiles.rows, picked),
-              );
-              setConfig({ ...config, profiles: saved });
+              if (Object.keys(profiles.patch).length) {
+                const saved = await api.patchSettings({ models: { workers: profiles.patch } });
+                setConfig({ ...config, workers: saved.models?.workers });
+              }
               setPicked({});
               refreshReadiness();
               go("project");
@@ -547,14 +548,6 @@ function WorkersScreen({
                 form.clear("model");
               }}
             />
-          </li>
-        ))}
-        {profiles.custom.map(({ id, description }) => (
-          <li key={id} className="welcome-profile">
-            <div>
-              <strong>{id}</strong>
-              <span>{description}</span>
-            </div>
           </li>
         ))}
       </ul>
