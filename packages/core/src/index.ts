@@ -13,6 +13,7 @@ export type {
   RouterHistoryQuery,
   TreeEntry,
   TreeSlice,
+  TurnWindow,
 } from "./history/records.ts";
 export { searchTerms } from "./history/text.ts";
 export { logOperation } from "./operational-log.ts";

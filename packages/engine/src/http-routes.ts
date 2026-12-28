@@ -38,6 +38,7 @@ import {
   ReconnectMcpRequestSchema,
   RefreshModelsRequestSchema,
   type RouterQuestionResponse,
+  type RouterTurnsPage,
   type SearchTicketsResponse,
   SendMessageRequestSchema,
   SetApiKeyRequestSchema,
@@ -74,6 +75,7 @@ import {
   parseProjectHistoryQuery,
   parseReadTaskQuery,
   parseResolveProjectFileQuery,
+  parseRouterTurnsQuery,
   parseSearchTicketsQuery,
   parseTicketMentionsQuery,
   parseTreeQuery,
@@ -624,6 +626,10 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
     route("GET", "/projects/:projectId/router/tree", async ({ res, url, params }) => {
       const query = parseTreeQuery(url);
       await sendFrom<TreePage>(res, params.projectId, ({ router }) => router.tree(query));
+    }),
+    route("GET", "/projects/:projectId/router/turns", async ({ res, url, params }) => {
+      const query = parseRouterTurnsQuery(url);
+      await sendFrom<RouterTurnsPage>(res, params.projectId, ({ router }) => router.turns(query));
     }),
     route("GET", "/projects/:projectId/router/threads", async ({ res, url, params }) => {
       const query = parseFileThreadsQuery(url);

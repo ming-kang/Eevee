@@ -27,22 +27,28 @@ import { summarizeToolCalls } from "./tool-summary.ts";
 
 type Exchange = Omit<RouterHistoryEvent, "id">;
 
-function userText(content: UserMessage["content"]): string {
-  if (typeof content === "string") return content;
-  return content
-    .map((part) => {
-      if (part.type === "image") return "[image]";
-      const file = parseFilePart(part.text);
-      return file ? `[file: ${file.path ?? file.name}]` : part.text;
-    })
-    .join("\n");
+function userContent(content: UserMessage["content"]) {
+  if (typeof content === "string") return { text: content };
+  const parts: string[] = [];
+  let imageCount = 0;
+  for (const part of content) {
+    if (part.type === "image") {
+      imageCount++;
+      continue;
+    }
+    const file = parseFilePart(part.text);
+    parts.push(file ? `[file: ${file.path ?? file.name}]` : part.text);
+  }
+  return { text: parts.join("\n"), ...(imageCount && { imageCount }) };
 }
 
 function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
   const base = { entryId: entry.id, at: message.timestamp };
   if (UserEntry.is(entry)) {
-    const text = userText(message.content);
-    return text.trim() ? [{ ...base, source: "user", text }] : [];
+    const content = userContent(message.content);
+    return content.text.trim() || content.imageCount
+      ? [{ ...base, source: "user", ...content }]
+      : [];
   }
   if (!NoticeEntry.is(entry)) return [];
   const notice = entry.data;
@@ -65,7 +71,7 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
         source: "question",
         questionId: notice.questionId,
         ticketId: notice.ticketId,
-        text: userText(message.content),
+        ...userContent(message.content),
       },
     ];
   }

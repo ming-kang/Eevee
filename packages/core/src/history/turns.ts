@@ -1,0 +1,48 @@
+import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import {
+  parseWithSchema,
+  plainText,
+  type RouterTurnsPage,
+  type RouterTurnsQuery,
+  RouterTurnsQuerySchema,
+  TURN_PREVIEW_LENGTH,
+} from "@eevee/protocol";
+import { ProjectError } from "../errors.ts";
+import type { RouterHistoryIndex } from "./records.ts";
+import { excerpt } from "./text.ts";
+import { userTextForPreview } from "./tree.ts";
+
+function turnPreview(text: string) {
+  const { body, quote } = userTextForPreview(text);
+  const sample = excerpt(body || quote || "", 0, TURN_PREVIEW_LENGTH * 2);
+  const preview = plainText(sample) || sample;
+  return preview.length <= TURN_PREVIEW_LENGTH
+    ? preview
+    : excerpt(preview, 0, TURN_PREVIEW_LENGTH - 1);
+}
+
+export function readTurns(index: RouterHistoryIndex, input: RouterTurnsQuery): RouterTurnsPage {
+  const {
+    turn,
+    entryId,
+    limit = 17,
+  } = parseWithSchema(RouterTurnsQuerySchema, input, "RouterTurnsQuery");
+  if (turn !== undefined && entryId !== undefined)
+    throw new ProjectError("invalid_request", "Use only one of turn or entryId.");
+  const window = index.turns({ turn, entryId, limit });
+  return {
+    conversationId: ROOT_CONVERSATION_ID,
+    through: index.position().through,
+    total: window?.total ?? 0,
+    firstEntryId: window?.firstEntryId ?? null,
+    focus: window?.focus ?? null,
+    rows:
+      window?.events.map(({ entryId, at, text, imageCount }, i) => ({
+        turn: window.start + i,
+        entryId,
+        at,
+        preview: turnPreview(text),
+        ...(imageCount && { imageCount }),
+      })) ?? [],
+  };
+}

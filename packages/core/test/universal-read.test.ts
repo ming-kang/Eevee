@@ -37,6 +37,7 @@ function memoryHistoryIndex(): RouterHistoryIndex {
     calendar: () => [],
     search: () => [],
     tree: () => [],
+    turns: () => undefined,
     close: () => {},
   };
 }

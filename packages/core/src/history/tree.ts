@@ -15,7 +15,7 @@ import type { RouterHistoryIndex, TreeEntry } from "./records.ts";
 
 type Readable = (reply: string) => string;
 
-function userTextForPreview(text: string): { body: string; quote?: string } {
+export function userTextForPreview(text: string): { body: string; quote?: string } {
   const { annotations, body } = splitAnnotations(text);
   const feedback = annotations.flatMap((item) =>
     item.feedback?.trim() ? [item.feedback.trim()] : [],
@@ -48,6 +48,7 @@ function treeRow(entry: TreeEntry, readable: Readable, query?: string): TreeRow 
     source: entry.source,
     preview,
     ...(quote ? { quote } : {}),
+    ...("imageCount" in entry && { imageCount: entry.imageCount }),
     ...(entry.tools?.length ? { tools: entry.tools } : {}),
     marks: entry.marks ?? [],
     ...("ticketId" in entry && { ticketId: entry.ticketId }),

@@ -10,8 +10,9 @@ import {
   searchTerms,
   type TreeEntry,
   type TreeSlice,
+  type TurnWindow,
 } from "@eevee/core";
-import { TicketId } from "@eevee/protocol";
+import { type RouterTurnsQuery, TicketId } from "@eevee/protocol";
 
 type EventRow = {
   readonly event_json: string;
@@ -64,6 +65,7 @@ class SqliteRouterIndex implements RouterHistoryIndex {
         event_json TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_router_events_entry_id ON events(entry_id, exchange_no);
+      CREATE INDEX IF NOT EXISTS idx_router_turns ON events(entry_id) WHERE source = 'user';
       CREATE INDEX IF NOT EXISTS idx_router_events_at ON events(at, exchange_no) WHERE exchange_no IS NOT NULL;
       CREATE TABLE IF NOT EXISTS position (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -244,6 +246,29 @@ class SqliteRouterIndex implements RouterHistoryIndex {
       `)
       .all(format, ...filter.parameters) as RouterHistoryPeriod[];
     return rows.map((row) => ({ ...row }));
+  }
+
+  turns({ turn, entryId, limit }: RouterTurnsQuery & { limit: number }): TurnWindow | undefined {
+    const { total, firstEntryId } = this.#db
+      .prepare(
+        "SELECT count(*) AS total, min(entry_id) AS firstEntryId FROM events WHERE source = 'user'",
+      )
+      .get() as { total: number; firstEntryId: number | null };
+    if (firstEntryId === null) return;
+    let focus = Math.min(turn ?? total - 1, total - 1);
+    if (entryId !== undefined) {
+      const row = this.#db
+        .prepare("SELECT count(*) AS n FROM events WHERE source = 'user' AND entry_id <= ?")
+        .get(entryId) as { n: number };
+      focus = Math.max(0, row.n - 1);
+    }
+    const start = Math.max(0, Math.min(focus - Math.floor(limit / 2), total - limit));
+    const rows = this.#db
+      .prepare(
+        "SELECT event_json FROM events WHERE source = 'user' ORDER BY entry_id LIMIT ? OFFSET ?",
+      )
+      .all(limit, start) as EventRow[];
+    return { total, firstEntryId, focus, start, events: rows.map(eventFromRow) };
   }
 
   tree(query: TreeSlice): TreeEntry[][] {

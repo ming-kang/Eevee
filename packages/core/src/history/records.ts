@@ -5,6 +5,7 @@ import {
   isHistoryMessage,
   type QuestionId,
   type RouterHistorySource,
+  type RouterTurnsQuery,
   type TicketId,
   type TreeQuery,
   type TreeToolSummary,
@@ -19,6 +20,7 @@ export type RouterHistoryEvent = {
   source: RouterHistorySource;
   at: number;
   text: string;
+  imageCount?: number;
   ticketId?: TicketId;
   workerId?: WorkerId;
   questionId?: QuestionId;
@@ -82,6 +84,14 @@ export type RouterHistoryPeriod = {
   firstUser: string | null;
 };
 
+export type TurnWindow = {
+  total: number;
+  firstEntryId: number;
+  focus: number;
+  start: number;
+  events: RouterHistoryEvent[];
+};
+
 export type RouterHistoryAccess = (context: Context) => Promise<RouterHistoryIndex>;
 
 export interface RouterHistoryIndex {
@@ -97,6 +107,7 @@ export interface RouterHistoryIndex {
   calendar(unit: "year" | "month" | "day", filter: RouterHistoryFilter): RouterHistoryPeriod[];
   search(query: RouterHistoryQuery): HistoryHit[];
   tree(query: TreeSlice): TreeEntry[][];
+  turns(query: RouterTurnsQuery & { limit: number }): TurnWindow | undefined;
   close(): void;
 }
 
@@ -112,6 +123,7 @@ export function eventHeader(event: RouterHistoryEvent): string {
     eventDay(at),
     time,
     source,
+    event.imageCount && `[images: ${event.imageCount}]`,
     ticketId,
     event.workerId && `Worker ${event.workerId}`,
     event.reply?.answerEntryId !== undefined

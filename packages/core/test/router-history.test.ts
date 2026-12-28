@@ -193,6 +193,12 @@ test("the six exchange types preserve attribution without tool noise, failed dis
   assert.match(eventText({ ...events[6], id: 6 }), /eevee:w-2\/m-40/);
 });
 
+test("history headers identify image-only messages without reinterpreting literal text", () => {
+  const user = { id: 0, entryId: 3, at: now, source: "user" as const, text: "[image]" };
+  assert.doesNotMatch(eventHeader(user), /images:/);
+  assert.match(eventText({ ...user, text: "", imageCount: 2 }), /\[images: 2\]/);
+});
+
 test("Router read reports unavailable message history when the index is disabled", async (t) => {
   let tools: string[] = [];
   const results: string[] = [];
@@ -412,6 +418,7 @@ test("router history index syncs lazily on dirty entries and shares clean reads"
     calendar: () => [],
     search: () => [],
     tree: () => [],
+    turns: () => undefined,
     close: () => {},
   } satisfies RouterHistoryIndex;
   const fixture = await openTestProject({
@@ -451,6 +458,7 @@ test("history reads wait for a sync another waiting read started", async (t) => 
     calendar: () => [],
     search: () => [],
     tree: () => [],
+    turns: () => undefined,
     close: () => {},
   } satisfies RouterHistoryIndex;
   const fixture = await openTestProject({

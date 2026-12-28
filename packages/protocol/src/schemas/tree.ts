@@ -54,6 +54,7 @@ const TreeRowSchema = obj({
   source: oneOf([...ROUTER_HISTORY_SOURCES, "tool", "compaction", "task"]),
   preview: str(),
   quote: opt(str()),
+  imageCount: opt(int({ minimum: 1 })),
   tools: opt(arr(TreeToolSummarySchema)),
   marks: arr(HistoryMarkSchema),
   ticketId: opt(TicketId.schema),

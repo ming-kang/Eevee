@@ -31,6 +31,7 @@ test("Router checkpoints distinguish history ranges from non-retrievable Ticket 
         calendar: () => [],
         search: () => [],
         tree: () => [],
+        turns: () => undefined,
         close: () => {},
       }),
     },

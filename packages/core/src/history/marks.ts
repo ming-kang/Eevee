@@ -175,6 +175,7 @@ export function marksIndexView(index: RouterHistoryIndex, state: MarksState): Ro
       index
         .tree(filterQuery(query, state))
         .map((group) => group.map((row) => attachMarks(row, state))),
+    turns: (query) => index.turns(query),
     close: () => {},
   };
 }

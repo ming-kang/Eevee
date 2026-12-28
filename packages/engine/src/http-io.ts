@@ -29,6 +29,8 @@ import {
   ReadTaskQuerySchema,
   type ResolveProjectFileQuery,
   ResolveProjectFileQuerySchema,
+  type RouterTurnsQuery,
+  RouterTurnsQuerySchema,
   type SearchTicketsQuery,
   SearchTicketsQuerySchema,
   type StreamTaskQuery,
@@ -315,6 +317,12 @@ export function parseFileThreadsQuery(url: URL): FileThreadsQuery {
   const fields = { path: queryString, workspace: queryOptionalNonEmptyString };
   validateQueryKeys(url, fields);
   return parseQueryWithSchema(url, FileThreadsQuerySchema, fields);
+}
+
+export function parseRouterTurnsQuery(url: URL): RouterTurnsQuery {
+  const fields = { turn: queryInt, entryId: queryInt, limit: queryInt };
+  validateQueryKeys(url, fields);
+  return parseQueryWithSchema(url, RouterTurnsQuerySchema, fields);
 }
 
 export function parseTreeQuery(url: URL): TreeQuery {

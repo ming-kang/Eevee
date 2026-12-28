@@ -23,6 +23,7 @@ import type {
   ProjectState,
   QuestionId,
   RouterFileSource,
+  RouterTurnsQuery,
   SearchTicketsQuery,
   TicketId,
   TicketMentionsQuery,
@@ -37,6 +38,7 @@ import { setMark } from "./history/marks.ts";
 import type { RouterHistoryIndex } from "./history/records.ts";
 import { readFileThreads } from "./history/threads.ts";
 import { readTree } from "./history/tree.ts";
+import { readTurns } from "./history/turns.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
 import { readProjectHistory } from "./project-history.ts";
@@ -131,6 +133,7 @@ function projectOperations(
     work: runtime.work,
     tree: async (query: TreeQuery = {}) =>
       readTree(await historyIndex()(context), query, runtime.readable),
+    turns: async (query: RouterTurnsQuery = {}) => readTurns(await historyIndex()(context), query),
     fileThreads: async (query: FileThreadsQuery) =>
       readFileThreads(await historyIndex()(context), query),
     mark: async (input: MarkRequest) => setMark(harness, "user", input, context),

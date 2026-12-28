@@ -82,6 +82,7 @@ test("user tree previews only unwrap valid annotation envelopes and keep attachm
   const row = readTree(treeIndex([[{ id: 0, entryId: 2, at: 2, source: "user", text: raw }]]), {})
     .rows[0];
   assert.equal(row?.preview, `只看布局\n${body}`);
+  assert.equal(row?.imageCount, undefined);
   assert.equal(row?.quote, "布局摘录");
 
   const [projected] = projectExchanges({
@@ -114,8 +115,9 @@ test("user tree previews only unwrap valid annotation envelopes and keep attachm
   const attachmentRow = readTree(treeIndex([[{ ...projected, id: 0 }]]), { mode: "user" }).rows[0];
   assert.equal(
     attachmentRow?.preview,
-    "检查这张截图\n[image]\n[file: notes.md]\nAttachment English words survive intact.",
+    "检查这张截图\n[file: notes.md]\nAttachment English words survive intact.",
   );
+  assert.equal(attachmentRow?.imageCount, 1);
   assert.equal(attachmentRow?.quote, "图 2");
 
   const quoteOnly = readTree(
@@ -134,6 +136,22 @@ test("user tree previews only unwrap valid annotation envelopes and keep attachm
   ).rows[0];
   assert.equal(quoteOnly?.preview, "");
   assert.equal(quoteOnly?.quote, "Only quote");
+});
+
+test("image-only messages keep a turn and a count, without indexing image bytes or fake text", () => {
+  const image = { type: "image", data: "aGVsbG8=", mimeType: "image/png" } as const;
+  const [projected] = projectExchanges({
+    id: 6 as EntryId,
+    conversationId: ROOT_CONVERSATION_ID,
+    kind: UserEntry.kind,
+    model: [{ role: "user", timestamp: 6, content: [image, image] }],
+  });
+  assert.ok(projected);
+  assert.equal(projected.text, "");
+  const row = readTree(treeIndex([[{ ...projected, id: 0 }]]), {}).rows[0];
+  assert.equal(row?.imageCount, 2);
+  assert.equal(row?.preview, "");
+  assert.doesNotMatch(JSON.stringify(projected), /aGVsbG8=/);
 });
 
 test("syncEvents indexes every ordered tool call including persisted failed and aborted calls", async () => {

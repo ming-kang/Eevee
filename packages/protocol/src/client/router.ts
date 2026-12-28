@@ -23,6 +23,11 @@ import {
   TreePageSchema,
   type TreeQuery,
 } from "../schemas/tree.ts";
+import {
+  type RouterTurnsPage,
+  RouterTurnsPageSchema,
+  type RouterTurnsQuery,
+} from "../schemas/turns.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
 export function createRouterClient(transport: HttpTransport) {
@@ -102,6 +107,18 @@ export function createRouterClient(transport: HttpTransport) {
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/router/tree${buildQuery(query)}`,
         TreePageSchema,
+        signal,
+      );
+    },
+
+    getRouterTurns(
+      projectId: ProjectId,
+      query: RouterTurnsQuery = {},
+      signal?: AbortSignal,
+    ): Promise<RouterTurnsPage> {
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/router/turns${buildQuery(query)}`,
+        RouterTurnsPageSchema,
         signal,
       );
     },
