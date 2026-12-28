@@ -18,7 +18,7 @@ import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts"
 const workerParameters = obj({
   action: StringEnum(["start", "send", "close", "trace"] as const, {
     description:
-      "start needs ticketId, title, prompt; send needs workerId, message; close/trace need workerId.",
+      "start needs ticketId, title, prompt, profile; send needs workerId, message; close/trace need workerId.",
   }),
   ticketId: opt({
     ...TicketId.schema,
@@ -34,7 +34,7 @@ const workerParameters = obj({
   profile: opt(
     str({
       minLength: 1,
-      description: "start: configured Worker preset, required unless the Ticket has one.",
+      description: "Required for start only: choose an available Worker profile.",
     }),
   ),
   workerId: opt({
@@ -69,7 +69,7 @@ const workerInput = union([
     ticketId: TicketId.schema,
     title: WorkerTitleSchema,
     prompt: str({ minLength: 1 }),
-    profile: opt(WorkerProfileSchema),
+    profile: WorkerProfileSchema,
   }),
   obj({ action: lit("send"), workerId: WorkerId.schema, message: str({ minLength: 1 }) }),
   obj({ action: lit("close"), workerId: WorkerId.schema, stopTasks: opt(bool()) }),
@@ -119,7 +119,7 @@ function startedWorker(details: DispatchMemo) {
 function describeWorkerParameterError(args: Record<string, unknown>): string {
   switch (args.action) {
     case "start":
-      return "start requires ticketId, title, and prompt (optional profile) without workerId, message, turns, or offset.";
+      return "start requires ticketId, title, prompt, and profile without other fields.";
     case "close":
       return "close requires workerId with optional stopTasks (boolean) and no other fields.";
     case "trace":
@@ -137,7 +137,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
     replay: "safe",
     callers: ["model"],
     description:
-      "Start a Worker on an open Ticket. Replies arrive automatically; no polling needed. Send guidance to continue the same conversation, including after failure. Trace reads recent activity without waking the Worker. Close permanently stops a Worker and discards unread guidance.",
+      "Start a Worker on an open Ticket. Replies arrive automatically; no polling needed. Send guidance to continue the same conversation and model, including after failure. Trace reads recent activity without waking the Worker. Close permanently stops a Worker and discards unread guidance.",
     parameters: workerParameters,
     structuredOutputSchema: workerResult,
     execute: async (args, api, context) => {

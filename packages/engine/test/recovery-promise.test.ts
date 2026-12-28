@@ -283,7 +283,7 @@ test("cold recovery leaves failed Worker with retained guidance closed and match
       ticketId = ticket.id;
       const sent = await work.send(
         ticket.id,
-        { kind: "start", title: "Worker" },
+        { kind: "start", profile: "Balanced", title: "Worker" },
         "Start assignment",
       );
       workerId = sent.workerId;

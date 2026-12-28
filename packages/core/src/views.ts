@@ -112,7 +112,6 @@ export function toTicket(
     id: stored.id,
     content: stored.content,
     ...(stored.closedAt === undefined ? {} : { closedAt: stored.closedAt }),
-    ...(stored.profile === undefined ? {} : { profile: stored.profile }),
     workers: stored.workers.map((worker) =>
       toWorker(
         worker,

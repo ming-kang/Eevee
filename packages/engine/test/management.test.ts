@@ -519,7 +519,7 @@ test("readiness and dispatch work with only one worker tier configured", async (
 
       const { project } = await client.createProject({ workspaces: [dir], title: "OneTier" });
       using work = await createRouterWork(engine, project.id);
-      const ticket = await work.create({ content: "# Quick only\n", profile: "Quick" });
+      const ticket = await work.create({ content: "# Quick only\n" });
       const started = await work.send(
         ticket.id,
         { kind: "start", title: "Quick job", profile: "Quick" },
@@ -580,7 +580,11 @@ test("Worker usage is merged into project totals and attributed to its own role"
         .project.id;
       using work = await createRouterWork(engine, projectId);
       const ticket = await work.create({ content: `# Usage work\n` });
-      await work.send(ticket.id, { kind: "start", title: "Usage work" }, "Usage work");
+      await work.send(
+        ticket.id,
+        { kind: "start", profile: "Balanced", title: "Usage work" },
+        "Usage work",
+      );
       await waitFor(
         async () => (await client.getProjectUsage(projectId)).byRole.router.totalTokens > 0,
         "Router to process the Worker report",
@@ -806,7 +810,11 @@ test("Engine.recoverProjects opens projects with unfinished work with bounded co
         const id = (await setup.projects.create({ workspaces: [ws], title: `Proj${i}` })).id;
         using work = await createRouterWork(setup, id);
         const ticket = await work.create({ content: `# Queued ${i}\n` });
-        await work.send(ticket.id, { kind: "start", title: `Worker${i}` }, "queued work");
+        await work.send(
+          ticket.id,
+          { kind: "start", profile: "Balanced", title: `Worker${i}` },
+          "queued work",
+        );
         ids.push(id);
       }
       const idleId = (await setup.projects.create({ workspaces: [ws], title: "Idle" })).id;

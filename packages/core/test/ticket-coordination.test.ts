@@ -53,7 +53,7 @@ test("Workers lack the ticket tool and checkbox Markdown edits by Router do not 
   const { workerId } = await routerSendTicket(
     p,
     ticketId,
-    { kind: "start", title: "File audit" },
+    { kind: "start", profile: "Balanced", title: "File audit" },
     "Audit this.",
   );
   await waitFor(() => workerEditError !== undefined, "Worker ticket tool rejection");
@@ -148,8 +148,18 @@ test("running Workers receive explicit sends without auto Ticket briefs and noti
   const ticketId = (
     await routerCreateTicket(p, { content: "# Verify the sample\n\nUse sample V1.\n" })
   ).id;
-  const a = await routerSendTicket(p, ticketId, { kind: "start", title: "First" }, "Work A.");
-  const b = await routerSendTicket(p, ticketId, { kind: "start", title: "Second" }, "Work B.");
+  const a = await routerSendTicket(
+    p,
+    ticketId,
+    { kind: "start", profile: "Balanced", title: "First" },
+    "Work A.",
+  );
+  const b = await routerSendTicket(
+    p,
+    ticketId,
+    { kind: "start", profile: "Balanced", title: "Second" },
+    "Work B.",
+  );
   await waitFor(() => active.size === 2, "both working on V1");
   await routerEditTicket(p, ticketId, { oldText: "Use sample V1.", newText: "Use sample V2." });
   await routerSendTicket(p, ticketId, { kind: "send", workerId: a.workerId }, "Use the new one.");
@@ -240,7 +250,12 @@ test("editing Ticket Markdown leaves queued reply notice intact and follow-up do
   await p.router.send("Busy.");
   await waitFor(() => held, "busy Router");
   const { id } = await routerCreateTicket(p, { content: "# Original\n" });
-  const { workerId } = await routerSendTicket(p, id, { kind: "start", title: "Inspect" }, "Check.");
+  const { workerId } = await routerSendTicket(
+    p,
+    id,
+    { kind: "start", profile: "Balanced", title: "Inspect" },
+    "Check.",
+  );
   const queuedReplies = async () => {
     const inbox = await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT);
     return (inbox?.items ?? []).filter(

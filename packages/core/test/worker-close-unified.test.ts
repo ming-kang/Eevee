@@ -95,7 +95,12 @@ test("normal close on running model turns succeeds immediately via router and us
   });
   const p = f.project;
   const a = await startTicket(p, { title: "A", prompt: "initial" });
-  const b = await routerSendTicket(p, a.id, { kind: "start", title: "B" }, "initial b");
+  const b = await routerSendTicket(
+    p,
+    a.id,
+    { kind: "start", profile: "Balanced", title: "B" },
+    "initial b",
+  );
   const bId = b.workerId;
   await waitFor(async () => (await workerOf(p, a.id, a.workerId)).reply !== undefined, "A replied");
   await waitFor(async () => (await workerOf(p, a.id, bId)).reply !== undefined, "B replied");
@@ -309,7 +314,12 @@ test("stopTasks:true via user and router paths stops running and queued tasks, c
     return active.length === 2 && active.some((task) => task.status === "queued");
   }, "one running and one queued background task on A");
 
-  const bSent = await routerSendTicket(p, a.id, { kind: "start", title: "ForcedB" }, "two tasks b");
+  const bSent = await routerSendTicket(
+    p,
+    a.id,
+    { kind: "start", profile: "Balanced", title: "ForcedB" },
+    "two tasks b",
+  );
   const bId = bSent.workerId;
   const ownerB = { kind: "worker" as const, ticketId: a.id, workerId: bId };
   await waitFor(async () => {
@@ -402,7 +412,12 @@ test("deleteTicket refuses while Worker cleanup marker is set and Ticket close s
   const p = f.project;
   const a = await startTicket(p, { title: "DelA", prompt: "go" });
   await waitFor(async () => (await workerOf(p, a.id, a.workerId)).reply !== undefined, "A replied");
-  const b = await routerSendTicket(p, a.id, { kind: "start", title: "DelB" }, "go b");
+  const b = await routerSendTicket(
+    p,
+    a.id,
+    { kind: "start", profile: "Balanced", title: "DelB" },
+    "go b",
+  );
   await waitFor(async () => (await workerOf(p, a.id, b.workerId)).reply !== undefined, "B replied");
   await waitFor(() => isProjectQuiet(p), "both Workers and notices settled");
 

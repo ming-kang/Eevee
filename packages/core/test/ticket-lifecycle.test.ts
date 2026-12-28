@@ -49,7 +49,12 @@ test("Worker replies, failures and individual closes never close their Ticket; c
   assert.equal((await workerOf(p, id, workerId)).closedAt, undefined);
   assert.equal((await workerOf(p, id, workerId)).activity, "idle");
 
-  const failed = await routerSendTicket(p, id, { kind: "start", title: "Fails" }, "Fail.");
+  const failed = await routerSendTicket(
+    p,
+    id,
+    { kind: "start", profile: "Balanced", title: "Fails" },
+    "Fail.",
+  );
   await waitFor(() => isProjectQuiet(p), "second Worker fails");
   ticket = await p.tickets.get(id);
   assert.equal(ticket.closedAt, undefined);
@@ -81,7 +86,12 @@ test("Worker replies, failures and individual closes never close their Ticket; c
   const closedAt = ticket.closedAt;
 
   await assert.rejects(
-    routerSendTicket(p, id, { kind: "start", title: "Late start" }, "New work"),
+    routerSendTicket(
+      p,
+      id,
+      { kind: "start", profile: "Balanced", title: "Late start" },
+      "New work",
+    ),
     { code: "ticket_busy", message: `Ticket ${id} is closed.` },
   );
   await assert.rejects(routerSendTicket(p, id, { kind: "send", workerId }, "Late message"), {

@@ -163,7 +163,7 @@ test("a truncated Worker handoff declines compaction and a later retry carries T
   const { workerId } = await routerSendTicket(
     project,
     id,
-    { kind: "start", title: "Small screen" },
+    { kind: "start", profile: "Balanced", title: "Small screen" },
     "Only edit documentation.",
   );
   await waitFor(() => asked, "Router received review message");

@@ -96,12 +96,23 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
     const created = await invoke([
       {
         name: "ticket",
-        args: { action: "open", content: "# Audit\n\nPrivate ticket body\n", profile: "Balanced" },
+        args: { action: "open", content: "# Audit\n\nPrivate ticket body\n" },
       },
     ]);
     createdTicketId = TicketId.parse(/t-\d+/.exec(created[0]?.text ?? "")?.[0]);
 
     const invalid = await invoke([
+      { name: "ticket", args: { action: "open", content: "# Invalid", profile: "Balanced" } },
+      {
+        name: "worker",
+        args: { action: "start", ticketId: createdTicketId, title: "Missing", prompt: "Work" },
+      },
+      {
+        name: "worker",
+        args: { action: "send", workerId: "w-2", message: "More", profile: "Balanced" },
+      },
+      { name: "worker", args: { action: "close", workerId: "w-2", profile: "Balanced" } },
+      { name: "worker", args: { action: "trace", workerId: "w-2", profile: "Balanced" } },
       { name: "ticket", args: { action: "open", ticketId: createdTicketId, content: "# Both" } },
       { name: "ticket", args: { action: "edit", ticketId: createdTicketId } },
       {
@@ -133,11 +144,12 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
           ticketId: createdTicketId,
           title: "Audit",
           prompt: "x",
+          profile: "Balanced",
           history: "ticket",
         },
       },
     ]);
-    assert.equal(invalid.length, 11);
+    assert.equal(invalid.length, 16);
     assert.ok(invalid.every((result) => result.isError));
     pick(invalid, "ticket", true, "open rejects content together with ticketId");
     pick(invalid, "ticket", true, 'expected one of ["open","edit","close","list"]');
@@ -145,7 +157,10 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
     pick(invalid, "ticket", true, /edit requires ticketId/);
     pick(invalid, "ticket", true, "non-empty oldText");
     pick(invalid, "worker", true, "send requires only workerId and message.");
-    pick(invalid, "worker", true, "start requires ticketId, title, and prompt");
+    pick(invalid, "worker", true, "start requires ticketId, title, prompt, and profile");
+    pick(invalid, "worker", true, "trace requires workerId");
+    pick(invalid, "worker", true, "close requires workerId");
+    assert.deepEqual((await project.tickets.get(createdTicketId)).workers, []);
     assert.equal(invalid.filter((result) => result.name === "report").length, 1);
 
     const lookup = await invoke([
@@ -175,7 +190,8 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
     await waitFor(() => isProjectQuiet(project), "Worker reply settles");
     const tickets = await project.tickets.list();
     assert.equal(tickets.length, 1);
-    assert.equal(tickets[0]?.profile, "Balanced");
+    assert.equal(tickets[0]?.workers[0]?.profile, "Balanced");
+    assert.doesNotMatch(list.text, /profile/i);
     assert.equal(tickets[0]?.closedAt, undefined);
     assert.equal(tickets[0]?.workers.length, 1);
     const pending = tickets[0]?.workers[0];
@@ -435,13 +451,8 @@ test("the Router starts Workers only from profiles with a model, and sees change
       return shown.findLast((text) => text !== undefined) ?? "";
     };
     const { id } = await project.router.work.create({ content: "# Work\n" });
-    const start = (profile?: WorkerProfile) =>
-      routerSendTicket(
-        project,
-        id,
-        { kind: "start", title: "Work", ...(profile && { profile }) },
-        "Go",
-      );
+    const start = (profile: WorkerProfile) =>
+      routerSendTicket(project, id, { kind: "start", title: "Work", profile }, "Go");
 
     assert.match(await section(), /No Worker profile has a model/);
     await assert.rejects(start("Quick"), { code: "model_unconfigured" });
@@ -453,13 +464,10 @@ test("the Router starts Workers only from profiles with a model, and sees change
     await project.configApplied();
     const updated = await section();
     assert.ok(updated.includes(`- Quick: ${WORKER_PROFILE_DESCRIPTIONS.Quick}`));
-    assert.doesNotMatch(updated, /No Worker profile|Balanced/);
-    await assert.rejects(start(), /Choose a Worker profile\. Available profiles: Quick\./);
+    assert.doesNotMatch(updated, /No Worker profile|Balanced|Precise|Ticket/);
+    assert.match(updated, /set `profile` on every `worker start`/);
     await assert.rejects(start("Precise"), /Available profiles: Quick\./);
-    await assert.rejects(
-      project.router.work.create({ content: "# Unknown", profile: "Precise" }),
-      /Available profiles: Quick\./,
-    );
+    assert.deepEqual((await project.tickets.get(id)).workers, []);
     const { ticket } = await start("Quick");
     assert.equal(ticket.workers[0]?.profile, "Quick");
     assert.deepEqual(ticket.workers[0]?.model, model);

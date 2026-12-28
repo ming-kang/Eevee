@@ -196,7 +196,11 @@ test("startup reopens only projects with unfinished work", async () => {
     await settled.settled();
     using work = await createRouterWork(first.engine, queuedId);
     const ticket = await work.create({ content: `# Queued work\n` });
-    await work.send(ticket.id, { kind: "start", title: "Queued Worker" }, "run queued task");
+    await work.send(
+      ticket.id,
+      { kind: "start", profile: "Balanced", title: "Queued Worker" },
+      "run queued task",
+    );
     await waitFor(
       async () => (await work.handle.snapshot()).counts.runningTickets === 1,
       "queued Worker",
@@ -243,7 +247,7 @@ test("startup recovers a queued Worker after an abrupt process exit", async () =
       const { id } = await engine.projects.create({ title: "Queued", workspaces });
       using work = await createRouterWork(engine, id);
       const ticket = await work.create({ content: "# Queued work\\n" });
-      await work.send(ticket.id, { kind: "start", title: "Queued Worker" }, "run queued task");
+      await work.send(ticket.id, { kind: "start", profile: "Balanced", title: "Queued Worker" }, "run queued task");
       process.exit(42);
     `,
     );
@@ -288,7 +292,11 @@ test("startup leaves projects with Tickets and idle open Workers closed until de
       using work = await createRouterWork(first.engine, id);
       const ticket = await work.create({ content: "# Worker stays open\n" });
       ticketId = ticket.id;
-      await work.send(ticket.id, { kind: "start", title: "Worker" }, "say hi once");
+      await work.send(
+        ticket.id,
+        { kind: "start", profile: "Balanced", title: "Worker" },
+        "say hi once",
+      );
       await waitFor(
         async () =>
           (await work.handle.tickets.get(ticket.id)).workers.some(

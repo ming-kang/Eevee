@@ -262,7 +262,7 @@ test("closing a Ticket and Router-closing its Workers withdraw questions without
     const held = await routerSendTicket(
       project,
       stop.id,
-      { kind: "start", title: "Held" },
+      { kind: "start", profile: "Balanced", title: "Held" },
       "hold worker",
     );
     await workerEntered.promise;
@@ -325,7 +325,7 @@ test("closing a Ticket and Router-closing its Workers withdraw questions without
     await routerSendTicket(
       project,
       followUp.id,
-      { kind: "start", title: "Follow-up" },
+      { kind: "start", profile: "Balanced", title: "Follow-up" },
       "check the earlier result",
     );
     await assert.rejects(project.tickets.close(stop.id), { code: "ticket_busy" });
@@ -424,7 +424,7 @@ test("Ticket Markdown lifecycle: open, brief, reply, close, Markdown checkbox ed
     const sent = await routerSendTicket(
       project,
       outline.id,
-      { kind: "start", title: "Draft check" },
+      { kind: "start", profile: "Balanced", title: "Draft check" },
       "Check one more thing",
     );
     assert.ok(["queued", "running"].includes(sent.ticket.workers[0]?.activity ?? ""));
@@ -455,7 +455,7 @@ test("Ticket Markdown lifecycle: open, brief, reply, close, Markdown checkbox ed
     await routerSendTicket(
       project,
       verify.id,
-      { kind: "start", title: "Verify data" },
+      { kind: "start", profile: "Balanced", title: "Verify data" },
       "Verify baseline.csv against table 3.2",
     );
     await waitFor(
@@ -477,7 +477,7 @@ test("Ticket Markdown lifecycle: open, brief, reply, close, Markdown checkbox ed
     const followUp = await routerSendTicket(
       project,
       verify.id,
-      { kind: "start", title: "Extra check" },
+      { kind: "start", profile: "Balanced", title: "Extra check" },
       "Check one more thing",
     );
     assert.notEqual(followUp.workerId, (await project.tickets.get(verify.id)).workers[0]?.id);
@@ -501,55 +501,77 @@ test("Ticket Markdown lifecycle: open, brief, reply, close, Markdown checkbox ed
   }
 });
 
-test("Ticket profile persists and chooses default Worker model while start profile overrides it", async () => {
-  const faux = fauxProvider({ models: [{ id: MODEL_ID }, { id: "faux-2" }] });
+test("Workers keep their launch models across Ticket edits, profile changes and restart", async (t) => {
+  const faux = fauxProvider({
+    models: [
+      { id: MODEL_ID, reasoning: true },
+      { id: "faux-2", reasoning: true },
+    ],
+  });
+  const quick = { provider: faux.provider.id, modelId: MODEL_ID, thinkingLevel: "low" } as const;
+  const precise = { provider: faux.provider.id, modelId: "faux-2", thinkingLevel: "high" } as const;
+  const next = { ...precise, thinkingLevel: "medium" } as const;
+  const calls = new Map<string, { provider: string; modelId: string; thinkingLevel?: string }>();
   const fixture = await openTestProject({
     faux,
-    prefix: "eevee-ticket-profiles-",
-    config: {
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        workers: {
-          Quick: { provider: faux.provider.id, modelId: MODEL_ID },
-          Precise: { provider: faux.provider.id, modelId: "faux-2" },
-        },
-      },
-    },
-    responses: fauxResponses(() => fauxAssistantMessage("Done"), 20),
+    config: { modelSlots: { router: quick, workers: { Quick: quick, Precise: precise } } },
+    responses: fauxResponses((context, options, _, model) => {
+      const last = lastNonSystem(context);
+      if (last?.role === "user") {
+        calls.set(messageText(last).split("\n").at(-1) ?? "", {
+          provider: model.provider,
+          modelId: model.id,
+          thinkingLevel: options?.reasoning,
+        });
+      }
+      return fauxAssistantMessage("Done");
+    }),
   });
-  const project = fixture.project;
-  try {
-    const draft = await routerCreateTicket(project, { content: "# Draft\n", profile: "Quick" });
-    assert.equal(draft.profile, "Quick");
-    assert.equal((await project.tickets.list())[0]?.profile, "Quick");
-
-    const started = await routerSendTicket(
-      project,
-      draft.id,
-      { kind: "start", title: "Default profile" },
-      "Start",
-    );
-    assert.equal(started.ticket.workers[0]?.profile, "Quick");
-    assert.equal(started.ticket.workers[0]?.model?.modelId, MODEL_ID);
-
-    const override = await routerSendTicket(
-      project,
-      draft.id,
-      { kind: "start", title: "Override", profile: "Precise" },
-      "Start precise",
-    );
-    const preciseWorker = override.ticket.workers.find((w) => w.id === override.workerId);
-    assert.equal(preciseWorker?.profile, "Precise");
-    assert.equal(preciseWorker?.model?.modelId, "faux-2");
-
-    await assert.rejects(
-      routerCreateTicket(project, { content: "# Invalid", profile: "Custom" as never }),
-      { code: "invalid_request" },
-    );
-    assert.equal((await project.tickets.list()).length, 1);
-  } finally {
-    await fixture.close();
-  }
+  t.after(() => fixture.close());
+  const { project } = fixture;
+  const { id } = await routerCreateTicket(project, { content: "# Draft\n" });
+  const first = await routerSendTicket(
+    project,
+    id,
+    { kind: "start", title: "Explore", profile: "Quick" },
+    "Explore",
+  );
+  const second = await routerSendTicket(
+    project,
+    id,
+    { kind: "start", title: "Review", profile: "Precise" },
+    "Review",
+  );
+  await waitFor(() => isProjectQuiet(project), "initial assignments");
+  await routerEditTicket(project, id, { oldText: "Draft", newText: "Updated" });
+  fixture.config.update((config) => ({
+    ...config,
+    modelSlots: { router: quick, workers: { Quick: next } },
+  }));
+  await project.configApplied();
+  const reopened = await fixture.restart();
+  await routerSendTicket(reopened, id, { kind: "send", workerId: first.workerId }, "Explore again");
+  await routerSendTicket(reopened, id, { kind: "send", workerId: second.workerId }, "Review again");
+  await routerSendTicket(
+    reopened,
+    id,
+    { kind: "start", title: "Check", profile: "Quick" },
+    "Check",
+  );
+  await waitFor(() => isProjectQuiet(reopened), "follow-ups and new assignment");
+  const ticket = await reopened.tickets.get(id);
+  assert.equal(ticket.content, "# Updated\n");
+  assert.deepEqual(
+    ticket.workers.map(({ profile, model }) => ({ profile, model })),
+    [
+      { profile: "Quick", model: quick },
+      { profile: "Precise", model: precise },
+      { profile: "Quick", model: next },
+    ],
+  );
+  assert.deepEqual(calls.get("Explore again"), quick);
+  assert.deepEqual(calls.get("Review again"), precise);
+  assert.deepEqual(calls.get("Check"), next);
 });
 
 test("Linked questions update the project feed without editing or closing the Ticket", async () => {

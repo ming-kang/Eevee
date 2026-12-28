@@ -269,7 +269,12 @@ test("a Worker with a sleeping tool remains running and occupies its slot", asyn
   }, CTX);
 
   const ticket = await p.tickets.get(a.id);
-  await routerSendTicket(p, ticket.id, { kind: "start", title: "B" }, "Run B now");
+  await routerSendTicket(
+    p,
+    ticket.id,
+    { kind: "start", profile: "Balanced", title: "B" },
+    "Run B now",
+  );
   await new Promise((r) => setTimeout(r, 300));
 
   assert.equal(

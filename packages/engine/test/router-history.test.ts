@@ -293,7 +293,7 @@ test("Worker history and file reads cannot access Router history, even with a me
       assert.ok(original);
       uri = `eevee:m-${original.id}`;
       const ticket = await work.create({ content: `# Access\n` });
-      await work.send(ticket.id, { kind: "start", title: "Inspect" }, uri);
+      await work.send(ticket.id, { kind: "start", profile: "Balanced", title: "Inspect" }, uri);
       await waitFor(
         () => results.length === 3,
         "Worker searched and read history and tried the link",
@@ -522,7 +522,11 @@ test("Router history rebuilds direct dispatches in order without failed sends or
       assert.equal(occurrences(beforeRebuild, nested), 0);
       assert.doesNotMatch(beforeRebuild, new RegExp(failed));
 
-      await work.send(ticketId, { kind: "start", title: "User dispatch" }, userOnly);
+      await work.send(
+        ticketId,
+        { kind: "start", profile: "Balanced", title: "User dispatch" },
+        userOnly,
+      );
       await talk(project, "Recall");
       const accepted = recalls.at(-1) ?? "";
       assert.equal(occurrences(accepted, userOnly), 1);

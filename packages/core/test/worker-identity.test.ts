@@ -151,8 +151,18 @@ test("out-of-order completion preserves dispatch order, exact Worker attribution
     content: "# Parallel audit\n\nAudit rows.\n\n## Reports\n",
   });
   for (const label of ["First", "Second"]) gates.set(label, Promise.withResolvers<void>());
-  const first = await routerSendTicket(project, id, { kind: "start", title: "First" }, "First");
-  const second = await routerSendTicket(project, id, { kind: "start", title: "Second" }, "Second");
+  const first = await routerSendTicket(
+    project,
+    id,
+    { kind: "start", profile: "Balanced", title: "First" },
+    "First",
+  );
+  const second = await routerSendTicket(
+    project,
+    id,
+    { kind: "start", profile: "Balanced", title: "Second" },
+    "Second",
+  );
   gates.get("Second")?.resolve();
   await waitFor(
     async () => (await workerOf(project, id, second.workerId)).activity === "idle",
@@ -193,7 +203,12 @@ test("out-of-order completion preserves dispatch order, exact Worker attribution
   const reopened = await routerOpenTicket(project, id);
   assert.equal(reopened.closedAt, undefined);
   assert.ok(reopened.content.includes(link1) && reopened.content.includes(link2));
-  const third = await routerSendTicket(project, id, { kind: "start", title: "Third" }, "Third");
+  const third = await routerSendTicket(
+    project,
+    id,
+    { kind: "start", profile: "Balanced", title: "Third" },
+    "Third",
+  );
   await waitFor(() => isProjectQuiet(project), "third Worker after reopen");
   assert.notEqual(third.workerId, first.workerId);
   assert.equal((await project.tickets.get(id)).workers.length, 3);

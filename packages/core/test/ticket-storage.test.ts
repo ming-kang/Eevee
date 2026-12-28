@@ -36,7 +36,7 @@ test("queued assignments are removed on Worker close without closing the Ticket"
   const second = await routerSendTicket(
     project,
     first.id,
-    { kind: "start", title: "B" },
+    { kind: "start", profile: "Balanced", title: "B" },
     "Check B",
   );
   const { id } = second.ticket;

@@ -44,7 +44,12 @@ test("normal Ticket close seals all idle Workers in one commit without cleanup t
   t.after(() => f.close());
   const p = f.project;
   const a = await startTicket(p, { title: "Alpha", prompt: "Alpha work." });
-  const b = await routerSendTicket(p, a.id, { kind: "start", title: "Beta" }, "Beta work.");
+  const b = await routerSendTicket(
+    p,
+    a.id,
+    { kind: "start", profile: "Balanced", title: "Beta" },
+    "Beta work.",
+  );
   const other = await startTicket(p, { title: "Other", prompt: "Other work." });
   await waitFor(() => isProjectQuiet(p), "all Workers replied and idle");
 
@@ -90,7 +95,12 @@ test("normal Ticket close seals all idle Workers in one commit without cleanup t
     /closed/,
   );
 
-  const fresh = await routerSendTicket(p, a.id, { kind: "start", title: "Fresh" }, "Fresh work.");
+  const fresh = await routerSendTicket(
+    p,
+    a.id,
+    { kind: "start", profile: "Balanced", title: "Fresh" },
+    "Fresh work.",
+  );
   assert.notEqual(fresh.workerId, a.workerId);
   await waitFor(() => isProjectQuiet(p), "fresh Worker replied");
   const userClosed = await p.tickets.close(a.id);
@@ -118,7 +128,12 @@ test("normal Ticket close refuses a running Worker atomically without sealing id
   });
   const p = f.project;
   const a = await startTicket(p, { title: "IdleA", prompt: "Quick A." });
-  const b = await routerSendTicket(p, a.id, { kind: "start", title: "BusyB" }, "Hold B.");
+  const b = await routerSendTicket(
+    p,
+    a.id,
+    { kind: "start", profile: "Balanced", title: "BusyB" },
+    "Hold B.",
+  );
   await waitFor(() => entered, "B model running");
   await waitFor(async () => (await workerOf(p, a.id, a.workerId)).activity === "idle", "A idle");
 
@@ -145,7 +160,7 @@ test("normal Ticket close refuses queued schedule items and preserves queue.item
   const second = await routerSendTicket(
     p,
     id,
-    { kind: "start", title: "Also queued" },
+    { kind: "start", profile: "Balanced", title: "Also queued" },
     "Wait too.",
   );
   const beforeItems = (await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items ?? [];
@@ -219,7 +234,12 @@ test("normal Ticket close protects undelivered deliveryFrom cursor until deliver
   t.after(() => f.close());
   const p = f.project;
   const a = await startTicket(p, { title: "CursorA", prompt: "A." });
-  const b = await routerSendTicket(p, a.id, { kind: "start", title: "CursorB" }, "B.");
+  const b = await routerSendTicket(
+    p,
+    a.id,
+    { kind: "start", profile: "Balanced", title: "CursorB" },
+    "B.",
+  );
   await waitFor(() => isProjectQuiet(p), "both replied");
   const convB = workerConversationId(b.workerId);
   assert.ok((await workerOf(p, a.id, b.workerId)).reply !== undefined);
@@ -273,10 +293,15 @@ test("failed Worker with retained Inbox guidance blocks close without swallowing
   const failing = await routerSendTicket(
     p,
     id,
-    { kind: "start", title: "Failing" },
+    { kind: "start", profile: "Balanced", title: "Failing" },
     "Hold then fail.",
   );
-  const peer = await routerSendTicket(p, id, { kind: "start", title: "Peer" }, "Peer ok.");
+  const peer = await routerSendTicket(
+    p,
+    id,
+    { kind: "start", profile: "Balanced", title: "Peer" },
+    "Peer ok.",
+  );
   await waitFor(() => held, "failing Worker model held");
 
   const convId = workerConversationId(failing.workerId);

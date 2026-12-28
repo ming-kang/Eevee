@@ -60,7 +60,7 @@ export function formatWorkerProfiles(workers: WorkerModels | undefined): string 
   if (!profiles.length)
     return "No Worker profile has a model. Workers cannot start until one is set in Settings → Models.";
   return [
-    "Available Worker profiles (set `profile` on the Ticket or `worker start`):",
+    "Available Worker profiles (set `profile` on every `worker start`, even when only one is available):",
     ...profiles.map(({ id }) => `- ${id}: ${WORKER_PROFILE_DESCRIPTIONS[id]}`),
   ].join("\n");
 }

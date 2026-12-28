@@ -109,7 +109,11 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         );
       };
       const dispatch = (label: string) =>
-        work.send(ticketId, { kind: "start", title: `Worker ${label}` }, label);
+        work.send(
+          ticketId,
+          { kind: "start", profile: "Balanced", title: `Worker ${label}` },
+          label,
+        );
       let stream = await openSummaryStream(client, projectId);
       try {
         await stream.expect(0);
@@ -157,7 +161,7 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
         assert.equal(before.totalTokens, beforeA + beforeB);
         const next = await work.send(
           ticketId,
-          { kind: "start", title: "Worker A again" },
+          { kind: "start", profile: "Balanced", title: "Worker A again" },
           "A again",
         );
         await waitFor(
@@ -345,7 +349,11 @@ test("Worker usage survives deletion and restart whether or not daily usage was 
         const { id } = await engine.projects.create({ workspaces: [dir] });
         using work = await createRouterWork(engine, id);
         const ticket = await work.create({ content: `# Work\n` });
-        await work.send(ticket.id, { kind: "start", title: "Worker" }, "Run delegation");
+        await work.send(
+          ticket.id,
+          { kind: "start", profile: "Balanced", title: "Worker" },
+          "Run delegation",
+        );
         const routerRuns = async () => {
           await work.handle.settled();
           const router = await work.handle.harness.snapshot(

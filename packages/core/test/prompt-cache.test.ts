@@ -145,7 +145,14 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.equal(routerBaseline.sections?.references?.includes("?workspace="), false);
     const routerAgent = await project.root.agent(BACKGROUND_CONTEXT);
     const routerTool = (name: string) => routerAgent.tools.find((tool) => tool.name === name);
-    assert.match(routerBaseline.sections?.["model-profiles"] ?? "", /`profile`.*`worker start`/);
+    assert.match(
+      routerBaseline.sections?.["model-profiles"] ?? "",
+      /`profile` on every `worker start`/,
+    );
+    assert.doesNotMatch(JSON.stringify(routerTool("ticket")?.parameters), /profile/i);
+    const workerParameters = JSON.stringify(routerTool("worker")?.parameters);
+    assert.match(workerParameters, /Required for start only/);
+    assert.doesNotMatch(workerParameters, /Quick|Precise|unless the Ticket/);
     assert.equal(routerTool("history"), undefined);
     assert.match(routerBaseline.sections?.codemode ?? "", /\bfind\b/);
     assert.doesNotMatch(
@@ -231,7 +238,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     const second = await routerSendTicket(
       project,
       draft.id,
-      { kind: "start", title: "cachew follow-up" },
+      { kind: "start", profile: "Balanced", title: "cachew follow-up" },
       "worker-turn-2",
     );
     const secondWorkerConv = await project.harness.conversation(

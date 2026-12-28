@@ -70,7 +70,6 @@ export type StoredTicket = {
   id: TicketId;
   content: string;
   closedAt?: number;
-  profile?: WorkerProfile;
   workers: StoredWorker[];
   createdAt: number;
   updatedAt: number;

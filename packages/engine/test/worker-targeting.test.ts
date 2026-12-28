@@ -118,7 +118,11 @@ test("identical Worker ids in two projects do not share cursors or messages", as
         const { project } = await client.createProject({ title, workspaces: [dir] });
         using work = await createRouterWork(engine, project.id);
         const ticket = await work.create({ content: `# ${title}\n` });
-        const { workerId } = await work.send(ticket.id, { kind: "start", title }, title);
+        const { workerId } = await work.send(
+          ticket.id,
+          { kind: "start", profile: "Balanced", title },
+          title,
+        );
         await waitFor(
           async () =>
             (await client.getTicket(project.id, ticket.id)).ticket.workers[0]?.reply !== undefined,
@@ -201,7 +205,11 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and c
       const cEvents: ConversationStreamEvent[] = [];
       const loops: Promise<void>[] = [];
       try {
-        const a1 = await work.send(ticketId, { kind: "start", title: "Alpha" }, "Alpha delivery");
+        const a1 = await work.send(
+          ticketId,
+          { kind: "start", profile: "Balanced", title: "Alpha" },
+          "Alpha delivery",
+        );
         const aId = a1.workerId;
         const firstWorker = async () =>
           (await client.getTicket(projectId, ticketId)).ticket.workers[0];
@@ -249,7 +257,11 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and c
         );
         await waitFor(() => aEvents.some((event) => event.type === "snapshot"), "A snapshot");
 
-        const b2 = await work.send(ticketId, { kind: "start", title: "Beta" }, "Beta delivery");
+        const b2 = await work.send(
+          ticketId,
+          { kind: "start", profile: "Balanced", title: "Beta" },
+          "Beta delivery",
+        );
         const bId = b2.workerId;
         assert.notEqual(aId, bId);
         await waitFor(
@@ -275,7 +287,7 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and c
 
         const a3 = await work.send(
           ticketId,
-          { kind: "start", title: "Alpha follow-up" },
+          { kind: "start", profile: "Balanced", title: "Alpha follow-up" },
           "A3 task",
         );
         const cId = a3.workerId;
@@ -399,7 +411,11 @@ test("Router Worker start/send preserve bindings, streams, cursors, tasks, and c
           apiError(404, "task_not_found"),
         );
 
-        const a4 = await work.send(ticketId, { kind: "start", title: "Stopped Alpha" }, "hold A");
+        const a4 = await work.send(
+          ticketId,
+          { kind: "start", profile: "Balanced", title: "Stopped Alpha" },
+          "hold A",
+        );
         const dId = a4.workerId;
         assert.notEqual(dId, aId);
         await waitFor(() => holdingA, "A held for stop ownership");

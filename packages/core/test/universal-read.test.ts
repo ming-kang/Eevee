@@ -180,7 +180,7 @@ test("universal read enforces message, Worker message, Ticket and file permissio
   const { workerId: a2 } = await routerSendTicket(
     project,
     a1.id,
-    { kind: "start", title: "Alpha peer" },
+    { kind: "start", profile: "Balanced", title: "Alpha peer" },
     "A2 task",
   );
   const b = await startTicket(project, { title: "Beta work", prompt: "B1 task" });

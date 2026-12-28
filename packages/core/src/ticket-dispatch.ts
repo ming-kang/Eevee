@@ -39,7 +39,7 @@ function parseTarget(target: WorkerTarget): WorkerTarget {
   if (!validateWithSchema(WorkerTargetSchema, normalized).ok)
     throw new ProjectError(
       "invalid_request",
-      "Start a Worker with a one-line title and optional profile, or send to a workerId.",
+      "Start a Worker with a one-line title and a configured profile, or send to a workerId.",
     );
   return normalized;
 }
@@ -91,9 +91,7 @@ export async function sendTicket(
       `Worker ${existing.id} is closed and cannot receive messages.`,
     );
   const plan =
-    normalized.kind === "start"
-      ? await launcher.planStart({ profile: normalized.profile ?? before.profile })
-      : undefined;
+    normalized.kind === "start" ? await launcher.planStart(normalized.profile) : undefined;
   const conversation = existing
     ? await harness.conversation(workerConversationId(existing.id), context)
     : undefined;

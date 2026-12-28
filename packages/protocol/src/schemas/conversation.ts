@@ -214,7 +214,7 @@ export const WorkerTargetSchema = union([
   obj({
     kind: lit("start"),
     title: WorkerTitleSchema,
-    profile: opt(WorkerProfileSchema),
+    profile: WorkerProfileSchema,
   }),
   obj({ kind: lit("send"), workerId: WorkerId.schema }),
 ]);

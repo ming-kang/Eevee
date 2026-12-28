@@ -48,7 +48,12 @@ test("Ticket results survive another run, compaction and reopening", async (t) =
   await waitFor(() => isProjectQuiet(project), "reply A");
   const first = await project.tickets.result(id, workerId);
   assert.equal(first.text, "Finished A.");
-  const b = await routerSendTicket(project, id, { kind: "start", title: "Phase B" }, "write b.ts");
+  const b = await routerSendTicket(
+    project,
+    id,
+    { kind: "start", profile: "Balanced", title: "Phase B" },
+    "write b.ts",
+  );
   assert.equal((await project.tickets.result(id, workerId)).text, first.text);
   await waitFor(() => isProjectQuiet(project), "reply B");
   const second = await project.tickets.result(id, b.workerId);
@@ -164,7 +169,7 @@ test("closing a running Worker records closure once, never fabricates reply text
   const { workerId: secondWorker } = await routerSendTicket(
     project,
     first.id,
-    { kind: "start", title: "Second write" },
+    { kind: "start", profile: "Balanced", title: "Second write" },
     "Second Write.",
   );
   await waitFor(() => afterWrite, "second write");
@@ -217,7 +222,7 @@ test("Ticket close blocks busy Workers and seals remaining idle open Worker", as
   const other = await routerSendTicket(
     project,
     first.id,
-    { kind: "start", title: "Queued" },
+    { kind: "start", profile: "Balanced", title: "Queued" },
     "Queued.",
   );
   assert.equal((await workerOf(project, first.id, other.workerId)).activity, "queued");

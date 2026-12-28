@@ -58,7 +58,11 @@ async function startTicket(
 ) {
   using work = await createRouterWork(engine, projectId);
   const ticket = await work.create({ content: `# ${title}\n` });
-  const { workerId } = await work.send(ticket.id, { kind: "start", title }, content);
+  const { workerId } = await work.send(
+    ticket.id,
+    { kind: "start", profile: "Balanced", title },
+    content,
+  );
   return { kind: "worker", ticketId: ticket.id, workerId } as const;
 }
 

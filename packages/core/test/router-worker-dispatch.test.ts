@@ -44,6 +44,7 @@ test("worker start results keep dispatch IDs in transcript details alongside str
   } as unknown as ToolExecutionApi;
   const args = {
     action: "start" as const,
+    profile: "Balanced",
     ticketId: TicketId.from(1),
     title: "Memo worker",
     prompt: "Only once",
@@ -66,6 +67,7 @@ test("worker start results keep dispatch IDs in transcript details alongside str
           [
             fauxToolCall("worker", {
               action: "start",
+              profile: "Balanced",
               ticketId: "t-1",
               title: "UI summary",
               prompt: "Build the summary",

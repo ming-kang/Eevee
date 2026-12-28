@@ -104,7 +104,7 @@ for (const [kind, text, stopReason] of [
       const replacement = await routerSendTicket(
         p,
         t.id,
-        { kind: "start", title: "Replacement" },
+        { kind: "start", profile: "Balanced", title: "Replacement" },
         "Replacement.",
       );
       assert.notEqual(replacement.workerId, t.workerId);

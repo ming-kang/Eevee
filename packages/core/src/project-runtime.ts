@@ -383,7 +383,7 @@ export class ProjectRuntime {
 
   readonly work = {
     create: (input: CreateTicketInput, context: Context = BACKGROUND_CONTEXT) =>
-      createTicket(this.#requireHarness(), input, this.#config().modelSlots?.workers, context),
+      createTicket(this.#requireHarness(), input, context),
     open: (id: TicketId, by: Actor = "router", context: Context = BACKGROUND_CONTEXT) =>
       openTicket(this.#requireHarness(), id, by, context),
     edit: (id: TicketId, input: TicketTextEditRequest, context: Context = BACKGROUND_CONTEXT) =>

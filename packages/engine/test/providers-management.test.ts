@@ -976,7 +976,11 @@ test("catalog updates, reload and import reconcile open roles with fresh project
         backgroundTokens: 6_400,
       });
       const ticket = await work.create({ content: `# Check queued Worker\n` });
-      const queued = await work.send(ticket.id, { kind: "start", title: "Worker" }, "Hold");
+      const queued = await work.send(
+        ticket.id,
+        { kind: "start", profile: "Balanced", title: "Worker" },
+        "Hold",
+      );
       const worker = () =>
         handle.harness.snapshot(
           AgentDoc,

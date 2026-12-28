@@ -304,9 +304,19 @@ test("one Ticket aggregates usage from every Worker without double counting dail
     const p = fixture.project;
     const a = await startTicket(p, { title: "Two usage Workers", prompt: "A1" });
     await waitFor(() => isProjectQuiet(p), "first Worker usage turn");
-    const b = await routerSendTicket(p, a.id, { kind: "start", title: "Usage accounting" }, "B2");
+    const b = await routerSendTicket(
+      p,
+      a.id,
+      { kind: "start", profile: "Balanced", title: "Usage accounting" },
+      "B2",
+    );
     await waitFor(() => isProjectQuiet(p), "second Worker usage turn");
-    await routerSendTicket(p, a.id, { kind: "start", title: "Follow-up usage" }, "C3");
+    await routerSendTicket(
+      p,
+      a.id,
+      { kind: "start", profile: "Balanced", title: "Follow-up usage" },
+      "C3",
+    );
     await waitFor(() => isProjectQuiet(p), "third Worker usage turn");
 
     const beforeTicket = await p.ticketUsage();
@@ -383,7 +393,12 @@ test("deleting a Ticket before reading usage retains each Worker's UTC day and c
         await tx.createConversation({ ownership: { kind: "ownerless" } });
     }, BACKGROUND_CONTEXT);
     const first = await startTicket(p, { title: "Deleted Ticket", prompt: "W1" });
-    const second = await routerSendTicket(p, first.id, { kind: "start", title: "Worker 2" }, "W2");
+    const second = await routerSendTicket(
+      p,
+      first.id,
+      { kind: "start", profile: "Balanced", title: "Worker 2" },
+      "W2",
+    );
     await p.harness.commit(async (tx) => {
       for (const [worker, day, input] of [
         [first, 10, 200],

@@ -55,7 +55,12 @@ test("Tickets create no Anchor tasks and Worker conversations are ownerless, evi
   assert.equal(await project.canEvict(), true);
 
   const a = await startTicket(project, { title: "Alpha", prompt: "A work" });
-  const a2 = await routerSendTicket(project, a.id, { kind: "start", title: "Alpha2" }, "A2 work");
+  const a2 = await routerSendTicket(
+    project,
+    a.id,
+    { kind: "start", profile: "Balanced", title: "Alpha2" },
+    "A2 work",
+  );
   await waitFor(() => isProjectQuiet(project), "workers quiet");
 
   for (const wid of [a.workerId, a2.workerId]) {
@@ -164,7 +169,7 @@ test("same taskId replay deduplicates beyond the removed 200-entry window", asyn
   const first = await routerSendTicket(
     project,
     id,
-    { kind: "start", title: "First" },
+    { kind: "start", profile: "Balanced", title: "First" },
     "Initial prompt",
     500_000,
   );
@@ -189,7 +194,7 @@ test("same taskId replay deduplicates beyond the removed 200-entry window", asyn
   const replay = await routerSendTicket(
     project,
     id,
-    { kind: "start", title: "Changed title" },
+    { kind: "start", profile: "Balanced", title: "Changed title" },
     "Different prompt that must not run",
     500_000,
   );
@@ -253,6 +258,7 @@ test("worker start tool replay uses api.memo without dispatching a second time",
   } as unknown as ToolExecutionApi;
   const args = {
     action: "start" as const,
+    profile: "Balanced",
     ticketId: TicketId.from(1),
     title: "Memo worker",
     prompt: "Only once",

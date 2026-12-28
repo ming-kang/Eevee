@@ -42,12 +42,9 @@ export class WorkerLauncher {
     this.#deps = deps;
   }
 
-  async planStart(input: { readonly profile?: WorkerProfile }): Promise<WorkerLaunchPlan> {
+  async planStart(profile: WorkerProfile): Promise<WorkerLaunchPlan> {
     const config = this.#deps.config();
-    const { id: profileId, model } = resolveWorkerProfile(
-      config.modelSlots?.workers,
-      input.profile,
-    );
+    const { id: profileId, model } = resolveWorkerProfile(config.modelSlots?.workers, profile);
     const models = this.#deps.models();
     if (!models.getModel(model.provider, model.modelId)) {
       throw new ProjectError(

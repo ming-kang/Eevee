@@ -137,7 +137,12 @@ test("Router edit neither interrupts a running Worker nor sets pendingTicketChan
   const p = f.project;
   const { id } = await routerCreateTicket(p, { content: "# Plan\n\n- [ ] Step\n" });
   ticketId = id;
-  const { workerId } = await routerSendTicket(p, id, { kind: "start", title: "Doer" }, "Work.");
+  const { workerId } = await routerSendTicket(
+    p,
+    id,
+    { kind: "start", profile: "Balanced", title: "Doer" },
+    "Work.",
+  );
   await waitFor(() => held, "Worker running");
   await p.router.send("Edit via tool.");
   await p.root.waitForIdle(BACKGROUND_CONTEXT);

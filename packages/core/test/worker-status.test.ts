@@ -60,7 +60,7 @@ test("streaming Worker output does not repeat unchanged Ticket updates", async (
   const { workerId } = await routerSendTicket(
     p,
     created.id,
-    { kind: "start", title: "Stream" },
+    { kind: "start", profile: "Balanced", title: "Stream" },
     "Hold here",
   );
   assert.ok(workerId);
@@ -155,7 +155,7 @@ test("queued Worker activity is running when steered, runs, then settles to idle
   const receipt = await routerSendTicket(
     project,
     ticket.id,
-    { kind: "start", title: "Queued" },
+    { kind: "start", profile: "Balanced", title: "Queued" },
     "Hold here.",
   );
   assert.deepEqual(await workerActivities(project, ticket.id), ["queued"]);
@@ -240,7 +240,7 @@ test("an idle Worker runs again when steered and closes only explicitly", async 
   const receipt = await routerSendTicket(
     project,
     ticket.id,
-    { kind: "start", title: "Worker" },
+    { kind: "start", profile: "Balanced", title: "Worker" },
     "Initial idle.",
   );
   await waitFor(() => isProjectQuiet(project), "initial reply idle");
@@ -304,8 +304,18 @@ test("two idle Workers resume independently with their own live status", async (
   const project = f.project;
   const tracker = await trackStatusProject(t, project);
   const ticket = await routerCreateTicket(project, { content: "# Independent\n" });
-  const a = await routerSendTicket(project, ticket.id, { kind: "start", title: "A" }, "Init A.");
-  const b = await routerSendTicket(project, ticket.id, { kind: "start", title: "B" }, "Init B.");
+  const a = await routerSendTicket(
+    project,
+    ticket.id,
+    { kind: "start", profile: "Balanced", title: "A" },
+    "Init A.",
+  );
+  const b = await routerSendTicket(
+    project,
+    ticket.id,
+    { kind: "start", profile: "Balanced", title: "B" },
+    "Init B.",
+  );
   await waitFor(() => isProjectQuiet(project), "both initial replies idle");
   assert.deepEqual(await workerActivities(project, ticket.id), ["idle", "idle"]);
 
@@ -350,7 +360,12 @@ test("two idle follow-ups share one slot and report running then queued", async 
   const p = f.project;
   const ticket = await routerCreateTicket(p, { content: "# One slot" });
   for (const title of ["A", "B"])
-    await routerSendTicket(p, ticket.id, { kind: "start", title }, `Initial ${title}`);
+    await routerSendTicket(
+      p,
+      ticket.id,
+      { kind: "start", profile: "Balanced", title },
+      `Initial ${title}`,
+    );
   await waitFor(() => isProjectQuiet(p), "both initial runs idle");
   assert.deepEqual(await workerActivities(p, ticket.id), ["idle", "idle"]);
   const setLimit = async (maxActiveWorkers: number) => {
@@ -410,7 +425,7 @@ test("an idle Worker follow-up runs right after a restart with status parity", a
   const receipt = await routerSendTicket(
     f.project,
     ticket.id,
-    { kind: "start", title: "Worker" },
+    { kind: "start", profile: "Balanced", title: "Worker" },
     "Initial work.",
   );
   await waitFor(() => isProjectQuiet(f.project), "initial idle before restart");
@@ -468,14 +483,14 @@ test("mixed running and queued Workers show derived running activity in one snap
   const first = await routerSendTicket(
     project,
     ticket.id,
-    { kind: "start", title: "First" },
+    { kind: "start", profile: "Balanced", title: "First" },
     "Hold first.",
   );
   await waitFor(() => held, "first Worker model held");
   const second = await routerSendTicket(
     project,
     ticket.id,
-    { kind: "start", title: "Second" },
+    { kind: "start", profile: "Balanced", title: "Second" },
     "Hold second.",
   );
   assert.ok(first.workerId !== second.workerId);
@@ -515,7 +530,7 @@ test("closing a queued Worker shows closed in snapshot and subscribed patches wh
   const receipt = await routerSendTicket(
     project,
     ticket.id,
-    { kind: "start", title: "Queued" },
+    { kind: "start", profile: "Balanced", title: "Queued" },
     "Work.",
   );
   assert.deepEqual(await workerActivities(project, ticket.id), ["queued"]);

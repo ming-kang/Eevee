@@ -76,7 +76,6 @@ export function summarizeTicket(ticket: Ticket, context?: TicketSummaryContext):
     title: ticketTitle(ticket.content) || "Untitled",
     ...(ticket.closedAt === undefined ? {} : { closedAt: ticket.closedAt }),
     ...(activity === undefined ? {} : { activity }),
-    ...(ticket.profile === undefined ? {} : { profile: ticket.profile }),
     ...(preview === undefined ? {} : { preview }),
     todoProgress: ticketTodoProgress(ticket.content),
     ...(lastWorker && { lastWorker }),

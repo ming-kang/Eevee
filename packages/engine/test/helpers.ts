@@ -26,7 +26,6 @@ import type {
   TicketId,
   TicketTextEditRequest,
   WorkerId,
-  WorkerProfile,
   WorkerTarget,
 } from "@eevee/protocol";
 import { ProjectId } from "@eevee/protocol";
@@ -50,7 +49,7 @@ export function apiError(status: number, code?: string): (error: unknown) => boo
 
 export type RouterWorkFixture = Disposable & {
   readonly handle: ProjectHandle;
-  create(input: { readonly content: string; readonly profile?: WorkerProfile }): Promise<Ticket>;
+  create(input: { readonly content: string }): Promise<Ticket>;
   open(ticketId: TicketId): Promise<Ticket>;
   edit(ticketId: TicketId, input: TicketTextEditRequest): Promise<Ticket>;
   close(ticketId: TicketId): Promise<Ticket>;
@@ -68,7 +67,7 @@ export async function createRouterWork(
   return {
     handle,
     [Symbol.dispose]: release,
-    create: (input) => handle.router.work.create({ profile: "Balanced", ...input }),
+    create: (input) => handle.router.work.create(input),
     open: (ticketId) => handle.router.work.open(ticketId, "router"),
     edit: (ticketId, input) => handle.router.work.edit(ticketId, input),
     close: (ticketId) => handle.router.work.close(ticketId, "router"),

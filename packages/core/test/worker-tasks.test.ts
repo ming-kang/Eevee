@@ -37,7 +37,12 @@ test("tool and compaction changes reach active Workers but leave finished Worker
     }));
     await p.configApplied();
     await routerCloseWorker(p, a.workerId);
-    const b = await routerSendTicket(p, a.id, { kind: "start", title: "Worker B" }, "B2");
+    const b = await routerSendTicket(
+      p,
+      a.id,
+      { kind: "start", profile: "Balanced", title: "Worker B" },
+      "B2",
+    );
     const aConversation = await p.harness.conversation(
       workerConversationId(a.workerId),
       BACKGROUND_CONTEXT,
@@ -122,7 +127,7 @@ test("tasks on two Workers use distinct Pi-backed IDs and keep separate output, 
     const b = await routerSendTicket(
       p,
       a.id,
-      { kind: "start", title: "B service" },
+      { kind: "start", profile: "Balanced", title: "B service" },
       "Start B service.",
     );
     const ownerB = {

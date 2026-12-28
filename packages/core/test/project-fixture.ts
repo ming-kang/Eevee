@@ -104,7 +104,7 @@ export function routerCreateTicket(
   input: CreateTicketInput,
   context?: Context,
 ): Promise<Ticket> {
-  return project.router.work.create({ profile: "Balanced", ...input }, context);
+  return project.router.work.create(input, context);
 }
 
 export function routerOpenTicket(
@@ -183,13 +183,13 @@ export async function startTicket(
 ): Promise<StartedTicket> {
   const created = await routerCreateTicket(project, {
     content: input.content ?? `# ${input.title}\n`,
-    ...(input.profile === undefined ? {} : { profile: input.profile }),
   });
   const { ticket: sent } = await routerSendTicket(
     project,
     created.id,
     {
       kind: "start",
+      profile: input.profile ?? "Balanced",
       title: input.workerTitle ?? input.title,
     },
     input.prompt,

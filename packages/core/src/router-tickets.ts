@@ -103,7 +103,7 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
     { activeTasks: 0, failedTasks: 0 },
   );
   const lines = [
-    `${ticket.id} [${ticketState(ticket)}] ${singleLine(ticketTitle(ticket.content) || "Untitled")} | profile=${ticket.profile ?? "default"}`,
+    `${ticket.id} [${ticketState(ticket)}] ${singleLine(ticketTitle(ticket.content) || "Untitled")}`,
     "",
     ticket.content,
     "",

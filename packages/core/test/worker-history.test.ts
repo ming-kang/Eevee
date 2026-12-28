@@ -114,7 +114,7 @@ test("worker history parameters have no workerId and never return a peer's entri
   const second = await routerSendTicket(
     project,
     first.id,
-    { kind: "start", title: "Beta" },
+    { kind: "start", profile: "Balanced", title: "Beta" },
     "Beta own prompt.",
   );
   await waitFor(() => isProjectQuiet(project), "both Workers replied");

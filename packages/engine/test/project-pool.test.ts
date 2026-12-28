@@ -517,7 +517,7 @@ test("pending Worker runs keep an unattended project open", async (t) => {
   {
     using work = await createRouterWork(engine, id);
     const ticket = await work.create({ content: `# Background work\n` });
-    await work.send(ticket.id, { kind: "start", title: "Worker" }, "do work");
+    await work.send(ticket.id, { kind: "start", profile: "Balanced", title: "Worker" }, "do work");
   }
   await waitFor(() => workerRunning, "Worker started");
   await delay(150);
@@ -545,7 +545,11 @@ test("idle projects with ownerless Worker conversations evict and reopen without
     using work = await createRouterWork(engine, id);
     const ticket = await work.create({ content: "# Ownerless workers\n" });
     ticketId = ticket.id;
-    const sent = await work.send(ticket.id, { kind: "start", title: "Resident Worker" }, "do work");
+    const sent = await work.send(
+      ticket.id,
+      { kind: "start", profile: "Balanced", title: "Resident Worker" },
+      "do work",
+    );
     workerId = sent.workerId;
     await waitFor(
       async () => (await work.handle.tickets.get(ticket.id)).workers[0]?.reply !== undefined,

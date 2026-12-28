@@ -73,7 +73,6 @@ export type TicketWorker = Static<typeof TicketWorkerSchema>;
 export const TicketSchema = obj({
   id: TicketId.schema,
   content: str(),
-  profile: opt(WorkerProfileSchema),
   closedAt: opt(num()),
   workers: arr(TicketWorkerSchema),
   activeTasks: int({ minimum: 0 }),

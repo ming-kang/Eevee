@@ -116,7 +116,11 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
     checkProjection,
     dispatch(label: string) {
       if (label !== "launch service") gates.set(label, Promise.withResolvers<void>());
-      return work.send(ticketId, { kind: "start", title: `Worker ${label}` }, label);
+      return work.send(
+        ticketId,
+        { kind: "start", profile: "Balanced", title: `Worker ${label}` },
+        label,
+      );
     },
     release: (label: string) => gates.get(label)?.resolve(),
     ticket,

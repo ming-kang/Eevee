@@ -115,7 +115,11 @@ test("Ticket close seals idle open Workers and user closes notify the Router", a
         .project.id;
       using work = await createRouterWork(engine, projectId);
       const { id } = await work.create({ content: "# Work Ticket\n\nInitial scope\n" });
-      const { workerId } = await work.send(id, { kind: "start", title: "Builder" }, "do work");
+      const { workerId } = await work.send(
+        id,
+        { kind: "start", profile: "Balanced", title: "Builder" },
+        "do work",
+      );
       await waitFor(async () => {
         const { ticket } = await client.getTicket(projectId, id);
         return ticket.workers.find((worker) => worker.id === workerId)?.reply !== undefined;
@@ -133,7 +137,11 @@ test("Ticket close seals idle open Workers and user closes notify the Router", a
         client.closeWorker(projectId, id, WorkerId.from(999999)),
         apiError(404, "ticket_not_found"),
       );
-      const extra = await work.send(id, { kind: "start", title: "Closer" }, "extra work");
+      const extra = await work.send(
+        id,
+        { kind: "start", profile: "Balanced", title: "Closer" },
+        "extra work",
+      );
       await waitFor(async () => {
         const { ticket } = await client.getTicket(projectId, id);
         return ticket.workers.find((worker) => worker.id === extra.workerId)?.reply !== undefined;
@@ -237,7 +245,11 @@ test("closing a running Worker over HTTP sets closedAt before asynchronous run t
         .id;
       using work = await createRouterWork(engine, projectId);
       const { id } = await work.create({ content: "# Long task\n" });
-      const { workerId } = await work.send(id, { kind: "start", title: "Runner" }, "hold running");
+      const { workerId } = await work.send(
+        id,
+        { kind: "start", profile: "Balanced", title: "Runner" },
+        "hold running",
+      );
       await waitFor(() => entered, "Worker run entered");
 
       const response = await fetch(

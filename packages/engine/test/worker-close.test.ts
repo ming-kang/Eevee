@@ -63,7 +63,11 @@ test("HTTP Board close refuses active tasks without mutating Worker, then stopTa
         .project.id;
       using work = await createRouterWork(engine, projectId);
       const ticket = await work.create({ content: "# Close API" });
-      const started = await work.send(ticket.id, { kind: "start", title: "Svc" }, "start-api-svc");
+      const started = await work.send(
+        ticket.id,
+        { kind: "start", profile: "Balanced", title: "Svc" },
+        "start-api-svc",
+      );
       const workerId = started.workerId;
 
       await waitFor(async () => {
@@ -106,7 +110,11 @@ test("HTTP Board close without tasks closes directly", async () => {
         .project.id;
       using work = await createRouterWork(engine, projectId);
       const ticket = await work.create({ content: "# Plain" });
-      const started = await work.send(ticket.id, { kind: "start", title: "Plain" }, "do work");
+      const started = await work.send(
+        ticket.id,
+        { kind: "start", profile: "Balanced", title: "Plain" },
+        "do work",
+      );
       await waitFor(async () => {
         const current = await client.getTicket(projectId, ticket.id);
         return current.ticket.workers[0]?.activity === "idle";
@@ -141,7 +149,7 @@ test("strict HTTP close refuses without partial Worker closes and individual sto
       const ticket = await work.create({ content: "# Strict close HTTP" });
       const first = await work.send(
         ticket.id,
-        { kind: "start", title: "W1" },
+        { kind: "start", profile: "Balanced", title: "W1" },
         "start-two-cascade-svcs",
       );
       await waitFor(async () => {
@@ -150,7 +158,7 @@ test("strict HTTP close refuses without partial Worker closes and individual sto
       }, "w1 replied with active task");
       const second = await work.send(
         ticket.id,
-        { kind: "start", title: "W2" },
+        { kind: "start", profile: "Balanced", title: "W2" },
         "start-two-cascade-svcs",
       );
       await waitFor(async () => {
@@ -284,7 +292,7 @@ test("normal Engine close cancels background tasks and tells their Worker and Ro
       ticketId = ticket.id;
       const started = await work.send(
         ticket.id,
-        { kind: "start", title: "Svc" },
+        { kind: "start", profile: "Balanced", title: "Svc" },
         "worker-start-engine-svc",
       );
       workerId = started.workerId;

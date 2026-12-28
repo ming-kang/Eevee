@@ -44,7 +44,13 @@ test("Router collaboration tools are direct-only; scripts cannot change work, qu
   const question = await project.questions.create({ items: [{ question: "Proceed?" }] });
   const attempts = {
     ticket: { action: "edit", ticketId: ticket.id, oldText: "Draft", newText: "Changed" },
-    worker: { action: "start", ticketId: ticket.id, title: "Review", prompt: "Check the draft." },
+    worker: {
+      action: "start",
+      profile: "Balanced",
+      ticketId: ticket.id,
+      title: "Review",
+      prompt: "Check the draft.",
+    },
     ask_user: { questions: [{ question: "Another decision?" }] },
     withdraw_question: { questionId: question.id },
     end_turn: {},
@@ -108,7 +114,7 @@ test("Worker Code Mode reads its own Ticket but not another Ticket", async (t) =
   const { workerId } = await routerSendTicket(
     project,
     own.id,
-    { kind: "start", title: "Check" },
+    { kind: "start", profile: "Balanced", title: "Check" },
     "Read both.",
   );
   await waitFor(() => isProjectQuiet(project), "Worker reply");

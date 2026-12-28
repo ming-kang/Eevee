@@ -281,8 +281,20 @@ test("idempotent replays preserve Ticket, Worker run, Question and close identit
 
   const task = newRouterTask();
   const [sent, replayed] = await Promise.all([
-    routerSendTicket(project, started.id, { kind: "start", title: "Second" }, "More.", task),
-    routerSendTicket(project, started.id, { kind: "start", title: "Second" }, "More.", task),
+    routerSendTicket(
+      project,
+      started.id,
+      { kind: "start", profile: "Balanced", title: "Second" },
+      "More.",
+      task,
+    ),
+    routerSendTicket(
+      project,
+      started.id,
+      { kind: "start", profile: "Balanced", title: "Second" },
+      "More.",
+      task,
+    ),
   ]);
   assert.equal(sent.workerId, replayed.workerId);
   assert.equal((await project.tickets.get(started.id)).workers.length, 2);

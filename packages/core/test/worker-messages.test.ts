@@ -266,7 +266,7 @@ test("the first admitted Worker prompt uses the latest brief and preserves queue
     const first = await routerSendTicket(
       p,
       id,
-      { kind: "start", title: "Guide first" },
+      { kind: "start", profile: "Balanced", title: "Guide first" },
       "Superseded.",
     );
     workerId = first.workerId;
@@ -286,7 +286,7 @@ test("the first admitted Worker prompt uses the latest brief and preserves queue
     const replacement = await routerSendTicket(
       p,
       id,
-      { kind: "start", title: "Documentation" },
+      { kind: "start", profile: "Balanced", title: "Documentation" },
       "Only docs.",
     );
     workerId = replacement.workerId;

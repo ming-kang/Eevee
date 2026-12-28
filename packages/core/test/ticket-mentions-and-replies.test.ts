@@ -94,7 +94,6 @@ test("listTicketMentions indexes Router links and User annotations/references wi
           return tool("ticket", {
             action: "open",
             content: "# Paper check\n",
-            profile: "Balanced",
           });
         if (step === 2) return tool("ticket", { action: "open", content: "# Other work\n" });
         if (step === 3) {
@@ -120,7 +119,12 @@ test("listTicketMentions indexes Router links and User annotations/references wi
   assert.ok(firstTicket);
   assert.ok(secondTicket);
   firstWorker = (
-    await routerSendTicket(f.project, firstTicket, { kind: "start", title: "Paper" }, "Check.")
+    await routerSendTicket(
+      f.project,
+      firstTicket,
+      { kind: "start", profile: "Balanced", title: "Paper" },
+      "Check.",
+    )
   ).workerId;
   await waitFor(() => isProjectQuiet(f.project), "paper Worker report");
 

@@ -16,8 +16,6 @@ import {
   TicketId as TicketIdValue,
   type TicketTextEditRequest,
   type WorkerId,
-  type WorkerModels,
-  type WorkerProfile,
 } from "@eevee/protocol";
 import {
   AgentScheduleDoc,
@@ -44,7 +42,6 @@ import {
 import { workerConversationId } from "./ticket-workers.ts";
 import { readWorkerActivities, toTicket, workerActivitiesInTx } from "./views.ts";
 import type { WorkerCleanupTask } from "./worker-cleanup.ts";
-import { resolveWorkerProfile } from "./worker-profile.ts";
 
 type TicketHost = DocumentReader & {
   conversation(id: ConversationId, context: Context): Promise<ConversationHandle | undefined>;
@@ -53,7 +50,6 @@ type TicketHost = DocumentReader & {
 
 export type CreateTicketInput = {
   readonly content: string;
-  readonly profile?: WorkerProfile;
 };
 
 export async function listTickets(reader: DocumentReader, context: Context): Promise<Ticket[]> {
@@ -89,7 +85,6 @@ async function createTicketInTx(
 ): Promise<StoredTicket> {
   if (typeof input.content !== "string" || !input.content.trim())
     throw new ProjectError("invalid_request", "Ticket content must be non-empty Markdown.");
-  const { profile } = input;
   const index = await tx.doc(TicketIndexDoc);
   const serial = nextSerialCounter(index.lastTicket, "Ticket");
   const id = TicketIdValue.from(serial);
@@ -104,7 +99,6 @@ async function createTicketInTx(
     id,
     content: input.content,
     workers: [],
-    ...(profile ? { profile } : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -117,10 +111,8 @@ async function createTicketInTx(
 export async function createTicket(
   host: TicketHost,
   input: CreateTicketInput,
-  workers: WorkerModels | undefined,
   context: Context,
 ): Promise<Ticket> {
-  if (input.profile !== undefined) resolveWorkerProfile(workers, input.profile);
   return host.commit(
     async (tx) =>
       toTicket(await createTicketInTx(tx, input), undefined, {

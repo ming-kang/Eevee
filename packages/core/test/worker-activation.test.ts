@@ -123,7 +123,7 @@ test("activation batch keeps first model request ordered and leaves late steer b
   const { workerId } = await routerSendTicket(
     p,
     created.id,
-    { kind: "start", title: "BatchWorker" },
+    { kind: "start", profile: "Balanced", title: "BatchWorker" },
     "ASSIGNMENT-CORE-GOAL",
     991_001,
   );
@@ -319,9 +319,21 @@ test("one slot per Worker FIFO fairness and concurrent close protection", async 
   await startTicket(p, { title: "W1", prompt: "W1-ASSIGN" });
   await waitFor(() => started.includes("W1"), "W1 holds slot");
   const t2 = await routerCreateTicket(p, { content: "# T2\n" });
-  const w2 = await routerSendTicket(p, t2.id, { kind: "start", title: "W2" }, "W2-ASSIGN", 993_001);
+  const w2 = await routerSendTicket(
+    p,
+    t2.id,
+    { kind: "start", profile: "Balanced", title: "W2" },
+    "W2-ASSIGN",
+    993_001,
+  );
   const t3 = await routerCreateTicket(p, { content: "# T3\n" });
-  const w3 = await routerSendTicket(p, t3.id, { kind: "start", title: "W3" }, "W3-ASSIGN", 993_002);
+  const w3 = await routerSendTicket(
+    p,
+    t3.id,
+    { kind: "start", profile: "Balanced", title: "W3" },
+    "W3-ASSIGN",
+    993_002,
+  );
   await sendText(p, t2.id, w2.workerId, "W2-M2-GUIDE", 993_003);
   await waitFor(
     async () => ((await p.harness.snapshot(AgentScheduleDoc, CTX))?.items.length ?? 0) === 3,
@@ -478,7 +490,7 @@ test("failed batch companions stay recorded without fake answers and later task 
   const { workerId } = await routerSendTicket(
     p,
     created.id,
-    { kind: "start", title: "FailBatchW" },
+    { kind: "start", profile: "Balanced", title: "FailBatchW" },
     "FAIL-ASSIGN",
     995_001,
   );
@@ -605,7 +617,7 @@ test("reopen preserves queued batch and admits router shutdown defer natively wi
   const { workerId } = await routerSendTicket(
     p,
     created.id,
-    { kind: "start", title: "ReopenW" },
+    { kind: "start", profile: "Balanced", title: "ReopenW" },
     "REOPEN-ASSIGN",
     996_001,
   );

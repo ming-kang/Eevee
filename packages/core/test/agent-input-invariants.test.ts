@@ -635,7 +635,12 @@ test("8. four-state worker activity and ProjectStateTracker LiveDoc updates with
   const p = f.project;
   const a = await startTicket(p, { title: "FeedA", prompt: "Hold A long." });
   const bTicket = await routerCreateTicket(p, { content: "# FeedB" });
-  const bSent = await routerSendTicket(p, bTicket.id, { kind: "start", title: "B" }, "B work.");
+  const bSent = await routerSendTicket(
+    p,
+    bTicket.id,
+    { kind: "start", profile: "Balanced", title: "B" },
+    "B work.",
+  );
   await waitFor(
     async () => (await workerOf(p, bTicket.id, bSent.workerId)).activity === "queued",
     "B queued while A holds slot",

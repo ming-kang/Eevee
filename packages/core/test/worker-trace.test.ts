@@ -100,7 +100,7 @@ test("worker trace folds successful tools, preserves error snippets, strips tick
   const started = await routerSendTicket(
     f.project,
     ticket.id,
-    { kind: "start", title: "Inspector" },
+    { kind: "start", profile: "Balanced", title: "Inspector" },
     "Inspect alpha.txt and report.",
   );
   workerId = started.workerId;
@@ -203,7 +203,7 @@ test("worker trace inspects a running Worker after message_router without waking
   const started = await routerSendTicket(
     f.project,
     ticket.id,
-    { kind: "start", title: "Asker" },
+    { kind: "start", profile: "Balanced", title: "Asker" },
     "Ask before proceeding.",
   );
   workerId = started.workerId;
@@ -275,7 +275,7 @@ test("worker trace shows Router guidance without the Ticket update note", async 
   const started = await routerSendTicket(
     f.project,
     ticket.id,
-    { kind: "start", title: "Checker" },
+    { kind: "start", profile: "Balanced", title: "Checker" },
     "Check the range.",
   );
   await waitFor(
@@ -313,7 +313,7 @@ test("worker trace pages back past the old fixed window and reports page metadat
   const started = await routerSendTicket(
     f.project,
     ticket.id,
-    { kind: "start", title: "Long" },
+    { kind: "start", profile: "Balanced", title: "Long" },
     "Run long.",
   );
   await waitFor(() => isProjectQuiet(f.project), "worker finished");
@@ -429,7 +429,7 @@ test("worker trace surfaces failure details on a failed Worker and validates par
   const started = await routerSendTicket(
     f.project,
     ticket.id,
-    { kind: "start", title: "Crasher" },
+    { kind: "start", profile: "Balanced", title: "Crasher" },
     "Trigger provider failure.",
   );
   workerId = started.workerId;
@@ -471,7 +471,7 @@ test("worker trace handles queued Workers with zero turns and skips compaction e
   const started = await routerSendTicket(
     f.project,
     ticket.id,
-    { kind: "start", title: "Queued" },
+    { kind: "start", profile: "Balanced", title: "Queued" },
     "Wait in queue.",
   );
 

@@ -40,7 +40,7 @@ test("one Ticket can dispatch A, then B, then a fresh Worker after restart readi
   const { id } = await routerCreateTicket(project, {
     content: "# One job\n\nBase requirement.\n\n## Reports\n",
   });
-  const targetA = { kind: "start", title: "Copy review" } as const;
+  const targetA = { kind: "start", profile: "Balanced", title: "Copy review" } as const;
   const initialPrompt = "Review the copy. First instructions.";
   const task = newRouterTask();
   const send = () => routerSendTicket(project, id, targetA, initialPrompt, task);
@@ -56,7 +56,7 @@ test("one Ticket can dispatch A, then B, then a fresh Worker after restart readi
   const b = await routerSendTicket(
     project,
     id,
-    { kind: "start", title: "Mobile check" },
+    { kind: "start", profile: "Balanced", title: "Mobile check" },
     "Check mobile",
   );
   await waitFor(() => isProjectQuiet(project), "B reply");
@@ -78,7 +78,7 @@ test("one Ticket can dispatch A, then B, then a fresh Worker after restart readi
   const followUp = await routerSendTicket(
     reopened,
     id,
-    { kind: "start", title: "Final audit" },
+    { kind: "start", profile: "Balanced", title: "Final audit" },
     "Final check.",
   );
   await waitFor(() => isProjectQuiet(reopened), "fresh Worker");
@@ -117,7 +117,7 @@ test("a queued second Worker keeps its prompt, messages, run and receipt across 
   const a = await routerSendTicket(
     project,
     id,
-    { kind: "start", title: "Initial pass" },
+    { kind: "start", profile: "Balanced", title: "Initial pass" },
     "Private A input.",
   );
   await waitFor(() => isProjectQuiet(project), "first reply");
@@ -127,7 +127,7 @@ test("a queued second Worker keeps its prompt, messages, run and receipt across 
   });
   f.config.update((c) => ({ ...c, limits: { ...c.limits, maxActiveWorkers: 0 } }));
   await project.configApplied();
-  const target = { kind: "start", title: "Second Worker" } as const;
+  const target = { kind: "start", profile: "Balanced", title: "Second Worker" } as const;
   const task = newRouterTask();
   const b = await routerSendTicket(project, id, target, "First input.", task);
   const appended = await routerSendTicket(
@@ -205,7 +205,7 @@ test("follow-ups to queued Workers always use the chosen Worker's own model", as
   const b = await routerSendTicket(
     project,
     id,
-    { kind: "start", title: "Read the diagram" },
+    { kind: "start", profile: "Balanced", title: "Read the diagram" },
     "Read the diagram.",
   );
   assert.equal(b.ticket.workers.at(-1)?.model?.modelId, "faux-1");
@@ -242,11 +242,13 @@ test("new Worker titles are validated, bound in receipts and preserved after rep
   const { id } = await routerCreateTicket(project, { content: "# Identity\n" });
   const invalid = (value: Record<string, unknown>) => value as unknown as WorkerTarget;
   for (const target of [
-    invalid({ kind: "start" }),
-    invalid({ kind: "start", title: "   " }),
-    invalid({ kind: "start", title: "x".repeat(121) }),
-    invalid({ kind: "start", title: "Valid", assignment: "Audit" }),
-    invalid({ kind: "start", title: "Valid", history: "own" }),
+    invalid({ kind: "start", profile: "Balanced" }),
+    invalid({ kind: "start", title: "No profile" }),
+    invalid({ kind: "start", title: "Custom", profile: "Custom" }),
+    invalid({ kind: "start", profile: "Balanced", title: "   " }),
+    invalid({ kind: "start", profile: "Balanced", title: "x".repeat(121) }),
+    invalid({ kind: "start", profile: "Balanced", title: "Valid", assignment: "Audit" }),
+    invalid({ kind: "start", profile: "Balanced", title: "Valid", history: "own" }),
   ]) {
     await assert.rejects(routerSendTicket(project, id, target, "Work."), {
       code: "invalid_request",
@@ -254,7 +256,7 @@ test("new Worker titles are validated, bound in receipts and preserved after rep
   }
   assert.deepEqual((await tickets.get(id)).workers, []);
   const task = newRouterTask();
-  const target = { kind: "start", title: "  Focused audit  " } as const;
+  const target = { kind: "start", profile: "Balanced", title: "  Focused audit  " } as const;
   const prompt = "Review the code. Review.";
   const sent = await routerSendTicket(project, id, target, prompt, task);
   const worker = sent.ticket.workers[0];
@@ -267,7 +269,7 @@ test("new Worker titles are validated, bound in receipts and preserved after rep
   const replay = await routerSendTicket(
     project,
     id,
-    { kind: "start", title: "Focused audit" },
+    { kind: "start", profile: "Balanced", title: "Focused audit" },
     prompt,
     task,
   );
@@ -276,7 +278,7 @@ test("new Worker titles are validated, bound in receipts and preserved after rep
   const second = await routerSendTicket(
     project,
     id,
-    { kind: "start", title: ` ${longestTitle} ` },
+    { kind: "start", profile: "Balanced", title: ` ${longestTitle} ` },
     "Docs.",
   );
   assert.equal(second.ticket.workers[1]?.title, longestTitle);

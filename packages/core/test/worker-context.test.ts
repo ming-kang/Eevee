@@ -186,7 +186,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
       const { workerId } = await routerSendTicket(
         project,
         t.id,
-        { kind: "start", title: "Compatibility" },
+        { kind: "start", profile: "Balanced", title: "Compatibility" },
         "Inspect this",
       );
       await waitFor(

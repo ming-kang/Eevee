@@ -76,18 +76,20 @@ test("Worker targets drop history and Worker records use activity, closedAt and 
   for (const profile of ["Quick", "Balanced", "Precise"]) {
     ok(WorkerTargetSchema, { kind: "start", title: "Input", profile });
     ok(TicketWorkerSchema, { ...worker(), profile });
-    ok(TicketSchema, { ...ticket(), profile });
+    bad(TicketSchema, { ...ticket(), profile });
+    bad(TicketSummarySchema, { ...summarizeTicket(ticket()), profile });
+    bad(WorkerTargetSchema, { kind: "send", workerId: "w-2", profile });
   }
   bad(WorkerTargetSchema, { kind: "start", title: "Input", profile: "Custom" });
   bad(TicketWorkerSchema, { ...worker(), profile: "Custom" });
   bad(TicketSummarySchema, { ...summarizeTicket(ticket()), profile: "Custom" });
-  ok(WorkerTargetSchema, { kind: "start", title: "x" });
+  bad(WorkerTargetSchema, { kind: "start", title: "x" });
   ok(WorkerTargetSchema, { kind: "send", workerId: "w-2" });
-  bad(WorkerTargetSchema, { kind: "start", title: "Input", history: "own" });
-  bad(WorkerTargetSchema, { kind: "start", title: "Input", history: "ticket" });
+  bad(WorkerTargetSchema, { kind: "start", title: "Input", profile: "Quick", history: "own" });
+  bad(WorkerTargetSchema, { kind: "start", title: "Input", profile: "Quick", history: "ticket" });
   bad(WorkerTargetSchema, { kind: "send", workerId: "w-0" });
-  bad(WorkerTargetSchema, { kind: "start", title: "" });
-  bad(WorkerTargetSchema, { kind: "start", title: "x".repeat(121) });
+  bad(WorkerTargetSchema, { kind: "start", profile: "Quick", title: "" });
+  bad(WorkerTargetSchema, { kind: "start", profile: "Quick", title: "x".repeat(121) });
 
   ok(TicketWorkerActivitySchema, "queued");
   ok(TicketWorkerActivitySchema, "running");
@@ -118,7 +120,7 @@ test("Worker targets drop history and Worker records use activity, closedAt and 
   bad(TicketWorkerSchema, worker({ activity: "replied" as TicketWorker["activity"] }));
 
   ok(TicketSchema, ticket());
-  ok(TicketSchema, ticket({ closedAt: 200, profile: "Precise" }));
+  ok(TicketSchema, ticket({ closedAt: 200 }));
   bad(TicketSchema, { ...ticket(), profile: "Deep" });
   bad(TicketSchema, { ...ticket(), title: "Old title", body: "Old body" });
   bad(TicketSchema, { ...ticket(), todos: [] });
@@ -242,7 +244,6 @@ test("ticketTitle, isClosedTicket and ticketTodoProgress follow Markdown convent
 test("summarizeTicket derives title, preview, todoProgress, activity and lastWorker", () => {
   const openTicket = ticket({
     content: "Plain lead\n\n- [ ] a\n- [x] b\n- [X] c",
-    profile: "Quick",
   });
   const untitled = summarizeTicket(ticket({ content: "" }));
   ok(TicketSummarySchema, untitled);
@@ -254,7 +255,7 @@ test("summarizeTicket derives title, preview, todoProgress, activity and lastWor
   assert.equal(open.title, "Plain lead");
   assert.equal(open.activity, undefined);
   assert.deepEqual(open.todoProgress, { total: 3, completed: 2 });
-  assert.equal(open.profile, "Quick");
+  assert.ok(!("profile" in open));
   assert.ok(open.preview?.startsWith("Plain lead"));
 
   const running = worker({ activity: "running", startedAt: 20 });

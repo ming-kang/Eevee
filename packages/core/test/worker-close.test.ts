@@ -161,7 +161,7 @@ test("stopTasks:true stops running and idle Workers' tasks without completion no
     const bSent = await routerSendTicket(
       p,
       a.id,
-      { kind: "start", title: "B" },
+      { kind: "start", profile: "Balanced", title: "B" },
       "Busy task prompt.",
     );
     const bWorkerId = bSent.workerId;
@@ -315,7 +315,12 @@ test("normal Ticket close seals idle open Workers in one pass without closing th
   t.after(() => f.close());
   const p = f.project;
   const a = await startTicket(p, { title: "First", prompt: "First work." });
-  await routerSendTicket(p, a.id, { kind: "start", title: "Second" }, "Second work.");
+  await routerSendTicket(
+    p,
+    a.id,
+    { kind: "start", profile: "Balanced", title: "Second" },
+    "Second work.",
+  );
   await waitFor(() => isProjectQuiet(p), "both Workers replied");
   assert.equal("closeCascade" in p.tickets, false);
 
@@ -357,7 +362,12 @@ test("user closeWorker with stopTasks stops only that Workers tasks and strict c
     async () => (await p.tickets.result(a.id, a.workerId)).text === "Target svc ready.",
     "background service started",
   );
-  const b = await routerSendTicket(p, a.id, { kind: "start", title: "Peer" }, "Peer work.");
+  const b = await routerSendTicket(
+    p,
+    a.id,
+    { kind: "start", profile: "Balanced", title: "Peer" },
+    "Peer work.",
+  );
   await waitFor(() => isProjectQuiet(p), "peer replied");
 
   await assert.rejects(p.tickets.close(a.id), { code: "ticket_busy" });

@@ -219,7 +219,7 @@ test("ProjectHandle.tickets user facade open, closeWorker, close and delete work
   const { workerId } = await routerSendTicket(
     project,
     created.id,
-    { kind: "start", title: "Board worker" },
+    { kind: "start", profile: "Balanced", title: "Board worker" },
     "Board prompt",
   );
   await waitFor(() => isProjectQuiet(project), "Worker replied");

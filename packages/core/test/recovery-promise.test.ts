@@ -60,7 +60,7 @@ async function failWorkerWithRetainedM2(t: TestContext) {
   const sent = await routerSendTicket(
     p,
     ticket.id,
-    { kind: "start", title: "Failing" },
+    { kind: "start", profile: "Balanced", title: "Failing" },
     "INITIAL-ASSIGNMENT",
   );
   const workerId = sent.workerId;
@@ -178,7 +178,7 @@ test("user stop keeps onAbort-keep guidance without queuing or recovery and expl
   const sent = await routerSendTicket(
     p,
     ticket.id,
-    { kind: "start", title: "Stopped" },
+    { kind: "start", profile: "Balanced", title: "Stopped" },
     "STOP-FIRST",
   );
   const workerId = sent.workerId;

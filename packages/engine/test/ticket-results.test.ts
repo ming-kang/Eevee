@@ -99,7 +99,7 @@ test("each Worker's reply result stays readable during later work, after close, 
         ticketId = (await work.create({ content: "# Two deliveries\n\n## Reports\n" })).id;
         const firstSend = await work.send(
           ticketId,
-          { kind: "start", title: "Deliveries" },
+          { kind: "start", profile: "Balanced", title: "Deliveries" },
           "deliver A",
         );
         firstWorker = firstSend.workerId;
@@ -129,7 +129,11 @@ test("each Worker's reply result stays readable during later work, after close, 
         assert.deepEqual(firstResult, { text: "Report A", editedPaths: ["a.ts"] });
 
         secondWorker = (
-          await work.send(ticketId, { kind: "start", title: "Second delivery" }, "deliver B")
+          await work.send(
+            ticketId,
+            { kind: "start", profile: "Balanced", title: "Second delivery" },
+            "deliver B",
+          )
         ).workerId;
         await secondRunStarted.promise;
         try {

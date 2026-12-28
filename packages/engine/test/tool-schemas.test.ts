@@ -136,16 +136,16 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       ["open", "edit", "close", "list"],
       ["start", "send", "close", "trace"],
     ]);
-    const profileParameters = routerTools
-      .filter((tool) => tool.name === "ticket" || tool.name === "worker")
-      .map((tool) => {
-        const parameters = tool.parameters as Record<string, unknown>;
-        const properties = parameters.properties as Record<string, unknown>;
-        assert.ok("profile" in properties);
-        return JSON.stringify(properties.profile);
-      });
-    assert.equal(profileParameters.length, 2);
-    for (const serialized of profileParameters) {
+    for (const tool of routerTools) {
+      if (tool.name !== "ticket" && tool.name !== "worker") continue;
+      const parameters = tool.parameters as Record<string, unknown>;
+      const properties = parameters.properties as Record<string, unknown>;
+      if (tool.name === "ticket") {
+        assert.doesNotMatch(JSON.stringify(parameters), /profile/i);
+        continue;
+      }
+      const serialized = JSON.stringify(properties.profile);
+      assert.match(serialized, /Required for start only/);
       for (const profile of WORKER_PROFILES) {
         assert.equal(serialized.includes(profile), false, serialized);
       }

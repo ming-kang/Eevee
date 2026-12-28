@@ -65,7 +65,12 @@ async function parallelFixture(t: TestContext, maxActiveWorkers: number, writeFi
   const initial = await project.snapshot();
   const dispatch = (label: string, ticketId = id) => {
     gates.set(label, Promise.withResolvers<void>());
-    return routerSendTicket(project, ticketId, { kind: "start", title: label }, label);
+    return routerSendTicket(
+      project,
+      ticketId,
+      { kind: "start", profile: "Balanced", title: label },
+      label,
+    );
   };
   const release = (label: string) => gates.get(label)?.resolve();
   async function checkProjection() {
@@ -158,7 +163,7 @@ test("a restart preserves same-Ticket queue order, appends and queued Worker clo
   const project = f.project;
   const { id } = await routerCreateTicket(project, { content: "# Pending workers\n" });
   const start = (label: string) =>
-    routerSendTicket(project, id, { kind: "start", title: label }, label);
+    routerSendTicket(project, id, { kind: "start", profile: "Balanced", title: label }, label);
   const a = await start("First.");
   const b = await start("Forget.");
   const c = await start("Third.");
@@ -233,8 +238,18 @@ test("an edit leaves active peers alone and a failure stays open without hiding 
   const project = fixture.project;
   const { tickets } = project;
   const { id } = await routerCreateTicket(project, { content: "# Shared spec\n\nInitial spec.\n" });
-  const a = await routerSendTicket(project, id, { kind: "start", title: "First" }, "Work A.");
-  const b = await routerSendTicket(project, id, { kind: "start", title: "Second" }, "Work B.");
+  const a = await routerSendTicket(
+    project,
+    id,
+    { kind: "start", profile: "Balanced", title: "First" },
+    "Work A.",
+  );
+  const b = await routerSendTicket(
+    project,
+    id,
+    { kind: "start", profile: "Balanced", title: "Second" },
+    "Work B.",
+  );
   await waitFor(() => active.size === 2, "both working");
   await routerEditTicket(project, id, { oldText: "Initial spec.", newText: "Changed spec." });
   const firstRow = (await project.snapshot()).tickets[0];
@@ -461,7 +476,8 @@ for (const scope of ["Ticket", "Ticket after closing its last Worker"]) {
     const project = f.project;
     const { tickets } = project;
     const { id } = await routerCreateTicket(project, { content: "# Changing direction\n" });
-    const start = (title: string) => routerSendTicket(project, id, { kind: "start", title }, title);
+    const start = (title: string) =>
+      routerSendTicket(project, id, { kind: "start", profile: "Balanced", title }, title);
     const first = scope !== "Ticket" ? await start("Existing.") : undefined;
     block = true;
     const pending = start("Original.");

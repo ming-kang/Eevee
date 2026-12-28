@@ -129,7 +129,7 @@ test("individual reply notices carry eevee:w-N/m-M links and bound long bodies w
     const { workerId } = await routerSendTicket(
       p,
       id,
-      { kind: "start", title: `W${i}` },
+      { kind: "start", profile: "Balanced", title: `W${i}` },
       "Hold queued.",
     );
     workerIds.push(workerId);

@@ -8,7 +8,6 @@ import {
   type TicketTextEditRequest,
   ticketTitle,
   validateWithSchema,
-  WorkerProfileSchema,
 } from "@eevee/protocol";
 import { ticketLabel } from "../router-tickets.ts";
 import { listStoredTickets } from "../ticket-store.ts";
@@ -20,9 +19,6 @@ const ticketId = {
   description: "Ticket ID, e.g. t-1.",
 };
 const content = str({ minLength: 1, description: "open: Markdown for a new Ticket." });
-const profile = opt(
-  str({ minLength: 1, description: "open (new): default Worker preset for this Ticket." }),
-);
 
 const parameters = obj({
   action: StringEnum(["open", "edit", "close", "list"] as const, {
@@ -31,7 +27,6 @@ const parameters = obj({
   }),
   ticketId: opt(ticketId),
   content: opt(content),
-  profile,
   oldText: opt(
     str({
       minLength: 1,
@@ -43,7 +38,7 @@ const parameters = obj({
 });
 
 const inputSchema = union([
-  obj({ action: lit("open"), content: str({ minLength: 1 }), profile: opt(WorkerProfileSchema) }),
+  obj({ action: lit("open"), content: str({ minLength: 1 }) }),
   obj({ action: lit("open"), ticketId }),
   obj({ action: lit("edit"), ticketId, oldText: str({ minLength: 1 }), newText: str() }),
   obj({ action: lit("close"), ticketId }),
@@ -58,9 +53,9 @@ function describeTicketParameterError(args: TicketArgs): string {
       return "list takes only action and optional query.";
     case "open":
       if (args.content !== undefined && args.ticketId !== undefined)
-        return "open rejects content together with ticketId: supply content (and optional profile) for a new Ticket, or ticketId alone to reopen.";
+        return "open rejects content together with ticketId: supply content for a new Ticket, or ticketId alone to reopen.";
       return args.content
-        ? "Invalid fields for ticket open with content: only content and optional profile."
+        ? "Invalid fields for ticket open with content: supply content alone."
         : args.ticketId
           ? "Invalid fields for ticket open with ticketId: supply ticketId alone."
           : "open requires non-empty content for a new Ticket or ticketId to reopen one.";
@@ -122,13 +117,7 @@ export function createRouterTicketTool(
         if (input.action === "open") {
           const ticket =
             "content" in input
-              ? await deps.create(
-                  {
-                    content: input.content,
-                    ...(input.profile ? { profile: input.profile } : {}),
-                  },
-                  context,
-                )
+              ? await deps.create({ content: input.content }, context)
               : await deps.open(input.ticketId, "router", context);
           return receipt("Opened", ticket);
         }
