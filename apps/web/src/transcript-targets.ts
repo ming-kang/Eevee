@@ -2,8 +2,9 @@ import type { ReplyPart } from "@eevee/genui";
 import { plainReply, type ReadReply, replyText } from "./genui/readable.ts";
 import type { Locale } from "./i18n-core.ts";
 import { isMarginal, isThoughtStep, type TranscriptItem, toolAnchor } from "./transcript.ts";
-import { searchable, visibleText } from "./visible-text.ts";
+import { BREAK, searchable, visibleText } from "./visible-text.ts";
 import { stepSearchText } from "./work-summary.ts";
+import { taskOutcome } from "./worker-tasks-core.ts";
 
 export type TranscriptTarget = { key: string; questionIndex?: number };
 export type FindMatch = TranscriptTarget & { groupKey?: string; occurrence: number };
@@ -68,6 +69,10 @@ export function findMatches(
     if (item.kind === "assistant") {
       const parts = read(item).map(({ kind, text }) => ({ kind, text: visibleText(text) }));
       collect(parts, { key: item.key });
+    } else if (item.kind === "notice" && item.task) {
+      collect(inProse([taskOutcome(item.task, locale), item.task.command].join(BREAK)), {
+        key: item.key,
+      });
     } else if (item.kind !== "worked") {
       for (const { text, target } of sections(item))
         collect(inProse(item.kind === "user" ? text : visibleText(text)), target);

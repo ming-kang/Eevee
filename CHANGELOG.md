@@ -7,7 +7,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 ### Changed
 - The file tree stays in the sidebar, with the Board and documents in the center. Document tabs always show a close button. Collapse the Router on the right and reopen it from the chat icon without leaving your document.
 - The Board now uses the full center pane to show work in progress, open Tickets and recent history. Open Tickets from the Board or a conversation in tabs alongside files. Closing a tab leaves the Ticket untouched.
-- Read Tickets with interactive GenUI previews and jump to Worker reports without losing your place. **Quote in chat** adds the Ticket to your draft without sending it. Find related conversations and copy the Ticket link from its menu.
+- Read Tickets with interactive GenUI previews and jump to Worker reports without losing your place. **Quote in chat** adds the Ticket to your draft without sending it. Use the Ticket menu to find related conversations or type `@` in the composer to reference a Ticket.
 - Reading size now scales messages, Tickets, drafts, tool output and code together without resizing the menus, file tree or tabs. Dark diffs make changed lines and words easier to distinguish.
 - Queued messages sit behind the composer in one expandable row. Restored drafts stay separate, and the context ring shows details on demand.
 - Choose models and thinking effort separately for the Router and each Worker preset in Settings → Models. Manage providers in the same view. Deferred questions collapse to a single line without losing your draft.
@@ -15,7 +15,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Ctrl+P and Ctrl+K switch between files and actions without clearing your search. Ctrl+F searches the focused conversation, document or history view.
 - Conversation history (Alt+3) groups turns by day in the center pane. Search messages and marks, filter by month or day, and read the surrounding conversation without leaving your results. Switch to **Full record** to inspect individual calls.
 - Expand a file or Ticket edit to see what changed at the time. Open a specific Router or Worker call to inspect its recorded inputs and results. Code Mode shows failed calls first and reveals the rest in batches.
-- Background tasks (Alt+4) open in a center tab with running tasks first. Recent commands open inline with their output, with longer logs available on demand. The Router header shows a shortcut when there are tasks to review.
+- Background tasks (Alt+4) open in a center tab with running tasks first. Switch between a Worker’s conversation and its tasks without losing your place. Open a task notice to read the command and its output.
 - Use the Router’s right-hand outline to jump to any turn before older messages load. The preview highlights the exact message under the pointer and holds its place while loading. Drag within a long turn to fine-tune your position. The outline replaces the scrollbar where space allows.
 - Scrollbars appear only in the area you scroll or when you interact with a thumb. Resize handles sit between the rounded panes instead of running to the screen edges.
 - Opening a project makes fewer requests. Long conversations do less work during tool calls, streaming and keyboard navigation.
@@ -29,6 +29,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - A late summary no longer resumes a stopped or failed conversation or sends its queued messages. Manual compaction reports success only after the summary is applied.
 - Handoffs keep both ends of long instructions and point back to the original messages when available.
 - History previews distinguish your words, quoted passages, marks and attached images. Searching no longer pairs hits from different turns as a question and answer.
+- The Board no longer flags Tickets for nonzero command exits. Exit codes and logs remain available in background task details.
 - Action menus fit their contents and stay inside the window near screen edges.
 - Automatic model retries share one countdown in the Router header instead of filling the conversation with errors. Recovered attempts disappear from the transcript. A final failure offers actions and expandable details in one place.
 - Failed or unmatched edits no longer count as applied changes. Writing a file no longer counts every line as new, and sending a command to the background no longer implies it finished. Tool steps omit model-facing paging notes and repeated errors.

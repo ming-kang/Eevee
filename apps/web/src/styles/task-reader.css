@@ -181,18 +181,6 @@
     font-size: var(--ev-ui-size);
   }
 
-  .worker-tasks.task-reader-embedded { @apply px-3 py-2; }
-  .task-reader-embedded-list {
-    max-height: min(26rem, 44dvh);
-    overflow-y: auto;
-  }
-  .task-reader-embedded .task-reader-row {
-    @apply px-1 py-2;
-    grid-template-columns: 1.25rem minmax(0, 1fr) auto 3.25rem 1rem;
-    @apply gap-x-2;
-  }
-  .task-reader-embedded .task-reader-detail { margin-left: 0; }
-
   @container (max-width: 36rem) {
     .task-reader-head, .task-reader-measure { @apply px-3; }
     .task-reader-head { @apply pt-4; }
@@ -205,6 +193,5 @@
     .task-reader-duration { display: none; }
     .task-reader-start { display: block; }
     .task-reader-detail { margin-left: 0; }
-    .task-reader-embedded .task-reader-row { grid-template-columns: 1rem minmax(0, 1fr) auto 1rem; }
   }
 }

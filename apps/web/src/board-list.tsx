@@ -13,7 +13,6 @@ import {
   ChevronDown,
   GripVertical,
   KanbanSquare,
-  Link,
   ListChecks,
   MessageSquareText,
   Pin,
@@ -24,7 +23,7 @@ import {
 } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
 import { ActionMenu, type MenuAction } from "./action-menu.tsx";
-import { ticketAddress, webLink } from "./address.ts";
+import { ticketAddress } from "./address.ts";
 import { type BoardSelection, ticketState } from "./board.ts";
 import {
   type BoardListAction,
@@ -43,7 +42,6 @@ import {
   togglePin,
 } from "./board-order.ts";
 import { TicketStateIcon } from "./board-shared.tsx";
-import { copyText } from "./copy-text.ts";
 import { problemText } from "./error-messages.ts";
 import { TICKET_DRAG } from "./file-drop.ts";
 import { useI18n } from "./i18n.tsx";
@@ -53,7 +51,7 @@ import { PlaceLink } from "./place-link.tsx";
 import type { ProjectHistoryLoader } from "./project-events.tsx";
 import { RelativeTime } from "./relative-time.tsx";
 import { ariaShortcut, matchesShortcut, shortcutKeys } from "./shortcuts.ts";
-import { isUnseenFinish, unseenFailedTasks } from "./ticket-reads.ts";
+import { isUnseenFinish } from "./ticket-reads.ts";
 import { useTicketSearch } from "./ticket-search.ts";
 import {
   appendMatches,
@@ -226,14 +224,7 @@ export function BoardList({
               : []),
           ]
         : [],
-      [
-        { label: "Quote in chat", icon: <MessageSquareText />, run: () => askAbout(ticket) },
-        {
-          label: "Copy link",
-          icon: <Link />,
-          run: () => void copyText(webLink(ticketAddress(projectId, ticket)), "Link copied"),
-        },
-      ],
+      [{ label: "Quote in chat", icon: <MessageSquareText />, run: () => askAbout(ticket) }],
     ];
   }
 
@@ -266,7 +257,6 @@ export function BoardList({
         : undefined;
     const summaryId = `${rowId}-${ticket.id}`;
     const unseen = isUnseenFinish(ticket, ticketReads);
-    const failedTasks = unseenFailedTasks(ticket, ticketReads);
     const destination: BoardSelection = match ? matchSelection(match) : { id: ticket.id };
     return (
       <article
@@ -365,7 +355,7 @@ export function BoardList({
             />
           </span>
         </div>
-        {(match || summary || showTodos || failedTasks > 0 || actions.length > 0) && (
+        {(match || summary || showTodos || actions.length > 0) && (
           <div className="ticket-summary">
             {(match || summary) && (
               <span
@@ -387,17 +377,12 @@ export function BoardList({
                 )}
               </span>
             )}
-            {(showTodos || failedTasks > 0 || actions.length > 0) && (
+            {(showTodos || actions.length > 0) && (
               <div className="ticket-side">
                 {showTodos && (
                   <span className="ticket-todo-count" title={t("To-dos")}>
                     <progress value={todos.completed} max={todos.total} aria-label={t("To-dos")} />
                     {todos.completed}/{todos.total}
-                  </span>
-                )}
-                {failedTasks > 0 && (
-                  <span className="ticket-failed-tasks">
-                    {t("{count} background tasks failed", { count: failedTasks })}
                   </span>
                 )}
                 {actions.length > 0 && (

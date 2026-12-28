@@ -8,21 +8,15 @@ import {
   readTicket,
   saveTicketReads,
   type TicketReads,
-  unseenFailedTasks,
 } from "./ticket-reads.ts";
 
-type Row = Pick<TicketSummary, "id" | "closedAt" | "failedTasks">;
+type Row = Pick<TicketSummary, "id" | "closedAt">;
 
 const finished = (serial: number, at: number): Row => ({
   id: TicketId.from(serial),
   closedAt: at,
-  failedTasks: 0,
 });
-const failing = (serial: number, failedTasks: number): Row => ({
-  id: TicketId.from(serial),
-  failedTasks,
-});
-const reads = (since: number): TicketReads => ({ since, finished: {}, failedTasks: {} });
+const reads = (since: number): TicketReads => ({ since, finished: {} });
 
 function memoryStorage() {
   const values = new Map<string, string>();
@@ -55,22 +49,33 @@ test("only the newest opened tickets are remembered one by one", () => {
   assert.equal(isUnseenFinish(finished(131, 1310), opened), true);
 });
 
-test("marking a ticket read clears its failed-task badge without changing how many failed", () => {
-  const ticket = failing(1, 2);
-  assert.equal(unseenFailedTasks(ticket, reads(0)), 2);
-  const opened = readTicket(reads(0), ticket);
-  assert.equal(ticket.failedTasks, 2);
-  assert.equal(unseenFailedTasks(ticket, opened), 0);
-  assert.equal(unseenFailedTasks(failing(1, 3), opened), 1);
-  assert.equal(unseenFailedTasks(failing(2, 1), opened), 1);
-  assert.equal(readTicket(opened, ticket), opened);
+test("task failure counts never create or clear unread state", () => {
+  const ticket = { ...finished(1, 200), failedTasks: 2 };
+  const start = reads(100);
+  const opened = readTicket(start, ticket);
+  assert.deepEqual(opened, {
+    since: 100,
+    finished: { [ticket.id]: 200 },
+  });
+  assert.equal(isUnseenFinish(ticket, opened), false);
+  const moreFailed = { ...ticket, failedTasks: 5 };
+  assert.equal(readTicket(opened, moreFailed), opened);
 });
 
 test("reads survive a reload, and work finished before the first visit is not new", () => {
   const storage = memoryStorage();
   const first = loadTicketReads(projectA, storage);
   assert.equal(isUnseenFinish(finished(1, first.since - 1), first), false);
-  const opened = readTicket(readTicket(first, failing(1, 2)), finished(2, first.since + 1));
+  const opened = readTicket(first, finished(2, first.since + 1));
   saveTicketReads(projectA, opened, storage);
   assert.deepEqual(loadTicketReads(projectA, storage), opened);
+});
+
+test("persisted failed-task bookkeeping is dropped on load", () => {
+  const storage = memoryStorage();
+  storage.setItem(
+    `eevee:ticket-reads:${projectA}`,
+    JSON.stringify({ since: 100, finished: {}, failedTasks: { [TicketId.from(1)]: 2 } }),
+  );
+  assert.deepEqual(loadTicketReads(projectA, storage), { since: 100, finished: {} });
 });

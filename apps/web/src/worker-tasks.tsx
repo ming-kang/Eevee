@@ -1,4 +1,4 @@
-import type { AgentRef, BackgroundTaskId, BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
+import type { AgentRef, BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
 import type { TaskStreamEvent } from "@eevee/protocol/client";
 import {
   Check,
@@ -12,7 +12,7 @@ import {
   Square,
   SquareTerminal,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { api, useAction, useQuery, useStream } from "./api.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { useCopyText } from "./copy-text.ts";
@@ -20,7 +20,6 @@ import { formatBytes } from "./document-text.ts";
 import type { Problem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { ProblemDetails } from "./problem-details.tsx";
-import type { TaskList } from "./task-list.ts";
 import { LinkedOutput, TaskLog } from "./task-log.tsx";
 import {
   appendTailChunk,
@@ -37,7 +36,6 @@ import {
   isFailedTask,
   isOutputFinished,
   lastOutputLine,
-  orderTasks,
   TASK_LAST_LINE_BYTES,
   TASK_STATUS_LABELS,
   TASK_TAIL_LIMIT,
@@ -409,58 +407,5 @@ export function TaskRow({
         />
       )}
     </li>
-  );
-}
-
-type RunTasksProps = {
-  readonly projectId: ProjectId;
-  readonly owner: AgentRef;
-  readonly focusTask?: { readonly taskId: BackgroundTaskId };
-  readonly enabled?: boolean;
-  readonly taskList: TaskList;
-};
-
-export function RunTasks({ projectId, owner, focusTask, enabled = true, taskList }: RunTasksProps) {
-  const { t } = useI18n();
-  const { tasks, error, update } = taskList;
-  const [opened, setOpened] = useState<BackgroundTaskId>();
-  const listRef = useRef<HTMLUListElement>(null);
-  const hasActive = useMemo(() => tasks.some(isActiveTask), [tasks]);
-  const now = useTaskClock(hasActive, enabled);
-  const focusTaskId = focusTask?.taskId;
-  useEffect(() => {
-    if (!focusTaskId) return;
-    setOpened(focusTaskId);
-    const frame = requestAnimationFrame(() =>
-      listRef.current
-        ?.querySelector(`[data-task-id="${CSS.escape(focusTaskId)}"]`)
-        ?.scrollIntoView({ block: "nearest" }),
-    );
-    return () => cancelAnimationFrame(frame);
-  }, [focusTaskId]);
-  const ordered = useMemo(() => orderTasks(tasks), [tasks]);
-  if (!tasks.length) return <ErrorLine message={error} />;
-  return (
-    <section
-      className="worker-tasks task-reader task-reader-embedded"
-      aria-label={t("Background tasks")}
-    >
-      <ErrorLine message={error} />
-      <ul ref={listRef} className="task-reader-list task-reader-embedded-list scroll">
-        {ordered.map((task) => (
-          <TaskRow
-            key={task.id}
-            task={task}
-            projectId={projectId}
-            owner={owner}
-            open={opened === task.id}
-            onToggle={() => setOpened(opened === task.id ? undefined : task.id)}
-            now={now}
-            enabled={enabled}
-            onStatus={update}
-          />
-        ))}
-      </ul>
-    </section>
   );
 }

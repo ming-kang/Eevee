@@ -72,8 +72,13 @@
   .notice .markdown { font-size: inherit; line-height: inherit; }
   .notice .markdown pre { font-size: inherit; }
   .notice-header { @apply mb-1 flex items-center justify-between gap-2 text-muted; font-size: var(--ev-reading-meta); line-height: 1.5; }
-  .task-notice { @apply grid justify-items-start gap-1.5; font-size: inherit; line-height: inherit; }
-  .task-notice > code { @apply max-w-full whitespace-pre-wrap wrap-anywhere text-ink; font-family: inherit; font-size: inherit; }
+  .notice-task { @apply border-0 bg-transparent p-0; font-family: var(--ev-font-system-sans); }
+  .task-notice { @apply flex min-h-8 w-full min-w-0 items-center gap-2 rounded-lg text-left text-subtle pointer-coarse:min-h-10; }
+  .task-notice > svg { @apply size-3.5 shrink-0; }
+  .task-notice-state { @apply shrink-0 text-muted; }
+  .task-notice > code { @apply min-w-0 flex-1 truncate; font-family: var(--ev-font-mono); font-size: var(--ev-code-size); }
+  .notice-task[data-match] .task-notice > code { @apply whitespace-pre-wrap wrap-anywhere; }
+  button.task-notice { @apply cursor-pointer transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
   .notice-from { @apply mb-1 inline-block text-subtle; font-size: var(--ev-reading-meta); }
   .question-turn { @apply min-w-0 wrap-anywhere rounded-xl; scroll-margin-block: 2rem; }
   .question-turn:focus { @apply outline-none; }
@@ -125,9 +130,6 @@
   @media (pointer: coarse) { .message-origin > a { @apply -my-1.5 inline-block leading-8; } }
   .message-references { @apply mt-1 flex flex-wrap gap-1.5; font-size: var(--ev-reading-meta); }
   .message-references li { @apply max-w-full rounded-lg border border-line bg-canvas px-2 py-1 wrap-anywhere; }
-  .notice-action { @apply mt-2 -ml-2 inline-flex min-h-7 items-center gap-1 rounded-lg px-2 font-medium; font-size: var(--ev-reading-meta); color: var(--ev-link); }
-  .notice-action { @variant can-hover-or-open { background: var(--ev-hover); } }
-  .notice-action > svg { @apply size-3.5; }
   .user-message {
     @apply self-end rounded-2xl rounded-br-md px-4 py-2.5;
     max-width: min(76%, 36rem);

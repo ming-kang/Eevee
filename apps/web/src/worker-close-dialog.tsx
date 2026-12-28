@@ -9,6 +9,7 @@ import {
   startCloseConfirmation,
 } from "./worker-close-core.ts";
 import { workerDisplayName } from "./worker-targets.ts";
+import { TASK_STATUS_LABELS } from "./worker-tasks-core.ts";
 
 export function WorkerCloseDialog({
   projectId,
@@ -48,7 +49,7 @@ export function WorkerCloseDialog({
               {dialog.tasks.map((task) => (
                 <span key={task.id}>
                   <br />
-                  <code>{task.id}</code> {task.status} — {task.command}
+                  <code>{task.id}</code> {t(TASK_STATUS_LABELS[task.status])} — {task.command}
                 </span>
               ))}
               <br />

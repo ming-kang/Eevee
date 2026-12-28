@@ -1,6 +1,8 @@
 import type { AgentRef, BackgroundTaskId, BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
 import { ChevronRight, RefreshCw, Search, X } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { api, useQuery } from "./api.ts";
+import { useFindShortcut } from "./find-shortcut.ts";
 import { useI18n } from "./i18n.tsx";
 import type { TaskList } from "./task-list.ts";
 import { filterTasksByMode, TASK_RECENT_LIMIT, type TaskFilterMode } from "./task-reader-core.ts";
@@ -26,12 +28,34 @@ export function TaskReader({
   focus,
 }: TaskReaderProps) {
   const { t } = useI18n();
-  const { tasks, error, update, reload, loaded } = taskList;
+  const { tasks: listed, error, update, reload, loaded } = taskList;
+  const missing =
+    loaded && !error && focus && !listed.some((task) => task.id === focus.taskId)
+      ? focus.taskId
+      : undefined;
+  const loadMissing = useCallback(
+    async (signal: AbortSignal) => {
+      if (!missing) return;
+      return (await api.readTask(projectId, owner, missing, { signal, bytes: 1 })).task;
+    },
+    [projectId, owner, missing],
+  );
+  const extra = useQuery(loadMissing, 0, enabled && !hidden && !!missing);
+  const tasks = useMemo(
+    () => (extra.data ? [...listed, extra.data] : listed),
+    [listed, extra.data],
+  );
   const [mode, setMode] = useState<TaskFilterMode>("all");
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState<BackgroundTaskId>();
   const [showOlder, setShowOlder] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const scope = useRef<HTMLElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  useFindShortcut(scope, enabled && !hidden, () => {
+    search.current?.focus({ preventScroll: true });
+    search.current?.select();
+  });
 
   const scrolledFocus = useRef<object | undefined>(undefined);
   useLayoutEffect(() => {
@@ -52,17 +76,22 @@ export function TaskReader({
     [tasks, mode, trimmedQuery],
   );
 
-  const paginatePast = mode === "all" && !trimmedQuery;
+  const paginatePast = owner.kind === "router" && mode === "all" && !trimmedQuery;
   const visiblePast = past.slice(0, paginatePast && !showOlder ? TASK_RECENT_LIMIT : past.length);
   const earlierCount = Math.max(0, past.length - TASK_RECENT_LIMIT);
   useLayoutEffect(() => {
-    if (!focus || opened !== focus.taskId || scrolledFocus.current === focus) return;
+    if (!enabled || hidden || !focus || opened !== focus.taskId || scrolledFocus.current === focus)
+      return;
     if (!tasks.some((task) => task.id === focus.taskId)) return;
-    const row = bodyRef.current?.querySelector(`[data-task-id="${CSS.escape(focus.taskId)}"]`);
+    const row = bodyRef.current?.querySelector<HTMLElement>(
+      `[data-task-id="${CSS.escape(focus.taskId)}"]`,
+    );
     if (!row) return;
     scrolledFocus.current = focus;
-    row.scrollIntoView({ block: "nearest" });
-  }, [focus, tasks, opened]);
+    if (owner.kind === "worker" && !document.querySelector("dialog[open]"))
+      row.querySelector<HTMLElement>(".task-reader-row")?.focus({ preventScroll: true });
+    row.scrollIntoView({ block: owner.kind === "worker" ? "start" : "nearest" });
+  }, [focus, tasks, opened, enabled, hidden, owner.kind]);
 
   const pastTitle = trimmedQuery
     ? t("Matching tasks")
@@ -96,13 +125,14 @@ export function TaskReader({
   );
 
   return (
-    <section className="task-reader" hidden={hidden} aria-label={t("Background tasks")}>
+    <section ref={scope} className="task-reader" hidden={hidden} aria-label={t("Background tasks")}>
       <header className="task-reader-head">
         <div className="task-reader-head-top">
           <h2 className="task-reader-title">{t("Background tasks")}</h2>
           <label className="task-reader-search">
             <Search aria-hidden="true" />
             <input
+              ref={search}
               type="search"
               value={query}
               placeholder={t("Search commands or IDs")}
@@ -159,7 +189,7 @@ export function TaskReader({
             <RefreshCw />
           </button>
         </div>
-        <ErrorLine message={error} />
+        <ErrorLine message={error ?? extra.error} />
       </header>
       <div className="task-reader-scroll scroll" ref={bodyRef}>
         <div className="task-reader-measure">

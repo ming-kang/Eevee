@@ -1,5 +1,5 @@
 import type { BackgroundTaskId } from "@eevee/protocol";
-import { ArrowRight, KanbanSquare, Reply } from "lucide-react";
+import { KanbanSquare, Reply } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import { ticketAddress } from "./address.ts";
 import { SentAnnotations } from "./annotations.tsx";
@@ -148,6 +148,7 @@ export const Message = memo(function Message({
   const className = [
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message",
     delegation ? "worker-delegation" : "",
+    item.task ? "notice-task" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -245,7 +246,7 @@ export const Message = memo(function Message({
           {item.kind === "assistant" && item.sources && <MessageOrigin sources={item.sources} />}
           {item.thinking && <Thoughts text={item.thinking} active={item.thinkingActive} />}
           {item.task ? (
-            <TaskNotice task={item.task} />
+            <TaskNotice task={item.task} open={onOpenTask} />
           ) : (
             item.text && (
               <Markdown
@@ -289,15 +290,6 @@ export const Message = memo(function Message({
             </button>
           )}
         </p>
-      )}
-      {item.task && onOpenTask && (
-        <button
-          type="button"
-          className="notice-action"
-          onClick={() => item.task && onOpenTask(item.task.taskId)}
-        >
-          {t("Show task")} <ArrowRight />
-        </button>
       )}
       {showActions && (
         <footer className="message-meta">

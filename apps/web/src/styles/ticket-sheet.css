@@ -23,11 +23,13 @@
     padding-top: clamp(1.5rem, 5cqw, 3rem);
   }
   .ticket-sheet .board-detail-title {
-    @apply m-0 mb-2.5 min-w-0 font-semibold wrap-anywhere text-ink;
+    @apply m-0 mb-2.5 min-w-0 font-semibold text-ink;
     font-family: var(--ev-font-prose);
     font-size: calc(var(--ev-reading-size) * 1.5);
     line-height: 1.35;
-    text-wrap: balance;
+    overflow-wrap: break-word;
+    line-break: strict;
+    text-wrap: wrap;
   }
   .ticket-sheet .board-detail-meta {
     @apply flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-subtle empty:hidden;
@@ -55,7 +57,6 @@
     @apply m-0 mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-subtle;
     font-size: var(--ev-reading-meta);
   }
-  .ticket-task-summary .ticket-task-failed { color: var(--ev-danger); }
   .ticket-sheet .ticket-result-loading { @apply m-0 mb-4; font-size: var(--ev-reading-meta); }
 
   .ticket-body-markdown { min-width: 0; }
@@ -117,12 +118,29 @@
   .worker-tab-host { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
   .worker-detail { @apply flex min-h-0 min-w-0 flex-1 flex-col; }
   .worker-detail-unavailable { @apply flex flex-1 flex-col items-center justify-center gap-3; }
-  .worker-detail-toolbar { @apply flex flex-wrap shrink-0 items-center gap-1.5 border-b border-line px-3 py-1.5 text-xs; }
-  .worker-detail-toolbar > .worker-target-picker { min-width: 0; max-width: 100%; flex: 1 1 12rem; font-size: 0.8125rem; }
+  .worker-detail-toolbar { @apply flex shrink-0 items-center gap-1.5 border-b border-line px-3 py-1.5; }
+  .worker-identity { @apply flex min-w-0 flex-1 items-center gap-1.5; }
+  .worker-identity .worker-target-picker, .worker-name {
+    @apply min-w-0 shrink border-0 px-1.5 font-medium text-ink shadow-none;
+    font-size: var(--ev-ui-size);
+  }
+  .worker-identity .worker-target-picker { @apply bg-transparent can-hover-or-open:bg-fill; }
+  .worker-identity .worker-target-picker > svg { @apply size-3.5 text-subtle; }
+  .worker-number { @apply shrink-0 text-xs text-subtle tabular-nums; }
+  .worker-meta { @apply flex shrink-0 items-center gap-2.5 px-1.5 text-xs text-muted; }
+  .worker-meta .worker-profile-pill { @apply bg-transparent p-0 text-subtle; }
+  .worker-tasks-button { @apply inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted can-hover-or-open:bg-fill pointer-coarse:min-h-10; }
+  .worker-tasks-button > svg { @apply size-4; }
+  .worker-tasks-button > .tabular-nums { @apply text-subtle; }
+  @container ticket (max-width: 45rem) {
+    .worker-number, .worker-meta .worker-profile-pill { display: none; }
+    .worker-detail-toolbar { @apply gap-1 px-1.5; }
+  }
+  @container ticket (max-width: 33rem) {
+    .worker-tasks-button > span:first-of-type { @apply sr-only; }
+    .worker-tasks-button, .worker-meta { @apply px-1; }
+  }
   .worker-detail-failure-actions { @apply flex shrink-0 flex-wrap items-center gap-2 px-3 py-1.5; }
-  .worker-tasks-details { @apply shrink-0 border-b border-line; }
-  .worker-tasks-details > summary { @apply cursor-pointer px-3 py-1.5 text-xs font-medium text-muted; }
-  .worker-tasks-details .worker-tasks { border-bottom: 0; }
   .worker-detail-transcript { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
   .worker-detail-transcript > .transcript-frame { min-height: 0; }
   .worker-detail-transcript .transcript-inner { width: 100%; max-width: 100%; padding-inline: 1.25rem; }

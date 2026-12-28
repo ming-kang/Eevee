@@ -10,11 +10,9 @@ type PerTicket = Readonly<Record<string, number>>;
 export type TicketReads = {
   readonly since: number;
   readonly finished: PerTicket;
-  readonly failedTasks: PerTicket;
 };
 
 type Finished = Pick<TicketSummary, "id" | "closedAt">;
-type Failing = Pick<TicketSummary, "id" | "failedTasks">;
 
 const finishedAt = ({ closedAt }: Finished) => closedAt;
 
@@ -31,14 +29,13 @@ export function loadTicketReads(
 ): TicketReads {
   const value = readStorageJson(storageKey(projectId), storage);
   if (value && typeof value === "object" && "since" in value && typeof value.since === "number") {
-    const { finished, failedTasks } = value as Partial<Record<keyof TicketReads, unknown>>;
+    const { finished } = value as Partial<Record<keyof TicketReads, unknown>>;
     return {
       since: value.since,
       finished: parsePerTicket(finished),
-      failedTasks: parsePerTicket(failedTasks),
     };
   }
-  const fresh = { since: Date.now(), finished: {}, failedTasks: {} };
+  const fresh = { since: Date.now(), finished: {} };
   saveTicketReads(projectId, fresh, storage);
   return fresh;
 }
@@ -60,11 +57,7 @@ export function isUnseenFinish(ticket: Finished, { since, finished }: TicketRead
   return at !== undefined && at > Math.max(since, finished[ticket.id] ?? 0);
 }
 
-export function unseenFailedTasks({ id, failedTasks }: Failing, reads: TicketReads) {
-  return Math.max(0, failedTasks - (reads.failedTasks[id] ?? 0));
-}
-
-function readFinish(reads: TicketReads, ticket: Finished): TicketReads {
+export function readTicket(reads: TicketReads, ticket: Finished): TicketReads {
   const at = finishedAt(ticket);
   if (at === undefined || !isUnseenFinish(ticket, reads)) return reads;
   const finished = Object.entries({ ...reads.finished, [ticket.id]: at });
@@ -75,15 +68,4 @@ function readFinish(reads: TicketReads, ticket: Finished): TicketReads {
     since: Math.max(reads.since, dropped),
     finished: Object.fromEntries(finished.slice(0, REMEMBERED_TICKETS)),
   };
-}
-
-function readFailures(reads: TicketReads, ticket: Failing): TicketReads {
-  if (!unseenFailedTasks(ticket, reads)) return reads;
-  const { [ticket.id]: _, ...others } = reads.failedTasks;
-  const failedTasks = [...Object.entries(others), [ticket.id, ticket.failedTasks] as const];
-  return { ...reads, failedTasks: Object.fromEntries(failedTasks.slice(-REMEMBERED_TICKETS)) };
-}
-
-export function readTicket(reads: TicketReads, ticket: Finished & Failing): TicketReads {
-  return readFailures(readFinish(reads, ticket), ticket);
 }

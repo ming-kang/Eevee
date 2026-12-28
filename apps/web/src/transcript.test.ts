@@ -202,6 +202,8 @@ test("a finished background task shows its command and outcome, not the note wri
   assert.ok(notice?.kind === "notice");
   assert.equal(notice.text, "npm test");
   assert.deepEqual(notice.task, data);
+  assert.equal(findMatches([notice], "退出码 1", "zh-CN")[0]?.key, notice.key);
+  assert.deepEqual(findMatches([notice], "后台任务失败", "zh-CN"), []);
   assert.deepEqual(findMatches([notice], "model"), []);
 });
 

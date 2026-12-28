@@ -12,7 +12,6 @@ import {
   quoteWebLinks,
   spotRoot,
   ticketAddress,
-  webLink,
 } from "./address.ts";
 import { type Place, START, ticketPlace } from "./place.ts";
 import { projectA, projectB } from "./test-projects.ts";
@@ -134,7 +133,7 @@ test("a historical href names the reply, not the folder that now occupies its in
   const href = addressOf(ref, projectA);
   const file = parseAddress(href).place.file;
   assert.deepEqual(file, { path: "q.md", workspace: "0", routerSource: 48, diff: true });
-  const copied = webLink(href, { origin: "http://localhost", pathname: "/" });
+  const copied = `http://localhost/${href}`;
   assert.equal(quoteWebLinks(copied, projectA, [{ id: projectA }]), copied);
   const root = "C:\\work\\app";
   const privatePath = addressOf({ ...ref, workspace: root }, projectA);
@@ -171,8 +170,7 @@ test("references open as links in their own project", () => {
 });
 
 test("a copied link pasted into the conversation becomes a reference the Router can read", () => {
-  const link = (address: string) =>
-    webLink(address, { origin: "http://127.0.0.1:13300", pathname: "/" });
+  const link = (address: string) => `http://127.0.0.1:13300/${address}`;
   const projects = [{ id: projectA }, { id: projectB }];
   const quote = (address: string) => quoteWebLinks(link(address), projectA, projects);
   assert.equal(quote(ticketAddress(projectA, { id })), "eevee:t-17");

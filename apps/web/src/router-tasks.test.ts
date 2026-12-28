@@ -71,7 +71,7 @@ test("Task reader uses single time ordering, bounds streams, and renders exit co
     core,
     /export function orderTasks\([\s\S]*?const \{ active, past \} = partitionTasks\(tasks\)/,
   );
-  assert.match(worker, /orderTasks\(tasks\)/);
+  assert.match(reader, /partitionTasks\(filterTasksByMode/);
   assert.doesNotMatch(worker + reader, /orderTasksForReading/);
   assert.match(reader, /filterTasksByMode/);
   assert.match(worker, /previewTaskOutput/);
@@ -79,28 +79,33 @@ test("Task reader uses single time ordering, bounds streams, and renders exit co
   assert.match(worker, /useQuery\(loadTail, 0, enabled && !active\)/);
   assert.match(worker, /useStream\(connect, receive, enabled && active\)/);
   assert.match(worker, /enabled: enabled && !logOpen/);
-  assert.match(worker, /<TaskRow\b/);
   assert.match(reader, /<TaskRow\b/);
   assert.equal(worker.match(/t\("Exit code \{code\}"/g)?.length, 1);
 });
 
-test("Worker task streams follow details open state and drop unused self-jump props", () => {
+test("Worker opens the shared task reader instead of stacking it above a live transcript", () => {
   const ticket = source("ticket-workers.tsx");
-  const worker = source("worker-tasks.tsx");
-  const reader = source("task-reader.tsx");
-  const detailsAt = ticket.indexOf("worker-tasks-details");
-  assert.ok(detailsAt > 0);
-  const block = ticket.slice(detailsAt, ticket.indexOf("</details>", detailsAt));
-  assert.match(block, /enabled=\{!inactive && tasksOpen\}/);
-  assert.doesNotMatch(block, /onOpenTask=|hideLabel/);
+  assert.doesNotMatch(ticket, /CopyButton|<details|RunTasks/);
+  assert.match(ticket, /taskView && \(\s*<TaskReader/);
+  assert.match(ticket, /focus=\{taskView.focus\}/);
+  assert.match(ticket, /className="worker-detail-transcript" hidden=\{!!taskView\}/);
+  assert.match(ticket, /<Transcript[\s\S]+hidden=\{inactive \|\| !!taskView\}/);
+  assert.match(ticket, /onOpenTask=\{openTask\}/);
+  assert.match(ticket, /onReturn=\{setResume\}/);
+  assert.match(source("task-reader.tsx"), /useFindShortcut\(scope, enabled && !hidden/);
+});
 
-  const runProps = worker.slice(
-    worker.indexOf("type RunTasksProps = {"),
-    worker.indexOf("export function RunTasks("),
+test("a task link reads only a missing target after a successful list has been applied", () => {
+  const list = source("task-list.ts");
+  const reader = source("task-reader.tsx");
+  assert.match(list, /loaded: tasks !== undefined/);
+  assert.match(
+    reader,
+    /loaded && !error && focus && !listed.some\(\(task\) => task.id === focus.taskId\)/,
   );
-  assert.doesNotMatch(runProps, /hideLabel|liveOutput|label\?|onOpenTask/);
-  assert.doesNotMatch(worker, /t\("Show task"\)|worker-tasks-heading/);
-  assert.doesNotMatch(reader, /onOpenTask/);
+  assert.match(reader, /useQuery\(loadMissing, 0, enabled && !hidden && !!missing\)/);
+  assert.match(reader, /readTask\(projectId, owner, missing, \{ signal, bytes: 1 \}\)/);
+  assert.match(reader, /extra.data \? \[\.\.\.listed, extra.data\] : listed/);
 });
 
 test("TaskReader locates a focused task once per focus reference without re-scrolling on updates", () => {

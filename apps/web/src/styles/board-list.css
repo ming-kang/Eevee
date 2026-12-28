@@ -97,7 +97,6 @@
   .board-list .ticket-preview[data-question] { color: var(--ev-accent); }
   .board-list .ticket-preview[data-failure] { color: var(--ev-danger); }
   .board-list .ticket-side { @apply ml-auto flex items-center gap-2.5 text-xs leading-5 text-subtle; }
-  .board-list .ticket-failed-tasks { color: var(--ev-danger); }
   .ticket-todo-count { @apply inline-flex shrink-0 items-center gap-1.5 tabular-nums; }
   .ticket-todo-count progress { @apply h-1 w-12 appearance-none overflow-hidden rounded-full border-0 bg-fill; }
   .ticket-todo-count progress::-webkit-progress-bar { @apply bg-fill; }

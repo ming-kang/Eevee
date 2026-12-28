@@ -11,7 +11,6 @@ import {
   Check,
   ChevronRight,
   CircleX,
-  Link,
   MessageSquare,
   RotateCcw,
   Trash2,
@@ -19,11 +18,9 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ActionMenu } from "./action-menu.tsx";
-import { ticketAddress, webLink } from "./address.ts";
 import { api, useAction, useQuery } from "./api.ts";
 import { type BoardSelection, ticketAnchor, ticketDetailView } from "./board.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
-import { copyText } from "./copy-text.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { useReadingMemory } from "./navigation.ts";
@@ -35,7 +32,7 @@ import { SelectionQuote } from "./selection-quote.tsx";
 import type { SettingsSection } from "./settings.tsx";
 import { TicketMentions } from "./ticket-mentions.tsx";
 import { ticketWorkStats } from "./ticket-reading.ts";
-import { isUnseenFinish, unseenFailedTasks } from "./ticket-reads.ts";
+import { isUnseenFinish } from "./ticket-reads.ts";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { TicketWorkers, WorkerDetail } from "./ticket-workers.tsx";
 import { ConfirmDialog, Dialog, ErrorLine } from "./ui.tsx";
@@ -119,10 +116,7 @@ export function BoardDetail(props: BoardDetailProps) {
   const title = ticket ? ticketTitle(ticket.content) || summary.title : summary.title;
   const tabTitle = title || t("Untitled");
   const closed = view.closed;
-  const unseenFailures = unseenFailedTasks(summary, reads);
   const unreadFinish = isUnseenFinish(summary, reads);
-  const [failedTasks, setFailedTasks] = useState(unseenFailures);
-  if (unseenFailures > failedTasks) setFailedTasks(unseenFailures);
   useEffect(() => {
     if (!inactive) markTicketRead(projectId, summary);
   }, [inactive, projectId, summary]);
@@ -242,24 +236,12 @@ export function BoardDetail(props: BoardDetailProps) {
                               icon: <MessageSquare />,
                               run: () => setMentionsOpen(true),
                             },
-                            {
-                              label: "Copy link",
-                              icon: <Link />,
-                              run: () =>
-                                void copyText(
-                                  webLink(ticketAddress(projectId, { id: ticket.id })),
-                                  "Link copied",
-                                ),
-                            },
-                            ...(unreadFinish || unseenFailures > 0 || failedTasks > 0
+                            ...(unreadFinish
                               ? [
                                   {
                                     label: "Mark as read" as const,
                                     icon: <Check />,
-                                    run: () => {
-                                      markTicketRead(projectId, summary);
-                                      setFailedTasks(0);
-                                    },
+                                    run: () => markTicketRead(projectId, summary),
                                   },
                                 ]
                               : []),
@@ -309,18 +291,11 @@ export function BoardDetail(props: BoardDetailProps) {
                   ))}
                 </div>
               )}
-              {(failedTasks > 0 || summary.activeTasks > 0) && (
+              {summary.activeTasks > 0 && (
                 <p className="ticket-task-summary">
-                  {failedTasks > 0 && (
-                    <span className="ticket-task-failed">
-                      {t("{count} background tasks failed", { count: failedTasks })}
-                    </span>
-                  )}
-                  {summary.activeTasks > 0 && (
-                    <span>
-                      {t("Background tasks")}: {summary.activeTasks}
-                    </span>
-                  )}
+                  <span>
+                    {t("Background tasks")}: {summary.activeTasks}
+                  </span>
                 </p>
               )}
               {!ticket && !error && (

@@ -269,9 +269,6 @@ export const ticketAddress = (id: ProjectId, selection: BoardSelection) =>
 
 export const projectAddress = (id: ProjectId) => formatAddress(projectSlug(id), START);
 
-export const webLink = (address: string, page: Pick<Location, "origin" | "pathname"> = location) =>
-  `${page.origin}${page.pathname}${address}`;
-
 const WEB_LINK = /https?:\/\/[^\s<>"'`#]+(#\/p-[0-9a-f]{8}(?:[\w\-/%=&~.?]*[\w\-/%=&~])?)/g;
 
 function refOf(

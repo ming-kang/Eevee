@@ -403,6 +403,18 @@ test("board overview rows use a centered 56rem measure, fluid tracks and one lin
   assert.match(touchBlocks, /\.ticket-grip[^{}]*\{[^}]*display:\s*none/);
 });
 
+test("board rows keep running task entry and Worker failures without failed-task counts", () => {
+  const source = readFileSync(new URL("./board-list.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("./styles/board-list.css", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /unseenFailedTasks|ticket-failed-tasks|background tasks failed/);
+  assert.doesNotMatch(css, /\.ticket-failed-tasks/);
+  assert.match(source, /item\.kind === "tasks"/);
+  assert.match(source, /\{ticket\.activeTasks\}/);
+  assert.match(source, /message\.kind === "failure"/);
+  const busy = { ...ticket(40, "tasks", { activeTasks: 2 }), failedTasks: 4 };
+  assert.deepEqual(boardListContent(busy, []).actions, [{ kind: "tasks" }]);
+});
+
 test("row grid and typography stay scoped to BoardList so TicketDetail keeps its own styles", () => {
   const css = readFileSync(new URL("./styles/board-list.css", import.meta.url), "utf8");
   for (const name of [
@@ -415,6 +427,17 @@ test("row grid and typography stay scoped to BoardList so TicketDetail keeps its
     assert.doesNotMatch(css, new RegExp(`(?:^|[{}])\\s*\\.${name}\\s*\\{`, "m"));
   }
   assert.match(css, /\.ticket-todo-count\s*\{/);
+});
+
+test("ticket row menu omits copy link while keeping quote and row navigation", () => {
+  const source = readFileSync(new URL("./board-list.tsx", import.meta.url), "utf8");
+  const start = source.indexOf("function menuGroups");
+  const menu = source.slice(start, source.indexOf("function resetOrder", start));
+  assert.doesNotMatch(menu, /Copy link|copyText|webLink/);
+  assert.doesNotMatch(source, /webLink|copyText/);
+  assert.match(menu, /label: pinned \? "Unpin ticket" : "Pin ticket"/);
+  assert.match(menu, /label: "Quote in chat"/);
+  assert.match(source, /href=\{ticketAddress\(projectId, destination\)\}/);
 });
 
 test("ticket states and labels are question, running, open and closed", () => {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   summarizeTicket,
@@ -114,6 +115,41 @@ test("worker failures are visible until closed", () => {
     "closed",
   );
   assert.equal(WORKER_ACTIVITY_LABELS.replied, "Replied");
+});
+
+test("ticket top omits task failure counts and keeps active tasks and Worker failure state", () => {
+  const source = readFileSync(new URL("./board-detail.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("./styles/ticket-sheet.css", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /unseenFailedTasks|unseenFailures|ticket-task-failed/);
+  assert.doesNotMatch(source, /background tasks failed/);
+  assert.doesNotMatch(css, /\.ticket-task-failed/);
+  assert.match(source, /summary\.activeTasks > 0/);
+  assert.match(source, /data-failed=\{workStats\.failed > 0 \|\| undefined\}/);
+});
+
+test("ticket detail menu omits copy link and keeps quote and other actions", () => {
+  const source = readFileSync(new URL("./board-detail.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /label: "Copy link"|copyText|webLink|ticketAddress/);
+  for (const kept of [
+    'label: "Related conversations"',
+    'label: "Mark as read"',
+    'label: "Close ticket"',
+    'label: "Reopen"',
+    'label: "Delete ticket"',
+    't("Quote in chat")',
+  ]) {
+    assert.ok(source.includes(kept), kept);
+  }
+});
+
+test("ticket detail title wraps naturally by width instead of balancing mid-word breaks", () => {
+  const css = readFileSync(new URL("./styles/ticket-sheet.css", import.meta.url), "utf8");
+  const rule = css.match(/^ {2}\.ticket-sheet \.board-detail-title\s*\{([^}]*)\}/m)?.[1] ?? "";
+  assert.ok(rule);
+  assert.doesNotMatch(rule, /text-wrap:\s*balance|wrap-anywhere/);
+  assert.match(rule, /overflow-wrap:\s*break-word/);
+  assert.match(rule, /line-break:\s*strict/);
+  assert.match(rule, /text-wrap:\s*wrap/);
 });
 
 test("work progress stats separate open, running, failed and closed workers", () => {
