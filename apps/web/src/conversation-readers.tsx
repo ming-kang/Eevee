@@ -34,7 +34,9 @@ export function useConversationReaders(enter: EnterPlace, tabs: readonly CenterT
     },
     [enter],
   );
-  const openHistory = useCallback(() => showHistory({ mode: "dialogue" }), [showHistory]);
+  const openHistory = useCallback(() => {
+    enter(readerPlace("history"));
+  }, [enter]);
   const openRecord = useCallback(
     (entryId?: number, toolCallId?: string) => {
       const key = currentTurn.current;
@@ -96,10 +98,7 @@ export function ConversationReaders({
           hidden={shown !== "history"}
           inert={covered}
         >
-          <PanelBoundary
-            resetKeys={[projectId, readers.history]}
-            hidden={covered || shown !== "history"}
-          >
+          <PanelBoundary resetKeys={[projectId]} hidden={covered || shown !== "history"}>
             <Suspense fallback={null}>
               <HistoryTree
                 projectId={projectId}

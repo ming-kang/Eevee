@@ -13,7 +13,6 @@ import {
   CircleX,
   Link,
   MessageSquare,
-  MessageSquareText,
   RotateCcw,
   Trash2,
   Users,
@@ -24,13 +23,13 @@ import { ticketAddress, webLink } from "./address.ts";
 import { api, useAction, useQuery } from "./api.ts";
 import { type BoardSelection, ticketAnchor, ticketDetailView } from "./board.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
-import { CopyButton } from "./copy-button.tsx";
+import { copyText } from "./copy-text.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { useReadingMemory } from "./navigation.ts";
 import { useProjectState } from "./project-events.tsx";
 import { projectQueryRevision } from "./project-events-core.ts";
-import type { Annotation, Quote, QuoteAnchor } from "./quote.ts";
+import type { Quote, QuoteAnchor } from "./quote.ts";
 import { RelativeTime } from "./relative-time.tsx";
 import { SelectionQuote } from "./selection-quote.tsx";
 import type { SettingsSection } from "./settings.tsx";
@@ -41,7 +40,7 @@ import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { TicketWorkers, WorkerDetail } from "./ticket-workers.tsx";
 import { ConfirmDialog, Dialog, ErrorLine } from "./ui.tsx";
 import { markTicketRead, useTicketReads } from "./use-ticket-reads.ts";
-import { canContinueTicket, workerDisplayName } from "./worker-targets.ts";
+import { workerDisplayName } from "./worker-targets.ts";
 
 type OpenSource = (source: QuoteAnchor, excerpt?: string, deliveredAt?: number) => void;
 
@@ -55,7 +54,6 @@ type BoardDetailProps = {
   openQuestion: (id: QuestionId) => void;
   openSource: OpenSource;
   quote: Quote;
-  continueWork: (item: Annotation) => void;
   openSettings: (section?: SettingsSection, provider?: string) => void;
   inactive: boolean;
   forget: () => void;
@@ -89,7 +87,6 @@ export function BoardDetail(props: BoardDetailProps) {
     openQuestion,
     openSource,
     quote,
-    continueWork,
     openSettings,
     inactive,
     forget,
@@ -193,187 +190,168 @@ export function BoardDetail(props: BoardDetailProps) {
             )}
           </div>
         ) : (
-          <>
-            <div className="board-detail-tools">
-              <div className="ticket-tools-inner">
-                {workStats.total > 0 && (
-                  <button
-                    type="button"
-                    className="ticket-progress-jump"
-                    title={t("Workers")}
-                    aria-label={t("Workers")}
-                    data-active={workStats.active > 0 || undefined}
-                    data-failed={workStats.failed > 0 || undefined}
-                    onClick={showProgress}
-                  >
-                    <Users aria-hidden="true" />
-                    <span>{workStats.total}</span>
-                  </button>
-                )}
-                {ticket && (
-                  <button
-                    type="button"
-                    className="icon"
-                    title={t("Ask Router")}
-                    data-ask-document
-                    aria-label={t("Ask Router")}
-                    onClick={() => quote(tabTitle, ticketAnchor(ticket))}
-                  >
-                    <MessageSquareText />
-                  </button>
-                )}
-                {ticket && (
-                  <CopyButton
-                    label="Copy link"
-                    text={webLink(ticketAddress(projectId, { id: ticket.id }))}
-                  />
-                )}
-                {ticket && (
-                  <ActionMenu
-                    label={t("Ticket actions")}
-                    groups={[
-                      [
-                        {
-                          label: "Related conversations",
-                          icon: <MessageSquare />,
-                          run: () => setMentionsOpen(true),
-                        },
-                        ...(canContinueTicket(ticket)
-                          ? [
-                              {
-                                label: "Continue this work" as const,
-                                icon: <Link />,
-                                run: () =>
-                                  continueWork({
-                                    source: ticketAnchor(ticket),
-                                    excerpt: tabTitle,
-                                  }),
-                              },
-                            ]
-                          : []),
-                        ...(unreadFinish || unseenFailures > 0 || failedTasks > 0
-                          ? [
-                              {
-                                label: "Mark as read" as const,
-                                icon: <Check />,
-                                run: () => {
-                                  markTicketRead(projectId, summary);
-                                  setFailedTasks(0);
-                                },
-                              },
-                            ]
-                          : []),
-                      ],
-                      [
-                        ...(closed
-                          ? [
-                              {
-                                label: "Reopen" as const,
-                                icon: <RotateCcw />,
-                                run: () =>
-                                  void action.run(async () => {
-                                    await api.openTicket(projectId, ticket.id);
-                                    retry();
-                                  }),
-                              },
-                            ]
-                          : [
-                              {
-                                label: "Close" as const,
-                                icon: <CircleX />,
-                                run: () => setConfirmingClose(true),
-                              },
-                            ]),
-                        {
-                          label: "Delete ticket",
-                          icon: <Trash2 />,
-                          run: () => setConfirmingDelete(true),
-                        },
-                      ],
-                    ]}
-                  />
-                )}
-              </div>
-            </div>
-            <div ref={readerRef} className="ticket-sheet-scroll scroll">
-              <div className="ticket-sheet-measure">
-                <header className="ticket-sheet-head">
-                  <h2 className="board-detail-title">{tabTitle}</h2>
-                  <div className="board-detail-meta">
-                    <TicketStateIcon state={view.state} />
-                    <TicketStatus state={view.state} />
-                    <RelativeTime at={summary.updatedAt} />
-                    {summary.todoProgress.total > 0 && (
-                      <span className="ticket-todo-count" title={t("To-dos")}>
-                        <progress
-                          value={summary.todoProgress.completed}
-                          max={summary.todoProgress.total}
-                          aria-label={t("To-dos")}
-                        />
-                        <span>
-                          {summary.todoProgress.completed}/{summary.todoProgress.total}
-                        </span>
-                      </span>
-                    )}
-                  </div>
-                </header>
-                {pending.length > 0 && (
-                  <div className="ticket-questions">
-                    {pending.map((item) => (
-                      <button key={item.id} type="button" onClick={() => openQuestion(item.id)}>
-                        <span>{item.items[0]?.question}</span>
-                        <span className="ticket-question-answer">
-                          {t("Answer")}
-                          <ChevronRight />
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {(failedTasks > 0 || summary.activeTasks > 0) && (
-                  <p className="ticket-task-summary">
-                    {failedTasks > 0 && (
-                      <span className="ticket-task-failed">
-                        {t("{count} background tasks failed", { count: failedTasks })}
-                      </span>
-                    )}
-                    {summary.activeTasks > 0 && (
+          <div ref={readerRef} className="ticket-sheet-scroll scroll">
+            <div className="ticket-sheet-measure">
+              <header className="ticket-sheet-head">
+                <h2 className="board-detail-title">{tabTitle}</h2>
+                <div className="board-detail-meta">
+                  <TicketStateIcon state={view.state} />
+                  <TicketStatus state={view.state} />
+                  <RelativeTime at={summary.updatedAt} />
+                  {summary.todoProgress.total > 0 && (
+                    <span className="ticket-todo-count" title={t("To-dos")}>
+                      <progress
+                        value={summary.todoProgress.completed}
+                        max={summary.todoProgress.total}
+                        aria-label={t("To-dos")}
+                      />
                       <span>
-                        {t("Background tasks")}: {summary.activeTasks}
+                        {summary.todoProgress.completed}/{summary.todoProgress.total}
                       </span>
-                    )}
-                  </p>
-                )}
-                {!ticket && !error && (
-                  <p className="ticket-result-loading loading">{t("Loading…")}</p>
-                )}
-                {ticket && hasBody && (
-                  <div ref={bodyScope} className="ticket-body-markdown">
-                    <Markdown source={view.body} genui="local" />
-                  </div>
-                )}
-                {workStats.total > 0 && (
-                  <section
-                    ref={workRef}
-                    className="ticket-work-section"
-                    aria-labelledby={workHeadingId}
-                  >
-                    <h3
-                      ref={workHeadingRef}
-                      id={workHeadingId}
-                      tabIndex={-1}
-                      className="ticket-work-heading"
+                    </span>
+                  )}
+                  {workStats.total > 0 && (
+                    <button
+                      type="button"
+                      className="ticket-progress-jump"
+                      aria-label={t("{count} Workers", { count: workStats.total })}
+                      data-active={workStats.active > 0 || undefined}
+                      data-failed={workStats.failed > 0 || undefined}
+                      onClick={showProgress}
                     >
-                      <span>{t("Workers")}</span>
-                      <span className="ticket-work-count">{workStats.total}</span>
-                      <WorkerUsage projectId={projectId} id={summary.id} />
-                    </h3>
-                    <TicketWorkers workers={view.workers} openWorker={openWorker} />
-                  </section>
-                )}
-              </div>
+                      <Users aria-hidden="true" />
+                      <span>{workStats.total}</span>
+                    </button>
+                  )}
+                  {ticket && (
+                    <div className="ticket-actions">
+                      <button
+                        type="button"
+                        className="ticket-quote"
+                        data-ask-document
+                        onClick={() => quote(tabTitle, ticketAnchor(ticket))}
+                      >
+                        {t("Quote in chat")}
+                      </button>
+                      <ActionMenu
+                        label={t("Ticket actions")}
+                        groups={[
+                          [
+                            {
+                              label: "Related conversations",
+                              icon: <MessageSquare />,
+                              run: () => setMentionsOpen(true),
+                            },
+                            {
+                              label: "Copy link",
+                              icon: <Link />,
+                              run: () =>
+                                void copyText(
+                                  webLink(ticketAddress(projectId, { id: ticket.id })),
+                                  "Link copied",
+                                ),
+                            },
+                            ...(unreadFinish || unseenFailures > 0 || failedTasks > 0
+                              ? [
+                                  {
+                                    label: "Mark as read" as const,
+                                    icon: <Check />,
+                                    run: () => {
+                                      markTicketRead(projectId, summary);
+                                      setFailedTasks(0);
+                                    },
+                                  },
+                                ]
+                              : []),
+                          ],
+                          [
+                            ...(closed
+                              ? [
+                                  {
+                                    label: "Reopen" as const,
+                                    icon: <RotateCcw />,
+                                    run: () =>
+                                      void action.run(async () => {
+                                        await api.openTicket(projectId, ticket.id);
+                                        retry();
+                                      }),
+                                  },
+                                ]
+                              : [
+                                  {
+                                    label: "Close ticket" as const,
+                                    icon: <CircleX />,
+                                    run: () => setConfirmingClose(true),
+                                  },
+                                ]),
+                            {
+                              label: "Delete ticket",
+                              icon: <Trash2 />,
+                              run: () => setConfirmingDelete(true),
+                            },
+                          ],
+                        ]}
+                      />
+                    </div>
+                  )}
+                </div>
+              </header>
+              {pending.length > 0 && (
+                <div className="ticket-questions">
+                  {pending.map((item) => (
+                    <button key={item.id} type="button" onClick={() => openQuestion(item.id)}>
+                      <span>{item.items[0]?.question}</span>
+                      <span className="ticket-question-answer">
+                        {t("Answer")}
+                        <ChevronRight />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {(failedTasks > 0 || summary.activeTasks > 0) && (
+                <p className="ticket-task-summary">
+                  {failedTasks > 0 && (
+                    <span className="ticket-task-failed">
+                      {t("{count} background tasks failed", { count: failedTasks })}
+                    </span>
+                  )}
+                  {summary.activeTasks > 0 && (
+                    <span>
+                      {t("Background tasks")}: {summary.activeTasks}
+                    </span>
+                  )}
+                </p>
+              )}
+              {!ticket && !error && (
+                <p className="ticket-result-loading loading">{t("Loading…")}</p>
+              )}
+              {ticket && hasBody && (
+                <div ref={bodyScope} className="ticket-body-markdown">
+                  <Markdown source={view.body} genui="local" />
+                </div>
+              )}
+              {workStats.total > 0 && (
+                <section
+                  ref={workRef}
+                  className="ticket-work-section"
+                  aria-labelledby={workHeadingId}
+                >
+                  <h3
+                    ref={workHeadingRef}
+                    id={workHeadingId}
+                    tabIndex={-1}
+                    className="ticket-work-heading"
+                  >
+                    <span>{t("Workers")}</span>
+                    <span className="ticket-work-count">{workStats.total}</span>
+                    <WorkerUsage projectId={projectId} id={summary.id} />
+                  </h3>
+                  <TicketWorkers workers={view.workers} openWorker={openWorker} />
+                </section>
+              )}
             </div>
-          </>
+          </div>
         )}
       </div>
       {ticket && !inactive && !singleWorker && (

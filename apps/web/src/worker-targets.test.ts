@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Ticket, TicketId, type TicketWorker, WorkerId } from "@eevee/protocol";
-import { canCloseWorker, canContinueTicket, workerFailureSettings } from "./worker-targets.ts";
+import { type TicketWorker, WorkerId } from "@eevee/protocol";
+import { canCloseWorker, workerFailureSettings } from "./worker-targets.ts";
 
 const worker = (
   conversationId: number,
@@ -16,17 +16,6 @@ const worker = (
   ...options,
 });
 
-const ticket = (workers: TicketWorker[], closedAt?: number): Ticket => ({
-  id: TicketId.from(1),
-  content: "# Ticket",
-  workers,
-  ...(closedAt === undefined ? {} : { closedAt }),
-  activeTasks: 0,
-  failedTasks: 0,
-  createdAt: 1,
-  updatedAt: 1,
-});
-
 test("only open Workers can be closed", () => {
   const openIdle = worker(11, "Idle", { activity: "idle" });
   const openRunning = worker(12, "Running", { activity: "running" });
@@ -34,17 +23,6 @@ test("only open Workers can be closed", () => {
   assert.equal(canCloseWorker(openIdle), true);
   assert.equal(canCloseWorker(openRunning), true);
   assert.equal(canCloseWorker(closed), false);
-});
-
-test("open tickets can be continued and closed tickets cannot", () => {
-  assert.equal(canContinueTicket(ticket([])), true);
-  assert.equal(
-    canContinueTicket(
-      ticket([worker(11, "Failed", { activity: "idle", failure: { reason: "timeout" } })]),
-    ),
-    true,
-  );
-  assert.equal(canContinueTicket(ticket([], 20)), false);
 });
 
 test("failed Workers lead to each settings page that can fix them, once", () => {

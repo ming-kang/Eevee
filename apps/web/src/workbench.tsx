@@ -8,7 +8,7 @@ import {
   workspaceKey,
   workspaceRoot,
 } from "@eevee/protocol";
-import { History, ListTree, PanelLeftOpen, PanelRightClose, Plus, Search } from "lucide-react";
+import { History, PanelLeftOpen, PanelRightClose, Plus, Search } from "lucide-react";
 import {
   Activity,
   Suspense,
@@ -482,27 +482,16 @@ export function Workbench({
           <Search />
         </button>
         {!removed && (
-          <>
-            <button
-              type="button"
-              className="icon"
-              aria-keyshortcuts={ariaShortcut("history")}
-              aria-label={t("Conversation history")}
-              title={shortcutHint(t("Conversation history"), "history")}
-              onClick={openHistory}
-            >
-              <History />
-            </button>
-            <button
-              type="button"
-              className="icon"
-              aria-label={t("Full record")}
-              title={t("View full record")}
-              onClick={() => openRecord()}
-            >
-              <ListTree />
-            </button>
-          </>
+          <button
+            type="button"
+            className="icon"
+            aria-keyshortcuts={ariaShortcut("history")}
+            aria-label={t("Conversation history")}
+            title={shortcutHint(t("Conversation history"), "history")}
+            onClick={openHistory}
+          >
+            <History />
+          </button>
         )}
         {!layout.mobile && (
           <button
@@ -519,7 +508,7 @@ export function Workbench({
         )}
       </>
     ),
-    [openHistory, openRecord, removed, t, layout.mobile, dismissChat],
+    [openHistory, removed, t, layout.mobile, dismissChat],
   );
   const activeFile = useMemo(
     () =>
@@ -756,7 +745,6 @@ export function Workbench({
                               questions={questions}
                               openQuestion={openQuestion}
                               openSource={openQuoteAnchor}
-                              continueWork={ask}
                               openSettings={settings}
                               inactive={covered || !selected}
                               forget={() => forgetTicket(id)}

@@ -81,6 +81,8 @@ export function RouterTasksButton({
     if (open) titleRef.current?.focus({ preventScroll: true });
   }, [open]);
 
+  if (!open && !taskList.tasks.length && !taskList.error) return null;
+
   const go = (taskId?: BackgroundTaskId) => {
     close();
     openTasks(taskId);

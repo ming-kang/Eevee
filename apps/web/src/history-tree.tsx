@@ -2,11 +2,12 @@ import type {
   EeveeMessageRef,
   ProjectId,
   TicketId,
+  TreePage,
   TreeQuery,
   TreeRow,
   WorkerId,
 } from "@eevee/protocol";
-import { RefreshCw, Search, X } from "lucide-react";
+import { Calendar, Search, X } from "lucide-react";
 import {
   type KeyboardEvent,
   useCallback,
@@ -18,35 +19,31 @@ import {
 import { api, useAction, useQuery } from "./api.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { HistoryMarkEditor } from "./history-reader-mark-editor.tsx";
-import { HistoryRow, toolDetailKey } from "./history-reader-row.tsx";
+import { HistoryRow, HistoryTurnItem, toolDetailKey } from "./history-reader-row.tsx";
 import {
   editMark,
+  filterTreeQuery,
   findToolRow,
+  formatTreeDate,
   HISTORY_PAGE_LIMIT,
   type HistoryRequest,
+  historyDayViews,
   latestQuery,
   type MarkDraft,
   moveTreeSelection,
   pageQuery,
   requestToQuery,
   toggleReference,
-  treeDays,
   treeFocus,
   treeRowKey,
   treeSelection,
 } from "./history-tree-core.ts";
 import { useI18n } from "./i18n.tsx";
 import type { MessageFocus } from "./quote.ts";
+import { useRouterConversation } from "./router-conversation.tsx";
 import { Empty, ErrorLine, Loading } from "./ui.tsx";
 
 export type { HistoryRequest } from "./history-tree-core.ts";
-
-const modes = [
-  ["dialogue", "Conversation"],
-  ["user", "My messages"],
-  ["marked", "Marked"],
-  ["all", "Full record"],
-] as const;
 
 export type HistoryTreeProps = {
   projectId: ProjectId;
@@ -80,6 +77,20 @@ function rowAnchor(row: TreeRow): Anchor {
   };
 }
 
+function HistoryUpdates({ page, refresh }: { page: TreePage; refresh: () => void }) {
+  const { t } = useI18n();
+  const { view } = useRouterConversation();
+  const latest = view?.entries.at(-1)?.id;
+  const [seen, setSeen] = useState({ page, latest });
+  if (seen.page !== page || (!seen.latest && latest)) setSeen({ page, latest });
+  if (!latest || !seen.latest || latest <= seen.latest) return null;
+  return (
+    <button type="button" className="history-update" onClick={refresh}>
+      {t("Refresh history")}
+    </button>
+  );
+}
+
 export default function HistoryTree({
   projectId,
   request,
@@ -90,17 +101,27 @@ export default function HistoryTree({
   const { t, locale } = useI18n();
   const scrollRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const dateBoxRef = useRef<HTMLDivElement>(null);
   const topOnLoad = useRef(false);
   const firstRequest = useRef(true);
+  const liveScrollTop = useRef(0);
+  const heightBeforeRefresh = useRef<number | undefined>(undefined);
+  const lastFilterMode = useRef<TreeQuery["mode"]>(
+    request?.mode && request.mode !== "all" ? request.mode : "dialogue",
+  );
 
   const [text, setText] = useState(() => request?.search ?? "");
   const [query, setQuery] = useState<TreeQuery>(() => requestToQuery(request ?? {}));
   const [anchor, setAnchor] = useState<Anchor | undefined>(() => anchorOf(request));
   const [pending, setPending] = useState<PendingLocate | undefined>(() => pendingOf(request));
   const [reveal, setReveal] = useState<Reveal>();
-  const [missingTarget, setMissingTarget] = useState(false);
+  const [missing, setMissing] = useState<{
+    entryId?: number;
+    toolCallId?: string;
+  }>();
   const [draft, setDraft] = useState<MarkDraft>();
   const [openToolDetails, setOpenToolDetails] = useState<ReadonlySet<string>>(() => new Set());
+  const [dateOpen, setDateOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const action = useAction();
 
@@ -114,26 +135,39 @@ export default function HistoryTree({
     !hidden,
   );
 
-  const rows: TreeRow[] = page?.rows ?? [];
-  const days = treeDays(rows);
-  const selected = treeSelection(rows, anchor?.entryId, anchor?.workerId);
+  const silentRefresh = useCallback(() => {
+    heightBeforeRefresh.current = scrollRef.current?.scrollHeight;
+    setRevision((count) => count + 1);
+  }, []);
 
   useLayoutEffect(() => {
-    if (!page || !topOnLoad.current) return;
+    if (hidden || !scrollRef.current) return;
+    scrollRef.current.scrollTop = liveScrollTop.current;
+  }, [hidden]);
+
+  useLayoutEffect(() => {
+    const container = scrollRef.current;
+    if (!container || !page) return;
+    if (heightBeforeRefresh.current !== undefined) {
+      const delta = container.scrollHeight - heightBeforeRefresh.current;
+      heightBeforeRefresh.current = undefined;
+      if (delta > 0 && container.scrollTop > 0) container.scrollTop += delta;
+      liveScrollTop.current = container.scrollTop;
+      return;
+    }
+    if (!topOnLoad.current) return;
     topOnLoad.current = false;
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    container.scrollTop = 0;
+    liveScrollTop.current = 0;
   }, [page]);
 
   useEffect(() => {
     if (text.trim() === (query.query ?? "")) return;
     const timer = window.setTimeout(() => {
-      setQuery((current) => ({
-        mode: current.mode,
-        limit: HISTORY_PAGE_LIMIT,
-        ...(current.date ? { date: current.date } : {}),
-        ...(text.trim() ? { query: text.trim() } : {}),
-      }));
+      setQuery((current) => latestQuery(current, text.trim()));
       setAnchor(undefined);
+      setMissing(undefined);
+      setReveal(undefined);
       topOnLoad.current = true;
     }, 180);
     return () => window.clearTimeout(timer);
@@ -145,14 +179,17 @@ export default function HistoryTree({
       return;
     }
     if (!request) return;
+    const nextPending = pendingOf(request);
     setQuery(requestToQuery(request));
     setText(request.search ?? "");
     setAnchor(anchorOf(request));
-    setPending(pendingOf(request));
-    setMissingTarget(false);
+    setPending(nextPending);
+    setMissing(undefined);
     setReveal(undefined);
-    topOnLoad.current = true;
-    if (!pendingOf(request)) searchRef.current?.focus({ preventScroll: true });
+    setDateOpen(false);
+    if (request.mode && request.mode !== "all") lastFilterMode.current = request.mode;
+    topOnLoad.current = !nextPending;
+    if (!nextPending) searchRef.current?.focus({ preventScroll: true });
   }, [request]);
 
   useEffect(() => {
@@ -161,7 +198,7 @@ export default function HistoryTree({
     let found = false;
     const callId = pending.toolCallId;
     if (callId !== undefined) {
-      const match = findToolRow(pageRows, callId);
+      const match = findToolRow(pageRows, callId, pending.around);
       if (match) {
         found = true;
         const dKey = toolDetailKey(match, callId);
@@ -181,7 +218,7 @@ export default function HistoryTree({
         setReveal({ entryId: target.entryId });
       }
     }
-    if (!pending.toolCallId && pending.around !== undefined) {
+    if (callId === undefined && pending.around !== undefined) {
       const target = pageRows.find((row) => row.entryId === pending.around);
       if (target) {
         found = true;
@@ -189,7 +226,15 @@ export default function HistoryTree({
         setReveal({ entryId: target.entryId });
       }
     }
-    setMissingTarget(!found);
+    const missingEntryId = pending.around ?? pending.editEntryId;
+    setMissing(
+      found
+        ? undefined
+        : {
+            ...(missingEntryId !== undefined ? { entryId: missingEntryId } : {}),
+            ...(callId !== undefined ? { toolCallId: callId } : {}),
+          },
+    );
     setPending(undefined);
   }, [page, pending]);
 
@@ -212,11 +257,39 @@ export default function HistoryTree({
     }
   }, [page, reveal]);
 
-  function navigate(next: TreeQuery) {
+  useEffect(() => {
+    if (!dateOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!dateBoxRef.current?.contains(event.target as Node)) setDateOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [dateOpen]);
+
+  function goPage(next: TreeQuery) {
     setQuery({ ...next, limit: HISTORY_PAGE_LIMIT });
     setAnchor(anchorOf(next));
-    setMissingTarget(false);
+    setMissing(undefined);
+    setReveal(undefined);
     topOnLoad.current = true;
+  }
+
+  function applyFilter(nextMode: TreeQuery["mode"], nextDate: string | undefined) {
+    if (nextMode !== "all") lastFilterMode.current = nextMode;
+    setQuery(filterTreeQuery(query, nextMode, nextDate, text, anchor?.entryId));
+    setMissing(undefined);
+    if (anchor) setReveal({ entryId: anchor.entryId });
+  }
+
+  function toggleFullRecord() {
+    if (query.mode === "all") {
+      applyFilter(
+        lastFilterMode.current === "all" ? "dialogue" : lastFilterMode.current,
+        query.date,
+      );
+      return;
+    }
+    applyFilter("all", query.date);
   }
 
   const cancelEdit = useCallback(() => {
@@ -226,6 +299,7 @@ export default function HistoryTree({
   }, [action]);
 
   useEscapeLayer(!hidden && draft !== undefined, cancelEdit);
+  useEscapeLayer(!hidden && dateOpen, () => setDateOpen(false));
 
   function save(mark: MarkDraft, remove = false) {
     void action.run(async () => {
@@ -240,19 +314,32 @@ export default function HistoryTree({
       );
       setDraft(undefined);
       setPending(undefined);
-      setRevision((count) => count + 1);
+      silentRefresh();
     });
   }
 
-  function choose(row: TreeRow) {
-    setAnchor(rowAnchor(row));
-    if (draft) {
-      if (!action.busy) setDraft(toggleReference(draft, row));
-      return;
-    }
+  function openOriginal(row: TreeRow) {
     if (!page) return;
-    if (row.source === "dispatch" && row.ticketId) openTicket(row.ticketId, row.workerId);
-    else openMessage(treeFocus(row, page.conversationId));
+    openMessage(treeFocus(row, page.conversationId));
+  }
+
+  function toggleLink(row: TreeRow) {
+    if (draft && !action.busy) setDraft(toggleReference(draft, row));
+  }
+
+  function showMissingInFullRecord() {
+    if (!missing) return;
+    const entryId = missing.entryId;
+    goPage({
+      mode: "all",
+      limit: HISTORY_PAGE_LIMIT,
+      ...(query.query ? { query: query.query } : {}),
+      ...(entryId !== undefined ? { around: entryId } : {}),
+    });
+    setPending({
+      ...(entryId !== undefined ? { around: entryId } : {}),
+      ...(missing.toolCallId !== undefined ? { toolCallId: missing.toolCallId } : {}),
+    });
   }
 
   function keyDown(event: KeyboardEvent<HTMLElement>) {
@@ -272,24 +359,54 @@ export default function HistoryTree({
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      const next = moveTreeSelection(rows, selected, event.key === "ArrowDown" ? 1 : -1);
+      const next = moveTreeSelection(visualRows, selected, event.key === "ArrowDown" ? 1 : -1);
       if (!next) return;
       setAnchor(rowAnchor(next));
-      const row = scrollRef.current?.querySelector<HTMLElement>(
+      const node = scrollRef.current?.querySelector<HTMLElement>(
         `[data-row-key="${treeRowKey(next)}"]`,
       );
       if (!searching)
-        row?.querySelector<HTMLElement>(".history-main")?.focus({ preventScroll: true });
-      row?.scrollIntoView({ block: "nearest" });
+        node?.querySelector<HTMLElement>(".history-main")?.focus({ preventScroll: true });
+      node?.scrollIntoView({ block: "nearest" });
       return;
     }
     if (searching && event.key === "Enter" && selected) {
       event.preventDefault();
-      choose(selected);
+      if (draft) toggleLink(selected);
+      else openOriginal(selected);
     }
   }
 
+  const dayViews = historyDayViews(page?.rows ?? [], query);
+  const visualRows = dayViews.flatMap((view) => view.ordered);
+  const selected = treeSelection(visualRows, anchor?.entryId, anchor?.workerId);
   const conversationId = page?.conversationId ?? 1;
+  const selectedKey = selected ? treeRowKey(selected) : undefined;
+
+  const sharedEntryProps = {
+    projectId,
+    conversationId,
+    mode: query.mode,
+    queryText: query.query ?? "",
+    draft,
+    openToolDetails,
+    onToggleToolDetail: (row: TreeRow, callId: string) => {
+      const dKey = toolDetailKey(row, callId);
+      setOpenToolDetails((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(dKey)) next.add(dKey);
+        return next;
+      });
+    },
+    onSelect: (next: TreeRow) => setAnchor(rowAnchor(next)),
+    onEdit: (next: TreeRow) => {
+      action.clear();
+      setDraft(editMark(next));
+    },
+    onLink: toggleLink,
+    openTicket,
+    openMessage,
+  };
 
   return (
     <section
@@ -299,8 +416,7 @@ export default function HistoryTree({
       onKeyDown={keyDown}
     >
       <div className="history-head">
-        <div className="history-title-row">
-          <h1 className="history-title">{t("Conversation history")}</h1>
+        <div className="history-search-row">
           <div className="history-search">
             <Search aria-hidden="true" />
             <input
@@ -327,91 +443,112 @@ export default function HistoryTree({
               </button>
             )}
           </div>
-          <button
-            type="button"
-            className="icon history-refresh"
-            title={t("Refresh history")}
-            aria-label={t("Refresh history")}
-            onClick={() => setRevision((count) => count + 1)}
-          >
-            <RefreshCw aria-hidden="true" />
-          </button>
-        </div>
-        <div className="history-filters">
-          <div className="history-modes">
-            {modes.map(([mode, label]) => (
-              <button
-                type="button"
-                key={mode}
-                aria-pressed={query.mode === mode}
-                onClick={() => navigate(latestQuery({ ...query, mode }))}
-              >
-                {t(label)}
-              </button>
-            ))}
-          </div>
-          <div className="history-date">
-            <input
-              type="date"
+          {page && !page.newer && !draft && !hidden && (
+            <HistoryUpdates page={page} refresh={() => goPage(latestQuery(query))} />
+          )}
+          <div ref={dateBoxRef} className="history-date">
+            <button
+              type="button"
+              className="history-date-trigger"
+              data-active={query.date ? true : undefined}
               aria-label={t("Filter by date")}
               title={t("Filter by date")}
-              value={query.date ?? ""}
-              onChange={(event) =>
-                navigate({
-                  mode: query.mode,
-                  query: query.query,
-                  ...(event.target.value ? { date: event.target.value } : {}),
-                })
-              }
-            />
+              aria-expanded={dateOpen}
+              onClick={() => setDateOpen(!dateOpen)}
+            >
+              <Calendar aria-hidden="true" />
+              {query.date && <span>{formatTreeDate(query.date, locale)}</span>}
+            </button>
             {query.date && (
               <button
                 type="button"
-                className="history-date-clear"
+                className="icon history-date-clear"
                 aria-label={t("Clear date filter")}
                 title={t("Clear date filter")}
-                onClick={() => navigate({ mode: query.mode, query: query.query })}
+                onClick={() => applyFilter(query.mode, undefined)}
               >
                 <X aria-hidden="true" />
               </button>
             )}
+            {dateOpen && (
+              <fieldset className="history-date-popover" aria-label={t("Filter by date")}>
+                <input
+                  type="date"
+                  aria-label={t("Filter by date")}
+                  value={query.date?.length === 10 ? query.date : ""}
+                  onChange={(event) => {
+                    applyFilter(query.mode, event.target.value || undefined);
+                    setDateOpen(false);
+                  }}
+                />
+                <input
+                  type="month"
+                  aria-label={t("Filter by month")}
+                  value={query.date?.length === 7 ? query.date : ""}
+                  onChange={(event) => {
+                    applyFilter(query.mode, event.target.value || undefined);
+                    setDateOpen(false);
+                  }}
+                />
+              </fieldset>
+            )}
           </div>
+        </div>
+        <div className="history-filters">
+          <div className="history-modes">
+            <button
+              type="button"
+              aria-pressed={query.mode === "user"}
+              onClick={() => applyFilter(query.mode === "user" ? "dialogue" : "user", query.date)}
+            >
+              {t("My messages")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={query.mode === "marked"}
+              onClick={() =>
+                applyFilter(query.mode === "marked" ? "dialogue" : "marked", query.date)
+              }
+            >
+              {t("Marked")}
+            </button>
+          </div>
+          <button
+            type="button"
+            className="history-scope"
+            aria-pressed={query.mode === "all"}
+            onClick={toggleFullRecord}
+          >
+            {t("Full record")}
+          </button>
         </div>
       </div>
       <ErrorLine message={error} />
-      <div ref={scrollRef} className="history-results scroll">
+      <div
+        ref={scrollRef}
+        className="history-results scroll"
+        onScroll={(event) => {
+          liveScrollTop.current = event.currentTarget.scrollTop;
+        }}
+      >
         <div className="history-measure">
-          {(page?.newer || query.around !== undefined || query.after !== undefined) && (
+          {page?.newer && (
             <div className="history-pager history-pager-top">
-              {(query.around !== undefined || query.after !== undefined) && (
-                <button type="button" onClick={() => navigate(latestQuery(query))}>
-                  {t("Jump to latest")}
-                </button>
-              )}
-              {page?.newer && (
-                <button
-                  type="button"
-                  disabled={!page.rows.length}
-                  onClick={() => navigate(pageQuery(query, page, "newer"))}
-                >
+              {page.rows.length > 0 && (
+                <button type="button" onClick={() => goPage(pageQuery(query, page, "newer"))}>
                   {t("Newer")}
                 </button>
               )}
+              <button type="button" onClick={() => goPage(latestQuery(query))}>
+                {t("Jump to latest")}
+              </button>
             </div>
           )}
-          {missingTarget && (
+          {missing && (
             <p className="history-missing" role="status">
               {t("This message is no longer available.")}
               {query.mode !== "all" && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    navigate({
-                      mode: "all",
-                      ...(anchor ? { around: anchor.entryId } : {}),
-                    })
-                  }
-                >
+                <button type="button" onClick={showMissingInFullRecord}>
                   {t("Full record")}
                 </button>
               )}
@@ -419,59 +556,43 @@ export default function HistoryTree({
           )}
           {!page && !error && <Loading />}
           {page && !page.rows.length && <Empty>{t("No matching history.")}</Empty>}
-          {days.map(({ date, items }) => (
+          {dayViews.map(({ date, turns, flat }) => (
             <section key={date} className="history-day-group">
               <h2 className="history-day">
-                {new Date(`${date}T00:00`).toLocaleDateString(locale, {
+                {new Date(`${date}T00:00:00`).toLocaleDateString(locale, {
                   year: "numeric",
                   month: "short",
                   day: "numeric",
                 })}
                 <span className="history-day-weekday">
                   {" · "}
-                  {new Date(`${date}T00:00`).toLocaleDateString(locale, { weekday: "short" })}
+                  {new Date(`${date}T00:00:00`).toLocaleDateString(locale, { weekday: "short" })}
                 </span>
               </h2>
               <ol className="history-list">
-                {items.map((row) => {
-                  const rKey = treeRowKey(row);
-                  return (
-                    <HistoryRow
-                      key={rKey}
-                      projectId={projectId}
-                      row={row}
-                      rowKey={rKey}
-                      conversationId={conversationId}
-                      mode={query.mode}
-                      queryText={query.query ?? ""}
-                      active={selected === row}
-                      draft={draft}
-                      openToolDetails={openToolDetails}
-                      onToggleToolDetail={(callId) => {
-                        const dKey = toolDetailKey(row, callId);
-                        setOpenToolDetails((prev) => {
-                          const next = new Set(prev);
-                          if (!next.delete(dKey)) next.add(dKey);
-                          return next;
-                        });
-                      }}
-                      onChoose={choose}
-                      onSelect={(next) => setAnchor(rowAnchor(next))}
-                      onEdit={(next) => {
-                        action.clear();
-                        setDraft(editMark(next));
-                      }}
-                      openTicket={openTicket}
-                      openMessage={openMessage}
-                    />
-                  );
-                })}
+                {turns
+                  ? turns.map((turn) => (
+                      <HistoryTurnItem
+                        key={turn.key}
+                        turn={turn}
+                        selectedKey={selectedKey}
+                        {...sharedEntryProps}
+                      />
+                    ))
+                  : flat?.map(({ row, key }) => (
+                      <HistoryRow
+                        key={key}
+                        row={row}
+                        active={selected === row}
+                        {...sharedEntryProps}
+                      />
+                    ))}
               </ol>
             </section>
           ))}
           {page?.older && page.rows.length > 0 && (
             <div className="history-pager">
-              <button type="button" onClick={() => navigate(pageQuery(query, page, "older"))}>
+              <button type="button" onClick={() => goPage(pageQuery(query, page, "older"))}>
                 {t("Older")}
               </button>
             </div>

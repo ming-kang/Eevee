@@ -99,11 +99,10 @@ export function treeSelection(
   workerId?: TreeRow["workerId"],
 ) {
   if (anchor === undefined) return rows[0];
-  if (workerId) {
-    const match = rows.find((row) => row.entryId === anchor && row.workerId === workerId);
-    if (match) return match;
-  }
-  return rows.find((row) => row.entryId <= anchor) ?? rows.at(-1);
+  const match = rows.find(
+    (row) => row.entryId === anchor && (!workerId || row.workerId === workerId),
+  );
+  return match ?? rows.find((row) => row.entryId <= anchor) ?? rows.at(-1);
 }
 
 export function moveTreeSelection<T>(
@@ -137,12 +136,12 @@ export function pageQuery(
   };
 }
 
-export function latestQuery(query: TreeQuery): TreeQuery {
+export function latestQuery(query: TreeQuery, search = query.query): TreeQuery {
   return {
     mode: query.mode,
     limit: HISTORY_PAGE_LIMIT,
     ...(query.date ? { date: query.date } : {}),
-    ...(query.query ? { query: query.query } : {}),
+    ...(search ? { query: search } : {}),
   };
 }
 
@@ -162,8 +161,97 @@ export function requestToQuery(request: HistoryRequest): TreeQuery {
   };
 }
 
-export function findToolRow(rows: readonly TreeRow[], callId: string) {
+export function filterTreeQuery(
+  current: TreeQuery,
+  mode: TreeQuery["mode"],
+  date: string | undefined,
+  text?: string,
+  anchorEntryId?: number,
+): TreeQuery {
+  const search = text?.trim() || undefined;
+  const around = anchorEntryId ?? current.around;
+  return {
+    mode,
+    limit: HISTORY_PAGE_LIMIT,
+    ...(date ? { date } : {}),
+    ...(search ? { query: search } : {}),
+    ...(around !== undefined ? { around } : {}),
+  };
+}
+
+export function findToolRow(rows: readonly TreeRow[], callId: string, entryId?: number) {
   return rows.find(
-    (row) => row.toolCallId === callId || row.tools?.some((tool) => tool.id === callId),
+    (row) =>
+      (entryId === undefined || row.entryId === entryId) &&
+      (row.toolCallId === callId || row.tools?.some((tool) => tool.id === callId)),
   );
+}
+
+export type HistoryTurnGroup = {
+  key: string;
+  users: TreeRow[];
+  replies: TreeRow[];
+};
+
+export function groupTurns(rows: readonly TreeRow[]): HistoryTurnGroup[] {
+  const turns: HistoryTurnGroup[] = [];
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index];
+    if (!row) continue;
+    const current = turns.at(-1);
+    if (row.source === "user") {
+      if (current && current.users.length > 0 && current.replies.length === 0) {
+        current.users.push(row);
+      } else {
+        turns.push({ key: treeRowKey(row), users: [row], replies: [] });
+      }
+    } else if (row.source === "assistant") {
+      if (current) current.replies.push(row);
+      else turns.push({ key: `orphan:${treeRowKey(row)}`, users: [], replies: [row] });
+    }
+  }
+  return turns.reverse();
+}
+
+export function keyedRows(rows: readonly TreeRow[]) {
+  const seen = new Map<string, number>();
+  return rows.map((row) => {
+    const base = treeRowKey(row);
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    return { row, key: count === 0 ? base : `${base}#${count}` };
+  });
+}
+
+export function turnRows(turns: readonly HistoryTurnGroup[]): TreeRow[] {
+  return turns.flatMap((turn) => [...turn.users, ...turn.replies]);
+}
+
+export function historyDayViews(rows: readonly TreeRow[], query: TreeQuery) {
+  const browse = query.mode === "dialogue" && !query.query;
+  return treeDays(rows).map(({ date, items }) => {
+    if (!browse) return { date, flat: keyedRows(items), ordered: items };
+    const turns = groupTurns(items);
+    return { date, turns, ordered: turnRows(turns) };
+  });
+}
+
+export function historyBodyText(row: TreeRow): string {
+  if (row.source === "tool" && row.tools?.length) return "";
+  return row.source === "user" ? row.preview : treePreview(row);
+}
+
+export function formatTreeDate(value: string, locale: string): string {
+  if (value.length === 7)
+    return new Date(`${value}-01T00:00:00`).toLocaleDateString(locale, {
+      year: "numeric",
+      month: "short",
+    });
+  if (value.length === 4)
+    return new Date(`${value}-01-01T00:00:00`).toLocaleDateString(locale, { year: "numeric" });
+  return new Date(`${value}T00:00:00`).toLocaleDateString(locale, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
 }

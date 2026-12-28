@@ -1,12 +1,8 @@
-import { isClosedTicket, type Ticket, type TicketWorker } from "@eevee/protocol";
+import type { TicketWorker } from "@eevee/protocol";
 import { failureSection } from "./run-feedback.ts";
 
 export function canCloseWorker(worker: Pick<TicketWorker, "closedAt">) {
   return worker.closedAt === undefined;
-}
-
-export function canContinueTicket(ticket: Ticket) {
-  return !isClosedTicket(ticket);
 }
 
 export function workerFailureSettings(workers: readonly TicketWorker[]) {

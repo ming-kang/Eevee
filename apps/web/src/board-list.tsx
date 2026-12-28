@@ -227,7 +227,7 @@ export function BoardList({
           ]
         : [],
       [
-        { label: "Ask Router", icon: <MessageSquareText />, run: () => askAbout(ticket) },
+        { label: "Quote in chat", icon: <MessageSquareText />, run: () => askAbout(ticket) },
         {
           label: "Copy link",
           icon: <Link />,

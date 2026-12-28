@@ -28,9 +28,13 @@ export function HistoryMarkEditor({
     <section className="mark-editor" aria-label={t("Marks and references")}>
       <div className="mark-editor-head">
         <Bookmark aria-hidden="true" />
-        <span className="truncate">{treePreview(draft.target)}</span>
+        <span className="truncate">
+          {treePreview(draft.target) ||
+            (draft.target.imageCount
+              ? t("{count} attachments", { count: draft.target.imageCount })
+              : t("Mark message"))}
+        </span>
       </div>
-      <p className="mark-editor-hint">{t("Link messages from the list")}</p>
       <textarea
         ref={textarea}
         rows={2}
