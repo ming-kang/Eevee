@@ -111,8 +111,7 @@
     .history-modes,
     .sheet-strip,
     .directory-crumbs,
-    .genui-tabs [role="tablist"],
-    .turn-rail > nav
+    .genui-tabs [role="tablist"]
   ) {
     scrollbar-width: none;
     &::-webkit-scrollbar {

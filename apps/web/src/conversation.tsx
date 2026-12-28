@@ -324,8 +324,15 @@ export const Transcript = memo(function Transcript({
     if (bookmark) return { ...bookmark, conversationId };
     return;
   }, [conversationId, messageFocus, bookmark]);
-  const [dismissed, dismiss] = useState<TranscriptFocus>();
-  const target = destination === dismissed ? undefined : destination;
+  const [navigation, navigate] = useState({ destination, target: destination });
+  if (navigation.destination !== destination) navigate({ destination, target: destination });
+  const { target } = navigation;
+  const jumpTurn = useCallback(
+    (key: string) => {
+      if (conversationId) navigate({ destination, target: { key, conversationId, turn: true } });
+    },
+    [conversationId, destination],
+  );
   const selected =
     target && target.conversationId === conversationId && !ticketId
       ? questionIdFromKey(target.key)
@@ -453,10 +460,14 @@ export const Transcript = memo(function Transcript({
     showJump,
     unreadCount,
     floatingDate,
-    jumpToLatest,
+    jumpToLatest: scrollToLatest,
     jumpTo,
     jump,
   } = viewport;
+  function jumpToLatest() {
+    if (target) navigate({ destination, target: undefined });
+    scrollToLatest();
+  }
   useImperativeHandle(latestRef, () => jumpToLatest);
   const reader = useReadingMemory<HTMLDivElement>(
     chat ? "router" : `worker:${conversationId}`,
@@ -476,7 +487,6 @@ export const Transcript = memo(function Transcript({
     },
     [conversationId, ticketId],
   );
-  const jumpTurn = useCallback((key: string) => jumpTo({ key, turn: true }), [jumpTo]);
   const renderMessage = useCallback(
     ({ key, ...prose }: Prose, grouped: boolean, groupedNext: boolean) => (
       <Message
@@ -678,7 +688,7 @@ export const Transcript = memo(function Transcript({
             aria-label={t(loadError ? "Dismiss" : "Cancel")}
             onClick={() => {
               if (storageKey && target?.offset !== undefined) savePosition(storageKey);
-              dismiss(target);
+              navigate({ destination, target: undefined });
             }}
           >
             <X />
@@ -773,6 +783,11 @@ export const Transcript = memo(function Transcript({
         </button>
       )}
       <TurnRail
+        router={
+          chat && !hidden && conversationId
+            ? { projectId, conversationId, latestEntryId }
+            : undefined
+        }
         items={navigationRows}
         read={readReply}
         scrollRef={ref}

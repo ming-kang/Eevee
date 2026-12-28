@@ -1,8 +1,8 @@
 import {
   type KeyboardEvent,
   memo,
+  type PointerEvent,
   type RefObject,
-  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -12,122 +12,28 @@ import {
 } from "react";
 import type { ReadReply } from "./genui/readable.ts";
 import { useI18n } from "./i18n.tsx";
-import { nextSelectIndex } from "./select-core.ts";
 import type { TranscriptItem } from "./transcript.ts";
 import {
   type EdgeTurn,
-  prependedTicks,
-  railEdgeFades,
-  revealScrollTop,
-  sameTickItems,
-  type TickFocus,
   TurnPositionIndex,
-  tickIndicesToUpdate,
-  tickStateAt,
+  type TurnPreview,
   turnPreviews,
 } from "./turn-rail-core.ts";
+import { turnScale } from "./turn-rail-track.ts";
+import { type Choice, type RouterRail, useTurnWindow } from "./turn-rail-window.ts";
 
-const MIN_TURNS = 4;
-type TickItem = { key: string; question: string };
-
-function useStableTickItems(turns: readonly TickItem[]) {
-  const [items, setItems] = useState(turns);
-  if (items !== turns && !sameTickItems(items, turns)) {
-    setItems(turns);
-    return turns;
-  }
-  return items;
+function systemUsesOverlay() {
+  const host = document.createElement("div");
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;visibility:hidden;width:50px;height:50px;overflow:scroll";
+  host.attachShadow({ mode: "closed" }).append(probe);
+  document.body.append(host);
+  const overlay = probe.offsetWidth === probe.clientWidth;
+  host.remove();
+  return overlay;
 }
 
-const TurnTicks = memo(function TurnTicks({
-  items,
-  navRef,
-  onJump,
-  onHover,
-  onHoverEnd,
-}: {
-  items: readonly TickItem[];
-  navRef: RefObject<HTMLElement | null>;
-  onJump: (key: string) => void;
-  onHover: (key: string) => void;
-  onHoverEnd: () => void;
-}) {
-  const { t } = useI18n();
-  function keyDown(event: KeyboardEvent<HTMLElement>) {
-    const ticks = Array.from(event.currentTarget.children) as HTMLElement[];
-    const next = nextSelectIndex(
-      event.key,
-      ticks.indexOf(event.target as HTMLElement),
-      ticks.length,
-    );
-    if (next === undefined) return;
-    event.preventDefault();
-    ticks[next]?.focus();
-  }
-  return (
-    <nav
-      ref={navRef}
-      aria-label={t("Conversation turns")}
-      onMouseLeave={onHoverEnd}
-      onKeyDown={keyDown}
-    >
-      {items.map((item) => (
-        <button
-          key={item.key}
-          type="button"
-          tabIndex={-1}
-          aria-label={item.question}
-          onMouseEnter={() => onHover(item.key)}
-          onFocus={() => onHover(item.key)}
-          onBlur={onHoverEnd}
-          onClick={() => onJump(item.key)}
-        >
-          <span />
-        </button>
-      ))}
-    </nav>
-  );
-});
-
-type TickLayout = TickFocus & { items: readonly TickItem[]; height: number };
-
-function updateTicks(nav: HTMLElement, previous: TickLayout | undefined, next: TickLayout) {
-  const { active, focus, items, height } = next;
-  const changed = previous?.items !== items;
-  if (changed || previous.active !== active || previous.height !== height) {
-    const tick = nav.children[active];
-    if (tick instanceof HTMLElement && height) {
-      const added = previous && changed ? prependedTicks(previous.items, items) : 0;
-      nav.scrollTop = revealScrollTop(
-        nav.scrollTop + added * tick.offsetHeight,
-        height,
-        tick.offsetTop - nav.offsetTop,
-        tick.offsetHeight,
-      );
-    }
-  }
-  if (!changed && previous.active === active && previous.focus === focus) return;
-  const apply = (index: number) => {
-    const element = nav.children[index];
-    if (!(element instanceof HTMLElement)) return;
-    const state = tickStateAt(index, active, focus);
-    const distance = String(state.distance);
-    if (element.dataset.distance !== distance) element.dataset.distance = distance;
-    if (state.current) {
-      if (element.getAttribute("aria-current") !== "true") {
-        element.setAttribute("aria-current", "true");
-      }
-    } else if (element.hasAttribute("aria-current")) {
-      element.removeAttribute("aria-current");
-    }
-    if (element.tabIndex !== state.tabIndex) element.tabIndex = state.tabIndex;
-  };
-  if (changed) {
-    for (let index = 0; index < items.length; index++) apply(index);
-  } else {
-    for (const index of tickIndicesToUpdate(previous, next, items.length)) apply(index);
-  }
-}
+type Viewport = { height: number; index: number; long: boolean };
 
 export const TurnRail = memo(function TurnRail({
   items,
@@ -136,6 +42,7 @@ export const TurnRail = memo(function TurnRail({
   onJump,
   edgeTurn,
   currentTurnRef,
+  router,
 }: {
   items: readonly TranscriptItem[];
   read: ReadReply;
@@ -143,72 +50,41 @@ export const TurnRail = memo(function TurnRail({
   onJump: (key: string) => void;
   edgeTurn?: EdgeTurn;
   currentTurnRef?: RefObject<string | undefined>;
+  router?: RouterRail;
 }) {
   const turns = useMemo(() => turnPreviews(items, read), [items, read]);
-  const tickItems = useStableTickItems(turns);
-  const visible = tickItems.length >= MIN_TURNS;
-  const [hover, setHover] = useState<string>();
-  const hide = useCallback(() => setHover(undefined), []);
-  const pointed = useMemo(
-    () => (hover ? tickItems.findIndex((tick) => tick.key === hover) : -1),
-    [tickItems, hover],
+  const contiguous = useMemo(
+    () => !items.some((item) => item.kind === "gap" || (item.kind === "user" && !item.markEntryId)),
+    [items],
   );
-  const previewRef = useRef<HTMLDivElement>(null);
-  const navRef = useRef<HTMLElement>(null);
   const [positions] = useState(() => new TurnPositionIndex());
-  const applied = useRef<TickLayout>(undefined);
-  const fades = useRef<{ top: number; bottom: number }>(undefined);
-
-  const syncRail = useEffectEvent(() => {
-    const nav = navRef.current;
-    if (!nav) return;
-    const next = railEdgeFades(nav.scrollTop, nav.clientHeight, nav.scrollHeight);
-    if (fades.current?.top !== next.top) nav.style.setProperty("--rail-fade-top", `${next.top}px`);
-    if (fades.current?.bottom !== next.bottom)
-      nav.style.setProperty("--rail-fade-bottom", `${next.bottom}px`);
-    fades.current = next;
-    const preview = previewRef.current;
-    if (!preview) return;
-    const tick = nav.children[pointed];
-    if (!(tick instanceof HTMLElement)) return;
-    const top = tick.offsetTop - nav.scrollTop + tick.offsetHeight / 2;
-    if (top < 0 || top > nav.clientHeight) hide();
-    else preview.style.top = `${top}px`;
-  });
-
-  const measure = useEffectEvent(() => {
+  const [viewport, setViewport] = useState<Viewport>();
+  const measure = useEffectEvent((resize: boolean) => {
     const panel = scrollRef.current;
     if (!panel) return;
-    const active = positions.active(panel, edgeTurn);
-    if (currentTurnRef) currentTurnRef.current = positions.keyAt(active);
-    const nav = navRef.current;
-    if (!nav) {
-      applied.current = undefined;
-      fades.current = undefined;
+    const height = panel.clientHeight;
+    const index = positions.active(panel, edgeTurn);
+    if (currentTurnRef && height) currentTurnRef.current = positions.keyAt(index);
+    if (!height || panel.clientWidth < 280) {
+      setViewport(undefined);
       return;
     }
-    const focus = pointed < 0 ? active : pointed;
-    const next = { active, focus, items: tickItems, height: nav.clientHeight };
-    updateTicks(nav, applied.current, next);
-    applied.current = next;
-    syncRail();
+    if (!resize && viewport?.index === index) return;
+    const long = index < 0 || positions.spansScreens(panel, index);
+    if (viewport?.height !== height || viewport.index !== index || viewport.long !== long)
+      setViewport({ height, index, long });
   });
-
   useLayoutEffect(() => {
-    positions.setKeys(tickItems.map((turn) => turn.key));
-  }, [positions, tickItems]);
-  useLayoutEffect(() => {
-    void tickItems;
-    void pointed;
+    positions.setKeys(turns.map((turn) => turn.key));
     void edgeTurn;
-    measure();
-  }, [tickItems, pointed, edgeTurn]);
-
+    measure(true);
+  }, [positions, turns, edgeTurn]);
   useEffect(() => {
     const panel = scrollRef.current;
     if (!panel) return;
-    const update = () => measure();
-    const observer = new ResizeObserver(update);
+    const update = () => measure(false);
+    const resize = () => measure(true);
+    const observer = new ResizeObserver(resize);
     const mutations = new MutationObserver(() => positions.markRowsChanged());
     observer.observe(panel);
     const content = panel.firstElementChild;
@@ -217,40 +93,194 @@ export const TurnRail = memo(function TurnRail({
       mutations.observe(content, { childList: true });
     }
     panel.addEventListener("scroll", update, { passive: true });
-    panel.addEventListener("toggle", update, true);
-    const nav = visible ? navRef.current : null;
-    const onScroll = () => syncRail();
-    if (nav) {
-      observer.observe(nav);
-      nav.addEventListener("scroll", onScroll, { passive: true });
-    }
-    measure();
+    panel.addEventListener("toggle", resize, true);
+    resize();
     return () => {
       panel.removeEventListener("scroll", update);
-      panel.removeEventListener("toggle", update, true);
-      nav?.removeEventListener("scroll", onScroll);
+      panel.removeEventListener("toggle", resize, true);
       observer.disconnect();
       mutations.disconnect();
     };
-  }, [positions, scrollRef, visible]);
+  }, [positions, scrollRef]);
 
-  if (!visible) return null;
-  const preview = turns[pointed];
+  if (!viewport || viewport.height < 160) return null;
   return (
-    <div className="turn-rail">
-      <TurnTicks
-        items={tickItems}
-        navRef={navRef}
-        onJump={onJump}
-        onHover={setHover}
-        onHoverEnd={hide}
+    <TurnTrack
+      key={`${router?.projectId}:${router?.conversationId}`}
+      router={router && { ...router, contiguous }}
+      turns={turns}
+      viewport={viewport}
+      onJump={onJump}
+    />
+  );
+});
+
+function TurnTrack({
+  router,
+  turns,
+  viewport,
+  onJump,
+}: {
+  router?: RouterRail;
+  turns: readonly TurnPreview[];
+  viewport: Viewport;
+  onJump: (key: string) => void;
+}) {
+  const { t } = useI18n();
+  const [overlay, setOverlay] = useState(false);
+  useEffect(() => setOverlay(systemUsesOverlay()), []);
+  const [choice, choose] = useState<Choice>();
+  const drag = useRef<number>(undefined);
+  const { active, total, at, key, failed } = useTurnWindow(router, turns, viewport.index, choice);
+  const jump = useEffectEvent(onJump);
+  useLayoutEffect(() => {
+    if (choice?.jump && key) {
+      choose(undefined);
+      jump(key);
+    }
+  }, [choice, key]);
+  if (total < 4) return null;
+  const scale = turnScale(total, viewport.height);
+  const turn = choice?.turn ?? active;
+  const focus = scale.tick(turn);
+  const range = scale.ticks[focus];
+  const preview = at(turn);
+  const label = (row: TurnPreview) =>
+    [row.question, row.imageCount ? `${t("Image")} × ${row.imageCount}` : ""]
+      .filter(Boolean)
+      .join(" · ") || t("Attachment");
+  const value = preview ? `${turn + 1} / ${total} · ${label(preview)}` : `${turn + 1} / ${total}`;
+  const number =
+    range && scale.dense && !preview ? `${range.start + 1}–${range.end + 1}` : turn + 1;
+  const nearby =
+    !scale.dense || viewport.height < 250
+      ? [0]
+      : viewport.height < 360
+        ? [-1, 0, 1]
+        : [-2, -1, 0, 1, 2];
+  const top = scale.offset(turn);
+  const select = (next: number) => choose({ turn: next, jump: true });
+  const point = (next: number) => {
+    if (next !== choice?.turn || choice.jump || failed) choose({ turn: next });
+  };
+  const cancel = () => {
+    drag.current = undefined;
+    choose(undefined);
+  };
+  const atPointer = (event: PointerEvent<HTMLInputElement>) =>
+    scale.at(event.clientY - event.currentTarget.getBoundingClientRect().top);
+  function keyDown(event: KeyboardEvent<HTMLInputElement>) {
+    const next = scale.step(event.key, turn);
+    if (next !== undefined) point(next);
+    else if (event.key === "Enter" || event.key === " ") select(turn);
+    else if (event.key === "Escape") cancel();
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  return (
+    <div
+      className="turn-rail"
+      style={{ height: scale.height }}
+      data-overlay={(router && overlay && !viewport.long && !failed) || undefined}
+      onPointerLeave={() => {
+        if (drag.current === undefined && (!choice?.jump || failed)) choose(undefined);
+      }}
+    >
+      <div className="turn-ticks" aria-hidden="true">
+        {scale.ticks.map(({ index, start }) => (
+          <span
+            key={index}
+            data-current={index === scale.tick(active) || undefined}
+            data-distance={Math.min(3, Math.abs(index - focus))}
+            style={{ top: scale.offset(start) }}
+          />
+        ))}
+      </div>
+      <input
+        type="range"
+        min={1}
+        max={total}
+        value={turn + 1}
+        aria-label={t("Conversation turns")}
+        aria-orientation="vertical"
+        aria-valuetext={value}
+        onChange={(event) => {
+          if (drag.current === undefined) select(event.currentTarget.valueAsNumber - 1);
+        }}
+        onFocus={() => {
+          if (drag.current === undefined) point(active);
+        }}
+        onBlur={cancel}
+        onKeyDown={keyDown}
+        onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0) return;
+          event.preventDefault();
+          drag.current = event.pointerId;
+          event.currentTarget.focus({ preventScroll: true });
+          event.currentTarget.setPointerCapture(event.pointerId);
+          point(atPointer(event));
+        }}
+        onPointerMove={(event) => {
+          if (!event.isPrimary || (choice?.jump && !failed)) return;
+          if (
+            drag.current !== undefined &&
+            event.clientX > event.currentTarget.getBoundingClientRect().right
+          )
+            return;
+          point(atPointer(event));
+        }}
+        onPointerUp={(event) => {
+          if (drag.current !== event.pointerId) return;
+          drag.current = undefined;
+          const row = document
+            .elementFromPoint(event.clientX, event.clientY)
+            ?.closest<HTMLElement>("[data-rail-turn]");
+          select(
+            row && event.currentTarget.parentElement?.contains(row)
+              ? Number(row.dataset.railTurn)
+              : atPointer(event),
+          );
+        }}
+        onPointerCancel={cancel}
+        onLostPointerCapture={() => {
+          if (drag.current !== undefined) cancel();
+        }}
       />
-      {preview && (
-        <div className="turn-rail-preview" ref={previewRef} aria-hidden="true">
-          <strong>{preview.question}</strong>
-          {preview.answer && <span>{preview.answer}</span>}
+      {choice && (
+        <div
+          className="turn-rail-preview"
+          style={{
+            top,
+            transform: `translateY(-${(100 * top) / scale.height}%)`,
+            maxHeight: viewport.height - 32,
+          }}
+        >
+          <div>
+            {number} / {total}
+          </div>
+          {preview
+            ? nearby.map((delta) => {
+                const row = at(turn + delta);
+                if (!row) return null;
+                return (
+                  <button
+                    key={row.key}
+                    type="button"
+                    tabIndex={-1}
+                    data-rail-turn={turn + delta}
+                    data-selected={delta === 0 || undefined}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() => select(turn + delta)}
+                  >
+                    <strong>{label(row)}</strong>
+                    {!delta && !row.question && row.answer && <span>{row.answer}</span>}
+                  </button>
+                );
+              })
+            : failed && <span>{t("Couldn’t load the message.")}</span>}
         </div>
       )}
     </div>
   );
-});
+}

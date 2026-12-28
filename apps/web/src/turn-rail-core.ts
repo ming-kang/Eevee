@@ -2,7 +2,7 @@ import { plainText } from "@eevee/protocol";
 import { plainReply, type ReadReply, replyText } from "./genui/readable.ts";
 import type { Prose, TranscriptItem } from "./transcript.ts";
 
-type TurnPreview = { key: string; question: string; answer: string };
+export type TurnPreview = { key: string; question: string; answer: string; imageCount?: number };
 
 const QUESTION_CHARS = 160;
 const ANSWER_CHARS = 280;
@@ -24,10 +24,13 @@ function previewText(item: Prose, read: ReadReply) {
   const first = item.annotations?.[0];
   const text =
     item.kind === "user"
-      ? plainText(item.text.trim() || first?.feedback || first?.excerpt || "").slice(
-          0,
-          QUESTION_CHARS,
-        )
+      ? plainText(
+          item.text.trim() ||
+            first?.feedback ||
+            first?.excerpt ||
+            item.references?.[0]?.label ||
+            "",
+        ).slice(0, QUESTION_CHARS)
       : plainText(replyText(read, item)).slice(0, ANSWER_CHARS);
   previews.set(item, { read, text });
   return text;
@@ -43,33 +46,29 @@ export function turnPreviews(
     if (item.kind === "gap") current = undefined;
     if (item.kind === "user") {
       const question = previewText(item, read);
-      current = question ? { key: item.key, question, answer: "" } : undefined;
-      if (current) turns.push(current);
+      if (
+        !question &&
+        !item.images?.length &&
+        !item.text.trim() &&
+        !item.annotations?.length &&
+        !item.references?.length
+      ) {
+        current = undefined;
+        continue;
+      }
+      current = {
+        key: item.key,
+        question,
+        answer: "",
+        ...(item.images?.length && { imageCount: item.images.length }),
+      };
+      turns.push(current);
       continue;
     }
     if (!current || current.answer || item.kind !== "assistant" || item.interim) continue;
     current.answer = previewText(item, read);
   }
   return turns;
-}
-
-export const RAIL_FADE_LENGTH_PX = 44;
-export const RAIL_FADE_RAMP_PX = 24;
-
-export type RailEdgeFades = { top: number; bottom: number };
-
-export function railEdgeFades(
-  scrollTop: number,
-  clientHeight: number,
-  scrollHeight: number,
-): RailEdgeFades {
-  if (clientHeight <= 0 || scrollHeight - clientHeight <= 2) return { top: 0, bottom: 0 };
-  const ratio = (remaining: number) => Math.min(1, Math.max(0, remaining) / RAIL_FADE_RAMP_PX);
-  const round = (value: number) => Math.round(value * 100) / 100;
-  return {
-    top: round(ratio(scrollTop) * RAIL_FADE_LENGTH_PX),
-    bottom: round(ratio(scrollHeight - clientHeight - scrollTop) * RAIL_FADE_LENGTH_PX),
-  };
 }
 
 export type EdgeTurn = { readonly key: string; readonly top: number };
@@ -90,46 +89,10 @@ export function turnDestination(
   return { top, clamped, instant: clamped || Math.abs(top - scrollTop) > clientHeight * 2 };
 }
 
-export function revealScrollTop(
-  scrollTop: number,
-  viewHeight: number,
-  top: number,
-  height: number,
-) {
-  const margin = Math.min(RAIL_FADE_LENGTH_PX, Math.max(0, (viewHeight - height) / 2));
-  if (top < scrollTop + margin) return Math.max(0, top - margin);
-  return Math.max(scrollTop, top + height + margin - viewHeight);
-}
-
-export function prependedTicks(
-  previous: readonly { key: string }[],
-  next: readonly { key: string }[],
-): number {
-  const first = previous[0]?.key;
-  if (!first || next[0]?.key === first) return 0;
-  return Math.max(
-    0,
-    next.findIndex((tick) => tick.key === first),
-  );
-}
-
 export function sameKeys(previous: readonly string[], next: readonly string[]): boolean {
   if (previous.length !== next.length) return false;
   for (let i = 0; i < previous.length; i++) {
     if (previous[i] !== next[i]) return false;
-  }
-  return true;
-}
-
-export function sameTickItems<T extends { readonly key: string; readonly question: string }>(
-  previous: readonly T[],
-  next: readonly T[],
-): boolean {
-  if (previous.length !== next.length) return false;
-  for (let i = 0; i < previous.length; i++) {
-    const a = previous[i];
-    const b = next[i];
-    if (a?.key !== b?.key || a?.question !== b?.question) return false;
   }
   return true;
 }
@@ -213,6 +176,18 @@ export class TurnPositionIndex {
     return index >= 0 ? this.keys[index] : undefined;
   }
 
+  spansScreens(panel: RailPanel, index: number) {
+    if (index < 0 || panel.scrollHeight <= panel.clientHeight * 2) return false;
+    if (!this.synced) this.syncRows(panel);
+    const row = this.rows.get(this.keys[index] ?? "");
+    if (!row) return true;
+    const next = this.rows.get(this.keys[index + 1] ?? "");
+    const end =
+      next?.getBoundingClientRect().top ??
+      panel.getBoundingClientRect().top + panel.scrollHeight - panel.scrollTop;
+    return end - row.getBoundingClientRect().top > panel.clientHeight * 2;
+  }
+
   active(panel: RailPanel, edgeTurn?: EdgeTurn): number {
     const count = this.keys.length;
     if (count === 0) return -1;
@@ -261,31 +236,4 @@ export class TurnPositionIndex {
     }
     return Math.min(Math.max(this.hint, 0), count - 1);
   }
-}
-
-export type TickFocus = { active: number; focus: number };
-export type TickState = { distance: number; current: boolean; tabIndex: number };
-
-export function tickStateAt(index: number, active: number, focus: number): TickState {
-  return {
-    distance: Math.min(Math.abs(index - focus), 3),
-    current: index === active,
-    tabIndex: index === Math.max(0, active) ? 0 : -1,
-  };
-}
-
-export function tickIndicesToUpdate(previous: TickFocus, next: TickFocus, count: number): number[] {
-  if (count <= 0) return [];
-  const indices = new Set<number>();
-  const addRange = (center: number) => {
-    for (let i = Math.max(0, center - 3); i <= Math.min(count - 1, center + 3); i++) {
-      indices.add(i);
-    }
-  };
-  addRange(previous.focus);
-  addRange(next.focus);
-  if (previous.active >= 0 && previous.active < count) indices.add(previous.active);
-  if (next.active >= 0 && next.active < count) indices.add(next.active);
-  if (previous.active !== next.active) indices.add(0);
-  return Array.from(indices).sort((a, b) => a - b);
 }

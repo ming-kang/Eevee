@@ -4,16 +4,7 @@ import type { ReadReply } from "./genui/readable.ts";
 import type { TranscriptItem } from "./transcript.ts";
 import {
   locateTurnPosition,
-  prependedTicks,
-  RAIL_FADE_LENGTH_PX,
-  RAIL_FADE_RAMP_PX,
-  railEdgeFades,
-  revealScrollTop,
-  sameKeys,
-  sameTickItems,
   TurnPositionIndex,
-  tickIndicesToUpdate,
-  tickStateAt,
   turnDestination,
   turnPreviews,
 } from "./turn-rail-core.ts";
@@ -121,13 +112,24 @@ test("turn lookup picks the last tick at a shared top", () => {
   assert.equal(at(2000), 4);
 });
 
-test("the current turn stays clear of faded edges without jumping to the middle", () => {
-  assert.equal(revealScrollTop(100, 200, 155, 24), 100);
-  assert.equal(revealScrollTop(100, 200, 120, 24), 76);
-  assert.equal(revealScrollTop(100, 200, 250, 24), 118);
-  assert.equal(revealScrollTop(100, 200, 10, 24), 0);
-  assert.equal(revealScrollTop(500, 200, 100, 24), 56);
-  assert.equal(revealScrollTop(100, 60, 130, 24), 112);
+test("long turns keep continuous native scrolling when the ordinal alone cannot locate the reader", () => {
+  const { panel, rows, layout } = makePanel(20);
+  const index = new TurnPositionIndex();
+  index.setKeys(rows.map((row) => row.key));
+  const long = rows[7];
+  assert.ok(long);
+  long.height = panel.clientHeight * 32;
+  layout();
+  assert.equal(index.spansScreens(asPanel(panel), 6), false);
+  for (let i = 0; i < 31; i++) {
+    panel.scrollTop = long.top + i * panel.clientHeight;
+    const active = index.active(asPanel(panel));
+    assert.equal(active, 7);
+    assert.equal(index.spansScreens(asPanel(panel), active), true);
+  }
+  long.height = 200;
+  layout();
+  assert.equal(index.spansScreens(asPanel(panel), 7), false);
 });
 
 test("a chosen question lands on the reading line even when several short turns fit above it", () => {
@@ -168,18 +170,6 @@ test("adjacent short turns at the end can be chosen separately until the reader 
   assert.equal(index.active(asPanel(panel), choice), 28);
   panel.scrollTop -= 50;
   assert.equal(index.active(asPanel(panel), choice), expectedActive(rows, panel));
-});
-
-test("prepending a page keeps the same turn in the same place in the index", () => {
-  const before = [{ key: "q21" }, { key: "q22" }];
-  const after = [{ key: "q19" }, { key: "q20" }, ...before];
-  assert.equal(prependedTicks(before, after), 2);
-  assert.equal(prependedTicks(before, [...before, { key: "q23" }]), 0);
-  assert.equal(prependedTicks([], after), 0);
-  assert.equal(prependedTicks(before, [{ key: "q1" }]), 0);
-  const prior = 20;
-  const shift = prependedTicks(before, after) * 24;
-  assert.equal(revealScrollTop(prior + shift, 180, 90 + shift, 24) - shift, prior);
 });
 
 test("locateTurnPosition matches linear search on monotonic tops within bounded probes", () => {
@@ -349,70 +339,20 @@ test("start and end positioning prioritize bottom and track hidden or empty pane
   assert.equal(index.keyAt(-1), undefined);
 });
 
-test("tick memo keys stay stable across streaming answers and updates stay local", () => {
-  assert.equal(sameKeys(["a", "b"], ["a", "b"]), true);
-  assert.equal(sameKeys(["a", "b"], ["b", "a"]), false);
-  const previous = [{ key: "a", question: "Q1", answer: "" }];
-  assert.equal(sameTickItems(previous, [{ key: "a", question: "Q1", answer: "streamed" }]), true);
-  assert.equal(sameTickItems(previous, [{ key: "a", question: "Q2", answer: "" }]), false);
-
-  assert.deepEqual(tickStateAt(5, 5, 8), { distance: 3, current: true, tabIndex: 0 });
-  assert.deepEqual(tickStateAt(4, -1, 4), { distance: 0, current: false, tabIndex: -1 });
-  assert.deepEqual(tickStateAt(0, -1, -1), { distance: 1, current: false, tabIndex: 0 });
-
-  let seed = 7;
-  const nextInt = (n: number) => {
-    seed = (seed * 1103515245 + 12345) >>> 0;
-    return seed % n;
-  };
-  const count = 3000;
-  for (let round = 0; round < 100; round++) {
-    const prev = { active: nextInt(20) - 2, focus: nextInt(20) - 2 };
-    const next = { active: nextInt(3000), focus: nextInt(3000) };
-    const changed: number[] = [];
-    for (let i = 0; i < count; i++) {
-      const a = tickStateAt(i, prev.active, prev.focus);
-      const b = tickStateAt(i, next.active, next.focus);
-      if (a.distance !== b.distance || a.current !== b.current || a.tabIndex !== b.tabIndex) {
-        changed.push(i);
-      }
-    }
-    const updates = tickIndicesToUpdate(prev, next, count);
-    for (const index of changed) assert.ok(updates.includes(index));
-    assert.ok(updates.length <= 24, `too many tick updates: ${updates.length}`);
-  }
-});
-
-test("railEdgeFades fades only edges with hidden content and ramps continuously", () => {
-  const view = 240;
-  const content = 960;
-  assert.deepEqual(railEdgeFades(0, view, view + 2), { top: 0, bottom: 0 });
-  assert.deepEqual(railEdgeFades(0, 0, content), { top: 0, bottom: 0 });
-
-  const atTop = railEdgeFades(0, view, content);
-  assert.equal(atTop.top, 0);
-  assert.equal(atTop.bottom, RAIL_FADE_LENGTH_PX);
-
-  const mid = railEdgeFades(360, view, content);
-  assert.equal(mid.top, RAIL_FADE_LENGTH_PX);
-  assert.equal(mid.bottom, RAIL_FADE_LENGTH_PX);
-
-  const atBottom = railEdgeFades(content - view, view, content);
-  assert.equal(atBottom.top, RAIL_FADE_LENGTH_PX);
-  assert.equal(atBottom.bottom, 0);
-
-  const maxTop = content - view;
-  const rampStart = railEdgeFades(maxTop, view, content).bottom;
-  assert.equal(rampStart, 0);
-  const rampFull = railEdgeFades(maxTop - RAIL_FADE_RAMP_PX, view, content).bottom;
-  const rampQuarter = railEdgeFades(maxTop - RAIL_FADE_RAMP_PX / 4, view, content).bottom;
-  const rampHalf = railEdgeFades(maxTop - RAIL_FADE_RAMP_PX / 2, view, content).bottom;
-  assert.equal(rampQuarter, rampFull / 4);
-  assert.equal(rampHalf, rampFull / 2);
-  assert.ok(rampStart < rampQuarter && rampQuarter < rampHalf && rampHalf < rampFull);
-
-  assert.deepEqual(railEdgeFades(-12, view, content), atTop);
-  assert.deepEqual(railEdgeFades(9999, view, content), { top: RAIL_FADE_LENGTH_PX, bottom: 0 });
+test("image-only and reference-only questions retain their turn, unlike literal image text", () => {
+  assert.deepEqual(
+    turnPreviews([
+      { kind: "user", key: "7:0", text: "[image]" },
+      { kind: "user", key: "10:0", text: "", images: [{ mimeType: "image/png" }] },
+      { kind: "assistant", key: "12:0", text: "A mountain" },
+      { kind: "user", key: "19:0", text: "", references: [{ kind: "file", label: "notes.md" }] },
+    ]),
+    [
+      { key: "7:0", question: "[image]", answer: "" },
+      { key: "10:0", question: "", imageCount: 1, answer: "A mountain" },
+      { key: "19:0", question: "notes.md", answer: "" },
+    ],
+  );
 });
 
 test("turnPreviews re-parses only the streaming tail reply instead of all completed turns", () => {

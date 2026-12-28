@@ -382,7 +382,7 @@ export function useTranscriptViewport({
       const target = findTarget(panel, jump.key, jump.questionIndex);
       if (!target) return;
       rememberOrigin(panel);
-      const direct = jump === focus;
+      const direct = jump === focus && !jump.turn;
       if (direct) target.focus({ preventScroll: true });
       let instant = direct || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (jump.turn) {

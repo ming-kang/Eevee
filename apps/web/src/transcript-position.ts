@@ -3,7 +3,12 @@ import { readStorageJson, removeStorage, removeStoragePrefix, writeStorage } fro
 import { entryIdFromKey } from "./transcript-history.ts";
 
 export type ReadingAnchor = { key: string; offset: number };
-export type TranscriptFocus = { key: string; conversationId: number; offset?: number };
+export type TranscriptFocus = {
+  key: string;
+  conversationId: number;
+  offset?: number;
+  turn?: boolean;
+};
 
 export function questionIdFromKey(key: string) {
   const id = key.startsWith("question:") && key.slice("question:".length);

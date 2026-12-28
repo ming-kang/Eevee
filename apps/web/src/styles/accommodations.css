@@ -42,9 +42,7 @@
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
-  .appearance-preset[aria-pressed="true"], .turn-rail button[aria-current="true"] { outline: none; }
-  .turn-rail button > span { background: CanvasText; }
-  .turn-rail button[aria-current="true"] > span { background: Highlight; }
+  .appearance-preset[aria-pressed="true"] { outline: none; }
   :is(button, a, summary):not(.picker-row):focus-visible { outline: 3px solid Highlight; }
   .theme-preview, .ev-dot, .status-dot, .attention-dot, .document-dirty, .context-meter-bar > div, .ticket-todo-count progress {
     forced-color-adjust: none;
