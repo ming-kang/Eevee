@@ -221,7 +221,10 @@ test("requestId dedupe holds before and after activation and busy input stays na
   const p = f.project;
   const { id, workerId } = await startTicket(p, { title: "Idem", prompt: "ASSIGN-IDEM" });
   await sendText(p, id, workerId, "FOLLOW-1", 992_001);
-  await sendText(p, id, workerId, "FOLLOW-1-DUP-TASK", 992_001);
+  await sendText(p, id, workerId, "FOLLOW-1", 992_001);
+  await assert.rejects(sendText(p, id, workerId, "FOLLOW-1-DUP-TASK", 992_001), {
+    code: "idempotency_mismatch",
+  });
   const convId = workerConversationId(workerId);
   const conv = await p.harness.conversation(convId, CTX);
   assert.ok(conv);

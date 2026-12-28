@@ -104,6 +104,7 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
   );
   const lines = [
     `${ticket.id} [${ticketState(ticket)}] ${singleLine(ticketTitle(ticket.content) || "Untitled")}`,
+    `Revision: ${ticket.revision}`,
     "",
     ticket.content,
     "",

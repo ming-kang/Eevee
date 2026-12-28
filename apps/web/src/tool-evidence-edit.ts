@@ -13,8 +13,37 @@ export type EditEvidence = {
   lines: EditLine[];
 };
 
-export const isEdit = (step: ToolStep) =>
-  step.name === "edit" || (step.name === "ticket" && step.args?.action === "edit");
+type TicketReplacement = { oldText: string; newText: string };
+
+function ticketReplacements(step: ToolStep): TicketReplacement[] | undefined {
+  if (step.name !== "ticket") return;
+  const { action, edits } = step.args ?? {};
+  if (action !== "edit" && action !== "close") return;
+  if (!Array.isArray(edits)) return action === "edit" ? [] : undefined;
+  const items: TicketReplacement[] = [];
+  for (const item of edits) {
+    const { oldText, newText } = asRecord(item);
+    if (typeof oldText === "string" && typeof newText === "string")
+      items.push({ oldText, newText });
+  }
+  return items;
+}
+
+export const isEdit = (step: ToolStep) => {
+  if (step.name === "edit") return true;
+  const items = ticketReplacements(step);
+  if (!items) return false;
+  return step.args?.action === "edit" || items.length > 0;
+};
+
+export function ticketEditNoop(step: ToolStep): boolean {
+  if (step.name !== "ticket" || step.args?.action !== "edit" || step.status !== "done")
+    return false;
+  const changed = asRecord(step.details).changed;
+  if (typeof changed === "boolean") return !changed;
+  const items = ticketReplacements(step) ?? [];
+  return items.length > 0 && items.every((item) => item.oldText === item.newText);
+}
 
 function recordedFileEdit(step: ToolStep) {
   if (step.name !== "edit" || step.status !== "done") return;
@@ -130,16 +159,19 @@ export function recordedChanges(step: ToolStep) {
   const cached = statsByStep.get(step);
   if (cached) return cached;
   const file = recordedFileEdit(step);
-  const { oldText, newText } = step.args ?? {};
   let stats = noChanges;
-  if (file) stats = diffStats(file.patch ?? file.diff);
-  else if (
-    step.name === "ticket" &&
-    typeof oldText === "string" &&
-    typeof newText === "string" &&
-    oldText.length + newText.length <= 16_384
-  ) {
-    stats = replacement(oldText, newText).stats;
+  if (file) {
+    stats = diffStats(file.patch ?? file.diff);
+  } else if (step.name === "ticket" && !ticketEditNoop(step)) {
+    let added = 0;
+    let removed = 0;
+    for (const { oldText, newText } of ticketReplacements(step) ?? []) {
+      if (oldText.length + newText.length > 16_384) continue;
+      const part = replacement(oldText, newText).stats;
+      added += part.added;
+      removed += part.removed;
+    }
+    if (added || removed) stats = { added, removed };
   }
   statsByStep.set(step, stats);
   return stats;
@@ -149,8 +181,14 @@ export function editEvidence(step: ToolStep): EditEvidence | undefined {
   if (!isEdit(step)) return;
   const file = recordedFileEdit(step);
   if (file) return { requested: false, lines: fileLines(file) };
+  if (ticketEditNoop(step)) return { requested: false, lines: [] };
   const args = step.args ?? {};
-  const edits = step.name === "edit" && Array.isArray(args.edits) ? args.edits : [args];
+  const edits =
+    step.name === "ticket"
+      ? (ticketReplacements(step) ?? [])
+      : Array.isArray(args.edits)
+        ? args.edits
+        : [args];
   const lines: EditLine[] = [];
   let valid = false;
   for (const item of edits) {

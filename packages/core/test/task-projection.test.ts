@@ -24,6 +24,8 @@ import {
   openTestProject,
   routerCloseTicket,
   startTicket,
+  userCloseTicket,
+  userDeleteTicket,
   waitFor,
 } from "./project-fixture.ts";
 
@@ -140,7 +142,7 @@ test("a Pi fault stays visible, does not block close, and settles its count when
   assert.match(fact?.error ?? "", /injected path failure/);
   assert.deepEqual(await p.backgroundTasks.list(owner, { status: "active" }), []);
 
-  const closed = await p.tickets.close(started.id);
+  const closed = await userCloseTicket(p, started.id);
   assert.ok(closed.closedAt, "a faulted task does not block Ticket close");
 
   const reopened = await f.restart();
@@ -160,7 +162,7 @@ test("a Pi fault stays visible, does not block close, and settles its count when
   );
 
   assert.deepEqual(await reopened.backgroundTasks.list(owner), [fact]);
-  await reopened.tickets.delete(started.id);
+  await userDeleteTicket(reopened, started.id);
   await assert.rejects(reopened.backgroundTasks.list(owner), { code: "ticket_not_found" });
   assert.equal(
     await reopened.harness.snapshot(TicketDoc, started.id, BACKGROUND_CONTEXT),
@@ -285,7 +287,7 @@ test("counts, summaries, task lists, and close protection agree across async, ha
   const handed = await p.backgroundTasks.handoff(ownerA, attachedId);
   assert.equal(handed.status === "running" || handed.status === "queued", true);
   await assertCounts(a.id, a.workerId, 1, 1, "foreground handed off counted once");
-  await assert.rejects(p.tickets.close(a.id), { code: "ticket_busy" });
+  await assert.rejects(userCloseTicket(p, a.id), { code: "ticket_busy" });
 
   const killed = await p.backgroundTasks.kill(ownerA, attachedId);
   assert.equal(killed.status, "cancelled");

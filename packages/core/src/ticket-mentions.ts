@@ -193,8 +193,13 @@ async function indexPendingMentions(
           for (const [id, locations] of additions) {
             if (!known.has(id)) continue;
             const doc = await tx.doc(TicketLocations, id, null);
+            const present = new Set(doc.locations.map((item) => `${item.entryId}:${item.index}`));
             for (const location of locations) {
-              if (location.entryId > progress.through) doc.locations.push(location);
+              const key = `${location.entryId}:${location.index}`;
+              if (location.entryId > progress.through && !present.has(key)) {
+                doc.locations.push(location);
+                present.add(key);
+              }
             }
             if (doc.locations.length > MAX_STORED_PER_TICKET)
               doc.locations.splice(0, doc.locations.length - MAX_STORED_PER_TICKET);

@@ -3,13 +3,15 @@ import { defineTool } from "@earendil-works/pi-durable";
 import { arr, lit, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import {
   isClosedTicket,
-  type Ticket,
+  TicketEditsSchema,
+  TicketGuidanceSchema,
   TicketId,
   type TicketListDetails,
-  type TicketTextEditRequest,
+  TicketRevisionSchema,
   ticketTitle,
   validateWithSchema,
 } from "@eevee/protocol";
+import type { TicketChange } from "../docs.ts";
 import { ticketLabel } from "../router-tickets.ts";
 import { listStoredTickets } from "../ticket-store.ts";
 import type { RouterTicketDeps } from "./router.ts";
@@ -17,32 +19,45 @@ import { projectToolError, singleLine, toolErrorResult, toolResult } from "./too
 
 const ticketId = {
   ...TicketId.schema,
-  description: "Ticket ID, e.g. t-1.",
+  description: "Ticket ID (omit when creating with content).",
 };
-const content = str({ minLength: 1, description: "open: Markdown for a new Ticket." });
+const content = str({ minLength: 1, description: "Markdown for a new Ticket." });
+const revision = {
+  ...TicketRevisionSchema,
+  description: "Base revision for reopen, edit, or close.",
+};
+const edits = { ...TicketEditsSchema };
+const guidance = { ...TicketGuidanceSchema };
 
 const parameters = obj({
   action: StringEnum(["open", "edit", "close", "list"] as const, {
     description:
-      "open: content to create or ticketId to reopen. edit/close: ticketId. list: open and up to 20 recently closed Tickets.",
+      "open: content or ticketId+revision. edit: ticketId+revision+edits. close: ticketId+revision (+edits). list: query.",
   }),
   ticketId: opt(ticketId),
   content: opt(content),
-  oldText: opt(
-    str({
-      minLength: 1,
-      description: "edit: exact substring of current Ticket Markdown; must occur once.",
-    }),
-  ),
-  newText: opt(str({ description: "edit: replacement Markdown." })),
-  query: opt(str({ description: "list: case-insensitive filter on Ticket text or ID." })),
+  revision: opt(revision),
+  edits: opt(edits),
+  guidance: opt(guidance),
+  query: opt(str({ description: "Case-insensitive text or ID filter for list." })),
 });
 
 const inputSchema = union([
   obj({ action: lit("open"), content: str({ minLength: 1 }) }),
-  obj({ action: lit("open"), ticketId }),
-  obj({ action: lit("edit"), ticketId, oldText: str({ minLength: 1 }), newText: str() }),
-  obj({ action: lit("close"), ticketId }),
+  obj({ action: lit("open"), ticketId, revision: TicketRevisionSchema }),
+  obj({
+    action: lit("edit"),
+    ticketId,
+    revision: TicketRevisionSchema,
+    edits: TicketEditsSchema,
+    guidance: opt(TicketGuidanceSchema),
+  }),
+  obj({
+    action: lit("close"),
+    ticketId,
+    revision: TicketRevisionSchema,
+    edits: opt(TicketEditsSchema),
+  }),
   obj({ action: lit("list"), query: opt(str()) }),
 ]);
 
@@ -54,44 +69,63 @@ function describeTicketParameterError(args: TicketArgs): string {
       return "list takes only action and optional query.";
     case "open":
       if (args.content !== undefined && args.ticketId !== undefined)
-        return "open rejects content together with ticketId: supply content for a new Ticket, or ticketId alone to reopen.";
-      return args.content
-        ? "Invalid fields for ticket open with content: supply content alone."
-        : args.ticketId
-          ? "Invalid fields for ticket open with ticketId: supply ticketId alone."
-          : "open requires non-empty content for a new Ticket or ticketId to reopen one.";
+        return "open rejects content together with ticketId: supply content alone for a new Ticket, or ticketId with revision to reopen.";
+      if (args.content !== undefined)
+        return "open with content takes only action and non-empty content; revision is only for reopen.";
+      if (args.ticketId)
+        return args.revision === undefined
+          ? "open with ticketId to reopen requires revision of the current Ticket."
+          : "open with ticketId and revision takes no other fields.";
+      return "open requires non-empty content for a new Ticket, or ticketId and revision to reopen one.";
     case "edit":
-      return "edit requires ticketId, non-empty oldText, and newText (strings) without other fields.";
+      return "edit requires ticketId, revision, and a non-empty edits array of { oldText, newText } (each oldText non-empty), with optional guidance, and no other fields; pass single replacements in edits instead of top-level oldText/newText.";
     case "close":
-      return "close takes only ticketId.";
+      return "close takes ticketId, revision, and optional edits, with no other fields.";
     default:
       return "Use open, edit, close, or list with the fields for that action.";
   }
 }
 
-export function createRouterTicketTool(
-  deps: Pick<RouterTicketDeps, "create" | "open" | "edit" | "close">,
-) {
-  const ticketSummary = (ticket: Parameters<typeof ticketLabel>[0]) => ({
+const toolDescription = [
+  "Mutate a Ticket brief on an explicit current revision; stale revisions fail without changes, so read eevee:<ticketId> again on conflict.",
+  "Edits never broadcast or interrupt running Workers: guidance is queued atomically only for named Workers and only when the text actually changes (no-op edits bump nothing and send nothing).",
+  "close applies optional final edits atomically, then closes idle Workers and withdraws pending questions, or rolls everything back and lists blockers if not idle.",
+  "Reopening neither revives Workers nor authorizes work.",
+].join(" ");
+
+export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "mutate">) {
+  const ticketSummary = (ticket: Parameters<typeof ticketLabel>[0] & { revision: number }) => ({
     ticketId: ticket.id,
-    summary: ticketLabel(ticket),
+    revision: ticket.revision,
+    summary: `${ticketLabel(ticket)} | revision ${ticket.revision}`,
   });
-  const receipt = (action: string, ticket: Ticket) => ({
-    ...toolResult(
-      `${action} ${ticket.id} · ${singleLine(ticketTitle(ticket.content) || "Untitled")}`,
-      ticketSummary(ticket),
-    ),
-    details: { ticketId: ticket.id, title: ticketTitle(ticket.content) },
-  });
+  const receipt = (action: string, change: TicketChange) => {
+    const summary = `${change.id} · ${singleLine(change.title || "Untitled")}`;
+    return {
+      ...toolResult(`${action} ${summary} · revision ${change.revision}`, {
+        ticketId: change.id,
+        revision: change.revision,
+        summary,
+      }),
+      details: {
+        ticketId: change.id,
+        title: change.title,
+        revision: change.revision,
+        changed: change.changed,
+      },
+    };
+  };
   return defineTool({
     name: "ticket",
+    replay: "safe",
     callers: ["model"],
-    description:
-      "Keep a plan or shared brief in Markdown. Edits do not notify Workers. Close a finished Ticket to close its idle Workers together and withdraw its pending questions. Reopening does not revive Workers.",
+    description: toolDescription,
     parameters,
     structuredOutputSchema: union([
-      obj({ ticketId, summary: str() }),
-      obj({ tickets: arr(obj({ ticketId, summary: str() })) }),
+      obj({ ticketId, revision: TicketRevisionSchema, summary: str() }),
+      obj({
+        tickets: arr(obj({ ticketId, revision: TicketRevisionSchema, summary: str() })),
+      }),
     ]),
     execute: async (args, api, context) => {
       try {
@@ -128,18 +162,16 @@ export function createRouterTicketTool(
             details,
           };
         }
-        if (input.action === "open") {
-          const ticket =
-            "content" in input
-              ? await deps.create({ content: input.content }, context)
-              : await deps.open(input.ticketId, "router", context);
-          return receipt("Opened", ticket);
-        }
-        if (input.action === "close")
-          return receipt("Closed", await deps.close(input.ticketId, "router", context));
-        const edit: TicketTextEditRequest = { oldText: input.oldText, newText: input.newText };
-        const ticket = await deps.edit(input.ticketId, edit, context);
-        return receipt(edit.oldText === edit.newText ? "Unchanged" : "Updated", ticket);
+        const change = await deps.mutate(input, api.taskId, context);
+        const label =
+          input.action === "edit"
+            ? change.changed
+              ? "Updated"
+              : "Unchanged"
+            : input.action === "close"
+              ? "Closed"
+              : "Opened";
+        return receipt(label, change);
       } catch (error) {
         return projectToolError(error, api, context);
       }

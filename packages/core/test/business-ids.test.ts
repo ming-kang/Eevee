@@ -18,6 +18,8 @@ import {
   routerOpenTicket,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
+  userDeleteTicket,
   waitFor,
 } from "./project-fixture.ts";
 
@@ -88,7 +90,9 @@ test("deleting the newest Ticket and clearing questions never reuse serials acro
     ticketId: doomed.id,
     items: [{ question: "Still needed?" }],
   });
-  await f.project.tickets.delete(doomed.id);
+  await assert.rejects(userDeleteTicket(f.project, doomed.id), { code: "ticket_busy" });
+  await userCloseTicket(f.project, doomed.id);
+  await userDeleteTicket(f.project, doomed.id);
   const project = await f.restart();
 
   const afterDelete = await routerCreateTicket(project, { content: "# After delete\n" });
@@ -108,7 +112,7 @@ test("reopening a Ticket and editing Markdown update content without legacy fiel
   const ticket = await routerCreateTicket(project, {
     content: "# Checklist\n\n- [ ] One\n- [ ] Two\n",
   });
-  const closed = await project.tickets.close(ticket.id);
+  const closed = await userCloseTicket(project, ticket.id);
   assert.ok(closed.closedAt !== undefined);
   const reopened = await routerOpenTicket(project, ticket.id);
   assert.equal(reopened.id, ticket.id);
@@ -120,7 +124,7 @@ test("reopening a Ticket and editing Markdown update content without legacy fiel
   assert.match(edited.content, /- \[x\] One/);
   const stored = await project.harness.snapshot(TicketDoc, ticket.id, BACKGROUND_CONTEXT);
   assert.ok(stored?.ticket);
-  assert.equal("revision" in stored.ticket, false);
+  assert.equal(stored.ticket.revision, edited.revision);
   assert.ok(stored.ticket.updatedAt >= ticket.createdAt);
   for (const key of [
     "todos",
@@ -322,13 +326,19 @@ test("idempotent replays preserve Ticket, Worker run, Question and close identit
   assert.equal(firstWithdraw.updatedAt, secondWithdraw.updatedAt);
   assert.equal((await project.questions.get(question.id)).status, "answered");
 
+  const revision = (await project.tickets.get(started.id)).revision;
+  const closeRequest = { revision, requestId: crypto.randomUUID() };
   const [closed, closedReplay] = await Promise.all([
-    project.tickets.close(started.id),
-    project.tickets.close(started.id),
+    project.tickets.close(started.id, closeRequest),
+    project.tickets.close(started.id, closeRequest),
   ]);
   assert.equal(closed.id, started.id);
   assert.equal(closed.closedAt, closedReplay.closedAt);
   assert.equal(closed.closedAt, (await project.tickets.get(started.id)).closedAt);
+  await assert.rejects(
+    project.tickets.close(started.id, { revision, requestId: crypto.randomUUID() }),
+    { code: "revision_conflict" },
+  );
 });
 
 test("every pending question and the recent closed ones stay loaded across withdrawals and restart", async (t) => {

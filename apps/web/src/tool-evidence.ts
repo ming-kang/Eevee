@@ -57,6 +57,15 @@ function inputPreview(
   }
   if (name === "ticket" && args.action === "open" && typeof args.content === "string")
     return { text: args.content, replacesReceipt: TicketId.is(asRecord(step.details).ticketId) };
+  if (name === "ticket" && Array.isArray(args.guidance)) {
+    const lines = args.guidance.flatMap((item) => {
+      const { workerId, message } = asRecord(item);
+      return typeof workerId === "string" && typeof message === "string" && message.trim()
+        ? [`${workerId}: ${message}`]
+        : [];
+    });
+    if (lines.length) return { text: lines.join("\n") };
+  }
   if (name === "worker" && args.action === "start" && typeof args.prompt === "string") {
     return { text: args.prompt, replacesReceipt: WorkerId.is(asRecord(step.details).workerId) };
   }

@@ -17,20 +17,31 @@ import {
   questionSubject,
   routerQuestions,
 } from "./board-list-core.ts";
-import { translate } from "./i18n-core.ts";
 import { localTicketMatches, matchSelection } from "./ticket-search-core.ts";
 
 function ticket(
   serial: number,
   title: string,
   options: Partial<
-    Pick<TicketSummary, "activity" | "closedAt" | "preview" | "lastWorker" | "activeTasks">
+    Pick<
+      TicketSummary,
+      | "activity"
+      | "closedAt"
+      | "preview"
+      | "lastWorker"
+      | "activeTasks"
+      | "todoProgress"
+      | "revision"
+      | "contentUpdatedAt"
+    >
   > = {},
   updatedAt = 1,
 ): TicketSummary {
   return {
     id: TicketId.from(serial),
     title,
+    revision: 1,
+    contentUpdatedAt: 1,
     todoProgress: { total: 0, completed: 0 },
     ...options,
     activeTasks: options.activeTasks ?? 0,
@@ -230,108 +241,107 @@ test("the latest pending question for the Ticket outranks replies and background
   const withdrawn = question(7, running.id, "Withdrawn?", 950, "withdrawn");
   const otherTicket = question(8, TicketId.from(20), "Other question?", 990);
   const content = boardListContent(running, [otherTicket, withdrawn, older, answered, newer]);
-  assert.deepEqual(content.message, { kind: "question", text: "Newer question?" });
-  assert.deepEqual(content.actions, [{ kind: "question", id: newer.id }]);
+  assert.equal(content.question, "Newer question?");
+  assert.equal(content.questionId, newer.id);
+  assert.equal(content.summary, undefined);
+  assert.deepEqual(content.actions, [{ kind: "question", id: newer.id }, { kind: "tasks" }]);
   const withoutPending = boardListContent(running, [answered, withdrawn, otherTicket]);
-  assert.equal(boardListSummaryText(withoutPending.message, running.title, t), undefined);
+  assert.equal(withoutPending.question, undefined);
+  assert.equal(withoutPending.summary, undefined);
   assert.deepEqual(withoutPending.actions, [{ kind: "tasks" }]);
 });
 
-const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
-  translate("en", key, params);
-
-test("replies offer links from their text while closed tickets do not show open-run failures", () => {
+test("worker replies never replace the summary and failures stay separate signals", () => {
   const replied = ticket(
     18,
     "demo",
     {
       activity: "idle",
+      preview: "Use SQLite for ticket storage.",
       lastWorker: {
         workerId: WorkerId.from(2),
         title: "Demo",
-        text: "Use SQLite. Open https://example.com/demo",
+        text: "Contradictory reply. Open https://example.com/demo",
       },
     },
     20,
   );
   const replyContent = boardListContent(replied, []);
-  assert.deepEqual(replyContent, {
-    message: { kind: "reply", title: "Demo", text: "Use SQLite. Open https://example.com/demo" },
-    actions: [{ kind: "link", href: "https://example.com/demo" }],
-  });
-  assert.equal(
-    boardListSummaryText(replyContent.message, replied.title, t),
-    "Use SQLite. Open https://example.com/demo",
-  );
+  assert.equal(replyContent.summary, "Use SQLite for ticket storage.");
+  assert.equal(replyContent.failure, undefined);
+  assert.deepEqual(replyContent.actions, []);
 
   const failed = ticket(
     3,
     "failed",
     {
       activity: "idle",
-      preview: "Assignment mentions https://example.com/not-a-result",
+      preview: "Keep the ticket conclusion visible.",
       lastWorker: {
         workerId: WorkerId.from(20),
         title: "Try it",
-        failure: { reason: "Browser crashed" },
+        failure: { reason: "Browser crashed", detail: "exit 1" },
       },
     },
     10,
   );
-  assert.deepEqual(boardListContent(failed, []), {
-    message: { kind: "failure", title: "Try it", failure: { reason: "Browser crashed" } },
-    actions: [],
-  });
+  const failedContent = boardListContent(failed, []);
+  assert.equal(failedContent.summary, "Keep the ticket conclusion visible.");
+  assert.deepEqual(failedContent.failure, { reason: "Browser crashed", detail: "exit 1" });
   const closedFailed = { ...failed, closedAt: 11 };
-  assert.notEqual(boardListContent(closedFailed, []).message.kind, "failure");
+  assert.equal(boardListContent(closedFailed, []).failure, undefined);
+  assert.equal(boardListContent(closedFailed, []).summary, "Keep the ticket conclusion visible.");
 });
 
-test("closed rows stay quiet and never present old replies or stale answers", () => {
+test("closed rows keep the summary and never present old failures or stale answers", () => {
   const closed = {
     ...ticket(
       21,
       "协作权限实测",
       {
         closedAt: 50,
-        preview: "协作权限实测: 同一工单内可以交接研究结果。",
+        preview: "同一工单内可以交接研究结果。",
         lastWorker: {
           workerId: WorkerId.from(3),
           title: "Reviewer",
           text: "已交接，见 https://example.com/report",
+          failure: { reason: "late crash" },
         },
       },
       50,
     ),
   };
   const content = boardListContent(closed, [question(30, closed.id, "还要改吗？")]);
-  assert.equal(boardListSummaryText(content.message, closed.title, t), undefined);
+  assert.equal(content.summary, "同一工单内可以交接研究结果。");
+  assert.equal(content.question, undefined);
+  assert.equal(content.failure, undefined);
   assert.deepEqual(content.actions, []);
 });
 
-test("preview text drops a repeated leading title instead of duplicating the row title", () => {
+test("summary text drops a repeated leading title instead of duplicating the row title", () => {
   const repeated = ticket(22, "修复图片消息", {
     activity: "idle",
     preview: "修复图片消息: 模型保留换算信息，消息只显示原文。",
   });
   assert.equal(
-    boardListSummaryText(boardListContent(repeated, []).message, repeated.title, t),
+    boardListSummaryText(boardListContent(repeated, []).summary, repeated.title),
     "模型保留换算信息，消息只显示原文。",
   );
 
   const onlyTitle = ticket(23, "Paper check", { activity: "idle", preview: "paper check:" });
   assert.equal(
-    boardListSummaryText(boardListContent(onlyTitle, []).message, onlyTitle.title, t),
+    boardListSummaryText(boardListContent(onlyTitle, []).summary, onlyTitle.title),
     undefined,
   );
 
   const longerPrefix = ticket(24, "Paper", { activity: "idle", preview: "Paper requirements" });
   assert.equal(
-    boardListSummaryText(boardListContent(longerPrefix, []).message, longerPrefix.title, t),
+    boardListSummaryText(boardListContent(longerPrefix, []).summary, longerPrefix.title),
     "Paper requirements",
   );
 });
 
-test("running work previews the brief rather than an earlier reply or its links", () => {
+test("running work previews the brief rather than an earlier reply", () => {
   const running = ticket(33, "Navigation", {
     activity: "running",
     preview: "Navigation: Keep the reading position across tabs.",
@@ -343,7 +353,7 @@ test("running work previews the brief rather than an earlier reply or its links"
   });
   const content = boardListContent(running, []);
   assert.equal(
-    boardListSummaryText(content.message, running.title, t),
+    boardListSummaryText(content.summary, running.title),
     "Keep the reading position across tabs.",
   );
   assert.deepEqual(content.actions, []);
@@ -410,9 +420,27 @@ test("board rows keep running task entry and Worker failures without failed-task
   assert.doesNotMatch(css, /\.ticket-failed-tasks/);
   assert.match(source, /item\.kind === "tasks"/);
   assert.match(source, /\{ticket\.activeTasks\}/);
-  assert.match(source, /message\.kind === "failure"/);
+  assert.match(source, /failure && \(/);
   const busy = { ...ticket(40, "tasks", { activeTasks: 2 }), failedTasks: 4 };
   assert.deepEqual(boardListContent(busy, []).actions, [{ kind: "tasks" }]);
+});
+
+test("checklists render as checklist counts without a completion progress bar", () => {
+  const source = readFileSync(new URL("./board-list.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /<progress/);
+  assert.match(source, /ticket-checklist/);
+  assert.match(source, /t\("Checklist"\)/);
+  const item = ticket(41, "checklist", { todoProgress: { total: 3, completed: 1 } });
+  assert.deepEqual(boardListContent(item, []).summary, undefined);
+});
+
+test("search hits show their source alongside the summary rather than replacing it", () => {
+  const source = readFileSync(new URL("./board-list.tsx", import.meta.url), "utf8");
+  assert.match(source, /className="ticket-search-hit"/);
+  assert.match(source, /MATCH_LABELS\[match\.where\]/);
+  const summaryAt = source.indexOf('className="ticket-preview"');
+  const matchAt = source.indexOf('className="ticket-search-hit"');
+  assert.ok(summaryAt > 0 && matchAt > summaryAt);
 });
 
 test("row grid and typography stay scoped to BoardList so TicketDetail keeps its own styles", () => {
@@ -426,7 +454,7 @@ test("row grid and typography stay scoped to BoardList so TicketDetail keeps its
   ]) {
     assert.doesNotMatch(css, new RegExp(`(?:^|[{}])\\s*\\.${name}\\s*\\{`, "m"));
   }
-  assert.match(css, /\.ticket-todo-count\s*\{/);
+  assert.match(css, /\.ticket-checklist\s*\{/);
 });
 
 test("ticket row menu omits copy link while keeping quote and row navigation", () => {

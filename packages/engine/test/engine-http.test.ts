@@ -786,8 +786,8 @@ test("HTTP validation, compaction no-op, Worker profiles, requestId dedupe, Mark
       const ticket = await work.create({ content: "# Ship it\n" });
       assert.equal(ticket.content, "# Ship it\n");
       const updated = await work.edit(ticket.id, {
-        oldText: "Ship it",
-        newText: "Ship it well",
+        revision: ticket.revision,
+        edits: [{ oldText: "Ship it", newText: "Ship it well" }],
       });
       assert.equal(updated.content, "# Ship it well\n");
       const ticketGet = await fetch(

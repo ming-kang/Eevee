@@ -16,6 +16,7 @@ import {
   routerCreateTicket,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
   waitFor,
   workerOf,
 } from "./project-fixture.ts";
@@ -85,7 +86,7 @@ test("user closing Worker and Ticket emits ticket_update notices to Router, keep
   );
   assert.ok(JSON.stringify(workerUpdate.model).includes("[Ticket update:"));
 
-  await p.tickets.close(started.id);
+  await userCloseTicket(p, started.id);
   await waitFor(async () => {
     const rootEntries = (
       await p.root.entries({ order: "ascending" }, 200, undefined, BACKGROUND_CONTEXT)

@@ -29,6 +29,8 @@ const ticket = (n: number, state: "running" | "idle" | "closed", revision = 1): 
   lastWorker: { workerId: WorkerId.from(n), title: "实现", text: "最新回复" },
   activeTasks: 0,
   failedTasks: 0,
+  revision,
+  contentUpdatedAt: revision,
   createdAt: 1,
   updatedAt: revision,
 });
@@ -63,7 +65,8 @@ test("only a change to a ticket the block read asks for a new evaluation", () =>
   const tracked = trackTickets(source(first));
   assert.deepEqual(tracked.useTicket("t-1").todoProgress, { total: 2, completed: 1 });
   assert.equal(tracked.useTicket("t-1").activity, "running");
-  assert.equal(tracked.useTicket("t-1").lastReply, "最新回复");
+  assert.equal(tracked.useTicket("t-1").preview, "工单摘要");
+  assert.equal("lastReply" in tracked.useTicket("t-1"), false);
 
   const other = applyProjectSnapshot(first, snapshot([row1, ticket(2, "closed", 2)]));
   assert.equal(readsChanged(tracked.reads, source(other)), false);
@@ -74,6 +77,19 @@ test("only a change to a ticket the block read asks for a new evaluation", () =>
   assert.equal(readsChanged(tracked.reads, source(own)), true);
   assert.equal(ticketView(source(own), "t-1").status, "closed");
   assert.equal(ticketView(source(own), "t-1").activity, "");
+});
+
+test("Ticket views take their text summary from body preview rather than the last Worker reply, including when closed", () => {
+  const row = { ...ticket(1, "running"), preview: "Router 核实的结论" };
+  const first = start([row]);
+  const view = ticketView(source(first), "t-1");
+  assert.equal(view.preview, "Router 核实的结论");
+  assert.equal("lastReply" in view, false);
+
+  const closed = applyProjectSnapshot(first, snapshot([{ ...row, closedAt: 2 }]));
+  const closedView = ticketView(source(closed), "t-1");
+  assert.equal(closedView.status, "closed");
+  assert.equal(closedView.preview, "Router 核实的结论");
 });
 
 test("absent tickets keep the full shape", () => {

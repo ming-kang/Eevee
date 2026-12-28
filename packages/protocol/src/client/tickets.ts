@@ -5,6 +5,7 @@ import {
   CloseWorkerResponseSchema,
   DeleteTicketResponseSchema,
   TicketMentionsResponseSchema,
+  type TicketMutationRequest,
   TicketResponseSchema,
   WorkerResultSchema,
   WorkerTicketResponseSchema,
@@ -27,10 +28,18 @@ export function createTicketsClient(transport: HttpTransport) {
       ),
     getTicket: (projectId: ProjectId, ticketId: TicketId, signal?: AbortSignal) =>
       transport.get(path(projectId, ticketId), TicketResponseSchema, signal),
-    openTicket: (projectId: ProjectId, ticketId: TicketId, signal?: AbortSignal) =>
-      transport.post(`${path(projectId, ticketId)}/open`, TicketResponseSchema, {}, signal),
-    closeTicket: (projectId: ProjectId, ticketId: TicketId, signal?: AbortSignal) =>
-      transport.post(`${path(projectId, ticketId)}/close`, TicketResponseSchema, {}, signal),
+    openTicket: (
+      projectId: ProjectId,
+      ticketId: TicketId,
+      input: TicketMutationRequest,
+      signal?: AbortSignal,
+    ) => transport.post(`${path(projectId, ticketId)}/open`, TicketResponseSchema, input, signal),
+    closeTicket: (
+      projectId: ProjectId,
+      ticketId: TicketId,
+      input: TicketMutationRequest,
+      signal?: AbortSignal,
+    ) => transport.post(`${path(projectId, ticketId)}/close`, TicketResponseSchema, input, signal),
     closeWorker: (
       projectId: ProjectId,
       ticketId: TicketId,
@@ -43,8 +52,19 @@ export function createTicketsClient(transport: HttpTransport) {
         options?.stopTasks ? { stopTasks: true } : {},
         options?.signal,
       ),
-    deleteTicket: (projectId: ProjectId, ticketId: TicketId, signal?: AbortSignal) =>
-      transport.del(path(projectId, ticketId), DeleteTicketResponseSchema, signal),
+    deleteTicket: (
+      projectId: ProjectId,
+      ticketId: TicketId,
+      input: TicketMutationRequest,
+      signal?: AbortSignal,
+    ) =>
+      transport.requestJson(
+        "DELETE",
+        path(projectId, ticketId),
+        DeleteTicketResponseSchema,
+        input,
+        signal,
+      ),
     listTicketMentions: (
       projectId: ProjectId,
       ticketId: TicketId,

@@ -5,7 +5,7 @@ import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { formatEeveeRef, parseEeveeRef, WorkerId } from "@eevee/protocol";
 import { WorkerRunDoc } from "../src/docs.ts";
-import { requireTicketInTx, workerForId } from "../src/ticket-store.ts";
+import { requireTicketRecordInTx, workerForId } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -18,6 +18,8 @@ import {
   routerOpenTicket,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
+  userDeleteTicket,
   waitFor,
   waitForTicketWorkerCleanup,
   workerOf,
@@ -77,9 +79,9 @@ test("WorkerId reverse lookup validates membership, rejects cross-Ticket operati
 
   await project.tickets.closeWorker(b.id, b.workerId);
   await waitForTicketWorkerCleanup(project, await project.tickets.get(b.id));
-  await project.tickets.close(b.id);
+  await userCloseTicket(project, b.id);
   assert.ok((await project.tickets.get(b.id)).closedAt !== undefined);
-  await project.tickets.delete(b.id);
+  await userDeleteTicket(project, b.id);
   await assert.rejects(project.tickets.workerTicket(b.workerId), { code: "ticket_not_found" });
   assert.equal(await workerForId(project.harness, b.workerId, BACKGROUND_CONTEXT), undefined);
   await assert.rejects(
@@ -97,11 +99,8 @@ test("results, history, watches and tasks require consistent Worker membership",
   const other = await routerCreateTicket(p, { content: "# Other" });
   await waitFor(() => isProjectQuiet(p), "initial reply");
   await p.harness.commit(async (tx) => {
-    const source = await requireTicketInTx(tx, id);
-    const target = await requireTicketInTx(tx, other.id);
-    const member = source.workers.find((w) => w.id === workerId);
-    assert.ok(member);
-    target.workers.push({ ...member });
+    const target = await requireTicketRecordInTx(tx, other.id);
+    target.workerIds.push(workerId);
   }, BACKGROUND_CONTEXT);
   const missing = { code: "ticket_not_found" };
   const spoofedRef = { kind: "worker", ticketId: other.id, workerId } as const;

@@ -15,6 +15,7 @@ import { eventBody, type RouterHistoryAccess } from "../history/records.ts";
 import { visibleRouterInput } from "../history/visibility.ts";
 import { type VerifiedInputAsset, visibleInputAsset } from "../input-assets.ts";
 import { routerTicketViewInTx, workerReplyLink, workerSummaryInTx } from "../router-tickets.ts";
+import { parseTicketPath, ticketPageHref, ticketPageLines } from "../ticket-page.ts";
 import { workerResultInTx } from "../ticket-results.ts";
 import { requireTicketInTx, requireWorkerInTx, workerInTx } from "../ticket-store.ts";
 import { workerConversationId } from "../ticket-workers.ts";
@@ -33,7 +34,7 @@ export function wrapUniversalRead(
   const links =
     role === "router"
       ? `Open a Ticket with live work (eevee:t-1), a Worker with its latest reply (eevee:w-2), or an exact message (eevee:w-2/m-4${getIndex ? ", eevee:m-3" : ""}).`
-      : "Read your Ticket (eevee:t-1), a Worker on it (eevee:w-2), or a message on that Ticket (eevee:w-2/m-4).";
+      : "Read your Ticket (eevee:t-1) and use history for your own earlier transcript. Other Workers' summaries, replies and messages cannot be read, even on your Ticket, including through scripts.";
   return wrapTool(createReadTool(), (files) => ({
     ...files,
     description: `${files.description} ${links}${openAsset ? " Read an imported file by its eevee:asset/… reference. Other binary formats return a temporary working copy for local tools." : ""}`,
@@ -64,6 +65,15 @@ export function wrapUniversalRead(
 }
 
 type BaseRead = ReturnType<typeof createReadTool>;
+
+export function parseReadRef(path: string) {
+  const direct = parseEeveeRef(path);
+  if (direct || !path.startsWith("eevee:")) return direct;
+  const at = path.indexOf("?");
+  if (at <= 0) return direct;
+  const candidate = parseEeveeRef(path.slice(0, at));
+  return candidate?.kind === "ticket" ? candidate : undefined;
+}
 
 async function executeUniversalRead(
   args: ReadToolInput,
@@ -97,7 +107,7 @@ async function executeUniversalRead(
       `Use history read with range=m-${entryId} for character pagination.`,
     );
   }
-  const ref = parseEeveeRef(args.path);
+  const ref = parseReadRef(args.path);
   if (!ref) throw new Error(`Invalid Eevee link: ${args.path}.`);
   if (ref.kind === "file") return files.execute(args, api, context);
   const isRouter = api.conversationId === ROOT_CONVERSATION_ID;
@@ -119,22 +129,36 @@ async function executeUniversalRead(
     if (!isRouter && !caller) throw new Error("This Worker is not bound to a Ticket.");
 
     if (ref.kind === "ticket") {
-      const ticket = await requireTicketInTx(tx, ref.ticketId);
-      if (caller && caller.ticket.id !== ticket.id)
+      if (caller && caller.ticket.id !== ref.ticketId)
         throw new Error(
-          `Ticket ${ticket.id} belongs to another Ticket's context; you can only read your own Ticket ${caller?.ticket.id}.`,
+          `Ticket ${ref.ticketId} belongs to another Ticket's context; you can only read your own Ticket ${caller.ticket.id}.`,
         );
-      return resourceLines(
-        isRouter ? await routerTicketViewInTx(tx, ticket) : ticket.content,
-        args,
-      );
+      const { basePath, query } = parseTicketPath(args.path);
+      const result = (content: string, revision: number) => {
+        if (query.revision !== undefined && query.revision !== revision)
+          throw new Error(
+            `Ticket ${ref.ticketId} is now revision ${revision}, not revision ${query.revision} from your earlier page. Do not splice pages across revisions; re-read the current content from ${ticketPageHref(basePath, revision, { offset: 1 })} or ${basePath}.`,
+          );
+        return ticketPageLines(content, {
+          basePath,
+          revision,
+          offset: query.offset ?? args.offset,
+          limit: query.limit ?? args.limit,
+          charOffset: query.charOffset,
+        });
+      };
+      if (caller) return result(caller.ticket.content, caller.ticket.revision);
+      const ticket = await requireTicketInTx(tx, ref.ticketId);
+      return result(await routerTicketViewInTx(tx, ticket), ticket.revision);
     }
 
     if (ref.kind === "worker") {
       const owner = await requireWorkerInTx(tx, ref.workerId);
-      if (caller && caller.ticket.id !== owner.ticket.id)
+      if (caller && caller.worker.id !== owner.worker.id)
         throw new Error(
-          `Worker ${owner.worker.id} belongs to another Ticket (${owner.ticket.id}); cross-Ticket Worker reads are not allowed.`,
+          owner.ticket.id === caller.ticket.id
+            ? `Worker ${owner.worker.id} is another Worker on your Ticket; reading peer Workers is not allowed. Use history for your own transcript.`
+            : `Worker ${owner.worker.id} belongs to another Ticket (${owner.ticket.id}); cross-Ticket and peer Worker reads are not allowed.`,
         );
       const { text } = await workerResultInTx(tx, owner.worker);
       if (isRouter) {
@@ -163,9 +187,11 @@ async function executeUniversalRead(
 
     const targetWorkerId = ref.workerId as WorkerId;
     const owner = await requireWorkerInTx(tx, targetWorkerId);
-    if (caller && caller.ticket.id !== owner.ticket.id)
+    if (caller && caller.worker.id !== targetWorkerId)
       throw new Error(
-        `Worker ${targetWorkerId} belongs to another Ticket (${owner.ticket.id}); cross-Ticket Worker message reads are not allowed.`,
+        owner.ticket.id === caller.ticket.id
+          ? `Workers cannot read another Worker's messages (${targetWorkerId}) on the same Ticket, even through links in the Ticket body. Use history for your own transcript.`
+          : `Worker ${targetWorkerId} belongs to another Ticket (${owner.ticket.id}); cross-Ticket Worker message reads are not allowed.`,
       );
     const entry = await tx.entry(ref.entryId as EntryId);
     const conversationId = workerConversationId(targetWorkerId);

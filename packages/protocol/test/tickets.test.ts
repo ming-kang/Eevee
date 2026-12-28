@@ -24,6 +24,7 @@ import {
   TicketId,
   TicketMatchSchema,
   TicketMentionsResponseSchema,
+  TicketMutationRequestSchema,
   TicketSchema,
   TicketSummarySchema,
   TicketTextEditRequestSchema,
@@ -63,6 +64,8 @@ function ticket(overrides: Partial<Ticket> = {}): Ticket {
   return {
     id: ticketId,
     content: "# Overlap\n\n- [ ] first\n- [x] second\n",
+    revision: 3,
+    contentUpdatedAt: 90,
     workers: [],
     activeTasks: 0,
     failedTasks: 0,
@@ -125,14 +128,33 @@ test("Worker targets drop history and Worker records use activity, closedAt and 
   bad(TicketSchema, { ...ticket(), title: "Old title", body: "Old body" });
   bad(TicketSchema, { ...ticket(), todos: [] });
   bad(TicketSchema, { ...ticket(), specVersion: 1 });
-  bad(TicketSchema, { ...ticket(), revision: 1 });
+  bad(TicketSchema, { ...ticket(), revision: 0 });
+  const { revision: _ticketRevision, ...withoutTicketRevision } = ticket();
+  const { contentUpdatedAt: _ticketContentTime, ...withoutTicketContentTime } = ticket();
+  bad(TicketSchema, withoutTicketRevision);
+  bad(TicketSchema, withoutTicketContentTime);
   bad(TicketSchema, { ...ticket(), status: "open" });
   bad(TicketSchema, ticket({ activeTasks: -1 }));
 
-  ok(TicketTextEditRequestSchema, { oldText: "old", newText: "" });
-  bad(TicketTextEditRequestSchema, { oldText: "", newText: "new" });
-  bad(TicketTextEditRequestSchema, { newText: "new" });
-  bad(TicketTextEditRequestSchema, { oldText: "a", newText: "b", expectedRevision: 1 });
+  ok(TicketTextEditRequestSchema, { revision: 3, edits: [{ oldText: "old", newText: "" }] });
+  ok(TicketTextEditRequestSchema, {
+    revision: 3,
+    edits: [{ oldText: "old", newText: "" }],
+    guidance: [{ workerId: "w-3", message: "Use the home directory." }],
+  });
+  bad(TicketTextEditRequestSchema, { oldText: "old", newText: "" });
+  bad(TicketTextEditRequestSchema, { revision: 3, edits: [{ oldText: "", newText: "new" }] });
+  bad(TicketTextEditRequestSchema, { revision: 3, edits: [] });
+  bad(TicketTextEditRequestSchema, { edits: [{ oldText: "a", newText: "b" }] });
+  bad(TicketTextEditRequestSchema, {
+    revision: 3,
+    edits: [{ oldText: "a", newText: "b" }],
+    guidance: [{ workerId: "w-3", message: "  " }],
+  });
+  bad(TicketTextEditRequestSchema, {
+    expectedRevision: 3,
+    edits: [{ oldText: "a", newText: "b" }],
+  });
 
   ok(WorkerResultSchema, { editedPaths: ["src/a.ts"] });
   ok(WorkerResultSchema, { text: "Latest reply", editedPaths: [] });
@@ -146,6 +168,8 @@ test("TicketSummary and TicketMatch schemas keep their pinned fields", () => {
   const summary = {
     id: ticketId,
     title: "Overlap",
+    revision: 3,
+    contentUpdatedAt: 90,
     todoProgress: { total: 2, completed: 1 },
     activeTasks: 0,
     failedTasks: 0,
@@ -155,6 +179,12 @@ test("TicketSummary and TicketMatch schemas keep their pinned fields", () => {
   ok(TicketSummarySchema, summary);
   ok(TicketSummarySchema, { ...summary, activity: "running", closedAt: 5 });
   ok(TicketSummarySchema, { ...summary, activity: "idle" });
+  const { revision: _revision, ...withoutRevision } = summary;
+  const { contentUpdatedAt: _contentUpdatedAt, ...withoutContentTime } = summary;
+  bad(TicketSummarySchema, withoutRevision);
+  bad(TicketSummarySchema, withoutContentTime);
+  bad(TicketSummarySchema, { ...summary, revision: 0 });
+  bad(TicketSummarySchema, { ...summary, revision: 1.5 });
   bad(TicketSummarySchema, { ...summary, activity: "failed" });
   bad(TicketSummarySchema, { ...summary, title: "" });
   bad(TicketSummarySchema, { ...summary, status: "open" });
@@ -243,7 +273,8 @@ test("ticketTitle, isClosedTicket and ticketTodoProgress follow Markdown convent
 
 test("summarizeTicket derives title, preview, todoProgress, activity and lastWorker", () => {
   const openTicket = ticket({
-    content: "Plain lead\n\n- [ ] a\n- [x] b\n- [X] c",
+    content: "# Status\n\nPlain lead conclusion.\n\n- [ ] a\n- [x] b\n- [X] c",
+    updatedAt: 500,
   });
   const untitled = summarizeTicket(ticket({ content: "" }));
   ok(TicketSummarySchema, untitled);
@@ -252,11 +283,14 @@ test("summarizeTicket derives title, preview, todoProgress, activity and lastWor
 
   const open = summarizeTicket(openTicket);
   ok(TicketSummarySchema, open);
-  assert.equal(open.title, "Plain lead");
+  assert.equal(open.title, "Status");
+  assert.equal(open.preview, "Plain lead conclusion.");
+  assert.equal(open.revision, 3);
+  assert.equal(open.contentUpdatedAt, 90);
+  assert.equal(open.updatedAt, 500);
   assert.equal(open.activity, undefined);
   assert.deepEqual(open.todoProgress, { total: 3, completed: 2 });
   assert.ok(!("profile" in open));
-  assert.ok(open.preview?.startsWith("Plain lead"));
 
   const running = worker({ activity: "running", startedAt: 20 });
   const idleOpen = worker({ id: WorkerId.from(4), activity: "idle", startedAt: 15 });
@@ -279,7 +313,7 @@ test("summarizeTicket derives title, preview, todoProgress, activity and lastWor
 
   const withReply = worker({
     activity: "idle",
-    reply: { entryId: 9, summary: "Checked **all** paths" },
+    reply: { entryId: 9, summary: "Worker reply must not become summary" },
     startedAt: 30,
   });
   const olderReply = worker({
@@ -288,12 +322,15 @@ test("summarizeTicket derives title, preview, todoProgress, activity and lastWor
     reply: { entryId: 3, summary: "Older" },
     startedAt: 5,
   });
-  assert.equal(replySummary(withReply), "Checked **all** paths");
-  const row = summarizeTicket(ticket({ workers: [olderReply, withReply, running] }));
+  assert.equal(replySummary(withReply), "Worker reply must not become summary");
+  const row = summarizeTicket(
+    ticket({ content: "# Brief\n\nRouter conclusion.", workers: [olderReply, withReply, running] }),
+  );
+  assert.equal(row.preview, "Router conclusion.");
   assert.deepEqual(row.lastWorker, {
     workerId: withReply.id,
     title: withReply.title,
-    text: "Checked **all** paths",
+    text: "Worker reply must not become summary",
   });
   const override = summarizeTicket(ticket({ workers: [olderReply, withReply] }), {
     lastWorker: olderReply,
@@ -311,7 +348,14 @@ test("summarizeTicket derives title, preview, todoProgress, activity and lastWor
   });
   assert.equal(closed.closedAt, 40);
   assert.equal(closed.activity, undefined);
-  assert.equal(ticketPreview("## Heading\n\nBody `code` text"), "Heading: Body code text");
+  assert.equal(ticketPreview("## Heading\n\nBody `code` text"), "Body code text");
+  assert.equal(
+    ticketPreview(
+      "```\n- [x] example\n\n# Fake\n```\n\n> quoted\n\n[only](https://example.com)\n\nReal **conclusion**.",
+    ),
+    "Real conclusion.",
+  );
+  assert.equal(ticketPreview("# Only title\n\n## Section\n\n```\ncode\n```\n"), undefined);
 });
 
 const question = (text: string): RouterQuestion => ({
@@ -465,21 +509,29 @@ test("ticket HTTP client uses pinned routes and bodies without legacy methods", 
   );
   assert.equal(calls.at(-1)?.signal, signal);
 
-  assert.deepEqual(await client.openTicket(projectId, ticketId, signal), { ticket: ticket() });
+  assert.deepEqual(
+    await client.openTicket(projectId, ticketId, { revision: 3, requestId: "open-1" }, signal),
+    { ticket: ticket() },
+  );
   assert.deepEqual(calls.at(-1), {
     method: "POST",
     url: `${base}/open`,
-    body: "{}",
+    body: JSON.stringify({ revision: 3, requestId: "open-1" }),
     contentType: "application/json",
     signal,
   });
 
-  const closed = await client.closeTicket(projectId, ticketId, signal);
+  const closed = await client.closeTicket(
+    projectId,
+    ticketId,
+    { revision: 4, requestId: "close-1" },
+    signal,
+  );
   assert.equal(closed.ticket.closedAt, 500);
   assert.deepEqual(calls.at(-1), {
     method: "POST",
     url: `${base}/close`,
-    body: "{}",
+    body: JSON.stringify({ revision: 4, requestId: "close-1" }),
     contentType: "application/json",
     signal,
   });
@@ -503,21 +555,39 @@ test("ticket HTTP client uses pinned routes and bodies without legacy methods", 
   assert.equal(calls.at(-1)?.method, "GET");
   assert.equal(calls.at(-1)?.signal, signal);
 
-  assert.deepEqual(await client.deleteTicket(projectId, ticketId, signal), {
-    ok: true,
-    id: ticketId,
-  });
+  assert.deepEqual(
+    await client.deleteTicket(projectId, ticketId, { revision: 5, requestId: "del-1" }, signal),
+    {
+      ok: true,
+      id: ticketId,
+    },
+  );
   assert.deepEqual(calls.at(-1), {
     method: "DELETE",
     url: base,
-    body: undefined,
-    contentType: null,
+    body: JSON.stringify({ revision: 5, requestId: "del-1" }),
+    contentType: "application/json",
     signal,
   });
 
-  await client.deleteTicket(projectId, ticketId);
-  assert.equal(calls.at(-1)?.body, undefined);
+  await client.deleteTicket(projectId, ticketId, { revision: 5, requestId: "del-2" });
+  assert.equal(calls.at(-1)?.body, JSON.stringify({ revision: 5, requestId: "del-2" }));
   assert.equal(calls.at(-1)?.signal, undefined);
+});
+
+test("TicketMutationRequestSchema requires a positive revision and safe requestId", () => {
+  ok(TicketMutationRequestSchema, { revision: 1, requestId: "a-1.2:3" });
+  for (const value of [
+    {},
+    { revision: 0, requestId: "ok" },
+    { revision: 1.5, requestId: "ok" },
+    { revision: 1 },
+    { revision: 1, requestId: "" },
+    { revision: 1, requestId: "has space" },
+    { revision: 1, requestId: "x".repeat(129) },
+  ]) {
+    bad(TicketMutationRequestSchema, value);
+  }
 });
 
 test("only explicit HTTP addresses become links, without the Markdown around them", () => {
@@ -533,6 +603,8 @@ test("CloseWorkerResponseSchema is a closed discriminated union and rejects clos
   const ticket = {
     id: TicketId.from(1),
     content: "# T",
+    revision: 1,
+    contentUpdatedAt: 1,
     workers: [],
     activeTasks: 0,
     failedTasks: 0,

@@ -1,5 +1,6 @@
 import { arr, bool, int, num, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
 import { RunFailureSummarySchema, TicketId, WorkerId, WorkerTitleSchema } from "./common.ts";
+import { TicketRevisionSchema } from "./ticket.ts";
 
 export const TICKET_PREVIEW_CHARS = 200;
 
@@ -18,6 +19,8 @@ const TodoProgressSchema = obj({
 export const TicketSummarySchema = obj({
   id: TicketId.schema,
   title: str({ minLength: 1 }),
+  revision: TicketRevisionSchema,
+  contentUpdatedAt: num(),
   closedAt: opt(num()),
   activity: opt(oneOf(["running", "idle"])),
   preview: opt(str()),

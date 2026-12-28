@@ -29,6 +29,8 @@ import {
   openTestProject,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
+  userDeleteTicket,
   waitFor,
   waitForTicketWorkerCleanup,
 } from "./project-fixture.ts";
@@ -425,7 +427,8 @@ test("deleting a Ticket before reading usage retains each Worker's UTC day and c
     await p.tickets.closeWorker(first.id, first.workerId);
     await p.tickets.closeWorker(first.id, second.workerId);
     await waitForTicketWorkerCleanup(p, await p.tickets.get(first.id));
-    await p.tickets.delete(first.id);
+    await userCloseTicket(p, first.id);
+    await userDeleteTicket(p, first.id);
     const [report, other] = await Promise.all([p.usageReport(), p.usageReport()]);
     assert.deepEqual(other, report);
     const { daily } = report;

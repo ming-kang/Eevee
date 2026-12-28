@@ -5,6 +5,7 @@ import {
   appendMatches,
   highlightParts,
   matchSelection,
+  mergeTicketHits,
   visibleSearch,
 } from "./ticket-search-core.ts";
 
@@ -41,6 +42,46 @@ test("a match opens where its words are, with the words marked", () => {
     ["Retr", "C++", "retr"],
   );
   assert.deepEqual(highlightParts("plain", " "), [{ text: "plain", hit: false }]);
+});
+
+test("merging local and server matches keeps server hit sources and live summaries", () => {
+  const id3 = TicketId.from(3);
+  const id5 = TicketId.from(5);
+  const localTitleOnly = { ticket: row(3) };
+  const localHit = {
+    ticket: row(5),
+    match: { ticketId: id5, where: "content" as const, text: "preview match" },
+  };
+  const serverContent = {
+    ticket: { ...row(3), title: "Server copy" },
+    match: { ticketId: id3, where: "content" as const, text: "full body match" },
+  };
+  const serverWorker = {
+    ticket: row(5),
+    match: {
+      ticketId: id5,
+      where: "worker" as const,
+      text: "worker match",
+      workerId: WorkerId.from(2),
+    },
+  };
+  const merged = mergeTicketHits(
+    [localTitleOnly, localHit],
+    [serverContent, serverWorker],
+    "match",
+    (ticket) => ticket.id,
+  );
+  assert.deepEqual(
+    merged.map((hit) => [hit.ticket.title, hit.match?.text]),
+    [
+      ["Ticket 3", "full body match"],
+      ["Ticket 5", "worker match"],
+    ],
+  );
+  assert.deepEqual(
+    mergeTicketHits([], [serverContent], "t-3", (ticket) => ticket.id).map((hit) => hit.ticket.id),
+    [id3],
+  );
 });
 
 test("earlier results stay while a query narrows and go when it changes", () => {

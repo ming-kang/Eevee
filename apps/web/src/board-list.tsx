@@ -9,7 +9,6 @@ import type {
 import {
   ArrowDown,
   ArrowUp,
-  ArrowUpRight,
   ChevronDown,
   GripVertical,
   KanbanSquare,
@@ -19,6 +18,7 @@ import {
   PinOff,
   RotateCcw,
   Search,
+  TriangleAlert,
   X,
 } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
@@ -28,7 +28,6 @@ import { type BoardSelection, ticketState } from "./board.ts";
 import {
   type BoardListAction,
   boardListContent,
-  boardListSummaryText,
   boardListTimestamp,
   boardTicketGroups,
   questionSubject,
@@ -50,14 +49,15 @@ import { useReadingMemory } from "./navigation.ts";
 import { PlaceLink } from "./place-link.tsx";
 import type { ProjectHistoryLoader } from "./project-events.tsx";
 import { RelativeTime } from "./relative-time.tsx";
+import { failureSummary } from "./run-feedback.ts";
 import { ariaShortcut, matchesShortcut, shortcutKeys } from "./shortcuts.ts";
 import { isUnseenFinish } from "./ticket-reads.ts";
 import { useTicketSearch } from "./ticket-search.ts";
 import {
-  appendMatches,
   highlightParts,
   localTicketMatches,
   matchSelection,
+  mergeTicketHits,
 } from "./ticket-search-core.ts";
 import { showToast } from "./toast.ts";
 import { ErrorLine } from "./ui.tsx";
@@ -124,15 +124,15 @@ export function BoardList({
     if (!query.trim()) return undefined;
     const live = new Map(tickets.map((ticket) => [ticket.id, ticket]));
     const places = new Map(search.matches.map((match) => [match.ticketId, match]));
-    const found = search.tickets.map((ticket) => ({
-      ticket: live.get(ticket.id) ?? ticket,
-      match: places.get(ticket.id),
-    }));
-    return appendMatches(
+    const found = search.tickets.map((ticket) => {
+      const match = places.get(ticket.id);
+      return { ticket: live.get(ticket.id) ?? ticket, ...(match ? { match } : {}) };
+    });
+    return mergeTicketHits(
       localTicketMatches(tickets, query, questions),
       found,
       query,
-      ({ ticket }) => ticket.id,
+      (item) => item.id,
     );
   }, [tickets, query, questions, search.tickets, search.matches]);
 
@@ -176,7 +176,6 @@ export function BoardList({
 
   function actionLabel(item: BoardListAction): string {
     if (item.kind === "tasks") return t("Background tasks");
-    if (item.kind === "link") return t("Open link");
     return t("Answer");
   }
 
@@ -237,13 +236,12 @@ export function BoardList({
   }
 
   function ticketCard(ticket: Ticket, match?: TicketMatch) {
-    const { message, actions } = boardListContent(ticket, questions);
+    const { summary, question, failure, actions } = boardListContent(ticket, questions);
     const todos = ticket.todoProgress;
     const closed = ticket.closedAt !== undefined;
-    const showTodos = todos.total > 0 && !closed;
+    const showTodos = todos.total > 0;
     const pinned = boardOrder.pinned.includes(ticket.id);
-    const waitingForUser = message.kind === "question";
-    const summary = boardListSummaryText(message, ticket.title, t);
+    const waitingForUser = question !== undefined;
     const state = ticketState(ticket, waitingForUser);
     const zone = filtered ? undefined : zones.get(ticket.id);
     const reorderable = zone !== undefined && zone.length > 1;
@@ -300,7 +298,7 @@ export function BoardList({
           href={ticketAddress(projectId, destination)}
           title={summary ? `${ticket.title}\n${summary}` : ticket.title}
           aria-label={ticket.title}
-          aria-describedby={match || summary ? summaryId : undefined}
+          aria-describedby={summary || question || match ? summaryId : undefined}
           open={() => open(destination)}
         >
           <span className="ticket-title">
@@ -355,53 +353,49 @@ export function BoardList({
             />
           </span>
         </div>
-        {(match || summary || showTodos || actions.length > 0) && (
-          <div className="ticket-summary">
-            {(match || summary) && (
-              <span
-                id={summaryId}
-                className="ticket-preview"
-                data-failure={!match && message.kind === "failure" ? "" : undefined}
-                data-question={!match && waitingForUser ? "" : undefined}
-              >
-                {match ? (
-                  <>
-                    <span className="ticket-match">
-                      {t(MATCH_LABELS[match.where])}
-                      {match.workerId && ` ${match.workerId}`}
-                    </span>{" "}
-                    <Highlighted text={match.text} query={query} />
-                  </>
-                ) : (
-                  summary && (filtered ? <Highlighted text={summary} query={query} /> : summary)
-                )}
+        {(question || summary || match || showTodos || failure || actions.length > 0) && (
+          <div className="ticket-summary" id={summaryId}>
+            {question && (
+              <span className="ticket-question">
+                {filtered ? <Highlighted text={question} query={query} /> : question}
               </span>
             )}
-            {(showTodos || actions.length > 0) && (
+            {summary && (
+              <span className="ticket-preview">
+                {filtered ? <Highlighted text={summary} query={query} /> : summary}
+              </span>
+            )}
+            {match && (
+              <span className="ticket-search-hit">
+                <span className="ticket-match">
+                  {t(MATCH_LABELS[match.where])}
+                  {match.workerId && ` · ${match.workerId}`}
+                </span>{" "}
+                <Highlighted text={match.text} query={query} />
+              </span>
+            )}
+            {(failure || showTodos || actions.length > 0) && (
               <div className="ticket-side">
+                {failure && (
+                  <span className="ticket-failure" title={failureSummary(failure, t)}>
+                    <TriangleAlert aria-hidden="true" />
+                    <span>{failureSummary(failure, t)}</span>
+                  </span>
+                )}
                 {showTodos && (
-                  <span className="ticket-todo-count" title={t("To-dos")}>
-                    <progress value={todos.completed} max={todos.total} aria-label={t("To-dos")} />
-                    {todos.completed}/{todos.total}
+                  <span className="ticket-checklist" title={t("Checklist")}>
+                    <ListChecks aria-hidden="true" />
+                    <span className="sr-only">{t("Checklist")}: </span>
+                    <span>
+                      {todos.completed}/{todos.total}
+                    </span>
                   </span>
                 )}
                 {actions.length > 0 && (
                   <span className="board-list-item-actions">
                     {actions.map((item) => {
                       const label = actionLabel(item);
-                      return item.kind === "link" ? (
-                        <a
-                          key={item.kind}
-                          className="board-list-action board-list-action-icon"
-                          href={item.href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={label}
-                          title={label}
-                        >
-                          <ArrowUpRight aria-hidden="true" />
-                        </a>
-                      ) : item.kind === "tasks" ? (
+                      return item.kind === "tasks" ? (
                         <button
                           key={item.kind}
                           type="button"

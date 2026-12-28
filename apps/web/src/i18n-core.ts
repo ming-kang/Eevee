@@ -962,6 +962,8 @@ export const zhCN = {
   "Manage providers…": "管理供应商…",
   "Model profile": "Worker 预设",
   "Open {source}": "打开 {source}",
+  "Original text when quoted": "引用时的原文",
+  "View current ticket": "查看当前工单",
   "Quoted source is unavailable": "引用的来源不可用",
   "This link leads nowhere": "这个链接打不开",
   "This project no longer exists": "这个项目已不存在",
@@ -1223,6 +1225,7 @@ export const zhCN = {
   "Stop “{name}”?": "停止“{name}”？",
   "Send after this turn": "本轮结束后发送",
   "To-dos": "清单",
+  Checklist: "清单",
   Progress: "进展",
   "No run messages yet.": "暂无运行消息。",
   "Stop ticket": "停止工单",
@@ -1275,6 +1278,8 @@ export const zhCN = {
   "This is too large to send. The limit is {limitMb} MB.":
     "内容太大，无法发送。上限是 {limitMb} MB。",
   "Something went wrong in Eevee. Try again.": "Eevee 内部出错了，请重试。",
+  "This project’s tickets were saved in a format this Eevee version can’t read. Your original data is kept and won’t be cleared or migrated automatically.":
+    "当前 Eevee 版本无法读取这个项目的工单数据。原始数据已保留，不会被清空或自动迁移。",
   "Eevee is shutting down. Start it again, then retry.": "Eevee 正在关闭。请重新启动后再试。",
   "Eevee is still getting ready. Try again in a moment.": "Eevee 还在准备中，请稍后重试。",
   "Earlier settings are still being applied. Try again in a moment.":
@@ -1315,8 +1320,22 @@ export const zhCN = {
   "This changed while you were looking at it. Check the latest and try again.":
     "内容刚刚有更新，请查看最新状态后重试。",
   "This ticket no longer exists.": "这张工单已不存在。",
-  "This ticket can’t be closed or deleted yet. The details show what is still unfinished.":
-    "这张工单暂时不能关闭或删除，详情中列出了尚未完成的事项。",
+  "This ticket can’t be closed or deleted yet. Handle these items below (or wait for them to finish), then try again:":
+    "这张工单暂时不能关闭或删除。请先处理下面的事项（或等它们完成），再重试：",
+  "This ticket can’t be closed or deleted yet. Review the reason and try again once it is resolved.":
+    "这张工单暂时不能关闭或删除。请查看原因，待其解决后再重试。",
+  "Running — wait for it to finish, or open this Worker and close it individually.":
+    "正在运行：等它完成，或打开该 Worker 单独关闭。",
+  "Cleaning up — wait a moment for teardown to finish, then try again.":
+    "正在清理收尾：稍等清理完成后再重试。",
+  "Active background tasks — finish or stop the tasks first, or close the Worker to stop them.":
+    "有活跃后台任务：先结束或停止任务，或单独关闭该 Worker 以停止其任务。",
+  "Queued work — wait for the queue to dispatch or drain before closing.":
+    "有排队中的工作：等队列派出或排空后再关闭。",
+  "Undelivered result — let the result finish reaching the Router, then retry.":
+    "结果尚未交付：等结果送达 Router 后再重试。",
+  "Unread guidance — let the Worker read it first (closing the Worker discards unread guidance).":
+    "有未读指导：先让 Worker 读取（直接关闭该 Worker 会丢弃未读指导）。",
   "This Worker has already finished.": "这个 Worker 已经结束了。",
   "This question no longer exists.": "这个问题已不存在。",
   "This question was already answered or withdrawn.": "这个问题已经回答过或已撤回。",
@@ -1514,6 +1533,16 @@ export const zhCN = {
   "Closed {count} Workers": "关闭 {count} 位 Worker",
   "Ticket actions": "工单操作",
   "Mark as read": "标为已读",
+  "Body updated": "正文更新",
+  "Closing stops progress only, not accepting the result; unchecked items stay. You can reopen later without starting work.":
+    "关闭只表示不再推进，不等于验收，未勾项会保留。之后可以重新打开，但不会自动开工。",
+  "Idle Workers also close with it and stay closed after reopening.":
+    "空闲的 Worker 会一并关闭，重开后也不会恢复。",
+  "Pending questions will be withdrawn.": "待答问题会一并撤回。",
+  "Ticket changed since this dialog opened. Cancel and review the latest text, then try again.":
+    "工单在确认前已有改动。请取消并核对最新正文后再试。",
+  "You won’t be able to view this ticket or its Worker conversations in Eevee again. Disk history, attachments, and workspace files are not erased; ticket numbers are never reused.":
+    "删除后将无法在 Eevee 中再次查看这张工单或其 Worker 的会话；磁盘上的历史、附件和工作区文件都会保留，工单编号也不会复用。",
 };
 
 export type LocaleKey = keyof typeof zhCN;

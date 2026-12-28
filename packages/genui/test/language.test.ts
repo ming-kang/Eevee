@@ -730,9 +730,9 @@ describe("callbacks that change the array they are given", () => {
 
 describe("checking without live tickets", () => {
   const source = `const t = useTicket("t-1")
-const [pick, setPick] = useState(t.lastReply.split("\\n")[0].length)
+const [pick, setPick] = useState(t.preview.split("\\n")[0].length)
 const TONE = { done: "success", open: "neutral" }
-const lines = t.lastReply.split("\\n").map((title) => ({ title, status: t.status }))
+const lines = t.preview.split("\\n").map((title) => ({ title, status: t.status }))
 const done = t.todoProgress.completed
 function Row2({ a }) { if (!a) { return <Text>none</Text> } return <Badge tone={TONE[a.status]}>{a.title.toUpperCase()}</Badge> }
 <Card title={t.title}>

@@ -28,7 +28,13 @@ const QuoteAnchorSchema = union([
     diff: opt(lit(true)),
     context: opt(QuoteContextSchema),
   }),
-  obj({ kind: lit("ticket"), ticketId: TicketId.schema, title: str() }),
+  obj({
+    kind: lit("ticket"),
+    ticketId: TicketId.schema,
+    title: str(),
+    revision: opt(positive),
+    context: opt(QuoteContextSchema),
+  }),
   obj({
     kind: lit("message"),
     ticketId: opt(TicketId.schema),

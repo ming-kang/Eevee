@@ -34,6 +34,7 @@ function worker(serial: number): StoredWorker {
     cwd: "/workspace",
     title: `Work ${serial}`,
     startedAt: 1,
+    updatedAt: 1,
   };
 }
 
@@ -41,8 +42,11 @@ function ticket(id: TicketId, workers: StoredWorker[]): StoredTicket {
   return {
     id,
     content: `# ${id}\n`,
+    revision: 1,
+    workerIds: workers.map((item) => item.id),
     workers,
     createdAt: 1,
+    contentUpdatedAt: 1,
     updatedAt: 1,
   };
 }
@@ -89,11 +93,15 @@ function piTask(conversationId: number, record: BackgroundTaskRecord) {
   };
 }
 
+function runOf(tickets: StoredTicket[], conversationId: number) {
+  for (const item of tickets)
+    for (const worker of item.workers)
+      if (WorkerId.number(worker.id) === conversationId) return { ticketId: item.id, worker };
+  return undefined;
+}
+
 function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRecord[]>) {
   const byId = new Map(tickets.map((item) => [item.id, item]));
-  const reverse = new Map<number, TicketId>();
-  for (const item of tickets)
-    for (const member of item.workers) reverse.set(WorkerId.number(member.id), item.id);
   const reads: string[] = [];
   const reader = {
     async snapshot(doc: { definition: { kind: string } }, arg1: unknown) {
@@ -107,6 +115,7 @@ function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRec
         const item = byId.get(ticketId);
         return item === undefined ? undefined : { ticket: item };
       }
+      if (doc === WorkerRunDoc) return runOf(tickets, Number(arg1));
       return undefined;
     },
     async commit<T>(change: (tx: unknown) => T): Promise<T> {
@@ -120,7 +129,7 @@ function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRec
           if (doc === WorkerRunDoc) {
             const convId = Number(id);
             reads.push(`membership:${convId}`);
-            return { ticketId: reverse.get(convId) };
+            return runOf(tickets, convId) ?? {};
           }
           assert.equal(doc, TicketDoc);
           reads.push(`ticket-tx:${String(id)}`);
@@ -214,6 +223,7 @@ test("Router opening limits old Workers without hiding active work or reading cl
         if (id === b) return { ticket: { ...ticket(b, []), closedAt: 50 } };
         return undefined;
       }
+      if (doc === WorkerRunDoc) return runOf([current], Number(id));
       if (doc === LiveDoc)
         return ["10", "111"].includes(String(id))
           ? { run: { taskId: 1, inputs: [], turns: 0 } }

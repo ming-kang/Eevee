@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { summarizeTicket, type Ticket, TicketId, WorkerId } from "@eevee/protocol";
-import { ticketState, WORKER_ACTIVITY_LABELS, workerActivityState } from "./board.ts";
+import {
+  activeBoardWork,
+  ticketState,
+  WORKER_ACTIVITY_LABELS,
+  workerActivityState,
+} from "./board.ts";
 import { translate } from "./i18n-core.ts";
 
 test("ticketState reads ticket summary activity rather than worker-only Ticket detail", () => {
   const detail: Ticket = {
     id: TicketId.from(99),
-    content: "# Running work",
+    content: "# Running work\n\nRouter summary paragraph.",
+    revision: 4,
+    contentUpdatedAt: 1,
     workers: [
       {
         id: WorkerId.from(1),
@@ -31,6 +38,31 @@ test("ticketState reads ticket summary activity rather than worker-only Ticket d
     ],
   });
   assert.equal(ticketState(queued), "running");
+});
+
+test("active board work reads the summary preview, never a lastWorker reply", () => {
+  const detail: Ticket = {
+    id: TicketId.from(100),
+    content: "# Running\n\nRouter conclusion for progress.",
+    revision: 2,
+    contentUpdatedAt: 5,
+    workers: [
+      {
+        id: WorkerId.from(2),
+        title: "Work",
+        cwd: ".",
+        activity: "running",
+        reply: { entryId: 8, summary: "Worker chatter that disagrees" },
+        startedAt: 1,
+      },
+    ],
+    activeTasks: 0,
+    failedTasks: 0,
+    createdAt: 1,
+    updatedAt: 5,
+  };
+  const work = activeBoardWork([summarizeTicket(detail)], new Set());
+  assert.equal(work?.progress, "Router conclusion for progress.");
 });
 
 test("a Worker with a reply stays replied in the picker and session header", () => {

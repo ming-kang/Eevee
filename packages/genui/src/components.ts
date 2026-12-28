@@ -475,7 +475,7 @@ export const CATALOG = {
     topic: "mock",
   },
   Ticket: {
-    summary: "Live Ticket card: title, status, and progress.",
+    summary: "Live Ticket card: title, body preview, and status.",
     group: "eevee",
     props: { href: { type: "link", required: true, doc: "eevee:t-1" } },
     children: "none",

@@ -22,6 +22,8 @@ const ticket = (
 ): TicketSummary => ({
   id: TicketId.from(id),
   title: `Ticket ${id}`,
+  revision: 1,
+  contentUpdatedAt: updatedAt,
   todoProgress: { total: 0, completed: 0 },
   ...(closed ? { closedAt: updatedAt } : {}),
   activeTasks: 0,
@@ -155,7 +157,7 @@ test("active board work counts running open tickets and leads with the most rece
       count: 2,
       selection: { id: running.id },
       title: "Run",
-      progress: "Working",
+      progress: "Building",
     },
   );
   assert.deepEqual(activeBoardWork([olderRunning], new Set())?.selection, { id: olderRunning.id });

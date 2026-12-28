@@ -29,6 +29,8 @@ import {
   routerEditTicket,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
+  userDeleteTicket,
   waitFor,
   waitForTicketWorkerCleanup,
   workerOf,
@@ -328,7 +330,7 @@ test("closing a Ticket and Router-closing its Workers withdraw questions without
       { kind: "start", profile: "Balanced", title: "Follow-up" },
       "check the earlier result",
     );
-    await assert.rejects(project.tickets.close(stop.id), { code: "ticket_busy" });
+    await assert.rejects(userCloseTicket(project, stop.id), { code: "ticket_busy" });
     await routerCloseWorker(project, stop.workerId);
     await routerCloseWorker(project, held.workerId);
     await waitForTicketWorkerCleanup(project, await project.tickets.get(stop.id));
@@ -438,7 +440,7 @@ test("Ticket Markdown lifecycle: open, brief, reply, close, Markdown checkbox ed
     );
     await project.tickets.closeWorker(outline.id, sent.workerId);
     await waitForTicketWorkerCleanup(project, await project.tickets.get(outline.id));
-    const closedOutline = await project.tickets.close(outline.id);
+    const closedOutline = await userCloseTicket(project, outline.id);
     assert.ok(closedOutline.closedAt !== undefined);
     await assert.rejects(
       routerEditTicket(project, outline.id, { oldText: "Draft outline", newText: "x" }),
@@ -493,7 +495,7 @@ test("Ticket Markdown lifecycle: open, brief, reply, close, Markdown checkbox ed
     assert.ok(firstVerifyWorker);
     await routerCloseWorker(project, firstVerifyWorker.id);
     await waitForTicketWorkerCleanup(project, await project.tickets.get(outline.id));
-    await project.tickets.delete(outline.id);
+    await userDeleteTicket(project, outline.id);
     assert.equal((await project.tickets.list()).length, 1);
     await waitFor(() => isProjectQuiet(project), "project quiet");
   } finally {

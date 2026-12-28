@@ -19,7 +19,6 @@ export type TicketView = {
   readonly waitingForUser: boolean;
   readonly todoProgress: { readonly total: number; readonly completed: number };
   readonly preview: string;
-  readonly lastReply: string;
 };
 
 export const absentTicket = (id: string, state: "loading" | "missing"): TicketView => ({
@@ -31,7 +30,6 @@ export const absentTicket = (id: string, state: "loading" | "missing"): TicketVi
   waitingForUser: false,
   todoProgress: { total: 0, completed: 0 },
   preview: "",
-  lastReply: "",
 });
 
 /** "loading" keeps text free of claims about a Ticket; an unknown value would take both sides of every condition. */

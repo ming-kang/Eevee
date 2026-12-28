@@ -22,6 +22,8 @@ import {
   routerCreateTicket,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
+  userOpenTicket,
   waitFor,
   workerOf,
 } from "./project-fixture.ts";
@@ -569,9 +571,9 @@ test("7. deleted outbox symbols absent from source; user facts idle direct write
   });
   const p = f.project;
   const t1 = await routerCreateTicket(p, { content: "# Lifecycle one" });
-  await p.tickets.close(t1.id);
+  await userCloseTicket(p, t1.id);
   const callsBeforeReopen = modelCalls;
-  await p.tickets.open(t1.id);
+  await userOpenTicket(p, t1.id);
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(modelCalls, callsBeforeReopen, "idle user reopen starts 0 model calls");
   assert.ok(
@@ -586,7 +588,7 @@ test("7. deleted outbox symbols absent from source; user facts idle direct write
     return f.project.root.context !== undefined && modelCalls > callsBeforeReopen;
   }, "router model entered");
   const callsBeforeClose = modelCalls;
-  await p.tickets.close(t1.id);
+  await userCloseTicket(p, t1.id);
   routerGate.resolve();
   await routerBusy;
   await waitFor(
@@ -606,7 +608,7 @@ test("7. deleted outbox symbols absent from source; user facts idle direct write
     "close fact notes prior unhandled items superseded",
   );
 
-  await p.tickets.close(t1.id).catch(() => undefined);
+  await userCloseTicket(p, t1.id).catch(() => undefined);
 });
 
 test("8. four-state worker activity and ProjectStateTracker LiveDoc updates without WorkerRunDoc change", async (t) => {

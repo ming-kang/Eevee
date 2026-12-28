@@ -21,6 +21,7 @@ import {
   openTestProject,
   routerCreateTicket,
   routerSendTicket,
+  userCloseTicket,
   waitFor,
   workerOf,
 } from "./project-fixture.ts";
@@ -118,7 +119,7 @@ test("retained guidance after model failure is idle, evictable, and runs only af
   assert.ok(opening);
   assert.ok(opening.includes("[open, idle]"), opening);
 
-  await assert.rejects(p.tickets.close(ticketId), { code: "ticket_busy" });
+  await assert.rejects(userCloseTicket(p, ticketId), { code: "ticket_busy" });
 
   const reopened = await f.restart(async (storage) => {
     assert.equal(await storageHasUnfinishedWork(storage, CTX), false);
@@ -134,7 +135,7 @@ test("retained guidance after model failure is idle, evictable, and runs only af
       JSON.stringify(item).includes("M2-RETAINED-GUIDANCE"),
     ),
   );
-  await assert.rejects(reopened.tickets.close(ticketId), { code: "ticket_busy" });
+  await assert.rejects(userCloseTicket(reopened, ticketId), { code: "ticket_busy" });
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(workerRequests.length, 1, "retained M2 did not start another inference");
 

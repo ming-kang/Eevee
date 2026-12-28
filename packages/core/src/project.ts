@@ -27,6 +27,7 @@ import type {
   SearchTicketsQuery,
   TicketId,
   TicketMentionsQuery,
+  TicketMutationRequest,
   TreeQuery,
   WorkerId,
 } from "@eevee/protocol";
@@ -66,15 +67,9 @@ import {
   readTaskOutput,
   subscribeTaskStream,
 } from "./task-ops.ts";
+import { mutateTicket } from "./ticket-changes.ts";
 import { listTicketMentions } from "./ticket-mentions.ts";
-import {
-  closeTicket,
-  closeWorker,
-  deleteTicket,
-  listTickets,
-  openTicket,
-  readTicket,
-} from "./ticket-ops.ts";
+import { closeWorker, listTickets, readTicket } from "./ticket-ops.ts";
 import { readWorkerResult } from "./ticket-results.ts";
 import { searchTickets } from "./ticket-search.ts";
 import { workerTicketId } from "./ticket-store.ts";
@@ -157,6 +152,18 @@ function projectOperations(
     compact: async (instructions?: string) => (await startCompaction(instructions))(),
   };
 
+  const changeTicket = (
+    action: "open" | "close" | "delete",
+    ticketId: TicketId,
+    input: TicketMutationRequest,
+  ) =>
+    mutateTicket(
+      harness,
+      { by: "user", command: { action, ticketId, revision: input?.revision } },
+      input?.requestId,
+      context,
+    );
+
   const tickets = {
     list: () => listTickets(harness, context),
     search: (query: SearchTicketsQuery) => searchTickets(harness, query, context),
@@ -165,15 +172,22 @@ function projectOperations(
       listTicketMentions(harness, root, projectId, id, query, context),
     workerTicket: (workerId: WorkerId) => workerTicketId(harness, workerId, context),
     result: (id: TicketId, workerId: WorkerId) => readWorkerResult(harness, id, workerId, context),
-    open: (id: TicketId) => openTicket(harness, id, "user", context),
-    close: (id: TicketId) => closeTicket(harness, id, "user", context),
+    open: async (id: TicketId, input: TicketMutationRequest) => {
+      await changeTicket("open", id, input);
+      return readTicket(harness, id, context);
+    },
+    close: async (id: TicketId, input: TicketMutationRequest) => {
+      await changeTicket("close", id, input);
+      return readTicket(harness, id, context);
+    },
     closeWorker: (id: TicketId, workerId: WorkerId, options?: { readonly stopTasks?: boolean }) =>
       closeWorker(harness, workerId, "user", context, {
         expectedTicketId: id,
         cleanupTask: runtime.workerCleanupTask,
         ...(options?.stopTasks === undefined ? {} : { stopTasks: options.stopTasks }),
       }),
-    delete: (id: TicketId) => deleteTicket(harness, id, context),
+    delete: async (id: TicketId, input: TicketMutationRequest) =>
+      (await changeTicket("delete", id, input)).id,
   };
 
   const backgroundTasks = {

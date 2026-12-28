@@ -91,7 +91,7 @@ export async function workerActivitiesInTx(
 }
 
 function toWorker(
-  { editedPaths: _, ...worker }: StoredWorker,
+  { editedPaths: _editedPaths, updatedAt: _updatedAt, ...worker }: StoredWorker,
   activity: TicketWorkerActivity,
 ): TicketWorker {
   return {
@@ -111,6 +111,8 @@ export function toTicket(
   return {
     id: stored.id,
     content: stored.content,
+    revision: stored.revision,
+    contentUpdatedAt: stored.contentUpdatedAt,
     ...(stored.closedAt === undefined ? {} : { closedAt: stored.closedAt }),
     workers: stored.workers.map((worker) =>
       toWorker(
@@ -121,7 +123,10 @@ export function toTicket(
     activeTasks: taskCounts.activeTasks,
     failedTasks: taskCounts.failedTasks,
     createdAt: stored.createdAt,
-    updatedAt: stored.updatedAt,
+    updatedAt: Math.max(
+      stored.updatedAt,
+      ...stored.workers.map((worker) => worker.updatedAt ?? worker.startedAt),
+    ),
   };
 }
 

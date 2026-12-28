@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import { configure, type Harness, ROOT_CONVERSATION_ID, type Tx } from "@earendil-works/pi-durable";
+import { canonicalJson } from "@eevee/agent";
 import {
   isClosedTicket,
   type SendTicketResponse,
@@ -13,8 +15,8 @@ import { submitInput } from "./agent-input.ts";
 import {
   AgentScheduleDoc,
   RouterDispatchEntry,
-  type StoredTicket,
   type StoredWorker,
+  type TicketRecord,
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -22,8 +24,9 @@ import { ticketTaskCountsInTx } from "./task-events.ts";
 import {
   readStoredTicket,
   requireTicketInTx,
+  requireTicketRecordInTx,
   requireWorkerInTx,
-  touchTicket,
+  touchWorker,
 } from "./ticket-store.ts";
 import { requireWorker, workerConversationId } from "./ticket-workers.ts";
 import { toTicket, workerActivitiesInTx } from "./views.ts";
@@ -44,13 +47,57 @@ function parseTarget(target: WorkerTarget): WorkerTarget {
   return normalized;
 }
 
+function dispatchFingerprint(ticketId: TicketId, target: WorkerTarget, content: string): string {
+  return createHash("sha256").update(canonicalJson({ ticketId, target, content })).digest("hex");
+}
+
+async function receiptWorkerInTx(
+  tx: Tx,
+  id: TicketId,
+  requestId: string,
+  fingerprint: string,
+): Promise<WorkerId | undefined> {
+  const receipt = await tx.submissionByRequest(ROOT_CONVERSATION_ID, requestId);
+  if (!receipt) return undefined;
+  if (receipt.type !== "write" || receipt.status !== "done")
+    throw new ProjectError("internal_error", `Dispatch receipt ${requestId} is incomplete.`);
+  const entry = await tx.entry(receipt.entry);
+  if (!RouterDispatchEntry.is(entry))
+    throw new ProjectError(
+      "internal_error",
+      `Dispatch receipt ${requestId} has no dispatch entry.`,
+    );
+  if (entry.data.ticketId !== id || entry.data.fingerprint !== fingerprint)
+    throw new ProjectError(
+      "idempotency_mismatch",
+      `Request ${requestId} was already used for another Worker dispatch.`,
+    );
+  return entry.data.workerId;
+}
+
+async function dispatchResponseInTx(
+  tx: Tx,
+  id: TicketId,
+  workerId: WorkerId,
+): Promise<SendTicketResponse> {
+  const ticket = await requireTicketInTx(tx, id);
+  return {
+    ticket: toTicket(
+      ticket,
+      await workerActivitiesInTx(tx, ticket),
+      await ticketTaskCountsInTx(tx, ticket),
+    ),
+    workerId,
+  };
+}
+
 async function startWorker(
   tx: Tx,
-  ticket: StoredTicket,
+  ticket: TicketRecord,
   target: NewWorkerTarget,
   plan: WorkerLaunchPlan,
   now: number,
-): Promise<StoredWorker> {
+): Promise<WorkerId> {
   const conversation = await tx.createConversation({
     ownership: { kind: "ownerless" },
   });
@@ -62,10 +109,13 @@ async function startWorker(
     profile: plan.profileId,
     model: plan.model,
     startedAt: now,
+    updatedAt: now,
   };
-  ticket.workers.push(worker);
-  (await tx.doc(WorkerRunDoc, conversation.id)).ticketId = ticket.id;
-  return worker;
+  ticket.workerIds.push(worker.id);
+  const run = await tx.doc(WorkerRunDoc, conversation.id);
+  run.ticketId = ticket.id;
+  run.worker = worker;
+  return worker.id;
 }
 
 export async function sendTicket(
@@ -80,6 +130,15 @@ export async function sendTicket(
   const normalized = parseTarget(target);
   if (typeof content !== "string" || !content.trim())
     throw new ProjectError("invalid_request", "Ticket message must not be empty.");
+  const requestId = `eevee.worker-input:${taskId}`;
+  const fingerprint = dispatchFingerprint(id, normalized, content);
+
+  const replay = await harness.commit(async (tx) => {
+    const workerId = await receiptWorkerInTx(tx, id, requestId, fingerprint);
+    return workerId === undefined ? undefined : dispatchResponseInTx(tx, id, workerId);
+  }, context);
+  if (replay) return replay;
+
   const before = await readStoredTicket(harness, id, context);
   if (normalized.kind === "start" && isClosedTicket(before))
     throw new ProjectError("ticket_busy", `Ticket ${id} is closed.`);
@@ -95,39 +154,26 @@ export async function sendTicket(
   const conversation = existing
     ? await harness.conversation(workerConversationId(existing.id), context)
     : undefined;
-  const requestId = `eevee.worker-input:${taskId}`;
   return harness.commit(async (tx) => {
-    const ticket = await requireTicketInTx(tx, id);
-    const response = async (workerId: WorkerId) => ({
-      ticket: toTicket(
-        ticket,
-        await workerActivitiesInTx(tx, ticket),
-        await ticketTaskCountsInTx(tx, ticket),
-      ),
-      workerId,
-    });
-    const receipt = await tx.submissionByRequest(ROOT_CONVERSATION_ID, requestId);
-    if (receipt?.type === "write" && receipt.status === "done") {
-      const entry = await tx.entry(receipt.entry);
-      if (!RouterDispatchEntry.is(entry) || entry.data.ticketId !== id)
-        throw new ProjectError("invalid_request", "Dispatch belongs to a different Ticket.");
-      return response(entry.data.workerId);
-    }
+    const replayWorkerId = await receiptWorkerInTx(tx, id, requestId, fingerprint);
+    if (replayWorkerId !== undefined) return dispatchResponseInTx(tx, id, replayWorkerId);
+
     const now = Date.now();
-    let worker: StoredWorker;
+    let workerId: WorkerId;
     if (normalized.kind === "start") {
-      if (isClosedTicket(ticket)) throw new ProjectError("ticket_busy", `Ticket ${id} is closed.`);
+      const record = await requireTicketRecordInTx(tx, id);
+      if (isClosedTicket(record)) throw new ProjectError("ticket_busy", `Ticket ${id} is closed.`);
       if (!plan)
         throw new ProjectError("ticket_busy", `Worker launch plan for ${id} is unavailable.`);
-      worker = await startWorker(tx, ticket, normalized, plan, now);
+      workerId = await startWorker(tx, record, normalized, plan, now);
       (await tx.doc(AgentScheduleDoc)).items.push({
         kind: "assignment",
-        conversationId: workerConversationId(worker.id),
+        conversationId: workerConversationId(workerId),
         requestId,
         content,
       });
     } else {
-      worker = (await requireWorkerInTx(tx, normalized.workerId, id)).worker;
+      const { worker } = await requireWorkerInTx(tx, normalized.workerId, id);
       if (!conversation || worker.closedAt !== undefined)
         throw new ProjectError(
           "ticket_busy",
@@ -139,10 +185,11 @@ export async function sendTicket(
         content,
         kind: "message",
       });
+      touchWorker(worker, now);
+      workerId = worker.id;
     }
-    touchTicket(ticket, now);
     const dispatch = await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
-      data: { ticketId: ticket.id, workerId: worker.id, text: content, at: now },
+      data: { ticketId: id, workerId, text: content, at: now, fingerprint },
     });
     await tx.createSubmission({
       type: "write",
@@ -151,6 +198,6 @@ export async function sendTicket(
       requestId,
       entry: dispatch.id,
     });
-    return response(worker.id);
+    return dispatchResponseInTx(tx, id, workerId);
   }, context);
 }

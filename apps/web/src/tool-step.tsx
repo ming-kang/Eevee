@@ -331,7 +331,7 @@ export const ToolView = memo(function ToolView({
       args?.command ||
       args?.code ||
       args?.edits ||
-      args?.oldText ||
+      args?.guidance ||
       args?.content !== undefined ||
       args?.message ||
       args?.prompt ||

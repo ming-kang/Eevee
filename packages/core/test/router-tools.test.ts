@@ -115,10 +115,16 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
       { name: "worker", args: { action: "close", workerId: "w-2", profile: "Balanced" } },
       { name: "worker", args: { action: "trace", workerId: "w-2", profile: "Balanced" } },
       { name: "ticket", args: { action: "open", ticketId: createdTicketId, content: "# Both" } },
-      { name: "ticket", args: { action: "edit", ticketId: createdTicketId } },
+      { name: "ticket", args: { action: "edit", ticketId: createdTicketId, revision: 1 } },
       {
         name: "ticket",
-        args: { action: "edit", ticketId: createdTicketId, oldText: "", newText: "x" },
+        args: {
+          action: "edit",
+          ticketId: createdTicketId,
+          revision: 1,
+          oldText: "a",
+          newText: "x",
+        },
       },
       { name: "worker", args: { action: "send", ticketId: createdTicketId } },
       {
@@ -155,8 +161,8 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
     pick(invalid, "ticket", true, "open rejects content together with ticketId");
     pick(invalid, "ticket", true, 'expected one of ["open","edit","close","list"]');
     pick(invalid, "worker", true, 'expected one of ["start","send","close","trace"]');
-    pick(invalid, "ticket", true, /edit requires ticketId/);
-    pick(invalid, "ticket", true, "non-empty oldText");
+    pick(invalid, "ticket", true, /edit requires ticketId, revision, and a non-empty edits array/);
+    pick(invalid, "ticket", true, /edits/);
     pick(invalid, "worker", true, "send requires only workerId and message.");
     pick(invalid, "worker", true, "start requires ticketId, title, prompt, and profile");
     pick(invalid, "worker", true, "trace requires workerId");
@@ -181,6 +187,7 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
     ]);
     const list = pick(lookup, "ticket", false, `t-1 [open]`);
     assert.ok(list.text.includes("Audit") && !list.text.includes("Private ticket body"));
+    assert.match(list.text, /revision 1/);
     assert.deepEqual(list.details, {
       kind: "tickets",
       tickets: [{ ticketId: createdTicketId, title: "Audit", closed: false }],
@@ -367,7 +374,7 @@ test("ticket tool returns actionable parameter recovery hints", async (t) => {
               content: "Mixed",
             }),
             fauxToolCall("ticket", { action: "open" }),
-            fauxToolCall("ticket", { action: "edit", ticketId: "t-1", oldText: "a" }),
+            fauxToolCall("ticket", { action: "edit", ticketId: "t-1", revision: 1 }),
             fauxToolCall("ticket", { action: "close", ticketId: "t-1", reason: "extra" }),
             fauxToolCall("ticket", { action: "list", ticketId: "t-1" }),
           ],
@@ -396,22 +403,30 @@ test("ticket tool returns actionable parameter recovery hints", async (t) => {
 
 test("reopening a closed Ticket with open and editing it preserves unique Markdown replacement", async (t) => {
   let step = 0;
+  let revision = 1;
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
-      if (lastNonSystem(ctx)?.role !== "user") return fauxAssistantMessage("Done.");
+      const last = lastNonSystem(ctx);
+      if (last?.role === "toolResult" && last.toolName === "ticket") {
+        const found = /revision (\d+)/.exec(messageText(last))?.[1];
+        if (found) revision = Number(found);
+        return fauxAssistantMessage("Done.");
+      }
+      if (last?.role !== "user") return fauxAssistantMessage("Done.");
       step++;
       if (step === 1)
-        return fauxAssistantMessage([fauxToolCall("ticket", { action: "open", ticketId: "t-1" })], {
-          stopReason: "toolUse",
-        });
+        return fauxAssistantMessage(
+          [fauxToolCall("ticket", { action: "open", ticketId: "t-1", revision })],
+          { stopReason: "toolUse" },
+        );
       if (step === 2)
         return fauxAssistantMessage(
           [
             fauxToolCall("ticket", {
               action: "edit",
               ticketId: "t-1",
-              oldText: "old date",
-              newText: "new date",
+              revision,
+              edits: [{ oldText: "old date", newText: "new date" }],
             }),
           ],
           { stopReason: "toolUse" },
@@ -425,6 +440,7 @@ test("reopening a closed Ticket with open and editing it preserves unique Markdo
     content: "# Poster\n\nUse the old date.\n",
   });
   await routerCloseTicket(f.project, id);
+  revision = (await tickets.get(id)).revision;
   await router.send("Reopen the poster.");
   await root.waitForIdle(BACKGROUND_CONTEXT);
   await router.send("Revise the date.");

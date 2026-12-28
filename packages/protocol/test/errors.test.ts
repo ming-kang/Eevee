@@ -136,3 +136,16 @@ test("a stream that cannot connect is a connection error", async () => {
   const client = createEeveeClient({ baseUrl: "http://127.0.0.1:1" });
   await assert.rejects(client.streamProjectSummaries().next(), EeveeConnectionError);
 });
+
+test("project_data_unsupported is a known 422 error carrying its original detail", () => {
+  const coded = new CodedError("project_data_unsupported", "Unsupported Ticket data format", {
+    detail: "Ticket t-1 is missing revision",
+  });
+  assert.equal(isApiErrorCode("project_data_unsupported"), true);
+  assert.equal(apiErrorStatus("project_data_unsupported"), 422);
+  assert.deepEqual(parseWithSchema(ApiErrorSchema, coded.toApiError()), {
+    code: "project_data_unsupported",
+    message: "Unsupported Ticket data format",
+    detail: "Ticket t-1 is missing revision",
+  });
+});

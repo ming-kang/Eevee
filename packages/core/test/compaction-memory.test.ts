@@ -15,6 +15,7 @@ import {
   routerCreateTicket,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
   waitFor,
 } from "./project-fixture.ts";
 
@@ -48,7 +49,7 @@ test("Router checkpoints distinguish history ranges from non-retrievable Ticket 
   const question = await project.questions.create({ items: [{ question: "Ship?" }] });
   await project.questions.answer(question.id, { answers: ["No, review only."] });
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
-  await project.tickets.close(ticket.id);
+  await userCloseTicket(project, ticket.id);
   for (let k = 1; k <= 9; k++) {
     await project.router.send(`Earlier subject ${k}.`);
     await project.root.waitForIdle(BACKGROUND_CONTEXT);

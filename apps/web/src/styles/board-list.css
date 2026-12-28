@@ -88,20 +88,29 @@
     height: 1.5rem;
   }
   .board-list .board-question-row .ticket-tail { margin-right: var(--board-tools-w); }
-  .board-list .ticket-summary { @apply col-start-2 -col-end-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1; }
+  .board-list .ticket-summary { @apply col-start-2 -col-end-1 row-start-2 flex min-w-0 flex-col items-start gap-1; }
   .board-list .ticket-preview {
-    @apply line-clamp-1 min-w-0 flex-1 basis-32 text-muted wrap-anywhere;
+    @apply line-clamp-1 min-w-0 w-full text-muted wrap-anywhere;
     font-size: max(0.8125rem, calc(var(--ev-reading-size) - 0.25rem));
     line-height: 1.5;
   }
-  .board-list .ticket-preview[data-question] { color: var(--ev-accent); }
-  .board-list .ticket-preview[data-failure] { color: var(--ev-danger); }
-  .board-list .ticket-side { @apply ml-auto flex items-center gap-2.5 text-xs leading-5 text-subtle; }
-  .ticket-todo-count { @apply inline-flex shrink-0 items-center gap-1.5 tabular-nums; }
-  .ticket-todo-count progress { @apply h-1 w-12 appearance-none overflow-hidden rounded-full border-0 bg-fill; }
-  .ticket-todo-count progress::-webkit-progress-bar { @apply bg-fill; }
-  .ticket-todo-count progress::-webkit-progress-value { @apply bg-accent; }
-  .ticket-todo-count progress::-moz-progress-bar { @apply bg-accent; }
+  .board-list .ticket-question {
+    @apply line-clamp-1 w-full min-w-0 font-medium wrap-anywhere;
+    color: var(--ev-accent);
+    font-size: max(0.8125rem, calc(var(--ev-reading-size) - 0.25rem));
+    line-height: 1.5;
+  }
+  .board-list .ticket-search-hit {
+    @apply line-clamp-1 w-full min-w-0 text-muted wrap-anywhere;
+    font-size: max(0.8125rem, calc(var(--ev-reading-size) - 0.25rem));
+    line-height: 1.5;
+  }
+  .board-list .ticket-side { @apply flex w-full min-w-0 flex-wrap items-center justify-end gap-2.5 text-xs leading-5 text-subtle; }
+  .board-list .ticket-failure { @apply inline-flex min-w-0 max-w-64 items-center gap-1 mr-auto; color: var(--ev-danger); }
+  .board-list .ticket-failure > svg { @apply size-3.5 shrink-0; }
+  .board-list .ticket-failure > span { @apply min-w-0 truncate; }
+  .board-list .ticket-checklist { @apply inline-flex shrink-0 items-center gap-1.5 tabular-nums; }
+  .board-list .ticket-checklist > svg { @apply size-3.5; }
 
   .board-list .board-list-item-actions { @apply relative z-[1] inline-flex items-center gap-1; }
   .board-list .board-list-action {
@@ -165,6 +174,6 @@
     .board-list .ticket-row .ticket-state { @apply size-3.5; }
     .board-list .ticket-tail { font-size: 0.6875rem; }
     .board-list .ticket-age { @apply gap-1; }
-    .board-list .ticket-preview { flex-basis: 8rem; }
+    .board-list .ticket-failure { max-width: 10rem; }
   }
 }

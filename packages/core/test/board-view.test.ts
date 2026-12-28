@@ -13,6 +13,7 @@ import {
   routerOpenTicket,
   routerSendTicket,
   startTicket,
+  userDeleteTicket,
   waitFor,
   waitForTicketWorkerCleanup,
   workerOf,
@@ -57,23 +58,29 @@ test("every open Ticket and every Ticket with a pending question stays in view, 
   const openWithWorker = await startTicket(p, { title: "Open work", prompt: "Work." });
   await waitFor(() => isProjectQuiet(p), "Worker reply");
   const idle = await routerCreateTicket(p, { content: "# Not started\n" });
-  const asked = await closedTicket(p, "Asked after closing");
+  const closedRejected = await closedTicket(p, "Closed question rejected");
+  await assert.rejects(
+    p.questions.create({ ticketId: closedRejected, items: [{ question: "Too late?" }] }),
+    { code: "ticket_busy" },
+  );
+  const asked = await routerCreateTicket(p, { content: "# Asked open\n" });
   const reopened = await closedTicket(p, "Reopened later");
   await closeMany(p, 40);
   const question = await p.questions.create({
-    ticketId: asked,
+    ticketId: asked.id,
     items: [{ question: "Keep it?" }],
   });
   for (let i = 0; i < 40; i++) await p.questions.create({ items: [{ question: `Later ${i}?` }] });
   await routerOpenTicket(p, reopened);
 
   const state = await p.snapshot();
-  for (const id of [openWithWorker.id, idle.id, asked, reopened]) {
+  for (const id of [openWithWorker.id, idle.id, asked.id, reopened]) {
     assert.ok(ids(state).has(id), `${id} is in view`);
   }
+  assert.ok(!state.questions.some((item) => item.ticketId === closedRejected));
   assert.ok(state.questions.some(({ id }) => id === question.id));
-  assert.equal(state.counts.openTickets, 3);
-  assert.equal(state.counts.totalTickets, 44);
+  assert.equal(state.counts.openTickets, 4);
+  assert.equal(state.counts.totalTickets, 45);
   assert.equal("blockedTickets" in state.counts, false);
   const openRow = state.tickets.find(({ id }) => id === openWithWorker.id);
   assert.equal(openRow?.closedAt, undefined);
@@ -101,8 +108,9 @@ test("closing, reopening and deleting Tickets keeps the view and its pages compl
   assert.ok(ids(state).has(old.id), "the latest closed Ticket is recent however old its id");
   assert.equal(state.counts.openTickets, 1);
 
-  await p.tickets.delete(reopened);
-  await p.tickets.delete(closed[39] as TicketId);
+  await routerCloseTicket(p, reopened);
+  await userDeleteTicket(p, reopened);
+  await userDeleteTicket(p, closed[39] as TicketId);
   const after = await p.snapshot();
   assert.equal(after.counts.openTickets, 0);
   const seen = ids(after);
@@ -189,9 +197,17 @@ test("search covers content, Worker summaries and questions and reports when it 
   const body = await routerCreateTicket(p, {
     content: `# Import\n\n${"Filler. ".repeat(100)}Use the Postgres dump.\n\n- [ ] Verify checksums\n`,
   });
-  const asked = await closedTicket(p, "Export");
+  const closedRejected = await closedTicket(p, "Closed Export");
+  await assert.rejects(
+    p.questions.create({
+      ticketId: closedRejected,
+      items: [{ question: "Keep the **archive**?" }],
+    }),
+    { code: "ticket_busy" },
+  );
+  const asked = await routerCreateTicket(p, { content: "# Export\n" });
   await p.questions.create({
-    ticketId: asked,
+    ticketId: asked.id,
     items: [{ question: "Keep the **archive**?" }],
   });
   const worked = await startTicket(p, {
@@ -204,7 +220,8 @@ test("search covers content, Worker summaries and questions and reports when it 
 
   assert.deepEqual(await find("postgres DUMP"), { ids: [body.id], more: false });
   assert.deepEqual((await find("checksums")).ids, [body.id]);
-  assert.deepEqual((await find("archive")).ids, [asked]);
+  assert.deepEqual((await find("archive")).ids, [asked.id]);
+  assert.ok(!(await matched("archive")).some((m) => m.ticketId === closedRejected));
   assert.deepEqual((await find("installer")).ids, [worked.id]);
   assert.deepEqual((await find("certificate")).ids, [worked.id]);
   const contentMatches = await matched("checksums");
@@ -213,7 +230,7 @@ test("search covers content, Worker summaries and questions and reports when it 
   assert.equal(contentMatches[0]?.where, "content");
   assert.match(contentMatches[0]?.text ?? "", /Verify checksums/);
   assert.deepEqual(await matched("export archive"), [
-    { ticketId: asked, where: "question", text: "Keep the archive?" },
+    { ticketId: asked.id, where: "question", text: "Keep the archive?" },
   ]);
   const [contentMatch] = await matched("postgres");
   assert.equal(contentMatch?.where, "content");

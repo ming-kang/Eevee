@@ -13,6 +13,7 @@ import {
   openTestProject,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
   waitFor,
   workerOf,
 } from "./project-fixture.ts";
@@ -157,7 +158,7 @@ test("a summary ready before Worker failure does not block Ticket closure", {
   const run = await busyWorker(t);
   await run.finishSummary();
   await run.fail();
-  const closed = await run.project.tickets.close(run.id);
+  const closed = await userCloseTicket(run.project, run.id);
   assert.notEqual(closed.closedAt, undefined);
 });
 
@@ -165,7 +166,7 @@ test("a late summary cannot write to a Worker after its Ticket closes", { timeou
   const { project, id, worker, finishSummary } = await busyWorker(t, "success");
   await waitFor(() => isProjectQuiet(project), "Worker report while summarizing");
   assert.equal((await rootWorkerReplies(project)).length, 2);
-  const closed = await project.tickets.close(id);
+  const closed = await userCloseTicket(project, id);
   assert.notEqual(closed.closedAt, undefined);
   const entries = await conversationEntries(worker);
 

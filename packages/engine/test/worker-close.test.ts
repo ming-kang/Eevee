@@ -18,6 +18,7 @@ import {
 import {
   createRouterWork,
   startTestEngine,
+  ticketMutation,
   waitFor,
   withTempDir,
   withTestEngine,
@@ -100,9 +101,19 @@ test("HTTP Board close refuses active tasks without mutating Worker, then stopTa
         return current.ticket.activeTasks === 0 && current.ticket.workers[0]?.activity === "closed";
       }, "scheduler teardown stops tasks after stopTasks close");
 
-      const closed = await closeAfterCleanup(() => client.closeTicket(projectId, ticket.id));
+      const closed = await closeAfterCleanup(async () =>
+        client.closeTicket(
+          projectId,
+          ticket.id,
+          ticketMutation((await client.getTicket(projectId, ticket.id)).ticket.revision),
+        ),
+      );
       assert.ok(closed.ticket.closedAt !== undefined);
-      const deleted = await client.deleteTicket(projectId, ticket.id);
+      const deleted = await client.deleteTicket(
+        projectId,
+        ticket.id,
+        ticketMutation(closed.ticket.revision),
+      );
       assert.equal(deleted.id, ticket.id);
     });
   });
@@ -179,7 +190,11 @@ test("strict HTTP close refuses without partial Worker closes and individual sto
       assert.ok(first.workerId !== second.workerId);
 
       const closeUrl = `${url}${API_PREFIX}/projects/${projectId}/tickets/${ticket.id}/close`;
-      const refused = await fetch(closeUrl, { method: "POST" });
+      const refused = await fetch(closeUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(ticketMutation(ticket.revision)),
+      });
       assert.equal(refused.status, 409);
       const afterRefusal = await client.getTicket(projectId, ticket.id);
       assert.equal(afterRefusal.ticket.closedAt, undefined);
@@ -216,10 +231,15 @@ test("strict HTTP close refuses without partial Worker closes and individual sto
         afterFirst.ticket.workers.find((w) => w.id === second.workerId)?.closedAt,
         undefined,
       );
-      await assert.rejects(client.closeTicket(projectId, ticket.id), (error: unknown) => {
-        assert.ok(error && typeof error === "object" && "status" in error && error.status === 409);
-        return true;
-      });
+      await assert.rejects(
+        client.closeTicket(projectId, ticket.id, ticketMutation(afterFirst.ticket.revision)),
+        (error: unknown) => {
+          assert.ok(
+            error && typeof error === "object" && "status" in error && error.status === 409,
+          );
+          return true;
+        },
+      );
       assert.ok(
         (await client.getTicket(projectId, ticket.id)).ticket.workers.find(
           (w) => w.id === second.workerId,
@@ -227,14 +247,24 @@ test("strict HTTP close refuses without partial Worker closes and individual sto
       );
 
       await client.closeWorker(projectId, ticket.id, second.workerId, { stopTasks: true });
-      const closed = await closeAfterCleanup(() => client.closeTicket(projectId, ticket.id));
+      const closed = await closeAfterCleanup(async () =>
+        client.closeTicket(
+          projectId,
+          ticket.id,
+          ticketMutation((await client.getTicket(projectId, ticket.id)).ticket.revision),
+        ),
+      );
       assert.ok(closed.ticket.closedAt !== undefined);
       assert.ok(closed.ticket.workers.every((w) => w.closedAt !== undefined));
       await waitFor(async () => {
         const current = await client.getTicket(projectId, ticket.id);
         return current.ticket.activeTasks === 0;
       }, "all tasks cleaned");
-      const deleted = await client.deleteTicket(projectId, ticket.id);
+      const deleted = await client.deleteTicket(
+        projectId,
+        ticket.id,
+        ticketMutation(closed.ticket.revision),
+      );
       assert.equal(deleted.id, ticket.id);
     });
   });

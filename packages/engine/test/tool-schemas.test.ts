@@ -71,16 +71,7 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
   const router = createRouterExtension(
     {
       config,
-      create: async () => {
-        throw new Error("unused");
-      },
-      open: async () => {
-        throw new Error("unused");
-      },
-      edit: async () => {
-        throw new Error("unused");
-      },
-      close: async () => {
+      mutate: async () => {
         throw new Error("unused");
       },
       closeWorker: async () => {
@@ -142,6 +133,27 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       const properties = parameters.properties as Record<string, unknown>;
       if (tool.name === "ticket") {
         assert.doesNotMatch(JSON.stringify(parameters), /profile/i);
+        for (const field of [
+          "action",
+          "ticketId",
+          "content",
+          "revision",
+          "edits",
+          "guidance",
+          "query",
+        ])
+          assert.ok(field in properties, `ticket tool missing parameter ${field}`);
+        assert.equal(properties.oldText, undefined);
+        assert.equal(properties.newText, undefined);
+        for (const field of ["revision", "edits", "guidance"]) {
+          const fieldSchema = properties[field];
+          assert.ok(
+            isRecord(fieldSchema) &&
+              typeof fieldSchema.description === "string" &&
+              fieldSchema.description,
+            `ticket.${field} needs a description`,
+          );
+        }
         continue;
       }
       const serialized = JSON.stringify(properties.profile);

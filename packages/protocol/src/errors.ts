@@ -13,6 +13,7 @@ const API_ERRORS = {
 
   project_not_found: [404],
   project_closed: [503],
+  project_data_unsupported: [422],
   workspace_missing: [422, "path"],
   workspace_not_directory: [422, "path"],
   workspace_unreadable: [422, "path"],
@@ -116,7 +117,7 @@ export function apiErrorParamNames(code: ApiErrorCode): readonly string[] {
   return API_ERRORS[code].slice(1) as unknown as string[];
 }
 
-type CodedErrorOptions = Pick<ApiError, "detail" | "currentRevision" | "current"> & {
+type CodedErrorOptions = Pick<ApiError, "detail" | "currentRevision" | "current" | "blockers"> & {
   readonly others?: readonly CodedError[];
 };
 
@@ -156,12 +157,13 @@ export class CodedError<C extends ApiErrorCode = ApiErrorCode> extends Error {
   }
 
   toProblem(): ApiProblem {
-    const { params, detail } = this.#options;
+    const { params, detail, blockers } = this.#options;
     return {
       code: this.code,
       message: this.message,
       ...(params !== undefined && { params }),
       ...(detail !== undefined && { detail }),
+      ...(blockers !== undefined && { blockers }),
     };
   }
 

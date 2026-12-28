@@ -35,7 +35,7 @@ test("a block with nothing to show is reported even if only its style is wrong",
 });
 
 test("live Tickets are not mistaken for problems", () => {
-  const code = `const ticket = useTicket("t-1")\n<Card>{ticket.lastReply.split("\\n").map((line) => <Text key={line}>{line}</Text>)}</Card>`;
+  const code = `const ticket = useTicket("t-1")\n<Card>{ticket.preview.split("\\n").map((line) => <Text key={line}>{line}</Text>)}</Card>`;
   assert.deepEqual(replyProblems(fence(code)), []);
 });
 

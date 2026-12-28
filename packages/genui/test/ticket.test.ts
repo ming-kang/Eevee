@@ -34,7 +34,7 @@ describe("the shape of a Ticket", () => {
   it("reports a field that doesn't exist, however it is read", () => {
     const missing = (name: string) =>
       new RegExp(
-        `^A Ticket has no ${name}\\. Available: state, id, title, status, activity, waitingForUser, todoProgress, preview, lastReply\\.$`,
+        `^A Ticket has no ${name}\\. Available: state, id, title, status, activity, waitingForUser, todoProgress, preview\\.$`,
       );
     for (const [source, name] of [
       ["{t.todos.map((todo) => <Text>{todo.text}</Text>)}", "todos"],
@@ -76,7 +76,7 @@ describe("the shape of a Ticket", () => {
     const states: Partial<TicketView>[] = [
       {},
       { state: "missing" },
-      { ...ready, activity: "running", waitingForUser: true, preview: "a b", lastReply: "ok" },
+      { ...ready, activity: "running", waitingForUser: true, preview: "a b" },
       { ...ready, status: "closed", todoProgress: { total: 4, completed: 4 } },
     ];
     for (const source of [
@@ -99,8 +99,8 @@ describe("the shape of a Ticket", () => {
       "const [first] = useState(t)\n<Text>{first.title}</Text>",
       "const [id, setId] = useState(t.id)\n<Text>{id}</Text>",
       'const total = Number(JSON.stringify(t).split(\'"total":\')[1].split(",")[0])\n<Stat label="All" value={total} />',
-      'const lines = t.lastReply.split("\\n").map((line) => ({ line, size: line.length }))\n<Text>{lines.length}</Text>',
-      'const lines = t.lastReply.split("\\n").map((line) => [line, { line }])\n<Text>{lines.length}</Text>',
+      'const lines = t.preview.split("\\n").map((line) => ({ line, size: line.length }))\n<Text>{lines.length}</Text>',
+      'const lines = t.preview.split("\\n").map((line) => [line, { line }])\n<Text>{lines.length}</Text>',
       'function look(x) { if (x.status === "closed") return { text: "Closed" }; return { text: "Open" } }\n<Text>{look(t).text}</Text>',
       "function Line({ title, status }) { return <Text>{title}: {status}</Text> }\n<Line {...t} />",
       '{t.state === "ready" ? <Progress label="Done" value={t.todoProgress.completed} max={t.todoProgress.total} /> : <Ticket href="eevee:t-1" />}',
@@ -301,6 +301,7 @@ function look() { for (const x of many) { if (t.status === "open") return "a"; $
     for (const name of [...Object.keys(fields), "todoProgress"])
       assert.match(page, new RegExp(`^- (?:\`\\w+\`, )*\`${name}\``, "m"), name);
     assert.ok(page.includes(`\`{ ${Object.keys(todoProgress).join(", ")} }\``));
+    assert.doesNotMatch(page, /## Reports|lastReply/);
     for (const [name, values] of Object.entries(TICKET_VALUES)) {
       const line = page.split("\n").find((text) => text.startsWith(`- \`${name}\`:`)) ?? "";
       for (const value of values) assert.ok(line.includes(value ? `\`${value}\`` : "empty"), name);
@@ -327,7 +328,7 @@ describe("a block that reads Tickets, as text", () => {
   it("is only its sources when it says nothing before a Ticket is read", () => {
     const both = `${T}const u = useTicket("t-2")\n`;
     for (const source of [
-      "{t.lastReply && <Text>{t.lastReply}</Text>}",
+      "{t.preview && <Text>{t.preview}</Text>}",
       '{t.state === "ready" && <Text>{u.title}</Text>}',
       "<Card>{t.waitingForUser && <Alert>Waiting</Alert>}</Card>",
     ])
@@ -354,10 +355,10 @@ describe("a block that reads Tickets, as text", () => {
   });
 
   it("stays source when the block is wrong", () => {
-    for (const source of ["", "{t.lastReply && <Gauge>}", "<Gauge>{t.lastReply}</Gauge>"])
+    for (const source of ["", "{t.preview && <Gauge>}", "<Gauge>{t.preview}</Gauge>"])
       assert.equal(genuiMarkdown(T + source), undefined, source);
     assert.equal(
-      genuiMarkdown('const u = useTicket("w-4")\n{u.lastReply && <Text>{u.lastReply}</Text>}'),
+      genuiMarkdown('const u = useTicket("w-4")\n{u.preview && <Text>{u.preview}</Text>}'),
       undefined,
     );
   });
@@ -390,20 +391,20 @@ describe("a block whose Tickets leave it empty", () => {
     for (const source of [
       `${get}{active && <Text>{get().title}</Text>}`,
       "{t.owner && <Text>{t.owner}</Text>}",
-      "{t.lastReply && <Gauge />}",
-      "<Grid>{t.lastReply && <Text>A</Text>}</Grid>",
-      "<Card><Row><Text>{t.lastReply}</Text></Row></Card>",
-      "<List>{[t].filter((x) => x.lastReply).map((x) => <List.Item key={x.id}>A</List.Item>)}</List>",
+      "{t.preview && <Gauge />}",
+      "<Grid>{t.preview && <Text>A</Text>}</Grid>",
+      "<Card><Row><Text>{t.preview}</Text></Row></Card>",
+      "<List>{[t].filter((x) => x.preview).map((x) => <List.Item key={x.id}>A</List.Item>)}</List>",
     ])
       for (const ticket of [{ state: "missing" }, { ...ready, status: "closed" }] as const) {
         const { tree, shown } = view(T + source, ticket);
         assert.deepEqual([shown, viewMarkdown(tree)], ["whole", "[t-1](eevee:t-1)"], source);
       }
-    for (const source of ["<Text>{t.owner.name}</Text>", "<Grid><Gauge /></Grid>", "{t.lastReply"])
+    for (const source of ["<Text>{t.owner.name}</Text>", "<Grid><Gauge /></Grid>", "{t.preview"])
       assert.equal(view(T + source, ready).shown, "source", source);
-    assert.equal(view(`${T}<Card title="Kept">{t.lastReply}</Card>`, ready).shown, "whole");
+    assert.equal(view(`${T}<Card title="Kept">{t.preview}</Card>`, ready).shown, "whole");
     assert.equal(
-      viewMarkdown(view(`${T}<Card title="Kept">{t.lastReply}</Card>`, ready).tree),
+      viewMarkdown(view(`${T}<Card title="Kept">{t.preview}</Card>`, ready).tree),
       "**Kept**",
     );
   });

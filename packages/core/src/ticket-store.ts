@@ -8,17 +8,19 @@ import {
 import { TicketId, WorkerId } from "@eevee/protocol";
 import {
   type StoredTicket,
+  type StoredWorker,
   TicketDoc,
   TicketIndexDoc,
   type TicketIndexState,
+  type TicketRecord,
   WorkerRunDoc,
   type WorkerRunState,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
-export function touchTicket(ticket: StoredTicket, at = Date.now()): void {
-  ticket.updatedAt = at;
+export function touchWorker(worker: StoredWorker, at = Date.now()): void {
+  worker.updatedAt = Math.max(worker.updatedAt, at);
 }
 
 function remove(ids: TicketId[], id: TicketId): void {
@@ -28,7 +30,7 @@ function remove(ids: TicketId[], id: TicketId): void {
 
 export async function setTicketClosed(
   tx: Tx,
-  ticket: StoredTicket,
+  ticket: TicketRecord,
   closed: boolean,
 ): Promise<void> {
   const board = await tx.doc(TicketIndexDoc);
@@ -37,11 +39,57 @@ export async function setTicketClosed(
   (closed ? board.closedIds : board.openIds).push(ticket.id);
 }
 
-export async function retireTicket(tx: Tx, ticket: StoredTicket): Promise<void> {
+export async function retireTicket(tx: Tx, ticket: TicketRecord): Promise<void> {
   const index = await tx.doc(TicketIndexDoc);
   remove(index.openIds, ticket.id);
   remove(index.closedIds, ticket.id);
+  for (const id of ticket.workerIds) {
+    const run = await tx.doc(WorkerRunDoc, workerConversationId(id));
+    delete run.ticketId;
+    delete run.worker;
+  }
   await tx.retireDoc(TicketDoc, ticket.id);
+}
+
+function parseTicketId(ticketId: TicketId): TicketId {
+  if (!TicketId.is(ticketId))
+    throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
+  return ticketId;
+}
+
+function requireRecord(ticket: TicketRecord | undefined, id: TicketId): TicketRecord {
+  if (ticket?.id !== id) throw new ProjectError("ticket_not_found", `Unknown Ticket ${id}.`);
+  if (
+    typeof ticket.content !== "string" ||
+    !Array.isArray(ticket.workerIds) ||
+    !Number.isSafeInteger(ticket.revision) ||
+    ticket.revision < 1 ||
+    !Number.isFinite(ticket.contentUpdatedAt)
+  )
+    throw new ProjectError(
+      "internal_error",
+      `Invalid Ticket record ${id}. Preserve the original project and check its data format.`,
+    );
+  return ticket;
+}
+
+async function withWorkers(
+  ticket: TicketRecord,
+  read: (id: ConversationId) => Promise<WorkerRunState | undefined>,
+): Promise<StoredTicket> {
+  const workers = await Promise.all(
+    ticket.workerIds.map(async (id) => {
+      const run = await read(workerConversationId(id));
+      if (run?.ticketId !== ticket.id || run.worker?.id !== id)
+        throw new ProjectError("ticket_not_found", `Unknown Worker ${id} on Ticket ${ticket.id}.`);
+      return run.worker;
+    }),
+  );
+  return { ...ticket, workers };
+}
+
+function readWorkers(reader: DocumentReader, ticket: TicketRecord, context: Context) {
+  return withWorkers(ticket, (id) => reader.snapshot(WorkerRunDoc, id, context));
 }
 
 export async function readTicketsById(
@@ -50,7 +98,13 @@ export async function readTicketsById(
   context: Context,
 ): Promise<StoredTicket[]> {
   const docs = await Promise.all(ids.map((id) => reader.snapshot(TicketDoc, id, context)));
-  return docs.flatMap((doc) => doc?.ticket ?? []);
+  return Promise.all(
+    docs.flatMap((doc, i) =>
+      doc?.ticket
+        ? [readWorkers(reader, requireRecord(doc.ticket, ids[i] as TicketId), context)]
+        : [],
+    ),
+  );
 }
 
 export function indexedTicketIds({
@@ -68,34 +122,33 @@ export async function listStoredTickets(
   return readTicketsById(reader, index ? indexedTicketIds(index) : [], context);
 }
 
-function requireTicket(ticket: StoredTicket | undefined, id: TicketId): StoredTicket {
-  if (ticket?.id !== id) throw new ProjectError("ticket_not_found", `Unknown Ticket ${id}.`);
-  return ticket;
-}
-
-function parseTicketId(ticketId: TicketId): TicketId {
-  if (!TicketId.is(ticketId))
-    throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
-  return ticketId;
-}
-
 export async function readStoredTicket(
   reader: DocumentReader,
   ticketId: TicketId,
   context: Context,
 ): Promise<StoredTicket> {
   const id = parseTicketId(ticketId);
-  return requireTicket((await reader.snapshot(TicketDoc, id, context))?.ticket, id);
+  const doc = await reader.snapshot(TicketDoc, id, context);
+  return readWorkers(reader, requireRecord(doc?.ticket, id), context);
+}
+
+export async function requireTicketRecordInTx(tx: Tx, ticketId: TicketId): Promise<TicketRecord> {
+  const id = parseTicketId(ticketId);
+  return requireRecord((await tx.doc(TicketDoc, id, null)).ticket, id);
 }
 
 export async function requireTicketInTx(tx: Tx, ticketId: TicketId): Promise<StoredTicket> {
-  const id = parseTicketId(ticketId);
-  return requireTicket((await tx.doc(TicketDoc, id, null)).ticket, id);
+  return withWorkers(await requireTicketRecordInTx(tx, ticketId), (id) => tx.doc(WorkerRunDoc, id));
 }
 
-function workerOwner(ticket: StoredTicket | undefined, workerId: WorkerId) {
-  const worker = ticket?.workers.find((item) => item.id === workerId);
-  return ticket && worker ? { ticket, worker } : undefined;
+function ownerOf(
+  ticket: TicketRecord | undefined,
+  worker: StoredWorker | undefined,
+  workerId: WorkerId,
+) {
+  if (ticket && worker?.id === workerId && ticket.workerIds.includes(workerId))
+    return { ticket, worker };
+  return undefined;
 }
 
 export async function workerInTx(tx: Tx, workerId: WorkerId) {
@@ -109,9 +162,10 @@ export async function workerInTx(tx: Tx, workerId: WorkerId) {
       return;
     throw error;
   }
-  const ticketId = state.ticketId;
-  if (!ticketId || !TicketId.is(ticketId)) return;
-  return workerOwner((await tx.doc(TicketDoc, ticketId, null)).ticket, workerId);
+  if (!state.ticketId || !TicketId.is(state.ticketId)) return;
+  const doc = await tx.doc(TicketDoc, state.ticketId, null);
+  if (doc.ticket?.id !== state.ticketId) return;
+  return ownerOf(doc.ticket, state.worker, workerId);
 }
 
 export async function requireWorkerInTx(tx: Tx, workerId: WorkerId, ticketId?: TicketId) {
@@ -126,7 +180,9 @@ export async function workerForId(reader: DocumentReader, workerId: WorkerId, co
   const state = await reader.snapshot(WorkerRunDoc, workerConversationId(workerId), context);
   const ticketId = state?.ticketId;
   if (!ticketId || !TicketId.is(ticketId)) return;
-  return workerOwner((await reader.snapshot(TicketDoc, ticketId, context))?.ticket, workerId);
+  const doc = await reader.snapshot(TicketDoc, ticketId, context);
+  if (doc?.ticket?.id !== ticketId) return;
+  return ownerOf(doc.ticket, state.worker, workerId);
 }
 
 export async function workerTicketId(

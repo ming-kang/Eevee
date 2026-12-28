@@ -76,6 +76,7 @@ export async function summarizeStoredTickets(
           await readWorkerActivities(reader, ticket, context),
           await readTicketTaskCounts(reader, ticket, context),
         ),
+        { source: ticket },
       ),
     ),
   );
@@ -124,7 +125,7 @@ export async function loadProjectRows(
   };
 }
 
-function waitingTicketIds(questions: readonly RouterQuestion[]): TicketId[] {
+export function waitingTicketIds(questions: readonly RouterQuestion[]): TicketId[] {
   return questions.flatMap(({ status, ticketId }) =>
     status === "pending" && ticketId ? [ticketId] : [],
   );

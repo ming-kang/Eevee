@@ -23,6 +23,7 @@ import {
   createRouterWork,
   lastMessage,
   messageText,
+  ticketMutation,
   waitFor,
   withTempDir,
   withTestEngine,
@@ -49,8 +50,13 @@ test("each Worker's reply result stays readable during later work, after close, 
             fauxToolCall("ticket", {
               action: "edit",
               ticketId,
-              oldText: "## Reports",
-              newText: `## Reports\n\n- [Delivery A](${replyLinkA}): Report A`,
+              revision: 1,
+              edits: [
+                {
+                  oldText: "## Results",
+                  newText: `## Results\n\n- [Delivery A](${replyLinkA}): Report A`,
+                },
+              ],
             }),
           ],
           { stopReason: "toolUse" },
@@ -96,7 +102,7 @@ test("each Worker's reply result stays readable during later work, after close, 
         projectId = (await client.createProject({ workspaces: [workspace], title: "History" }))
           .project.id;
         using work = await createRouterWork(engine, projectId);
-        ticketId = (await work.create({ content: "# Two deliveries\n\n## Reports\n" })).id;
+        ticketId = (await work.create({ content: "# Two deliveries\n\n## Results\n" })).id;
         const firstSend = await work.send(
           ticketId,
           { kind: "start", profile: "Balanced", title: "Deliveries" },
@@ -123,7 +129,7 @@ test("each Worker's reply result stays readable during later work, after close, 
         await waitFor(
           async () =>
             (await client.getTicket(projectId, ticketId)).ticket.content.includes(replyLinkA),
-          "curated Reports Markdown",
+          "curated result link in Markdown",
         );
         firstResult = await readFirstResult(client);
         assert.deepEqual(firstResult, { text: "Report A", editedPaths: ["a.ts"] });
@@ -164,8 +170,12 @@ test("each Worker's reply result stays readable during later work, after close, 
         assert.equal(typeof workerA?.closedAt, "number");
         assert.deepEqual(await readFirstResult(client), firstResult);
 
-        await client.closeWorker(projectId, ticketId, secondWorker);
-        const closed = await client.closeTicket(projectId, ticketId);
+        const secondClosed = await client.closeWorker(projectId, ticketId, secondWorker);
+        const closed = await client.closeTicket(
+          projectId,
+          ticketId,
+          ticketMutation(secondClosed.ticket.revision),
+        );
         assert.equal(typeof closed.ticket.closedAt, "number");
         assert.deepEqual(await client.getWorkerResult(projectId, ticketId, secondWorker), {
           text: "Report B",

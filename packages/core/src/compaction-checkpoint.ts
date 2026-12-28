@@ -233,14 +233,7 @@ async function directions(
 
 async function ticket(api: HookApi, context: Context): Promise<string | undefined> {
   const current = await ticketForConversation(api, api.conversationId, context);
-  if (current === undefined) return undefined;
-  const brief = formatTicketBrief(current.ticket);
-  return estimateTokens(brief) <= MAX_BLOCK_TOKENS
-    ? brief
-    : formatTicketBrief({
-        id: current.ticket.id,
-        content: `The Ticket is too long to include here. Re-read it with read({ path: "eevee:${current.ticket.id}" }).`,
-      });
+  return current === undefined ? undefined : formatTicketBrief(current.ticket);
 }
 
 async function backgroundTasks(

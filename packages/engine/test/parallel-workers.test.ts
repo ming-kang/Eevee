@@ -13,6 +13,7 @@ import {
   lastMessage,
   messageText,
   startTestEngine,
+  ticketMutation,
   waitFor,
 } from "./helpers.ts";
 
@@ -124,11 +125,24 @@ async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
     },
     release: (label: string) => gates.get(label)?.resolve(),
     ticket,
-    edit: async (input: TicketTextEditRequest) => ({
-      ticket: await work.handle.router.work.edit(ticketId, input),
+    edit: async (input: TicketTextEditRequest["edits"][number]) => ({
+      ticket: await work.handle.router.work.edit(ticketId, {
+        revision: (await work.handle.tickets.get(ticketId)).revision,
+        edits: [input],
+      }),
     }),
-    closeTicket: () => client.closeTicket(projectId, ticketId),
-    openTicket: () => client.openTicket(projectId, ticketId),
+    closeTicket: async () =>
+      client.closeTicket(
+        projectId,
+        ticketId,
+        ticketMutation((await client.getTicket(projectId, ticketId)).ticket.revision),
+      ),
+    openTicket: async () =>
+      client.openTicket(
+        projectId,
+        ticketId,
+        ticketMutation((await client.getTicket(projectId, ticketId)).ticket.revision),
+      ),
     closeWorker: (workerId: WorkerId, options?: { stopTasks?: boolean }) =>
       client.closeWorker(projectId, ticketId, workerId, options),
     result: (workerId: WorkerId) => client.getWorkerResult(projectId, ticketId, workerId),
@@ -192,10 +206,13 @@ test("Markdown edits toggle Todos and update content without spec versions or re
   const [a, b] = await Promise.all([p.dispatch("A"), p.dispatch("B")]);
   await waitFor(() => p.entered.size === 2, "both reviewing the Markdown brief");
 
-  await Promise.all([
-    p.edit({ oldText: "- [ ] Review", newText: "- [x] Review" }),
-    p.edit({ oldText: "- [ ] Verify", newText: "- [x] Verify" }),
-  ]);
+  await p.handle.router.work.edit(p.ticketId, {
+    revision: (await p.handle.tickets.get(p.ticketId)).revision,
+    edits: [
+      { oldText: "- [ ] Review", newText: "- [x] Review" },
+      { oldText: "- [ ] Verify", newText: "- [x] Verify" },
+    ],
+  });
   const checked = await p.ticket();
   assert.match(checked.content, /- \[x\] Review/);
   assert.match(checked.content, /- \[x\] Verify/);

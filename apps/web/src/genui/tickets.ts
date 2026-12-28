@@ -18,7 +18,6 @@ const ready = (ticket: TicketSummary, waitingForUser: boolean): TicketView => ({
   waitingForUser,
   todoProgress: ticket.todoProgress,
   preview: ticket.preview ?? "",
-  lastReply: ticket.lastWorker?.text ?? "",
 });
 
 const views = new WeakMap<TicketSummary, Map<boolean, TicketView>>();

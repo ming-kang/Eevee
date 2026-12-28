@@ -20,6 +20,7 @@ import {
   routerEditTicket,
   routerOpenTicket,
   routerSendTicket,
+  userCloseTicket,
   waitFor,
   waitForTicketWorkerCleanup,
   workerOf,
@@ -291,7 +292,7 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
     return queueItems.filter((item) => workerConvs.has(item.conversationId)).length >= 2;
   }, "B and D queued");
   assert.deepEqual(started, ["A"]);
-  await assert.rejects(project.tickets.close(id), { code: "ticket_busy" });
+  await assert.rejects(userCloseTicket(project, id), { code: "ticket_busy" });
   await assert.rejects(project.tickets.closeWorker(other.id, b.workerId), {
     code: "ticket_not_found",
   });
@@ -314,6 +315,7 @@ test("FIFO and the project limit count Workers, including several on one Ticket"
 
 test("the Router can open a Ticket and start, steer, read and close its Workers via tools", async (t) => {
   let ticketId = TicketId.from(1);
+  let revision = 1;
   let layoutId: WorkerId;
   let listing = "";
   const readTexts: string[] = [];
@@ -358,7 +360,9 @@ test("the Router can open a Ticket and start, steer, read and close its Workers 
             stopReason: "toolUse",
           });
         if (text === "Close the Ticket now.")
-          return reply([call("ticket", { action: "close", ticketId })], { stopReason: "toolUse" });
+          return reply([call("ticket", { action: "close", ticketId, revision })], {
+            stopReason: "toolUse",
+          });
         if (text === "Inspect layout after close.")
           return reply([call("read", { path: `eevee:${layoutId}` })], {
             stopReason: "toolUse",
@@ -370,6 +374,8 @@ test("the Router can open a Ticket and start, steer, read and close its Workers 
         text.startsWith(`${ticketId} [`)
       ) {
         listing = text;
+        const foundRevision = /Revision: (\d+)/.exec(text)?.[1];
+        if (foundRevision) revision = Number(foundRevision);
         const match = /Worker (w-\d+) \[(?:running|queued)\] Check copy/.exec(text);
         if (match?.[1])
           return reply([call("worker", { action: "close", workerId: match[1] })], {
@@ -445,9 +451,9 @@ test("steering and individual Worker closes preserve Ticket-wide questions until
   await project.tickets.closeWorker(id, a.workerId);
   assert.equal(await check(), "pending");
   await waitForTicketWorkerCleanup(project, await project.tickets.get(id));
-  const closed = await project.tickets.close(id);
+  const closed = await userCloseTicket(project, id);
   assert.equal(await check(), "withdrawn");
-  assert.deepEqual(await project.tickets.close(id), closed);
+  assert.deepEqual(await userCloseTicket(project, id), closed);
 });
 
 for (const scope of ["Ticket", "Ticket after closing its last Worker"]) {
@@ -530,7 +536,7 @@ test("closing all Workers cancels active and queued runs without settling them a
     return la?.run === undefined && lb?.run === undefined;
   }, "closed runs torn down");
   await waitForTicketWorkerCleanup(project, await tickets.get(id));
-  await project.tickets.close(id);
+  await userCloseTicket(project, id);
   await assert.rejects(dispatch("D"), { code: "ticket_busy" });
 
   await waitFor(() => isProjectQuiet(project), "all closed and quiet");

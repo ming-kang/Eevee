@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ToolSlot } from "@eevee/protocol";
 import { backgroundTask, editPreview, nestedPreview, previewText } from "./tool-evidence.ts";
+import { isEdit, ticketEditNoop } from "./tool-evidence-edit.ts";
 import { type ToolStep, toolCallStep } from "./transcript.ts";
 import {
   stepChanges,
@@ -22,7 +23,16 @@ const call = (name: string, args: ToolStep["args"], extra: Partial<ToolStep> = {
   ...extra,
 });
 const edit = (oldText: string, newText: string, extra?: Partial<ToolStep>) =>
-  call("ticket", { action: "edit", ticketId: "t-8", oldText, newText }, extra);
+  call(
+    "ticket",
+    {
+      action: "edit",
+      ticketId: "t-8",
+      revision: 3,
+      edits: [{ oldText, newText }],
+    },
+    extra,
+  );
 
 test("history headings describe the requested search, not a hit count or a first-person filter", () => {
   const list = call("history", { action: "search", source: "user", limit: 2 });
@@ -382,4 +392,182 @@ test("represent partial tool results separately from preview limits", () => {
     }).partial,
     true,
   );
+});
+
+test("ticket edits apply atomic replacements from one revision without legacy top-level fields", () => {
+  const step = call(
+    "ticket",
+    {
+      action: "edit",
+      ticketId: "t-8",
+      revision: 3,
+      edits: [
+        { oldText: "alpha", newText: "alpha plus" },
+        { oldText: "beta\ngamma", newText: "beta" },
+      ],
+    },
+    { details: { ticketId: "t-8", revision: 4, changed: true } },
+  );
+  assert.equal(isEdit(step), true);
+  assert.deepEqual(stepChanges(step), { added: 1, removed: 2 });
+  const content = stepContent(step);
+  assert.equal(content.edit?.requested, false);
+  assert.deepEqual(content.edit?.lines, [
+    { kind: "del", text: "alpha" },
+    { kind: "add", text: "alpha plus" },
+    { kind: "meta", text: "…" },
+    { kind: "ctx", text: "beta" },
+    { kind: "del", text: "gamma" },
+  ]);
+  assert.equal(content.output, "");
+  assert.equal(stepHeading(step).label, "Edited ticket");
+  assert.equal(stepHeading(step).detail, "t-8");
+  assert.equal(summarizeWork([step]), "Updated 1 ticket");
+
+  const legacy = call(
+    "ticket",
+    { action: "edit", ticketId: "t-8", oldText: "alpha", newText: "omega" },
+    { details: { ticketId: "t-8", revision: 4, changed: true } },
+  );
+  assert.equal(stepContent(legacy).edit, undefined);
+  assert.deepEqual(stepChanges(legacy), { added: 0, removed: 0 });
+  assert.equal(stepContent(legacy).output, "model receipt");
+});
+
+test("ticket close only renders a diff when final edits are supplied", () => {
+  const plain = call(
+    "ticket",
+    { action: "close", ticketId: "t-8", revision: 3 },
+    { details: { ticketId: "t-8", revision: 4, changed: true } },
+  );
+  assert.equal(isEdit(plain), false);
+  assert.equal(stepContent(plain).edit, undefined);
+  assert.equal(stepContent(plain).output, "model receipt");
+  assert.deepEqual(stepChanges(plain), { added: 0, removed: 0 });
+  assert.equal(stepHeading(plain).label, "Closed ticket");
+  assert.equal(summarizeWork([plain]), "Closed 1 ticket");
+
+  const finalEdits = call(
+    "ticket",
+    {
+      action: "close",
+      ticketId: "t-8",
+      revision: 3,
+      edits: [{ oldText: "doing", newText: "done" }],
+    },
+    { details: { ticketId: "t-8", revision: 4, changed: true } },
+  );
+  assert.equal(isEdit(finalEdits), true);
+  assert.equal(stepContent(finalEdits).edit?.requested, false);
+  assert.deepEqual(stepChanges(finalEdits), { added: 1, removed: 1 });
+  assert.equal(stepHeading(finalEdits).label, "Closed ticket");
+  assert.equal(summarizeWork([finalEdits]), "Closed 1 ticket");
+
+  const unchangedTextClose = call(
+    "ticket",
+    {
+      action: "close",
+      ticketId: "t-8",
+      revision: 3,
+      edits: [{ oldText: "same", newText: "same" }],
+    },
+    { details: { ticketId: "t-8", revision: 4, changed: true } },
+  );
+  assert.deepEqual(unchangedTextClose && stepContent(unchangedTextClose).edit?.lines, []);
+  assert.deepEqual(stepChanges(unchangedTextClose), { added: 0, removed: 0 });
+  assert.equal(summarizeWork([unchangedTextClose]), "Closed 1 ticket");
+});
+
+test("no-op ticket edits rely on recorded changed rather than raw snippet equality", () => {
+  const cancelling = call(
+    "ticket",
+    {
+      action: "edit",
+      ticketId: "t-8",
+      revision: 3,
+      edits: [
+        { oldText: "a", newText: "b" },
+        { oldText: "b", newText: "a" },
+      ],
+    },
+    { details: { ticketId: "t-8", revision: 3, changed: false }, output: "Unchanged t-8" },
+  );
+  assert.equal(ticketEditNoop(cancelling), true);
+  assert.deepEqual(stepChanges(cancelling), { added: 0, removed: 0 });
+  assert.deepEqual(stepContent(cancelling).edit, { requested: false, lines: [] });
+  assert.equal(stepHeading(cancelling).label, "Ticket");
+  assert.equal(summarizeWork([cancelling]), "Checked tickets");
+
+  const sameText = edit("same", "same", {
+    details: { ticketId: "t-8", revision: 3, changed: false },
+  });
+  assert.equal(summarizeWork([sameText]), "Checked tickets");
+  assert.deepEqual(stepChanges(sameText), { added: 0, removed: 0 });
+});
+
+test("failed or unpaired ticket edits and closes never claim applied diffs or closure", () => {
+  for (const status of ["failed", "unpaired"] as const) {
+    const close = call(
+      "ticket",
+      {
+        action: "close",
+        ticketId: "t-8",
+        revision: 3,
+        edits: [{ oldText: "doing", newText: "done" }],
+      },
+      { status, output: "Cannot close Ticket t-8: w-1 (running).", details: { changed: false } },
+    );
+    assert.equal(stepContent(close).edit?.requested, true);
+    assert.equal(stepContent(close).output, close.output);
+    assert.deepEqual(stepChanges(close), { added: 0, removed: 0 });
+    assert.notEqual(stepHeading(close).label, "Closed ticket");
+    assert.doesNotMatch(summarizeWork([close]), /closed|updated/i);
+  }
+});
+
+test("ticket guidance is inspectable without claiming delivery or suppressing receipts alone", () => {
+  const guidance = [{ workerId: "w-2", message: "原起点作废，改用主目录" }];
+  const step = call(
+    "ticket",
+    {
+      action: "edit",
+      ticketId: "t-8",
+      revision: 3,
+      edits: [{ oldText: "old", newText: "new" }],
+      guidance,
+    },
+    { details: { ticketId: "t-8", revision: 4, changed: true } },
+  );
+  const content = stepContent(step);
+  assert.match(content.input?.text ?? "", /w-2.*改用主目录/);
+  assert.equal(content.input?.replacesReceipt, undefined);
+  assert.equal(content.input?.label, undefined);
+  assert.match(stepSearchText(step), /改用主目录/);
+
+  const failed = { ...step, status: "failed" as const, output: "Worker w-2 is closed." };
+  assert.equal(stepContent(failed).output, "Worker w-2 is closed.");
+  assert.equal(stepContent(failed).edit?.requested, true);
+  assert.doesNotMatch(
+    `${stepHeading(step).label} ${summarizeWork([step])}`,
+    /Sent|delivered|已送达|已发送/,
+  );
+});
+
+test("ticket edit evidence bounds long multi-edit previews and keeps partial markers", () => {
+  const long = Array.from({ length: 80 }, (_, i) => `line ${i}`).join("\n");
+  const step = call(
+    "ticket",
+    {
+      action: "edit",
+      ticketId: "t-8",
+      revision: 3,
+      edits: [{ oldText: long, newText: long.replaceAll("line", "row") }],
+    },
+    { details: { ticketId: "t-8", revision: 4, changed: true, truncated: true } },
+  );
+  const lines = stepContent(step).edit?.lines ?? [];
+  const preview = editPreview(lines);
+  assert.ok(preview.shown.length <= 10);
+  assert.ok(preview.remaining > 0);
+  assert.equal(toolNotes(step).partial, true);
 });

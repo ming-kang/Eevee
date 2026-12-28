@@ -15,6 +15,7 @@ import type { BoardSelection } from "./board.ts";
 import type { FileFocus } from "./document-quote.ts";
 import { type EeveeFileRef, fileQuery } from "./eevee-links.ts";
 import type { MessageFocus, QuoteAnchor } from "./quote.ts";
+import { ticketQuoteFocus } from "./ticket-quote.ts";
 import { entryIdFromKey } from "./transcript-history.ts";
 
 type SourceTarget =
@@ -59,8 +60,10 @@ export async function resolveSource(
     return { kind: "board", selection: { id, ...selection } };
   };
   switch (anchor.kind) {
-    case "ticket":
-      return ticket(anchor.ticketId, {});
+    case "ticket": {
+      const focus = ticketQuoteFocus(anchor, context.excerpt);
+      return ticket(anchor.ticketId, focus ? { quote: focus } : {});
+    }
     case "message": {
       if (anchor.ticketId && anchor.conversationId > MAX_SERIAL) return { kind: "unavailable" };
       if (!anchor.ticketId) return { kind: "router", focus: { ...anchor } };

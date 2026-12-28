@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { TicketId } from "@eevee/protocol";
+import {
+  annotationBlock,
+  isAnnotation,
+  SendMessageRequestSchema,
+  splitAnnotations,
+  TicketId,
+  validateWithSchema,
+} from "@eevee/protocol";
+import { ticketAnchor } from "./board.ts";
 import {
   appendAnnotation,
   draftMessage,
@@ -14,7 +22,7 @@ import {
   withRequestId,
   writeDraft,
 } from "./drafts.ts";
-import type { Annotation } from "./quote.ts";
+import { type Annotation, quoteAnchorLabel } from "./quote.ts";
 import { projectA, projectB } from "./test-projects.ts";
 
 const paper: Annotation = {
@@ -117,4 +125,60 @@ test("even valid XML remains verbatim in the draft, on send and after withdrawal
     returnId: 8,
     annotations: [figure],
   });
+});
+
+test("ticket passage quotes keep revision, original title, excerpt and context across draft reload and send", () => {
+  const original = {
+    id: TicketId.from(42),
+    content: "# 初始标题\n\n结论甲：默认打开主目录。\n\n重复段落\n重复段落",
+    revision: 3,
+  };
+  const context = { before: "结论甲：", after: "\n\n重复段落" };
+  const source = {
+    ...ticketAnchor(original),
+    context,
+  };
+  const item: Annotation = { source, excerpt: "默认打开主目录。", feedback: "补无 Projects 用例" };
+  assert.equal(isAnnotation(item), true);
+
+  const storageMap = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => storageMap.get(key) ?? null,
+    setItem: (key: string, value: string) => storageMap.set(key, value),
+    removeItem: (key: string) => storageMap.delete(key),
+  };
+  const key = routerDraftKey(projectA);
+  writeDraft(storage, key, appendAnnotation(emptyDraft(), item));
+  const reloaded = readDraft(storage, key);
+  assert.deepEqual(reloaded.annotations, [item]);
+
+  const edited = appendAnnotation(reloaded, {
+    ...item,
+    feedback: "同时说明原因",
+  });
+  const message = draftMessage(edited);
+  assert.equal(
+    validateWithSchema(SendMessageRequestSchema, { annotations: message.annotations }).ok,
+    true,
+  );
+  const parsed = splitAnnotations(annotationBlock(message.annotations));
+  assert.deepEqual(parsed.annotations, edited.annotations);
+
+  const revisedAnchor = { ...source, title: "改稿后的标题", revision: 9 };
+  assert.notDeepEqual(source.title, revisedAnchor.title);
+  assert.equal(quoteAnchorLabel(source), `${TicketId.from(42)} · 初始标题`);
+  assert.deepEqual(parsed.annotations[0]?.source, source);
+  assert.deepEqual(parsed.annotations[1]?.feedback, "同时说明原因");
+
+  assert.equal(isAnnotation({ ...item, source: { ...source, revision: 0 } }), false);
+  assert.equal(isAnnotation({ ...item, source: { ...source, revision: "3" } }), false);
+});
+
+test("ordinary ticket mentions without passage context remain valid annotations", () => {
+  const mention: Annotation = {
+    source: { kind: "ticket", ticketId: TicketId.from(7), title: "原标题" },
+    excerpt: "普通提及",
+  };
+  assert.equal(isAnnotation(mention), true);
+  assert.deepEqual(splitAnnotations(annotationBlock([mention])).annotations, [mention]);
 });

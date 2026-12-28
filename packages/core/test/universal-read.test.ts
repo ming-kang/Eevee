@@ -18,7 +18,6 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
-  routerEditTicket,
   routerSendTicket,
   startTicket,
   waitFor,
@@ -191,9 +190,14 @@ test("universal read enforces message, Worker message, Ticket and file permissio
   assert.ok(m1);
   const firstUri = `eevee:${a1.workerId}/m-${m1}`;
 
-  const edited = await routerEditTicket(project, a1.id, {
-    oldText: "line alpha 5\n",
-    newText: `line alpha 5\n\n## Reports\n\n- [A1](${firstUri}) — original alpha findings\n`,
+  const edited = await project.router.work.edit(a1.id, {
+    revision: (await project.tickets.get(a1.id)).revision,
+    edits: [
+      {
+        oldText: "line alpha 5\n",
+        newText: `line alpha 5\n\n## Conclusions\n\n- [A1](${firstUri}) — original alpha findings\n`,
+      },
+    ],
   });
   assert.ok(edited.content.includes(`(${firstUri})`));
 
@@ -216,15 +220,13 @@ test("universal read enforces message, Worker message, Ticket and file permissio
   assert.match(routerOld?.text ?? "", /A1 original reply\./);
   assert.doesNotMatch(routerOld?.text ?? "", /A1 newer reply\./);
   assert.match(routerOld?.text ?? "", new RegExp(`Worker ${a1.workerId}`));
-  assert.equal(peerOld?.error, false);
-  assert.match(peerOld?.text ?? "", /A1 original reply\./);
+  assert.equal(peerOld?.error, true);
+  assert.doesNotMatch(peerOld?.text ?? "", /A1 original reply\./);
   assert.equal(crossOld?.error, true);
-  assert.match(crossOld?.text ?? "", /cross-Ticket/);
 
   const peerWorkerSummary = (await runRead([{ path: `eevee:${a1.workerId}` }], peerScope))[0];
-  assert.equal(peerWorkerSummary?.error, false);
-  assert.match(peerWorkerSummary?.text ?? "", /A1 newer reply\./);
-  assert.doesNotMatch(peerWorkerSummary?.text ?? "", /\nLink: /);
+  assert.equal(peerWorkerSummary?.error, true);
+  assert.doesNotMatch(peerWorkerSummary?.text ?? "", /A1 newer reply\./);
 
   const [routerWorker, pagedRouterWorker] = await runRead([
     { path: `eevee:${a1.workerId}` },
@@ -252,10 +254,10 @@ test("universal read enforces message, Worker message, Ticket and file permissio
   const routerTicket = (await runRead([{ path: `eevee:${a1.id}` }]))[0];
   const crossTicket = (await runRead([{ path: `eevee:${a1.id}` }], bScope))[0];
   assert.equal(ownTicket?.error, false);
-  assert.match(ownTicket?.text ?? "", /## Reports/);
+  assert.match(ownTicket?.text ?? "", /## Conclusions/);
   assert.doesNotMatch(ownTicket?.text ?? "", /Open Workers: \d+/);
   assert.equal(routerTicket?.error, false);
-  assert.match(routerTicket?.text ?? "", /## Reports/);
+  assert.match(routerTicket?.text ?? "", /## Conclusions/);
   assert.match(routerTicket?.text ?? "", /Open Workers: 2/);
   assert.match(routerTicket?.text ?? "", /Background tasks: \d+ running, \d+ failed/);
   assert.match(routerTicket?.text ?? "", new RegExp(`Worker ${a1.workerId} \\[idle\\]`));

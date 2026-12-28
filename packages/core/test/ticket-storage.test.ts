@@ -21,8 +21,11 @@ import {
   openTestProject,
   routerCloseWorker,
   routerCreateTicket,
+  routerEditTicket,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
+  userDeleteTicket,
   waitFor,
   waitForTicketWorkerCleanup,
 } from "./project-fixture.ts";
@@ -55,7 +58,7 @@ test("queued assignments are removed on Worker close without closing the Ticket"
   assert.deepEqual((await project.harness.snapshot(AgentScheduleDoc, context))?.items, []);
   await waitForTicketWorkerCleanup(project, closedTicket);
 
-  await tickets.close(id);
+  await userCloseTicket({ tickets }, id);
   assert.ok((await tickets.get(id)).closedAt !== undefined);
 });
 
@@ -81,7 +84,8 @@ test("updating one Worker does not republish unrelated Tickets", async (t) => {
     },
     end() {},
   });
-  await project.router.work.edit(
+  await routerEditTicket(
+    project,
     worker.id,
     { oldText: "# Running", newText: "# Running edited" },
     context,
@@ -141,7 +145,7 @@ test("closing and deleting a Ticket keeps ownerless Worker membership until reti
   assert.equal((await f.project.tickets.get(id)).workers.length, 1);
   await routerCloseWorker(f.project, workerId);
   await waitForTicketWorkerCleanup(f.project, await tickets.get(id));
-  await tickets.close(id);
+  await userCloseTicket({ tickets }, id);
   assert.deepEqual((await harness.snapshot(AgentScheduleDoc, context))?.items, []);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.openIds, []);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.closedIds, [id]);
@@ -151,7 +155,7 @@ test("closing and deleting a Ticket keeps ownerless Worker membership until reti
   assert.ok(record);
   assert.equal(record.owner, undefined, "Worker conversation stays ownerless");
   assert.equal((await ticketForConversation(harness, conversationId, context))?.ticket.id, id);
-  await tickets.delete(id);
+  await userDeleteTicket({ tickets }, id);
   assert.equal(await ticketForConversation(harness, conversationId, context), undefined);
   assert.equal(await harness.snapshot(TicketDoc, id, context), undefined);
   assert.deepEqual((await harness.snapshot(TicketIndexDoc, context))?.closedIds, []);

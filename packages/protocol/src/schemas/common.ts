@@ -22,7 +22,7 @@ import {
 } from "@earendil-works/pi-schema";
 
 import type { WorkspaceKey } from "../eevee-links.ts";
-import { ProjectId, type TicketId, type WorkerId } from "../ids.ts";
+import { ProjectId, type TicketId, WorkerId } from "../ids.ts";
 
 export * from "../ids.ts";
 
@@ -189,11 +189,31 @@ const API_PROBLEM_FIELDS = {
   detail: opt(str()),
 };
 
-export const ApiProblemSchema = obj(API_PROBLEM_FIELDS);
+export const TicketBlockerReasonSchema = oneOf([
+  "running",
+  "cleaning_up",
+  "background_tasks",
+  "queued_work",
+  "undelivered_result",
+  "unread_guidance",
+]);
+export type TicketBlockerReason = Static<typeof TicketBlockerReasonSchema>;
+
+export const TicketBlockerSchema = obj({
+  workerId: WorkerId.schema,
+  title: str({ minLength: 1 }),
+  reasons: arr(TicketBlockerReasonSchema, { minItems: 1 }),
+});
+export type TicketBlocker = Static<typeof TicketBlockerSchema>;
+
+const ticketBlockerField = { blockers: opt(arr(TicketBlockerSchema)) };
+
+export const ApiProblemSchema = obj({ ...API_PROBLEM_FIELDS, ...ticketBlockerField });
 export type ApiProblem = Static<typeof ApiProblemSchema>;
 
 export const ApiErrorSchema = obj({
   ...API_PROBLEM_FIELDS,
+  ...ticketBlockerField,
   currentRevision: opt(RevisionSchema),
   current: opt(unknown()),
   others: opt(arr(ApiProblemSchema)),

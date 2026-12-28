@@ -19,6 +19,7 @@ import {
   createRouterWork,
   lastMessage,
   messageText,
+  ticketMutation,
   waitFor,
   withTempDir,
   withTestEngine,
@@ -190,10 +191,20 @@ test("parallel Workers count as one running Ticket and usage is counted once acr
           return formatEeveeRef({ kind: "message", workerId, entryId });
         });
         const curated = await handle.router.work.edit(ticketId, {
-          oldText: "## Reports",
-          newText: `## Reports\n\n${links.map((link) => `- [${link}](${link})`).join("\n")}`,
+          revision: (await handle.tickets.get(ticketId)).revision,
+          edits: [
+            {
+              oldText: "## Reports",
+              newText: `## Reports\n\n${links.map((link) => `- [${link}](${link})`).join("\n")}`,
+            },
+          ],
         });
-        const closed = await client.closeTicket(projectId, ticketId);
+        const current = await client.getTicket(projectId, ticketId);
+        const closed = await client.closeTicket(
+          projectId,
+          ticketId,
+          ticketMutation(current.ticket.revision),
+        );
         assert.equal(typeof closed.ticket.closedAt, "number");
         return {
           projectId,
@@ -365,15 +376,31 @@ test("Worker usage survives deletion and restart whether or not daily usage was 
           return Object.values(router?.models ?? {}).reduce((n, { output }) => n + output, 0);
         };
         await waitFor(async () => (await routerRuns()) > 0, "Router processed Worker reply");
-        const afterReply = await routerRuns();
         const worker = (await client.getProjectTicketUsage(id)).tickets[ticket.id];
         assert.ok(worker && worker.totalTokens > 0);
         if (warm) await client.getProjectUsage(id);
-        await client.deleteTicket(id, ticket.id);
+        let closedTicket: Awaited<ReturnType<typeof client.getTicket>>["ticket"] | undefined;
+        await waitFor(async () => {
+          try {
+            const current = await client.getTicket(id, ticket.id);
+            closedTicket = (
+              await client.closeTicket(id, ticket.id, ticketMutation(current.ticket.revision))
+            ).ticket;
+            return true;
+          } catch (error) {
+            if (error && typeof error === "object" && "status" in error && error.status === 409)
+              return false;
+            throw error;
+          }
+        }, "ticket closes before deletion");
+        assert.ok(closedTicket);
+        await waitFor(async () => !work.handle.busy, "close notice delivered");
+        const afterClose = await routerRuns();
+        await client.deleteTicket(id, ticket.id, ticketMutation(closedTicket.revision));
         await waitFor(async () => {
           return !work.handle.busy;
         }, "deletion notice delivered");
-        assert.equal(await routerRuns(), afterReply);
+        assert.equal(await routerRuns(), afterClose);
         const context = await work.handle.root.context(BACKGROUND_CONTEXT);
         assert.ok(
           context.messages.some((message) =>

@@ -1,6 +1,7 @@
 import {
   type BackgroundTaskId,
   isClosedTicket,
+  type QuoteContext,
   type Ticket,
   type TicketId,
   type TicketSummary,
@@ -11,22 +12,31 @@ import {
 import type { LocaleKey } from "./i18n-core.ts";
 import type { QuoteAnchor } from "./quote.ts";
 
+export type TicketQuoteFocus = {
+  excerpt: string;
+  context: QuoteContext;
+  revision: number;
+};
+
 export type BoardSelection = {
   id: TicketId;
   workerId?: WorkerId;
   entryId?: number;
   taskId?: BackgroundTaskId;
+  quote?: TicketQuoteFocus;
 };
 
 export function ticketAnchor(ticket: {
   id: TicketId;
   title?: string;
   content?: string;
-}): QuoteAnchor {
+  revision?: number;
+}): Extract<QuoteAnchor, { kind: "ticket" }> {
   return {
     kind: "ticket",
     ticketId: ticket.id,
     title: ticket.title ?? (ticketTitle(ticket.content ?? "") || ticket.id),
+    ...(ticket.revision !== undefined && { revision: ticket.revision }),
   };
 }
 
@@ -79,7 +89,7 @@ export function activeBoardWork(tickets: readonly TicketSummary[], waiting: Read
     count: active.length,
     selection: { id: ticket.id } satisfies BoardSelection,
     title: ticket.title,
-    progress: ticket.lastWorker?.text ?? ticket.preview,
+    progress: ticket.preview,
   };
 }
 

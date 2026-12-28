@@ -23,7 +23,7 @@ import { AgentScheduleDoc } from "./docs.ts";
 import { admitNotice, workerReplyNotice } from "./notice.ts";
 import { logOperation } from "./operational-log.ts";
 import { summarizeReplyText } from "./ticket-results.ts";
-import { touchTicket, workerInTx } from "./ticket-store.ts";
+import { touchWorker, workerInTx } from "./ticket-store.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
 
 const NOTICE_BODY_CHARS = 16_000;
@@ -125,7 +125,7 @@ async function deliver(
   } else {
     worker.failure = result.failure;
   }
-  touchTicket(ticket);
+  touchWorker(worker);
   return { ticketId: ticket.id, workerId: worker.id, outcome: result.status };
 }
 

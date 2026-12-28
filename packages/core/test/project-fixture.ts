@@ -27,6 +27,7 @@ import {
   type SendTicketResponse,
   type Ticket,
   type TicketId,
+  type TicketMutationRequest,
   type TicketTextEditRequest,
   type TicketWorker,
   type WorkerId,
@@ -45,7 +46,7 @@ import {
   resolveProjectLimits,
 } from "../src/index.ts";
 import type { OpenProjectDeps } from "../src/project.ts";
-import type { CreateTicketInput } from "../src/ticket-ops.ts";
+import type { CreateTicketInput } from "../src/ticket-changes.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 
 export async function workerOf(
@@ -117,29 +118,70 @@ export function routerCreateTicket(
   return project.router.work.create(input, context);
 }
 
-export function routerOpenTicket(
-  project: Pick<ProjectHandle, "router">,
+export async function routerOpenTicket(
+  project: Pick<ProjectHandle, "router" | "tickets">,
   ticketId: TicketId,
   context?: Context,
 ): Promise<Ticket> {
-  return project.router.work.open(ticketId, "router", context);
+  const { revision } = await project.tickets.get(ticketId);
+  await project.router.work.mutate(
+    { action: "open", ticketId, revision },
+    newRouterTask(),
+    context,
+  );
+  return project.tickets.get(ticketId);
 }
 
-export function routerEditTicket(
-  project: Pick<ProjectHandle, "router">,
+export async function routerEditTicket(
+  project: Pick<ProjectHandle, "router" | "tickets">,
   ticketId: TicketId,
-  input: TicketTextEditRequest,
+  input: TicketTextEditRequest["edits"][number],
   context?: Context,
 ): Promise<Ticket> {
-  return project.router.work.edit(ticketId, input, context);
+  const { revision } = await project.tickets.get(ticketId);
+  return project.router.work.edit(ticketId, { revision, edits: [input] }, context);
 }
 
-export function routerCloseTicket(
-  project: Pick<ProjectHandle, "router">,
+export async function routerCloseTicket(
+  project: Pick<ProjectHandle, "router" | "tickets">,
   ticketId: TicketId,
   context?: Context,
 ): Promise<Ticket> {
-  return project.router.work.close(ticketId, "router", context);
+  const { revision } = await project.tickets.get(ticketId);
+  await project.router.work.mutate(
+    { action: "close", ticketId, revision },
+    newRouterTask(),
+    context,
+  );
+  return project.tickets.get(ticketId);
+}
+
+async function nextTicketMutation(
+  project: Pick<ProjectHandle, "tickets">,
+  ticketId: TicketId,
+): Promise<TicketMutationRequest> {
+  return { revision: (await project.tickets.get(ticketId)).revision, requestId: randomUUID() };
+}
+
+export async function userOpenTicket(
+  project: Pick<ProjectHandle, "tickets">,
+  ticketId: TicketId,
+): Promise<Ticket> {
+  return project.tickets.open(ticketId, await nextTicketMutation(project, ticketId));
+}
+
+export async function userCloseTicket(
+  project: Pick<ProjectHandle, "tickets">,
+  ticketId: TicketId,
+): Promise<Ticket> {
+  return project.tickets.close(ticketId, await nextTicketMutation(project, ticketId));
+}
+
+export async function userDeleteTicket(
+  project: Pick<ProjectHandle, "tickets">,
+  ticketId: TicketId,
+): Promise<TicketId> {
+  return project.tickets.delete(ticketId, await nextTicketMutation(project, ticketId));
 }
 
 export function routerCloseWorker(

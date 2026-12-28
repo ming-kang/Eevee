@@ -13,27 +13,22 @@ import {
   type AgentInput,
   AgentScheduleDoc,
   RouterMessageEntry,
-  type StoredTicket,
+  type TicketRecord,
   WorkerRunDoc,
 } from "./docs.ts";
-import { touchTicket, workerInTx } from "./ticket-store.ts";
+import { formatTicketBriefText } from "./ticket-brief.ts";
+import { touchWorker, workerInTx } from "./ticket-store.ts";
 
 export const ROUTER_MESSAGE_PREFIX = "[Router]\n";
 
-const escapeAttribute = (text: string) =>
-  text
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-
-function ticketBriefTitle({ content }: Pick<StoredTicket, "content">): string {
+function ticketBriefTitle({ content }: Pick<TicketRecord, "content">): string {
   return ticketTitle(content) || "Ticket";
 }
 
-export function formatTicketBrief(ticket: Pick<StoredTicket, "id" | "content">): string {
-  const title = ticketBriefTitle(ticket);
-  return `<ticket id="${ticket.id}" title="${escapeAttribute(title)}">\n${ticket.content.trim()}\n</ticket>`;
+export function formatTicketBrief(
+  ticket: Pick<TicketRecord, "id" | "content"> & { readonly revision?: number },
+): string {
+  return formatTicketBriefText(ticket);
 }
 
 export function steerInputDraft(
@@ -53,7 +48,7 @@ export function steerInputDraft(
 
 function inputParts(
   input: AgentInput,
-  ticket?: StoredTicket,
+  ticket?: Pick<TicketRecord, "id" | "content" | "revision">,
 ): { content: string; entry: InputEntry } {
   if (input.kind === "task") return { content: input.content, entry: input.entry };
   const data: RouterMessageData = { text: input.content };
@@ -68,12 +63,19 @@ function inputParts(
   };
 }
 
-function inputDraft(input: AgentInput, ticket?: StoredTicket): InputSubmissionDraft {
+function inputDraft(
+  input: AgentInput,
+  ticket?: Pick<TicketRecord, "id" | "content" | "revision">,
+): InputSubmissionDraft {
   const { content, entry } = inputParts(input, ticket);
   return steerInputDraft(content, entry, input.requestId);
 }
 
-async function writeInput(tx: Tx, input: AgentInput, ticket?: StoredTicket): Promise<void> {
+async function writeInput(
+  tx: Tx,
+  input: AgentInput,
+  ticket?: Pick<TicketRecord, "id" | "content" | "revision">,
+): Promise<void> {
   const { content, entry } = inputParts(input, ticket);
   const appended = await tx.appendEntry(input.conversationId, {
     ...entry,
@@ -163,7 +165,7 @@ export async function activateInput(
   const first = (await tx.doc(LiveDoc, id)).run?.first;
   if (first === undefined) throw new Error(`Conversation ${id} did not start a run`);
   // One native input starts and settles the run. Companions get recording receipts, not answers.
-  for (const item of rest) await writeInput(tx, item, owner?.ticket);
+  for (const item of rest) await writeInput(tx, item);
   removeBatch();
 
   if (!owner) return false;
@@ -172,6 +174,6 @@ export async function activateInput(
     (await tx.doc(WorkerRunDoc, id)).assignmentEntryId = first;
   }
   delete owner.worker.failure;
-  touchTicket(owner.ticket);
+  touchWorker(owner.worker);
   return true;
 }

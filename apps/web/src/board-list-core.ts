@@ -1,5 +1,4 @@
 import {
-  firstHttpUrl,
   isClosedTicket,
   plainText,
   type QuestionId,
@@ -10,25 +9,18 @@ import {
 } from "@eevee/protocol";
 import { hasOpenWork } from "./board.ts";
 import { type BoardOrder, sortByPlacement, sortByRecency } from "./board-order.ts";
-import type { Translate } from "./i18n-core.ts";
-import { failureSummary } from "./run-feedback.ts";
 
 const RECENT_CLOSED_LIMIT = 5;
 const QUESTION_SUBJECT_CHARACTERS = 160;
 
 export type BoardListAction =
-  | { readonly kind: "question"; readonly id: QuestionId }
-  | { readonly kind: "tasks" }
-  | { readonly kind: "link"; readonly href: string };
-
-export type BoardListMessage =
-  | { readonly kind: "question"; readonly text: string }
-  | { readonly kind: "reply"; readonly title: string; readonly text?: string }
-  | { readonly kind: "failure"; readonly title: string; readonly failure?: RunFailureSummary }
-  | { readonly kind: "preview"; readonly text?: string };
+  { readonly kind: "question"; readonly id: QuestionId } | { readonly kind: "tasks" };
 
 type BoardListContent = {
-  readonly message: BoardListMessage;
+  readonly summary?: string;
+  readonly question?: string;
+  readonly questionId?: QuestionId;
+  readonly failure?: RunFailureSummary;
   readonly actions: readonly BoardListAction[];
 };
 
@@ -111,34 +103,19 @@ export function boardListContent(
   ticket: Ticket,
   questions: readonly RouterQuestion[],
 ): BoardListContent {
-  if (isClosedTicket(ticket)) {
-    return { message: { kind: "preview" }, actions: [] };
-  }
-
-  const pending = pendingBoardQuestion(ticket.id, questions);
-  if (pending) {
-    return {
-      message: { kind: "question", text: questionSubject(pending) },
-      actions: [{ kind: "question", id: pending.id }],
-    };
-  }
+  const closed = isClosedTicket(ticket);
+  const summary = boardListSummaryText(ticket.preview, ticket.title);
+  const pending = closed ? undefined : pendingBoardQuestion(ticket.id, questions);
+  const failure = closed ? undefined : ticket.lastWorker?.failure;
 
   const actions: BoardListAction[] = [];
+  if (pending) actions.push({ kind: "question", id: pending.id });
   if (ticket.activeTasks > 0) actions.push({ kind: "tasks" });
 
-  if (ticket.lastWorker?.failure) {
-    const { title, failure } = ticket.lastWorker;
-    return { message: { kind: "failure", title, failure }, actions };
-  }
-  if (ticket.activity !== "running" && ticket.lastWorker?.text) {
-    const { title, text } = ticket.lastWorker;
-    const href = firstHttpUrl(text);
-    if (href) actions.push({ kind: "link", href });
-    return { message: { kind: "reply", title, text }, actions };
-  }
-  const text = plainText(ticket.preview ?? "");
   return {
-    message: { kind: "preview", ...(text && { text }) },
+    ...(summary === undefined ? {} : { summary }),
+    ...(pending ? { question: questionSubject(pending), questionId: pending.id } : {}),
+    ...(failure ? { failure } : {}),
     actions,
   };
 }
@@ -161,16 +138,6 @@ function withoutRepeatedTitle(text: string | undefined, title: string): string |
   return trimmed;
 }
 
-export function boardListSummaryText(
-  message: BoardListMessage,
-  title: string,
-  t: Translate,
-): string | undefined {
-  if (message.kind === "question") return message.text;
-  if (message.kind === "failure")
-    return message.failure ? failureSummary(message.failure, t) : message.title;
-  if (message.kind === "reply") {
-    return withoutRepeatedTitle(withoutRepeatedTitle(message.text, message.title), title);
-  }
-  return withoutRepeatedTitle(message.text, title);
+export function boardListSummaryText(text: string | undefined, title: string): string | undefined {
+  return withoutRepeatedTitle(text, title);
 }

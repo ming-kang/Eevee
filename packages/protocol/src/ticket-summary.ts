@@ -1,13 +1,16 @@
-import { plainText } from "./markdown-text.ts";
 import type { RunFailureSummary } from "./schemas/common.ts";
 import { TICKET_PREVIEW_CHARS, type TicketSummary } from "./schemas/events.ts";
 import {
   isClosedTicket,
+  TICKET_TITLE_CHARS,
   type Ticket,
   type TicketWorker,
-  ticketTitle,
-  ticketTodoProgress,
 } from "./schemas/ticket.ts";
+import {
+  clipCodePoints,
+  parseTicketMarkdown,
+  parseTicketMarkdownWithSource,
+} from "./ticket-markdown.ts";
 
 export const FAILED_TASK_STATUSES: ReadonlySet<string> = new Set([
   "failed",
@@ -18,13 +21,12 @@ export const FAILED_TASK_STATUSES: ReadonlySet<string> = new Set([
 const SUMMARY_TEXT_CHARS = 500;
 
 export function clipText(text: string, limit: number): string {
-  const chars = Array.from(text);
-  return chars.length > limit ? chars.slice(0, limit).join("") : text;
+  return clipCodePoints(text, limit);
 }
 
 export function ticketPreview(content: string): string | undefined {
-  const text = clipText(plainText(content), TICKET_PREVIEW_CHARS);
-  return text === "" ? undefined : text;
+  const { preview } = parseTicketMarkdown(content);
+  return preview === undefined ? undefined : clipText(preview, TICKET_PREVIEW_CHARS).trimEnd();
 }
 
 export function replySummary({ reply }: Pick<TicketWorker, "reply">): string | undefined {
@@ -52,6 +54,7 @@ function lastWorkerSummary(worker: TicketWorker | undefined): TicketSummary["las
 export type TicketSummaryContext = {
   readonly activity?: "running" | "idle";
   readonly lastWorker?: TicketWorker;
+  readonly source?: { readonly content: string };
 };
 
 export function summarizeTicket(ticket: Ticket, context?: TicketSummaryContext): TicketSummary {
@@ -69,15 +72,23 @@ export function summarizeTicket(ticket: Ticket, context?: TicketSummaryContext):
   const last =
     context?.lastWorker ??
     byRecent.find((worker) => worker.reply !== undefined || worker.failure !== undefined);
-  const preview = ticketPreview(ticket.content);
+  const parsed = context?.source
+    ? parseTicketMarkdownWithSource(ticket.content, context.source)
+    : parseTicketMarkdown(ticket.content);
+  const preview =
+    parsed.preview === undefined
+      ? undefined
+      : clipText(parsed.preview, TICKET_PREVIEW_CHARS).trimEnd();
   const lastWorker = lastWorkerSummary(last);
   return {
     id: ticket.id,
-    title: ticketTitle(ticket.content) || "Untitled",
+    title: clipText(parsed.title, TICKET_TITLE_CHARS) || "Untitled",
+    revision: ticket.revision,
+    contentUpdatedAt: ticket.contentUpdatedAt,
     ...(ticket.closedAt === undefined ? {} : { closedAt: ticket.closedAt }),
     ...(activity === undefined ? {} : { activity }),
     ...(preview === undefined ? {} : { preview }),
-    todoProgress: ticketTodoProgress(ticket.content),
+    todoProgress: { ...parsed.todoProgress },
     ...(lastWorker && { lastWorker }),
     activeTasks: ticket.activeTasks,
     failedTasks: ticket.failedTasks,

@@ -16,6 +16,7 @@ import {
   routerCreateTicket,
   routerEditTicket,
   startTicket,
+  userDeleteTicket,
 } from "./project-fixture.ts";
 
 test("recent closed rows page backwards while open work and pending questions stay loaded", async (t) => {
@@ -62,11 +63,11 @@ test("recent closed rows page backwards while open work and pending questions st
   const last = await history(first.history);
   assert.equal(last.history, undefined);
   assert.equal(last.tickets[0]?.id, "t-2");
-  for (const ticket of reopened.tickets.slice(1)) await tickets.delete(ticket.id);
+  for (const ticket of reopened.tickets.slice(1)) await userDeleteTicket({ tickets }, ticket.id);
   const after = await snapshot();
   assert.equal(after.counts.totalTickets, 39);
-  assert.deepEqual(after.history, { tickets: 38 });
-  assert.equal((await history(after.history)).tickets.length, 32);
+  assert.deepEqual(after.history, { tickets: 6 });
+  assert.equal((await history(after.history)).tickets.length, 6);
 });
 
 test("Ticket and question summary rows carry Markdown-derived fields and stay small enough to send", async (t) => {

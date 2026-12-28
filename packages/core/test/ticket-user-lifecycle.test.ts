@@ -19,6 +19,9 @@ import {
   routerEditTicket,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
+  userDeleteTicket,
+  userOpenTicket,
   waitFor,
   workerOf,
 } from "./project-fixture.ts";
@@ -40,7 +43,7 @@ async function ticketUpdates(p: ProjectFixture["project"]) {
   return (await routerNotices(p)).flatMap((n) => (n.type === "ticket_update" ? [n.body] : []));
 }
 
-test("a Ticket with a running background task cannot be deleted until the task stops", async (t) => {
+test("a Ticket with a running background task cannot be closed or deleted until the task stops", async (t) => {
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
@@ -59,10 +62,12 @@ test("a Ticket with a running background task cannot be deleted until the task s
   const [task] = await p.backgroundTasks.list(owner, { status: "active" });
   assert.ok(task);
   await routerCloseWorker(p, workerId);
-  await assert.rejects(p.tickets.delete(id), { code: "ticket_busy" });
+  await assert.rejects(userDeleteTicket(p, id), { code: "ticket_busy" });
+  await assert.rejects(userCloseTicket(p, id), { code: "ticket_busy" });
   await p.backgroundTasks.kill(owner, task.id);
   await waitFor(() => isProjectQuiet(p), "Worker processed the task cancellation");
-  await p.tickets.delete(id);
+  await userCloseTicket(p, id);
+  await userDeleteTicket(p, id);
   await assert.rejects(p.tickets.get(id), { code: "ticket_not_found" });
 });
 
@@ -114,7 +119,14 @@ test("Router edit neither interrupts a running Worker nor sets pendingTicketChan
       const text = last ? messageText(last) : "";
       if (last?.role === "user" && text.endsWith("Edit via tool.") && ticketId) {
         return reply(
-          [call("ticket", { action: "edit", ticketId, oldText: "- [ ]", newText: "- [x]" })],
+          [
+            call("ticket", {
+              action: "edit",
+              ticketId,
+              revision: 1,
+              edits: [{ oldText: "- [ ]", newText: "- [x]" }],
+            }),
+          ],
           {
             stopReason: "toolUse",
           },
@@ -177,9 +189,10 @@ test("user lifecycle notifications cover close, reopen and delete while Router e
   assert.deepEqual(await ticketUpdates(p), []);
 
   const steps = [
-    { act: () => p.tickets.close(id), says: "closed" },
-    { act: () => p.tickets.open(id), says: "reopened" },
-    { act: () => p.tickets.delete(id), says: "deleted" },
+    { act: () => userCloseTicket(p, id), says: "closed" },
+    { act: () => userOpenTicket(p, id), says: "reopened" },
+    { act: () => userCloseTicket(p, id), says: "closed" },
+    { act: () => userDeleteTicket(p, id), says: "deleted" },
   ];
   for (const [index, { act, says }] of steps.entries()) {
     await act();
@@ -197,7 +210,7 @@ test("user reopen while idle enters Router context with zero model calls", async
   await p.settled();
   const callsBefore = f.faux.state.callCount;
 
-  await p.tickets.open(id);
+  await userOpenTicket(p, id);
   await waitFor(async () => (await ticketUpdates(p)).length === 1, "reopen update in transcript");
   await p.settled();
   await p.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -271,7 +284,7 @@ test("busy close is placed without an extra model run and an idle close adds no 
   await entered.promise;
 
   const callsBeforeBusyClose = f.faux.state.callCount;
-  const closed = await p.tickets.close(busyTicket.id);
+  const closed = await userCloseTicket(p, busyTicket.id);
   assert.ok(closed.closedAt !== undefined);
   await waitFor(async () => {
     const inbox = await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT);
@@ -305,7 +318,7 @@ test("busy close is placed without an extra model run and an idle close adds no 
 
   const idleTicket = await routerCreateTicket(p, { content: "# Idle close\n" });
   const callsBeforeIdleClose = f.faux.state.callCount;
-  await p.tickets.close(idleTicket.id);
+  await userCloseTicket(p, idleTicket.id);
   await waitFor(async () => {
     const entries = await p.root.context(BACKGROUND_CONTEXT);
     return entries.messages.some((message) =>
@@ -327,9 +340,9 @@ test("user facts across Tickets record without outbox or cross-Ticket FIFO block
   const second = await routerCreateTicket(p, { content: "# Second\n" });
   await p.settled();
 
-  await p.tickets.close(first.id);
-  await p.tickets.open(first.id);
-  await p.tickets.close(second.id);
+  await userCloseTicket(p, first.id);
+  await userOpenTicket(p, first.id);
+  await userCloseTicket(p, second.id);
 
   const entries = (await p.root.entries({ order: "ascending" }, 300, undefined, BACKGROUND_CONTEXT))
     .items;
@@ -373,8 +386,8 @@ test("busy close then reopen keeps close-then-reopen order without extra model r
   await entered.promise;
 
   const callsBefore = f.faux.state.callCount;
-  await p.tickets.close(id);
-  await p.tickets.open(id);
+  await userCloseTicket(p, id);
+  await userOpenTicket(p, id);
   await waitFor(async () => {
     const inbox = await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT);
     return (inbox?.items.filter((item) => item.mode === "write").length ?? 0) >= 2;
@@ -436,7 +449,7 @@ test("an idle close writes context directly without flushing kept queued inputs 
   assert.ok((await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT))?.items.length);
 
   const callsBeforeClose = f.faux.state.callCount;
-  await p.tickets.close(id);
+  await userCloseTicket(p, id);
   await p.settled();
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(f.faux.state.callCount, callsBeforeClose, "idle close started no model run");
@@ -502,5 +515,6 @@ test("a closed running Worker stays in the work queue until its run and tasks ha
   );
   assert.equal(run?.stopping, undefined);
   assert.equal((await p.tickets.get(id)).activeTasks, 0);
-  await p.tickets.delete(id);
+  await userCloseTicket(p, id);
+  await userDeleteTicket(p, id);
 });

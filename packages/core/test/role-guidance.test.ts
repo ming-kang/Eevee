@@ -41,7 +41,15 @@ test("roles keep the user's authority and the boundary between the two conversat
   assert.match(role, /not permission/);
   assert.match(role, /work the user closed/);
   assert.match(worker.sections.get("preamble") ?? "", /Eevee Worker/);
-  assert.match(worker.sections.get("worker-role") ?? "", /not the user's chat/);
+  const workerRole = worker.sections.get("worker-role") ?? "";
+  assert.match(workerRole, /not the user's chat/);
+  assert.match(workerRole, /own earlier transcript/);
+  assert.match(workerRole, /cannot read other Workers'/i);
+  assert.match(workerRole, /Code Mode/);
+  assert.match(workerRole, /not sandboxes/);
+  assert.match(workerRole, /never widens your personal authorization/);
+  assert.match(workerRole, /ask the Router/);
+  assert.doesNotMatch(workerRole, /## Reports/);
   assert.equal(worker.sections.has("router-role"), false);
   assert.equal(router.sections.has("worker-role"), false);
   assert.equal(router.tools.has("message_router"), false);
@@ -50,7 +58,17 @@ test("roles keep the user's authority and the boundary between the two conversat
   }
   assert.match(router.tools.get("read") ?? "", /latest reply/);
   assert.match(worker.tools.get("read") ?? "", /your Ticket/);
-  assert.doesNotMatch(worker.tools.get("read") ?? "", /eevee:m-|live work|Router Ticket/);
+  assert.match(worker.tools.get("read") ?? "", /cannot be read/);
+  assert.doesNotMatch(worker.tools.get("read") ?? "", /eevee:m-|live work|Router Ticket|eevee:w-2/);
+  assert.match(role, /sole author/);
+  assert.match(role, /current conclusion/);
+  assert.match(role, /evidence links/);
+  assert.doesNotMatch(role, /action:\s*"edit"|oldText|newText|edits:|eevee:w-N/);
+  assert.match(role, /do not broadcast/);
+  assert.match(role, /leave unrelated Workers alone/);
+  assert.match(role, /not proof of reading and does not stop/);
+  assert.match(role, /revision conflict/i);
+  assert.doesNotMatch(role, /## Reports/);
 });
 
 test("disabled tools leave no invocation hints while file links still work", async (t) => {

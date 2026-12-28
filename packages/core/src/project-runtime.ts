@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
@@ -43,6 +44,7 @@ import { installProjectExtensions } from "./project-extensions.ts";
 import {
   hasScheduledWork,
   inspectProjectSession,
+  verifyProjectDataFormat,
   verifyProjectSession,
 } from "./project-session.ts";
 import { ProjectStateTracker } from "./project-state.ts";
@@ -58,16 +60,14 @@ import {
   replayRouterMessage,
   trackRouterReturns,
 } from "./submissions.ts";
-import { sendTicket } from "./ticket-dispatch.ts";
-import { TicketMentionIndexSync } from "./ticket-mentions.ts";
 import {
   type CreateTicketInput,
-  closeTicket,
-  closeWorker,
-  createTicket,
-  editTicket,
-  openTicket,
-} from "./ticket-ops.ts";
+  mutateTicket,
+  type RouterTicketCommand,
+} from "./ticket-changes.ts";
+import { sendTicket } from "./ticket-dispatch.ts";
+import { TicketMentionIndexSync } from "./ticket-mentions.ts";
+import { closeWorker, readTicket } from "./ticket-ops.ts";
 import { DailyUsageTracker, projectUsage, ticketUsage } from "./usage.ts";
 import { createWorkerCleanupTask, type WorkerCleanupTask } from "./worker-cleanup.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
@@ -206,6 +206,7 @@ export class ProjectRuntime {
         this.projectId,
         this.#deps.allowSessionCreation,
       );
+      await verifyProjectDataFormat(storage);
       const harness = await Harness.open(
         storage,
         {
@@ -388,15 +389,37 @@ export class ProjectRuntime {
   readonly readable = (reply: string): string =>
     this.#config().genui === false ? reply : readableMarkdown(reply);
 
+  async #writeTicket(command: RouterTicketCommand, context: Context) {
+    const harness = this.#requireHarness();
+    const { id } = await mutateTicket(harness, { by: "router", command }, randomUUID(), context);
+    return readTicket(harness, id, context);
+  }
+
   readonly work = {
+    mutate: async (
+      command: RouterTicketCommand,
+      taskId: number,
+      context: Context = BACKGROUND_CONTEXT,
+    ) => {
+      if (!Number.isSafeInteger(taskId) || taskId <= 0)
+        throw new ProjectError(
+          "invalid_request",
+          "Ticket mutate requires a positive integer taskId.",
+        );
+      return mutateTicket(
+        this.#requireHarness(),
+        { by: "router", command },
+        String(taskId),
+        context,
+      );
+    },
     create: (input: CreateTicketInput, context: Context = BACKGROUND_CONTEXT) =>
-      createTicket(this.#requireHarness(), input, context),
-    open: (id: TicketId, by: Actor = "router", context: Context = BACKGROUND_CONTEXT) =>
-      openTicket(this.#requireHarness(), id, by, context),
-    edit: (id: TicketId, input: TicketTextEditRequest, context: Context = BACKGROUND_CONTEXT) =>
-      editTicket(this.#requireHarness(), id, input, context),
-    close: (id: TicketId, by: Actor = "router", context: Context = BACKGROUND_CONTEXT) =>
-      closeTicket(this.#requireHarness(), id, by, context),
+      this.#writeTicket({ action: "open", ...input }, context),
+    edit: (
+      ticketId: TicketId,
+      input: TicketTextEditRequest,
+      context: Context = BACKGROUND_CONTEXT,
+    ) => this.#writeTicket({ action: "edit", ticketId, ...input }, context),
     closeWorker: (
       workerId: WorkerId,
       by: Actor = "router",

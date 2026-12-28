@@ -129,3 +129,114 @@ test("Worker Code Mode reads its own Ticket but not another Ticket", async (t) =
   assert.match(messageText(result), /Own brief/);
   assert.match(messageText(result), /rejected/);
 });
+
+test("Worker Code Mode cannot read peer Worker summaries or exact messages even when links are in its Ticket body", async (t) => {
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = ctx.messages.at(-1);
+      const text = last ? messageText(last) : "";
+      if (last?.role === "toolResult") return reply("Done checking.");
+      if (last?.role === "user" && text.includes("RUN-ISOLATION-SCRIPT"))
+        return script(`
+          const own = await tools.read({ path: "eevee:OWN_TICKET" });
+          const paths = JSON.parse('PATHS_JSON');
+          const results = await Promise.allSettled(paths.map((path) => tools.read({ path })));
+          const hist = await tools.history({ action: "search", query: "CALLER-OWN-SEED" });
+          const summary = {
+            ownOk: own.includes("Caller brief"),
+            statuses: results.map((r) => r.status),
+            leaked: JSON.stringify(results).includes("SECRET"),
+            histOk: hist.includes("CALLER-OWN-SEED"),
+          };
+          return summary;
+        `);
+      if (text.includes("PEER-CODEMODE-TASK")) return reply("PEER-SECRET-ORIGINAL-REPLY.");
+      if (text.includes("OTHER-CODEMODE-TASK")) return reply("OTHER-SECRET-CROSS-REPLY.");
+      return reply("CALLER-OWN-REPLY.");
+    }),
+  });
+  t.after(() => f.close());
+  const { project } = f;
+  const ownTicket = await routerCreateTicket(project, { content: "# Caller brief\n" });
+  const otherTicket = await routerCreateTicket(project, { content: "# Other brief\n" });
+  const peerStart = await routerSendTicket(
+    project,
+    ownTicket.id,
+    { kind: "start", profile: "Balanced", title: "Peer" },
+    "PEER-CODEMODE-TASK",
+  );
+  const callerStart = await routerSendTicket(
+    project,
+    ownTicket.id,
+    { kind: "start", profile: "Balanced", title: "Caller" },
+    "CALLER-OWN-SEED",
+  );
+  await routerSendTicket(
+    project,
+    otherTicket.id,
+    { kind: "start", profile: "Balanced", title: "Other" },
+    "OTHER-CODEMODE-TASK",
+  );
+  await waitFor(() => isProjectQuiet(project), "all Workers replied");
+
+  const peer = (await project.tickets.get(ownTicket.id)).workers.find(
+    (w) => w.id === peerStart.workerId,
+  );
+  const other = (await project.tickets.get(otherTicket.id)).workers[0];
+  assert.ok(peer?.reply?.entryId && other?.reply?.entryId);
+  const peerUri = `eevee:${peer.id}/m-${peer.reply.entryId}`;
+  const crossUri = `eevee:${other.id}/m-${other.reply.entryId}`;
+  await project.router.work.edit(ownTicket.id, {
+    revision: (await project.tickets.get(ownTicket.id)).revision,
+    edits: [
+      {
+        oldText: "# Caller brief",
+        newText: `# Caller brief\n\nEvidence for user: [peer](${peerUri}) and [other](${crossUri}).`,
+      },
+    ],
+  });
+
+  const scriptText = `
+    const own = await tools.read({ path: "eevee:${ownTicket.id}" });
+    const paths = ${JSON.stringify([
+      `eevee:${peer.id}`,
+      peerUri,
+      `eevee:${other.id}`,
+      crossUri,
+      `eevee:${otherTicket.id}`,
+    ])};
+    const results = await Promise.allSettled(paths.map((path) => tools.read({ path })));
+    const hist = await tools.history({ action: "search", query: "CALLER-OWN-SEED" });
+    return {
+      ownOk: own.includes("Evidence for user"),
+      statuses: results.map((r) => r.status),
+      leaked: JSON.stringify(results).includes("SECRET"),
+      histOk: hist.includes("CALLER-OWN-SEED"),
+    };
+  `;
+  f.faux.setResponses([script(scriptText), reply("Done checking.")]);
+  await routerSendTicket(
+    project,
+    ownTicket.id,
+    { kind: "send", workerId: callerStart.workerId },
+    "RUN-ISOLATION-SCRIPT",
+  );
+  await waitFor(() => isProjectQuiet(project), "isolation script finished");
+  const { items } = await project.agents.entries(
+    { kind: "worker", ticketId: ownTicket.id, workerId: callerStart.workerId },
+    { order: "ascending" },
+    200,
+  );
+  const result = items
+    .flatMap((entry) => entry.model ?? [])
+    .filter((m) => m.role === "toolResult" && m.toolName === "codemode")
+    .at(-1);
+  assert.ok(result?.role === "toolResult");
+  assert.equal(result.isError, false, messageText(result));
+  const text = messageText(result);
+  assert.match(text, /"ownOk":true/);
+  assert.match(text, /"statuses":\["rejected","rejected","rejected","rejected","rejected"\]/);
+  assert.match(text, /"leaked":false/);
+  assert.match(text, /"histOk":true/);
+  assert.doesNotMatch(text, /PEER-SECRET-ORIGINAL-REPLY|OTHER-SECRET-CROSS-REPLY/);
+});

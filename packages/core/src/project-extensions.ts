@@ -73,10 +73,7 @@ type ProjectExtensionsOptions = {
   readonly openAsset?: OpenProjectDeps["openAsset"];
   readonly onRouterRequest?: RouterTicketDeps["onRequest"];
   readonly config: () => ProjectConfig;
-  readonly work: Pick<
-    RouterTicketDeps,
-    "create" | "open" | "edit" | "close" | "closeWorker" | "send"
-  >;
+  readonly work: Pick<RouterTicketDeps, "mutate" | "closeWorker" | "send">;
   readonly contextDirs: OpenProjectDeps["contextDirs"];
   readonly extensions: OpenProjectDeps["extensions"];
   readonly taskLogPath?: (conversationId: ConversationId, taskId: BackgroundTaskId) => string;

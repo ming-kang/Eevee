@@ -17,6 +17,8 @@ const workerId = WorkerId.from(3);
 const ticket: Ticket = {
   id: TicketId.from(1),
   content: "# T",
+  revision: 1,
+  contentUpdatedAt: 1,
   workers: [
     { id: workerId, title: "Build", cwd: "/work", activity: "idle", startedAt: 1 },
     {

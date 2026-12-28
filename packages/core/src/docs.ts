@@ -39,6 +39,7 @@ export const RouterDispatchEntry = defineEntry<{
   workerId: WorkerId;
   text: string;
   at: number;
+  fingerprint?: string;
 }>("eevee.router-dispatch");
 
 export type ProjectIndexState = {
@@ -65,16 +66,42 @@ export type StoredWorker = {
   failure?: RunFailureSummary;
   editedPaths?: string[];
   startedAt: number;
-};
-
-export type StoredTicket = {
-  id: TicketId;
-  content: string;
-  closedAt?: number;
-  workers: StoredWorker[];
-  createdAt: number;
   updatedAt: number;
 };
+
+export type TicketRecord = {
+  id: TicketId;
+  content: string;
+  revision: number;
+  closedAt?: number;
+  workerIds: WorkerId[];
+  createdAt: number;
+  contentUpdatedAt: number;
+  updatedAt: number;
+};
+
+export type StoredTicket = TicketRecord & { workers: StoredWorker[] };
+
+export type TicketChange = {
+  id: TicketId;
+  title: string;
+  revision: number;
+  changed: boolean;
+};
+
+export const TicketReceiptDoc = defineDocFamily<
+  {
+    receipt?: { fingerprint: string; result: TicketChange };
+  },
+  null
+>({
+  kind: "eevee.ticket-receipt",
+  version: 1,
+  scope: "session",
+  family: true,
+  initial: () => ({}),
+  checkpointWhen: () => true,
+});
 
 export function lastSerialCounter(value: unknown, label: string): number {
   if (
@@ -128,7 +155,7 @@ export const ProjectIndexDoc = defineDoc<ProjectIndexState>({
   checkpointWhen: () => true,
 });
 
-export const TicketDoc = defineDocFamily<{ ticket?: StoredTicket }, null>({
+export const TicketDoc = defineDocFamily<{ ticket?: TicketRecord }, null>({
   kind: "eevee.ticket",
   version: 1,
   scope: "session",
@@ -166,6 +193,7 @@ export const AgentScheduleDoc = defineDoc<AgentSchedule>({
 
 export type WorkerRunState = {
   ticketId?: TicketId;
+  worker?: StoredWorker;
   assignmentEntryId?: EntryId;
   stopping?: true;
 };

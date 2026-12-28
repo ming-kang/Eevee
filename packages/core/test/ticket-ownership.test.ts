@@ -7,7 +7,7 @@ import { TicketId, WorkerId } from "@eevee/protocol";
 import { AgentScheduleDoc, RouterDispatchEntry, WorkerRunDoc } from "../src/docs.ts";
 import type { RouterTicketDeps } from "../src/extensions/router.ts";
 import { createRouterWorkerTool } from "../src/extensions/router-worker.ts";
-import { requireTicketInTx, workerForId } from "../src/ticket-store.ts";
+import { requireTicketRecordInTx, workerForId } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -19,6 +19,8 @@ import {
   routerCreateTicket,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
+  userDeleteTicket,
   waitFor,
 } from "./project-fixture.ts";
 
@@ -47,8 +49,8 @@ test("Tickets create no Anchor tasks and Worker conversations are ownerless, evi
   for (let i = 0; i < 12; i++) {
     emptyIds.push((await routerCreateTicket(project, { content: `# Empty ${i}\n` })).id);
   }
-  for (const id of emptyIds) await project.tickets.close(id);
-  for (const id of emptyIds) await project.tickets.delete(id);
+  for (const id of emptyIds) await userCloseTicket(project, id);
+  for (const id of emptyIds) await userDeleteTicket(project, id);
   assert.equal((await project.tickets.list()).length, 0);
   await project.settled();
   assert.equal(await project.needsRecovery(), false);
@@ -108,8 +110,8 @@ test("Tickets create no Anchor tasks and Worker conversations are ownerless, evi
   await waitFor(() => isProjectQuiet(reopened), "Worker reply delivered before Ticket close");
   await routerCloseTicket(reopened, a.id);
   await routerCloseTicket(reopened, b.id);
-  await reopened.tickets.delete(a.id);
-  await reopened.tickets.delete(b.id);
+  await userDeleteTicket(reopened, a.id);
+  await userDeleteTicket(reopened, b.id);
   const afterDeleteRestart = await f.restart();
   assert.equal((await afterDeleteRestart.harness.inspect(context)).tasks.length, 0);
   assert.equal(await afterDeleteRestart.needsRecovery(), false);
@@ -145,11 +147,10 @@ test("Worker reverse lookup and agent access enforce two-way Ticket membership w
 
   await p.harness.commit(async (tx) => {
     (await tx.doc(WorkerRunDoc, workerConversationId(a.workerId))).ticketId = a.id;
-    const ticketB = await requireTicketInTx(tx, b.id);
-    const worker = ticketB.workers.find((w) => w.id === b.workerId);
-    assert.ok(worker);
-    ticketB.workers = ticketB.workers.filter((w) => w.id !== b.workerId);
-    (await requireTicketInTx(tx, a.id)).workers.push(worker);
+    const recordB = await requireTicketRecordInTx(tx, b.id);
+    assert.ok(recordB.workerIds.includes(b.workerId));
+    recordB.workerIds = recordB.workerIds.filter((id) => id !== b.workerId);
+    (await requireTicketRecordInTx(tx, a.id)).workerIds.push(b.workerId);
   }, context);
   await assert.rejects(
     p.agents.entries({ kind: "worker", ticketId: a.id, workerId: b.workerId }, {}, 10),
@@ -191,11 +192,42 @@ test("same taskId replay deduplicates beyond the removed 200-entry window", asyn
     ).length;
   const dispatchCountBefore = await countDispatches();
 
+  const mismatch = { code: "idempotency_mismatch" };
+  await assert.rejects(
+    routerSendTicket(
+      project,
+      id,
+      { kind: "start", profile: "Balanced", title: "Changed title" },
+      "Initial prompt",
+      500_000,
+    ),
+    mismatch,
+  );
+  await assert.rejects(
+    routerSendTicket(
+      project,
+      id,
+      { kind: "start", profile: "Balanced", title: "First" },
+      "Different prompt that must not run",
+      500_000,
+    ),
+    mismatch,
+  );
+  await assert.rejects(
+    routerSendTicket(
+      project,
+      id,
+      { kind: "send", workerId: first.workerId },
+      "Initial prompt",
+      500_000,
+    ),
+    mismatch,
+  );
   const replay = await routerSendTicket(
     project,
     id,
-    { kind: "start", profile: "Balanced", title: "Changed title" },
-    "Different prompt that must not run",
+    { kind: "start", profile: "Balanced", title: "First" },
+    "Initial prompt",
     500_000,
   );
   assert.equal(replay.workerId, first.workerId);
@@ -226,15 +258,19 @@ test("same taskId replay deduplicates beyond the removed 200-entry window", asyn
   assert.equal(queue.filter((item) => item.requestId === "eevee.worker-input:900001").length, 1);
 });
 
-test("worker start tool replay uses api.memo without dispatching a second time", async () => {
-  const memos = new Map<string, unknown>();
-  let sends = 0;
-  const send: RouterTicketDeps["send"] = async (ticketId) => {
-    sends++;
-    return {
+test("worker start tool replay delegates taskId deduplication without api.memo", async () => {
+  const results = new Map<number, Awaited<ReturnType<RouterTicketDeps["send"]>>>();
+  const taskIds: number[] = [];
+  const send: RouterTicketDeps["send"] = async (ticketId, _target, _content, taskId) => {
+    taskIds.push(taskId);
+    const existing = results.get(taskId);
+    if (existing) return existing;
+    const sent = {
       ticket: {
         id: ticketId,
         content: "# Memo\n",
+        revision: 1,
+        contentUpdatedAt: 1,
         workers: [],
         activeTasks: 0,
         failedTasks: 0,
@@ -243,6 +279,8 @@ test("worker start tool replay uses api.memo without dispatching a second time",
       },
       workerId: WorkerId.from(42),
     };
+    results.set(taskId, sent);
+    return sent;
   };
   const tool = createRouterWorkerTool({
     send,
@@ -250,10 +288,8 @@ test("worker start tool replay uses api.memo without dispatching a second time",
   });
   const api = {
     taskId: 77,
-    memo: (name: string, candidateOrContext: unknown, maybeContext?: unknown) => {
-      if (maybeContext === undefined) return Promise.resolve(memos.get(name));
-      if (!memos.has(name)) memos.set(name, candidateOrContext);
-      return Promise.resolve(memos.get(name));
+    memo: () => {
+      throw new Error("worker tool must not use api.memo for dispatch replay");
     },
   } as unknown as ToolExecutionApi;
   const args = {
@@ -266,6 +302,6 @@ test("worker start tool replay uses api.memo without dispatching a second time",
 
   const first = await tool.execute(args, api, context);
   const replay = await tool.execute(args, api, context);
-  assert.equal(sends, 1);
+  assert.deepEqual(taskIds, [77, 77]);
   assert.deepEqual(replay, first);
 });

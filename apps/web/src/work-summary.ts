@@ -3,7 +3,7 @@ import { historyHeading } from "./history-heading.ts";
 import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
 import { formatRunError } from "./run-feedback.ts";
 import { backgroundTask, editPreview, previewText, stepContent } from "./tool-evidence.ts";
-import { recordedChanges } from "./tool-evidence-edit.ts";
+import { recordedChanges, ticketEditNoop } from "./tool-evidence-edit.ts";
 import { resultText } from "./tool-results.ts";
 import {
   isThoughtStep,
@@ -39,7 +39,8 @@ function text(args: ToolStep["args"], key: string) {
   return typeof value === "string" && value ? value : undefined;
 }
 
-function stepActivity({ key, name, args, status, details }: ToolStep): Activity {
+function stepActivity(step: ToolStep): Activity {
+  const { key, name, args, status, details } = step;
   if (status !== "done") return counted("Called 1 tool", "Called {count} tools");
   const action = text(args, "action");
   const path = text(args, "path");
@@ -78,8 +79,7 @@ function stepActivity({ key, name, args, status, details }: ToolStep): Activity 
             ? counted("Reopened 1 ticket", "Reopened {count} tickets", ticketId)
             : counted("Created 1 ticket", "Created {count} tickets");
         case "edit":
-          if (typeof args?.oldText === "string" && args.oldText === args.newText)
-            return { label: "Checked tickets" };
+          if (ticketEditNoop(step)) return { label: "Checked tickets" };
           return counted("Updated 1 ticket", "Updated {count} tickets", ticketId);
         case "close":
           return counted("Closed 1 ticket", "Closed {count} tickets", ticketId);
@@ -371,13 +371,7 @@ export function stepHeading(
       "";
     return { label: title, detail, mono: false };
   }
-  if (
-    step.name === "ticket" &&
-    step.args?.action === "edit" &&
-    step.status === "done" &&
-    typeof step.args.oldText === "string" &&
-    step.args.oldText === step.args.newText
-  ) {
+  if (ticketEditNoop(step)) {
     return { label: translate(locale, "Ticket"), detail: toolSummary(step), mono: false };
   }
   if (step.name === "ticket" && step.args?.action === "open" && step.status === "done") {

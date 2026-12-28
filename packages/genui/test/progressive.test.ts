@@ -511,7 +511,7 @@ describe("a check without Ticket data", () => {
       "<Button onClick={() => eevee.copy(t.title)}>{t.title}</Button>",
       "{t.title}",
       "{t.waitingForUser && t.title}",
-      "{t.lastReply.split(' ').map((word) => <Text key={word}>{word}</Text>)}",
+      "{t.preview.split(' ').map((word) => <Text key={word}>{word}</Text>)}",
       '<Stat {...(t.waitingForUser ? { label: "A", value: 1 } : { label: "B", value: 2 })} />',
     ])
       assert.deepEqual(problems(source), [], source);

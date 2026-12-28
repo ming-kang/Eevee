@@ -105,11 +105,7 @@ const workerResult = obj({
   ),
 });
 
-const DISPATCH_MEMO = "eevee.worker-dispatch";
-
-type DispatchMemo = { workerId: WorkerId; ticketId: TicketId };
-
-function startedWorker(details: DispatchMemo) {
+function startedWorker(details: { workerId: WorkerId; ticketId: TicketId }) {
   return {
     ...toolResult(`Started Worker ${details.workerId} on ${details.ticketId}.`, details),
     details,
@@ -146,8 +142,6 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
         if (!parsed.ok) return toolErrorResult(describeWorkerParameterError(args));
         const input = parsed.value;
         if (input.action === "start") {
-          const remembered = await api.memo<DispatchMemo>(DISPATCH_MEMO, context);
-          if (remembered) return startedWorker(remembered);
           const { action, ticketId, prompt, ...worker } = input;
           const sent = await deps.send(
             ticketId,
@@ -156,12 +150,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
             api.taskId,
             context,
           );
-          const saved = await api.memo<DispatchMemo>(
-            DISPATCH_MEMO,
-            { workerId: sent.workerId, ticketId: sent.ticket.id },
-            context,
-          );
-          return startedWorker(saved);
+          return startedWorker({ workerId: sent.workerId, ticketId: sent.ticket.id });
         }
         if (input.action === "trace") {
           const owner = await workerForId(api, input.workerId, context);
@@ -210,13 +199,6 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
         }
         const owner = await workerForId(api, input.workerId, context);
         if (!owner) return toolErrorResult(`Unknown Worker ${input.workerId}.`);
-        const remembered = await api.memo<DispatchMemo>(DISPATCH_MEMO, context);
-        if (remembered) {
-          return toolResult(
-            `Sent to Worker ${remembered.workerId} on ${remembered.ticketId}.`,
-            remembered,
-          );
-        }
         const sent = await deps.send(
           owner.ticket.id,
           { kind: "send", workerId: input.workerId },
@@ -224,12 +206,8 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
           api.taskId,
           context,
         );
-        const saved = await api.memo<DispatchMemo>(
-          DISPATCH_MEMO,
-          { workerId: sent.workerId, ticketId: sent.ticket.id },
-          context,
-        );
-        return toolResult(`Sent to Worker ${saved.workerId} on ${saved.ticketId}.`, saved);
+        const details = { workerId: sent.workerId, ticketId: sent.ticket.id };
+        return toolResult(`Sent to Worker ${details.workerId} on ${details.ticketId}.`, details);
       } catch (error) {
         return projectToolError(error, api, context);
       }

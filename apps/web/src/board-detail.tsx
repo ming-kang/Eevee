@@ -3,6 +3,7 @@ import {
   type QuestionId,
   type RouterQuestion,
   type TicketId,
+  type TicketMutationRequest,
   type TicketSummary,
   ticketTitle,
   type WorkerId,
@@ -21,6 +22,7 @@ import { ActionMenu } from "./action-menu.tsx";
 import { api, useAction, useQuery } from "./api.ts";
 import { type BoardSelection, ticketAnchor, ticketDetailView } from "./board.ts";
 import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
+import { ProblemError } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { useReadingMemory } from "./navigation.ts";
@@ -30,14 +32,19 @@ import type { Quote, QuoteAnchor } from "./quote.ts";
 import { RelativeTime } from "./relative-time.tsx";
 import { SelectionQuote } from "./selection-quote.tsx";
 import type { SettingsSection } from "./settings.tsx";
+import {
+  isRevisionConflict,
+  TicketMutationAttempts,
+  ticketMutationRequest,
+} from "./ticket-lifecycle.ts";
 import { TicketMentions } from "./ticket-mentions.tsx";
+import { ticketSelectionContext, useTicketQuoteHighlight } from "./ticket-quote.ts";
 import { ticketWorkStats } from "./ticket-reading.ts";
 import { isUnseenFinish } from "./ticket-reads.ts";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { TicketWorkers, WorkerDetail } from "./ticket-workers.tsx";
 import { ConfirmDialog, Dialog, ErrorLine } from "./ui.tsx";
 import { markTicketRead, useTicketReads } from "./use-ticket-reads.ts";
-import { workerDisplayName } from "./worker-targets.ts";
 
 type OpenSource = (source: QuoteAnchor, excerpt?: string, deliveredAt?: number) => void;
 
@@ -92,8 +99,9 @@ export function BoardDetail(props: BoardDetailProps) {
   const { ticket, error, retry } = useTicketDetail(projectId, summary.id);
   const reads = useTicketReads(projectId);
   const action = useAction();
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [confirmingClose, setConfirmingClose] = useState(false);
+  const [closeInput, setCloseInput] = useState<TicketMutationRequest>();
+  const [deleteInput, setDeleteInput] = useState<TicketMutationRequest>();
+  const [reopenAttempts] = useState(() => new TicketMutationAttempts());
   const [mentionsOpen, setMentionsOpen] = useState(false);
   const bodyScope = useRef<HTMLDivElement>(null);
   const workRef = useRef<HTMLElement>(null);
@@ -144,6 +152,16 @@ export function BoardDetail(props: BoardDetailProps) {
   }
 
   const hasBody = view.body.trim().length > 0;
+  const quoteFocus = !inactive && !singleWorker ? selection.quote : undefined;
+  const missedQuote = useTicketQuoteHighlight(
+    bodyScope,
+    quoteFocus,
+    ticket ? view.body : undefined,
+  );
+  const revealMissedNotice = useCallback(
+    (node: HTMLDivElement | null) => node?.scrollIntoView({ block: "nearest" }),
+    [],
+  );
 
   return (
     <section
@@ -191,17 +209,12 @@ export function BoardDetail(props: BoardDetailProps) {
                 <div className="board-detail-meta">
                   <TicketStateIcon state={view.state} />
                   <TicketStatus state={view.state} />
-                  <RelativeTime at={summary.updatedAt} />
+                  <span className="ticket-content-updated">
+                    {t("Body updated")} <RelativeTime at={summary.contentUpdatedAt} />
+                  </span>
                   {summary.todoProgress.total > 0 && (
-                    <span className="ticket-todo-count" title={t("To-dos")}>
-                      <progress
-                        value={summary.todoProgress.completed}
-                        max={summary.todoProgress.total}
-                        aria-label={t("To-dos")}
-                      />
-                      <span>
-                        {summary.todoProgress.completed}/{summary.todoProgress.total}
-                      </span>
+                    <span className="ticket-todo-count">
+                      {t("Checklist")} {summary.todoProgress.completed}/{summary.todoProgress.total}
                     </span>
                   )}
                   {workStats.total > 0 && (
@@ -252,25 +265,38 @@ export function BoardDetail(props: BoardDetailProps) {
                                   {
                                     label: "Reopen" as const,
                                     icon: <RotateCcw />,
-                                    run: () =>
+                                    run: () => {
+                                      const input = reopenAttempts.for(ticket.id, ticket.revision);
                                       void action.run(async () => {
-                                        await api.openTicket(projectId, ticket.id);
-                                        retry();
-                                      }),
+                                        try {
+                                          await api.openTicket(projectId, ticket.id, input);
+                                          reopenAttempts.forget(ticket.id, input.revision);
+                                          retry();
+                                        } catch (error) {
+                                          if (isRevisionConflict(error)) {
+                                            reopenAttempts.forget(ticket.id, input.revision);
+                                            retry();
+                                          }
+                                          throw error;
+                                        }
+                                      });
+                                    },
+                                  },
+                                  {
+                                    label: "Delete ticket" as const,
+                                    icon: <Trash2 />,
+                                    run: () =>
+                                      setDeleteInput(ticketMutationRequest(ticket.revision)),
                                   },
                                 ]
                               : [
                                   {
                                     label: "Close ticket" as const,
                                     icon: <CircleX />,
-                                    run: () => setConfirmingClose(true),
+                                    run: () =>
+                                      setCloseInput(ticketMutationRequest(ticket.revision)),
                                   },
                                 ]),
-                            {
-                              label: "Delete ticket",
-                              icon: <Trash2 />,
-                              run: () => setConfirmingDelete(true),
-                            },
                           ],
                         ]}
                       />
@@ -300,6 +326,28 @@ export function BoardDetail(props: BoardDetailProps) {
               )}
               {!ticket && !error && (
                 <p className="ticket-result-loading loading">{t("Loading…")}</p>
+              )}
+              {missedQuote && (
+                <div
+                  ref={revealMissedNotice}
+                  className="mb-4 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-muted"
+                  role="status"
+                  data-quote-missed
+                >
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <span>{t("Original text when quoted")}</span>
+                    <button
+                      type="button"
+                      className="text-accent"
+                      onClick={() => navigate({ id: summary.id })}
+                    >
+                      {t("View current ticket")}
+                    </button>
+                  </div>
+                  <blockquote className="user-reply-quote" data-anchored="true">
+                    <span title={missedQuote.excerpt}>{missedQuote.excerpt}</span>
+                  </blockquote>
+                </div>
               )}
               {ticket && hasBody && (
                 <div ref={bodyScope} className="ticket-body-markdown">
@@ -333,44 +381,80 @@ export function BoardDetail(props: BoardDetailProps) {
         <SelectionQuote
           scope={bodyScope}
           quote={quote}
-          format={(_range, text) => ({ text, source: ticketAnchor(ticket) })}
-        />
-      )}
-      {confirmingClose && ticket && (
-        <ConfirmDialog
-          title={t("Close {name}?", { name: tabTitle })}
-          message={
-            openWorkers.length > 0 ? (
-              <>
-                {t("This also closes: {workers}.", {
-                  workers: openWorkers.map(workerDisplayName).join(", "),
-                })}
-                <br />
-                {t("A closed Worker can’t be reopened.")}
-              </>
-            ) : (
-              t("You can reopen this ticket later.")
-            )
-          }
-          confirm={t("Close")}
-          onClose={() => setConfirmingClose(false)}
-          onConfirm={async () => {
-            await api.closeTicket(projectId, ticket.id);
-            setConfirmingClose(false);
-            retry();
+          format={(range, text) => {
+            const root = bodyScope.current;
+            if (!root) return;
+            return {
+              text,
+              source: {
+                ...ticketAnchor(ticket),
+                context: ticketSelectionContext(range, root),
+              },
+            };
           }}
         />
       )}
-      {confirmingDelete && ticket && (
+      {closeInput && ticket && (
+        <ConfirmDialog
+          title={t("Close {name}?", { name: tabTitle })}
+          message={
+            <>
+              {t(
+                "Closing stops progress only, not accepting the result; unchecked items stay. You can reopen later without starting work.",
+              )}
+              {openWorkers.length > 0 && (
+                <>
+                  <br />
+                  {t("Idle Workers also close with it and stay closed after reopening.")}
+                </>
+              )}
+              {pending.length > 0 && (
+                <>
+                  <br />
+                  {t("Pending questions will be withdrawn.")}
+                </>
+              )}
+            </>
+          }
+          confirm={t("Close")}
+          onClose={() => setCloseInput(undefined)}
+          onConfirm={async () => {
+            try {
+              await api.closeTicket(projectId, ticket.id, closeInput);
+              setCloseInput(undefined);
+              retry();
+            } catch (error) {
+              retry();
+              if (isRevisionConflict(error))
+                throw new ProblemError({
+                  text: "Ticket changed since this dialog opened. Cancel and review the latest text, then try again.",
+                });
+              throw error;
+            }
+          }}
+        />
+      )}
+      {deleteInput && ticket && closed && (
         <ConfirmDialog
           title={t("Delete “{name}”?", { name: tabTitle })}
-          message={t("This can’t be undone.")}
+          message={t(
+            "You won’t be able to view this ticket or its Worker conversations in Eevee again. Disk history, attachments, and workspace files are not erased; ticket numbers are never reused.",
+          )}
           confirm={t("Delete")}
-          onClose={() => setConfirmingDelete(false)}
+          onClose={() => setDeleteInput(undefined)}
           onConfirm={async () => {
-            await api.deleteTicket(projectId, ticket.id);
-            setConfirmingDelete(false);
-            forget();
+            try {
+              await api.deleteTicket(projectId, ticket.id, deleteInput);
+              setDeleteInput(undefined);
+              forget();
+            } catch (error) {
+              retry();
+              if (isRevisionConflict(error))
+                throw new ProblemError({
+                  text: "Ticket changed since this dialog opened. Cancel and review the latest text, then try again.",
+                });
+              throw error;
+            }
           }}
         />
       )}

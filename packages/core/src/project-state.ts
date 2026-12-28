@@ -22,10 +22,9 @@ import {
 import {
   deepEqualJson,
   isClosedTicket,
-  type ProjectCounts,
   type ProjectId,
   type ProjectState,
-  type QuestionId,
+  QuestionId,
   type RouterQuestion,
   summarizeTicket,
   TicketId,
@@ -47,8 +46,17 @@ import {
   TicketDoc,
   TicketIndexDoc,
   type TicketIndexState,
+  type TicketRecord,
+  WorkerRunDoc,
+  type WorkerRunState,
 } from "./docs.ts";
-import { boardCounts, boardWindow, boundProjectView, loadProjectRows } from "./project-history.ts";
+import {
+  boardCounts,
+  boardWindow,
+  boundProjectView,
+  loadProjectRows,
+  waitingTicketIds,
+} from "./project-history.ts";
 import type { TaskCounts } from "./task-events.ts";
 import { indexedTicketIds, readTicketsById } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
@@ -68,6 +76,11 @@ type TrackerOptions = {
   readonly readable?: (reply: string) => string;
 };
 
+type RunEntry = {
+  readonly ticketId?: TicketId;
+  readonly worker?: StoredWorker;
+};
+
 function countRunningTickets(tickets: readonly TicketSummary[]): number {
   return tickets.filter((ticket) => !isClosedTicket(ticket) && ticket.activity === "running")
     .length;
@@ -79,10 +92,25 @@ function upsertRows<T>(
   removed: ReadonlySet<string>,
   key: (row: T) => string,
 ): T[] {
+  if (changed.length === 0 && removed.size === 0) return rows as T[];
   const index = new Map(rows.map((row) => [key(row), row]));
   for (const id of removed) index.delete(id);
   for (const row of changed) index.set(key(row), row);
   return [...index.values()];
+}
+
+function sameRefs<T>(a: readonly T[], b: readonly T[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
+function runEntryOf(state: WorkerRunState | undefined): RunEntry | undefined {
+  if (!state) return undefined;
+  return {
+    ...(state.ticketId !== undefined && TicketId.is(state.ticketId)
+      ? { ticketId: state.ticketId }
+      : {}),
+    ...(state.worker !== undefined ? { worker: state.worker } : {}),
+  };
 }
 
 export class ProjectStateTracker {
@@ -91,12 +119,14 @@ export class ProjectStateTracker {
   readonly #options: TrackerOptions;
   #state: ProjectState;
   #window: ReturnType<typeof boardWindow>;
-  readonly #tickets = new Map<TicketId, StoredTicket>();
+  #closed = false;
+  readonly #records = new Map<TicketId, TicketRecord>();
+  readonly #sources = new Map<TicketId, { content: string }>();
+  readonly #runs = new Map<ConversationId, RunEntry>();
   readonly #workerRuns: Map<ConversationId, AgentRunFacts>;
-  #scheduled: Set<ConversationId>;
-  #workers = new Map<ConversationId, { ticketId: TicketId; worker: StoredWorker }>();
-  readonly #activities = new Map<ConversationId, TicketWorkerActivity>();
   readonly #taskCounts: Map<ConversationId, TaskCounts>;
+  #scheduled: Set<ConversationId>;
+  readonly #activities = new Map<ConversationId, TicketWorkerActivity>();
 
   private constructor(
     harness: Harness,
@@ -104,43 +134,59 @@ export class ProjectStateTracker {
       projectId: ProjectId;
       router: ProjectState["router"];
       rows: Awaited<ReturnType<typeof loadProjectRows>>;
+      schedule: AgentSchedule | undefined;
+      runs: Map<ConversationId, AgentRunFacts>;
+      taskCounts: Map<ConversationId, TaskCounts>;
     },
     stored: readonly StoredTicket[],
-    runs: Map<ConversationId, AgentRunFacts>,
-    taskCounts: Map<ConversationId, TaskCounts>,
-    scheduled: Set<ConversationId>,
     options: TrackerOptions,
   ) {
-    const { rows } = initial;
-    this.#window = rows.window;
     this.#options = options;
-    this.#workerRuns = runs;
-    this.#scheduled = scheduled;
-    for (const ticket of stored) this.#tickets.set(ticket.id, ticket);
-    this.#taskCounts = taskCounts;
-    this.#reindexWorkers();
-    for (const id of this.#workers.keys()) this.#refreshActivity(id);
-    const tickets = rows.ticketIds.flatMap((id) => {
-      const storedTicket = this.#tickets.get(id);
-      return storedTicket ? [this.#summarize(storedTicket)] : [];
+    this.#window = initial.rows.window;
+    this.#workerRuns = initial.runs;
+    this.#taskCounts = initial.taskCounts;
+    this.#scheduled = scheduledAgents(initial.schedule);
+
+    for (const item of stored) {
+      const { workers, ...record } = item;
+      this.#records.set(record.id, record);
+      for (const worker of workers)
+        this.#runs.set(workerConversationId(worker.id), {
+          ticketId: record.id,
+          worker,
+        });
+    }
+    for (const conversationId of this.#runs.keys()) this.#refreshActivity(conversationId);
+
+    const tickets = initial.rows.ticketIds.flatMap((id) => {
+      const row = this.#summarize(id);
+      return row ? [row] : [];
     });
-    const counts: ProjectCounts = {
-      ...rows.counts,
-      runningTickets: countRunningTickets(tickets),
-    };
-    this.#state = boundProjectView(
+    const bounded = boundProjectView(
       {
         projectId: initial.projectId,
         seq: 0,
         router: initial.router,
-        counts,
+        counts: {
+          ...initial.rows.counts,
+          runningTickets: countRunningTickets(tickets),
+        },
         tickets,
-        questions: rows.questions,
+        questions: initial.rows.questions,
       },
       this.#window,
     );
+    this.#state = {
+      ...bounded,
+      revisions: {
+        routerTasks: 0,
+        tickets: Object.fromEntries(bounded.tickets.map(({ id }) => [id, 0])),
+      },
+    };
     this.#observation = harness.observeCommits({
-      advance: (publication) => this.#publish(publication),
+      advance: (publication) => {
+        if (!this.#closed) this.#publish(publication);
+      },
       end: () => {},
     });
   }
@@ -167,7 +213,7 @@ export class ProjectStateTracker {
             worker.closedAt === undefined ? harness.snapshot(LiveDoc, id, context) : undefined,
             harness.snapshot(ShellTaskCountsDoc, id, context),
           ]);
-          if (live?.run) runs.set(id, agentRunFactsOf(live));
+          if (live) runs.set(id, agentRunFactsOf(live));
           taskCounts.set(id, shellTaskCountsOf(counts));
           if (counts && counts.activeTaskIds.length > 0) stale.push(id);
         }),
@@ -178,11 +224,8 @@ export class ProjectStateTracker {
     const rows = await loadProjectRows(harness, context, board);
     return new ProjectStateTracker(
       harness,
-      { projectId, router, rows },
+      { projectId, router, rows, schedule, runs, taskCounts },
       stored,
-      runs,
-      taskCounts,
-      scheduledAgents(schedule),
       options,
     );
   }
@@ -200,6 +243,7 @@ export class ProjectStateTracker {
   }
 
   close(): void {
+    this.#closed = true;
     this.#observation.detach();
     this.#listeners.clear();
   }
@@ -212,20 +256,11 @@ export class ProjectStateTracker {
     }
   }
 
-  #reindexWorkers(): void {
-    this.#workers = new Map();
-    for (const ticket of this.#tickets.values())
-      for (const worker of ticket.workers)
-        this.#workers.set(workerConversationId(worker.id), { ticketId: ticket.id, worker });
-    for (const id of this.#activities.keys())
-      if (!this.#workers.has(id)) this.#activities.delete(id);
-  }
-
   #refreshActivity(conversationId: ConversationId): boolean {
-    const owner = this.#workers.get(conversationId);
-    if (!owner) return false;
+    const worker = this.#runs.get(conversationId)?.worker;
+    if (!worker) return this.#activities.delete(conversationId);
     const activity = workerActivity(
-      owner.worker,
+      worker,
       this.#workerRuns.get(conversationId),
       this.#scheduled.has(conversationId),
     );
@@ -234,11 +269,28 @@ export class ProjectStateTracker {
     return true;
   }
 
-  #summarize(stored: StoredTicket) {
+  #workersOf(record: TicketRecord): StoredWorker[] {
+    const workers: StoredWorker[] = [];
+    for (const workerId of record.workerIds ?? []) {
+      const run = this.#runs.get(workerConversationId(workerId));
+      if (run?.ticketId === record.id && run.worker?.id === workerId) workers.push(run.worker);
+    }
+    return workers;
+  }
+
+  #summarize(ticketId: TicketId): TicketSummary | undefined {
+    const record = this.#records.get(ticketId);
+    if (!record) return undefined;
+    let source = this.#sources.get(ticketId);
+    if (!source || source.content !== record.content) {
+      source = { content: record.content };
+      this.#sources.set(ticketId, source);
+    }
+    const workers = this.#workersOf(record);
     const activities = new Map<WorkerId, TicketWorkerActivity>();
     let activeTasks = 0;
     let failedTasks = 0;
-    for (const worker of stored.workers) {
+    for (const worker of workers) {
       const conversationId = workerConversationId(worker.id);
       const activity = this.#activities.get(conversationId);
       if (activity) activities.set(worker.id, activity);
@@ -248,18 +300,19 @@ export class ProjectStateTracker {
         failedTasks += counts.failedTasks;
       }
     }
-    return summarizeTicket(toTicket(stored, activities, { activeTasks, failedTasks }));
+    const stored: StoredTicket = { ...record, workers };
+    return summarizeTicket(toTicket(stored, activities, { activeTasks, failedTasks }), { source });
   }
 
   #publish(publication: CommitPublication): void {
-    const { router, counts: prevCounts } = this.#state;
-    const counts = { ...prevCounts };
-    let { activity, runFailure, model, lastReplyAt, lastReply } = router;
-    const touchedTickets = new Set<TicketId>();
-    const removedTicketIds = new Set<TicketId>();
+    const prevState = this.#state;
+    const counts = { ...prevState.counts };
+    let { activity, runFailure, model, lastReplyAt, lastReply } = prevState.router;
+    const dirtyTickets = new Set<TicketId>();
+    const forceTickets = new Set<TicketId>();
+    const removedTickets = new Set<TicketId>();
     const touchedWorkers = new Set<ConversationId>();
     const changedQuestions = new Map<QuestionId, RouterQuestion>();
-    let indexChanged = false;
     let windowChanged = false;
     let routerTasksChanged = false;
 
@@ -275,6 +328,7 @@ export class ProjectStateTracker {
           lastReplyAt = Math.max(visible.at, (lastReplyAt ?? 0) + 1);
           lastReply = visible.text;
         }
+        continue;
       }
       if (change.type === "task") {
         const task = change.value;
@@ -282,8 +336,11 @@ export class ProjectStateTracker {
           if (task.conversationId === ROOT_CONVERSATION_ID) {
             routerTasksChanged = true;
           } else {
-            const owner = this.#workers.get(task.conversationId);
-            if (owner) touchedTickets.add(owner.ticketId);
+            const ticketId = this.#runs.get(task.conversationId)?.ticketId;
+            if (ticketId !== undefined) {
+              dirtyTickets.add(ticketId);
+              forceTickets.add(ticketId);
+            }
           }
         }
         continue;
@@ -291,13 +348,14 @@ export class ProjectStateTracker {
       if (change.type !== "document") continue;
       const { kind, key } = change.record;
       const id = change.conversationId;
-      const value = change.kind === "retire" ? undefined : change.value;
+      const value = change.kind === "change" ? change.value : undefined;
+
       if (kind === LiveDoc.definition.kind && id !== undefined) {
         const live = value as LiveState | undefined;
         if (id === ROOT_CONVERSATION_ID) {
           ({ activity, runFailure } = routerRunStatus(live));
         } else {
-          if (live?.run) this.#workerRuns.set(id, agentRunFactsOf(live));
+          if (live) this.#workerRuns.set(id, agentRunFactsOf(live));
           else this.#workerRuns.delete(id);
           touchedWorkers.add(id);
         }
@@ -315,73 +373,84 @@ export class ProjectStateTracker {
         }
         const next = shellTaskCountsOf(value as ShellTaskCountsDocValue | undefined);
         const previous = this.#taskCounts.get(id);
+        this.#taskCounts.set(id, next);
         if (
           previous?.activeTasks !== next.activeTasks ||
           previous?.failedTasks !== next.failedTasks
         ) {
-          this.#taskCounts.set(id, next);
-          const owner = this.#workers.get(id);
-          if (owner) touchedTickets.add(owner.ticketId);
+          const ticketId = this.#runs.get(id)?.ticketId;
+          if (ticketId !== undefined) dirtyTickets.add(ticketId);
         }
+      } else if (kind === WorkerRunDoc.definition.kind && id !== undefined) {
+        const oldTicketId = this.#runs.get(id)?.ticketId;
+        if (change.kind === "retire") this.#runs.delete(id);
+        else {
+          const run = runEntryOf(value as WorkerRunState | undefined);
+          if (run) this.#runs.set(id, run);
+          else this.#runs.delete(id);
+        }
+        const newTicketId = this.#runs.get(id)?.ticketId;
+        if (oldTicketId !== undefined) dirtyTickets.add(oldTicketId);
+        if (newTicketId !== undefined) dirtyTickets.add(newTicketId);
+        touchedWorkers.add(id);
       } else if (kind === TicketDoc.definition.kind) {
-        const ticket = (value as { ticket?: StoredTicket } | undefined)?.ticket;
-        if (ticket) {
-          this.#tickets.set(ticket.id, ticket);
-          removedTicketIds.delete(ticket.id);
-          touchedTickets.add(ticket.id);
-        } else if (key && TicketId.is(key)) {
-          this.#tickets.delete(key);
-          removedTicketIds.add(key);
-          touchedTickets.delete(key);
+        const record = (value as { ticket?: TicketRecord } | undefined)?.ticket;
+        if (
+          change.kind === "change" &&
+          record &&
+          TicketId.is(record.id) &&
+          typeof record.content === "string"
+        ) {
+          this.#records.set(record.id, record);
+          removedTickets.delete(record.id);
+          dirtyTickets.add(record.id);
+        } else {
+          const ticketId =
+            record && TicketId.is(record.id)
+              ? record.id
+              : key !== undefined && TicketId.is(key)
+                ? key
+                : undefined;
+          if (ticketId !== undefined) {
+            this.#records.delete(ticketId);
+            this.#sources.delete(ticketId);
+            removedTickets.add(ticketId);
+            dirtyTickets.delete(ticketId);
+          }
         }
-        indexChanged = true;
-      } else if (change.kind === "retire") {
       } else if (kind === TicketIndexDoc.definition.kind) {
-        const board = change.value as TicketIndexState;
-        this.#window = boardWindow(board);
-        windowChanged = true;
-        Object.assign(counts, boardCounts(board));
+        const board = value as TicketIndexState | undefined;
+        if (board && Array.isArray(board.openIds) && Array.isArray(board.closedIds)) {
+          this.#window = boardWindow(board);
+          Object.assign(counts, boardCounts(board));
+          windowChanged = true;
+        }
       } else if (kind === ProjectIndexDoc.definition.kind) {
-        const index = change.value as ProjectIndexState;
-        counts.pendingQuestions = index.pendingQuestionIds.length;
-        if (Number.isSafeInteger(index.lastQuestion) && index.lastQuestion >= 0)
-          counts.totalQuestions = index.lastQuestion;
-      } else if (kind === RouterQuestionDoc.definition.kind) {
-        const question = cloneRouterQuestion(change.value as StoredRouterQuestion);
-        changedQuestions.set(question.id, question);
+        const index = value as ProjectIndexState | undefined;
+        if (index) {
+          counts.pendingQuestions = index.pendingQuestionIds.length;
+          if (Number.isSafeInteger(index.lastQuestion) && index.lastQuestion >= 0)
+            counts.totalQuestions = index.lastQuestion;
+        }
+      } else if (kind === RouterQuestionDoc.definition.kind && change.kind === "change") {
+        const question = value as StoredRouterQuestion | undefined;
+        if (question && QuestionId.is(question.id)) {
+          const existing =
+            changedQuestions.get(question.id) ??
+            prevState.questions.find((item) => item.id === question.id);
+          if (!existing || !deepEqualJson(existing, question)) {
+            changedQuestions.set(question.id, cloneRouterQuestion(question));
+          }
+        }
       }
     }
 
-    if (indexChanged) {
-      this.#reindexWorkers();
-      for (const id of this.#workers.keys()) touchedWorkers.add(id);
-    }
     for (const id of touchedWorkers) {
-      const changed = this.#refreshActivity(id);
-      const owner = this.#workers.get(id);
-      if (changed && owner) touchedTickets.add(owner.ticketId);
+      if (!this.#refreshActivity(id)) continue;
+      const ticketId = this.#runs.get(id)?.ticketId;
+      if (ticketId !== undefined) dirtyTickets.add(ticketId);
     }
 
-    const changedTicketRows: TicketSummary[] = [];
-    for (const id of touchedTickets) {
-      const stored = this.#tickets.get(id);
-      if (stored && !removedTicketIds.has(id)) changedTicketRows.push(this.#summarize(stored));
-    }
-    const tickets =
-      changedTicketRows.length || removedTicketIds.size
-        ? upsertRows(this.#state.tickets, changedTicketRows, removedTicketIds, (t) => t.id)
-        : this.#state.tickets;
-    const runningTickets = countRunningTickets(tickets);
-    if (counts.runningTickets !== runningTickets) counts.runningTickets = runningTickets;
-    const nextCounts = deepEqualJson(counts, prevCounts) ? prevCounts : counts;
-    const questions = changedQuestions.size
-      ? upsertRows(
-          this.#state.questions,
-          [...changedQuestions.values()],
-          new Set(),
-          (question) => question.id,
-        )
-      : this.#state.questions;
     const candidateRouter = {
       activity,
       ...(model && { model }),
@@ -389,42 +458,111 @@ export class ProjectStateTracker {
       ...(lastReplyAt !== undefined && { lastReplyAt }),
       ...(lastReply !== undefined && { lastReply }),
     };
-    const nextRouter = deepEqualJson(router, candidateRouter) ? router : candidateRouter;
+    const nextRouter = deepEqualJson(prevState.router, candidateRouter)
+      ? prevState.router
+      : candidateRouter;
+    const questions = changedQuestions.size
+      ? upsertRows(
+          prevState.questions,
+          [...changedQuestions.values()],
+          new Set(),
+          (question) => question.id,
+        )
+      : prevState.questions;
+    const questionsChanged = !sameRefs(questions, prevState.questions);
 
     if (
-      tickets === this.#state.tickets &&
-      questions === this.#state.questions &&
-      nextCounts === prevCounts &&
-      nextRouter === router &&
+      dirtyTickets.size === 0 &&
+      removedTickets.size === 0 &&
       !windowChanged &&
-      !routerTasksChanged
+      !questionsChanged &&
+      nextRouter === prevState.router &&
+      !routerTasksChanged &&
+      deepEqualJson(counts, prevState.counts)
     )
       return;
 
-    const seq = this.#state.seq + 1;
-    const previous = this.#state.revisions;
-    const next = boundProjectView(
+    const changedRowIds = new Set<TicketId>();
+    let tickets: TicketSummary[];
+    if (windowChanged || questionsChanged) {
+      const prevRows = new Map(prevState.tickets.map((row) => [row.id, row]));
+      const visibleIds = [
+        ...new Set<TicketId>([
+          ...this.#window.open,
+          ...this.#window.recent,
+          ...waitingTicketIds(questions),
+        ]),
+      ].sort((a, b) => TicketId.number(a) - TicketId.number(b));
+      tickets = [];
+      for (const id of visibleIds) {
+        const prevRow = prevRows.get(id);
+        const computed = prevRow && !dirtyTickets.has(id) ? prevRow : this.#summarize(id);
+        if (!computed) continue;
+        const row = prevRow && deepEqualJson(prevRow, computed) ? prevRow : computed;
+        if (prevRow !== row) changedRowIds.add(id);
+        tickets.push(row);
+      }
+    } else {
+      const prevRows = new Map(prevState.tickets.map((row) => [row.id, row]));
+      const changedRows: TicketSummary[] = [];
+      for (const id of dirtyTickets) {
+        const prevRow = prevRows.get(id);
+        if (!prevRow || removedTickets.has(id)) continue;
+        const computed = this.#summarize(id);
+        if (!computed) continue;
+        if (deepEqualJson(prevRow, computed)) continue;
+        changedRowIds.add(id);
+        changedRows.push(computed);
+      }
+      tickets = upsertRows(prevState.tickets, changedRows, removedTickets, (row) => row.id);
+    }
+
+    const nextCounts = { ...counts, runningTickets: countRunningTickets(tickets) };
+    const bounded = boundProjectView(
       {
-        ...this.#state,
-        seq,
+        ...prevState,
         router: nextRouter,
-        counts: nextCounts,
+        counts: deepEqualJson(nextCounts, prevState.counts) ? prevState.counts : nextCounts,
         tickets,
         questions,
       },
       this.#window,
     );
-    // A slow subscriber can skip snapshots, including changes invisible in the summary.
-    const revisions = {
-      routerTasks: routerTasksChanged ? seq : (previous?.routerTasks ?? 0),
-      tickets: Object.fromEntries(
-        next.tickets.map(({ id }) => [
-          id,
-          touchedTickets.has(id) ? seq : (previous?.tickets[id] ?? 0),
-        ]),
-      ),
+    const finalTickets = sameRefs(bounded.tickets, prevState.tickets)
+      ? prevState.tickets
+      : bounded.tickets;
+    const finalQuestions = sameRefs(bounded.questions, prevState.questions)
+      ? prevState.questions
+      : bounded.questions;
+
+    if (
+      finalTickets === prevState.tickets &&
+      finalQuestions === prevState.questions &&
+      bounded.counts === prevState.counts &&
+      bounded.router === prevState.router &&
+      (bounded.history?.tickets ?? 0) === (prevState.history?.tickets ?? 0) &&
+      !routerTasksChanged &&
+      forceTickets.size === 0
+    )
+      return;
+
+    const seq = prevState.seq + 1;
+    const prevRevisions = prevState.revisions;
+    this.#state = {
+      ...bounded,
+      seq,
+      tickets: finalTickets,
+      questions: finalQuestions,
+      revisions: {
+        routerTasks: routerTasksChanged ? seq : (prevRevisions?.routerTasks ?? 0),
+        tickets: Object.fromEntries(
+          finalTickets.map(({ id }) => [
+            id,
+            changedRowIds.has(id) || forceTickets.has(id) ? seq : (prevRevisions?.tickets[id] ?? 0),
+          ]),
+        ),
+      },
     };
-    this.#state = { ...next, revisions };
     for (const listener of [...this.#listeners]) this.#notifyOne(listener, this.#state);
   }
 }

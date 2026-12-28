@@ -13,19 +13,18 @@ import type {
   Actor,
   CloseWorkerResponse,
   SendTicketResponse,
-  Ticket,
   TicketId,
-  TicketTextEditRequest,
   WorkerId,
   WorkerTarget,
   Workspace,
 } from "@eevee/protocol";
+import type { TicketChange } from "../docs.ts";
 import { guideIndex } from "../guides.ts";
 import type { RouterHistoryAccess } from "../history/records.ts";
 import { routerHistoryTool } from "../history/router.ts";
 import { formatWorkerProfiles, type ProjectConfig } from "../project-config.ts";
 import { formatRouterReferences, ROUTER_EXTENSION, rolePromptParts } from "../roles.ts";
-import type { CreateTicketInput } from "../ticket-ops.ts";
+import type { RouterTicketCommand } from "../ticket-changes.ts";
 import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
 import type { OpenInputAsset } from "./router-read.ts";
 import { createRouterTicketTool } from "./router-ticket.ts";
@@ -35,10 +34,11 @@ export type RouterTicketDeps = {
   readonly config: () => ProjectConfig;
   readonly openAsset?: OpenInputAsset | undefined;
   readonly onRequest?: (workspaces: readonly Workspace[], context: Context) => Promise<void>;
-  readonly create: (input: CreateTicketInput, context: Context) => Promise<Ticket>;
-  readonly open: (id: TicketId, by: Actor, context: Context) => Promise<Ticket>;
-  readonly edit: (id: TicketId, input: TicketTextEditRequest, context: Context) => Promise<Ticket>;
-  readonly close: (id: TicketId, by: Actor, context: Context) => Promise<Ticket>;
+  readonly mutate: (
+    command: RouterTicketCommand,
+    taskId: number,
+    context: Context,
+  ) => Promise<TicketChange>;
   readonly closeWorker: (
     workerId: WorkerId,
     by: Actor,

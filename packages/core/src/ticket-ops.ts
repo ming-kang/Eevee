@@ -3,41 +3,21 @@ import {
   type ConversationHandle,
   type ConversationId,
   type DocumentReader,
-  LiveDoc,
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
 import { pendingTasksInTx } from "@eevee/agent";
-import {
-  type Actor,
-  type CloseWorkerResponse,
-  type Ticket,
-  type TicketId,
-  TicketId as TicketIdValue,
-  type TicketTextEditRequest,
-  type WorkerId,
-} from "@eevee/protocol";
-import {
-  AgentScheduleDoc,
-  nextSerialCounter,
-  type StoredTicket,
-  TicketDoc,
-  TicketIndexDoc,
-  WorkerRunDoc,
-} from "./docs.ts";
+import type { Actor, CloseWorkerResponse, Ticket, TicketId, WorkerId } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
 import { recordUserTicketFactInTx } from "./notice.ts";
-import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
 import { readTicketTaskCounts, ticketTaskCountsInTx } from "./task-events.ts";
-import { closeTicketInTx, closeWorkerInTx, openTicketInTx } from "./ticket-closure.ts";
-import { editTicketInTx } from "./ticket-edits.ts";
+import { closeWorkerInTx } from "./ticket-closure.ts";
 import {
   listStoredTickets,
   readStoredTicket,
   requireTicketInTx,
   requireWorkerInTx,
-  retireTicket,
-  touchTicket,
+  touchWorker,
 } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import { readWorkerActivities, toTicket, workerActivitiesInTx } from "./views.ts";
@@ -46,10 +26,6 @@ import type { WorkerCleanupTask } from "./worker-cleanup.ts";
 type TicketHost = DocumentReader & {
   conversation(id: ConversationId, context: Context): Promise<ConversationHandle | undefined>;
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
-};
-
-export type CreateTicketInput = {
-  readonly content: string;
 };
 
 export async function listTickets(reader: DocumentReader, context: Context): Promise<Ticket[]> {
@@ -78,125 +54,10 @@ export async function readTicket(
   );
 }
 
-async function createTicketInTx(
-  tx: Tx,
-  input: CreateTicketInput,
-  now = Date.now(),
-): Promise<StoredTicket> {
-  if (typeof input.content !== "string" || !input.content.trim())
-    throw new ProjectError("invalid_request", "Ticket content must be non-empty Markdown.");
-  const index = await tx.doc(TicketIndexDoc);
-  const serial = nextSerialCounter(index.lastTicket, "Ticket");
-  const id = TicketIdValue.from(serial);
-  const doc = await tx.doc(TicketDoc, id, null);
-  if (doc.ticket !== undefined) {
-    throw new ProjectError(
-      "internal_error",
-      `Ticket ${id} already exists; refusing to overwrite it.`,
-    );
-  }
-  const ticket: StoredTicket = {
-    id,
-    content: input.content,
-    workers: [],
-    createdAt: now,
-    updatedAt: now,
-  };
-  index.lastTicket = serial;
-  index.openIds.push(id);
-  doc.ticket = ticket;
-  return ticket;
-}
-
-export async function createTicket(
-  host: TicketHost,
-  input: CreateTicketInput,
-  context: Context,
-): Promise<Ticket> {
-  return host.commit(
-    async (tx) =>
-      toTicket(await createTicketInTx(tx, input), undefined, {
-        activeTasks: 0,
-        failedTasks: 0,
-      }),
-    context,
-  );
-}
-
 async function requireRootHandle(host: TicketHost, context: Context): Promise<ConversationHandle> {
   const root = await host.conversation(ROOT_CONVERSATION_ID, context);
   if (!root) throw new ProjectError("not_ready", "Router is not available.");
   return root;
-}
-
-export async function openTicket(
-  host: TicketHost,
-  ticketId: TicketId,
-  by: Actor,
-  context: Context,
-): Promise<Ticket> {
-  const root = by === "user" ? await requireRootHandle(host, context) : undefined;
-  return host.commit(async (tx) => {
-    const ticket = await requireTicketInTx(tx, ticketId);
-    const changed = await openTicketInTx(tx, ticket);
-    if (changed) {
-      touchTicket(ticket);
-      if (root)
-        await recordUserTicketFactInTx(tx, root, {
-          ticketId: ticket.id,
-          body: `User reopened Ticket ${ticketId}. This alone does not ask for new work.`,
-        });
-    }
-    return toTicket(
-      ticket,
-      await workerActivitiesInTx(tx, ticket),
-      await ticketTaskCountsInTx(tx, ticket),
-    );
-  }, context);
-}
-
-export async function editTicket(
-  host: TicketHost,
-  ticketId: TicketId,
-  input: TicketTextEditRequest,
-  context: Context,
-): Promise<Ticket> {
-  return host.commit(async (tx) => {
-    const ticket = await requireTicketInTx(tx, ticketId);
-    if (editTicketInTx(ticket, input)) touchTicket(ticket);
-    return toTicket(
-      ticket,
-      await workerActivitiesInTx(tx, ticket),
-      await ticketTaskCountsInTx(tx, ticket),
-    );
-  }, context);
-}
-
-export async function closeTicket(
-  host: TicketHost,
-  ticketId: TicketId,
-  by: Actor,
-  context: Context,
-): Promise<Ticket> {
-  const root = by === "user" ? await requireRootHandle(host, context) : undefined;
-  return host.commit(async (tx) => {
-    const ticket = await requireTicketInTx(tx, ticketId);
-    const now = Date.now();
-    if (await closeTicketInTx(tx, ticket, now)) {
-      touchTicket(ticket, now);
-      await invalidateTicketQuestionsInTx(tx, ticket.id, now);
-      if (root)
-        await recordUserTicketFactInTx(tx, root, {
-          ticketId: ticket.id,
-          body: `User closed Ticket ${ticketId}. Do not reopen it unless the user asks. Any earlier unhandled messages or questions for this Ticket are superseded by this closure.`,
-        });
-    }
-    return toTicket(
-      ticket,
-      await workerActivitiesInTx(tx, ticket),
-      await ticketTaskCountsInTx(tx, ticket),
-    );
-  }, context);
 }
 
 export async function closeWorker(
@@ -213,7 +74,12 @@ export async function closeWorker(
   const stopTasks = options.stopTasks === true;
   const root = by === "user" ? await requireRootHandle(host, context) : undefined;
   return host.commit(async (tx) => {
-    const { ticket, worker } = await requireWorkerInTx(tx, workerId, options.expectedTicketId);
+    const { ticket: owner, worker } = await requireWorkerInTx(
+      tx,
+      workerId,
+      options.expectedTicketId,
+    );
+    const ticket = await requireTicketInTx(tx, owner.id);
     const isOpen = worker.closedAt === undefined;
     if (isOpen && !stopTasks) {
       const active = await pendingTasksInTx(tx, workerConversationId(worker.id));
@@ -239,7 +105,7 @@ export async function closeWorker(
     if (root && isOpen)
       await recordUserTicketFactInTx(tx, root, { ticketId: ticket.id, body: factBody });
     if (await closeWorkerInTx(tx, worker, now, { cleanupTask: options.cleanupTask })) {
-      touchTicket(ticket, now);
+      touchWorker(worker, now);
     }
     return {
       closed: true,
@@ -249,45 +115,5 @@ export async function closeWorker(
         await ticketTaskCountsInTx(tx, ticket),
       ),
     } satisfies CloseWorkerResponse;
-  }, context);
-}
-
-export async function deleteTicket(
-  host: TicketHost,
-  ticketId: TicketId,
-  context: Context,
-): Promise<TicketId> {
-  const root = await requireRootHandle(host, context);
-  return host.commit(async (tx) => {
-    const ticket = await requireTicketInTx(tx, ticketId);
-    const { id } = ticket;
-    const schedule = await tx.doc(AgentScheduleDoc);
-    const ids = new Set(ticket.workers.map((worker) => workerConversationId(worker.id)));
-    schedule.items = schedule.items.filter((item) => !ids.has(item.conversationId));
-    for (const worker of ticket.workers) {
-      const conversationId = workerConversationId(worker.id);
-      delete schedule.deliveryFrom[conversationId];
-      const state = await tx.doc(WorkerRunDoc, conversationId);
-      const live = await tx.doc(LiveDoc, conversationId);
-      const active = await pendingTasksInTx(tx, conversationId);
-      if (state.stopping || live.run !== undefined)
-        throw new ProjectError(
-          "ticket_busy",
-          `Worker cleanup or active run is still in progress for Worker ${worker.id} on Ticket ${id}; wait for cleanup to finish before deleting.`,
-        );
-      if (active.length > 0)
-        throw new ProjectError(
-          "ticket_busy",
-          `Stop background tasks before deleting Ticket ${id} (Worker ${worker.id} has active background tasks).`,
-        );
-    }
-    const now = Date.now();
-    await invalidateTicketQuestionsInTx(tx, id, now);
-    await recordUserTicketFactInTx(tx, root, {
-      ticketId: id,
-      body: `User deleted Ticket ${id}. Do not recreate it unless the user asks. Any earlier unhandled messages or questions for this Ticket are superseded by its deletion.`,
-    });
-    await retireTicket(tx, ticket);
-    return id;
   }, context);
 }

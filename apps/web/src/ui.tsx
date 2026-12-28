@@ -11,7 +11,7 @@ import {
 } from "react";
 import { useAction } from "./api.ts";
 import { createConfirmation } from "./confirmation.ts";
-import { type Problem, problemDetail, problemText } from "./error-messages.ts";
+import { type Problem, problemDetail, problemText, ticketBlockerViews } from "./error-messages.ts";
 import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { ProblemDetails } from "./problem-details.tsx";
@@ -19,9 +19,24 @@ import { ToastHost } from "./toast-host.tsx";
 
 export function ErrorLine({ message }: { message?: string | Problem }) {
   const { t } = useI18n();
+  const blockerViews = ticketBlockerViews(message, t);
   return message ? (
     <div role="alert" className="error">
       {problemText(message, t)}
+      {blockerViews.length > 0 && (
+        <ul className="mt-2 grid list-disc gap-1.5 pl-5 text-left">
+          {blockerViews.map((blocker) => (
+            <li key={blocker.workerId}>
+              <span className="font-medium">{blocker.label}</span>
+              <ul className="mt-0.5 grid list-disc gap-0.5 pl-4">
+                {blocker.items.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      )}
       <ProblemDetails detail={problemDetail(message)} />
     </div>
   ) : null;

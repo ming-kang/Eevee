@@ -13,12 +13,11 @@ import {
   newRouterTask,
   openTestProject,
   routerCreateTicket,
-  routerEditTicket,
   routerSendTicket,
   waitFor,
 } from "./project-fixture.ts";
 
-test("one Ticket can dispatch A, then B, then a fresh Worker after restart reading curated Reports links in Markdown", async (t) => {
+test("one Ticket can dispatch A, then B, then a fresh Worker after restart receiving body conclusion links without peer transcripts", async (t) => {
   const prompts: string[] = [];
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
@@ -38,7 +37,7 @@ test("one Ticket can dispatch A, then B, then a fresh Worker after restart readi
   t.after(() => f.close());
   const { project } = f;
   const { id } = await routerCreateTicket(project, {
-    content: "# One job\n\nBase requirement.\n\n## Reports\n",
+    content: "# One job\n\nBase requirement.\n\n## Conclusions\n",
   });
   const targetA = { kind: "start", profile: "Balanced", title: "Copy review" } as const;
   const initialPrompt = "Review the copy. First instructions.";
@@ -49,9 +48,14 @@ test("one Ticket can dispatch A, then B, then a fresh Worker after restart readi
   await waitFor(() => isProjectQuiet(project), "A reply");
   const aEntry = (await project.tickets.get(id)).workers[0]?.reply?.entryId;
   assert.ok(aEntry);
-  await routerEditTicket(project, id, {
-    oldText: "## Reports\n",
-    newText: `## Reports\n\n- [Copy review](eevee:${a.workerId}/m-${aEntry}) — copy findings\n`,
+  await project.router.work.edit(id, {
+    revision: (await project.tickets.get(id)).revision,
+    edits: [
+      {
+        oldText: "## Conclusions\n",
+        newText: `## Conclusions\n\n- [Copy review](eevee:${a.workerId}/m-${aEntry}) — copy findings\n`,
+      },
+    ],
   });
   const b = await routerSendTicket(
     project,
@@ -66,9 +70,14 @@ test("one Ticket can dispatch A, then B, then a fresh Worker after restart readi
   assert.doesNotMatch(prompts[1] ?? "", /First instructions|Review the copy\./);
   const bEntry = (await project.tickets.get(id)).workers[1]?.reply?.entryId;
   assert.ok(bEntry);
-  await routerEditTicket(project, id, {
-    oldText: "## Reports\n",
-    newText: `## Reports\n\n- [Mobile](eevee:${b.workerId}/m-${bEntry}) — mobile findings\n`,
+  await project.router.work.edit(id, {
+    revision: (await project.tickets.get(id)).revision,
+    edits: [
+      {
+        oldText: "## Conclusions\n",
+        newText: `## Conclusions\n\n- [Mobile](eevee:${b.workerId}/m-${bEntry}) — mobile findings\n`,
+      },
+    ],
   });
   const reopened = await f.restart();
   const replay = await routerSendTicket(reopened, id, targetA, initialPrompt, task);
@@ -137,9 +146,14 @@ test("a queued second Worker keeps its prompt, messages, run and receipt across 
     "Second input.",
   );
   assert.equal(appended.workerId, b.workerId);
-  await routerEditTicket(project, id, {
-    oldText: "# Reopen",
-    newText: "# Reopen\n\nUpdated while waiting.",
+  await project.router.work.edit(id, {
+    revision: (await project.tickets.get(id)).revision,
+    edits: [
+      {
+        oldText: "# Reopen",
+        newText: "# Reopen\n\nUpdated while waiting.",
+      },
+    ],
   });
   await waitFor(
     async () =>

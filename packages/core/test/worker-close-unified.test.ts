@@ -29,6 +29,8 @@ import {
   openTestProject,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
+  userDeleteTicket,
   waitFor,
   waitForTicketWorkerCleanup,
   workerOf,
@@ -400,8 +402,8 @@ test("stopTasks:true via user and router paths stops running and queued tasks, c
   );
   assert.deepEqual(cleanupConvs, [ROOT_CONVERSATION_ID, ROOT_CONVERSATION_ID]);
   await waitFor(async () => (await p.tickets.get(a.id)).activeTasks === 0, "activeTasks zero");
-  await p.tickets.close(a.id);
-  assert.equal(await p.tickets.delete(a.id), a.id);
+  await userCloseTicket(p, a.id);
+  assert.equal(await userDeleteTicket(p, a.id), a.id);
 });
 
 test("deleteTicket refuses while Worker cleanup marker is set and Ticket close seals idle Workers", async (t) => {
@@ -421,7 +423,7 @@ test("deleteTicket refuses while Worker cleanup marker is set and Ticket close s
   await waitFor(async () => (await workerOf(p, a.id, b.workerId)).reply !== undefined, "B replied");
   await waitFor(() => isProjectQuiet(p), "both Workers and notices settled");
 
-  const closedTicket = await p.tickets.close(a.id);
+  const closedTicket = await userCloseTicket(p, a.id);
   assert.ok(closedTicket.closedAt !== undefined);
   assert.ok(closedTicket.workers.every((worker) => worker.closedAt !== undefined));
   assert.ok(closedTicket.workers.every((worker) => worker.activity === "closed"));
@@ -431,7 +433,7 @@ test("deleteTicket refuses while Worker cleanup marker is set and Ticket close s
   await p.harness.commit(async (tx) => {
     (await tx.doc(WorkerRunDoc, convA)).stopping = true;
   }, BACKGROUND_CONTEXT);
-  await assert.rejects(p.tickets.delete(a.id), (error: unknown) => {
+  await assert.rejects(userDeleteTicket(p, a.id), (error: unknown) => {
     assert.ok(
       error && typeof error === "object" && "code" in error && error.code === "ticket_busy",
     );
@@ -451,7 +453,7 @@ test("deleteTicket refuses while Worker cleanup marker is set and Ticket close s
       )
     ).items.length > 0,
   );
-  assert.equal(await p.tickets.delete(a.id), a.id);
+  assert.equal(await userDeleteTicket(p, a.id), a.id);
   const conversation = await p.harness.conversation(convA, BACKGROUND_CONTEXT);
   assert.ok(conversation);
   assert.ok(

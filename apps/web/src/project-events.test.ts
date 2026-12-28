@@ -55,6 +55,8 @@ const OTHER_TICKET = TicketId.from(2);
 const baseTicket: TicketSummary = {
   id: TICKET,
   title: "Fix login",
+  revision: 1,
+  contentUpdatedAt: 1,
   todoProgress: { total: 0, completed: 0 },
   activeTasks: 0,
   failedTasks: 0,
@@ -589,6 +591,8 @@ test("fetched old tickets merge via summarizeTicket and resolveSource falls back
   const fullOldTicket: Ticket = {
     id: OTHER_TICKET,
     content: "# Archived fix\nDetails",
+    revision: 1,
+    contentUpdatedAt: 10,
     closedAt: 15,
     workers: [],
     activeTasks: 0,

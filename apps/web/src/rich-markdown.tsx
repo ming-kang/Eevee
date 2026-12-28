@@ -30,6 +30,7 @@ import { FileIcon } from "./file-icon.tsx";
 import type { Fill, Refusal } from "./genui/fill-draft.ts";
 import { useI18n } from "./i18n.tsx";
 import { PlaceLink } from "./place-link.tsx";
+import { failureSummary } from "./run-feedback.ts";
 
 export type RichMarkdownEnv = {
   readonly projectId: ProjectId;
@@ -105,8 +106,7 @@ function FileCard({
 }
 
 function ticketCardSubtitle(ticket: TicketSummary | undefined): string | undefined {
-  if (!ticket) return undefined;
-  return ticket.lastWorker?.text ?? ticket.lastWorker?.failure?.reason ?? ticket.preview;
+  return ticket?.preview;
 }
 
 function TicketRefCard({
@@ -118,6 +118,7 @@ function TicketRefCard({
   refData: BoardRef;
   env: RichMarkdownEnv;
 }) {
+  const { t } = useI18n();
   const href = addressOf(refData, env.projectId);
 
   if (refData.kind !== "ticket") {
@@ -151,6 +152,7 @@ function TicketRefCard({
   const title = label.trim() === refData.ticketId && ticket ? ticket.title : label;
   const subtitle = ticketCardSubtitle(ticket);
   const state = ticket && ticketState(ticket, env.waitingTickets?.has(ticket.id));
+  const failure = ticket && ticket.closedAt === undefined ? ticket.lastWorker?.failure : undefined;
   return (
     <PlaceLink
       href={href}
@@ -165,6 +167,11 @@ function TicketRefCard({
         <span className="eevee-card-title-row">
           <span className="eevee-card-title">{title}</span>
           {state && <TicketStatus state={state} />}
+          {failure && (
+            <span className="eevee-card-badge" data-failure title={failureSummary(failure, t)}>
+              {t("Failed")}
+            </span>
+          )}
         </span>
         {subtitle && <span className="eevee-card-subtitle">{subtitle}</span>}
       </span>

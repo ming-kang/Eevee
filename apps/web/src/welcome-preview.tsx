@@ -60,6 +60,8 @@ export function WelcomePreview({
     ({ id }, index): TicketSummary => ({
       id: TicketId.from(index + 1),
       title: t(SAMPLE_WORK[id]),
+      revision: 1,
+      contentUpdatedAt: now,
       activity: "running",
       todoProgress: { total: 0, completed: 0 },
       lastWorker: { workerId: WorkerId.from(index + 1), title: id },

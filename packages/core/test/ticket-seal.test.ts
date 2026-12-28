@@ -4,6 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
 import { type Cursor, type Harness, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { AgentScheduleDoc, WorkerRunDoc } from "../src/docs.ts";
+import type { ProjectError } from "../src/errors.ts";
 import { closeTicketInTx } from "../src/ticket-closure.ts";
 import { requireTicketInTx } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
@@ -13,11 +14,13 @@ import {
   lastNonSystem,
   messageText,
   openTestProject,
+  routerCloseTicket,
   routerCloseWorker,
   routerCreateTicket,
   routerOpenTicket,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
   waitFor,
   workerOf,
 } from "./project-fixture.ts";
@@ -54,7 +57,7 @@ test("normal Ticket close seals all idle Workers in one commit without cleanup t
   await waitFor(() => isProjectQuiet(p), "all Workers replied and idle");
 
   assert.equal(await cleanupTaskCount(p.harness), 0);
-  const closed = await p.router.work.close(a.id, "router", BACKGROUND_CONTEXT);
+  const closed = await routerCloseTicket(p, a.id);
   assert.ok(closed.closedAt !== undefined);
   assert.deepEqual(
     closed.workers.map((w) => w.closedAt),
@@ -76,7 +79,7 @@ test("normal Ticket close seals all idle Workers in one commit without cleanup t
     assert.ok(entries.items.some((e) => e.model?.some((m) => m.role === "assistant")));
   }
   assert.equal((await workerOf(p, other.id, other.workerId)).closedAt, undefined);
-  assert.deepEqual(await p.tickets.close(a.id), closed);
+  assert.deepEqual(await userCloseTicket(p, a.id), closed);
 
   const reopened = await routerOpenTicket(p, a.id);
   assert.equal(reopened.closedAt, undefined);
@@ -103,7 +106,7 @@ test("normal Ticket close seals all idle Workers in one commit without cleanup t
   );
   assert.notEqual(fresh.workerId, a.workerId);
   await waitFor(() => isProjectQuiet(p), "fresh Worker replied");
-  const userClosed = await p.tickets.close(a.id);
+  const userClosed = await userCloseTicket(p, a.id);
   assert.ok(userClosed.closedAt !== undefined);
   assert.ok(userClosed.workers.every((w) => w.closedAt !== undefined));
   assert.equal(await cleanupTaskCount(p.harness), 0);
@@ -137,7 +140,7 @@ test("normal Ticket close refuses a running Worker atomically without sealing id
   await waitFor(() => entered, "B model running");
   await waitFor(async () => (await workerOf(p, a.id, a.workerId)).activity === "idle", "A idle");
 
-  await assert.rejects(p.tickets.close(a.id), { code: "ticket_busy" });
+  await assert.rejects(userCloseTicket(p, a.id), { code: "ticket_busy" });
   const after = await p.tickets.get(a.id);
   assert.equal(after.closedAt, undefined);
   assert.equal(after.workers.find((w) => w.id === a.workerId)?.closedAt, undefined);
@@ -145,7 +148,7 @@ test("normal Ticket close refuses a running Worker atomically without sealing id
 
   gate.resolve();
   await waitFor(() => isProjectQuiet(p), "B finished and quiet");
-  const closed = await p.tickets.close(a.id);
+  const closed = await userCloseTicket(p, a.id);
   assert.ok(closed.workers.every((w) => w.closedAt !== undefined));
 });
 
@@ -166,10 +169,14 @@ test("normal Ticket close refuses queued schedule items and preserves queue.item
   const beforeItems = (await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items ?? [];
   assert.ok(beforeItems.some((item) => item.conversationId === workerConversationId(workerId)));
 
-  await assert.rejects(p.tickets.close(id), (error: Error & { code?: string }) => {
+  await assert.rejects(userCloseTicket(p, id), (error: Error & { code?: string }) => {
     assert.equal(error.code, "ticket_busy");
+    const blockers = (error as unknown as ProjectError).toApiError().blockers ?? [];
     for (const blocked of [workerId, second.workerId])
-      assert.ok(error.message.includes(`${blocked} (queued work)`), error.message);
+      assert.ok(
+        blockers.some((item) => item.workerId === blocked && item.reasons.includes("queued_work")),
+        JSON.stringify(blockers),
+      );
     return true;
   });
   assert.equal((await p.tickets.get(id)).closedAt, undefined);
@@ -210,7 +217,7 @@ test("normal Ticket close refuses an idle-looking Worker with active background 
     );
   }, "Worker idle with active background service");
 
-  await assert.rejects(p.tickets.close(id), { code: "ticket_busy" });
+  await assert.rejects(userCloseTicket(p, id), { code: "ticket_busy" });
   assert.equal((await p.tickets.get(id)).closedAt, undefined);
   assert.equal((await workerOf(p, id, workerId)).closedAt, undefined);
 
@@ -221,7 +228,7 @@ test("normal Ticket close refuses an idle-looking Worker with active background 
     async () => (await isProjectQuiet(p)) && (await p.tickets.get(id)).activeTasks === 0,
     "task stopped",
   );
-  const closed = await p.tickets.close(id);
+  const closed = await userCloseTicket(p, id);
   assert.ok(closed.closedAt !== undefined);
   assert.equal(closed.workers[0]?.closedAt, closed.closedAt);
   assert.equal(await cleanupTaskCount(p.harness), 0);
@@ -263,7 +270,7 @@ test("normal Ticket close protects undelivered deliveryFrom cursor until deliver
   await p.harness.commit(async (tx) => {
     delete (await tx.doc(AgentScheduleDoc)).deliveryFrom[convB];
   }, BACKGROUND_CONTEXT);
-  const closed = await p.tickets.close(a.id);
+  const closed = await userCloseTicket(p, a.id);
   assert.ok(closed.closedAt !== undefined);
   assert.ok(closed.workers.every((w) => w.closedAt !== undefined));
 });
@@ -334,9 +341,16 @@ test("failed Worker with retained Inbox guidance blocks close without swallowing
     inboxBefore?.items.some((item) => JSON.stringify(item).includes("GUIDANCE_AFTER_FAILURE")),
   );
 
-  await assert.rejects(p.tickets.close(id), {
-    code: "ticket_busy",
-    message: /unread guidance.*resuming.*closing.*discards/i,
+  await assert.rejects(userCloseTicket(p, id), (error: Error & { code?: string }) => {
+    assert.equal(error.code, "ticket_busy");
+    const blockers = (error as unknown as ProjectError).toApiError().blockers ?? [];
+    assert.deepEqual(
+      blockers
+        .filter((item) => item.reasons.includes("unread_guidance"))
+        .map((item) => item.workerId),
+      [failing.workerId],
+    );
+    return true;
   });
   assert.equal((await p.tickets.get(id)).closedAt, undefined);
   assert.equal(
@@ -355,7 +369,7 @@ test("failed Worker with retained Inbox guidance blocks close without swallowing
     return state?.stopping === undefined && (inbox?.items.length ?? 0) === 0;
   }, "explicit worker close cleanup discarded guidance and cleared stopping");
 
-  const closed = await p.tickets.close(id);
+  const closed = await userCloseTicket(p, id);
   assert.ok(closed.closedAt !== undefined);
   assert.ok(closed.workers.every((w) => w.closedAt !== undefined));
 });
@@ -382,13 +396,13 @@ test("Ticket close refuses a closed Worker whose cleanup marker is still set", a
   await p.harness.commit(async (tx) => {
     (await tx.doc(WorkerRunDoc, convId)).stopping = true;
   }, BACKGROUND_CONTEXT);
-  await assert.rejects(p.tickets.close(a.id), { code: "ticket_busy" });
+  await assert.rejects(userCloseTicket(p, a.id), { code: "ticket_busy" });
   assert.equal((await p.tickets.get(a.id)).closedAt, undefined);
   await p.harness.commit(async (tx) => {
     delete (await tx.doc(WorkerRunDoc, convId)).stopping;
   }, BACKGROUND_CONTEXT);
 
-  const closed = await p.tickets.close(a.id);
+  const closed = await userCloseTicket(p, a.id);
   assert.ok(closed.closedAt !== undefined);
 });
 
@@ -415,7 +429,7 @@ test("concurrent send and close never seal a busy Worker or lose accepted input"
   await waitFor(() => entered, "Worker running");
 
   const [closeResult, sent] = await Promise.all([
-    p.tickets.close(id).catch((error: unknown) => error),
+    userCloseTicket(p, id).catch((error: unknown) => error),
     routerSendTicket(p, id, { kind: "send", workerId }, "RACE_GUIDANCE"),
   ]);
   assert.ok(
@@ -435,6 +449,6 @@ test("concurrent send and close never seal a busy Worker or lose accepted input"
     );
     return JSON.stringify(items).includes("RACE_GUIDANCE");
   }, "accepted racing guidance processed by Worker");
-  const closed = await p.tickets.close(id);
+  const closed = await userCloseTicket(p, id);
   assert.ok(closed.closedAt !== undefined);
 });

@@ -49,8 +49,10 @@ async function addTicket(harness: Harness, id: TicketId) {
     doc.ticket ??= {
       id,
       content: "# Ticket\n",
-      workers: [],
+      revision: 1,
+      workerIds: [],
       createdAt: 1,
+      contentUpdatedAt: 1,
       updatedAt: 1,
     };
   }, BACKGROUND_CONTEXT);

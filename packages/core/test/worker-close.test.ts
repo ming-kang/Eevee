@@ -14,6 +14,9 @@ import {
   openTestProject,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
+  userDeleteTicket,
+  userOpenTicket,
   waitFor,
   waitForTicketWorkerCleanup,
 } from "./project-fixture.ts";
@@ -220,7 +223,8 @@ test("stopTasks:true stops running and idle Workers' tasks without completion no
     }
 
     assert.deepEqual((await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT))?.items, []);
-    const deleted = await p.tickets.delete(a.id);
+    await userCloseTicket(p, a.id);
+    const deleted = await userDeleteTicket(p, a.id);
     assert.equal(deleted, a.id);
   } finally {
     await f.close();
@@ -324,14 +328,14 @@ test("normal Ticket close seals idle open Workers in one pass without closing th
   await waitFor(() => isProjectQuiet(p), "both Workers replied");
   assert.equal("closeCascade" in p.tickets, false);
 
-  const closed = await p.tickets.close(a.id);
+  const closed = await userCloseTicket(p, a.id);
   assert.ok(closed.closedAt !== undefined);
   assert.ok(closed.workers.every((w) => w.closedAt === closed.closedAt));
   const workerClosedAt = closed.workers.map((w) => w.closedAt);
 
-  const reopened = await p.tickets.open(a.id);
+  const reopened = await userOpenTicket(p, a.id);
   assert.ok(reopened.workers.every((w) => w.closedAt !== undefined && w.activity === "closed"));
-  const again = await p.tickets.close(a.id);
+  const again = await userCloseTicket(p, a.id);
   assert.ok(again.closedAt !== undefined);
   assert.deepEqual(
     again.workers.map((w) => w.closedAt),
@@ -370,7 +374,7 @@ test("user closeWorker with stopTasks stops only that Workers tasks and strict c
   );
   await waitFor(() => isProjectQuiet(p), "peer replied");
 
-  await assert.rejects(p.tickets.close(a.id), { code: "ticket_busy" });
+  await assert.rejects(userCloseTicket(p, a.id), { code: "ticket_busy" });
   const stopped = await p.tickets.closeWorker(a.id, a.workerId, { stopTasks: true });
   assert.equal(stopped.closed, true);
   await waitFor(
@@ -383,11 +387,11 @@ test("user closeWorker with stopTasks stops only that Workers tasks and strict c
 
   await p.tickets.closeWorker(a.id, b.workerId);
   await waitForTicketWorkerCleanup(p, await p.tickets.get(a.id));
-  const closed = await p.tickets.close(a.id);
+  const closed = await userCloseTicket(p, a.id);
   assert.ok(closed.closedAt !== undefined);
   await waitFor(async () => {
     const queue = await p.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT);
     return queue?.items.length === 0;
   }, "no scheduled inputs after Worker close");
-  assert.equal(await p.tickets.delete(a.id), a.id);
+  assert.equal(await userDeleteTicket(p, a.id), a.id);
 });

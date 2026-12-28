@@ -1,103 +1,133 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type FauxResponseFactory, fauxAssistantMessage } from "@earendil-works/pi-ai";
-import {
-  API_PREFIX,
-  parseWithSchema,
-  TicketId,
-  TicketResponseSchema,
-  WorkerId,
-} from "@eevee/protocol";
+import { API_PREFIX, TicketId, WorkerId } from "@eevee/protocol";
 import {
   apiError,
   createRouterWork,
   lastMessage,
   messageText,
+  ticketMutation,
   waitFor,
   withTestEngine,
 } from "./helpers.ts";
 
 const ack = () => fauxAssistantMessage("ack");
 
-test("Ticket HTTP lifecycle routes are user read-only for edit, return 404 for removed routes, and delete without a body", async () => {
+test("Ticket open/close/delete require revision and requestId and enforce closed-only delete", async () => {
   await withTestEngine(
     async ({ client, engine, dir, url }) => {
       const projectId = (await client.createProject({ workspaces: [dir], title: "Lifecycle" }))
         .project.id;
       using work = await createRouterWork(engine, projectId);
-      const original = "# Draft\n\nalpha beta alpha\n";
-      const { id } = await work.create({ content: original });
+      const created = await work.create({ content: "# Draft\n\nalpha beta\n" });
+      const id = created.id;
       const base = `${url}${API_PREFIX}/projects/${projectId}/tickets/${id}`;
 
       assert.equal("editTicket" in client, false);
       assert.equal("closeTicketCascade" in client, false);
       assert.equal("listTicketEvents" in client, false);
-
-      const edited = await work.edit(id, { oldText: "beta", newText: "gamma" });
-      assert.equal(edited.content, "# Draft\n\nalpha gamma alpha\n");
-      assert.equal((await client.getTicket(projectId, id)).ticket.content, edited.content);
-
-      for (const input of [{}, { oldText: "gamma", newText: "delta" }]) {
-        const response = await fetch(`${base}/edit`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(input),
-        });
-        assert.equal(response.status, 404);
-      }
-      const cascade = await fetch(`${base}/close-cascade`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stopTasks: true }),
-      });
-      assert.equal(cascade.status, 404);
+      assert.equal((await fetch(`${base}/edit`, { method: "POST", body: "{}" })).status, 404);
+      assert.equal(
+        (await fetch(`${base}/close-cascade`, { method: "POST", body: "{}" })).status,
+        404,
+      );
       assert.equal((await fetch(`${base}/events`)).status, 404);
-      assert.equal((await client.getTicket(projectId, id)).ticket.content, edited.content);
 
-      const closed = await client.closeTicket(projectId, id);
-      assert.equal(typeof closed.ticket.closedAt, "number");
-
-      const reopenedViaClient = await client.openTicket(projectId, id);
-      assert.equal(reopenedViaClient.ticket.closedAt, undefined);
-
-      const closeBody = await fetch(`${base}/close`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      });
-      assert.equal(closeBody.status, 200);
-      assert.equal(
-        parseWithSchema(TicketResponseSchema, await closeBody.json()).ticket.closedAt !== undefined,
-        true,
-      );
-
-      const reopenEmpty = await fetch(`${base}/open`, { method: "POST" });
-      assert.equal(reopenEmpty.status, 200);
-      assert.equal(
-        parseWithSchema(TicketResponseSchema, await reopenEmpty.json()).ticket.closedAt,
-        undefined,
-      );
-
-      for (const legacy of ["stop", "aside"]) {
-        const response = await fetch(`${base}/${legacy}`, {
-          method: "POST",
+      for (const init of [
+        { method: "POST" },
+        { method: "POST", body: "{}" },
+        { method: "POST", body: JSON.stringify({ revision: 0, requestId: "ok" }) },
+        { method: "POST", body: JSON.stringify({ revision: 1, requestId: "bad id" }) },
+        { method: "POST", body: JSON.stringify({ revision: created.revision }) },
+      ]) {
+        for (const action of ["open", "close"]) {
+          const response = await fetch(`${base}/${action}`, {
+            ...init,
+            headers: { "Content-Type": "application/json" },
+          });
+          assert.equal(response.status, 400, `${action} ${init.body ?? "<empty>"}`);
+          assert.equal(((await response.json()) as { code: string }).code, "invalid_request");
+        }
+      }
+      for (const body of [undefined, "{}", JSON.stringify({ revision: 0, requestId: "x" })]) {
+        const response = await fetch(base, {
+          method: "DELETE",
           headers: { "Content-Type": "application/json" },
-          body: "{}",
+          ...(body !== undefined ? { body } : {}),
         });
-        assert.equal(response.status, 404, legacy);
+        assert.equal(response.status, 400, body ?? "<empty>");
       }
 
-      const removed = await client.deleteTicket(projectId, id);
-      assert.deepEqual(removed, { ok: true, id });
-      await assert.rejects(client.getTicket(projectId, id), apiError(404));
-
-      const second = await work.create({ content: "# Second\n" });
-      const deleted = await fetch(
-        `${url}${API_PREFIX}/projects/${projectId}/tickets/${second.id}`,
-        { method: "DELETE" },
+      await assert.rejects(
+        client.deleteTicket(projectId, id, ticketMutation(created.revision)),
+        apiError(409, "ticket_busy"),
       );
-      assert.equal(deleted.status, 200);
-      assert.deepEqual(await deleted.json(), { ok: true, id: second.id });
+      await assert.rejects(
+        client.closeTicket(projectId, id, ticketMutation(created.revision + 5)),
+        apiError(409, "revision_conflict"),
+      );
+      assert.equal((await client.getTicket(projectId, id)).ticket.closedAt, undefined);
+
+      const closeInput = ticketMutation(created.revision, "lifecycle-close-1");
+      const closed = await client.closeTicket(projectId, id, closeInput);
+      assert.equal(typeof closed.ticket.closedAt, "number");
+      assert.equal(closed.ticket.revision, created.revision + 1);
+      assert.equal(closed.ticket.contentUpdatedAt, created.contentUpdatedAt);
+
+      const replayedClose = await client.closeTicket(projectId, id, closeInput);
+      assert.equal(replayedClose.ticket.closedAt, closed.ticket.closedAt);
+      await assert.rejects(
+        client.closeTicket(
+          projectId,
+          id,
+          ticketMutation(closed.ticket.revision, "lifecycle-close-1"),
+        ),
+        apiError(422, "idempotency_mismatch"),
+      );
+
+      await assert.rejects(
+        client.openTicket(projectId, id, ticketMutation(created.revision, "stale-open")),
+        apiError(409, "revision_conflict"),
+      );
+      const reopened = await client.openTicket(
+        projectId,
+        id,
+        ticketMutation(closed.ticket.revision, "lifecycle-open-1"),
+      );
+      assert.equal(reopened.ticket.closedAt, undefined);
+      assert.ok(reopened.ticket.revision > closed.ticket.revision);
+      assert.equal(reopened.ticket.contentUpdatedAt, created.contentUpdatedAt);
+
+      await assert.rejects(
+        client.deleteTicket(projectId, id, ticketMutation(reopened.ticket.revision)),
+        apiError(409, "ticket_busy"),
+      );
+      const closedBody = await fetch(`${base}/close`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(ticketMutation(reopened.ticket.revision)),
+      });
+      assert.equal(closedBody.status, 200);
+      const closedAgain = (await closedBody.json()) as { ticket: { revision: number } };
+
+      const deleteInput = ticketMutation(closedAgain.ticket.revision, "lifecycle-delete-1");
+      const deleteResponse = await fetch(base, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(deleteInput),
+      });
+      assert.equal(deleteResponse.status, 200);
+      assert.deepEqual(await deleteResponse.json(), { ok: true, id });
+
+      const replayDelete = await fetch(base, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(deleteInput),
+      });
+      assert.equal(replayDelete.status, 200);
+      assert.deepEqual(await replayDelete.json(), { ok: true, id });
+      await assert.rejects(client.getTicket(projectId, id), apiError(404, "ticket_not_found"));
     },
     { responseFactory: ack },
   );
@@ -172,7 +202,12 @@ test("Ticket close seals idle open Workers and user closes notify the Router", a
       let closedTicket: Awaited<ReturnType<typeof client.closeTicket>> | undefined;
       await waitFor(async () => {
         try {
-          closedTicket = await client.closeTicket(projectId, id);
+          const current = await client.getTicket(projectId, id);
+          closedTicket = await client.closeTicket(
+            projectId,
+            id,
+            ticketMutation(current.ticket.revision),
+          );
           return true;
         } catch (error) {
           if (error && typeof error === "object" && "status" in error && error.status === 409)
@@ -194,7 +229,11 @@ test("Ticket close seals idle open Workers and user closes notify the Router", a
         closedEntry?.closedAt,
       );
 
-      const reopened = await client.openTicket(projectId, id);
+      const reopened = await client.openTicket(
+        projectId,
+        id,
+        ticketMutation(closedTicket.ticket.revision),
+      );
       assert.equal(reopened.ticket.closedAt, undefined);
       assert.equal(
         reopened.ticket.workers.find((worker) => worker.id === extra.workerId)?.closedAt !==
@@ -205,8 +244,15 @@ test("Ticket close seals idle open Workers and user closes notify the Router", a
         reopened.ticket.workers.find((worker) => worker.id === workerId)?.closedAt !== undefined,
         true,
       );
-      await client.closeTicket(projectId, id);
-      assert.deepEqual(await client.deleteTicket(projectId, id), { ok: true, id });
+      const closedAgain = await client.closeTicket(
+        projectId,
+        id,
+        ticketMutation(reopened.ticket.revision),
+      );
+      assert.deepEqual(
+        await client.deleteTicket(projectId, id, ticketMutation(closedAgain.ticket.revision)),
+        { ok: true, id },
+      );
     },
     { responseFactory },
   );
@@ -270,7 +316,8 @@ test("closing a running Worker over HTTP sets closedAt before asynchronous run t
 
       await waitFor(async () => {
         try {
-          await client.closeTicket(projectId, id);
+          const current = await client.getTicket(projectId, id);
+          await client.closeTicket(projectId, id, ticketMutation(current.ticket.revision));
           return true;
         } catch (error) {
           if (error && typeof error === "object" && "status" in error && error.status === 409)
@@ -284,17 +331,25 @@ test("closing a running Worker over HTTP sets closedAt before asynchronous run t
   );
 });
 
-test("Ticket close route validates ticketId and missing Ticket ids", async () => {
+test("Ticket lifecycle routes validate ticketId and missing Ticket ids", async () => {
   await withTestEngine(async ({ url, dir, client }) => {
     const projectId = (await client.createProject({ workspaces: [dir] })).project.id;
     const malformed = await fetch(
       `${url}${API_PREFIX}/projects/${projectId}/tickets/not-a-ticket/close`,
-      { method: "POST", body: "{}" },
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(ticketMutation(1)),
+      },
     );
     assert.equal(malformed.status, 400);
     const missing = await fetch(
       `${url}${API_PREFIX}/projects/${projectId}/tickets/${TicketId.from(9999)}/open`,
-      { method: "POST" },
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(ticketMutation(1)),
+      },
     );
     assert.equal(missing.status, 404);
   });

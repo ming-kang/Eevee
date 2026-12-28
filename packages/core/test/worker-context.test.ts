@@ -16,6 +16,7 @@ import { formatTicketBrief } from "../src/agent-input.ts";
 import { RouterMessageEntry, WorkerRunDoc } from "../src/docs.ts";
 import { resolveProjectLimits } from "../src/project-config.ts";
 import { roleCompaction } from "../src/role-config.ts";
+import { readStoredTicket } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   compactTicketWorker,
@@ -28,7 +29,6 @@ import {
   roots,
   routerCloseWorker,
   routerCreateTicket,
-  routerEditTicket,
   routerSendTicket,
   startTicket,
   waitFor,
@@ -203,8 +203,9 @@ for (const variant of ["missing", "present", "oversized"] as const) {
       const summary = continued.find((s) => s.includes("Earlier work finished."));
       assert.equal(summary?.split(`<ticket id="${t.id}"`).length, 2);
       if (variant === "oversized") {
-        assert.ok(!summary?.includes("oversized-private-marker"));
-        assert.match(summary ?? "", /read\(\{ path: "eevee:t-1" \}\)/);
+        assert.ok(!summary?.includes("x".repeat(5000)));
+        assert.match(summary ?? "", /Outline/);
+        assert.match(summary ?? "", /eevee:t-1\?revision=\d+&offset=\d+/);
       } else {
         assert.ok(summary?.includes("Preserve the public API."));
         assert.ok(summary?.includes("- [ ] Verify the CLI"));
@@ -322,9 +323,15 @@ for (const native of [false, true]) {
         "recent direction processed",
       );
       if (!native) assert.equal(await compactTicketWorker(project, target.workerId), true);
-      await routerEditTicket(project, ticketId, {
-        oldText: "Old draft text.",
-        newText: "Current API requirement.\n\n- [ ] Check compatibility",
+      const currentTicket = await readStoredTicket(project.harness, ticketId, BACKGROUND_CONTEXT);
+      await project.router.work.edit(ticketId, {
+        revision: currentTicket.revision,
+        edits: [
+          {
+            oldText: "Old draft text.",
+            newText: "Current API requirement.\n\n- [ ] Check compatibility",
+          },
+        ],
       });
       await routerSendTicket(project, ticketId, target, "Continue now");
       await waitFor(() => isProjectQuiet(project), "continued after lossy summary");

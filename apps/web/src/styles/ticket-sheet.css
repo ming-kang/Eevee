@@ -39,7 +39,8 @@
   .ticket-sheet .board-detail-meta .ticket-toggle { @apply mt-0 inline-flex; }
   .ticket-sheet .board-detail-meta .ticket-state { @apply size-4; }
   .ticket-sheet .board-detail-meta .ticket-status { font-size: var(--ev-reading-meta); }
-  .ticket-sheet .ticket-todo-count progress { width: 2.75rem; }
+  .ticket-content-updated { @apply inline-flex items-center gap-1 whitespace-nowrap; }
+  .ticket-todo-count { @apply tabular-nums; }
 
   .ticket-questions { @apply mb-6 grid gap-1.5; }
   .ticket-questions > button {

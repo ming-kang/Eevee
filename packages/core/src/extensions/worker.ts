@@ -6,7 +6,7 @@ import { workerHistoryTool } from "../history/worker.ts";
 import { admitNotice } from "../notice.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import { rolePromptParts, WORKER_EXTENSION } from "../roles.ts";
-import { touchTicket, workerInTx } from "../ticket-store.ts";
+import { touchWorker, workerInTx } from "../ticket-store.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
 export function createWorkerExtension(deps: { readonly config: () => ProjectConfig }) {
@@ -43,7 +43,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
               workerId: worker.id,
             },
           });
-          touchTicket(ticket);
+          touchWorker(worker);
         }, context);
         return toolResult("Sent to Router.", { delivered: true });
       } catch (error) {

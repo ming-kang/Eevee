@@ -17,6 +17,8 @@ import {
   routerCloseWorker,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
+  userDeleteTicket,
   waitFor,
   workerOf,
 } from "./project-fixture.ts";
@@ -75,7 +77,8 @@ test("Ticket results survive another run, compaction and reopening", async (t) =
   await assert.rejects(reopened.tickets.result(id, WorkerId.from(999)), {
     code: "ticket_not_found",
   });
-  await reopened.tickets.delete(id);
+  await userCloseTicket(reopened, id);
+  await userDeleteTicket(reopened, id);
   await assert.rejects(reopened.tickets.result(id, workerId), { code: "ticket_not_found" });
 });
 
@@ -229,7 +232,7 @@ test("Ticket close blocks busy Workers and seals remaining idle open Worker", as
 
   await project.tickets.closeWorker(first.id, other.workerId);
   await project.tickets.closeWorker(first.id, other.workerId);
-  await assert.rejects(project.tickets.close(first.id), { code: "ticket_busy" });
+  await assert.rejects(userCloseTicket(project, first.id), { code: "ticket_busy" });
   gate.resolve();
   await waitFor(async () => {
     const live = await project.harness.snapshot(
@@ -244,7 +247,7 @@ test("Ticket close blocks busy Workers and seals remaining idle open Worker", as
     );
     return live?.run === undefined && state?.stopping === undefined;
   }, "run torn down and Worker close cleanup settled");
-  const closedTicket = await project.tickets.close(first.id);
+  const closedTicket = await userCloseTicket(project, first.id);
   assert.ok(closedTicket.closedAt !== undefined);
   for (const wid of [first.workerId, other.workerId]) {
     assert.equal((await workerOf(project, first.id, wid)).activity, "closed");

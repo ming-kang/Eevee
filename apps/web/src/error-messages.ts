@@ -1,4 +1,10 @@
-import { type ApiErrorCode, type ApiProblem, isApiErrorCode } from "@eevee/protocol";
+import {
+  type ApiErrorCode,
+  type ApiProblem,
+  isApiErrorCode,
+  type TicketBlocker,
+  type TicketBlockerReason,
+} from "@eevee/protocol";
 import { EeveeApiError, EeveeConnectionError } from "@eevee/protocol/client";
 import { type LocaleKey, type Translate, translate } from "./i18n-core.ts";
 
@@ -8,6 +14,7 @@ export type Problem = {
   readonly detail?: string;
   readonly code?: string;
   readonly offline?: true;
+  readonly blockers?: readonly TicketBlocker[];
 };
 
 export class ProblemError extends Error {
@@ -33,6 +40,8 @@ export const API_ERROR_TEXT: Record<ApiErrorCode, LocaleKey> = {
   config_pending: "Earlier settings are still being applied. Try again in a moment.",
   project_not_found: "This project no longer exists.",
   project_closed: "This project is being closed. Try again in a moment.",
+  project_data_unsupported:
+    "This project’s tickets were saved in a format this Eevee version can’t read. Your original data is kept and won’t be cleared or migrated automatically.",
   workspace_missing: "Can’t find {path}.",
   workspace_not_directory: "{path} is a file. Choose a directory.",
   workspace_unreadable: "Eevee can’t read {path}. Check its permissions.",
@@ -64,7 +73,7 @@ export const API_ERROR_TEXT: Record<ApiErrorCode, LocaleKey> = {
   revision_conflict: "This changed while you were looking at it. Check the latest and try again.",
   ticket_not_found: "This ticket no longer exists.",
   ticket_busy:
-    "This ticket can’t be closed or deleted yet. The details show what is still unfinished.",
+    "This ticket can’t be closed or deleted yet. Review the reason and try again once it is resolved.",
   ticket_completed: "This ticket is already done.",
   worker_not_running: "This Worker has already finished.",
   question_not_found: "This question no longer exists.",
@@ -119,7 +128,13 @@ const DETAILS_IN_MESSAGE: ReadonlySet<string> = new Set([
 
 const OFFLINE: Problem = { text: "Can’t reach Eevee.", offline: true };
 
-export function describeApiProblem({ code, message, params, detail }: ApiProblem): Problem {
+export function describeApiProblem({
+  code,
+  message,
+  params,
+  detail,
+  blockers,
+}: ApiProblem): Problem {
   const known = isApiErrorCode(code);
   const technical =
     known && !DETAILS_IN_MESSAGE.has(code)
@@ -132,6 +147,7 @@ export function describeApiProblem({ code, message, params, detail }: ApiProblem
     code,
     ...(params && { params }),
     ...(technical && { detail: technical }),
+    ...(blockers?.length && { blockers }),
   };
 }
 
@@ -155,10 +171,39 @@ export function toActionProblem(error: unknown): Problem {
     : problem;
 }
 
+const TICKET_BUSY_WITH_BLOCKERS =
+  "This ticket can’t be closed or deleted yet. Handle these items below (or wait for them to finish), then try again:" satisfies LocaleKey;
+
 export function problemText(problem: string | Problem, t: Translate): string {
-  return typeof problem === "string" ? problem : t(problem.text, problem.params);
+  if (typeof problem === "string") return problem;
+  if (problem.code === "ticket_busy" && problem.blockers?.length)
+    return t(TICKET_BUSY_WITH_BLOCKERS);
+  return t(problem.text, problem.params);
 }
 
 export function problemDetail(problem: string | Problem): string | undefined {
   return typeof problem === "string" ? undefined : problem.detail;
+}
+
+const BLOCKER_REASON_TEXT: Record<TicketBlockerReason, LocaleKey> = {
+  running: "Running — wait for it to finish, or open this Worker and close it individually.",
+  cleaning_up: "Cleaning up — wait a moment for teardown to finish, then try again.",
+  background_tasks:
+    "Active background tasks — finish or stop the tasks first, or close the Worker to stop them.",
+  queued_work: "Queued work — wait for the queue to dispatch or drain before closing.",
+  undelivered_result: "Undelivered result — let the result finish reaching the Router, then retry.",
+  unread_guidance:
+    "Unread guidance — let the Worker read it first (closing the Worker discards unread guidance).",
+};
+
+export function ticketBlockerViews(
+  problem: string | Problem | undefined,
+  t: Translate,
+): readonly { workerId: string; label: string; items: readonly string[] }[] {
+  if (typeof problem === "string" || !problem?.blockers?.length) return [];
+  return problem.blockers.map((blocker) => ({
+    workerId: blocker.workerId,
+    label: `${blocker.workerId} · ${blocker.title}`,
+    items: blocker.reasons.map((reason) => t(BLOCKER_REASON_TEXT[reason])),
+  }));
 }

@@ -20,6 +20,7 @@ function tool(name: string, args: Parameters<typeof call>[1] = {}) {
 
 test("a user can correct an ongoing check, publish a reply link and resume on a fresh Worker after restart", async (t) => {
   let ticketId = TicketId.from(1);
+  let revision = 1;
   let workerId = WorkerId.from(1);
   let reopenedOnce = false;
   let asked = false;
@@ -41,6 +42,10 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
       }
 
       if (last?.role === "toolResult") {
+        if (last.toolName === "ticket" && !last.isError) {
+          const found = /revision (\d+)/.exec(text)?.[1];
+          if (found) revision = Number(found);
+        }
         if (last.toolName === "message_router" && !last.isError)
           return reply("Asked the Router; waiting for dataset guidance.");
         if (last.toolName === "read" && text.includes("Compare v3.")) {
@@ -86,7 +91,7 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
           });
         }
         if (last.toolName === "worker" && text.startsWith("Closed Worker")) {
-          return tool("ticket", { action: "close", ticketId });
+          return tool("ticket", { action: "close", ticketId, revision });
         }
         if (last.toolName === "ticket" && text.startsWith("Closed t-")) {
           return reply(`Check complete. [Reply](${replyLink}) differs from the data.`);
@@ -99,8 +104,8 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
         return tool("ticket", {
           action: "edit",
           ticketId: note.source.ticketId,
-          oldText: "Compare v1.",
-          newText: note.feedback,
+          revision,
+          edits: [{ oldText: "Compare v1.", newText: note.feedback }],
         });
       }
       if (text.startsWith("[Worker message:") && text.includes("Which dataset?")) {
@@ -121,7 +126,7 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
       if (text === "Check my paper.")
         return tool("ticket", { action: "open", content: "# Paper\n\nCompare v1.\n" });
       if (text === "I fixed Figure 6. Check again.")
-        return tool("ticket", { action: "open", ticketId });
+        return tool("ticket", { action: "open", ticketId, revision });
       return tool("end_turn");
     }, 80),
   });

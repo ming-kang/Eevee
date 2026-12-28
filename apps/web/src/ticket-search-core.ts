@@ -71,6 +71,35 @@ export function visibleSearch(
   return result && query.startsWith(result.query) ? result : undefined;
 }
 
+export function mergeTicketHits<T>(
+  local: readonly TicketHit<T>[],
+  remote: readonly TicketHit<T>[],
+  query: string,
+  idOf: (item: T) => TicketId,
+): TicketHit<T>[] {
+  const remoteById = new Map(remote.map((hit) => [idOf(hit.ticket), hit] as const));
+  const seen = new Set<TicketId>();
+  const merged: TicketHit<T>[] = [];
+  for (const hit of local) {
+    const id = idOf(hit.ticket);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const match = remoteById.get(id)?.match ?? hit.match;
+    merged.push({ ticket: hit.ticket, ...(match && { match }) });
+  }
+  for (const hit of remote) {
+    const id = idOf(hit.ticket);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    merged.push(hit);
+  }
+  const wanted = ticketSearchId(query);
+  if (!wanted) return merged;
+  return merged.toSorted(
+    (left, right) => Number(idOf(right.ticket) === wanted) - Number(idOf(left.ticket) === wanted),
+  );
+}
+
 export function appendMatches<T>(
   shown: readonly T[],
   found: readonly T[],

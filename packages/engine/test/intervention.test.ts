@@ -183,7 +183,10 @@ test("router, ticket, question, and task routes enforce representative 405 Allow
       assert.equal((await post("/tickets/t-1/edit", {})).status, 404);
       assert.equal((await post("/tickets/t-1/edit", { oldText: "a", newText: "b" })).status, 404);
       assert.equal((await post("/tickets/t-1/close-cascade", {})).status, 404);
-      assert.equal((await post("/tickets/t-1/close", {})).status, 404);
+      assert.equal(
+        (await post("/tickets/t-1/close", { revision: 1, requestId: "missing-close" })).status,
+        404,
+      );
       assert.equal((await post("/tickets/t-1/workers/w-1/close")).status, 404);
       assert.equal((await post("/tickets/t-1/stop", {})).status, 404);
       assert.equal((await post("/tickets/t-1/aside", {})).status, 404);
@@ -881,8 +884,13 @@ test("Router messages share attachments, workspace mentions, templates and skill
               fauxToolCall("ticket", {
                 action: "edit",
                 ticketId,
-                oldText: "## Reports",
-                newText: `## Reports\n\n- [Layout findings](${replyLink}): Inspected.`,
+                revision: 1,
+                edits: [
+                  {
+                    oldText: "## Findings",
+                    newText: `## Findings\n\n- [Layout findings](${replyLink}): Inspected.`,
+                  },
+                ],
               }),
             ],
             { stopReason: "toolUse" },
@@ -917,7 +925,7 @@ test("Router messages share attachments, workspace mentions, templates and skill
         assert.ok(root);
         using work = await createRouterWork(engine, id);
         const ticket = await work.create({
-          content: "# Layout\n\nCheck small screens.\n\n## Reports\n",
+          content: "# Layout\n\nCheck small screens.\n\n## Findings\n",
         });
         ticketId = ticket.id;
         await client.sendRouterMessage(id, {

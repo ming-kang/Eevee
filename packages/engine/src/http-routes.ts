@@ -48,6 +48,7 @@ import {
   type TaskResponse,
   type Ticket,
   type TicketMentionsResponse,
+  TicketMutationRequestSchema,
   type TicketResponse,
   type TreePage,
   UpdateProjectRequestSchema,
@@ -712,12 +713,16 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       await sendTicket(res, params.projectId, ({ tickets }) => tickets.get(params.ticketId));
     }),
     route("POST", "/projects/:projectId/tickets/:ticketId/open", async ({ req, res, params }) => {
-      await readOptionalJsonBody(req);
-      await sendTicket(res, params.projectId, ({ tickets }) => tickets.open(params.ticketId));
+      const input = await readBody(req, TicketMutationRequestSchema, "TicketMutationRequest");
+      await sendTicket(res, params.projectId, ({ tickets }) =>
+        tickets.open(params.ticketId, input),
+      );
     }),
     route("POST", "/projects/:projectId/tickets/:ticketId/close", async ({ req, res, params }) => {
-      await readOptionalJsonBody(req);
-      await sendTicket(res, params.projectId, ({ tickets }) => tickets.close(params.ticketId));
+      const input = await readBody(req, TicketMutationRequestSchema, "TicketMutationRequest");
+      await sendTicket(res, params.projectId, ({ tickets }) =>
+        tickets.close(params.ticketId, input),
+      );
     }),
     route("POST", `${WORKER_PATH}/close`, async ({ req, res, params }) => {
       const input = await readOptionalBody(req, CloseWorkerRequestSchema, "CloseWorkerRequest");
@@ -725,9 +730,10 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         tickets.closeWorker(params.ticketId, params.workerId, { stopTasks: input.stopTasks }),
       );
     }),
-    route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
+    route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {
+      const input = await readBody(req, TicketMutationRequestSchema, "TicketMutationRequest");
       const id = await engine.withProject(params.projectId, ({ tickets }) =>
-        tickets.delete(params.ticketId),
+        tickets.delete(params.ticketId, input),
       );
       sendJson(res, 200, { ok: true, id } satisfies DeleteTicketResponse);
     }),

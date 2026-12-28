@@ -19,6 +19,7 @@ import {
   createRouterWork,
   lastMessage,
   messageText,
+  ticketMutation,
   waitFor,
   withTestEngine,
 } from "./helpers.ts";
@@ -143,7 +144,21 @@ test("identical Worker ids in two projects do not share cursors or messages", as
       assert.match(text, /Only in Bob/);
       assert.doesNotMatch(text, /Only in Alice/);
       assert.deepEqual(await client.getWorkerTicket(a[0], a[2]), { ticketId: a[1] });
-      await client.deleteTicket(a[0], a[1]);
+      let closedRevision = 0;
+      await waitFor(async () => {
+        try {
+          const current = await client.getTicket(a[0], a[1]);
+          closedRevision = (
+            await client.closeTicket(a[0], a[1], ticketMutation(current.ticket.revision))
+          ).ticket.revision;
+          return true;
+        } catch (error) {
+          if (error && typeof error === "object" && "status" in error && error.status === 409)
+            return false;
+          throw error;
+        }
+      }, "ticket A closes before delete");
+      await client.deleteTicket(a[0], a[1], ticketMutation(closedRevision));
       await assert.rejects(client.getWorkerTicket(a[0], a[2]), apiError(404));
       assert.deepEqual(await client.getWorkerTicket(b[0], b[2]), { ticketId: b[1] });
     },

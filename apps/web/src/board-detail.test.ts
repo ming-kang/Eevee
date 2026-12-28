@@ -29,6 +29,8 @@ const worker = (serial: number, overrides: Partial<TicketWorker> = {}): TicketWo
 const fullTicket = (workers: TicketWorker[], overrides: Partial<Ticket> = {}): Ticket => ({
   id: TicketId.from(7),
   content: "# Fix images\n\nKeep captions and coordinates separate.",
+  revision: 1,
+  contentUpdatedAt: 15,
   activeTasks: 0,
   failedTasks: 0,
   createdAt: 10,
@@ -140,6 +142,27 @@ test("ticket detail menu omits copy link and keeps quote and other actions", () 
   ]) {
     assert.ok(source.includes(kept), kept);
   }
+});
+
+test("ticket detail keeps lifecycle actions simple, revision-aware and honest about close and delete", () => {
+  const source = readFileSync(new URL("./board-detail.tsx", import.meta.url), "utf8");
+  assert.match(
+    source,
+    /label: "Reopen"[\s\S]*?label: "Delete ticket"[\s\S]*?label: "Close ticket"/,
+  );
+  assert.match(source, /api\.openTicket\(projectId, ticket\.id, [a-zA-Z]/);
+  assert.match(source, /api\.closeTicket\(projectId, ticket\.id, [a-zA-Z]/);
+  assert.match(source, /api\.deleteTicket\(projectId, ticket\.id, [a-zA-Z]/);
+  assert.doesNotMatch(source, /<RelativeTime at=\{summary\.updatedAt\} \/>/);
+  assert.match(source, /t\("Body updated"\)/);
+  assert.match(source, /summary\.contentUpdatedAt/);
+  assert.doesNotMatch(source, /<progress/);
+  assert.match(source, /summary\.todoProgress\.completed/);
+  assert.doesNotMatch(source, /revision_conflict.*revision.*\{.*revision|v\{.*revision/i);
+  assert.match(source, /openWorkers\.length > 0 &&/);
+  assert.match(source, /pending\.length > 0 &&/);
+  assert.match(source, /reopenAttempts\.for\(ticket\.id, ticket\.revision\)/);
+  assert.doesNotMatch(source, /cleaning up, running background tasks/);
 });
 
 test("ticket detail title wraps naturally by width instead of balancing mid-word breaks", () => {

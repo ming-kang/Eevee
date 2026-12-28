@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { TicketId, ticketTodoProgress, WorkerId } from "@eevee/protocol";
+import { AgentScheduleDoc } from "../src/docs.ts";
+import { createRouterTicketTool } from "../src/extensions/router-ticket.ts";
+import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -13,6 +17,9 @@ import {
   routerCreateTicket,
   routerEditTicket,
   routerSendTicket,
+  userCloseTicket,
+  userDeleteTicket,
+  userOpenTicket,
   waitFor,
   waitForTicketWorkerCleanup,
 } from "./project-fixture.ts";
@@ -81,31 +88,60 @@ test("ticket tool implements Markdown open, edit, close, list and atomic idle cl
     },
   ]);
   assert.equal(opened[0]?.isError, false);
-  assert.equal(opened[0]?.text, "Opened t-1 · Plan");
+  assert.equal(opened[0]?.text, "Opened t-1 · Plan · revision 1");
   assert.deepEqual((await project.tickets.get(TicketId.from(1))).workers, []);
   const ticketId = TicketId.from(1);
 
   const toggled = await invoke([
     {
       name: "ticket",
-      args: { action: "edit", ticketId, oldText: "- [ ] first", newText: "- [x] first" },
+      args: {
+        action: "edit",
+        ticketId,
+        revision: 1,
+        edits: [{ oldText: "- [ ] first", newText: "- [x] first" }],
+      },
     },
   ]);
   assert.equal(toggled[0]?.isError, false);
-  assert.equal(toggled[0]?.text, "Updated t-1 · Plan");
+  assert.equal(toggled[0]?.text, "Updated t-1 · Plan · revision 2");
   assert.deepEqual(ticketTodoProgress((await project.tickets.get(ticketId)).content), {
     total: 3,
     completed: 1,
   });
 
   const unchanged = await invoke([
-    { name: "ticket", args: { action: "edit", ticketId, oldText: "first", newText: "first" } },
+    {
+      name: "ticket",
+      args: {
+        action: "edit",
+        ticketId,
+        revision: 2,
+        edits: [{ oldText: "first", newText: "first" }],
+      },
+    },
   ]);
-  assert.equal(unchanged[0]?.text, "Unchanged t-1 · Plan");
+  assert.equal(unchanged[0]?.text, "Unchanged t-1 · Plan · revision 2");
 
   const badEdits = await invoke([
-    { name: "ticket", args: { action: "edit", ticketId, oldText: "absent", newText: "x" } },
-    { name: "ticket", args: { action: "edit", ticketId, oldText: "- [ ] dup", newText: "x" } },
+    {
+      name: "ticket",
+      args: {
+        action: "edit",
+        ticketId,
+        revision: 2,
+        edits: [{ oldText: "absent", newText: "x" }],
+      },
+    },
+    {
+      name: "ticket",
+      args: {
+        action: "edit",
+        ticketId,
+        revision: 2,
+        edits: [{ oldText: "- [ ] dup", newText: "x" }],
+      },
+    },
   ]);
   assert.ok(badEdits.every((result) => result.isError));
   assert.match(badEdits[0]?.text ?? "", /oldText was not found/);
@@ -137,7 +173,9 @@ test("ticket tool implements Markdown open, edit, close, list and atomic idle cl
   }, "both Workers idle with W2 background task active");
   await waitFor(() => isProjectQuiet(project), "quiet with active background task");
 
-  const closeBlocked = await invoke([{ name: "ticket", args: { action: "close", ticketId } }]);
+  const closeBlocked = await invoke([
+    { name: "ticket", args: { action: "close", ticketId, revision: 2 } },
+  ]);
   assert.equal(closeBlocked[0]?.isError, true);
   assert.match(closeBlocked[0]?.text ?? "", new RegExp(`${w2Id} .*active background tasks`));
   assert.doesNotMatch(closeBlocked[0]?.text ?? "", /use worker close/);
@@ -156,25 +194,39 @@ test("ticket tool implements Markdown open, edit, close, list and atomic idle cl
   }, "background tasks cleared and Workers idle");
   await waitFor(() => isProjectQuiet(project), "quiet after killing tasks");
 
-  const closedTicket = await invoke([{ name: "ticket", args: { action: "close", ticketId } }]);
+  const closedTicket = await invoke([
+    { name: "ticket", args: { action: "close", ticketId, revision: 2 } },
+  ]);
   assert.equal(closedTicket[0]?.isError, false);
-  assert.equal(closedTicket[0]?.text, "Closed t-1 · Plan");
+  assert.equal(closedTicket[0]?.text, "Closed t-1 · Plan · revision 3");
   const afterClose = await project.tickets.get(ticketId);
   assert.ok(afterClose.workers.every((worker) => worker.closedAt !== undefined));
   const firstClosedAt = afterClose.closedAt;
   assert.ok(firstClosedAt !== undefined);
-  const closedAgain = await invoke([{ name: "ticket", args: { action: "close", ticketId } }]);
+  const closedAgain = await invoke([
+    { name: "ticket", args: { action: "close", ticketId, revision: 3 } },
+  ]);
   assert.equal(closedAgain[0]?.isError, false);
   assert.equal((await project.tickets.get(ticketId)).closedAt, firstClosedAt);
 
   const editClosed = await invoke([
-    { name: "ticket", args: { action: "edit", ticketId, oldText: "first", newText: "second" } },
+    {
+      name: "ticket",
+      args: {
+        action: "edit",
+        ticketId,
+        revision: 3,
+        edits: [{ oldText: "first", newText: "second" }],
+      },
+    },
   ]);
   assert.equal(editClosed[0]?.isError, true);
   assert.match(editClosed[0]?.text ?? "", /is closed/);
   assert.doesNotMatch(editClosed[0]?.text ?? "", /reopen/i);
 
-  const reopened = await invoke([{ name: "ticket", args: { action: "open", ticketId } }]);
+  const reopened = await invoke([
+    { name: "ticket", args: { action: "open", ticketId, revision: 3 } },
+  ]);
   assert.equal(reopened[0]?.isError, false);
   const afterReopen = await project.tickets.get(ticketId);
   assert.equal(afterReopen.closedAt, undefined);
@@ -197,9 +249,184 @@ test("ticket tool implements Markdown open, edit, close, list and atomic idle cl
   const lines = listAll[0]?.text.split("\n").filter((line) => line.startsWith("- ")) ?? [];
   assert.ok(lines.length <= 21, `bounded list returned ${lines.length} lines`);
   assert.ok(lines.some((line) => line.includes(`${ticketId} [open]`)));
+  assert.ok(lines.every((line) => /revision \d+/.test(line)));
   const listQuery = await invoke([{ name: "ticket", args: { action: "list", query: "Plan" } }]);
   assert.match(listQuery[0]?.text ?? "", /t-1 \[open\] Plan/);
+  assert.match(listQuery[0]?.text ?? "", /revision 4/);
   assert.doesNotMatch(listQuery[0]?.text ?? "", /Extra 1/);
+});
+
+test("ticket model tool batches edits, targets guidance, closes with final edits and enforces revisions", async (t) => {
+  const f = await openTestProject({
+    config: { limits: { maxActiveWorkers: 0 } },
+    responses: fauxResponses(() => fauxAssistantMessage("Idle."), 20),
+  });
+  t.after(() => f.close());
+  const { project } = f;
+  const tool = createRouterTicketTool({ mutate: project.router.work.mutate });
+  assert.equal(tool.replay, "safe");
+  let nextTask = 500_000;
+  const run = (args: Record<string, unknown>) =>
+    tool.execute(
+      args as Parameters<typeof tool.execute>[0],
+      {
+        taskId: ++nextTask,
+        snapshot: project.harness.snapshot.bind(project.harness),
+      } as unknown as ToolExecutionApi,
+      BACKGROUND_CONTEXT,
+    );
+  const textOf = (result: Awaited<ReturnType<typeof tool.execute>>) =>
+    "output" in result
+      ? (result.output ?? []).map((part) => ("text" in part ? part.text : "")).join("")
+      : "";
+
+  const created = await run({ action: "open", content: "# Plan\n\nDraft start.\n" });
+  assert.equal(created.isError ?? false, false);
+  assert.match(textOf(created), /Opened t-1 .*revision 1/);
+  assert.equal((created.structuredOutput as { revision: number }).revision, 1);
+  assert.deepEqual(created.details, {
+    ticketId: "t-1",
+    title: "Plan",
+    revision: 1,
+    changed: true,
+  });
+  const listed = await run({ action: "list" });
+  assert.match(textOf(listed), /revision 1/);
+
+  const missingRevision = await run({
+    action: "edit",
+    ticketId: "t-1",
+    edits: [{ oldText: "Draft start.", newText: "New start." }],
+  });
+  assert.equal(missingRevision.isError, true);
+  assert.match(textOf(missingRevision), /revision/);
+  const legacyEdit = await run({
+    action: "edit",
+    ticketId: "t-1",
+    revision: 1,
+    oldText: "Draft start.",
+    newText: "New start.",
+  });
+  assert.equal(legacyEdit.isError, true);
+
+  const startedA = await routerSendTicket(
+    project,
+    TicketId.from(1),
+    { kind: "start", profile: "Balanced", title: "A" },
+    "Initial A",
+  );
+  const startedB = await routerSendTicket(
+    project,
+    TicketId.from(1),
+    { kind: "start", profile: "Balanced", title: "B" },
+    "Initial B",
+  );
+  const queueBefore = await project.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT);
+  const invalidGuidance = await run({
+    action: "edit",
+    ticketId: "t-1",
+    revision: 1,
+    edits: [{ oldText: "Draft start.", newText: "Must roll back." }],
+    guidance: [
+      { workerId: startedA.workerId, message: "Use home." },
+      { workerId: WorkerId.from(999999), message: "Unknown worker." },
+    ],
+  });
+  assert.equal(invalidGuidance.isError, true);
+  assert.equal((await project.tickets.get(TicketId.from(1))).revision, 1);
+  assert.deepEqual(
+    await project.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT),
+    queueBefore,
+  );
+
+  const edited = await run({
+    action: "edit",
+    ticketId: "t-1",
+    revision: 1,
+    edits: [
+      { oldText: "Draft start.", newText: "Start at home." },
+      { oldText: "# Plan", newText: "# Plan v2" },
+    ],
+    guidance: [{ workerId: startedA.workerId, message: "Old start void; use home." }],
+  });
+  assert.equal(edited.isError ?? false, false);
+  assert.match(textOf(edited), /Updated t-1 .*revision 2/);
+  const afterEdit = await project.tickets.get(TicketId.from(1));
+  assert.equal(afterEdit.content, "# Plan v2\n\nStart at home.\n");
+  assert.equal(afterEdit.revision, 2);
+  const afterEditQueue = await project.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT);
+  const guidanceItems =
+    afterEditQueue?.items.filter(
+      (item) => item.kind === "message" && item.content === "Old start void; use home.",
+    ) ?? [];
+  assert.equal(guidanceItems.length, 1);
+  assert.equal(guidanceItems[0]?.conversationId, workerConversationId(startedA.workerId));
+  assert.equal(
+    afterEditQueue?.items.filter(
+      (item) =>
+        item.kind === "message" && item.conversationId === workerConversationId(startedB.workerId),
+    ).length,
+    0,
+  );
+
+  const noop = await run({
+    action: "edit",
+    ticketId: "t-1",
+    revision: 2,
+    edits: [{ oldText: "Start at home.", newText: "Start at home." }],
+    guidance: [{ workerId: startedA.workerId, message: "Should not be sent." }],
+  });
+  assert.equal(noop.isError ?? false, false);
+  assert.match(textOf(noop), /Unchanged t-1 .*revision 2/);
+  assert.deepEqual(noop.details, {
+    ticketId: "t-1",
+    title: "Plan v2",
+    revision: 2,
+    changed: false,
+  });
+  assert.equal((await project.tickets.get(TicketId.from(1))).revision, 2);
+  assert.deepEqual(
+    await project.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT),
+    afterEditQueue,
+  );
+
+  const stale = await run({
+    action: "edit",
+    ticketId: "t-1",
+    revision: 1,
+    edits: [{ oldText: "home", newText: "Projects" }],
+  });
+  assert.equal(stale.isError, true);
+  assert.equal((await project.tickets.get(TicketId.from(1))).revision, 2);
+
+  const closingTicket = await run({ action: "open", content: "# Wrap\n\nDraft close.\n" });
+  assert.match(textOf(closingTicket), /revision 1/);
+  const closed = await run({
+    action: "close",
+    ticketId: "t-2",
+    revision: 1,
+    edits: [{ oldText: "Draft close.", newText: "Verified close." }],
+  });
+  assert.equal(closed.isError ?? false, false);
+  assert.match(textOf(closed), /Closed t-2 .*revision 2/);
+  const closedView = await project.tickets.get(TicketId.from(2));
+  assert.ok(closedView.closedAt !== undefined);
+  assert.equal(closedView.revision, 2);
+  assert.match(closedView.content, /Verified close\./);
+
+  const editClosed = await run({
+    action: "edit",
+    ticketId: "t-2",
+    revision: 2,
+    edits: [{ oldText: "Verified", newText: "Draft" }],
+  });
+  assert.equal(editClosed.isError, true);
+  const reopenStale = await run({ action: "open", ticketId: "t-2", revision: 1 });
+  assert.equal(reopenStale.isError, true);
+  const reopened = await run({ action: "open", ticketId: "t-2", revision: 2 });
+  assert.equal(reopened.isError ?? false, false);
+  assert.match(textOf(reopened), /revision 3/);
+  assert.equal((await project.tickets.get(TicketId.from(2))).closedAt, undefined);
 });
 
 test("ProjectHandle.tickets user facade open, closeWorker, close and delete work without user edit", async (t) => {
@@ -208,7 +435,7 @@ test("ProjectHandle.tickets user facade open, closeWorker, close and delete work
   });
   t.after(() => f.close());
   const { project } = f;
-  assert.equal(project.tickets.delete.length, 1);
+  assert.equal(project.tickets.delete.length, 2);
   assert.equal("stop" in project.tickets, false);
   assert.equal("edit" in project.tickets, false);
   assert.equal("closeCascade" in project.tickets, false);
@@ -238,16 +465,16 @@ test("ProjectHandle.tickets user facade open, closeWorker, close and delete work
   await project.tickets.closeWorker(created.id, workerId);
   await waitForTicketWorkerCleanup(project, await project.tickets.get(created.id));
 
-  const closed = await project.tickets.close(created.id);
+  const closed = await userCloseTicket(project, created.id);
   assert.ok(closed.closedAt !== undefined);
   assert.ok(closed.workers.every((worker) => worker.closedAt !== undefined));
-  const reopened = await project.tickets.open(created.id);
+  const reopened = await userOpenTicket(project, created.id);
   assert.equal(reopened.closedAt, undefined);
   assert.ok(reopened.workers.every((worker) => worker.closedAt !== undefined));
 
-  await project.tickets.close(created.id);
+  await userCloseTicket(project, created.id);
   await waitForTicketWorkerCleanup(project, await project.tickets.get(created.id));
-  const deletedId = await project.tickets.delete(created.id);
+  const deletedId = await userDeleteTicket(project, created.id);
   assert.equal(deletedId, created.id);
   await assert.rejects(project.tickets.get(created.id), { code: "ticket_not_found" });
   assert.equal((await project.tickets.list()).length, 0);

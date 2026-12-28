@@ -47,16 +47,48 @@ export function ticketSearchText(
   ];
 }
 
-const SNIPPET_LEAD = 12;
+const SNIPPET_LEAD = 24;
 const SNIPPET_CHARS = 140;
+const SNIPPET_WINDOW_CHARS = 900;
 
 function snippetAround(text: string, words: readonly string[]) {
-  const plain = plainText(text).replace(/\s+/g, " ").trim();
-  const hits = words.map((word) => plain.toLowerCase().indexOf(word)).filter((at) => at >= 0);
-  const start = Math.max(0, Math.min(...hits, plain.length) - SNIPPET_LEAD);
-  const from = hits.length && start > 3 ? start : 0;
+  const lower = text.toLowerCase();
+  const candidates: number[] = [];
+  for (const word of words) {
+    let from = 0;
+    for (let count = 0; count < 32; count++) {
+      const at = lower.indexOf(word, from);
+      if (at < 0) break;
+      candidates.push(at);
+      from = at + Math.max(1, word.length);
+    }
+  }
+  let anchor = -1;
+  let bestScore = 0;
+  for (const pos of candidates) {
+    const windowStart = Math.max(0, pos - SNIPPET_LEAD);
+    let score = 0;
+    for (const word of words) {
+      const at = lower.indexOf(word, windowStart);
+      if (at >= 0 && at <= pos + SNIPPET_CHARS) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      anchor = pos;
+    }
+  }
+
+  const rawStart = anchor > SNIPPET_LEAD ? anchor - SNIPPET_LEAD : 0;
+  const rawEnd = Math.min(text.length, rawStart + SNIPPET_WINDOW_CHARS);
+  const plain = plainText(text.slice(rawStart, rawEnd)).replace(/\s+/g, " ").trim();
+  const plainLower = plain.toLowerCase();
+  const hits = words.map((word) => plainLower.indexOf(word)).filter((at) => at >= 0);
+  const firstHit = hits.length ? Math.min(...hits) : 0;
+  const from = firstHit > SNIPPET_LEAD ? firstHit - SNIPPET_LEAD : 0;
   const cut = plain.slice(from, from + SNIPPET_CHARS);
-  return `${from ? "…" : ""}${cut}${from + SNIPPET_CHARS < plain.length ? "…" : ""}`;
+  const leading = rawStart > 0 || from > 0 ? "…" : "";
+  const trailing = from + SNIPPET_CHARS < plain.length || rawEnd < text.length ? "…" : "";
+  return `${leading}${cut}${trailing}`;
 }
 
 function bestMatch(
@@ -95,7 +127,14 @@ export function searchTicketRows<T extends SearchableTicket>(
     if (ticket.id === id) return [{ ticket, rank: 0 }];
     if (matches(heading)) return [{ ticket, rank: 1 }];
     const found = passages(ticket);
-    if (!matches([heading, ...found.map(({ text }) => text)].join("\n").toLowerCase())) return [];
+    const haystacks = found.map(({ text }) => text?.toLowerCase() ?? "");
+    if (
+      !words.every(
+        (word) => heading.includes(word) || haystacks.some((text) => text.includes(word)),
+      )
+    ) {
+      return [];
+    }
     const missing = words.filter((word) => !heading.includes(word));
     const match = bestMatch(ticket.id, found, missing);
     return [{ ticket, rank: 2, ...(match && { match }) }];

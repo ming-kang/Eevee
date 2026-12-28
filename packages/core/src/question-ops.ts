@@ -144,6 +144,8 @@ export async function createRouterQuestion(
       ticketId === undefined ? undefined : (await tx.doc(TicketDoc, ticketId, null)).ticket;
     if (ticketId !== undefined && !ticket)
       throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
+    if (ticket?.closedAt !== undefined)
+      throw new ProjectError("ticket_busy", `Ticket ${ticket.id} is closed.`);
     const index = await tx.doc(ProjectIndexDoc);
     const serial = nextSerialCounter(index.lastQuestion, "Question");
     const id = QuestionId.from(serial);

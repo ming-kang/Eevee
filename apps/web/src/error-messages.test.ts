@@ -74,6 +74,24 @@ test("a busy Ticket keeps the Workers and reasons that block it", () => {
   assert.doesNotMatch(problemText(problem, en), /running/);
 });
 
+test("unsupported project ticket data explains preservation without suggesting a retry", () => {
+  const detail =
+    "Unsupported Ticket data format in Ticket t-1 (missing or invalid fields: revision). Preserve the original project files; this Eevee build only opens its current Ticket structure and does not migrate older or damaged records.";
+  const problem = toProblem(
+    apiError({ code: "project_data_unsupported", message: detail, detail }, 422),
+  );
+  assert.equal(problem.code, "project_data_unsupported");
+  assert.equal(problem.offline, undefined);
+  assert.doesNotMatch(problemText(problem, en), /try again|retry/i);
+  assert.doesNotMatch(problemText(problem, zh), /重试/);
+  assert.match(problemText(problem, en), /original data/);
+  assert.match(problemText(problem, en), /migrat/);
+  assert.match(problemText(problem, zh), /工单/);
+  assert.match(problemText(problem, zh), /保留/);
+  assert.match(problemText(problem, zh), /迁移/);
+  assert.equal(problemDetail(problem), detail);
+});
+
 test("API errors land on the field that caused them", () => {
   const conflict = apiError(
     {

@@ -15,6 +15,8 @@ import {
   routerOpenTicket,
   routerSendTicket,
   startTicket,
+  userCloseTicket,
+  userOpenTicket,
   waitFor,
   waitForTicketWorkerCleanup,
   workerOf,
@@ -81,7 +83,7 @@ test("Worker replies, failures and individual closes never close their Ticket; c
 
   await p.tickets.closeWorker(id, failed.workerId);
   await waitForTicketWorkerCleanup(p, await p.tickets.get(id));
-  ticket = await p.tickets.close(id);
+  ticket = await userCloseTicket(p, id);
   assert.ok(ticket.closedAt !== undefined);
   const closedAt = ticket.closedAt;
 
@@ -99,10 +101,10 @@ test("Worker replies, failures and individual closes never close their Ticket; c
     message: `Worker ${workerId} is closed and cannot receive messages.`,
   });
 
-  await p.tickets.close(id);
+  await userCloseTicket(p, id);
   assert.equal((await p.tickets.get(id)).closedAt, closedAt);
 
-  const reopened = await p.tickets.open(id);
+  const reopened = await userOpenTicket(p, id);
   assert.equal(reopened.closedAt, undefined);
   assert.deepEqual(
     reopened.workers.map((worker) => worker.closedAt !== undefined),

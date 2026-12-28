@@ -24,6 +24,7 @@ import type {
   SendTicketResponse,
   Ticket,
   TicketId,
+  TicketMutationRequest,
   TicketTextEditRequest,
   WorkerId,
   WorkerTarget,
@@ -73,9 +74,17 @@ export async function createRouterWork(
     handle,
     [Symbol.dispose]: release,
     create: (input) => handle.router.work.create(input),
-    open: (ticketId) => handle.router.work.open(ticketId, "router"),
+    open: async (ticketId) => {
+      const { revision } = await handle.tickets.get(ticketId);
+      await handle.router.work.mutate({ action: "open", ticketId, revision }, nextRouterTaskId++);
+      return handle.tickets.get(ticketId);
+    },
     edit: (ticketId, input) => handle.router.work.edit(ticketId, input),
-    close: (ticketId) => handle.router.work.close(ticketId, "router"),
+    close: async (ticketId) => {
+      const { revision } = await handle.tickets.get(ticketId);
+      await handle.router.work.mutate({ action: "close", ticketId, revision }, nextRouterTaskId++);
+      return handle.tickets.get(ticketId);
+    },
     closeWorker: (workerId) =>
       handle.router.work.closeWorker(workerId, "router").then((result) => result.ticket),
     send: (ticketId, target, content) =>
@@ -445,4 +454,11 @@ export async function withTestEngine<T>(
   } finally {
     await context.close();
   }
+}
+
+export function ticketMutation(
+  revision: number,
+  requestId: string = crypto.randomUUID(),
+): TicketMutationRequest {
+  return { revision, requestId };
 }

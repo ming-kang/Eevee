@@ -11,6 +11,7 @@ import {
   str,
   union,
 } from "@earendil-works/pi-schema";
+import { clipCodePoints, parseTicketMarkdown } from "../ticket-markdown.ts";
 import {
   BackgroundTaskId,
   BackgroundTaskStatusSchema,
@@ -70,9 +71,13 @@ export const TicketWorkerSchema = obj({
 });
 export type TicketWorker = Static<typeof TicketWorkerSchema>;
 
+export const TicketRevisionSchema = int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
+
 export const TicketSchema = obj({
   id: TicketId.schema,
   content: str(),
+  revision: TicketRevisionSchema,
+  contentUpdatedAt: num(),
   closedAt: opt(num()),
   workers: arr(TicketWorkerSchema),
   activeTasks: int({ minimum: 0 }),
@@ -82,51 +87,43 @@ export const TicketSchema = obj({
 });
 export type Ticket = Static<typeof TicketSchema>;
 
+export const TicketMutationRequestSchema = obj({
+  revision: TicketRevisionSchema,
+  requestId: str({ pattern: "^[A-Za-z0-9._:-]{1,128}$" }),
+});
+export type TicketMutationRequest = Static<typeof TicketMutationRequestSchema>;
+
+export const TicketEditsSchema = arr(
+  obj({
+    oldText: str({ minLength: 1, description: "Unique exact match in current Markdown." }),
+    newText: str({ description: "Replacement Markdown." }),
+  }),
+  { minItems: 1, description: "Non-overlapping replacements on one base revision." },
+);
+export const TicketGuidanceSchema = arr(
+  obj({
+    workerId: { ...WorkerId.schema, description: "Worker on this Ticket." },
+    message: str({ pattern: "\\S", description: "Instruction for this Worker only." }),
+  }),
+  { minItems: 1, description: "Guidance queued only with a content-changing edit." },
+);
 export const TicketTextEditRequestSchema = obj({
-  oldText: str({ minLength: 1 }),
-  newText: str(),
+  revision: TicketRevisionSchema,
+  edits: TicketEditsSchema,
+  guidance: opt(TicketGuidanceSchema),
 });
 export type TicketTextEditRequest = Static<typeof TicketTextEditRequestSchema>;
 
 export function ticketTitle(content: string): string {
-  const lines = content.split(/\r?\n/);
-  let title = "";
-  for (const line of lines) {
-    const match = /^#{1,6}\s+(.+)$/.exec(line);
-    const candidate = match?.[1]?.trim() ?? "";
-    if (candidate) {
-      title = candidate;
-      break;
-    }
-  }
-  if (!title) {
-    for (const line of lines) {
-      const candidate = line
-        .trim()
-        .replace(/^#+\s*/, "")
-        .trim();
-      if (candidate) {
-        title = candidate;
-        break;
-      }
-    }
-  }
-  return Array.from(title).slice(0, TICKET_TITLE_CHARS).join("");
+  return clipCodePoints(parseTicketMarkdown(content).title, TICKET_TITLE_CHARS);
 }
 
 export function isClosedTicket(ticket: { readonly closedAt?: number }): boolean {
   return ticket.closedAt !== undefined;
 }
 
-const TODO_LINE = /^[ \t]*(?:[-*+]|\d+\.)\s+\[([ xX])\](?:\s|$)/gm;
-
 export function ticketTodoProgress(content: string): { total: number; completed: number } {
-  let total = 0;
-  let completed = 0;
-  for (const match of content.matchAll(TODO_LINE)) {
-    total += 1;
-    if (match[1] === "x" || match[1] === "X") completed += 1;
-  }
+  const { total, completed } = parseTicketMarkdown(content).todoProgress;
   return { total, completed };
 }
 
