@@ -1,6 +1,14 @@
 import type { AgentRef, BackgroundTaskId, BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
 import { ChevronRight, RefreshCw, Search, X } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type Ref,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { api, useQuery } from "./api.ts";
 import { useFindShortcut } from "./find-shortcut.ts";
 import { useI18n } from "./i18n.tsx";
@@ -9,6 +17,54 @@ import { filterTasksByMode, TASK_RECENT_LIMIT, type TaskFilterMode } from "./tas
 import { ErrorLine } from "./ui.tsx";
 import { TaskRow, useTaskClock } from "./worker-tasks.tsx";
 import { activeTaskCount, isFailedTask, partitionTasks } from "./worker-tasks-core.ts";
+
+export function TaskHeading({
+  activeCount,
+  titleId,
+  titleRef,
+  children,
+}: {
+  activeCount: number;
+  titleId?: string;
+  titleRef?: Ref<HTMLHeadingElement>;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="task-reader-head-top">
+      <h2
+        className="task-reader-title"
+        id={titleId}
+        ref={titleRef}
+        tabIndex={titleRef ? -1 : undefined}
+      >
+        {t("Tasks")}
+      </h2>
+      {activeCount > 0 && (
+        <span className="task-reader-count">{t("{count} active", { count: activeCount })}</span>
+      )}
+      {children}
+    </div>
+  );
+}
+
+export function TaskGroup({
+  title,
+  tasks,
+  renderRow,
+}: {
+  title: string;
+  tasks: readonly BackgroundTaskRecord[];
+  renderRow: (task: BackgroundTaskRecord) => ReactNode;
+}) {
+  if (!tasks.length) return null;
+  return (
+    <section className="task-reader-group">
+      <h3 className="task-reader-group-title">{title}</h3>
+      <ul className="task-reader-list">{tasks.map(renderRow)}</ul>
+    </section>
+  );
+}
 
 export type TaskReaderProps = {
   readonly projectId: ProjectId;
@@ -68,7 +124,7 @@ export function TaskReader({
 
   const activeCount = useMemo(() => activeTaskCount(tasks), [tasks]);
   const failedCount = useMemo(() => tasks.filter(isFailedTask).length, [tasks]);
-  const now = useTaskClock(activeCount > 0, enabled);
+  const now = useTaskClock(activeCount > 0, enabled && !hidden);
   const trimmedQuery = query.trim();
 
   const { active: activeMatches, past } = useMemo(
@@ -88,7 +144,7 @@ export function TaskReader({
     );
     if (!row) return;
     scrolledFocus.current = focus;
-    if (owner.kind === "worker" && !document.querySelector("dialog[open]"))
+    if (!document.querySelector("dialog[open]"))
       row.querySelector<HTMLElement>(".task-reader-row")?.focus({ preventScroll: true });
     row.scrollIntoView({ block: owner.kind === "worker" ? "start" : "nearest" });
   }, [focus, tasks, opened, enabled, hidden, owner.kind]);
@@ -101,52 +157,35 @@ export function TaskReader({
         ? t("No active tasks.")
         : t("No tasks yet.");
 
-  const renderRows = (rows: readonly BackgroundTaskRecord[]) => (
-    <ul className="task-reader-list">
-      {rows.map((task) => (
-        <TaskRow
-          key={task.id}
-          task={task}
-          projectId={projectId}
-          owner={owner}
-          open={opened === task.id}
-          onToggle={() => setOpened(opened === task.id ? undefined : task.id)}
-          now={now}
-          enabled={enabled}
-          onStatus={update}
-        />
-      ))}
-    </ul>
+  const renderRow = (task: BackgroundTaskRecord) => (
+    <TaskRow
+      key={task.id}
+      task={task}
+      projectId={projectId}
+      owner={owner}
+      open={opened === task.id}
+      onToggle={() => setOpened(opened === task.id ? undefined : task.id)}
+      now={now}
+      enabled={enabled && !hidden}
+      onStatus={update}
+    />
   );
 
   return (
     <section ref={scope} className="task-reader" hidden={hidden} aria-label={t("Tasks")}>
       <header className="task-reader-head">
-        <div className="task-reader-head-top">
-          <h2 className="task-reader-title">{t("Tasks")}</h2>
-          <label className="task-reader-search">
-            <Search aria-hidden="true" />
-            <input
-              ref={search}
-              type="search"
-              value={query}
-              placeholder={t("Search commands or IDs")}
-              aria-label={t("Search commands or IDs")}
-              onChange={(event) => setQuery(event.currentTarget.value)}
-            />
-            {query && (
-              <button
-                type="button"
-                className="icon task-reader-search-clear"
-                aria-label={t("Clear search")}
-                title={t("Clear search")}
-                onClick={() => setQuery("")}
-              >
-                <X />
-              </button>
-            )}
-          </label>
-        </div>
+        <TaskHeading activeCount={activeCount}>
+          <button
+            type="button"
+            className="icon task-reader-reload"
+            aria-label={t("Refresh")}
+            title={t("Refresh")}
+            disabled={!loaded && !error}
+            onClick={reload}
+          >
+            <RefreshCw />
+          </button>
+        </TaskHeading>
         <div className="task-reader-filters">
           <button
             type="button"
@@ -174,15 +213,31 @@ export function TaskReader({
             {t("Failed")}
             {failedCount > 0 && <small>{failedCount}</small>}
           </button>
-          <button
-            type="button"
-            className="icon task-reader-reload"
-            aria-label={t("Refresh")}
-            title={t("Refresh")}
-            onClick={reload}
-          >
-            <RefreshCw />
-          </button>
+        </div>
+        <div className="task-reader-search">
+          <Search aria-hidden="true" />
+          <input
+            ref={search}
+            type="search"
+            value={query}
+            placeholder={t("Search commands or IDs")}
+            aria-label={t("Search commands or IDs")}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+          />
+          {query && (
+            <button
+              type="button"
+              className="icon task-reader-search-clear"
+              aria-label={t("Clear search")}
+              title={t("Clear search")}
+              onClick={() => {
+                setQuery("");
+                search.current?.focus();
+              }}
+            >
+              <X />
+            </button>
+          )}
         </div>
         <ErrorLine message={error ?? extra.error} />
       </header>
@@ -192,18 +247,8 @@ export function TaskReader({
             !error && !extra.error && <p className="task-reader-empty">{emptyMessage}</p>
           ) : (
             <>
-              {activeMatches.length > 0 && (
-                <section className="task-reader-group">
-                  <h3 className="task-reader-group-title">{t("Active")}</h3>
-                  {renderRows(activeMatches)}
-                </section>
-              )}
-              {visiblePast.length > 0 && (
-                <section className="task-reader-group">
-                  <h3 className="task-reader-group-title">{t("Recently finished")}</h3>
-                  {renderRows(visiblePast)}
-                </section>
-              )}
+              <TaskGroup title={t("Active")} tasks={activeMatches} renderRow={renderRow} />
+              <TaskGroup title={t("Recently finished")} tasks={visiblePast} renderRow={renderRow} />
               {paginatePast && earlierCount > 0 && (
                 <button
                   type="button"

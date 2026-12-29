@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BackgroundTaskId, type BackgroundTaskRecord } from "@eevee/protocol";
+import { type Translate, translate } from "./i18n-core.ts";
 import {
   appendTailChunk,
   filterTasksByMode,
+  formatTaskStart,
   matchesTaskQuery,
   previewTaskOutput,
   splitTaskCommand,
@@ -14,6 +16,7 @@ import {
   orderTasks,
   partitionTasks,
   taskDisplayLabel,
+  taskRowResult,
 } from "./worker-tasks-core.ts";
 
 function task(
@@ -65,6 +68,48 @@ test("the task entry counts the same active statuses as the reader, never loaded
   assert.equal(activeTaskCount(all), 3);
   assert.deepEqual(filterTasksByMode(all, "active", ""), active);
   assert.deepEqual(filterTasksByMode(all, "failed", ""), issues.slice(0, 3));
+});
+
+test("task rows show elapsed time instead of a success label, never counting up after completion", () => {
+  const t: Translate = (key, params) => translate("en", key, params);
+  const done = task(1, "build", "completed", 1000);
+  assert.deepEqual(taskRowResult({ ...done, endedAt: 62000, exitCode: 0 }, 95000, t), {
+    label: undefined,
+    elapsed: "01:01",
+    detailExit: "Exit code 0",
+  });
+  assert.deepEqual(taskRowResult(done, 95000, t), {
+    label: undefined,
+    elapsed: undefined,
+    detailExit: undefined,
+  });
+  for (const status of ["running", "queued", "stopping"] as const) {
+    const row = taskRowResult({ ...done, status }, 95000, t);
+    assert.equal(row.label?.toLowerCase(), status);
+    assert.equal(row.elapsed, "01:34");
+  }
+});
+
+test("task detail times distinguish starts and finishes in the same minute", () => {
+  const start = new Date(2026, 11, 29, 11, 2, 3).getTime();
+  assert.equal(formatTaskStart(start, "en"), "11:02:03");
+  assert.equal(formatTaskStart(start + 7000, "zh-CN"), "11:02:10");
+});
+
+test("task rows prefer a failure exit code and preserve the status when no code was recorded", () => {
+  const t: Translate = (key, params) => translate("zh-CN", key, params);
+  const failed = task(1, "test", "failed", 1000, 4000);
+  assert.equal(taskRowResult(failed, 95000, t).label, "失败");
+  assert.equal(taskRowResult({ ...failed, status: "timed_out" }, 95000, t).label, "已超时");
+  assert.equal(taskRowResult({ ...failed, status: "interrupted" }, 95000, t).label, "已中断");
+  assert.equal(taskRowResult({ ...failed, status: "cancelled" }, 95000, t).label, "已取消");
+  for (const status of ["failed", "timed_out", "interrupted"] as const) {
+    assert.deepEqual(taskRowResult({ ...failed, status, exitCode: 1 }, 95000, t), {
+      label: "退出码 1",
+      elapsed: "00:03",
+      detailExit: undefined,
+    });
+  }
 });
 
 test("task labels expose different scripts and arguments behind long shared prefixes", () => {

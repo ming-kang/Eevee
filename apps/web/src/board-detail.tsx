@@ -271,7 +271,9 @@ export function BoardDetail(props: BoardDetailProps) {
         )}
         <Activity mode={singleWorker ? "hidden" : "visible"}>
           <header className="ticket-sheet-head ticket-sheet-measure">
-            <h2 className="board-detail-title">{tabTitle}</h2>
+            <h2 className="board-detail-title" title={tabTitle}>
+              {tabTitle}
+            </h2>
             <div className="board-detail-meta">
               <TicketStatus state={view.state} />
               {summary.activeTasks > 0 && (
@@ -343,10 +345,10 @@ export function BoardDetail(props: BoardDetailProps) {
                 </div>
               )}
             </div>
+            {view.hasWork && (
+              <TicketTabs id={tabId} tab={detailTab} select={setDetailTab} workStats={workStats} />
+            )}
           </header>
-          {view.hasWork && (
-            <TicketTabs id={tabId} tab={detailTab} select={setDetailTab} workStats={workStats} />
-          )}
           <section
             ref={reader}
             className="ticket-sheet-scroll scroll"

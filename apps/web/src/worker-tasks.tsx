@@ -4,13 +4,11 @@ import {
   Check,
   ChevronRight,
   CircleAlert,
-  CircleCheck,
   CircleStop,
   Clock,
   Copy,
   LoaderCircle,
   Square,
-  SquareTerminal,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { api, useAction, useQuery, useStream } from "./api.ts";
@@ -39,26 +37,34 @@ import {
   TASK_STATUS_LABELS,
   TASK_TAIL_LIMIT,
   taskDisplayLabel,
-  taskElapsed,
+  taskRowResult,
 } from "./worker-tasks-core.ts";
 
-export function TaskStatusIcon({ status }: { status: BackgroundTaskRecord["status"] }) {
-  switch (status) {
-    case "running":
-      return <LoaderCircle className="task-status-icon animate-spin" data-tone="running" />;
-    case "stopping":
-      return <LoaderCircle className="task-status-icon animate-spin" data-tone="muted" />;
-    case "queued":
-      return <Clock className="task-status-icon" data-tone="muted" />;
-    case "completed":
-      return <CircleCheck className="task-status-icon" data-tone="done" />;
-    case "failed":
-    case "timed_out":
-    case "interrupted":
-      return <CircleAlert className="task-status-icon" data-tone="failed" />;
-    case "cancelled":
-      return <CircleStop className="task-status-icon" data-tone="muted" />;
-  }
+const TASK_ICONS = {
+  running: LoaderCircle,
+  stopping: LoaderCircle,
+  queued: Clock,
+  completed: Check,
+  failed: CircleAlert,
+  timed_out: CircleAlert,
+  interrupted: CircleAlert,
+  cancelled: CircleStop,
+};
+
+export function TaskStatusIcon({
+  status,
+  label,
+}: {
+  status: BackgroundTaskRecord["status"];
+  label?: string;
+}) {
+  const Icon = TASK_ICONS[status];
+  const spinning = status === "running" || status === "stopping";
+  return (
+    <span className="task-status-icon">
+      <Icon className={spinning ? "animate-spin" : undefined} aria-label={label} />
+    </span>
+  );
 }
 
 export function useTaskClock(active: boolean, enabled: boolean): number {
@@ -198,21 +204,11 @@ function VisibleOutputCopy({ text }: { text: string }) {
   );
 }
 
-function TaskStopButton({
-  projectId,
-  owner,
-  task,
-  onStatus,
-}: {
-  projectId: ProjectId;
-  owner: AgentRef;
-  task: BackgroundTaskRecord;
-  onStatus: (task: BackgroundTaskRecord) => void;
-}) {
+function TaskStopButton({ projectId, owner, task, onStatus }: Omit<OutputTarget, "enabled">) {
   const { t } = useI18n();
   const action = useAction();
   return (
-    <span className="task-reader-stop-box">
+    <div className="task-reader-stop-box">
       <button
         type="button"
         className="button task-reader-stop"
@@ -226,7 +222,7 @@ function TaskStopButton({
         <Square aria-hidden="true" /> {t("Stop")}
       </button>
       {action.error && <ErrorLine message={action.error} />}
-    </span>
+    </div>
   );
 }
 
@@ -238,15 +234,7 @@ function TaskDetail({
   task,
   onStatus,
   enabled,
-}: {
-  id?: string;
-  exit?: string;
-  projectId: ProjectId;
-  owner: AgentRef;
-  task: BackgroundTaskRecord;
-  onStatus: (task: BackgroundTaskRecord) => void;
-  enabled: boolean;
-}) {
+}: OutputTarget & { id: string; exit?: string }) {
   const { locale, t } = useI18n();
   const [expandedLines, setExpandedLines] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
@@ -259,16 +247,27 @@ function TaskDetail({
   const active = isActiveTask(task);
   return (
     <div id={id} className="task-reader-detail">
+      <div className="task-reader-log-cmd">
+        <code>{task.command}</code>
+        <CopyButton
+          label="Copy command"
+          text={task.command}
+          className="icon task-reader-copy-cmd"
+        />
+      </div>
+      <div className="task-reader-meta">
+        <span>{t(TASK_STATUS_LABELS[task.status])}</span>
+        {exit && <span>{exit}</span>}
+        <span>
+          {task.endedAt === undefined && `${t("Started")} `}
+          {formatTaskStart(task.startedAt, locale)}
+          {task.endedAt !== undefined && ` – ${formatTaskStart(task.endedAt, locale)}`}
+        </span>
+        {active && (
+          <TaskStopButton projectId={projectId} owner={owner} task={task} onStatus={onStatus} />
+        )}
+      </div>
       <div className="task-reader-log">
-        <div className="task-reader-log-cmd">
-          <SquareTerminal aria-hidden="true" />
-          <code>{task.command}</code>
-          <CopyButton
-            label="Copy command"
-            text={task.command}
-            className="icon task-reader-copy-cmd"
-          />
-        </div>
         {(preview.hiddenCount > 0 || preview.collapsible) && (
           <button
             type="button"
@@ -292,14 +291,11 @@ function TaskDetail({
           )}
         </pre>
         <div className="task-reader-log-foot">
-          <span className="task-reader-log-state" data-failed={!!exit || undefined}>
-            {exit ??
-              (active
-                ? t("Live output")
-                : output?.cut
-                  ? t("Showing the last {size}", { size: formatBytes(TASK_TAIL_LIMIT) })
-                  : t(TASK_STATUS_LABELS[task.status]))}
-          </span>
+          {active ? (
+            <span>{t("Live output")}</span>
+          ) : output?.cut ? (
+            <span>{t("Showing the last {size}", { size: formatBytes(TASK_TAIL_LIMIT) })}</span>
+          ) : null}
           <div className="task-reader-log-actions">
             <VisibleOutputCopy text={preview.text} />
             {task.logPath && (
@@ -316,16 +312,6 @@ function TaskDetail({
       </div>
       {error && error.code !== "log_unavailable" && <ErrorLine message={error} />}
       {task.error && <ProblemDetails detail={task.error} />}
-      <div className="task-reader-detail-foot">
-        <span className="task-reader-meta">
-          {task.id} · {t("Started")} {formatTaskStart(task.startedAt, locale)}
-        </span>
-        <div className="task-reader-detail-actions">
-          {active && (
-            <TaskStopButton projectId={projectId} owner={owner} task={task} onStatus={onStatus} />
-          )}
-        </div>
-      </div>
       {logOpen && (
         <TaskLog projectId={projectId} owner={owner} task={task} close={() => setLogOpen(false)} />
       )}
@@ -333,25 +319,13 @@ function TaskDetail({
   );
 }
 
-export function TaskRow({
-  task,
-  projectId,
-  owner,
-  open,
-  onToggle,
-  now,
-  enabled,
-  onStatus,
-}: {
-  task: BackgroundTaskRecord;
-  projectId: ProjectId;
-  owner: AgentRef;
-  open: boolean;
-  onToggle: () => void;
-  now: number;
-  enabled: boolean;
-  onStatus: (task: BackgroundTaskRecord) => void;
-}) {
+type TaskRowProps = OutputTarget & { now: number } & (
+    | { open: boolean; onToggle: () => void; onJump?: never }
+    | { open?: never; onToggle?: never; onJump: () => void }
+  );
+
+export function TaskRow({ open, onToggle, onJump, now, ...target }: TaskRowProps) {
+  const { task } = target;
   const { t } = useI18n();
   const detailId = useId();
   const label = useMemo(
@@ -365,18 +339,16 @@ export function TaskRow({
     [task.command],
   );
   const active = isActiveTask(task);
-  const exit =
-    !active && task.exitCode !== undefined && task.exitCode !== 0
-      ? t("Exit code {code}", { code: task.exitCode })
-      : undefined;
+  const result = taskRowResult(task, now, t);
+  const duration = result.elapsed && <time>{result.elapsed}</time>;
   const status = t(TASK_STATUS_LABELS[task.status]);
   const error = task.error?.trim().split(/\r?\n|\r/, 1)[0];
   return (
     <li
-      className="task-reader-item"
+      className="task-row"
       data-task-id={task.id}
+      data-status={task.status}
       data-failed={isFailedTask(task) || undefined}
-      data-live={active || undefined}
     >
       <button
         type="button"
@@ -384,57 +356,37 @@ export function TaskRow({
         title={task.command}
         aria-expanded={open}
         aria-controls={open ? detailId : undefined}
-        onClick={onToggle}
+        onFocus={({ currentTarget }) => {
+          if (onJump && currentTarget.matches(":focus-visible"))
+            currentTarget.scrollIntoView({ block: "nearest" });
+        }}
+        onClick={onJump ?? onToggle}
       >
         <span className="task-item-main">
-          <TaskStatusIcon status={task.status} />
+          <TaskStatusIcon
+            status={task.status}
+            label={result.label === status ? undefined : status}
+          />
           <code className="task-item-label" title={task.command}>
             {label}
           </code>
-          <span className="task-item-badge status" data-status={task.status}>
-            {!open && task.status === "failed" && exit ? (
-              <>
-                <span className="sr-only">{status}</span>
-                {exit}
-              </>
-            ) : (
-              status
-            )}
+          <span className="task-item-result">
+            {result.label ?? duration}
             <ChevronRight className="task-reader-chevron" aria-hidden="true" />
           </span>
         </span>
         <span className="task-item-sub">
-          <span className="tabular-nums">{task.id}</span>
-          {(active || task.endedAt !== undefined) && (
-            <time className="tabular-nums">{taskElapsed(task, now)}</time>
-          )}
-          {!open && error && (
+          <code>{task.id}</code>
+          {result.label && duration}
+          {error && (
             <span className="task-reader-last" title={error}>
               {error}
             </span>
           )}
-          {!open && !error && active && (
-            <TaskLastLine
-              projectId={projectId}
-              owner={owner}
-              task={task}
-              onStatus={onStatus}
-              enabled={enabled}
-            />
-          )}
+          {!open && !error && active && <TaskLastLine {...target} />}
         </span>
       </button>
-      {open && (
-        <TaskDetail
-          id={detailId}
-          exit={exit}
-          projectId={projectId}
-          owner={owner}
-          task={task}
-          onStatus={onStatus}
-          enabled={enabled}
-        />
-      )}
+      {open && <TaskDetail id={detailId} exit={result.detailExit} {...target} />}
     </li>
   );
 }

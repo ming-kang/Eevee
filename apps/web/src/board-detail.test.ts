@@ -129,8 +129,18 @@ test("ticket top omits task failure counts and keeps active tasks and Worker fai
   assert.match(source, /workStats\.failed > 0 && \(\s*<span [^>]*data-failed/);
 });
 
-test("Overview and Workers share a tab strip and retain separate reading surfaces", () => {
+test("Overview and Workers share a compact header switch and retain separate reading surfaces", () => {
   const source = readFileSync(new URL("./board-detail.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("./styles/ticket-sheet.css", import.meta.url), "utf8");
+  const header =
+    source.match(/<header className="ticket-sheet-head [^"]+">([\s\S]*?)<\/header>/)?.[1] ?? "";
+  assert.match(header, /className="board-detail-title" title=\{tabTitle\}/);
+  assert.match(header, /view\.hasWork && \(\s*<TicketTabs\b/);
+  assert.match(css, /\.ticket-tabs\s*\{[^}]*inline-flex w-fit/);
+  assert.match(
+    css,
+    /\.ticket-tabs > button\s*\{[^}]*min-h-\[28px\][^}]*pointer-coarse:min-h-\[34px\]/,
+  );
   assert.match(source, /role="tablist"/);
   assert.match(source, /t\("Overview"\)/);
   assert.match(source, /t\("has active Workers"\)/);
@@ -139,6 +149,19 @@ test("Overview and Workers share a tab strip and retain separate reading surface
   assert.match(source, /<WorkerUsage/);
   assert.equal(source.match(/className="ticket-sheet-scroll scroll"/g)?.length, 2);
   assert.doesNotMatch(source, /ticket-progress-jump|ticket-work-heading/);
+});
+
+test("Worker title, ID and profile stay together, separate from status and actions", () => {
+  const source = readFileSync(new URL("./ticket-workers.tsx", import.meta.url), "utf8");
+  const identity = source.match(/<div className="worker-identity">([\s\S]*?)<\/div>/)?.[1] ?? "";
+  const actions =
+    source.match(/<div className="worker-toolbar-actions">([\s\S]*?)<\/div>/)?.[1] ?? "";
+  assert.match(
+    identity,
+    /worker-target-picker[\s\S]+worker-name[\s\S]+worker-number">\{workerId\}<\/span>\s*<RunProfile/,
+  );
+  assert.match(actions, /ticket-status[\s\S]+worker-tasks-button[\s\S]+<ActionMenu/);
+  assert.doesNotMatch(source, /Back to reading|Undo2|ReturnToReading/);
 });
 
 test("opening a Worker suspends the ticket reader and its interactive Markdown without resetting it", () => {

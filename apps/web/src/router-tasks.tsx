@@ -1,4 +1,4 @@
-import type { AgentRef, BackgroundTaskId, ProjectId } from "@eevee/protocol";
+import type { AgentRef, BackgroundTaskId, BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
 import { ArrowUpRight, SquareTerminal, X } from "lucide-react";
 import {
   createContext,
@@ -15,11 +15,10 @@ import { usePickerPopover } from "./picker-popover.ts";
 import { useNow } from "./project-events.tsx";
 import { routerTaskIndicator, routerTaskIndicatorLabel } from "./project-events-core.ts";
 import { type TaskList, useTaskList } from "./task-list.ts";
-import { TaskReader } from "./task-reader.tsx";
-import { splitTaskCommand, taskQuickMenuModel } from "./task-reader-core.ts";
+import { TaskGroup, TaskHeading, TaskReader } from "./task-reader.tsx";
+import { taskQuickMenuModel } from "./task-reader-core.ts";
 import { ErrorLine } from "./ui.tsx";
-import { TaskLastLine, TaskStatusIcon } from "./worker-tasks.tsx";
-import { taskElapsed } from "./worker-tasks-core.ts";
+import { TaskRow } from "./worker-tasks.tsx";
 
 export const ROUTER_OWNER: AgentRef = { kind: "router" };
 const PRUNE_TICK_MS = 30_000;
@@ -66,7 +65,7 @@ export function RouterTasksButton({
   const titleId = useId();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const taskList = useRouterTasks();
-  const now = useNow(PRUNE_TICK_MS);
+  const now = useNow(open && !hidden ? 1000 : PRUNE_TICK_MS);
   const indicator = useMemo(() => routerTaskIndicator(taskList.tasks, now), [taskList.tasks, now]);
   const label = routerTaskIndicatorLabel(indicator, t);
   const menu = useMemo(
@@ -87,6 +86,18 @@ export function RouterTasksButton({
     close();
     openTasks(taskId);
   };
+  const renderRow = (task: BackgroundTaskRecord) => (
+    <TaskRow
+      key={task.id}
+      task={task}
+      projectId={projectId}
+      owner={ROUTER_OWNER}
+      now={now}
+      enabled={open && !hidden}
+      onStatus={taskList.update}
+      onJump={() => go(task.id)}
+    />
+  );
 
   return (
     <>
@@ -120,10 +131,7 @@ export function RouterTasksButton({
           className="picker-surface picker-popover router-tasks-popover"
           style={position}
         >
-          <div className="router-tasks-head">
-            <h2 id={titleId} ref={titleRef} tabIndex={-1}>
-              {t("Background tasks")}
-            </h2>
+          <TaskHeading activeCount={indicator.activeCount} titleId={titleId} titleRef={titleRef}>
             <button
               type="button"
               className="icon"
@@ -133,58 +141,25 @@ export function RouterTasksButton({
             >
               <X />
             </button>
-          </div>
+          </TaskHeading>
           <div className="router-tasks-body scroll">
             <ErrorLine message={taskList.error} />
             {menu.kind === "loading" ? (
-              <p className="router-tasks-empty">{t("Loading…")}</p>
+              <p className="task-reader-empty">{t("Loading…")}</p>
             ) : menu.kind === "empty" ? (
-              <p className="router-tasks-empty">{t("No background tasks.")}</p>
+              <p className="task-reader-empty">{t("No tasks yet.")}</p>
             ) : (
               <>
                 {menu.active.length > 0 ? (
-                  menu.active.map((task) => (
-                    <div key={task.id} className="router-task-live">
-                      <button
-                        type="button"
-                        className="router-task-jump"
-                        title={task.command}
-                        onClick={() => go(task.id)}
-                      >
-                        <TaskStatusIcon status={task.status} />
-                        <code>{splitTaskCommand(task.command).summary}</code>
-                        <time className="tabular-nums">{taskElapsed(task, now)}</time>
-                      </button>
-                      <TaskLastLine
-                        projectId={projectId}
-                        owner={ROUTER_OWNER}
-                        task={task}
-                        onStatus={taskList.update}
-                        enabled={open && !hidden}
-                      />
-                    </div>
-                  ))
+                  <TaskGroup title={t("Active")} tasks={menu.active} renderRow={renderRow} />
                 ) : (
-                  <p className="router-tasks-note">{t("No running tasks.")}</p>
+                  <p className="task-reader-empty">{t("No active tasks.")}</p>
                 )}
-                {menu.recent.length > 0 && (
-                  <>
-                    <h3 className="router-tasks-caption">{t("Recently finished")}</h3>
-                    {menu.recent.map((task) => (
-                      <button
-                        key={task.id}
-                        type="button"
-                        className="router-task-jump"
-                        title={task.command}
-                        onClick={() => go(task.id)}
-                      >
-                        <TaskStatusIcon status={task.status} />
-                        <code>{splitTaskCommand(task.command).summary}</code>
-                        <time className="tabular-nums">{taskElapsed(task, now)}</time>
-                      </button>
-                    ))}
-                  </>
-                )}
+                <TaskGroup
+                  title={t("Recently finished")}
+                  tasks={menu.recent}
+                  renderRow={renderRow}
+                />
               </>
             )}
           </div>

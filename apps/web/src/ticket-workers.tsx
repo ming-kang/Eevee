@@ -19,7 +19,6 @@ import {
   LoaderCircle,
   MessageSquareText,
   SquareTerminal,
-  Undo2,
 } from "lucide-react";
 import { Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActionMenu } from "./action-menu.tsx";
@@ -41,7 +40,6 @@ import { useTaskList } from "./task-list.ts";
 import { TaskReader } from "./task-reader.tsx";
 import { RunProfile } from "./ticket-profile.tsx";
 import { orderTicketWorkers, ticketWorkerSelection } from "./ticket-reading.ts";
-import type { ReturnToReading } from "./transcript-viewport.ts";
 import { Empty, ErrorLine, Loading } from "./ui.tsx";
 import { WorkerCloseDialog } from "./worker-close-dialog.tsx";
 import { canCloseWorker, workerDisplayName, workerFailureSettings } from "./worker-targets.ts";
@@ -170,7 +168,6 @@ function WorkerSession({
 }) {
   const { t } = useI18n();
   const [closing, setClosing] = useState(false);
-  const [resume, setResume] = useState<ReturnToReading>();
   const { entryId, taskId } = selection;
   const linkedTask = useMemo(
     () => (taskId ? { kind: "tasks" as const, focus: { taskId } } : undefined),
@@ -308,52 +305,43 @@ function WorkerSession({
                 </span>
               )}
               <span className="worker-number">{workerId}</span>
+              <RunProfile worker={worker} />
             </div>
-            <div className="worker-meta">
+            <div className="worker-toolbar-actions">
               <span className="ticket-status" data-status={state}>
                 {t(WORKER_ACTIVITY_LABELS[state])}
               </span>
-              <RunProfile worker={worker} />
-            </div>
-            <button
-              type="button"
-              hidden={!!taskView}
-              className="worker-tasks-button"
-              ref={taskButton}
-              title={taskLabel}
-              aria-label={taskLabel}
-              aria-busy={!taskList.loaded && !taskList.error}
-              onClick={() => openTask()}
-            >
-              {taskList.error ? (
-                <CircleAlert aria-hidden="true" className="text-(--ev-danger)" />
-              ) : (
-                <SquareTerminal aria-hidden="true" />
-              )}
-              <span className="worker-tasks-label">{taskList.error ? t("Tasks") : taskLabel}</span>
-              {!!activeCount && (
-                <span className="worker-tasks-compact tabular-nums">{activeCount}</span>
-              )}
-            </button>
-            {!taskView && resume && (
               <button
                 type="button"
-                className="icon"
-                title={t("Back to reading")}
-                aria-label={t("Back to reading")}
-                onClick={resume.restore}
+                hidden={!!taskView}
+                className="worker-tasks-button"
+                ref={taskButton}
+                title={taskLabel}
+                aria-label={taskLabel}
+                aria-busy={!taskList.loaded && !taskList.error}
+                onClick={() => openTask()}
               >
-                <Undo2 aria-hidden="true" />
+                {taskList.error ? (
+                  <CircleAlert aria-hidden="true" className="text-(--ev-danger)" />
+                ) : (
+                  <SquareTerminal aria-hidden="true" />
+                )}
+                <span className="worker-tasks-label">
+                  {taskList.error ? t("Tasks") : taskLabel}
+                </span>
+                {!!activeCount && (
+                  <span className="worker-tasks-compact tabular-nums">{activeCount}</span>
+                )}
               </button>
-            )}
-            {canCloseWorker(worker) && (
-              <ActionMenu
-                label={t("Actions for {name}", { name: worker.title })}
-                groups={[
-                  [{ label: "Close Worker", icon: <CircleX />, run: () => setClosing(true) }],
-                ]}
-              />
-            )}
+              {canCloseWorker(worker) && (
+                <ActionMenu
+                  label={t("Actions for {name}", { name: worker.title })}
+                  groups={[
+                    [{ label: "Close Worker", icon: <CircleX />, run: () => setClosing(true) }],
+                  ]}
+                />
+              )}
+            </div>
           </>
         )}
       </div>
@@ -400,7 +388,6 @@ function WorkerSession({
             mode="worker"
             ticketId={ticket.id}
             messageFocus={focus}
-            onReturn={setResume}
             view={live.view}
             hidden={inactive || !!reader}
             quote={quote}

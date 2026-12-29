@@ -6,19 +6,31 @@
     margin-inline: auto;
   }
 
-  .ticket-actions { @apply ml-auto shrink-0; }
+  .ticket-sheet-head {
+    @apply mb-3 grid shrink-0 items-center gap-x-3 gap-y-2.5 pt-4;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .ticket-sheet .board-detail-title {
+    @apply m-0 line-clamp-2 min-w-0 font-semibold text-ink;
+    font-family: var(--ev-font-prose);
+    font-size: clamp(1.15rem, 1rem + 0.75cqw, 1.3rem);
+    line-height: 1.35;
+    overflow-wrap: break-word;
+    line-break: strict;
+    text-wrap: wrap;
+  }
+  .board-detail-meta { @apply flex items-center gap-2.5 text-[0.8125rem]; }
+  .ticket-sheet .board-detail-meta .ticket-status { @apply bg-transparent p-0 text-[0.8125rem]; }
+  .ticket-actions { @apply ml-auto flex shrink-0; }
   .ticket-actions > .icon { @apply size-(--ev-hit); }
-  .ticket-background-count { @apply ml-2 inline-flex items-center gap-1 text-muted tabular-nums; }
+  .ticket-background-count { @apply inline-flex items-center gap-1 text-muted tabular-nums; }
   .ticket-background-count > svg { @apply size-4; }
   .ticket-tabs {
-    @apply mx-auto mb-4 grid shrink-0 grid-cols-2 gap-0.5 rounded-full p-[3px];
-    width: min(16rem, calc(100% - 1rem));
+    @apply col-span-full inline-flex w-fit gap-[2px] rounded-full p-[2px];
     background: var(--ev-segment-track);
   }
   .ticket-tabs > button {
-    @apply flex items-center justify-center gap-1.5 rounded-full px-2 font-medium text-muted transition-colors can-hover-or-open:text-ink;
-    min-height: max(44px, var(--ev-hit));
-    font-size: var(--ev-ui-size);
+    @apply flex min-h-[28px] items-center justify-center gap-[5px] rounded-full px-[11px] text-[0.8125rem] font-medium text-muted transition-colors can-hover-or-open:text-ink pointer-coarse:min-h-[34px];
   }
   .ticket-tabs > button[aria-selected="true"] {
     @apply text-ink;
@@ -26,34 +38,18 @@
     box-shadow: var(--ev-shadow-soft);
     --ev-stroke-color: var(--ev-border);
   }
-  .ticket-work-count { @apply font-normal tabular-nums text-muted; }
+  .ticket-work-count { @apply text-xs font-normal tabular-nums text-muted; }
   .ticket-work-dot { @apply size-1.5 shrink-0 rounded-full bg-accent; }
   .ticket-work-dot[data-failed] { background: var(--ev-danger); }
 
   .board-detail-error { @apply shrink-0 pt-1 pb-2; }
   .board-detail-error .button { margin-top: 0.5rem; }
   .ticket-sheet-scroll { @apply min-w-0 flex-1 overscroll-contain pb-14; scroll-padding-top: 1rem; }
-  .ticket-sheet-head { @apply mb-2 max-h-[40%] shrink-0 overflow-y-auto pt-6; }
-  .ticket-sheet .board-detail-title {
-    @apply m-0 mb-2 min-w-0 font-semibold text-ink;
-    font-family: var(--ev-font-prose);
-    font-size: max(1.25rem, var(--ev-reading-size) * 1.2);
-    line-height: 1.4;
-    overflow-wrap: break-word;
-    line-break: strict;
-    text-wrap: wrap;
-  }
-  .ticket-sheet .board-detail-meta, .ticket-sheet-footer {
-    @apply flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-subtle;
+  .ticket-sheet-footer {
+    @apply mt-6 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-subtle;
     font-size: var(--ev-reading-meta);
     line-height: 1.5;
   }
-  .ticket-sheet .board-detail-meta { @apply gap-x-1; }
-  .ticket-sheet .board-detail-meta .ticket-status {
-    @apply bg-transparent p-0;
-    font-size: 0.8125rem;
-  }
-  .ticket-sheet-footer { @apply mt-6; }
   .ticket-content-updated { @apply inline-flex items-center gap-1 whitespace-nowrap; }
   .ticket-todo-count { @apply tabular-nums; }
 
@@ -141,54 +137,56 @@
   .worker-detail { @apply flex min-h-0 min-w-0 flex-1 flex-col; }
   .worker-detail-unavailable { @apply flex flex-1 flex-col items-center justify-center gap-3; }
   .worker-detail-toolbar {
-    @apply flex shrink-0 items-center gap-1 border-b border-line py-1;
+    @apply flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b border-line py-1;
     padding-inline: calc(var(--ev-page-inset) - 0.5rem);
     min-height: var(--ev-subheader-h);
   }
   .worker-detail-toolbar > .icon { @apply size-(--ev-hit); }
-  .worker-identity { @apply flex min-w-0 flex-1 items-center gap-1; }
+  .worker-identity {
+    @apply flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5;
+    flex: 1 1 16ch;
+  }
   .worker-identity .worker-target-picker, .worker-name {
-    @apply min-w-0 shrink border-0 px-1 font-semibold text-ink shadow-none;
-    font-size: var(--ev-ui-size);
+    @apply min-w-0 max-w-max flex-1 border-0 px-1 text-[0.9375rem] font-medium text-ink shadow-none;
   }
   .worker-name, .worker-target-picker > span {
     @apply min-w-0 line-clamp-2 text-left leading-snug wrap-anywhere;
     white-space: normal !important;
   }
-  .worker-identity .worker-target-picker { @apply max-w-full bg-transparent can-hover-or-open:bg-fill; }
+  .worker-identity .worker-target-picker { @apply bg-transparent can-hover-or-open:bg-fill; }
   .worker-identity .worker-target-picker > svg { @apply size-4 text-subtle; }
-  .worker-number { @apply shrink-0 text-xs text-subtle tabular-nums; }
-  .worker-meta { @apply flex shrink-0 items-center gap-2 px-1 text-xs text-muted; }
-  .worker-meta .worker-profile-pill { @apply max-w-32 truncate bg-transparent p-0 text-subtle; }
+  .worker-number { @apply shrink-0 font-mono text-xs text-muted tabular-nums; }
+  .worker-identity .worker-profile-pill { @apply min-w-0 max-w-[min(9rem,50%)] rounded-md bg-fill px-1.5 leading-normal; }
+  .worker-toolbar-actions { @apply ml-auto flex shrink-0 items-center gap-2; }
   .worker-tasks-button {
-    @apply inline-flex shrink-0 items-center justify-center gap-1.5 px-2 text-xs text-muted can-hover-or-open:bg-fill;
-    min-height: var(--ev-hit);
-    min-width: var(--ev-hit);
-    border-radius: var(--ev-radius-control);
+    @apply inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 rounded-(--ev-radius-control) border border-line px-2 text-[0.8125rem] font-medium text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink pointer-coarse:min-h-10 pointer-coarse:min-w-10;
   }
   .worker-tasks-button > svg { @apply size-4; }
   .worker-tasks-label { @apply whitespace-nowrap tabular-nums; }
   .worker-tasks-compact { display: none; }
   @container ticket (max-width: 45rem) {
-    .worker-number, .worker-meta .worker-profile-pill { display: none; }
+    .worker-identity .worker-target-picker, .worker-name { @apply max-w-full basis-full justify-start; }
   }
   @container ticket (max-width: 33rem) {
     .worker-tasks-label { display: none; }
     .worker-tasks-compact { @apply inline font-medium text-ink; }
-    .worker-tasks-button { @apply px-1; min-height: max(var(--ev-hit), 2.75rem); min-width: max(var(--ev-hit), 2.75rem); }
+    .worker-tasks-button { @apply px-1; }
     .worker-detail-toolbar :is(button, a):focus-visible { outline-offset: -2px; }
-    .worker-meta { @apply px-1 whitespace-nowrap; }
   }
   @container ticket (max-width: 30rem) {
-    .ticket-sheet-head { @apply mb-1 pt-4; }
-    .ticket-tabs { @apply mb-3; }
     .ticket-questions .ticket-question-link { display: block; }
     .ticket-questions .ticket-question-answer { @apply ml-1 px-1 align-middle; }
   }
-  @container ticket (max-width: 25rem) {
-    .worker-detail-toolbar { @apply flex-wrap gap-y-0; }
-    .worker-identity { flex-basis: calc(100% - var(--ev-hit) - 0.25rem); }
-    .worker-meta { margin-left: calc(var(--ev-hit) + 0.25rem); margin-right: auto; }
+  @container ticket (max-width: 26.25rem) {
+    .ticket-sheet-head { @apply grid-cols-1 gap-y-1 pt-3; }
+    .worker-detail-toolbar {
+      @apply grid gap-x-1.5 gap-y-0;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+    }
+    .worker-identity { display: contents; }
+    .worker-identity .worker-target-picker, .worker-name { @apply col-span-2 justify-self-start; }
+    .worker-identity .worker-profile-pill { @apply max-w-full justify-self-start px-1; }
+    .worker-toolbar-actions { @apply col-start-3 gap-1; }
   }
   .worker-detail-failure-actions { @apply flex shrink-0 flex-wrap items-center gap-2 px-3 py-1.5; }
   .worker-detail-transcript { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
@@ -205,7 +203,7 @@
   .worker-detail-transcript .worker-event .message-completion { @apply mx-0; }
   .worker-record-back { @apply inline-flex min-h-(--ev-hit) shrink-0 items-center gap-1 rounded-(--ev-radius-control) px-2 text-xs text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
   .worker-record-back > svg { @apply size-4; }
-  .worker-record-name { @apply min-w-0 truncate px-1 font-medium text-ink; font-size: var(--ev-ui-size); }
+  .worker-record-name { @apply min-w-0 flex-1 truncate px-1 text-[0.9375rem] font-medium text-ink; }
   .worker-call { @apply min-h-0 flex-1 overscroll-contain; }
   .worker-call > .history-tool-detail { @apply mx-auto py-5 pb-10; }
   .worker-call > .history-tool-detail, .worker-detail-transcript .transcript-inner {

@@ -5,7 +5,7 @@ import {
   type StreamEndEvent,
   type TaskNotification,
 } from "@eevee/protocol";
-import { type Locale, type LocaleKey, translate } from "./i18n-core.ts";
+import { type Locale, type LocaleKey, type Translate, translate } from "./i18n-core.ts";
 
 export const TASK_TAIL_LIMIT = 32 * 1024;
 
@@ -49,6 +49,25 @@ export function taskElapsed(task: BackgroundTaskRecord, now: number): string {
     .slice(seconds < 3600 ? 1 : 0)
     .map((unit) => String(unit).padStart(2, "0"))
     .join(":");
+}
+
+export function taskRowResult(task: BackgroundTaskRecord, now: number, t: Translate) {
+  const active = isActiveTask(task);
+  const failed = isFailedTask(task);
+  const elapsed =
+    active || (task.endedAt !== undefined && task.endedAt >= task.startedAt)
+      ? taskElapsed(task, now)
+      : undefined;
+  const exit =
+    !active && task.exitCode !== undefined
+      ? t("Exit code {code}", { code: task.exitCode })
+      : undefined;
+  const status = task.status === "completed" ? undefined : t(TASK_STATUS_LABELS[task.status]);
+  return {
+    label: failed ? (exit ?? status) : status,
+    elapsed,
+    detailExit: failed ? undefined : exit,
+  };
 }
 
 export function appendTaskOutput(previous: string, chunk: string, limit: number): string {

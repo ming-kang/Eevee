@@ -48,19 +48,22 @@ test("Router tasks popover is a lightweight jump menu that dismisses and restore
   assert.match(component, /usePickerPopover</);
   assert.match(component, /popover="manual"/);
   assert.match(component, /role="dialog"/);
+  assert.match(component, /titleRef\.current\?\.focus\(\{ preventScroll: true \}\)/);
   assert.match(component, /close\(true\)/);
   assert.match(component, /onClick=\{\(\) => \(open \? close\(\) : setOpen\(true\)\)\}/);
 
   assert.match(component, /close\(\);\s+openTasks\(taskId\);/);
-  assert.match(component, /onClick=\{\(\) => go\(task\.id\)\}/);
+  assert.match(component, /<TaskRow\b[^>]*enabled=\{open && !hidden\}/);
+  assert.match(component, /onJump=\{\(\) => go\(task\.id\)\}/);
   assert.match(component, /onClick=\{\(\) => go\(\)\}/);
   assert.match(component, /taskQuickMenuModel/);
   assert.doesNotMatch(component, /active\.length === 0 && recent\.length === 0/);
-  assert.match(component, /t\("No running tasks\."\)/);
+  assert.match(component, /t\("No active tasks\."\)/);
+  assert.match(component, /t\("Active"\)/);
   assert.match(component, /t\("Recently finished"\)/);
   assert.match(component, /t\("View all tasks"\)/);
-  assert.match(component, /t\("No background tasks\."\)/);
-  assert.doesNotMatch(component, /<RunTasks/);
+  assert.match(component, /t\("No tasks yet\."\)/);
+  assert.doesNotMatch(component, /<RunTasks|router-task-jump|splitTaskCommand/);
 });
 
 test("Task reader uses single time ordering, bounds streams, and renders exit code once", () => {
@@ -80,7 +83,11 @@ test("Task reader uses single time ordering, bounds streams, and renders exit co
   assert.match(worker, /useStream\(connect, receive, enabled && active\)/);
   assert.match(worker, /enabled: enabled && !logOpen/);
   assert.match(reader, /<TaskRow\b/);
-  assert.equal(worker.match(/t\("Exit code \{code\}"/g)?.length, 1);
+  assert.match(worker, /className="task-row"/);
+  assert.match(worker, /aria-expanded=\{open\}/);
+  assert.match(worker, /onClick=\{onJump \?\? onToggle\}/);
+  assert.match(worker, /!open && !error && active && <TaskLastLine/);
+  assert.equal((core + worker).match(/t\("Exit code \{code\}"/g)?.length, 1);
 });
 
 test("Worker opens the shared task reader instead of stacking it above a live transcript", () => {
@@ -105,7 +112,7 @@ test("Worker opens the shared task reader instead of stacking it above a live tr
   assert.match(conversation, /<LivePhase live=\{live\}/);
   assert.match(conversation, /<RunFeedback[\s\S]+retryAt=\{retryAt\}/);
   assert.match(ticket, /onOpenTask=\{openTask\}/);
-  assert.match(ticket, /onReturn=\{setResume\}/);
+  assert.doesNotMatch(ticket, /onReturn=\{setResume\}/);
   assert.match(source("task-reader.tsx"), /useFindShortcut\(scope, enabled && !hidden/);
 });
 
@@ -134,8 +141,7 @@ test("Router tasks popover and task reader styles stay bounded and scale with re
   assert.doesNotMatch(css, /\.router-tasks-bar|\.router-tasks\s*\{/);
   assert.match(css, /\.router-tasks-trigger\[data-tone="running"\]/);
   assert.match(css, /\.router-tasks-trigger\[data-failed="true"\]/);
-  assert.match(css, /\.router-tasks-popover[^{]*\{[^}]*overflow-hidden/);
-  assert.match(css, /\.router-tasks-body[^{]*\{[^}]*overflow-y-auto/);
+  assert.doesNotMatch(css, /\.router-tasks-popover|\.router-task-jump/);
   assert.match(css, /\.composer-add[^{]*\{[^}]*grid-row: 2/);
   assert.match(css, /\.composer-actions[^{]*\{[^}]*grid-row: 2/);
   const textareaRule = css.slice(css.indexOf(".composer-box .composer-row textarea {"));
@@ -143,6 +149,8 @@ test("Router tasks popover and task reader styles stay bounded and scale with re
   assert.doesNotMatch(textareaRule.slice(0, 400), /font-size:\s*[\d.]+px/);
 
   const readerCss = source("styles/task-reader.css");
+  assert.match(readerCss, /\.router-tasks-popover[^{]*\{[^}]*overflow-hidden/);
+  assert.match(readerCss, /\.router-tasks-body[^{]*\{[^}]*overflow-y-auto/);
   assert.match(readerCss, /\.task-reader\s*\{[^}]*flex-col/);
   assert.match(readerCss, /\.task-reader\[hidden\]\s*\{\s*display: none/);
   assert.match(readerCss, /\.task-reader-scroll\s*\{[^}]*overflow-y-auto/);
