@@ -24,7 +24,7 @@ import {
 } from "./eevee-links.ts";
 import { effectiveAccess, type GenuiAccess, type GenuiMessage } from "./genui/access.ts";
 import { GenuiBlock } from "./genui/block.tsx";
-import { growNodes } from "./grow-nodes.ts";
+import { applyStreamingHtml, type StreamingHtmlDom } from "./grow-nodes.ts";
 import { anchorName, headingIndexFor } from "./heading-anchor.ts";
 import { useI18n } from "./i18n.tsx";
 import { markdownAction } from "./markdown-actions.ts";
@@ -93,7 +93,7 @@ const LiveChunk = memo(function LiveChunk({
   drawings,
 }: ChunkProps) {
   const chunk = useRef<HTMLDivElement>(null);
-  const shown = useRef<DocumentFragment>(undefined);
+  const domState = useRef<StreamingHtmlDom>(undefined);
   const state = useRef<StreamingMarkdownState>(undefined);
   useLayoutEffect(() => {
     void activeMath;
@@ -101,15 +101,13 @@ const LiveChunk = memo(function LiveChunk({
     void drawings;
     const next = renderMarkdownIncremental(source, locale, state.current, resolveImage, links);
     state.current = next.state;
-    const template = document.createElement("template");
-    template.innerHTML = next.html;
     if (chunk.current)
-      growNodes(
+      domState.current = applyStreamingHtml(
         chunk.current,
-        shown.current ?? document.createDocumentFragment(),
-        template.content,
+        next.html,
+        next.state.lockedHtml,
+        domState.current,
       );
-    shown.current = template.content;
   }, [source, locale, resolveImage, links, activeMath, activeCode, drawings]);
   return <div className="markdown-chunk" ref={chunk} />;
 });

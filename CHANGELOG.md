@@ -34,6 +34,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Background tasks (Alt+4) open in a center tab with running tasks first. Switch between a Worker’s conversation and its tasks without losing your place. Open a task notice to read the command and its output.
 - Use the Router’s right-hand outline to jump to any turn before older messages load. The preview highlights the exact message under the pointer and holds its place while loading. Drag within a long turn to fine-tune your position. The outline replaces the scrollbar where space allows.
 - Scrollbars appear only in the area you scroll or when you interact with a thumb. Resize handles sit between the rounded panes instead of running to the screen edges.
+- Typing is less prone to long pauses while the Router streams a long reply.
 - Opening a project makes fewer requests. Long conversations do less work during tool calls, streaming and keyboard navigation.
 - Large file trees refresh faster and use less memory. Unrelated activity no longer reloads the Ticket you’re reading or the Router’s task list.
 - **Breaking:** Set project instructions once for the Router and all Workers. The separate Router instructions in Settings and project settings are gone. The API uses `sharedInstructions` on the project.

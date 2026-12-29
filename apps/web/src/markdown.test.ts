@@ -236,6 +236,52 @@ test("incremental streaming markdown matches full render output", async () => {
   assert.equal(renderMarkdownIncremental(full, "en", state).html, renderMarkdown(full, "en"));
 });
 
+test("incremental lockedHtml stays a rendered prefix across chunk boundaries and rollbacks", async () => {
+  await Promise.all([loadHighlighter(), loadKatex()]);
+  const corpus = [
+    "\uFEFF# 标题\r\n\r\n段落 **加粗。**紧接中文 [外链](https://example.com)。\r\n\r\n",
+    "- 项目一\n  - 子项 `code`\n  - 子项二\n\n> 引用 $x^2$ 与 \\(y\\)\n\n",
+    "| 名称 | 值 |\n| --- | --- |\n| a | 1 |\n\n",
+    "```ts\nconst x = '<script>alert(1)</script>';\n```\n\n",
+    "[ref] 与 [内联](eevee:t-12) ![图](./pic.png)\n\n[ref]: https://example.com/ref\n\n",
+    "$$\\frac{a}{b}$$\n\n结尾文本 **未完成",
+  ].join("");
+  const checkPrefix = (source: string, locale: "en" | "zh-CN", state?: StreamingMarkdownState) => {
+    const next = renderMarkdownIncremental(source, locale, state);
+    assert.ok(next.html.startsWith(next.state.lockedHtml));
+    assert.equal(next.html, renderMarkdown(source, locale));
+    return next.state;
+  };
+
+  for (const seedStep of [1, 3, 17, 64, 211]) {
+    let state: StreamingMarkdownState | undefined;
+    let pos = 0;
+    while (pos < corpus.length) {
+      pos = Math.min(corpus.length, pos + seedStep + ((pos * 7) % 5));
+      state = checkPrefix(corpus.slice(0, pos), "zh-CN", state);
+    }
+  }
+
+  let state: StreamingMarkdownState | undefined;
+  const prefix1 = corpus.slice(0, 180);
+  state = checkPrefix(prefix1, "en", state);
+  assert.ok(state.lockedHtml.length > 0);
+  state = checkPrefix(`${prefix1}追加一段新文本`, "en", state);
+  state = checkPrefix(prefix1.slice(0, 90), "en", state);
+  state = checkPrefix(`${prefix1.slice(0, 90)}完全不同的后续`, "zh-CN", state);
+  state = checkPrefix(`${prefix1.slice(0, 90)}完全不同的后续`, "en", state);
+
+  const imageSource = "![图](./pic.png)\n\n后续段落一\n\n后续段落二\n\n后续段落三";
+  const resolverA = (href: string) => `/a/${href.length}`;
+  const resolverB = (href: string) => `/b/${href.length}`;
+  const imageState = renderMarkdownIncremental(imageSource, "en", undefined, resolverA).state;
+  const withA = renderMarkdownIncremental(imageSource, "en", imageState, resolverA);
+  assert.match(withA.html, /src="\/a\/9"/);
+  const withB = renderMarkdownIncremental(imageSource, "en", withA.state, resolverB);
+  assert.match(withB.html, /src="\/b\/9"/);
+  assert.equal(withB.html, renderMarkdown(imageSource, "en", resolverB));
+});
+
 test("plainText drops Markdown syntax/code, reads headings as lead-ins, keeps identifiers", () => {
   const cases: [string, string][] = [
     ["## Plan\n\n```js\nconst x = 1;\n```\nMerge **env** first.", "Plan: Merge env first."],
