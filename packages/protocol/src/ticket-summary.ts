@@ -59,11 +59,14 @@ export type TicketSummaryContext = {
 
 export function summarizeTicket(ticket: Ticket, context?: TicketSummaryContext): TicketSummary {
   const closed = isClosedTicket(ticket);
-  const openWorkers = ticket.workers.filter((worker) => worker.closedAt === undefined);
+  const openWorkers = closed
+    ? []
+    : ticket.workers.filter((worker) => worker.closedAt === undefined);
+  const runningWorkerCount = openWorkers.filter((worker) => worker.activity === "running").length;
   const activity = closed
     ? undefined
     : (context?.activity ??
-      (openWorkers.some((worker) => worker.activity === "running" || worker.activity === "queued")
+      (runningWorkerCount > 0 || openWorkers.some((worker) => worker.activity === "queued")
         ? "running"
         : openWorkers.length
           ? "idle"
@@ -87,6 +90,7 @@ export function summarizeTicket(ticket: Ticket, context?: TicketSummaryContext):
     contentUpdatedAt: ticket.contentUpdatedAt,
     ...(ticket.closedAt === undefined ? {} : { closedAt: ticket.closedAt }),
     ...(activity === undefined ? {} : { activity }),
+    ...(runningWorkerCount > 0 && { runningWorkerCount }),
     ...(preview === undefined ? {} : { preview }),
     todoProgress: { ...parsed.todoProgress },
     ...(lastWorker && { lastWorker }),

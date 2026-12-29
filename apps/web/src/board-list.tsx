@@ -10,9 +10,13 @@ import type {
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  CircleQuestionMark,
   CircleX,
+  MessageCircleQuestionMark,
   MessageSquareText,
   Pin,
   PinOff,
@@ -20,16 +24,15 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActionMenu, type MenuAction } from "./action-menu.tsx";
 import { ticketAddress } from "./address.ts";
 import { api } from "./api.ts";
 import type { BoardSelection } from "./board.ts";
 import {
+  boardPendingQuestions,
   boardTicketGroups,
-  pendingTicketQuestions,
   questionSubject,
-  routerQuestions,
   ticketZones,
 } from "./board-list-core.ts";
 import {
@@ -40,7 +43,6 @@ import {
   togglePin,
 } from "./board-order.ts";
 import { boardPages, PAGE_SIZES, paginateSlice, paginationItems } from "./board-pager.ts";
-import { QuestionLink } from "./board-shared.tsx";
 import { ProblemError, problemText, toActionProblem } from "./error-messages.ts";
 import { TICKET_DRAG } from "./file-drop.ts";
 import { useI18n } from "./i18n.tsx";
@@ -225,7 +227,69 @@ function ClosedHistory({
   );
 }
 
-function useTicketActions(projectId: ProjectId, questions: readonly RouterQuestion[]) {
+const QUESTION_PREVIEW_COUNT = 3;
+
+function BoardQuestions({
+  pendingQuestions,
+  tickets,
+  openQuestion,
+}: {
+  pendingQuestions: readonly RouterQuestion[];
+  tickets: ReadonlyMap<TicketId, Ticket>;
+  openQuestion: (id: QuestionId) => void;
+}) {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const visible = expanded ? pendingQuestions : pendingQuestions.slice(0, QUESTION_PREVIEW_COUNT);
+  const more = pendingQuestions.length - QUESTION_PREVIEW_COUNT;
+  return (
+    <section className="board-list-section board-questions-section" aria-label={t("Questions")}>
+      <h2 className="board-list-heading">
+        <MessageCircleQuestionMark aria-hidden="true" />
+        {t("Questions")} <span className="board-count">{pendingQuestions.length}</span>
+      </h2>
+      <ul className="board-list-items">
+        {visible.map((question) => {
+          const title = question.ticketId && tickets.get(question.ticketId)?.title;
+          return (
+            <li key={question.id}>
+              <button
+                type="button"
+                className="board-question-row"
+                title={question.items[0]?.question}
+                onClick={() => openQuestion(question.id)}
+              >
+                <span className="board-question-subject">{questionSubject(question)}</span>
+                {title && (
+                  <span className="board-question-source" title={title}>
+                    {title}
+                  </span>
+                )}
+                <ChevronRight aria-hidden="true" />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {more > 0 && (
+        <button
+          type="button"
+          className="board-questions-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? t("Collapse") : t("{count} more", { count: more })}
+          {expanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+        </button>
+      )}
+    </section>
+  );
+}
+
+function useTicketActions(
+  projectId: ProjectId,
+  pendingByTicket: ReadonlyMap<TicketId, RouterQuestion[]>,
+) {
   const { t } = useI18n();
   const [attempts] = useState(() => new TicketMutationAttempts());
   const [closing, setClosing] = useState<{
@@ -274,7 +338,7 @@ function useTicketActions(projectId: ProjectId, questions: readonly RouterQuesti
               {t("Idle Workers also close with it and stay closed after reopening.")}
             </>
           )}
-          {pendingTicketQuestions(closing.ticket, questions).length > 0 && (
+          {pendingByTicket.has(closing.ticket.id) && (
             <>
               <br />
               {t("Pending questions will be withdrawn.")}
@@ -321,7 +385,12 @@ export function BoardList({
   visitDraft: () => void;
 }) {
   const { t } = useI18n();
-  const { action, confirmation } = useTicketActions(projectId, questions);
+  const boardId = useId();
+  const { pendingQuestions, pendingByTicket } = useMemo(
+    () => boardPendingQuestions(questions),
+    [questions],
+  );
+  const { action, confirmation } = useTicketActions(projectId, pendingByTicket);
   const [searchPage, setSearchPage] = useState(1);
   const [query, setQuery] = useState("");
   const reader = useReadingMemory<HTMLElement>("board");
@@ -334,7 +403,7 @@ export function BoardList({
     saveBoardOrder(projectId, next);
   }
 
-  const asked = useMemo(() => routerQuestions(questions), [questions]);
+  const live = useMemo(() => new Map(tickets.map((ticket) => [ticket.id, ticket])), [tickets]);
   const { open: openTickets, closed } = useMemo(
     () => boardTicketGroups(tickets, boardOrder),
     [tickets, boardOrder],
@@ -352,7 +421,6 @@ export function BoardList({
   const search = useTicketSearch(projectId, query);
   const filtered = useMemo(() => {
     if (!query.trim()) return undefined;
-    const live = new Map(tickets.map((ticket) => [ticket.id, ticket]));
     const places = new Map(search.matches.map((match) => [match.ticketId, match]));
     const found = search.tickets.map((ticket) => {
       const match = places.get(ticket.id);
@@ -364,11 +432,11 @@ export function BoardList({
       query,
       (item) => item.id,
     );
-  }, [tickets, query, questions, search.tickets, search.matches]);
+  }, [tickets, live, query, questions, search.tickets, search.matches]);
 
   const matches = filtered && paginateSlice(filtered, searchPage, pages.size);
 
-  if (!tickets.length && !ticketsHistory?.hasMore && !asked.length) {
+  if (!tickets.length && !ticketsHistory?.hasMore && !pendingQuestions.length) {
     return (
       <div className="board-empty">
         <h1 className="sr-only">{t("Board")}</h1>
@@ -437,10 +505,18 @@ export function BoardList({
           }
         : undefined;
     const destination: BoardSelection = match ? matchSelection(match) : { id: ticket.id };
+    const isClosed = ticket.closedAt !== undefined;
+    const runningWorkerCount = isClosed ? 0 : (ticket.runningWorkerCount ?? 0);
+    const runDescId = runningWorkerCount > 0 ? `${boardId}-${ticket.id}-running` : undefined;
+    const pending = isClosed ? undefined : pendingByTicket.get(ticket.id);
+    const firstPending = pending?.[0];
+    const pendingLabel = pending
+      ? t("{count} pending questions", { count: pending.length })
+      : undefined;
     return (
       <article
         className="ticket-row"
-        data-closed={ticket.closedAt !== undefined || undefined}
+        data-closed={isClosed || undefined}
         data-dragging={(zone && dragId === ticket.id) || undefined}
         data-drop={dropId === ticket.id ? drop?.side : undefined}
         key={ticket.id}
@@ -479,6 +555,7 @@ export function BoardList({
               : ticket.title
           }
           aria-label={ticket.title}
+          aria-describedby={runDescId}
           aria-keyshortcuts={reorderable ? ariaShortcut("moveTicket") : undefined}
           open={() => open(destination)}
           draggable
@@ -511,6 +588,40 @@ export function BoardList({
           )}
         </PlaceLink>
         <div className="ticket-tail">
+          {runDescId && (
+            <>
+              <span className="board-worker-run" aria-hidden="true">
+                <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+                  <circle
+                    cx="5"
+                    cy="5"
+                    r="3.4"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeDasharray="14 8"
+                    strokeLinecap="round"
+                    transform="rotate(-90 5 5)"
+                  />
+                </svg>
+                {runningWorkerCount > 1 && runningWorkerCount}
+              </span>
+              <span className="sr-only" id={runDescId}>
+                {t("{count} running Workers", { count: runningWorkerCount })}
+              </span>
+            </>
+          )}
+          {firstPending && (
+            <button
+              type="button"
+              className="board-question-mark"
+              aria-label={pendingLabel}
+              title={pendingLabel}
+              onClick={() => openQuestion(firstPending.id)}
+            >
+              <CircleQuestionMark aria-hidden="true" />
+            </button>
+          )}
           {pinned && <Pin aria-hidden="true" />}
           <span className="ticket-tools">
             <ActionMenu
@@ -622,23 +733,21 @@ export function BoardList({
             </section>
           ) : (
             <>
-              {asked.length > 0 && (
-                <div className="board-questions">
-                  {asked.map((question) => (
-                    <QuestionLink key={question.id} open={() => openQuestion(question.id)}>
-                      {questionSubject(question)}
-                    </QuestionLink>
-                  ))}
-                </div>
+              {pendingQuestions.length > 0 && (
+                <BoardQuestions
+                  pendingQuestions={pendingQuestions}
+                  tickets={live}
+                  openQuestion={openQuestion}
+                />
               )}
               {openTickets.length > 0 && (
                 <section
                   className="board-list-section"
                   data-board-group="open"
-                  aria-label={t("Open Tickets")}
+                  aria-label={t("Open tickets")}
                 >
                   <h2 className="board-list-heading" tabIndex={-1}>
-                    {t("Open Tickets")} <span className="board-count">{openTickets.length}</span>
+                    {t("Open tickets")} <span className="board-count">{openTickets.length}</span>
                   </h2>
                   <div className="board-list-items">
                     {openPage.items.map((ticket) => ticketCard(ticket))}
@@ -654,10 +763,10 @@ export function BoardList({
                 <section
                   className="board-list-section"
                   data-board-group="closed"
-                  aria-label={t("Closed Tickets")}
+                  aria-label={t("Closed tickets")}
                 >
                   <h2 className="board-list-heading" tabIndex={-1}>
-                    {t("Closed Tickets")} <span className="board-count">{closedTotal}</span>
+                    {t("Closed tickets")} <span className="board-count">{closedTotal}</span>
                   </h2>
                   <div className="board-list-items">
                     {closedPage.items.map((ticket) => ticketCard(ticket))}

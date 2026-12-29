@@ -179,6 +179,9 @@ test("TicketSummary and TicketMatch schemas keep their pinned fields", () => {
   ok(TicketSummarySchema, summary);
   ok(TicketSummarySchema, { ...summary, activity: "running", closedAt: 5 });
   ok(TicketSummarySchema, { ...summary, activity: "idle" });
+  ok(TicketSummarySchema, { ...summary, runningWorkerCount: 0 });
+  bad(TicketSummarySchema, { ...summary, runningWorkerCount: -1 });
+  bad(TicketSummarySchema, { ...summary, runningWorkerCount: 1.5 });
   const { revision: _revision, ...withoutRevision } = summary;
   const { contentUpdatedAt: _contentUpdatedAt, ...withoutContentTime } = summary;
   bad(TicketSummarySchema, withoutRevision);
@@ -269,6 +272,27 @@ test("ticketTitle, isClosedTicket and ticketTodoProgress follow Markdown convent
     ].join("\n"),
   );
   assert.deepEqual(progress, { total: 6, completed: 3 });
+});
+
+test("summarizeTicket counts only running, open Workers on open Tickets", () => {
+  const queued = worker({ activity: "queued" });
+  const workers = [
+    worker({ id: WorkerId.from(1), activity: "running" }),
+    worker({ id: WorkerId.from(2), activity: "running" }),
+    queued,
+    worker({ id: WorkerId.from(4), activity: "running", closedAt: 50 }),
+  ];
+  const summary = summarizeTicket(ticket({ workers }));
+  assert.equal(summary.runningWorkerCount, 2);
+  ok(TicketSummarySchema, summary);
+  for (const row of [
+    summarizeTicket(ticket({ workers, closedAt: 60 })),
+    summarizeTicket(ticket({ workers: [queued] })),
+    summarizeTicket(ticket({ workers: [worker()], activeTasks: 1 }), { activity: "running" }),
+    summarizeTicket(ticket()),
+  ]) {
+    assert.ok(!("runningWorkerCount" in row));
+  }
 });
 
 test("summarizeTicket derives title, preview, todoProgress, activity and lastWorker", () => {

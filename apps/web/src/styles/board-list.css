@@ -31,9 +31,6 @@
     height: var(--ev-hit);
     border-radius: var(--ev-radius-control);
   }
-  .board-questions { @apply mb-3 grid grid-cols-1 gap-1; }
-  .board-questions .ticket-question-link { @apply justify-between pl-2; }
-  .board-questions .ticket-question-link > :first-child { @apply truncate; }
 
   .board-list-section {
     background: var(--ev-raised);
@@ -50,6 +47,34 @@
   }
   .board-count { @apply text-xs font-normal text-subtle tabular-nums; }
   .board-list-items { @apply grid grid-cols-1 px-2 py-1; }
+
+  .board-questions-section {
+    background: color-mix(in oklab, var(--ev-accent) 5%, var(--ev-raised));
+    border-color: color-mix(in oklab, var(--ev-accent) 12%, transparent);
+  }
+  .board-questions-section .board-list-heading { @apply text-accent; }
+  .board-question-row, .board-questions-toggle {
+    @apply flex min-h-[44px] w-full items-center gap-2 px-2 transition-colors hover:bg-surface;
+  }
+  .board-question-row {
+    @apply rounded-[10px] text-left text-ink;
+    font-size: var(--ev-reading-size);
+  }
+  .board-question-row::before { @apply size-1.5 shrink-0 rounded-full bg-accent content-[""]; }
+  .board-question-subject { @apply flex-1 truncate; }
+  .board-question-source {
+    @apply shrink-0 truncate rounded-md px-1.5 py-0.5 text-xs text-subtle;
+    max-width: min(10rem, 34%);
+    background: var(--ev-hover);
+  }
+  .board-question-row > svg { @apply text-subtle; }
+  .board-questions-toggle {
+    @apply justify-center text-[0.8125rem] font-medium text-accent;
+    border-top: 1px solid var(--ev-border-faint);
+    border-radius: 0 0 16px 16px;
+  }
+  .board-questions-toggle > svg { @apply size-3.5; }
+
   .board-list .ticket-row {
     @apply relative grid items-center gap-x-2 rounded-[10px] pl-2 transition-colors;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -71,6 +96,10 @@
   .board-list .ticket-row[data-closed] .ticket-title { @apply font-normal text-muted; }
   .board-list .ticket-tail { @apply flex items-center gap-1 text-subtle; }
   .board-list .ticket-tail > svg { @apply size-3.5 text-accent; }
+  .board-worker-run { @apply flex items-center gap-0.5 text-[0.625rem] font-medium text-accent tabular-nums; }
+  .board-question-mark { @apply relative z-1 -mx-1 grid size-[32px] place-items-center rounded-full text-accent; }
+  .board-question-mark > svg { @apply size-5 rounded-full; background: var(--ev-accent-soft); }
+  .board-question-mark:is(:hover, :focus-visible) { background: var(--ev-accent-soft); }
   .board-list .ticket-tools { @apply relative flex; }
   .board-list .ticket-menu {
     @apply grid place-items-center p-0 text-subtle;
@@ -109,6 +138,7 @@
   .board-pager svg { @apply size-4; }
   @media (pointer: coarse) {
     .board-list .ticket-row { min-height: 50px; }
+    .board-question-mark { @apply size-[44px]; }
   }
   @container board (max-width: 25rem) {
     .board-pager { @apply justify-center; }

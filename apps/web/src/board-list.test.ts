@@ -10,10 +10,10 @@ import {
 } from "@eevee/protocol";
 import { TICKET_STATE_LABELS, ticketState } from "./board.ts";
 import {
+  boardPendingQuestions,
   boardTicketGroups,
   pendingTicketQuestions,
   questionSubject,
-  routerQuestions,
   ticketZones,
 } from "./board-list-core.ts";
 import { localTicketMatches, matchSelection } from "./ticket-search-core.ts";
@@ -97,14 +97,27 @@ test("the board uses open placement across activity and question states, and clo
   assert.deepEqual(boardTicketGroups([], unordered), { open: [], closed: [] });
 });
 
-test("the Router's own questions are listed apart from those of a ticket", () => {
-  const { ticketId: _, ...general } = question(1, TicketId.from(1), "Which **region**?", 5);
-  const newer = { ...general, id: QuestionId.from(2), createdAt: 9 };
-  const answered = { ...general, id: QuestionId.from(3), status: "answered" as const };
-  const asked = routerQuestions([general, newer, answered, question(4, TicketId.from(1), "Mine?")]);
+test("the board lists all pending questions newest first and indexes only ticket questions", () => {
+  const id = TicketId.from(1);
+  const { ticketId: _, ...general } = question(1, id, "Which **region**?", 5);
+  const older = question(2, id, "Which date?", 3);
+  const latest = question(3, id, "Which version?", 9);
+  const other = question(4, TicketId.from(2), "Mine?", 4);
+  const { pendingQuestions, pendingByTicket } = boardPendingQuestions([
+    older,
+    general,
+    question(5, id, "Resolved?", 20, "answered"),
+    other,
+    latest,
+    { ...general, id: QuestionId.from(6), status: "withdrawn" },
+  ]);
+  assert.deepEqual(pendingQuestions, [latest, general, other, older]);
   assert.deepEqual(
-    asked.map(({ id }) => id),
-    [newer.id, general.id],
+    pendingByTicket,
+    new Map([
+      [id, [latest, older]],
+      [other.ticketId, [other]],
+    ]),
   );
   assert.equal(questionSubject(general), "Which region?");
 });
@@ -188,15 +201,31 @@ test("open and closed sections page independently; project questions stay outsid
   assert.match(workbench, /\.board-list-section\[data-board-group="open"\]/);
   assert.match(source, /data-board-group="open"/);
   assert.match(source, /data-board-group="closed"/);
-  assert.match(source, /t\("Open Tickets"\)/);
-  assert.match(source, /t\("Closed Tickets"\)/);
-  assert.match(source, /<QuestionLink[\s\S]*openQuestion\(question.id\)/);
+  assert.match(source, /t\("Open tickets"\)/);
+  assert.match(source, /t\("Closed tickets"\)/);
   assert.doesNotMatch(source, /earlierOpen|Needs attention|Recently closed|\bhasOpenWork\b/);
   assert.match(source, /paginateSlice\(open,/);
   assert.match(source, /paginateSlice\(closed,/);
   assert.match(source, /paginationItems\(page, pageCount, compact\)/);
   assert.match(source, /aria-current=.*"page"/);
   assert.doesNotMatch(source, /scrollIntoView/);
+});
+
+test("the questions card and ticket shortcuts go directly to answers outside the ticket link", () => {
+  assert.match(source, /board-questions-section[\s\S]*t\("Questions"\)/);
+  assert.match(source, /openQuestion\(question.id\)/);
+  assert.match(source, /aria-expanded=\{expanded\}[\s\S]*t\("\{count\} more"/);
+  const tail = source.slice(source.indexOf("</PlaceLink>"));
+  assert.match(tail, /className="board-question-mark"[\s\S]*openQuestion\(firstPending.id\)/);
+  assert.match(source, /t\("\{count\} pending questions"/);
+});
+
+test("the static running signal describes the ticket without renaming its link", () => {
+  assert.match(source, /aria-label=\{ticket.title\}[\s\S]*aria-describedby=\{runDescId\}/);
+  assert.match(source, /className="sr-only" id=\{runDescId\}[\s\S]*t\("\{count\} running Workers"/);
+  assert.match(source, /className="board-worker-run" aria-hidden="true"/);
+  assert.match(source, /runningWorkerCount > 1/);
+  assert.doesNotMatch(css, /\.board-worker-run[^{]*\{[^}]*animation/);
 });
 
 test("pagers stay at the bottom of their own group in a single row", () => {

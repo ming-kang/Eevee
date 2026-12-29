@@ -1583,6 +1583,20 @@ export const zhCN = {
     "工单在确认前已有改动。请取消并核对最新正文后再试。",
   "You won’t be able to view this ticket or its Worker conversations in Eevee again. Disk history, attachments, and workspace files are not erased; ticket numbers are never reused.":
     "删除后将无法在 Eevee 中再次查看这张工单或其 Worker 的会话；磁盘上的历史、附件和工作区文件都会保留，工单编号也不会复用。",
+  "Open tickets": "未关闭",
+  "Closed tickets": "已关闭",
+  Questions: "提问",
+  Tasks: "任务",
+  Active: "活跃",
+  Earlier: "更早",
+  "{count} active": "{count} 项活跃",
+  "No active tasks.": "没有活跃任务。",
+  "No tasks yet.": "暂无任务。",
+  "{count} running Workers": "{count} 名 Worker 正在运行",
+  "has active Workers": "有 Worker 正在工作",
+  "has pending questions": "有提问等你回答",
+  "{count} tasks completed": "{count} 项任务完成",
+  "{count} tasks finished": "{count} 项任务结束",
 };
 
 export type LocaleKey = keyof typeof zhCN;
@@ -1592,6 +1606,9 @@ export type Translate = (
 ) => string;
 
 const englishSingular: Partial<Record<LocaleKey, string>> = {
+  "{count} running Workers": "{count} running Worker",
+  "{count} tasks completed": "{count} task completed",
+  "{count} tasks finished": "{count} task finished",
   "{count} parts can’t be shown": "{count} part can’t be shown",
   "Told the Router about {count} blocks with problems":
     "Told the Router about {count} block with problems",

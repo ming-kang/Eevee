@@ -28,6 +28,14 @@ export function ticketZones(open: readonly Ticket[], order: BoardOrder) {
   return zones;
 }
 
+function newestQuestionFirst(left: RouterQuestion, right: RouterQuestion) {
+  return (
+    right.updatedAt - left.updatedAt ||
+    right.createdAt - left.createdAt ||
+    left.id.localeCompare(right.id)
+  );
+}
+
 export function pendingTicketQuestions(
   ticket: Ticket,
   questions: readonly RouterQuestion[],
@@ -35,18 +43,21 @@ export function pendingTicketQuestions(
   if (isClosedTicket(ticket)) return [];
   return questions
     .filter((question) => question.ticketId === ticket.id && question.status === "pending")
-    .sort(
-      (left, right) =>
-        right.updatedAt - left.updatedAt ||
-        right.createdAt - left.createdAt ||
-        left.id.localeCompare(right.id),
-    );
+    .sort(newestQuestionFirst);
 }
 
-export function routerQuestions(questions: readonly RouterQuestion[]) {
-  return questions
-    .filter(({ status, ticketId }) => status === "pending" && !ticketId)
-    .sort((left, right) => right.createdAt - left.createdAt);
+export function boardPendingQuestions(questions: readonly RouterQuestion[]) {
+  const pendingQuestions = questions
+    .filter(({ status }) => status === "pending")
+    .sort(newestQuestionFirst);
+  const pendingByTicket = new Map<TicketId, RouterQuestion[]>();
+  for (const question of pendingQuestions) {
+    if (!question.ticketId) continue;
+    const group = pendingByTicket.get(question.ticketId);
+    if (group) group.push(question);
+    else pendingByTicket.set(question.ticketId, [question]);
+  }
+  return { pendingQuestions, pendingByTicket };
 }
 
 export function questionSubject(question: RouterQuestion): string {

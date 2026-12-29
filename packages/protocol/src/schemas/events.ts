@@ -23,6 +23,7 @@ export const TicketSummarySchema = obj({
   contentUpdatedAt: num(),
   closedAt: opt(num()),
   activity: opt(oneOf(["running", "idle"])),
+  runningWorkerCount: opt(int({ minimum: 0 })),
   preview: opt(str()),
   todoProgress: TodoProgressSchema,
   lastWorker: opt(LastWorkerSchema),
