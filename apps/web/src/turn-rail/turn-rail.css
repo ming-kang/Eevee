@@ -1,0 +1,96 @@
+.turn-rail {
+  --rail-axis: 6px;
+  position: absolute;
+  z-index: 2;
+  inset-block: 0;
+  right: 0;
+  width: 18px;
+  color: var(--text-primary);
+  pointer-events: none;
+}
+.turn-rail > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  writing-mode: vertical-lr;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+}
+.turn-rail-track {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  mask-image: linear-gradient(transparent, black 16px, black calc(100% - 16px), transparent);
+}
+.turn-rail:has(input:focus-visible) .turn-rail-track {
+  border-radius: var(--radius-xs);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.turn-rail-track::before, .turn-rail-track > * {
+  position: absolute;
+  right: var(--rail-axis);
+  border-radius: var(--radius-pill);
+}
+.turn-rail-track::before {
+  content: "";
+  width: 1px;
+  top: var(--track-start);
+  bottom: var(--track-end);
+  background: var(--border);
+}
+.turn-rail-track i {
+  width: 6px;
+  height: 2px;
+  margin-top: -1px;
+  background: color-mix(in srgb, var(--text-tertiary) 36%, transparent);
+}
+.turn-rail-track i[data-major] { width: 9px; background: color-mix(in srgb, var(--text-tertiary) 56%, transparent); }
+.turn-rail-track i[data-preview] { width: 11px; background: var(--text-primary); }
+.turn-rail-track i[data-reading] { width: 12px; background: var(--accent); }
+.turn-rail-track b {
+  width: 2px;
+  right: calc(var(--rail-axis) - .5px);
+  background: var(--accent);
+  opacity: .7;
+}
+.turn-rail-track span {
+  width: 4px;
+  height: 10px;
+  right: calc(var(--rail-axis) - 1.5px);
+  margin-top: -5px;
+  background: var(--accent);
+}
+.turn-rail-peek {
+  position: absolute;
+  right: 24px;
+  width: min(312px, 100cqi - 48px);
+  padding: 11px 14px 13px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  font: var(--ui-text-md)/1.65 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+.turn-rail-peek > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 5px;
+  font-size: var(--ui-text-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.turn-rail-peek > p {
+  margin: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  text-wrap: pretty;
+}

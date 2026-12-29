@@ -1,7 +1,0 @@
-.board-counts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 16px 18px 8px; color: var(--text-tertiary); font-size: var(--ui-text-xs); }
-.board-counts strong { color: var(--text-primary); }
-.board-list .panel-row { align-items: flex-start; line-height: 1.55; }
-.board-list .panel-row > svg { flex: none; margin-top: 3px; color: var(--accent); }
-.board-list .panel-row > span:first-of-type { flex: 1; }
-.board-list .panel-row[data-closed="true"] { color: var(--text-secondary); }
-.board-list .panel-row[data-closed="true"] > svg { color: var(--text-tertiary); }

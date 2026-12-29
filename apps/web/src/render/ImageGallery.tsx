@@ -1,0 +1,128 @@
+import { ChevronLeft, ChevronRight, ImageOff } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocale } from "../i18n.ts";
+import { Dialog, IconButton } from "../ui/index.ts";
+import { labels } from "./labels.ts";
+import "./gallery.css";
+
+export type ImageGalleryProps = {
+  images: readonly {
+    src: string;
+    fullSrc?: string;
+    name: string;
+    alt?: string;
+    sizeLabel?: string;
+  }[];
+  className?: string;
+};
+
+type ImageItem = ImageGalleryProps["images"][number];
+
+function Picture({ image, full }: { image: ImageItem; full?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  const t = labels[useLocale()];
+  if (failed)
+    return (
+      <span className="md-unavailable">
+        <ImageOff size={18} />
+        {t.unavailable}
+      </span>
+    );
+  return (
+    <img
+      src={full ? (image.fullSrc ?? image.src) : image.src}
+      alt={image.alt ?? image.name}
+      loading={full ? "eager" : "lazy"}
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function Lightbox({
+  images,
+  start,
+  close,
+}: {
+  images: ImageGalleryProps["images"];
+  start: number;
+  close: () => void;
+}) {
+  const [index, setIndex] = useState(start);
+  const t = labels[useLocale()];
+  const stage = useRef<HTMLDivElement>(null);
+  const count = images.length;
+  const current = index % count;
+  const image = images[current];
+  const move = useCallback(
+    (by: number) => setIndex((value) => (value + by + count) % count),
+    [count],
+  );
+  useEffect(() => {
+    const dialog = stage.current?.closest("dialog");
+    function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || count < 2) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      move(event.key === "ArrowLeft" ? -1 : 1);
+    }
+    dialog?.addEventListener("keydown", onKey);
+    return () => dialog?.removeEventListener("keydown", onKey);
+  }, [count, move]);
+  if (!image) return null;
+  return (
+    <Dialog open onClose={close} title={image.name || t.preview} className="md-lightbox" width="lg">
+      <div ref={stage} className="md-lightbox-stage">
+        <Picture image={image} key={image.fullSrc ?? image.src} full />
+      </div>
+      {count > 1 && (
+        <div className="md-lightbox-controls">
+          <IconButton aria-label={t.previous} onClick={() => move(-1)}>
+            <ChevronLeft size={18} />
+          </IconButton>
+          <span aria-live="polite">
+            {current + 1} / {count}
+          </span>
+          <IconButton aria-label={t.next} onClick={() => move(1)}>
+            <ChevronRight size={18} />
+          </IconButton>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+export function ImageGallery({ images, className = "" }: ImageGalleryProps) {
+  const [open, setOpen] = useState<number>();
+  const t = labels[useLocale()];
+  if (!images.length) return null;
+  const occurrences = new Map<string, number>();
+  return (
+    <span className={`md-gallery ${className}`}>
+      {images.map((image, i) => {
+        const order = occurrences.get(image.src) ?? 0;
+        occurrences.set(image.src, order + 1);
+        return (
+          <button
+            type="button"
+            key={`${image.src}:${order}`}
+            className="md-thumbnail"
+            title={image.name}
+            aria-label={`${t.preview}: ${image.name}`}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              setOpen(i);
+            }}
+          >
+            <Picture image={image} />
+            {image.sizeLabel && <span className="md-image-size">{image.sizeLabel}</span>}
+          </button>
+        );
+      })}
+      {open !== undefined && (
+        <Lightbox images={images} start={open} close={() => setOpen(undefined)} />
+      )}
+    </span>
+  );
+}

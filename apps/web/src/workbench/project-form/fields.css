@@ -1,0 +1,23 @@
+.wb-fields, .wb-field-options { display: grid; gap: 8px; min-width: 0; width: 100%; }
+.wb-fields > legend { padding: 0 0 7px; font-size: var(--ui-text-sm); font-weight: 550; }
+.wb-fields > button { justify-self: start; margin-left: -6px; }
+.wb-fields-row { display: flex; gap: 4px; align-items: center; }
+.wb-fields-row input, .wb-create-name, .wb-create-body textarea {
+  min-width: 0;
+  width: 100%;
+  flex: 1;
+  font: var(--ui-text-sm)/1.55 var(--font-ui);
+  padding: 7px 10px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.wb-fields-row input[aria-invalid] { border-color: var(--danger); }
+.wb-fields-row input:focus, .wb-create-name:focus, .wb-create-body textarea:focus { outline: 1px solid var(--focus-ring); outline-offset: 0; border-color: var(--focus-ring); }
+.wb-env-row input { font-family: var(--font-mono); }
+.wb-fields .wb-field-options { padding: 8px 0; color: var(--text-secondary); }
+.wb-field-options label { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
+.wb-field-options legend { padding-top: 8px; overflow-wrap: anywhere; color: var(--text-tertiary); }
+.wb-field-error, .wb-field-note { margin-top: 4px; font-size: var(--ui-text-xs); color: var(--danger); overflow-wrap: anywhere; }
+.wb-field-note { color: var(--warning); }

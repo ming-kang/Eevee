@@ -1,0 +1,27 @@
+.login-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  font: var(--ui-text-sm)/1.6 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+.login-stack > span { white-space: pre-wrap; color: var(--text-secondary); }
+.login-stack > .ui-button, .login-link { justify-self: start; }
+.login-link { font-weight: 500; text-underline-offset: 3px; }
+.login-link svg { vertical-align: -2px; }
+.login-code { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.login-code code { font-size: var(--ui-text-md); padding: 3px 8px; border-radius: var(--radius-xs); background: var(--bg-sunken); user-select: all; }
+.login-stack label { display: grid; gap: 6px; color: var(--text-primary); font-size: var(--ui-text-md); }
+.login-stack :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  font-size: var(--ui-text-sm);
+}
+@media (pointer: coarse) {
+  .login-stack :is(input, select, a) { min-height: 44px; }
+}

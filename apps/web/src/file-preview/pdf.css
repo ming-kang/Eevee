@@ -1,0 +1,19 @@
+.rich-pages { position:relative; overflow:auto; overflow-anchor:none; background:var(--bg-sunken); }
+.rich-pages > div { position:relative; }
+.rich-page { position:absolute; margin-inline:auto; left:0; right:0; overflow:hidden; box-shadow:var(--shadow-sm); color-scheme:only light; background:Canvas; --scale-round-x:1px; --scale-round-y:1px; }
+.rich-page-picture canvas, .rich-page-text { position:absolute; inset:0; width:100%; height:100%; }
+.rich-page-text { --min-font-size:1; overflow:clip; line-height:1; letter-spacing:normal; word-spacing:normal; text-size-adjust:none; forced-color-adjust:none; transform-origin:0 0; mix-blend-mode:multiply; }
+.rich-page-text[data-main-rotation="90"] { transform:rotate(90deg) translateY(-100%); }
+.rich-page-text[data-main-rotation="180"] { transform:rotate(180deg) translate(-100%,-100%); }
+.rich-page-text[data-main-rotation="270"] { transform:rotate(270deg) translateX(-100%); }
+.rich-page-text > :is(span, br) { position:absolute; cursor:text; white-space:pre; color:transparent; transform-origin:0 0; }
+.rich-page-text > span { font-size:calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height,0px)); transform:rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(calc(1 / var(--min-font-size))); }
+.rich-page-text ::selection { color:transparent; background:color-mix(in srgb,var(--accent) 40%,transparent); }
+.rich-page-text > br::selection { background:transparent; }
+.rich-page-link { position:absolute; background:transparent; border:none; padding:0; outline-offset:-2px; }
+.rich-page-link > span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.rich-page-link:is(:hover,:focus-visible) { background:var(--accent-soft); }
+.rich-go { display:flex; align-items:center; gap:5px; margin-inline:4px 12px; }
+.rich-go input { padding:3px 4px; text-align:right; border:1px solid var(--border); background:none; border-radius:var(--radius-xs); color:var(--text-primary); font-variant-numeric:tabular-nums; }
+.rich-search { position:absolute; top:8px; right:0; z-index:2; }
+@container rich (max-width:420px) { .rich-go { margin-inline:1px; } }

@@ -11,6 +11,9 @@ const engineTarget = process.env.EEVEE_ENGINE_URL ?? "http://127.0.0.1:13300";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  optimizeDeps: {
+    include: ["@pierre/diffs/worker/worker.js", "mammoth", "@e965/xlsx"],
+  },
   resolve: {
     alias: [
       // Mermaid imports elkjs, which adds 1.6 MB under EPL or GPL.

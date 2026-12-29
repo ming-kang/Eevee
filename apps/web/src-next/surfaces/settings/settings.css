@@ -1,4 +1,0 @@
-.settings-preview > :is(label,div) { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-block: 18px; border-bottom: 1px solid var(--border); }
-.settings-preview select { padding: 5px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--bg-raised); }
-.settings-preview input { accent-color: var(--accent); }
-@media (pointer: coarse) { .settings-preview select, .settings-preview input { min-height: 44px; } }

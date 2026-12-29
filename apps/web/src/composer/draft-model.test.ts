@@ -1,0 +1,287 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  ProjectId,
+  type SendMessageRequest,
+  SendMessageRequestSchema,
+  validateWithSchema,
+} from "@eevee/protocol";
+import {
+  compactRequest,
+  fileChoices,
+  insertCompletion,
+  quoteLinks,
+  triggerAt,
+} from "./completion-model.ts";
+import {
+  addText,
+  canSend,
+  composePrompt,
+  type Draft,
+  editReturned,
+  emptyDraft,
+  isLongPaste,
+  payload,
+  prepare,
+  readyFile,
+  removeFile,
+  splitPastes,
+} from "./draft-model.ts";
+import { type DraftShelf, decode } from "./draft-storage.ts";
+import { openDraft } from "./draft-store.ts";
+import { composing, enterAction, meter, shouldExpand } from "./input-model.ts";
+
+function fixture(draft: Draft = emptyDraft()) {
+  let shelf: DraftShelf = { draft };
+  return {
+    load: () => shelf,
+    save: async ({ draft, outbox }: DraftShelf) => {
+      shelf = decode(JSON.stringify({ draft, outbox }));
+    },
+  };
+}
+
+test("70 message / paste combinations keep offsets, prompt order, metadata and full Unicode text", () => {
+  const bodies = [
+    "",
+    "x",
+    "中文\r\n🦊",
+    "\n\n",
+    "x".repeat(29999),
+    "y".repeat(30000),
+    "短".repeat(30001),
+  ];
+  const cases = [
+    [],
+    [""],
+    ["one"],
+    ["一", "二"],
+    ["", "after"],
+    ["before", ""],
+    ["\n\n", " 🐾 "],
+    ["x\r\ny", "", "z"],
+    ["a".repeat(30000)],
+    ["a", "b", "c", "d"],
+  ];
+  let count = 0;
+  for (const text of bodies)
+    for (const blocks of cases) {
+      const long = text.length >= 30000;
+      const expected = [long ? "" : text, ...blocks, long ? text : ""].filter(Boolean).join("\n\n");
+      assert.equal(composePrompt(text, blocks), expected);
+      const pastes = blocks.map((text, i) => ({ localId: `p${i}`, name: `文本 ${i}`, text }));
+      const input = payload(
+        prepare({ ...emptyDraft(), text, pastes, annotations: [{ excerpt: "quote" }] }, "followUp"),
+      );
+      assert.equal(input.text, expected);
+      assert.equal(validateWithSchema(SendMessageRequestSchema, input).ok, true);
+      const meta = pastes.map(({ name, text }) => ({ name, length: text.length }));
+      assert.deepEqual(input.pastes ?? [], meta);
+      const restored = splitPastes(expected, meta);
+      assert.equal(restored.text, text);
+      assert.deepEqual(
+        restored.pastes.map((item) => item.text),
+        blocks,
+      );
+      count++;
+    }
+  assert.equal(count, 70);
+});
+
+test("paste boundaries include CRLF and malformed metadata never discards body text", () => {
+  assert.ok(isLongPaste("x".repeat(2000)));
+  assert.ok(!isLongPaste("x".repeat(1999)));
+  assert.ok(!isLongPaste("a\r\n".repeat(38)));
+  assert.ok(isLongPaste("a\r\n".repeat(39)));
+  assert.deepEqual(splitPastes("hello", [{ name: "paste", length: 3 }]), {
+    text: "hello",
+    pastes: [],
+  });
+});
+
+test("returned item keeps attachments and paused draft; editing cannot nest", async () => {
+  const previous = prepare({ ...emptyDraft(), text: "old" }, "steer");
+  const file = {
+    kind: "local" as const,
+    name: "file",
+    path: "/tmp/file",
+    size: 17,
+    modifiedAt: 13,
+  };
+  const item = {
+    id: 7,
+    text: "prompt\n\nblock",
+    pastes: [{ name: "paste", length: 5 }],
+    attachments: [file],
+    annotations: [{ excerpt: "origin" }],
+  };
+  const editing = editReturned(previous, item, "followUp");
+  assert.equal(editReturned(editing, item, "steer"), editing);
+  const store = openDraft(fixture(editing));
+  await store.send(async (input) => {
+    assert.deepEqual(input, {
+      text: item.text,
+      pastes: item.pastes,
+      attachments: item.attachments,
+      annotations: item.annotations,
+      returnId: 7,
+      mode: "followUp",
+      requestId: input.requestId,
+    });
+    assert.ok(input.requestId);
+  }, "steer");
+  assert.deepEqual(store.snapshot().draft, previous);
+});
+
+test("same-name failures are independent, incomplete uploads block sending and reload marks interruption", () => {
+  const file = readyFile({ kind: "local", path: "/x", name: "x", size: 20, modifiedAt: 13 }, "ok");
+  const draft: Draft = {
+    ...emptyDraft(),
+    text: "send",
+    attachments: [
+      file,
+      { localId: "fail", name: "x", size: 21, status: "failed", error: "oops" },
+      { localId: "waiting", name: "x", size: 20, status: "uploading" },
+    ],
+  };
+  const next = removeFile(draft, "fail");
+  assert.deepEqual(
+    next.attachments.map((f) => f.localId),
+    ["ok", "waiting"],
+  );
+  assert.ok(!canSend(next));
+  const recovered = decode(JSON.stringify({ draft: next }));
+  assert.equal(recovered.draft.attachments.at(-1)?.status, "failed");
+  assert.ok(canSend(removeFile(next, "waiting")));
+});
+
+test("an uncertain send survives reload with its whole identity and mode even if live state changes", async () => {
+  const storage = fixture({ ...emptyDraft(), text: "first", annotations: [{ excerpt: "note" }] });
+  const store = openDraft(storage);
+  let submission: SendMessageRequest | undefined;
+  await assert.rejects(
+    store.send(async (input) => {
+      submission = input;
+      throw new Error("uncertain");
+    }, "steer"),
+  );
+  assert.equal(store.snapshot().error, "uncertain");
+  store.change((draft) => ({ ...draft, annotations: [...draft.annotations] }));
+  assert.equal(store.snapshot().draft.submission?.requestId, submission?.requestId);
+  const next = openDraft(storage);
+  await next.send(async (input) => assert.deepEqual(input, submission), "followUp");
+  assert.deepEqual(next.snapshot().draft, emptyDraft());
+  store.change((d) => ({ ...d, annotations: [...d.annotations, { excerpt: "second" }] }));
+  assert.equal(store.snapshot().draft.submission, undefined);
+  store.flush();
+});
+
+test("late success and late rejection both preserve the next draft; retry never submits that new text", async () => {
+  for (const failure of [false, true]) {
+    const storage = fixture({ ...emptyDraft(), text: "first" });
+    const store = openDraft(storage);
+    const gate = Promise.withResolvers<void>();
+    let first: SendMessageRequest | undefined;
+    const sending = store.send(async (input) => {
+      first = input;
+      return gate.promise;
+    }, "steer");
+    store.change((d) => ({ ...d, text: "second" }));
+    if (failure) {
+      gate.reject(new Error("offline"));
+      await assert.rejects(sending);
+    } else {
+      gate.resolve();
+      await sending;
+    }
+    const reloaded = openDraft(storage);
+    assert.equal(reloaded.snapshot().draft.text, "second");
+    if (failure)
+      await reloaded.send(async (input) => assert.deepEqual(input, first), "followUp", true);
+    assert.equal(reloaded.snapshot().draft.text, "second");
+    assert.equal(reloaded.snapshot().outbox, undefined);
+  }
+});
+
+test("external input appends only visible plain text; protected commands and annotations are not injected", () => {
+  const original = { ...emptyDraft(), text: "existing" };
+  assert.equal(addText(original, "hello\u200b")?.text, "existing\n\nhello");
+  for (const invalid of [
+    "/compact",
+    "a /skill:demo",
+    "\u200b/compact",
+    '<annotations>\n{"excerpt":"quote"}\n</annotations>',
+    "x".repeat(4001),
+  ])
+    assert.equal(addText(original, invalid), undefined);
+  assert.equal(original.text, "existing");
+});
+
+test("IME, Enter preference and separate expand / collapse thresholds", () => {
+  assert.ok(composing({ isComposing: true, keyCode: 13 }, false));
+  assert.ok(composing({ isComposing: false, keyCode: 229 }, false));
+  assert.ok(composing({ isComposing: false, keyCode: 13 }, true));
+  const enter = { shiftKey: false, metaKey: false, altKey: false, ctrlKey: false };
+  assert.equal(enterAction(enter, false), "send");
+  assert.equal(enterAction(enter, true), "newline");
+  assert.equal(enterAction({ ...enter, shiftKey: true }, false), "newline");
+  assert.equal(enterAction({ ...enter, metaKey: true }, true), "send");
+  assert.equal(shouldExpand(false, 28, 24, false), false);
+  assert.equal(shouldExpand(false, 29, 24, false), true);
+  assert.equal(shouldExpand(true, 27, 24, false), true);
+  assert.equal(shouldExpand(true, 24, 24, false), false);
+  assert.equal(shouldExpand(false, 24, 24, true), true);
+});
+
+test("mention replacement respects cursor, spaces, same-root fallback and fullwidth triggers", () => {
+  const file = {
+    workspace: "ws-1" as const,
+    path: "src/with spaces.ts",
+    label: "src/with spaces.ts",
+    name: "with spaces.ts",
+    dir: "src",
+    mimeType: "text/plain",
+    size: 123,
+  };
+  const text = "看＠src 然后";
+  const token = triggerAt(text, 5);
+  const option = fileChoices([file])[0];
+  assert.ok(token && option);
+  assert.equal(insertCompletion(text, token, option).text, '看 @"src/with spaces.ts" 然后');
+  assert.equal(
+    fileChoices(
+      [{ ...file, label: `code/${file.path}` }],
+      [{ path: "/a/code" }, { path: "/b/code" }],
+    )[0]?.attachment?.kind,
+    "workspace",
+  );
+  assert.equal(triggerAt("user@host", 9), undefined);
+  assert.equal(triggerAt("／skill", 6)?.kind, "slash");
+  assert.deepEqual(compactRequest("/compact 重点"), { instructions: "重点" });
+  assert.equal(compactRequest("/compacting"), undefined);
+});
+
+test("pasted internal worker and task links do not degrade to ticket IDs", () => {
+  const project = ProjectId.parse("p-11111111-1111-4111-8111-111111111111");
+  const origin = "http://localhost:5221";
+  const url = `${origin}/#/p/${project}`;
+  const task = `${url}/tasks?ticket=t-4&worker=w-5&task=task-6`;
+  assert.equal(quoteLinks(task, project, origin), task);
+  const head = `${url}/file?path=foo.ts&mode=diff&revision=HEAD&line=3-5`;
+  assert.equal(quoteLinks(head, project, origin), head);
+  for (const anchor of ["page=12&mode=preview", "section=overview&mode=preview"]) {
+    const source = `${url}/file?path=reader.pdf&${anchor}`;
+    assert.equal(quoteLinks(source, project, origin), source);
+  }
+  const malformed = `${url}/ticket/t-4?worker=w-5。`;
+  assert.equal(quoteLinks(malformed, project, origin), malformed);
+  assert.equal(
+    quoteLinks(`${url}/ticket/t-4?worker=w-5&entry=17`, project, origin),
+    "eevee:w-5/m-17",
+  );
+  assert.equal(meter(undefined), undefined);
+  assert.deepEqual(
+    meter(850, { provider: "x", id: "a", contextWindow: 1200 }, { reserveTokens: 200 }),
+    { used: 850, limit: 1000, percent: 85 },
+  );
+});

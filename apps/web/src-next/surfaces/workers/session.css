@@ -1,5 +1,0 @@
-.worker-messages { background: var(--bg-canvas); padding: 12px; }
-.worker-messages article { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bubble-worker); }
-.worker-messages article + article { margin-top: 12px; }
-.worker-messages article[data-role="router"] { background: var(--bubble-router); border-color: var(--bubble-router-border); }
-.worker-messages p { margin-top: 4px; }

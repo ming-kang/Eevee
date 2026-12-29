@@ -1,0 +1,154 @@
+.td-surface {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.td-wait {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  padding: var(--sheet-inset);
+  overflow-y: auto;
+}
+
+.td-sheet {
+  width: min(var(--sheet-max), 100cqi - 2 * var(--sheet-inset));
+  margin-inline: auto;
+}
+
+.td-nav, .td-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+  color: var(--text-tertiary);
+  font-size: var(--ui-text-xs);
+  white-space: nowrap;
+}
+.td-nav {
+  min-height: 45px;
+  margin-top: 26px;
+  border-bottom: 1px solid var(--border);
+}
+.td-actions { margin-inline-start: auto; }
+.td-actions > button[aria-haspopup] { margin-inline-start: -5px; color: inherit; }
+.td-actions .td-pending { color: var(--link); font-weight: 550; }
+
+.td-nav .td-tabs {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 23px;
+  padding: 0;
+  background: none;
+  border-radius: 0;
+}
+.td-tabs > button[role="tab"] {
+  position: relative;
+  height: 44px;
+  min-width: 34px;
+  padding: 0 1px;
+  border: none;
+  border-radius: 0;
+  color: var(--text-tertiary);
+  font: 450 var(--ui-text-md)/1.55 var(--font-ui);
+  letter-spacing: .01em;
+}
+.td-tabs:lang(en) > button[role="tab"] { min-width: 5em; }
+.td-tabs > button[role="tab"]:hover { color: var(--text-primary); }
+.td-tabs > button[aria-selected="true"] {
+  font-weight: 600;
+  color: var(--text-primary);
+  background: none;
+  box-shadow: none;
+}
+.td-tabs > button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px;
+}
+
+.td-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable both-edges;
+}
+.td-panel:focus-visible { outline-offset: -2px; }
+.td-reading { padding-block: 29px 78px; }
+.td-reading > .ui-empty { user-select: none; }
+.td-title {
+  margin: 0 0 18px;
+  font: 620 calc(var(--reading-size) + 8px)/1.45 var(--font-prose);
+  color: var(--text-primary);
+  text-wrap: balance;
+  word-break: keep-all;
+  line-break: strict;
+}
+.td-workers .td-title { margin-bottom: 24px; }
+.td-reading .td-prose {
+  color: var(--text-body);
+  line-height: var(--reading-line);
+  letter-spacing: .007em;
+  line-break: strict;
+  text-wrap: pretty;
+}
+.td-prose :is(h2,h3,h4,h5,h6) {
+  color: var(--text-primary);
+  font-weight: 600;
+  letter-spacing: .01em;
+  line-height: 1.55;
+}
+.td-reading .td-prose h2 { font-size: calc(var(--reading-size) + 1px); margin-block: 1.9em .62em; }
+.td-reading .td-prose h3 { font-size: var(--reading-size); margin-block: 1.5em .5em; }
+.td-reading .td-prose > :first-child { margin-top: 0; }
+.td-reading .td-prose li + li { margin-top: .55em; }
+.td-reading .td-prose li > :is(ol, ul) { margin-block: .45em; }
+.td-prose :not(pre) > code { color: var(--text-primary); letter-spacing: -.005em; }
+
+.td-quote.ui-button {
+  position: fixed;
+  z-index: 20;
+  translate: 0 -100%;
+  border-color: var(--border);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-md);
+  color: var(--text-primary);
+}
+.td-quote.ui-button:enabled:hover { background: var(--bg-sunken); }
+
+.td-confirm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+  font: var(--ui-text-sm)/1.6 var(--font-ui);
+}
+.td-confirm p { margin: 0; color: var(--text-secondary); }
+.td-meta { color: var(--text-tertiary); font-size: var(--ui-text-xs); }
+.td-danger[data-variant="outline"] { color: var(--danger); }
+
+@media (max-height: 800px) {
+  .td-nav { margin-top: 16px; }
+  .td-reading { padding-block: 23px 40px; }
+  .td-title { margin-bottom: 13px; }
+}
+@media (pointer: coarse) {
+  .td-tabs > button[role="tab"] { min-width: 44px; }
+}
+@container sheet (max-width: 450px) {
+  .td-nav { margin-top: 4px; gap: 8px; }
+  .td-nav .td-tabs { gap: 14px; }
+  .td-actions { gap: 6px; }
+  .td-reading { padding-top: 18px; }
+  .td-title { margin-bottom: 12px; }
+}

@@ -1,0 +1,25 @@
+.st-scope { max-width: min(75%, 320px); flex-wrap: nowrap; }
+.st-usage-total, .st-chart-dates { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.st-usage-total {
+  padding: 20px;
+  color: var(--text-secondary);
+  background: var(--bg-canvas);
+  border-radius: var(--radius-md);
+  font-variant-numeric: tabular-nums;
+  margin: 16px 0 24px;
+}
+.st-usage-total strong { display: block; font-weight: 550; color: var(--text-primary); font-size: calc(var(--ui-text-md) * 1.5); }
+.st-usage-total small { font-size: var(--ui-text-sm); font-weight: 400; color: var(--text-secondary); }
+.st-chart { height: 116px; display: flex; margin: 12px 0 4px; border-bottom: 1px solid var(--border-strong); }
+.st-chart button { padding: 0; flex: 1; min-width: 0; display: flex; align-items: flex-end; justify-content: center; border: 0; background: transparent; }
+.st-chart button span { width: 76%; max-width: 30px; background: color-mix(in srgb, var(--accent) 58%, var(--bg-surface)); border-radius: 3px 3px 0 0; }
+.st-chart button[data-picked] { background: var(--bg-hover); }
+.st-chart button[data-picked] span { background: var(--accent); }
+.st-usage-list { margin: 0; }
+.st-usage-list div { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(84px, auto); gap: 4px 16px; border-bottom: 1px solid var(--border); padding: 10px 0; }
+.st-usage-list dd { margin: 0; font-variant-numeric: tabular-nums; color: var(--text-secondary); text-align: end; }
+@container settings (max-width: 495px) {
+  .st-usage-list div { grid-template-columns: 1fr 1fr; }
+  .st-usage-list dt { grid-column: 1 / -1; }
+  .st-usage-list dd:first-of-type { text-align: start; }
+}

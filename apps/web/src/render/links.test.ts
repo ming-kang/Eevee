@@ -1,0 +1,212 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { BackgroundTaskId, ProjectId, TicketId, WorkerId } from "@eevee/protocol";
+import { formatHash } from "../route.ts";
+import { headingIndex, parseMarkdownLink, resolveLink } from "./links.ts";
+
+const origin = "http://127.0.0.1:5201";
+const projectId = ProjectId.parse("p-491c6af8-3e11-48a9-9a2b-f6452f51c8e5");
+const other = ProjectId.parse("p-a13223bb-1111-4111-9abc-123456780000");
+const ticketId = TicketId.from(9);
+const workerId = WorkerId.from(42);
+const taskId = BackgroundTaskId.from(3);
+const resolve = (link: string) => parseMarkdownLink(link, projectId, origin);
+
+test("document headings support literal names, mixed-script slugs and repeated headings", () => {
+  const headings = ["Intro", "第一章： Hello world!", "Intro"];
+  assert.equal(headingIndex(headings, "第一章-hello-world"), 1);
+  assert.equal(headingIndex(headings, "第一章： Hello world!"), 1);
+  assert.equal(headingIndex(headings, "intro-1"), 2);
+  assert.equal(headingIndex(headings, "no-such-heading"), -1);
+});
+
+test("document links stay in their workspace, resolve fragments, and never escape the root", () => {
+  const file = { workspace: "ws-abc", path: "docs/intro/hello world.md" } as const;
+  const open = (href: string) => parseMarkdownLink(href, projectId, origin, file);
+  const target = { projectId, view: "file", ws: file.workspace };
+  assert.deepEqual(open("./same.md"), {
+    kind: "internal",
+    route: { ...target, path: "docs/intro/same.md" },
+  });
+  assert.deepEqual(open("../images/hello%20world.png?raw=1"), {
+    kind: "internal",
+    route: { ...target, path: "docs/images/hello world.png" },
+  });
+  assert.deepEqual(open("/README.md#回顾"), {
+    kind: "internal",
+    route: { ...target, path: "README.md", section: "回顾" },
+  });
+  assert.deepEqual(open("#First%20topic"), {
+    kind: "internal",
+    route: { ...target, path: file.path, section: "First topic" },
+  });
+  assert.deepEqual(open("#L3-L5"), {
+    kind: "internal",
+    route: { ...target, path: file.path, line: "3-5" },
+  });
+  assert.deepEqual(open("../../src/a.ts#L6"), {
+    kind: "internal",
+    route: { ...target, path: "src/a.ts", line: "6" },
+  });
+  assert.deepEqual(open("eevee:t-9"), resolve("eevee:t-9"));
+  for (const unsafe of [
+    "../../../x",
+    "..\\..\\..\\a.ts",
+    "/%2e%2e/escape",
+    "%2e%2e/../../escape",
+    "a%2fsecret",
+    "c:/file.txt",
+    "foo%00bar",
+    "#%zz",
+  ])
+    assert.equal(open(unsafe), undefined, unsafe);
+});
+
+test("only complete, safe page fragments on PDF files become page targets", () => {
+  const file = { workspace: "ws-docs", path: "docs/index.md" } as const;
+  assert.deepEqual(resolve("eevee:file/a.pdf#page=2"), {
+    kind: "internal",
+    route: { view: "file", projectId, path: "a.pdf", page: 2 },
+  });
+  assert.deepEqual(parseMarkdownLink("manual.PDF#page=7", projectId, origin, file), {
+    kind: "internal",
+    route: { view: "file", projectId, path: "docs/manual.PDF", ws: file.workspace, page: 7 },
+  });
+  assert.deepEqual(resolve("eevee:file/a.pdf?diff#L3-L8"), {
+    kind: "internal",
+    route: { view: "file", projectId, path: "a.pdf", line: "3-8", mode: "diff" },
+  });
+  for (const href of [
+    "a.md#page=1",
+    "a.pdf#page=0",
+    "a.pdf#page=02",
+    "a.pdf#page=1.5",
+    "a.pdf#page=2&zoom",
+    "a.pdf#page=9007199254740992",
+  ]) {
+    const [path, section] = href.split("#");
+    assert.deepEqual(resolve(href), {
+      kind: "internal",
+      route: { view: "file", projectId, path, section },
+    });
+  }
+});
+
+test("same-origin work links preserve project, worker, task, and focused message", () => {
+  for (const route of [
+    { view: "ticket", projectId, ticketId },
+    { view: "ticket", projectId: other, ticketId, workerId, entry: "867" },
+    { view: "tasks", projectId, ticketId, workerId, taskId },
+    { view: "file", projectId, ws: "ws-z2", path: "文件/1 + % #.ts", line: "9-15" },
+  ] as const) {
+    const hash = formatHash(route);
+    for (const prefix of ["", "/", "/index.html", `${origin}/`, `${origin}/index.html`]) {
+      assert.deepEqual(resolve(prefix + hash), { kind: "internal", route });
+    }
+  }
+});
+
+test("only Eevee references and current hash routes are internal", () => {
+  for (const href of [
+    `https://example.org/#/p/${projectId}/ticket/t-9`,
+    `${origin}/other-page#/p/${projectId}/ticket/t-9`,
+    `${origin}/other.html#/p/${projectId}/ticket/t-9`,
+    "http://example.org/p?q=42",
+    "mailto:team@example.org",
+  ])
+    assert.deepEqual(resolve(href), { kind: "external", href });
+  for (const href of [
+    "",
+    "#bogus",
+    "#/bad",
+    "#/p/nope/file",
+    "javascript:alert(1)",
+    "data:text/html,html",
+    "file:///c:/x",
+    "../etc",
+    "eevee:t-0",
+    "eevee:w-4/m-0",
+    "eevee:file/%2e%2e/secrets",
+  ]) {
+    assert.equal(resolve(href), undefined, href);
+  }
+});
+
+test("eevee references retain the target project; worker-only links need a ticket lookup", () => {
+  assert.deepEqual(resolve("eevee:t-9"), {
+    kind: "internal",
+    route: { view: "ticket", projectId, ticketId },
+  });
+  assert.deepEqual(parseMarkdownLink(`eevee:${other}/t-9`), {
+    kind: "internal",
+    route: { view: "ticket", projectId: other, ticketId },
+  });
+  assert.deepEqual(resolve("eevee:w-42"), { kind: "worker", projectId, workerId });
+  assert.deepEqual(resolve(`eevee:${other}/w-42/m-17`), {
+    kind: "worker",
+    projectId: other,
+    workerId,
+    entry: "17",
+  });
+  assert.deepEqual(resolve("eevee:m-88"), {
+    kind: "internal",
+    route: { view: "board", projectId, panel: "chat", entry: "88" },
+  });
+  assert.equal(parseMarkdownLink("eevee:t-9"), undefined);
+  assert.equal(parseMarkdownLink("eevee:file/a.ts"), undefined);
+});
+
+test("worker and workspace lookups retain message, line and workspace binding", async () => {
+  const { signal } = new AbortController();
+  const api: Parameters<typeof resolveLink>[0] = {
+    async getWorkerTicket(project, worker, cancellation) {
+      assert.equal(project, other);
+      assert.equal(worker, workerId);
+      assert.equal(cancellation, signal);
+      return { ticketId };
+    },
+    async resolveProjectFile(project, query, cancellation) {
+      assert.equal(project, projectId);
+      assert.equal(query.workspace, "frontend");
+      assert.equal(cancellation, signal);
+      return { directory: { workspace: "ws-x", path: "src" } };
+    },
+  };
+  const worker = resolve(`eevee:${other}/w-42/m-17`);
+  const file = resolve("eevee:file/src?workspace=frontend#L5");
+  assert.ok(worker?.kind === "worker" && file?.kind === "workspace");
+  assert.deepEqual(await resolveLink(api, worker, signal), {
+    view: "ticket",
+    projectId: other,
+    ticketId,
+    workerId,
+    entry: "17",
+  });
+  assert.deepEqual(await resolveLink(api, file, signal), {
+    view: "file",
+    projectId,
+    ws: "ws-x",
+    path: "src",
+    line: "5",
+  });
+});
+
+test("file links decode once and move the line range to a query instead of nesting hashes", () => {
+  const route = { view: "file", projectId, path: "src/hello world.ts", line: "5-12" };
+  for (const href of [
+    "./src/hello%20world.ts#L5-L12",
+    "src/hello%20world.ts:5-12",
+    "eevee:file/src/hello%20world.ts#L5-12",
+  ]) {
+    assert.deepEqual(resolve(href), { kind: "internal", route });
+  }
+  assert.deepEqual(resolve("eevee:file/100%25%20%23.md?workspace=ws-21&diff#L19"), {
+    kind: "internal",
+    route: { view: "file", projectId, path: "100% #.md", ws: "ws-21", line: "19", mode: "diff" },
+  });
+  assert.deepEqual(resolve("eevee:file/src/a.ts?workspace=frontend#L2"), {
+    kind: "workspace",
+    workspace: "frontend",
+    route: { view: "file", projectId, path: "src/a.ts", line: "2" },
+  });
+});

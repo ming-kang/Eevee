@@ -1,0 +1,20 @@
+.hs-mark.ui-button[aria-pressed="true"] svg { color: var(--accent); }
+.hs-mark-form { display: grid; gap: 14px; font-size: var(--ui-text-sm); }
+.hs-mark-form p { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.hs-mark-form textarea, .hs-mark-form input {
+  display: block; width: 100%; min-width: 0; border: 1px solid var(--border-strong);
+  background: var(--bg-surface); color: var(--text-primary); border-radius: var(--radius-md);
+  padding: 9px 11px; font: inherit; line-height: 1.65; resize: vertical;
+}
+.hs-mark-form textarea { font-size: var(--ui-text-md); }
+.hs-mark-form .hs-mark-refs { display: flex; flex-wrap: wrap; gap: 6px; }
+.hs-mark-form .hs-mark-matches { display: grid; max-height: 214px; overflow-y: auto; }
+.hs-mark-form .hs-mark-match { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px; text-align: left; border-radius: var(--radius-sm); }
+.hs-mark-match[aria-pressed="true"] { color: var(--accent); }
+.hs-mark-match:enabled:hover { background: var(--bg-hover); }
+.hs-mark-match:disabled { opacity: 0.6; }
+.hs-mark-match > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs-mark-match > small { flex: none; color: var(--text-secondary); font-size: var(--ui-text-xs); }
+.hs-mark-match > svg { flex: none; }
+.hs-mark-form .hs-mark-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 8px; }
+.hs-mark-actions .hs-remove { margin-right: auto; color: var(--danger); }

@@ -1,0 +1,51 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__NONCE__'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'" />
+    <script nonce="__NONCE__" src="__LIBRARY__"></script>
+  </head>
+  <body>
+    <script nonce="__NONCE__">
+      addEventListener("message", async (event) => {
+        if (event.source !== parent || !event.ports.length) return;
+        const port = event.ports[0];
+        const { source, dark } = event.data;
+        try {
+          mermaid.initialize({
+            startOnLoad: false,
+            securityLevel: "strict",
+            suppressErrorRendering: true,
+            maxEdges: 300,
+            maxTextSize: 32768,
+            htmlLabels: false,
+            flowchart: { htmlLabels: false, minNodeWidth: 0 },
+            layout: "dagre",
+            theme: dark ? "dark" : "neutral",
+            fontFamily: 'system-ui, sans-serif',
+          });
+          const { svg } = await mermaid.render("diagram", source);
+          const drawing = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
+          if (drawing.localName !== "svg") throw new Error("Invalid diagram");
+          drawing.querySelectorAll("script,foreignObject,image,iframe,object,embed,animate,set").forEach(el => el.remove());
+          const [,, width, height] = drawing.getAttribute("viewBox").trim().split(/[ ,]+/).map(Number);
+          if (!(width > 0 && height > 0)) throw new Error("Empty diagram");
+          const scale = Math.min(2.5, 3072 / Math.max(width, height));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.ceil(width * scale));
+          canvas.height = Math.max(1, Math.ceil(height * scale));
+          drawing.setAttribute("width", String(canvas.width));
+          drawing.setAttribute("height", String(canvas.height));
+          drawing.style.removeProperty("max-width");
+          const image = new Image();
+          image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(drawing));
+          await image.decode();
+          canvas.getContext("2d").drawImage(image, 0, 0);
+          canvas.toBlob(blob => port.postMessage(blob), "image/png");
+        } catch (error) {
+          port.postMessage(null);
+        }
+      });
+    </script>
+  </body>
+</html>

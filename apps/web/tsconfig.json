@@ -40,9 +40,7 @@
   },
   "include": [
     "src/**/*.ts",
-    "src/**/*.tsx",
-    "src-next/**/*.ts",
-    "src-next/**/*.tsx"
+    "src/**/*.tsx"
   ],
   "exclude": [
     "dist",

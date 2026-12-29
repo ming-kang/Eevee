@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { lexMarkdown } from "./lexer.ts";
+
+test("math tokens keep TeX intact, excluding escaped dollars, prices and literal code", () => {
+  const tokens = lexMarkdown(
+    "Cost $12, $15. $x_i$ and \\(y^2\\) `literal $z$` \\$not-math.\n\n$$\n\\frac{1}{2}\n$$\n\n\\[a+b\\]",
+  );
+  const paragraph = tokens[0];
+  assert.ok(paragraph?.type === "paragraph");
+  assert.deepEqual(
+    paragraph.tokens.filter((t) => t.type === "formula").map((t) => "text" in t && t.text),
+    ["x_i", "y^2"],
+  );
+  assert.deepEqual(
+    tokens.flatMap((t) => (t.type === "formula" && t.display ? [t.text] : [])),
+    ["\\frac{1}{2}", "a+b"],
+  );
+});
+
+test("bare Eevee references become explicit links without splitting a worker message or nesting anchors", () => {
+  const [p] = lexMarkdown(
+    "@t-2 eevee:w-19/m-14 eevee:t-2foo `eevee:t-6` [eevee:t-14](eevee:t-42) eevee:w-19/m-1/bad",
+  );
+  assert.ok(p?.type === "paragraph");
+  const links = p.tokens.flatMap((t) => (t.type === "link" ? [t] : []));
+  assert.deepEqual(
+    links.map((t) => t.href),
+    ["eevee:t-2", "eevee:w-19/m-14", "eevee:t-42"],
+  );
+  assert.deepEqual(
+    links.at(-1)?.tokens?.map((t) => t.type),
+    ["text"],
+  );
+});
+
+test("bare file links keep line ranges and do not absorb adjacent punctuation", () => {
+  const [paragraph] = lexMarkdown(
+    "文件 eevee:file/src/a.ts?workspace=ws-a#L2-L7，或 eevee:file/docs/README.md.",
+  );
+  assert.ok(paragraph?.type === "paragraph");
+  assert.deepEqual(
+    paragraph.tokens.flatMap((token) => (token.type === "link" ? [token.href] : [])),
+    ["eevee:file/src/a.ts?workspace=ws-a#L2-L7", "eevee:file/docs/README.md"],
+  );
+});
+
+test("GFM task lists, tables and fences stay structured rather than being expanded as text", () => {
+  const tokens = lexMarkdown(
+    "- [x] shipped\n- [ ] pending\n\n| A | B |\n|---|---|\n| a | b |\n\n```genui\n<Text>eevee:t-1 $x$</Text>\n```",
+  );
+  const list = tokens.find((t) => t.type === "list");
+  assert.deepEqual(
+    list?.items.map((item) => item.checked),
+    [true, false],
+  );
+  assert.equal(tokens.find((t) => t.type === "table")?.header.length, 2);
+  const code = tokens.find((t) => t.type === "code");
+  assert.equal(code?.lang, "genui");
+  assert.equal(code?.text, "<Text>eevee:t-1 $x$</Text>");
+});

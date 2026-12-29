@@ -1,5 +1,0 @@
-.project-files h2 { padding: 16px 9px 8px; font-weight: 550; }
-.project-files .panel-row { min-height: 30px; justify-content: flex-start; gap: 8px; padding: 5px 8px; font-size: var(--ui-text-xs); color: var(--text-secondary); }
-.project-files .panel-row svg { flex: none; color: var(--text-tertiary); }
-.project-files .panel-row span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: calc(100% - 22px); }
-@media (pointer: coarse) { .project-files .panel-row { min-height: 44px; } }
