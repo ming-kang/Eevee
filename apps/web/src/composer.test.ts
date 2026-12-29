@@ -17,7 +17,7 @@ import {
   startMention,
 } from "./composer-mentions.ts";
 import { assetRequest, filesInPaste, sortAttachments } from "./composer-paste.ts";
-import { pendingUserInputs, queuedRowText, queueView } from "./composer-queue.ts";
+import { isEmptyQueueEdit, pendingUserInputs, queuedRowText, queueView } from "./composer-queue.ts";
 import { compactInvocation, filterSlashCommands, slashQuery } from "./composer-slash.ts";
 import { createCompositionGuard } from "./composition-guard.ts";
 import {
@@ -347,6 +347,52 @@ test("editing a queued message remembers its timing and gives the paused draft b
   writeDraft(s, "key", editing);
   assert.deepEqual(readDraft(s, "key"), editing);
   assert.deepEqual(leaveDraft({ ...editing, text: "Changed" }), typing);
+});
+
+test("Back only releases an empty queued edit, not a regular draft or pending edits", () => {
+  const paused = { text: "未完成", attachments: [paste] };
+  const editing = editQueuedDraft(paused, { id: 42, text: "原文", attachments: [] });
+  const cleared = { ...editing, text: "" };
+  assert.equal(isEmptyQueueEdit(emptyDraft()), false);
+  assert.equal(isEmptyQueueEdit(editing), false);
+  assert.equal(isEmptyQueueEdit({ ...cleared, attachments: [photo] }), false);
+  assert.equal(isEmptyQueueEdit({ ...cleared, annotations: [{ excerpt: "保留" }] }), false);
+  assert.equal(isEmptyQueueEdit(cleared), true);
+  assert.equal(leaveDraft(cleared), paused);
+});
+
+test("resubmitting the same queued edit sends once with its original timing and restores all paused content", async (t) => {
+  t.after(() => clearProjectDrafts(projectA));
+  const store = getDraftStore(routerDraftKey(projectA));
+  const paused = { text: "未完成", attachments: [paste], annotations: [{ excerpt: "引用" }] };
+  const queued = {
+    id: 42,
+    text: "照原样",
+    attachments: [photo],
+    annotations: [{ excerpt: "待办" }],
+  };
+  store.change(() => paused);
+  for (const mode of ["steer", "followUp"] as const) {
+    store.swap((current) => editQueuedDraft(current, queued, mode));
+    const restored = store.snapshot().draft.paused;
+    const attempts: ReturnType<typeof draftMessage>[] = [];
+    const submit = () =>
+      store.send(async (draft) => {
+        attempts.push(draftMessage(draft));
+      }, store.snapshot().draft.withdrawn?.mode);
+    await Promise.all([submit(), submit()]);
+    assert.equal(attempts.length, 1);
+    assert.deepEqual(attempts[0], {
+      text: queued.text,
+      attachments: queued.attachments,
+      annotations: queued.annotations,
+      returnId: 42,
+      requestId: attempts[0]?.requestId,
+      ...(mode === "followUp" ? { mode } : {}),
+    });
+    assert.equal(store.snapshot().draft, restored);
+    assert.deepEqual(restored, paused);
+  }
 });
 
 test("readiness blocks even empty drafts, but image preview support does not gate sending", () => {

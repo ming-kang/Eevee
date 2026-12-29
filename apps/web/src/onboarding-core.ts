@@ -5,11 +5,7 @@ import type {
   WorkerModelsPatch,
   WorkerProfile,
 } from "@eevee/protocol";
-import {
-  configuredWorkerProfiles,
-  WORKER_PROFILE_DESCRIPTIONS,
-  WORKER_PROFILES,
-} from "@eevee/protocol";
+import { configuredWorkerProfiles, WORKER_PROFILES } from "@eevee/protocol";
 import { readStorageJson, removeStorage, writeStorage } from "./storage.ts";
 
 const ONBOARDING_KEY = "eevee:onboarding";
@@ -102,7 +98,6 @@ export function onboardingProfiles(
     const model = id in patch ? patch[id] : workers?.[id];
     return {
       id,
-      description: WORKER_PROFILE_DESCRIPTIONS[id],
       model: isModelAvailable(model, models) ? model : null,
     };
   });

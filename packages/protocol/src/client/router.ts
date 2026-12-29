@@ -25,6 +25,9 @@ import {
 } from "../schemas/threads.ts";
 import {
   type MarkRequest,
+  type RouterCalendar,
+  type RouterCalendarQuery,
+  RouterCalendarSchema,
   type TreePage,
   TreePageSchema,
   type TreeQuery,
@@ -172,6 +175,18 @@ export function createRouterClient(transport: HttpTransport) {
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/router/tree${buildQuery(query)}`,
         TreePageSchema,
+        signal,
+      );
+    },
+
+    getRouterCalendar(
+      projectId: ProjectId,
+      query: RouterCalendarQuery,
+      signal?: AbortSignal,
+    ): Promise<RouterCalendar> {
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/router/calendar${buildQuery(query)}`,
+        RouterCalendarSchema,
         signal,
       );
     },

@@ -14,6 +14,7 @@ import { useFindShortcut } from "./find-shortcut.ts";
 import type { ReadReply } from "./genui/readable.ts";
 import { useI18n } from "./i18n.tsx";
 import type { TranscriptItem } from "./transcript.ts";
+import { useTranscriptSupplement } from "./transcript-supplement.tsx";
 import { type FindMatch, findMatches } from "./transcript-targets.ts";
 
 export function useTranscriptFind(
@@ -23,10 +24,19 @@ export function useTranscriptFind(
   read: ReadReply,
   prefix: readonly TranscriptItem[],
   tail: readonly TranscriptItem[],
+  chat: boolean,
   searchHistory?: (search: string) => void,
 ) {
   const { t, locale } = useI18n();
   const frame = useRef<HTMLDivElement>(null);
+  const { active: supplement, dismiss } = useTranscriptSupplement(
+    chat,
+    hidden,
+    frame,
+    read,
+    prefix,
+    tail,
+  );
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selection, select] = useState<FindMatch>();
@@ -71,6 +81,7 @@ export function useTranscriptFind(
   }
 
   const openFind = useCallback(() => {
+    if (chat) return searchHistory?.("");
     if (findInput.current) {
       findInput.current.focus();
       findInput.current.select();
@@ -79,7 +90,7 @@ export function useTranscriptFind(
     previousFocus.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setFindOpen(true);
-  }, []);
+  }, [chat, searchHistory]);
   useImperativeHandle(findRef, () => openFind, [openFind]);
 
   function closeFind() {
@@ -88,7 +99,7 @@ export function useTranscriptFind(
   }
   useOverlay(findOpen && !hidden, closeFind);
 
-  useFindShortcut(frame, !hidden, openFind);
+  useFindShortcut(frame, !hidden && (!chat || !!searchHistory), openFind);
   useLayoutEffect(() => {
     if (findOpen) {
       findInput.current?.focus();
@@ -110,15 +121,15 @@ export function useTranscriptFind(
       current={currentIndex}
       count={matchCount}
       move={moveMatch}
-      searchHistory={
-        searchHistory &&
-        (() => {
-          closeFind();
-          searchHistory(query.trim());
-        })
-      }
       close={closeFind}
     />
   ) : null;
-  return { frame, bar, match, query, openFind };
+  return {
+    frame,
+    bar,
+    match: supplement?.match ?? match,
+    query: supplement?.query ?? query,
+    dismissSupplement: supplement ? dismiss : undefined,
+    openFind,
+  };
 }

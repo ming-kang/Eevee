@@ -31,6 +31,8 @@ import {
   ReadTaskQuerySchema,
   type ResolveProjectFileQuery,
   ResolveProjectFileQuerySchema,
+  type RouterCalendarQuery,
+  RouterCalendarQuerySchema,
   type RouterTurnsQuery,
   RouterTurnsQuerySchema,
   type SearchTicketsQuery,
@@ -347,10 +349,21 @@ export function parseRouterTurnsQuery(url: URL): RouterTurnsQuery {
   return parseQueryWithSchema(url, RouterTurnsQuerySchema, fields);
 }
 
+const treeFilters = {
+  mode: queryString,
+  source: queryString,
+  marked: queryBool,
+  query: queryString,
+};
+export function parseRouterCalendarQuery(url: URL): RouterCalendarQuery {
+  const fields = { ...treeFilters, month: queryString };
+  validateQueryKeys(url, fields);
+  return parseQueryWithSchema(url, RouterCalendarQuerySchema, fields);
+}
+
 export function parseTreeQuery(url: URL): TreeQuery {
   const fields = {
-    mode: queryString,
-    query: queryString,
+    ...treeFilters,
     date: queryString,
     before: queryInt,
     after: queryInt,

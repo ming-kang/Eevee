@@ -1,4 +1,4 @@
-import { centerView, type Place } from "./place.ts";
+import { centerView, type Place, surfacePane } from "./place.ts";
 
 const WIDE_MIN = 1040;
 const DRAWER_MIN = 800;
@@ -33,7 +33,7 @@ export function paneVisibility(
   const navOverlays = kind === "drawer" || kind === "compact";
   const chatOverlays = kind === "compact";
   const navClosed = mobile || navOverlays ? place.surface !== "sidebar" : hidden.nav;
-  const chatClosed = mobile || chatOverlays ? place.surface !== "chat" : hidden.chat;
+  const chatClosed = mobile || chatOverlays ? surfacePane(place.surface) !== "chat" : hidden.chat;
   const drawer =
     navOverlays && !navClosed ? "left" : chatOverlays && !chatClosed ? "right" : undefined;
   return { shown, navOverlays, chatOverlays, navClosed, chatClosed, drawer } as const;

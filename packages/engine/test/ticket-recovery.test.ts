@@ -454,7 +454,7 @@ test("HOME relocation and index rebuild keep Ticket decisions, annotations, Mark
       assert.deepEqual(obsolete.tickets, []);
       assert.deepEqual(obsolete.matches, []);
 
-      const marked = await client.getRouterTree(first.projectId, { mode: "marked" });
+      const marked = await client.getRouterTree(first.projectId, { marked: true });
       assert.deepEqual(
         marked.rows.map((row) => row.entryId),
         [first.entryId],

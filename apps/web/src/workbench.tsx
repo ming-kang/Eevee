@@ -6,7 +6,7 @@ import type {
   QuestionId,
   WorkspaceFile,
 } from "@eevee/protocol";
-import { History, PanelLeftOpen, PanelRightClose, Plus, Search } from "lucide-react";
+import { PanelLeftOpen, PanelRightClose, Plus, Search } from "lucide-react";
 import {
   Activity,
   Suspense,
@@ -26,11 +26,15 @@ import { activeBoardWork, type BoardSelection, ticketAnchor } from "./board.ts";
 import { BoardList } from "./board-list.tsx";
 import { CenterTabs } from "./center-tabs.tsx";
 import { runCompactAttempt } from "./compact-attempts.ts";
-import { ConversationReaders, useConversationReaders } from "./conversation-readers.tsx";
+import {
+  ConversationHistory,
+  ConversationTasks,
+  useConversationReaders,
+} from "./conversation-readers.tsx";
 import { isTabBound } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
 import { type RouterFocus, routerFocusKey } from "./eevee-links.ts";
-import { FILE_SEARCH_ID, FileExplorer } from "./file-explorer.tsx";
+import { FileExplorer } from "./file-explorer.tsx";
 import { useGenuiEnabled } from "./genui/enabled.ts";
 import { fillRouterDraft } from "./genui/fill-draft.ts";
 import { CommandPalette } from "./global-commands.tsx";
@@ -48,10 +52,11 @@ import {
   type Place,
   START,
   screenOf,
+  surfacePane,
   UNPOINTED,
 } from "./place.ts";
 import { otherProjectsAttention, type ProjectActivity } from "./project-activity.ts";
-import { cleanupProjectClientState, getProjectIcon } from "./project-client.ts";
+import { cleanupProjectClientState } from "./project-client.ts";
 import { ProjectStateProvider, useProjectFeed } from "./project-events.tsx";
 import { ProjectList } from "./project-list.tsx";
 import { ProjectSwitcher } from "./project-switcher.tsx";
@@ -60,6 +65,7 @@ import type { MessageFocus } from "./quote.ts";
 import type { ReadinessAttention } from "./readiness-core.ts";
 import { Router } from "./router.tsx";
 import { RouterConversationProvider } from "./router-conversation.tsx";
+import { RouterTasksButton } from "./router-tasks.tsx";
 import { SelectionProvider } from "./selection-quote.tsx";
 import type { SettingsSection } from "./settings.tsx";
 import { ariaShortcut, runShortcut, shortcutHint } from "./shortcuts.ts";
@@ -155,6 +161,7 @@ export function Workbench({
     chatClosed,
     openNav,
     openChat,
+    closeHistory,
     dismissNav,
     dismissChat,
     toggleNav,
@@ -205,8 +212,17 @@ export function Workbench({
     enter,
     leave,
   });
-  const readers = useConversationReaders(enter, tabs);
-  const { openHistory, openRecord, openTasks, markMessage, searchHistory, currentTurn } = readers;
+  const historyActive = surface === "history" && !removed;
+  const readers = useConversationReaders(enter, tabs, historyActive, layout.openChat);
+  const {
+    openHistory,
+    openSummary,
+    openRecord,
+    openTasks,
+    markMessage,
+    searchHistory,
+    currentTurn,
+  } = readers;
   const questions = removed ? EMPTY_QUESTIONS : (state?.questions ?? EMPTY_QUESTIONS);
   const waitingTickets = useMemo(() => ticketsWaitingForUser(questions), [questions]);
   const activeWork = useMemo(
@@ -218,7 +234,8 @@ export function Workbench({
     [tabs],
   );
   const covered = !!drawer || (layout.mobile && surface !== "center");
-  const routerSeen = !chatClosed && drawer !== "left";
+  const rightVisible = !chatClosed && drawer !== "left";
+  const routerSeen = rightVisible && !historyActive;
   const reads = useReplyReads();
   const otherProjects = useMemo(
     () => otherProjectsAttention(activity, projects, project.id, reads),
@@ -303,10 +320,11 @@ export function Workbench({
     );
   }, [showBoard]);
 
+  const findFile = useRef<() => void>(null);
   const browseFiles = useCallback(() => {
     if (kind === "mobile") enter(documentPlace());
     else openNav();
-    requestAnimationFrame(() => document.getElementById(FILE_SEARCH_ID)?.focus());
+    requestAnimationFrame(() => findFile.current?.());
   }, [enter, kind, openNav]);
 
   const openMobileView = useCallback(
@@ -368,8 +386,8 @@ export function Workbench({
   });
   const arrive = useEffectEvent(() => {
     const { returning, landing, frame } = entry;
-    if (surface === "chat") {
-      if (!frame?.chatClosed) layout.openChat();
+    if (surfacePane(surface) === "chat") {
+      if (historyActive || !frame?.chatClosed) layout.openChat();
       if (!returning && place.message) setRouterFocus(place.message);
     }
     if (!returning && !landing) return;
@@ -443,7 +461,6 @@ export function Workbench({
       openOverlay: setOverlay,
     });
 
-  const projectIcon = getProjectIcon(project.id);
   const pageName =
     placeSubject(place, tickets) ??
     {
@@ -460,57 +477,59 @@ export function Workbench({
   const running = !layout.mobile && shown === "document" && activeWork && (
     <button
       type="button"
-      className="running-pill"
+      className="running-work"
       title={[activeWork.title, activeWork.progress].filter(Boolean).join(" · ")}
       onClick={() =>
         activeWork.count > 1 ? showActiveWork() : openBoardItem(activeWork.selection)
       }
     >
       <span className="ev-dot" aria-hidden="true" />
-      {t("{count} in progress", { count: activeWork.count })}
+      <span>{t("{count} in progress", { count: activeWork.count })}</span>
+      <span aria-hidden="true">{activeWork.count}</span>
     </button>
   );
-  const findInRouter = useRef<() => void>(null);
-  const routerActions = useMemo(
-    () => (
-      <>
+  const collapseChat = useMemo(
+    () =>
+      !layout.mobile && (
         <button
           type="button"
           className="icon"
-          aria-label={t("Find in conversation")}
-          title={shortcutHint(t("Find in conversation"), "find")}
-          onClick={() => findInRouter.current?.()}
+          data-pane-control="right-close"
+          aria-label={t("Collapse chat")}
+          title={shortcutHint(t("Collapse chat"), "chat")}
+          aria-controls="workbench-chat"
+          onClick={dismissChat}
         >
-          <Search />
+          <PanelRightClose />
         </button>
+      ),
+    [layout.mobile, dismissChat, t],
+  );
+  const routerActions = useMemo(
+    () => (
+      <>
         {!removed && (
           <button
             type="button"
             className="icon"
-            aria-keyshortcuts={ariaShortcut("history")}
-            aria-label={t("Conversation history")}
-            title={shortcutHint(t("Conversation history"), "history")}
+            data-pane-control="history-open"
+            aria-keyshortcuts={`${ariaShortcut("find")} ${ariaShortcut("history")}`}
+            aria-label={t("Find in conversation")}
+            title={`${shortcutHint(t("Find in conversation"), "find")}\n${shortcutHint(t("Conversation history"), "history")}`}
             onClick={openHistory}
           >
-            <History />
+            <Search />
           </button>
         )}
-        {!layout.mobile && (
-          <button
-            type="button"
-            className="icon"
-            data-pane-control="right-close"
-            aria-label={t("Collapse chat")}
-            title={shortcutHint(t("Collapse chat"), "chat")}
-            aria-controls="workbench-chat"
-            onClick={dismissChat}
-          >
-            <PanelRightClose />
-          </button>
-        )}
+        {!historyActive && collapseChat}
       </>
     ),
-    [openHistory, removed, t, layout.mobile, dismissChat],
+    [removed, openHistory, historyActive, collapseChat, t],
+  );
+  const waiting = questions.find((question) => question.status === "pending");
+  const jumpToDate = useCallback(
+    (entryId: number) => openRouterFocus({ kind: "message", entryId }),
+    [openRouterFocus],
   );
   const activeFile = useMemo(
     () =>
@@ -521,25 +540,30 @@ export function Workbench({
   );
 
   const navButton = useMemo(() => {
-    if (!navClosed || layout.mobile) return;
+    if (!navClosed) return;
     const notes = otherProjects?.labels.map((label) => t(label)) ?? [];
     return (
       <button
         type="button"
-        className="icon"
+        className="icon project-context"
         data-pane-control="left-open"
-        aria-label={[t("Expand sidebar"), ...notes].join(" · ")}
-        title={[shortcutHint(t("Expand sidebar"), "sidebar"), ...notes].join("\n")}
+        aria-label={[
+          t(layout.mobile ? "Projects" : "Expand sidebar"),
+          project.title,
+          ...notes,
+        ].join(" · ")}
+        title={[project.title, shortcutHint(t("Expand sidebar"), "sidebar"), ...notes].join("\n")}
         aria-controls="workbench-sidebar"
         onClick={toggleNav}
       >
-        <PanelLeftOpen />
+        {!layout.mobile && <PanelLeftOpen />}
+        <span>{project.title}</span>
         {otherProjects && (
           <span className="attention-dot" data-tone={otherProjects.tone} aria-hidden="true" />
         )}
       </button>
     );
-  }, [navClosed, toggleNav, otherProjects, layout.mobile, t]);
+  }, [navClosed, toggleNav, otherProjects, layout.mobile, project.title, t]);
 
   const richMarkdown = useMemo(
     () => ({
@@ -578,6 +602,8 @@ export function Workbench({
     <PanelBoundary resetKeys={[project.id]}>
       <FileExplorer
         project={project}
+        editProject={edit}
+        findRef={findFile}
         active={!removed && filesVisible}
         activeFile={activeFile}
         folder={folder}
@@ -589,12 +615,7 @@ export function Workbench({
       />
     </PanelBoundary>
   );
-  const showTabs =
-    summary.active ||
-    !layout.mobile ||
-    (surface === "center" &&
-      (shown !== "board" || openTickets.length > 0 || readers.historyOpen || readers.tasksOpen));
-  const tabStrip = showTabs && (
+  const tabStrip = (
     <CenterTabs
       project={project}
       shown={shown}
@@ -639,7 +660,7 @@ export function Workbench({
                 <main
                   ref={shell}
                   className="workbench"
-                  data-surface={surface}
+                  data-surface={surfacePane(surface)}
                   data-nav-closed={navClosed}
                   data-chat-closed={chatClosed}
                   data-resizing={layout.resizing}
@@ -726,13 +747,11 @@ export function Workbench({
                           </PanelBoundary>
                         </section>
                         {!removed && (
-                          <ConversationReaders
+                          <ConversationTasks
                             projectId={project.id}
                             readers={readers}
-                            shown={shown}
+                            hidden={shown !== "tasks"}
                             covered={covered}
-                            openMessage={openMessageRef}
-                            openTicket={(id, workerId) => applyBoardSelection({ id, workerId })}
                           />
                         )}
                         {openTickets.map((id) => {
@@ -797,14 +816,13 @@ export function Workbench({
                     className="chat pane"
                     id="workbench-chat"
                     aria-label={t("Router")}
-                    inert={!routerSeen}
-                    aria-hidden={!routerSeen || undefined}
+                    inert={!rightVisible}
+                    aria-hidden={!rightVisible || undefined}
                   >
-                    <PanelBoundary resetKeys={[project.id]} hidden={chatClosed}>
+                    <PanelBoundary resetKeys={[project.id]} hidden={!routerSeen}>
                       <Router
                         project={project}
                         enabled={!removed}
-                        projectIcon={projectIcon}
                         tickets={tickets}
                         running={state?.router.activity === "running"}
                         failed={state?.router.activity === "failed"}
@@ -817,19 +835,55 @@ export function Workbench({
                         markMessage={markMessage}
                         currentTurnRef={currentTurn}
                         openRecord={openRecord}
+                        openSummary={openSummary}
                         openTasks={openTasks}
                         searchHistory={searchHistory}
                         openQuoteAnchor={openQuoteAnchor}
-                        hidden={chatClosed}
+                        hidden={!routerSeen}
                         header={routerActions}
                         mobile={layout.mobile}
-                        findRef={findInRouter}
+                        onJump={jumpToDate}
                         openModels={settings}
                         connectionError={error}
                         readiness={attention?.router}
                         missedSince={missedSince}
                       />
                     </PanelBoundary>
+                    {readers.history && !removed && (
+                      <ConversationHistory
+                        projectId={project.id}
+                        request={readers.history}
+                        hidden={!historyActive || !rightVisible}
+                        openMessage={openMessageRef}
+                        openTicket={(id, workerId) => applyBoardSelection({ id, workerId })}
+                        onClose={closeHistory}
+                        quote={quote}
+                        actions={
+                          historyActive && (
+                            <>
+                              {waiting && (
+                                <button
+                                  type="button"
+                                  className="router-pending"
+                                  aria-label={t("{count} pending questions", {
+                                    count: state?.counts.pendingQuestions ?? 1,
+                                  })}
+                                  onClick={() => openQuestion(waiting.id)}
+                                >
+                                  {t("To answer")} {state?.counts.pendingQuestions}
+                                </button>
+                              )}
+                              <RouterTasksButton
+                                projectId={project.id}
+                                hidden={!rightVisible}
+                                openTasks={openTasks}
+                              />
+                              {collapseChat}
+                            </>
+                          )
+                        }
+                      />
+                    )}
                   </aside>
                   {drawer && (
                     <button

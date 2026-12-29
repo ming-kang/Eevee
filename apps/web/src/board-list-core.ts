@@ -1,9 +1,7 @@
 import {
   isClosedTicket,
   plainText,
-  type QuestionId,
   type RouterQuestion,
-  type RunFailureSummary,
   type TicketSummary as Ticket,
   type TicketId,
 } from "@eevee/protocol";
@@ -13,15 +11,10 @@ import { type BoardOrder, sortByPlacement, sortByRecency } from "./board-order.t
 const RECENT_CLOSED_LIMIT = 5;
 const QUESTION_SUBJECT_CHARACTERS = 160;
 
-export type BoardListAction =
-  { readonly kind: "question"; readonly id: QuestionId } | { readonly kind: "tasks" };
-
 type BoardListContent = {
   readonly summary?: string;
-  readonly question?: string;
-  readonly questionId?: QuestionId;
-  readonly failure?: RunFailureSummary;
-  readonly actions: readonly BoardListAction[];
+  readonly pending: readonly RouterQuestion[];
+  readonly worker?: Ticket["lastWorker"];
 };
 
 type BoardStanding = "question" | "active" | "idle" | "closed";
@@ -64,18 +57,19 @@ export function boardTicketGroups(
   };
 }
 
-function pendingBoardQuestion(
-  ticketId: TicketId,
+export function pendingTicketQuestions(
+  ticket: Ticket,
   questions: readonly RouterQuestion[],
-): RouterQuestion | undefined {
+): RouterQuestion[] {
+  if (isClosedTicket(ticket)) return [];
   return questions
-    .filter((question) => question.ticketId === ticketId && question.status === "pending")
+    .filter((question) => question.ticketId === ticket.id && question.status === "pending")
     .sort(
       (left, right) =>
         right.updatedAt - left.updatedAt ||
         right.createdAt - left.createdAt ||
         left.id.localeCompare(right.id),
-    )[0];
+    );
 }
 
 export function boardListTimestamp(ticket: Pick<Ticket, "closedAt" | "updatedAt">): number {
@@ -103,21 +97,12 @@ export function boardListContent(
   ticket: Ticket,
   questions: readonly RouterQuestion[],
 ): BoardListContent {
-  const closed = isClosedTicket(ticket);
-  const summary = boardListSummaryText(ticket.preview, ticket.title);
-  const pending = closed ? undefined : pendingBoardQuestion(ticket.id, questions);
-  const failure = closed ? undefined : ticket.lastWorker?.failure;
-
-  const actions: BoardListAction[] = [];
-  if (pending) actions.push({ kind: "question", id: pending.id });
-  if (ticket.activeTasks > 0) actions.push({ kind: "tasks" });
-
-  return {
-    ...(summary === undefined ? {} : { summary }),
-    ...(pending ? { question: questionSubject(pending), questionId: pending.id } : {}),
-    ...(failure ? { failure } : {}),
-    actions,
-  };
+  const pending = pendingTicketQuestions(ticket, questions);
+  const summary = pending.length ? undefined : boardListSummaryText(ticket.preview, ticket.title);
+  const last = ticket.lastWorker;
+  const showReply = last?.text && !pending.length && ticket.activity !== "running";
+  const worker = !isClosedTicket(ticket) && (last?.failure || showReply) ? last : undefined;
+  return { pending, summary, worker };
 }
 
 const TITLE_SEPARATORS = /^\s*[:：,，;；\-—–·|]/u;

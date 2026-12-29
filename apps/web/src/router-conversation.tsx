@@ -4,6 +4,7 @@ import { api } from "./api.ts";
 import { useConversation } from "./conversation.tsx";
 import type { Problem } from "./error-messages.ts";
 import { RouterTasksProvider } from "./router-tasks.tsx";
+import { TranscriptSupplementProvider } from "./transcript-supplement.tsx";
 
 type RouterConversation = {
   readonly view?: ConversationViewPayload;
@@ -35,7 +36,7 @@ export function RouterConversationProvider({
   return (
     <RouterConversationContext.Provider value={value}>
       <RouterTasksProvider projectId={projectId} enabled={enabled && tasksVisible}>
-        {children}
+        <TranscriptSupplementProvider>{children}</TranscriptSupplementProvider>
       </RouterTasksProvider>
     </RouterConversationContext.Provider>
   );

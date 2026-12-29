@@ -61,7 +61,7 @@ import {
   savePosition,
   type TranscriptFocus,
 } from "./transcript-position.ts";
-import { buildQuotedTargets, focusRowKey } from "./transcript-targets.ts";
+import { buildQuotedTargets, focusRow, replyThoughtKey } from "./transcript-targets.ts";
 import {
   type ReturnToReading,
   TranscriptPage,
@@ -216,40 +216,53 @@ const TranscriptRows = memo(function TranscriptRows({
   prefix: readonly TranscriptItem[];
   tail: readonly TranscriptItem[];
   unreadKey?: string;
-  renderRow: (item: TranscriptItem, grouped: boolean, groupedNext: boolean) => ReactNode;
+  renderRow: (
+    item: TranscriptItem,
+    grouped: boolean,
+    groupedNext: boolean,
+    identity: string,
+  ) => ReactNode;
 }) {
   const groupedBoundary = isGroupedMessage(prefix.at(-1), tail[0]);
   const [readKeys] = useState(createRowKeys);
   const rowKey = readKeys(prefix, tail);
   const settled = prefix.at(-1);
-  const settledKey = settled && rowKey(settled.key);
+  const settledKey = settled && rowKey(settled);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only the newest settled row can take over a streaming key.
   const prefixRows = useMemo(
     () =>
-      prefix.map((item, i) => (
-        <Fragment key={rowKey(item.key)}>
-          {unreadKey === item.key && <UnreadDivider />}
-          {renderRow(
-            item,
-            isGroupedMessage(prefix[i - 1], item),
-            i === prefix.length - 1 ? groupedBoundary : isGroupedMessage(item, prefix[i + 1]),
-          )}
-        </Fragment>
-      )),
+      prefix.map((item, i) => {
+        const identity = rowKey(item);
+        return (
+          <Fragment key={identity}>
+            {unreadKey === item.key && <UnreadDivider />}
+            {renderRow(
+              item,
+              isGroupedMessage(prefix[i - 1], item),
+              i === prefix.length - 1 ? groupedBoundary : isGroupedMessage(item, prefix[i + 1]),
+              identity,
+            )}
+          </Fragment>
+        );
+      }),
     [prefix, renderRow, groupedBoundary, settledKey, unreadKey],
   );
   if (!tail.length) return prefixRows;
   return prefixRows.concat(
-    tail.map((item, i) => (
-      <Fragment key={rowKey(item.key)}>
-        {unreadKey === item.key && <UnreadDivider />}
-        {renderRow(
-          item,
-          i === 0 ? groupedBoundary : isGroupedMessage(tail[i - 1], item),
-          isGroupedMessage(item, tail[i + 1]),
-        )}
-      </Fragment>
-    )),
+    tail.map((item, i) => {
+      const identity = rowKey(item);
+      return (
+        <Fragment key={identity}>
+          {unreadKey === item.key && <UnreadDivider />}
+          {renderRow(
+            item,
+            i === 0 ? groupedBoundary : isGroupedMessage(tail[i - 1], item),
+            isGroupedMessage(item, tail[i + 1]),
+            identity,
+          )}
+        </Fragment>
+      );
+    }),
   );
 });
 
@@ -265,7 +278,9 @@ export const Transcript = memo(function Transcript({
   latestRef,
   currentTurnRef,
   openRecord,
+  openSummary,
   searchHistory,
+  onReadingDate,
   onReturn,
   questions,
   ensureQuestion,
@@ -293,7 +308,9 @@ export const Transcript = memo(function Transcript({
   latestRef?: Ref<() => void>;
   currentTurnRef?: RefObject<string | undefined>;
   openRecord?: (entryId: number, toolCallId: string) => void;
+  openSummary?: (entryId: number) => void;
   searchHistory?: (search: string) => void;
+  onReadingDate?: (date?: string) => void;
   onReturn?: (back?: ReturnToReading) => void;
   questions?: readonly RouterQuestion[];
   ensureQuestion?: (id: QuestionId) => void;
@@ -405,19 +422,22 @@ export const Transcript = memo(function Transcript({
     readReply,
     prefix,
     tail,
+    chat,
     searchHistory,
   );
-  const { frame, bar, query, match } = find;
+  const { frame, query, match } = find;
   const matchKey = match?.key;
   const visibleItems = useMemo(() => (tail.length ? [...prefix, ...tail] : prefix), [prefix, tail]);
   const unreadKey = useMemo(
     () => firstMissedKey(visibleItems, missedSince),
     [visibleItems, missedSince],
   );
-  const rowKey =
+  const destinationRow =
     target && target.conversationId === conversationId
-      ? focusRowKey(visibleItems, target.key)
+      ? focusRow(visibleItems, target.key)
       : undefined;
+  const stepKey = chat && target?.offset === undefined ? destinationRow?.stepKey : undefined;
+  const rowKey = stepKey ?? destinationRow?.key;
   const found = useMemo(
     () =>
       !rowKey || !target ? undefined : rowKey === target.key ? target : { ...target, key: rowKey },
@@ -445,9 +465,11 @@ export const Transcript = memo(function Transcript({
   );
   const viewport = useTranscriptViewport({
     hidden,
+    onReadingDate,
     onReturn,
     chat,
     items: view ? visibleItems : undefined,
+    dateRows: { prefix, tail },
     latestId: latestEntryId,
     projectId,
     focus: found,
@@ -455,6 +477,7 @@ export const Transcript = memo(function Transcript({
     onEarlier: canLoadEarlier && !request && !loadError ? showEarlier : undefined,
     match,
     query,
+    dismissSupplement: find.dismissSupplement,
   });
   const {
     ref,
@@ -463,7 +486,6 @@ export const Transcript = memo(function Transcript({
     handleWorkedExpand,
     showJump,
     unreadCount,
-    floatingDate,
     jumpToLatest: scrollToLatest,
     jumpTo,
     jump,
@@ -476,6 +498,7 @@ export const Transcript = memo(function Transcript({
   const reader = useReadingMemory<HTMLDivElement>(
     chat ? "router" : `worker:${conversationId}`,
     chat ? "transcript" : "none",
+    { restoreScroll: !chat || !match },
   );
   const transcriptRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -512,6 +535,7 @@ export const Transcript = memo(function Transcript({
         messageKey={key}
         mode={mode}
         match={matchKey === key}
+        matchThought={matchKey === replyThoughtKey(key)}
         grouped={chat && grouped}
         groupedNext={chat && groupedNext}
         flashing={flashingKey === key}
@@ -552,7 +576,7 @@ export const Transcript = memo(function Transcript({
     [projectId, taskOwner, onOpenTask],
   );
   const renderRow = useCallback(
-    (item: TranscriptItem, grouped: boolean, groupedNext: boolean) => {
+    (item: TranscriptItem, grouped: boolean, groupedNext: boolean, identity: string) => {
       switch (item.kind) {
         case "gap":
           return (
@@ -584,8 +608,13 @@ export const Transcript = memo(function Transcript({
           return (
             <WorkedGroup
               item={item}
-              flashing={flashingKey === item.key}
-              foldKey={JSON.stringify([projectId, conversationId, item.key])}
+              chat={chat}
+              reveal={stepKey && destinationRow?.key === item.key ? found : undefined}
+              flashing={
+                flashingKey === item.key ||
+                (!!stepKey && flashingKey === stepKey && destinationRow?.key === item.key)
+              }
+              foldKey={JSON.stringify([projectId, conversationId, identity])}
               matchKey={match?.groupKey === item.key ? matchKey : undefined}
               openRecord={openRecord}
               jumpResult={jumpResult}
@@ -620,8 +649,11 @@ export const Transcript = memo(function Transcript({
               className="summary-divider"
               data-transcript-key={item.key}
               data-find-skip
-              aria-pressed={activeKey === item.key}
-              onClick={(event) => show(item, event.currentTarget)}
+              aria-pressed={chat ? undefined : activeKey === item.key}
+              disabled={chat && !openSummary}
+              onClick={(event) =>
+                chat ? openSummary?.(item.entryId) : show(item, event.currentTarget)
+              }
             >
               <span>{t("Conversation summary")}</span>
             </button>
@@ -635,6 +667,7 @@ export const Transcript = memo(function Transcript({
       load,
       projectId,
       show,
+      openSummary,
       activeKey,
       jump,
       matchKey,
@@ -642,6 +675,9 @@ export const Transcript = memo(function Transcript({
       flashingKey,
       conversationId,
       handleWorkedExpand,
+      stepKey,
+      destinationRow?.key,
+      found,
       openRecord,
       jumpResult,
       onOpenTask,
@@ -699,14 +735,7 @@ export const Transcript = memo(function Transcript({
             <X />
           </button>
         </div>
-      ) : (
-        chat &&
-        !bar && (
-          <div className="floating-date-pill" aria-hidden="true">
-            {floatingDate && <span className="tabular-nums">{floatingDate}</span>}
-          </div>
-        )
-      )}
+      ) : null}
       {findBar}
       {summaryReader}
       <div className="transcript scroll" ref={transcriptRef} {...viewport.events}>
@@ -781,6 +810,7 @@ export const Transcript = memo(function Transcript({
         >
           {unreadCount > 0 && <span className="jump-badge tabular-nums">{unreadCount}</span>}
           <ArrowDown />
+          {chat && <span>{t("Jump to latest")}</span>}
         </button>
       )}
       <TurnRail

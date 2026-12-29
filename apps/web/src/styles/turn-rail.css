@@ -17,14 +17,14 @@
   .turn-scroll:focus-visible { outline: 2px solid var(--ev-accent); }
   .turn-rail > input:active { cursor: grabbing; }
   .turn-ticks > span {
-    @apply absolute left-2 h-0.5 w-2.5 -translate-y-1/2 rounded-full opacity-60 transition-[width,opacity] duration-150;
+    @apply absolute left-2 h-0.5 w-2 -translate-y-1/2 rounded-full opacity-60;
     background: var(--ev-faint);
   }
   .turn-rail[data-router] .turn-ticks > span { @apply right-2 left-auto; }
-  .turn-ticks > span[data-distance="2"] { @apply w-3 opacity-75; }
-  .turn-ticks > span[data-distance="1"] { @apply w-3.5 opacity-95; }
+  .turn-ticks > span[data-distance="2"] { @apply w-2.5 opacity-75; }
+  .turn-ticks > span[data-distance="1"] { @apply w-3 opacity-95; }
   .turn-ticks > span[data-distance="0"] { @apply w-4 opacity-100; background: var(--ev-subtle); }
-  .turn-ticks > span[data-current] { @apply h-[3px] w-5 opacity-100; background: var(--ev-fg); }
+  .turn-ticks > span[data-current] { @apply h-[3px] w-5 opacity-100; background: var(--ev-accent); }
   .turn-rail:has(input:first-of-type:focus-visible) .turn-ticks > span[data-distance="0"] {
     outline: 2px solid var(--ev-accent);
     outline-offset: 3px;
@@ -58,7 +58,7 @@
   }
   .turn-rail-preview strong { @apply block truncate font-normal; }
   .turn-rail-preview button[data-selected] strong { @apply line-clamp-2 whitespace-normal font-medium; overflow-wrap: anywhere; }
-  .turn-rail-preview button > span { @apply line-clamp-1 text-muted; font-size: var(--ev-reading-meta); }
+  .turn-rail-preview button > span { @apply mt-0.5 line-clamp-2 wrap-anywhere text-muted; font-size: var(--ev-reading-meta); }
   .turn-placeholder::after {
     content: "";
     @apply block w-4/5 rounded-full;
@@ -78,7 +78,7 @@
     .turn-rail[data-router] { display: block; }
     .transcript:has(~ .turn-rail[data-router]) { scrollbar-width: none; }
     .transcript:has(~ .turn-rail[data-router]) .transcript-inner {
-      padding-right: max(var(--ev-gutter), 2.25rem);
+      padding-right: max(var(--ev-gutter), 2.75rem);
       @media (pointer: coarse) { padding-right: max(var(--ev-gutter), 3.5rem); }
     }
   }

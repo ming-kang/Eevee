@@ -16,6 +16,7 @@ const emptyIndex: RouterHistoryIndex = {
   following: () => [],
   calendar: () => [],
   search: () => [],
+  treeDays: () => [],
   tree: () => [],
   turns: () => undefined,
   close: () => {},

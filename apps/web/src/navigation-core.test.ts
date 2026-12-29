@@ -101,6 +101,39 @@ function opened(hash = `#/${a}`) {
   return { browser, history: browser.open() };
 }
 
+test("history opens beside a file and browser back restores the search then its origin", () => {
+  const { history, browser } = opened();
+  const file = { path: "notes.md" };
+  history.go({ center: "document", file });
+  history.go({ surface: "history" });
+  assert.deepEqual(browser.trail, ["/", "/files/notes.md", "/history"]);
+  assert.equal(history.current.place.center, "document");
+  assert.equal(mobileView(history.current.place), "conversation");
+  const search = history.current.entry;
+  history.go(chatPlace(history.current.place, { kind: "message", entryId: 17 }));
+  browser.travel(-1);
+  assert.equal(history.current.entry, search);
+  assert.equal(history.current.place.surface, "history");
+  browser.travel(-1);
+  assert.deepEqual(history.current.place.file, file);
+  browser.travel(1);
+  assert.equal(history.current.entry, search);
+  const reopened = browser.open();
+  assert.equal(reopened.current.place.surface, "history");
+  assert.deepEqual(reopened.current.place.file, file);
+});
+
+test("a direct history link uses the Router, not a center tab", () => {
+  const { history } = opened(`#/${a}/history`);
+  assert.deepEqual(history.current.place, { ...START, surface: "history" });
+  for (const kind of ["wide", "drawer", "compact", "mobile"] as const) {
+    assert.notEqual(
+      screenOf(history.current.place, kind),
+      screenOf({ ...START, surface: "chat" }, kind),
+    );
+  }
+});
+
 test("browser back and forward restore a place together with its own view state", () => {
   const { browser, history } = opened();
   history.go(inspect(1));

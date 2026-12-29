@@ -5,7 +5,7 @@ import type {
   ProviderDetail,
   WorkerModels,
 } from "@eevee/protocol";
-import { ArrowLeft, ChevronRight, FolderOpen, Languages, Plug, Plus, RotateCw } from "lucide-react";
+import { ArrowLeft, ChevronRight, FolderOpen, Languages, Plus, RotateCw } from "lucide-react";
 import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from "react";
 import { api, invalidateModelCatalog, useModelCatalog, useQuery } from "./api.ts";
 import { ThemeToggle } from "./appearance.tsx";
@@ -22,6 +22,7 @@ import { FieldError, type FormAction, useFormAction } from "./form-fields.tsx";
 import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import { ModelCascader } from "./model-picker.tsx";
+import { profileTasks } from "./model-picker-core.ts";
 import {
   firstUnfinishedStep,
   isModelAvailable,
@@ -159,7 +160,6 @@ function Setup({
   const [draft, setDraft] = useState(readOnboardingDraft);
   const [pickedRouter, setPickedRouter] = useState<ModelChoice>();
   const [picked, setPicked] = useState<PickedProfiles>({});
-  const [back, setBack] = useState(false);
   const unfinished = firstUnfinishedStep(models, config.router, config.workers);
   const step = shownStep(draft.step, unfinished);
   const reached = ONBOARDING_STEPS.indexOf(step);
@@ -184,7 +184,6 @@ function Setup({
   }
 
   function go(next: OnboardingStep) {
-    setBack(ONBOARDING_STEPS.indexOf(next) < reached);
     save({ ...draft, step: next });
   }
 
@@ -247,11 +246,10 @@ function Setup({
   const title = draft.directory ? resolveProjectTitle(draft.title, draft.directory) : draft.title;
   return (
     <div className="welcome-stage" ref={stage}>
-      <div className="welcome-screen" key={step} data-back={back || undefined}>
+      <div className="welcome-screen" key={step}>
         {screen()}
       </div>
       <WelcomePreview
-        step={step}
         models={models}
         router={reached >= ONBOARDING_STEPS.indexOf("router") ? router : undefined}
         profiles={reached >= ONBOARDING_STEPS.indexOf("workers") ? profiles.rows : undefined}
@@ -269,7 +267,6 @@ function Screen({
   form,
   submit,
   action,
-  disabled,
   back,
   children,
 }: {
@@ -279,7 +276,6 @@ function Screen({
   form: FormAction;
   submit: () => Promise<void>;
   action: ReactNode;
-  disabled?: boolean;
   back?: () => void;
   children?: ReactNode;
 }) {
@@ -289,7 +285,7 @@ function Screen({
       {...form.props}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!form.busy && !disabled) void form.run(submit);
+        if (!form.busy) void form.run(submit);
       }}
     >
       <div className="welcome-heading">
@@ -312,7 +308,7 @@ function Screen({
             <ArrowLeft aria-hidden="true" /> {t("Back")}
           </button>
         )}
-        <button type="submit" className="primary" disabled={disabled || form.busy}>
+        <button type="submit" className="primary" disabled={form.busy}>
           {action}
         </button>
       </footer>
@@ -362,20 +358,13 @@ function ProvidersScreen({
           "Sign in with a supported subscription or use an API key. You can connect multiple providers.",
         )}
         form={form}
-        submit={async () => next()}
-        action={t("Continue")}
-        disabled={!connected.length}
+        submit={async () => {
+          if (connected.length) next();
+          else setConnecting(true);
+        }}
+        action={t(connected.length ? "Continue" : "Add provider")}
       >
-        {connected.length === 0 ? (
-          <button type="button" className="welcome-tile" onClick={() => setConnecting(true)}>
-            <Plug aria-hidden="true" />
-            <span>
-              <strong>{t("Add provider")}</strong>
-              <span>{t("Sign in or use an API key")}</span>
-            </span>
-            <ChevronRight aria-hidden="true" />
-          </button>
-        ) : (
+        {connected.length > 0 && (
           <>
             <ul className="welcome-card">
               {connected.map(({ id, name, count }) => (
@@ -529,11 +518,11 @@ function WorkersScreen({
       back={back}
     >
       <ul className="welcome-card">
-        {profiles.rows.map(({ id, description, model }) => (
+        {profiles.rows.map(({ id, model }) => (
           <li key={id} className="welcome-profile">
             <div>
               <strong>{id}</strong>
-              <span>{t(description)}</span>
+              <span>{t(profileTasks[id])}</span>
             </div>
             <ModelCascader
               label={id}

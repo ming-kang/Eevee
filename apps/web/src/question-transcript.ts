@@ -15,11 +15,13 @@ type QuestionIndex = ReadonlyMap<QuestionId, RouterQuestion>;
 
 export const questionKey = (id: QuestionId) => `question:${id}`;
 
-export function questionReminders(
+export function questionAttention(
   questions: readonly RouterQuestion[],
   visible: ReadonlySet<QuestionId>,
 ) {
-  return questions.filter(({ id, status }) => status === "pending" && !visible.has(id));
+  const pending = questions.filter(({ status }) => status === "pending");
+  const reminders = pending.filter(({ id }) => !visible.has(id));
+  return { count: pending.length, next: reminders[0] ?? pending[0], reminders };
 }
 
 export function ticketsWaitingForUser(questions: readonly RouterQuestion[]): ReadonlySet<TicketId> {

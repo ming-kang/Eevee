@@ -2,6 +2,7 @@ import type { ProjectId, ProjectSummary, ProjectUsageResponse } from "@eevee/pro
 import { type KeyboardEvent, useCallback, useMemo, useRef, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
+import { SEARCH_THRESHOLD } from "./provider-form.ts";
 import { Select } from "./select.tsx";
 import {
   lastUsageDays,
@@ -118,6 +119,10 @@ function DailyUsage({ daily }: { daily: UsageReport["daily"] }) {
             />
           </button>
         ))}
+      </div>
+      <div className="usage-dates" aria-hidden="true">
+        {days[0] && <span>{dateLabel(days[0].date)}</span>}
+        {days[last] && <span>{dateLabel(days[last].date)}</span>}
       </div>
     </section>
   );
@@ -242,10 +247,12 @@ export function UsageTab({
   const project = projects.find(({ id }) => id === selected);
   if (!projects.length) return <Empty>{t("No projects yet.")}</Empty>;
   return (
-    <div className="grid gap-4">
-      <div className="flex">
+    <div className="usage-report">
+      <div className="settings-inline-row">
+        <span id="usage-project">{t("Select project")}</span>
         <Select
-          ariaLabel={t("Select project")}
+          ariaLabelledBy="usage-project"
+          searchable={projects.length > SEARCH_THRESHOLD}
           value={project?.id ?? ""}
           options={[
             { value: "", label: t("All projects") },

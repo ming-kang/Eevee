@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type EntryModelMessagePayload, formatCompaction, type LiveState } from "@eevee/protocol";
+import { chatTail } from "./chat-work.ts";
 import { contextUsage } from "./context-meter.ts";
 import { livePhaseLabel } from "./run-feedback.ts";
 import { stepTarget } from "./step-target.ts";
@@ -24,12 +25,14 @@ import {
 } from "./transcript.ts";
 import {
   findMatches,
+  focusRow,
   focusRowKey,
   buildQuotedTargets as quotedTargets,
 } from "./transcript-targets.ts";
 import { cleanOutput, diffStats, toolAction, toolSummary } from "./transcript-tools.ts";
 import { BREAK, visibleText } from "./visible-text.ts";
 import {
+  chatWorkOpen,
   lastLine,
   stepChanges,
   stepHeading,
@@ -41,6 +44,7 @@ import { roots } from "./workspace-fixture.test-helper.ts";
 
 type LiveSpec = {
   busy?: boolean;
+  timestamp?: number;
   partialText?: string;
   partialThinking?: string;
   partialToolCalls?: { id: string; name: string; arguments?: Record<string, unknown> }[];
@@ -61,7 +65,12 @@ const live = (p: LiveSpec = {}): LiveState => {
   return {
     ...(p.busy === false ? {} : { run: { taskId: 1, inputs: [], turns: 0 } }),
     ...(content.length
-      ? { generation: { attempt: 1, message: { role: "assistant", content } } }
+      ? {
+          generation: {
+            attempt: 1,
+            message: { role: "assistant", content, timestamp: p.timestamp },
+          },
+        }
       : {}),
     ...(p.activeTools ? { tools: p.activeTools } : {}),
     ...(p.nestedTools ? { nestedTools: p.nestedTools } : {}),
@@ -185,6 +194,80 @@ test("a date divider appears once when the local day changes between user turns"
     ["2026-12-24"],
   );
   assert.ok(!JSON.stringify(finalItems).includes("eevee.date-anchor"));
+});
+
+test("the first visible Router answer starts the new local day, not the next prompt", () => {
+  const midnight = new Date(2026, 11, 1).getTime();
+  const entries = [
+    e(1, [u("Last night", { timestamp: midnight - 12000 })], "pi.user"),
+    e(2, [a("First answer", { timestamp: midnight + 10000 })], "pi.assistant"),
+    e(3, [u("Another question", { timestamp: midnight + 20000 })], "pi.user"),
+    e(4, [a("Another answer", { timestamp: midnight + 30000 })], "pi.assistant"),
+  ];
+  assert.deepEqual(
+    reduce(entries).map((row) => row.key),
+    ["1:0", "date:2026-12-01", "2:0", "3:0", "4:0"],
+  );
+  assert.deepEqual(
+    reduce(entries.slice(1)).map((row) => row.key),
+    ["2:0", "3:0", "4:0"],
+    "a new history window does not inherit a date across a gap",
+  );
+});
+
+test("a streamed midnight reply and a replayed tool tail agree about the day boundary", () => {
+  const midnight = new Date(2026, 0, 1).getTime();
+  const entries = [
+    e(1, [u("Check", { timestamp: midnight - 300 })], "pi.user"),
+    e(2, [a([c("look", "read")], { timestamp: midnight - 100 }), r("look", "ok")], "pi.assistant"),
+  ];
+  const before = settledOf(entries);
+  const frame = splitLiveTranscript(before, live({ partialText: "Done", timestamp: midnight }));
+  assert.deepEqual(
+    frame.tail.map((item) => item.kind),
+    ["worked", "date", "assistant"],
+  );
+  const group = frame.tail[0];
+  assert.ok(group?.kind === "worked" && !group.autoOpen);
+  const committed = settledOf([
+    ...entries,
+    e(
+      3,
+      [
+        a([{ type: "text", text: "Done" }, c("next", "read")], { timestamp: midnight }),
+        r("next", "ok"),
+      ],
+      "pi.assistant",
+    ),
+  ]);
+  const next = splitLiveTranscript(
+    committed,
+    live({ partialText: "Next", timestamp: midnight + 1000 }),
+  );
+  assert.deepEqual(
+    [...next.prefix, ...next.tail].map((row) => row.key),
+    ["1:0", "worked:look", "date:2026-01-01", "3:0", "worked:next", "streaming"],
+  );
+});
+
+test("silent activity and non-dialogue attempts cannot leave an orphaned date", () => {
+  const midnight = new Date(2026, 11, 1).getTime();
+  const entries = [
+    e(1, [u("Yesterday", { timestamp: midnight - 1 })], "pi.user"),
+    e(2, [u("Worker report", { timestamp: midnight })], "eevee.notice"),
+    e(3, [a([c("end", "end_turn")], { timestamp: midnight }), r("end", "ok")], "pi.assistant"),
+    e(4, [a("", { timestamp: midnight })], "pi.assistant"),
+    e(5, [a("Failed attempt", { stopReason: "error", timestamp: midnight })], "pi.assistant"),
+    e(6, [a("Stopped", { stopReason: "aborted", timestamp: midnight })], "pi.assistant"),
+  ];
+  const rows = reduce(entries, live({ partialThinking: "Thinking", timestamp: midnight }));
+  assert.ok(!rows.some((item) => item.kind === "date"));
+  assert.deepEqual(
+    reduce([...entries, e(7, [u("Today", { timestamp: midnight + 1000 })], "pi.user")])
+      .slice(-2)
+      .map((item) => item.key),
+    ["date:2026-12-01", "7:0"],
+  );
 });
 
 test("worker reply notices show durable text outside chat and stay silent in chat", () => {
@@ -631,6 +714,179 @@ test("background turns show file edits and shell commands while keeping coordina
   assert.deepEqual(silenceBackgroundCoordination(quiet), []);
 });
 
+test("chat groups commands across hidden reports and silent turns, not across a revealed report", () => {
+  const entries = [e(1, [u0])];
+  const ids: string[] = [];
+  for (const [i, count] of [1, 1, 1, 1, 3, 1, 1, 1, 1, 2, 1].entries()) {
+    const calls = Array.from({ length: count }, (_, j) => c(`${i}-${j}`, "bash"));
+    ids.push(...calls.map(({ id }) => id));
+    calls.push(c(`end-${i}`, "end_turn"));
+    entries.push(e(2 + i * 2, [a(calls), ...calls.map(({ id }) => r(id, "ok"))]));
+    entries.push(e(3 + i * 2, [u("Worker replied")], "eevee.notice"));
+  }
+  const raw = reduce(entries);
+  const chat = silenceBackgroundCoordination(raw);
+  assert.deepEqual(
+    chat.map(({ kind }) => kind),
+    ["user", "worked"],
+  );
+  const work = chat[1];
+  assert.ok(work?.kind === "worked");
+  assert.deepEqual(
+    work.steps.map(({ key }) => key),
+    ids,
+  );
+  assert.equal(summarizeWork(work.steps), "Ran 14 commands");
+  assert.equal(work.durationMs, undefined);
+  assert.equal(raw.filter(({ kind }) => kind === "worked").length, 11);
+  const join = chatTail(chat);
+  const draft = reduce(
+    [],
+    live({
+      partialToolCalls: [{ id: "editing", name: "edit", arguments: { path: "CHANGELOG.md" } }],
+    }),
+  );
+  const active = join(silenceBackgroundCoordination(draft, turnAfter(raw)));
+  assert.deepEqual(active.prefix, [chat[0]]);
+  const editing = active.tail[0];
+  assert.ok(editing?.kind === "worked" && editing.live);
+  assert.equal(editing.key, work.key);
+  assert.deepEqual(
+    editing.steps.map(({ key }) => key),
+    [...ids, "editing"],
+  );
+  assert.equal(work.steps.length, 14);
+  const done = silenceBackgroundCoordination(
+    reduce([
+      ...entries,
+      e(24, [a([c("editing", "edit", { path: "CHANGELOG.md" })]), r("editing", "ok")]),
+    ]),
+  );
+  assert.equal(summarizeWork(stepsOf(done[1])), "Ran 14 commands, edited 1 file");
+  assert.equal(done.length, 2);
+  assert.deepEqual(
+    silenceBackgroundCoordination(raw, undefined, "3:0").map(({ kind }) => kind),
+    ["user", "worked", "notice", "worked"],
+  );
+});
+
+test("only the matching disclosure opens and a tool link still finds the exact step after joining", () => {
+  const note = { type: "thinking", thinking: "published note" };
+  const raw = reduce([
+    e(1, [u0, a([note, c("a", "bash")]), r("a", "first")]),
+    e(2, [u("notice")], "eevee.notice"),
+    e(3, [a([note, c("b", "bash")]), r("b", "second")]),
+  ]);
+  const chat = silenceBackgroundCoordination(raw);
+  const work = chat[1];
+  assert.ok(work?.kind === "worked");
+  assert.deepEqual(
+    work.steps.map(({ key }) => key),
+    ["thought:1:1", "a", "thought:3:0", "b"],
+  );
+  assert.deepEqual(focusRow(chat, "tool:3:0:b"), { key: "worked:a", stepKey: "b" });
+  const notes = findMatches(chat, "published note");
+  assert.deepEqual(
+    notes.map(({ key, groupKey }) => [key, groupKey]),
+    [
+      ["thought:1:1", "worked:a"],
+      ["thought:3:0", "worked:a"],
+    ],
+  );
+  assert.deepEqual(chatWorkOpen(work, false, false, notes[1]?.key), {
+    tools: false,
+    thoughts: true,
+  });
+  assert.deepEqual(chatWorkOpen(work, false, false, findMatches(chat, "second")[0]?.key), {
+    tools: true,
+    thoughts: false,
+  });
+  assert.deepEqual(chatWorkOpen(work, true, false, notes[0]?.key), { tools: true, thoughts: true });
+  assert.deepEqual(chatWorkOpen(work, true, false), { tools: true, thoughts: false });
+});
+
+test("search follows displayed thinking from work to reply without adding it to body or quote targets", () => {
+  const entries = [e(1, [u0, a([c("a", "read")]), r("a", "ok")])];
+  const partialThinking = "public-note";
+  const opening = silenceBackgroundCoordination(reduce(entries, live({ partialThinking })));
+  const prose = silenceBackgroundCoordination(
+    reduce(entries, live({ partialThinking, partialText: "answer" })),
+  );
+  const settled = silenceBackgroundCoordination(
+    reduce([
+      ...entries,
+      e(2, [
+        a([
+          { type: "thinking", thinking: partialThinking },
+          { type: "text", text: "answer" },
+        ]),
+      ]),
+      e(3, [u("> public-note")]),
+    ]),
+  );
+  assert.deepEqual(
+    findMatches(opening, partialThinking).map(({ key }) => key),
+    ["thought:streaming"],
+  );
+  assert.deepEqual(
+    findMatches(prose, partialThinking).map(({ key }) => key),
+    ["reply-thought:streaming"],
+  );
+  assert.deepEqual(
+    findMatches(settled, partialThinking).map(({ key }) => key),
+    ["reply-thought:2:0", "3:0"],
+  );
+  assert.deepEqual(
+    findMatches(settled, "answer").map(({ key }) => key),
+    ["2:0"],
+  );
+  assert.equal(quotedTargets(settled, () => partialThinking).size, 0);
+});
+
+test("visible conversation, time, compaction and history boundaries stop a live join", () => {
+  const before = silenceBackgroundCoordination(
+    reduce([e(1, [u0, a([c("before", "bash")]), r("before", "ok")])]),
+  );
+  const join = chatTail(before);
+  const draft = silenceBackgroundCoordination(
+    reduce([], live({ partialToolCalls: [{ id: "after", name: "bash" }] })),
+  );
+  const boundaries: TranscriptItem[] = [
+    ...reduce([e(3, [u("summary")], "pi.compaction")]),
+    { kind: "user", key: "u", text: "another question" },
+    { kind: "assistant", key: "a", text: "progress", interim: true },
+    { kind: "date", key: "day", date: "2026-12-01" },
+    { kind: "gap", key: "gap", after: 1, before: 3 },
+  ];
+  for (const boundary of boundaries) {
+    const result = join([boundary, ...draft]);
+    assert.equal(result.prefix, before);
+    assert.deepEqual(result.tail, [boundary, ...draft]);
+  }
+  const thinking = join(
+    silenceBackgroundCoordination(reduce([], live({ partialThinking: "public-note" }))),
+  );
+  assert.equal(thinking.tail.length, 1);
+  const work = thinking.tail[0];
+  assert.ok(work?.kind === "worked" && work.live && work.liveThinking === "public-note");
+  assert.equal(work.steps, before[1]?.kind === "worked" && before[1].steps);
+});
+
+test("a stopped call or a model error breaks work even without accompanying text", () => {
+  for (const stop of [
+    a([c("own", "read")], { stopReason: "aborted" }),
+    a("", { stopReason: "error", errorMessage: "503" }),
+  ]) {
+    const raw = reduce([e(1, [u0, a([c("before", "read")]), stop, a([c("after", "read")])])]);
+    const chat = silenceBackgroundCoordination(raw);
+    assert.deepEqual(
+      stepsOf(chat[1]).map(({ key }) => key),
+      ["before"],
+    );
+    assert.equal(stepsOf(chat.at(-1)).at(-1)?.key, "after");
+  }
+});
+
 test("silent turns leave no placeholders; user tools stay folded while live thinking is visible", () => {
   const call = (id: string, name: string) => [a([c(id, name)]), r(id, "ok", { toolName: name })];
   const raw = reduce([
@@ -657,7 +913,8 @@ test("silent turns leave no placeholders; user tools stay folded while live thin
     reduce([e(1, [u0, ...call("t", "read")])], live({ partialThinking: "Following up" })),
   );
   assert.equal(thinking[1]?.kind === "worked" && thinking[1].autoOpen, false);
-  assert.equal(thinking[2]?.kind === "assistant" && thinking[2].thinking, "Following up");
+  assert.equal(thinking.length, 2);
+  assert.equal(thinking[1]?.kind === "worked" && thinking[1].liveThinking, "Following up");
 });
 
 test("a tool-only turn on a user message keeps its work; live background thinking stays visible", () => {

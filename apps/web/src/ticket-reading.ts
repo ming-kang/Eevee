@@ -1,5 +1,17 @@
-import type { TicketWorker } from "@eevee/protocol";
-import { workerActivityState } from "./board.ts";
+import type { TicketId, TicketWorker } from "@eevee/protocol";
+import { type BoardSelection, workerActivityState } from "./board.ts";
+
+export function ticketWorkerSelection(id: TicketId, worker: TicketWorker): BoardSelection {
+  const session = { id, workerId: worker.id };
+  if (
+    worker.failure ||
+    worker.activity === "running" ||
+    worker.activity === "queued" ||
+    !worker.reply
+  )
+    return session;
+  return { ...session, entryId: worker.reply.entryId };
+}
 
 export function ticketWorkStats(workers: readonly TicketWorker[]) {
   let active = 0;

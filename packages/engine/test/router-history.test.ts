@@ -158,6 +158,13 @@ test("raw worker reply notices stay replies with fixed provenance and never coun
       const all = await client.getRouterTree(id, { mode: "all" });
       const replies = all.rows.filter((row) => row.source === "reply");
       assert.equal(replies.length, 2);
+      const one = await client.getRouterTree(id, {
+        mode: "all",
+        source: "worker",
+        query: "Unsaved investigation",
+        limit: 1,
+      });
+      assert.deepEqual(one.rows, [replies[1]]);
       const anchor = replies[0]?.entryId;
       assert.ok(anchor);
       for (const cursor of [{ around: anchor }, { before: anchor + 1 }, { after: anchor - 1 }]) {
@@ -373,7 +380,7 @@ test("recall sees settled events during a tool turn without overriding Router co
     const responseFactory: FauxResponseFactory = (ctx) => {
       const last = lastMessage(ctx);
       if (last?.role === "user" && messageText(last).startsWith("<compaction-request>"))
-        return reply("Handoff from the Router.");
+        return reply(`${"A recap. ".repeat(100)}Handoff from the Router.`);
       if (last?.role === "toolResult") {
         recalled = messageText(last);
         return reply(`Current reply ${"z".repeat(2800)}`);
@@ -390,18 +397,24 @@ test("recall sees settled events during a tool turn without overriding Router co
         const project = lease.handle;
         await talk(project, "My original request");
         assert.match(recalled, /My original request/);
-        const user = (await client.getRouterTree(id, { mode: "user" })).rows[0];
+        const user = (await client.getRouterTree(id, { source: "user" })).rows[0];
         assert.ok(user);
         await client.markRouterMessage(id, { entryId: user.entryId, text: "Only on the original" });
         assert.equal((await project.router.compact()).compacted, true);
         assert.equal(
-          (await client.getRouterTree(id, { mode: "marked" })).rows[0]?.entryId,
+          (await client.getRouterTree(id, { marked: true })).rows[0]?.entryId,
           user.entryId,
         );
         assert.equal(
           (await client.getRouterTree(id, { mode: "all" })).rows[0]?.source,
           "compaction",
         );
+        const summaries = await client.getRouterTree(id, {
+          mode: "all",
+          source: "compaction",
+          query: "Handoff from the Router",
+        });
+        assert.match(summaries.rows[0]?.preview ?? "", /Handoff from the Router/);
         const view = await project.root.context(context);
         const head = view.head?.model?.[0];
         assert.ok(head);
@@ -672,7 +685,7 @@ test("recall finds annotation words after compaction and Mark edits retire stale
         { excerpt: "Try a bright border", feedback: "keep it muted-cedar" },
       ]);
       await talk(project, `${annotation}\n\nPanel styling`);
-      const [user] = (await client.getRouterTree(id, { mode: "user" })).rows;
+      const [user] = (await client.getRouterTree(id, { source: "user" })).rows;
       assert.ok(user);
       target = `eevee:m-${user.entryId}`;
       await talk(project, "Recall annotated");

@@ -28,7 +28,7 @@ import {
   tabSpot,
 } from "./document-tabs.ts";
 import { ancestorDirPaths, buildPierreTreeData, type WorkspaceGitInfo } from "./file-tree.ts";
-import { mobileView, readerPlace, START, ticketPlace } from "./place.ts";
+import { mobileView, START, tasksPlace, ticketPlace } from "./place.ts";
 import { roots } from "./workspace-fixture.test-helper.ts";
 
 const [app, site, another, filesystem] = roots(
@@ -72,27 +72,25 @@ const openTab = (path: string, root = app): DocumentTab => ({
   },
 });
 
-test("history and task readers each reuse one independent, addressable tab", () => {
-  const history = readerPlace("history");
-  const tasks = readerPlace("tasks");
+test("only tasks have a reader tab; history leaves the active ticket untouched", () => {
+  const tasks = tasksPlace();
   let tabs = openDocumentTab(empty, openTab("README.md"));
   tabs = followPlace(tabs, ticketPlace({ id: TicketId.parse("t-1") }));
-  for (const place of [history, tasks, history]) {
-    tabs = followPlace(tabs, place);
-    assert.equal(tabs.active, place.center);
-    assert.equal(mobileView(place), place.center);
-    const hash = formatAddress("p-01234567", place);
-    assert.equal(hash, `#/p-01234567/${place.center}`);
-    assert.equal(parseAddress(hash).place.center, place.center);
-  }
-  assert.deepEqual(paths(tabs), ["README.md", "t-1", "history", "tasks"]);
+  const history = { ...ticketPlace({ id: TicketId.parse("t-1") }), surface: "history" as const };
+  assert.equal(followPlace(tabs, history), tabs);
+  assert.equal(mobileView(history), "conversation");
+  tabs = followPlace(tabs, tasks);
+  const hash = formatAddress("p-01234567", tasks);
+  assert.equal(hash, "#/p-01234567/tasks");
+  assert.equal(parseAddress(hash).place.center, "tasks");
+  assert.deepEqual(paths(tabs), ["README.md", "t-1", "tasks"]);
   const saved = parseSavedTabs(serializeTabs(tabs));
-  assert.deepEqual(rememberedPlace(saved, []), history);
-  const { next, tabs: closed } = closeTab(pruneDocumentTabs(tabs, [], new Set()), "history");
+  assert.deepEqual(rememberedPlace(saved, []), tasks);
+  const { next, tabs: closed } = closeTab(pruneDocumentTabs(tabs, [], new Set()), "tasks");
   assert.ok(next);
-  assert.deepEqual(tabPlace(next), tasks);
-  assert.deepEqual(paths(closed), ["t-1", "tasks"]);
-  assert.deepEqual(lastClosedTab(closed, []), { reader: "history" });
+  assert.equal(tabPlace(next).selection?.id, "t-1");
+  assert.deepEqual(paths(closed), ["t-1"]);
+  assert.deepEqual(lastClosedTab(closed, []), { reader: "tasks" });
 });
 
 test("same-name tabs keep the distinguishing folder separate from the truncated file name", () => {

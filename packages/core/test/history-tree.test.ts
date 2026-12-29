@@ -18,7 +18,7 @@ import type {
   RouterHistoryIndex,
   TreeEntry,
 } from "../src/history/records.ts";
-import { summarizeToolCalls } from "../src/history/tool-summary.ts";
+import { summarizeToolCall } from "../src/history/tool-summary.ts";
 import { readTree } from "../src/history/tree.ts";
 
 function treeIndex(groups: TreeEntry[][]): RouterHistoryIndex {
@@ -46,7 +46,7 @@ test("user tree previews unwrap valid annotations before clipping and separate q
     "My ordinary English sentence stays intact, including <angle-brackets> and /skill:literal.",
   ].join("\n");
   const entry = { id: 0, entryId: 7, at: 10, source: "user" as const, text: raw };
-  const page = readTree(treeIndex([[entry]]), { mode: "user" });
+  const page = readTree(treeIndex([[entry]]), { source: "user" });
   const row = page.rows[0];
   assert.ok(row);
   assert.match(row.preview, /保留这个结论，但别照抄引用/);
@@ -61,7 +61,8 @@ test("user tree previews unwrap valid annotations before clipping and separate q
   assert.ok((row.quote?.length ?? 0) < 250);
   assert.match(row.quote ?? "", /quoted opening/);
   assert.doesNotMatch(row.quote ?? "", /Second cited line/);
-  const quoteHit = readTree(treeIndex([[entry]]), { mode: "user", query: "quoted ending" }).rows[0];
+  const quoteHit = readTree(treeIndex([[entry]]), { source: "user", query: "quoted ending" })
+    .rows[0];
   assert.match(quoteHit?.quote ?? "", /quoted ending/);
   assert.ok((quoteHit?.quote?.length ?? 0) < 250);
   assert.doesNotMatch(row.quote ?? "", /保留这个结论/);
@@ -72,7 +73,7 @@ test("user tree previews only unwrap valid annotation envelopes and keep attachm
   const invalid = `<annotations>\n{"excerpt":42}\n</annotations>\n\nKeep literal English <b>markup</b>`;
   const invalidRow = readTree(
     treeIndex([[{ id: 0, entryId: 1, at: 1, source: "user", text: invalid }]]),
-    { mode: "user" },
+    { source: "user" },
   ).rows[0];
   assert.equal(invalidRow?.preview, invalid);
   assert.equal(invalidRow?.quote, undefined);
@@ -106,7 +107,8 @@ test("user tree previews only unwrap valid annotation envelopes and keep attachm
     model: [{ role: "user", timestamp: 5, content: "Expanded text is not the original." }],
   });
   assert.ok(projected);
-  const attachmentRow = readTree(treeIndex([[{ ...projected, id: 0 }]]), { mode: "user" }).rows[0];
+  const attachmentRow = readTree(treeIndex([[{ ...projected, id: 0 }]]), { source: "user" })
+    .rows[0];
   assert.equal(
     attachmentRow?.preview,
     "检查这张截图\nAttachment English words survive intact.\n[file: notes.md · ws-1]\n[file: image.png · eevee:asset/00000000-0000-4000-8000-000000000001]",
@@ -126,7 +128,7 @@ test("user tree previews only unwrap valid annotation envelopes and keep attachm
         },
       ],
     ]),
-    { mode: "user" },
+    { source: "user" },
   ).rows[0];
   assert.equal(quoteOnly?.preview, "");
   assert.equal(quoteOnly?.quote, "Only quote");
@@ -216,8 +218,20 @@ test("syncEvents indexes every ordered tool call including persisted failed and 
             ),
             fauxToolCall("grep", { pattern: "needle", path: "packages/core" }, { id: "call-5" }),
           ],
-          { stopReason: "error", errorMessage: "provider failed", timestamp: 40 },
+          { stopReason: "error", timestamp: 40 },
         ),
+      ],
+    },
+    {
+      id: 5 as EntryId,
+      conversationId: ROOT_CONVERSATION_ID,
+      kind: AssistantEntry.kind,
+      model: [
+        fauxAssistantMessage([fauxToolCall("read", { path: "src/error.ts" }, { id: "call-6" })], {
+          stopReason: "toolUse",
+          errorMessage: "provider failed",
+          timestamp: 50,
+        }),
       ],
     },
   ];
@@ -252,29 +266,54 @@ test("syncEvents indexes every ordered tool call including persisted failed and 
   const activities = capturedUpdate?.activity ?? [];
   assert.deepEqual(
     activities.map((item) => item.entryId),
-    [2, 3, 4],
+    [2, 2, 3, 4, 4, 5],
   );
   assert.deepEqual(
-    activities[0]?.tools?.map((tool) => tool.id),
-    ["call-1", "call-2"],
+    activities.map((item) => item.toolCallId),
+    ["call-1", "call-2", "call-3", "call-4", "call-5", "call-6"],
   );
-  assert.equal(activities[0]?.toolCallId, "call-1");
-  assert.equal(activities[1]?.tools?.[0]?.id, "call-3");
   assert.deepEqual(
-    activities[2]?.tools?.map((tool) => tool.id),
-    ["call-4", "call-5"],
+    activities.map((item) => item.tools?.[0]?.recordOnly),
+    [undefined, undefined, undefined, true, true, true],
   );
-  assert.equal(activities[2]?.tools?.[0]?.preview.includes("PRIVATE-BODY"), false);
+  assert.doesNotMatch(JSON.stringify(activities), /PRIVATE-BODY|Partial failed text/);
 });
 
 test("tool summaries expose safe searchable arguments without sensitive payloads", () => {
   const secret = "SECRET-DOCUMENT-CONTENT";
   const tail = "--unique-tail-option";
-  const longCommand = `${"echo segment && ".repeat(20)}${tail}`;
-  const { tools, searchText } = summarizeToolCalls([
-    { id: "w", name: "write", arguments: { path: "src/out.ts", content: secret } },
-    { id: "b", name: "bash", arguments: { command: longCommand } },
-  ]);
+  const longCommand = `${"echo segment && ".repeat(700)}${tail}`;
+  const calls = [
+    summarizeToolCall({
+      id: "w",
+      name: "write",
+      arguments: { path: "src/out.ts", content: secret },
+    }),
+    summarizeToolCall({ id: "b", name: "bash", arguments: { command: longCommand } }),
+  ];
+  const tools = calls.map((call) => call.tool);
+  const searchText = calls.map((call) => call.searchText).join("\n");
+  for (const action of ["start", "send"]) {
+    const field = action === "start" ? "prompt" : "message";
+    const call = summarizeToolCall({
+      id: "guide",
+      name: "worker",
+      arguments: {
+        action,
+        [field]:
+          longCommand +
+          "\nAuthorization: Bearer hidden-value\n-----BEGIN PRIVATE KEY-----\nhidden-key\n-----END PRIVATE KEY-----\n" +
+          "x".repeat(40000) +
+          "beyond-limit",
+        private: secret,
+      },
+    });
+    assert.ok(call.searchText.includes(tail));
+    assert.doesNotMatch(
+      JSON.stringify(call),
+      /hidden-value|hidden-key|SECRET-DOCUMENT-CONTENT|beyond-limit/,
+    );
+  }
   assert.deepEqual(
     tools.map((tool) => Object.keys(tool)),
     [

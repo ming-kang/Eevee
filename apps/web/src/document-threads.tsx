@@ -151,7 +151,12 @@ export function DocumentThreads({
     });
 
   return (
-    <div ref={frame} className="document-body" data-active={active}>
+    <div
+      ref={frame}
+      className="document-body"
+      data-active={active}
+      data-passages={threads.length > loose.length || undefined}
+    >
       {/* biome-ignore lint/a11y/noStaticElementInteractions: passage highlights are an additional shortcut to the linked message. */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: markers offer the same threads to the keyboard. */}
       <div

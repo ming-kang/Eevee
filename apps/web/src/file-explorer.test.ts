@@ -19,7 +19,7 @@ test("only focus inside the disappearing tree returns to the file search input",
   const hide = source.indexOf(
     "if (hideTree && treeHost.current?.contains(document.activeElement))",
   );
-  const focus = source.indexOf("getElementById(FILE_SEARCH_ID)?.focus");
+  const focus = source.indexOf("searchInput.current?.focus", hide);
   assert.ok(hide > 0 && focus > hide && focus < source.indexOf("}, [hideTree])"));
 });
 

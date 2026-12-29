@@ -1,5 +1,5 @@
 import type { ProjectId, ProjectSummary } from "@eevee/protocol";
-import { Check, ChevronsUpDown, Plus, Search, Settings2 } from "lucide-react";
+import { Check, ChevronDown, Plus, Search, Settings2 } from "lucide-react";
 import { type KeyboardEvent, useLayoutEffect, useMemo, useState } from "react";
 import { projectAddress } from "./address.ts";
 import { hasSavedDraft, routerDraftKey } from "./drafts.ts";
@@ -88,16 +88,7 @@ export function ProjectSwitcher({
         <ProjectAvatar icon={getProjectIcon(project.id)} />
         <span className="truncate">{project.title}</span>
         {others && <span className="attention-dot" data-tone={others.tone} aria-hidden="true" />}
-        <ChevronsUpDown aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        className="icon"
-        aria-label={t("Open project settings")}
-        title={shortcutHint(t("Open project settings"), "projectSettings")}
-        onClick={edit}
-      >
-        <Settings2 />
+        <ChevronDown aria-hidden="true" />
       </button>
       {open && (
         <nav
@@ -145,6 +136,18 @@ export function ProjectSwitcher({
               </li>
             ))}
           </ul>
+          <button
+            type="button"
+            className="picker-row"
+            title={shortcutHint(t("Open project settings"), "projectSettings")}
+            onClick={() => {
+              close(true);
+              edit();
+            }}
+          >
+            <Settings2 />
+            {t("Project settings")}
+          </button>
           <button
             type="button"
             className="picker-row"

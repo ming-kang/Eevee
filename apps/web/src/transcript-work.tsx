@@ -1,10 +1,11 @@
 import type { BackgroundTaskId, TicketId } from "@eevee/protocol";
-import { Bookmark, ChevronRight, KanbanSquare, Reply, Wrench } from "lucide-react";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { Bookmark, ChevronRight, KanbanSquare, Reply } from "lucide-react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ticketAddress } from "./address.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { clock, duration } from "./duration.ts";
 import { useI18n } from "./i18n.tsx";
+import { Markdown } from "./markdown.tsx";
 import { PlaceLink } from "./place-link.tsx";
 import { useRichMarkdown } from "./rich-markdown.tsx";
 import { ToolView } from "./tool-step.tsx";
@@ -13,6 +14,7 @@ import {
   isThoughtStep,
   isToolStep,
   type ThoughtStep,
+  type TicketSource,
   type ToolStep,
   toolAnchor,
   type Worked,
@@ -20,16 +22,47 @@ import {
 import { Thoughts } from "./transcript-awareness.tsx";
 import { useShineGate } from "./use-shine-gate.ts";
 import {
+  chatWorkOpen,
   type DispatchedWorker,
   dispatchedWorkers,
   failedSteps,
   stepChanges,
   stepHeading,
   summarizeWork,
-  toolRecordTarget,
   workedGroupOpen,
 } from "./work-summary.ts";
 import { storeWorkedFold, workedFold } from "./worked-folds.ts";
+
+const SHOWN_SOURCES = 2;
+
+export function MessageOrigin({ sources }: { sources: readonly TicketSource[] }) {
+  const { t } = useI18n();
+  const rich = useRichMarkdown();
+  if (!rich) return null;
+  const titled = sources.map(({ ticketId, title }) => ({
+    ticketId,
+    title: rich.tickets.get(ticketId)?.title ?? title ?? ticketId,
+  }));
+  const rest = titled.slice(SHOWN_SOURCES);
+  return (
+    <div className="message-origin">
+      <KanbanSquare role="img" aria-label={t("From ticket")} />
+      {titled.slice(0, SHOWN_SOURCES).map(({ ticketId, title }) => (
+        <PlaceLink
+          key={ticketId}
+          href={ticketAddress(rich.projectId, { id: ticketId })}
+          title={title}
+          open={() => rich.openBoardRef({ kind: "ticket", ticketId, selection: { id: ticketId } })}
+        >
+          {title}
+        </PlaceLink>
+      ))}
+      {rest.length > 0 && (
+        <span title={rest.map(({ title }) => title).join("\n")}>+{rest.length}</span>
+      )}
+    </div>
+  );
+}
 
 function formatAssistantMeta(
   t: ReturnType<typeof useI18n>["t"],
@@ -97,11 +130,13 @@ export const MessageActions = memo(function MessageActions({
 });
 
 export const AssistantChatMeta = memo(function AssistantChatMeta({
+  time,
   model,
   durationMs,
   speed,
   tokens,
 }: {
+  time: string;
   model?: string;
   durationMs?: number;
   speed?: number;
@@ -109,11 +144,15 @@ export const AssistantChatMeta = memo(function AssistantChatMeta({
 }) {
   const { t, locale } = useI18n();
   const meta = formatAssistantMeta(t, locale, model, durationMs, speed, tokens);
-  if (!meta.length) return null;
+  if (!meta.length) return <span className="tabular-nums">{time}</span>;
   return (
-    <span className="message-detail tabular-nums" title={meta.join(" · ")}>
-      {meta.join(" · ")}
-    </span>
+    <details className="message-detail tabular-nums">
+      <summary title={t("Technical details")}>
+        <span className="sr-only">{t("Technical details")} </span>
+        {time} <ChevronRight aria-hidden="true" />
+      </summary>
+      <span>{meta.join(" · ")}</span>
+    </details>
   );
 });
 
@@ -188,13 +227,21 @@ function QuietNote() {
 const ThoughtNote = memo(function ThoughtNote({
   step,
   reveal,
+  inline,
+  active,
 }: {
   step: ThoughtStep;
   reveal: boolean;
+  inline: boolean;
+  active?: boolean;
 }) {
   return (
     <div className="worked-thought" data-transcript-key={step.key} data-match={reveal || undefined}>
-      <Thoughts text={step.thinking} reveal={reveal} />
+      {inline ? (
+        <Markdown source={step.thinking} streaming={active} richBlocks={false} />
+      ) : (
+        <Thoughts text={step.thinking} reveal={reveal} active={active} />
+      )}
     </div>
   );
 });
@@ -261,6 +308,8 @@ const DispatchSummary = memo(function DispatchSummary({
 
 export const WorkedGroup = memo(function WorkedGroup({
   item,
+  chat,
+  reveal,
   foldKey,
   matchKey,
   flashing,
@@ -270,6 +319,8 @@ export const WorkedGroup = memo(function WorkedGroup({
   onOpenTask,
 }: {
   item: Worked;
+  chat: boolean;
+  reveal?: { key: string };
   foldKey: string;
   matchKey?: string;
   flashing: boolean;
@@ -280,21 +331,39 @@ export const WorkedGroup = memo(function WorkedGroup({
 }) {
   const { t, locale } = useI18n();
   const [choice, setChoice] = useState(() => workedFold(foldKey));
-  const open = workedGroupOpen(item, choice, matchKey !== undefined);
-  const showRecord = useCallback(
-    (step: ToolStep) => {
-      const target = toolRecordTarget(step);
-      if (target) openRecord?.(target.entryId, target.toolCallId);
-    },
-    [openRecord],
-  );
-  const stepsRef = useRef<HTMLDivElement>(null);
+  const thoughtKey = `${foldKey}:thoughts`;
+  const [thoughtChoice, setThoughtChoice] = useState(() => workedFold(thoughtKey) ?? false);
+  const hasThoughts = chat && (!!item.liveThinking || item.steps.some(isThoughtStep));
+  const [dismissed, dismiss] = useState<typeof reveal>();
+  const showingTarget = !!reveal && dismissed !== reveal;
+  const workerOpen = !chat && workedGroupOpen(item, choice, matchKey !== undefined);
+  const { tools, thoughts } = chat
+    ? chatWorkOpen(item, showingTarget || !!choice, thoughtChoice, matchKey)
+    : { tools: workerOpen, thoughts: workerOpen };
+  const open = tools || (hasThoughts && thoughts);
+  const stepsRef = useRef<HTMLElement>(null);
   const shineRef = useShineGate<HTMLElement>();
   const pinnedRef = useRef(true);
-  const [scrolled, setScrolled] = useState(false);
-  useEffect(() => {
+  const anchor = useRef<{ step: Element; top: number }>(undefined);
+  useLayoutEffect(() => {
     const node = stepsRef.current;
-    if (open && item.live && node && pinnedRef.current) node.scrollTop = node.scrollHeight;
+    const list = node?.firstElementChild;
+    if (!chat || !open || !node || !list) return;
+    const overflow = new ResizeObserver(() => {
+      node.toggleAttribute("data-overflow", node.scrollHeight > node.clientHeight);
+    });
+    overflow.observe(node);
+    overflow.observe(list);
+    return () => overflow.disconnect();
+  }, [chat, open]);
+  useLayoutEffect(() => {
+    const node = stepsRef.current;
+    const held = anchor.current;
+    anchor.current = undefined;
+    if (!node || matchKey || showingTarget) return;
+    if (held && node.contains(held.step)) {
+      node.scrollTop += held.step.getBoundingClientRect().top - held.top;
+    } else if (item.live && pinnedRef.current) node.scrollTop = node.scrollHeight;
   });
   const summary = summarizeWork(item.steps, 3, locale);
   const failed = failedSteps(item.steps);
@@ -322,41 +391,61 @@ export const WorkedGroup = memo(function WorkedGroup({
     latest?.status,
     latest?.output.length,
   ].join(":");
-  const longGroup = item.steps.length > 6;
-  const toggle = () => {
-    if (!open) onExpand();
-    if (!open) pinnedRef.current = true;
-    setChoice(!open);
-    storeWorkedFold(foldKey, !open);
-  };
+  function toggle(channel: "tools" | "thoughts") {
+    const show = channel === "tools" ? !tools : !thoughts;
+    if (show) {
+      onExpand();
+      const node = stepsRef.current;
+      if (!node) pinnedRef.current = true;
+      else if (node.scrollTop > 0 && !(item.live && pinnedRef.current)) {
+        const top = node.getBoundingClientRect().top;
+        const step = Array.from(node.firstElementChild?.children ?? []).find(
+          (child) => child.getBoundingClientRect().bottom > top,
+        );
+        if (step) anchor.current = { step, top: step.getBoundingClientRect().top };
+      }
+    }
+    if (channel === "tools") {
+      if (showingTarget) dismiss(reveal);
+      setChoice(show);
+    } else setThoughtChoice(show);
+    storeWorkedFold(channel === "tools" ? foldKey : thoughtKey, show);
+  }
+  function collapse() {
+    if (tools) toggle("tools");
+    if (hasThoughts && thoughts) toggle("thoughts");
+  }
+  const thinking = !!item.liveThinking && !liveStep;
+  const title =
+    item.live && !(chat && thinking)
+      ? (liveAction ?? t(thinking ? "Thinking" : "Working"))
+      : summary || t("Worked");
   return (
     <section
       ref={shineRef}
       className="worked"
       tabIndex={-1}
       data-reading-key={toolAnchor(item.steps.find(isToolStep))}
-      data-flash={flashing || undefined}
+      data-flash={(flashing && !reveal) || undefined}
       data-transcript-key={item.key}
       data-match={matchKey === item.key || undefined}
     >
       <div className="worked-head">
-        <button type="button" className="worked-toggle" aria-expanded={open} onClick={toggle}>
-          <span className="worked-icon-swap" aria-hidden="true">
-            {open ? (
-              <ChevronRight className="rotate-90" />
-            ) : (
-              <>
-                <Wrench className="worked-icon-default" />
-                <ChevronRight className="worked-icon-chevron" />
-              </>
-            )}
+        <button
+          type="button"
+          className="worked-toggle"
+          aria-expanded={tools}
+          onClick={() => toggle("tools")}
+          title={title !== summary && summary ? `${title} · ${summary}` : title}
+        >
+          <ChevronRight className="worked-chevron" aria-hidden="true" />
+          <span
+            className="worked-title"
+            data-live={(item.live && !(chat && thinking)) || undefined}
+          >
+            {title}
           </span>
-          <span className="worked-title" data-live={item.live || undefined}>
-            {item.live
-              ? (liveAction ?? t(item.liveThinking ? "Thinking" : "Working"))
-              : summary || t("Worked")}
-          </span>
-          {(item.live || item.durationMs !== undefined) && (
+          {!chat && (item.live || (open && item.durationMs !== undefined)) && (
             <>
               <span aria-hidden="true">·</span>
               <span className="tabular-nums">
@@ -377,53 +466,91 @@ export const WorkedGroup = memo(function WorkedGroup({
           {failed > 0 && (
             <span className="worked-failed">{t("{count} failed", { count: failed })}</span>
           )}
-          <span className="row-time" aria-hidden="true">
-            {formatMessageTime(item.startedAt)}
-          </span>
+          {chat && item.steps.some((step) => isToolStep(step) && step.status === "waiting") && (
+            <span className="worked-waiting">{t("Waiting")}</span>
+          )}
+          {!chat && (
+            <span className="row-time" aria-hidden="true">
+              {formatMessageTime(item.startedAt)}
+            </span>
+          )}
         </button>
+        {hasThoughts && (
+          <button
+            type="button"
+            className="worked-toggle worked-thinking"
+            aria-expanded={thoughts}
+            onClick={() => toggle("thoughts")}
+          >
+            <ChevronRight className="worked-chevron" aria-hidden="true" />
+            <span className="worked-title" data-live={thinking || undefined}>
+              {t(thinking ? "Thinking" : "Thoughts")}
+            </span>
+          </button>
+        )}
       </div>
       {open && (
         <div className="worked-body">
-          <div className="worked-rail" role="presentation" aria-hidden="true" onClick={toggle}>
+          <div className="worked-rail" role="presentation" aria-hidden="true" onClick={collapse}>
             <div className="worked-rail-line" />
           </div>
-          <div
+          <section
             className="worked-steps"
             ref={stepsRef}
+            aria-label={t("Worked")}
+            tabIndex={chat ? 0 : undefined}
             data-live={item.live || undefined}
-            data-scrolled={scrolled || undefined}
             onScroll={(event) => {
               const node = event.currentTarget;
-              pinnedRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
-              setScrolled(node.scrollTop > 1);
+              pinnedRef.current = node.scrollHeight - node.scrollTop - node.clientHeight <= 2;
             }}
           >
-            {item.steps.map((step) =>
-              isThoughtStep(step) ? (
-                <ThoughtNote key={step.key} step={step} reveal={matchKey === step.key} />
-              ) : (
-                <ToolView
-                  key={step.key}
-                  step={step}
-                  matchKey={matchKey}
-                  live={item.live}
-                  onOpenRecord={openRecord ? showRecord : undefined}
-                  jumpResult={jumpResult}
-                  onOpenTask={onOpenTask}
-                />
-              ),
-            )}
-            {item.liveThinking && (
-              <div className="worked-thought">
-                <Thoughts text={item.liveThinking} active />
-              </div>
-            )}
-            {longGroup && !item.live && (
-              <button className="worked-collapse" type="button" onClick={toggle}>
-                <ChevronRight className="-rotate-90" /> {t("Collapse")}
-              </button>
-            )}
-          </div>
+            <div className="worked-list">
+              {tools && chat && item.live && title !== summary && summary && (
+                <div className="worked-summary">{summary}</div>
+              )}
+              {item.steps.map((step) =>
+                isThoughtStep(step)
+                  ? thoughts && (
+                      <ThoughtNote
+                        key={step.key}
+                        step={step}
+                        inline={chat}
+                        reveal={matchKey === step.key}
+                      />
+                    )
+                  : tools && (
+                      <ToolView
+                        key={step.key}
+                        step={step}
+                        matchKey={matchKey}
+                        flashing={flashing && reveal?.key === step.key}
+                        live={item.live}
+                        chat={chat}
+                        onOpenRecord={openRecord}
+                        jumpResult={jumpResult}
+                        onOpenTask={onOpenTask}
+                      />
+                    ),
+              )}
+              {thoughts && item.liveThinking && (
+                <>
+                  {item.thinkingSources && <MessageOrigin sources={item.thinkingSources} />}
+                  <ThoughtNote
+                    step={{ key: "thought:streaming", thinking: item.liveThinking }}
+                    active
+                    inline={chat}
+                    reveal={matchKey === "thought:streaming"}
+                  />
+                </>
+              )}
+              {!chat && item.steps.length > 6 && !item.live && (
+                <button className="worked-collapse" type="button" onClick={collapse}>
+                  <ChevronRight className="-rotate-90" /> {t("Collapse")}
+                </button>
+              )}
+            </div>
+          </section>
         </div>
       )}
       {Array.from(

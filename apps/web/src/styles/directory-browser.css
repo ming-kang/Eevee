@@ -12,7 +12,7 @@
   .directory-location .search input { @apply pr-7; }
   .directory-location .search .icon { @apply absolute right-0; }
   .directory-address-input { @apply flex-1 gap-0; }
-  .directory-address { @apply flex h-8 min-w-0 flex-1 items-stretch rounded-lg border border-line pl-2 pointer-coarse:h-10; background: var(--ev-control-bg); }
+  .directory-address { @apply flex h-(--ev-hit) min-w-0 flex-1 items-stretch rounded-(--ev-radius-control) border border-line pl-2; background: var(--ev-control-bg); }
   .directory-crumbs { @apply flex items-center gap-1 overflow-x-auto whitespace-nowrap; }
   .directory-crumb { @apply flex shrink-0 items-center gap-1 text-muted; }
   .directory-crumb svg, .directory-edit svg { @apply size-3.5; }
@@ -20,10 +20,10 @@
   .directory-crumb button[aria-current] { @apply font-medium text-ink; }
   .directory-edit { @apply flex min-w-7 flex-1 items-center justify-end px-2 text-subtle can-hover-or-open:text-ink; }
   .directory-contents { @apply flex min-h-0 flex-1 border-y border-line; }
-  .directory-shortcuts { @apply flex w-[22%] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line bg-surface p-2; }
+  .directory-shortcuts { @apply flex w-[22%] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line-strong p-2; background: var(--ev-sidebar); }
   .directory-shortcuts h3 { @apply px-2 pt-3 pb-1 text-xs font-medium text-muted first:pt-1; }
-  .directory-shortcuts .row { @apply shrink-0 rounded-lg text-sm font-normal pointer-coarse:min-h-10; }
-  .directory-files { @apply flex min-w-0 flex-1 flex-col; }
+  .directory-shortcuts .row { @apply shrink-0 min-h-(--ev-hit) text-sm font-normal; }
+  .directory-files { @apply flex min-w-0 flex-1 flex-col bg-surface; }
   .directory-columns { @apply grid min-w-0 grid-cols-[minmax(0,1fr)_10rem_5rem] items-center gap-2 px-2; }
   .directory-panel[data-mode=directories] .directory-columns { grid-template-columns: minmax(0, 1fr) 10rem 2rem; }
   .directory-sort { @apply mx-1.5 min-h-9 shrink-0 border-b border-line text-xs text-muted; }
@@ -34,10 +34,10 @@
   .directory-files form { @apply border-b border-line p-2; }
   .directory-scroll { @apply min-h-0 flex-1 overflow-y-auto px-1.5 py-1; }
   .directory-entries:focus { outline: none; }
-  .directory-entry { @apply min-h-9 cursor-pointer rounded-lg text-xs text-muted tabular-nums pointer-coarse:min-h-11; }
+  .directory-entry { @apply min-h-9 cursor-pointer rounded-(--ev-radius-control) text-xs text-muted tabular-nums pointer-coarse:min-h-11; }
   .directory-entry:hover { background: var(--ev-hover); }
-  .directory-entry[aria-selected=true] { background: var(--ev-selected); }
-  .directory-entries:focus-visible .directory-entry[data-active] { outline: 1.5px solid var(--ev-focus); outline-offset: -1.5px; }
+  .directory-entry:is([aria-selected=true], :active) { background: var(--ev-selected); }
+  .directory-entries:focus-visible .directory-entry[data-active] { outline: 2px solid var(--ev-focus); outline-offset: -2px; }
   .directory-name { @apply flex min-w-0 items-center gap-2 text-sm text-ink; }
   .directory-name > svg { @apply size-[1.125rem] text-muted; }
   .directory-git { @apply shrink-0 rounded border border-line px-1.5 text-xs text-muted; }

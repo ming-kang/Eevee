@@ -19,11 +19,9 @@ import type { BoardSelection } from "./board.ts";
 import type { EeveeFileRef, RouterFocus } from "./eevee-links.ts";
 import {
   type FileSpot,
-  isReader,
   type Place,
-  type ReaderView,
-  readerPlace,
   START,
+  tasksPlace,
   ticketPlace,
   type WorkerSpot,
 } from "./place.ts";
@@ -45,11 +43,12 @@ const COUNT = /^[1-9]\d{0,14}$/;
 
 export const projectSlug = (id: ProjectId) => id.slice(0, 10);
 
-type Whereabouts = "conversation" | "board" | "files" | ReaderView;
+type Whereabouts = "conversation" | "board" | "files" | "history" | "tasks";
 
 export function whereabouts(place: Place): Whereabouts {
+  if (place.surface === "history") return "history";
   if (place.surface === "chat" || place.message) return "conversation";
-  if (isReader(place.center)) return place.center;
+  if (place.center === "tasks") return "tasks";
   if (place.center === "document") return "files";
   return "board";
 }
@@ -118,8 +117,9 @@ export function formatAddress(project: string | undefined, place: Place): string
         if (place.selection) return ticketSteps(place.selection);
         return place.worker ? workerSteps(place.worker) : [];
       case "history":
+        return ["history"];
       case "tasks":
-        return [place.center];
+        return ["tasks"];
       case "files":
         return [fileSteps(place.file ?? place.folder)];
     }
@@ -201,7 +201,8 @@ function parsePlace(steps: readonly string[], query: string): Place | undefined 
     return entryId === undefined ? undefined : { ...START, worker: { workerId: first, entryId } };
   }
   if (rest.length) return;
-  if (isReader(first)) return readerPlace(first);
+  if (first === "history") return { ...START, surface: "history" };
+  if (first === "tasks") return tasksPlace();
   if (first === "chat") return chat;
   if (QuestionId.is(first)) return { ...chat, message: { kind: "question", id: first } };
   const entryId = messageEntry(first);

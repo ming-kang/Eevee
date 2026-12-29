@@ -5,9 +5,11 @@ import {
   ROUTER_MESSAGE_ENTRY_KIND,
   TASK_NOTIFICATION_ENTRY_KIND,
 } from "@eevee/protocol";
+import type { LocaleKey } from "./i18n-core.ts";
+import { stepContent } from "./tool-evidence.ts";
 import { type ToolStep, toolCallStep } from "./transcript.ts";
 import type { ReadEntries } from "./transcript-history.ts";
-import { asRecord } from "./transcript-tools.ts";
+import { asRecord, isShell } from "./transcript-tools.ts";
 
 export type ToolCallRef = {
   readonly conversationId: number;
@@ -29,6 +31,7 @@ type Lookup = {
 };
 
 type LookupQuery = {
+  readonly conversationId?: number;
   readonly entryId: number;
   readonly callId: string;
   readonly cursor?: string;
@@ -77,6 +80,13 @@ export async function loadHistoryToolLookupBatch(
 ): Promise<Lookup> {
   signal.throwIfAborted();
   let { call } = query;
+  if (
+    call &&
+    (call.entryId !== query.entryId ||
+      call.key !== query.callId ||
+      (query.conversationId !== undefined && call.conversationId !== query.conversationId))
+  )
+    return { hasResult: false };
   let target: EntryRecordPayload | undefined;
   if (!call) {
     const { entries } = await read({
@@ -87,7 +97,11 @@ export async function loadHistoryToolLookupBatch(
       signal,
     });
     signal.throwIfAborted();
-    target = entries.find((entry) => entry.id === query.entryId);
+    target = entries.find(
+      (entry) =>
+        entry.id === query.entryId &&
+        (query.conversationId === undefined || entry.conversationId === query.conversationId),
+    );
     call = target && findCall(target, query.callId);
     if (!call) return { hasResult: false };
   }
@@ -96,36 +110,72 @@ export async function loadHistoryToolLookupBatch(
   const step = { key, name, args, at, entryKey: `${entryId}:${modelIndex}` };
   const resultIn = (entry: EntryRecordPayload, start = 0): ToolStep | undefined => {
     const message = entry.model?.find(
-      (item, index) => index >= start && item.role === "toolResult" && item.toolCallId === key,
+      (item, index) =>
+        index >= start &&
+        item.role === "toolResult" &&
+        item.toolCallId === key &&
+        (item.toolName === undefined || item.toolName === name),
     );
     return message && toolCallStep(step, { entry, message });
   };
   const inline = target && resultIn(target, modelIndex + 1);
   if (inline) return { call, step: inline, hasResult: true };
 
-  const page = await read({
-    minEntryId: entryId + 1,
-    order: "ascending",
-    limit: call.pageSize,
-    cursor: query.cursor,
-    signal,
-  });
-  signal.throwIfAborted();
-  let nextCursor = page.nextCursor;
-  for (const entry of page.entries) {
-    if (entry.conversationId !== call.conversationId) continue;
-    const result = resultIn(entry);
-    if (result) return { call, step: result, hasResult: true };
-    if (isNewTurn(entry)) {
-      nextCursor = undefined;
-      break;
+  let nextCursor = query.cursor;
+  const limits = query.cursor ? [MAX_PAGE_SIZE] : [call.pageSize, MAX_PAGE_SIZE];
+  for (const limit of limits) {
+    const page = await read({
+      minEntryId: entryId + 1,
+      order: "ascending",
+      limit,
+      cursor: nextCursor,
+      signal,
+    });
+    signal.throwIfAborted();
+    nextCursor = page.nextCursor;
+    for (const entry of page.entries) {
+      if (entry.id <= entryId || entry.conversationId !== call.conversationId) continue;
+      const result = resultIn(entry);
+      if (result) return { call, step: result, hasResult: true };
+      if (isNewTurn(entry)) {
+        nextCursor = undefined;
+        break;
+      }
     }
+    if (!nextCursor) break;
   }
   return {
     call,
     step: toolCallStep(step, undefined, call.error ? "failed" : "unpaired"),
     hasResult: false,
     nextCursor,
+  };
+}
+
+export function historyToolInput(
+  step: ToolStep,
+): { label: LocaleKey; text: string; copy: LocaleKey; prose: boolean } | undefined {
+  const { args, name } = step;
+  if (isShell(name)) {
+    const command = args?.command ?? asRecord(step.details).command;
+    if (typeof command === "string")
+      return { label: "Command", text: command, copy: "Copy command", prose: false };
+  }
+  if (step.runsCode && typeof args?.code === "string")
+    return { label: "Script", text: args.code, copy: "Copy code", prose: false };
+  if (name !== "worker" && name !== "message_router" && name !== "write" && name !== "ticket")
+    return;
+  const { input } = stepContent(step);
+  if (!input || input.label === "Arguments") return;
+  let label: LocaleKey = input.label ?? "Input";
+  if (name === "worker")
+    label = args?.action === "start" ? "Original assignment" : "Message to Worker";
+  if (name === "message_router") label = "Message to Router";
+  return {
+    label,
+    text: input.text,
+    copy: "Copy contents",
+    prose: name !== "write",
   };
 }
 
@@ -149,8 +199,8 @@ export function textPageRanges(text: string, pageChars = TEXT_PAGE_CHARS) {
   do {
     let end = Math.min(start + size, text.length);
     if (end < text.length) {
-      const newline = text.lastIndexOf("\n", end - 1);
-      if (newline >= start + size / 2) end = newline + 1;
+      const newline = text.slice(start, end).lastIndexOf("\n");
+      if (newline >= size / 2) end = start + newline + 1;
       else {
         const lastCode = text.charCodeAt(end - 1);
         if (lastCode >= 0xd800 && lastCode <= 0xdbff) end++;

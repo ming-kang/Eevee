@@ -21,27 +21,31 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - **Breaking:** Workspaces have stable project-specific IDs. Reordering or explicitly moving a workspace keeps file links and discussions. Replacing it or removing and re-adding it starts fresh. File saves from a previous location are refused.
 - History keeps your original commands, annotations and file references separately from the previews and expanded instructions sent to the model. Imported originals can be downloaded from the conversation.
 - Config import now shows what will be replaced or removed and which providers need sign-in. Config backups don’t include separately stored accounts.
-- The file tree stays in the sidebar, with the Board and documents in the center. Document tabs always show a close button. Collapse the Router on the right and reopen it from the chat icon without leaving your document.
-- The Board now uses the full center pane to show work in progress, open Tickets and recent history. Open Tickets from the Board or a conversation in tabs alongside files. Closing a tab leaves the Ticket untouched.
-- The Board, chat links and GenUI cards preview the Ticket’s opening paragraph, even after closing. Worker replies, errors and search matches no longer replace the Router’s conclusions. Checklist counts show which items were checked, not whether the work was accepted.
+- The workbench puts the file tree, current document or Board, and Router side by side. Search files from the tree’s header. The chat button shows pending questions even with the Router collapsed. On phones, the bottom bar follows the same order: Projects, Board, Documents, Conversation.
+- The Board puts pending questions first, with **Answer** next to each one. Open Tickets in tabs alongside files, expand Workers when you need the details, and jump to a Worker’s reply. Closing a tab leaves the Ticket untouched.
+- Ticket previews use the opening paragraph, not a Worker’s last message. Checklist counts show which items were checked, not whether the work was accepted.
+- Select text in a document and choose **Ask Router** to quote just that passage with its source. With no selection, the same action references the file. Less frequent actions such as switching to source view are under **More actions**.
 - Quote a passage from a Ticket to discuss it in chat. Your message keeps the original wording. If the passage can’t be located unambiguously after an edit, Eevee shows the quote instead of pointing to a different passage.
 - The Router can revise a Ticket and queue instructions for specific Workers together. Workers share the Ticket, not each other’s transcripts. You can still open exact Worker replies to check the evidence.
 - Closing a Ticket keeps unfinished items and withdraws pending questions. Reopening it doesn’t restart work. Only closed Tickets can be deleted. Older development projects with incompatible Ticket records need a separate home; this build doesn’t migrate them.
 - Reading size now scales messages, Tickets, drafts, tool output and code together without resizing the menus, file tree or tabs. Dark diffs make changed lines and words easier to distinguish.
-- Queued messages sit behind the composer in one expandable row. Restored drafts stay separate, and the context ring shows details on demand.
-- The chat header shows the project icon and what the Router is doing. During a reply, **Stop** replaces **Send** until you start typing, then moves to the header so you can stop without losing your draft.
+- Queued messages share one expandable row. Edit one and send it again to return to your previous draft, even if you didn’t change the message.
+- The chat header shows what the Router is doing and lets you return to pending questions. **Stop** stays in the composer during a reply. When you start typing, **Send** appears beside it.
 - Keep writing during compaction. The context ring still shows usage, and you can retry a failed or unconfirmed `/compact` command without replacing your next message.
-- Choose models and thinking effort separately for the Router and each Worker preset in Settings → Models. Manage providers in the same view. Deferred questions collapse to a single line without losing your draft.
+- Settings → Models shows the model, provider and available thinking effort for each role. Search by a combination of provider name, model name and ID. First-time setup and Settings use the same descriptions for Worker presets.
+- The Router groups consecutive tool calls into one line, even when Workers report back in between. Expand the tools, the model’s shared thoughts, or both in chronological order. Long lists scroll in place.
+- Deferred questions collapse to a single line without losing your draft. The jump to the latest message has its own row so it doesn’t cover controls in a reply.
 - Image previews use the full window for zooming and panning. Click outside the image or press Esc to return to your reading position.
-- Ctrl+P and Ctrl+K switch between files and actions without clearing your search. Ctrl+F searches the focused conversation, document or history view.
-- Conversation history (Alt+3) groups turns by day in the center pane. Search messages and marks, filter by month or day, and read the surrounding conversation without leaving your results. Switch to **Full record** to inspect individual calls.
+- Ctrl+P and Ctrl+K switch between files and actions without clearing your search. Ctrl+F searches the focused document, conversation or history view.
+- In Router chat, Ctrl+F and Alt+3 open history in the right pane without replacing your file. Search older messages even before they load in chat. Combine keywords, date, source and marks, or narrow your search to dialogue only.
+- Select the date at the top of chat to jump to the first message that day. In history, the same calendar filters the results by day or month.
 - The Router is prompted to look up relevant earlier exchanges before guessing. Marks remain searchable instead of being copied into every handoff.
 - Router summaries now focus on the conversation, decisions and unanswered questions instead of appending old messages and a work snapshot. Worker summaries keep the assignment, recent instructions and running tasks.
-- In the Web app, select **Conversation summary** to read a Router or Worker summary in a temporary center tab without a file list. Close the tab or press Esc to return without losing your place.
+- Select a Router tool call or **Conversation summary** to read it in the full record, alongside the surrounding messages. Return to chat without losing your place. Worker summaries open in a temporary center tab.
 - Expand history searches, Ticket lists and file matches to see the recorded results and jump to the source. File and Ticket edits show what changed at the time. Open the call record for original inputs and output. Code Mode shows failed calls first and reveals the rest in batches.
 - Background tasks (Alt+4) open in a center tab with running tasks first. Switch between a Worker’s conversation and its tasks without losing your place. Open a task notice to read the command and its output.
-- Use the Router’s right-hand outline to jump to any turn before older messages load. The preview highlights the exact message under the pointer and holds its place while loading. Drag within a long turn to fine-tune your position. The outline replaces the scrollbar where space allows.
-- Scrollbars appear only in the area you scroll or when you interact with a thumb. Resize handles sit between the rounded panes instead of running to the screen edges.
+- Use the Router’s right-hand outline to jump to any turn before older messages load. Loaded turns can preview a pending question or an earlier decision. Drag within a long turn to fine-tune your position. The outline replaces the scrollbar where space allows.
+- Scrollbars appear only in the area you scroll or when you interact with a thumb.
 - Typing is less prone to long pauses while the Router streams a long reply.
 - Opening a project makes fewer requests. Long conversations do less work during tool calls, streaming and keyboard navigation.
 - Large file trees refresh faster and use less memory. Unrelated activity no longer reloads the Ticket you’re reading or the Router’s task list.
@@ -52,6 +56,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 
 ### Fixed
 - After you type in an interactive block, later changes in that block stay in memory until you reset it. This keeps copies of your text out of browser session storage.
+- Collapsing and reopening the Router keeps your place in a long conversation, including when reduced motion is on.
 - The chat input’s border no longer fades on one side when resizing the chat pane in Firefox.
 - Long tab titles no longer leave a wide gap before the next tab or the tab menu in the center pane.
 - Withdrawing a queued message or stopping a turn keeps unsent messages available after a disconnect or restart. Editing a returned message preserves your current draft.

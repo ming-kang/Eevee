@@ -19,6 +19,7 @@ import { nextSelectIndex } from "./select-core.ts";
 export type DocumentTool = {
   readonly label: LocaleKey;
   readonly icon: LucideIcon;
+  readonly inline?: boolean;
   readonly pressed?: boolean;
   readonly disabled?: boolean;
   readonly busy?: boolean;
@@ -73,23 +74,23 @@ export function DocumentToolbar({
       </div>
       {status}
       {children}
-      <div className="document-tools">
-        {tools.map(({ label, icon: Icon, pressed, disabled, busy, run }) => (
-          <button
-            key={label}
-            type="button"
-            className="icon"
-            aria-label={t(label)}
-            title={t(label)}
-            aria-pressed={pressed}
-            aria-busy={busy}
-            disabled={disabled || busy}
-            onClick={run}
-          >
-            <Icon className={busy ? "motion-safe:animate-spin" : undefined} />
-          </button>
-        ))}
-      </div>
+      {tools.map(
+        ({ inline, label, icon: Icon, disabled, run }) =>
+          inline && (
+            <button
+              key={label}
+              type="button"
+              className="icon"
+              data-inline
+              aria-label={t(label)}
+              title={t(label)}
+              disabled={disabled}
+              onClick={run}
+            >
+              <Icon />
+            </button>
+          ),
+      )}
       <DocumentMenu
         name={name}
         fullPath={fullPath}
@@ -99,6 +100,12 @@ export function DocumentToolbar({
       />
     </header>
   );
+}
+
+function menuItems(panel: HTMLElement) {
+  return Array.from(
+    panel.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)'),
+  ).filter((item) => item.getClientRects().length > 0);
 }
 
 function DocumentMenu({
@@ -121,16 +128,12 @@ function DocumentMenu({
     180,
     "end",
   );
-  const items = () =>
-    Array.from(
-      popover.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [],
-    ).filter((item) => item.getClientRects().length > 0);
   useLayoutEffect(() => {
-    if (open) popover.current?.querySelector<HTMLElement>("[data-copy-path]")?.focus();
+    if (open && popover.current) menuItems(popover.current)[0]?.focus();
   }, [open, popover]);
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!(event.target instanceof HTMLElement)) return;
-    const rows = items();
+    const rows = menuItems(event.currentTarget);
     const next = nextSelectIndex(event.key, rows.indexOf(event.target), rows.length);
     if (next === undefined) return;
     event.preventDefault();
@@ -160,11 +163,35 @@ function DocumentMenu({
           aria-label={t("More actions")}
           onKeyDown={onKeyDown}
         >
+          <bdi dir="ltr" className="document-menu-path">
+            {fullPath}
+          </bdi>
+          {tools.map(({ label, icon: Icon, inline, pressed, disabled, busy, run }) => (
+            <button
+              key={label}
+              data-inline={inline}
+              type="button"
+              className="picker-row"
+              {...(pressed === undefined
+                ? { role: "menuitem" }
+                : { role: "menuitemcheckbox", "aria-checked": pressed })}
+              aria-busy={busy}
+              disabled={disabled || busy}
+              onClick={() => {
+                close(true);
+                run();
+              }}
+            >
+              <Icon className={busy ? "motion-safe:animate-spin" : undefined} />
+              <span className="grow">{t(label)}</span>
+              {pressed && <Check />}
+            </button>
+          ))}
+          {tools.length > 0 && <hr />}
           <button
             type="button"
             className="picker-row"
             role="menuitem"
-            data-copy-path
             onClick={() => {
               close(true);
               void copyText(fullPath, "Path copied");
@@ -211,29 +238,6 @@ function DocumentMenu({
             <Download />
             {t("Download file")}
           </a>
-          {tools.length > 0 && (
-            <fieldset className="document-menu-tools">
-              {tools.map(({ label, icon: Icon, pressed, disabled, busy, run }) => (
-                <button
-                  key={label}
-                  type="button"
-                  className="picker-row"
-                  {...(pressed === undefined
-                    ? { role: "menuitem" }
-                    : { role: "menuitemcheckbox", "aria-checked": pressed })}
-                  disabled={disabled || busy}
-                  onClick={() => {
-                    close(true);
-                    run();
-                  }}
-                >
-                  <Icon />
-                  <span className="grow">{t(label)}</span>
-                  {pressed && <Check />}
-                </button>
-              ))}
-            </fieldset>
-          )}
         </div>
       )}
     </>

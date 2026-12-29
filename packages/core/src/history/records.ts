@@ -6,6 +6,7 @@ import {
   type HistoryMark,
   isHistoryMessage,
   type QuestionId,
+  type RouterCalendar,
   type RouterHistorySource,
   type RouterTurnsQuery,
   type TicketId,
@@ -52,13 +53,13 @@ export type MarksFilter = {
   markNeedles?: readonly (readonly number[])[];
 };
 
-export type TreeSlice = Pick<TreeQuery, "query" | "before" | "after"> &
+export type TreeFilter = Pick<TreeQuery, "query" | "source" | "marked"> &
   MarksFilter & {
     mode: NonNullable<TreeQuery["mode"]>;
     from?: number;
     until?: number;
-    limit: number;
   };
+export type TreeSlice = TreeFilter & Pick<TreeQuery, "before" | "after"> & { limit: number };
 export type TreeEntry = (RouterHistoryEvent | HistoryActivity) & {
   marks?: HistoryMark[];
   tools?: TreeToolSummary[];
@@ -109,6 +110,7 @@ export interface RouterHistoryIndex {
   following(id: number, limit: number): RouterHistoryEvent[];
   calendar(unit: "year" | "month" | "day", filter: RouterHistoryFilter): RouterHistoryPeriod[];
   search(query: RouterHistoryQuery): HistoryHit[];
+  treeDays(query: TreeFilter): RouterCalendar["days"];
   tree(query: TreeSlice): TreeEntry[][];
   turns(query: RouterTurnsQuery & { limit: number }): TurnWindow | undefined;
   close(): void;

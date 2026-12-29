@@ -182,7 +182,7 @@ export default function PierreFileTree({
     initialSelectedPaths: activePath ? [activePath] : undefined,
     flattenEmptyDirectories: true,
     stickyFolders: true,
-    itemHeight: window.matchMedia("(pointer: coarse)").matches ? 40 : 28,
+    itemHeight: window.matchMedia("(pointer: coarse)").matches ? 44 : 30,
     unsafeCSS: `
       [data-file-tree-virtualized-scroll][data-scrolling] { --trees-scrollbar-thumb-current: var(--ev-scrollbar); }
       [data-file-tree-virtualized-scroll]::-webkit-scrollbar-thumb:hover,
@@ -190,7 +190,7 @@ export default function PierreFileTree({
       @media (forced-colors: active) {
         [role="treeitem"][aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
       }`,
-    icons: { set: "complete", colored: true },
+    icons: { set: "complete", colored: false },
     fileTreeSearchMode: "hide-non-matches",
     labels,
   });

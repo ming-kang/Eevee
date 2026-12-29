@@ -17,6 +17,15 @@ const matches = (pattern: RegExp) =>
     Array.from(text.matchAll(pattern), ([match]) => `${name}: ${match}`),
   );
 
+test("component styles load after Tailwind establishes the base and components layer order", () => {
+  assert.deepEqual(matches(/^import ["']\.\/styles\/[^"']+\.css["']/gm), []);
+  const sheet = readFileSync(new URL("style.css", here), "utf8");
+  assert.match(
+    sheet,
+    /^@import "tailwindcss";[\s\S]*@import "\.\/styles\/conversation-date\.css";/,
+  );
+});
+
 test("text sizes scale with the browser's font size setting", () => {
   assert.deepEqual(matches(/text-\[[\d.]+px\]|font-size(?:-override)?:\s*[\d.]+px/g), []);
 });
@@ -50,6 +59,29 @@ test("signs of ongoing work keep moving gently when motion is reduced", () => {
 test("router header bar layout is not toggled by draft or find state", () => {
   const css = readFileSync(new URL("styles/transcript.css", here), "utf8");
   assert.doesNotMatch(css, /\.router-bar[^\n{]*\{[^}]*display:\s*none/);
+});
+
+test("open chat work uses the same scroll limit during and after a run, relative to the reading pane", () => {
+  const css = readFileSync(new URL("styles/transcript.css", here), "utf8");
+  const pane =
+    css.match(/\.transcript-frame\[data-mode="chat"\] > \.transcript\s*\{([^}]*)\}/)?.[1] ?? "";
+  const steps =
+    css.match(/\.transcript-frame\[data-mode="chat"\] \.worked-steps\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(pane, /container-type:\s*size/);
+  assert.match(steps, /max-height:\s*min\(18rem, 40cqh\)/);
+  assert.match(steps, /overflow-y-auto/);
+  assert.doesNotMatch(steps, /overscroll-contain|mask-image/);
+  assert.doesNotMatch(css, /^\s*\.worked-steps\[data-live=/m);
+});
+
+test("chat previews grow inside the shared list instead of creating another vertical viewport", () => {
+  const css = readFileSync(new URL("styles/transcript.css", here), "utf8");
+  const previews =
+    css.match(
+      /\.transcript-frame\[data-mode="chat"\] \.worked-steps :is\(\.tool-preview, \.tool-arguments\)\s*\{([^}]*)\}/,
+    )?.[1] ?? "";
+  assert.match(previews, /max-height:\s*none/);
+  assert.doesNotMatch(previews, /overflow-hidden|overflow:\s*hidden/);
 });
 
 test("narrow GenUI footers leave the center clear for the floating jump button", () => {
@@ -169,7 +201,19 @@ test("only the scrolled area or a directly hovered thumb lights up", () => {
   );
 });
 
-test("resize feedback clears the card corners without shrinking the sash hit area", () => {
+test("reopening a docked conversation restores its reading anchor at the final width", () => {
+  const css = readFileSync(new URL("styles/workbench.css", here), "utf8");
+  const workbench = /\.workbench\s*\{([^}]+)\}/.exec(css)?.[1];
+  assert.ok(workbench);
+  assert.doesNotMatch(workbench, /transition(?:-property)?:[^;]*(?:grid-template-columns|all)/);
+  const accommodations = readFileSync(new URL("styles/accommodations.css", here), "utf8");
+  assert.match(
+    accommodations,
+    /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*[^{}]*\{[^}]*transition-duration: 0s !important/,
+  );
+});
+
+test("the center page has continuous edges and a full height resize target", () => {
   const css = readFileSync(new URL("styles/workbench.css", here), "utf8");
   const sash = /\.sash\s*\{([^}]+)\}/.exec(css)?.[1] ?? "";
   const indicator = /\.sash::after\s*\{([^}]+)\}/.exec(css)?.[1] ?? "";
@@ -177,9 +221,16 @@ test("resize feedback clears the card corners without shrinking the sash hit are
   assert.match(sash, /height: auto/);
   assert.match(sash, /overflow: visible/);
   assert.match(indicator, /pointer-events-none/);
-  assert.match(indicator, /inset-y-6/);
-  assert.match(indicator, /rounded-full/);
-  assert.match(css, /\.sash\[data-side="left"\]::after\s*\{[^}]*-translate-x-1/);
+  assert.match(indicator, /inset-y-0/);
+  assert.match(css, /\.workbench-center\s*\{[^}]*--ev-canvas: var\(--ev-surface\)/);
+  assert.match(
+    css,
+    /\.workbench\[data-nav-closed="false"\] > \.workbench-center[^{}]*\{[^}]*border-left/,
+  );
+  assert.match(
+    css,
+    /\.workbench\[data-chat-closed="false"\] > \.workbench-center[^{}]*\{[^}]*border-right/,
+  );
   assert.match(css, /@media \(hover: hover\)\s*\{\s*\.sash:hover::after/);
   assert.match(css, /@media \(forced-colors: active\)\s*\{\s*\.sash::after\s*\{[^}]*CanvasText/);
 });
@@ -189,6 +240,18 @@ test("document tabs show the close affordance without hover or selection", () =>
   const close = /\.document-tab-close\s*\{([^}]+)\}/.exec(css)?.[1];
   assert.ok(close);
   assert.doesNotMatch(close, /opacity-0|invisible|hidden/);
+});
+
+test("all themes distinguish navigation, conversation and the brighter work page", () => {
+  const tokens = readFileSync(new URL("styles/tokens.css", here), "utf8");
+  const palettes = tokens.split("}").filter((rule) => rule.includes("--ev-sidebar: oklch("));
+  assert.ok(palettes.length > 0);
+  for (const palette of palettes) {
+    const level = (name: string) =>
+      Number(new RegExp(`--ev-${name}: oklch\\(([\\d.]+)%`).exec(palette)?.[1]);
+    assert.ok(level("sidebar") + 2 <= level("canvas"), palette);
+    assert.ok(level("canvas") + 2 <= level("surface"), palette);
+  }
 });
 
 test("empty checkboxes, radio buttons and switches stand out from every theme", () => {

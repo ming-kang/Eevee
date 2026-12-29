@@ -6,7 +6,7 @@ import type {
   Workspace,
   WorkspaceFile,
 } from "@eevee/protocol";
-import { ChevronDown, MessagesSquare, Search } from "lucide-react";
+import { ChevronDown, MessagesSquare, Search, X } from "lucide-react";
 import {
   type KeyboardEvent,
   useCallback,
@@ -32,6 +32,7 @@ import { useOverlay } from "./escape-stack.ts";
 import { FileIcon } from "./file-icon.tsx";
 import { type Command, commandGroups } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
+import { MatchedText } from "./matched-text.tsx";
 import { knownItems, noticeWorkspaces, workspaceCacheKey } from "./project-list-refresh.ts";
 import { SHORTCUT_SHEET, SHORTCUTS, shortcutKeys, shortcutLabel } from "./shortcuts.ts";
 import { readStorageJson, writeStorage } from "./storage.ts";
@@ -251,6 +252,7 @@ export function CommandPalette(props: PaletteProps) {
   const actions = useActionResults(fileMode ? undefined : props, query);
   const { items: filtered, note, loading, problem, empty } = actions ?? fileResults;
   const words = query.trim();
+  const highlight = fileMode ? parseQuickOpen(words).search : words;
   const selected = paletteSelection(filtered, selectedId);
   const { results, scrollSelected } = usePaletteScroll(scope + query, selected);
   useOverlay(true, close);
@@ -299,15 +301,19 @@ export function CommandPalette(props: PaletteProps) {
         onClick={() => choose(item)}
       >
         {item.icon}
-        <span className={fileMode ? "truncate" : "grow truncate"}>{item.label}</span>
+        <span className={fileMode ? "truncate" : "grow truncate"}>
+          <MatchedText text={item.label} query={highlight} />
+        </span>
         {item.line && row === selected && <span className="palette-detail">:{item.line}</span>}
         {detail &&
           (fileMode ? (
             <span className="palette-path truncate" title={item.path}>
-              {detail}
+              <MatchedText text={detail} query={highlight} />
             </span>
           ) : (
-            <span className="palette-detail truncate">{detail}</span>
+            <span className="palette-detail truncate">
+              <MatchedText text={detail} query={highlight} />
+            </span>
           ))}
         {item.shortcut && <kbd>{shortcutLabel(SHORTCUTS[item.shortcut][0])}</kbd>}
       </button>
@@ -362,7 +368,15 @@ export function CommandPalette(props: PaletteProps) {
             setSelectedId(undefined);
           }}
         />
-        <kbd>Esc</kbd>
+        <button
+          className="icon palette-close"
+          type="button"
+          aria-label={t("Close")}
+          onClick={close}
+        >
+          <kbd>Esc</kbd>
+          <X aria-hidden="true" />
+        </button>
       </div>
       <div className="palette-results" ref={results}>
         {problem}

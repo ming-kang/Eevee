@@ -22,6 +22,7 @@ import type {
   ProjectId,
   ProjectState,
   QuestionId,
+  RouterCalendarQuery,
   RouterFileSource,
   RouterTurnsQuery,
   SearchTicketsQuery,
@@ -39,7 +40,7 @@ import type { OpenInputAsset } from "./extensions/router-read.ts";
 import { setMark } from "./history/marks.ts";
 import type { RouterHistoryIndex } from "./history/records.ts";
 import { readFileThreads } from "./history/threads.ts";
-import { readTree } from "./history/tree.ts";
+import { readCalendar, readTree } from "./history/tree.ts";
 import { readTurns } from "./history/turns.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
@@ -135,6 +136,8 @@ function projectOperations(
 
   const router = {
     work: runtime.work,
+    calendar: async (query: RouterCalendarQuery) =>
+      readCalendar(await historyIndex()(context), query),
     tree: async (query: TreeQuery = {}) =>
       readTree(await historyIndex()(context), query, runtime.readable),
     turns: async (query: RouterTurnsQuery = {}) => readTurns(await historyIndex()(context), query),

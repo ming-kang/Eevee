@@ -5,7 +5,9 @@ import {
   type TreePage,
   type TreeQuery,
   type TreeRow,
+  type TreeToolSummary,
 } from "@eevee/protocol";
+import type { Problem } from "./error-messages.ts";
 import type { MessageFocus } from "./quote.ts";
 
 export const HISTORY_PAGE_LIMIT = 40;
@@ -14,6 +16,7 @@ export type HistoryRequest = {
   mode?: TreeQuery["mode"];
   around?: number;
   toolCallId?: string;
+  summaryEntryId?: number;
   editEntryId?: number;
   search?: string;
 };
@@ -27,6 +30,49 @@ export type MarkDraft = {
 export function editMark(target: TreeRow): MarkDraft {
   const current = target.marks.find((mark) => mark.author === "user");
   return { target, text: current?.text ?? "", references: current?.references ?? [] };
+}
+
+export type MarkEdit = { draft: MarkDraft; busy: boolean; error?: Problem };
+
+type MarkEdits = { active?: number; entries: ReadonlyMap<number, MarkEdit> };
+type MarkChange =
+  | { type: "open"; row: TreeRow }
+  | { type: "resume"; entryId?: number }
+  | { type: "change" | "saving" | "close"; draft: MarkDraft }
+  | { type: "failed"; draft: MarkDraft; error: Problem };
+
+export function markEdits(state: MarkEdits, change: MarkChange): MarkEdits {
+  if (change.type === "resume")
+    return {
+      active:
+        change.entryId !== undefined && state.entries.has(change.entryId)
+          ? change.entryId
+          : undefined,
+      entries: state.entries,
+    };
+  const entries = new Map(state.entries);
+  if (change.type === "open") {
+    const active = change.row.entryId;
+    if (!entries.has(active)) entries.set(active, { draft: editMark(change.row), busy: false });
+    return { active, entries };
+  }
+  const { draft } = change;
+  const id = draft.target.entryId;
+  const current = entries.get(id);
+  if (!current) return state;
+  if (change.type === "change") {
+    if (state.active !== id || current.busy) return state;
+  } else if (current.draft !== draft) return state;
+  if (change.type === "close") {
+    entries.delete(id);
+    return { active: state.active === id ? undefined : state.active, entries };
+  }
+  entries.set(id, {
+    draft,
+    busy: change.type === "saving",
+    error: change.type === "failed" ? change.error : undefined,
+  });
+  return { active: state.active, entries };
 }
 
 export function canLink(draft: MarkDraft, row: TreeRow) {
@@ -47,7 +93,7 @@ export function toggleReference(draft: MarkDraft, row: TreeRow): MarkDraft {
   };
 }
 
-export function historyContext(row: TreeRow, mode: TreeQuery["mode"], query: string) {
+export function historyContext(row: TreeRow, marked: boolean, query: string) {
   const terms = query
     .toLowerCase()
     .split(/[\s"]+/)
@@ -55,7 +101,7 @@ export function historyContext(row: TreeRow, mode: TreeQuery["mode"], query: str
   const matches = (text: string) => terms.some((term) => text.toLowerCase().includes(term));
   return {
     quote: !!row.quote && (!row.preview || matches(row.quote)),
-    marks: mode === "marked" || row.marks.some((mark) => matches(mark.text)),
+    marks: marked || row.marks.some((mark) => matches(mark.text)),
   };
 }
 
@@ -68,11 +114,20 @@ export function treeRowKey(row: Pick<TreeRow, "entryId" | "source" | "workerId" 
   return `${row.entryId}:${row.source}:${row.workerId ?? ""}:${row.questionId ?? ""}`;
 }
 
-export function treeFocus(row: TreeRow, conversationId: number): MessageFocus {
+export function treeFocus(row: TreeRow, conversationId: number, tool?: TreeToolSummary) {
+  if (row.source === "dispatch") {
+    if (!row.ticketId) return;
+    return { kind: "ticket" as const, ticketId: row.ticketId, workerId: row.workerId };
+  }
   let key = `${row.entryId}:0`;
-  if (row.toolCallId) key = `tool:${key}:${row.toolCallId}`;
+  const callId = tool?.id ?? row.toolCallId;
+  if (callId) {
+    const call = tool ?? row.tools?.find((item) => item.id === callId);
+    if (call?.recordOnly) return;
+    key = `tool:${key}:${callId}`;
+  }
   if (row.questionId) key = `question:${row.questionId}`;
-  return { kind: "message", key, conversationId };
+  return { kind: "message", key, conversationId } satisfies MessageFocus;
 }
 
 function treeDate(at: number) {
@@ -121,13 +176,9 @@ export function pageQuery(
   page: TreePage,
   direction: "older" | "newer",
 ): TreeQuery {
-  const { mode, date, query: text } = query;
   const cursor = direction === "older" ? page.rows.at(-1)?.entryId : page.rows[0]?.entryId;
   return {
-    mode,
-    limit: HISTORY_PAGE_LIMIT,
-    ...(date ? { date } : {}),
-    ...(text ? { query: text } : {}),
+    ...latestQuery(query),
     ...(cursor !== undefined
       ? direction === "older"
         ? { before: cursor }
@@ -136,47 +187,103 @@ export function pageQuery(
   };
 }
 
-export function latestQuery(query: TreeQuery, search = query.query): TreeQuery {
+export type HistoryFilters = Pick<TreeQuery, "mode" | "date" | "query" | "marked" | "source">;
+
+export function requiresFullRecord(source: TreeQuery["source"]) {
+  return source === "worker" || source === "tool" || source === "compaction";
+}
+
+export function searchQuery(filters: HistoryFilters): TreeQuery {
+  const { source, date, marked } = filters;
+  const query = filters.query?.trim();
+  const mode = requiresFullRecord(source) ? "all" : (filters.mode ?? (query ? "all" : "dialogue"));
   return {
-    mode: query.mode,
+    mode,
     limit: HISTORY_PAGE_LIMIT,
-    ...(query.date ? { date: query.date } : {}),
-    ...(search ? { query: search } : {}),
+    ...(source && { source }),
+    ...(marked && { marked }),
+    ...(date && { date }),
+    ...(query && { query }),
   };
+}
+
+export function latestQuery(query: TreeQuery, search = query.query): TreeQuery {
+  return searchQuery({ ...query, query: search });
 }
 
 export function requestToQuery(request: HistoryRequest): TreeQuery {
-  const locate =
-    request.around !== undefined ||
-    request.toolCallId !== undefined ||
-    request.editEntryId !== undefined;
-  const mode = request.mode ?? (locate ? "all" : "dialogue");
-  const text = request.search?.trim() || undefined;
-  const around = request.around ?? request.editEntryId;
+  const around = request.around ?? request.summaryEntryId ?? request.editEntryId;
+  const detail = request.toolCallId !== undefined || request.summaryEntryId !== undefined;
   return {
-    mode,
-    limit: HISTORY_PAGE_LIMIT,
-    ...(text ? { query: text } : {}),
-    ...(around !== undefined ? { around } : {}),
+    ...searchQuery({
+      mode: detail ? "all" : (request.mode ?? (around !== undefined ? "all" : undefined)),
+      query: request.search,
+    }),
+    ...(around !== undefined && { around }),
   };
 }
 
-export function filterTreeQuery(
-  current: TreeQuery,
-  mode: TreeQuery["mode"],
-  date: string | undefined,
-  text?: string,
-  anchorEntryId?: number,
-): TreeQuery {
-  const search = text?.trim() || undefined;
-  const around = anchorEntryId ?? current.around;
+export type HistoryState = {
+  filters: HistoryFilters;
+  results: TreeQuery;
+  record?: { query: TreeQuery; target: HistoryRequest; fromResults: boolean };
+};
+
+export function supplementQuery(
+  { filters, results, record }: HistoryState,
+  page: TreePage | undefined,
+  input: string,
+) {
+  if (!page || page.rows.length || record || !results.query || results.query !== input.trim())
+    return;
+  if (filters.mode || filters.date || filters.source || filters.marked) return;
+  if (results.before || results.after || results.around) return;
+  return results.query;
+}
+
+export function searchHistory(filters: HistoryFilters): HistoryState {
+  return { filters, results: searchQuery(filters) };
+}
+
+export function historyRequest(current: HistoryState, request: HistoryRequest): HistoryState {
+  const { filters, results } = current;
+  const query = requestToQuery(request);
+  if (
+    query.around !== undefined ||
+    request.toolCallId !== undefined ||
+    (request.mode === "all" && !query.query)
+  ) {
+    return { filters, results, record: { query, target: request, fromResults: false } };
+  }
+  if (query.query) return searchHistory({ query: query.query, mode: request.mode });
+  return { filters, results };
+}
+
+export function openContext(current: HistoryState, target: HistoryRequest): HistoryState {
   return {
-    mode,
-    limit: HISTORY_PAGE_LIMIT,
-    ...(date ? { date } : {}),
-    ...(search ? { query: search } : {}),
-    ...(around !== undefined ? { around } : {}),
+    ...current,
+    record: { target, query: requestToQuery({ ...target, mode: "all" }), fromResults: true },
   };
+}
+
+export function historyTarget(rows: readonly TreeRow[], request: HistoryRequest) {
+  if (request.toolCallId !== undefined)
+    return findToolRow(rows, request.toolCallId, request.around);
+  if (request.summaryEntryId !== undefined)
+    return rows.find(
+      (row) => row.entryId === request.summaryEntryId && row.source === "compaction",
+    );
+  const id = request.editEntryId ?? request.around;
+  return rows.find(
+    (row) => row.entryId === id && (request.editEntryId === undefined || isHistoryMessage(row)),
+  );
+}
+
+export function toolsForRow(row: TreeRow) {
+  if (row.tools?.length) return row.tools;
+  if (row.source === "tool" && row.toolCallId)
+    return [{ id: row.toolCallId, name: "", preview: row.preview }];
+  return [];
 }
 
 export function findToolRow(rows: readonly TreeRow[], callId: string, entryId?: number) {
@@ -227,9 +334,11 @@ export function turnRows(turns: readonly HistoryTurnGroup[]): TreeRow[] {
   return turns.flatMap((turn) => [...turn.users, ...turn.replies]);
 }
 
-export function historyDayViews(rows: readonly TreeRow[], query: TreeQuery) {
-  const browse = query.mode === "dialogue" && !query.query;
-  return treeDays(rows).map(({ date, items }) => {
+export function historyDayViews(rows: readonly TreeRow[], query: TreeQuery, viewingRecord = false) {
+  const browse =
+    !viewingRecord && query.mode === "dialogue" && !query.query && !query.marked && !query.source;
+  const ordered = viewingRecord ? rows.toSorted((a, b) => a.entryId - b.entryId) : rows;
+  return treeDays(ordered).map(({ date, items }) => {
     if (!browse) return { date, flat: keyedRows(items), ordered: items };
     const turns = groupTurns(items);
     return { date, turns, ordered: turnRows(turns) };
@@ -237,7 +346,7 @@ export function historyDayViews(rows: readonly TreeRow[], query: TreeQuery) {
 }
 
 export function historyBodyText(row: TreeRow): string {
-  if (row.source === "tool" && row.tools?.length) return "";
+  if (row.source === "tool" && toolsForRow(row).length) return "";
   return row.source === "user" ? row.preview : treePreview(row);
 }
 

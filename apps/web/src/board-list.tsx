@@ -11,13 +11,13 @@ import {
   ArrowUp,
   ChevronDown,
   GripVertical,
-  KanbanSquare,
   ListChecks,
   MessageSquareText,
   Pin,
   PinOff,
   RotateCcw,
   Search,
+  SquareTerminal,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -26,7 +26,6 @@ import { ActionMenu, type MenuAction } from "./action-menu.tsx";
 import { ticketAddress } from "./address.ts";
 import { type BoardSelection, ticketState } from "./board.ts";
 import {
-  type BoardListAction,
   boardListContent,
   boardListTimestamp,
   boardTicketGroups,
@@ -40,7 +39,7 @@ import {
   saveBoardOrder,
   togglePin,
 } from "./board-order.ts";
-import { TicketStateIcon } from "./board-shared.tsx";
+import { QuestionLink, TicketStatus } from "./board-shared.tsx";
 import { problemText } from "./error-messages.ts";
 import { TICKET_DRAG } from "./file-drop.ts";
 import { useI18n } from "./i18n.tsx";
@@ -145,9 +144,7 @@ export function BoardList({
   if (!tickets.length && !hasMoreTickets && !asked.length) {
     return (
       <div className="board-empty">
-        <span className="board-empty-icon" aria-hidden="true">
-          <KanbanSquare />
-        </span>
+        <h1 className="sr-only">{t("Board")}</h1>
         <h2>{t("No tickets yet")}</h2>
         <button type="button" className="button board-empty-action" onClick={visitDraft}>
           <MessageSquareText aria-hidden="true" /> {t("Message Router")}
@@ -173,16 +170,6 @@ export function BoardList({
       </button>
     </div>
   );
-
-  function actionLabel(item: BoardListAction): string {
-    if (item.kind === "tasks") return t("Background tasks");
-    return t("Answer");
-  }
-
-  function runAction(ticketId: TicketId, item: BoardListAction) {
-    if (item.kind === "question") openQuestion(item.id);
-    else if (item.kind === "tasks") open({ id: ticketId });
-  }
 
   function endDrag() {
     setDragId(undefined);
@@ -236,12 +223,14 @@ export function BoardList({
   }
 
   function ticketCard(ticket: Ticket, match?: TicketMatch) {
-    const { summary, question, failure, actions } = boardListContent(ticket, questions);
+    const { summary, pending, worker } = boardListContent(ticket, questions);
     const todos = ticket.todoProgress;
     const closed = ticket.closedAt !== undefined;
-    const showTodos = todos.total > 0;
+    const showTodos = todos.total > 0 && !pending.length;
+    const failure = worker?.failure;
+    const workerLink = worker && { id: ticket.id, workerId: worker.workerId };
     const pinned = boardOrder.pinned.includes(ticket.id);
-    const waitingForUser = question !== undefined;
+    const waitingForUser = pending.length > 0;
     const state = ticketState(ticket, waitingForUser);
     const zone = filtered ? undefined : zones.get(ticket.id);
     const reorderable = zone !== undefined && zone.length > 1;
@@ -290,15 +279,12 @@ export function BoardList({
             : undefined
         }
       >
-        <span className="ticket-state-slot">
-          <TicketStateIcon state={state} spoken />
-        </span>
         <PlaceLink
           className="ticket-open"
           href={ticketAddress(projectId, destination)}
           title={summary ? `${ticket.title}\n${summary}` : ticket.title}
           aria-label={ticket.title}
-          aria-describedby={summary || question || match ? summaryId : undefined}
+          aria-describedby={summary || waitingForUser || match ? summaryId : undefined}
           open={() => open(destination)}
         >
           <span className="ticket-title">
@@ -306,6 +292,16 @@ export function BoardList({
           </span>
         </PlaceLink>
         <div className="ticket-tail">
+          {filtered && <TicketStatus state={state} />}
+          {showTodos && (
+            <span className="ticket-checklist" title={t("Checklist")}>
+              <ListChecks aria-hidden="true" />
+              <span className="sr-only">{t("Checklist")}: </span>
+              <span>
+                {todos.completed}/{todos.total}
+              </span>
+            </span>
+          )}
           <span className="ticket-age">
             {unseen && (
               <>
@@ -314,7 +310,9 @@ export function BoardList({
               </>
             )}
             {pinned && <Pin aria-hidden="true" />}
-            <RelativeTime at={boardListTimestamp(ticket)} />
+            <span className="ticket-time">
+              <RelativeTime at={boardListTimestamp(ticket)} />
+            </span>
           </span>
           <span className="ticket-tools">
             {reorderable && (
@@ -353,73 +351,68 @@ export function BoardList({
             />
           </span>
         </div>
-        {(question || summary || match || showTodos || failure || actions.length > 0) && (
+        {(waitingForUser || summary || match || workerLink || ticket.activeTasks > 0) && (
           <div className="ticket-summary" id={summaryId}>
-            {question && (
-              <span className="ticket-question">
-                {filtered ? <Highlighted text={question} query={query} /> : question}
-              </span>
-            )}
+            {pending.map((item) => (
+              <QuestionLink key={item.id} open={() => openQuestion(item.id)}>
+                {filtered ? (
+                  <Highlighted text={questionSubject(item)} query={query} />
+                ) : (
+                  questionSubject(item)
+                )}
+              </QuestionLink>
+            ))}
             {summary && (
               <span className="ticket-preview">
                 {filtered ? <Highlighted text={summary} query={query} /> : summary}
               </span>
             )}
-            {match && (
-              <span className="ticket-search-hit">
-                <span className="ticket-match">
-                  {t(MATCH_LABELS[match.where])}
-                  {match.workerId && ` · ${match.workerId}`}
-                </span>{" "}
-                <Highlighted text={match.text} query={query} />
-              </span>
-            )}
-            {(failure || showTodos || actions.length > 0) && (
+            {match &&
+              !pending.some(
+                (item) => match.where === "question" && questionSubject(item) === match.text,
+              ) && (
+                <span className="ticket-search-hit">
+                  <span className="ticket-match">
+                    {t(MATCH_LABELS[match.where])}
+                    {match.workerId && ` · ${match.workerId}`}
+                  </span>{" "}
+                  <Highlighted text={match.text} query={query} />
+                </span>
+              )}
+            {(workerLink || ticket.activeTasks > 0) && (
               <div className="ticket-side">
-                {failure && (
-                  <span className="ticket-failure" title={failureSummary(failure, t)}>
-                    <TriangleAlert aria-hidden="true" />
-                    <span>{failureSummary(failure, t)}</span>
-                  </span>
+                {workerLink && (
+                  <PlaceLink
+                    className={failure ? "ticket-failure" : "board-list-action"}
+                    href={ticketAddress(projectId, workerLink)}
+                    open={() => open(workerLink)}
+                    title={failure ? failureSummary(failure, t) : worker?.text}
+                  >
+                    {failure ? (
+                      <>
+                        <TriangleAlert aria-hidden="true" />
+                        <span>
+                          {t("Worker")} · {failureSummary(failure, t)}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <MessageSquareText aria-hidden="true" />
+                        {t("Worker replies")}
+                      </>
+                    )}
+                  </PlaceLink>
                 )}
-                {showTodos && (
-                  <span className="ticket-checklist" title={t("Checklist")}>
-                    <ListChecks aria-hidden="true" />
-                    <span className="sr-only">{t("Checklist")}: </span>
-                    <span>
-                      {todos.completed}/{todos.total}
-                    </span>
-                  </span>
-                )}
-                {actions.length > 0 && (
-                  <span className="board-list-item-actions">
-                    {actions.map((item) => {
-                      const label = actionLabel(item);
-                      return item.kind === "tasks" ? (
-                        <button
-                          key={item.kind}
-                          type="button"
-                          className="board-list-action board-list-action-icon"
-                          aria-label={label}
-                          title={label}
-                          onClick={() => runAction(ticket.id, item)}
-                        >
-                          <ListChecks aria-hidden="true" />
-                          <span className="tabular-nums">{ticket.activeTasks}</span>
-                        </button>
-                      ) : (
-                        <button
-                          key={item.kind}
-                          type="button"
-                          className="board-list-action"
-                          data-primary
-                          onClick={() => runAction(ticket.id, item)}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </span>
+                {ticket.activeTasks > 0 && (
+                  <button
+                    type="button"
+                    className="board-list-action"
+                    onClick={() => open({ id: ticket.id })}
+                  >
+                    <SquareTerminal aria-hidden="true" />
+                    {t("Background tasks")}{" "}
+                    <span className="tabular-nums">{ticket.activeTasks}</span>
+                  </button>
                 )}
               </div>
             )}
@@ -452,86 +445,61 @@ export function BoardList({
   }
 
   function questionCard(question: RouterQuestion) {
-    const subject = questionSubject(question);
     return (
       <article className="ticket-row board-question-row" data-attention key={question.id}>
-        <span className="ticket-state-slot">
-          <TicketStateIcon state="question" spoken />
+        <QuestionLink open={() => openQuestion(question.id)}>
+          {questionSubject(question)}
+        </QuestionLink>
+        <span className="ticket-time">
+          <RelativeTime at={question.createdAt} />
         </span>
-        <button
-          type="button"
-          className="ticket-open"
-          title={subject}
-          onClick={() => openQuestion(question.id)}
-        >
-          <span className="ticket-title">{subject}</span>
-        </button>
-        <div className="ticket-tail">
-          <span className="ticket-age">
-            <RelativeTime at={question.createdAt} />
-          </span>
-        </div>
-        <div className="ticket-summary">
-          <div className="ticket-side">
-            <span className="board-list-item-actions">
-              <button
-                type="button"
-                className="board-list-action"
-                data-primary
-                onClick={() => openQuestion(question.id)}
-              >
-                {t("Answer")}
-              </button>
-            </span>
-          </div>
-        </div>
       </article>
     );
   }
 
   return (
     <div className="board-list">
-      <div className="board-list-tools">
-        <h1 className="board-list-title">{t("Board")}</h1>
-        <div className="board-search">
-          <Search aria-hidden="true" />
-          <input
-            ref={searchInput}
-            type="search"
-            value={query}
-            placeholder={t("Search tickets")}
-            aria-label={t("Search tickets")}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          {query && (
-            <button
-              type="button"
-              className="board-search-clear"
-              aria-label={t("Clear search")}
-              title={t("Clear search")}
-              onClick={() => {
-                setQuery("");
-                searchInput.current?.focus();
-              }}
-            >
-              <X />
-            </button>
-          )}
-        </div>
-        {!filtered && (boardOrder.order.length > 0 || boardOrder.pinned.length > 0) && (
-          <button
-            type="button"
-            className="icon ticket-order-reset"
-            aria-label={t("Reset ticket order")}
-            title={t("Reset ticket order")}
-            onClick={resetOrder}
-          >
-            <RotateCcw />
-          </button>
-        )}
-      </div>
-      <div key={query} ref={reader} className="board-list-content scroll">
+      <h1 className="sr-only">{t("Board")}</h1>
+      <div ref={reader} className="board-list-content scroll">
         <div className="board-list-measure">
+          <div className="board-list-tools">
+            <div className="board-search">
+              <Search aria-hidden="true" />
+              <input
+                ref={searchInput}
+                type="search"
+                value={query}
+                placeholder={t("Search tickets")}
+                aria-label={t("Search tickets")}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="board-search-clear"
+                  aria-label={t("Clear search")}
+                  title={t("Clear search")}
+                  onClick={() => {
+                    setQuery("");
+                    searchInput.current?.focus();
+                  }}
+                >
+                  <X />
+                </button>
+              )}
+            </div>
+            {!filtered && (boardOrder.order.length > 0 || boardOrder.pinned.length > 0) && (
+              <button
+                type="button"
+                className="icon ticket-order-reset"
+                aria-label={t("Reset ticket order")}
+                title={t("Reset ticket order")}
+                onClick={resetOrder}
+              >
+                <RotateCcw />
+              </button>
+            )}
+          </div>
           {filtered ? (
             <section className="board-list-section" aria-label={t("Matching tickets")}>
               <h2 className="board-list-heading">

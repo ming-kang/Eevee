@@ -176,26 +176,26 @@ test("only ordinary foreground phase changes wait for smoothing; compaction, sto
   assert.equal(shouldHoldPresence("Generating", undefined), false);
 });
 
-test("composer primary slot stops only with an empty draft and puts draft stop in the header instead of bottom clutter", () => {
+test("Stop stays in the composer, primary alone or secondary next to Send when typing", () => {
   assert.deepEqual(
     composerWorkControls({ stoppable: true, stopping: false, sendBusy: false, hasContent: false }),
-    { primary: "stop", stopDisabled: false },
+    { stop: "primary", stopDisabled: false },
   );
   assert.deepEqual(
     composerWorkControls({ stoppable: true, stopping: false, sendBusy: false, hasContent: true }),
-    { primary: "send", stopDisabled: false },
+    { stop: "secondary", stopDisabled: false },
   );
   assert.deepEqual(
     composerWorkControls({ stoppable: false, stopping: false, sendBusy: false, hasContent: false }),
-    { primary: "send", stopDisabled: false },
+    { stop: undefined, stopDisabled: false },
   );
   assert.deepEqual(
     composerWorkControls({ stoppable: true, stopping: true, sendBusy: false, hasContent: true }),
-    { primary: "send", stopDisabled: true },
+    { stop: "secondary", stopDisabled: true },
   );
   assert.deepEqual(
     composerWorkControls({ stoppable: true, stopping: false, sendBusy: true, hasContent: true }),
-    { primary: "send", stopDisabled: true },
+    { stop: "secondary", stopDisabled: true },
   );
 });
 

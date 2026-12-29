@@ -1,10 +1,12 @@
 import {
+  ChevronRight,
   CircleCheck,
   CircleDashed,
   LoaderCircle,
   type LucideIcon,
   MessageCircleQuestionMark,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import { TICKET_STATE_LABELS, type TicketState } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 
@@ -33,5 +35,18 @@ export function TicketStateIcon({ state, spoken }: { state: TicketState; spoken?
       <StateIcon className="ticket-state" aria-hidden="true" />
       {spoken && <span className="sr-only">{label}</span>}
     </span>
+  );
+}
+
+export function QuestionLink({ children, open }: { children: ReactNode; open: () => void }) {
+  const { t } = useI18n();
+  return (
+    <button className="ticket-question-link" type="button" onClick={open}>
+      <span>{children}</span>
+      <span className="ticket-question-answer">
+        {t("Answer")}
+        <ChevronRight aria-hidden="true" />
+      </span>
+    </button>
   );
 }

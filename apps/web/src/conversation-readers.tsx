@@ -1,42 +1,42 @@
-import type {
-  BackgroundTaskId,
-  EeveeMessageRef,
-  ProjectId,
-  TicketId,
-  WorkerId,
-} from "@eevee/protocol";
+import type { BackgroundTaskId, ProjectId } from "@eevee/protocol";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { CenterTab } from "./document-tabs.ts";
+import { useEscapeLayer } from "./escape-stack.ts";
+import type { HistoryTreeProps } from "./history-tree.tsx";
 import type { HistoryRequest } from "./history-tree-core.ts";
 import { lazyPart } from "./lazy-part.ts";
+import { navigation } from "./navigation.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
-import { type CenterView, type EnterPlace, readerPlace } from "./place.ts";
-import type { MessageFocus } from "./quote.ts";
+import { type EnterPlace, tasksPlace } from "./place.ts";
 import { RouterTasksPage } from "./router-tasks.tsx";
 import { entryIdFromKey } from "./transcript-history.ts";
 
 const HistoryTree = lazyPart(() => import("./history-tree.tsx"));
 
-export function useConversationReaders(enter: EnterPlace, tabs: readonly CenterTab[]) {
+export function useConversationReaders(
+  enter: EnterPlace,
+  tabs: readonly CenterTab[],
+  historyActive: boolean,
+  revealChat: () => void,
+) {
   const currentTurn = useRef<string | undefined>(undefined);
   const [history, setHistory] = useState<HistoryRequest>();
+  if (historyActive && !history) setHistory({});
   const [task, setTask] = useState<{ taskId: BackgroundTaskId }>();
-  const historyOpen = tabs.some((tab) => "reader" in tab && tab.reader === "history");
-  const tasksOpen = tabs.some((tab) => "reader" in tab && tab.reader === "tasks");
+  const tasksOpen = tabs.some((tab) => "reader" in tab);
   useEffect(() => {
-    if (!historyOpen) setHistory(undefined);
     if (!tasksOpen) setTask(undefined);
-  }, [historyOpen, tasksOpen]);
+  }, [tasksOpen]);
   const showHistory = useCallback(
     (request: HistoryRequest) => {
       setHistory(request);
-      enter(readerPlace("history"));
+      revealChat();
+      const { place } = navigation.current;
+      if (place.surface !== "history") enter({ surface: "history", fileFocus: place.fileFocus });
     },
-    [enter],
+    [enter, revealChat],
   );
-  const openHistory = useCallback(() => {
-    enter(readerPlace("history"));
-  }, [enter]);
+  const openHistory = useCallback(() => showHistory({}), [showHistory]);
   const openRecord = useCallback(
     (entryId?: number, toolCallId?: string) => {
       const key = currentTurn.current;
@@ -48,15 +48,23 @@ export function useConversationReaders(enter: EnterPlace, tabs: readonly CenterT
     },
     [showHistory],
   );
+  const openSummary = useCallback(
+    (summaryEntryId: number) =>
+      showHistory({ mode: "all", around: summaryEntryId, summaryEntryId }),
+    [showHistory],
+  );
   const markMessage = useCallback(
     (editEntryId: number) => showHistory({ editEntryId }),
     [showHistory],
   );
-  const searchHistory = useCallback((search: string) => showHistory({ search }), [showHistory]);
+  const searchHistory = useCallback(
+    (search: string) => showHistory(search ? { search } : {}),
+    [showHistory],
+  );
   const openTasks = useCallback(
     (taskId?: BackgroundTaskId) => {
       setTask(taskId ? { taskId } : undefined);
-      enter(readerPlace("tasks"));
+      enter(tasksPlace());
     },
     [enter],
   );
@@ -64,72 +72,56 @@ export function useConversationReaders(enter: EnterPlace, tabs: readonly CenterT
     currentTurn,
     history,
     task,
-    historyOpen,
     tasksOpen,
     openHistory,
     openRecord,
+    openSummary,
     openTasks,
     markMessage,
     searchHistory,
   };
 }
 
-export function ConversationReaders({
+function HistoryEscape({ hidden, onClose }: Pick<HistoryTreeProps, "hidden" | "onClose">) {
+  useEscapeLayer(!hidden, onClose);
+  return null;
+}
+
+export function ConversationHistory(props: HistoryTreeProps) {
+  return (
+    <section className="conversation-reader pane" hidden={props.hidden} inert={props.hidden}>
+      <HistoryEscape hidden={props.hidden} onClose={props.onClose} />
+      <PanelBoundary resetKeys={[props.projectId]} hidden={props.hidden}>
+        <Suspense fallback={null}>
+          <HistoryTree {...props} />
+        </Suspense>
+      </PanelBoundary>
+    </section>
+  );
+}
+
+export function ConversationTasks({
   projectId,
   readers,
-  shown,
+  hidden,
   covered,
-  openMessage,
-  openTicket,
 }: {
   projectId: ProjectId;
   readers: ReturnType<typeof useConversationReaders>;
-  shown: CenterView;
+  hidden: boolean;
   covered: boolean;
-  openMessage: (focus: MessageFocus | EeveeMessageRef) => void;
-  openTicket: (id: TicketId, workerId?: WorkerId) => void;
 }) {
+  if (!readers.tasksOpen) return null;
   return (
-    <>
-      {readers.historyOpen && (
-        <section
-          className="conversation-reader pane"
-          data-reader="history"
-          hidden={shown !== "history"}
-          inert={covered}
-        >
-          <PanelBoundary resetKeys={[projectId]} hidden={covered || shown !== "history"}>
-            <Suspense fallback={null}>
-              <HistoryTree
-                projectId={projectId}
-                request={readers.history}
-                hidden={covered || shown !== "history"}
-                openMessage={openMessage}
-                openTicket={openTicket}
-              />
-            </Suspense>
-          </PanelBoundary>
-        </section>
-      )}
-      {readers.tasksOpen && (
-        <section
-          className="conversation-reader pane"
-          data-reader="tasks"
-          hidden={shown !== "tasks"}
-          inert={covered}
-        >
-          <PanelBoundary
-            resetKeys={[projectId, readers.task]}
-            hidden={covered || shown !== "tasks"}
-          >
-            <RouterTasksPage
-              projectId={projectId}
-              focus={readers.task}
-              hidden={covered || shown !== "tasks"}
-            />
-          </PanelBoundary>
-        </section>
-      )}
-    </>
+    <section
+      className="conversation-reader pane"
+      data-reader="tasks"
+      hidden={hidden}
+      inert={covered}
+    >
+      <PanelBoundary resetKeys={[projectId, readers.task]} hidden={covered || hidden}>
+        <RouterTasksPage projectId={projectId} focus={readers.task} hidden={covered || hidden} />
+      </PanelBoundary>
+    </section>
   );
 }

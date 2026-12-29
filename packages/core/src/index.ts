@@ -2,6 +2,7 @@ export type { QuestionId, QuestionItem, RouterQuestion } from "./docs.ts";
 export { ProjectError } from "./errors.ts";
 export { createRouterExtension } from "./extensions/router.ts";
 export { createWorkerExtension } from "./extensions/worker.ts";
+export { centeredExcerpt } from "./history/excerpt.ts";
 export { MarksDoc, type MarksState, marksIndexView } from "./history/marks.ts";
 export type {
   HistoryHit,
@@ -12,10 +13,11 @@ export type {
   RouterHistoryPeriod,
   RouterHistoryQuery,
   TreeEntry,
+  TreeFilter,
   TreeSlice,
   TurnWindow,
 } from "./history/records.ts";
-export { eventBody as historyEventBody } from "./history/records.ts";
+export { eventBody as historyEventBody, eventDay } from "./history/records.ts";
 export { searchTerms } from "./history/text.ts";
 export {
   InputAssetDoc,

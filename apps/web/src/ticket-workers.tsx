@@ -3,35 +3,22 @@ import {
   liveStateOf,
   type ProjectId,
   type Ticket,
+  type TicketId,
   type TicketWorker,
   WorkerId,
 } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
-import {
-  ArrowLeft,
-  ChevronRight,
-  CircleAlert,
-  CircleCheck,
-  CircleDashed,
-  CircleX,
-  LoaderCircle,
-  type LucideIcon,
-  SquareTerminal,
-  Undo2,
-} from "lucide-react";
+import { ArrowLeft, ChevronRight, CircleX, SquareTerminal, Undo2 } from "lucide-react";
 import { Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActionMenu } from "./action-menu.tsx";
+import { ticketAddress } from "./address.ts";
 import { api } from "./api.ts";
-import {
-  type BoardSelection,
-  WORKER_ACTIVITY_LABELS,
-  type WorkerActivityState,
-  workerActivityState,
-} from "./board.ts";
+import { type BoardSelection, WORKER_ACTIVITY_LABELS, workerActivityState } from "./board.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
+import { PlaceLink } from "./place-link.tsx";
 import type { MessageFocus, Quote } from "./quote.ts";
 import { failureSummary } from "./run-feedback.ts";
 import { Select } from "./select.tsx";
@@ -39,26 +26,22 @@ import type { SettingsSection } from "./settings.tsx";
 import { useTaskList } from "./task-list.ts";
 import { TaskReader } from "./task-reader.tsx";
 import { RunProfile } from "./ticket-profile.tsx";
+import { ticketWorkerSelection } from "./ticket-reading.ts";
 import type { ReturnToReading } from "./transcript-viewport.ts";
 import { Dialog, Empty, ErrorLine, Loading } from "./ui.tsx";
 import { WorkerCloseDialog } from "./worker-close-dialog.tsx";
 import { canCloseWorker, workerDisplayName, workerFailureSettings } from "./worker-targets.ts";
 
-const workIcons = {
-  queued: CircleDashed,
-  running: LoaderCircle,
-  idle: CircleDashed,
-  replied: CircleCheck,
-  failed: CircleAlert,
-  closed: CircleCheck,
-} satisfies Record<WorkerActivityState, LucideIcon>;
-
 export function TicketWorkers({
+  projectId,
+  ticketId,
   workers,
   openWorker,
 }: {
+  projectId: ProjectId;
+  ticketId: TicketId;
   workers: readonly TicketWorker[];
-  openWorker: (workerId: WorkerId) => void;
+  openWorker: (selection: BoardSelection) => void;
 }) {
   const { t } = useI18n();
   if (!workers.length) return null;
@@ -66,18 +49,19 @@ export function TicketWorkers({
     <ul className="ticket-workers">
       {workers.map((worker) => {
         const status = workerActivityState(worker);
-        const Icon = workIcons[status];
+        const target = ticketWorkerSelection(ticketId, worker);
         const note = worker.failure
           ? failureSummary(worker.failure, t)
-          : status === "running" || status === "queued"
+          : target.entryId === undefined
             ? undefined
             : worker.reply?.summary;
         return (
           <li key={worker.id} data-status={status}>
-            <button type="button" className="ticket-work-row" onClick={() => openWorker(worker.id)}>
-              <span className="ticket-toggle ticket-work-icon" data-status={status}>
-                <Icon className="ticket-state" aria-hidden="true" />
-              </span>
+            <PlaceLink
+              href={ticketAddress(projectId, target)}
+              className="ticket-work-row"
+              open={() => openWorker(target)}
+            >
               <span className="ticket-worker-name">{worker.title}</span>
               <span className="ticket-status" data-status={status}>
                 {t(WORKER_ACTIVITY_LABELS[status])}
@@ -88,7 +72,7 @@ export function TicketWorkers({
                   {note}
                 </span>
               )}
-            </button>
+            </PlaceLink>
           </li>
         );
       })}
@@ -261,7 +245,7 @@ function WorkerSession({
               }))}
             />
           ) : (
-            <span className="worker-name truncate" title={worker.title}>
+            <span className="worker-name" title={worker.title}>
               {worker.title}
             </span>
           )}

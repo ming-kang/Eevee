@@ -167,11 +167,11 @@ export function composerWorkControls({
   sendBusy: boolean;
   hasContent: boolean;
 }): {
-  primary: "stop" | "send";
+  stop: "primary" | "secondary" | undefined;
   stopDisabled: boolean;
 } {
   return {
-    primary: stoppable && !hasContent ? "stop" : "send",
+    stop: !stoppable ? undefined : hasContent ? "secondary" : "primary",
     stopDisabled: stopping || sendBusy,
   };
 }

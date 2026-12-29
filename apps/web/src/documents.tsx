@@ -3,6 +3,7 @@ import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "reac
 import type { OpenChange } from "./document-change-steps.tsx";
 import { FilePreview } from "./document-file-preview.tsx";
 import type { LeaveDocument } from "./document-leave.tsx";
+import { documentLocation } from "./document-preview.ts";
 import { type FileFocus, fileFocusMatchesFile } from "./document-quote.ts";
 import { type DocumentTab, documentTabId, isTabBound } from "./document-tabs.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
@@ -82,6 +83,7 @@ export const Documents = memo(function Documents({
               <DocumentPane
                 projectId={project.id}
                 tab={tab}
+                location={documentLocation(tab.root.path, tab.file.path, project.workspaces)}
                 key={tab.root.binding}
                 removed={!isTabBound(project.workspaces, tab)}
                 git={git}
@@ -113,6 +115,7 @@ function DocumentPane({
 }: {
   projectId: ProjectId;
   tab: DocumentTab;
+  location: string;
   removed: boolean;
   git: WorkspaceGit;
   leave: LeaveDocument;

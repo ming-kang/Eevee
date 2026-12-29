@@ -217,7 +217,7 @@ test("moving the home and rebuilding the index preserves a command, feedback, ex
         assert.ok(JSON.stringify(entry.model).length < 100_000);
         await client.markRouterMessage(id, { entryId, text: "Keep for review" });
         assert.equal(
-          (await client.getRouterTree(id, { mode: "marked", query: raw })).rows[0]?.entryId,
+          (await client.getRouterTree(id, { marked: true, query: raw })).rows[0]?.entryId,
           entryId,
         );
         assert.deepEqual(await readdir(join(a, "projects", id, "assets")), [file.assetId]);
@@ -239,11 +239,11 @@ test("moving the home and rebuilding the index preserves a command, feedback, ex
         assert.equal(input.attachments?.[1]?.kind, "local");
         assert.match(JSON.stringify(saved?.model), /Initial expansion check/);
         for (const query of [raw, "Do not replace me", "same.zip"]) {
-          const result = await client.getRouterTree(id, { mode: "marked", query });
+          const result = await client.getRouterTree(id, { marked: true, query });
           assert.equal(result.rows[0]?.entryId, entryId);
         }
         assert.equal(
-          (await client.getRouterTree(id, { mode: "user", query: "Initial expansion" })).rows
+          (await client.getRouterTree(id, { source: "user", query: "Initial expansion" })).rows
             .length,
           0,
         );

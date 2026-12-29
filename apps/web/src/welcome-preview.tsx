@@ -12,7 +12,6 @@ import { useState } from "react";
 import { BoardList } from "./board-list.tsx";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
-import type { OnboardingStep } from "./onboarding-core.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import { Message } from "./transcript-message.tsx";
 
@@ -29,14 +28,12 @@ const noSource = () => undefined;
 type PreviewProfile = { readonly id: WorkerProfile; readonly model: ModelChoice | null };
 
 export function WelcomePreview({
-  step,
   models,
   router,
   profiles,
   project,
   directory,
 }: {
-  step: OnboardingStep;
   models: readonly ModelInfo[];
   router?: ModelChoice | null;
   profiles?: readonly PreviewProfile[];
@@ -87,7 +84,7 @@ export function WelcomePreview({
   ].join("\n\n");
 
   return (
-    <div className="welcome-preview" data-focus={step} aria-hidden="true" inert>
+    <div className="welcome-preview" aria-hidden="true" inert>
       <header>
         <ProjectAvatar icon="eevee" />
         <span>{project || t("Your project")}</span>
@@ -106,24 +103,30 @@ export function WelcomePreview({
           kind="assistant"
           messageKey="reply"
           text={reply}
-          model={router ? modelName(router) : undefined}
           mode="chat"
           match={false}
           source={noSource}
         />
+        {router && (
+          <span className="welcome-preview-model">
+            {t("Router")} · {modelName(router)}
+          </span>
+        )}
       </div>
-      <div className="welcome-preview-board">
-        <BoardList
-          projectId={SAMPLE_PROJECT}
-          tickets={tickets}
-          total={tickets.length}
-          questions={[]}
-          open={nothing}
-          openQuestion={nothing}
-          askAbout={nothing}
-          visitDraft={nothing}
-        />
-      </div>
+      {tickets.length > 0 && (
+        <div className="welcome-preview-board">
+          <BoardList
+            projectId={SAMPLE_PROJECT}
+            tickets={tickets}
+            total={tickets.length}
+            questions={[]}
+            open={nothing}
+            openQuestion={nothing}
+            askAbout={nothing}
+            visitDraft={nothing}
+          />
+        </div>
+      )}
     </div>
   );
 }

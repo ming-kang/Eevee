@@ -335,7 +335,9 @@ function QuotePill({
     function dismiss({ target }: PointerEvent) {
       if (
         target instanceof Element &&
-        !target.closest(".pierre-quote-pill, .selection-preview, #routerMessage")
+        !target.closest(
+          ".pierre-quote-pill, .selection-preview, #routerMessage, [data-ask-document]",
+        )
       )
         clear();
     }

@@ -11,7 +11,7 @@
 @layer components {
   .document-body { @apply relative flex min-h-0 min-w-0 flex-1 flex-col; container-type: inline-size; }
   .document-view { @apply flex min-h-0 min-w-0 flex-1 flex-col; }
-  .document-body .document-prose { @apply px-12; }
+  .document-body[data-passages] .document-prose { @apply pr-14; }
 
   .thread-marker {
     @apply absolute right-3 z-[5] flex h-6 items-center rounded-full border border-line bg-surface text-[0.6875rem] text-muted tabular-nums transition-colors;
@@ -39,7 +39,7 @@
   .thread-list-follow { @apply size-7 shrink-0; }
 
   @container (max-width: 560px) {
-    .document-body .document-prose { @apply pr-10 pl-5; }
+    .document-body[data-passages] .document-prose { @apply pr-12; }
     .thread-marker { @apply right-1.5; }
   }
 }

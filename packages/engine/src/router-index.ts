@@ -1,5 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import {
+  centeredExcerpt,
+  eventDay,
   type HistoryHit,
   type HistoryUpdate,
   historyEventBody,
@@ -10,6 +12,7 @@ import {
   type RouterHistoryQuery,
   searchTerms,
   type TreeEntry,
+  type TreeFilter,
   type TreeSlice,
   type TurnWindow,
 } from "@eevee/core";
@@ -19,27 +22,36 @@ type EventRow = {
   readonly event_json: string;
 };
 
-function assembleTreeGroup(
-  items: readonly { event: TreeEntry; exchange: boolean }[],
-  all: boolean,
-): TreeEntry[] {
-  const exchanges = items.filter((item) => item.exchange).map((item) => item.event);
-  if (!all) return exchanges;
-  const activities = items.filter((item) => !item.exchange).map((item) => item.event);
-  if (exchanges.some((event) => event.source === "reply")) return exchanges;
-  const tools = activities.flatMap((activity) =>
-    "tools" in activity && activity.tools ? activity.tools : [],
-  );
-  const first = exchanges[0];
-  if (first) {
-    if (first.source === "assistant" && tools.length > 0) return [{ ...first, tools }];
-    return [first];
+function assembleTreeGroup(items: TreeEntry[]): TreeEntry[] {
+  const first = items[0];
+  if (!first || items.length === 1 || (first.source !== "assistant" && first.source !== "tool"))
+    return items;
+  const tools = items.flatMap((item) => item.tools ?? []);
+  return tools.length ? [{ ...first, tools }] : items;
+}
+
+function matchedEntry(row: EventRow & { search_text: string | null }, query?: string): TreeEntry {
+  const entry = JSON.parse(row.event_json) as TreeEntry;
+  if (!query || !row.search_text) return entry;
+  if (entry.source === "compaction") entry.text = centeredExcerpt(row.search_text, query, 240);
+  if (entry.source === "tool" && entry.tools?.[0]) {
+    const tool = entry.tools[0];
+    const visible = `${tool.name} ${tool.preview}`.toLowerCase();
+    const missing = searchTerms(query).find((term) => !visible.includes(term));
+    if (missing) tool.preview = centeredExcerpt(row.search_text, missing, 180).trim();
   }
-  return activities;
+  return entry;
 }
 
 function eventFromRow(row: EventRow): RouterHistoryEvent {
   return JSON.parse(row.event_json) as RouterHistoryEvent;
+}
+
+function searchColumn(needle: string, activities: boolean) {
+  if (!activities || needle === needle.toUpperCase()) return "e.text";
+  const rest = needle.replace(/[a-z]/g, "");
+  const fold = rest.toUpperCase() === rest ? "lower" : "fold";
+  return `CASE WHEN e.exchange_no IS NULL THEN ${fold}(e.text) ELSE e.text END`;
 }
 
 function ftsQuery(query: string): string {
@@ -53,6 +65,8 @@ class SqliteRouterIndex implements RouterHistoryIndex {
   constructor(path: string) {
     this.#db = new DatabaseSync(path, { timeout: 5000 });
     try {
+      this.#db.function("event_day", (at) => eventDay(Number(at)));
+      this.#db.function("fold", (text) => String(text).toLowerCase());
       this.#db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS events (
@@ -67,7 +81,7 @@ class SqliteRouterIndex implements RouterHistoryIndex {
       );
       CREATE INDEX IF NOT EXISTS idx_router_events_entry_id ON events(entry_id, exchange_no);
       CREATE INDEX IF NOT EXISTS idx_router_turns ON events(entry_id) WHERE source = 'user';
-      CREATE INDEX IF NOT EXISTS idx_router_events_at ON events(at, exchange_no) WHERE exchange_no IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_router_calendar ON events(at, exchange_no);
       CREATE TABLE IF NOT EXISTS position (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         through INTEGER NOT NULL
@@ -149,7 +163,7 @@ class SqliteRouterIndex implements RouterHistoryIndex {
           activity.entryId,
           activity.source,
           activity.at,
-          (searchText ?? activity.text).toLowerCase(),
+          searchText ?? activity.text,
           null,
           JSON.stringify(stored),
         );
@@ -180,36 +194,40 @@ class SqliteRouterIndex implements RouterHistoryIndex {
     return rows.map(eventFromRow);
   }
 
-  #filter(query: RouterHistoryFilter & Partial<TreeSlice>) {
+  #filter(query: (RouterHistoryFilter & { query?: string }) | TreeFilter) {
+    const mode = "mode" in query ? query.mode : undefined;
     const clauses: string[] = [];
     const parameters: (string | number)[] = [];
-    if (query.mode !== "all") clauses.push("e.exchange_no IS NOT NULL");
-    if (query.mode === "dialogue") clauses.push("e.source IN ('user','assistant')");
-    if (query.mode === "user") clauses.push("e.source = 'user'");
-    if (query.marked || query.mode === "marked") {
+    if (mode !== "all") clauses.push("e.exchange_no IS NOT NULL");
+    if (mode === "dialogue" || query.marked) clauses.push("e.source IN ('user','assistant')");
+    if (query.marked) {
       clauses.push("e.entry_id IN (SELECT value FROM json_each(?))");
       parameters.push(JSON.stringify(query.markedIds ?? []));
     }
     const terms = searchTerms(query.query);
     for (const [i, needle] of terms.entries()) {
-      const markParam = JSON.stringify(query.markNeedles?.[i] ?? []);
       const fts = this.#hasFts && [...needle].length >= 3 && !needle.includes("\0");
+      let match = `instr(${searchColumn(needle, mode === "all")}, ?) > 0`;
       if (fts) {
-        clauses.push(`(
-          (e.row_id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH ?) AND instr(e.text, ?) > 0)
-          OR e.entry_id IN (SELECT value FROM json_each(?))
-        )`);
-        parameters.push(ftsQuery(needle), needle, markParam);
-      } else {
-        clauses.push("(instr(e.text, ?) > 0 OR e.entry_id IN (SELECT value FROM json_each(?)))");
-        parameters.push(needle, markParam);
+        match = `e.row_id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH ?) AND ${match}`;
+        parameters.push(ftsQuery(needle));
       }
+      parameters.push(needle);
+      const ids = query.markNeedles?.[i];
+      if (ids?.length) {
+        match = `(${match} OR (e.source IN ('user','assistant') AND e.entry_id IN (SELECT value FROM json_each(?))))`;
+        parameters.push(JSON.stringify(ids));
+      }
+      clauses.push(match);
     }
-    if (query.source !== undefined) {
+    if (mode && query.source === "worker")
+      clauses.push("e.source IN ('worker','reply','dispatch','question')");
+    else if (query.source === "tool") clauses.push("e.source IN ('tool','task')");
+    else if (query.source !== undefined) {
       clauses.push("e.source = ?");
       parameters.push(query.source);
     }
-    if (query.ticketId !== undefined) {
+    if ("ticketId" in query && query.ticketId !== undefined) {
       const ticket = TicketId.parse(query.ticketId);
       clauses.push("(e.ticket_id = ? OR (instr(e.text, ?) > 0 AND (' ' || e.text || ' ') GLOB ?))");
       parameters.push(ticket, ticket, `*[^a-z0-9_-]${ticket}[^a-z0-9_-]*`);
@@ -272,6 +290,18 @@ class SqliteRouterIndex implements RouterHistoryIndex {
     return { total, firstEntryId, focus, start, events: rows.map(eventFromRow) };
   }
 
+  treeDays(query: TreeFilter) {
+    const filter = this.#filter(query);
+    const rows = this.#db
+      .prepare(`
+      SELECT event_day(e.at) AS date, min(e.entry_id) AS entryId
+      FROM events AS e WHERE 1 ${filter.sql}
+      GROUP BY date ORDER BY date
+    `)
+      .all(...filter.parameters) as { date: string; entryId: number }[];
+    return rows.map((row) => ({ ...row }));
+  }
+
   tree(query: TreeSlice): TreeEntry[][] {
     const { before, after, limit } = query;
     const filter = this.#filter(query);
@@ -281,29 +311,27 @@ class SqliteRouterIndex implements RouterHistoryIndex {
       filter.sql += ` AND e.entry_id ${after === undefined ? "<" : ">"} ?`;
       filter.parameters.push(cursor);
     }
-    const exchangeOnly = query.mode === "all" ? "" : " AND outer_event.exchange_no IS NOT NULL";
     const rows = this.#db
       .prepare(`
-      SELECT outer_event.event_json, outer_event.exchange_no
-      FROM events AS outer_event
-      WHERE outer_event.entry_id IN (
-        SELECT e.entry_id FROM events AS e WHERE 1 ${filter.sql}
+      WITH page AS (
+        SELECT e.entry_id, json_group_array(e.row_id) AS ids
+        FROM events AS e WHERE 1 ${filter.sql}
         GROUP BY e.entry_id ORDER BY e.entry_id ${order} LIMIT ?
-      )${exchangeOnly}
-      ORDER BY outer_event.entry_id ${order}, outer_event.exchange_no DESC
+      )
+      SELECT hit.event_json,
+        CASE WHEN ? AND hit.exchange_no IS NULL THEN hit.text END AS search_text
+      FROM page JOIN json_each(page.ids) AS matched
+      JOIN events AS hit ON hit.row_id = matched.value
+      ORDER BY page.entry_id ${order}, hit.exchange_no DESC, hit.row_id
     `)
-      .all(...filter.parameters, limit) as (EventRow & { exchange_no: number | null })[];
-    const groups = new Map<number, { event: TreeEntry; exchange: boolean }[]>();
-    for (const row of rows) {
-      const event = JSON.parse(row.event_json) as TreeEntry;
-      let group = groups.get(event.entryId);
-      if (!group) {
-        group = [];
-        groups.set(event.entryId, group);
-      }
-      group.push({ event, exchange: row.exchange_no !== null });
-    }
-    return [...groups.values()].map((group) => assembleTreeGroup(group, query.mode === "all"));
+      .all(...filter.parameters, limit, query.query ? 1 : 0) as (EventRow & {
+      search_text: string | null;
+    })[];
+    const groups = Map.groupBy(
+      rows.map((row) => matchedEntry(row, query.query)),
+      (entry) => entry.entryId,
+    );
+    return [...groups.values()].map(assembleTreeGroup);
   }
 
   search(query: RouterHistoryQuery): HistoryHit[] {

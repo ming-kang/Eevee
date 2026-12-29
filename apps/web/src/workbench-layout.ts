@@ -112,6 +112,7 @@ export function useWorkbenchLayout(place: Place) {
     kind,
     mobile,
     ...panes,
+    historyActive: place.surface === "history",
     navDrawerWidth: navWidth,
     chatDrawerWidth: chatWidth,
     resizing: Boolean(drag),

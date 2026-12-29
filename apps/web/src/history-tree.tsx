@@ -7,41 +7,49 @@ import type {
   TreeRow,
   WorkerId,
 } from "@eevee/protocol";
-import { Calendar, Search, X } from "lucide-react";
+import { ArrowLeft, RefreshCw, Search, X } from "lucide-react";
 import {
   type KeyboardEvent,
+  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
 } from "react";
-import { api, useAction, useQuery } from "./api.ts";
-import { useEscapeLayer } from "./escape-stack.ts";
+import { api, useQuery } from "./api.ts";
+import { HistoryDateFilter } from "./conversation-date.tsx";
+import { toActionProblem } from "./error-messages.ts";
+import { useOverlay } from "./escape-stack.ts";
 import { useFindShortcut } from "./find-shortcut.ts";
+import { HistoryConditions, HistoryFilterMenu } from "./history-filters.tsx";
 import { HistoryMarkEditor } from "./history-reader-mark-editor.tsx";
-import { HistoryRow, HistoryTurnItem, toolDetailKey } from "./history-reader-row.tsx";
+import { HistoryRow } from "./history-reader-row.tsx";
 import {
-  editMark,
-  filterTreeQuery,
-  findToolRow,
-  formatTreeDate,
-  HISTORY_PAGE_LIMIT,
+  type HistoryFilters,
   type HistoryRequest,
+  type HistoryState,
   historyDayViews,
+  historyRequest,
+  historyTarget,
+  keyedRows,
   latestQuery,
   type MarkDraft,
+  markEdits,
   moveTreeSelection,
+  openContext,
   pageQuery,
-  requestToQuery,
+  searchHistory,
+  supplementQuery,
   toggleReference,
-  treeFocus,
   treeRowKey,
-  treeSelection,
 } from "./history-tree-core.ts";
 import { useI18n } from "./i18n.tsx";
-import type { MessageFocus } from "./quote.ts";
+import { useVisit } from "./navigation.ts";
+import type { MessageFocus, Quote } from "./quote.ts";
 import { useRouterConversation } from "./router-conversation.tsx";
+import { TranscriptSupplement } from "./transcript-supplement.tsx";
 import { Empty, ErrorLine, Loading } from "./ui.tsx";
 
 export type { HistoryRequest } from "./history-tree-core.ts";
@@ -50,33 +58,12 @@ export type HistoryTreeProps = {
   projectId: ProjectId;
   request?: HistoryRequest;
   hidden: boolean;
+  actions?: ReactNode;
+  quote?: Quote;
+  onClose: () => void;
   openMessage: (focus: MessageFocus | EeveeMessageRef) => void;
   openTicket: (id: TicketId, workerId?: WorkerId) => void;
 };
-
-type Anchor = Pick<TreeRow, "entryId"> & Partial<Pick<TreeRow, "workerId">>;
-type PendingLocate = Pick<HistoryRequest, "around" | "toolCallId" | "editEntryId">;
-type Reveal = { entryId: number; toolKey?: string };
-
-function anchorOf(request?: HistoryRequest): Anchor | undefined {
-  const entryId = request?.around ?? request?.editEntryId;
-  return entryId !== undefined ? { entryId } : undefined;
-}
-
-function pendingOf(request?: HistoryRequest): PendingLocate | undefined {
-  if (!request) return undefined;
-  const { around, toolCallId, editEntryId } = request;
-  return around !== undefined || toolCallId !== undefined || editEntryId !== undefined
-    ? { around, toolCallId, editEntryId }
-    : undefined;
-}
-
-function rowAnchor(row: TreeRow): Anchor {
-  return {
-    entryId: row.entryId,
-    ...(row.workerId !== undefined ? { workerId: row.workerId } : {}),
-  };
-}
 
 function HistoryUpdates({ page, refresh }: { page: TreePage; refresh: () => void }) {
   const { t } = useI18n();
@@ -86,229 +73,291 @@ function HistoryUpdates({ page, refresh }: { page: TreePage; refresh: () => void
   if (seen.page !== page || (!seen.latest && latest)) setSeen({ page, latest });
   if (!latest || !seen.latest || latest <= seen.latest) return null;
   return (
-    <button type="button" className="history-update" onClick={refresh}>
-      {t("Refresh history")}
+    <button
+      type="button"
+      className="icon"
+      aria-label={t("Refresh history")}
+      title={t("Refresh history")}
+      onClick={refresh}
+    >
+      <RefreshCw aria-hidden="true" />
     </button>
   );
+}
+
+type HistoryVisit = {
+  state: HistoryState;
+  text: string;
+  active?: string;
+  editing?: number;
+  searchTop: number;
+  recordTop: number;
+};
+
+function rowAction(container: HTMLElement, row: TreeRow, callId?: string) {
+  const key = treeRowKey(row);
+  const entry = Array.from(container.querySelectorAll<HTMLElement>("[data-row-key]")).find(
+    (node) => node.dataset.rowKey === key,
+  );
+  const actions = entry?.querySelectorAll<HTMLButtonElement>("[data-history-action]");
+  return callId === undefined
+    ? actions?.[0]
+    : Array.from(actions ?? []).find((node) => node.dataset.callId === callId);
 }
 
 export default function HistoryTree({
   projectId,
   request,
   hidden,
+  actions,
+  quote,
+  onClose,
   openMessage,
   openTicket,
 }: HistoryTreeProps) {
   const { t, locale } = useI18n();
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
   const scope = useRef<HTMLElement>(null);
-  useFindShortcut(scope, !hidden, () => {
-    searchRef.current?.focus({ preventScroll: true });
-    searchRef.current?.select();
-  });
-  const dateBoxRef = useRef<HTMLDivElement>(null);
-  const topOnLoad = useRef(false);
-  const firstRequest = useRef(true);
-  const liveScrollTop = useRef(0);
-  const heightBeforeRefresh = useRef<number | undefined>(undefined);
-  const lastFilterMode = useRef<TreeQuery["mode"]>(
-    request?.mode && request.mode !== "all" ? request.mode : "dialogue",
-  );
-
-  const [text, setText] = useState(() => request?.search ?? "");
-  const [query, setQuery] = useState<TreeQuery>(() => requestToQuery(request ?? {}));
-  const [anchor, setAnchor] = useState<Anchor | undefined>(() => anchorOf(request));
-  const [pending, setPending] = useState<PendingLocate | undefined>(() => pendingOf(request));
-  const [reveal, setReveal] = useState<Reveal>();
-  const [missing, setMissing] = useState<{
-    entryId?: number;
-    toolCallId?: string;
-  }>();
-  const [draft, setDraft] = useState<MarkDraft>();
-  const [openToolDetails, setOpenToolDetails] = useState<ReadonlySet<string>>(() => new Set());
-  const [dateOpen, setDateOpen] = useState(false);
+  const scroll = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const searchTop = useRef(0);
+  const recordTop = useRef(0);
+  const pageEdge = useRef<"start" | "end" | undefined>(undefined);
+  const returnTo = useRef<{ row: TreeRow; callId?: string } | undefined>(undefined);
+  const pendingFocus = useRef(false);
+  const located = useRef<HistoryRequest | undefined>(undefined);
+  const [state, setState] = useState(() => historyRequest(searchHistory({}), request ?? {}));
+  const [text, setText] = useState(request?.search ?? "");
+  const [inputState, setInputState] = useState<"idle" | "focused" | "composing">("idle");
+  const composing = inputState === "composing";
+  const [active, setActive] = useState<string>();
+  const [marks, edit] = useReducer(markEdits, { entries: new Map() });
+  const current = marks.active === undefined ? undefined : marks.entries.get(marks.active);
+  const draft = current?.draft;
   const [revision, setRevision] = useState(0);
-  const action = useAction();
-
+  const { record, filters, results } = state;
+  const searchVisible = !record && !hidden;
+  if (!searchVisible && inputState !== "idle") setInputState("idle");
+  const query = record?.query ?? results;
+  const queryText = record?.fromResults ? results.query : query.query;
   const { data: page, error } = useQuery(
     useCallback(
-      (signal: AbortSignal) =>
-        api.getRouterTree(projectId, { ...query, limit: HISTORY_PAGE_LIMIT }, signal),
+      (signal: AbortSignal) => api.getRouterTree(projectId, query, signal),
       [projectId, query],
     ),
     revision,
     !hidden,
   );
+  const viewingRecord = !!record;
+  const supplement = !hidden && !error && !composing && supplementQuery(state, page, text);
+  const days = historyDayViews(page?.rows ?? [], query, viewingRecord);
+  const rows = days.flatMap((day) => day.ordered);
+  const selected = rows.find((row) => treeRowKey(row) === active) ?? rows[0];
+  const target = record?.target;
+  const match = target && page ? historyTarget(page.rows, target) : undefined;
+  const missing = !!(
+    page &&
+    target &&
+    (target.around !== undefined ||
+      target.editEntryId !== undefined ||
+      target.summaryEntryId !== undefined ||
+      target.toolCallId !== undefined) &&
+    !match
+  );
 
-  const silentRefresh = useCallback(() => {
-    heightBeforeRefresh.current = scrollRef.current?.scrollHeight;
-    setRevision((count) => count + 1);
-  }, []);
+  const { entry, place } = useVisit();
+  const visit = place.surface === "history" ? entry : undefined;
+  useLayoutEffect(() => {
+    if (!visit) return;
+    return () => {
+      visit.views.set("history", {
+        state,
+        text,
+        active,
+        editing: marks.active,
+        searchTop: searchTop.current,
+        recordTop: recordTop.current,
+      } satisfies HistoryVisit);
+    };
+  }, [visit, state, text, active, marks.active]);
+
+  const lastRequest = useRef(request);
+  const lastVisit = useRef<typeof visit>(undefined);
+  useLayoutEffect(() => {
+    const arrived = lastVisit.current !== visit;
+    lastVisit.current = visit;
+    if (!visit) return;
+    const saved = arrived ? (visit.views.get("history") as HistoryVisit | undefined) : undefined;
+    if (!saved && lastRequest.current === request) return;
+    lastRequest.current = request;
+    edit({ type: "resume", entryId: saved?.editing });
+    if (saved) {
+      setState(saved.state);
+      setText(saved.text);
+      searchTop.current = saved.searchTop;
+    } else {
+      setState((current) => historyRequest(current, request ?? {}));
+      if (request?.search?.trim()) {
+        setText(request.search);
+        searchTop.current = 0;
+      }
+    }
+    returnTo.current = undefined;
+    recordTop.current = saved?.recordTop ?? 0;
+    pageEdge.current = undefined;
+    located.current = saved?.state.record?.target;
+    setActive(saved?.active);
+  }, [request, visit]);
+
+  function focusSearch() {
+    if (record) {
+      pageEdge.current = undefined;
+      pendingFocus.current = true;
+      returnTo.current = undefined;
+      setState(historyRequest(state, {}));
+    } else {
+      search.current?.focus({ preventScroll: true });
+      search.current?.select();
+    }
+  }
+  useFindShortcut(scope, !hidden, focusSearch);
+  useLayoutEffect(() => {
+    if (hidden) return;
+    if (viewingRecord || (visit?.returning && !pendingFocus.current))
+      back.current?.focus({ preventScroll: true });
+    else if (
+      pendingFocus.current ||
+      request?.search !== undefined ||
+      !matchMedia("(pointer: coarse)").matches
+    ) {
+      search.current?.focus({ preventScroll: true });
+      if (pendingFocus.current) search.current?.select();
+      pendingFocus.current = false;
+    } else back.current?.focus({ preventScroll: true });
+  }, [hidden, viewingRecord, request, visit]);
 
   useLayoutEffect(() => {
-    if (hidden || !scrollRef.current) return;
-    scrollRef.current.scrollTop = liveScrollTop.current;
-  }, [hidden]);
-
-  useLayoutEffect(() => {
-    const container = scrollRef.current;
-    if (!container || !page) return;
-    if (heightBeforeRefresh.current !== undefined) {
-      const delta = container.scrollHeight - heightBeforeRefresh.current;
-      heightBeforeRefresh.current = undefined;
-      if (delta > 0 && container.scrollTop > 0) container.scrollTop += delta;
-      liveScrollTop.current = container.scrollTop;
+    const container = scroll.current;
+    if (
+      hidden ||
+      !container ||
+      !page ||
+      (target?.editEntryId !== undefined && target !== request && located.current !== target)
+    )
+      return;
+    if (record && pageEdge.current) {
+      const end = pageEdge.current === "end";
+      pageEdge.current = undefined;
+      const actions = container.querySelectorAll<HTMLElement>("[data-history-action]:enabled");
+      actions[end ? actions.length - 1 : 0]?.focus({ preventScroll: true });
+      container.scrollTop = end ? container.scrollHeight : 0;
+      recordTop.current = container.scrollTop;
       return;
     }
-    if (!topOnLoad.current) return;
-    topOnLoad.current = false;
-    container.scrollTop = 0;
-    liveScrollTop.current = 0;
-  }, [page]);
+    if (!record && returnTo.current) {
+      const { row, callId } = returnTo.current;
+      returnTo.current = undefined;
+      container.scrollTop = searchTop.current;
+      const button = rowAction(container, row, callId);
+      button?.focus({ preventScroll: true });
+      button?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (!target || located.current === target || !match) {
+      container.scrollTop = record ? recordTop.current : searchTop.current;
+      return;
+    }
+    located.current = target;
+    setActive(treeRowKey(match));
+    const button = rowAction(container, match, target.toolCallId);
+    if (target.editEntryId !== undefined) {
+      edit({ type: "open", row: match });
+    } else button?.focus({ preventScroll: true });
+    const detail = target.toolCallId !== undefined || target.summaryEntryId !== undefined;
+    button?.scrollIntoView({ block: detail ? "start" : "center" });
+    recordTop.current = container.scrollTop;
+  }, [hidden, page, target, match, record, request]);
 
+  function change(next: HistoryFilters) {
+    searchTop.current = 0;
+    setState(searchHistory({ ...next, query: text.trim() }));
+    setActive(undefined);
+  }
   useEffect(() => {
-    if (text.trim() === (query.query ?? "")) return;
+    if (hidden || record || composing || text.trim() === (results.query ?? "")) return;
     const timer = window.setTimeout(() => {
-      setQuery((current) => latestQuery(current, text.trim()));
-      setAnchor(undefined);
-      setMissing(undefined);
-      setReveal(undefined);
-      topOnLoad.current = true;
+      searchTop.current = 0;
+      setState(searchHistory({ ...filters, query: text.trim() }));
+      setActive(undefined);
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [text, query.query]);
-
-  useEffect(() => {
-    if (firstRequest.current) {
-      firstRequest.current = false;
-      return;
-    }
-    if (!request) return;
-    const nextPending = pendingOf(request);
-    setQuery(requestToQuery(request));
-    setText(request.search ?? "");
-    setAnchor(anchorOf(request));
-    setPending(nextPending);
-    setMissing(undefined);
-    setReveal(undefined);
-    setDateOpen(false);
-    if (request.mode && request.mode !== "all") lastFilterMode.current = request.mode;
-    topOnLoad.current = !nextPending;
-    if (!nextPending) searchRef.current?.focus({ preventScroll: true });
-  }, [request]);
-
-  useEffect(() => {
-    if (!page || !pending) return;
-    const pageRows = page.rows;
-    let found = false;
-    const callId = pending.toolCallId;
-    if (callId !== undefined) {
-      const match = findToolRow(pageRows, callId, pending.around);
-      if (match) {
-        found = true;
-        const dKey = toolDetailKey(match, callId);
-        setOpenToolDetails((prev) => new Set(prev).add(dKey));
-        setAnchor(rowAnchor(match));
-        setReveal({ entryId: match.entryId, toolKey: dKey });
-      }
-    }
-    if (pending.editEntryId !== undefined) {
-      const target = pageRows.find((row) => row.entryId === pending.editEntryId);
-      if (target) {
-        found = true;
-        setDraft((current) =>
-          current?.target.entryId === target.entryId ? current : editMark(target),
-        );
-        setAnchor(rowAnchor(target));
-        setReveal({ entryId: target.entryId });
-      }
-    }
-    if (callId === undefined && pending.around !== undefined) {
-      const target = pageRows.find((row) => row.entryId === pending.around);
-      if (target) {
-        found = true;
-        setAnchor(rowAnchor(target));
-        setReveal({ entryId: target.entryId });
-      }
-    }
-    const missingEntryId = pending.around ?? pending.editEntryId;
-    setMissing(
-      found
-        ? undefined
-        : {
-            ...(missingEntryId !== undefined ? { entryId: missingEntryId } : {}),
-            ...(callId !== undefined ? { toolCallId: callId } : {}),
-          },
-    );
-    setPending(undefined);
-  }, [page, pending]);
-
-  useLayoutEffect(() => {
-    if (!page || !reveal || !scrollRef.current) return;
-    const container = scrollRef.current;
-    const nodes = container.querySelectorAll<HTMLElement>("[data-entry-id], [data-tool-key]");
-    let fallback: HTMLElement | undefined;
-    for (const node of nodes) {
-      if (reveal.toolKey && node.dataset.toolKey === reveal.toolKey) {
-        node.scrollIntoView({ block: "center" });
-        setReveal(undefined);
-        return;
-      }
-      if (!fallback && node.dataset.entryId === String(reveal.entryId)) fallback = node;
-    }
-    if (fallback) {
-      fallback.scrollIntoView({ block: "center" });
-      setReveal(undefined);
-    }
-  }, [page, reveal]);
-
-  useEffect(() => {
-    if (!dateOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!dateBoxRef.current?.contains(event.target as Node)) setDateOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [dateOpen]);
+  }, [hidden, record, text, filters, results.query, composing]);
 
   function goPage(next: TreeQuery) {
-    setQuery({ ...next, limit: HISTORY_PAGE_LIMIT });
-    setAnchor(anchorOf(next));
-    setMissing(undefined);
-    setReveal(undefined);
-    topOnLoad.current = true;
+    setActive(undefined);
+    if (record) {
+      pageEdge.current = next.after === undefined ? "end" : "start";
+      setState({ ...state, record: { ...record, query: next, target: {} } });
+    } else {
+      searchTop.current = 0;
+      setState({ ...state, results: next });
+    }
   }
 
-  function applyFilter(nextMode: TreeQuery["mode"], nextDate: string | undefined) {
-    if (nextMode !== "all") lastFilterMode.current = nextMode;
-    setQuery(filterTreeQuery(query, nextMode, nextDate, text, anchor?.entryId));
-    setMissing(undefined);
-    if (anchor) setReveal({ entryId: anchor.entryId });
+  function pager(direction: "older" | "newer") {
+    if (!page?.[direction]) return null;
+    return (
+      <div className="history-pager">
+        {page.rows.length > 0 && (
+          <button type="button" onClick={() => goPage(pageQuery(query, page, direction))}>
+            {t(direction === "older" ? "Older" : "Newer")}
+          </button>
+        )}
+        {direction === "newer" && (
+          <button type="button" onClick={() => goPage(latestQuery(query))}>
+            {t("Jump to latest")}
+          </button>
+        )}
+      </div>
+    );
   }
 
-  function toggleFullRecord() {
-    if (query.mode === "all") {
-      applyFilter(
-        lastFilterMode.current === "all" ? "dialogue" : lastFilterMode.current,
-        query.date,
-      );
+  function showContext(row: TreeRow, next: HistoryRequest) {
+    if (!record) {
+      searchTop.current = scroll.current?.scrollTop ?? 0;
+      returnTo.current = { row, callId: next.toolCallId };
+      setState(openContext(state, next));
       return;
     }
-    applyFilter("all", query.date);
+    const same =
+      target?.around === next.around &&
+      target?.toolCallId === next.toolCallId &&
+      target?.summaryEntryId === next.summaryEntryId;
+    setState({ ...state, record: { ...record, target: same ? {} : next } });
   }
 
-  const cancelEdit = useCallback(() => {
-    if (action.busy) return;
-    action.clear();
-    setDraft(undefined);
-  }, [action]);
+  function returnToResults() {
+    pageEdge.current = undefined;
+    setActive(undefined);
+    setState(historyRequest(state, {}));
+  }
+  function clearSearch() {
+    setText("");
+    search.current?.focus({ preventScroll: true });
+  }
+  function cancelEdit() {
+    if (!draft || current?.busy) return;
+    edit({ type: "close", draft });
+    if (scroll.current) rowAction(scroll.current, draft.target)?.focus({ preventScroll: true });
+  }
+  useOverlay(!hidden && !!record?.fromResults, returnToResults);
+  useOverlay(!hidden && !!draft, cancelEdit);
+  useOverlay(searchVisible && inputState === "focused" && !!text, clearSearch);
 
-  useEscapeLayer(!hidden && draft !== undefined, cancelEdit);
-  useEscapeLayer(!hidden && dateOpen, () => setDateOpen(false));
-
-  function save(mark: MarkDraft, remove = false) {
-    void action.run(async () => {
+  async function save(mark: MarkDraft, remove = false) {
+    if (mark !== draft || current?.busy) return;
+    edit({ type: "saving", draft: mark });
+    try {
       const {
         target: { entryId },
         text: note,
@@ -318,300 +367,203 @@ export default function HistoryTree({
         projectId,
         remove ? { entryId, remove } : { entryId, text: note, references },
       );
-      setDraft(undefined);
-      setPending(undefined);
-      silentRefresh();
-    });
-  }
-
-  function openOriginal(row: TreeRow) {
-    if (!page) return;
-    openMessage(treeFocus(row, page.conversationId));
-  }
-
-  function toggleLink(row: TreeRow) {
-    if (draft && !action.busy) setDraft(toggleReference(draft, row));
-  }
-
-  function showMissingInFullRecord() {
-    if (!missing) return;
-    const entryId = missing.entryId;
-    goPage({
-      mode: "all",
-      limit: HISTORY_PAGE_LIMIT,
-      ...(query.query ? { query: query.query } : {}),
-      ...(entryId !== undefined ? { around: entryId } : {}),
-    });
-    setPending({
-      ...(entryId !== undefined ? { around: entryId } : {}),
-      ...(missing.toolCallId !== undefined ? { toolCallId: missing.toolCallId } : {}),
-    });
+      edit({ type: "close", draft: mark });
+      setRevision((current) => current + 1);
+    } catch (error) {
+      edit({ type: "failed", draft: mark, error: toActionProblem(error) });
+    }
   }
 
   function keyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    const target = event.target as HTMLElement;
-    const searching = target === searchRef.current;
-    if (!searching && !target.classList.contains("history-main")) return;
-
-    if (event.key === "Escape") {
-      if (searching && text) {
-        event.preventDefault();
-        event.stopPropagation();
-        setText("");
-      }
+    if (
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    )
       return;
-    }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const next = moveTreeSelection(visualRows, selected, event.key === "ArrowDown" ? 1 : -1);
-      if (!next) return;
-      setAnchor(rowAnchor(next));
-      const node = scrollRef.current?.querySelector<HTMLElement>(
-        `[data-row-key="${treeRowKey(next)}"]`,
-      );
-      if (!searching)
-        node?.querySelector<HTMLElement>(".history-main")?.focus({ preventScroll: true });
-      node?.scrollIntoView({ block: "nearest" });
+    const searching = event.target === search.current;
+    if (
+      !scroll.current ||
+      !(event.target instanceof HTMLElement) ||
+      (!searching && !event.target.hasAttribute("data-history-action"))
+    )
       return;
-    }
-    if (searching && event.key === "Enter" && selected) {
+    if (searching && event.key === "Enter") {
       event.preventDefault();
-      if (draft) toggleLink(selected);
-      else openOriginal(selected);
+      if (selected && text.trim() === (query.query ?? ""))
+        rowAction(scroll.current, selected)?.click();
     }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const next = moveTreeSelection(
+      rows,
+      active ? selected : undefined,
+      event.key === "ArrowDown" ? 1 : -1,
+    );
+    if (!next) return;
+    setActive(treeRowKey(next));
+    const button = rowAction(scroll.current, next);
+    if (!searching) button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: "nearest" });
   }
 
-  const dayViews = historyDayViews(page?.rows ?? [], query);
-  const visualRows = dayViews.flatMap((view) => view.ordered);
-  const selected = treeSelection(visualRows, anchor?.entryId, anchor?.workerId);
-  const conversationId = page?.conversationId ?? 1;
-  const selectedKey = selected ? treeRowKey(selected) : undefined;
-
-  const sharedEntryProps = {
-    projectId,
-    conversationId,
-    mode: query.mode,
-    queryText: query.query ?? "",
-    draft,
-    openToolDetails,
-    onToggleToolDetail: (row: TreeRow, callId: string) => {
-      const dKey = toolDetailKey(row, callId);
-      setOpenToolDetails((prev) => {
-        const next = new Set(prev);
-        if (!next.delete(dKey)) next.add(dKey);
-        return next;
-      });
-    },
-    onSelect: (next: TreeRow) => setAnchor(rowAnchor(next)),
-    onEdit: (next: TreeRow) => {
-      action.clear();
-      setDraft(editMark(next));
-    },
-    onLink: toggleLink,
-    openTicket,
-    openMessage,
-  };
-
+  const backLabel = t(record?.fromResults ? "Back to results" : "Back");
+  const title = t(record ? "Full record" : "Conversation history");
   return (
     <section
-      ref={scope}
       className="history-tree"
+      aria-label={title}
+      ref={scope}
       hidden={hidden}
-      aria-label={t("Conversation history")}
       onKeyDown={keyDown}
     >
-      <div className="history-head">
-        <div className="history-search-row">
-          <div className="history-search">
-            <Search aria-hidden="true" />
-            <input
-              ref={searchRef}
-              type="search"
-              maxLength={256}
-              placeholder={t("Search messages and marks")}
-              aria-label={t("Search messages and marks")}
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-            />
-            {text && (
-              <button
-                type="button"
-                className="history-search-clear"
-                aria-label={t("Clear search")}
-                title={t("Clear search")}
-                onClick={() => {
-                  setText("");
-                  searchRef.current?.focus();
-                }}
-              >
-                <X aria-hidden="true" />
-              </button>
-            )}
-          </div>
-          {page && !page.newer && !draft && !hidden && (
-            <HistoryUpdates page={page} refresh={() => goPage(latestQuery(query))} />
-          )}
-          <div ref={dateBoxRef} className="history-date">
-            <button
-              type="button"
-              className="history-date-trigger"
-              data-active={query.date ? true : undefined}
-              aria-label={t("Filter by date")}
-              title={t("Filter by date")}
-              aria-expanded={dateOpen}
-              onClick={() => setDateOpen(!dateOpen)}
-            >
-              <Calendar aria-hidden="true" />
-              {query.date && <span>{formatTreeDate(query.date, locale)}</span>}
-            </button>
-            {query.date && (
-              <button
-                type="button"
-                className="icon history-date-clear"
-                aria-label={t("Clear date filter")}
-                title={t("Clear date filter")}
-                onClick={() => applyFilter(query.mode, undefined)}
-              >
-                <X aria-hidden="true" />
-              </button>
-            )}
-            {dateOpen && (
-              <fieldset className="history-date-popover" aria-label={t("Filter by date")}>
-                <input
-                  type="date"
-                  aria-label={t("Filter by date")}
-                  value={query.date?.length === 10 ? query.date : ""}
-                  onChange={(event) => {
-                    applyFilter(query.mode, event.target.value || undefined);
-                    setDateOpen(false);
-                  }}
-                />
-                <input
-                  type="month"
-                  aria-label={t("Filter by month")}
-                  value={query.date?.length === 7 ? query.date : ""}
-                  onChange={(event) => {
-                    applyFilter(query.mode, event.target.value || undefined);
-                    setDateOpen(false);
-                  }}
-                />
-              </fieldset>
-            )}
-          </div>
-        </div>
-        <div className="history-filters">
-          <div className="history-modes">
-            <button
-              type="button"
-              aria-pressed={query.mode === "user"}
-              onClick={() => applyFilter(query.mode === "user" ? "dialogue" : "user", query.date)}
-            >
-              {t("My messages")}
-            </button>
-            <button
-              type="button"
-              aria-pressed={query.mode === "marked"}
-              onClick={() =>
-                applyFilter(query.mode === "marked" ? "dialogue" : "marked", query.date)
-              }
-            >
-              {t("Marked")}
-            </button>
-          </div>
+      <header className="history-title">
+        <button
+          type="button"
+          className="icon"
+          ref={back}
+          title={backLabel}
+          aria-label={backLabel}
+          onClick={draft ? cancelEdit : record?.fromResults ? returnToResults : onClose}
+        >
+          <ArrowLeft aria-hidden="true" />
+        </button>
+        <h2>{title}</h2>
+        {page && !hidden && !page.newer && !draft && (
+          <HistoryUpdates page={page} refresh={() => goPage(latestQuery(query))} />
+        )}
+        {record && (
           <button
             type="button"
-            className="history-scope"
-            aria-pressed={query.mode === "all"}
-            onClick={toggleFullRecord}
+            className="icon"
+            title={t("Search history")}
+            aria-label={t("Search history")}
+            onClick={focusSearch}
           >
-            {t("Full record")}
+            <Search aria-hidden="true" />
           </button>
+        )}
+        {actions}
+      </header>
+      {searchVisible && (
+        <div className="history-head">
+          <div className="history-search-row">
+            <div className="history-search">
+              <Search aria-hidden="true" />
+              <input
+                ref={search}
+                type="search"
+                maxLength={256}
+                placeholder={t("Search history")}
+                aria-label={t("Search history")}
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                onFocus={() => setInputState("focused")}
+                onBlur={() => setInputState("idle")}
+                onCompositionStart={() => setInputState("composing")}
+                onCompositionEnd={() => setInputState("focused")}
+              />
+              {text && (
+                <button
+                  type="button"
+                  className="icon history-search-clear"
+                  aria-label={t("Clear search")}
+                  title={t("Clear search")}
+                  onClick={clearSearch}
+                >
+                  <X aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            <HistoryDateFilter
+              projectId={projectId}
+              date={filters.date}
+              filter={query}
+              onChange={(date) => change({ ...filters, date })}
+            />
+            <HistoryFilterMenu filters={filters} change={change} />
+          </div>
+          <HistoryConditions filters={filters} change={change} />
         </div>
-      </div>
-      <ErrorLine message={error} />
+      )}
       <div
-        ref={scrollRef}
         className="history-results scroll"
+        ref={scroll}
         onScroll={(event) => {
-          liveScrollTop.current = event.currentTarget.scrollTop;
+          if (hidden || !page) return;
+          const top = event.currentTarget.scrollTop;
+          if (record) recordTop.current = top;
+          else searchTop.current = top;
         }}
       >
         <div className="history-measure">
-          {page?.newer && (
-            <div className="history-pager history-pager-top">
-              {page.rows.length > 0 && (
-                <button type="button" onClick={() => goPage(pageQuery(query, page, "newer"))}>
-                  {t("Newer")}
-                </button>
-              )}
-              <button type="button" onClick={() => goPage(latestQuery(query))}>
-                {t("Jump to latest")}
-              </button>
-            </div>
-          )}
+          <ErrorLine message={error} />
+          {!page && !error && <Loading />}
+          {pager(viewingRecord ? "older" : "newer")}
           {missing && (
             <p className="history-missing" role="status">
               {t("This message is no longer available.")}
-              {query.mode !== "all" && (
-                <button type="button" onClick={showMissingInFullRecord}>
-                  {t("Full record")}
-                </button>
-              )}
             </p>
           )}
-          {!page && !error && <Loading />}
-          {page && !page.rows.length && <Empty>{t("No matching history.")}</Empty>}
-          {dayViews.map(({ date, turns, flat }) => (
-            <section key={date} className="history-day-group">
-              <h2 className="history-day">
-                {new Date(`${date}T00:00:00`).toLocaleDateString(locale, {
-                  year: "numeric",
-                  month: "short",
-                  day: "numeric",
-                })}
-                <span className="history-day-weekday">
-                  {" · "}
-                  {new Date(`${date}T00:00:00`).toLocaleDateString(locale, { weekday: "short" })}
-                </span>
-              </h2>
-              <ol className="history-list">
-                {turns
-                  ? turns.map((turn) => (
-                      <HistoryTurnItem
-                        key={turn.key}
-                        turn={turn}
-                        selectedKey={selectedKey}
-                        {...sharedEntryProps}
-                      />
-                    ))
-                  : flat?.map(({ row, key }) => (
-                      <HistoryRow
-                        key={key}
-                        row={row}
-                        active={selected === row}
-                        {...sharedEntryProps}
-                      />
-                    ))}
-              </ol>
-            </section>
-          ))}
-          {page?.older && page.rows.length > 0 && (
-            <div className="history-pager">
-              <button type="button" onClick={() => goPage(pageQuery(query, page, "older"))}>
-                {t("Older")}
-              </button>
-            </div>
-          )}
+          {page &&
+            !page.rows.length &&
+            !missing &&
+            (supplement ? (
+              <TranscriptSupplement query={supplement} onClose={onClose} />
+            ) : (
+              <Empty>{t("No matching history.")}</Empty>
+            ))}
+          {page &&
+            days.map(({ date, ordered }) => (
+              <section key={date} className="history-day-group">
+                <h3 className="history-day">
+                  <time dateTime={date}>
+                    {new Date(`${date}T00:00:00`).toLocaleDateString(locale, {
+                      year: "numeric",
+                      month: "short",
+                      day: "numeric",
+                      weekday: "short",
+                    })}
+                  </time>
+                </h3>
+                <ol className="history-list">
+                  {keyedRows(ordered).map(({ row, key }) => (
+                    <HistoryRow
+                      key={key}
+                      projectId={projectId}
+                      row={row}
+                      active={active === treeRowKey(row)}
+                      conversationId={page.conversationId}
+                      marked={!!query.marked}
+                      quote={quote}
+                      queryText={queryText ?? ""}
+                      draft={draft}
+                      detail={!hidden ? target : undefined}
+                      onContext={record ? undefined : (next) => showContext(row, next)}
+                      onDetail={(next) => showContext(row, next)}
+                      onSelect={(next) => setActive(treeRowKey(next))}
+                      onEdit={(row) => edit({ type: "open", row })}
+                      onLink={(next) => {
+                        if (draft) edit({ type: "change", draft: toggleReference(draft, next) });
+                      }}
+                      openTicket={openTicket}
+                      openMessage={openMessage}
+                    />
+                  ))}
+                </ol>
+              </section>
+            ))}
+          {pager(viewingRecord ? "newer" : "older")}
         </div>
       </div>
-      {draft && (
+      {current && !hidden && (
         <div className="history-mark-dock">
           <HistoryMarkEditor
-            draft={draft}
-            setDraft={setDraft}
-            action={action}
+            key={current.draft.target.entryId}
+            edit={current}
+            setDraft={(draft) => edit({ type: "change", draft })}
             save={save}
             cancel={cancelEdit}
           />

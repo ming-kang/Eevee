@@ -15,7 +15,7 @@ import { type CenterTab, documentTabLabels, isTabBound, tabId } from "./document
 import { fileActions } from "./file-actions.tsx";
 import { FileIcon } from "./file-icon.tsx";
 import { useI18n } from "./i18n.tsx";
-import { type CenterView, readerTitle } from "./place.ts";
+import type { CenterView } from "./place.ts";
 import { shortcutHint } from "./shortcuts.ts";
 import { workspacePath } from "./workspace-path.ts";
 
@@ -140,18 +140,13 @@ export const CenterTabs = memo(function CenterTabs({
   const { t } = useI18n();
   const labels = useMemo(() => documentTabLabels(tabs.filter((tab) => "file" in tab)), [tabs]);
   const title = (tab: CenterTab) => {
-    if ("reader" in tab) return t(readerTitle(tab.reader));
+    if ("reader" in tab) return t("Background tasks");
     return "ticketId" in tab
       ? tickets.get(tab.ticketId)?.title || tab.ticketId
       : (labels.get(tabId(tab))?.title ?? tab.file.name);
   };
   const icon = (tab: CenterTab) => {
-    if ("reader" in tab)
-      return tab.reader === "history" ? (
-        <History aria-hidden="true" />
-      ) : (
-        <SquareTerminal aria-hidden="true" />
-      );
+    if ("reader" in tab) return <SquareTerminal aria-hidden="true" />;
     return "ticketId" in tab ? (
       <NotepadText aria-hidden="true" />
     ) : (

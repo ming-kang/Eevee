@@ -1,4 +1,5 @@
 import type { QuoteContext, WorkspaceGitDiffResponse, WorkspaceKey } from "@eevee/protocol";
+import type { DocumentPreview } from "./document-preview.ts";
 import { renderedSource } from "./quote-locator.ts";
 
 type SelectedSource = {
@@ -7,6 +8,25 @@ type SelectedSource = {
   end?: number;
   context?: QuoteContext;
 };
+
+export function documentQuote(
+  { workspace, path }: { workspace: WorkspaceKey; path: string },
+  kind: DocumentPreview["kind"],
+  { text, start, end, context }: SelectedSource,
+) {
+  return {
+    text,
+    source: {
+      kind: "file" as const,
+      workspace,
+      path,
+      ...(start !== undefined &&
+        kind !== "word" &&
+        (kind === "pdf" ? { page: start } : { start, end })),
+      ...(context && { context }),
+    },
+  };
+}
 
 type LineRangeSelection = {
   readonly start: number;

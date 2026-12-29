@@ -30,9 +30,14 @@ import {
 const EDGE_PX = 8;
 const TOUCH_SETTLE_MS = 300;
 
+export type SelectionChoice = (intent?: QuoteIntent) => void;
+export const SelectionTarget = createContext<RefObject<SelectionChoice | undefined> | undefined>(
+  undefined,
+);
+
 type Preview = {
   item: Annotation;
-  choose: (intent?: QuoteIntent) => void;
+  choose: SelectionChoice;
 };
 const PreviewContext = createContext<Preview | undefined>(undefined);
 const OfferContext = createContext<Dispatch<SetStateAction<Preview | undefined>> | undefined>(
@@ -56,15 +61,20 @@ export function SelectionProvider({
 
 export const useSelectionPreview = () => useContext(PreviewContext);
 
-export function useSelectionOffer(item: Annotation | undefined, choose: Preview["choose"]) {
+export function useSelectionOffer(item: Annotation | undefined, choose: SelectionChoice) {
   const offer = useContext(OfferContext);
+  const target = useContext(SelectionTarget);
   useEscapeLayer(!!item, choose);
   useLayoutEffect(() => {
-    if (!item || !offer) return;
+    if (!item) return;
     const preview = { item, choose };
-    offer(preview);
-    return () => offer((current) => (current === preview ? undefined : current));
-  }, [offer, item, choose]);
+    if (target) target.current = choose;
+    offer?.(preview);
+    return () => {
+      if (target?.current === choose) target.current = undefined;
+      offer?.((current) => (current === preview ? undefined : current));
+    };
+  }, [offer, target, item, choose]);
   return !!offer;
 }
 
@@ -146,8 +156,10 @@ export function SelectionQuote({
 
     function selectionChanged() {
       clearTimeout(settling);
-      if (docked) settling = setTimeout(update, TOUCH_SETTLE_MS);
-      else if (pressed) clearSelection();
+      if (docked) {
+        clearSelection();
+        settling = setTimeout(update, TOUCH_SETTLE_MS);
+      } else if (pressed) clearSelection();
       else update();
     }
 

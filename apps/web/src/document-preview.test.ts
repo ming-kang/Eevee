@@ -12,6 +12,7 @@ import {
 } from "./document-drafts.ts";
 import { readFile } from "./document-file.ts";
 import {
+  documentLocation,
   documentPreview,
   previewMode,
   previewNotice,
@@ -20,6 +21,7 @@ import {
 import { previewLimit, responseProblem } from "./document-problem.ts";
 import {
   diffQuotePath,
+  documentQuote,
   extractSelectedDiffLines,
   extractSelectedFileLines,
   type FileFocus,
@@ -44,6 +46,36 @@ import { parseQuoteAnchor, quoteAnchorLabel, splitLeadingQuote } from "./quote.t
 import { renderMarkdown } from "./render-markdown.ts";
 import { readSpreadsheet } from "./spreadsheet-model.ts";
 import { projectA, projectB } from "./test-projects.ts";
+import { roots } from "./workspace-fixture.test-helper.ts";
+
+test("reader location includes the workspace, distinguishing matching names without repeating the file", () => {
+  const workspaces = roots("/first/docs", "/other/docs", "/team/notes");
+  assert.equal(documentLocation("/team/notes", "intro.md", workspaces), "notes");
+  assert.equal(documentLocation("/first/docs", "src/intro.md", workspaces), "/first/docs/src");
+  assert.equal(documentLocation("/other/docs", "intro.md", workspaces), "/other/docs");
+  assert.equal(documentLocation("/", "src/index.md", []), "/src");
+  assert.equal(documentLocation("C:\\", "src/index.md", []), "C:\\src");
+});
+
+test("asking about a passage keeps its file identity and only the coordinates available in its view", () => {
+  const file = { workspace: "ws-docs" as const, path: "notes/route.md" };
+  const source = { kind: "file", ...file };
+  const selection = { text: "24 人", start: 22, end: 23, context: { before: "可坐", after: "。" } };
+  const { text, context } = selection;
+  assert.deepEqual(documentQuote(file, "markdown", selection), {
+    text,
+    source: { ...source, start: 22, end: 23, context },
+  });
+  assert.deepEqual(documentQuote(file, "pdf", selection), {
+    text,
+    source: { ...source, page: 22, context },
+  });
+  assert.deepEqual(documentQuote(file, "word", selection), {
+    text,
+    source: { ...source, context },
+  });
+  assert.deepEqual(documentQuote(file, "table", { text }), { text, source });
+});
 
 test("parseTable handles CSV quoting/line breaks and caps rendered rows", () => {
   assert.deepEqual(parseTable('\ufeffName,Note\r\nEevee,"Hello, ""world""\r\nnext",\r\n', ","), [

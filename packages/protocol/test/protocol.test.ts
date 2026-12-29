@@ -785,6 +785,10 @@ test("Tree filters and Mark requests enforce bounds and keep authors server-owne
     { date: "2024-2" },
     { date: "2024-13" },
     { mode: "other" },
+    { mode: "user" },
+    { mode: "marked" },
+    { source: "reply" },
+    { marked: "true" },
     { query: "x".repeat(257) },
     { before: 0 },
     { after: 1.5 },
@@ -833,13 +837,25 @@ test("Router client fetches Tree pages and patches a message Mark", async () => 
         return Response.json({ ok: true });
       }
       assert.equal(init?.method, "GET");
-      assert.equal(String(input), `${base}/tree?mode=marked&query=a%26b&around=5`);
+      if (String(input).includes("/calendar")) {
+        assert.equal(String(input), `${base}/calendar?month=2024-02&source=assistant&marked=true`);
+        return Response.json({ conversationId: 1, days: [] });
+      }
+      assert.equal(String(input), `${base}/tree?marked=true&query=a%26b&around=5`);
       return Response.json(page);
     },
   });
   assert.deepEqual(await client.markRouterMessage(demo, mark, signal), { ok: true });
   assert.deepEqual(
-    await client.getRouterTree(demo, { mode: "marked", query: "a&b", around: 5 }, signal),
+    await client.getRouterCalendar(
+      demo,
+      { month: "2024-02", source: "assistant", marked: true },
+      signal,
+    ),
+    { conversationId: 1, days: [] },
+  );
+  assert.deepEqual(
+    await client.getRouterTree(demo, { marked: true, query: "a&b", around: 5 }, signal),
     page,
   );
 });

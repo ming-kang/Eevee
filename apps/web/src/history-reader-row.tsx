@@ -3,9 +3,7 @@ import {
   isHistoryMessage,
   type ProjectId,
   type TicketId,
-  type TreeQuery,
   type TreeRow,
-  type TreeToolSummary,
   type WorkerId,
 } from "@eevee/protocol";
 import {
@@ -15,26 +13,26 @@ import {
   ChevronRight,
   Image as ImageIcon,
   Link,
+  MessagesSquare,
 } from "lucide-react";
-import { Suspense, useEffect, useState } from "react";
-import { api } from "./api.ts";
-import { toProblem } from "./error-messages.ts";
+import { Suspense } from "react";
+import { HistorySummaryDetail } from "./history-summary-detail.tsx";
 import { HistoryToolDetail } from "./history-tool-detail.tsx";
 import {
   canLink,
-  type HistoryTurnGroup,
+  type HistoryRequest,
   historyBodyText,
   historyContext,
-  keyedRows,
   type MarkDraft,
+  toolsForRow,
   treeFocus,
   treeRowKey,
 } from "./history-tree-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { MatchedText } from "./matched-text.tsx";
-import type { MessageFocus } from "./quote.ts";
+import type { MessageFocus, Quote } from "./quote.ts";
 import { formatMessageTime } from "./transcript.ts";
-import { ErrorLine, Loading } from "./ui.tsx";
+import { Loading } from "./ui.tsx";
 
 const sources = {
   user: "You",
@@ -44,22 +42,20 @@ const sources = {
   reply: "Reply",
   question: "Question",
   tool: "Tool",
-  compaction: "Compaction",
+  compaction: "Conversation summary",
   task: "Task",
 } as const;
 
-export function toolDetailKey(row: TreeRow, callId: string) {
-  return `${row.entryId}:${row.workerId ?? ""}:${callId}`;
-}
-
-type SharedEntryProps = {
+export type HistoryRowProps = {
   projectId: ProjectId;
   conversationId: number;
-  mode: TreeQuery["mode"];
   queryText: string;
+  marked: boolean;
+  quote?: Quote;
   draft?: MarkDraft;
-  openToolDetails: ReadonlySet<string>;
-  onToggleToolDetail: (row: TreeRow, callId: string) => void;
+  detail?: HistoryRequest;
+  onDetail: (request: HistoryRequest) => void;
+  onContext?: (request: HistoryRequest) => void;
   onSelect: (row: TreeRow) => void;
   onEdit: (row: TreeRow) => void;
   onLink: (row: TreeRow) => void;
@@ -67,441 +63,238 @@ type SharedEntryProps = {
   openMessage: (focus: MessageFocus | EeveeMessageRef) => void;
 };
 
-export function HistoryTurnItem({
-  turn,
-  selectedKey,
-  ...shared
-}: {
-  turn: HistoryTurnGroup;
-  selectedKey?: string;
-} & SharedEntryProps) {
-  return (
-    <li className="history-turn">
-      {keyedRows(turn.users).map(({ row, key }) => (
-        <EntryBody
-          key={key}
-          {...shared}
-          row={row}
-          part="lead"
-          active={treeRowKey(row) === selectedKey}
-          showSource={turn.users.length > 1}
-        />
-      ))}
-      {keyedRows(turn.replies).map(({ row, key }) => (
-        <EntryBody
-          key={key}
-          {...shared}
-          row={row}
-          part="reply"
-          active={treeRowKey(row) === selectedKey}
-          showSource={turn.users.length === 0}
-        />
-      ))}
-    </li>
-  );
-}
-
 export function HistoryRow({
   row,
   active,
-  ...shared
-}: {
-  row: TreeRow;
-  active: boolean;
-} & SharedEntryProps) {
-  return (
-    <li className="history-row">
-      <EntryBody {...shared} row={row} part="flat" active={active} showSource />
-    </li>
-  );
-}
-
-function EntryBody({
   projectId,
-  row,
-  part,
-  active,
-  showSource,
   conversationId,
-  mode,
+  marked,
   queryText,
+  quote,
   draft,
-  openToolDetails,
-  onToggleToolDetail,
+  detail,
+  onDetail,
+  onContext,
   onSelect,
   onEdit,
   onLink,
   openTicket,
   openMessage,
-}: SharedEntryProps & {
-  row: TreeRow;
-  part: "lead" | "reply" | "flat";
-  active: boolean;
-  showSource: boolean;
-}) {
+}: HistoryRowProps & { row: TreeRow; active: boolean }) {
   const { t } = useI18n();
-  const { entryId, source, marks, tools = [] } = row;
+  const { entryId, source, marks, ticketId, imageCount = 0 } = row;
   const mine = marks.some((mark) => mark.author === "user");
+  const markLabel = t(mine ? "Edit mark" : marks.length ? "View mark" : "Mark message");
   const link = draft && isHistoryMessage(row) && draft.target.entryId !== entryId;
   const linked = draft?.references.includes(entryId);
-  const markLabel = t(mine ? "Edit mark" : marks.length ? "View mark" : "Mark message");
-  const context = historyContext(row, mode, queryText);
-  const [expanded, setExpanded] = useState(false);
-  const [contextOpen, setContextOpen] = useState(false);
   const text = historyBodyText(row);
-  const imageCount = row.imageCount ?? 0;
-  const marksLead = mode === "marked" && marks.some((mark) => mark.text || mark.references.length);
-  const showMarks =
-    marksLead ||
-    (marks.length > 0 && (expanded || context.marks || draft?.target.entryId === entryId));
-  const pureQuote = !text && !imageCount && !!row.quote;
-  const showQuote = !pureQuote && !!row.quote && (expanded || context.quote || !text);
-  const ticketId = row.ticketId;
-
-  const metaContent = (
-    <>
-      <time className="history-time" dateTime={new Date(row.at).toISOString()}>
-        {formatMessageTime(row.at)}
-      </time>
-      {showSource && (
-        <span className="history-source">
-          {t(sources[source])}
-          {row.workerId ? ` · ${row.workerId}` : ""}
-        </span>
-      )}
-      {!showSource && row.workerId && <span className="history-ref-id">{row.workerId}</span>}
-      {imageCount > 0 && text && (
-        <span
-          className="history-images"
-          role="img"
-          aria-label={t("{count} images", { count: imageCount })}
-          title={t("{count} images", { count: imageCount })}
-        >
-          <ImageIcon aria-hidden="true" />
-          {imageCount}
-        </span>
-      )}
-    </>
-  );
-  const sideActions = (
-    <div className="history-side">
-      {ticketId && (
-        <button
-          type="button"
-          className="history-ticket-link"
-          title={t("Open ticket {id}", { id: ticketId })}
-          aria-label={t("Open ticket {id}", { id: ticketId })}
-          onClick={() => openTicket(ticketId, row.workerId)}
-        >
-          {ticketId}
-        </button>
-      )}
-      {!draft && isHistoryMessage(row) && (
-        <button
-          type="button"
-          className="icon history-mark-button"
-          data-marked={marks.length > 0 || undefined}
-          title={markLabel}
-          aria-label={markLabel}
-          onClick={() => onEdit(row)}
-        >
-          <Bookmark fill={mine ? "currentColor" : "none"} />
-        </button>
-      )}
-      {!draft && tools.length === 0 && (
-        <button
-          type="button"
-          className="icon history-open-original"
-          title={t("Open in transcript")}
-          aria-label={t("Open in transcript")}
-          onClick={() => openMessage(treeFocus(row, conversationId))}
-        >
-          <ArrowUpRight aria-hidden="true" />
-        </button>
-      )}
-    </div>
-  );
-  const mainButton = (text || imageCount > 0 || pureQuote) && (
-    <button
-      type="button"
-      className="history-main"
-      onClick={() => (draft ? onLink(row) : setExpanded(!expanded))}
-      onFocus={() => onSelect(row)}
-      aria-current={active || undefined}
-      aria-expanded={draft ? undefined : expanded}
-      aria-pressed={link ? linked : undefined}
-      disabled={!!draft && !canLink(draft, row)}
-    >
-      {link && (
-        <span className="history-check" aria-hidden="true">
-          {linked ? <Check /> : <Link />}
-        </span>
-      )}
-      {text ? (
-        <span className="history-text">
-          <MatchedText text={text} query={queryText} />
-        </span>
-      ) : imageCount > 0 ? (
-        <span className="history-image-pill">
-          <ImageIcon aria-hidden="true" />
-          <span>{t("{count} images", { count: imageCount })}</span>
-        </span>
-      ) : (
-        <span className="history-quote history-quote-inline">
-          <MatchedText text={row.quote ?? ""} query={queryText} />
-        </span>
-      )}
-    </button>
-  );
-
+  const tools = toolsForRow(row);
+  const summary = source === "compaction";
+  const showSummary = summary && detail?.summaryEntryId === entryId;
+  const hasBody = text || imageCount || row.quote || !tools.length;
+  const context = historyContext(row, marked, queryText);
+  const showMarks = context.marks || draft?.target.entryId === entryId;
+  const destination = treeFocus(row, conversationId);
+  function openOriginal(target = destination) {
+    if (target?.kind === "ticket") openTicket(target.ticketId, target.workerId);
+    else if (target) openMessage(target);
+  }
+  const originalTitle =
+    destination?.kind === "ticket"
+      ? destination.workerId
+        ? t("Open worker {id}", { id: destination.workerId })
+        : t("Open ticket {id}", { id: destination.ticketId })
+      : destination && t("Open in transcript");
+  const detailProps = { projectId, conversationId, entryId, query: queryText };
+  const quoteOnly = row.quote && !text && !imageCount;
   return (
-    <div
+    <li
       className="history-entry"
-      data-part={part}
-      data-record={mode === "all" || undefined}
-      data-expanded={expanded || undefined}
+      data-source={source}
+      data-row-key={treeRowKey(row)}
       data-active={active || undefined}
       data-linking={link ? linked : undefined}
-      data-entry-id={entryId}
-      data-row-key={treeRowKey(row)}
     >
-      {part === "reply" ? (
-        <div className="history-reply-line">
-          <div className="history-reply-meta">{metaContent}</div>
-          {mainButton}
-          {sideActions}
-        </div>
-      ) : (
-        <div className="history-meta-line">
-          {metaContent}
-          {sideActions}
-        </div>
-      )}
-      {marksLead && (
-        <MarksBlock marks={marks} queryText={queryText} openMessage={openMessage} lead />
-      )}
-      {part !== "reply" && mainButton}
-      {row.quote && showQuote && (
-        <blockquote className="history-quote">
+      <div className="history-meta">
+        <span className="history-source">
+          {t(sources[source])}
+          {row.workerId && ` · ${row.workerId}`}
+        </span>
+        <time dateTime={new Date(row.at).toISOString()}>{formatMessageTime(row.at)}</time>
+        {ticketId && (
+          <button
+            type="button"
+            className="history-ticket-link"
+            aria-label={t("Open ticket {id}", { id: ticketId })}
+            onClick={() => openTicket(ticketId, row.workerId)}
+          >
+            {ticketId}
+          </button>
+        )}
+        {!draft && (
+          <div className="history-side">
+            {isHistoryMessage(row) && (
+              <button
+                type="button"
+                className="icon history-mark-button"
+                data-marked={marks.length > 0 || undefined}
+                aria-label={markLabel}
+                title={markLabel}
+                onClick={() => onEdit(row)}
+              >
+                <Bookmark fill={mine ? "currentColor" : "none"} aria-hidden="true" />
+              </button>
+            )}
+            {onContext && hasBody && !summary && (
+              <button
+                type="button"
+                className="icon"
+                aria-label={t("Surrounding context")}
+                title={t("Surrounding context")}
+                onClick={() => onContext({ around: entryId })}
+              >
+                <MessagesSquare aria-hidden="true" />
+              </button>
+            )}
+            {summary && <OriginalButton open={() => openOriginal()} />}
+          </div>
+        )}
+      </div>
+      {row.quote && !quoteOnly && (
+        <blockquote className="history-quote" data-match={context.quote || undefined}>
           <MatchedText text={row.quote} query={queryText} />
         </blockquote>
       )}
-      {!marksLead && showMarks && (
-        <MarksBlock marks={marks} queryText={queryText} openMessage={openMessage} />
-      )}
-      {tools.length > 0 && (
-        <div className="history-tool-list">
-          {tools.map((tool) => {
-            const dKey = toolDetailKey(row, tool.id);
-            return (
-              <ToolLine
-                key={tool.id}
-                projectId={projectId}
-                entryId={entryId}
-                tool={tool}
-                query={queryText}
-                detailOpen={openToolDetails.has(dKey)}
-                toolKey={dKey}
-                onToggle={() => onToggleToolDetail(row, tool.id)}
-                onOpenTranscript={() =>
-                  openMessage(treeFocus({ ...row, toolCallId: tool.id }, conversationId))
-                }
-              />
-            );
-          })}
-        </div>
-      )}
-      {expanded && !draft && (
-        <div className="history-entry-actions">
-          <button
-            type="button"
-            className="history-context-toggle"
-            aria-expanded={contextOpen}
-            onClick={() => setContextOpen(!contextOpen)}
-          >
-            {t("Surrounding context")}
-          </button>
-        </div>
-      )}
-      {expanded && contextOpen && (
-        <HistoryContextPanel
-          projectId={projectId}
-          row={row}
-          mode={mode}
-          conversationId={conversationId}
-          openMessage={openMessage}
-        />
-      )}
-    </div>
-  );
-}
-
-function MarksBlock({
-  marks,
-  queryText,
-  openMessage,
-  lead,
-}: {
-  marks: TreeRow["marks"];
-  queryText: string;
-  openMessage: (focus: MessageFocus | EeveeMessageRef) => void;
-  lead?: boolean;
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="history-marks" data-lead={lead || undefined}>
-      {marks.map((mark) => (
-        <div className="history-mark" key={mark.author}>
-          <Bookmark aria-hidden="true" />
-          <div className="history-mark-body">
-            <strong>{t(mark.author === "user" ? "You" : "Router")}</strong>
-            {mark.text && (
-              <p className="history-mark-text">
-                <MatchedText text={mark.text} query={queryText} />
-              </p>
-            )}
-            {mark.references.length > 0 && (
-              <div className="history-mark-refs">
-                {mark.references.map((id) => (
-                  <button
-                    type="button"
-                    key={id}
-                    className="history-mark-ref"
-                    aria-label={t("Open message {id}", { id })}
-                    onClick={() => openMessage({ kind: "message", entryId: id })}
-                  >
-                    m-{id}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function HistoryContextPanel({
-  projectId,
-  row,
-  mode,
-  conversationId,
-  openMessage,
-}: {
-  projectId: ProjectId;
-  row: TreeRow;
-  mode: TreeQuery["mode"];
-  conversationId: number;
-  openMessage: (focus: MessageFocus | EeveeMessageRef) => void;
-}) {
-  const { t } = useI18n();
-  const scope: TreeQuery["mode"] = mode === "all" ? "all" : "dialogue";
-  const [state, setState] = useState<{ rows?: TreeRow[]; problem?: ReturnType<typeof toProblem> }>(
-    {},
-  );
-  useEffect(() => {
-    const controller = new AbortController();
-    setState({});
-    api
-      .getRouterTree(projectId, { mode: scope, around: row.entryId, limit: 12 }, controller.signal)
-      .then(
-        (page) => {
-          if (!controller.signal.aborted) setState({ rows: page.rows });
-        },
-        (error) => {
-          if (!controller.signal.aborted) setState({ problem: toProblem(error) });
-        },
-      );
-    return () => controller.abort();
-  }, [projectId, row.entryId, scope]);
-
-  if (state.problem) return <ErrorLine message={state.problem} />;
-  if (!state.rows) return <Loading />;
-  return (
-    <ol className="history-context">
-      {state.rows.map((item) => {
-        const summary =
-          historyBodyText(item) ||
-          item.tools?.map((tool) => tool.name).join(", ") ||
-          t(sources[item.source]);
-        return (
-          <li key={treeRowKey(item)}>
-            <button
-              type="button"
-              className="history-context-item"
-              data-current={item.entryId === row.entryId || undefined}
-              aria-current={item.entryId === row.entryId || undefined}
-              title={t("Open in transcript")}
-              onClick={() => openMessage(treeFocus(item, conversationId))}
-            >
-              <time dateTime={new Date(item.at).toISOString()}>{formatMessageTime(item.at)}</time>
-              <span className="history-context-text">{summary}</span>
-            </button>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-function ToolLine({
-  projectId,
-  entryId,
-  tool,
-  query,
-  detailOpen,
-  toolKey,
-  onToggle,
-  onOpenTranscript,
-}: {
-  projectId: ProjectId;
-  entryId: number;
-  tool: TreeToolSummary;
-  query: string;
-  detailOpen: boolean;
-  toolKey: string;
-  onToggle: () => void;
-  onOpenTranscript: () => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="history-tool-item" data-tool-key={toolKey}>
-      <div className="history-tool-head">
+      {hasBody && (
         <button
           type="button"
-          className="history-tool-line"
-          aria-expanded={detailOpen}
-          title={detailOpen ? t("Hide tool details") : t("Show tool details")}
-          onClick={onToggle}
+          className="history-main"
+          data-history-action
+          data-summary={summary || undefined}
+          title={summary ? t("Conversation summary") : draft ? undefined : originalTitle}
+          onFocus={() => onSelect(row)}
+          onClick={() =>
+            draft
+              ? onLink(row)
+              : summary
+                ? onDetail({ around: entryId, summaryEntryId: entryId })
+                : openOriginal()
+          }
+          aria-current={active || undefined}
+          aria-expanded={summary ? showSummary : undefined}
+          aria-pressed={link ? linked : undefined}
+          disabled={draft ? !canLink(draft, row) : !destination}
         >
-          <ChevronRight aria-hidden="true" />
-          <span className="history-tool-name">
-            <MatchedText text={tool.name || t("Tool")} query={query} />
-          </span>
-          {tool.preview && (
-            <span className="history-tool-brief" title={tool.preview}>
-              <MatchedText text={tool.preview} query={query} />
+          {link && (
+            <span className="history-check" aria-hidden="true">
+              {linked ? <Check /> : <Link />}
             </span>
           )}
+          {summary && <ChevronRight aria-hidden="true" />}
+          {imageCount > 0 && (
+            <span className="history-images">
+              <ImageIcon aria-hidden="true" />
+              {t("{count} images", { count: imageCount })}
+            </span>
+          )}
+          {!showSummary && (text || quoteOnly || !imageCount) && (
+            <span className="history-text">
+              <MatchedText text={text || row.quote || t(sources[source])} query={queryText} />
+            </span>
+          )}
+          {showSummary && t("Collapse")}
         </button>
-        <button
-          type="button"
-          className="icon history-tool-jump"
-          title={t("Open tool in transcript")}
-          aria-label={t("Open tool in transcript")}
-          onClick={onOpenTranscript}
-        >
-          <ArrowUpRight aria-hidden="true" />
-        </button>
-      </div>
-      {detailOpen && (
-        <div className="history-tool-body">
-          <Suspense fallback={<Loading />}>
-            <HistoryToolDetail projectId={projectId} entryId={entryId} callId={tool.id} />
-          </Suspense>
-        </div>
       )}
-    </div>
+      {showSummary && (
+        <Suspense fallback={<Loading />}>
+          <HistorySummaryDetail {...detailProps} quote={quote} />
+        </Suspense>
+      )}
+      {marks.length > 0 &&
+        (showMarks || marks.some((mark) => mark.text || mark.references.length)) && (
+          <div className="history-marks" data-revealed={showMarks || undefined}>
+            {marks.map((mark) => (
+              <div className="history-mark" key={mark.author}>
+                <Bookmark aria-hidden="true" />
+                <div>
+                  <strong>{t(mark.author === "user" ? "You" : "Router")}</strong>
+                  {mark.text && (
+                    <p>
+                      <MatchedText text={mark.text} query={queryText} />
+                    </p>
+                  )}
+                  {mark.references.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-label={t("Open message {id}", { id })}
+                      onClick={() => openMessage({ kind: "message", entryId: id })}
+                    >
+                      m-{id}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      {tools.map((tool) => {
+        const expanded = detail?.around === entryId && detail.toolCallId === tool.id;
+        const original = treeFocus(row, conversationId, tool);
+        return (
+          <div className="history-tool-item" key={tool.id}>
+            <div className="history-tool-head">
+              <button
+                type="button"
+                className="history-tool-line"
+                data-history-action
+                data-call-id={tool.id}
+                aria-expanded={expanded}
+                disabled={!!draft}
+                title={t(expanded ? "Hide tool details" : "Show tool details")}
+                onFocus={() => onSelect(row)}
+                onClick={() => onDetail({ around: entryId, toolCallId: tool.id })}
+              >
+                <ChevronRight aria-hidden="true" />
+                <span className="history-tool-name">
+                  <MatchedText text={tool.name || t("Tool")} query={queryText} />
+                </span>
+                {!expanded && tool.preview && (
+                  <span className="history-tool-brief">
+                    <MatchedText text={tool.preview} query={queryText} />
+                  </span>
+                )}
+              </button>
+              {!draft && original && <OriginalButton tool open={() => openOriginal(original)} />}
+            </div>
+            {expanded && (
+              <Suspense fallback={<Loading />}>
+                <HistoryToolDetail
+                  {...detailProps}
+                  callId={tool.id}
+                  quote={original ? quote : undefined}
+                />
+              </Suspense>
+            )}
+          </div>
+        );
+      })}
+    </li>
+  );
+}
+
+function OriginalButton({ tool, open }: { tool?: boolean; open: () => void }) {
+  const { t } = useI18n();
+  const label = t(tool ? "Open tool in transcript" : "Open in transcript");
+  return (
+    <button
+      type="button"
+      className="icon history-original"
+      aria-label={label}
+      title={label}
+      onClick={open}
+    >
+      <ArrowUpRight aria-hidden="true" />
+    </button>
   );
 }

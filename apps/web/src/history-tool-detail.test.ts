@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { EntryModelMessagePayload, EntryRecordPayload } from "@eevee/protocol";
+import {
+  type EntryModelMessagePayload,
+  type EntryRecordPayload,
+  formatCompaction,
+} from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
+import { loadHistorySummary } from "./history-summary-lookup.ts";
 import {
   formatToolArguments,
+  historyToolInput,
   loadHistoryToolLookupBatch,
   textPageRanges,
   toolFullOutputPath,
@@ -232,7 +238,7 @@ test("stops at the next assistant or user turn without matching and skips notice
   assert.equal(continued.step?.output, "after notices");
 });
 
-test("unmatched batch exposes nextCursor and continuation fetches one small page without re-reading target", async () => {
+test("bounded lookahead exposes nextCursor and continuation fetches one small page without re-reading target", async () => {
   const source: EntryRecordPayload[] = [
     assistantEntry(3, [{ id: "late", name: "bash", arguments: {} }]),
   ];
@@ -253,11 +259,12 @@ test("unmatched batch exposes nextCursor and continuation fetches one small page
   const traced = await runUntilDone(read, { entryId: 3, callId: "late" }, signal);
   assert.equal(traced.current.step?.output, "found on page 3");
   assert.equal(traced.current.nextCursor, undefined);
-  assert.equal(traced.count, 18);
+  assert.equal(traced.count, 3);
   assert.equal(calls.filter((options) => options.maxEntryId === 3).length, 1);
-  for (let index = 2; index < calls.length; index++) {
-    assert.equal(calls[index]?.cursor, `cursor:a:${index + 2}`);
-  }
+  assert.deepEqual(
+    calls.slice(2).map((request) => request.cursor),
+    ["cursor:a:4", "cursor:a:12", "cursor:a:20"],
+  );
 });
 
 test("missing call in target entry does not scan other entries", async () => {
@@ -367,4 +374,113 @@ test("textPageRanges and formatToolArguments handle boundaries and non-JSON valu
   const circular: Record<string, unknown> = {};
   circular.self = circular;
   assert.equal(formatToolArguments(circular), "[object Object]");
+});
+
+test("history keeps the exact long Worker prompt, message, command and script apart from JSON arguments", async () => {
+  const text = `开头 “quoted”\r\n${"一行内容 🌕\\\n".repeat(4900)}末行不可丢失。\n`;
+  for (const [name, args] of [
+    ["worker", { action: "start", prompt: text, title: "Check" }],
+    ["worker", { action: "send", message: text, workerId: "w-3" }],
+    ["message_router", { message: text }],
+    ["bash", { command: text }],
+    ["powershell", { command: text }],
+    ["codemode", { code: text }],
+    ["write", { content: text, path: "abc.md" }],
+  ] as const) {
+    const { step } = await loadHistoryToolLookupBatch(
+      fakeReader([assistantEntry(5, [{ id: "call", name, arguments: args }])]).read,
+      { entryId: 5, callId: "call" },
+      new AbortController().signal,
+    );
+    assert.ok(step);
+    const input = historyToolInput(step);
+    assert.equal(input?.text, text, name);
+    assert.ok(input);
+    assert.equal(input.prose, name === "worker" || name === "message_router");
+    const pieces = textPageRanges(input.text).map(({ start, end }) => input.text.slice(start, end));
+    assert.ok(pieces.length > 1 && pieces.every((part) => part.isWellFormed()));
+    assert.equal(pieces.join(""), text);
+  }
+});
+
+test("summary detail reads only the precise compaction and preserves structured snapshots", async () => {
+  const body = formatCompaction("Main **recap**", ['<ticket id="t-7">Review replies</ticket>']);
+  const original = entry(7, "pi.compaction", [{ role: "user", content: body }]);
+  const signal = new AbortController().signal;
+  const { read, calls } = fakeReader([original]);
+  const item = await loadHistorySummary(read, 7, 1, signal);
+  assert.equal(item?.key, "7:0");
+  assert.equal(item?.text, "Main **recap**");
+  assert.deepEqual(item?.sections, [{ kind: "ticket", ticketId: "t-7", text: "Review replies" }]);
+  assert.deepEqual(calls, [{ minEntryId: 7, maxEntryId: 7, order: "ascending", limit: 1, signal }]);
+  assert.equal(await loadHistorySummary(read, 7, 2, signal), undefined);
+  assert.equal(
+    await loadHistorySummary(async () => ({ entries: [original] }), 8, 1, signal),
+    undefined,
+  );
+  assert.equal(
+    await loadHistorySummary(fakeReader([{ ...original, kind: "pi.user" }]).read, 7, 1, signal),
+    undefined,
+  );
+  const stop = new AbortController();
+  await assert.rejects(
+    loadHistorySummary(
+      async () => {
+        stop.abort();
+        return { entries: [original] };
+      },
+      7,
+      1,
+      stop.signal,
+    ),
+    { name: "AbortError" },
+  );
+});
+
+test("a history lookup checks conversation and call identity before returning content or results", async () => {
+  const target = assistantEntry(10, [{ id: "call", name: "bash", arguments: { command: "pwd" } }]);
+  const wrong = resultEntry(11, "call", "read", "unrelated result");
+  const signal = new AbortController().signal;
+  const { read, calls } = fakeReader([target, wrong]);
+  const query = { entryId: 10, callId: "call", conversationId: 1 };
+  assert.equal(
+    (await loadHistoryToolLookupBatch(read, { ...query, conversationId: 2 }, signal)).call,
+    undefined,
+  );
+  assert.equal(calls.length, 1);
+  const { call, hasResult } = await loadHistoryToolLookupBatch(read, query, signal);
+  assert.ok(call);
+  assert.equal(hasResult, false);
+  assert.equal(
+    (await loadHistoryToolLookupBatch(read, { ...query, entryId: 11, call }, signal)).call,
+    undefined,
+  );
+});
+
+test("a dispatch between a Worker message and its receipt gets one bounded follow-up, without polling", async () => {
+  const target = assistantEntry(10, [
+    {
+      id: "send",
+      name: "worker",
+      arguments: { action: "send", message: "Review", workerId: "w-9" },
+    },
+  ]);
+  const dispatch = entry(11, "eevee.router-dispatch", []);
+  const receipt = resultEntry(12, "send", "worker", "Sent to w-9");
+  const query = { entryId: 10, callId: "send", conversationId: 1 };
+  const signal = new AbortController().signal;
+  const completed = fakeReader([target, dispatch, receipt]);
+  const lookup = await loadHistoryToolLookupBatch(completed.read, query, signal);
+  assert.equal(lookup.step?.output, "Sent to w-9");
+  assert.equal(lookup.hasResult, true);
+  assert.deepEqual(
+    completed.calls.map((request) => request.limit),
+    [1, 1, 8],
+  );
+  const latest = fakeReader([target, dispatch]);
+  const open = await loadHistoryToolLookupBatch(latest.read, query, signal);
+  assert.equal(open.hasResult, false);
+  assert.equal(open.nextCursor, undefined);
+  assert.equal(open.step?.status, "unpaired");
+  assert.equal(latest.calls.length, 2);
 });

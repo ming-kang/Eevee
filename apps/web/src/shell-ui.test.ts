@@ -83,6 +83,16 @@ test("narrow layouts reveal files and chat without replacing the center tab", ()
   assert.equal(paneVisibility("mobile", { ...START, surface: "sidebar" }, hidden).chatClosed, true);
 });
 
+test("Router history uses the chat drawer without replacing its underlying document", () => {
+  const place = { ...documentPlace({ path: "notes.md" }), surface: "history" as const };
+  for (const kind of ["compact", "mobile"] as const) {
+    const pane = paneVisibility(kind, place, { nav: false, chat: true });
+    assert.equal(pane.shown, "document");
+    assert.equal(pane.chatClosed, false);
+    assert.equal(pane.drawer, kind === "compact" ? "right" : undefined);
+  }
+});
+
 test("docked panes preserve a readable center even with oversized stored widths", () => {
   for (const viewportWidth of [800, 900, 1039, 1040, 1200, 1440, 1920]) {
     const kind = layoutKind(viewportWidth, false);

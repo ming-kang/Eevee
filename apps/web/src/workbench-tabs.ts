@@ -30,15 +30,7 @@ import {
 import { useI18n } from "./i18n.tsx";
 import type { LayoutKind } from "./layout.ts";
 import { navigation } from "./navigation.ts";
-import {
-  documentPlace,
-  type EnterPlace,
-  isReader,
-  type LeavePlace,
-  type Place,
-  readerTitle,
-  START,
-} from "./place.ts";
+import { documentPlace, type EnterPlace, type LeavePlace, type Place, START } from "./place.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 import { showToast } from "./toast.ts";
 
@@ -117,7 +109,7 @@ export function useWorkbenchTabs({
   closeNow.current = (id) => {
     const { next } = closeTab(tabs, id);
     const inside = ({ center, file, selection }: Place) => {
-      if (isReader(center)) return center === id;
+      if (center === "tasks") return center === id;
       return center === "ticket"
         ? selection?.id === id
         : center === "document" && spotId(roots, file) === id;
@@ -157,7 +149,7 @@ export function useWorkbenchTabs({
       "ticketId" in lastClosed
         ? (tickets.get(lastClosed.ticketId)?.title ?? lastClosed.ticketId)
         : "reader" in lastClosed
-          ? t(readerTitle(lastClosed.reader))
+          ? t("Background tasks")
           : lastClosed.file.name,
     run: () => {
       if ("file" in lastClosed) setTabs((current) => openDocumentTab(current, lastClosed));

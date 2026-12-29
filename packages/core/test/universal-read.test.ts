@@ -35,6 +35,7 @@ function memoryHistoryIndex(): RouterHistoryIndex {
     following: (id, limit) => events.filter((event) => event.id > id).slice(0, limit),
     calendar: () => [],
     search: () => [],
+    treeDays: () => [],
     tree: () => [],
     turns: () => undefined,
     close: () => {},

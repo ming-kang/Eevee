@@ -55,6 +55,20 @@ test("model search matches names, ids, providers; empty search groups by provide
   assert.deepEqual(groupModels(models, "missing"), [{ provider: null, models: [] }]);
 });
 
+test("model search combines the visible provider name, model name and id in any order", () => {
+  const match = fixture("team-1", "v2", "Atlas Mini");
+  const models = [
+    match,
+    fixture("team-1", "v1", match.name),
+    fixture("team-2", "v2", match.name),
+    { ...fixture("team-1", "v2-pro", match.name), available: false },
+  ];
+  const label = (id: string) => (id === "team-1" ? "工作室" : "个人");
+  assert.deepEqual(groupModels(models, "  mini 工作室   V2 ", label), [
+    { provider: null, models: [match] },
+  ]);
+});
+
 test("direct selection keeps a supported level, defaults a sole level, otherwise omits it", () => {
   const active = { provider: "anthropic", modelId: "opus", thinkingLevel: "high" as const };
   const reasoning = fixture("g", "g", "Gemini", ["off", "high"]);

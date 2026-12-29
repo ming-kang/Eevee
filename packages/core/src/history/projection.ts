@@ -10,7 +10,9 @@ import {
   UserEntry,
 } from "@earendil-works/pi-durable";
 import {
+  extractContentText,
   isCompactionEntry,
+  parseCompaction,
   parseTaskNotification,
   type RouterInputData,
   routerInputData,
@@ -24,7 +26,7 @@ import type {
   RouterHistoryEvent,
   RouterHistoryIndex,
 } from "./records.ts";
-import { summarizeToolCalls } from "./tool-summary.ts";
+import { activityText, summarizeToolCall } from "./tool-summary.ts";
 
 type Exchange = Omit<RouterHistoryEvent, "id">;
 
@@ -125,26 +127,43 @@ export function projectExchanges(entry: EntryRecord): Exchange[] {
   return message?.role === "user" ? incoming(entry, message) : [];
 }
 
-function activityFor(entry: EntryRecord): HistoryActivity | undefined {
+function activitiesFor(entry: EntryRecord): HistoryActivity[] {
   const message = entry.model?.[0];
-  if (!message) return;
+  if (!message) return [];
   const base = { entryId: entry.id, at: message.timestamp };
-  if (isCompactionEntry(entry)) return { ...base, source: "compaction", text: "Compaction" };
+  if (isCompactionEntry(entry)) {
+    const summary = parseCompaction(extractContentText(message.content));
+    const searchText = activityText(
+      [
+        summary.text,
+        ...summary.sections.map((section) => section.text),
+        ...(summary.files?.paths ?? []),
+      ].join("\n"),
+      65536,
+    );
+    return [
+      { ...base, source: "compaction", text: searchText.slice(0, 240) || "Compaction", searchText },
+    ];
+  }
   const task =
     entry.kind === TASK_NOTIFICATION_ENTRY_KIND ? parseTaskNotification(entry.data) : undefined;
-  if (task) return { ...base, source: "task", text: task.command };
-  if (message.role !== "assistant") return;
-  const calls = message.content.filter((part) => part.type === "toolCall");
-  if (!calls[0]) return;
-  const { tools, searchText } = summarizeToolCalls(calls);
-  return {
-    ...base,
-    source: "tool",
-    text: calls.map((call) => call.name).join(", "),
-    toolCallId: calls[0].id,
-    tools,
-    searchText,
-  };
+  if (task) return [{ ...base, source: "task", text: activityText(task.command) }];
+  if (message.role !== "assistant") return [];
+  const recordOnly = message.stopReason === "error" || Boolean(message.errorMessage);
+  return message.content
+    .filter((part) => part.type === "toolCall")
+    .map((call) => {
+      const { tool, searchText } = summarizeToolCall(call);
+      if (recordOnly) tool.recordOnly = true;
+      return {
+        ...base,
+        source: "tool",
+        text: tool.name,
+        toolCallId: tool.id,
+        tools: [tool],
+        searchText,
+      };
+    });
 }
 
 export async function syncEvents(
@@ -167,8 +186,7 @@ export async function syncEvents(
     const update: HistoryUpdate = { reset: reset >= 0, activity: [] };
     for (const entry of entries) {
       tail.push(...projectExchanges(entry));
-      const activity = activityFor(entry);
-      if (activity) update.activity.push(activity);
+      update.activity.push(...activitiesFor(entry));
     }
     const events = tail.map((event, i) => ({ ...event, id: start + i }));
     index.replaceTail(start, events, last.id, update);

@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Search } from "lucide-react";
 import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
+import { MatchedText } from "./matched-text.tsx";
 import { pointedPickerRow, usePickerPopover } from "./picker-popover.ts";
 import { filterSelectOptions, nextSelectIndex, type SelectOption } from "./select-core.ts";
 
@@ -70,7 +71,12 @@ export function Select<T extends string>({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (!(event.target instanceof HTMLElement) || event.nativeEvent.isComposing) return;
+    if (
+      !(event.target instanceof HTMLElement) ||
+      event.nativeEvent.isComposing ||
+      event.nativeEvent.keyCode === 229
+    )
+      return;
     const isSearch = event.target === searchRef.current;
     if (isSearch && (event.key === "Home" || event.key === "End")) return;
     const target = isSearch ? pointedPickerRow(event.currentTarget) : event.target;
@@ -168,7 +174,9 @@ export function Select<T extends string>({
                   onClick={() => choose(option.value)}
                 >
                   <span className="picker-check">{active && <Check />}</span>
-                  <span className="truncate grow">{option.label}</span>
+                  <span className="truncate grow">
+                    <MatchedText text={option.label} query={query} />
+                  </span>
                   {option.hint && <span className="select-hint truncate">{option.hint}</span>}
                 </button>
               );

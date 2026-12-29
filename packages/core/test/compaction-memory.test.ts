@@ -37,6 +37,7 @@ test("Router compaction uses the conversation without searching or appending old
           searches++;
           return [];
         },
+        treeDays: () => [],
         tree: () => [],
         turns: () => undefined,
         close: () => {},

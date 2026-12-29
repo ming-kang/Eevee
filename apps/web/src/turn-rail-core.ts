@@ -2,7 +2,13 @@ import { plainText } from "@eevee/protocol";
 import { plainReply, type ReadReply, replyText } from "./genui/readable.ts";
 import type { Prose, TranscriptItem } from "./transcript.ts";
 
-export type TurnPreview = { key: string; question: string; answer: string; imageCount?: number };
+export type TurnPreview = {
+  key: string;
+  question: string;
+  answer: string;
+  decision?: string;
+  imageCount?: number;
+};
 
 const QUESTION_CHARS = 160;
 const ANSWER_CHARS = 280;
@@ -64,6 +70,15 @@ export function turnPreviews(
       };
       turns.push(current);
       continue;
+    }
+    if (current && item.kind === "question") {
+      const { status, items, answers } = item.item;
+      if (status === "pending" || (status === "answered" && !current.decision)) {
+        current.decision = [plainText(items[0]?.question ?? ""), answers?.[0]]
+          .filter(Boolean)
+          .join(" · ")
+          .slice(0, ANSWER_CHARS);
+      }
     }
     if (!current || current.answer || item.kind !== "assistant" || item.interim) continue;
     current.answer = previewText(item, read);

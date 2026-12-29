@@ -6,7 +6,6 @@ import {
   type TicketMutationRequest,
   type TicketSummary,
   ticketTitle,
-  type WorkerId,
 } from "@eevee/protocol";
 import {
   Check,
@@ -14,14 +13,16 @@ import {
   CircleX,
   MessageSquare,
   RotateCcw,
+  SquareTerminal,
   Trash2,
   Users,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Activity, useCallback, useEffect, useId, useRef, useState } from "react";
 import { ActionMenu } from "./action-menu.tsx";
 import { api, useAction, useQuery } from "./api.ts";
 import { type BoardSelection, ticketAnchor, ticketDetailView } from "./board.ts";
-import { TicketStateIcon, TicketStatus } from "./board-shared.tsx";
+import { pendingTicketQuestions } from "./board-list-core.ts";
+import { QuestionLink, TicketStatus } from "./board-shared.tsx";
 import { ProblemError } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -105,21 +106,11 @@ export function BoardDetail(props: BoardDetailProps) {
   const [mentionsOpen, setMentionsOpen] = useState(false);
   const bodyScope = useRef<HTMLDivElement>(null);
   const workRef = useRef<HTMLElement>(null);
-  const workHeadingRef = useRef<HTMLHeadingElement>(null);
+  const workHeadingRef = useRef<HTMLButtonElement>(null);
+  const [workersOpen, setWorkersOpen] = useState(false);
   const workHeadingId = useId();
-  const readScrollRef = useRef<HTMLDivElement | null>(null);
   const reader = useReadingMemory<HTMLDivElement>(`board-ticket:${summary.id}`);
-  const readerRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      readScrollRef.current = node;
-      reader(node);
-    },
-    [reader],
-  );
-  const drillScrollTop = useRef<number | null>(null);
-  const pending = questions.filter(
-    (item) => item.ticketId === summary.id && item.status === "pending",
-  );
+  const pending = pendingTicketQuestions(summary, questions);
   const view = ticketDetailView(summary, ticket, pending.length > 0);
   const title = ticket ? ticketTitle(ticket.content) || summary.title : summary.title;
   const tabTitle = title || t("Untitled");
@@ -131,24 +122,13 @@ export function BoardDetail(props: BoardDetailProps) {
   const workStats = ticketWorkStats(view.workers);
   const openWorkers = view.workers.filter((worker) => worker.closedAt === undefined);
   const singleWorker = selection.workerId !== undefined;
-  const wasSingleWorker = useRef(singleWorker);
-  useLayoutEffect(() => {
-    if (wasSingleWorker.current && !singleWorker && drillScrollTop.current !== null) {
-      const top = drillScrollTop.current;
-      if (readScrollRef.current) readScrollRef.current.scrollTop = top;
-      drillScrollTop.current = null;
-    }
-    wasSingleWorker.current = singleWorker;
-  }, [singleWorker]);
-
-  function openWorker(workerId: WorkerId) {
-    drillScrollTop.current = readScrollRef.current?.scrollTop ?? null;
-    navigate({ id: summary.id, workerId });
-  }
 
   function showProgress() {
-    workHeadingRef.current?.focus({ preventScroll: true });
-    workRef.current?.scrollIntoView({ block: "start" });
+    setWorkersOpen(true);
+    requestAnimationFrame(() => {
+      workHeadingRef.current?.focus({ preventScroll: true });
+      workRef.current?.scrollIntoView({ block: "start" });
+    });
   }
 
   const hasBody = view.body.trim().length > 0;
@@ -183,7 +163,7 @@ export function BoardDetail(props: BoardDetailProps) {
             </div>
           </div>
         )}
-        {singleWorker ? (
+        {singleWorker && (
           <div className="worker-tab-host">
             {ticket ? (
               <WorkerDetail
@@ -201,33 +181,40 @@ export function BoardDetail(props: BoardDetailProps) {
               !error && <p className="ticket-result-loading loading">{t("Loading…")}</p>
             )}
           </div>
-        ) : (
-          <div ref={readerRef} className="ticket-sheet-scroll scroll">
+        )}
+        <Activity mode={singleWorker ? "hidden" : "visible"}>
+          <div ref={reader} className="ticket-sheet-scroll scroll">
             <div className="ticket-sheet-measure">
               <header className="ticket-sheet-head">
                 <h2 className="board-detail-title">{tabTitle}</h2>
                 <div className="board-detail-meta">
-                  <TicketStateIcon state={view.state} />
                   <TicketStatus state={view.state} />
-                  <span className="ticket-content-updated">
-                    {t("Body updated")} <RelativeTime at={summary.contentUpdatedAt} />
-                  </span>
-                  {summary.todoProgress.total > 0 && (
-                    <span className="ticket-todo-count">
-                      {t("Checklist")} {summary.todoProgress.completed}/{summary.todoProgress.total}
-                    </span>
-                  )}
                   {workStats.total > 0 && (
                     <button
                       type="button"
                       className="ticket-progress-jump"
-                      aria-label={t("{count} Workers", { count: workStats.total })}
+                      title={t("{count} Workers", { count: workStats.total })}
                       data-active={workStats.active > 0 || undefined}
                       data-failed={workStats.failed > 0 || undefined}
                       onClick={showProgress}
                     >
                       <Users aria-hidden="true" />
-                      <span>{workStats.total}</span>
+                      <span className="sr-only">
+                        {t("{count} Workers", { count: workStats.total })}
+                      </span>
+                      <span aria-hidden="true">{workStats.total}</span>
+                      {workStats.failed > 0 && (
+                        <span className="ticket-worker-failures">
+                          {t("Failed")} {workStats.failed}
+                        </span>
+                      )}
+                      {summary.activeTasks > 0 && (
+                        <span className="ticket-background-count" title={t("Background tasks")}>
+                          <SquareTerminal aria-hidden="true" />
+                          <span className="sr-only">{t("Background tasks")}</span>{" "}
+                          {summary.activeTasks}
+                        </span>
+                      )}
                     </button>
                   )}
                   {ticket && (
@@ -307,22 +294,11 @@ export function BoardDetail(props: BoardDetailProps) {
               {pending.length > 0 && (
                 <div className="ticket-questions">
                   {pending.map((item) => (
-                    <button key={item.id} type="button" onClick={() => openQuestion(item.id)}>
-                      <span>{item.items[0]?.question}</span>
-                      <span className="ticket-question-answer">
-                        {t("Answer")}
-                        <ChevronRight />
-                      </span>
-                    </button>
+                    <QuestionLink key={item.id} open={() => openQuestion(item.id)}>
+                      {item.items[0]?.question}
+                    </QuestionLink>
                   ))}
                 </div>
-              )}
-              {summary.activeTasks > 0 && (
-                <p className="ticket-task-summary">
-                  <span>
-                    {t("Background tasks")}: {summary.activeTasks}
-                  </span>
-                </p>
               )}
               {!ticket && !error && (
                 <p className="ticket-result-loading loading">{t("Loading…")}</p>
@@ -354,28 +330,50 @@ export function BoardDetail(props: BoardDetailProps) {
                   <Markdown source={view.body} genui="local" />
                 </div>
               )}
+              <footer className="ticket-sheet-footer">
+                <span className="ticket-content-updated">
+                  {t("Body updated")} <RelativeTime at={summary.contentUpdatedAt} />
+                </span>
+                {summary.todoProgress.total > 0 && (
+                  <span className="ticket-todo-count">
+                    {t("Checklist")} {summary.todoProgress.completed}/{summary.todoProgress.total}
+                  </span>
+                )}
+              </footer>
               {workStats.total > 0 && (
                 <section
                   ref={workRef}
                   className="ticket-work-section"
                   aria-labelledby={workHeadingId}
                 >
-                  <h3
-                    ref={workHeadingRef}
-                    id={workHeadingId}
-                    tabIndex={-1}
-                    className="ticket-work-heading"
-                  >
-                    <span>{t("Workers")}</span>
-                    <span className="ticket-work-count">{workStats.total}</span>
-                    <WorkerUsage projectId={projectId} id={summary.id} />
+                  <h3>
+                    <button
+                      type="button"
+                      ref={workHeadingRef}
+                      id={workHeadingId}
+                      aria-expanded={workersOpen}
+                      className="ticket-work-heading"
+                      onClick={() => setWorkersOpen(!workersOpen)}
+                    >
+                      <ChevronRight aria-hidden="true" />
+                      <span>{t("Workers")}</span>
+                      <span className="ticket-work-count">{workStats.total}</span>
+                      {workersOpen && <WorkerUsage projectId={projectId} id={summary.id} />}
+                    </button>
                   </h3>
-                  <TicketWorkers workers={view.workers} openWorker={openWorker} />
+                  {workersOpen && (
+                    <TicketWorkers
+                      projectId={projectId}
+                      ticketId={summary.id}
+                      workers={view.workers}
+                      openWorker={navigate}
+                    />
+                  )}
                 </section>
               )}
             </div>
           </div>
-        )}
+        </Activity>
       </div>
       {ticket && !inactive && !singleWorker && (
         <SelectionQuote

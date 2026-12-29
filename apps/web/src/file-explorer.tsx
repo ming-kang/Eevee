@@ -9,18 +9,22 @@ import {
   ChevronsDownUp,
   FileDiff,
   FileText,
+  FolderPlus,
   LocateFixed,
   RefreshCw,
   Search,
+  X,
 } from "lucide-react";
 import {
   type MouseEvent,
   memo,
+  type Ref,
   Suspense,
   useCallback,
   useEffect,
   useEffectEvent,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -38,12 +42,11 @@ import { lazyPart } from "./lazy-part.ts";
 import type { PierreFileTreeHandle } from "./pierre-file-tree.tsx";
 import { knownItems, noticeWorkspaces } from "./project-list-refresh.ts";
 import { Select } from "./select.tsx";
+import { shortcutHint } from "./shortcuts.ts";
 import { Empty, ErrorLine, Loading } from "./ui.tsx";
 import { useSettled } from "./workspace-git.ts";
 
 const PierreFileTree = lazyPart(() => import("./pierre-file-tree.tsx"));
-
-export const FILE_SEARCH_ID = "workspaceFileSearch";
 
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const directoryName = (directory: string) =>
@@ -53,6 +56,8 @@ type ExplorerTarget = { readonly workspace: WorkspaceKey; readonly path: string 
 
 export const FileExplorer = memo(function FileExplorer({
   project,
+  editProject,
+  findRef,
   active,
   activeFile,
   folder,
@@ -63,6 +68,8 @@ export const FileExplorer = memo(function FileExplorer({
   open,
 }: {
   project: ProjectSummary;
+  editProject: () => void;
+  findRef: Ref<() => void>;
   active: boolean;
   activeFile?: ExplorerTarget;
   folder?: ExplorerTarget;
@@ -74,8 +81,27 @@ export const FileExplorer = memo(function FileExplorer({
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
-  useEscapeLayer(active && searchFocused && Boolean(query), () => setQuery(""));
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  useImperativeHandle(
+    findRef,
+    () => () => {
+      if (searchInput.current) searchInput.current.focus();
+      else setSearchOpen(true);
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    if (searchOpen) searchInput.current?.focus();
+  }, [searchOpen]);
+  const closeSearch = () => {
+    setQuery("");
+    setSearchOpen(false);
+    searchButton.current?.focus();
+  };
+  useEscapeLayer(active && searchOpen && searchFocused, closeSearch);
   const [filterKey, setFilterKey] = useState("");
   const [changedOnly, setChangedOnly] = useState(false);
   const [reveal, setReveal] = useState<ExplorerTarget>();
@@ -210,7 +236,7 @@ export const FileExplorer = memo(function FileExplorer({
   const hideTree = noSearchMatches || Boolean(rankedFiles);
   useLayoutEffect(() => {
     if (hideTree && treeHost.current?.contains(document.activeElement)) {
-      document.getElementById(FILE_SEARCH_ID)?.focus({ preventScroll: true });
+      searchInput.current?.focus({ preventScroll: true });
     }
   }, [hideTree]);
   const selectedRow = rankedFiles ? Math.min(row, rankedFiles.length - 1) : -1;
@@ -299,13 +325,24 @@ export const FileExplorer = memo(function FileExplorer({
     treeRef.current?.collapseAll();
   }, []);
 
+  const root = project.workspaces[0];
+  if (!root) {
+    return (
+      <section className="pane file-explorer" aria-label={t("Workspace files")}>
+        <button type="button" className="row add-directory" onClick={() => editProject()}>
+          <FolderPlus /> {t("Add directory")}
+        </button>
+      </section>
+    );
+  }
+
+  const rootName = directoryName(root.path);
   return (
     <section className="pane file-explorer" aria-label={t("Workspace files")}>
-      {project.workspaces.length > 1 && (
-        <div className="workspace-switcher">
+      <div className="file-scope">
+        {project.workspaces.length > 1 ? (
           <Select
-            variant="compact"
-            className="w-full min-w-0"
+            className="workspace-switcher"
             ariaLabel={t("Switch workspace")}
             value={selectedWorkspace ?? ""}
             options={[
@@ -318,51 +355,68 @@ export const FileExplorer = memo(function FileExplorer({
             ]}
             onChange={setFilterKey}
           />
-        </div>
-      )}
-      <div className="file-explorer-search">
-        <div className="inspector-search">
-          <Search aria-hidden="true" />
-          <input
-            type="search"
-            id={FILE_SEARCH_ID}
-            name="workspaceFileSearch"
-            aria-label={t("Search workspace files")}
-            aria-controls={rankedFiles ? listId : undefined}
-            aria-activedescendant={rankedFiles ? `${listId}-${selectedRow}` : undefined}
-            placeholder={t("Search files…")}
-            value={query}
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => setSearchFocused(false)}
-            onChange={(event) => {
-              setReveal(undefined);
-              setRow(0);
-              setQuery(event.target.value);
-            }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              const chosen = rankedFiles?.[selectedRow];
-              if (event.key === "Enter" && chosen) {
-                event.preventDefault();
-                open(chosen);
-              } else if (rankedFiles && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-                event.preventDefault();
-                moveRow(event.key === "ArrowDown" ? 1 : -1, rankedFiles.length);
-              } else if (event.key === "ArrowDown" && !noSearchMatches) {
-                event.preventDefault();
-                treeRef.current?.focusTree();
-              } else if (event.key === "Enter" && !rankedFiles && matchingFilePaths) {
-                const paths = matchingFilePaths.filter((path) => !path.endsWith("/"));
-                const best = paths.find((path) => baseName(path).toLowerCase().includes(needle));
-                const first = best ?? paths[0];
-                if (first) {
+        ) : (
+          <h2 className="workspace-name" title={root.path}>
+            {rootName === project.title ? t("Files") : rootName}
+          </h2>
+        )}
+        <button
+          type="button"
+          ref={searchButton}
+          className="icon"
+          aria-label={t("Search files")}
+          title={shortcutHint(t("Search files"), "files")}
+          aria-expanded={searchOpen}
+          onClick={searchOpen ? closeSearch : () => setSearchOpen(true)}
+        >
+          <Search />
+        </button>
+        {searchOpen && (
+          <div className="inspector-search">
+            <input
+              type="search"
+              ref={searchInput}
+              name="workspaceFileSearch"
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              aria-label={t("Search workspace files")}
+              aria-controls={rankedFiles ? listId : undefined}
+              aria-activedescendant={rankedFiles ? `${listId}-${selectedRow}` : undefined}
+              placeholder={t("Search files…")}
+              value={query}
+              onChange={(event) => {
+                setReveal(undefined);
+                setRow(0);
+                setQuery(event.target.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                const chosen = rankedFiles?.[selectedRow];
+                if (event.key === "Enter" && chosen) {
                   event.preventDefault();
-                  handleOpenTreePath(first);
+                  open(chosen);
+                } else if (rankedFiles && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                  event.preventDefault();
+                  moveRow(event.key === "ArrowDown" ? 1 : -1, rankedFiles.length);
+                } else if (event.key === "ArrowDown" && !noSearchMatches) {
+                  event.preventDefault();
+                  treeRef.current?.focusTree();
+                } else if (event.key === "Enter" && !rankedFiles && matchingFilePaths) {
+                  const paths = matchingFilePaths.filter((path) => !path.endsWith("/"));
+                  const best = paths.find((path) => baseName(path).toLowerCase().includes(needle));
+                  const first = best ?? paths[0];
+                  if (first) {
+                    event.preventDefault();
+                    handleOpenTreePath(first);
+                  }
                 }
-              }
-            }}
-          />
-        </div>
+              }}
+            />
+            <button type="button" className="icon" aria-label={t("Close")} onClick={closeSearch}>
+              <X />
+            </button>
+          </div>
+        )}
         {changedCount > 0 && (
           <button
             type="button"

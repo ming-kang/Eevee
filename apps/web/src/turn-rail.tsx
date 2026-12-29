@@ -164,9 +164,10 @@ function TurnTrack({
     [row.question, row.imageCount ? `${t("Image")} × ${row.imageCount}` : ""]
       .filter(Boolean)
       .join(" · ") || t("Attachment");
+  const detail = (row: TurnPreview) => row.decision || (!row.question && row.answer);
   const number = `${turn + 1} / ${total}`;
   const message = selected
-    ? label(selected)
+    ? [label(selected), detail(selected)].filter(Boolean).join(" · ")
     : failed
       ? t("Couldn’t load the message.")
       : t("Loading…");
@@ -313,7 +314,7 @@ function TurnTrack({
                 onClick={() => select(index)}
               >
                 <strong>{label(row)}</strong>
-                {current && !row.question && row.answer && <span>{row.answer}</span>}
+                {current && detail(row) && <span>{detail(row)}</span>}
               </button>
             );
           })}

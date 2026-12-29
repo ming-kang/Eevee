@@ -1,21 +1,18 @@
 import { MARK_TEXT_LIMIT } from "@eevee/protocol";
 import { Bookmark, X } from "lucide-react";
 import { useEffect, useRef } from "react";
-import type { useAction } from "./api.ts";
-import { type MarkDraft, treePreview } from "./history-tree-core.ts";
+import { type MarkDraft, type MarkEdit, treePreview } from "./history-tree-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { ErrorLine } from "./ui.tsx";
 
 export function HistoryMarkEditor({
-  draft,
+  edit: { draft, busy, error },
   setDraft,
-  action,
   save,
   cancel,
 }: {
-  draft: MarkDraft;
+  edit: MarkEdit;
   setDraft: (draft: MarkDraft) => void;
-  action: ReturnType<typeof useAction>;
   save: (mark: MarkDraft, remove?: boolean) => void;
   cancel: () => void;
 }) {
@@ -39,7 +36,7 @@ export function HistoryMarkEditor({
         ref={textarea}
         rows={2}
         maxLength={MARK_TEXT_LIMIT}
-        disabled={action.busy}
+        disabled={busy}
         aria-label={t("Edit mark")}
         placeholder={t("Add a note")}
         value={draft.text}
@@ -51,7 +48,7 @@ export function HistoryMarkEditor({
             <button
               type="button"
               key={id}
-              disabled={action.busy}
+              disabled={busy}
               aria-label={t("Remove {name}", { name: `m-${id}` })}
               onClick={() =>
                 setDraft({
@@ -66,27 +63,22 @@ export function HistoryMarkEditor({
           ))}
         </div>
       )}
-      <ErrorLine message={action.error} />
+      <ErrorLine message={error} />
       <div className="mark-editor-actions">
         {draft.target.marks.some((mark) => mark.author === "user") && (
           <button
             type="button"
             className="button mr-auto"
-            disabled={action.busy}
+            disabled={busy}
             onClick={() => save(draft, true)}
           >
             {t("Remove mark")}
           </button>
         )}
-        <button type="button" className="button" disabled={action.busy} onClick={cancel}>
+        <button type="button" className="button" disabled={busy} onClick={cancel}>
           {t("Cancel")}
         </button>
-        <button
-          type="button"
-          className="primary"
-          disabled={action.busy}
-          onClick={() => save(draft)}
-        >
+        <button type="button" className="primary" disabled={busy} onClick={() => save(draft)}>
           {t("Save")}
         </button>
       </div>

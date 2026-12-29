@@ -10,6 +10,7 @@ import {
   fauxToolCall,
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
+import { AssistantEntry, UserEntry } from "@earendil-works/pi-durable";
 import type { ProjectHandle } from "@eevee/core";
 import { API_PREFIX, type ProjectId } from "@eevee/protocol";
 import { projectPaths } from "../src/data-dir.ts";
@@ -26,6 +27,95 @@ async function talk(project: ProjectHandle, text: string) {
   await project.router.send(text);
   await project.root.waitForIdle(context);
 }
+
+test("calendar finds the first visible local entry across months, midnight and cold index pages", async () => {
+  await withTestEngine(async ({ client, engine, dir }) => {
+    const { id } = (await client.createProject({ workspaces: [dir] })).project;
+    using lease = await engine.acquireProject(id);
+    const { root, harness } = lease.handle;
+    const at = (date: string) => new Date(date).getTime();
+    const long = "资料段落 ".repeat(2400);
+    await harness.commit(async (tx) => {
+      await tx.appendEntry(UserEntry, root.id, {
+        model: [
+          { role: "user", content: "Previous month", timestamp: at("2024-02-29T23:59:59.999") },
+        ],
+      });
+      await tx.appendEntry(AssistantEntry, root.id, {
+        model: [reply("Midnight response", { timestamp: at("2024-03-01T00:00:00") })],
+      });
+      await tx.appendEntry(UserEntry, root.id, {
+        model: [{ role: "user", content: "User later", timestamp: at("2024-03-01T01:00:00") }],
+      });
+      await tx.appendEntry(AssistantEntry, root.id, {
+        model: [
+          reply(
+            [
+              fauxToolCall("read", { path: "unrelated" }, { id: "first" }),
+              fauxToolCall(
+                "worker",
+                {
+                  action: "send",
+                  workerId: "w-42",
+                  message: `${long}深处标识 UniqueEnd ÉTÉ\nTOKEN=hidden-credential`,
+                  profile: "hidden-profile",
+                },
+                { id: "second" },
+              ),
+            ],
+            { timestamp: at("2024-03-10T00:00:00"), stopReason: "toolUse" },
+          ),
+        ],
+      });
+      await tx.appendEntry(AssistantEntry, root.id, {
+        model: [reply("Daylight response", { timestamp: at("2024-03-11T00:00:00") })],
+      });
+      for (let i = 0; i < 140; i++)
+        await tx.appendEntry(UserEntry, root.id, {
+          model: [{ role: "user", content: `Later ${i}`, timestamp: at("2024-04-01T00:00:00") }],
+        });
+    }, context);
+    const month = "2024-03";
+    const latest = await client.getRouterTree(id);
+    assert.ok(latest.older && latest.rows.every((row) => row.preview.startsWith("Later")));
+    const days = (await client.getRouterCalendar(id, { month })).days;
+    assert.deepEqual(
+      days.map((day) => day.date),
+      ["2024-03-01", "2024-03-11"],
+    );
+    const first = days[0];
+    assert.ok(first);
+    const located = await client.getRouterTree(id, { around: first.entryId, limit: 1 });
+    assert.equal(located.rows[0]?.preview, "Midnight response");
+    assert.ok(located.older && located.newer);
+    assert.equal(
+      (await client.getRouterCalendar(id, { month, source: "user" })).days[0]?.entryId,
+      first.entryId + 1,
+    );
+    const all = { mode: "all" } as const;
+    const complete = await client.getRouterCalendar(id, { month, ...all });
+    assert.deepEqual(
+      complete.days.map((day) => day.date),
+      ["2024-03-01", "2024-03-10", "2024-03-11"],
+    );
+    const filters = { ...all, source: "tool", query: "send 深处标识 uniqueend" } as const;
+    assert.deepEqual((await client.getRouterCalendar(id, { month, ...filters })).days, [
+      complete.days[1],
+    ]);
+    const result = await client.getRouterTree(id, { ...filters, date: "2024-03-10" });
+    assert.equal(result.rows[0]?.toolCallId, "second");
+    assert.match(result.rows[0]?.preview ?? "", /深处标识 UniqueEnd/);
+    assert.doesNotMatch(JSON.stringify(result), /hidden-|unrelated/);
+    for (const query of ["处", "深处", "ue", "é", "été"]) {
+      const hit = await client.getRouterTree(id, { ...filters, query });
+      assert.equal(hit.rows[0]?.toolCallId, "second", query);
+    }
+    for (const query of ["hidden-credential", "hidden-profile", "unrelated UniqueEnd"])
+      assert.deepEqual((await client.getRouterTree(id, { ...all, query })).rows, []);
+    assert.equal((await client.getRouterTree(id, { ...all, date: "2024-03-10" })).rows.length, 1);
+    assert.equal((await client.getRouterTree(id, { date: "2024-03-10" })).rows.length, 0);
+  });
+});
 
 test("Tree and history share attributed marks but keep original messages and model input intact", async () => {
   const results: string[] = [];
@@ -62,7 +152,7 @@ test("Tree and history share attributed marks but keep original messages and mod
       related = `eevee:m-${prompt.entryId}`;
       const entryId = answer.entryId;
       await client.markRouterMessage(id, { entryId });
-      const marked = () => client.getRouterTree(id, { mode: "marked" });
+      const marked = () => client.getRouterTree(id, { marked: true });
       assert.deepEqual((await marked()).rows[0]?.marks, [
         { author: "user", text: "", references: [] },
       ]);
@@ -124,7 +214,7 @@ test("browsing and bookmarking while a response is running neither interrupts no
         assert.ok(prompt);
         await client.markRouterMessage(id, { entryId: prompt.entryId });
         assert.equal(
-          (await client.getRouterTree(id, { mode: "marked" })).rows[0]?.entryId,
+          (await client.getRouterTree(id, { marked: true })).rows[0]?.entryId,
           prompt.entryId,
         );
       } finally {
@@ -188,7 +278,7 @@ test("mark targets and references stay stable through failed-turn retries and in
 
       await project.router.retry();
       await project.root.waitForIdle(context);
-      const marked = (await client.getRouterTree(id, { mode: "marked" })).rows;
+      const marked = (await client.getRouterTree(id, { marked: true })).rows;
       assert.deepEqual(
         marked.map((row) => row.entryId),
         [old, keep],
@@ -203,7 +293,7 @@ test("mark targets and references stay stable through failed-turn retries and in
     }, opts);
     await rm(path);
     await withTestEngine(async ({ client }) => {
-      const page = await client.getRouterTree(id, { mode: "marked" });
+      const page = await client.getRouterTree(id, { marked: true });
       assert.deepEqual(
         page.rows.map((r) => r.entryId),
         [old, keep],
@@ -226,7 +316,7 @@ test("Tree pages can change precision around the same entry, search outside a pa
       const project = lease.handle;
       for (const request of [`${"a".repeat(800)}独特片段`, "second", "third"])
         await talk(project, request);
-      const user = await client.getRouterTree(id, { mode: "user", limit: 2 });
+      const user = await client.getRouterTree(id, { source: "user", limit: 2 });
       assert.deepEqual(
         user.rows.map((r) => r.preview),
         ["third", "second"],
@@ -236,18 +326,43 @@ test("Tree pages can change precision around the same entry, search outside a pa
       const around = await client.getRouterTree(id, { around: anchor, limit: 3 });
       assert.equal(around.rows[1]?.entryId, anchor);
       assert.ok(around.older && around.newer);
-      const earlier = await client.getRouterTree(id, { mode: "user", before: anchor, limit: 2 });
+      const earlier = await client.getRouterTree(id, { source: "user", before: anchor, limit: 2 });
       assert.equal(earlier.rows.length, 1);
       assert.ok(!earlier.older && earlier.newer);
       const later = await client.getRouterTree(id, {
-        mode: "user",
+        source: "user",
         after: earlier.rows[0]?.entryId,
         limit: 2,
       });
       assert.deepEqual(later, user);
       const hits = await client.getRouterTree(id, { query: "独特片段" });
       assert.match(hits.rows[0]?.preview ?? "", /独特片段/);
-      const year = String(new Date(hits.rows[0]?.at ?? 0).getFullYear());
+      const old = hits.rows[0];
+      assert.ok(old);
+      const time = new Date(old.at);
+      const year = String(time.getFullYear());
+      const month = `${year}-${String(time.getMonth() + 1).padStart(2, "0")}`;
+      const date = `${month}-${String(time.getDate()).padStart(2, "0")}`;
+      await client.markRouterMessage(id, { entryId: old.entryId, text: "Bookmark" });
+      const filters = { marked: true, source: "user", query: "独特片段 Bookmark" } as const;
+      const calendar = await client.getRouterCalendar(id, { month, ...filters });
+      assert.deepEqual(calendar, {
+        conversationId: hits.conversationId,
+        days: [{ date, entryId: old.entryId }],
+      });
+      assert.deepEqual(
+        (await client.getRouterCalendar(id, { month, ...filters, source: "assistant" })).days,
+        [],
+      );
+      assert.deepEqual((await client.getRouterCalendar(id, { month: "1999-12" })).days, []);
+      const located = await client.getRouterTree(id, {
+        date,
+        ...filters,
+        around: old.entryId,
+        limit: 1,
+      });
+      assert.equal(located.rows[0]?.entryId, old.entryId);
+      assert.ok(!located.older && !located.newer);
       assert.equal((await client.getRouterTree(id, { date: year })).rows.length, 6);
       assert.equal((await client.getRouterTree(id, { date: "1999-12" })).rows.length, 0);
       await assert.rejects(client.getRouterTree(id, { date: "2026-02-29" }), apiError(400));
@@ -261,6 +376,16 @@ test("Tree pages can change precision around the same entry, search outside a pa
       );
       const endpoint = `${url}${API_PREFIX}/projects/${id}/router`;
       assert.equal((await fetch(`${endpoint}/tree?mode=all&mode=user`)).status, 400);
+      for (const params of [
+        "",
+        "month=2024-00",
+        "month=2024-12-01",
+        "month=2024-01&month=2024-02",
+        "month=2024-01&marked=1",
+        "month=2024-01&before=1",
+        "month=2024-01&source=reply",
+      ])
+        assert.equal((await fetch(`${endpoint}/calendar?${params}`)).status, 400, params);
       const spoof = await fetch(`${endpoint}/mark`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -352,7 +477,9 @@ test("all view pages mixed tool calls and failed or interrupted calls with safe 
         const found = await client.getRouterTree(id, { mode: "all", query });
         assert.equal(found.rows.length, 1);
         assert.equal(found.rows[0]?.entryId, mixed[0]?.entryId);
-        assert.equal(found.rows[0]?.tools?.length, 2);
+        assert.equal(found.rows[0]?.tools?.length, 1);
+        assert.equal(found.rows[0]?.source, "tool");
+        assert.equal(found.rows[0]?.toolCallId, query === "alpha.txt" ? "call-read" : "call-bash");
       }
 
       const aborted = all.rows.find((row) => row.tools?.some((tool) => tool.id === "call-aborted"));
@@ -360,10 +487,13 @@ test("all view pages mixed tool calls and failed or interrupted calls with safe 
       assert.ok(aborted);
       assert.equal(aborted.source, "tool");
       assert.equal(aborted.tools?.length, 1);
+      assert.equal(aborted.tools?.[0]?.recordOnly, undefined);
       assert.ok(failed);
       assert.deepEqual(failed.tools, [
-        { id: "call-error", name: "grep", preview: "needle in packages/core" },
+        { id: "call-error", name: "grep", preview: "needle in packages/core", recordOnly: true },
       ]);
+      const hit = await client.getRouterTree(id, { mode: "all", source: "tool", query: "needle" });
+      assert.deepEqual(hit.rows, [failed]);
 
       const dialogue = await client.getRouterTree(id, { mode: "dialogue", limit: 100 });
       assert.ok(dialogue.rows.every((row) => row.tools === undefined));
@@ -379,7 +509,7 @@ test("all view pages mixed tool calls and failed or interrupted calls with safe 
         annotations: [{ excerpt: longQuote, feedback: "用户批注原话" }],
       });
       await lease.handle.root.waitForIdle(context);
-      const userRows = await client.getRouterTree(id, { mode: "user", limit: 1 });
+      const userRows = await client.getRouterTree(id, { source: "user", limit: 1 });
       assert.match(userRows.rows[0]?.preview ?? "", /用户批注原话/);
       assert.match(userRows.rows[0]?.preview ?? "", /User own words stay visible/);
       assert.doesNotMatch(userRows.rows[0]?.preview ?? "", /<annotations>|quoted line/);
@@ -410,7 +540,7 @@ test("rebuilding the index after multiple resets preserves marks without editing
           await project.root.waitForIdle(context);
         }
         await talk(project, text);
-        const user = (await client.getRouterTree(id, { mode: "user" })).rows[0];
+        const user = (await client.getRouterTree(id, { source: "user" })).rows[0];
         assert.ok(user);
         latest = user.entryId;
         await project.router.mark({ entryId: latest, text });
@@ -427,7 +557,7 @@ test("rebuilding the index after multiple resets preserves marks without editing
           },
           end: () => {},
         });
-        const marked = await client.getRouterTree(id, { mode: "marked" });
+        const marked = await client.getRouterTree(id, { marked: true });
         observer.detach();
         assert.equal(commits, 0);
         assert.deepEqual(
@@ -459,13 +589,13 @@ test("a committed reset fences marks before index sync and history even after co
       using lease = await engine.acquireProject(id);
       const project = lease.handle;
       await talk(project, "Before reset request");
-      const marked = (await client.getRouterTree(id, { mode: "user" })).rows[0];
+      const marked = (await client.getRouterTree(id, { source: "user" })).rows[0];
       assert.ok(marked);
       await client.markRouterMessage(id, {
         entryId: marked.entryId,
         text: "bookmark before reset",
       });
-      assert.equal((await client.getRouterTree(id, { mode: "marked" })).rows.length, 1);
+      assert.equal((await client.getRouterTree(id, { marked: true })).rows.length, 1);
 
       await project.root.reset("After reset", context);
       await project.root.waitForIdle(context);
@@ -483,7 +613,7 @@ test("a committed reset fences marks before index sync and history even after co
         project.router.mark({ entryId: current.id, references: [marked.entryId] }),
         /No such Router message/,
       );
-      assert.deepEqual((await client.getRouterTree(id, { mode: "marked" })).rows, []);
+      assert.deepEqual((await client.getRouterTree(id, { marked: true })).rows, []);
       const all = await client.getRouterTree(id, { mode: "all" });
       assert.ok(all.rows.every((row) => row.entryId > marked.entryId));
       assert.equal((await client.getRouterTree(id, { query: "bookmark" })).rows.length, 0);

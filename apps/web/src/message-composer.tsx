@@ -56,13 +56,14 @@ import {
 } from "./composer-mentions.ts";
 import { ComposerMenu, type MenuGroup, type MenuRow, menuRowId } from "./composer-menu.tsx";
 import { filesInPaste } from "./composer-paste.ts";
+import { isEmptyQueueEdit } from "./composer-queue.ts";
 import { filterSlashCommands, type SlashCommand, slashQuery } from "./composer-slash.ts";
 import { createCompositionGuard } from "./composition-guard.ts";
 import { ContextUsageMeter } from "./context-usage.tsx";
 import { ReferenceBrowser } from "./directory-browser.tsx";
-import { draftMessage, hasDraft, isLongPaste, leaveDraft } from "./drafts.ts";
+import { type Draft, draftMessage, hasDraft, isLongPaste, leaveDraft } from "./drafts.ts";
 import { problemText } from "./error-messages.ts";
-import { useEscapeLayer } from "./escape-stack.ts";
+import { useEscapeLayer, useOverlay } from "./escape-stack.ts";
 import { useDropZone } from "./file-drop.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
@@ -160,7 +161,6 @@ export function MessageComposer({
   readiness,
   openModels,
   showLatest,
-  actions,
   children,
   openQuoteAnchor,
 }: ComposerContext & {
@@ -168,7 +168,6 @@ export function MessageComposer({
   canStop?: boolean;
   stopping?: boolean;
   onStop?: () => void;
-  actions?: ReactNode;
   children?: ReactNode;
 }) {
   const { t } = useI18n();
@@ -187,7 +186,7 @@ export function MessageComposer({
   const [recall, setRecall] = useState<Recall>();
   const compactAttempt = useCompactAttempt(projectId);
   const compactFailure = compactAttempt.failure;
-  const [stopCooldown, setStopCooldown] = useState(false);
+  const [cooldown, setCooldown] = useState<{ restored?: Draft }>();
   const cooldownTimer = useRef<number | undefined>(undefined);
   useEffect(
     () => () => {
@@ -197,9 +196,9 @@ export function MessageComposer({
   );
 
   function markSubmitted() {
-    setStopCooldown(true);
+    setCooldown({ restored: draft.paused });
     window.clearTimeout(cooldownTimer.current);
-    cooldownTimer.current = window.setTimeout(() => setStopCooldown(false), 450);
+    cooldownTimer.current = window.setTimeout(() => setCooldown(undefined), 450);
   }
   const popup = useRef<HTMLDivElement>(null);
   const [compositionGuard] = useState(() => createCompositionGuard());
@@ -212,6 +211,18 @@ export function MessageComposer({
   const slash = cursor === undefined ? undefined : slashQuery(text, cursor);
   const slashOpen = slash !== undefined;
   const reference = cursor === undefined || slashOpen ? undefined : referenceAt(text, cursor);
+  const composing = useRef(false);
+  const editingQueue =
+    !!draft.paused && !hidden && !locked && !stopping && !picker && !reference && !slashOpen;
+  const emptyEdit = editingQueue && isEmptyQueueEdit(draft);
+  function leaveQueueEdit() {
+    if (composing.current || attachments.pending() || store.snapshot().draft !== draft) return;
+    closeMenus();
+    setRecall(undefined);
+    store.swap(leaveDraft);
+  }
+  useOverlay(emptyEdit, leaveQueueEdit);
+  useEscapeLayer(editingQueue && focused && !emptyEdit, leaveQueueEdit);
   useEscapeLayer(Boolean(reference || slashOpen), closeMenus);
   const {
     commands,
@@ -273,8 +284,14 @@ export function MessageComposer({
   const blocked = gate.kind === "blocked" && !attachments.progress ? gate : undefined;
   const compactSendBlocked = gate.kind === "compact" && !canSubmitCompact(compactAttempt);
   const sendDisabled =
-    locked || stopping || gate.kind === "empty" || gate.kind === "blocked" || compactSendBlocked;
-  const canFollowUp = liveBusy && !stopping && gate.kind === "message" && !draft.requestId;
+    locked ||
+    stopping ||
+    draft === cooldown?.restored ||
+    gate.kind === "empty" ||
+    gate.kind === "blocked" ||
+    compactSendBlocked;
+  const canFollowUp =
+    liveBusy && !stopping && gate.kind === "message" && !draft.requestId && !draft.withdrawn;
   const sending = useLasting(busy);
   const withdrawnMode = draft.withdrawn?.mode;
   const sendLabel: LocaleKey =
@@ -452,18 +469,25 @@ export function MessageComposer({
     });
     if (action === "newline") return;
     event.preventDefault();
+    if (event.repeat) return;
     if (action === "pick") pick(selected);
     else if (action === "followUp") send("followUp");
     else send();
   }
 
-  function send(mode: InputMode = withdrawnMode ?? "steer") {
+  function send(mode: InputMode = "steer") {
     const current = store.snapshot().draft;
     const currentGate = sendGate(current, {
       readiness,
       attaching: !!attachments.progress,
     });
-    if (locked || stopping || currentGate.kind === "empty" || currentGate.kind === "blocked")
+    if (
+      locked ||
+      stopping ||
+      current === cooldown?.restored ||
+      currentGate.kind === "empty" ||
+      currentGate.kind === "blocked"
+    )
       return;
     if (attachments.pending() || picker) return;
     if (currentGate.kind === "compact") {
@@ -479,11 +503,14 @@ export function MessageComposer({
     closeMenus();
     markSubmitted();
     if (!liveBusy) showLatest();
-    void store.send((submitted) => api.sendRouterMessage(projectId, draftMessage(submitted)), mode);
+    void store.send(
+      (submitted) => api.sendRouterMessage(projectId, draftMessage(submitted)),
+      current.withdrawn?.mode ?? mode,
+    );
   }
 
   const workControls = composerWorkControls({
-    stoppable: canStop,
+    stoppable: canStop && !!onStop,
     stopping,
     sendBusy: busy,
     hasContent: hasDraft(draft),
@@ -632,6 +659,7 @@ export function MessageComposer({
             name="routerMessage"
             rows={1}
             aria-label={t("Message Router")}
+            aria-keyshortcuts={editingQueue ? "Escape" : undefined}
             aria-describedby={blocked || error ? noticeId : undefined}
             aria-autocomplete="list"
             aria-controls={menuOpen ? menuId : undefined}
@@ -655,12 +683,17 @@ export function MessageComposer({
               setFocused(false);
               closeMenus();
             }}
-            onCompositionEnd={() => compositionGuard.markCompositionEnd()}
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={() => {
+              composing.current = false;
+              compositionGuard.markCompositionEnd();
+            }}
             onKeyDown={keyDown}
           />
           <div className="composer-actions">
-            {actions}
-            {canFollowUp && !withdrawnMode && (
+            {canFollowUp && (
               <button
                 type="button"
                 className="icon queue-follow-up"
@@ -694,25 +727,30 @@ export function MessageComposer({
               entries={entries}
               compactionPolicy={agent.compaction}
             />
-            {workControls.primary === "stop" && onStop ? (
+            {workControls.stop && onStop && (
               <button
                 key="stop"
                 type="button"
-                className="primary composer-send composer-stop icon"
+                className={
+                  workControls.stop === "primary"
+                    ? "primary composer-send composer-stop icon"
+                    : "composer-stop icon"
+                }
                 data-mode="stop"
                 aria-label={stopLabel}
                 aria-busy={stopping || undefined}
                 aria-keyshortcuts={ariaShortcut("stop")}
                 title={stopping ? stopLabel : shortcutHint(stopLabel, "stop")}
-                disabled={workControls.stopDisabled || stopCooldown}
+                disabled={workControls.stopDisabled || !!cooldown}
                 onClick={(event) => {
                   if (event.detail === 0) textarea.current?.focus({ preventScroll: true });
                   onStop();
                 }}
               >
-                <Square fill="currentColor" stroke="none" />
+                <Square aria-hidden="true" fill="currentColor" stroke="none" />
               </button>
-            ) : (
+            )}
+            {workControls.stop !== "primary" && (
               <button
                 key="send"
                 type="submit"

@@ -66,6 +66,11 @@ export function Appearance() {
                 <span />
                 <span />
               </span>
+              <span className="theme-preview-page">
+                <span className="theme-preview-line" />
+                <span className="theme-preview-line" />
+                <span className="theme-preview-line" />
+              </span>
               <span className="theme-preview-main">
                 <span className="theme-preview-bubble" />
                 <span className="theme-preview-line" />

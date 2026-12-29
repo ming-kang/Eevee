@@ -8,16 +8,22 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { isRetiredProject } from "./api.ts";
 import {
   beforePrepend,
   followCooledDown,
   grewWhilePinned,
+  innerScrollers,
+  isInnerScroll,
   isPinnedToBottom,
   isScrollUpKey,
+  revealRange,
+  targetAlignment,
 } from "./conversation-scroll.ts";
 import { findRanges, matchedBlock, uncoverRange } from "./find-highlight.ts";
 import type { TranscriptItem } from "./transcript.ts";
@@ -26,8 +32,10 @@ import {
   placeAnchor,
   type ReadingAnchor,
   readingAnchor,
+  readingDate,
   savePosition,
   type TranscriptFocus,
+  transcriptDates,
 } from "./transcript-position.ts";
 import type { FindMatch, TranscriptTarget } from "./transcript-targets.ts";
 import { type EdgeTurn, turnDestination } from "./turn-rail-core.ts";
@@ -35,7 +43,10 @@ import { type EdgeTurn, turnDestination } from "./turn-rail-core.ts";
 const CURRENT_MATCH = "transcript-find";
 const ALL_MATCHES = "transcript-find-all";
 const HOLD_CONTROL_MS = 400;
-const SCROLLERS = "pre, .thoughts-body, .worked-steps, .markdown-table";
+
+function insideScroller(event: SyntheticEvent) {
+  return event.target instanceof Element && isInnerScroll(event.target);
+}
 
 function paint(name: string, ranges: Range[]) {
   if (!CSS.highlights) return undefined;
@@ -44,6 +55,32 @@ function paint(name: string, ranges: Range[]) {
   return () => {
     if (CSS.highlights.get(name) === highlight) CSS.highlights.delete(name);
   };
+}
+
+function markBlock(block: Element) {
+  block.setAttribute("data-match", "true");
+  return () => block.removeAttribute("data-match");
+}
+
+function watchWorkMatch(target: HTMLElement, range: Range, boxes: HTMLElement[]) {
+  const steps = target.closest<HTMLElement>('.transcript-frame[data-mode="chat"] .worked-steps');
+  if (!steps) return;
+  const resize = new ResizeObserver(() => revealRange(range, boxes));
+  resize.observe(steps);
+  resize.observe(target);
+  const controller = new AbortController();
+  const stop = () => {
+    resize.disconnect();
+    controller.abort();
+  };
+  const panel = steps.closest(".transcript");
+  for (const event of ["wheel", "pointerdown", "keydown", "touchstart"])
+    panel?.addEventListener(event, stop, {
+      passive: true,
+      capture: true,
+      signal: controller.signal,
+    });
+  return stop;
 }
 
 export function highlightMatch(
@@ -57,28 +94,25 @@ export function highlightMatch(
   const block = matchedBlock(range);
   if (block) {
     block.scrollIntoView({ block: "nearest", behavior: "instant" });
-    block.setAttribute("data-match", "true");
-    return () => block.removeAttribute("data-match");
+    return markBlock(block);
   }
   range.startContainer.parentElement
     ?.closest(".tool-result")
     ?.scrollIntoView({ block: "nearest", behavior: "instant" });
   const cover = uncoverRange(range);
-  const scroller = range.startContainer.parentElement?.closest<HTMLElement>(SCROLLERS);
-  if (scroller) {
-    const hit = range.getBoundingClientRect();
-    const box = scroller.getBoundingClientRect();
-    if (hit.bottom > box.bottom || hit.top < box.top) scroller.scrollTop += hit.top - box.top - 12;
-    if (hit.right > box.right || hit.left < box.left)
-      scroller.scrollLeft += hit.left - box.left - 12;
-  }
+  const boxes = innerScrollers(range.startContainer.parentElement);
+  const transcript = target.closest<HTMLElement>(".transcript");
+  if (transcript) boxes.push(transcript);
+  revealRange(range, boxes);
   if (panel)
     panel.scrollTop +=
       range.getBoundingClientRect().top -
       panel.getBoundingClientRect().top -
       panel.clientHeight / 3;
+  const stop = watchWorkMatch(target, range, boxes);
   const clear = paint(CURRENT_MATCH, [range]);
   return () => {
+    stop?.();
     clear?.();
     cover();
   };
@@ -101,6 +135,15 @@ function trimHeldRoom(panel: HTMLElement, content: HTMLElement) {
     content.getBoundingClientRect().top +
     Number.parseFloat(getComputedStyle(content).paddingBottom);
   content.style.minHeight = natural < shown ? `${shown}px` : "";
+}
+
+function atLatest(panel: HTMLElement) {
+  const row = panel.nextElementSibling;
+  const height =
+    row instanceof HTMLElement && row.matches('[data-mode="chat"] > .jump-latest')
+      ? row.offsetHeight
+      : 0;
+  return isPinnedToBottom(panel, height);
 }
 
 function findTarget(panel: HTMLElement, key: string, questionIndex?: number) {
@@ -142,6 +185,8 @@ export type ReturnToReading = { restore: () => void };
 export function useTranscriptViewport({
   hidden,
   onReturn,
+  onReadingDate,
+  dateRows,
   chat,
   items,
   latestId,
@@ -150,10 +195,13 @@ export function useTranscriptViewport({
   onEarlier,
   focus,
   match,
+  dismissSupplement,
   query,
 }: {
   hidden: boolean;
   onReturn?: (back?: ReturnToReading) => void;
+  onReadingDate?: (date?: string) => void;
+  dateRows?: { prefix: readonly TranscriptItem[]; tail: readonly TranscriptItem[] };
   chat: boolean;
   items?: readonly TranscriptItem[];
   latestId?: number;
@@ -162,6 +210,7 @@ export function useTranscriptViewport({
   onEarlier?: () => void;
   focus?: TranscriptFocus;
   match?: FindMatch;
+  dismissSupplement?: () => void;
   query: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -174,10 +223,10 @@ export function useTranscriptViewport({
   const savedScroll = useRef(0);
   const [showJump, setShowJump] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [floatingDate, setFloatingDate] = useState<string>();
+  const dateTarget = useRef<{ key: string; top: number }>(undefined);
+  const updateDate = useRef<(panel: HTMLElement) => void>(null);
   const [flashingKey, setFlashingKey] = useState<string>();
   const flashTimer = useRef<number>(undefined);
-  const scrollIdleTimer = useRef<number>(undefined);
   const scrollRaf = useRef<number | undefined>(undefined);
   const newest = useRef(latestId);
   const [jump, jumpTo] = useState<TranscriptTarget & { turn?: boolean }>();
@@ -201,7 +250,8 @@ export function useTranscriptViewport({
   const rememberPosition = useCallback(
     (panel: HTMLElement) => {
       savedScroll.current = panel.scrollTop;
-      const pinned = isPinnedToBottom(panel);
+      updateDate.current?.(panel);
+      const pinned = atLatest(panel);
       const previous = anchor.current;
       const next = pinned ? undefined : readingAnchor(panel);
       if (previous?.key !== next?.key || previous?.offset !== next?.offset) {
@@ -268,11 +318,17 @@ export function useTranscriptViewport({
     if (nearEnd.current && followCooledDown(lastScrollUpAt.current, performance.now())) {
       panel.scrollTop = panel.scrollHeight;
       savedScroll.current = panel.scrollTop;
-    } else if (!nearEnd.current && panel.scrollTop === savedScroll.current && anchor.current) {
+    } else if (!nearEnd.current && panel.scrollTop === savedScroll.current) {
+      if (!anchor.current) {
+        setShowJump(!atLatest(panel));
+        updateDate.current?.(panel);
+        return;
+      }
       placeAnchor(panel, anchor.current);
       savedScroll.current = panel.scrollTop;
-      if (isPinnedToBottom(panel)) rememberPosition(panel);
+      if (atLatest(panel)) rememberPosition(panel);
     }
+    updateDate.current?.(panel);
   }, [hidden, rememberPosition, keepControlInPlace]);
 
   useLayoutEffect(() => {
@@ -288,10 +344,29 @@ export function useTranscriptViewport({
     observer.observe(content);
     return () => observer.disconnect();
   }, [follow, hidden]);
+  const prefix = chat && !hidden && onReadingDate ? dateRows?.prefix : undefined;
+  const tail = dateRows?.tail;
+  const dates = useMemo(() => prefix && transcriptDates(prefix), [prefix]);
+  useLayoutEffect(() => {
+    if (tail && dates?.updateTail(tail) && ref.current) updateDate.current?.(ref.current);
+  }, [dates, tail]);
+  useLayoutEffect(() => {
+    if (!onReadingDate || !dates) return;
+    const update = (panel: HTMLElement) => {
+      if (!panel.clientHeight) return;
+      if (dateTarget.current && Math.abs(panel.scrollTop - dateTarget.current.top) >= 1)
+        dateTarget.current = undefined;
+      onReadingDate(readingDate(panel, dates, dateTarget.current?.key));
+    };
+    updateDate.current = update;
+    if (ref.current) update(ref.current);
+    return () => {
+      updateDate.current = null;
+    };
+  }, [dates, onReadingDate]);
   useEffect(
     () => () => {
       window.clearTimeout(flashTimer.current);
-      window.clearTimeout(scrollIdleTimer.current);
       window.clearTimeout(holdTimer.current);
       if (scrollRaf.current !== undefined) cancelAnimationFrame(scrollRaf.current);
     },
@@ -313,7 +388,6 @@ export function useTranscriptViewport({
 
   const handleWorkedExpand = useCallback(() => {
     nearEnd.current = false;
-    setShowJump(true);
   }, []);
 
   const returning = useRef(false);
@@ -324,32 +398,39 @@ export function useTranscriptViewport({
   }, [onReturn]);
   useEffect(() => clearReturn, [clearReturn]);
   const rememberOrigin = useCallback(
-    (panel: HTMLElement) => {
+    (panel: HTMLElement, steps?: HTMLElement | null) => {
       if (!onReturn || returning.current) return;
-      const pinned = isPinnedToBottom(panel);
+      const stepTop = steps?.scrollTop;
+      const pinned = atLatest(panel);
       const origin = pinned ? undefined : readingAnchor(panel);
       const action = document.activeElement?.closest<HTMLElement>(".tool-result");
       const top = panel.scrollTop;
+      const priorDateTarget = dateTarget.current;
       returning.current = true;
       onReturn({
         restore() {
           setEdgeTurn(undefined);
           clearReturn();
+          if (dismissSupplement) flushSync(dismissSupplement);
           held.current = undefined;
+          if (steps && stepTop !== undefined && panel.contains(steps)) steps.scrollTop = stepTop;
           if (pinned) panel.scrollTop = panel.scrollHeight;
           else if (!origin || !placeAnchor(panel, origin)) panel.scrollTop = top;
           if (action && panel.contains(action)) action.focus({ preventScroll: true });
           setFlashingKey(undefined);
+          dateTarget.current = priorDateTarget;
           rememberPosition(panel);
         },
       });
     },
-    [onReturn, clearReturn, rememberPosition],
+    [onReturn, clearReturn, rememberPosition, dismissSupplement],
   );
 
   function jumpToLatest() {
+    dateTarget.current = undefined;
     setEdgeTurn(undefined);
     clearReturn();
+    dismissSupplement?.();
     held.current = undefined;
     inner.current?.style.removeProperty("min-height");
     nearEnd.current = true;
@@ -360,29 +441,44 @@ export function useTranscriptViewport({
     setUnreadCount(0);
   }
 
-  const { key: matchKey, questionIndex, occurrence } = match ?? {};
+  const { key: matchKey, questionIndex, occurrence, block } = match ?? {};
   useLayoutEffect(() => {
     if (matchKey === undefined || occurrence === undefined || hidden) return;
     let clear: (() => void) | undefined;
     const frame = requestAnimationFrame(() => {
       const panel = ref.current;
       if (!panel) return;
-      const target = findTarget(panel, matchKey, questionIndex);
+      const currentBlock = block && panel.contains(block) ? block : undefined;
+      const target = currentBlock ?? findTarget(panel, matchKey, questionIndex);
       if (!target?.clientHeight) return;
-      rememberOrigin(panel);
+      const steps = chat ? target.closest<HTMLElement>(".worked-steps") : null;
+      rememberOrigin(panel, steps);
       target.scrollIntoView({ block: "nearest", behavior: "instant" });
+      if (steps && steps.clientHeight < panel.clientHeight)
+        steps.scrollIntoView({ block: "center", behavior: "instant" });
+      clear = currentBlock ? markBlock(currentBlock) : highlightMatch(target, query, occurrence);
+      dateTarget.current = { key: matchKey, top: panel.scrollTop };
       rememberPosition(panel);
-      clear = highlightMatch(target, query, occurrence);
     });
     return () => {
       cancelAnimationFrame(frame);
       clear?.();
     };
-  }, [matchKey, questionIndex, occurrence, query, hidden, rememberPosition, rememberOrigin]);
+  }, [
+    matchKey,
+    questionIndex,
+    occurrence,
+    block,
+    query,
+    hidden,
+    chat,
+    rememberPosition,
+    rememberOrigin,
+  ]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: new rows and an opened match change what is on screen.
   useEffect(() => {
-    if (matchKey === undefined || hidden) return;
+    if (chat || matchKey === undefined || hidden) return;
     let clear: (() => void) | undefined;
     const frame = requestAnimationFrame(() => {
       if (inner.current) clear = paint(ALL_MATCHES, findRanges(inner.current, query));
@@ -391,7 +487,7 @@ export function useTranscriptViewport({
       cancelAnimationFrame(frame);
       clear?.();
     };
-  }, [matchKey, occurrence, query, hidden, items]);
+  }, [chat, matchKey, occurrence, query, hidden, items]);
 
   const placed = useRef<TranscriptFocus>(undefined);
   useLayoutEffect(() => {
@@ -415,6 +511,14 @@ export function useTranscriptViewport({
       if (!target) return;
       rememberOrigin(panel);
       const direct = jump === focus && !jump.turn;
+      if (
+        direct &&
+        chat &&
+        target.matches(".question-turn") &&
+        panel.scrollHeight > panel.clientHeight
+      ) {
+        flushSync(() => setShowJump(true));
+      }
       if (direct) target.focus({ preventScroll: true });
       let instant = direct || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (jump.turn) {
@@ -426,32 +530,38 @@ export function useTranscriptViewport({
         panel.scrollTo({ top: dest.top, behavior: instant ? "instant" : "smooth" });
       } else {
         setEdgeTurn(undefined);
+        const steps = target.closest<HTMLElement>(".worked-steps");
         target.scrollIntoView({
-          block: target.clientHeight > panel.clientHeight ? "start" : "center",
+          block: targetAlignment(target.clientHeight, panel.clientHeight, steps?.clientHeight),
           behavior: instant ? "instant" : "smooth",
         });
+        if (instant && steps && steps.clientHeight < panel.clientHeight) {
+          steps.scrollIntoView({ block: "center", behavior: "instant" });
+        }
       }
-      if (instant) rememberPosition(panel);
-      else nearEnd.current = false;
+      if (instant) {
+        dateTarget.current = { key: jump.key, top: panel.scrollTop };
+        rememberPosition(panel);
+      } else nearEnd.current = false;
       setFlashingKey(jump.key);
       window.clearTimeout(flashTimer.current);
       flashTimer.current = window.setTimeout(() => setFlashingKey(undefined), 1500);
     });
     return () => cancelAnimationFrame(frame);
-  }, [jump, focus, loaded, hidden, rememberPosition, rememberOrigin]);
+  }, [jump, focus, loaded, hidden, chat, rememberPosition, rememberOrigin]);
 
   const events: HTMLAttributes<HTMLDivElement> = {
     onWheel(event) {
       held.current = undefined;
-      if (event.deltaY < 0) {
+      if (event.deltaY < 0 && !insideScroller(event)) {
         markScrollUp();
         if (event.currentTarget.scrollTop <= 0) onEarlier?.();
       }
     },
-    onTouchMove() {
+    onTouchMove(event) {
       if (held.current?.dragging?.()) return;
       held.current = undefined;
-      markScrollUp();
+      if (!insideScroller(event)) markScrollUp();
     },
     onGotPointerCapture(event) {
       const { target, pointerId } = event;
@@ -468,7 +578,7 @@ export function useTranscriptViewport({
         holdControl(event);
     },
     onKeyDown(event) {
-      if (isScrollUpKey(event.key)) markScrollUp();
+      if (isScrollUpKey(event.key) && !insideScroller(event)) markScrollUp();
     },
     onScroll() {
       if (hidden || scrollRaf.current !== undefined) return;
@@ -488,26 +598,6 @@ export function useTranscriptViewport({
           !followCooledDown(lastScrollUpAt.current, performance.now());
         rememberPosition(panel);
         if (approachingStart) onEarlier?.();
-        if (chat) {
-          const top = panel.getBoundingClientRect().top;
-          const dividers = panel.querySelectorAll<HTMLElement>(".date-divider, .history-gap");
-          let activeDate: string | undefined;
-          for (const divider of dividers) {
-            const rect = divider.getBoundingClientRect();
-            if (rect.bottom < top + 4) {
-              activeDate = divider.classList.contains("history-gap")
-                ? undefined
-                : divider.textContent?.trim() || undefined;
-            } else {
-              break;
-            }
-          }
-          setFloatingDate((previous) => (previous === activeDate ? previous : activeDate));
-          window.clearTimeout(scrollIdleTimer.current);
-          if (activeDate) {
-            scrollIdleTimer.current = window.setTimeout(() => setFloatingDate(undefined), 1000);
-          }
-        }
       });
     },
   };
@@ -518,7 +608,6 @@ export function useTranscriptViewport({
     rememberPosition,
     edgeTurn,
     events,
-    floatingDate,
     showJump,
     unreadCount,
     jumpToLatest,

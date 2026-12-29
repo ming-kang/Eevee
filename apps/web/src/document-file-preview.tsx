@@ -1,9 +1,17 @@
 import { opensInDefaultApp, type ProjectId, type WorkspaceFile } from "@eevee/protocol";
-import { Copy, Eye, MessageSquarePlus, Pencil, RefreshCw, Search, WrapText } from "lucide-react";
+import {
+  CodeXml,
+  Copy,
+  Eye,
+  MessageSquarePlus,
+  Pencil,
+  RefreshCw,
+  Search,
+  WrapText,
+} from "lucide-react";
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { canCopyImages, copyImage } from "./copy-image.ts";
 import { copyText } from "./copy-text.ts";
-import { directoryBreadcrumbs } from "./directory-browser-core.ts";
 import { useDiskChange } from "./disk-change.ts";
 import { DocumentBody } from "./document-body.tsx";
 import { DocumentChangeSteps, type OpenChange } from "./document-change-steps.tsx";
@@ -29,7 +37,7 @@ import {
   threadKind,
 } from "./document-preview.ts";
 import { type DocumentProblem, previewLimit, textKinds } from "./document-problem.ts";
-import { type FileFocus, selectedSource } from "./document-quote.ts";
+import { documentQuote, type FileFocus, selectedSource } from "./document-quote.ts";
 import { formatBytes } from "./document-text.ts";
 import { DocumentThreads } from "./document-threads.tsx";
 import { type DocumentTool, DocumentToolbar, type NativeActions } from "./document-toolbar.tsx";
@@ -42,7 +50,7 @@ import type { DiffSummary } from "./pierre-diff-view.tsx";
 import { languageFor, previewKind, workspaceServeUrl, workspaceUrl } from "./preview.ts";
 import type { Annotation, Quote } from "./quote.ts";
 import { useScrollMemory } from "./scroll-memory.ts";
-import { SelectionQuote } from "./selection-quote.tsx";
+import { type SelectionChoice, SelectionQuote, SelectionTarget } from "./selection-quote.tsx";
 import { shortcutHint } from "./shortcuts.ts";
 import { useStoredFlag, wrapLines } from "./stored-flag.ts";
 import { showError, showToast } from "./toast.ts";
@@ -61,9 +69,6 @@ const sourceTypes = new Set([
   "image/svg+xml",
 ]);
 const OUTLINE_HEADINGS = 3;
-
-const directoryName = (directory: string) =>
-  directoryBreadcrumbs(directory).at(-1)?.name ?? directory;
 
 function selectingIn(scope: HTMLElement | null) {
   if (!scope) return false;
@@ -86,6 +91,7 @@ export const FilePreview = memo(function FilePreview({
   projectId,
   file,
   directory,
+  location,
   binding,
   removed,
   id,
@@ -106,6 +112,7 @@ export const FilePreview = memo(function FilePreview({
   projectId: ProjectId;
   file: WorkspaceFile;
   directory: string;
+  location: string;
   binding: number;
   removed: boolean;
   id: string;
@@ -268,16 +275,24 @@ export const FilePreview = memo(function FilePreview({
     { ready: !draft && scrollReady(preview), restore: documentFocus.target === undefined },
   );
 
-  const tools: DocumentTool[] = [
-    {
-      label: "Refresh file",
-      icon: RefreshCw,
-      busy: revision > 0 && (awaitingFile || (awaitsMedia(preview) && loadedMedia !== revision)),
-      disabled: draft !== undefined,
-      run: refresh,
-    },
-  ];
-  if (findSource) tools.push({ label: "Find in document", icon: Search, run: find.start });
+  const readable = preview.kind !== "problem" && preview.kind !== "paged";
+  const togglesSource =
+    !draft && fileShown && hasSource && (readable || requested === "image" || sourceMode);
+  const tools: DocumentTool[] = [];
+  if (!draft && preview.text && readable && !loaded?.encoding) {
+    tools.push({
+      label: "Edit file",
+      icon: Pencil,
+      inline: true,
+      disabled: editing.busy || !Number.isFinite(loaded?.mtimeMs),
+      run: () => {
+        if (content !== undefined && loaded?.mtimeMs !== undefined)
+          editing.start(content, loaded.mtimeMs);
+      },
+    });
+  }
+  if (togglesSource && !sourceMode)
+    tools.push({ label: "Source", icon: CodeXml, run: () => setSourceMode(true) });
   const patch = preview.kind === "diff" ? diffSummary?.patch : undefined;
   if (patch)
     tools.push({ label: "Copy diff", icon: Copy, run: () => void copyText(patch(), "Copied") });
@@ -310,6 +325,13 @@ export const FilePreview = memo(function FilePreview({
       pressed: wrap,
       run: () => wrapLines.set(!wrap),
     });
+  if (!draft)
+    tools.push({
+      label: "Refresh file",
+      icon: RefreshCw,
+      busy: revision > 0 && (awaitingFile || (awaitsMedia(preview) && loadedMedia !== revision)),
+      run: refresh,
+    });
   const native: NativeActions = {
     ...(opensInDefaultApp(file.name) && {
       open: () => void openNatively(projectId, file.workspace, file.path, "open"),
@@ -328,14 +350,17 @@ export const FilePreview = memo(function FilePreview({
     />
   );
 
-  const parent = file.path.split("/").slice(0, -1);
+  const selectionScope = useRef<HTMLDivElement>(null);
+  const selection = useRef<SelectionChoice | undefined>(undefined);
+  function askDocument() {
+    if (!active || !scope.current || scope.current.closest("[inert], [hidden]")) return;
+    if (selection.current) selection.current("ask");
+    else ask({ source: { kind: "file", workspace: file.workspace, path: file.path } });
+  }
   const [threadTools, setThreadTools] = useState<HTMLDivElement | null>(null);
   const togglesDiff = !draft && gitStatus && gitStatus !== "pending" && gitStatus !== "D";
   const diffLabel = preview.kind === "diff" ? t("Exit diff mode") : t("View Git diff");
-  const readable = preview.kind !== "problem" && preview.kind !== "paged";
-  const togglesSource = !draft && fileShown && hasSource && (readable || requested === "image");
-  const togglesEditing = preview.text && (draft || (readable && !loaded?.encoding));
-  const editLabel = draft ? t("Exit edit mode") : t("Edit file");
+  const findLabel = t(findSource === "part" ? "Find in this part" : "Find in document");
   return (
     <section
       ref={scope}
@@ -345,7 +370,7 @@ export const FilePreview = memo(function FilePreview({
     >
       <DocumentToolbar
         name={file.name}
-        location={[directoryName(directory), ...parent].join("/")}
+        location={location}
         fullPath={workspacePath(directory, file.path)}
         downloadUrl={url}
         native={detached || gitStatus === "D" || problem === "missing" ? undefined : native}
@@ -390,31 +415,38 @@ export const FilePreview = memo(function FilePreview({
         {!draft && headingCount(preview, wordFacts) >= OUTLINE_HEADINGS && (
           <DocumentOutline scope={scope} />
         )}
-        {togglesSource && (
+        {togglesSource && sourceMode && (
           <button
             type="button"
             className="tab document-mode"
-            aria-pressed={sourceMode}
-            onClick={() => setSourceMode(!sourceMode)}
+            aria-pressed="true"
+            title={t("Preview")}
+            onClick={() => setSourceMode(false)}
           >
             {t("Source")}
           </button>
         )}
-        {togglesEditing && (
+        {findSource && (
           <button
             type="button"
             className="icon"
-            aria-label={editLabel}
-            title={editLabel}
-            aria-pressed={draft !== undefined}
-            disabled={editing.busy || (!draft && !Number.isFinite(loaded?.mtimeMs))}
-            onClick={() => {
-              if (draft) editing.discard(detached ? () => close(id, file.name) : undefined);
-              else if (content !== undefined && loaded?.mtimeMs !== undefined)
-                editing.start(content, loaded.mtimeMs);
-            }}
+            aria-label={findLabel}
+            title={shortcutHint(findLabel, "find")}
+            onClick={find.start}
           >
-            {draft ? <Eye /> : <Pencil />}
+            <Search />
+          </button>
+        )}
+        {draft && (
+          <button
+            type="button"
+            className="icon"
+            aria-label={t("Exit edit mode")}
+            title={t("Exit edit mode")}
+            disabled={editing.busy}
+            onClick={() => editing.discard(detached ? () => close(id, file.name) : undefined)}
+          >
+            <Eye />
           </button>
         )}
         {!draft && (
@@ -426,17 +458,18 @@ export const FilePreview = memo(function FilePreview({
               data-ask-document
               aria-label={t("Ask Router about this file")}
               title={shortcutHint(t("Ask Router about this file"), "composer")}
-              onClick={() =>
-                ask({ source: { kind: "file", workspace: file.workspace, path: file.path } })
-              }
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={askDocument}
             >
               <MessageSquarePlus />
+              <span>{t("Ask Router")}</span>
             </button>
           </>
         )}
         {draft && (
           <button
             className="primary document-save"
+            title={shortcutHint(t("Save"), "save")}
             type="button"
             disabled={!dirty || editing.busy || editing.conflict || oversized || detached}
             onClick={() => editing.save()}
@@ -491,78 +524,73 @@ export const FilePreview = memo(function FilePreview({
       <ErrorLine
         message={editing.error || (oversized ? t("File is too large to save.") : undefined)}
       />
-      {draft ? (
-        <Suspense fallback={<Loading />}>
-          <CodeEditor
-            value={draft.content}
-            onChange={editing.change}
-            onSave={() => editing.save()}
-            label={t("Edit file")}
-            disabled={editing.busy}
-            language={languageFor(file.name)}
-            reveal={documentFocus.range}
-          />
-        </Suspense>
-      ) : (
-        <DocumentThreads
-          projectId={projectId}
-          path={file.path}
-          workspace={file.workspace}
-          visit={visit}
-          active={active}
-          kind={threadKind(preview)}
-          content={preview.kind === "pdf" || preview.kind === "word" ? "" : content}
-          focus={documentFocus.target}
-          ask={ask}
-          tools={threadTools}
-          reportMissing={setFocusMissing}
-        >
-          <DocumentBody
-            preview={preview}
-            projectId={projectId}
-            file={file}
-            loaded={loaded}
-            revision={revision}
-            url={url}
-            mediaUrl={mediaUrl}
-            focus={documentFocus}
-            find={find}
+      <SelectionTarget value={selection}>
+        <div ref={selectionScope} className="pane">
+          {draft ? (
+            <Suspense fallback={<Loading />}>
+              <CodeEditor
+                value={draft.content}
+                onChange={editing.change}
+                onSave={() => editing.save()}
+                label={t("Edit file")}
+                disabled={editing.busy}
+                language={languageFor(file.name)}
+                reveal={documentFocus.range}
+              />
+            </Suspense>
+          ) : (
+            <DocumentThreads
+              projectId={projectId}
+              path={file.path}
+              workspace={file.workspace}
+              visit={visit}
+              active={active}
+              kind={threadKind(preview)}
+              content={preview.kind === "pdf" || preview.kind === "word" ? "" : content}
+              focus={documentFocus.target}
+              ask={ask}
+              tools={threadTools}
+              reportMissing={setFocusMissing}
+            >
+              <DocumentBody
+                preview={preview}
+                projectId={projectId}
+                file={file}
+                loaded={loaded}
+                revision={revision}
+                url={url}
+                mediaUrl={mediaUrl}
+                focus={documentFocus}
+                find={find}
+                quote={quote}
+                wrap={wrap}
+                notice={problemNotice}
+                showFile={() => setView({ ...view, mode: "file" })}
+                mediaLoaded={() => setLoadedMedia(revision)}
+                mediaFailed={() => setFailedMedia(revision)}
+                publishDiff={setDiffSummary}
+                publishImage={setImageSize}
+                publishPages={setPdfPages}
+                publishWord={setWordFacts}
+              />
+            </DocumentThreads>
+          )}
+        </div>
+        {active && quote && (
+          <SelectionQuote
+            key={draft ? "editor" : preview.kind}
+            scope={selectionScope}
             quote={quote}
-            wrap={wrap}
-            notice={problemNotice}
-            showFile={() => setView({ ...view, mode: "file" })}
-            mediaLoaded={() => setLoadedMedia(revision)}
-            mediaFailed={() => setFailedMedia(revision)}
-            publishDiff={setDiffSummary}
-            publishImage={setImageSize}
-            publishPages={setPdfPages}
-            publishWord={setWordFacts}
+            format={(range, text) =>
+              documentQuote(
+                file,
+                preview.kind,
+                selectedSource(range, preview.kind === "pdf" ? selectedLines(range) : text),
+              )
+            }
           />
-        </DocumentThreads>
-      )}
-      {active && quote && (
-        <SelectionQuote
-          scope={scope}
-          quote={quote}
-          format={(range, text) => {
-            const paged = preview.kind === "pdf";
-            const picked = selectedSource(range, paged ? selectedLines(range) : text);
-            const { text: source, start, end, context } = picked;
-            return {
-              text: source,
-              source: {
-                kind: "file",
-                workspace: file.workspace,
-                path: file.path,
-                ...(start !== undefined &&
-                  preview.kind !== "word" &&
-                  (paged ? { page: start } : { start, end })),
-                ...(context && { context }),
-              },
-            };
-          }}
-        />
-      )}
+        )}
+      </SelectionTarget>
     </section>
   );
 });

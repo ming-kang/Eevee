@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { QuestionId } from "@eevee/protocol";
 import type { ReadReply } from "./genui/readable.ts";
 import type { TranscriptItem } from "./transcript.ts";
 import {
@@ -366,6 +367,40 @@ test("image-only and reference-only questions retain their turn, unlike literal 
       { key: "19:0", question: "notes.md", answer: "" },
     ],
   );
+});
+
+test("turn previews keep decisions alongside replies, prioritizing unresolved questions", () => {
+  const item = {
+    id: QuestionId.from(1),
+    items: [{ question: "Venue?" }],
+    createdAt: 100,
+    updatedAt: 200,
+  };
+  const rows: TranscriptItem[] = [
+    { kind: "user", key: "1", text: "Plan event", at: 100 },
+    {
+      kind: "question",
+      key: "q1",
+      text: "Venue?",
+      item: { ...item, status: "answered", answers: ["Library"] },
+    },
+    { kind: "assistant", key: "2", text: "Confirmed", at: 200 },
+  ];
+  assert.equal(turnPreviews(rows)[0]?.decision, "Venue? · Library");
+  rows.push({
+    kind: "question",
+    key: "q2",
+    text: "Capacity?",
+    item: {
+      ...item,
+      id: QuestionId.from(2),
+      items: [{ question: "Capacity?" }],
+      status: "pending",
+    },
+  });
+  const preview = turnPreviews(rows)[0];
+  assert.equal(preview?.decision, "Capacity?");
+  assert.equal(preview?.answer, "Confirmed");
 });
 
 test("turnPreviews re-parses only the streaming tail reply instead of all completed turns", () => {

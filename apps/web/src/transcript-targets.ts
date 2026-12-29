@@ -8,17 +8,27 @@ import { stepSearchText } from "./work-summary.ts";
 import { taskOutcome } from "./worker-tasks-core.ts";
 
 export type TranscriptTarget = { key: string; questionIndex?: number };
-export type FindMatch = TranscriptTarget & { groupKey?: string; occurrence: number };
-export function focusRowKey(items: readonly TranscriptItem[], key: string): string | undefined {
-  return items.find(
-    (item) =>
-      item.key === key ||
-      (item.kind === "question" && item.toolAnchor === key) ||
-      (item.kind === "worked" &&
-        key.startsWith("tool:") &&
-        item.steps.some((step) => toolAnchor(step) === key)),
-  )?.key;
+export type FindMatch = TranscriptTarget & {
+  groupKey?: string;
+  occurrence: number;
+  block?: HTMLElement;
+};
+export function focusRow(items: readonly TranscriptItem[], key: string) {
+  for (const item of items) {
+    if (item.key === key || (item.kind === "question" && item.toolAnchor === key))
+      return { key: item.key };
+    if (item.kind !== "worked" || !key.startsWith("tool:")) continue;
+    const step = item.steps.find((step) => toolAnchor(step) === key);
+    if (step) return { key: item.key, stepKey: step.key };
+  }
+  return;
 }
+
+export function focusRowKey(items: readonly TranscriptItem[], key: string) {
+  return focusRow(items, key)?.key;
+}
+
+export const replyThoughtKey = (key: string) => `reply-thought:${key}`;
 
 type Section = { text: string; target: TranscriptTarget };
 
@@ -64,6 +74,8 @@ export function findMatches(
   for (const item of items) {
     if (isMarginal(item)) continue;
     if (item.kind === "assistant") {
+      if (item.thinking)
+        collect(inProse(visibleText(item.thinking)), { key: replyThoughtKey(item.key) });
       const parts = read(item).map(({ kind, text }) => ({ kind, text: visibleText(text) }));
       collect(parts, { key: item.key });
     } else if (item.kind === "notice" && item.task) {
@@ -91,9 +103,59 @@ export function findMatches(
           collect(inProse(stepSearchText(part, locale)), { key: part.key }, item.key);
         }
       }
+      if (item.liveThinking)
+        collect(inProse(visibleText(item.liveThinking)), { key: "thought:streaming" }, item.key);
     }
   }
   return matches;
+}
+
+export type SupplementMatch = FindMatch & {
+  label: "Thoughts" | "Generating" | "Interactive block";
+  excerpt: string;
+};
+
+export function supplementMatches(
+  rows: readonly TranscriptItem[],
+  query: string,
+  read: ReadReply,
+  blocks: Iterable<{ key: string; text: string; block: HTMLElement }>,
+) {
+  const needle = searchable(query.trim());
+  const hits: SupplementMatch[] = [];
+  if (!needle) return hits;
+  function collect(
+    key: string,
+    text: string,
+    label: SupplementMatch["label"],
+    groupKey?: string,
+    block?: HTMLElement,
+  ) {
+    const visible = visibleText(text);
+    const at = searchable(visible).indexOf(needle);
+    if (at < 0) return;
+    const excerpt = visible
+      .slice(Math.max(at - 32, 0), at + needle.length + 48)
+      .replaceAll(BREAK, " ")
+      .trim();
+    hits.push({ key, groupKey, block, label, excerpt, occurrence: 0 });
+  }
+  for (const row of rows) {
+    if (row.kind === "worked") {
+      for (const step of row.steps)
+        if (isThoughtStep(step)) collect(step.key, step.thinking, "Thoughts", row.key);
+      if (row.liveThinking) collect("thought:streaming", row.liveThinking, "Thoughts", row.key);
+    } else if (row.kind === "assistant") {
+      if (row.thinking) collect(replyThoughtKey(row.key), row.thinking, "Thoughts");
+      if (row.streaming && row.text)
+        for (const part of read(row)) {
+          if (part.kind === "markdown") collect(row.key, part.text, "Generating");
+        }
+    }
+  }
+  for (const { key, text, block } of blocks)
+    collect(key, text, "Interactive block", undefined, block);
+  return hits;
 }
 
 function normalizeForQuoteMatch(text: string): string {

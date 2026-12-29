@@ -4,6 +4,7 @@ import { lineGap } from "./pdf-text.ts";
 import { BREAK, searchable, visibleText } from "./visible-text.ts";
 
 const SKIPPED = [
+  ".thoughts-toggle",
   ".tool-meta",
   ".tool-outcome",
   ".tool-copy",
@@ -33,10 +34,11 @@ function readText(root: Element) {
   const pieces: Piece[] = [];
   let text = "";
   let block: Element | null | undefined;
+  const skip = root.classList.contains("message") ? `${SKIPPED},.thoughts` : SKIPPED;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const parent = node.parentElement;
-    if (!(node instanceof Text) || !parent || parent.closest(SKIPPED)) continue;
+    if (!(node instanceof Text) || !parent || parent.closest(skip)) continue;
     const within = parent.closest(BLOCK);
     const broken = node.previousSibling?.nodeName === "BR";
     if (broken || (block !== undefined && within !== block)) text += BREAK;

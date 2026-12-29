@@ -15,7 +15,7 @@ import {
   WORKER_ACTIVITY_LABELS,
   workerActivityState,
 } from "./board.ts";
-import { ticketWorkStats } from "./ticket-reading.ts";
+import { ticketWorkerSelection, ticketWorkStats } from "./ticket-reading.ts";
 
 const worker = (serial: number, overrides: Partial<TicketWorker> = {}): TicketWorker => ({
   id: WorkerId.from(serial),
@@ -129,6 +129,18 @@ test("ticket top omits task failure counts and keeps active tasks and Worker fai
   assert.match(source, /data-failed=\{workStats\.failed > 0 \|\| undefined\}/);
 });
 
+test("opening a Worker suspends the ticket reader and its interactive Markdown without resetting it", () => {
+  const source = readFileSync(new URL("./board-detail.tsx", import.meta.url), "utf8");
+  const reader = source.match(
+    /<Activity mode=\{singleWorker \? "hidden" : "visible"\}>([\s\S]*?)<\/Activity>/,
+  )?.[1];
+  assert.ok(reader);
+  assert.match(reader, /className="ticket-sheet-scroll scroll"/);
+  assert.match(reader, /<Markdown source=\{view.body\} genui="local"/);
+  assert.doesNotMatch(reader, /<WorkerDetail/);
+  assert.match(source, /ticket && !inactive && !singleWorker && \(\s*<SelectionQuote/);
+});
+
 test("ticket detail menu omits copy link and keeps quote and other actions", () => {
   const source = readFileSync(new URL("./board-detail.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(source, /label: "Copy link"|copyText|webLink|ticketAddress/);
@@ -173,6 +185,23 @@ test("ticket detail title wraps naturally by width instead of balancing mid-word
   assert.match(rule, /overflow-wrap:\s*break-word/);
   assert.match(rule, /line-break:\s*strict/);
   assert.match(rule, /text-wrap:\s*wrap/);
+});
+
+test("a displayed Worker reply goes straight to its source, never to an obsolete answer", () => {
+  const id = TicketId.from(7);
+  const replied = worker(1, { reply: { entryId: 83, summary: "Verified four signs." } });
+  const session = { id, workerId: replied.id };
+  for (const item of [replied, { ...replied, closedAt: 10 }]) {
+    assert.deepEqual(ticketWorkerSelection(id, item), { ...session, entryId: 83 });
+  }
+  for (const activity of ["running", "queued"] as const) {
+    assert.deepEqual(ticketWorkerSelection(id, { ...replied, activity }), session);
+  }
+  assert.deepEqual(
+    ticketWorkerSelection(id, { ...replied, failure: { reason: "Rate limited" } }),
+    session,
+  );
+  assert.deepEqual(ticketWorkerSelection(id, worker(1)), session);
 });
 
 test("work progress stats separate open, running, failed and closed workers", () => {

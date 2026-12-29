@@ -16,7 +16,9 @@ function midnight(day: string): Date {
   return date;
 }
 
-export function dateRange(from?: string, to?: string): RouterHistoryFilter {
+type DateRange = Pick<RouterHistoryFilter, "from" | "until">;
+
+export function dateRange(from?: string, to?: string): DateRange {
   const start = from === undefined ? undefined : midnight(from).getTime();
   const until = to === undefined ? undefined : midnight(to).setHours(24, 0, 0, 0);
   if (start !== undefined && until !== undefined && start >= until)
@@ -24,7 +26,7 @@ export function dateRange(from?: string, to?: string): RouterHistoryFilter {
   return { from: start, until };
 }
 
-export function periodRange(date?: string): RouterHistoryFilter {
+export function periodRange(date?: string): DateRange {
   if (!date) return {};
   if (date.length === 10) return dateRange(date, date);
   const start = midnight(date.length === 4 ? `${date}-01-01` : `${date}-01`);

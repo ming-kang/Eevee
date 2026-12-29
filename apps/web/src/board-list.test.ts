@@ -224,6 +224,19 @@ test("board search matches across title, id, preview and last Worker reply or fa
   );
 });
 
+test("each pending question has its own destination even when a ticket has a preview", () => {
+  const item = ticket(17, "Plan", {
+    preview: "Do not put this between a question and its answer.",
+  });
+  const first = question(1, item.id, "Which date?", 10);
+  const second = question(2, item.id, "Which **route**?", 20);
+  const questions = [first, question(3, item.id, "Old?", 30, "answered"), second];
+  const content = boardListContent(item, questions);
+  assert.deepEqual(content.pending, [second, first]);
+  assert.equal(content.summary, undefined);
+  assert.deepEqual(boardListContent({ ...item, closedAt: 40 }, questions).pending, []);
+});
+
 test("the latest pending question for the Ticket outranks replies and background tasks", () => {
   const running = ticket(
     17,
@@ -241,14 +254,13 @@ test("the latest pending question for the Ticket outranks replies and background
   const withdrawn = question(7, running.id, "Withdrawn?", 950, "withdrawn");
   const otherTicket = question(8, TicketId.from(20), "Other question?", 990);
   const content = boardListContent(running, [otherTicket, withdrawn, older, answered, newer]);
-  assert.equal(content.question, "Newer question?");
-  assert.equal(content.questionId, newer.id);
+  assert.deepEqual(content.pending, [newer, older]);
+  assert.ok(content.pending[0]);
+  assert.equal(questionSubject(content.pending[0]), "Newer question?");
   assert.equal(content.summary, undefined);
-  assert.deepEqual(content.actions, [{ kind: "question", id: newer.id }, { kind: "tasks" }]);
   const withoutPending = boardListContent(running, [answered, withdrawn, otherTicket]);
-  assert.equal(withoutPending.question, undefined);
+  assert.deepEqual(withoutPending.pending, []);
   assert.equal(withoutPending.summary, undefined);
-  assert.deepEqual(withoutPending.actions, [{ kind: "tasks" }]);
 });
 
 test("worker replies never replace the summary and failures stay separate signals", () => {
@@ -268,8 +280,8 @@ test("worker replies never replace the summary and failures stay separate signal
   );
   const replyContent = boardListContent(replied, []);
   assert.equal(replyContent.summary, "Use SQLite for ticket storage.");
-  assert.equal(replyContent.failure, undefined);
-  assert.deepEqual(replyContent.actions, []);
+  assert.equal(replyContent.worker, replied.lastWorker);
+  assert.equal(boardListContent(replied, [question(1, replied.id, "Which?")]).worker, undefined);
 
   const failed = ticket(
     3,
@@ -287,9 +299,9 @@ test("worker replies never replace the summary and failures stay separate signal
   );
   const failedContent = boardListContent(failed, []);
   assert.equal(failedContent.summary, "Keep the ticket conclusion visible.");
-  assert.deepEqual(failedContent.failure, { reason: "Browser crashed", detail: "exit 1" });
+  assert.deepEqual(failedContent.worker?.failure, { reason: "Browser crashed", detail: "exit 1" });
   const closedFailed = { ...failed, closedAt: 11 };
-  assert.equal(boardListContent(closedFailed, []).failure, undefined);
+  assert.equal(boardListContent(closedFailed, []).worker, undefined);
   assert.equal(boardListContent(closedFailed, []).summary, "Keep the ticket conclusion visible.");
 });
 
@@ -313,9 +325,8 @@ test("closed rows keep the summary and never present old failures or stale answe
   };
   const content = boardListContent(closed, [question(30, closed.id, "还要改吗？")]);
   assert.equal(content.summary, "同一工单内可以交接研究结果。");
-  assert.equal(content.question, undefined);
-  assert.equal(content.failure, undefined);
-  assert.deepEqual(content.actions, []);
+  assert.deepEqual(content.pending, []);
+  assert.equal(content.worker, undefined);
 });
 
 test("summary text drops a repeated leading title instead of duplicating the row title", () => {
@@ -352,11 +363,11 @@ test("running work previews the brief rather than an earlier reply", () => {
     },
   });
   const content = boardListContent(running, []);
+  assert.equal(content.worker, undefined);
   assert.equal(
     boardListSummaryText(content.summary, running.title),
     "Keep the reading position across tabs.",
   );
-  assert.deepEqual(content.actions, []);
 });
 
 test("closed rows report closing time while open rows report update time", () => {
@@ -374,33 +385,32 @@ test("the full-width board drops the split, active selection and session-scoped 
   );
   assert.doesNotMatch(props, /activeTicketId/);
   assert.doesNotMatch(source, /aria-current|useViewState/);
-  assert.match(source, /className="board-list-title">\{t\("Board"\)\}/);
+  assert.match(source, /className="sr-only">\{t\("Board"\)\}/);
   assert.match(source, /ticketGroup\(t\("In progress"\), active, \{ active: true \}\)/);
   assert.match(source, /ticketGroup\(t\("To do"\), idle\)/);
   assert.match(source, /ticketGroup\(t\("Recently closed"\), recent, \{ closed: true \}\)/);
   assert.match(source, /aria-label=\{t\("Earlier closed"\)\}/);
   assert.match(source, /t\("Needs attention"\)/);
-  assert.match(source, /t\("Answer"\)/);
+  assert.match(source, /<QuestionLink key=\{item.id\} open=\{\(\) => openQuestion\(item.id\)\}/);
+  assert.match(source, /<QuestionLink open=\{\(\) => openQuestion\(question.id\)\}/);
   assert.match(source, /matchSelection\(match\)/);
 });
 
-test("board overview rows use a centered 56rem measure, fluid tracks and one line of progress", () => {
+test("board overview rows use a centered 56rem measure, fluid tracks and wrapped progress", () => {
   const css = readFileSync(new URL("./styles/board-list.css", import.meta.url), "utf8");
   assert.doesNotMatch(css, /board-split/);
 
-  const measure = css.match(/--board-measure:\s*min\(calc\(100% - [^)]+\),\s*([\d.]+)rem\)/)?.[1];
-  assert.ok(measure);
-  assert.ok(Number(measure) >= 54 && Number(measure) <= 60);
+  assert.match(css, /width: min\(calc\(100% - 2 \* var\(--ev-page-inset\)\), 56rem\)/);
 
   const rowBase = css.match(/\.board-list \.ticket-row\s*\{([^}]*)\}/)?.[1] ?? "";
-  assert.match(rowBase, /grid-template-columns:\s*1\.25rem minmax\(0, 1fr\) auto/);
+  assert.match(rowBase, /grid-template-columns:\s*minmax\(0, 1fr\) auto/);
   assert.doesNotMatch(rowBase, /border-line|\bborder:\s*1px/);
 
   const titleRule = css.match(/\.board-list \.ticket-title\s*\{([^}]*)\}/)?.[1] ?? "";
   const previewRule = css.match(/\.board-list \.ticket-preview\s*\{([^}]*)\}/)?.[1] ?? "";
   assert.match(titleRule, /var\(--ev-reading-size\)/);
   assert.match(previewRule, /var\(--ev-reading-size\)/);
-  assert.match(previewRule, /line-clamp-1/);
+  assert.match(previewRule, /line-clamp-2/);
 
   assert.doesNotMatch(css, /\.ticket-age[^{}]*\{[^}]*opacity:\s*0/);
 
@@ -409,7 +419,7 @@ test("board overview rows use a centered 56rem measure, fluid tracks and one lin
     (match) => match[1] ?? "",
   ).join("\n");
   assert.ok(touchBlocks.length > 0);
-  assert.match(touchBlocks, /\.ticket-menu[^{}]*\{[^}]*opacity:\s*1/);
+  assert.doesNotMatch(css, /\.ticket-menu[^{}]*\{[^}]*opacity:\s*0/);
   assert.match(touchBlocks, /\.ticket-grip[^{}]*\{[^}]*display:\s*none/);
 });
 
@@ -418,11 +428,10 @@ test("board rows keep running task entry and Worker failures without failed-task
   const css = readFileSync(new URL("./styles/board-list.css", import.meta.url), "utf8");
   assert.doesNotMatch(source, /unseenFailedTasks|ticket-failed-tasks|background tasks failed/);
   assert.doesNotMatch(css, /\.ticket-failed-tasks/);
-  assert.match(source, /item\.kind === "tasks"/);
+  assert.match(source, /ticket\.activeTasks > 0/);
   assert.match(source, /\{ticket\.activeTasks\}/);
-  assert.match(source, /failure && \(/);
-  const busy = { ...ticket(40, "tasks", { activeTasks: 2 }), failedTasks: 4 };
-  assert.deepEqual(boardListContent(busy, []).actions, [{ kind: "tasks" }]);
+  assert.match(source, /href=\{ticketAddress\(projectId, workerLink\)\}/);
+  assert.match(source, /failureSummary\(failure, t\)/);
 });
 
 test("checklists render as checklist counts without a completion progress bar", () => {

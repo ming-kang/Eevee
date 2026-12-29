@@ -5,7 +5,7 @@ import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { CHAT_MIN, NAV_MIN } from "./layout.ts";
 import { navigation } from "./navigation.ts";
-import { chatPlace, type Place } from "./place.ts";
+import { chatPlace, type Place, surfacePane } from "./place.ts";
 import { useRouterConversation } from "./router-conversation.tsx";
 import { routerHeaderStatus, staticStatusLabel } from "./router-status.ts";
 import { Sash } from "./sash.tsx";
@@ -38,16 +38,22 @@ export function useWorkbenchPanes(
     const { place } = navigation.current;
     if (chatOverlays || mobile) enter(chatPlace(place));
     else {
-      if (place.surface === "sidebar") navigation.update({ surface: "center" });
+      if (place.surface === "history") enter(chatPlace(place));
+      else if (place.surface === "sidebar") navigation.update({ surface: "center" });
       layout.openChat();
     }
   }, [chatOverlays, mobile, enter, layout.openChat]);
+
+  const closeHistory = useCallback(() => {
+    leave(chatPlace(navigation.current.place), (place) => place.surface === "history");
+    if (navigation.current.place.surface === "chat") nextFocus.current = "history-open";
+  }, [leave]);
 
   const closeDrawer = useCallback(
     (side: "sidebar" | "chat") => {
       leave(
         { surface: "center", fileFocus: navigation.current.place.fileFocus },
-        (place) => place.surface === side,
+        (place) => surfacePane(place.surface) === side,
       );
     },
     [leave],
@@ -74,10 +80,14 @@ export function useWorkbenchPanes(
   const toggleChat = useCallback(() => {
     if (!chatClosed) return dismissChat();
     if (!mobile) nextFocus.current = "right-close";
-    openChat();
-  }, [chatClosed, mobile, openChat, dismissChat]);
+    if (layout.historyActive) layout.openChat();
+    else openChat();
+  }, [chatClosed, mobile, openChat, dismissChat, layout.historyActive, layout.openChat]);
 
-  useEscapeLayer(!!drawer, drawer === "left" ? dismissNav : dismissChat);
+  useEscapeLayer(
+    drawer === "left" || (drawer === "right" && !layout.historyActive),
+    drawer === "left" ? dismissNav : dismissChat,
+  );
   const style = {
     "--nav-width": `${layout.nav}px`,
     "--chat-width": `${layout.chat}px`,
@@ -91,6 +101,7 @@ export function useWorkbenchPanes(
     chatClosed,
     openNav,
     openChat,
+    closeHistory,
     dismissNav,
     dismissChat,
     toggleNav,
@@ -176,7 +187,8 @@ export function ChatButton({
     >
       <MessageSquareText aria-hidden="true" />
       {waiting ? (
-        <span className="project-pending" aria-hidden="true">
+        <span className="pending-label" aria-hidden="true">
+          <span className="pending-text">{t("To answer")} </span>
           {pendingQuestions}
         </span>
       ) : unread ? (

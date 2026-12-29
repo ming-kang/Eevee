@@ -1,6 +1,10 @@
 @layer components {
   .modal.worker-call { @apply w-[min(48rem,calc(100vw-2rem))]; }
+  .modal.worker-call > .bar { @apply sticky top-0 z-2; background: var(--ev-raised); }
   .worker-call > .bar h2 { @apply min-w-0 truncate; }
+  .history-summary-detail .summary-prose { @apply m-0 min-w-0 w-full py-2; line-height: var(--ev-reading-line); }
+  .history-summary-detail .compaction-folds { @apply mt-4 pt-2; }
+  .history-summary-detail .compaction-fold > summary { min-height: var(--ev-hit); }
   .history-tool-detail {
     @apply grid min-w-0 grid-cols-1 gap-3;
     font-size: var(--ev-reading-detail);
@@ -10,42 +14,57 @@
     @apply flex flex-wrap items-center gap-x-2 gap-y-1 text-subtle;
     font-size: var(--ev-reading-meta);
   }
-  .history-tool-duration { @apply tabular-nums; }
+  .history-tool-duration { @apply ml-2 font-normal text-subtle tabular-nums; }
+  .history-tool-path { @apply min-w-0 wrap-anywhere text-muted; font-family: var(--ev-font-mono); font-size: var(--ev-reading-meta); }
   .history-tool-refresh, .history-tool-action {
-    @apply inline-flex min-h-7 cursor-pointer items-center rounded-lg px-2 text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex min-h-(--ev-hit) w-fit cursor-pointer items-center rounded-(--ev-radius-control) px-2 text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink disabled:pointer-events-none disabled:opacity-50;
     font-size: var(--ev-reading-meta);
   }
-  .history-tool-section { @apply grid min-w-0 gap-1.5; }
+  .history-tool-section { @apply grid min-w-0 grid-cols-1 gap-1.5; }
   .history-tool-part { @apply relative min-w-0; }
-  .history-tool-part > summary { @apply w-fit cursor-pointer font-medium text-muted can-hover-or-open:text-ink; font-size: var(--ev-reading-meta); }
-  .history-tool-part[open] > summary { @apply mb-2; }
-  .history-tool-part > .history-tool-section > .icon { @apply absolute -top-1 right-0; }
+  .history-tool-part > summary {
+    @apply w-fit max-w-full cursor-pointer font-medium wrap-anywhere text-muted can-hover-or-open:text-ink;
+    font-size: var(--ev-reading-meta);
+    line-height: 1.25rem;
+    padding-block: calc((var(--ev-hit) - 1.25rem) / 2);
+  }
+  .history-tool-part[open] > summary { @apply mr-(--ev-hit) mb-1; max-width: calc(100% - var(--ev-hit)); }
+  .history-tool-part > .history-tool-section > .icon { @apply absolute top-0 right-0; }
   .history-tool-bar { @apply flex min-w-0 items-center justify-between gap-2; }
   .history-tool-label { @apply font-medium text-muted; font-size: var(--ev-reading-meta); }
-  .history-tool-text { @apply grid min-w-0 gap-1; }
+  .history-tool-text { @apply grid min-w-0 grid-cols-1 gap-1; }
   .history-tool-pager {
-    @apply flex flex-wrap items-center justify-between gap-1 text-subtle;
+    @apply sticky top-0 z-1 flex flex-wrap items-center justify-between gap-1 text-subtle;
     font-size: var(--ev-reading-meta);
   }
+  .history-tree .history-tool-pager { @apply bg-canvas; }
+  .worker-call .history-tool-pager { @apply top-12; background: var(--ev-raised); }
   .history-tool-pager > div { @apply flex items-center gap-0.5; }
-  .history-tool-pager .icon { @apply size-7; }
+  .history-tool-pager .icon { @apply size-(--ev-hit); }
   .history-tool-pager .icon > svg { @apply size-3.5; }
+  :is(.history-tree, .worker-call) .history-tool-detail .tool-preview {
+    @apply h-auto max-h-none max-w-full overflow-x-auto overflow-y-hidden;
+    border-radius: var(--ev-radius-control);
+  }
   .history-tool-detail .history-tool-preview {
-    @apply mt-0 max-h-80 max-w-full whitespace-pre-wrap wrap-anywhere;
+    @apply m-0 whitespace-pre-wrap wrap-anywhere;
     font-size: var(--ev-reading-detail);
   }
+  .history-tool-detail .history-tool-preview[data-prose] {
+    @apply bg-transparent p-0 text-ink;
+    font-family: var(--ev-font-prose);
+    font-size: var(--ev-reading-size);
+    line-height: var(--ev-reading-line);
+  }
+  .history-tool-detail mark { color: var(--ev-accent); background: var(--ev-accent-soft); }
+  .history-tool-detail .tool-results { @apply pl-0; }
   .history-tool-note { @apply m-0 min-w-0 wrap-anywhere text-subtle; }
   .history-tool-error {
     @apply min-w-0 rounded-lg px-3 py-2 whitespace-pre-wrap wrap-anywhere;
     color: var(--ev-danger);
     background: var(--ev-danger-soft);
   }
-  .history-tool-nested { @apply grid min-w-0 gap-1.5; }
-  .history-tool-nested > .tool-children { @apply ml-0; }
+  .history-tool-nested { @apply grid min-w-0 grid-cols-1 gap-1; }
   .history-tool-detail .error { margin-inline: 0; font-size: var(--ev-reading-detail); }
   .history-tool-detail .problem-details { font-size: var(--ev-reading-meta); }
-  @media (pointer: coarse) {
-    .history-tool-refresh, .history-tool-action { @apply min-h-10 px-3; }
-    .history-tool-pager .icon { @apply size-10; }
-  }
 }

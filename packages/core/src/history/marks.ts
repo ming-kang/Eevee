@@ -19,7 +19,7 @@ import { ProjectError } from "../errors.ts";
 import { projectExchanges } from "./projection.ts";
 import type {
   HistoryHit,
-  RouterHistoryFilter,
+  MarksFilter,
   RouterHistoryIndex,
   RouterHistoryQuery,
   TreeEntry,
@@ -127,15 +127,15 @@ function attachMarks<T extends TreeEntry>(row: T, state: MarksState): T {
   return { ...row, marks: marksForEntry(state, row.entryId) ?? [] };
 }
 
-function filterQuery<Q extends RouterHistoryFilter & Partial<TreeSlice>>(
+function filterQuery<Q extends { marked?: boolean; query?: string }>(
   query: Q,
   state: MarksState,
-): Q & RouterHistoryFilter {
+): Q & MarksFilter {
   const terms = searchTerms(query.query);
   const byEntry = Object.entries(state.byEntry);
   return {
     ...query,
-    ...(query.marked || query.mode === "marked"
+    ...(query.marked
       ? {
           markedIds: byEntry.map(([id]) => Number(id)),
         }
@@ -166,6 +166,7 @@ export function marksIndexView(index: RouterHistoryIndex, state: MarksState): Ro
       index
         .search(filterQuery(query, state))
         .map((hit) => ({ ...hit, marks: marksForEntry(state, hit.entryId) })),
+    treeDays: (query) => index.treeDays(filterQuery(query, state)),
     tree: (query: TreeSlice): TreeEntry[][] =>
       index
         .tree(filterQuery(query, state))

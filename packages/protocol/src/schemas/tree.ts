@@ -30,9 +30,33 @@ export const MarkRequestSchema = obj({
 });
 export type MarkRequest = Static<typeof MarkRequestSchema>;
 
-export const TreeQuerySchema = obj({
-  mode: opt(oneOf(["dialogue", "user", "marked", "all"])),
+const treeFilters = {
+  mode: opt(oneOf(["dialogue", "all"])),
+  source: opt(oneOf(["user", "assistant", "worker", "tool", "compaction"])),
+  marked: opt(bool()),
   query: opt(str({ maxLength: 256 })),
+};
+
+export const RouterCalendarQuerySchema = obj({
+  ...treeFilters,
+  month: str({ pattern: "^[0-9]{4}-(?:0[1-9]|1[0-2])$" }),
+});
+export type RouterCalendarQuery = Static<typeof RouterCalendarQuerySchema>;
+
+export const RouterCalendarSchema = obj({
+  conversationId: int({ minimum: 1 }),
+  days: arr(
+    obj({
+      date: str({ pattern: "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])$" }),
+      entryId,
+    }),
+    { maxItems: 31 },
+  ),
+});
+export type RouterCalendar = Static<typeof RouterCalendarSchema>;
+
+export const TreeQuerySchema = obj({
+  ...treeFilters,
   date: opt(str({ pattern: "^[0-9]{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12][0-9]|3[01]))?)?$" })),
   before: opt(entryId),
   after: opt(entryId),
@@ -45,6 +69,7 @@ export const TreeToolSummarySchema = obj({
   id: str(),
   name: str(),
   preview: str(),
+  recordOnly: opt(bool()),
 });
 export type TreeToolSummary = Static<typeof TreeToolSummarySchema>;
 

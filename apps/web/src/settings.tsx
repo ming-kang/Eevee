@@ -30,7 +30,7 @@ import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { McpTab } from "./mcp/workspace.tsx";
 import { ModelCascader } from "./model-picker.tsx";
-import { thinkingLevels } from "./model-picker-core.ts";
+import { profileTasks, thinkingLevels } from "./model-picker-core.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { configuredProviders, SEARCH_THRESHOLD } from "./provider-form.ts";
 import { AddProvider, AddProviderDialog } from "./providers/add-provider.tsx";
@@ -59,6 +59,7 @@ export type { SettingsSection } from "./settings-models-core.ts";
 
 function ModelBindingRow({
   role,
+  description,
   label,
   initialChoice,
   clearLabel,
@@ -69,6 +70,7 @@ function ModelBindingRow({
   rowRef,
 }: {
   role: string;
+  description?: string;
   label: string;
   initialChoice: ModelChoice | null;
   clearLabel: "Not selected" | "Not set";
@@ -109,14 +111,10 @@ function ModelBindingRow({
 
   return (
     <>
-      <div
-        ref={rowRef}
-        className="settings-model-row"
-        data-bound={choice ? "true" : "false"}
-        data-thinking={showThinking ? "true" : "false"}
-      >
+      <div ref={rowRef} className="settings-model-row">
         <div className="settings-row-label">
           <strong>{role}</strong>
+          {description && <p>{description}</p>}
         </div>
         <ModelCascader
           appearance="slot"
@@ -132,6 +130,7 @@ function ModelBindingRow({
         />
         {showThinking && current && choice && (
           <div className="settings-thinking">
+            <span aria-hidden="true">{t("Thinking effort")}</span>
             <Select
               options={thinkingLevels(current).map((level) => ({ value: level, label: level }))}
               value={effectiveThinkingLevel(current, choice) ?? "off"}
@@ -197,29 +196,30 @@ function WorkerSection({
   return (
     <section className="models-group" aria-label={t("Worker Profile")}>
       <h4>{t("Worker Profile")}</h4>
-      <div className="models-card">
-        {WORKER_PROFILES.map((id) => (
-          <ModelBindingRow
-            key={id}
-            role={id}
-            label={id}
-            initialChoice={initialWorkers?.[id] ?? null}
-            clearLabel="Not set"
-            models={models}
-            providerLabel={providerLabel}
-            manage={manage}
-            save={async (next) => {
-              const saved = await api.patchSettings({
-                models: { workers: workerModelPatch(id, next) },
-              });
-              return saved.models?.workers?.[id] ?? null;
-            }}
-          />
-        ))}
-      </div>
+      {WORKER_PROFILES.map((id) => (
+        <ModelBindingRow
+          key={id}
+          role={id}
+          description={t(profileTasks[id])}
+          label={id}
+          initialChoice={initialWorkers?.[id] ?? null}
+          clearLabel="Not set"
+          models={models}
+          providerLabel={providerLabel}
+          manage={manage}
+          save={async (next) => {
+            const saved = await api.patchSettings({
+              models: { workers: workerModelPatch(id, next) },
+            });
+            return saved.models?.workers?.[id] ?? null;
+          }}
+        />
+      ))}
     </section>
   );
 }
+
+type ModelFocus = "router" | { provider: string };
 
 function ModelsTab({
   view,
@@ -234,72 +234,68 @@ function ModelsTab({
   onOpenProviders: (providerId?: string) => void;
   onOpenModels: () => void;
 }) {
+  const [returnFocus, setReturnFocus] = useState<ModelFocus | undefined>(
+    view === "providers" ? "router" : undefined,
+  );
+  if (view === "providers") {
+    return (
+      <ProvidersTab
+        key={`${target ?? ""}:${navKey}`}
+        initialProvider={target}
+        editModels={onOpenModels}
+      />
+    );
+  }
+
+  return (
+    <ModelBindings
+      initialFocus={returnFocus}
+      onOpenProviders={(provider) => {
+        setReturnFocus(provider ? { provider } : "router");
+        onOpenProviders(provider);
+      }}
+    />
+  );
+}
+
+function ModelBindings({
+  initialFocus,
+  onOpenProviders,
+}: {
+  initialFocus?: ModelFocus;
+  onOpenProviders: (providerId?: string) => void;
+}) {
   const { t } = useI18n();
-  const daily = view === "daily";
   const [revision, setRevision] = useState(0);
-  const { data: settings, error: settingsError } = useQuery(api.getSettings, revision, daily);
-  const { data: catalog, error: modelError } = useModelCatalog(daily ? "available" : undefined);
-  const setup = daily && catalog?.models.length === 0;
+  const { data: settings, error: settingsError } = useQuery(api.getSettings, revision);
+  const { data: catalog, error: modelError } = useModelCatalog("available");
+  const setup = catalog?.models.length === 0;
   const [adding, setAdding] = useState(false);
-  const { data: providerList, error: listError } = useQuery(api.listProviders, revision, daily);
+  const { data: providerList, error: listError } = useQuery(api.listProviders, revision);
   const providerCatalog = useQuery(api.getProviderCatalog, 0, setup || adding);
-  const [focusRouter, setFocusRouter] = useState(false);
-  const [focusProvider, setFocusProvider] = useState<string>();
-  const backRef = useRef<HTMLButtonElement>(null);
+  const [focus, setFocus] = useState(initialFocus);
   const routerRowRef = useRef<HTMLDivElement>(null);
   const addProviderRef = useRef<HTMLButtonElement>(null);
   const dailyRef = useRef<HTMLDivElement>(null);
-  const returnProvider = useRef<string | undefined>(undefined);
-  const previousView = useRef(view);
   const providerNames = useMemo(() => {
     const names = new Map(providerList?.providers.map((p) => [p.id, providerName(p, t)]));
     return (provider: string) => names.get(provider) ?? provider;
   }, [providerList, t]);
 
   useEffect(() => {
-    if (previousView.current === view) return;
-    previousView.current = view;
-    if (view === "providers") {
-      backRef.current?.focus({ preventScroll: true });
-    } else if (returnProvider.current) {
-      setFocusProvider(returnProvider.current);
-      returnProvider.current = undefined;
+    if (!focus || !settings || !catalog?.models.length) return;
+    if (focus !== "router") {
+      if (!providerList) return;
+      const rows = dailyRef.current?.querySelectorAll<HTMLButtonElement>("[data-provider-row]");
+      const target = Array.from(rows ?? []).find(
+        (row) => row.dataset.providerRow === focus.provider,
+      );
+      (target ?? addProviderRef.current)?.focus();
     } else {
-      setFocusRouter(true);
+      routerRowRef.current?.querySelector<HTMLButtonElement>(".model-slot-trigger")?.focus();
     }
-  }, [view]);
-
-  useEffect(() => {
-    if (!daily || !focusRouter || !catalog?.models.length) return;
-    const trigger = routerRowRef.current?.querySelector<HTMLButtonElement>(".model-slot-trigger");
-    trigger?.focus({ preventScroll: true });
-    setFocusRouter(false);
-  }, [daily, focusRouter, catalog]);
-
-  useEffect(() => {
-    if (!daily || !focusProvider || !providerList || !catalog?.models.length) return;
-    const rows = dailyRef.current?.querySelectorAll<HTMLButtonElement>("[data-provider-row]");
-    const target = Array.from(rows ?? []).find((row) => row.dataset.providerRow === focusProvider);
-    (target ?? addProviderRef.current)?.focus({ preventScroll: true });
-    setFocusProvider(undefined);
-  }, [daily, focusProvider, providerList, catalog]);
-
-  if (view === "providers") {
-    return (
-      <>
-        <div className="settings-subview-bar">
-          <button ref={backRef} type="button" className="button" onClick={onOpenModels}>
-            <ArrowLeft aria-hidden="true" /> {t("Models")}
-          </button>
-        </div>
-        <ProvidersTab
-          key={`${target ?? ""}:${navKey}`}
-          initialProvider={target}
-          editModels={onOpenModels}
-        />
-      </>
-    );
-  }
+    setFocus(undefined);
+  }, [focus, settings, providerList, catalog]);
 
   const error = settingsError || modelError;
   if (error) return <ErrorLine message={error} />;
@@ -311,7 +307,7 @@ function ModelsTab({
     refreshReadiness();
     setRevision((value) => value + 1);
     if (addedProviderNeedsDetail(provider)) onOpenProviders(provider.id);
-    else setFocusRouter(true);
+    else setFocus("router");
   }
 
   const { models } = catalog;
@@ -342,28 +338,23 @@ function ModelsTab({
       </div>
     );
   }
-  const manage = () => {
-    returnProvider.current = undefined;
-    onOpenProviders();
-  };
+  const manage = () => onOpenProviders();
   const providers = providerList ? configuredProviders(providerList.providers, "") : [];
   return (
     <div className="models-settings" ref={dailyRef}>
       <div className="models-columns" aria-hidden="true">
         <span />
-        <span>{t("Choose model")}</span>
+        <span>{t("Model")}</span>
         <span>{t("Thinking effort")}</span>
       </div>
       <section className="models-group models-router-group" aria-label={t("Router")}>
-        <div className="models-card">
-          <RouterModel
-            settings={settings}
-            models={models}
-            providerLabel={providerNames}
-            manage={manage}
-            rowRef={routerRowRef}
-          />
-        </div>
+        <RouterModel
+          settings={settings}
+          models={models}
+          providerLabel={providerNames}
+          manage={manage}
+          rowRef={routerRowRef}
+        />
       </section>
       <WorkerSection
         initialWorkers={settings.models?.workers}
@@ -380,33 +371,28 @@ function ModelsTab({
             className="models-add-provider"
             onClick={() => setAdding(true)}
           >
-            <Plus aria-hidden="true" className="size-3.5" /> {t("Add")}
+            <Plus aria-hidden="true" /> {t("Add provider")}
           </button>
         </div>
-        <div className="models-card">
-          {!providerList && !listError && <Loading />}
-          {providers.map((provider) => (
-            <button
-              type="button"
-              key={provider.id}
-              className="models-provider-row"
-              data-provider-row={provider.id}
-              onClick={() => {
-                returnProvider.current = provider.id;
-                onOpenProviders(provider.id);
-              }}
-            >
-              <span className="models-provider-name truncate">{providerName(provider, t)}</span>
-              {!provider.configured && (
-                <span className="models-provider-note">{t("Not configured")}</span>
-              )}
-              <span className="models-provider-count">
-                {t("{count} models", { count: provider.modelCount })}
-              </span>
-              <ChevronRight aria-hidden="true" />
-            </button>
-          ))}
-        </div>
+        {!providerList && !listError && <Loading />}
+        {providers.map((provider) => (
+          <button
+            type="button"
+            key={provider.id}
+            className="models-provider-row"
+            data-provider-row={provider.id}
+            onClick={() => onOpenProviders(provider.id)}
+          >
+            <span className="models-provider-name truncate">{providerName(provider, t)}</span>
+            {!provider.configured && (
+              <span className="models-provider-note">{t("Not configured")}</span>
+            )}
+            <span className="models-provider-count">
+              {t("{count} models", { count: provider.modelCount })}
+            </span>
+            <ChevronRight aria-hidden="true" />
+          </button>
+        ))}
         <ErrorLine message={listError} />
       </section>
       {adding && (
@@ -622,6 +608,10 @@ export function Settings({
   const titleId = useId();
   const label = settingsTabs.find(([id]) => id === tab)?.[1] ?? "General";
   const providersPage = tab === "models" && modelView === "providers";
+  const backRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (providersPage && navKey) backRef.current?.focus({ preventScroll: true });
+  }, [providersPage, navKey]);
   return (
     <Dialog wide title={t("Settings")} onClose={close}>
       <nav className="settings-tabs" aria-label={t("Settings sections")}>
@@ -653,16 +643,26 @@ export function Settings({
         className={
           providersPage || tab === "mcp"
             ? "settings-content settings-split-page"
-            : tab === "models"
-              ? "settings-content settings-content-models scroll"
-              : "settings-content scroll"
+            : "settings-content scroll"
         }
         key={tab}
         aria-labelledby={titleId}
       >
-        <h3 id={titleId} className="settings-page-title">
-          {t(label)}
-        </h3>
+        <div className="settings-page-title">
+          {providersPage && (
+            <button
+              ref={backRef}
+              type="button"
+              className="icon"
+              aria-label={t("Models")}
+              title={t("Models")}
+              onClick={() => open("models")}
+            >
+              <ArrowLeft aria-hidden="true" />
+            </button>
+          )}
+          <h3 id={titleId}>{t(providersPage ? "Providers" : label)}</h3>
+        </div>
         <NeedsAttention
           problems={problemsElsewhere(
             problems,

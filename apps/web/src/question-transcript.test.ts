@@ -8,7 +8,7 @@ import {
 } from "@eevee/protocol";
 import {
   missingQuestion,
-  questionReminders,
+  questionAttention,
   questionRows,
   referencedQuestionIds,
   ticketsWaitingForUser,
@@ -46,12 +46,25 @@ const result = (id: string, item = question) => ({
   content: "Delivered",
   details: { kind: "ask_user", item },
 });
-test("reminders list pending questions that are off screen", () => {
+test("Router counts every pending question but jumps to off-screen decisions first", () => {
   const other = { ...question, id: QuestionId.from(3) };
   const closed = { ...answered, id: QuestionId.from(2) };
   const visible = new Set([question.id, closed.id]);
-  assert.deepEqual(questionReminders([question, other, closed], visible), [other]);
-  assert.deepEqual(questionReminders([question, closed], new Set()), [question]);
+  assert.deepEqual(questionAttention([question, other, closed], visible), {
+    count: 2,
+    next: other,
+    reminders: [other],
+  });
+  assert.deepEqual(questionAttention([question, closed], visible), {
+    count: 1,
+    next: question,
+    reminders: [],
+  });
+  assert.deepEqual(questionAttention([withdrawn, closed], visible), {
+    count: 0,
+    next: undefined,
+    reminders: [],
+  });
 });
 
 const ask: EntryRecordPayload = {

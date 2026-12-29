@@ -152,8 +152,7 @@ test("relocating HOME and a workspace together recovers a mark, return, task, cr
         assert.equal(current.workspaces[0]?.key, root.key);
         assert.equal((await engine.modelRuntime.models().getAuth("offline"))?.auth.apiKey, key);
         assert.equal(
-          (await client.getRouterTree(id, { mode: "marked", query: "start task" })).rows[0]
-            ?.entryId,
+          (await client.getRouterTree(id, { marked: true, query: "start task" })).rows[0]?.entryId,
           entryId,
         );
         const log = await client.readTask(id, owner, task.id);

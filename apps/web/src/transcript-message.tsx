@@ -1,7 +1,6 @@
 import type { BackgroundTaskId } from "@eevee/protocol";
-import { KanbanSquare, Reply } from "lucide-react";
+import { Reply } from "lucide-react";
 import { memo, useMemo, useState } from "react";
-import { ticketAddress } from "./address.ts";
 import { SentAnnotations } from "./annotations.tsx";
 import type { GenuiMessage } from "./genui/access.ts";
 import { replyText } from "./genui/readable.ts";
@@ -11,7 +10,6 @@ import { Markdown } from "./markdown.tsx";
 import { MessageReferences } from "./message-files.tsx";
 import { MessageImages } from "./message-images.tsx";
 import { userMessageText } from "./message-references.ts";
-import { PlaceLink } from "./place-link.tsx";
 import {
   type DisplayAnchor,
   type MessageFocus,
@@ -19,48 +17,21 @@ import {
   type Quote,
   splitLeadingQuote,
 } from "./quote.ts";
-import { useRichMarkdown } from "./rich-markdown.tsx";
 import { QuoteAnchorLabel } from "./selection-quote.tsx";
 import { TaskNotice } from "./task-notice.tsx";
-import { formatMessageTime, messageSpeaker, type Prose, type TicketSource } from "./transcript.ts";
+import { formatMessageTime, messageSpeaker, type Prose } from "./transcript.ts";
 import { RunError, Thoughts } from "./transcript-awareness.tsx";
 import { entryIdFromKey } from "./transcript-history.ts";
-import type { TranscriptTarget } from "./transcript-targets.ts";
-import { AssistantChatMeta, AssistantFooter, MessageActions } from "./transcript-work.tsx";
+import { replyThoughtKey, type TranscriptTarget } from "./transcript-targets.ts";
+import {
+  AssistantChatMeta,
+  AssistantFooter,
+  MessageActions,
+  MessageOrigin,
+} from "./transcript-work.tsx";
 import { isWorkerDelegation } from "./work-summary.ts";
 
 export type RetryAction = { run: () => void; busy: boolean };
-
-const SHOWN_SOURCES = 2;
-
-function MessageOrigin({ sources }: { sources: readonly TicketSource[] }) {
-  const { t } = useI18n();
-  const rich = useRichMarkdown();
-  if (!rich) return null;
-  const titled = sources.map(({ ticketId, title }) => ({
-    ticketId,
-    title: rich.tickets.get(ticketId)?.title ?? title ?? ticketId,
-  }));
-  const rest = titled.slice(SHOWN_SOURCES);
-  return (
-    <div className="message-origin">
-      <KanbanSquare role="img" aria-label={t("From ticket")} />
-      {titled.slice(0, SHOWN_SOURCES).map(({ ticketId, title }) => (
-        <PlaceLink
-          key={ticketId}
-          href={ticketAddress(rich.projectId, { id: ticketId })}
-          title={title}
-          open={() => rich.openBoardRef({ kind: "ticket", ticketId, selection: { id: ticketId } })}
-        >
-          {title}
-        </PlaceLink>
-      ))}
-      {rest.length > 0 && (
-        <span title={rest.map(({ title }) => title).join("\n")}>+{rest.length}</span>
-      )}
-    </div>
-  );
-}
 
 const FOLDED_LINES = 8;
 const FOLDED_CHARACTERS = 480;
@@ -94,6 +65,7 @@ export const Message = memo(function Message({
   messageKey,
   mode,
   match,
+  matchThought,
   grouped,
   groupedNext,
   flashing,
@@ -111,6 +83,7 @@ export const Message = memo(function Message({
   messageKey: string;
   mode: "chat" | "log";
   match: boolean;
+  matchThought?: boolean;
   grouped?: boolean;
   groupedNext?: boolean;
   flashing?: boolean;
@@ -214,13 +187,9 @@ export const Message = memo(function Message({
       data-grouped={grouped || undefined}
       data-grouped-next={groupedNext || undefined}
       data-flash={flashing || undefined}
+      title={time && item.kind !== "user" && !showActions ? time : undefined}
     >
       {speaker && <h2 className="sr-only" aria-label={t(speaker)} />}
-      {time && item.kind !== "user" && !showActions && !routerNoticeHead && (
-        <span className="row-time tabular-nums" aria-hidden="true">
-          {time}
-        </span>
-      )}
       {item.kind === "user" ? (
         userContent()
       ) : item.kind === "error" ? (
@@ -238,7 +207,15 @@ export const Message = memo(function Message({
             sender
           )}
           {item.kind === "assistant" && item.sources && <MessageOrigin sources={item.sources} />}
-          {item.thinking && <Thoughts text={item.thinking} active={item.thinkingActive} />}
+          {item.thinking && (
+            <div
+              data-transcript-key={replyThoughtKey(item.key)}
+              data-reading-key={item.key}
+              data-match={matchThought || undefined}
+            >
+              <Thoughts text={item.thinking} active={item.thinkingActive} reveal={matchThought} />
+            </div>
+          )}
           {item.task ? (
             <TaskNotice task={item.task} open={onOpenTask} />
           ) : (
@@ -279,9 +256,15 @@ export const Message = memo(function Message({
       )}
       {showActions && (
         <footer className="message-meta">
-          <MessageActions text={replyText(read, item)} quote={quote} mark={mark} time={time} />
+          <MessageActions
+            text={replyText(read, item)}
+            quote={quote}
+            mark={mark}
+            time={showMeta ? undefined : time}
+          />
           {showMeta && (
             <AssistantChatMeta
+              time={time}
               model={item.model}
               durationMs={item.durationMs}
               speed={observedSpeed ?? item.speed}

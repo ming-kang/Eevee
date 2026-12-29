@@ -38,6 +38,7 @@ import {
   type ReadTaskResponse,
   ReconnectMcpRequestSchema,
   RefreshModelsRequestSchema,
+  type RouterCalendar,
   type RouterQuestionResponse,
   type RouterTurnsPage,
   type SearchTicketsResponse,
@@ -77,6 +78,7 @@ import {
   parseProjectHistoryQuery,
   parseReadTaskQuery,
   parseResolveProjectFileQuery,
+  parseRouterCalendarQuery,
   parseRouterTurnsQuery,
   parseSearchTicketsQuery,
   parseTicketMentionsQuery,
@@ -659,6 +661,10 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         "CompactConversationRequest",
       );
       sendJson(res, 202, await projects.compactRouter(params.projectId, input));
+    }),
+    route("GET", "/projects/:projectId/router/calendar", async ({ res, url, params }) => {
+      const query = parseRouterCalendarQuery(url);
+      await sendFrom<RouterCalendar>(res, params.projectId, ({ router }) => router.calendar(query));
     }),
     route("GET", "/projects/:projectId/router/tree", async ({ res, url, params }) => {
       const query = parseTreeQuery(url);

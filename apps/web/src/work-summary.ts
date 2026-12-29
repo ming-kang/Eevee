@@ -175,6 +175,17 @@ export function workedGroupOpen(
   return userChoice ?? defaultWorkedOpen(item);
 }
 
+export function chatWorkOpen(item: Worked, tools: boolean, thoughts: boolean, matchKey?: string) {
+  const matchesThought =
+    matchKey !== undefined &&
+    (matchKey === "thought:streaming" ||
+      item.steps.some((step) => isThoughtStep(step) && step.key === matchKey));
+  return {
+    tools: tools || (matchKey !== undefined && !matchesThought),
+    thoughts: thoughts || matchesThought,
+  };
+}
+
 export type DispatchedWorker = {
   readonly key: string;
   readonly workerId: WorkerId;

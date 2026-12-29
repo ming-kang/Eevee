@@ -1,8 +1,27 @@
-import type { GitFileStatusCode } from "@eevee/protocol";
+import type { GitFileStatusCode, Workspace } from "@eevee/protocol";
+import { directoryBreadcrumbs } from "./directory-browser-core.ts";
 import type { LoadedFile } from "./document-file.ts";
 import { type DocumentProblem, type PreviewKind, textKinds } from "./document-problem.ts";
 import type { FileFocus } from "./document-quote.ts";
 import type { LocaleKey } from "./i18n-core.ts";
+import { workspacePath } from "./workspace-path.ts";
+
+const directoryName = (directory: string) =>
+  directoryBreadcrumbs(directory).at(-1)?.name ?? directory;
+
+export function documentLocation(
+  directory: string,
+  path: string,
+  workspaces: readonly Workspace[],
+) {
+  const name = directoryName(directory);
+  const ambiguous = workspaces.some(
+    (root) => root.path !== directory && directoryName(root.path) === name,
+  );
+  const root = ambiguous ? directory : name;
+  const parent = path.split("/").slice(0, -1).join("/");
+  return parent ? workspacePath(root, parent) : root;
+}
 
 export type PreviewMode = {
   focus?: FileFocus;

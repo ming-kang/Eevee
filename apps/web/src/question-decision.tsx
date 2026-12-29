@@ -134,8 +134,17 @@ export function QuestionDecision({
     }
   }
 
-  const choose = (choice: Parameters<typeof chooseOption>[2]) =>
-    setDraft((current) => chooseOption(current, questionIndex, choice, question?.multiSelect));
+  function choose(choice: Parameters<typeof chooseOption>[2]) {
+    const update = () =>
+      setDraft((current) => chooseOption(current, questionIndex, choice, question?.multiSelect));
+    if (choice === "own" || listed.length) return update();
+    flushSync(update);
+    const form = body.current;
+    const panel = form?.closest(".transcript");
+    if (form && panel && form.clientHeight <= panel.clientHeight) {
+      form.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
+  }
 
   const writeOwn = (text: string) =>
     setDraft((current) => ({

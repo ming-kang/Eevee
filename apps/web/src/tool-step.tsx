@@ -24,8 +24,9 @@ import { showError } from "./toast.ts";
 import { backgroundTask, nestedPreview, previewText } from "./tool-evidence.ts";
 import { ToolEditEvidence } from "./tool-evidence-diff.tsx";
 import { ToolResultRows } from "./tool-result-rows.tsx";
+import { type OpenRecord, toolStepAction } from "./tool-step-action.ts";
 import { type ToolStep, toolAnchor } from "./transcript.ts";
-import { isShell, toolAction } from "./transcript-tools.ts";
+import { isShell } from "./transcript-tools.ts";
 import {
   failureOutcome,
   hasToolMatch,
@@ -34,7 +35,6 @@ import {
   stepHeading,
   stepStatus,
   toolNotes,
-  toolRecordTarget,
 } from "./work-summary.ts";
 
 const RUNNING_STATUSES = new Set<ToolStep["status"]>(["preparing", "pending", "running"]);
@@ -57,7 +57,8 @@ function PreviewText({
   const pinned = useRef(true);
   useLayoutEffect(() => {
     const node = output.current;
-    if (node && fromEnd && pinned.current) node.scrollTop = node.scrollHeight;
+    if (node && fromEnd && pinned.current && !node.closest('.transcript-frame[data-mode="chat"]'))
+      node.scrollTop = node.scrollHeight;
   });
   return (
     <div className="tool-block">
@@ -67,7 +68,9 @@ function PreviewText({
         data-kind={kind}
         data-prose={prose || undefined}
         onScroll={({ currentTarget: node }) => {
-          pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < PINNED_SLACK_PX;
+          if (fromEnd && !node.closest('.transcript-frame[data-mode="chat"]'))
+            pinned.current =
+              node.scrollHeight - node.scrollTop - node.clientHeight < PINNED_SLACK_PX;
         }}
       >
         {fromEnd && preview.shortened && "…\n"}
@@ -182,9 +185,11 @@ export function ToolNotes({
 
 type ToolViewProps = {
   step: ToolStep;
+  flashing?: boolean;
   matchKey?: string;
   live?: boolean;
-  onOpenRecord?: (step: ToolStep) => void;
+  chat?: boolean;
+  onOpenRecord?: OpenRecord;
   jumpResult?: (key: string) => void;
   onOpenTask?: (taskId: BackgroundTaskId) => void;
 };
@@ -306,8 +311,10 @@ function ToolBody({ step, matchKey, onOpenTask, jumpResult }: ToolViewProps) {
 
 export const ToolView = memo(function ToolView({
   step,
+  flashing,
   matchKey,
   live = false,
+  chat = false,
   onOpenRecord,
   jumpResult,
   onOpenTask,
@@ -319,26 +326,12 @@ export const ToolView = memo(function ToolView({
   const { label, detail, mono } = stepHeading(step, locale);
   const { added, removed } = stepChanges(step);
   const failed = step.status === "failed";
-  const record = onOpenRecord && toolRecordTarget(step) ? onOpenRecord : undefined;
   const { args, output } = step;
-  const expandable = Boolean(
-    record ||
-      output ||
-      step.images?.length ||
-      step.diagnostics?.length ||
-      step.children?.length ||
-      step.details ||
-      args?.command ||
-      args?.code ||
-      args?.edits ||
-      args?.guidance ||
-      args?.content !== undefined ||
-      args?.message ||
-      args?.prompt ||
-      (args && (step.name.startsWith("mcp__") || !toolAction(step.name, step))),
-  );
+  const action = toolStepAction(step, chat, onOpenRecord);
+  const inline = action.kind === "inline";
+  const task = action.kind === "record" && backgroundTask(step);
   const [expanded, setExpanded] = useState(false);
-  const open = expandable && (reveal || expanded || hasToolMatch(step, matchKey));
+  const open = inline && (reveal || expanded || hasToolMatch(step, matchKey));
   const failure = failed && !open ? failureOutcome(step, locale) : undefined;
   const outcomeLine = failure && (toolNotes(step).errors[0] || failure.line).slice(0, 320);
   const status =
@@ -352,7 +345,7 @@ export const ToolView = memo(function ToolView({
   const toggle = () => setExpanded(!open);
   const heading = (
     <span className="tool-heading-line">
-      {expandable && <ChevronRight className="tool-chevron" aria-hidden="true" />}
+      {inline && <ChevronRight className="tool-chevron" aria-hidden="true" />}
       <span className="tool-name" title={label}>
         {label}
       </span>
@@ -376,7 +369,7 @@ export const ToolView = memo(function ToolView({
         {step.durationMs !== undefined && step.durationMs >= 1000 && (
           <span className="tool-duration tabular-nums">{duration(step.durationMs)}</span>
         )}
-        {status && !outcomeLine && (
+        {status && (!outcomeLine || !inline) && (
           <span className="status tool-status" data-failed={failed || undefined}>
             {status}
           </span>
@@ -387,16 +380,29 @@ export const ToolView = memo(function ToolView({
   return (
     <article
       className="worked-step"
+      tabIndex={-1}
+      data-flash={flashing || undefined}
       data-transcript-key={step.key}
       data-reading-key={toolAnchor(step)}
       data-match={reveal || undefined}
       data-running={RUNNING_STATUSES.has(step.status) || undefined}
       data-open={open || undefined}
-      data-history={step.name === "history" || undefined}
-      data-file={target?.kind === "file" || undefined}
+      data-history={(action.kind !== "record" && step.name === "history") || undefined}
+      data-file={(action.kind !== "record" && target?.kind === "file") || undefined}
     >
       <div className="tool-row">
-        {expandable ? (
+        {action.kind === "record" ? (
+          <button
+            type="button"
+            className="tool-heading"
+            data-record
+            title={[t("View call record"), outcomeLine].filter(Boolean).join(" · ")}
+            onClick={action.record}
+          >
+            {heading}
+            <span className="sr-only">{t("View call record")}</span>
+          </button>
+        ) : inline ? (
           <button type="button" className="tool-heading" aria-expanded={open} onClick={toggle}>
             {heading}
             {outcomeLine && (
@@ -414,13 +420,24 @@ export const ToolView = memo(function ToolView({
           <div className="tool-heading">{heading}</div>
         )}
         {handoffTaskId && <ShellHandoffButton taskId={handoffTaskId} />}
-        {open && record && (
+        {task && onOpenTask && (
+          <button
+            type="button"
+            className="tool-open cursor-pointer"
+            title={task}
+            aria-label={t("Open {name}", { name: task })}
+            onClick={() => onOpenTask(task)}
+          >
+            <SquareTerminal aria-hidden="true" />
+          </button>
+        )}
+        {open && action.record && (
           <button
             type="button"
             className="tool-open tool-record"
             title={t("View call record")}
             aria-label={t("View call record")}
-            onClick={() => record(step)}
+            onClick={action.record}
           >
             <FileText aria-hidden="true" />
           </button>

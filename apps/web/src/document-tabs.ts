@@ -12,11 +12,9 @@ import {
   type CenterView,
   documentPlace,
   type FileSpot,
-  isReader,
   type Place,
-  type ReaderView,
-  readerPlace,
   START,
+  tasksPlace,
   ticketPlace,
 } from "./place.ts";
 import { asRecord } from "./transcript-tools.ts";
@@ -34,7 +32,7 @@ export type TabPlace = {
 };
 
 export type CenterTab =
-  DocumentTab | { readonly ticketId: TicketId } | { readonly reader: ReaderView };
+  DocumentTab | { readonly ticketId: TicketId } | { readonly reader: "tasks" };
 
 export type SavedTabs = {
   readonly items: readonly CenterTab[];
@@ -61,7 +59,7 @@ export function tabId(tab: CenterTab) {
   return "ticketId" in tab ? tab.ticketId : documentTabId(tab);
 }
 export function tabPlace(tab: CenterTab) {
-  if ("reader" in tab) return readerPlace(tab.reader);
+  if ("reader" in tab) return tasksPlace();
   return "ticketId" in tab ? ticketPlace({ id: tab.ticketId }) : documentPlace(tabSpot(tab));
 }
 
@@ -94,11 +92,12 @@ export function restoreTabs({ items, active }: SavedTabs, place: TabPlace): Open
 }
 
 export function followPlace(tabs: OpenTabs, { center, selection, documentId }: TabPlace): OpenTabs {
-  const page = isReader(center)
-    ? { reader: center }
-    : center === "ticket" && selection
-      ? { ticketId: selection.id }
-      : undefined;
+  const page: CenterTab | undefined =
+    center === "tasks"
+      ? { reader: center }
+      : center === "ticket" && selection
+        ? { ticketId: selection.id }
+        : undefined;
   const active = center === "document" ? (documentId ?? tabs.lastDocumentId) : page && tabId(page);
   if (tabs.active === active) return tabs;
   const items =
@@ -268,11 +267,12 @@ export function parseSavedTabs(raw: string | null): SavedTabs {
     const tabs = new Map<string, CenterTab>();
     for (const value of Array.isArray(items) ? items : []) {
       const { ticketId, reader } = asRecord(value);
-      const tab = isReader(reader)
-        ? { reader }
-        : TicketId.is(ticketId)
-          ? { ticketId }
-          : parseDocumentTab(value);
+      const tab: CenterTab | undefined =
+        reader === "tasks"
+          ? { reader }
+          : TicketId.is(ticketId)
+            ? { ticketId }
+            : parseDocumentTab(value);
       if (tab && !tabs.has(tabId(tab))) tabs.set(tabId(tab), tab);
     }
     return {

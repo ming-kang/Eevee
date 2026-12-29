@@ -9,6 +9,7 @@ import {
   useMemo,
   useRef,
 } from "react";
+import { chatTail } from "./chat-work.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { QuestionDecision } from "./question-decision.tsx";
@@ -69,17 +70,21 @@ export function useQuestionRows({
   const settled = useMemo(() => {
     const initial = startTurn();
     return {
-      rows: chat ? silenceBackgroundCoordination(withFallback, initial, reveal) : withFallback,
+      join: chat
+        ? chatTail(silenceBackgroundCoordination(withFallback, initial, reveal))
+        : undefined,
       turn: turnAfter(withFallback, initial),
     };
   }, [chat, withFallback, reveal]);
-  const visibleTail = useMemo(
-    () => (chat ? silenceBackgroundCoordination(tail.rows, settled.turn, reveal) : tail.rows),
-    [chat, tail.rows, settled.turn, reveal],
+  const visible = useMemo(
+    () =>
+      settled.join
+        ? settled.join(silenceBackgroundCoordination(tail.rows, settled.turn, reveal))
+        : { prefix: withFallback, tail: tail.rows },
+    [tail.rows, settled, reveal, withFallback],
   );
   return {
-    prefix: settled.rows,
-    tail: visibleTail,
+    ...visible,
     background: chat && turnAfter(tail.rows, settled.turn).asked === false,
   };
 }

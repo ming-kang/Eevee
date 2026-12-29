@@ -1,4 +1,9 @@
 import { INPUT_ENTRY_KIND, type QueuedConversationInput } from "@eevee/protocol";
+import { type Draft, hasDraft } from "./drafts.ts";
+
+export function isEmptyQueueEdit(draft: Draft): boolean {
+  return !!draft.paused && !hasDraft(draft);
+}
 
 export function pendingUserInputs(inputs: readonly QueuedConversationInput[]) {
   return inputs.filter(

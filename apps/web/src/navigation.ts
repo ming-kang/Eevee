@@ -149,6 +149,7 @@ export function useViewState<T>(key: string, initial: T): [T, (next: T) => void]
 export function useReadingMemory<T extends HTMLElement>(
   key: string,
   scroll: ScrollMemory = "position",
+  { restoreScroll = true }: { restoreScroll?: boolean } = {},
 ) {
   const scope = useContext(ReadingContext);
   const [node, setNode] = useState<T | null>(null);
@@ -174,6 +175,7 @@ export function useReadingMemory<T extends HTMLElement>(
       stopped = true;
     };
     const scrolled = () => {
+      if (!restoreScroll) return true;
       const { top, anchor } = spot;
       if (anchor) return node.clientHeight > 0 && placeAnchor(node, anchor);
       if (top === undefined || Math.abs(node.scrollTop - top) <= 1) return true;
@@ -206,7 +208,7 @@ export function useReadingMemory<T extends HTMLElement>(
       node.removeEventListener("touchstart", stop);
       node.removeEventListener("keydown", stop);
     };
-  }, [node, scope, key]);
+  }, [node, scope, key, restoreScroll]);
   return setNode;
 }
 

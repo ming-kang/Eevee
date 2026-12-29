@@ -4,13 +4,9 @@ import type { FileFocus } from "./document-quote.ts";
 import type { RouterFocus } from "./eevee-links.ts";
 import type { LayoutKind } from "./layout.ts";
 
-type Surface = "sidebar" | "center" | "chat";
-export type ReaderView = "history" | "tasks";
-export type CenterView = "board" | "ticket" | "document" | ReaderView;
-export const isReader = (value: unknown): value is ReaderView =>
-  value === "history" || value === "tasks";
-export const readerTitle = (view: ReaderView) =>
-  view === "history" ? "Conversation history" : "Background tasks";
+type Surface = "sidebar" | "center" | "chat" | "history";
+export const surfacePane = (surface: Surface) => (surface === "history" ? "chat" : surface);
+export type CenterView = "board" | "ticket" | "document" | "tasks";
 export type WorkerSpot = {
   readonly workerId: EeveeWorkerRef["workerId"];
   readonly entryId?: number;
@@ -55,8 +51,8 @@ export const ticketPlace = (selection: BoardSelection): Place => ({
   selection,
 });
 
-export const readerPlace = (center: ReaderView): Place => ({
-  center,
+export const tasksPlace = (): Place => ({
+  center: "tasks",
   surface: "center",
   selection: undefined,
   worker: undefined,
@@ -79,9 +75,9 @@ export type LeavePlace = (patch: Partial<Place>, inside?: (place: Place) => bool
 
 export type MobileView = "conversation" | "board" | "document" | "projects";
 
-export function mobileView({ surface, center }: Place): MobileView | ReaderView {
+export function mobileView({ surface, center }: Place): MobileView | "tasks" {
   if (surface === "sidebar") return "projects";
-  if (surface === "chat") return "conversation";
+  if (surfacePane(surface) === "chat") return "conversation";
   return center === "ticket" ? "board" : center;
 }
 
@@ -98,6 +94,8 @@ export function screenOf(place: Place, layout: LayoutKind): string {
       ? [file?.key ?? file?.workspace, file?.path, file?.routerSource]
       : [selection?.id, selection?.workerId];
   const overlay =
-    (surface === "sidebar" && layout !== "wide") || (surface === "chat" && layout === "compact");
+    surface === "history" ||
+    (surface === "sidebar" && layout !== "wide") ||
+    (surface === "chat" && layout === "compact");
   return JSON.stringify([view, subject, overlay ? surface : null]);
 }

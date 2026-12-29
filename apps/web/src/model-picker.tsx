@@ -13,6 +13,7 @@ import {
 } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
+import { MatchedText } from "./matched-text.tsx";
 import {
   directModelChoice,
   groupModels,
@@ -71,7 +72,10 @@ export function ModelCascader({
   const anchor = useRef<{ x: number; y: number } | undefined>(undefined);
   const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const requestedLevel = useRef<number | undefined>(undefined);
-  const groups = useMemo(() => (open ? groupModels(models, query) : []), [open, models, query]);
+  const groups = useMemo(
+    () => (open ? groupModels(models, query, providerLabel) : []),
+    [open, models, query, providerLabel],
+  );
   const rows = useMemo(() => {
     if (!open) return [];
     const list: (ModelInfo | null)[] = [];
@@ -207,7 +211,12 @@ export function ModelCascader({
   }
 
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (!(event.target instanceof HTMLElement) || event.nativeEvent.isComposing) return;
+    if (
+      !(event.target instanceof HTMLElement) ||
+      event.nativeEvent.isComposing ||
+      event.nativeEvent.keyCode === 229
+    )
+      return;
     if (event.target.closest("[data-picker-action]")) return;
     const isSearch = event.target === search.current;
     if (isSearch && !["Enter", "ArrowDown", "ArrowUp"].includes(event.key)) return;
@@ -293,18 +302,23 @@ export function ModelCascader({
         <div className="model-slot" data-model-slot={row}>
           <button
             type="button"
-            className={model && providerLabel && query.trim() ? "picker-row py-1" : "picker-row"}
+            className={model && query.trim() ? "picker-row py-1" : "picker-row"}
             data-model-row={row}
             aria-pressed={isCurrent(model)}
             title={model ? `${model.provider}/${model.id}` : undefined}
             onClick={() => choose(row)}
           >
             <span className="picker-check">{isCurrent(model) && <Check />}</span>
-            {model && providerLabel && query.trim() ? (
+            {model && query.trim() ? (
               <span className="flex min-w-0 flex-col items-start">
-                <span className="max-w-full truncate">{model.name}</span>
+                <span className="max-w-full truncate">
+                  <MatchedText text={model.name} query={query} />
+                </span>
                 <span className="max-w-full truncate text-xs text-muted">
-                  {providerLabel(model.provider)}
+                  <MatchedText
+                    text={providerLabel?.(model.provider) ?? model.provider}
+                    query={query}
+                  />
                 </span>
               </span>
             ) : (

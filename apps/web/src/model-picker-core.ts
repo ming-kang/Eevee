@@ -1,21 +1,35 @@
-import type { ModelChoice, ModelInfo, ThinkingLevel } from "@eevee/protocol";
+import type { ModelChoice, ModelInfo, ThinkingLevel, WorkerProfile } from "@eevee/protocol";
+
+import type { LocaleKey } from "./i18n-core.ts";
+
+export const profileTasks = {
+  Quick: "Simple, well-scoped tasks",
+  Balanced: "Research, writing, and execution",
+  Precise: "Complex reasoning and high-stakes work",
+} as const satisfies Record<WorkerProfile, LocaleKey>;
 
 export function modelKey(model: Pick<ModelInfo, "provider" | "id">) {
   return JSON.stringify([model.provider, model.id]);
 }
 
-export function groupModels(models: readonly ModelInfo[], query: string) {
+export function groupModels(
+  models: readonly ModelInfo[],
+  query: string,
+  providerLabel?: (provider: string) => string,
+) {
   const available = models.filter((model) => model.available);
   const search = query.trim().toLowerCase();
   if (search) {
+    const words = search.split(/\s+/);
     return [
       {
         provider: null,
-        models: available.filter((model) =>
-          [model.name, model.id, model.provider].some((part) =>
-            part.toLowerCase().includes(search),
-          ),
-        ),
+        models: available.filter((model) => {
+          const text = [model.name, model.id, model.provider, providerLabel?.(model.provider)]
+            .join(" ")
+            .toLowerCase();
+          return words.every((word) => text.includes(word));
+        }),
       },
     ];
   }

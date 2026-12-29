@@ -2,6 +2,7 @@ import type { ProjectId, TicketId } from "@eevee/protocol";
 import {
   createContext,
   type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useEffectEvent,
@@ -169,7 +170,7 @@ function SummaryReader({
   bar: ReactNode;
   openFind: () => void;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const scope = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
   useFindShortcut(scope, true, openFind);
@@ -178,65 +179,100 @@ function SummaryReader({
     if (!searching && !document.activeElement?.closest(".transcript-find"))
       body.current?.focus({ preventScroll: true });
   }, [searching]);
-  useLayoutEffect(() => {
-    if (occurrence === undefined || !query || !body.current) return;
-    return highlightMatch(body.current, query, occurrence, body.current);
-  }, [occurrence, query]);
-  const openFold =
-    occurrence === undefined ? undefined : compactionMatchFold(item, occurrence, query, locale);
-  const sections = orderedCompactionSections(item.sections);
   return (
     <section className="summary-reader pane" ref={scope} aria-label={t("Conversation summary")}>
       {bar}
       <div className="summary-scroll scroll" tabIndex={-1} ref={body}>
-        {quote && (
-          <SelectionQuote
-            scope={body}
-            quote={quote}
-            format={(range, text) => ({ text: selectionText(range, text), source })}
-          />
-        )}
-        <article className="summary-prose">
-          {item.text.trim() && <Markdown source={item.text} />}
-          {sections.length > 0 && (
-            <div className="compaction-folds">
-              {sections.map(({ id, section }, foldIndex) => {
-                const parts = compactionSectionParts(section.kind, section.text, locale);
-                return (
-                  <details
-                    key={id}
-                    className="compaction-fold"
-                    open={openFold === foldIndex || undefined}
-                  >
-                    <summary data-find-skip>{t(compactionSectionLabelKey(section.kind))}</summary>
-                    <div className="compaction-fold-content">
-                      {section.kind === "ticket" && section.ticketId && (
-                        <CompactionTicketRef projectId={projectId} ticketId={section.ticketId} />
-                      )}
-                      {parts.map((part, offset) => {
-                        const key = `${part.kind}:${offset}`;
-                        if (part.kind === "markdown")
-                          return <Markdown key={key} source={part.text} />;
-                        if (part.kind === "note")
-                          return (
-                            <p key={key} className="compaction-note" data-find-skip>
-                              {t(part.textKey)}
-                            </p>
-                          );
-                        return (
-                          <div key={key} className="compaction-source-meta" data-find-skip>
-                            {t("Router")} {part.label}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </details>
-                );
-              })}
-            </div>
-          )}
-        </article>
+        <SummaryContent
+          item={item}
+          projectId={projectId}
+          occurrence={occurrence}
+          query={query}
+          quote={quote}
+          source={source}
+          panel={body}
+        />
       </div>
     </section>
+  );
+}
+
+export function SummaryContent({
+  item,
+  projectId,
+  occurrence,
+  query,
+  quote,
+  source,
+  panel,
+}: {
+  item: ReturnType<typeof summaryPage>;
+  projectId: ProjectId;
+  occurrence?: number;
+  query: string;
+  quote?: Quote;
+  source?: MessageFocus;
+  panel?: RefObject<HTMLDivElement | null>;
+}) {
+  const { t, locale } = useI18n();
+  const body = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (occurrence === undefined || !query || !body.current) return;
+    return highlightMatch(body.current, query, occurrence, panel?.current ?? undefined);
+  }, [occurrence, query, panel]);
+  const openFold =
+    occurrence === undefined ? undefined : compactionMatchFold(item, occurrence, query, locale);
+  const sections = orderedCompactionSections(item.sections);
+  return (
+    <>
+      {" "}
+      {quote && (
+        <SelectionQuote
+          scope={body}
+          quote={quote}
+          format={(range, text) => ({ text: selectionText(range, text), source })}
+        />
+      )}
+      <article ref={body} className="summary-prose">
+        {item.text.trim() && <Markdown source={item.text} />}
+        {sections.length > 0 && (
+          <div className="compaction-folds">
+            {sections.map(({ id, section }, foldIndex) => {
+              const parts = compactionSectionParts(section.kind, section.text, locale);
+              return (
+                <details
+                  key={id}
+                  className="compaction-fold"
+                  open={openFold === foldIndex || undefined}
+                >
+                  <summary data-find-skip>{t(compactionSectionLabelKey(section.kind))}</summary>
+                  <div className="compaction-fold-content">
+                    {section.kind === "ticket" && section.ticketId && (
+                      <CompactionTicketRef projectId={projectId} ticketId={section.ticketId} />
+                    )}
+                    {parts.map((part, offset) => {
+                      const key = `${part.kind}:${offset}`;
+                      if (part.kind === "markdown")
+                        return <Markdown key={key} source={part.text} />;
+                      if (part.kind === "note")
+                        return (
+                          <p key={key} className="compaction-note" data-find-skip>
+                            {t(part.textKey)}
+                          </p>
+                        );
+                      return (
+                        <div key={key} className="compaction-source-meta" data-find-skip>
+                          {t("Router")} {part.label}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </details>
+              );
+            })}
+          </div>
+        )}
+      </article>
+    </>
   );
 }

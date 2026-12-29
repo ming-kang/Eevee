@@ -1,14 +1,16 @@
 @layer components {
   .router { container-type: inline-size; }
   .composer-dock { display: contents; }
-  .notification-offer { @apply mx-auto flex w-full max-w-(--ev-chat-max) shrink-0 items-center gap-2 px-[calc(var(--ev-gutter)+0.5rem)] text-[0.8125rem] text-muted; }
+  .notification-offer { @apply mx-auto flex w-full max-w-(--ev-chat-max) shrink-0 items-center gap-2 px-(--ev-gutter) text-[0.8125rem] text-muted; }
+  .notification-offer .button { @apply border-0 px-2; }
+  .composer-dock:has(.composer-reply, .attachments, .composer-notice, .compact-notice, #routerMessage:not(:placeholder-shown)) .notification-offer { display: none; }
   .notification-offer > svg { @apply size-3.5 shrink-0 text-subtle; }
   .notification-offer > span { @apply min-w-0 flex-1; }
-  .router-bar .router-tasks-trigger { @apply h-8 w-auto min-w-8 gap-1 rounded-lg px-1.5 text-subtle; }
-  .router-bar .router-tasks-trigger[data-tone="running"] { color: var(--ev-accent); }
-  .router-bar .router-tasks-trigger[data-tone="failed"] { color: var(--ev-danger); }
+  .router-bar .header-actions > .router-tasks-trigger { @apply w-auto min-w-(--ev-hit) gap-1 px-1.5 text-muted; }
+  .router-tasks-trigger[data-tone="running"] .router-tasks-count { color: var(--ev-accent); }
+  .router-bar .header-actions > .router-tasks-trigger[data-tone="failed"] { color: var(--ev-danger); }
   .router-bar .router-tasks-trigger[aria-expanded="true"] { background: var(--ev-selected); }
-  .router-tasks-trigger > svg { @apply size-[1.125rem] shrink-0; }
+  .router-tasks-trigger > svg { @apply size-4 shrink-0 pointer-coarse:size-[1.125rem]; }
   .router-tasks-count { @apply shrink-0 text-xs leading-none font-medium tabular-nums; }
   .router-tasks-trigger[data-failed="true"]::after {
     content: "";
@@ -67,28 +69,15 @@
   }
   .router-tasks-all { @variant can-hover-or-open { background: var(--ev-hover); } }
   .router-tasks-all > svg { @apply size-3.5 text-muted; }
-  .composer-dock[data-has-messages="true"]:not(:has(.composer-queue, .question-reminders, .notification-offer)) .composer::before {
-    content: "";
-    position: absolute;
-    inset: -26px 0 auto;
-    height: 26px;
-    pointer-events: none;
-    background: linear-gradient(to top, var(--ev-bg) 16%, transparent);
-  }
   .composer {
-    @apply relative mx-auto w-full max-w-(--ev-chat-max) shrink-0 pt-2.5 pb-5;
-    padding-inline: max(0.75rem, calc(var(--ev-gutter) - 1rem));
+    @apply relative mx-auto w-full max-w-(--ev-chat-max) shrink-0 pt-2 pb-4;
+    padding-inline: clamp(0.75rem, calc(var(--ev-gutter) - 0.75rem), 1rem);
     container-type: inline-size;
   }
   .composer-queue, .queue-tray, .composer-box { corner-shape: round; }
-  .composer-queue {
-    @apply -mb-5 rounded-t-3xl pb-5;
-    background: color-mix(in oklab, var(--ev-sidebar) 72%, var(--ev-fill));
-    box-shadow: inset 0 0 0 var(--ev-hairline) var(--ev-border);
-  }
-  :root[data-theme="dark"] .composer-queue { background: color-mix(in oklab, var(--ev-sidebar) 65%, var(--ev-surface)); }
+  .composer-queue { @apply mb-1; }
   .queue-tray {
-    @apply max-h-[min(14rem,26dvh)] overflow-auto overscroll-contain rounded-t-3xl pt-0.5 pr-2.5 pl-[1.0625rem];
+    @apply max-h-[min(12rem,22dvh)] overflow-auto overscroll-contain px-1;
     font-size: var(--ev-reading-meta);
   }
   .queue-tray li { @apply flex min-h-9 min-w-0 flex-wrap items-center gap-x-3; }
@@ -122,21 +111,17 @@
   .queue-tray-toggle > svg { @apply size-3.5 shrink-0 transition-transform; }
   .composer-box .error { @apply mt-2 mb-0; }
   .composer-box {
-    @apply relative min-w-0 rounded-3xl border-0;
+    @apply relative min-w-0 rounded-(--ev-radius-panel) border-0;
     --ev-stroke-color: var(--ev-border-strong);
-    background: var(--ev-raised);
+    background: var(--ev-surface);
     outline: var(--ev-hairline) solid var(--ev-stroke-color);
-    box-shadow: var(--ev-shadow-panel-depth);
   }
-  :root[data-theme="dark"] .composer-box { background: color-mix(in oklab, var(--ev-surface) 91%, var(--ev-muted)); }
   .composer-box:has(.composer-row textarea:focus-visible) { --ev-stroke-color: var(--ev-focus); }
   .composer-box[data-drag-over="true"] { --ev-stroke-color: transparent; outline: 1px dashed var(--ev-accent); outline-offset: -1px; }
   .composer-drop-label { @apply pointer-events-none absolute right-3 top-3 z-20 flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-accent; background: var(--ev-raised); box-shadow: var(--ev-shadow-panel); }
-  .composer-drop-label svg, .stop-router svg { @apply size-3.5; }
+  .composer-drop-label svg { @apply size-3.5; }
   .composer-reply {
-    @apply mx-2 mt-2 mb-0 flex min-w-0 items-start gap-2 rounded-2xl px-3 py-2;
-    background: var(--ev-code-bg);
-    box-shadow: inset 0 0 0 var(--ev-hairline) var(--ev-border-faint);
+    @apply mx-3 mt-2 mb-0 flex min-w-0 items-start gap-2 border-l-2 border-line-strong py-1 pl-2;
   }
   .composer-reply > svg { @apply mt-0.5 size-3.5 shrink-0 text-subtle; }
   .composer-reply-body { @apply grid min-w-0 flex-1 gap-0.5; }
@@ -149,7 +134,7 @@
   }
   .selection-preview .composer-reply-body { @apply text-left; }
   .selection-preview .composer-reply-body:hover .quote-anchor { @apply text-accent; }
-  .annotation-tray { @apply min-w-0 px-2 pt-2; }
+  .annotation-tray { @apply min-w-0 px-3 pt-2; }
   .annotation-tray ul { @apply max-h-[min(14rem,26dvh)] overflow-auto; }
   .annotation-tray .composer-reply { @apply mx-0 mt-1; }
   .composer-reply-body > span:not(.quote-anchor) { @apply line-clamp-2 leading-snug text-muted wrap-anywhere; font-size: var(--ev-reading-detail); }
@@ -164,7 +149,7 @@
   .composer-reply-dismiss { @variant hover { background: var(--ev-hover); } }
   .composer-reply-dismiss > svg { @apply size-3.5; }
   .composer-row {
-    @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1.5 gap-y-2.5 px-[0.6875rem] pt-[0.6875rem] pb-2.5;
+    @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1 gap-y-2 px-2 pt-3 pb-2;
   }
   .composer-box:has(.composer-reply, .attachments) .composer-row { @apply pt-2; }
   .composer-add {
@@ -173,7 +158,7 @@
     justify-self: start;
     @apply shrink-0 rounded-full;
   }
-  .composer-add svg { @apply size-5; }
+  .composer-add svg { @apply size-[1.125rem]; }
   .composer-add[aria-expanded="true"] { @apply text-ink; background: var(--ev-hover); }
   .composer-box .composer-row textarea {
     grid-column: 1 / -1;
@@ -196,12 +181,16 @@
     justify-self: end;
     @apply flex min-w-0 max-w-full flex-nowrap items-center justify-end gap-1;
   }
-  .composer-actions > .icon { @apply size-8 shrink-0 rounded-full; }
-  .composer-actions > .cancel-edit { @apply min-h-8 shrink-0 rounded-full px-3; font-size: var(--ev-ui-size); }
-  .cancel-edit > svg { display: none; @apply size-4; }
-  .composer-send.primary { @apply ml-1; }
+  .composer-add, .composer-actions > .icon, .composer-actions > .context-meter { @apply size-(--ev-hit) shrink-0 rounded-(--ev-radius-control); }
+  @container (max-width: 300px) {
+    .composer-row { @apply px-1; }
+    .composer-actions > .icon, .composer-actions > .context-meter, .composer-add { @apply pointer-coarse:w-10; }
+  }
+  .composer-send.primary { @apply ml-1 rounded-full; }
   .composer-send.primary svg { @apply size-[1.125rem]; stroke-width: 2.25; }
-  .composer-send.composer-stop svg { @apply size-3.5; }
+  .composer-stop.icon:not(.primary) { @apply rounded-full text-ink; background: var(--ev-selected); }
+  .composer-stop.icon:not(.primary):not(:disabled) { @variant hover { background: var(--ev-hover); } }
+  .composer-actions .composer-stop svg { @apply size-3.5; }
   .composer-send.primary:disabled { @apply text-subtle opacity-100; background: var(--ev-selected); }
   .composer-notice {
     @apply mx-2 mt-2 flex min-w-0 flex-wrap items-center gap-x-2 rounded-2xl py-1 pr-1.5 pl-3 text-[0.8125rem] leading-snug;
@@ -241,19 +230,11 @@
   button.context-meter { @variant can-hover-or-open { background: var(--ev-hover); } }
   .context-meter-track { stroke: currentColor; opacity: 0.24; }
   .context-meter[data-warm] { color: var(--ev-warning-fg); }
-  @container (max-width: 340px) {
-    .composer-actions > .cancel-edit { @apply size-8 justify-center px-0; }
-    .cancel-edit > span { display: none; }
-    .cancel-edit > svg { display: block; }
-  }
-  @media (pointer: coarse) {
-    .composer-actions > .cancel-edit { @apply min-w-10; }
-  }
   @container (max-width: 319px) {
     .composer-row { @apply gap-x-0.5; }
     .composer-actions { @apply gap-0.5; }
   }
-  :root[data-layout="mobile"] .composer { @apply pb-2.5; }
+  :root[data-layout="mobile"] .composer { @apply pb-3; }
   @media (max-height: 620px) {
     .composer { @apply pb-3; }
   }

@@ -32,6 +32,8 @@ import {
   toolResultOutputText,
   type WorkerId,
 } from "@eevee/protocol";
+import { groupChatWork } from "./chat-work.ts";
+import { localDate } from "./conversation-date-core.ts";
 import { inputProse, type UserReference } from "./message-references.ts";
 import { isConversationBlobUrl } from "./preview.ts";
 import type { Annotation } from "./quote.ts";
@@ -96,6 +98,7 @@ export type Worked = {
   live: boolean;
   autoOpen: boolean;
   liveThinking?: string;
+  thinkingSources?: readonly TicketSource[];
   startedAt?: number;
   durationMs?: number;
 };
@@ -244,12 +247,6 @@ type LoopState = {
   lastDate?: string;
 };
 
-function localDayLabel(at: number): string {
-  const d = new Date(at);
-  const part = (value: number) => String(value).padStart(2, "0");
-  return `${d.getFullYear()}-${part(d.getMonth() + 1)}-${part(d.getDate())}`;
-}
-
 function noticeSources(notice?: NoticeData): readonly TicketSource[] {
   if (notice?.type === "ticket_message") {
     const sources: TicketSource[] = [{ ticketId: notice.ticketId }];
@@ -296,12 +293,10 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
 
   function pushDateDivider(timestamp: number | undefined) {
     if (timestamp === undefined) return;
-    const date = localDayLabel(timestamp);
-    const changed = lastDate !== undefined && date !== lastDate;
+    const date = localDate(new Date(timestamp));
+    if (lastDate !== undefined && date !== lastDate)
+      items.push({ kind: "date", key: `date:${date}`, date });
     lastDate = date;
-    if (!changed) return;
-    finishGroup(false);
-    items.push({ kind: "date", key: `date:${date}`, date });
   }
   let openGroup: (typeof cursor & { addedIds: string[] }) | undefined;
 
@@ -479,11 +474,11 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
       }
     } else if (message.role === "user") {
       finishGroup(false);
-      if (first && (entry.input || kind === "pi.user")) pushDateDivider(at);
       turnStartedAt = at;
       lastActivityAt = at;
       const images = entry.input ? [] : messageImages(message.content);
-      if (entry.input || text.trim() || images.length)
+      if (entry.input || text.trim() || images.length) {
+        if (first && (entry.input || kind === "pi.user")) pushDateDivider(at);
         items.push({
           kind: "user",
           key,
@@ -492,6 +487,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
           ...(at !== undefined ? { at } : {}),
           ...(images.length ? { images } : {}),
         });
+      }
     } else if (message.role === "assistant") {
       const calls = extractContentToolCalls(message.content);
       const thinking = extractContentThinking(message.content).trim();
@@ -507,6 +503,14 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
             : undefined;
       const end = REPLY_ENDS[message.stopReason ?? ""];
       const failed = message.stopReason === "error" || Boolean(message.errorMessage);
+      if (
+        first &&
+        kind === "pi.assistant" &&
+        !failed &&
+        message.stopReason !== "aborted" &&
+        text.trim()
+      )
+        pushDateDivider(at);
       const byTaskId = entry.entry.byTaskId;
       if (calls.length) {
         if (text.trim()) {
@@ -529,7 +533,8 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
             thinking,
             ...(at !== undefined ? { at } : {}),
           };
-        if (completion && !text.trim())
+        if (completion && !text.trim()) {
+          finishGroup(false);
           items.push({
             kind: "assistant",
             key,
@@ -538,6 +543,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
             ...(at !== undefined ? { at } : {}),
             ...(byTaskId !== undefined ? { byTaskId } : {}),
           });
+        }
       } else if (text.trim() || thinking || completion) {
         finishGroup(!!text.trim() && !message.errorMessage);
         const rawModel = asRecord(message).model;
@@ -619,6 +625,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
       lastActivityAt = at ?? lastActivityAt;
     }
     if (message.errorMessage || message.stopReason === "error") {
+      finishGroup(false);
       const byTaskId = entry.entry.byTaskId;
       const resolved = byTaskId !== undefined && state.resolvedTaskIds?.has(byTaskId);
       const error = message.errorMessage ?? "";
@@ -646,6 +653,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
   const partialThinking = partialThinkingText.trim() ? partialThinkingText : undefined;
   if (partialText.trim()) {
     finishGroup(true);
+    pushDateDivider(live?.generation?.message?.timestamp);
     items.push({
       kind: "assistant",
       key: "streaming",
@@ -1025,7 +1033,7 @@ export function silenceBackgroundCoordination(
         : item,
     );
   }
-  return result;
+  return groupChatWork(result);
 }
 
 /** A stop between replies leaves no aborted message in the history to show it. */
