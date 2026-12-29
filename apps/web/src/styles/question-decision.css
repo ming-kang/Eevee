@@ -5,7 +5,7 @@
   .question-prompt .markdown :is(pre, code) { font-weight: 400; }
   .question-ticket { @apply mb-1 -ml-1.5 flex min-h-7 max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink; font-size: var(--ev-reading-meta); }
   .question-ticket > svg { @apply size-3.5 shrink-0; }
-  .question-progress { @apply mr-1 whitespace-nowrap text-subtle tabular-nums; font-size: var(--ev-reading-meta); }
+  .question-progress { @apply mr-1 shrink-0 whitespace-nowrap text-subtle tabular-nums; font-size: var(--ev-reading-meta); }
   .question-resume, .question-later {
     @apply inline-flex min-h-8 shrink-0 items-center rounded-md px-1.5 font-medium text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink;
   }
@@ -47,9 +47,9 @@
   .question-note { @apply mt-2 h-auto min-h-9 py-1; }
   .question-free-text { @apply mt-2 min-h-20 resize-y; }
   .question-footer { @apply mt-2 flex flex-wrap items-center justify-between gap-2; }
-  .question-later { @apply -ml-1.5; }
-  .question-nav { @apply ml-auto flex min-w-0 items-center justify-end gap-1.5; }
-  .question-nav > :is(.button, .primary) { @apply min-w-0 shrink px-2 whitespace-normal; }
+  .question-later { @apply -ml-1.5 whitespace-nowrap; }
+  .question-nav { @apply ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5; }
+  .question-nav > :is(.button, .primary) { @apply shrink-0 px-2 whitespace-nowrap; }
   .question-nav svg { @apply size-3.5; }
   .question-root[data-collapsed] { @apply flex flex-wrap items-center gap-x-1.5 border-l-2 border-accent pl-2; }
   .question-root[data-collapsed] .question-ticket { @apply m-0 size-8 shrink-0 justify-center; }
@@ -60,7 +60,7 @@
   .question-resume { @apply text-accent; }
   @media (pointer: coarse) {
     .question-choice { @apply min-h-11 py-2; }
-    .question-resume, .question-later, .question-ticket, .question-preview > summary, .question-nav > button { @apply min-h-11; }
+    .question-resume, .question-later, .question-ticket, .question-preview > summary { @apply min-h-11; }
     .question-root[data-collapsed] .question-ticket { @apply size-11; }
   }
 

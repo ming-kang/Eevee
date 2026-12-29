@@ -360,7 +360,7 @@ export function QuestionDecision({
                     className="button"
                     disabled={unavailable || !answers[questionIndex]?.trim()}
                   >
-                    {t("Next question")} <ChevronRight aria-hidden="true" />
+                    <span>{t("Next question")}</span> <ChevronRight aria-hidden="true" />
                   </button>
                 ) : (
                   <button
@@ -370,7 +370,7 @@ export function QuestionDecision({
                     aria-busy={action.busy}
                   >
                     {action.busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}
-                    {t(action.busy ? "Submitting…" : "Submit answers")}
+                    <span>{t(action.busy ? "Submitting…" : "Submit answers")}</span>
                   </button>
                 )}
               </div>

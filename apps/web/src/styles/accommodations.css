@@ -53,10 +53,10 @@
     min-width: 2.5rem;
     min-height: 2.5rem;
   }
-  .button, .primary, .tab, .ticket-link, .question-reminders button {
+  .button, .primary, .tab, .ticket-link, .question-reminders > button {
     min-height: 2.5rem;
   }
-  .action-menu .picker-row, .document-outline .picker-row, .ticket-workers > li > button { min-height: 2.75rem; }
+  .action-menu .picker-row, .document-outline .picker-row, .ticket-workers > li > button, .question-nav > button { min-height: 2.75rem; }
   .board-search, .history-search { min-height: 2.5rem; }
   input[type="checkbox"].switch { height: 1.25rem; width: 2rem; }
   input[type="checkbox"].switch::before { width: 1rem; height: 1rem; }
