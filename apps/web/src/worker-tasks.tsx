@@ -12,7 +12,7 @@ import {
   Square,
   SquareTerminal,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { api, useAction, useQuery, useStream } from "./api.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { useCopyText } from "./copy-text.ts";
@@ -25,7 +25,6 @@ import {
   appendTailChunk,
   formatTaskStart,
   previewTaskOutput,
-  splitTaskCommand,
   TASK_PREVIEW_LINES,
   type TailOutputBuffer,
 } from "./task-reader-core.ts";
@@ -39,6 +38,7 @@ import {
   TASK_LAST_LINE_BYTES,
   TASK_STATUS_LABELS,
   TASK_TAIL_LIMIT,
+  taskDisplayLabel,
   taskElapsed,
 } from "./worker-tasks-core.ts";
 
@@ -232,6 +232,7 @@ function TaskStopButton({
 
 function TaskDetail({
   id,
+  exit,
   projectId,
   owner,
   task,
@@ -239,6 +240,7 @@ function TaskDetail({
   enabled,
 }: {
   id?: string;
+  exit?: string;
   projectId: ProjectId;
   owner: AgentRef;
   task: BackgroundTaskRecord;
@@ -255,8 +257,6 @@ function TaskDetail({
   const text = cleanOutput(output?.text ?? "");
   const preview = previewTaskOutput(text, expandedLines, TASK_PREVIEW_LINES);
   const active = isActiveTask(task);
-  const exitCode = task.exitCode;
-  const showExit = !active && exitCode !== undefined && exitCode !== 0;
   return (
     <div id={id} className="task-reader-detail">
       <div className="task-reader-log">
@@ -292,14 +292,13 @@ function TaskDetail({
           )}
         </pre>
         <div className="task-reader-log-foot">
-          <span className="task-reader-log-state" data-failed={showExit || undefined}>
-            {showExit
-              ? t("Exit code {code}", { code: exitCode ?? 0 })
-              : active
+          <span className="task-reader-log-state" data-failed={!!exit || undefined}>
+            {exit ??
+              (active
                 ? t("Live output")
                 : output?.cut
                   ? t("Showing the last {size}", { size: formatBytes(TASK_TAIL_LIMIT) })
-                  : t(TASK_STATUS_LABELS[task.status])}
+                  : t(TASK_STATUS_LABELS[task.status]))}
           </span>
           <div className="task-reader-log-actions">
             <VisibleOutputCopy text={preview.text} />
@@ -353,12 +352,25 @@ export function TaskRow({
   enabled: boolean;
   onStatus: (task: BackgroundTaskRecord) => void;
 }) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const detailId = useId();
+  const label = useMemo(
+    () =>
+      Array.from(taskDisplayLabel(task.command).matchAll(/\S+/g), ({ 0: word, index }) => (
+        <Fragment key={index}>
+          {index > 0 && " "}
+          <span>{word}</span>
+        </Fragment>
+      )),
+    [task.command],
+  );
   const active = isActiveTask(task);
-  const { summary } = splitTaskCommand(task.command);
-  const duration = taskElapsed(task, now);
-  const start = formatTaskStart(task.startedAt, locale);
+  const exit =
+    !active && task.exitCode !== undefined && task.exitCode !== 0
+      ? t("Exit code {code}", { code: task.exitCode })
+      : undefined;
+  const status = t(TASK_STATUS_LABELS[task.status]);
+  const error = task.error?.trim().split(/\r?\n|\r/, 1)[0];
   return (
     <li
       className="task-reader-item"
@@ -374,10 +386,34 @@ export function TaskRow({
         aria-controls={open ? detailId : undefined}
         onClick={onToggle}
       >
-        <TaskStatusIcon status={task.status} />
-        <span className="task-reader-names">
-          <code className="task-reader-summary">{summary}</code>
-          {!open && active && (
+        <span className="task-item-main">
+          <TaskStatusIcon status={task.status} />
+          <code className="task-item-label" title={task.command}>
+            {label}
+          </code>
+          <span className="task-item-badge status" data-status={task.status}>
+            {!open && task.status === "failed" && exit ? (
+              <>
+                <span className="sr-only">{status}</span>
+                {exit}
+              </>
+            ) : (
+              status
+            )}
+            <ChevronRight className="task-reader-chevron" aria-hidden="true" />
+          </span>
+        </span>
+        <span className="task-item-sub">
+          <span className="tabular-nums">{task.id}</span>
+          {(active || task.endedAt !== undefined) && (
+            <time className="tabular-nums">{taskElapsed(task, now)}</time>
+          )}
+          {!open && error && (
+            <span className="task-reader-last" title={error}>
+              {error}
+            </span>
+          )}
+          {!open && !error && active && (
             <TaskLastLine
               projectId={projectId}
               owner={owner}
@@ -386,19 +422,12 @@ export function TaskRow({
               enabled={enabled}
             />
           )}
-          <small className="task-reader-start">
-            {start} · {duration}
-          </small>
         </span>
-        <span className="status task-reader-status" data-status={task.status}>
-          {t(TASK_STATUS_LABELS[task.status])}
-        </span>
-        <time className="task-reader-duration tabular-nums">{duration}</time>
-        <ChevronRight className="task-reader-chevron" aria-hidden="true" />
       </button>
       {open && (
         <TaskDetail
           id={detailId}
+          exit={exit}
           projectId={projectId}
           owner={owner}
           task={task}

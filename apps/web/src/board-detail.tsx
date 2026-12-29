@@ -7,17 +7,8 @@ import {
   type TicketSummary,
   ticketTitle,
 } from "@eevee/protocol";
-import {
-  Check,
-  ChevronRight,
-  CircleX,
-  MessageSquare,
-  RotateCcw,
-  SquareTerminal,
-  Trash2,
-  Users,
-} from "lucide-react";
-import { Activity, useCallback, useEffect, useId, useRef, useState } from "react";
+import { Check, CircleX, MessageSquare, RotateCcw, SquareTerminal, Trash2 } from "lucide-react";
+import { Activity, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ActionMenu } from "./action-menu.tsx";
 import { api, useAction, useQuery } from "./api.ts";
 import { type BoardSelection, ticketAnchor, ticketDetailView } from "./board.ts";
@@ -81,6 +72,83 @@ function WorkerUsage({ projectId, id }: { projectId: ProjectId; id: TicketId }) 
   return <TicketUsageBadge usage={usage[id]} detailed />;
 }
 
+type DetailTab = "overview" | "workers";
+
+function TicketTabs({
+  id,
+  tab,
+  select,
+  workStats,
+}: {
+  id: string;
+  tab: DetailTab;
+  select: (tab: DetailTab) => void;
+  workStats: ReturnType<typeof ticketWorkStats>;
+}) {
+  const { t } = useI18n();
+  const failed = `${t("Failed")} ${workStats.failed}`;
+  return (
+    <div
+      className="ticket-tabs"
+      role="tablist"
+      aria-label={t("Ticket")}
+      onKeyDown={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        let next: DetailTab;
+        switch (event.key) {
+          case "ArrowLeft":
+          case "ArrowRight":
+            next = tab === "workers" ? "overview" : "workers";
+            break;
+          case "Home":
+            next = "overview";
+            break;
+          case "End":
+            next = "workers";
+            break;
+          default:
+            return;
+        }
+        event.preventDefault();
+        select(next);
+        document.getElementById(`${id}-${next}`)?.focus();
+      }}
+    >
+      {(["overview", "workers"] as const).map((value) => (
+        <button
+          key={value}
+          type="button"
+          role="tab"
+          id={`${id}-${value}`}
+          aria-controls={`${id}-${value}-panel`}
+          aria-selected={tab === value}
+          tabIndex={tab === value ? 0 : -1}
+          onClick={() => select(value)}
+        >
+          {value === "overview" ? (
+            t("Overview")
+          ) : (
+            <>
+              {t("Workers")}
+              <span className="ticket-work-count">{workStats.total}</span>
+              {workStats.active > 0 && (
+                <span className="ticket-work-dot" title={t("has active Workers")}>
+                  <span className="sr-only">{t("has active Workers")}</span>
+                </span>
+              )}
+              {workStats.failed > 0 && (
+                <span className="ticket-work-dot" data-failed title={failed}>
+                  <span className="sr-only">{failed}</span>
+                </span>
+              )}
+            </>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function BoardDetail(props: BoardDetailProps) {
   const {
     projectId,
@@ -105,11 +173,15 @@ export function BoardDetail(props: BoardDetailProps) {
   const [reopenAttempts] = useState(() => new TicketMutationAttempts());
   const [mentionsOpen, setMentionsOpen] = useState(false);
   const bodyScope = useRef<HTMLDivElement>(null);
-  const workRef = useRef<HTMLElement>(null);
-  const workHeadingRef = useRef<HTMLButtonElement>(null);
-  const [workersOpen, setWorkersOpen] = useState(false);
-  const workHeadingId = useId();
-  const reader = useReadingMemory<HTMLDivElement>(`board-ticket:${summary.id}`);
+  const tabId = useId();
+  const [detailTab, setDetailTab] = useState<DetailTab>(
+    selection.workerId ? "workers" : "overview",
+  );
+  const lastWorker = useRef(selection.workerId);
+  const lastQuote = useRef(selection.quote);
+  const workerScope = useRef<HTMLDivElement>(null);
+  const reader = useReadingMemory<HTMLElement>(`board-ticket:${summary.id}`);
+  const workerReader = useReadingMemory<HTMLDivElement>(`board-workers:${summary.id}`);
   const pending = pendingTicketQuestions(summary, questions);
   const view = ticketDetailView(summary, ticket, pending.length > 0);
   const title = ticket ? ticketTitle(ticket.content) || summary.title : summary.title;
@@ -123,13 +195,28 @@ export function BoardDetail(props: BoardDetailProps) {
   const openWorkers = view.workers.filter((worker) => worker.closedAt === undefined);
   const singleWorker = selection.workerId !== undefined;
 
-  function showProgress() {
-    setWorkersOpen(true);
-    requestAnimationFrame(() => {
-      workHeadingRef.current?.focus({ preventScroll: true });
-      workRef.current?.scrollIntoView({ block: "start" });
-    });
-  }
+  const showWorkers = view.hasWork && detailTab === "workers";
+  useLayoutEffect(() => {
+    if (inactive) return;
+    if (selection.workerId) {
+      lastWorker.current = selection.workerId;
+      setDetailTab("workers");
+      return;
+    }
+    if (selection.quote && selection.quote !== lastQuote.current) {
+      lastQuote.current = selection.quote;
+      lastWorker.current = undefined;
+      setDetailTab("overview");
+      return;
+    }
+    if (!lastWorker.current || !view.hasWork) return;
+    const row = workerScope.current?.querySelector<HTMLAnchorElement>(
+      `[data-worker-id="${CSS.escape(lastWorker.current)}"]`,
+    );
+    lastWorker.current = undefined;
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  }, [inactive, selection.workerId, selection.quote, view.hasWork]);
 
   const hasBody = view.body.trim().length > 0;
   const quoteFocus = !inactive && !singleWorker ? selection.quote : undefined;
@@ -183,106 +270,93 @@ export function BoardDetail(props: BoardDetailProps) {
           </div>
         )}
         <Activity mode={singleWorker ? "hidden" : "visible"}>
-          <div ref={reader} className="ticket-sheet-scroll scroll">
-            <div className="ticket-sheet-measure">
-              <header className="ticket-sheet-head">
-                <h2 className="board-detail-title">{tabTitle}</h2>
-                <div className="board-detail-meta">
-                  <TicketStatus state={view.state} />
-                  {workStats.total > 0 && (
-                    <button
-                      type="button"
-                      className="ticket-progress-jump"
-                      title={t("{count} Workers", { count: workStats.total })}
-                      data-active={workStats.active > 0 || undefined}
-                      data-failed={workStats.failed > 0 || undefined}
-                      onClick={showProgress}
-                    >
-                      <Users aria-hidden="true" />
-                      <span className="sr-only">
-                        {t("{count} Workers", { count: workStats.total })}
-                      </span>
-                      <span aria-hidden="true">{workStats.total}</span>
-                      {workStats.failed > 0 && (
-                        <span className="ticket-worker-failures">
-                          {t("Failed")} {workStats.failed}
-                        </span>
-                      )}
-                      {summary.activeTasks > 0 && (
-                        <span className="ticket-background-count" title={t("Background tasks")}>
-                          <SquareTerminal aria-hidden="true" />
-                          <span className="sr-only">{t("Background tasks")}</span>{" "}
-                          {summary.activeTasks}
-                        </span>
-                      )}
-                    </button>
-                  )}
-                  {ticket && (
-                    <div className="ticket-actions">
-                      <ActionMenu
-                        label={t("Ticket actions")}
-                        groups={[
-                          [
-                            {
-                              label: "Related conversations",
-                              icon: <MessageSquare />,
-                              run: () => setMentionsOpen(true),
-                            },
-                            ...(unreadFinish
-                              ? [
-                                  {
-                                    label: "Mark as read" as const,
-                                    icon: <Check />,
-                                    run: () => markTicketRead(projectId, summary),
-                                  },
-                                ]
-                              : []),
-                          ],
-                          [
-                            ...(closed
-                              ? [
-                                  {
-                                    label: "Reopen" as const,
-                                    icon: <RotateCcw />,
-                                    run: () => {
-                                      const input = reopenAttempts.for(ticket.id, ticket.revision);
-                                      void action.run(async () => {
-                                        try {
-                                          await api.openTicket(projectId, ticket.id, input);
-                                          reopenAttempts.forget(ticket.id, input.revision);
-                                          retry();
-                                        } catch (error) {
-                                          if (isRevisionConflict(error)) {
-                                            reopenAttempts.forget(ticket.id, input.revision);
-                                            retry();
-                                          }
-                                          throw error;
-                                        }
-                                      });
-                                    },
-                                  },
-                                  {
-                                    label: "Delete ticket" as const,
-                                    icon: <Trash2 />,
-                                    run: () =>
-                                      setDeleteInput(ticketMutationRequest(ticket.revision)),
-                                  },
-                                ]
-                              : [
-                                  {
-                                    label: "Close ticket" as const,
-                                    icon: <CircleX />,
-                                    run: () =>
-                                      setCloseInput(ticketMutationRequest(ticket.revision)),
-                                  },
-                                ]),
-                          ],
-                        ]}
-                      />
-                    </div>
-                  )}
+          <header className="ticket-sheet-head ticket-sheet-measure">
+            <h2 className="board-detail-title">{tabTitle}</h2>
+            <div className="board-detail-meta">
+              <TicketStatus state={view.state} />
+              {summary.activeTasks > 0 && (
+                <span className="ticket-background-count" title={t("Tasks")}>
+                  <SquareTerminal aria-hidden="true" />
+                  <span className="sr-only">{t("Tasks")}</span> {summary.activeTasks}
+                </span>
+              )}
+              {ticket && (
+                <div className="ticket-actions">
+                  <ActionMenu
+                    label={t("Ticket actions")}
+                    groups={[
+                      [
+                        {
+                          label: "Related conversations",
+                          icon: <MessageSquare />,
+                          run: () => setMentionsOpen(true),
+                        },
+                        ...(unreadFinish
+                          ? [
+                              {
+                                label: "Mark as read" as const,
+                                icon: <Check />,
+                                run: () => markTicketRead(projectId, summary),
+                              },
+                            ]
+                          : []),
+                      ],
+                      [
+                        ...(closed
+                          ? [
+                              {
+                                label: "Reopen" as const,
+                                icon: <RotateCcw />,
+                                run: () => {
+                                  const input = reopenAttempts.for(ticket.id, ticket.revision);
+                                  void action.run(async () => {
+                                    try {
+                                      await api.openTicket(projectId, ticket.id, input);
+                                      reopenAttempts.forget(ticket.id, input.revision);
+                                      retry();
+                                    } catch (error) {
+                                      if (isRevisionConflict(error)) {
+                                        reopenAttempts.forget(ticket.id, input.revision);
+                                        retry();
+                                      }
+                                      throw error;
+                                    }
+                                  });
+                                },
+                              },
+                              {
+                                label: "Delete ticket" as const,
+                                icon: <Trash2 />,
+                                run: () => setDeleteInput(ticketMutationRequest(ticket.revision)),
+                              },
+                            ]
+                          : [
+                              {
+                                label: "Close ticket" as const,
+                                icon: <CircleX />,
+                                run: () => setCloseInput(ticketMutationRequest(ticket.revision)),
+                              },
+                            ]),
+                      ],
+                    ]}
+                  />
                 </div>
-              </header>
+              )}
+            </div>
+          </header>
+          {view.hasWork && (
+            <TicketTabs id={tabId} tab={detailTab} select={setDetailTab} workStats={workStats} />
+          )}
+          <section
+            ref={reader}
+            className="ticket-sheet-scroll scroll"
+            id={`${tabId}-overview-panel`}
+            role={view.hasWork ? "tabpanel" : undefined}
+            aria-labelledby={view.hasWork ? `${tabId}-overview` : undefined}
+            tabIndex={0}
+            hidden={showWorkers}
+          >
+            <div className="ticket-sheet-measure">
               {pending.length > 0 && (
                 <div className="ticket-questions">
                   {pending.map((item) => (
@@ -332,42 +406,31 @@ export function BoardDetail(props: BoardDetailProps) {
                   </span>
                 )}
               </footer>
-              {workStats.total > 0 && (
-                <section
-                  ref={workRef}
-                  className="ticket-work-section"
-                  aria-labelledby={workHeadingId}
-                >
-                  <h3>
-                    <button
-                      type="button"
-                      ref={workHeadingRef}
-                      id={workHeadingId}
-                      aria-expanded={workersOpen}
-                      className="ticket-work-heading"
-                      onClick={() => setWorkersOpen(!workersOpen)}
-                    >
-                      <ChevronRight aria-hidden="true" />
-                      <span>{t("Workers")}</span>
-                      <span className="ticket-work-count">{workStats.total}</span>
-                      {workersOpen && <WorkerUsage projectId={projectId} id={summary.id} />}
-                    </button>
-                  </h3>
-                  {workersOpen && (
-                    <TicketWorkers
-                      projectId={projectId}
-                      ticketId={summary.id}
-                      workers={view.workers}
-                      openWorker={navigate}
-                    />
-                  )}
-                </section>
-              )}
             </div>
-          </div>
+          </section>
+          {view.hasWork && (
+            <div
+              ref={workerReader}
+              className="ticket-sheet-scroll scroll"
+              role="tabpanel"
+              id={`${tabId}-workers-panel`}
+              aria-labelledby={`${tabId}-workers`}
+              hidden={!showWorkers}
+            >
+              <div className="ticket-sheet-measure" ref={workerScope}>
+                {showWorkers && <WorkerUsage projectId={projectId} id={summary.id} />}
+                <TicketWorkers
+                  projectId={projectId}
+                  ticketId={summary.id}
+                  workers={view.workers}
+                  openWorker={navigate}
+                />
+              </div>
+            </div>
+          )}
         </Activity>
       </div>
-      {ticket && !inactive && !singleWorker && (
+      {ticket && !inactive && !singleWorker && !showWorkers && (
         <SelectionQuote
           scope={bodyScope}
           quote={quote}

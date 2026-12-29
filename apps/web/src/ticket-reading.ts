@@ -13,6 +13,16 @@ export function ticketWorkerSelection(id: TicketId, worker: TicketWorker): Board
   return { ...session, entryId: worker.reply.entryId };
 }
 
+const workerTier = { running: 0, queued: 0, failed: 0, replied: 1, idle: 1, closed: 2 };
+
+export function orderTicketWorkers(workers: readonly TicketWorker[]): TicketWorker[] {
+  return workers.toSorted(
+    (a, b) =>
+      workerTier[workerActivityState(a)] - workerTier[workerActivityState(b)] ||
+      b.startedAt - a.startedAt,
+  );
+}
+
 export function ticketWorkStats(workers: readonly TicketWorker[]) {
   let active = 0;
   let failed = 0;

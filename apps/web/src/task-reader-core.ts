@@ -1,6 +1,8 @@
 import type { BackgroundTaskRecord } from "@eevee/protocol";
 import { isActiveTask, isFailedTask, partitionTasks } from "./worker-tasks-core.ts";
 
+export { splitTaskCommand } from "./worker-tasks-core.ts";
+
 export type TaskFilterMode = "all" | "active" | "failed";
 
 export const TASK_RECENT_LIMIT = 5;
@@ -29,113 +31,6 @@ export function taskQuickMenuModel(
     kind: "ready",
     active: active.slice(0, POPOVER_ACTIVE_LIMIT),
     recent: past.slice(0, POPOVER_RECENT_LIMIT),
-  };
-}
-
-const ASSIGNMENT_NAME = /(\$env:)?[A-Za-z_][A-Za-z0-9_]*=/y;
-
-function skipSpaces(text: string, from: number): number {
-  let index = from;
-  while (index < text.length && /\s/.test(text[index] ?? "")) index++;
-  return index;
-}
-
-function skipParens(text: string, openIndex: number): number {
-  let depth = 0;
-  let index = openIndex;
-  while (index < text.length) {
-    const char = text[index];
-    if (char === "\\") {
-      index += 2;
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      const quote = char;
-      index++;
-      while (index < text.length && text[index] !== quote) {
-        index += text[index] === "\\" ? 2 : 1;
-      }
-      if (index >= text.length) return -1;
-      index++;
-      continue;
-    }
-    if (char === "(") depth++;
-    else if (char === ")") {
-      depth--;
-      if (depth === 0) return index + 1;
-    }
-    index++;
-  }
-  return -1;
-}
-
-function assignmentEnd(text: string, index: number): number {
-  ASSIGNMENT_NAME.lastIndex = index;
-  const match = ASSIGNMENT_NAME.exec(text);
-  if (!match) return -1;
-  let cursor = index + match[0].length;
-  const quote = text[cursor];
-  if (quote === '"' || quote === "'") {
-    cursor++;
-    while (cursor < text.length && text[cursor] !== quote) {
-      cursor += quote === '"' && text[cursor] === "\\" ? 2 : 1;
-    }
-    return cursor < text.length ? cursor + 1 : -1;
-  }
-  while (cursor < text.length) {
-    const char = text[cursor];
-    if (char === "$" && text[cursor + 1] === "(") {
-      const end = skipParens(text, cursor + 1);
-      if (end === -1) return -1;
-      cursor = end;
-      continue;
-    }
-    if (char && /[\s;&|]/.test(char)) break;
-    cursor++;
-  }
-  return cursor;
-}
-
-export type TaskCommandDisplay = {
-  readonly summary: string;
-  readonly prefix?: string;
-};
-
-export function splitTaskCommand(command: string): TaskCommandDisplay {
-  let cursor = skipSpaces(command, 0);
-  let lastAssignEnd = -1;
-  let summaryStart = cursor;
-  for (let guard = 0; guard < 64; guard++) {
-    let assignStart = cursor;
-    let tokenEnd = assignmentEnd(command, assignStart);
-    if (tokenEnd === -1 && command.startsWith("env", cursor)) {
-      const afterEnv = cursor + 3;
-      if (afterEnv < command.length && /\s/.test(command[afterEnv] ?? "")) {
-        assignStart = skipSpaces(command, afterEnv);
-        tokenEnd = assignmentEnd(command, assignStart);
-      }
-    }
-    if (tokenEnd === -1) break;
-    lastAssignEnd = tokenEnd;
-    cursor = skipSpaces(command, tokenEnd);
-    summaryStart = cursor;
-    if (command.startsWith("&&", cursor)) {
-      cursor = skipSpaces(command, cursor + 2);
-      summaryStart = cursor;
-      continue;
-    }
-    if (command[cursor] === ";") {
-      cursor = skipSpaces(command, cursor + 1);
-      summaryStart = cursor;
-      continue;
-    }
-    if (assignmentEnd(command, cursor) !== -1) continue;
-    break;
-  }
-  if (lastAssignEnd === -1 || summaryStart >= command.length) return { summary: command };
-  return {
-    summary: command.slice(summaryStart),
-    prefix: command.slice(0, lastAssignEnd).trim(),
   };
 }
 

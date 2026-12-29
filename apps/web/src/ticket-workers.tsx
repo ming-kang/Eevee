@@ -8,13 +8,26 @@ import {
   WorkerId,
 } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
-import { ArrowLeft, ChevronRight, CircleX, SquareTerminal, Undo2 } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  Clock,
+  LoaderCircle,
+  MessageSquareText,
+  SquareTerminal,
+  Undo2,
+} from "lucide-react";
 import { Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActionMenu } from "./action-menu.tsx";
 import { ticketAddress } from "./address.ts";
 import { api } from "./api.ts";
 import { type BoardSelection, WORKER_ACTIVITY_LABELS, workerActivityState } from "./board.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
+import { problemText } from "./error-messages.ts";
 import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
@@ -27,11 +40,21 @@ import type { SettingsSection } from "./settings.tsx";
 import { useTaskList } from "./task-list.ts";
 import { TaskReader } from "./task-reader.tsx";
 import { RunProfile } from "./ticket-profile.tsx";
-import { ticketWorkerSelection } from "./ticket-reading.ts";
+import { orderTicketWorkers, ticketWorkerSelection } from "./ticket-reading.ts";
 import type { ReturnToReading } from "./transcript-viewport.ts";
 import { Empty, ErrorLine, Loading } from "./ui.tsx";
 import { WorkerCloseDialog } from "./worker-close-dialog.tsx";
 import { canCloseWorker, workerDisplayName, workerFailureSettings } from "./worker-targets.ts";
+import { activeTaskCount } from "./worker-tasks-core.ts";
+
+const workerStatusIcons = {
+  queued: Clock,
+  running: LoaderCircle,
+  failed: CircleAlert,
+  replied: MessageSquareText,
+  idle: CircleDashed,
+  closed: CircleCheck,
+};
 
 export function TicketWorkers({
   projectId,
@@ -48,8 +71,9 @@ export function TicketWorkers({
   if (!workers.length) return null;
   return (
     <ul className="ticket-workers">
-      {workers.map((worker) => {
+      {orderTicketWorkers(workers).map((worker) => {
         const status = workerActivityState(worker);
+        const StatusIcon = workerStatusIcons[status];
         const target = ticketWorkerSelection(ticketId, worker);
         const note = worker.failure
           ? failureSummary(worker.failure, t)
@@ -61,15 +85,21 @@ export function TicketWorkers({
             <PlaceLink
               href={ticketAddress(projectId, target)}
               className="ticket-work-row"
+              data-worker-id={worker.id}
               open={() => openWorker(target)}
             >
               <span className="ticket-worker-name">{worker.title}</span>
               <span className="ticket-status" data-status={status}>
+                <StatusIcon
+                  aria-hidden="true"
+                  className={status === "running" ? "animate-spin" : undefined}
+                />
                 {t(WORKER_ACTIVITY_LABELS[status])}
               </span>
               <ChevronRight aria-hidden="true" />
               {note && (
                 <span className="ticket-worker-note" title={note}>
+                  {!worker.failure && <strong>{t("Worker reply")}</strong>}
                   {note}
                 </span>
               )}
@@ -195,6 +225,13 @@ function WorkerSession({
     [ticket.id, workerId],
   );
   const taskList = useTaskList({ projectId, owner, enabled: !inactive });
+  const activeCount =
+    taskList.loaded && !taskList.error ? activeTaskCount(taskList.tasks) : undefined;
+  const taskLabel = taskList.error
+    ? `${t("Tasks")} · ${problemText(taskList.error, t)}`
+    : activeCount
+      ? `${t("Tasks")} · ${t("{count} active", { count: activeCount })}`
+      : t("Tasks");
   const [attempt, setAttempt] = useState(0);
   const connect = useCallback(
     (signal: AbortSignal, from?: number) => {
@@ -278,22 +315,26 @@ function WorkerSession({
               </span>
               <RunProfile worker={worker} />
             </div>
-            {(taskList.tasks.length > 0 || taskList.error) && (
-              <button
-                type="button"
-                hidden={!!taskView}
-                className="worker-tasks-button"
-                ref={taskButton}
-                title={t("Background tasks")}
-                onClick={() => openTask()}
-              >
+            <button
+              type="button"
+              hidden={!!taskView}
+              className="worker-tasks-button"
+              ref={taskButton}
+              title={taskLabel}
+              aria-label={taskLabel}
+              aria-busy={!taskList.loaded && !taskList.error}
+              onClick={() => openTask()}
+            >
+              {taskList.error ? (
+                <CircleAlert aria-hidden="true" className="text-(--ev-danger)" />
+              ) : (
                 <SquareTerminal aria-hidden="true" />
-                <span>{t("Background tasks")}</span>
-                {taskList.tasks.length > 0 && (
-                  <span className="tabular-nums">{taskList.tasks.length}</span>
-                )}
-              </button>
-            )}
+              )}
+              <span className="worker-tasks-label">{taskList.error ? t("Tasks") : taskLabel}</span>
+              {!!activeCount && (
+                <span className="worker-tasks-compact tabular-nums">{activeCount}</span>
+              )}
+            </button>
             {!taskView && resume && (
               <button
                 type="button"

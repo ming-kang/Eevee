@@ -15,7 +15,7 @@ import {
   WORKER_ACTIVITY_LABELS,
   workerActivityState,
 } from "./board.ts";
-import { ticketWorkerSelection, ticketWorkStats } from "./ticket-reading.ts";
+import { orderTicketWorkers, ticketWorkerSelection, ticketWorkStats } from "./ticket-reading.ts";
 
 const worker = (serial: number, overrides: Partial<TicketWorker> = {}): TicketWorker => ({
   id: WorkerId.from(serial),
@@ -126,7 +126,19 @@ test("ticket top omits task failure counts and keeps active tasks and Worker fai
   assert.doesNotMatch(source, /background tasks failed/);
   assert.doesNotMatch(css, /\.ticket-task-failed/);
   assert.match(source, /summary\.activeTasks > 0/);
-  assert.match(source, /data-failed=\{workStats\.failed > 0 \|\| undefined\}/);
+  assert.match(source, /workStats\.failed > 0 && \(\s*<span [^>]*data-failed/);
+});
+
+test("Overview and Workers share a tab strip and retain separate reading surfaces", () => {
+  const source = readFileSync(new URL("./board-detail.tsx", import.meta.url), "utf8");
+  assert.match(source, /role="tablist"/);
+  assert.match(source, /t\("Overview"\)/);
+  assert.match(source, /t\("has active Workers"\)/);
+  assert.match(source, /ArrowLeft/);
+  assert.match(source, /ArrowRight/);
+  assert.match(source, /<WorkerUsage/);
+  assert.equal(source.match(/className="ticket-sheet-scroll scroll"/g)?.length, 2);
+  assert.doesNotMatch(source, /ticket-progress-jump|ticket-work-heading/);
 });
 
 test("opening a Worker suspends the ticket reader and its interactive Markdown without resetting it", () => {
@@ -138,7 +150,10 @@ test("opening a Worker suspends the ticket reader and its interactive Markdown w
   assert.match(reader, /className="ticket-sheet-scroll scroll"/);
   assert.match(reader, /<Markdown source=\{view.body\} genui="local"/);
   assert.doesNotMatch(reader, /<WorkerDetail/);
-  assert.match(source, /ticket && !inactive && !singleWorker && \(\s*<SelectionQuote/);
+  assert.match(
+    source,
+    /ticket && !inactive && !singleWorker && !showWorkers && \(\s*<SelectionQuote/,
+  );
 });
 
 test("ticket detail keeps selection quotes and lifecycle actions, not a whole-ticket quote button", () => {
@@ -203,6 +218,25 @@ test("a displayed Worker reply goes straight to its source, never to an obsolete
     session,
   );
   assert.deepEqual(ticketWorkerSelection(id, worker(1)), session);
+});
+
+test("active and failed Workers lead idle and replied Workers, with closed Workers last", () => {
+  const failure = { reason: "rateLimit", detail: "429" };
+  const workers = [
+    worker(1, { activity: "queued" }),
+    worker(2, { failure }),
+    worker(3, { activity: "running" }),
+    worker(4),
+    worker(5, { reply: { entryId: 1, summary: "Done" } }),
+    worker(6, { failure, closedAt: 900 }),
+    worker(7, { activity: "closed" }),
+  ];
+  const before = workers.slice();
+  assert.deepEqual(
+    orderTicketWorkers(workers).map((item) => item.id),
+    [3, 2, 1, 5, 4, 7, 6].map((id) => WorkerId.from(id)),
+  );
+  assert.deepEqual(workers, before);
 });
 
 test("work progress stats separate open, running, failed and closed workers", () => {

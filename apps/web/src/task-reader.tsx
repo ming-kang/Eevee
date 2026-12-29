@@ -8,7 +8,7 @@ import type { TaskList } from "./task-list.ts";
 import { filterTasksByMode, TASK_RECENT_LIMIT, type TaskFilterMode } from "./task-reader-core.ts";
 import { ErrorLine } from "./ui.tsx";
 import { TaskRow, useTaskClock } from "./worker-tasks.tsx";
-import { isFailedTask, partitionTasks } from "./worker-tasks-core.ts";
+import { activeTaskCount, isFailedTask, partitionTasks } from "./worker-tasks-core.ts";
 
 export type TaskReaderProps = {
   readonly projectId: ProjectId;
@@ -66,9 +66,9 @@ export function TaskReader({
     setOpened(focus.taskId);
   }, [focus]);
 
-  const { active: allActive } = useMemo(() => partitionTasks(tasks), [tasks]);
+  const activeCount = useMemo(() => activeTaskCount(tasks), [tasks]);
   const failedCount = useMemo(() => tasks.filter(isFailedTask).length, [tasks]);
-  const now = useTaskClock(allActive.length > 0, enabled);
+  const now = useTaskClock(activeCount > 0, enabled);
   const trimmedQuery = query.trim();
 
   const { active: activeMatches, past } = useMemo(
@@ -93,18 +93,13 @@ export function TaskReader({
     row.scrollIntoView({ block: owner.kind === "worker" ? "start" : "nearest" });
   }, [focus, tasks, opened, enabled, hidden, owner.kind]);
 
-  const pastTitle = trimmedQuery
-    ? t("Matching tasks")
-    : mode === "failed"
-      ? t("Failed")
-      : t("Recently finished");
   const emptyMessage = !loaded
     ? t("Loading…")
-    : tasks.length === 0
-      ? t("No background tasks.")
+    : trimmedQuery || mode === "failed"
+      ? t("No matching tasks.")
       : mode === "active"
-        ? t("No running tasks.")
-        : t("No matching tasks.");
+        ? t("No active tasks.")
+        : t("No tasks yet.");
 
   const renderRows = (rows: readonly BackgroundTaskRecord[]) => (
     <ul className="task-reader-list">
@@ -125,10 +120,10 @@ export function TaskReader({
   );
 
   return (
-    <section ref={scope} className="task-reader" hidden={hidden} aria-label={t("Background tasks")}>
+    <section ref={scope} className="task-reader" hidden={hidden} aria-label={t("Tasks")}>
       <header className="task-reader-head">
         <div className="task-reader-head-top">
-          <h2 className="task-reader-title">{t("Background tasks")}</h2>
+          <h2 className="task-reader-title">{t("Tasks")}</h2>
           <label className="task-reader-search">
             <Search aria-hidden="true" />
             <input
@@ -167,8 +162,8 @@ export function TaskReader({
             aria-pressed={mode === "active"}
             onClick={() => setMode("active")}
           >
-            {t("Running")}
-            {allActive.length > 0 && <small>{allActive.length}</small>}
+            {t("Active")}
+            {activeCount > 0 && <small>{activeCount}</small>}
           </button>
           <button
             type="button"
@@ -194,18 +189,18 @@ export function TaskReader({
       <div className="task-reader-scroll scroll" ref={bodyRef}>
         <div className="task-reader-measure">
           {activeMatches.length === 0 && past.length === 0 ? (
-            <p className="task-reader-empty">{emptyMessage}</p>
+            !error && !extra.error && <p className="task-reader-empty">{emptyMessage}</p>
           ) : (
             <>
               {activeMatches.length > 0 && (
                 <section className="task-reader-group">
-                  <h3 className="task-reader-group-title">{t("Running")}</h3>
+                  <h3 className="task-reader-group-title">{t("Active")}</h3>
                   {renderRows(activeMatches)}
                 </section>
               )}
               {visiblePast.length > 0 && (
                 <section className="task-reader-group">
-                  <h3 className="task-reader-group-title">{pastTitle}</h3>
+                  <h3 className="task-reader-group-title">{t("Recently finished")}</h3>
                   {renderRows(visiblePast)}
                 </section>
               )}
@@ -217,7 +212,7 @@ export function TaskReader({
                   onClick={() => setShowOlder((value) => !value)}
                 >
                   <ChevronRight aria-hidden="true" />
-                  <span>{t("Earlier tasks")}</span>
+                  <span>{t("Earlier")}</span>
                   <small>{earlierCount}</small>
                 </button>
               )}

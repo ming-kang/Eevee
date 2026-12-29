@@ -75,7 +75,7 @@ test("Task reader uses single time ordering, bounds streams, and renders exit co
   assert.doesNotMatch(worker + reader, /orderTasksForReading/);
   assert.match(reader, /filterTasksByMode/);
   assert.match(worker, /previewTaskOutput/);
-  assert.match(worker, /splitTaskCommand/);
+  assert.match(worker, /taskDisplayLabel\(task\.command\)/);
   assert.match(worker, /useQuery\(loadTail, 0, enabled && !active\)/);
   assert.match(worker, /useStream\(connect, receive, enabled && active\)/);
   assert.match(worker, /enabled: enabled && !logOpen/);
@@ -85,7 +85,8 @@ test("Task reader uses single time ordering, bounds streams, and renders exit co
 
 test("Worker opens the shared task reader instead of stacking it above a live transcript", () => {
   const ticket = source("ticket-workers.tsx");
-  assert.doesNotMatch(ticket, /CopyButton|<details|RunTasks/);
+  assert.doesNotMatch(ticket, /CopyButton|<details|RunTasks|taskList\.tasks\.length/);
+  assert.match(ticket, /activeTaskCount\(taskList\.tasks\)/);
   assert.match(ticket, /taskView && \(\s*<TaskReader/);
   assert.match(ticket, /focus=\{taskView.focus\}/);
   assert.match(ticket, /className="worker-detail-transcript" hidden=\{!!reader\}/);

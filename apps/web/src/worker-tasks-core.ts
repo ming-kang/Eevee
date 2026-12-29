@@ -38,6 +38,10 @@ export function isActiveTask(task: Pick<BackgroundTaskRecord, "status">): boolea
   return isActiveTaskStatus(task.status);
 }
 
+export function activeTaskCount(tasks: readonly BackgroundTaskRecord[]): number {
+  return tasks.filter(isActiveTask).length;
+}
+
 export function taskElapsed(task: BackgroundTaskRecord, now: number): string {
   const seconds = Math.max(0, Math.floor(((task.endedAt ?? now) - task.startedAt) / 1000));
   const units = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60];
@@ -127,6 +131,134 @@ export function updateTaskList(
   const current = tasks[index];
   if (!current || (!isActiveTask(current) && isActiveTask(next))) return tasks;
   return tasks.with(index, next);
+}
+
+const ASSIGNMENT_NAME = /(\$env:)?[A-Za-z_][A-Za-z0-9_]*=/y;
+
+function skipSpaces(text: string, from: number): number {
+  let index = from;
+  while (index < text.length && /\s/.test(text[index] ?? "")) index++;
+  return index;
+}
+
+function skipParens(text: string, openIndex: number): number {
+  let depth = 0;
+  let index = openIndex;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      const quote = char;
+      index++;
+      while (index < text.length && text[index] !== quote) {
+        index += text[index] === "\\" ? 2 : 1;
+      }
+      if (index >= text.length) return -1;
+      index++;
+      continue;
+    }
+    if (char === "(") depth++;
+    else if (char === ")") {
+      depth--;
+      if (depth === 0) return index + 1;
+    }
+    index++;
+  }
+  return -1;
+}
+
+function assignmentEnd(text: string, index: number): number {
+  ASSIGNMENT_NAME.lastIndex = index;
+  const match = ASSIGNMENT_NAME.exec(text);
+  if (!match) return -1;
+  let cursor = index + match[0].length;
+  const quote = text[cursor];
+  if (quote === '"' || quote === "'") {
+    cursor++;
+    while (cursor < text.length && text[cursor] !== quote) {
+      cursor += quote === '"' && text[cursor] === "\\" ? 2 : 1;
+    }
+    return cursor < text.length ? cursor + 1 : -1;
+  }
+  while (cursor < text.length) {
+    const char = text[cursor];
+    if (char === "$" && text[cursor + 1] === "(") {
+      const end = skipParens(text, cursor + 1);
+      if (end === -1) return -1;
+      cursor = end;
+      continue;
+    }
+    if (char && /[\s;&|]/.test(char)) break;
+    cursor++;
+  }
+  return cursor;
+}
+
+export type TaskCommandDisplay = {
+  readonly summary: string;
+  readonly prefix?: string;
+};
+
+export function splitTaskCommand(command: string): TaskCommandDisplay {
+  let cursor = skipSpaces(command, 0);
+  let lastAssignEnd = -1;
+  let summaryStart = cursor;
+  for (let guard = 0; guard < 64; guard++) {
+    let assignStart = cursor;
+    let tokenEnd = assignmentEnd(command, assignStart);
+    if (tokenEnd === -1 && command.startsWith("env", cursor)) {
+      const afterEnv = cursor + 3;
+      if (afterEnv < command.length && /\s/.test(command[afterEnv] ?? "")) {
+        assignStart = skipSpaces(command, afterEnv);
+        tokenEnd = assignmentEnd(command, assignStart);
+      }
+    }
+    if (tokenEnd === -1) break;
+    lastAssignEnd = tokenEnd;
+    cursor = skipSpaces(command, tokenEnd);
+    summaryStart = cursor;
+    if (command.startsWith("&&", cursor)) {
+      cursor = skipSpaces(command, cursor + 2);
+      summaryStart = cursor;
+      continue;
+    }
+    if (command[cursor] === ";") {
+      cursor = skipSpaces(command, cursor + 1);
+      summaryStart = cursor;
+      continue;
+    }
+    if (assignmentEnd(command, cursor) !== -1) continue;
+    break;
+  }
+  if (lastAssignEnd === -1 || summaryStart >= command.length) return { summary: command };
+  return {
+    summary: command.slice(summaryStart),
+    prefix: command.slice(0, lastAssignEnd).trim(),
+  };
+}
+
+const SCRIPT_RUNNER = /^(?:node|bun|python[\d.]*|bash|sh|pwsh)(?:\.exe)?$/i;
+
+export function taskDisplayLabel(command: string): string {
+  const { summary } = splitTaskCommand(command);
+  const words = summary.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+  const runner = SCRIPT_RUNNER.test(words[0] ?? "");
+  const parts = words.map((word, index) => {
+    if (word.startsWith("-") || word.includes("://")) return word;
+    const name = /^(["']?)[^"';|&=<>]*[/\\]([^"'\\/]+)\1$/.exec(word)?.[2];
+    if (!name) return word;
+    return runner && index === 1 ? name : `…/${name}`;
+  });
+  const file = parts.findIndex((part, index) => part !== words[index]);
+  let label = parts.join(" ");
+  if (file > 0 && ((runner && file === 1) || label.length > 64)) {
+    label = parts.slice(file).join(" ");
+  }
+  const chars = Array.from(label);
+  return chars.length <= 64 ? label : `${chars.slice(0, 39).join("")}…${chars.slice(-24).join("")}`;
 }
 
 export const TASK_LAST_LINE_BYTES = 2048;

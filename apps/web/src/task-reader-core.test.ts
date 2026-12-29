@@ -9,7 +9,12 @@ import {
   splitTaskCommand,
   taskQuickMenuModel,
 } from "./task-reader-core.ts";
-import { orderTasks, partitionTasks } from "./worker-tasks-core.ts";
+import {
+  activeTaskCount,
+  orderTasks,
+  partitionTasks,
+  taskDisplayLabel,
+} from "./worker-tasks-core.ts";
 
 function task(
   id: number,
@@ -44,6 +49,46 @@ test("active tasks lead and failures are never hoisted above newer finished task
     orderTasks(tasks).map((t) => t.command),
     ["running-new", "running-old", "recent-fail", "recent-ok", "mid-ok", "old-fail"],
   );
+});
+
+test("the task entry counts the same active statuses as the reader, never loaded history", () => {
+  const history = Array.from({ length: 12 }, (_, i) => task(i + 1, "build", "completed", 10, 20));
+  const active = (["queued", "running", "stopping"] as const).map((status, i) =>
+    task(20 + i, "test", status, 30),
+  );
+  const issues = (["failed", "interrupted", "timed_out", "cancelled"] as const).map((status, i) =>
+    task(30 + i, "test", status, 10, 25),
+  );
+  assert.equal(activeTaskCount(history), 0);
+  assert.equal(activeTaskCount([...active.slice(0, 2), ...history.slice(2)]), 2);
+  const all = [...active, ...history, ...issues];
+  assert.equal(activeTaskCount(all), 3);
+  assert.deepEqual(filterTasksByMode(all, "active", ""), active);
+  assert.deepEqual(filterTasksByMode(all, "failed", ""), issues.slice(0, 3));
+});
+
+test("task labels expose different scripts and arguments behind long shared prefixes", () => {
+  const prefix = 'env MODE=test TMP="a b" node .artifacts/t41/';
+  const commands = [
+    "check-width.mjs --mobile",
+    "check-width.mjs --desktop",
+    "render.mjs",
+    "matrix.mjs",
+  ];
+  const labels = commands.map((command) => taskDisplayLabel(prefix + command));
+  assert.deepEqual(labels, commands);
+  assert.equal(taskDisplayLabel("  npm    run  lint   "), "npm run lint");
+  assert.equal(taskDisplayLabel("node --test a.test.ts"), "node --test a.test.ts");
+  assert.equal(taskDisplayLabel("curl https://example.org/api"), "curl https://example.org/api");
+  const windows = taskDisplayLabel(
+    String.raw`$env:MODE="test"; node "C:\work space\tests\check width.mjs" --fr`,
+  );
+  assert.equal(windows, "check width.mjs --fr");
+  const long = taskDisplayLabel(
+    `node --conditions=eevee-source --test ${"test/".repeat(20)}find.test.ts --pattern=${"x".repeat(80)} --mobile`,
+  );
+  assert.ok(long.length <= 64 && long.includes("…"));
+  assert.ok(long.includes("find.test.ts") && long.endsWith("--mobile"));
 });
 
 test("task search and mode filters match full command, stripped summary, and id", () => {
