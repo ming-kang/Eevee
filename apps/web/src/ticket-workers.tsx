@@ -15,6 +15,7 @@ import { ticketAddress } from "./address.ts";
 import { api } from "./api.ts";
 import { type BoardSelection, WORKER_ACTIVITY_LABELS, workerActivityState } from "./board.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
+import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
@@ -28,7 +29,7 @@ import { TaskReader } from "./task-reader.tsx";
 import { RunProfile } from "./ticket-profile.tsx";
 import { ticketWorkerSelection } from "./ticket-reading.ts";
 import type { ReturnToReading } from "./transcript-viewport.ts";
-import { Dialog, Empty, ErrorLine, Loading } from "./ui.tsx";
+import { Empty, ErrorLine, Loading } from "./ui.tsx";
 import { WorkerCloseDialog } from "./worker-close-dialog.tsx";
 import { canCloseWorker, workerDisplayName, workerFailureSettings } from "./worker-targets.ts";
 
@@ -110,6 +111,10 @@ const WorkerToolDetail = lazyPart(async () => ({
   default: (await import("./history-tool-detail.tsx")).HistoryToolDetail,
 }));
 
+type WorkerReader =
+  | { kind: "tasks"; focus?: { taskId: BackgroundTaskId } }
+  | { kind: "record"; entryId: number; callId: string; name: string };
+
 function WorkerSession({
   projectId,
   ticket,
@@ -136,45 +141,54 @@ function WorkerSession({
   const { t } = useI18n();
   const [closing, setClosing] = useState(false);
   const [resume, setResume] = useState<ReturnToReading>();
-  const [record, setRecord] = useState<{ entryId: number; callId: string }>();
-  const openRecord = useCallback((entryId: number, callId: string) => {
-    setRecord({ entryId, callId });
-  }, []);
   const { entryId, taskId } = selection;
-  const linkedTask = useMemo(() => (taskId ? { focus: { taskId } } : undefined), [taskId]);
-  const [localTasks, setLocalTasks] = useState<{
-    entryId?: number;
-    focus?: { taskId: BackgroundTaskId };
-  }>();
-  if (localTasks && (taskId || localTasks.entryId !== entryId)) setLocalTasks(undefined);
-  const taskView = linkedTask ?? localTasks;
+  const linkedTask = useMemo(
+    () => (taskId ? { kind: "tasks" as const, focus: { taskId } } : undefined),
+    [taskId],
+  );
+  const [local, setLocal] = useState<{ entryId?: number; reader: WorkerReader }>();
+  if (local && (taskId || local.entryId !== entryId)) setLocal(undefined);
+  const reader = linkedTask ?? local?.reader;
+  const taskView = reader?.kind === "tasks" ? reader : undefined;
+  const record = reader?.kind === "record" ? reader : undefined;
   const back = useRef<HTMLButtonElement>(null);
   const taskButton = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLElement>(null);
-  const openTask = useCallback(
-    (taskId?: BackgroundTaskId) => {
+  const openReader = useCallback(
+    (reader: WorkerReader) => {
       opener.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setLocalTasks({ entryId, focus: taskId ? { taskId } : undefined });
+      setLocal({ entryId, reader });
       back.current?.focus({ preventScroll: true });
     },
     [entryId],
   );
+  const openTask = useCallback(
+    (taskId?: BackgroundTaskId) =>
+      openReader({ kind: "tasks", focus: taskId ? { taskId } : undefined }),
+    [openReader],
+  );
+  const openRecord = useCallback(
+    (entryId: number, callId: string, name: string) =>
+      openReader({ kind: "record", entryId, callId, name }),
+    [openReader],
+  );
   useLayoutEffect(() => {
     const target = opener.current;
-    if (taskView || !target) return;
+    if (reader || !target || inactive) return;
     opener.current = null;
     (target.isConnected && target !== document.body
       ? target
       : (taskButton.current ?? back.current)
     )?.focus({ preventScroll: true });
-  }, [taskView]);
+  }, [reader, inactive]);
   function returnToConversation() {
     if (taskId) {
       opener.current = taskButton.current ?? back.current;
       navigate({ id: ticket.id, workerId }, false);
-    } else setLocalTasks(undefined);
+    } else setLocal(undefined);
   }
+  useOverlay(!!local && !inactive, returnToConversation);
   const { id: workerId } = worker;
   const owner = useMemo(
     () => ({ kind: "worker" as const, ticketId: ticket.id, workerId }),
@@ -215,83 +229,94 @@ function WorkerSession({
   const state = workerActivityState(worker);
   const settings = workerFailureSettings([worker]);
 
-  const backLabel = t(taskView ? "Back to Worker conversation" : "Back");
+  const backLabel = t(reader ? "Back to Worker conversation" : "Back");
   return (
     <div className="worker-detail">
       <div className="worker-detail-toolbar">
         <button
           ref={back}
           type="button"
-          className="icon"
+          className={record ? "worker-record-back" : "icon"}
           aria-label={backLabel}
           title={backLabel}
-          onClick={taskView ? returnToConversation : leaveWorker}
+          onClick={reader ? returnToConversation : leaveWorker}
         >
           <ArrowLeft />
+          {record && <span>{backLabel}</span>}
         </button>
-        <div className="worker-identity">
-          {ticket.workers.length > 1 ? (
-            <Select
-              className="worker-target-picker"
-              ariaLabel={`${t("Switch Worker")}: ${worker.title}`}
-              value={workerId}
-              minWidth={250}
-              onChange={(next) => navigate({ id: ticket.id, workerId: next }, false)}
-              options={ticket.workers.map((item) => ({
-                value: item.id,
-                label: item.title,
-                title: workerDisplayName(item),
-                hint: `${item.id} · ${t(WORKER_ACTIVITY_LABELS[workerActivityState(item)])}`,
-              }))}
-            />
-          ) : (
-            <span className="worker-name" title={worker.title}>
-              {worker.title}
-            </span>
-          )}
-          <span className="worker-number">{workerId}</span>
-        </div>
-        <div className="worker-meta">
-          <span className="ticket-status" data-status={state}>
-            {t(WORKER_ACTIVITY_LABELS[state])}
-          </span>
-          <RunProfile worker={worker} />
-        </div>
-        {(taskList.tasks.length > 0 || taskList.error) && (
-          <button
-            type="button"
-            hidden={!!taskView}
-            className="worker-tasks-button"
-            ref={taskButton}
-            title={t("Background tasks")}
-            onClick={() => openTask()}
-          >
-            <SquareTerminal aria-hidden="true" />
-            <span>{t("Background tasks")}</span>
-            {taskList.tasks.length > 0 && (
-              <span className="tabular-nums">{taskList.tasks.length}</span>
+        {record ? (
+          <h2 className="worker-record-name" title={record.name}>
+            {record.name}
+          </h2>
+        ) : (
+          <>
+            <div className="worker-identity">
+              {ticket.workers.length > 1 ? (
+                <Select
+                  className="worker-target-picker"
+                  ariaLabel={`${t("Switch Worker")}: ${worker.title}`}
+                  value={workerId}
+                  minWidth={250}
+                  onChange={(next) => navigate({ id: ticket.id, workerId: next }, false)}
+                  options={ticket.workers.map((item) => ({
+                    value: item.id,
+                    label: item.title,
+                    title: workerDisplayName(item),
+                    hint: `${item.id} · ${t(WORKER_ACTIVITY_LABELS[workerActivityState(item)])}`,
+                  }))}
+                />
+              ) : (
+                <span className="worker-name" title={worker.title}>
+                  {worker.title}
+                </span>
+              )}
+              <span className="worker-number">{workerId}</span>
+            </div>
+            <div className="worker-meta">
+              <span className="ticket-status" data-status={state}>
+                {t(WORKER_ACTIVITY_LABELS[state])}
+              </span>
+              <RunProfile worker={worker} />
+            </div>
+            {(taskList.tasks.length > 0 || taskList.error) && (
+              <button
+                type="button"
+                hidden={!!taskView}
+                className="worker-tasks-button"
+                ref={taskButton}
+                title={t("Background tasks")}
+                onClick={() => openTask()}
+              >
+                <SquareTerminal aria-hidden="true" />
+                <span>{t("Background tasks")}</span>
+                {taskList.tasks.length > 0 && (
+                  <span className="tabular-nums">{taskList.tasks.length}</span>
+                )}
+              </button>
             )}
-          </button>
-        )}
-        {!taskView && resume && (
-          <button
-            type="button"
-            className="icon"
-            title={t("Back to reading")}
-            aria-label={t("Back to reading")}
-            onClick={resume.restore}
-          >
-            <Undo2 aria-hidden="true" />
-          </button>
-        )}
-        {canCloseWorker(worker) && (
-          <ActionMenu
-            label={t("Actions for {name}", { name: worker.title })}
-            groups={[[{ label: "Close Worker", icon: <CircleX />, run: () => setClosing(true) }]]}
-          />
+            {!taskView && resume && (
+              <button
+                type="button"
+                className="icon"
+                title={t("Back to reading")}
+                aria-label={t("Back to reading")}
+                onClick={resume.restore}
+              >
+                <Undo2 aria-hidden="true" />
+              </button>
+            )}
+            {canCloseWorker(worker) && (
+              <ActionMenu
+                label={t("Actions for {name}", { name: worker.title })}
+                groups={[
+                  [{ label: "Close Worker", icon: <CircleX />, run: () => setClosing(true) }],
+                ]}
+              />
+            )}
+          </>
         )}
       </div>
-      {!taskView && worker.failure && settings.length > 0 && (
+      {!reader && worker.failure && settings.length > 0 && (
         <div className="worker-detail-failure-actions">
           {settings.map(({ section, provider }) => (
             <button
@@ -315,7 +340,7 @@ function WorkerSession({
           hidden={inactive}
         />
       )}
-      <div className="worker-detail-transcript" hidden={!!taskView}>
+      <div className="worker-detail-transcript" hidden={!!reader}>
         <ErrorLine message={live.error || failure} />
         {live.error && (
           <button
@@ -331,12 +356,12 @@ function WorkerSession({
             key={workerId}
             projectId={projectId}
             remember
-            mode="log"
+            mode="worker"
             ticketId={ticket.id}
             messageFocus={focus}
             onReturn={setResume}
             view={live.view}
-            hidden={inactive || !!taskView}
+            hidden={inactive || !!reader}
             quote={quote}
             openSettings={openSettings}
             empty={t("No run messages yet.")}
@@ -347,18 +372,20 @@ function WorkerSession({
           />
         </PanelBoundary>
       </div>
-      {record && !inactive && (
-        <Dialog
-          title={workerDisplayName(worker)}
-          onClose={() => setRecord(undefined)}
-          className="worker-call"
-        >
+      {record && (
+        <section className="worker-call scroll" aria-label={record.name}>
           <PanelBoundary resetKeys={[record]}>
             <Suspense fallback={<Loading />}>
-              <WorkerToolDetail projectId={projectId} owner={owner} {...record} />
+              <WorkerToolDetail
+                projectId={projectId}
+                owner={owner}
+                entryId={record.entryId}
+                callId={record.callId}
+                quote={quote}
+              />
             </Suspense>
           </PanelBoundary>
-        </Dialog>
+        </section>
       )}
       {closing && (
         <WorkerCloseDialog

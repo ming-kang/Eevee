@@ -1,150 +1,100 @@
-import { assetUrl, type MessageAttachment, workspaceRoot } from "@eevee/protocol";
-import { Download, FileText, Link2 } from "lucide-react";
-import { useState } from "react";
-import { addressOf } from "./address.ts";
-import { api } from "./api.ts";
-import { AttachmentPreview, type AttachmentPreviewContent } from "./attachment-preview.tsx";
-import { CopyButton } from "./copy-button.tsx";
-import { formatBytes } from "./document-text.ts";
+import { TicketId } from "@eevee/protocol";
+import { FileText } from "lucide-react";
+import { addressOf, ticketAddress } from "./address.ts";
+import { copyText } from "./copy-text.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey } from "./i18n-core.ts";
-import { fileOrigin, type UserReference, userReferenceKey } from "./message-references.ts";
+import { type FileChip, messageAttachments } from "./message-attachments.ts";
+import { AttachmentGallery } from "./message-images.tsx";
+import { userReferenceKey } from "./message-references.ts";
 import { PlaceLink } from "./place-link.tsx";
-import { useRichMarkdown } from "./rich-markdown.tsx";
+import { type RichMarkdownEnv, useRichMarkdown } from "./rich-markdown.tsx";
+import type { Prose } from "./transcript.ts";
 
-function LocalFile({ file }: { file: Extract<MessageAttachment, { kind: "local" }> }) {
+function FileAction({ chip, rich }: { chip: FileChip; rich: RichMarkdownEnv }) {
   const { t } = useI18n();
-  const [status, setStatus] = useState<LocaleKey>("Check file");
-  async function check() {
-    setStatus("Checking…");
-    try {
-      const { file: current } = await api.listDirectories({
-        mode: "files",
-        inspect: true,
-        path: file.path,
-      });
-      setStatus(
-        !current
-          ? "File unavailable"
-          : current.size !== file.size || current.modifiedAt !== file.modifiedAt
-            ? "File changed"
-            : "Size and modification time match",
-      );
-    } catch {
-      setStatus("File unavailable");
-    }
-  }
-  return (
+  const label = (
     <>
-      <Link2 aria-hidden="true" />
-      <span>{file.path}</span>
-      <CopyButton label="Copy path" text={file.path} className="footer-icon-action" />
-      <button
-        type="button"
-        data-find-skip
-        title={t("Check file")}
-        disabled={status === "Checking…"}
-        onClick={() => void check()}
-      >
-        {t(status)}
-      </button>
+      <FileText aria-hidden="true" />
+      <span className="truncate">{chip.name}</span>
+      {chip.sizeLabel && (
+        <span className="shrink-0 text-subtle" data-find-skip>
+          {chip.sizeLabel}
+        </span>
+      )}
     </>
   );
+  switch (chip.action) {
+    case "download":
+      return (
+        <a href={chip.href} download={chip.name} title={`${t("Download file")} · ${chip.name}`}>
+          {label}
+        </a>
+      );
+    case "open-file":
+      return (
+        <PlaceLink
+          href={addressOf(chip.ref, rich.projectId)}
+          title={`${chip.ref.workspace} · ${chip.ref.path}`}
+          open={() => rich.openFileRef(chip.ref)}
+        >
+          {label}
+        </PlaceLink>
+      );
+    case "copy-path":
+      return (
+        <button
+          type="button"
+          title={`${t("Copy path")} · ${chip.path}`}
+          aria-label={`${t("Copy path")} · ${chip.name}`}
+          onClick={() => void copyText(chip.path, "Copied")}
+        >
+          {label}
+        </button>
+      );
+  }
 }
 
-function ImageButton({
-  image,
-  open,
-}: {
-  image: AttachmentPreviewContent & { src: string };
-  open: () => void;
-}) {
-  const { t } = useI18n();
-  const [failed, setFailed] = useState(false);
-  if (failed) return <span>{t("Image unavailable")}</span>;
-  return (
-    <button
-      type="button"
-      className="sent-image"
-      aria-label={t("Preview {name}", { name: image.name })}
-      onClick={open}
-    >
-      <img src={image.src} alt="" loading="lazy" onError={() => setFailed(true)} />
-    </button>
-  );
-}
-
-export function MessageReferences({ references }: { references: readonly UserReference[] }) {
+export function MessageReferences({ item }: { item: Pick<Prose, "references" | "images"> }) {
   const rich = useRichMarkdown();
   const { t } = useI18n();
-  const [preview, setPreview] = useState<AttachmentPreviewContent>();
-  const rows = references.map((reference) => {
-    const { file, label } = reference;
-    const url = rich && file?.kind === "asset" ? assetUrl(rich.projectId, file.assetId) : undefined;
-    const image =
-      url && file?.mimeType?.startsWith("image/") ? { name: label, src: url } : undefined;
-    return { reference, url, image };
-  });
+  const { images, files } = messageAttachments(item, rich?.projectId, (number) =>
+    t("Image {number}", { number }),
+  );
+  const tags = item.references?.filter((reference) => !reference.file || !rich);
   return (
     <>
-      <ul className="message-references">
-        {rows.map(({ reference, url, image }, position) => {
-          const { file, detail, label } = reference;
-          const key = `${userReferenceKey(reference)}:${position}`;
-          if (!file || !rich)
+      {!!tags?.length && (
+        <ul className="message-reference-tags">
+          {tags.map((tag) => {
+            const id = tag.detail;
             return (
-              <li key={key} title={detail}>
-                {label}
+              <li key={userReferenceKey(tag)} title={id}>
+                {rich && tag.kind === "ticket" && TicketId.is(id) ? (
+                  <PlaceLink
+                    href={ticketAddress(rich.projectId, { id })}
+                    open={() =>
+                      rich.openBoardRef({ kind: "ticket", ticketId: id, selection: { id } })
+                    }
+                  >
+                    {tag.label}
+                  </PlaceLink>
+                ) : (
+                  tag.label
+                )}
               </li>
             );
-          const ref =
-            file.kind === "workspace"
-              ? { kind: "file" as const, path: file.path, workspace: file.workspace }
-              : undefined;
-          const location =
-            file.kind === "workspace"
-              ? `${workspaceRoot(rich.workspaces, file.workspace)?.path ?? file.workspace} · ${file.path}`
-              : detail;
-          return (
-            <li key={key} className="sent-file" title={location}>
-              {image && <ImageButton image={image} open={() => setPreview(image)} />}
-              <span data-find-skip className="sent-file-origin">
-                {fileOrigin(file, t)}
-              </span>
-              {url && (
-                <a
-                  href={url}
-                  download={label}
-                  target="_blank"
-                  rel="noopener"
-                  title={`${t("Download file")} · ${detail}`}
-                >
-                  <Download aria-hidden="true" />
-                  {label}
-                </a>
-              )}
-              {ref && (
-                <PlaceLink href={addressOf(ref, rich.projectId)} open={() => rich.openFileRef(ref)}>
-                  <FileText aria-hidden="true" />
-                  {label}
-                </PlaceLink>
-              )}
-              {file.kind === "local" && <LocalFile file={file} />}
-              {file.size !== undefined && (
-                <span data-find-skip className="sent-file-origin">
-                  {formatBytes(file.size)}
-                </span>
-              )}
+          })}
+        </ul>
+      )}
+      <AttachmentGallery images={images} />
+      {rich && !!files.length && (
+        <ul className="message-file-chips">
+          {files.map((chip) => (
+            <li key={chip.key}>
+              <FileAction chip={chip} rich={rich} />
             </li>
-          );
-        })}
-      </ul>
-      {preview && (
-        <AttachmentPreview
-          content={preview}
-          images={rows.flatMap(({ image }) => (image ? [image] : []))}
-          close={() => setPreview(undefined)}
-        />
+          ))}
+        </ul>
       )}
     </>
   );

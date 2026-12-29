@@ -7,6 +7,7 @@ import {
   type SyntheticEvent,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -27,7 +28,6 @@ import {
 } from "./conversation-scroll.ts";
 import { findRanges, matchedBlock, uncoverRange } from "./find-highlight.ts";
 import type { TranscriptItem } from "./transcript.ts";
-import { entryIdFromKey } from "./transcript-history.ts";
 import {
   placeAnchor,
   type ReadingAnchor,
@@ -63,7 +63,7 @@ function markBlock(block: Element) {
 }
 
 function watchWorkMatch(target: HTMLElement, range: Range, boxes: HTMLElement[]) {
-  const steps = target.closest<HTMLElement>('.transcript-frame[data-mode="chat"] .worked-steps');
+  const steps = target.closest<HTMLElement>(".transcript-frame .worked-steps");
   if (!steps) return;
   const resize = new ResizeObserver(() => revealRange(range, boxes));
   resize.observe(steps);
@@ -137,15 +137,6 @@ function trimHeldRoom(panel: HTMLElement, content: HTMLElement) {
   content.style.minHeight = natural < shown ? `${shown}px` : "";
 }
 
-function atLatest(panel: HTMLElement) {
-  const row = panel.nextElementSibling;
-  const height =
-    row instanceof HTMLElement && row.matches('[data-mode="chat"] > .jump-latest')
-      ? row.offsetHeight
-      : 0;
-  return isPinnedToBottom(panel, height);
-}
-
 function findTarget(panel: HTMLElement, key: string, questionIndex?: number) {
   const row = panel.querySelector<HTMLElement>(`[data-transcript-key="${CSS.escape(key)}"]`);
   return questionIndex === undefined
@@ -189,7 +180,6 @@ export function useTranscriptViewport({
   dateRows,
   chat,
   items,
-  latestId,
   projectId,
   storageKey,
   onEarlier,
@@ -204,7 +194,6 @@ export function useTranscriptViewport({
   dateRows?: { prefix: readonly TranscriptItem[]; tail: readonly TranscriptItem[] };
   chat: boolean;
   items?: readonly TranscriptItem[];
-  latestId?: number;
   projectId: ProjectId;
   storageKey?: string;
   onEarlier?: () => void;
@@ -221,14 +210,12 @@ export function useTranscriptViewport({
     lastScrollUpAt.current = performance.now();
   };
   const savedScroll = useRef(0);
-  const [showJump, setShowJump] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const savedHeight = useRef(0);
   const dateTarget = useRef<{ key: string; top: number }>(undefined);
   const updateDate = useRef<(panel: HTMLElement) => void>(null);
   const [flashingKey, setFlashingKey] = useState<string>();
   const flashTimer = useRef<number>(undefined);
   const scrollRaf = useRef<number | undefined>(undefined);
-  const newest = useRef(latestId);
   const [jump, jumpTo] = useState<TranscriptTarget & { turn?: boolean }>();
   const [edgeTurn, setEdgeTurn] = useState<EdgeTurn>();
   const anchor = useRef<ReadingAnchor>(undefined);
@@ -250,8 +237,9 @@ export function useTranscriptViewport({
   const rememberPosition = useCallback(
     (panel: HTMLElement) => {
       savedScroll.current = panel.scrollTop;
+      savedHeight.current = panel.scrollHeight;
       updateDate.current?.(panel);
-      const pinned = atLatest(panel);
+      const pinned = isPinnedToBottom(panel);
       const previous = anchor.current;
       const next = pinned ? undefined : readingAnchor(panel);
       if (previous?.key !== next?.key || previous?.offset !== next?.offset) {
@@ -261,8 +249,6 @@ export function useTranscriptViewport({
         persistTimer.current = window.setTimeout(persist, 180);
       }
       nearEnd.current = pinned;
-      setShowJump(!pinned);
-      if (pinned) setUnreadCount(0);
     },
     [persist],
   );
@@ -312,38 +298,47 @@ export function useTranscriptViewport({
     window.clearTimeout(holdTimer.current);
     holdTimer.current = window.setTimeout(releaseControl, HOLD_CONTROL_MS);
   }
-  const follow = useCallback(() => {
+  function followGrowth(panel: HTMLElement) {
+    if (!grewWhilePinned(panel, nearEnd.current, savedScroll.current, savedHeight.current))
+      return false;
+    if (followCooledDown(lastScrollUpAt.current, performance.now())) {
+      panel.scrollTop = panel.scrollHeight;
+      rememberPosition(panel);
+    }
+    return true;
+  }
+  const onResize = useEffectEvent(() => {
     const panel = ref.current;
     if (!panel?.clientHeight || hidden || keepControlInPlace()) return;
-    if (nearEnd.current && followCooledDown(lastScrollUpAt.current, performance.now())) {
-      panel.scrollTop = panel.scrollHeight;
-      savedScroll.current = panel.scrollTop;
-    } else if (!nearEnd.current && panel.scrollTop === savedScroll.current) {
-      if (!anchor.current) {
-        setShowJump(!atLatest(panel));
-        updateDate.current?.(panel);
-        return;
-      }
+    if (followGrowth(panel)) return;
+    savedHeight.current = panel.scrollHeight;
+    if (!nearEnd.current && anchor.current && panel.scrollTop === savedScroll.current) {
       placeAnchor(panel, anchor.current);
       savedScroll.current = panel.scrollTop;
-      if (atLatest(panel)) rememberPosition(panel);
+      if (isPinnedToBottom(panel)) rememberPosition(panel);
     }
     updateDate.current?.(panel);
-  }, [hidden, rememberPosition, keepControlInPlace]);
+  });
 
   useLayoutEffect(() => {
     const panel = ref.current;
-    const content = inner.current;
-    if (!panel || !content || hidden) return;
+    if (!panel || hidden) return;
     if (nearEnd.current) panel.scrollTop = panel.scrollHeight;
     else if (!anchor.current || !placeAnchor(panel, anchor.current))
       panel.scrollTop = savedScroll.current;
     savedScroll.current = panel.scrollTop;
-    const observer = new ResizeObserver(follow);
+    savedHeight.current = panel.scrollHeight;
+  }, [hidden]);
+  useLayoutEffect(() => {
+    const panel = ref.current;
+    const content = inner.current;
+    if (!panel || !content) return;
+    const observer = new ResizeObserver(onResize);
     observer.observe(panel);
     observer.observe(content);
     return () => observer.disconnect();
-  }, [follow, hidden]);
+  }, []);
+
   const prefix = chat && !hidden && onReadingDate ? dateRows?.prefix : undefined;
   const tail = dateRows?.tail;
   const dates = useMemo(() => prefix && transcriptDates(prefix), [prefix]);
@@ -374,18 +369,6 @@ export function useTranscriptViewport({
   );
 
   const loaded = items !== undefined;
-  useEffect(() => {
-    if (!chat || !items || !latestId) return;
-    const previous = newest.current;
-    newest.current = latestId;
-    if (!previous || latestId <= previous || nearEnd.current) return;
-    const added = items.filter(
-      (item) =>
-        item.kind === "assistant" && !item.streaming && (entryIdFromKey(item.key) ?? 0) > previous,
-    ).length;
-    if (added) setUnreadCount((count) => count + added);
-  }, [items, latestId, chat]);
-
   const handleWorkedExpand = useCallback(() => {
     nearEnd.current = false;
   }, []);
@@ -401,7 +384,7 @@ export function useTranscriptViewport({
     (panel: HTMLElement, steps?: HTMLElement | null) => {
       if (!onReturn || returning.current) return;
       const stepTop = steps?.scrollTop;
-      const pinned = atLatest(panel);
+      const pinned = isPinnedToBottom(panel);
       const origin = pinned ? undefined : readingAnchor(panel);
       const action = document.activeElement?.closest<HTMLElement>(".tool-result");
       const top = panel.scrollTop;
@@ -435,10 +418,11 @@ export function useTranscriptViewport({
     inner.current?.style.removeProperty("min-height");
     nearEnd.current = true;
     lastScrollUpAt.current = -Infinity;
-    follow();
-    if (ref.current) rememberPosition(ref.current);
-    setShowJump(false);
-    setUnreadCount(0);
+    const panel = ref.current;
+    if (panel?.clientHeight) {
+      panel.scrollTop = panel.scrollHeight;
+      rememberPosition(panel);
+    }
   }
 
   const { key: matchKey, questionIndex, occurrence, block } = match ?? {};
@@ -451,7 +435,7 @@ export function useTranscriptViewport({
       const currentBlock = block && panel.contains(block) ? block : undefined;
       const target = currentBlock ?? findTarget(panel, matchKey, questionIndex);
       if (!target?.clientHeight) return;
-      const steps = chat ? target.closest<HTMLElement>(".worked-steps") : null;
+      const steps = target.closest<HTMLElement>(".worked-steps");
       rememberOrigin(panel, steps);
       target.scrollIntoView({ block: "nearest", behavior: "instant" });
       if (steps && steps.clientHeight < panel.clientHeight)
@@ -464,17 +448,7 @@ export function useTranscriptViewport({
       cancelAnimationFrame(frame);
       clear?.();
     };
-  }, [
-    matchKey,
-    questionIndex,
-    occurrence,
-    block,
-    query,
-    hidden,
-    chat,
-    rememberPosition,
-    rememberOrigin,
-  ]);
+  }, [matchKey, questionIndex, occurrence, block, query, hidden, rememberPosition, rememberOrigin]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: new rows and an opened match change what is on screen.
   useEffect(() => {
@@ -511,14 +485,6 @@ export function useTranscriptViewport({
       if (!target) return;
       rememberOrigin(panel);
       const direct = jump === focus && !jump.turn;
-      if (
-        direct &&
-        chat &&
-        target.matches(".question-turn") &&
-        panel.scrollHeight > panel.clientHeight
-      ) {
-        flushSync(() => setShowJump(true));
-      }
       if (direct) target.focus({ preventScroll: true });
       let instant = direct || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (jump.turn) {
@@ -548,7 +514,7 @@ export function useTranscriptViewport({
       flashTimer.current = window.setTimeout(() => setFlashingKey(undefined), 1500);
     });
     return () => cancelAnimationFrame(frame);
-  }, [jump, focus, loaded, hidden, chat, rememberPosition, rememberOrigin]);
+  }, [jump, focus, loaded, hidden, rememberPosition, rememberOrigin]);
 
   const events: HTMLAttributes<HTMLDivElement> = {
     onWheel(event) {
@@ -588,10 +554,7 @@ export function useTranscriptViewport({
         if (!panel?.clientHeight || hidden) return;
         if (edgeTurn && Math.abs(panel.scrollTop - edgeTurn.top) >= 1) setEdgeTurn(undefined);
         if (!held.current && inner.current) trimHeldRoom(panel, inner.current);
-        if (grewWhilePinned(panel, nearEnd.current, savedScroll.current)) {
-          follow();
-          return;
-        }
+        if (followGrowth(panel)) return;
         const approachingStart =
           panel.scrollTop < savedScroll.current &&
           panel.scrollTop < panel.clientHeight * 0.6 &&
@@ -608,8 +571,6 @@ export function useTranscriptViewport({
     rememberPosition,
     edgeTurn,
     events,
-    showJump,
-    unreadCount,
     jumpToLatest,
     handleWorkedExpand,
     flashingKey,

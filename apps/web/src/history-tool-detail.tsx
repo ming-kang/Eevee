@@ -6,6 +6,8 @@ import { api, useQuery } from "./api.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { formatBytes } from "./document-text.ts";
 import { duration } from "./duration.ts";
+import { historyHits, historyTerms, missingHistoryTerms } from "./history-matches-view.ts";
+import { HistoryText } from "./history-text-view.tsx";
 import {
   formatToolArguments,
   historyToolInput,
@@ -15,7 +17,6 @@ import {
   toolFullOutputPath,
 } from "./history-tool-lookup.ts";
 import { useI18n } from "./i18n.tsx";
-import { MatchedText } from "./matched-text.tsx";
 import { MessageImages } from "./message-images.tsx";
 import type { Quote } from "./quote.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
@@ -39,7 +40,7 @@ function PagedToolText({ text, query, prose }: { text: string; query: string; pr
   const [selected, setSelected] = useState<number>();
   const firstMatch = useMemo(() => {
     if (!query || ranges.length === 1) return 0;
-    const index = text.toLowerCase().indexOf(query.toLowerCase());
+    const index = historyHits(text, query).best?.start ?? 0;
     return Math.max(
       0,
       ranges.findIndex((range) => range.end > index),
@@ -90,7 +91,7 @@ function PagedToolText({ text, query, prose }: { text: string; query: string; pr
         </div>
       )}
       <pre className="tool-preview history-tool-preview" data-prose={prose || undefined}>
-        {query ? <MatchedText text={part} query={query} /> : part}
+        {query ? <HistoryText text={part} query={query} /> : part}
       </pre>
     </div>
   );
@@ -146,11 +147,21 @@ function CallRecord({
   const showResult =
     step.status !== "done" || (!edit && step.name !== "write") || !!step.images?.length;
   const path = step.args?.path;
+  const terms = historyTerms(query);
+  const remaining = missingHistoryTerms(terms, [
+    input?.text ?? "",
+    typeof path === "string" ? path : "",
+  ]);
+  const missing = missingHistoryTerms(remaining, [step.output]);
+  const outputHit = remaining.length > missing.length;
+  const argumentsHit =
+    missing.length > 0 &&
+    missingHistoryTerms(missing, [formatToolArguments(step.args)]).length < missing.length;
   return (
     <>
       {typeof path === "string" && path && (
         <div className="history-tool-path">
-          <MatchedText text={path} query={query} />
+          <HistoryText text={path} query={query} />
         </div>
       )}
       {input && (
@@ -182,7 +193,7 @@ function CallRecord({
               )}
             </>
           }
-          initiallyOpen={showResult}
+          initiallyOpen={showResult || outputHit}
         >
           <div className="history-tool-section">
             {step.output && <CopyButton label="Copy output" text={step.output} />}
@@ -192,7 +203,7 @@ function CallRecord({
               (!results ? (
                 <PagedToolText text={step.output} query={query} />
               ) : (
-                <RecordPart label={t("Output")}>
+                <RecordPart label={t("Output")} initiallyOpen={outputHit}>
                   <PagedToolText text={step.output} query={query} />
                 </RecordPart>
               ))}
@@ -203,7 +214,7 @@ function CallRecord({
         </RecordPart>
       )}
       {step.args && Object.keys(step.args).length > 0 && (
-        <RecordPart label={t("Arguments")}>
+        <RecordPart label={t("Arguments")} initiallyOpen={argumentsHit}>
           <CallArguments args={step.args} query={query} />
         </RecordPart>
       )}
@@ -240,7 +251,7 @@ function NestedRecords({ step, query }: { step: ToolStep; query: string }) {
               {args && <PagedToolText text={args} query={query} />}
               {child.output && (
                 <div className="history-tool-error">
-                  <MatchedText text={child.output} query={query} />
+                  <HistoryText text={child.output} query={query} />
                 </div>
               )}
             </div>
@@ -266,6 +277,7 @@ type HistoryToolProps = {
   entryId: number;
   callId: string;
   query?: string;
+  autoLocate?: boolean;
   quote?: Quote;
 };
 
@@ -282,6 +294,7 @@ function HistoryToolRecord({
   entryId,
   callId,
   query = "",
+  autoLocate = true,
   quote,
 }: HistoryToolProps) {
   const { t, locale } = useI18n();
@@ -309,10 +322,10 @@ function HistoryToolRecord({
   );
   const { data, error } = useQuery(load, request.refresh);
   const reload = () => setRequest({ refresh: request.refresh + 1 });
-  const term = query.replaceAll('"', "").trim();
+  const term = query.trim();
   const located = useRef(false);
   useLayoutEffect(() => {
-    if (!term || located.current) return;
+    if (!autoLocate || !term || located.current) return;
     const root = scope.current;
     const panel = root?.closest<HTMLElement>(".history-results");
     if (!root || !panel) return;
@@ -327,11 +340,15 @@ function HistoryToolRecord({
     }
     located.current = true;
     if (document.hidden || !panel.clientHeight || root.closest("[hidden],[inert]")) return;
-    const hit = root.querySelector<HTMLElement>(".history-tool-preview mark");
-    if (!hit?.getClientRects().length || hit.closest("details:not([open])")) return;
+    const [hit] = Array.from(
+      root.querySelectorAll<HTMLElement>(".history-tool-preview mark,.history-tool-path mark"),
+    )
+      .filter((node) => node.getClientRects().length && !node.closest("details:not([open])"))
+      .sort((a, b) => b.textContent.length - a.textContent.length);
+    if (!hit) return;
     panel.scrollTop +=
       hit.getBoundingClientRect().top - panel.getBoundingClientRect().top - panel.clientHeight / 2;
-  }, [data, term]);
+  }, [data, term, autoLocate]);
 
   if (!data && !error) {
     return (

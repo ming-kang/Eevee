@@ -12,7 +12,7 @@ import {
   type TicketId,
 } from "@eevee/protocol";
 import type { ConversationStreamEvent } from "@eevee/protocol/client";
-import { ArrowDown, ChevronsUpDown, ChevronUp, LoaderCircle, X } from "lucide-react";
+import { ChevronsUpDown, ChevronUp, LoaderCircle, X } from "lucide-react";
 import {
   Fragment,
   memo,
@@ -32,7 +32,7 @@ import { selectionText } from "./genui/selection.ts";
 import { useReadReply } from "./genui/use-read-reply.ts";
 import { useI18n } from "./i18n.tsx";
 import { displayedFailure, groupModelErrorItems } from "./model-error-groups.ts";
-import { useReadingMemory } from "./navigation.ts";
+import { useReadingMemory, useVisit } from "./navigation.ts";
 import { QuestionTurn, useQuestionRows } from "./question-turn.tsx";
 import { type DisplayAnchor, type MessageFocus, type Quote, splitLeadingQuote } from "./quote.ts";
 import { firstMissedKey } from "./reply-reads.ts";
@@ -40,6 +40,7 @@ import { createRowKeys } from "./row-keys.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import { ShellHandoffContext } from "./shell-handoff.ts";
 import { showError } from "./toast.ts";
+import type { OpenRecord } from "./tool-step-action.ts";
 import {
   firstReadableKey,
   isGroupedMessage,
@@ -71,6 +72,7 @@ import { WorkedGroup } from "./transcript-work.tsx";
 import { TurnRail } from "./turn-rail.tsx";
 import { Empty } from "./ui.tsx";
 import { useEarlierMessages, useTranscriptHistory } from "./use-transcript-history.ts";
+import { workerFocus } from "./worker-exchange.ts";
 
 type Connection = (signal: AbortSignal, from?: number) => AsyncIterable<ConversationStreamEvent>;
 export function useConversation(connect: Connection, enabled = true) {
@@ -266,6 +268,25 @@ const TranscriptRows = memo(function TranscriptRows({
   );
 });
 
+function useTranscriptReader(
+  chat: boolean,
+  conversationId: number | undefined,
+  besideCenter: string | undefined,
+  searching: boolean,
+) {
+  const { entry, place } = useVisit();
+  const visible = place.surface === "center" ? besideCenter : undefined;
+  const [previous, setPrevious] = useState({ entry, visible, restore: true });
+  if (entry !== previous.entry || visible !== previous.visible) {
+    setPrevious({ entry, visible, restore: !visible || previous.visible !== visible });
+  }
+  return useReadingMemory<HTMLDivElement>(
+    chat ? "router" : `worker:${conversationId}`,
+    chat ? "transcript" : "none",
+    { restoreScroll: !chat || (!searching && previous.restore) },
+  );
+}
+
 export const Transcript = memo(function Transcript({
   view,
   projectId,
@@ -273,7 +294,7 @@ export const Transcript = memo(function Transcript({
   remember = true,
   empty,
   hidden = false,
-  mode = "log",
+  mode,
   findRef,
   latestRef,
   currentTurnRef,
@@ -303,11 +324,11 @@ export const Transcript = memo(function Transcript({
   remember?: boolean;
   empty?: ReactNode;
   hidden?: boolean;
-  mode?: "chat" | "log";
+  mode: "chat" | "worker";
   findRef?: Ref<() => void>;
   latestRef?: Ref<() => void>;
   currentTurnRef?: RefObject<string | undefined>;
-  openRecord?: (entryId: number, toolCallId: string) => void;
+  openRecord?: OpenRecord;
   openSummary?: (entryId: number) => void;
   searchHistory?: (search: string) => void;
   onReadingDate?: (date?: string) => void;
@@ -331,7 +352,7 @@ export const Transcript = memo(function Transcript({
   const conversationId = view?.conversation.id;
   const storageKey =
     remember && conversationId ? positionKey(projectId, conversationId) : undefined;
-  const [bookmark] = useState(() => (storageKey ? readPosition(storageKey) : undefined));
+  const bookmark = useMemo(() => (storageKey ? readPosition(storageKey) : undefined), [storageKey]);
   const destination = useMemo<TranscriptFocus | undefined>(() => {
     if (!conversationId) return;
     if (messageFocus) return messageFocus;
@@ -403,6 +424,7 @@ export const Transcript = memo(function Transcript({
     selected,
     reveal: target?.conversationId === conversationId ? target?.key : undefined,
     chat,
+    busy,
     locating: !history.resolved,
     ensureQuestion: hidden ? undefined : ensureQuestion,
   });
@@ -432,11 +454,12 @@ export const Transcript = memo(function Transcript({
     () => firstMissedKey(visibleItems, missedSince),
     [visibleItems, missedSince],
   );
+  const locate = chat ? focusRow : workerFocus;
   const destinationRow =
     target && target.conversationId === conversationId
-      ? focusRow(visibleItems, target.key)
+      ? locate(visibleItems, target.key)
       : undefined;
-  const stepKey = chat && target?.offset === undefined ? destinationRow?.stepKey : undefined;
+  const stepKey = target?.offset === undefined ? destinationRow?.stepKey : undefined;
   const rowKey = stepKey ?? destinationRow?.key;
   const found = useMemo(
     () =>
@@ -470,7 +493,6 @@ export const Transcript = memo(function Transcript({
     chat,
     items: view ? visibleItems : undefined,
     dateRows: { prefix, tail },
-    latestId: latestEntryId,
     projectId,
     focus: found,
     storageKey,
@@ -484,8 +506,6 @@ export const Transcript = memo(function Transcript({
     inner,
     flashingKey,
     handleWorkedExpand,
-    showJump,
-    unreadCount,
     jumpToLatest: scrollToLatest,
     jumpTo,
     jump,
@@ -495,10 +515,11 @@ export const Transcript = memo(function Transcript({
     scrollToLatest();
   }
   useImperativeHandle(latestRef, () => jumpToLatest);
-  const reader = useReadingMemory<HTMLDivElement>(
-    chat ? "router" : `worker:${conversationId}`,
-    chat ? "transcript" : "none",
-    { restoreScroll: !chat || !match },
+  const reader = useTranscriptReader(
+    chat,
+    conversationId,
+    chat && !hidden ? storageKey : undefined,
+    !!match,
   );
   const transcriptRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -608,7 +629,6 @@ export const Transcript = memo(function Transcript({
           return (
             <WorkedGroup
               item={item}
-              chat={chat}
               reveal={stepKey && destinationRow?.key === item.key ? found : undefined}
               flashing={
                 flashingKey === item.key ||
@@ -796,23 +816,6 @@ export const Transcript = memo(function Transcript({
           )}
         </div>
       </div>
-      {showJump && (
-        <button
-          className="icon jump-latest"
-          type="button"
-          aria-label={
-            unreadCount > 0
-              ? `${t("Jump to latest")} (${t("{count} unread", { count: unreadCount })})`
-              : t("Jump to latest")
-          }
-          title={t("Jump to latest")}
-          onClick={jumpToLatest}
-        >
-          {unreadCount > 0 && <span className="jump-badge tabular-nums">{unreadCount}</span>}
-          <ArrowDown />
-          {chat && <span>{t("Jump to latest")}</span>}
-        </button>
-      )}
       <TurnRail
         router={
           chat && !hidden && conversationId

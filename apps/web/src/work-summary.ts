@@ -158,28 +158,15 @@ export function isWorkerDelegation(item: Pick<Prose, "kind" | "from" | "referenc
   return first?.kind === "ticket" && TicketId.is(first.detail);
 }
 
-export function defaultWorkedOpen(item: Pick<Worked, "live" | "autoOpen" | "steps">): boolean {
-  if (item.live) return true;
-  if (!item.autoOpen) return false;
-  if (item.steps.some((step) => isToolStep(step) && step.status === "waiting")) return true;
-  const lastTool = item.steps.findLast(isToolStep);
-  return lastTool?.status === "failed" || lastTool?.status === "unpaired";
-}
-
-export function workedGroupOpen(
-  item: Pick<Worked, "live" | "autoOpen" | "steps">,
-  userChoice?: boolean,
-  revealingMatch = false,
-): boolean {
-  if (revealingMatch) return true;
-  return userChoice ?? defaultWorkedOpen(item);
-}
-
 export function chatWorkOpen(item: Worked, tools: boolean, thoughts: boolean, matchKey?: string) {
   const matchesThought =
     matchKey !== undefined &&
     (matchKey === "thought:streaming" ||
       item.steps.some((step) => isThoughtStep(step) && step.key === matchKey));
+  if (item.followup) {
+    const open = tools || matchKey !== undefined;
+    return { tools: open, thoughts: open };
+  }
   return {
     tools: tools || (matchKey !== undefined && !matchesThought),
     thoughts: thoughts || matchesThought,

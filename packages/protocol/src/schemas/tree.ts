@@ -65,6 +65,10 @@ export const TreeQuerySchema = obj({
 });
 export type TreeQuery = Static<typeof TreeQuerySchema>;
 
+export function isTreeSearch(query: TreeQuery) {
+  return !!(query.query?.trim() || query.date || query.marked || query.source);
+}
+
 export const TreeToolSummarySchema = obj({
   id: str(),
   name: str(),
@@ -78,6 +82,7 @@ const TreeRowSchema = obj({
   at: num(),
   source: oneOf([...ROUTER_HISTORY_SOURCES, "tool", "compaction", "task"]),
   preview: str(),
+  text: opt(str()),
   quote: opt(str()),
   imageCount: opt(int({ minimum: 1 })),
   tools: opt(arr(TreeToolSummarySchema)),

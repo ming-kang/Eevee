@@ -1,7 +1,4 @@
 @layer components {
-  .modal.worker-call { @apply w-[min(48rem,calc(100vw-2rem))]; }
-  .modal.worker-call > .bar { @apply sticky top-0 z-2; background: var(--ev-raised); }
-  .worker-call > .bar h2 { @apply min-w-0 truncate; }
   .history-summary-detail .summary-prose { @apply m-0 min-w-0 w-full py-2; line-height: var(--ev-reading-line); }
   .history-summary-detail .compaction-folds { @apply mt-4 pt-2; }
   .history-summary-detail .compaction-fold > summary { min-height: var(--ev-hit); }
@@ -37,8 +34,7 @@
     @apply sticky top-0 z-1 flex flex-wrap items-center justify-between gap-1 text-subtle;
     font-size: var(--ev-reading-meta);
   }
-  .history-tree .history-tool-pager { @apply bg-canvas; }
-  .worker-call .history-tool-pager { @apply top-12; background: var(--ev-raised); }
+  :is(.history-tree, .worker-call) .history-tool-pager { @apply bg-canvas; }
   .history-tool-pager > div { @apply flex items-center gap-0.5; }
   .history-tool-pager .icon { @apply size-(--ev-hit); }
   .history-tool-pager .icon > svg { @apply size-3.5; }

@@ -51,14 +51,16 @@ export function centeredExcerpt(text: string, query: string | undefined, length:
 export function userTextForPreview(
   text: string,
   notes?: readonly Annotation[],
+  preserveWhitespace = false,
 ): { body: string; quote?: string } {
   const { annotations, body } = notes ? { annotations: notes, body: text } : splitAnnotations(text);
-  const feedback = annotations.flatMap((item) =>
-    item.feedback?.trim() ? [item.feedback.trim()] : [],
+  const content = (value: string) => (preserveWhitespace ? value : value.trim());
+  const feedback = annotations.flatMap(({ feedback }) =>
+    feedback?.trim() ? [content(feedback)] : [],
   );
-  const own = [...feedback, body.trim()].filter(Boolean).join("\n");
-  const excerpts = annotations.flatMap((item) =>
-    item.excerpt?.trim() ? [item.excerpt.trim()] : [],
+  const own = [...feedback, content(body)].filter(Boolean).join("\n");
+  const excerpts = annotations.flatMap(({ excerpt }) =>
+    excerpt?.trim() ? [content(excerpt)] : [],
   );
   return { body: own, ...(excerpts.length ? { quote: excerpts.join("\n") } : {}) };
 }

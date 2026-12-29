@@ -1,4 +1,4 @@
-const BOTTOM_PIN_THRESHOLD_PX = 40;
+const BOTTOM_PIN_THRESHOLD_PX = 2;
 const FOLLOW_COOLDOWN_MS = 150;
 const UPWARD_SCROLL_KEYS = new Set(["ArrowUp", "PageUp", "Home"]);
 
@@ -52,13 +52,22 @@ export function beforePrepend(panel: HTMLElement) {
   };
 }
 
-export function isPinnedToBottom(panel: Panel, jumpRowHeight = 0): boolean {
-  const overflow = panel.scrollHeight - panel.clientHeight;
-  return overflow <= jumpRowHeight + 1 || overflow - panel.scrollTop <= BOTTOM_PIN_THRESHOLD_PX;
+export function isPinnedToBottom(panel: Panel): boolean {
+  return panel.scrollHeight - panel.clientHeight - panel.scrollTop <= BOTTOM_PIN_THRESHOLD_PX;
 }
 
-export function grewWhilePinned(panel: Panel, wasPinned: boolean, previousTop: number): boolean {
-  return wasPinned && panel.scrollTop >= previousTop && !isPinnedToBottom(panel);
+export function grewWhilePinned(
+  panel: Panel,
+  wasPinned: boolean,
+  previousTop: number,
+  previousHeight: number,
+): boolean {
+  return (
+    wasPinned &&
+    panel.scrollHeight > previousHeight &&
+    panel.scrollTop >= previousTop &&
+    !isPinnedToBottom(panel)
+  );
 }
 
 export function isScrollUpKey(key: string): boolean {

@@ -9,20 +9,15 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { chatTail } from "./chat-work.ts";
+import { chatTail, projectChatRows } from "./chat-work.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { QuestionDecision } from "./question-decision.tsx";
 import { clearQuestionDraft } from "./question-draft.ts";
 import { missingQuestion, questionRows, unloadedQuestions } from "./question-transcript.ts";
-import {
-  type QuestionRow,
-  silenceBackgroundCoordination,
-  startTurn,
-  type TranscriptItem,
-  turnAfter,
-} from "./transcript.ts";
+import type { QuestionRow, TranscriptItem } from "./transcript.ts";
 import type { TranscriptTarget } from "./transcript-targets.ts";
+import { workerExchange } from "./worker-exchange.ts";
 
 export function useQuestionRows({
   rows,
@@ -30,6 +25,7 @@ export function useQuestionRows({
   selected,
   reveal,
   chat,
+  busy,
   locating,
   ensureQuestion,
 }: {
@@ -38,6 +34,7 @@ export function useQuestionRows({
   selected?: QuestionId;
   reveal?: string;
   chat: boolean;
+  busy?: boolean;
   locating: boolean;
   ensureQuestion?: (id: QuestionId) => void;
 }) {
@@ -67,26 +64,17 @@ export function useQuestionRows({
     const fallback = missingQuestion(index, tail.seen, selected, locating);
     return fallback ? [fallback, ...prefix.rows] : prefix.rows;
   }, [index, prefix.rows, tail.seen, selected, locating]);
-  const settled = useMemo(() => {
-    const initial = startTurn();
-    return {
-      join: chat
-        ? chatTail(silenceBackgroundCoordination(withFallback, initial, reveal))
-        : undefined,
-      turn: turnAfter(withFallback, initial),
-    };
-  }, [chat, withFallback, reveal]);
-  const visible = useMemo(
-    () =>
-      settled.join
-        ? settled.join(silenceBackgroundCoordination(tail.rows, settled.turn, reveal))
-        : { prefix: withFallback, tail: tail.rows },
-    [tail.rows, settled, reveal, withFallback],
+  const joinWorker = useMemo(
+    () => (chat ? undefined : chatTail(workerExchange(withFallback))),
+    [chat, withFallback],
   );
-  return {
-    ...visible,
-    background: chat && turnAfter(tail.rows, settled.turn).asked === false,
-  };
+  return useMemo(
+    () =>
+      joinWorker
+        ? { ...joinWorker(workerExchange(tail.rows)), background: false }
+        : projectChatRows(withFallback, tail.rows, { busy, reveal }),
+    [joinWorker, withFallback, tail.rows, busy, reveal],
+  );
 }
 
 function QuestionReplyNotice({

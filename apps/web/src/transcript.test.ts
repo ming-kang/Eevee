@@ -38,7 +38,6 @@ import {
   stepHeading,
   stepStatus,
   summarizeWork,
-  workedGroupOpen as workedOpen,
 } from "./work-summary.ts";
 import { roots } from "./workspace-fixture.test-helper.ts";
 
@@ -325,7 +324,7 @@ test("background coordination is silent in chat while user turns and real replie
   const visible = silenceBackgroundCoordination(items);
   assert.deepEqual(
     visible.map((item) => item.kind),
-    ["user", "worked", "assistant", "assistant"],
+    ["user", "worked", "assistant", "worked", "assistant"],
   );
   assert.deepEqual(
     visible.flatMap((item) => (item.kind === "assistant" ? [item.text] : [])),
@@ -430,7 +429,7 @@ test("a reply to Worker reports names their tickets once, also while it streams 
     e(8, [u("Thanks"), a("Anytime.")]),
   ]);
   const visible = silenceBackgroundCoordination(settled);
-  assert.deepEqual(origins(visible), [undefined, ["t-1", "t-2", "t-5"], undefined, undefined]);
+  assert.deepEqual(origins(visible), [undefined, ["t-1", "t-2", "t-5"], undefined]);
   const labelled = visible.find((item) => item.kind === "assistant" && item.sources);
   assert.equal(labelled?.kind === "assistant" && labelled.sources?.[0]?.title, "CSV");
   assert.equal(isGroupedMessage(visible[1], labelled), false);
@@ -533,9 +532,9 @@ test("a worker knock with piggybacked replies reuses the notice text and exact r
   const chat = silenceBackgroundCoordination(raw);
   assert.deepEqual(
     chat.map((item) => item.kind),
-    ["assistant"],
+    ["worked", "assistant"],
   );
-  const answer = chat[0];
+  const answer = chat[1];
   assert.deepEqual(
     answer?.kind === "assistant" ? answer.sources?.map(({ ticketId }) => ticketId) : [],
     ["t-1"],
@@ -600,10 +599,10 @@ test("a batched worker_replies notice shows every body and attributes every tick
   const chat = silenceBackgroundCoordination(raw);
   assert.deepEqual(
     chat.map((item) => item.kind),
-    ["assistant"],
+    ["worked", "assistant"],
   );
   assert.deepEqual(
-    chat[0]?.kind === "assistant" ? chat[0].sources?.map(({ ticketId }) => ticketId) : [],
+    chat[1]?.kind === "assistant" ? chat[1].sources?.map(({ ticketId }) => ticketId) : [],
     ["t-8", "t-9"],
   );
 });
@@ -784,13 +783,13 @@ test("only the matching disclosure opens and a tool link still finds the exact s
     work.steps.map(({ key }) => key),
     ["thought:1:1", "a", "thought:3:0", "b"],
   );
-  assert.deepEqual(focusRow(chat, "tool:3:0:b"), { key: "worked:a", stepKey: "b" });
+  assert.deepEqual(focusRow(chat, "tool:3:0:b"), { key: work.key, stepKey: "b" });
   const notes = findMatches(chat, "published note");
   assert.deepEqual(
     notes.map(({ key, groupKey }) => [key, groupKey]),
     [
-      ["thought:1:1", "worked:a"],
-      ["thought:3:0", "worked:a"],
+      ["thought:1:1", work.key],
+      ["thought:3:0", work.key],
     ],
   );
   assert.deepEqual(chatWorkOpen(work, false, false, notes[1]?.key), {
@@ -805,7 +804,7 @@ test("only the matching disclosure opens and a tool link still finds the exact s
   assert.deepEqual(chatWorkOpen(work, true, false), { tools: true, thoughts: false });
 });
 
-test("search follows displayed thinking from work to reply without adding it to body or quote targets", () => {
+test("search follows thinking in a stable work group without adding it to body or quote targets", () => {
   const entries = [e(1, [u0, a([c("a", "read")]), r("a", "ok")])];
   const partialThinking = "public-note";
   const opening = silenceBackgroundCoordination(reduce(entries, live({ partialThinking })));
@@ -830,7 +829,7 @@ test("search follows displayed thinking from work to reply without adding it to 
   );
   assert.deepEqual(
     findMatches(prose, partialThinking).map(({ key }) => key),
-    ["reply-thought:streaming"],
+    ["thought:streaming"],
   );
   assert.deepEqual(
     findMatches(settled, partialThinking).map(({ key }) => key),
@@ -917,7 +916,7 @@ test("silent turns leave no placeholders; user tools stay folded while live thin
   assert.equal(thinking[1]?.kind === "worked" && thinking[1].liveThinking, "Following up");
 });
 
-test("a tool-only turn on a user message keeps its work; live background thinking stays visible", () => {
+test("a tool-only turn keeps its work and live background thinking stays inside one follow-up row", () => {
   const userWork = reduce([e(1, [u0, a([c("a", "read")])]), e(2, [r("a", "ok")])]);
   assert.deepEqual(
     silenceBackgroundCoordination(userWork).map((item) => item.kind),
@@ -940,11 +939,10 @@ test("a tool-only turn on a user message keeps its work; live background thinkin
     visible.some((item) => item.kind === "worked" && item.key === "worked:b"),
     false,
   );
-  const thinking = visible.find((item) => item.kind === "assistant" && item.streaming);
-  assert.equal(
-    thinking?.kind === "assistant" ? thinking.thinking : undefined,
-    "Checking the report",
-  );
+  const thinking = visible.at(-1);
+  assert.ok(thinking?.kind === "worked" && thinking.followup && thinking.live);
+  assert.equal(thinking.liveThinking, "Checking the report");
+  assert.deepEqual(thinking.steps, []);
 });
 
 test("user continuation targets only the latest stopped or truncated reply while idle", () => {
@@ -1687,7 +1685,7 @@ test("out-of-order results pair by ID; missing calls kept; orphan results shown"
     ],
   );
   assert.deepEqual(stepsOf(group)[1]?.details, { exitCode: 0 });
-  assert.equal(workedOpen(group), false);
+  assert.equal(chatWorkOpen(group, false, false).tools, false);
 });
 
 test("live calls merge with durable calls and keep the disclosure key after settling", () => {
@@ -1704,15 +1702,15 @@ test("live calls merge with durable calls and keep the disclosure key after sett
   assert.equal(stepsOf(liveGroup)[0]?.status, "running");
   assert.deepEqual(stepsOf(liveGroup)[0]?.args, { path: "README.md" });
   assert.equal(liveGroup.live, true);
-  assert.equal(workedOpen(liveGroup), true);
-  assert.equal(workedOpen(liveGroup, false), false);
+  assert.equal(chatWorkOpen(liveGroup, false, false).tools, false);
+  assert.equal(chatWorkOpen(liveGroup, true, false).tools, true);
   const durable = e(2, [a([c("a", "read")])]);
   const settled = reduce([e(1, [u0]), durable, e(3, [reply])]).find((i) => i.kind === "worked");
   assert.ok(settled?.kind === "worked");
   assert.equal(settled.key, liveGroup.key);
-  assert.equal(workedOpen(settled), false);
-  assert.equal(workedOpen(settled, true), true);
-  assert.equal(workedOpen(settled, false, true), true);
+  assert.equal(chatWorkOpen(settled, false, false).tools, false);
+  assert.equal(chatWorkOpen(settled, true, false).tools, true);
+  assert.equal(chatWorkOpen(settled, false, false, "a").tools, true);
 });
 
 test("findMatches covers prose, names/arguments, diffs, and clean output", () => {

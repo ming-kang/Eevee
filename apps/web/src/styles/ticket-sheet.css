@@ -154,20 +154,31 @@
   }
   @container ticket (max-width: 33rem) {
     .worker-tasks-button > span:first-of-type { @apply sr-only; }
-    .worker-tasks-button, .worker-meta { @apply px-1; }
+    .worker-tasks-button { @apply px-1; min-height: max(var(--ev-hit), 2.5rem); min-width: max(var(--ev-hit), 2.5rem); }
+    .worker-detail-toolbar :is(button, a):focus-visible { outline-offset: -2px; }
+    .worker-meta { @apply px-1 whitespace-nowrap; }
   }
   @container ticket (max-width: 30rem) {
     .ticket-sheet-head { @apply pt-4 mb-3; }
     .ticket-questions .ticket-question-link { display: block; }
     .ticket-questions .ticket-question-answer { @apply ml-1 px-1 align-middle; }
-    .worker-detail-toolbar { @apply flex-wrap gap-0; }
+    .worker-detail-toolbar { @apply flex-wrap gap-1; }
     .worker-detail-toolbar > .icon { @apply size-(--ev-hit); }
-    .worker-identity { @apply basis-18; }
-    .worker-meta { @apply mr-auto; }
+    .worker-identity { @apply basis-16; }
   }
   .worker-detail-failure-actions { @apply flex shrink-0 flex-wrap items-center gap-2 px-3 py-1.5; }
   .worker-detail-transcript { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
   .worker-detail-transcript > .transcript-frame { min-height: 0; }
+  .worker-detail-transcript .worker-bubble .sent-text[data-folded] { @apply line-clamp-6; }
+  .worker-detail-transcript .worker-event:not([data-streaming]) {
+    @apply ml-2 self-start rounded-none border-l border-line-strong pr-0 pl-3 text-left text-muted;
+    max-width: calc(100% - 0.5rem);
+    font-size: var(--ev-reading-detail);
+    line-height: 1.5;
+  }
+  .worker-detail-transcript .worker-event.notice-task { @apply border-0 pl-0; }
+  .worker-detail-transcript .worker-event .markdown { color: inherit; }
+  .worker-detail-transcript .worker-event .message-completion { @apply mx-0; }
   .worker-record-back { @apply inline-flex min-h-(--ev-hit) shrink-0 items-center gap-1 rounded-(--ev-radius-control) px-2 text-xs text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
   .worker-record-back > svg { @apply size-4; }
   .worker-record-name { @apply min-w-0 truncate px-1 font-medium text-ink; font-size: var(--ev-ui-size); }

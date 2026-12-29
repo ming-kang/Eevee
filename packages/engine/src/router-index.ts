@@ -194,12 +194,16 @@ class SqliteRouterIndex implements RouterHistoryIndex {
     return rows.map(eventFromRow);
   }
 
-  #filter(query: (RouterHistoryFilter & { query?: string }) | TreeFilter) {
+  #filter(query: (RouterHistoryFilter & { query?: string }) | TreeFilter, dialogueTools = false) {
     const mode = "mode" in query ? query.mode : undefined;
     const clauses: string[] = [];
     const parameters: (string | number)[] = [];
-    if (mode !== "all") clauses.push("e.exchange_no IS NOT NULL");
-    if (mode === "dialogue" || query.marked) clauses.push("e.source IN ('user','assistant')");
+    if (dialogueTools) {
+      clauses.push("e.source IN ('user','assistant','tool')");
+    } else {
+      if (mode !== "all") clauses.push("e.exchange_no IS NOT NULL");
+      if (mode === "dialogue" || query.marked) clauses.push("e.source IN ('user','assistant')");
+    }
     if (query.marked) {
       clauses.push("e.entry_id IN (SELECT value FROM json_each(?))");
       parameters.push(JSON.stringify(query.markedIds ?? []));
@@ -304,7 +308,7 @@ class SqliteRouterIndex implements RouterHistoryIndex {
 
   tree(query: TreeSlice): TreeEntry[][] {
     const { before, after, limit } = query;
-    const filter = this.#filter(query);
+    const filter = this.#filter(query, query.dialogueTools);
     const order = after === undefined ? "DESC" : "ASC";
     const cursor = before ?? after;
     if (cursor !== undefined) {

@@ -6,6 +6,7 @@ import {
   formatCompaction,
 } from "@eevee/protocol";
 import type { ListEntriesOptions } from "@eevee/protocol/client";
+import { historyHits, historyTerms, missingHistoryTerms } from "./history-matches-view.ts";
 import { loadHistorySummary } from "./history-summary-lookup.ts";
 import {
   formatToolArguments,
@@ -101,6 +102,26 @@ function fakeReader(source: readonly EntryRecordPayload[], calls: ListEntriesOpt
   };
   return { read, calls };
 }
+
+test("tool hits prefer the specific deep term over a common prefix, without fuzzy highlights", () => {
+  const query = 'a UNIQUE "two words"';
+  const text = `a ${"more ".repeat(1200)}unique. Two WORDS.`;
+  const { hits, best } = historyHits(text, query);
+  assert.deepEqual(
+    hits.map((hit) => text.slice(hit.start, hit.end)),
+    ["a", "unique", "Two WORDS"],
+  );
+  assert.equal(best?.start, text.indexOf("Two"));
+  assert.deepEqual(historyHits("a-b-c, two separate words", 'abc "two words"').hits, []);
+});
+
+test("tool sections expose only missing exact hits across input, output and arguments", () => {
+  const terms = historyTerms("a path REPORT tag");
+  const absent = missingHistoryTerms(terms, ["a path", "report ready"]);
+  assert.deepEqual(absent, ["tag"]);
+  assert.deepEqual(missingHistoryTerms(absent, ["TAG", "another argument"]), []);
+  assert.equal(historyHits("a path and a report", "a path REPORT tag").best?.start, 13);
+});
 
 test("history and transcript retain the same tool anchor for a multi-message entry", async () => {
   const target = assistantEntry(4, [{ id: "check", name: "bash", arguments: { command: "ls" } }]);

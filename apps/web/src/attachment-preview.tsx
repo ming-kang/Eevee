@@ -4,23 +4,10 @@ import { useOverlay } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { ImageMarkup, type MarkedImage } from "./image-markup.tsx";
 import { ImagePreview } from "./image-preview.tsx";
-import { isConversationBlobUrl, pictureIndex } from "./preview.ts";
+import { pictureIndex } from "./preview.ts";
 
 export type AttachmentPreviewContent =
   { name: string; src: string; text?: never } | { name: string; text: string; src?: never };
-
-type ImageContent = AttachmentPreviewContent & { src: string };
-
-export function imagePreview(
-  mimeType: string,
-  source: string | { readonly blobUrl: string },
-  name: string,
-): ImageContent | undefined {
-  if (!/^image\/[a-z0-9.+-]+$/i.test(mimeType)) return undefined;
-  if (typeof source !== "string" && !isConversationBlobUrl(source.blobUrl)) return undefined;
-  const src = typeof source === "string" ? `data:${mimeType};base64,${source}` : source.blobUrl;
-  return { src, name };
-}
 
 export function AttachmentPreview({
   content,

@@ -59,6 +59,7 @@ import {
   selectQueuedInputs,
   TicketId,
   TicketUpdateNoticeDataSchema,
+  TreePageSchema,
   TreeQuerySchema,
   UpdateProjectRequestSchema,
   validateProviderBaseUrlCode,
@@ -777,6 +778,14 @@ test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles",
   assert.deepEqual(await client.exportConfig({ includeSecrets: true }, ac2.signal), bundle);
   assert.equal(calls.at(-1)?.signal, ac2.signal);
   assert.deepEqual(await client.deleteProvider("custom"), { ok: true, affectedRoles });
+});
+
+test("Tree rows can carry a complete readable message independently of its search preview", () => {
+  const row = { entryId: 1, source: "assistant", at: 42, preview: "Short", marks: [] };
+  const page = { conversationId: 1, older: false, newer: false };
+  ok(TreePageSchema, { ...page, rows: [{ ...row, text: "**Long**\n".repeat(1000) }] });
+  ok(TreePageSchema, { ...page, rows: [row] });
+  bad(TreePageSchema, { ...page, rows: [{ ...row, text: 123 }] });
 });
 
 test("Tree filters and Mark requests enforce bounds and keep authors server-owned", () => {

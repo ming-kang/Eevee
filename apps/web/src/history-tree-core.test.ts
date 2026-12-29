@@ -9,16 +9,18 @@ import {
   WorkerId,
 } from "@eevee/protocol";
 import {
+  appendEarlier,
   canLink,
   editMark,
   findToolRow,
   formatTreeDate,
-  groupTurns,
   HISTORY_PAGE_LIMIT,
   historyBodyText,
   historyContext,
   historyDayViews,
   historyRequest,
+  historyResult,
+  historyScrollTop,
   historyTarget,
   keyedRows,
   latestQuery,
@@ -27,6 +29,7 @@ import {
   openContext,
   pageQuery,
   requestToQuery,
+  requiresFullRecord,
   searchQuery,
   supplementQuery,
   toggleReference,
@@ -35,7 +38,6 @@ import {
   treeFocus,
   treePreview,
   treeSelection,
-  turnRows,
 } from "./history-tree-core.ts";
 import { reduceTranscript, silenceBackgroundCoordination } from "./transcript.ts";
 import { focusRowKey } from "./transcript-targets.ts";
@@ -133,7 +135,7 @@ test("keyboard navigation can select the answer immediately after each question"
   const ordered = historyDayViews(rows, { mode: "dialogue" }).flatMap((day) => day.ordered);
   assert.deepEqual(
     ordered.map((item) => item.entryId),
-    [22, 24, 17, 18],
+    [17, 18, 22, 24],
   );
   for (const item of ordered) assert.equal(treeSelection(ordered, item.entryId), item);
 });
@@ -229,60 +231,92 @@ test("locating a tool call checks both entryId and callId when callId is reused"
 test("matching fragments from different turns never become a question and answer", () => {
   const rows = [row(82, "2026-07-01", "assistant"), row(12)];
   const [day] = historyDayViews(rows, { mode: "dialogue", query: "margin" });
-  assert.equal(day?.turns, undefined);
+  assert.ok(day?.items.every((item) => item.kind === "result"));
   assert.deepEqual(day?.ordered, rows);
   const [unfiltered] = historyDayViews(rows, { mode: "dialogue" });
   assert.deepEqual(unfiltered?.ordered, rows.toReversed());
 });
 
-test("browse turns lead with chronological user words and keep replies in order", () => {
-  const u1 = row(10, "2026-07-01", "user");
-  const u1b = row(11, "2026-07-01", "user");
-  const a1a = row(13, "2026-07-01", "assistant");
-  const a1b = row(14, "2026-07-01", "assistant");
-  const u2 = row(20, "2026-07-01", "user");
-  const rowsDesc = [u2, a1b, a1a, u1b, u1];
-  const turns = groupTurns(rowsDesc);
-  assert.equal(turns.length, 2);
-  assert.deepEqual(
-    turns[0]?.users.map((r) => r.entryId),
-    [20],
-  );
-  assert.deepEqual(turns[0]?.replies, []);
-  assert.deepEqual(
-    turns[1]?.users.map((r) => r.entryId),
-    [10, 11],
-  );
-  assert.deepEqual(
-    turns[1]?.replies.map((r) => r.entryId),
-    [13, 14],
-  );
-  assert.deepEqual(
-    turnRows(turns).map((r) => r.entryId),
-    [20, 10, 11, 13, 14],
-  );
+test("browse flows across days, merging only adjacent tools between messages", () => {
+  const call = (id: string) => ({ id, name: "read", preview: id });
+  const rows = [
+    row(21, "2026-07-02", "assistant"),
+    row(20, "2026-07-02"),
+    row(18, undefined, "assistant"),
+    { ...row(17, undefined, "tool"), tools: [call("b"), call("c")] },
+    { ...row(15, undefined, "assistant"), tools: [call("a")] },
+    row(13),
+    row(12),
+  ];
+  for (const mode of ["all", "dialogue"] as const) {
+    const days = historyDayViews(rows, { mode });
+    assert.deepEqual(
+      days.map((day) => day.date),
+      ["2026-07-01", "2026-07-02"],
+    );
+    assert.deepEqual(
+      days.flatMap((day) => day.ordered).map((r) => r.entryId),
+      [12, 13, 15, 17, 18, 20, 21],
+    );
+    const items = days.flatMap((day) => day.items);
+    assert.deepEqual(
+      items.map((item) => item.kind),
+      ["message", "message", "message", "work", "message", "message", "message"],
+    );
+    const work = items[3];
+    assert.ok(work?.kind === "work");
+    assert.deepEqual(
+      work.calls.map(({ row, tool }) => [row.entryId, tool.id]),
+      [
+        [15, "a"],
+        [17, "b"],
+        [17, "c"],
+      ],
+    );
+  }
 });
 
-test("orphan replies cut by a page window never pair with an adjacent question", () => {
-  const orphanA = row(101, undefined, "assistant");
-  const orphanB = row(103, undefined, "assistant");
-  const nextUser = row(105, undefined, "user");
-  const nextReply = row(107, undefined, "assistant");
-  const turns = groupTurns([nextReply, nextUser, orphanB, orphanA]);
-  assert.equal(turns.length, 2);
-  assert.deepEqual(
-    turns[0]?.users.map((r) => r.entryId),
-    [105],
+test("earlier pages deduplicate entire entries, retain batched notices and anchor the old content", () => {
+  const first = { ...row(9, undefined, "reply"), workerId: WorkerId.from(2) };
+  const second = { ...first, workerId: WorkerId.from(3) };
+  const page = { rows: [row(10), first, second], older: true, newer: false, conversationId: 1 };
+  const earlier = { ...page, older: false, newer: true, rows: [first, second, row(7), row(6)] };
+  const merged = appendEarlier(page, earlier);
+  assert.deepEqual(merged, { ...page, rows: [...page.rows, row(7), row(6)], older: false });
+  assert.equal(pageQuery({ mode: "all" }, merged, "older").before, 6);
+  assert.equal(pageQuery({ mode: "all" }, merged, "newer").after, 10);
+  assert.equal(historyScrollTop({ top: 35, height: 410 }, 695), 320);
+  assert.equal(historyScrollTop({ top: 0, height: 410 }, 695), 285);
+});
+
+test("all records use compact activities; filtered rows stay results, with one target per tool hit", () => {
+  const sources = ["dispatch", "reply", "worker", "question", "task", "compaction"] as const;
+  const rows = sources.map((source, i) => row(20 - i, undefined, source));
+  assert.ok(
+    historyDayViews(rows, { mode: "all" })[0]?.items.every((item) => item.kind === "activity"),
   );
-  assert.deepEqual(
-    turns[0]?.replies.map((r) => r.entryId),
-    [107],
+  for (const filter of [
+    { date: "2026-07" },
+    { query: "find" },
+    { marked: true },
+    { source: "assistant" },
+  ] as const)
+    assert.ok(historyDayViews(rows, filter)[0]?.items.every((item) => item.kind === "result"));
+  const hit = {
+    ...row(42, undefined, "tool"),
+    tools: [
+      { id: "a", name: "read", preview: `${"x".repeat(100)}needle` },
+      { id: "b", name: "read", preview: "needle" },
+    ],
+  };
+  const result = historyResult(hit, "needle");
+  assert.match(result.snippet, /needle/);
+  assert.ok(result.snippet.length < 80);
+  assert.equal(result.target.toolCallId, "a");
+  assert.ok(
+    requiresFullRecord("tool") && requiresFullRecord("worker") && requiresFullRecord("compaction"),
   );
-  assert.deepEqual(turns[1]?.users, []);
-  assert.deepEqual(
-    turns[1]?.replies.map((r) => r.entryId),
-    [101, 103],
-  );
+  assert.equal(requiresFullRecord("assistant"), false);
 });
 
 test("keyed rows keep duplicate exchange rows distinct without index keys", () => {
@@ -373,9 +407,10 @@ test("the transcript can supplement only a settled, unrestricted empty first his
   assert.equal(supplementQuery(state, undefined, "ink"), undefined);
   assert.equal(supplementQuery(state, empty, "draft"), undefined);
   assert.equal(supplementQuery(state, { ...empty, rows: [row(1)] }, "ink"), undefined);
+  assert.equal(supplementQuery({ ...state, filters: { mode: "all" } }, empty, "ink"), "ink");
   for (const filters of [
     { source: "user" },
-    { mode: "all" },
+    { mode: "dialogue" },
     { marked: true },
     { date: "2026-07" },
   ] as const) {
@@ -394,11 +429,11 @@ test("filtered dialogue never fabricates turns from separate matching messages",
     { mode: "dialogue", marked: true },
     { mode: "dialogue", source: "user" },
   ] as const) {
-    assert.equal(historyDayViews(rows, query)[0]?.turns, undefined);
+    assert.ok(historyDayViews(rows, query)[0]?.items.every((item) => item.kind === "result"));
   }
 });
 
-test("only an opened record reads forward across days and keeps API cursors and batched notices intact", () => {
+test("an opened record reads forward across days and keeps API cursors and batched notices intact", () => {
   const reply = { ...row(11, undefined, "reply"), workerId: WorkerId.from(2) };
   const second = { ...reply, workerId: WorkerId.from(3) };
   const ask = row(8, undefined, "user");

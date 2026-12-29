@@ -23,9 +23,33 @@ import { readTree } from "../src/history/tree.ts";
 
 function treeIndex(groups: TreeEntry[][]): RouterHistoryIndex {
   return {
-    tree: () => groups,
+    tree: ({ after }: { after?: number }) => (after === undefined ? groups : []),
   } as unknown as RouterHistoryIndex;
 }
+
+test("reading pages keep complete readable Markdown and quotes, filters return excerpts", () => {
+  const quote = `    quoted ${"paragraph ".repeat(60)}ending\n`;
+  const body = `    # Title\n\n${"**paragraph**\n".repeat(60)}tail\n`;
+  const index = treeIndex([
+    [{ id: 1, entryId: 2, at: 20, source: "assistant", text: body }],
+    [{ id: 0, entryId: 1, at: 10, source: "user", text: body, annotations: [{ excerpt: quote }] }],
+  ]);
+  for (const mode of ["dialogue", "all"] as const) {
+    for (const options of [{}, { around: 2 }]) {
+      const [reply, user] = readTree(index, { mode, ...options }, (raw) => `read: ${raw}`).rows;
+      assert.equal(reply?.text, `read: ${body}`);
+      assert.equal(user?.text, body);
+      assert.equal(user?.quote, quote);
+      assert.ok(reply && reply.preview.length < 250);
+    }
+    for (const options of [{ date: "2026-12" }, { marked: true }, { query: "tail" }]) {
+      const [reply, user] = readTree(index, { mode, ...options }).rows;
+      assert.equal(reply?.text, undefined);
+      assert.ok(user?.quote && user.quote.length < 250);
+      if (options.query) assert.match(reply?.preview ?? "", /tail$/);
+    }
+  }
+});
 
 test("user tree previews unwrap valid annotations before clipping and separate quotes", () => {
   const longExcerpt = `quoted opening ${"quoted English passage ".repeat(30)}quoted ending`;

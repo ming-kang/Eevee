@@ -88,8 +88,21 @@ test("Worker opens the shared task reader instead of stacking it above a live tr
   assert.doesNotMatch(ticket, /CopyButton|<details|RunTasks/);
   assert.match(ticket, /taskView && \(\s*<TaskReader/);
   assert.match(ticket, /focus=\{taskView.focus\}/);
-  assert.match(ticket, /className="worker-detail-transcript" hidden=\{!!taskView\}/);
-  assert.match(ticket, /<Transcript[\s\S]+hidden=\{inactive \|\| !!taskView\}/);
+  assert.match(ticket, /className="worker-detail-transcript" hidden=\{!!reader\}/);
+  assert.match(ticket, /<Transcript[\s\S]+hidden=\{inactive \|\| !!reader\}/);
+  assert.match(ticket, /mode="worker"/);
+  assert.match(ticket, /<WorkerToolDetail[\s\S]+quote=\{quote\}/);
+  assert.doesNotMatch(ticket, /<Dialog\b/);
+  assert.match(ticket, /useOverlay\(.+returnToConversation\)/);
+  assert.match(ticket, /opener\.current[\s\S]+focus\(\{ preventScroll: true \}\)/);
+  assert.match(
+    source("transcript-message.tsx"),
+    /<TaskNotice task=\{item.task\} open=\{onOpenTask\}/,
+  );
+  const conversation = source("conversation.tsx");
+  assert.match(conversation, /show\(item, event.currentTarget\)/);
+  assert.match(conversation, /<LivePhase live=\{live\}/);
+  assert.match(conversation, /<RunFeedback[\s\S]+retryAt=\{retryAt\}/);
   assert.match(ticket, /onOpenTask=\{openTask\}/);
   assert.match(ticket, /onReturn=\{setResume\}/);
   assert.match(source("task-reader.tsx"), /useFindShortcut\(scope, enabled && !hidden/);

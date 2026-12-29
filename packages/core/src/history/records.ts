@@ -59,7 +59,8 @@ export type TreeFilter = Pick<TreeQuery, "query" | "source" | "marked"> &
     from?: number;
     until?: number;
   };
-export type TreeSlice = TreeFilter & Pick<TreeQuery, "before" | "after"> & { limit: number };
+export type TreeSlice = TreeFilter &
+  Pick<TreeQuery, "before" | "after"> & { limit: number; dialogueTools?: boolean };
 export type TreeEntry = (RouterHistoryEvent | HistoryActivity) & {
   marks?: HistoryMark[];
   tools?: TreeToolSummary[];

@@ -1,37 +1,51 @@
 import { useState } from "react";
-import {
-  AttachmentPreview,
-  type AttachmentPreviewContent,
-  imagePreview,
-} from "./attachment-preview.tsx";
+import { AttachmentPreview } from "./attachment-preview.tsx";
 import { useI18n } from "./i18n.tsx";
+import { type GalleryImage, messageAttachments } from "./message-attachments.ts";
 import type { TranscriptImages } from "./transcript.ts";
 
-export function MessageImages({ images }: { images: TranscriptImages }) {
+function Thumbnail({ image, open }: { image: GalleryImage; open: () => void }) {
   const { t } = useI18n();
-  const [preview, setPreview] = useState<AttachmentPreviewContent>();
-  const shown = images.flatMap(({ mimeType, data, blobUrl }, position) => {
-    const source = data ?? (blobUrl ? { blobUrl } : undefined);
-    const name = t("Image {number}", { number: position + 1 });
-    const image = source && imagePreview(mimeType, source, name);
-    return image ? [image] : [];
-  });
-  if (!shown.length) return null;
+  const [failed, setFailed] = useState(false);
   return (
-    <div className="message-images">
-      {shown.map((image) => (
-        <button
-          key={image.name}
-          type="button"
-          aria-label={t("Preview {name}", { name: image.name })}
-          onClick={() => setPreview(image)}
-        >
-          <img src={image.src} alt="" loading="lazy" />
-        </button>
+    <button
+      type="button"
+      title={image.alt}
+      aria-label={t("Preview {name}", { name: image.name })}
+      onClick={open}
+    >
+      {failed ? (
+        t("Image unavailable")
+      ) : (
+        <img src={image.src} alt={image.alt} loading="lazy" onError={() => setFailed(true)} />
+      )}
+    </button>
+  );
+}
+
+export function AttachmentGallery({ images }: { images: readonly GalleryImage[] }) {
+  const [preview, setPreview] = useState<GalleryImage["fullSize"]>();
+  if (!images.length) return null;
+  return (
+    <div className="message-images" data-grid={images.length > 1 || undefined}>
+      {images.map((image) => (
+        <Thumbnail key={image.key} image={image} open={() => setPreview(image.fullSize)} />
       ))}
       {preview && (
-        <AttachmentPreview content={preview} images={shown} close={() => setPreview(undefined)} />
+        <AttachmentPreview
+          content={preview}
+          images={images.map((image) => image.fullSize)}
+          close={() => setPreview(undefined)}
+        />
       )}
     </div>
   );
+}
+
+export function MessageImages({ images }: { images: TranscriptImages }) {
+  const { t } = useI18n();
+  const gallery = messageAttachments({ images }, undefined, (number) =>
+    t("Image {number}", { number }),
+  );
+  return <AttachmentGallery images={gallery.images} />;
 }

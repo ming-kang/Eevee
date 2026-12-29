@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { TicketId, WorkerId } from "@eevee/protocol";
 import type { ToolStep } from "./transcript.ts";
 import {
-  defaultWorkedOpen,
+  chatWorkOpen,
   dispatchedWorkers,
   failureOutcome,
   hasToolMatch,
@@ -11,7 +11,6 @@ import {
   stepStatus,
   toolNotes,
   toolRecordTarget,
-  workedGroupOpen,
 } from "./work-summary.ts";
 
 const tool = (partial: Partial<ToolStep> & Pick<ToolStep, "key" | "name">): ToolStep => ({
@@ -145,55 +144,18 @@ test("live calls, malformed keys and orphan results have no record target", () =
   assert.equal(toolRecordTarget(orphan), undefined);
 });
 
-test("completed work folds despite earlier recovered failures while live or ending failures stay visible", () => {
-  const recovered = {
-    live: false,
-    autoOpen: true,
-    steps: [
-      tool({ key: "a", name: "bash", status: "failed" }),
-      tool({ key: "b", name: "bash", status: "done" }),
-    ],
-  };
-  assert.equal(defaultWorkedOpen(recovered), false);
-  assert.equal(workedGroupOpen(recovered), false);
-  assert.equal(workedGroupOpen(recovered, true), true);
-  assert.equal(workedGroupOpen(recovered, undefined, true), true);
-
-  assert.equal(
-    defaultWorkedOpen({
-      live: false,
+test("work stays folded regardless of run status until opened or located", () => {
+  for (const status of ["failed", "running", "done", "waiting"] as const) {
+    const item = {
+      kind: "worked" as const,
+      key: "worked:a",
+      live: status === "running",
       autoOpen: true,
-      steps: [
-        tool({ key: "a", name: "bash", status: "done" }),
-        tool({ key: "b", name: "bash", status: "failed" }),
-      ],
-    }),
-    true,
-  );
-  assert.equal(
-    defaultWorkedOpen({
-      live: false,
-      autoOpen: true,
-      steps: [tool({ key: "w", name: "ask_user", status: "waiting" })],
-    }),
-    true,
-  );
-  assert.equal(
-    defaultWorkedOpen({
-      live: false,
-      autoOpen: false,
-      steps: [tool({ key: "a", name: "read", status: "done" })],
-    }),
-    false,
-  );
-  assert.equal(
-    defaultWorkedOpen({
-      live: true,
-      autoOpen: false,
-      steps: [tool({ key: "a", name: "read", status: "running" })],
-    }),
-    true,
-  );
+      steps: [tool({ key: "a", name: "read", status })],
+    };
+    assert.equal(chatWorkOpen(item, false, false).tools, false);
+    assert.equal(chatWorkOpen(item, false, false, "a").tools, true);
+  }
 });
 
 test("hasToolMatch finds nested codemode matches at any depth and ignores undefined keys", () => {

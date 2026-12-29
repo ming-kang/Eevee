@@ -2,16 +2,18 @@ import type { ToolStep } from "./transcript.ts";
 import { toolAction } from "./transcript-tools.ts";
 import { toolRecordTarget } from "./work-summary.ts";
 
-export type OpenRecord = (entryId: number, toolCallId: string) => void;
+export type OpenRecord = (entryId: number, toolCallId: string, name: string) => void;
 
-export function toolStepAction(step: ToolStep, chat: boolean, openRecord?: OpenRecord) {
+export function toolStepAction(step: ToolStep, openRecord?: OpenRecord) {
   const target = openRecord && toolRecordTarget(step);
-  const record = target && (() => openRecord(target.entryId, target.toolCallId));
-  if (chat && record) return { kind: "record", record } as const;
+  if (target)
+    return {
+      kind: "record",
+      record: () => openRecord(target.entryId, target.toolCallId, step.name),
+    } as const;
   const { args, output } = step;
   const expandable = Boolean(
-    record ||
-      output ||
+    output ||
       step.images?.length ||
       step.diagnostics?.length ||
       step.children?.length ||
@@ -25,5 +27,5 @@ export function toolStepAction(step: ToolStep, chat: boolean, openRecord?: OpenR
       args?.prompt ||
       (args && (step.name.startsWith("mcp__") || !toolAction(step.name, step))),
   );
-  return { kind: expandable ? "inline" : "none", record } as const;
+  return { kind: expandable ? "inline" : "none" } as const;
 }

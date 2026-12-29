@@ -98,6 +98,26 @@ test("calendar finds the first visible local entry across months, midnight and c
       complete.days.map((day) => day.date),
       ["2024-03-01", "2024-03-10", "2024-03-11"],
     );
+    const around = complete.days[1]?.entryId;
+    assert.ok(around);
+    const contextPage = await client.getRouterTree(id, { around, limit: 3 });
+    const [later, tools, earlier] = contextPage.rows;
+    assert.ok(earlier && tools && later);
+    assert.equal(tools.source, "tool");
+    assert.deepEqual(
+      tools.tools?.map((tool) => tool.id),
+      ["first", "second"],
+    );
+    assert.equal(earlier.text, "User later");
+    assert.equal(later.text, "Daylight response");
+    assert.deepEqual((await client.getRouterTree(id, { before: later.entryId, limit: 2 })).rows, [
+      tools,
+      earlier,
+    ]);
+    assert.deepEqual((await client.getRouterTree(id, { after: earlier.entryId, limit: 2 })).rows, [
+      later,
+      tools,
+    ]);
     const filters = { ...all, source: "tool", query: "send 深处标识 uniqueend" } as const;
     assert.deepEqual((await client.getRouterCalendar(id, { month, ...filters })).days, [
       complete.days[1],
@@ -496,11 +516,13 @@ test("all view pages mixed tool calls and failed or interrupted calls with safe 
       assert.deepEqual(hit.rows, [failed]);
 
       const dialogue = await client.getRouterTree(id, { mode: "dialogue", limit: 100 });
-      assert.ok(dialogue.rows.every((row) => row.tools === undefined));
-      assert.ok(
-        !dialogue.rows.some(
-          (row) => row.entryId === aborted.entryId || row.entryId === failed.entryId,
-        ),
+      assert.deepEqual(
+        dialogue.rows.filter((row) => row.tools),
+        all.rows.filter((row) => row.tools),
+      );
+      assert.deepEqual(
+        (await client.getRouterTree(id, { mode: "dialogue", query: "alpha.txt" })).rows,
+        [],
       );
 
       const longQuote = "quoted line ".repeat(80);

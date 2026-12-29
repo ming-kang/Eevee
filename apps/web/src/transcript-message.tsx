@@ -1,14 +1,16 @@
 import type { BackgroundTaskId } from "@eevee/protocol";
-import { Reply } from "lucide-react";
+import { Bookmark, Copy, Reply } from "lucide-react";
 import { memo, useMemo, useState } from "react";
+import { ActionMenu } from "./action-menu.tsx";
 import { SentAnnotations } from "./annotations.tsx";
+import { copyText } from "./copy-text.ts";
 import type { GenuiMessage } from "./genui/access.ts";
 import { replyText } from "./genui/readable.ts";
 import { useReadReply } from "./genui/use-read-reply.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { MessageReferences } from "./message-files.tsx";
-import { MessageImages } from "./message-images.tsx";
+import { messageActions, messageMeta } from "./message-meta.ts";
 import { userMessageText } from "./message-references.ts";
 import {
   type DisplayAnchor,
@@ -23,13 +25,9 @@ import { formatMessageTime, messageSpeaker, type Prose } from "./transcript.ts";
 import { RunError, Thoughts } from "./transcript-awareness.tsx";
 import { entryIdFromKey } from "./transcript-history.ts";
 import { replyThoughtKey, type TranscriptTarget } from "./transcript-targets.ts";
-import {
-  AssistantChatMeta,
-  AssistantFooter,
-  MessageActions,
-  MessageOrigin,
-} from "./transcript-work.tsx";
+import { MessageOrigin } from "./transcript-work.tsx";
 import { isWorkerDelegation } from "./work-summary.ts";
+import { workerSpeaker } from "./worker-exchange.ts";
 
 export type RetryAction = { run: () => void; busy: boolean };
 
@@ -61,6 +59,42 @@ function SentText({ text, reveal }: { text: string; reveal: boolean }) {
   );
 }
 
+const actionIcons = { Copy, Reply, "Mark message": Bookmark };
+
+function MessageMeta({
+  meta,
+  text,
+  quote,
+  mark,
+}: {
+  meta: NonNullable<ReturnType<typeof messageMeta>>;
+  text: string;
+  quote?: (text: string) => void;
+  mark?: () => void;
+}) {
+  const { t } = useI18n();
+  const { speaker, time, details } = meta;
+  const actions = messageActions(text, (value) => void copyText(value, "Copied"), quote, mark);
+  return (
+    <footer className="message-meta" data-find-skip>
+      {time && <span>{time}</span>}
+      {!!actions.length && (
+        <ActionMenu
+          label={t("Actions for {name}", { name: `${t(speaker)} ${time}`.trim() })}
+          align={speaker === "You" ? "end" : "start"}
+          groups={[
+            actions.map((action) => {
+              const Icon = actionIcons[action.label];
+              return { ...action, icon: <Icon /> };
+            }),
+          ]}
+          footer={details && <div className="message-stats">{details}</div>}
+        />
+      )}
+    </footer>
+  );
+}
+
 export const Message = memo(function Message({
   messageKey,
   mode,
@@ -81,7 +115,7 @@ export const Message = memo(function Message({
   ...prose
 }: Omit<Prose, "key"> & {
   messageKey: string;
-  mode: "chat" | "log";
+  mode: "chat" | "worker";
   match: boolean;
   matchThought?: boolean;
   grouped?: boolean;
@@ -97,7 +131,7 @@ export const Message = memo(function Message({
   observedSpeed?: number;
   continueReply?: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const item = { ...prose, key: messageKey };
   const { markEntryId } = item;
   const mark = markMessage && markEntryId ? () => markMessage(markEntryId) : undefined;
@@ -113,35 +147,23 @@ export const Message = memo(function Message({
     }),
     [item.key, item.at, item.end, onQuote, source],
   );
-  const time = chat ? formatMessageTime(item.at) : "";
+  const time = formatMessageTime(item.at);
   const sender = item.from && (
     <span className="notice-from">{item.from === "router" ? "Router" : item.from}</span>
   );
-  const delegation = !chat && isWorkerDelegation(item);
-  const routerNoticeHead = !chat && item.kind === "notice" && item.from === "router";
-  const className = [
-    item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message",
-    delegation ? "worker-delegation" : "",
-    item.task ? "notice-task" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-  const assistant = item.kind === "assistant" && !item.streaming;
-  const hasReply = assistant && !!item.text.trim();
-  const showActions = chat && hasReply;
-  const showMeta = hasReply && !item.interim;
+  const bubble = chat ? undefined : workerSpeaker(item);
+  const workerClass = bubble ? "message worker-bubble" : "notice worker-event";
+  const chatClass =
+    item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
+  const className = `${chat ? chatClass : workerClass}${item.task ? " notice-task" : ""}`;
+  const meta = chat && messageMeta(item, { groupedNext, observedSpeed, locale, t });
   const speaker = chat ? messageSpeaker(item) : undefined;
 
   function userContent() {
     const split = item.text ? splitLeadingQuote(item.text) : { body: "" };
     const anchored = split.quote ? parseQuoteAnchor(split.quote) : undefined;
-    const copyText = userMessageText(item, t);
     return (
-      <>
-        {(copyText.trim() || mark || time) && (
-          <MessageActions text={copyText} quote={quote} mark={mark} time={time} />
-        )}
-        {item.images && <MessageImages images={item.images} />}
+      <div className="user-bubble">
         {item.annotations && <SentAnnotations items={item.annotations} open={openQuoteAnchor} />}
         {item.text && (
           <>
@@ -174,7 +196,8 @@ export const Message = memo(function Message({
             {split.body && <SentText text={split.body} reveal={match || !!flashing} />}
           </>
         )}
-      </>
+        {(!!item.references?.length || !!item.images?.length) && <MessageReferences item={item} />}
+      </div>
     );
   }
 
@@ -182,26 +205,45 @@ export const Message = memo(function Message({
     <div
       className={className}
       data-transcript-key={item.key}
+      data-speaker={bubble}
+      data-streaming={item.streaming || undefined}
       tabIndex={-1}
       data-match={match || undefined}
       data-grouped={grouped || undefined}
       data-grouped-next={groupedNext || undefined}
       data-flash={flashing || undefined}
-      title={time && item.kind !== "user" && !showActions ? time : undefined}
+      title={time && !speaker && !bubble ? time : undefined}
     >
       {speaker && <h2 className="sr-only" aria-label={t(speaker)} />}
-      {item.kind === "user" ? (
+      {bubble && (
+        <header className="worker-bubble-header" data-find-skip>
+          <h2>{t(isWorkerDelegation(item) ? "Router's delegation" : bubble)}</h2>
+          <span className="tabular-nums">{time}</span>
+          <ActionMenu
+            label={t("Actions for {name}", { name: `${t(bubble)} ${time}` })}
+            groups={[
+              [
+                {
+                  label: "Reply",
+                  icon: <Reply />,
+                  run: () => quote?.(item.text),
+                  disabled: !quote,
+                },
+                { label: "Copy", icon: <Copy />, run: () => void copyText(item.text, "Copied") },
+              ],
+            ]}
+          />
+        </header>
+      )}
+      {bubble === "Router" ? (
+        <SentText text={item.text} reveal={match || !!flashing} />
+      ) : chat && item.kind === "user" ? (
         userContent()
       ) : item.kind === "error" ? (
         <RunError detail={item.text} attempts={item.attempts} />
       ) : (
         <>
-          {routerNoticeHead ? (
-            <header className="notice-header worker-delegation-head">
-              <span>{delegation ? t("Router's delegation") : "Router"}</span>
-              {time && <span className="worker-delegation-time tabular-nums">{time}</span>}
-            </header>
-          ) : sender && item.kind === "notice" && chat ? (
+          {sender && item.kind === "notice" && chat ? (
             <header className="notice-header">{sender}</header>
           ) : (
             sender
@@ -237,7 +279,9 @@ export const Message = memo(function Message({
           )}
         </>
       )}
-      {!!item.references?.length && <MessageReferences references={item.references} />}
+      {(!chat || item.kind !== "user") && (!!item.references?.length || !!item.images?.length) && (
+        <MessageReferences item={item} />
+      )}
       {item.completion && (
         <p className="message-completion" data-completion={item.completion}>
           {t(
@@ -254,33 +298,12 @@ export const Message = memo(function Message({
           )}
         </p>
       )}
-      {showActions && (
-        <footer className="message-meta">
-          <MessageActions
-            text={replyText(read, item)}
-            quote={quote}
-            mark={mark}
-            time={showMeta ? undefined : time}
-          />
-          {showMeta && (
-            <AssistantChatMeta
-              time={time}
-              model={item.model}
-              durationMs={item.durationMs}
-              speed={observedSpeed ?? item.speed}
-              tokens={item.tokens}
-            />
-          )}
-        </footer>
-      )}
-      {!chat && showMeta && (
-        <AssistantFooter
-          text={item.text}
-          model={item.model}
-          durationMs={item.durationMs}
-          speed={observedSpeed ?? item.speed}
-          tokens={item.tokens}
+      {meta && (
+        <MessageMeta
+          meta={meta}
+          text={item.kind === "user" ? userMessageText(item, t) : replyText(read, item)}
           quote={quote}
+          mark={mark}
         />
       )}
     </div>

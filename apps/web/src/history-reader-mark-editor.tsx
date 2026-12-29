@@ -42,6 +42,7 @@ export function HistoryMarkEditor({
         value={draft.text}
         onChange={(event) => setDraft({ ...draft, text: event.target.value })}
       />
+      <p className="history-link-hint">{t("Select other messages to link to this mark.")}</p>
       {draft.references.length > 0 && (
         <div className="mark-links">
           {draft.references.map((id) => (

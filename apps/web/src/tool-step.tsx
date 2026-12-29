@@ -1,14 +1,6 @@
 import type { BackgroundTaskId } from "@eevee/protocol";
-import { ArrowUpRight, ChevronRight, FileText, OctagonAlert, SquareTerminal } from "lucide-react";
-import {
-  memo,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { ArrowUpRight, ChevronRight, OctagonAlert, SquareTerminal } from "lucide-react";
+import { memo, type ReactNode, useContext, useEffect, useState } from "react";
 import { addressOf } from "./address.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { duration } from "./duration.ts";
@@ -38,7 +30,6 @@ import {
 } from "./work-summary.ts";
 
 const RUNNING_STATUSES = new Set<ToolStep["status"]>(["preparing", "pending", "running"]);
-const PINNED_SLACK_PX = 24;
 
 function PreviewText({
   text,
@@ -53,26 +44,9 @@ function PreviewText({
 }) {
   const { t } = useI18n();
   const preview = previewText(text, fromEnd);
-  const output = useRef<HTMLPreElement>(null);
-  const pinned = useRef(true);
-  useLayoutEffect(() => {
-    const node = output.current;
-    if (node && fromEnd && pinned.current && !node.closest('.transcript-frame[data-mode="chat"]'))
-      node.scrollTop = node.scrollHeight;
-  });
   return (
     <div className="tool-block">
-      <pre
-        ref={output}
-        className="tool-preview"
-        data-kind={kind}
-        data-prose={prose || undefined}
-        onScroll={({ currentTarget: node }) => {
-          if (fromEnd && !node.closest('.transcript-frame[data-mode="chat"]'))
-            pinned.current =
-              node.scrollHeight - node.scrollTop - node.clientHeight < PINNED_SLACK_PX;
-        }}
-      >
+      <pre className="tool-preview" data-kind={kind} data-prose={prose || undefined}>
         {fromEnd && preview.shortened && "…\n"}
         {preview.text}
         {!fromEnd && preview.shortened && "\n…"}
@@ -188,7 +162,6 @@ type ToolViewProps = {
   flashing?: boolean;
   matchKey?: string;
   live?: boolean;
-  chat?: boolean;
   onOpenRecord?: OpenRecord;
   jumpResult?: (key: string) => void;
   onOpenTask?: (taskId: BackgroundTaskId) => void;
@@ -314,7 +287,6 @@ export const ToolView = memo(function ToolView({
   flashing,
   matchKey,
   live = false,
-  chat = false,
   onOpenRecord,
   jumpResult,
   onOpenTask,
@@ -327,11 +299,11 @@ export const ToolView = memo(function ToolView({
   const { added, removed } = stepChanges(step);
   const failed = step.status === "failed";
   const { args, output } = step;
-  const action = toolStepAction(step, chat, onOpenRecord);
+  const action = toolStepAction(step, onOpenRecord);
   const inline = action.kind === "inline";
   const task = action.kind === "record" && backgroundTask(step);
   const [expanded, setExpanded] = useState(false);
-  const open = inline && (reveal || expanded || hasToolMatch(step, matchKey));
+  const open = (inline && expanded) || reveal || hasToolMatch(step, matchKey);
   const failure = failed && !open ? failureOutcome(step, locale) : undefined;
   const outcomeLine = failure && (toolNotes(step).errors[0] || failure.line).slice(0, 320);
   const status =
@@ -397,7 +369,10 @@ export const ToolView = memo(function ToolView({
             className="tool-heading"
             data-record
             title={[t("View call record"), outcomeLine].filter(Boolean).join(" · ")}
-            onClick={action.record}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              action.record();
+            }}
           >
             {heading}
             <span className="sr-only">{t("View call record")}</span>
@@ -429,17 +404,6 @@ export const ToolView = memo(function ToolView({
             onClick={() => onOpenTask(task)}
           >
             <SquareTerminal aria-hidden="true" />
-          </button>
-        )}
-        {open && action.record && (
-          <button
-            type="button"
-            className="tool-open tool-record"
-            title={t("View call record")}
-            aria-label={t("View call record")}
-            onClick={action.record}
-          >
-            <FileText aria-hidden="true" />
           </button>
         )}
         {target && <StepLink target={target} env={env} />}

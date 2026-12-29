@@ -61,12 +61,16 @@ test("router header bar layout is not toggled by draft or find state", () => {
   assert.doesNotMatch(css, /\.router-bar[^\n{]*\{[^}]*display:\s*none/);
 });
 
+test("the transcript has no jump row or bottom-edge text mask", () => {
+  const css = readFileSync(new URL("styles/transcript.css", here), "utf8");
+  assert.doesNotMatch(css, /\.jump-latest|\.jump-badge|--ev-line-cut/);
+  assert.doesNotMatch(css, /\.transcript(?:-frame)?[^{]*\{[^}]*mask-image:/);
+});
+
 test("open chat work uses the same scroll limit during and after a run, relative to the reading pane", () => {
   const css = readFileSync(new URL("styles/transcript.css", here), "utf8");
-  const pane =
-    css.match(/\.transcript-frame\[data-mode="chat"\] > \.transcript\s*\{([^}]*)\}/)?.[1] ?? "";
-  const steps =
-    css.match(/\.transcript-frame\[data-mode="chat"\] \.worked-steps\s*\{([^}]*)\}/)?.[1] ?? "";
+  const pane = css.match(/\.transcript-frame > \.transcript\s*\{([^}]*)\}/)?.[1] ?? "";
+  const steps = css.match(/\.transcript-frame \.worked-steps\s*\{([^}]*)\}/)?.[1] ?? "";
   assert.match(pane, /container-type:\s*size/);
   assert.match(steps, /max-height:\s*min\(18rem, 40cqh\)/);
   assert.match(steps, /overflow-y-auto/);
@@ -78,7 +82,7 @@ test("chat previews grow inside the shared list instead of creating another vert
   const css = readFileSync(new URL("styles/transcript.css", here), "utf8");
   const previews =
     css.match(
-      /\.transcript-frame\[data-mode="chat"\] \.worked-steps :is\(\.tool-preview, \.tool-arguments\)\s*\{([^}]*)\}/,
+      /\.transcript-frame \.worked-steps :is\(\.tool-preview, \.tool-arguments\)\s*\{([^}]*)\}/,
     )?.[1] ?? "";
   assert.match(previews, /max-height:\s*none/);
   assert.doesNotMatch(previews, /overflow-hidden|overflow:\s*hidden/);

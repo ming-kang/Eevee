@@ -26,19 +26,24 @@ import {
   TASK_NOTIFICATION_ENTRY_KIND,
   type TaskNotification,
   type TicketId,
-  type ToolDiagnostic,
   type ToolSlot,
   toolResultDiagnostics,
   toolResultOutputText,
   type WorkerId,
 } from "@eevee/protocol";
-import { groupChatWork } from "./chat-work.ts";
 import { localDate } from "./conversation-date-core.ts";
 import { inputProse, type UserReference } from "./message-references.ts";
 import { isConversationBlobUrl } from "./preview.ts";
 import type { Annotation } from "./quote.ts";
 import { settledTps } from "./tps.ts";
 import { asRecord, cleanOutput, nestedSteps } from "./transcript-tools.ts";
+import {
+  isThoughtStep,
+  isToolStep,
+  type ThoughtStep,
+  type ToolStep,
+  type WorkedStep,
+} from "./work-steps.ts";
 
 const REPLY_ENDS: Readonly<Record<string, ReplyEnd>> = {
   aborted: "stopped",
@@ -46,50 +51,15 @@ const REPLY_ENDS: Readonly<Record<string, ReplyEnd>> = {
   error: "cut-off",
 };
 
-export type ToolStep = {
-  key: string;
-  entryKey?: string;
-  name: string;
-  args?: Record<string, unknown>;
-  runsCode?: boolean;
-  output: string;
-  images?: TranscriptImages;
-  details?: unknown;
-  children?: ToolStep[];
-  status:
-    | "preparing"
-    | "pending"
-    | "running"
-    | "sleeping"
-    | "waiting"
-    | "done"
-    | "failed"
-    | "unpaired";
-  at?: number;
-  durationMs?: number;
-  diagnostics?: readonly ToolDiagnostic[];
-};
-
-export type ThoughtStep = {
-  key: string;
-  thinking: string;
-  at?: number;
-};
-
-export type WorkedStep = ToolStep | ThoughtStep;
-
-export function isThoughtStep(step: WorkedStep): step is ThoughtStep {
-  return "thinking" in step;
-}
-
-export function isToolStep(step: WorkedStep): step is ToolStep {
-  return !isThoughtStep(step);
-}
-
-export function toolAnchor(step?: WorkedStep) {
-  if (step && isToolStep(step) && step.entryKey) return `tool:${step.entryKey}:${step.key}`;
-  return;
-}
+export { silenceBackgroundCoordination, startTurn, type Turn, turnAfter } from "./chat-work.ts";
+export {
+  isThoughtStep,
+  isToolStep,
+  type ThoughtStep,
+  type ToolStep,
+  toolAnchor,
+  type WorkedStep,
+} from "./work-steps.ts";
 
 export type Worked = {
   kind: "worked";
@@ -97,6 +67,7 @@ export type Worked = {
   steps: WorkedStep[];
   live: boolean;
   autoOpen: boolean;
+  followup?: boolean;
   liveThinking?: string;
   thinkingSources?: readonly TicketSource[];
   startedAt?: number;
@@ -410,6 +381,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
       const body = routed?.text ?? text;
       const assignment = routed?.assignment;
       if (body.trim() || assignment) {
+        if (first) pushDateDivider(at);
         items.push({
           kind: "notice",
           key,
@@ -659,6 +631,7 @@ function reduceMessagesSlice(messages: readonly FlatMessage[], state: LoopState,
       key: "streaming",
       text: partialText,
       streaming: true,
+      ...(partialToolCalls.length && { interim: true }),
       ...(live?.run &&
         live.generation && {
           generation: routerGeneration(live.run.taskId, live.generation.attempt),
@@ -931,111 +904,6 @@ export function reduceTranscript(entries: readonly EntryRecordPayload[], live?: 
   return tail.length ? [...prefix, ...tail] : prefix;
 }
 
-export type Turn = {
-  id: number;
-  /** Undefined when the turn began before the loaded history. */
-  asked: boolean | undefined;
-  ended: boolean;
-  /** The stopped or truncated reply that ended it. */
-  endedBy?: string;
-  sources: readonly TicketSource[];
-};
-
-export function startTurn(): Turn {
-  return { id: 0, asked: undefined, ended: false, sources: [] };
-}
-
-function nextTurn(turn: Turn, item: TranscriptItem): Turn {
-  const fresh = { ...startTurn(), id: turn.id + 1 };
-  switch (item.kind) {
-    case "gap":
-      return fresh;
-    case "user":
-      return { ...(turn.ended ? fresh : turn), asked: true };
-    case "notice": {
-      const open = turn.ended ? fresh : turn;
-      const sources = [...open.sources];
-      for (const source of item.sources ?? [])
-        if (!sources.some(({ ticketId }) => ticketId === source.ticketId)) sources.push(source);
-      return { ...open, asked: open.asked ?? false, sources };
-    }
-    case "worked": {
-      const steps = item.steps.filter(isToolStep);
-      // A stopped reply's own calls follow it. Any others are new work, as after a retry.
-      const own = !!turn.endedBy && steps.every(({ entryKey }) => entryKey === turn.endedBy);
-      return {
-        ...turn,
-        ended:
-          (turn.ended && own) ||
-          steps.some(({ name, status }) => name === "end_turn" && status !== "failed"),
-      };
-    }
-    case "assistant": {
-      const endedBy = item.completion && item.key;
-      if (item.text.trim()) return { ...turn, sources: [], ended: !item.interim, endedBy };
-      return item.completion ? { ...turn, ended: true, endedBy } : turn;
-    }
-    case "error":
-      return { ...turn, ended: true };
-    default:
-      return turn;
-  }
-}
-
-export function turnAfter(items: readonly TranscriptItem[], initial = startTurn()): Turn {
-  return items.reduce(nextTurn, initial);
-}
-
-export function silenceBackgroundCoordination(
-  items: readonly TranscriptItem[],
-  initial = startTurn(),
-  reveal?: string,
-): readonly TranscriptItem[] {
-  let last = initial;
-  const turns = items.map((item) => {
-    last = nextTurn(last, item);
-    return last;
-  });
-  const asked = new Set(turns.flatMap((turn) => (turn.asked ? [turn.id] : [])));
-  const result: TranscriptItem[] = [];
-  const attributed = (reply: Prose, { sources }: Turn): Prose =>
-    sources.length ? { ...reply, sources } : reply;
-  for (const [index, item] of items.entries()) {
-    const before = turns[index - 1] ?? initial;
-    const forUser = asked.has((turns[index] ?? initial).id);
-    if (item.kind === "notice") {
-      if (reveal === item.key) result.push(item);
-      continue;
-    }
-    if (item.kind === "worked") {
-      const steps = item.steps.filter((step) => {
-        if (reveal !== undefined && toolAnchor(step) === reveal) return true;
-        if (forUser)
-          return isThoughtStep(step) || step.name !== "end_turn" || step.status === "failed";
-        return (
-          isToolStep(step) &&
-          (step.name === "edit" ||
-            step.name === "write" ||
-            step.name === "bash" ||
-            step.name === "powershell")
-        );
-      });
-      if (steps.some((step) => isToolStep(step)))
-        result.push({ ...item, steps, autoOpen: false, liveThinking: undefined });
-      if (item.liveThinking)
-        result.push(attributed(streamingThought(item.liveThinking, item.live), before));
-      continue;
-    }
-    if (!forUser && item.kind === "assistant" && !item.text.trim() && !item.streaming) continue;
-    result.push(
-      item.kind === "assistant" && (item.text.trim() || item.streaming)
-        ? attributed(item, before)
-        : item,
-    );
-  }
-  return groupChatWork(result);
-}
-
 /** A stop between replies leaves no aborted message in the history to show it. */
 export function stoppedBetweenReplies(items: readonly TranscriptItem[], live?: LiveState) {
   if (live?.run !== undefined || live?.runFailure?.reason !== "aborted") return false;
@@ -1080,6 +948,8 @@ export function isGroupedMessage(
   if (
     (previous.kind !== "user" && previous.kind !== "assistant") ||
     previous.kind !== current.kind ||
+    !messageSpeaker(previous) ||
+    !messageSpeaker(current) ||
     current.sources
   ) {
     return false;

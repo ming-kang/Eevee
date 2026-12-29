@@ -16,21 +16,23 @@ test("a Router row opens the stored call directly, including a running call with
   const visits: unknown[][] = [];
   const open = (...args: unknown[]) => visits.push(args);
   for (const status of ["done", "running", "failed"] as const) {
-    const action = toolStepAction({ ...call, status }, true, open);
+    const action = toolStepAction({ ...call, status }, open);
     assert.equal(action.kind, "record");
     assert.ok(action.record);
     action.record();
   }
   assert.deepEqual(
     visits,
-    Array.from({ length: 3 }, () => [42, "send:2"]),
+    Array.from({ length: 3 }, () => [42, "send:2", "worker"]),
   );
 });
 
-test("Worker rows retain inline expansion with the optional record action", () => {
-  const action = toolStepAction(call, false, () => {});
-  assert.equal(action.kind, "inline");
-  assert.ok(action.record);
+test("a Worker row opens its record directly in the Worker pane", () => {
+  const action = toolStepAction({ ...call, name: "read" }, (...args) => {
+    assert.deepEqual(args, [42, "send:2", "read"]);
+  });
+  assert.equal(action.kind, "record");
+  action.record();
 });
 
 test("a transient or orphan call cannot link to an unrelated history row", () => {
@@ -38,13 +40,13 @@ test("a transient or orphan call cannot link to an unrelated history row", () =>
     { ...call, entryKey: undefined },
     { ...call, args: undefined },
   ]) {
-    const action = toolStepAction(step, true, () => assert.fail());
+    const action = toolStepAction(step, () => assert.fail());
     assert.equal(action.kind, "inline");
-    assert.equal(action.record, undefined);
+    assert.ok(!("record" in action));
   }
-  assert.equal(toolStepAction(call, true).kind, "inline");
+  assert.equal(toolStepAction(call).kind, "inline");
   assert.equal(
-    toolStepAction({ name: "read", key: "x", output: "", status: "pending" }, true).kind,
+    toolStepAction({ name: "read", key: "x", output: "", status: "pending" }).kind,
     "none",
   );
 });

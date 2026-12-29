@@ -4,6 +4,7 @@ import type { Locale } from "./i18n-core.ts";
 import { isMarginal, isThoughtStep, type TranscriptItem, toolAnchor } from "./transcript.ts";
 import { compactionSearchSegments } from "./transcript-compaction.ts";
 import { BREAK, searchable, visibleText } from "./visible-text.ts";
+import { replyThoughtKey } from "./work-steps.ts";
 import { stepSearchText } from "./work-summary.ts";
 import { taskOutcome } from "./worker-tasks-core.ts";
 
@@ -17,8 +18,14 @@ export function focusRow(items: readonly TranscriptItem[], key: string) {
   for (const item of items) {
     if (item.key === key || (item.kind === "question" && item.toolAnchor === key))
       return { key: item.key };
-    if (item.kind !== "worked" || !key.startsWith("tool:")) continue;
-    const step = item.steps.find((step) => toolAnchor(step) === key);
+  }
+  for (const item of items) {
+    if (item.kind !== "worked") continue;
+    const step = item.steps.find((step) =>
+      isThoughtStep(step)
+        ? step.key === key || (step.narration && step.entryKey === key)
+        : toolAnchor(step) === key,
+    );
     if (step) return { key: item.key, stepKey: step.key };
   }
   return;
@@ -28,7 +35,7 @@ export function focusRowKey(items: readonly TranscriptItem[], key: string) {
   return focusRow(items, key)?.key;
 }
 
-export const replyThoughtKey = (key: string) => `reply-thought:${key}`;
+export { replyThoughtKey };
 
 type Section = { text: string; target: TranscriptTarget };
 
@@ -111,7 +118,7 @@ export function findMatches(
 }
 
 export type SupplementMatch = FindMatch & {
-  label: "Thoughts" | "Generating" | "Interactive block";
+  label: "Thoughts" | "Worked" | "Generating" | "Interactive block";
   excerpt: string;
 };
 
@@ -143,7 +150,8 @@ export function supplementMatches(
   for (const row of rows) {
     if (row.kind === "worked") {
       for (const step of row.steps)
-        if (isThoughtStep(step)) collect(step.key, step.thinking, "Thoughts", row.key);
+        if (isThoughtStep(step))
+          collect(step.key, step.thinking, step.narration ? "Worked" : "Thoughts", row.key);
       if (row.liveThinking) collect("thought:streaming", row.liveThinking, "Thoughts", row.key);
     } else if (row.kind === "assistant") {
       if (row.thinking) collect(replyThoughtKey(row.key), row.thinking, "Thoughts");

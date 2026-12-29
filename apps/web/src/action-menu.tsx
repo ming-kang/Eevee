@@ -4,6 +4,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useState,
 } from "react";
@@ -41,7 +42,8 @@ function useMenu<Anchor extends PickerAnchor>(align: "start" | "end") {
     event.preventDefault();
     rows[next]?.focus();
   }
-  const panel = (label: string, groups: MenuGroups) =>
+  const footerId = useId();
+  const panel = (label: string, groups: MenuGroups, footer?: ReactNode) =>
     open && (
       <div
         ref={popover}
@@ -50,6 +52,7 @@ function useMenu<Anchor extends PickerAnchor>(align: "start" | "end") {
         className="picker-surface picker-popover action-menu"
         style={position}
         aria-label={label}
+        aria-describedby={footer ? footerId : undefined}
         onKeyDown={onKeyDown}
       >
         {groups
@@ -75,6 +78,11 @@ function useMenu<Anchor extends PickerAnchor>(align: "start" | "end") {
               ))}
             </Fragment>
           ))}
+        {footer && (
+          <div role="presentation" id={footerId} data-find-skip>
+            {footer}
+          </div>
+        )}
       </div>
     );
   return { open, setOpen, trigger, panel };
@@ -87,6 +95,7 @@ export function ActionMenu({
   align = "end",
   disabled,
   groups,
+  footer,
 }: {
   label: string;
   className?: string;
@@ -94,6 +103,7 @@ export function ActionMenu({
   align?: "start" | "end";
   disabled?: boolean;
   groups: MenuGroups;
+  footer?: ReactNode;
 }) {
   const { open, setOpen, trigger, panel } = useMenu<HTMLButtonElement>(align);
   return (
@@ -111,7 +121,7 @@ export function ActionMenu({
       >
         <Trigger />
       </button>
-      {panel(label, groups)}
+      {panel(label, groups, footer)}
     </>
   );
 }

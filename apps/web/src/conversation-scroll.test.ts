@@ -82,23 +82,27 @@ test("a page made entirely of regrouped tools can still keep the previous conten
   assert.equal(panel.scrollTop, 150);
 });
 
-test("the latest row cannot create the overflow that keeps it visible after folding work", () => {
-  for (const rowHeight of [32, 44]) {
-    const panel = { scrollHeight: 600, scrollTop: 0, clientHeight: 600 - rowHeight };
-    assert.equal(isPinnedToBottom(panel, rowHeight), true);
-    assert.equal(isPinnedToBottom({ ...panel, scrollHeight: 601 }, rowHeight), true);
-    assert.equal(isPinnedToBottom({ ...panel, scrollHeight: 800 }, rowHeight), false);
-    assert.equal(
-      isPinnedToBottom({ ...panel, scrollHeight: 800, scrollTop: 159 + rowHeight }, rowHeight),
-      false,
-    );
+test("only a true bottom position follows the next message", () => {
+  const panel = { scrollHeight: 800, scrollTop: 200, clientHeight: 600 };
+  assert.ok(isPinnedToBottom(panel));
+  assert.ok(isPinnedToBottom({ ...panel, scrollTop: 199 }), "fractional scroll rounding");
+  assert.ok(isPinnedToBottom({ ...panel, scrollHeight: 600, scrollTop: 0 }));
+  assert.ok(isPinnedToBottom({ ...panel, scrollTop: 198 }));
+  for (const gap of [3, 10, 16, 20, 40]) {
+    assert.equal(isPinnedToBottom({ ...panel, scrollTop: 200 - gap }), false);
   }
 });
 
 test("content that grows under a pinned conversation does not let go of the end", () => {
   const panel = { scrollHeight: 1200, scrollTop: 400, clientHeight: 600 };
-  assert.equal(grewWhilePinned(panel, true, 400), true);
-  assert.equal(grewWhilePinned(panel, true, 520), false, "scrolled up");
-  assert.equal(grewWhilePinned(panel, false, 400), false, "already reading earlier messages");
-  assert.equal(grewWhilePinned({ ...panel, scrollTop: 600 }, true, 400), false, "still at the end");
+  assert.equal(grewWhilePinned(panel, true, 400, 1000), true);
+  assert.equal(grewWhilePinned(panel, true, 400, 1200), false, "only the viewport shrank");
+  assert.equal(grewWhilePinned(panel, true, 410, 1010), false, "small scroll up before resize");
+  assert.equal(grewWhilePinned(panel, true, 520, 1120), false, "scrolled up");
+  assert.equal(grewWhilePinned(panel, false, 400, 1000), false, "already reading earlier messages");
+  assert.equal(
+    grewWhilePinned({ ...panel, scrollTop: 600 }, true, 400, 1000),
+    false,
+    "still at the end",
+  );
 });

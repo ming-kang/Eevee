@@ -1,5 +1,6 @@
 import {
   isHistoryMessage,
+  isTreeSearch,
   MARK_REFERENCE_LIMIT,
   plainText,
   type TreePage,
@@ -8,6 +9,7 @@ import {
   type TreeToolSummary,
 } from "@eevee/protocol";
 import type { Problem } from "./error-messages.ts";
+import { historyHits, historyTerms } from "./history-matches-view.ts";
 import type { MessageFocus } from "./quote.ts";
 
 export const HISTORY_PAGE_LIMIT = 40;
@@ -19,6 +21,7 @@ export type HistoryRequest = {
   summaryEntryId?: number;
   editEntryId?: number;
   search?: string;
+  rowKey?: string;
 };
 
 export type MarkDraft = {
@@ -94,10 +97,7 @@ export function toggleReference(draft: MarkDraft, row: TreeRow): MarkDraft {
 }
 
 export function historyContext(row: TreeRow, marked: boolean, query: string) {
-  const terms = query
-    .toLowerCase()
-    .split(/[\s"]+/)
-    .filter(Boolean);
+  const terms = historyTerms(query);
   const matches = (text: string) => terms.some((term) => text.toLowerCase().includes(term));
   return {
     quote: !!row.quote && (!row.preview || matches(row.quote)),
@@ -236,7 +236,7 @@ export function supplementQuery(
 ) {
   if (!page || page.rows.length || record || !results.query || results.query !== input.trim())
     return;
-  if (filters.mode || filters.date || filters.source || filters.marked) return;
+  if (filters.mode === "dialogue" || filters.date || filters.source || filters.marked) return;
   if (results.before || results.after || results.around) return;
   return results.query;
 }
@@ -273,6 +273,7 @@ export function historyTarget(rows: readonly TreeRow[], request: HistoryRequest)
     return rows.find(
       (row) => row.entryId === request.summaryEntryId && row.source === "compaction",
     );
+  if (request.rowKey) return rows.find((row) => treeRowKey(row) === request.rowKey);
   const id = request.editEntryId ?? request.around;
   return rows.find(
     (row) => row.entryId === id && (request.editEntryId === undefined || isHistoryMessage(row)),
@@ -294,30 +295,23 @@ export function findToolRow(rows: readonly TreeRow[], callId: string, entryId?: 
   );
 }
 
-export type HistoryTurnGroup = {
-  key: string;
-  users: TreeRow[];
-  replies: TreeRow[];
-};
+export type HistoryCall = { row: TreeRow; tool: TreeToolSummary };
+export type HistoryItem = { key: string; row: TreeRow } & (
+  | { kind: "result" | "message" | "activity" }
+  | { kind: "work"; calls: HistoryCall[] }
+);
 
-export function groupTurns(rows: readonly TreeRow[]): HistoryTurnGroup[] {
-  const turns: HistoryTurnGroup[] = [];
-  for (let index = rows.length - 1; index >= 0; index--) {
-    const row = rows[index];
-    if (!row) continue;
-    const current = turns.at(-1);
-    if (row.source === "user") {
-      if (current && current.users.length > 0 && current.replies.length === 0) {
-        current.users.push(row);
-      } else {
-        turns.push({ key: treeRowKey(row), users: [row], replies: [] });
-      }
-    } else if (row.source === "assistant") {
-      if (current) current.replies.push(row);
-      else turns.push({ key: `orphan:${treeRowKey(row)}`, users: [], replies: [row] });
-    }
-  }
-  return turns.reverse();
+export function appendEarlier(page: TreePage, earlier: TreePage): TreePage {
+  const loaded = new Set(page.rows.map((row) => row.entryId));
+  return {
+    ...page,
+    older: earlier.older,
+    rows: [...page.rows, ...earlier.rows.filter((row) => !loaded.has(row.entryId))],
+  };
+}
+
+export function historyScrollTop(before: { top: number; height: number }, height: number) {
+  return before.top + height - before.height;
 }
 
 export function keyedRows(rows: readonly TreeRow[]) {
@@ -330,23 +324,60 @@ export function keyedRows(rows: readonly TreeRow[]) {
   });
 }
 
-export function turnRows(turns: readonly HistoryTurnGroup[]): TreeRow[] {
-  return turns.flatMap((turn) => [...turn.users, ...turn.replies]);
+function readingItems(ordered: readonly TreeRow[], results: boolean) {
+  const items: HistoryItem[] = [];
+  for (const { row, key } of keyedRows(ordered)) {
+    if (results) {
+      items.push({ kind: "result", row, key });
+      continue;
+    }
+    const tools = toolsForRow(row);
+    if (isHistoryMessage(row)) items.push({ kind: "message", row, key });
+    else if (!tools.length) items.push({ kind: "activity", row, key });
+    if (!tools.length) continue;
+    const calls = tools.map((tool) => ({ row, tool }));
+    const last = items.at(-1);
+    if (last?.kind === "work") last.calls.push(...calls);
+    else items.push({ kind: "work", key: `work:${key}`, row, calls });
+  }
+  return items;
 }
 
 export function historyDayViews(rows: readonly TreeRow[], query: TreeQuery, viewingRecord = false) {
-  const browse =
-    !viewingRecord && query.mode === "dialogue" && !query.query && !query.marked && !query.source;
-  const ordered = viewingRecord ? rows.toSorted((a, b) => a.entryId - b.entryId) : rows;
-  return treeDays(ordered).map(({ date, items }) => {
-    if (!browse) return { date, flat: keyedRows(items), ordered: items };
-    const turns = groupTurns(items);
-    return { date, turns, ordered: turnRows(turns) };
-  });
+  const results = !viewingRecord && isTreeSearch(query);
+  const ordered = results ? rows : rows.toSorted((a, b) => a.entryId - b.entryId);
+  return treeDays(ordered).map(({ date, items }) => ({
+    date,
+    ordered: items,
+    items: readingItems(items, results),
+  }));
+}
+
+export function historyResult(row: TreeRow, query: string) {
+  const tools = toolsForRow(row);
+  const tool = row.source === "tool" ? tools[0] : undefined;
+  const target: HistoryRequest = { around: row.entryId, rowKey: treeRowKey(row) };
+  if (tool) target.toolCallId = tool.id;
+  if (row.source === "compaction") target.summaryEntryId = row.entryId;
+  const body = tool ? tool.preview || tool.name : historyBodyText(row);
+  const candidates = [body, row.preview, row.quote, ...row.marks.map((mark) => mark.text)]
+    .filter((value): value is string => !!value)
+    .map((text) => ({ text, hit: historyHits(text, query).best }));
+  const length = (hit?: { start: number; end: number }) => (hit ? hit.end - hit.start : 0);
+  const best = candidates.sort((a, b) => length(b.hit) - length(a.hit))[0];
+  const text = best?.text ?? "";
+  const start = Math.max(0, (best?.hit?.start ?? 0) - 10);
+  const end = Math.max(start + 72, best?.hit?.end ?? 0);
+  const snippet =
+    (start ? "…" : "") +
+    text.slice(start, end).replace(/\s+/g, " ") +
+    (text.length > end ? "…" : "");
+  return { target, snippet, tool };
 }
 
 export function historyBodyText(row: TreeRow): string {
   if (row.source === "tool" && toolsForRow(row).length) return "";
+  if (row.text !== undefined) return row.text;
   return row.source === "user" ? row.preview : treePreview(row);
 }
 

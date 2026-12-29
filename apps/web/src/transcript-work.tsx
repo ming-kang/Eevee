@@ -1,16 +1,14 @@
 import type { BackgroundTaskId, TicketId } from "@eevee/protocol";
-import { Bookmark, ChevronRight, KanbanSquare, Reply } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChevronRight, KanbanSquare } from "lucide-react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import { ticketAddress } from "./address.ts";
-import { CopyButton } from "./copy-button.tsx";
-import { clock, duration } from "./duration.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { PlaceLink } from "./place-link.tsx";
 import { useRichMarkdown } from "./rich-markdown.tsx";
 import { ToolView } from "./tool-step.tsx";
+import type { OpenRecord } from "./tool-step-action.ts";
 import {
-  formatMessageTime,
   isThoughtStep,
   isToolStep,
   type ThoughtStep,
@@ -19,7 +17,6 @@ import {
   toolAnchor,
   type Worked,
 } from "./transcript.ts";
-import { Thoughts } from "./transcript-awareness.tsx";
 import { useShineGate } from "./use-shine-gate.ts";
 import {
   chatWorkOpen,
@@ -29,7 +26,6 @@ import {
   stepChanges,
   stepHeading,
   summarizeWork,
-  workedGroupOpen,
 } from "./work-summary.ts";
 import { storeWorkedFold, workedFold } from "./worked-folds.ts";
 
@@ -64,184 +60,24 @@ export function MessageOrigin({ sources }: { sources: readonly TicketSource[] })
   );
 }
 
-function formatAssistantMeta(
-  t: ReturnType<typeof useI18n>["t"],
-  locale: string,
-  model?: string,
-  durationMs?: number,
-  speed?: number,
-  tokens?: number,
-) {
-  return [
-    model,
-    durationMs !== undefined ? duration(durationMs) : undefined,
-    tokens !== undefined
-      ? t("{count} tokens", { count: new Intl.NumberFormat(locale).format(tokens) })
-      : undefined,
-    speed !== undefined ? t("{speed} tok/s", { speed }) : undefined,
-  ].filter((part): part is string => Boolean(part));
-}
-
-export const MessageActions = memo(function MessageActions({
-  text,
-  quote,
-  mark,
-  time,
-}: {
-  text: string;
-  quote?: (text: string) => void;
-  mark?: () => void;
-  time?: string;
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="message-actions">
-      {quote && text.trim() && (
-        <button
-          type="button"
-          className="footer-icon-action"
-          title={t("Reply")}
-          aria-label={t("Reply")}
-          onClick={() => quote(text)}
-        >
-          <Reply />
-        </button>
-      )}
-      {text.trim() && <CopyButton label="Copy" text={text} className="footer-icon-action" />}
-      {mark && (
-        <button
-          className="footer-icon-action"
-          type="button"
-          title={t("Mark message")}
-          aria-label={t("Mark message")}
-          aria-haspopup="dialog"
-          onClick={mark}
-        >
-          <Bookmark />
-        </button>
-      )}
-      {time && (
-        <span className="row-time tabular-nums" aria-hidden="true">
-          {time}
-        </span>
-      )}
-    </div>
-  );
-});
-
-export const AssistantChatMeta = memo(function AssistantChatMeta({
-  time,
-  model,
-  durationMs,
-  speed,
-  tokens,
-}: {
-  time: string;
-  model?: string;
-  durationMs?: number;
-  speed?: number;
-  tokens?: number;
-}) {
-  const { t, locale } = useI18n();
-  const meta = formatAssistantMeta(t, locale, model, durationMs, speed, tokens);
-  if (!meta.length) return <span className="tabular-nums">{time}</span>;
-  return (
-    <details className="message-detail tabular-nums">
-      <summary title={t("Technical details")}>
-        <span className="sr-only">{t("Technical details")} </span>
-        {time} <ChevronRight aria-hidden="true" />
-      </summary>
-      <span>{meta.join(" · ")}</span>
-    </details>
-  );
-});
-
-export const AssistantFooter = memo(function AssistantFooter({
-  text,
-  model,
-  durationMs,
-  speed,
-  tokens,
-  quote,
-}: {
-  text: string;
-  model?: string;
-  durationMs?: number;
-  speed?: number;
-  tokens?: number;
-  quote?: (text: string) => void;
-}) {
-  const { t, locale } = useI18n();
-  const meta = formatAssistantMeta(t, locale, model, durationMs, speed, tokens);
-  return (
-    <footer className="assistant-footer">
-      <CopyButton label="Copy" text={text} className="footer-icon-action" />
-      {quote && (
-        <button
-          type="button"
-          className="footer-icon-action"
-          title={t("Reply")}
-          aria-label={t("Reply")}
-          onClick={() => quote(text)}
-        >
-          <Reply />
-        </button>
-      )}
-      {!!meta.length && (
-        <span className="assistant-meta tabular-nums" title={meta.join(" · ")}>
-          {meta.join(" · ")}
-        </span>
-      )}
-    </footer>
-  );
-});
-
-function LiveDuration({ startedAt }: { startedAt?: number }) {
-  const [mountedAt] = useState(Date.now);
-  const [now, setNow] = useState(mountedAt);
-  useEffect(() => {
-    const interval = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(interval);
-  }, []);
-  return clock(Math.max(0, Math.floor((now - (startedAt ?? mountedAt)) / 1000)));
-}
-
-const QUIET_MS = 120_000;
-
-function QuietNote() {
-  const { t } = useI18n();
-  const [quiet, setQuiet] = useState(0);
-  useEffect(() => {
-    const since = Date.now();
-    const interval = window.setInterval(() => setQuiet(Date.now() - since), 10_000);
-    return () => window.clearInterval(interval);
-  }, []);
-  if (quiet < QUIET_MS) return null;
-  return (
-    <span className="shrink-0">
-      · {t("{duration} without output", { duration: clock(Math.floor(quiet / 60_000) * 60) })}
-    </span>
-  );
-}
-
 const ThoughtNote = memo(function ThoughtNote({
   step,
   reveal,
-  inline,
   active,
 }: {
   step: ThoughtStep;
   reveal: boolean;
-  inline: boolean;
   active?: boolean;
 }) {
   return (
-    <div className="worked-thought" data-transcript-key={step.key} data-match={reveal || undefined}>
-      {inline ? (
-        <Markdown source={step.thinking} streaming={active} richBlocks={false} />
-      ) : (
-        <Thoughts text={step.thinking} reveal={reveal} active={active} />
-      )}
+    <div
+      className="worked-thought"
+      data-narration={step.narration}
+      data-reading-key={step.entryKey}
+      data-transcript-key={step.key}
+      data-match={reveal || undefined}
+    >
+      <Markdown source={step.thinking} streaming={active} richBlocks={false} />
     </div>
   );
 });
@@ -308,7 +144,6 @@ const DispatchSummary = memo(function DispatchSummary({
 
 export const WorkedGroup = memo(function WorkedGroup({
   item,
-  chat,
   reveal,
   foldKey,
   matchKey,
@@ -319,13 +154,12 @@ export const WorkedGroup = memo(function WorkedGroup({
   onOpenTask,
 }: {
   item: Worked;
-  chat: boolean;
   reveal?: { key: string };
   foldKey: string;
   matchKey?: string;
   flashing: boolean;
   onExpand: () => void;
-  openRecord?: (entryId: number, toolCallId: string) => void;
+  openRecord?: OpenRecord;
   jumpResult: (key: string) => void;
   onOpenTask: (taskId: BackgroundTaskId) => void;
 }) {
@@ -333,14 +167,17 @@ export const WorkedGroup = memo(function WorkedGroup({
   const [choice, setChoice] = useState(() => workedFold(foldKey));
   const thoughtKey = `${foldKey}:thoughts`;
   const [thoughtChoice, setThoughtChoice] = useState(() => workedFold(thoughtKey) ?? false);
-  const hasThoughts = chat && (!!item.liveThinking || item.steps.some(isThoughtStep));
+  const hasThoughts = !!item.liveThinking || item.steps.some(isThoughtStep);
   const [dismissed, dismiss] = useState<typeof reveal>();
   const showingTarget = !!reveal && dismissed !== reveal;
-  const workerOpen = !chat && workedGroupOpen(item, choice, matchKey !== undefined);
-  const { tools, thoughts } = chat
-    ? chatWorkOpen(item, showingTarget || !!choice, thoughtChoice, matchKey)
-    : { tools: workerOpen, thoughts: workerOpen };
-  const open = tools || (hasThoughts && thoughts);
+  const { tools, thoughts } = chatWorkOpen(
+    item,
+    !!choice,
+    thoughtChoice,
+    matchKey ?? (showingTarget ? reveal.key : undefined),
+  );
+  const hasTools = item.steps.some(isToolStep);
+  const open = (hasTools && tools) || (hasThoughts && thoughts);
   const stepsRef = useRef<HTMLElement>(null);
   const shineRef = useShineGate<HTMLElement>();
   const pinnedRef = useRef(true);
@@ -348,14 +185,14 @@ export const WorkedGroup = memo(function WorkedGroup({
   useLayoutEffect(() => {
     const node = stepsRef.current;
     const list = node?.firstElementChild;
-    if (!chat || !open || !node || !list) return;
+    if (!open || !node || !list) return;
     const overflow = new ResizeObserver(() => {
       node.toggleAttribute("data-overflow", node.scrollHeight > node.clientHeight);
     });
     overflow.observe(node);
     overflow.observe(list);
     return () => overflow.disconnect();
-  }, [chat, open]);
+  }, [open]);
   useLayoutEffect(() => {
     const node = stepsRef.current;
     const held = anchor.current;
@@ -384,13 +221,6 @@ export const WorkedGroup = memo(function WorkedGroup({
   const liveHeading = liveStep && stepHeading(liveStep, locale);
   const liveAction =
     liveHeading && [liveHeading.label, liveHeading.detail].filter(Boolean).join(" · ");
-  const latest = item.steps.findLast(isToolStep);
-  const activity = [
-    item.steps.length,
-    item.liveThinking?.length,
-    latest?.status,
-    latest?.output.length,
-  ].join(":");
   function toggle(channel: "tools" | "thoughts") {
     const show = channel === "tools" ? !tools : !thoughts;
     if (show) {
@@ -405,20 +235,23 @@ export const WorkedGroup = memo(function WorkedGroup({
         if (step) anchor.current = { step, top: step.getBoundingClientRect().top };
       }
     }
+    if (showingTarget) dismiss(reveal);
     if (channel === "tools") {
-      if (showingTarget) dismiss(reveal);
       setChoice(show);
     } else setThoughtChoice(show);
     storeWorkedFold(channel === "tools" ? foldKey : thoughtKey, show);
   }
   function collapse() {
     if (tools) toggle("tools");
-    if (hasThoughts && thoughts) toggle("thoughts");
+    if (!item.followup && hasThoughts && thoughts) toggle("thoughts");
   }
-  const thinking = !!item.liveThinking && !liveStep;
-  const title =
-    item.live && !(chat && thinking)
-      ? (liveAction ?? t(thinking ? "Thinking" : "Working"))
+  const thinking = !!item.liveThinking && !liveStep && !item.followup;
+  const title = item.followup
+    ? item.live
+      ? t("Working in background…")
+      : summary || t("Follow-up work")
+    : item.live && !thinking
+      ? (liveAction ?? t("Working"))
       : summary || t("Worked");
   return (
     <section
@@ -431,51 +264,37 @@ export const WorkedGroup = memo(function WorkedGroup({
       data-match={matchKey === item.key || undefined}
     >
       <div className="worked-head">
-        <button
-          type="button"
-          className="worked-toggle"
-          aria-expanded={tools}
-          onClick={() => toggle("tools")}
-          title={title !== summary && summary ? `${title} · ${summary}` : title}
-        >
-          <ChevronRight className="worked-chevron" aria-hidden="true" />
-          <span
-            className="worked-title"
-            data-live={(item.live && !(chat && thinking)) || undefined}
-          >
+        {item.followup && !hasTools && !hasThoughts && (
+          <span className="worked-status worked-title" data-live={item.live || undefined}>
             {title}
           </span>
-          {!chat && (item.live || (open && item.durationMs !== undefined)) && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">
-                {item.live ? (
-                  <LiveDuration startedAt={item.startedAt} />
-                ) : (
-                  duration(item.durationMs ?? 0)
-                )}
+        )}
+        {(hasTools || (item.followup && hasThoughts)) && (
+          <button
+            type="button"
+            className="worked-toggle"
+            aria-expanded={tools}
+            onClick={() => toggle("tools")}
+            title={title !== summary && summary ? `${title} · ${summary}` : title}
+          >
+            <ChevronRight className="worked-chevron" aria-hidden="true" />
+            <span className="worked-title" data-live={(item.live && !thinking) || undefined}>
+              {title}
+            </span>
+            {diff.added + diff.removed > 0 && (
+              <span className="worked-diff" aria-hidden="true">
+                <span data-added>+{diff.added}</span> <span data-removed>−{diff.removed}</span>
               </span>
-              {item.live && <QuietNote key={activity} />}
-            </>
-          )}
-          {diff.added + diff.removed > 0 && (
-            <span className="worked-diff" aria-hidden="true">
-              <span data-added>+{diff.added}</span> <span data-removed>−{diff.removed}</span>
-            </span>
-          )}
-          {failed > 0 && (
-            <span className="worked-failed">{t("{count} failed", { count: failed })}</span>
-          )}
-          {chat && item.steps.some((step) => isToolStep(step) && step.status === "waiting") && (
-            <span className="worked-waiting">{t("Waiting")}</span>
-          )}
-          {!chat && (
-            <span className="row-time" aria-hidden="true">
-              {formatMessageTime(item.startedAt)}
-            </span>
-          )}
-        </button>
-        {hasThoughts && (
+            )}
+            {failed > 0 && (
+              <span className="worked-failed">{t("{count} failed", { count: failed })}</span>
+            )}
+            {item.steps.some((step) => isToolStep(step) && step.status === "waiting") && (
+              <span className="worked-waiting">{t("Waiting")}</span>
+            )}
+          </button>
+        )}
+        {hasThoughts && !item.followup && (
           <button
             type="button"
             className="worked-toggle worked-thinking"
@@ -498,7 +317,8 @@ export const WorkedGroup = memo(function WorkedGroup({
             className="worked-steps"
             ref={stepsRef}
             aria-label={t("Worked")}
-            tabIndex={chat ? 0 : undefined}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: the bounded list must scroll by keyboard even with only thoughts.
+            tabIndex={0}
             data-live={item.live || undefined}
             onScroll={(event) => {
               const node = event.currentTarget;
@@ -506,7 +326,7 @@ export const WorkedGroup = memo(function WorkedGroup({
             }}
           >
             <div className="worked-list">
-              {tools && chat && item.live && title !== summary && summary && (
+              {tools && item.live && title !== summary && summary && (
                 <div className="worked-summary">{summary}</div>
               )}
               {item.steps.map((step) =>
@@ -515,8 +335,7 @@ export const WorkedGroup = memo(function WorkedGroup({
                       <ThoughtNote
                         key={step.key}
                         step={step}
-                        inline={chat}
-                        reveal={matchKey === step.key}
+                        reveal={matchKey === step.key || (showingTarget && reveal.key === step.key)}
                       />
                     )
                   : tools && (
@@ -526,7 +345,6 @@ export const WorkedGroup = memo(function WorkedGroup({
                         matchKey={matchKey}
                         flashing={flashing && reveal?.key === step.key}
                         live={item.live}
-                        chat={chat}
                         onOpenRecord={openRecord}
                         jumpResult={jumpResult}
                         onOpenTask={onOpenTask}
@@ -539,15 +357,9 @@ export const WorkedGroup = memo(function WorkedGroup({
                   <ThoughtNote
                     step={{ key: "thought:streaming", thinking: item.liveThinking }}
                     active
-                    inline={chat}
                     reveal={matchKey === "thought:streaming"}
                   />
                 </>
-              )}
-              {!chat && item.steps.length > 6 && !item.live && (
-                <button className="worked-collapse" type="button" onClick={collapse}>
-                  <ChevronRight className="-rotate-90" /> {t("Collapse")}
-                </button>
               )}
             </div>
           </section>
