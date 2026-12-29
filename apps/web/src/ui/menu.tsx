@@ -30,6 +30,7 @@ export type MenuProps = {
   size?: ButtonProps["size"];
   variant?: ButtonProps["variant"];
   className?: string;
+  menuClassName?: string;
 };
 
 export function MenuButton({
@@ -40,6 +41,7 @@ export function MenuButton({
   size,
   variant,
   className,
+  menuClassName,
 }: MenuProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
@@ -166,7 +168,7 @@ export function MenuButton({
             aria-label={name}
             aria-describedby={headingId}
             tabIndex={-1}
-            className="ui-menu"
+            className={menuClassName ? `ui-menu ${menuClassName}` : "ui-menu"}
             onKeyDown={handleKeys}
           >
             {headingId && (

@@ -1,4 +1,23 @@
-import type { ProjectRoute } from "../route.ts";
+import type { ProjectId, QuestionId } from "@eevee/protocol";
+import type { ProjectRoute, RouteState } from "../route.ts";
+
+export function alertRoute(projectId: ProjectId, questionId?: QuestionId): ProjectRoute {
+  return questionId ? { projectId, view: "board", questionId } : { projectId, view: "board" };
+}
+
+export function alertNavigation(
+  projectId: ProjectId,
+  questionId: QuestionId | undefined,
+  compact: boolean,
+  current: RouteState,
+): { target: ProjectRoute; showChat: boolean } {
+  const base: ProjectRoute =
+    current.projectId === projectId
+      ? { ...current, ...(questionId ? { questionId } : {}) }
+      : alertRoute(projectId, questionId);
+  if (compact) return { target: panelRoute(base, "chat"), showChat: false };
+  return { target: base, showChat: true };
+}
 
 export type Side = "sidebar" | "chat";
 

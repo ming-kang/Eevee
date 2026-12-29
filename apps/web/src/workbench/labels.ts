@@ -6,6 +6,7 @@ const labels = {
   "zh-CN": {
     board: "黑板",
     file: "文件",
+    fileTree: "文件树",
     ticket: "工单",
     history: "对话历史",
     tasks: "任务",
@@ -49,6 +50,7 @@ const labels = {
     dark: "切换深色",
     light: "切换浅色",
     tabs: "打开的标签",
+    moreTabs: "更多标签",
     close: "关闭",
     reopen: "重新打开",
     sidebar: "文件栏",
@@ -62,6 +64,7 @@ const labels = {
   en: {
     board: "Board",
     file: "Files",
+    fileTree: "File tree",
     ticket: "Ticket",
     history: "Chat history",
     tasks: "Tasks",
@@ -106,6 +109,7 @@ const labels = {
     dark: "Switch to dark",
     light: "Switch to light",
     tabs: "Open tabs",
+    moreTabs: "More tabs",
     close: "Close",
     reopen: "Reopen",
     sidebar: "Files panel",
@@ -125,13 +129,17 @@ type ProjectAlert = { projectId: ProjectId; title: string } & (
   | { kind: "failure" }
 );
 
-export function projectAlerts(state: ProjectsSnapshot, current?: ProjectId) {
+export function projectAlerts(
+  state: ProjectsSnapshot,
+  current?: ProjectId,
+  includeCurrent = false,
+) {
   const alerts: ProjectAlert[] = [];
   let pending = 0;
   let failures = 0;
   if (state.error === undefined && state.streamError === undefined) {
     for (const { id, title } of state.projects) {
-      if (id === current || state.unreadable.includes(id)) continue;
+      if ((!includeCurrent && id === current) || state.unreadable.includes(id)) continue;
       const summary = state.summaries[id];
       if (!summary || summary.projectId !== id) continue;
       if (summary.pendingQuestionCount > 0) {

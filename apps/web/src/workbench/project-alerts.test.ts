@@ -75,3 +75,13 @@ test("missing, unreadable, stale or not yet loaded projects never advertise a de
   ])
     assert.deepEqual(projectAlerts({ ...state, ...change }, here).alerts, []);
 });
+
+test("current project alerts join the menu only when the chat pane is not visible", () => {
+  const included = projectAlerts(state, other, true);
+  assert.equal(included.pending, 2);
+  assert.equal(included.failures, 2);
+  assert.ok(included.alerts.some((item) => item.projectId === other && item.kind === "question"));
+  assert.ok(included.alerts.some((item) => item.projectId === here && item.kind === "failure"));
+  const excluded = projectAlerts(state, other, false);
+  assert.ok(!excluded.alerts.some((item) => item.projectId === other));
+});

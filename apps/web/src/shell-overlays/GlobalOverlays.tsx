@@ -59,6 +59,16 @@ export function GlobalOverlays() {
           onClose={() => {
             if (getRoute() === route)
               navigate({ ...route, questionId: undefined }, { replace: true });
+            requestAnimationFrame(() => {
+              const active = document.activeElement;
+              if (active && active !== document.body && active.isConnected) return;
+              const target = Array.from(
+                document.querySelectorAll<HTMLElement>(
+                  ".wb-project, .wb-tabs .wb-tab-select[aria-current=page]",
+                ),
+              ).find((el) => el.getClientRects().length > 0);
+              target?.focus({ preventScroll: true });
+            });
           }}
         />
       )}

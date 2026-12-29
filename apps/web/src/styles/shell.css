@@ -64,12 +64,12 @@
 .app-heading { border-bottom:1px solid var(--border); }
 .wb-tabs, .wb-tab-space { flex:1; height:100%; }
 .wb-tab { height:32px; border-radius:var(--radius-sm); color:var(--text-secondary); }
-.wb-tab-space .wb-tab { flex:0 1 auto; max-width:240px; }
+:is(.wb-tab-space, .wb-tab-measure) .wb-tab { max-width:240px; }
 .wb-tab:hover { background:var(--bg-hover); }
 .wb-tab[data-current=true] { background:var(--bg-selected); color:var(--text-primary); }
 .wb-tab[data-current=true] .wb-tab-select { font-weight:600; }
 .wb-tab-select { height:100%; flex-shrink:1; gap:7px; border-radius:inherit; padding:0 10px; font-size:var(--ui-text-md); font-weight:450; outline-offset:-2px; }
-.wb-tab-space .wb-tab-select { padding-right:4px; }
+:is(.wb-tab-space, .wb-tab-measure) .wb-tab-select { padding-right:4px; }
 .wb-ticket-no { font-variant-numeric:tabular-nums; font-size:var(--ui-text-xs); color:var(--text-tertiary); flex:none; }
 .wb-tab[data-current=true] .wb-ticket-no { color:var(--accent); font-weight:550; }
 .wb-tab .wb-close.ui-icon { --height:23px; margin-right:4px; color:inherit; border-radius:5px; }
@@ -134,7 +134,7 @@
   .app-content { --sheet-inset:28px; }
   .app-heading { padding-inline:8px; gap:3px; }
   .wb-tab-select { padding-inline:8px; gap:6px; }
-  .wb-tab-space .wb-tab { max-width:172px; }
+  :is(.wb-tab-space, .wb-tab-measure) .wb-tab { max-width:172px; }
 }
 @container work (max-width:450px) {
   .app-content { --sheet-inset:20px; }
@@ -162,3 +162,24 @@
   .wb-tabs > .wb-tab svg { display:none; }
   .wb-tab-select { padding-inline:5px; gap:4px; }
 }
+
+.wb-project-inline.ui-button { flex: none; gap: 5px; padding-inline: 5px; }
+.wb-project-inline .wb-project-attention { font-size: var(--ui-text-xs); white-space: nowrap; }
+.wb-tab-measure {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  height: 0;
+  width: max-content;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  display: flex;
+}
+.wb-tab-measure [data-measure-id] { display: flex; flex: none; width: max-content; }
+.wb-tab-measure .wb-tab { flex: none; }
+.wb-tab-measure [data-measure-current] .wb-tab-select { font-weight: 600; }
+.wb-tab-measure [data-measure-current] .wb-ticket-no { font-weight: 550; }
+.wb-tab-menu { width: min(320px, calc(100vw - 16px)); grid-template-columns: minmax(0, 1fr); }
+.wb-tab-menu button { min-width: 0; white-space: nowrap; overflow-wrap: normal; }
+.wb-tab-menu button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

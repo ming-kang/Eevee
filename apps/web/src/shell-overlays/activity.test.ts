@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { type ProjectActivitySummary, ProjectId, QuestionId } from "@eevee/protocol";
-import { activityTarget, changes, channel } from "./activity.ts";
+import { changes, channel } from "./activity.ts";
 
 const projectId = ProjectId.parse("p-12345678-1234-4567-8123-abcdef012345");
 const other = ProjectId.parse("p-87654321-1234-4567-8123-abcdef012345");
@@ -55,18 +55,6 @@ test("a new question takes precedence over the accompanying reply even when the 
   assert.deepEqual(events, [{ kind: "pending", projectId, questionId, text: "Next" }]);
   const event = events[0];
   assert.ok(event);
-  assert.deepEqual(activityTarget(event, { projectId: other, view: "tasks" }), {
-    projectId,
-    view: "board",
-    panel: "chat",
-    questionId,
-  });
-  assert.deepEqual(activityTarget(event, { projectId, view: "history", q: "a" }), {
-    projectId,
-    view: "history",
-    q: "a",
-    questionId,
-  });
   assert.equal(channel(event, other, true, "1", "granted"), "toast");
   assert.equal(channel(event, projectId, true, "1", "granted"), undefined);
 });

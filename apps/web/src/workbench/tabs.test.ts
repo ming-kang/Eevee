@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ProjectId, TicketId, WorkerId } from "@eevee/protocol";
-import { TabHistory, tabId, visibleTabs } from "./tabs.ts";
+import { type Tab, TabHistory, tabDetail, tabId, tabLabels, visibleTabs } from "./tabs.ts";
 
 const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
 const otherId = ProjectId.parse("p-79a6cd51-8042-46ab-a7fb-78f1a84397ec");
@@ -84,3 +84,141 @@ test("resolution, hidden panels, deep-linked chat and transient questions do not
   assert.equal(tabs.snapshot().closed.length, 20);
   assert.equal(tabs.latest().view, "board");
 });
+
+test("measured tab widths fit without crushing visible tabs and always keep the current tab", () => {
+  const open: Tab[] = [
+    { id: "board", route: { projectId, view: "board" } },
+    {
+      id: "t-1",
+      title: "长中文标题页签",
+      route: { projectId, view: "ticket", ticketId: TicketId.from(1) },
+    },
+    {
+      id: "t-2",
+      title: "第二个长标题",
+      route: { projectId, view: "ticket", ticketId: TicketId.from(2) },
+    },
+    { id: "t-3", title: "短", route: { projectId, view: "ticket", ticketId: TicketId.from(3) } },
+    {
+      id: "t-4",
+      title: "另一个",
+      route: { projectId, view: "ticket", ticketId: TicketId.from(4) },
+    },
+  ];
+  const widths = new Map([
+    ["t-1", 236],
+    ["t-2", 220],
+    ["t-3", 96],
+    ["t-4", 120],
+  ]);
+  const recent = ["t-4", "t-3", "t-2", "t-1"];
+  const narrow = visibleTabs({ open, recent, closed: [] }, "t-1", 300, widths, 36);
+  assert.equal(narrow.overflow, true);
+  assert.ok(narrow.visible.some((tab) => tab.id === "t-1"));
+  assert.ok(narrow.visible.every((tab) => tab.id !== "t-2"));
+  const sum = narrow.visible.reduce((total, tab) => total + (widths.get(tab.id) ?? 0), 0);
+  assert.ok(sum + 36 <= 300, `chosen tabs ${sum} exceed budget`);
+  assert.deepEqual(
+    narrow.visible.map((tab) => tab.id),
+    open.filter((tab) => narrow.visible.includes(tab)).map((tab) => tab.id),
+  );
+
+  const roomy = visibleTabs({ open, recent, closed: [] }, "t-3", 900, widths, 36);
+  assert.equal(roomy.overflow, false);
+  assert.equal(roomy.visible.length, 4);
+});
+
+test("duplicate file basenames get shortest clear suffixes and labels never expose workspace keys", () => {
+  const labels = {
+    board: "黑板",
+    file: "文件",
+    ticket: "工单",
+    history: "对话历史",
+    tasks: "任务",
+    settings: "设置",
+  } as const;
+  const roots = [
+    { key: "ws-alpha", path: "C:\\work\\eevee" },
+    { key: "ws-beta", path: "C:\\work\\eevee-plugins" },
+  ];
+  const mk = (ws: `ws-${string}`, path: string) => ({
+    id: `file:${ws}/${path}`,
+    route: { projectId, view: "file" as const, ws, path },
+  });
+  const open = [
+    mk("ws-alpha", "README.md"),
+    mk("ws-alpha", "docs/README.md"),
+    mk("ws-alpha", "packages/ui/README.md"),
+    mk("ws-alpha", "src/main.ts"),
+  ];
+  const t = labels as unknown as Parameters<typeof tabLabels>[1];
+  const map = tabLabels(open, t, roots);
+  const [first, docs, , ts] = open;
+  assert.ok(first && docs && ts);
+  const values = open.map((tab) => map.get(tab.id));
+  assert.equal(new Set(values).size, values.length);
+  assert.equal(map.get(ts.id), "main.ts");
+  assert.ok(map.get(first.id)?.includes("eevee"));
+  assert.ok(!values.some((v) => v?.includes("ws-alpha")));
+  assert.equal(tabDetail(docs, t, roots), "eevee · docs/README.md");
+  const root = roots[0];
+  assert.ok(root);
+  assert.equal(tabDetail(docs, t, [root]), "docs/README.md");
+});
+
+test("same-named roots and deep shared paths disambiguate by shortest unique path suffix without caps", () => {
+  const labels = {
+    board: "黑板",
+    file: "文件",
+    ticket: "工单",
+    history: "对话历史",
+    tasks: "任务",
+    settings: "设置",
+  } as unknown as Parameters<typeof tabLabels>[1];
+  const roots = [
+    { key: "ws-key-one", path: "C:/repos/client" },
+    { key: "ws-key-two", path: "D:\\scratch\\client" },
+    { key: "ws-key-three", path: "C:\\client" },
+    { key: "ws-key-four", path: "D:/client" },
+  ];
+  const mk = (ws: string, path: string) => ({
+    id: `file:${ws}/${path}`,
+    route: { projectId, view: "file" as const, ws: ws as `ws-${string}`, path },
+  });
+  const open = [
+    mk("ws-key-one", "src/main.ts"),
+    mk("ws-key-two", "src/main.ts"),
+    mk("ws-key-one", "docs/main.ts"),
+    mk("ws-key-three", "src/main.ts"),
+    mk("ws-key-four", "src/main.ts"),
+  ];
+  const map = tabLabels(open, labels, roots);
+  const labelsOut = open.map((tab) => map.get(tab.id) ?? "");
+  assert.equal(new Set(labelsOut).size, open.length, `labels collide: ${labelsOut.join(" | ")}`);
+  assert.equal(labelsOut[2], "main.ts · docs");
+  assert.ok(labelsOut.every((value) => !value.includes("ws-key")));
+  const details = open.map((tab) => tabDetail(tab, labels, roots));
+  assert.equal(new Set(details).size, open.length, `details collide: ${details.join(" | ")}`);
+  assert.ok(details.every((value) => !value.includes("ws-key")));
+  const [repoA, repoB] = open;
+  assert.ok(repoA && repoB);
+  assert.equal(tabDetail(repoA, labels, roots), "repos/client · src/main.ts");
+  assert.equal(tabDetail(repoB, labels, roots), "scratch/client · src/main.ts");
+
+  const deepRoots = [
+    { key: "ws-deep-a", path: "C:/one/a/b/c/d/e/f/g/h/i/client" },
+    { key: "ws-deep-b", path: "D:/two/a/b/c/d/e/f/g/h/i/client" },
+  ];
+  const deep = [mk("ws-deep-a", "src/main.ts"), mk("ws-deep-b", "src/main.ts")];
+  const deepLabels = deepLabelsFor(deep, labels, deepRoots);
+  assert.equal(new Set(deepLabels).size, 2, `deep suffix still capped: ${deepLabels.join(" | ")}`);
+});
+
+function deepLabelsFor(
+  open: Tab[],
+  t: Parameters<typeof tabLabels>[1],
+  roots: readonly { key: string; path: string }[],
+) {
+  const map = tabLabels(open, t, roots);
+  return open.map((tab) => map.get(tab.id) ?? "");
+}

@@ -5,6 +5,7 @@ import { forget, recall, remember } from "./storage.ts";
 
 export type Tab = { id: string; route: ProjectRoute; title?: string };
 type Tabs = { open: Tab[]; recent: string[]; closed: Tab[] };
+export type WorkspaceRoot = { key: string; path: string };
 const histories = new Map<ProjectId, TabHistory>();
 const maxClosed = 20;
 const storageKey = (id: ProjectId) => `eevee:workbench:${id}`;
@@ -141,12 +142,134 @@ export function historyFor(projectId: ProjectId) {
   return tabs;
 }
 
-export function visibleTabs({ open, recent }: Tabs, current: string, available: number) {
+const tabFallbackWidth = 136;
+const tabMaxWidth = 240;
+
+function pathSegments(path: string) {
+  return path.split(/[\\/]/).filter(Boolean);
+}
+
+function dirParts(path: string) {
+  return pathSegments(path).slice(0, -1);
+}
+
+function suffixTails(segments: readonly string[]) {
+  return segments.map((_, index) => segments.slice(index).join("/")).reverse();
+}
+
+function shortestUniqueSuffixes(ladders: readonly (readonly string[])[]) {
+  const indices = ladders.map(() => 0);
+  for (;;) {
+    const labels = ladders.map((ladder, i) => ladder[Math.min(indices[i] ?? 0, ladder.length - 1)]);
+    const counts = new Map<string | undefined, number>();
+    for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+    let advanced = false;
+    ladders.forEach((ladder, i) => {
+      const index = indices[i] ?? 0;
+      if ((counts.get(labels[i]) ?? 0) > 1 && index < ladder.length - 1) {
+        indices[i] = index + 1;
+        advanced = true;
+      }
+    });
+    if (!advanced) return ladders.map((ladder, i) => ladder[indices[i] ?? 0]);
+  }
+}
+
+function rootLabels(roots?: readonly WorkspaceRoot[]) {
+  const result = new Map<string, string>();
+  if (!roots?.length) return result;
+  const tails = shortestUniqueSuffixes(roots.map((root) => suffixTails(pathSegments(root.path))));
+  roots.forEach((root, index) => {
+    const label = tails[index] ?? root.path;
+    result.set(root.key, label);
+  });
+  return result;
+}
+
+function fileSuffixLadder(tab: Tab, roots?: readonly WorkspaceRoot[]) {
+  const { path, ws } = tab.route;
+  if (tab.route.view !== "file" || !path) return [];
+  const root = ws ? roots?.find((item) => item.key === ws) : undefined;
+  const relative = !/^(?:[a-zA-Z]:[\\/]|[\\/])/.test(path);
+  const dirs = [...(root && relative ? pathSegments(root.path) : []), ...dirParts(path)];
+  return suffixTails(dirs);
+}
+
+export function tabLabels(
+  open: readonly Tab[],
+  t: Labels,
+  roots?: readonly WorkspaceRoot[],
+): Map<string, string> {
+  const base = new Map(open.map((tab) => [tab.id, tabTitle(tab, t)]));
+  const groups = new Map<string, Tab[]>();
+  for (const tab of open) {
+    const key = base.get(tab.id) ?? tab.id;
+    groups.set(key, [...(groups.get(key) ?? []), tab]);
+  }
+  const result = new Map(base);
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const suffixes = shortestUniqueSuffixes(group.map((tab) => fileSuffixLadder(tab, roots)));
+    group.forEach((tab, index) => {
+      const baseLabel = base.get(tab.id) ?? tab.id;
+      const suffix = suffixes[index];
+      result.set(tab.id, suffix ? `${baseLabel} · ${suffix}` : baseLabel);
+    });
+  }
+  return result;
+}
+
+export function tabDetail(tab: Tab, t: Labels, roots?: readonly WorkspaceRoot[]): string {
+  const { view, path, ws } = tab.route;
+  if (view === "file" && path) {
+    const root = ws && roots && roots.length > 1 ? rootLabels(roots).get(ws) : undefined;
+    return root ? `${root} · ${path}` : path;
+  }
+  return tabTitle(tab, t);
+}
+
+export function visibleTabs(
+  { open, recent }: Tabs,
+  current: string,
+  available: number,
+  widths?: ReadonlyMap<string, number>,
+  overflowWidth = 36,
+) {
   const tabs = open.slice(1);
-  const overflow = tabs.length > 1 && tabs.length * 119 > available;
-  if (!overflow) return { visible: tabs, overflow };
-  const count = Math.max(1, Math.floor((available - 36) / 119));
-  const keep = new Set([current, ...recent].filter((key) => key !== "board"));
-  const visible = new Set([...keep].slice(0, count));
-  return { visible: tabs.filter((tab) => visible.has(tab.id)), overflow };
+  if (available <= 0 || tabs.length <= 1) return { visible: tabs, overflow: false };
+  const widthOf = (id: string) =>
+    Math.ceil(Math.min(tabMaxWidth, Math.max(40, widths?.get(id) ?? tabFallbackWidth)));
+  const total = tabs.reduce((sum, tab) => sum + widthOf(tab.id), 0);
+  if (total <= available) return { visible: tabs, overflow: false };
+
+  const budget = Math.max(0, available - overflowWidth);
+  const ids = new Set(tabs.map((tab) => tab.id));
+  const seen = new Set<string>();
+  const priority: string[] = [];
+  for (const id of [current, ...recent]) {
+    if (id !== "board" && ids.has(id) && !seen.has(id)) {
+      seen.add(id);
+      priority.push(id);
+    }
+  }
+  for (const tab of tabs) {
+    if (!seen.has(tab.id)) {
+      seen.add(tab.id);
+      priority.push(tab.id);
+    }
+  }
+
+  const chosen = new Set<string>();
+  let used = 0;
+  for (const id of priority) {
+    const width = widthOf(id);
+    if (chosen.size === 0 && id === current) {
+      chosen.add(id);
+      used += width;
+    } else if (used + width <= budget) {
+      chosen.add(id);
+      used += width;
+    }
+  }
+  return { visible: tabs.filter((tab) => chosen.has(tab.id)), overflow: true };
 }

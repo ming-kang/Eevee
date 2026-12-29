@@ -1,5 +1,4 @@
 import { type ProjectActivitySummary, type ProjectId, QuestionId } from "@eevee/protocol";
-import type { ProjectRoute, RouteState } from "../route.ts";
 
 type Summaries = Readonly<Record<string, ProjectActivitySummary>>;
 export type Activity = {
@@ -33,12 +32,6 @@ export function changes(before: Summaries, after: Summaries) {
       events.push({ kind: "reply", projectId, text: summary.lastRouterReply });
   }
   return events;
-}
-
-export function activityTarget(event: Activity, current: RouteState): ProjectRoute {
-  const { projectId, questionId } = event;
-  if (questionId && projectId === current.projectId) return { ...current, questionId };
-  return { projectId, view: "board", panel: "chat", questionId };
 }
 
 export function channel(

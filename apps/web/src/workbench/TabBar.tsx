@@ -1,6 +1,5 @@
 import { type TicketId, ticketTitle } from "@eevee/protocol";
 import {
-  Check,
   ChevronDown,
   FileText,
   History,
@@ -15,11 +14,21 @@ import { type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore
 import { runAction, useAction } from "../lib/workbench-actions.ts";
 import type { ProjectRoute } from "../route.ts";
 import { getRoute, navigate } from "../router-store.ts";
+import { useProjects } from "../store/projects-store.ts";
 import { useTicket } from "../store/ticket-store.ts";
 import { TasksHeaderButton } from "../surfaces/tasks/TasksHeaderButton.tsx";
 import { IconButton, MenuButton } from "../ui/index.ts";
-import { useLabels } from "./labels.ts";
-import { historyFor, type Tab, tabId, tabTitle, visibleTabs } from "./tabs.ts";
+import { projectAlerts, useLabels } from "./labels.ts";
+import { ProjectMenu } from "./Sidebar.tsx";
+import {
+  historyFor,
+  type Tab,
+  tabDetail,
+  tabId,
+  tabLabels,
+  tabTitle,
+  visibleTabs,
+} from "./tabs.ts";
 
 function TicketName({
   route,
@@ -51,23 +60,29 @@ function tabIcon(route: ProjectRoute) {
   return <Icon size={16} aria-hidden="true" />;
 }
 
-function displayPath(tab: Tab, title: string) {
-  const { view, ws, path } = tab.route;
-  return view === "file" && path ? [ws, path].filter(Boolean).join(" · ") : title;
-}
-
-function WorkTab({ tab, current, onClose }: { tab: Tab; current: boolean; onClose?: () => void }) {
+function WorkTab({
+  tab,
+  current,
+  label,
+  caption,
+  full,
+  onClose,
+}: {
+  tab: Tab;
+  current: boolean;
+  label: string;
+  caption: string;
+  full: string;
+  onClose?: () => void;
+}) {
   const t = useLabels();
-  const title = tabTitle(tab, t);
-  const caption = tab.route.view === "ticket" ? tab.title || t.ticket : title;
-  const full = displayPath(tab, title);
   return (
-    <div className="wb-tab" data-current={current}>
+    <div className="wb-tab" data-current={current} data-tab-id={tab.id}>
       <button
         type="button"
         className="wb-tab-select"
         title={full}
-        aria-label={title}
+        aria-label={label}
         aria-current={current ? "page" : undefined}
         onClick={() => navigate(tab.route)}
         onAuxClick={(e) => {
@@ -87,7 +102,7 @@ function WorkTab({ tab, current, onClose }: { tab: Tab; current: boolean; onClos
         <IconButton
           size="sm"
           className="wb-close"
-          aria-label={`${t.close} ${title}`}
+          aria-label={`${t.close} ${label}`}
           onClick={onClose}
         >
           <X size={13} aria-hidden="true" />
@@ -100,13 +115,22 @@ function WorkTab({ tab, current, onClose }: { tab: Tab; current: boolean; onClos
 function OpenTabs({ route, projectTitle }: { route: ProjectRoute; projectTitle: string }) {
   const t = useLabels();
   const holder = useRef<HTMLDivElement>(null);
+  const measurer = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
+  const [widths, setWidths] = useState<ReadonlyMap<string, number>>(() => new Map());
   const history = historyFor(route.projectId);
   const tabs = useSyncExternalStore(history.subscribe, history.snapshot);
+  const roots = useProjects().projects.find((item) => item.id === route.projectId)?.workspaces;
   const current = tabId(route);
-  const { visible, overflow } = visibleTabs(tabs, current, available);
+  const { visible, overflow } = visibleTabs(tabs, current, available, widths, 36);
   const board = tabs.open[0];
   const active = tabs.open.find((tab) => tab.id === current);
+  const names = tabLabels(tabs.open, t, roots);
+  const parts = (tab: Tab) => {
+    const label = names.get(tab.id) ?? tabTitle(tab, t);
+    const caption = tab.route.view === "ticket" ? tab.title || t.ticket : label;
+    return { label, caption, full: tabDetail(tab, t, roots) };
+  };
   useLayoutEffect(() => {
     const node = holder.current;
     if (!node) return;
@@ -118,6 +142,48 @@ function OpenTabs({ route, projectTitle }: { route: ProjectRoute; projectTitle: 
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
+  const measured = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    const node = measurer.current;
+    if (!node) return;
+    const openIds = new Set(tabs.open.map((tab) => tab.id));
+    for (const id of measured.current.keys()) {
+      if (!openIds.has(id)) measured.current.delete(id);
+    }
+    const read = (items: Iterable<Element>) => {
+      const next = new Map(measured.current);
+      for (const item of items) {
+        if (!(item instanceof HTMLElement)) continue;
+        const id = item.dataset.measureId;
+        const tab = item.querySelector<HTMLElement>(".wb-tab");
+        if (id && tab) next.set(id, tab.getBoundingClientRect().width);
+      }
+      measured.current = next;
+      setWidths((prev) =>
+        prev.size === next.size &&
+        [...next].every(([id, width]) => Math.abs((prev.get(id) ?? 0) - width) < 1)
+          ? prev
+          : next,
+      );
+    };
+    const readEverything = () => read(node.querySelectorAll("[data-measure-id]"));
+    readEverything();
+    const observer = new ResizeObserver((entries) => {
+      read(entries.map((entry) => entry.target));
+    });
+    for (const item of Array.from(node.children)) observer.observe(item);
+    let live = true;
+    if (document.fonts)
+      void document.fonts.ready
+        .then(() => {
+          if (live) readEverything();
+        })
+        .catch(() => {});
+    return () => {
+      live = false;
+      observer.disconnect();
+    };
+  }, [tabs.open]);
   useLayoutEffect(() => {
     if (getRoute() === route) history.visit(route);
   }, [history, route]);
@@ -130,38 +196,69 @@ function OpenTabs({ route, projectTitle }: { route: ProjectRoute; projectTitle: 
   });
   function close(tab: Tab) {
     if (getRoute() !== route) return;
+    const itemsBefore = Array.from(
+      holder.current?.querySelectorAll<HTMLElement>("[data-tab-id]") ?? [],
+    );
+    const index = itemsBefore.findIndex((item) => item.dataset.tabId === tab.id);
+    const hadFocus = itemsBefore[index]?.contains(document.activeElement) ?? false;
     history.close(tab.id);
-    if (current === tab.id) navigate(history.latest());
+    if (current === tab.id) navigate(history.latest(), { replace: true });
+    if (!hadFocus && document.activeElement !== document.body) return;
     requestAnimationFrame(() => {
-      if (document.activeElement === document.body)
-        holder.current
-          ?.closest("nav")
-          ?.querySelector<HTMLButtonElement>("[aria-current=page]")
-          ?.focus({ preventScroll: true });
+      const items = Array.from(
+        holder.current?.querySelectorAll<HTMLElement>("[data-tab-id]") ?? [],
+      );
+      const target = items[Math.min(Math.max(index, 0), items.length - 1)];
+      const button = target
+        ? target.querySelector<HTMLButtonElement>(".wb-tab-select")
+        : holder.current
+            ?.closest("nav")
+            ?.querySelector<HTMLButtonElement>('[aria-current="page"], .wb-tab-select');
+      button?.focus({ preventScroll: true });
     });
   }
   return (
-    <nav className="wb-tabs" aria-label={t.tabs}>
-      {board && <WorkTab tab={board} current={current === "board"} />}
-      <div className="wb-tab-space" ref={holder}>
-        {visible.map((tab) => (
-          <WorkTab tab={tab} key={tab.id} current={current === tab.id} onClose={() => close(tab)} />
-        ))}
-        {overflow && (
-          <MenuButton
-            className="wb-overflow"
-            label={t.tabs}
-            items={tabs.open.slice(1).map((tab) => ({
-              label: displayPath(tab, tabTitle(tab, t)),
-              icon: current === tab.id ? <Check size={16} /> : tabIcon(tab.route),
-              onSelect: () => navigate(tab.route),
-            }))}
+    <>
+      <nav className="wb-tabs" aria-label={t.tabs}>
+        {board && <WorkTab tab={board} current={current === "board"} {...parts(board)} />}
+        <div className="wb-tab-space" ref={holder}>
+          {visible.map((tab) => (
+            <WorkTab
+              tab={tab}
+              key={tab.id}
+              current={current === tab.id}
+              {...parts(tab)}
+              onClose={() => close(tab)}
+            />
+          ))}
+          {overflow && (
+            <MenuButton
+              className="wb-overflow"
+              menuClassName="wb-tab-menu"
+              label={t.moreTabs}
+              items={tabs.open.slice(1).map((tab) => ({
+                label: tabDetail(tab, t, roots),
+                current: current === tab.id,
+                onSelect: () => navigate(tab.route),
+              }))}
+            >
+              <ChevronDown size={16} />
+            </MenuButton>
+          )}
+        </div>
+      </nav>
+      <div className="wb-tab-measure" ref={measurer} aria-hidden="true">
+        {tabs.open.slice(1).map((tab) => (
+          <div
+            key={tab.id}
+            data-measure-id={tab.id}
+            data-measure-current={current === tab.id || undefined}
           >
-            <ChevronDown size={16} />
-          </MenuButton>
-        )}
+            <WorkTab tab={tab} current={false} {...parts(tab)} onClose={() => {}} />
+          </div>
+        ))}
       </div>
-    </nav>
+    </>
   );
 }
 
@@ -175,6 +272,24 @@ function Restore({ side, children }: { side: "sidebar" | "chat"; children: React
       {children}
     </IconButton>
   );
+}
+
+function ProjectEntry({
+  route,
+  visible,
+  compact,
+}: {
+  route: ProjectRoute;
+  visible: { sidebar: boolean; chat: boolean };
+  compact: boolean;
+}) {
+  const state = useProjects();
+  const project = state.projects.find((item) => item.id === route.projectId);
+  const { alerts } = projectAlerts(state, route.projectId, !visible.chat);
+  if (compact) {
+    if (route.panel === "sidebar" || alerts.length === 0) return null;
+  } else if (visible.sidebar) return null;
+  return <ProjectMenu project={project} chatVisible={visible.chat} compactTrigger />;
 }
 
 export function TabBar({
@@ -195,6 +310,7 @@ export function TabBar({
           <PanelLeftOpen size={17} />
         </Restore>
       )}
+      <ProjectEntry route={route} visible={visible} compact={compact} />
       <OpenTabs route={route} projectTitle={title} />
       {route.view === "ticket" && (
         <TicketName route={route} ticketId={route.ticketId} active={visible.center} />

@@ -18,14 +18,35 @@ import { useProjects } from "../store/projects-store.ts";
 import { useThemeSettings } from "../store/settings-store.ts";
 import { Button, IconButton, MenuButton, type MenuItem } from "../ui/index.ts";
 import { projectAlerts, useLabels } from "./labels.ts";
+import { openAlert } from "./open-alert.ts";
 import { ProjectAvatar } from "./project-icons.tsx";
 import { historyFor } from "./tabs.ts";
 
-export function ProjectMenu({ project }: { project?: ProjectSummary }) {
+export function focusProjectButtonWhenIdle() {
+  requestAnimationFrame(() => {
+    if (document.querySelector("dialog[open]")) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    const button = Array.from(document.querySelectorAll<HTMLElement>(".wb-project")).find(
+      (el) => el.getClientRects().length > 0,
+    );
+    button?.focus({ preventScroll: true });
+  });
+}
+
+export function ProjectMenu({
+  project,
+  chatVisible = false,
+  compactTrigger = false,
+}: {
+  project?: ProjectSummary;
+  chatVisible?: boolean;
+  compactTrigger?: boolean;
+}) {
   const t = useLabels();
   const state = useProjects();
   const { projects, unreadable, error, refresh } = state;
-  const { alerts, pending, failures } = projectAlerts(state, project?.id);
+  const { alerts, pending, failures } = projectAlerts(state, project?.id, !chatVisible);
   const hint =
     pending && failures
       ? t.attention(pending + failures)
@@ -43,10 +64,8 @@ export function ProjectMenu({ project }: { project?: ProjectSummary }) {
       label: `${reason} · ${alert.title}`,
       icon: question ? <MessageCircleQuestionMark size={16} /> : <CircleAlert size={16} />,
       onSelect: () => {
-        const last = historyFor(projectId).latest();
-        if (!question) navigate({ ...last, panel: "chat", entry: undefined });
-        else if (alert.questionId) navigate({ ...last, questionId: alert.questionId });
-        else navigate({ projectId, view: "board" });
+        openAlert(projectId, question ? alert.questionId : undefined);
+        focusProjectButtonWhenIdle();
       },
     };
   });
@@ -57,7 +76,10 @@ export function ProjectMenu({ project }: { project?: ProjectSummary }) {
       label: title,
       current: id === project?.id,
       icon: <ProjectAvatar projectId={id} />,
-      onSelect: () => navigate(historyFor(id).latest()),
+      onSelect: () => {
+        navigate(historyFor(id).latest());
+        focusProjectButtonWhenIdle();
+      },
     });
   for (const id of unreadable)
     items.push({ id, label: `${t.loadFailed} · ${id}`, disabled: true, onSelect: () => {} });
@@ -77,26 +99,38 @@ export function ProjectMenu({ project }: { project?: ProjectSummary }) {
   return (
     <MenuButton
       label={hint ? `${t.switchProject} · ${hint}` : t.switchProject}
-      className="wb-project"
+      className={compactTrigger ? "wb-project wb-project-inline" : "wb-project"}
       items={items}
     >
       <ProjectAvatar projectId={project?.id} logo={!project} />
-      <span className="wb-project-name">
-        <span className="wb-truncate" title={project?.title}>
-          {project?.title ?? "Eevee"}
+      {compactTrigger ? (
+        hint && <span className="wb-project-attention">{hint}</span>
+      ) : (
+        <span className="wb-project-name">
+          <span className="wb-truncate" title={project?.title}>
+            {project?.title ?? "Eevee"}
+          </span>
+          {hint && <span className="wb-project-attention">{hint}</span>}
         </span>
-        {hint && <span className="wb-project-attention">{hint}</span>}
-      </span>
+      )}
       <ChevronDown size={14} aria-hidden="true" />
     </MenuButton>
   );
 }
 
-export function SidebarHeader({ project, compact }: { project: ProjectSummary; compact: boolean }) {
+export function SidebarHeader({
+  project,
+  compact,
+  chatVisible,
+}: {
+  project: ProjectSummary;
+  compact: boolean;
+  chatVisible: boolean;
+}) {
   const t = useLabels();
   return (
     <header className="wb-brand">
-      <ProjectMenu project={project} />
+      <ProjectMenu project={project} chatVisible={chatVisible} />
       {!compact && (
         <IconButton aria-label={t.hideSidebar} onClick={() => runAction("toggle-sidebar")}>
           <PanelLeft size={17} />

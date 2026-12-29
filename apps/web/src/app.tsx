@@ -71,7 +71,7 @@ const Workspace = memo(function Workspace({
       data-dragging={!!panes.dragging}
     >
       <aside className="app-sidebar" id="sidebar" aria-label={t.sidebar} hidden={!visible.sidebar}>
-        <SidebarHeader project={project} compact={compact} />
+        <SidebarHeader project={project} compact={compact} chatVisible={visible.chat} />
         <div className="app-tree">
           <Boundary title={t.failed}>
             <Tree active={visible.sidebar} />

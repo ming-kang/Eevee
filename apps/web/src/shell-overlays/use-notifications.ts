@@ -1,10 +1,10 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useLocale } from "../i18n.ts";
-import { runAction } from "../lib/workbench-actions.ts";
-import { getRoute, navigate } from "../router-store.ts";
+import { getRoute } from "../router-store.ts";
 import type { ProjectsSnapshot } from "../store/projects-store.ts";
 import { pushToast } from "../ui/index.ts";
-import { type Activity, activityTarget, changes, channel } from "./activity.ts";
+import { openAlert } from "../workbench/open-alert.ts";
+import { type Activity, changes, channel } from "./activity.ts";
 import { labels } from "./labels.ts";
 
 function enabled() {
@@ -16,11 +16,7 @@ function enabled() {
 }
 
 function open(event: Activity) {
-  navigate(activityTarget(event, getRoute()));
-  const destination = getRoute();
-  requestAnimationFrame(() => {
-    if (getRoute() === destination) runAction("show-chat");
-  });
+  openAlert(event.projectId, event.questionId);
 }
 
 export function useNotifications(

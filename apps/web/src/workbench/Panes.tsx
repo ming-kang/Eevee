@@ -2,7 +2,7 @@ import { Folder, MessageSquare, PanelsTopLeft, SquareTerminal } from "lucide-rea
 import { type CSSProperties, useEffect, useState, useSyncExternalStore } from "react";
 import { useAction } from "../lib/workbench-actions.ts";
 import type { ProjectRoute } from "../route.ts";
-import { navigate } from "../router-store.ts";
+import { getRoute, navigate } from "../router-store.ts";
 import { useLabels } from "./labels.ts";
 import { columns, panelRoute, preferences, type Side, singlePane } from "./layout.ts";
 import { recall, remember } from "./storage.ts";
@@ -34,12 +34,19 @@ export function usePanes(route: ProjectRoute) {
     if (!dragging) remember(key, JSON.stringify(prefs));
   }, [prefs, dragging]);
   function show(side: Side, enabled: boolean) {
+    const live = getRoute();
+    const current = live.projectId === route.projectId ? (live as ProjectRoute) : route;
     if (compact) {
-      if (visible[side] !== enabled) navigate(panelRoute(route, enabled ? side : undefined));
+      if (visible[side] !== enabled)
+        navigate(panelRoute(current, enabled ? side : undefined), {
+          replace: Boolean(current.panel),
+        });
       return;
     }
-    if (!enabled && selected === side)
-      navigate({ ...route, panel: undefined, entry: undefined }, { replace: true });
+    const liveSelected =
+      current.panel ?? (current.view === "board" && current.entry ? "chat" : undefined);
+    if (!enabled && liveSelected === side)
+      navigate({ ...current, panel: undefined, entry: undefined }, { replace: true });
     const pref = side === "sidebar" ? "hideSidebar" : "hideChat";
     save((prev) => (prev[pref] === !enabled ? prev : { ...prev, [pref]: !enabled }));
   }
@@ -105,9 +112,11 @@ export function MobileNav({ route, selected }: { route: ProjectRoute; selected?:
   const { projectId, view } = route;
   const work =
     view === "tasks" ? historyFor(projectId).snapshot().open[0]?.route : panelRoute(route);
+  const fileName =
+    view === "file" && route.path ? route.path.split(/[\\/]/).at(-1) || t.file : t[view];
   const tabs = [
-    ["sidebar", t.file, Folder, panelRoute(route, "sidebar")],
-    ["work", view === "tasks" ? t.board : t[view], PanelsTopLeft, work],
+    ["sidebar", t.fileTree, Folder, panelRoute(route, "sidebar")],
+    ["work", view === "tasks" ? t.board : fileName, PanelsTopLeft, work],
     [
       "tasks",
       t.tasks,
@@ -124,7 +133,7 @@ export function MobileNav({ route, selected }: { route: ProjectRoute; selected?:
           key={id}
           type="button"
           aria-current={id === active ? "page" : undefined}
-          onClick={() => target && navigate(target)}
+          onClick={() => target && navigate(target, { replace: Boolean(route.panel) })}
         >
           <Icon size={17} aria-hidden="true" />
           <span>{label}</span>
