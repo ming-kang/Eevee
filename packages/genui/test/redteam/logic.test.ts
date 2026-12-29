@@ -66,8 +66,8 @@ describe("action gate", () => {
     }
   });
 
-  it("lets only onClick act; other events can still change state", () => {
-    for (const name of ["onChange", "onSelect", "onGo", "onClickCapture", "onclick"]) {
+  it("lets events outside a Button change local state but rejects host actions even on click", () => {
+    for (const name of ["onClick", "onChange", "onSelect", "onGo", "onClickCapture", "onclick"]) {
       const { tree, calls, state, late } = open(
         `const [n, set] = useState(1)\n<P ${name}={(v) => { set(v); if (v === 3) eevee.draft("x") }}/>`,
       );
@@ -85,18 +85,18 @@ describe("action gate", () => {
 
   it("allows one action per click and drops the whole click beyond it", () => {
     const { tree, calls, late } = open(
-      '<P onClick={(n) => { for (const i of Array(n)) eevee.copy("x") }}/>',
+      '<Button onClick={(n) => { for (const i of Array(n)) eevee.copy("x") }}/>',
     );
-    fire(find(tree, "P"), "onClick", 1);
+    fire(find(tree, "Button"), "onClick", 1);
     assert.deepEqual(calls, ["copy:x"]);
-    fire(find(tree, "P"), "onClick", 2);
+    fire(find(tree, "Button"), "onClick", 2);
     assert.deepEqual(calls, ["copy:x"]);
     assert.match(late.join(), /only one eevee action/);
   });
 
   it("keeps the state change and hides the host's own message when an action throws", () => {
     const { tree, state, late } = open(
-      'const [n, set] = useState(1)\n<P onClick={() => { set(2); eevee.draft("x") }}/>',
+      'const [n, set] = useState(1)\n<Button onClick={() => { set(2); eevee.draft("x") }}/>',
       {
         host: {
           draft: () => {
@@ -105,19 +105,19 @@ describe("action gate", () => {
         },
       },
     );
-    fire(find(tree, "P"), "onClick");
+    fire(find(tree, "Button"), "onClick");
     assert.equal(state.get("n"), 2);
     assert.deepEqual(late, ["The action could not be completed."]);
   });
 
   it("still acts when a state subscriber throws", () => {
     const { tree, state, calls, late } = open(
-      'const [n, set] = useState(1)\n<P onClick={() => { set(2); eevee.draft("x") }}/>',
+      'const [n, set] = useState(1)\n<Button onClick={() => { set(2); eevee.draft("x") }}/>',
     );
     state.subscribe(() => {
       throw new Error("internal");
     });
-    fire(find(tree, "P"), "onClick");
+    fire(find(tree, "Button"), "onClick");
     assert.deepEqual(
       [state.get("n"), calls, late],
       [2, ["draft:x"], ["The change could not be shown."]],

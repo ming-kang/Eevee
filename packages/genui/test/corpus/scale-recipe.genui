@@ -1,0 +1,9 @@
+const [count, setCount] = useState(7)
+<Number label="贝果数量" min={1} max={24} step={1} value={count} onChange={n => setCount(Math.round(n))} />
+const base = [{item:"高筋面粉",g:225},{item:"水",g:135},{item:"盐",g:4.5},{item:"干酵母",g:2.4}]
+<Table
+  columns={[{key:"item",label:"用料"},{key:"g",label:"原配方 · 3 个",unit:"g"},{key:"now",label:count+" 个",unit:"g"}]}
+  rows={base.map(({item,g}) => ({item,g,now:Number((g * count / 3).toFixed(1))}))}
+/>
+const mass = base.reduce((s, row) => s + row.g, 0)
+<Text>每个分约 <Text strong>{(mass / 3).toFixed(1)} 克</Text>面团，共约 {Number((mass * count / 3).toFixed(1))} 克。</Text>

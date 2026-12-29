@@ -1,0 +1,30 @@
+const [legs, setLegs] = useState({ a: 8, b: 6 })
+const { a, b } = legs
+const c = Math.hypot(a, b)
+const result = Number.isInteger(c) ? "=" + c : "\\approx " + c.toFixed(2)
+const x = 40 + 20 * a
+const y = 180 - 20 * b
+function move(p) {
+  setLegs({
+    a: Math.max(3, Math.min(13, (p.x - 40) / 20)),
+    b: Math.max(2, Math.min(8, (180 - p.y) / 20)),
+  })
+}
+
+<Svg label={`直角三角形，两条直角边分别长 ${a} 和 ${b}`} viewBox="0 0 340 208">
+  {Array.from({length: 9}, (_, k) =>
+    <Svg.Line key={k} x1={40} x2={300} y1={20 + 20 * k} y2={20 + 20 * k} stroke="line" strokeWidth={0.5} />
+  )}
+  {Array.from({length: 14}, (_, k) =>
+    <Svg.Line key={k} y1={20} y2={180} x1={40 + 20 * k} x2={40 + 20 * k} stroke="line" strokeWidth={0.5} />
+  )}
+  <Svg.Polygon points={`40,180 ${x},180 ${x},${y}`} fill="blue" fillOpacity={0.08} />
+  <Svg.Path d={`M40 180 H${x} V${y}`} stroke="blue" strokeWidth={2} />
+  <Svg.Path d={`M${x - 10} 180 v-10 h10`} stroke="blue" />
+  <Svg.Line x1={40} y1={180} x2={x} y2={y} stroke="accent" strokeWidth={3} />
+  <Svg.Text x={(40 + x) / 2} y={200} textAnchor="middle" fill="blue" strong>{a}</Svg.Text>
+  <Svg.Text x={x + 12} y={(180 + y) / 2 + 4} fill="blue" strong>{b}</Svg.Text>
+  <Svg.Text x={(40 + x) / 2 - 9} y={(180 + y) / 2 - 10} textAnchor="end" fill="accent" strong>{Number(c.toFixed(2))}</Svg.Text>
+  <Svg.Handle label="两条直角边" valueText={`${a} 和 ${b}`} x={x} y={y} step={20} onChange={move} />
+</Svg>
+<Formula tex={`c = \\sqrt{${a}^2 + ${b}^2} ${result}`} />

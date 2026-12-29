@@ -1,10 +1,12 @@
 import type { ComponentName } from "@eevee/genui";
 import type { ComponentType } from "react";
-import { Chart } from "./chart.tsx";
+import { Calendar } from "./calendar.tsx";
+import { Chart, Sparkline } from "./chart.tsx";
 import {
   Alert,
   Badge,
   Code,
+  Formula,
   Link,
   List,
   ListItem,
@@ -13,11 +15,23 @@ import {
   Text,
   Ticket,
 } from "./content.tsx";
-import { Button, Checkbox, Input, NumberInput, Select, Slider } from "./controls.tsx";
+import {
+  Button,
+  Checkbox,
+  DatePicker,
+  Input,
+  NumberInput,
+  Select,
+  Slider,
+  Steps,
+  TimePicker,
+} from "./controls.tsx";
+import { Diff } from "./diff.tsx";
 import { Figure, Image } from "./image.tsx";
 import { Card, Column, Details, Grid, Row } from "./layout.tsx";
 import { Mock, MockBox, MockCol, MockOverlay, MockRow } from "./mock.tsx";
 import type { GenuiProps } from "./props.ts";
+import { SVG_VIEWS } from "./svg.tsx";
 import { Table } from "./table.tsx";
 import { Tabs, TabsPanel } from "./tabs.tsx";
 import { Timeline } from "./timeline.tsx";
@@ -32,6 +46,8 @@ export const REGISTRY = {
   Details,
   Text,
   Code,
+  Diff,
+  Formula,
   Link,
   List,
   "List.Item": ListItem,
@@ -43,13 +59,19 @@ export const REGISTRY = {
   Button,
   Select,
   Slider,
+  Steps,
+  Calendar,
+  DatePicker,
+  TimePicker,
   Number: NumberInput,
   Checkbox,
   Input,
   Image,
   Figure,
+  Sparkline,
   Chart,
   Timeline,
+  ...SVG_VIEWS,
   Mock,
   "Mock.Row": MockRow,
   "Mock.Col": MockCol,

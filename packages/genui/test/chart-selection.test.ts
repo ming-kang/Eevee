@@ -6,7 +6,10 @@ import {
   compile,
   controlValues,
   createStateStore,
+  durationText,
   genuiMarkdown,
+  interactionMessage,
+  LIMITS,
   type Refusal,
   render,
   selectedRow,
@@ -42,6 +45,105 @@ function open(source: string, { partial = false }: { partial?: boolean } = {}) {
   const pick = (value: unknown) => (draw().props.onSelect as (value: unknown) => void)(value);
   return { calls, late, refusals, state, draw, pick };
 }
+
+const homes = `const rows = [{place:"A",minutes:15,rent:3500},{place:"B",minutes:15,rent:3100}]
+const [id,pick] = useState("A")
+<Chart type="scatter" title="Homes" data={rows} x="minutes" xLabel="Trip (min)" y="rent" yLabel="Rent" unit="€" selectBy="place" selected={id} onSelect={pick} />`;
+
+test("independent row keys keep two observations at the same x selectable and quotable", () => {
+  for (const type of ["scatter", "line", "bar"]) {
+    const source = homes.replace("scatter", type);
+    const chart = open(source);
+    assert.deepEqual(chart.draw().diagnostics, []);
+    const initial = genuiMarkdown(source);
+    assert.match(initial ?? "", /place.*Trip \(min\).*Rent \(€\)/);
+    assert.match(initial ?? "", /☑.*A.*15.*3500/);
+    chart.pick("B");
+    const { tree } = chart.draw();
+    assert.match(viewMarkdown(tree), /☑.*B.*15.*3100/);
+    assert.deepEqual(controlValues(tree), ["Homes: B, Trip (min) 15, Rent €3100"]);
+    assert.deepEqual(chart.late, []);
+  }
+});
+
+test("scatter needs numeric horizontal positions and an unambiguous key for selection", () => {
+  const duplicate = homes.replace('selectBy="place"', "");
+  const report = open(duplicate).draw();
+  assert.match(report.diagnostics[0]?.message ?? "", /selectBy/);
+  assert.equal(report.props.onSelect, undefined);
+  assert.deepEqual(
+    open(duplicate.replace("selected={id} onSelect={pick}", "")).draw().diagnostics,
+    [],
+  );
+  for (const raw of ['"15"', "null", "undefined", "1/0"]) {
+    const source = homes.replace("minutes:15", `minutes:${raw}`);
+    assert.match(open(source).draw().diagnostics[0]?.message ?? "", /number|finite/);
+  }
+  assert.match(
+    open(homes.replace('selectBy="place"', 'selectBy="missing"')).draw().diagnostics[0]?.message ??
+      "",
+    /missing/,
+  );
+});
+
+test("the trial sends the selection field and suggests a lookup using the same field", () => {
+  const broken = `${homes}\n{id === "B" && <Text>{id.rent}</Text>}`;
+  const { interaction } = check(broken, { catalog: CATALOG, tryInteraction: true });
+  assert.ok(interaction);
+  assert.doesNotMatch(interaction.diagnostic.message, /onSelect receives/);
+  assert.match(interaction.hint ?? "", /r\.place === selected/);
+  const { diagnostic } = interaction;
+  assert.equal(
+    interactionMessage(interaction, { ...diagnostic }),
+    `${diagnostic.message} ${interaction.hint}`,
+  );
+  for (const cause of [
+    { ...diagnostic, message: "text has no" },
+    { ...diagnostic, phase: "state" as const },
+    { ...diagnostic, offset: undefined },
+  ])
+    assert.equal(interactionMessage(interaction, cause), cause.message);
+});
+
+test("advice fits the diagnostic budget without cutting a line or the original error", () => {
+  const trial = (room: number) => {
+    const message = "x".repeat(LIMITS.messageChars - room - 1);
+    const shown = interactionMessage({
+      tag: "Chart",
+      kind: "selection",
+      diagnostic: { phase: "eval", message },
+      hint: "help\nexample",
+    });
+    assert.ok(shown.length <= LIMITS.messageChars);
+    assert.equal(shown.slice(0, message.length), message);
+    return shown.slice(message.length);
+  };
+  assert.equal(trial(12), " help\nexample");
+  assert.equal(trial(11), " help");
+  assert.equal(trial(4), " help");
+  assert.equal(trial(3), "");
+});
+
+test("elapsed seconds read as a clock in a chart, its export and a selected reading", () => {
+  for (const [seconds, expected] of [
+    [0, "0:00"],
+    [65, "1:05"],
+    [-180.025, "-3:00.025"],
+    [3599.9999, "1:00:00"],
+    [3661.5, "1:01:01.5"],
+    [0.0000001, "1e-7 s"],
+  ] as const)
+    assert.equal(durationText(seconds), expected);
+  const source = `const [k, pick] = useState(1)
+    <Chart type="line" title="5K" format="duration" data={[{i:1,s:1750},{i:3,s:1602}]} x="i" y="s" selected={k} onSelect={pick} />`;
+  const { draw, pick } = open(source);
+  assert.deepEqual(draw().diagnostics, []);
+  assert.deepEqual(controlValues(draw().tree), ["5K: 1, 29:10"]);
+  pick(3);
+  assert.deepEqual(controlValues(draw().tree), ["5K: 3, 26:42"]);
+  assert.match(viewMarkdown(draw().tree), /\| ☑ \| 3 \| 26:42 \|/);
+  assert.match(genuiMarkdown(source) ?? "", /29:10/);
+});
 
 const RUNS = `const RUNS = [{ date: "11-02", s: 1880 }, { date: "12-07", s: 1775 }, { date: "12-21", s: 1675 }]
 const [day, setDay] = useState("12-21")
@@ -233,6 +335,122 @@ test("an id that comes out undefined is a mistake, unlike null", () => {
   assert.deepEqual(messages("null"), []);
   assert.deepEqual(messages("t.title"), []);
   assert.match(messages("row.nme")[0] ?? "", /onSelect needs an id/);
+});
+
+test("a series of run times can use minutes and seconds without losing the selected day", () => {
+  const data = [
+    { day: "2026-10-01", time: "31:52" },
+    { day: "2026-10-03", time: "30:14.5" },
+    { day: "2026-10-06", time: null },
+    { day: "2026-10-10", time: "19:37" },
+  ];
+  const source = `const [day, select] = useState("2026-10-01")
+    const runs = ${JSON.stringify(data)}
+    <Chart type="line" title="5K" data={runs} x="day" y="time" selected={day} onSelect={select} />
+    <Text>{runs[0].time}</Text>`;
+  const run = open(source);
+  const first = run.draw();
+  assert.deepEqual(first.diagnostics, []);
+  assert.deepEqual(controlValues(first.tree), ["5K: 2026-10-01, 31:52"]);
+  assert.match(viewMarkdown(first.tree), /2026-10-03 \| 30:14\.5 \|/);
+  assert.match(viewMarkdown(first.tree), /31:52$/);
+  run.pick("2026-10-10");
+  assert.deepEqual(controlValues(run.draw().tree), ["5K: 2026-10-10, 19:37"]);
+  run.pick("2026-10-06");
+  assert.deepEqual(controlValues(run.draw().tree), ["5K: 2026-10-06, —"]);
+});
+
+test("ambiguous clocks need an explicit duration format, malformed times stay invalid", () => {
+  const chart = (values: unknown[], props = "") =>
+    `<Chart type="line" title="Time" x="n" y="s" data={${JSON.stringify(values.map((s, n) => ({ n, s })))}} ${props} />`;
+  const explicit = 'format="duration"';
+  const times = ["09:30", 45, "1:05:07.025", "0:00"];
+  assert.deepEqual(open(chart(times, explicit)).draw().diagnostics, []);
+  assert.match(genuiMarkdown(chart(times, explicit)) ?? "", /0:45/);
+  for (const code of [
+    chart(["09:30", "10:30"]),
+    chart(["12:30:00", "13:00:00"]),
+    chart(["30:00", 2]),
+    chart(["31:52", "28:37"], 'unit="ms"'),
+    ...["12:70", "12:3", "1:63:25", "1:02.0001", "30:30s", "120"].map((bad) =>
+      chart([bad], explicit),
+    ),
+  ])
+    assert.ok(open(code).draw().diagnostics.length, code);
+});
+
+test("duration units keep the requested scale in points, exports and quoted values", () => {
+  for (const [unit, start, end] of [
+    ["m:ss", "1:05", "61:01.5"],
+    ["mm:ss", "01:05", "61:01.5"],
+    ["h:mm:ss", "0:01:05", "1:01:01.5"],
+    ["hh:mm:ss", "00:01:05", "01:01:01.5"],
+  ] as const) {
+    const source = `const [id,pick] = useState("A")
+<Chart type="line" title="Time" unit="${unit}" format="duration" data={[{id:"A",s:"01:05"},{id:"B",s:3661.5}]} x="id" y="s" selected={id} onSelect={pick} />`;
+    for (const code of [source, source.replace('format="duration"', "")]) {
+      const run = open(code);
+      const initial = run.draw();
+      assert.deepEqual(initial.diagnostics, [], code);
+      assert.deepEqual(controlValues(initial.tree), [`Time: A, ${start}`]);
+      const text = viewMarkdown(initial.tree);
+      assert.ok(text.includes(`| ${end} |`), text);
+      run.pick("B");
+      assert.deepEqual(controlValues(run.draw().tree), [`Time: B, ${end}`]);
+    }
+  }
+  const invalid =
+    '<Chart type="line" title="Time" x="n" y="s" data={[{ n:1,s:55 }]} unit="ms" format="duration" />';
+  assert.ok(open(invalid).draw().diagnostics.length);
+});
+
+test("elapsed values in one series don't turn a second series of clock times into minutes", () => {
+  const chart = `<Chart type="line" title="Runs" x="day" y={["elapsed","other"]}
+    data={[{day:1,elapsed:"31:52",other:"09:30"},{day:2,elapsed:"28:37",other:"10:15"}]} />`;
+  assert.match(open(chart).draw().diagnostics[0]?.message ?? "", /format="duration"/);
+  for (const code of [
+    chart.replace("title=", 'format="duration" title='),
+    chart.replace("09:30", "30:14"),
+    chart.replace('"09:30"', "null").replace('"10:15"', "null"),
+  ])
+    assert.deepEqual(open(code).draw().diagnostics, [], code);
+});
+
+test("a chart reports units inside numeric data without discarding the good rows", () => {
+  const source = `<Chart type="line" title="Load" x="day" y="ms" unit="ms"
+    data={[{day:"A",ms:44},{day:"B",ms:"25ms"},{day:"C",ms:38}]} />`;
+  const result = open(source).draw();
+  assert.match(result.diagnostics[0]?.message ?? "", /item 2.*ms.*number/);
+  assert.equal((result.props.data as unknown[]).length, 3);
+  assert.deepEqual(open(source.replace('"25ms"', "null")).draw().diagnostics, []);
+});
+
+test("a repeated column, series or option keeps its first label and reports the duplicate", () => {
+  for (const [source, prop] of [
+    ['<Table columns={["a",{key:"a",label:"Again"},"b"]} rows={[{a:1,b:2}]} />', "columns"],
+    [
+      '<Chart type="line" title="T" x="x" y={["a",{key:"a",label:"Again"},"b"]} data={[{x:1,a:1,b:2}]} />',
+      "y",
+    ],
+    [
+      '<Select label="Pick" value="a" options={["a",{value:"a",label:"Again"},"b"]} onChange={() => {}} />',
+      "options",
+    ],
+  ] as const) {
+    const { tree, diagnostics } = open(source).draw();
+    const first = (tree as Node).children[0] as Node;
+    assert.deepEqual(first.props[prop], ["a", "b"]);
+    assert.match(diagnostics[0]?.message ?? "", /item 2.*"a"/);
+    assert.doesNotMatch(viewMarkdown(tree), /Again/);
+  }
+  const mixed = (values: string) =>
+    open(`<Select label="Pick" value={1} options={[${values}]} onChange={() => {}} />`).draw();
+  assert.deepEqual(mixed('1,"1"').diagnostics, []);
+  assert.match(mixed('1,{value:1,label:"One"}').diagnostics[0]?.message ?? "", /item 2/);
+  assert.match(
+    open('<Table columns={[1,"1"]} rows={[]} />').draw().diagnostics[0]?.message ?? "",
+    /item 2/,
+  );
 });
 
 test("only the series a chart draws are quoted", () => {

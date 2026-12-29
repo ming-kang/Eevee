@@ -15,6 +15,23 @@ import {
 
 const text = (source: string) => genuiMarkdown(source, { locale: "en" });
 
+test("an empty br inside flowing text is a line break, with no HTML props or behavior", () => {
+  const words = "<Text>面粉: {225 * 7 / 3} 克<br/> 水: {120 * 7 / 3} 克</Text>";
+  const issues = (code: string) => replyProblems(`\`\`\`genui\n${code}\n\`\`\``);
+  assert.deepEqual(issues(words), []);
+  assert.equal(text(words), "面粉: 525 克  \n水: 280 克");
+  assert.equal(text("<Text>A<br/><Code>x</Code> B</Text>"), "A  \n`x` B");
+  for (const invalid of [
+    "<br/>",
+    '<br onClick={()=>eevee.copy("no")} />',
+    "<br><Button onClick={()=>{}}>B</Button></br>",
+    '<br style="background:red"/>',
+  ]) {
+    const code = invalid === "<br/>" ? invalid : `<Text>A${invalid}B</Text>`;
+    assert.ok(issues(code).length, code);
+  }
+});
+
 test("computed rows, units and the initial selection become a Markdown table", () => {
   const source = `const ITEMS = [{ id: "a", name: "A|B", ms: 12 }, { id: "b", name: "C", ms: 7 }]
 const [picked, setPicked] = useState(["b"])

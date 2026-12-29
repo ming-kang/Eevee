@@ -1,9 +1,11 @@
 import {
   CATALOG,
-  compile,
+  check,
   controlValues,
+  createCompiler,
   type Diagnostic,
   genuiMarkdown,
+  interactionMessage,
   isBlank,
   isKept,
   losesContent,
@@ -146,9 +148,6 @@ function useEvaluation({
   return evaluation;
 }
 
-const causeText = ({ line, message }: Diagnostic) =>
-  `GenUI: ${line === undefined ? "" : `line ${line}: `}${message}`;
-
 function ticketCards(node: ViewNode, projectId: string): string[] {
   if (typeof node === "string") return [];
   const ref = node.tag === "Ticket" ? parseEeveeRef(String(node.props.href)) : undefined;
@@ -157,6 +156,53 @@ function ticketCards(node: ViewNode, projectId: string): string[] {
     ...(own ? [ref.ticketId] : []),
     ...node.children.flatMap((child) => ticketCards(child, projectId)),
   ];
+}
+
+function ErrorDetails({
+  cause,
+  code,
+  where,
+  quote,
+}: {
+  cause: Diagnostic;
+  code?: string;
+  where: string;
+  quote?: (text: string) => void;
+}) {
+  const { t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const { message, offset, phase } = cause;
+  const explanation = useMemo(() => {
+    if (!expanded || !code || offset === undefined) return message;
+    const { interaction } = check(code, {
+      catalog: CATALOG,
+      replacements: REPLACEMENTS,
+      tryInteraction: true,
+    });
+    return interaction ? interactionMessage(interaction, { message, offset, phase }) : message;
+  }, [expanded, code, offset, phase, message]);
+  return (
+    <details
+      className="genui-diagnostic"
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary>
+        {t("Error details")} · {where}
+      </summary>
+      <div>
+        <span dir="auto">{explanation}</span>
+        {quote && (
+          <button
+            type="button"
+            className="transcript-action"
+            onClick={() => quote(`${where}\n${explanation}`)}
+          >
+            <Quote /> {t("Quote error")}
+          </button>
+        )}
+      </div>
+    </details>
+  );
 }
 
 export function Surface({
@@ -232,7 +278,8 @@ export function Surface({
   );
   const [crashes, addCrash] = useReducer((count: number) => count + 1, 0);
 
-  const program = useMemo(() => compile(code, { partial: !closed }), [code, closed]);
+  const [compile] = useState(() => createCompiler({ preview: true }));
+  const program = useMemo(() => compile(code, { partial: !closed }), [code, closed, compile]);
   const evaluation = useEvaluation({
     program,
     store,
@@ -261,7 +308,7 @@ export function Surface({
         run(tag, key, handler) {
           setProblem(undefined);
           pressed.current = key;
-          if (tag === "Input") store.typing(handler);
+          if (tag === "Input" || tag === "Diff") store.typing(handler);
           else handler();
         },
       }),
@@ -289,16 +336,33 @@ export function Surface({
     </button>
   );
 
+  function details(cause: Diagnostic | undefined) {
+    if (!cause || streaming) return;
+    const block = index + 1;
+    const where =
+      cause.line === undefined
+        ? t("GenUI block {block}", { block })
+        : t("GenUI block {block} · line {line}", { block, line: cause.line });
+    return (
+      <ErrorDetails
+        cause={cause}
+        code={closed && (changed || problem?.cause) ? code : undefined}
+        where={where}
+        quote={message?.quote}
+      />
+    );
+  }
+
   if (!streaming && !tree) {
-    const [reason] = closed ? evaluation.diagnostics : [];
     return (
       <>
         {(closed || changed) && (
-          <p className="genui-failed" title={reason?.message}>
+          <p className="genui-failed">
             {t("This block can’t be shown, so here is its source.")}
             {reset}
           </p>
         )}
+        {closed && details(evaluation.diagnostics[0])}
         {source}
       </>
     );
@@ -355,18 +419,12 @@ export function Surface({
       )}
       {building && <Working />}
       {problem && (streaming || !problem.passing) && (
-        <p className="genui-problem" data-quiet={problem.quiet} role="alert">
-          {t(problem.text)}
-          {problem.cause && message?.quote && (
-            <button
-              type="button"
-              className="transcript-action"
-              onClick={() => problem.cause && message.quote?.(causeText(problem.cause))}
-            >
-              <Quote /> {t("Tell the Router")}
-            </button>
-          )}
-        </p>
+        <>
+          <p className="genui-problem" data-quiet={problem.quiet} role="alert">
+            {t(problem.text)}
+          </p>
+          {details(problem.cause)}
+        </>
       )}
       {(notes || gaps > 0 || cutShort || changed) && (
         <footer className="genui-host">
@@ -400,6 +458,7 @@ export function Surface({
           )}
         </footer>
       )}
+      {gaps > 0 && details(shown?.diagnostics.find(losesContent))}
       {(gaps > 0 || cutShort) && sourceShown && source}
     </section>
   );

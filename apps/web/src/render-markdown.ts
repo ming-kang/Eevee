@@ -103,6 +103,26 @@ function highlightCode(text: string, language?: string) {
 const inlineMath = /^(?:\$([^\s$](?:\\[^\n]|[^$\\\n])*?)(?<!\s)\$(?![\d$])|\\\(([^\n]+?)\\\))/;
 const displayMath = /^(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\])[ \t]*(?:\n|$)/;
 
+export function renderFormula(text: string, displayMode: boolean, maxSize = Infinity) {
+  if (!katexRender) {
+    return displayMode
+      ? `<div class="katex-display" data-pending-math>${escapeHtml(text)}</div>`
+      : `<span class="katex" data-pending-math>${escapeHtml(text)}</span>`;
+  }
+  const cacheKey = `${displayMode ? "1" : "0"}\0${maxSize}\0${text}`;
+  const cached = katexCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const html = katexRender(text, {
+    displayMode,
+    throwOnError: false,
+    trust: false,
+    maxExpand: 100,
+    maxSize,
+  });
+  setBounded(katexCache, cacheKey, html);
+  return html;
+}
+
 function math(
   level: "inline" | "block",
   pattern: RegExp,
@@ -119,24 +139,7 @@ function math(
         return { type: `${level}Math`, raw: result[0], text: content.trim() };
       }
     },
-    renderer(token) {
-      if (!katexRender) {
-        return displayMode
-          ? `<div class="katex-display" data-pending-math>${escapeHtml(token.text)}</div>`
-          : `<span class="katex" data-pending-math>${escapeHtml(token.text)}</span>`;
-      }
-      const cacheKey = `${displayMode ? "1" : "0"}\0${token.text}`;
-      const cached = katexCache.get(cacheKey);
-      if (cached !== undefined) return cached;
-      const html = katexRender(token.text, {
-        displayMode,
-        throwOnError: false,
-        trust: false,
-        maxExpand: 100,
-      });
-      setBounded(katexCache, cacheKey, html);
-      return html;
-    },
+    renderer: (token) => renderFormula(token.text, displayMode),
   };
 }
 

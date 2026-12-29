@@ -84,6 +84,25 @@ test("the Router reads the guide by address and learns what else there is", asyn
   );
 });
 
+test("the Router can go straight to the drawing guide and combine a handle with running text", async (t) => {
+  const text =
+    "Move the point.\n\n```genui\nconst [p, setP] = useState({x:50, y:40})\n" +
+    '<Svg label="Position"><Svg.Handle x={p.x} y={p.y} label="P" onChange={setP} /></Svg>\n' +
+    "<Text>Height {p.y}</Text>\n```";
+  const { root, requests, send, notes } = await open(t, [
+    () => read("eevee:guide/genui/svg"),
+    text,
+    "Done.",
+  ]);
+  await send("Explain with a draggable point.");
+  const system = (await systemEntries(root))[0]?.model?.[0] as SystemMessage;
+  assert.match(system.sections?.guides ?? "", /eevee:guide\/genui\/svg/);
+  assert.equal(requests[1]?.at(-1), GUIDE.topics.svg.trimEnd());
+  await send("Thanks.");
+  assert.equal((await notes()).length, 0);
+  assert.ok(requests[2]?.includes(text));
+});
+
 test("turning GenUI off leaves no trace in the prompt, the guide or the checks", async (t) => {
   const sectionsOf = async (genui?: boolean) => {
     const opened = await open(t, [() => read("eevee:guide/genui"), BAD, "Later."], {
@@ -142,6 +161,40 @@ test("the note says what became of a block that reads a field no Ticket has", as
     note,
     /block 2 \(shown, but it reads something that doesn't exist\), line 2: A Ticket has no owner\./,
   );
+});
+
+test("a simulated selection is labeled in the next turn without sending a user action", async (t) => {
+  const reply = [
+    "```genui",
+    "const [day, pick] = useState(null)",
+    '<Chart title="Reports" type="bar" data={[{day:"Mon",count:9}]} x="day" y="count" selected={day} onSelect={pick} />',
+    "{day && <Text>{day.count}</Text>}",
+    "```",
+    "",
+    "```genui",
+    "const [n, set] = useState(0)",
+    '<Svg label="Map"><Svg.Region label="Pick" onSelect={() => set(1)}><Svg.Circle cx={20} cy={20} r={8}/></Svg.Region></Svg>',
+    "{n === 1 && <Text>{n.missing}</Text>}",
+    "```",
+    "",
+    "```genui",
+    '<Steps label="Page" count={2} index={0} onChange={n => n.missing()} />',
+    "```",
+  ].join("\n");
+  const { requests, send, notes } = await open(t, [reply, "Fixed."]);
+  await send("Reports");
+  assert.equal((await notes()).length, 0);
+  await send("Help with selection");
+  assert.equal(requests.length, 2);
+  const note = requests[1]?.at(-2) ?? "";
+  assert.match(note, /block 1 \(simulated Chart selection\), line 3: text has no count/);
+  assert.match(note, /onSelect receives the x value/);
+  assert.match(note, /rows\.find\(r => r\.day === selected\)/);
+  assert.match(note, /row\.count/);
+  assert.match(note, /selected\.day/);
+  assert.match(note, /block 2 \(simulated Svg.Region selection\), line 3:/);
+  assert.match(note, /block 3 \(simulated Steps change\), line 1:/);
+  assert.doesNotMatch(note, /Mon/);
 });
 
 test("a failed turn keeps its GenUI note and earlier replies when retried", async (t) => {

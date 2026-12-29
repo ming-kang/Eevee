@@ -17,9 +17,11 @@ interface OpenElement {
   start: number;
 }
 
+export type SettledChildren = ReadonlyMap<number, readonly AstNode[]>;
+
 export type ParsedItem =
   | { kind: "node"; node: AstNode; end: number; reach: number }
-  | { kind: "open"; node: AstNode | undefined; pending: number }
+  | { kind: "open"; node: AstNode | undefined; pending: number; settled?: SettledChildren }
   | { kind: "error"; error: GenuiError; node: AstNode | undefined; pending: number };
 
 class ParseFailure extends GenuiError {
@@ -49,12 +51,19 @@ class ItemParser extends Base {
   containers = 0;
   inView = false;
   open: OpenElement[] = [];
+  previous?: SettledChildren;
 
-  static item(source: string, start: number, partial: boolean): ParsedItem {
+  static item(
+    source: string,
+    start: number,
+    partial: boolean,
+    previous?: SettledChildren,
+  ): ParsedItem {
     const parser = new ItemParser(
       { ecmaVersion: 2024, sourceType: "module", allowReturnOutsideFunction: true },
       source,
     );
+    parser.previous = previous;
     parser.pos = start;
     try {
       parser.nextToken();
@@ -76,7 +85,8 @@ class ItemParser extends Base {
       const last = parser.open.at(-1);
       const pending = last ? (last.children.at(-1)?.end ?? last.opening.end) : start;
       if (error instanceof ParseFailure) {
-        if (partial && error.truncated) return { kind: "open", node, pending };
+        if (partial && error.truncated)
+          return { kind: "open", node, pending, settled: parser.settledChildren() };
         return { kind: "error", error, node, pending };
       }
       const failure =
@@ -127,6 +137,18 @@ class ItemParser extends Base {
     return inner;
   }
 
+  settledChildren(): SettledChildren | undefined {
+    if (!this.open.length) return;
+    const settled = new Map<number, readonly AstNode[]>();
+    for (const { start, children } of this.open) {
+      const tail = children.at(-1);
+      if (!tail) continue;
+      const growing = tail.type === "JSXText" && tail.end === this.input.length;
+      settled.set(start, growing ? children.slice(0, -1) : children);
+    }
+    return settled;
+  }
+
   parseElement(start: number, root: boolean): AstNode {
     return this.nested(() => {
       const track = this.inView && this.containers === 0;
@@ -147,6 +169,12 @@ class ItemParser extends Base {
       if (opening.selfClosing) {
         if (!root) this.next();
       } else {
+        // A closed child leaves the tokenizer in the same JSX text context as the opening tag.
+        const previous = track ? this.previous?.get(start) : undefined;
+        if (previous?.length) {
+          frame.children = previous.slice();
+          this.pos = previous.at(-1)?.end ?? this.pos;
+        }
         this.next();
         end = this.parseChildren(frame, root);
       }

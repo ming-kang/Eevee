@@ -6,10 +6,16 @@ import { CATALOG, check, GUIDE, genuiMarkdown, REPLACEMENTS } from "../src/index
 
 const corpus = new URL("./corpus/", import.meta.url);
 const read = (file: string) => readFileSync(new URL(file, corpus), "utf8").replaceAll("\r\n", "\n");
-const problems = (source: string) =>
-  check(source, { catalog: CATALOG, replacements: REPLACEMENTS }).diagnostics.map(
-    ({ message }) => message,
-  );
+function problems(source: string) {
+  const { diagnostics, interaction } = check(source, {
+    catalog: CATALOG,
+    replacements: REPLACEMENTS,
+    tryInteraction: true,
+  });
+  const messages = diagnostics.map(({ message }) => message);
+  if (interaction) messages.push(`${interaction.tag}: ${interaction.diagnostic.message}`);
+  return messages;
+}
 
 describe("sample blocks", () => {
   for (const file of readdirSync(corpus).filter((name) => name.endsWith(".genui")))
@@ -25,6 +31,22 @@ describe("sample blocks", () => {
 
 describe("the guide", () => {
   const pages = Object.entries({ index: GUIDE.index, main: GUIDE.main, ...GUIDE.topics });
+
+  it("a short read of a topic includes complete examples of the specialized controls", () => {
+    for (const [page, patterns] of [
+      [GUIDE.topics.inputs, [/inTimeZone\(/, /<Calendar /]],
+      [GUIDE.topics.charts, [/selectBy=/, /<Sparkline /]],
+      [GUIDE.topics.svg, [/<Svg.Handle /, /<Svg.Region /]],
+    ] as const) {
+      const firstPage = page.split("\n").slice(0, 50).join("\n");
+      const examples = [...firstPage.matchAll(/^```genui\n([\s\S]*?)^```$/gm)];
+      for (const pattern of patterns)
+        assert.ok(
+          examples.some(([, code]) => code && pattern.test(code)),
+          pattern.source,
+        );
+    }
+  });
 
   it("has examples that render without problems", () => {
     const examples = pages.flatMap(([page, text]) =>

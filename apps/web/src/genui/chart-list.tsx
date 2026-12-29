@@ -1,7 +1,7 @@
 import type { PointerEvent } from "react";
 import type { PlotProps } from "./chart-axes.tsx";
 import { seriesColor } from "./chart-axes.tsx";
-import { type ChartPoint, largest } from "./chart-data.ts";
+import { type ChartPoint, largest, shareText } from "./chart-data.ts";
 import { useFirstRows } from "./first-rows.tsx";
 
 const rowState = ({ active, chosen }: PlotProps, index: number) => ({
@@ -34,7 +34,9 @@ export function Bars(props: PlotProps) {
           >
             <span>{name}</span>
             <span>
-              <i style={{ width: `${((value ?? 0) / top) * 100}%` }} />
+              {value !== undefined && value > 0 && (
+                <i style={{ width: `${(value / top) * 100}%` }} />
+              )}
             </span>
             <span>{show(value)}</span>
           </div>
@@ -47,21 +49,19 @@ export function Bars(props: PlotProps) {
 
 const PIE = { size: 108, radius: 42, ring: 14, activeRing: 18, gap: 1.5 };
 
-export function Pie(props: PlotProps) {
-  const { points, show, active, chosen, follow } = props;
+export function Pie(props: PlotProps & { shares: readonly number[] }) {
+  const { shares, show, active, chosen, follow } = props;
   const { rows, more } = useShownPoints(props);
-  const amounts = points.map(({ values }) => Math.max(0, values[0] ?? 0));
-  const total = amounts.reduce((sum, value) => sum + value, 0) || 1;
   const round = 2 * Math.PI * PIE.radius;
-  const gap = amounts.filter(Boolean).length > 1 ? PIE.gap : 0;
+  const gap = shares.filter(Boolean).length > 1 ? PIE.gap : 0;
   const middle = PIE.size / 2;
   let before = 0;
   return (
     <>
       <div className="genui-pie" aria-hidden="true">
         <svg viewBox={`0 0 ${PIE.size} ${PIE.size}`} aria-hidden="true">
-          {amounts.map((value, index) => {
-            const length = (value / total) * round;
+          {shares.map((share, index) => {
+            const length = share * round;
             const offset = before;
             before += length;
             return (
@@ -94,7 +94,7 @@ export function Pie(props: PlotProps) {
               <i style={{ background: seriesColor(index) }} />
               <span>{name}</span>
               <span>{show(value)}</span>
-              <span>{Math.round(((amounts[index] ?? 0) / total) * 100)}%</span>
+              <span>{shareText(shares[index] ?? 0)}</span>
             </div>
           ))}
         </div>

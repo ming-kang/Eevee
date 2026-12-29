@@ -135,7 +135,7 @@ export class Renderer {
   /** The value may never be shown here, so it needn't be content. */
   guessing = false;
   /** What the parent of the current elements takes. */
-  rule: ChildRule = "any";
+  rule: ChildRule | undefined = "any";
   readonly given = new WeakMap<object, Rec>();
   cells = 0;
   chars = 0;
@@ -216,7 +216,10 @@ export class Renderer {
         const { unsure } = this;
         const maybe: ViewNode[] = [];
         this.guessing = true;
+        // The dry run sees an alternate branch on its own, without its parent.
+        this.rule = undefined;
         for (const value of this.vm.speculative) this.flatten(value, "?", maybe, 0);
+        this.rule = "any";
         this.guessing = false;
         this.unsure = unsure || maybe.some((node) => !this.blank(node));
         return out;
@@ -428,6 +431,15 @@ export class Renderer {
         `The view is nested more than ${LIMITS.outputDepth} levels. Flatten it.`,
         this.vm.at,
       );
+    if (
+      this.rule === "flow" &&
+      value instanceof Element &&
+      value.tag === "br" &&
+      !value.open &&
+      !value.children.length &&
+      !Object.keys(value.props).length
+    )
+      value = "\n";
     if (typeof value === "string" || typeof value === "number") {
       const text = String(value);
       this.emit(0, text.length);
@@ -474,7 +486,7 @@ export class Renderer {
     const built = this.build(element, position, depth);
     const node = typeof built === "object" ? built : undefined;
     const broken = node?.tag === FAILED_TAG || node?.tag === UNKNOWN_TAG;
-    if (!node || broken || !accepts(rule, node))
+    if (!node || broken || !accepts(rule ?? "any", node))
       for (const unseen of [...this.images].slice(before)) this.images.delete(unseen);
     this.waiting = waiting || built === "waiting";
     this.unsure = unsure || (this.unsure && !broken);
@@ -489,7 +501,7 @@ export class Renderer {
       if (!(value instanceof Poison)) continue;
       const prop = Object.hasOwn(spec.props, name) ? spec.props[name] : undefined;
       if (!prop || isStyle(prop)) continue;
-      if (!prop.required && isContainer(rule)) {
+      if (!prop.required && !prop.strict && isContainer(rule)) {
         waits ||= value.pending && prop.awaited === true;
         continue;
       }
@@ -512,6 +524,25 @@ export class Renderer {
       );
     const path = this.unique(position, element);
     if (tag === FAILED_TAG) return this.failed(path);
+    const permitted = Array.isArray(this.rule) ? this.rule : undefined;
+    if (permitted && !permitted.includes(tag)) {
+      const qualified = permitted.find((name) => name.endsWith(`.${tag}`));
+      if (qualified) {
+        if (this.program.open && !spec) return "waiting";
+        this.report(
+          new GenuiError("catalog", `Use <${qualified}> here instead of <${tag}>.`, offset),
+        );
+        return this.failed(path);
+      }
+    }
+    if (
+      spec?.within &&
+      this.rule !== undefined &&
+      (!Array.isArray(this.rule) || !this.rule.includes(tag))
+    ) {
+      this.report(new GenuiError("catalog", `<${tag}> belongs inside <${spec.within}>.`, offset));
+      return this.failed(path);
+    }
     const rule = spec?.children ?? "any";
     const children: ViewNode[] = [];
     this.rule = rule;
@@ -522,7 +553,7 @@ export class Renderer {
     const unknown = (name: string, message: () => string) => {
       this.lost = true;
       if (this.seen.content.size >= LIMITS.diagnostics) return;
-      const id = `${tag} ${name}`;
+      const id = `${tag} ${!spec && permitted ? permitted.join(",") : name}`;
       const text = this.problems.get(id) ?? message();
       this.problems.set(id, text);
       problem(text);
@@ -534,9 +565,11 @@ export class Renderer {
         const { replacements = {} } = this.options;
         if (Object.hasOwn(replacements, tag))
           return `<${tag}> does not exist. ${replacements[tag]}`;
-        const suggestion = closest(tag, Object.keys(catalog));
-        return `<${tag}> does not exist.${suggestion ? ` Did you mean <${suggestion}>?` : ` Available: ${Object.keys(catalog).join(", ")}.`}`;
+        const candidates = permitted ?? Object.keys(catalog);
+        const suggestion = closest(tag, candidates);
+        return `<${tag}> does not exist.${suggestion ? ` Did you mean <${suggestion}>?` : ` Available: ${candidates.join(", ")}.`}`;
       });
+      if (permitted) return this.failed(path);
       return this.node(UNKNOWN_TAG, path, Object.assign(record(), { name: tag }), children);
     }
 
@@ -545,6 +578,7 @@ export class Renderer {
     const props = record();
     const given = record();
     let image: string | undefined;
+    let missingField: string | undefined;
     if (element.open) for (const name of Object.keys(spec?.props ?? {})) given[name] = MAYBE;
     for (const name of Object.keys(element.props)) {
       const raw = element.props[name];
@@ -556,13 +590,15 @@ export class Renderer {
       }
       if (!spec) {
         this.vm.isolate(() => {
-          props[name] = this.export(raw, name, `${path}.${name}`, depth);
+          props[name] = this.export(raw, name, `${path}.${name}`, depth, tag);
         }, undefined);
         continue;
       }
       const propSpec = Object.hasOwn(spec.props, name) ? spec.props[name] : undefined;
       if (!propSpec) {
         unknown(name, () => {
+          const hint = spec.unknownProp?.(name);
+          if (hint) return hint;
           const names = Object.keys(spec.props);
           const suggestion = closest(name, names);
           return `<${tag}> has no ${name} prop.${suggestion ? ` Did you mean ${suggestion}?` : ` Available: ${names.join(", ") || "none"}.`}`;
@@ -586,14 +622,21 @@ export class Renderer {
         image = String(checked.value);
       }
       const items: ReturnType<typeof checkItems> = propSpec.fields
-        ? checkItems(propSpec, checked.value, element.props, (count) => this.inspect(count))
+        ? checkItems(
+            propSpec,
+            checked.value,
+            element.props,
+            (count) => this.inspect(count),
+            (id) => this.clash(`${offset}:${name}:${id}`),
+          )
         : { value: checked.value };
       if (items.problem) problem(`${name} on <${tag}>: ${items.problem}.`);
+      missingField ??= items.missingField;
       if (items.style) problem(`${name} on <${tag}>: ${items.style}.`, "style");
       given[name] = items.value;
       if (items.value !== undefined)
         this.vm.isolate(() => {
-          props[name] = this.export(items.value, name, `${path}.${name}`, depth);
+          props[name] = this.export(items.value, name, `${path}.${name}`, depth, tag);
         }, undefined);
     }
     if (this.waiting && !isContainer(rule)) return "waiting";
@@ -621,7 +664,16 @@ export class Renderer {
       (id) => this.clash(`${offset}:${id}`),
     );
     if (conflict?.problem) problem(`<${tag}>: ${conflict.problem}.`);
-    for (const name of conflict?.drop ?? []) delete props[name];
+    else if (missingField !== undefined) {
+      const key = JSON.stringify(missingField.slice(0, LIMITS.keyChars));
+      problem(
+        `<${tag}>: no row has the field ${key}. Use a key from the data or null for missing values.`,
+      );
+    }
+    for (const name of conflict?.drop ?? []) {
+      if (spec.props[name]?.required) return this.failed(path);
+      delete props[name];
+    }
     if (spec.labelled && !this.unsure && content.every((child) => this.blank(child))) {
       if (this.program.open) return "waiting";
       if (content.every((child) => typeof child === "string"))
@@ -671,11 +723,21 @@ export class Renderer {
     });
   }
 
-  export(value: unknown, name: string, path: string, viewDepth: number, depth = 0): unknown {
+  export(
+    value: unknown,
+    name: string,
+    path: string,
+    viewDepth: number,
+    owner: string | undefined,
+    depth = 0,
+  ): unknown {
     this.emit(1, typeof value === "string" ? value.length : 0);
     if (value === UNKNOWN) return undefined;
     if (typeof value !== "object" || value === null) return value;
-    if (isCallable(value)) return /^on[A-Z]/.test(name) ? this.handler(value, name) : undefined;
+    if (isCallable(value))
+      return /^on[A-Z]/.test(name)
+        ? this.handler(value, owner === "Button" && name === "onClick")
+        : undefined;
     if (value instanceof Element) {
       const out: ViewNode[] = [];
       this.flatten(
@@ -693,12 +755,12 @@ export class Renderer {
     try {
       if (Array.isArray(value))
         return value.map((item, index) =>
-          this.export(item, name, `${path}.${index}`, viewDepth, depth + 1),
+          this.export(item, name, `${path}.${index}`, viewDepth, undefined, depth + 1),
         );
       const copy = record();
       for (const key of Object.keys(value)) {
         this.emit(0, key.length);
-        copy[key] = this.export(value[key], key, `${path}.${key}`, viewDepth, depth + 1);
+        copy[key] = this.export(value[key], key, `${path}.${key}`, viewDepth, undefined, depth + 1);
       }
       return copy;
     } finally {
@@ -706,7 +768,7 @@ export class Renderer {
     }
   }
 
-  handler(fn: Closure | Builtin, name: string): (...args: unknown[]) => void {
+  handler(fn: Closure | Builtin, buttonClick: boolean): (...args: unknown[]) => void {
     const { vm } = this;
     return (...args) => {
       this.guard(() => {
@@ -714,7 +776,7 @@ export class Renderer {
         const event = {
           writes: new Map<string, unknown>(),
           actions: [] as (() => void)[],
-          clicking: name === "onClick",
+          clicking: buttonClick,
         };
         Object.assign(this, event);
         try {

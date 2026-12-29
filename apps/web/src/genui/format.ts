@@ -6,9 +6,21 @@ const WIDE = /[\u2e80-\uffef]/;
 export function createFormat(locale: Locale) {
   const plain = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
   const short = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
+  const detailed = new Intl.NumberFormat(locale, { maximumSignificantDigits: 12 });
+  const precise = (value: number) => {
+    const size = Math.abs(value);
+    return size >= 1e15 || (size > 0 && size < 1e-6)
+      ? Number(value.toPrecision(12)).toExponential()
+      : detailed.format(value);
+  };
+  const number = (value: number) =>
+    Math.abs(value) < 0.1 || Math.abs(value) >= 1e15 ? precise(value) : plain.format(value);
   return {
-    quantity: (value: number, unit?: string) => withUnit(plain.format(value), unit),
-    compact: (value: number) => (Math.abs(value) >= 10_000 ? short : plain).format(value),
+    quantity: (value: number, unit?: string) => withUnit(number(value), unit),
+    reading: (value: number, unit?: string) => withUnit(precise(value), unit),
+    precise,
+    compact: (value: number) =>
+      Math.abs(value) >= 10_000 && Math.abs(value) < 1e15 ? short.format(value) : number(value),
   };
 }
 

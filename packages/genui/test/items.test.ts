@@ -60,6 +60,30 @@ describe("items in props", () => {
     );
   });
 
+  it("catches stale column names even when the rows are not selectable", () => {
+    const data = '[{ date: "Mon", ms: 5 }, { date: "Tue", ms: 9 }]';
+    const chart = (fields: string) =>
+      open(`<Chart type="line" title="Latency" data={${data}} ${fields} />`).messages;
+    assert.match(chart('x="day" y="ms"')[0] ?? "", /no row has the field "day"/);
+    assert.match(chart('x="date" y="seconds"')[0] ?? "", /no row has the field "seconds"/);
+    assert.match(chart('x="date" y={["ms",{ key:"avg" }]}')[0] ?? "", /no row has the field "avg"/);
+    const table = open(`<Table columns={["date","time"]} rows={${data}} />`);
+    assert.match(table.messages[0] ?? "", /no row has the field "time"/);
+  });
+
+  it("accepts sparse columns, explicit gaps and data that has not arrived", () => {
+    for (const rows of ["[]", "[{ a: 1 }, { b: null }]", "[{ a: null, b: undefined }]"]) {
+      assert.deepEqual(open(`<Table columns={["a", "b"]} rows={${rows}} />`).messages, []);
+      assert.deepEqual(
+        open(`<Chart type="line" title="Samples" data={${rows}} x="a" y="b" />`).messages,
+        [],
+      );
+    }
+    const source =
+      'const t = useTicket("t-1")\n<Table columns={["a", "b"]} rows={[{ a: 1 }, t.status === "open" ? { b: 2 } : { a: 3 }]} />';
+    assert.deepEqual(check(source, { catalog }).diagnostics, []);
+  });
+
   it("ignores a bad optional field but keeps the item", () => {
     const { root, messages } = open(
       '<Timeline items={[{ label: "a", start: "2027-01-06", tone: "red" }]}/>',

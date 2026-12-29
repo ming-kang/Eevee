@@ -240,6 +240,7 @@
     .user-message:has(.message-actions) { @apply flex flex-col; }
     .user-message > .message-actions { @apply mt-0 -mr-3 -mb-2; }
     .message-meta { @apply mt-0 mb-0 -ml-3; }
+    .message:has(.genui, .genui-diagnostic) > .message-meta { @apply min-h-10; }
     .message-actions { @apply gap-0; }
     .message:not(:last-child, :focus, :focus-within) .message-actions {
       @apply hidden;

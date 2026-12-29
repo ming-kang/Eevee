@@ -8,6 +8,7 @@ import { workspaceLink } from "./preview.ts";
 import {
   loadHighlighter,
   loadKatex,
+  renderFormula,
   renderMarkdown,
   renderMarkdownIncremental,
   type StreamingMarkdownState,
@@ -32,7 +33,12 @@ test("only parsed formulas and highlighted fences request Markdown renderers", a
   const first = renderMarkdownIncremental(source, "en", undefined);
   assert.match(first.html, /data-pending-highlight/);
   assert.equal(first.html.match(/data-pending-math/g)?.length, 2);
+  assert.match(renderFormula("<img>", true, 10), /data-pending-math>&lt;img&gt;/);
   await Promise.all([loadHighlighter(), loadKatex()]);
+  const rule = String.raw`\rule{50em}{1em}`;
+  assert.match(renderFormula(rule, false), /width:50em/);
+  assert.match(renderFormula(rule, false, 10), /width:10em/);
+  assert.doesNotMatch(renderFormula(String.raw`\href{https://example.org}{x}`, false, 10), /<a /);
   const next = renderMarkdownIncremental(source, "en", first.state);
   assert.doesNotMatch(next.html, /data-pending-(math|highlight)/);
   assert.match(next.html, /hljs-keyword/);

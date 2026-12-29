@@ -1,7 +1,7 @@
 import { blockText } from "./block-text.ts";
 
 const BLOCK = ".genui";
-const CONTROLS = "button, input, [role=combobox]";
+const CONTROLS = "button, input, textarea, [role=combobox], [role=slider], [role=button]";
 
 function selectedBlocks(range: Range): Element[] {
   const { commonAncestorContainer: node } = range;

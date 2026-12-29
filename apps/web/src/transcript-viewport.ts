@@ -84,7 +84,12 @@ export function highlightMatch(
   };
 }
 
-type HeldControl = { readonly control: Element; readonly top: number; readonly view: number };
+type HeldControl = {
+  readonly control: Element;
+  readonly top: number;
+  readonly view: number;
+  readonly dragging?: () => boolean;
+};
 
 /** Drops the room kept below a block that shrank, except what is on screen. */
 function trimHeldRoom(panel: HTMLElement, content: HTMLElement) {
@@ -223,19 +228,31 @@ export function useTranscriptViewport({
     return true;
   }, [rememberPosition]);
   function releaseControl() {
+    if (held.current?.dragging?.()) {
+      holdTimer.current = window.setTimeout(releaseControl, HOLD_CONTROL_MS);
+      return;
+    }
     held.current = undefined;
     const panel = ref.current;
     if (!panel?.clientHeight || !inner.current) return;
     trimHeldRoom(panel, inner.current);
     rememberPosition(panel);
   }
-  function holdControl({ target }: SyntheticEvent) {
+  function holdControl({ target }: SyntheticEvent, dragging?: () => boolean) {
     const panel = ref.current;
     const content = inner.current;
-    if (!panel || !content || !(target instanceof Element) || !target.closest(".genui")) return;
-    const control = target.closest(".genui-field") ?? target;
+    if (
+      !panel ||
+      !content ||
+      !(target instanceof Element) ||
+      !target.closest(".genui, .genui-diagnostic")
+    )
+      return;
+    const control =
+      target.closest(".genui-field, .genui-svg, .genui-plot, .genui-calendar, summary") ?? target;
     held.current = {
       control,
+      dragging,
       top: control.getBoundingClientRect().top,
       view: panel.clientHeight,
     };
@@ -432,13 +449,22 @@ export function useTranscriptViewport({
       }
     },
     onTouchMove() {
+      if (held.current?.dragging?.()) return;
       held.current = undefined;
       markScrollUp();
+    },
+    onGotPointerCapture(event) {
+      const { target, pointerId } = event;
+      if (target instanceof Element && target.matches(".genui-handle"))
+        holdControl(event, () => target.isConnected && target.hasPointerCapture(pointerId));
     },
     onClickCapture: holdControl,
     onInputCapture: holdControl,
     onKeyDownCapture(event) {
-      if (event.target instanceof Element && event.target.closest("input, [role=tab]"))
+      if (
+        event.target instanceof Element &&
+        event.target.closest("input, [role=tab], .genui-handle, .genui-plot, .genui-calendar")
+      )
         holdControl(event);
     },
     onKeyDown(event) {

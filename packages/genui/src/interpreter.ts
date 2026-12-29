@@ -399,6 +399,39 @@ export class Interpreter {
     return { jump, returned: { value: this.either(second.returned.value, first.returned.value) } };
   }
 
+  *iterations(node: AstNode, env: Env): Generator<Env> {
+    if (node.type === "ForOfStatement") {
+      for (const item of this.iterate(this.eval(node.right, env))) {
+        this.charge(1);
+        const scope = new Env(env);
+        this.bind(node.left.declarations[0].id, item, scope, node.left.kind === "let");
+        yield scope;
+      }
+      return;
+    }
+    const name = node.init.declarations[0].id.name;
+    let scope = new Env(env);
+    this.statement(node.init, scope);
+    for (let count = 0; ; count++) {
+      this.charge(1);
+      const test = this.eval(node.test, scope);
+      if (!test) return;
+      if (test === UNKNOWN) {
+        scope.declare(name, UNKNOWN, true);
+        yield scope;
+        return;
+      }
+      if (count >= LIMITS.arrayLength)
+        this.fail(`Use at most ${LIMITS.arrayLength} iterations in a counted loop.`);
+      yield scope;
+      // A closure from the body must keep the value before the update.
+      const value = scope.find(name)?.value;
+      scope = new Env(env);
+      scope.declare(name, value, true);
+      this.eval(node.update, scope);
+    }
+  }
+
   statement(node: AstNode, env: Env): Completion {
     this.charge(1);
     this.at = node.start;
@@ -428,12 +461,10 @@ export class Interpreter {
         if (test) return this.deeper(() => this.statement(node.consequent, env));
         return node.alternate ? this.deeper(() => this.statement(node.alternate, env)) : undefined;
       }
+      case "ForStatement":
       case "ForOfStatement": {
         let done: Completion;
-        for (const item of this.iterate(this.eval(node.right, env))) {
-          this.charge(1);
-          const scope = new Env(env);
-          this.bind(node.left.declarations[0].id, item, scope, node.left.kind === "let");
+        for (const scope of this.iterations(node, env)) {
           const next = this.deeper(() => this.statement(node.body, scope));
           done = this.merge(done, next, next?.jump);
           if (done?.jump === "return") return done;

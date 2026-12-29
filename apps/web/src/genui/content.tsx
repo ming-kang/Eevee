@@ -1,11 +1,12 @@
 import { unitParts } from "@eevee/genui";
 import { ArrowUpRight, CircleCheck, Info, OctagonAlert, TriangleAlert } from "lucide-react";
-import { useEffect, useId, useReducer } from "react";
+import { useEffect, useId, useReducer, useState } from "react";
 import { addressOf } from "../address.ts";
 import { ticketState } from "../board.ts";
 import { TicketStateIcon, TicketStatus } from "../board-shared.tsx";
 import { parseEeveeRef } from "../eevee-links.ts";
 import { useI18n } from "../i18n.tsx";
+import { isKatexReady, loadKatex, renderFormula } from "../render-markdown.ts";
 import { useRichMarkdown } from "../rich-markdown.tsx";
 import { Flow, InlineFlow, useInline } from "./flow.tsx";
 import { useBlockFileSource } from "./image.tsx";
@@ -32,6 +33,22 @@ export function Text({ strong, muted, tone, children }: GenuiProps<"Text">) {
 export const Code = ({ children }: GenuiProps<"Code">) => (
   <code className="genui-code">{children}</code>
 );
+
+export function Formula({ tex }: GenuiProps<"Formula">) {
+  const inline = useInline();
+  const [ready, setReady] = useState(isKatexReady);
+  useEffect(() => {
+    if (!ready) void loadKatex().then(() => setReady(isKatexReady()));
+  }, [ready]);
+  const Tag = inline ? "span" : "div";
+  return (
+    <Tag
+      className="genui-formula"
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: the Markdown renderer escapes TeX and disables trusted commands.
+      dangerouslySetInnerHTML={{ __html: renderFormula(tex, !inline, 10) }}
+    />
+  );
+}
 
 export const Badge = ({ tone = "neutral", children }: GenuiProps<"Badge">) => (
   <span className="genui-badge" data-tone={tone}>

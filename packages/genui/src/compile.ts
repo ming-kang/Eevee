@@ -2,7 +2,7 @@ import { type CheckedItem, checkItem, failedView, type Statement } from "./check
 import { type Diagnostic, GenuiError, locate, toGenuiError } from "./errors.ts";
 import { LIMITS } from "./limits.ts";
 import { type Names, resolveNames } from "./names.ts";
-import { type AstNode, parseItem, skipGap } from "./parser.ts";
+import { type AstNode, parseItem, type SettledChildren, skipGap } from "./parser.ts";
 
 export interface Program {
   /** Nothing is wrong with the source. */
@@ -26,32 +26,76 @@ export interface Program {
 
 const NO_NAMES = resolveNames([], { open: false, cut: false });
 
+type Prefix = {
+  source: string;
+  end: number;
+  items: CheckedItem[];
+  preview: boolean;
+  nested?: { start: number; children: SettledChildren };
+  shown?: { program: Program; openEnd?: number };
+};
+
+/** Preview can return the previous program, including its source, until more of it can run. */
+export function createCompiler({ preview = false } = {}): typeof compile {
+  let prefix: Prefix | undefined;
+  return (source, { partial = false } = {}) => {
+    if (!prefix || !source.startsWith(prefix.source))
+      prefix = { source: "", end: 0, items: [], preview };
+    const result = run(source, partial, prefix);
+    if (partial && !result.fatal) prefix.source = source;
+    else prefix = undefined;
+    return result;
+  };
+}
+
 export function compile(source: string, options: { partial?: boolean } = {}): Program {
+  return run(source, options.partial === true);
+}
+
+function run(source: string, partial: boolean, prefix?: Prefix): Program {
   try {
-    return compileSource(source, options.partial === true);
+    return compileSource(source, partial, prefix);
   } catch (error) {
     return finish(source, { errors: [toGenuiError(error)], pending: source });
   }
 }
 
-function compileSource(source: string, partial: boolean): Program {
+function compileSource(source: string, partial: boolean, prefix?: Prefix): Program {
   if (source.length > LIMITS.sourceChars) {
     const message = `The block has ${source.length} characters; the limit is ${LIMITS.sourceChars}. Shorten the data or split the block.`;
     return finish(source, { errors: [new GenuiError("budget", message, 0)], pending: source });
   }
-  const items: CheckedItem[] = [];
-  const errors: GenuiError[] = [];
+  const items = prefix?.items.slice() ?? [];
+  const errors = items.flatMap((item) => item.errors);
   let pending = "";
-  let sawView = false;
-  let position = skipGap(source, 0);
+  let position = skipGap(source, prefix?.end ?? 0);
+  let openEnd: number | undefined;
 
   while (position < source.length) {
     if (partial && /^\/(?:\*|$)/.test(source.slice(position, position + 2))) {
       pending = source.slice(position);
       break;
     }
-    const parsed = parseItem(source, position, partial);
+    const nested = prefix?.nested;
+    const parsed = parseItem(
+      source,
+      position,
+      partial,
+      nested?.start === position ? nested.children : undefined,
+    );
+    if (prefix && parsed.kind === "open" && parsed.settled)
+      prefix.nested = { start: position, children: parsed.settled };
     if (parsed.node) {
+      // At EOF even trailing text can still change, e.g. an unfinished JSX entity.
+      if (
+        prefix?.preview &&
+        parsed.kind === "open" &&
+        parsed.pending < source.length &&
+        items.length === prefix.items.length
+      ) {
+        openEnd = parsed.pending;
+        if (prefix.shown?.openEnd === openEnd) return prefix.shown.program;
+      }
       const item = checkItem(source, parsed.node);
       // What was salvaged from a broken element is a preview, not a program to keep.
       if (parsed.kind === "error" && !partial) {
@@ -59,9 +103,21 @@ function compileSource(source: string, partial: boolean): Program {
         item.free = [];
         item.tags = [];
       }
-      sawView ||= item.view !== undefined;
       items.push(item);
       errors.push(...item.errors);
+      // A token at EOF may grow. Reuse only a contiguous prefix whose lookahead is settled.
+      if (
+        prefix &&
+        partial &&
+        parsed.kind === "node" &&
+        (parsed.reach < source.length || parsed.node.type.startsWith("JSX")) &&
+        prefix.items.length === items.length - 1
+      ) {
+        prefix.items.push(item);
+        prefix.end = parsed.end;
+        prefix.shown = undefined;
+        prefix.nested = undefined;
+      }
     }
     if (parsed.kind !== "node") {
       if (parsed.kind === "error") errors.push(parsed.error);
@@ -71,9 +127,15 @@ function compileSource(source: string, partial: boolean): Program {
     position = skipGap(source, parsed.end);
   }
 
+  const stable =
+    partial &&
+    prefix?.preview &&
+    !errors.length &&
+    (items.length === prefix.items.length || openEnd !== undefined);
+  if (stable && prefix.shown && prefix.shown.openEnd === openEnd) return prefix.shown.program;
   const names = resolveNames(items, { open: partial, cut: pending !== "" });
   errors.push(...names.errors);
-  if (!partial && errors.length === 0 && !sawView) {
+  if (!partial && errors.length === 0 && !items.some((item) => item.view)) {
     errors.push(
       new GenuiError(
         "syntax",
@@ -82,7 +144,9 @@ function compileSource(source: string, partial: boolean): Program {
       ),
     );
   }
-  return finish(source, { items, errors, pending, names, open: partial });
+  const program = finish(source, { items, errors, pending, names, open: partial });
+  if (stable && program.ok) prefix.shown = { program, openEnd };
+  return program;
 }
 
 function finish(

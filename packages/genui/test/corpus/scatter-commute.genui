@@ -1,0 +1,23 @@
+const homes = [
+  {小区:"松庭",minutes:15,rent:4700},
+  {小区:"安悦",minutes:20,rent:4500},
+  {小区:"晴湾",minutes:25,rent:4100},
+  {小区:"南桥",minutes:25,rent:3800},
+  {小区:"新苑",minutes:30,rent:4200},
+  {小区:"云里",minutes:35,rent:3600},
+  {小区:"水杉",minutes:40,rent:3700},
+  {小区:"西岸",minutes:45,rent:3200}
+]
+const [name,pick] = useState("南桥")
+<Chart type="scatter" title="八套房源" data={homes} x="minutes" xLabel="单程通勤（分钟）" y="rent" yLabel="月租" unit="元" selectBy="小区" selected={name} onSelect={pick} />
+const home = homes.find(h => h.小区 === name)
+const [days,setDays] = useState(18)
+const extra = 2 * days * (home.minutes - homes[0].minutes) / 60
+const saving = homes[0].rent - home.rent
+<Row justify="between">
+  <Stat label={name + " · 月租"} value={home.rent} unit="元" />
+  <Stat label="单程通勤" value={home.minutes} unit="分钟" />
+  <Stat label="每月节省" value={saving} unit="元" />
+</Row>
+<Slider label="每月到岗" min={1} max={24} step={1} unit="天" value={days} onChange={setDays} />
+<Text>{extra === 0 ? "松庭最近。选另一个点，看看少付的房租值不值得多花路上的时间。" : `和松庭相比，每月多通勤 ${Number(extra.toFixed(1))} 小时。平均每多通勤 1 小时，省下约 ${Math.round(saving / extra)} 元房租。`}</Text>

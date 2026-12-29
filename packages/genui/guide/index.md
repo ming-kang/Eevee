@@ -1,4 +1,4 @@
-Markdown is the default. Add a ```genui block where a chart, a side-by-side comparison (including captioned images), a layout, or a value the user can change explains more than text would. It has no frame of its own and reads as part of the reply:
+Default to Markdown. Add a ```genui block when a chart, comparison, layout, drawing or adjustable value explains more. Keep controls and results together, in the user's language:
 
 ```genui
 const [n, setN] = useState(5)
@@ -8,4 +8,11 @@ const seconds = 2 ** n - 1
 <Text>{n} retries wait {seconds} seconds in total.</Text>
 ```
 
-A block of only these two components needs no guide. For anything else, such as a button, a chart, or a list, read `eevee:guide/genui` first unless it is already in your context; HTML tags and styles don't work. Use Mermaid for graphs.
+Clicks stay local. Beyond Slider and Text, read the relevant guide first unless already in context:
+
+- `eevee:guide/genui/charts` — charts and selection
+- `eevee:guide/genui/inputs` — controls, time zones, dates and steps
+- `eevee:guide/genui/svg` — drawings and dragging
+- `eevee:guide/genui` — language and catalog, including Diff and Formula
+
+HTML tags and styles don't work. Use Mermaid for graphs.

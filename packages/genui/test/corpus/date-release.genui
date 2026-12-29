@@ -1,0 +1,25 @@
+const [start, setStart] = useState("2028-02-28")
+const [time, setTime] = useState("09:30")
+const [staged, setStaged] = useState(true)
+<Grid>
+  <Card title="一次切换" selected={!staged} onClick={() => setStaged(false)}>
+    <Stat label="上线周期" value={2} unit="天" />
+    <Text muted>一次迁移全部流量，需预留停机窗口。</Text>
+  </Card>
+  <Card title="分批上线" selected={staged} onClick={() => setStaged(true)}>
+    <Stat label="上线周期" value={6} unit="天" />
+    <Text muted>观察小批流量的表现，再逐步放量。</Text>
+  </Card>
+</Grid>
+const days = staged ? 6 : 2
+const finish = addDays(start, days)
+<Row justify="between">
+  <DatePicker label="开始日期" value={start} max="9999-12-25" onChange={setStart} />
+  <TimePicker label="开始时间（北京时间）" value={time} onChange={setTime} />
+</Row>
+const [offset, setOffset] = useState(1)
+const index = Math.min(offset, days)
+const day = addDays(start, index)
+<Calendar title="上线窗口" start={start} startHour={time} duration={days} selected={day} onSelect={date => setOffset(daysBetween(start, date))} />
+<Text><Text strong>{index === 0 ? "预演" : index === days ? "全量发布" : "验证"}</Text> · {formatDate(day)}</Text>
+<Button onClick={() => eevee.draft(`请按“${staged ? "分批上线" : "一次切换"}”方案制定上线清单。计划北京时间 ${start} ${time} 开始，${finish} 完成，列出验收标准和回退步骤。`)}>起草上线计划</Button>

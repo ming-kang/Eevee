@@ -40,13 +40,16 @@ function problemNote(problems: readonly ReplyProblem[]): string {
   const more = problems.length - MAX_PROBLEMS;
   return [
     "[GenUI check] Problems in genui blocks of your earlier replies:",
-    ...problems.slice(0, MAX_PROBLEMS).map(({ entryId, block, shown, line, message }) => {
-      const place = `${formatEeveeRef({ kind: "message", entryId })} block ${block}`;
-      const at = line === undefined ? "" : `, line ${line}`;
-      return `- ${place} (${SHOWN[shown]})${at}: ${message}`;
-    }),
+    ...problems
+      .slice(0, MAX_PROBLEMS)
+      .map(({ entryId, block, shown, line, message, after, kind }) => {
+        const place = `${formatEeveeRef({ kind: "message", entryId })} block ${block}`;
+        const at = line === undefined ? "" : `, line ${line}`;
+        const when = after ? `simulated ${after} ${kind}` : SHOWN[shown];
+        return `- ${place} (${when})${at}: ${message}`;
+      }),
     ...(more > 0 ? [`- And ${more} more.`] : []),
-    "Fix or restate one only if it still helps with the user's message below.",
+    "Only revisit a block if it helps with the user's next message. For a fix, change the failing code and give the corrected block in full.",
   ].join("\n");
 }
 

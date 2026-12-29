@@ -27,7 +27,7 @@ const UNCHANGED: BlockChanges = { values: {}, typed: new Set() };
 
 export function createBlockState(saved = UNCHANGED): BlockState {
   const slots = new Map<string, Slot>();
-  const typed = new Set(saved.typed);
+  let typed = new Set(saved.typed);
   const listeners = new Set<() => void>();
   let version = 0;
   let batches = 0;
@@ -45,8 +45,9 @@ export function createBlockState(saved = UNCHANGED): BlockState {
     get: (name) => slots.get(name)?.value,
     set(name, value) {
       const slot = slots.get(name);
-      if (isTyping) typed.add(name);
       if (slot && Object.is(slot.value, value)) return;
+      // Later handlers can derive any new value from a draft, even in a different slot.
+      if (isTyping || typed.size) typed.add(name);
       slots.set(name, {
         value,
         initial: slot?.initial,
@@ -99,6 +100,7 @@ export function createBlockState(saved = UNCHANGED): BlockState {
       typed,
     }),
     reset() {
+      typed = new Set();
       for (const slot of slots.values()) {
         slot.value = slot.initial;
         slot.touched = false;

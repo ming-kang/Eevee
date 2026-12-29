@@ -1,7 +1,7 @@
 import { type RowKey, rowKey } from "@eevee/genui";
 import { isValidElement, type ReactNode } from "react";
 import { textWidth } from "./format.ts";
-import type { GenuiProps, TableRow } from "./props.ts";
+import type { DataRow, GenuiProps } from "./props.ts";
 
 export type TableColumn = {
   readonly key: string;
@@ -19,7 +19,7 @@ const MEDIUM_EM = 17;
 export const isPlain = (cell: ReactNode): cell is string | number =>
   typeof cell === "string" || typeof cell === "number";
 /** An id written as an element is only a cell; it doesn't name the row. */
-export const rowId = (row: TableRow) => rowKey(row, "id");
+export const rowId = (row: DataRow) => rowKey(row, "id");
 
 function cellText(cell: ReactNode): string {
   if (isPlain(cell)) return String(cell);
@@ -50,10 +50,10 @@ export function tableColumns({
 }
 
 export function sortRows(
-  rows: readonly TableRow[],
+  rows: readonly DataRow[],
   order: TableOrder | undefined,
   locale: string,
-): readonly TableRow[] {
+): readonly DataRow[] {
   if (!order) return rows;
   const { compare } = new Intl.Collator(locale, { numeric: true });
   return rows.toSorted((left, right) => {
@@ -65,7 +65,7 @@ export function sortRows(
   });
 }
 
-export function rowKeys(rows: readonly TableRow[]): string[] {
+export function rowKeys(rows: readonly DataRow[]): string[] {
   const used = new Set<RowKey>();
   return rows.map((row, index) => {
     const id = rowId(row);

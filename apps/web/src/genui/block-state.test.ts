@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compile, isViewNode, render, type ViewNode } from "@eevee/genui";
+import { compile, createCompiler, isViewNode, render, type ViewNode } from "@eevee/genui";
 import { type BlockState, createBlockState } from "./block-state.ts";
 
 const host = (status = "running") => ({
@@ -10,7 +10,10 @@ const host = (status = "running") => ({
   copy() {},
 });
 function show(source: string, state: BlockState, status?: string) {
-  const { tree } = render(compile(source, { partial: true }), { state, host: host(status) });
+  return controls(compile(source, { partial: true }), state, status);
+}
+function controls(program: ReturnType<typeof compile>, state: BlockState, status?: string) {
+  const { tree } = render(program, { state, host: host(status) });
   const nodes = new Map<string, Record<string, unknown>>();
   const visit = (node: ViewNode) => {
     if (typeof node === "string" || !isViewNode(node)) return;
@@ -26,12 +29,19 @@ const change = (props: Record<string, unknown>, value: unknown) => {
 };
 
 const SLIDER = `const [days, setDays] = useState(7)
-<Slider value={days} onChange={setDays} />`;
+<Slider label="Days" value={days} onChange={setDays} />`;
 
-test("a value changed while the reply is still being written survives the rest of it", () => {
+test("a slider drives later controls through preview, rewrites and closing the block", () => {
   const state = createBlockState();
-  change(show(SLIDER, state)("Slider"), 30);
-  assert.equal(show(`${SLIDER}\n<Text>More</Text>`, state)("Slider").value, 30);
+  const next = createCompiler({ preview: true });
+  const preview = (source: string) => controls(next(source, { partial: true }), state);
+  change(preview(SLIDER)("Slider"), 30);
+  const more = `${SLIDER}\n<Stat label="Weeks" value={days / 7} />`;
+  assert.equal(preview(more)("Stat").value, 30 / 7);
+  assert.equal(preview(`${SLIDER}\n<Stat`)("Slider").value, 30);
+  const revised = `${SLIDER.replace("(7)", "(14)")}\n<Stat label="Hours" value={days * 24} />`;
+  assert.equal(preview(revised)("Stat").value, 720);
+  assert.equal(controls(next(revised), state)("Stat").value, 720);
   assert.deepEqual(state.changes().values, { days: 30 });
 });
 

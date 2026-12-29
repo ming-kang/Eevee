@@ -10,8 +10,9 @@ import {
   useState,
 } from "react";
 import { useI18n } from "../i18n.tsx";
+import { picksContainer } from "./clicks.ts";
 import { useFirstRows } from "./first-rows.tsx";
-import type { GenuiProps, TableRow } from "./props.ts";
+import type { DataRow, GenuiProps } from "./props.ts";
 import {
   isBlank,
   isPlain,
@@ -22,10 +23,6 @@ import {
   tableColumns,
 } from "./table-data.ts";
 import { useFormat } from "./use-format.ts";
-
-/** What handles its own clicks: controls and images in a cell, a chart to pick from, and the row itself. */
-const OWN_CLICKS =
-  "a, input, select, textarea, label, summary, button:not([data-row-pick]), .genui-image-frame, [data-selectable]";
 
 function useScrolls() {
   const frame = useRef<HTMLDivElement>(null);
@@ -109,7 +106,7 @@ export function Table(props: GenuiProps<"Table">) {
     pick(id);
   }
 
-  function rowProps(item: TableRow) {
+  function rowProps(item: DataRow) {
     const id = rowId(item);
     if (!onSelect || id === undefined) return { choose: undefined, row: {} };
     const picked = picks.has(id);
@@ -120,8 +117,7 @@ export function Table(props: GenuiProps<"Table">) {
         "data-selectable": true,
         "data-selected": picked || undefined,
         onClick: (event: MouseEvent) => {
-          if (!(event.target instanceof Element)) return;
-          if (event.target.closest(OWN_CLICKS) === event.currentTarget) choose(id);
+          if (picksContainer(event)) choose(id);
         },
         ...(byRow && {
           ...(!leads && { "aria-selected": picked }),

@@ -207,7 +207,9 @@ function GenuiSetting({ saved }: { saved: boolean }) {
       <div className="settings-row-label">
         <label htmlFor={id}>{t("Interactive blocks in replies")}</label>
         <p id={`${id}-note`}>
-          {t("Charts, tables and controls the Router builds. When off, they show as code.")}
+          {t(
+            "GenUI lets you explore charts, drag points and try controls in Router replies. When off, blocks show as code.",
+          )}
         </p>
       </div>
       <input

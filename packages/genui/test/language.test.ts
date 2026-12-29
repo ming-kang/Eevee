@@ -128,7 +128,7 @@ describe("syntax", () => {
       ["const a = /x/.test('x')\n<A/>", /Regular expressions/],
       ["const a = async () => 1\n<A/>", /async/],
       ["function f() { while (true) {} }\n<A/>", /while/],
-      ["function f() { for (let i = 0; i < 3; i++) {} }\n<A/>", /Array\.from/],
+      ["function f() { for (;;) {} }\n<A/>", /for|loop/],
       ["function f() { try {} catch {} }\n<A/>", /try/],
       ["const a = this\n<A/>", /this/],
       ["const a = f`x`\n<A/>", /Tagged/],
@@ -352,11 +352,11 @@ describe("partial sources", () => {
 
 describe("state and events", () => {
   const counter =
-    "const [n, setN] = useState(1)\n<B onClick={() => { setN(n + 1); setN((v) => v + 1) }}>{n}</B>";
+    "const [n, setN] = useState(1)\n<Button onClick={() => { setN(n + 1); setN((v) => v + 1) }}>{n}</Button>";
   const click = (tree: ViewNode, ...args: unknown[]) =>
-    (all(tree, "B")[0] as Node & { props: { onClick: (...a: unknown[]) => void } }).props.onClick(
-      ...args,
-    );
+    (
+      all(tree, "Button")[0] as Node & { props: { onClick: (...a: unknown[]) => void } }
+    ).props.onClick(...args);
 
   it("applies updaters in order and notifies once", () => {
     const { tree, state, draw } = setup(counter);
@@ -377,7 +377,8 @@ describe("state and events", () => {
     const host = { useTicket: () => undefined, draft() {}, open() {}, copy() {} };
     const draw = (source: string, partial = false) =>
       render(compile(source, { partial }), { state, host }).tree;
-    const source = "const [n, setN] = useState(1)\n<B onClick={() => setN(5)}>{n}</B>\n<T>more</T>";
+    const source =
+      "const [n, setN] = useState(1)\n<Button onClick={() => setN(5)}>{n}</Button>\n<T>more</T>";
     const tree = draw(source.slice(0, source.indexOf("\n<T>")), true);
     draw(source.replace("useState(1)", "useState(2)"));
     assert.equal(state.get("n"), 2);
@@ -390,34 +391,50 @@ describe("state and events", () => {
     assert.equal(textOf(setup(counter, { initial: { n: 8 } }).tree), "8");
   });
 
-  it("unlocks host actions only inside event handlers", () => {
-    const early = setup("const f = () => eevee.draft('x')\n<B>{f()}</B>");
+  it("keeps local clicks and nested callbacks separate from a Button action", () => {
+    const { tree, calls, late } = setup(
+      '<Card onClick={() => eevee.draft("no")} /><Button meta={{ onClick: () => eevee.copy("no") }} />',
+    );
+    const card = (all(tree, "Card")[0] as Node).props;
+    const nested = (all(tree, "Button")[0] as Node).props.meta as Record<string, unknown>;
+    for (const item of [card, nested]) {
+      assert.ok(typeof item.onClick === "function");
+      item.onClick();
+      assert.deepEqual(calls, []);
+      assert.match(late.at(-1) ?? "", /Button's onClick/);
+    }
+  });
+
+  it("unlocks host actions only inside a Button click", () => {
+    const early = setup("const f = () => eevee.draft('x')\n<Button>{f()}</Button>");
     assert.deepEqual(early.calls, []);
     assert.match(early.diagnostics[0]?.message as string, /only be called from a Button's onClick/);
     const { calls, tree } = setup(
-      "<B onClick={() => eevee.draft('ok')} format={() => eevee.copy('no')}/>",
+      "<Button onClick={() => eevee.draft('ok')} format={() => eevee.copy('no')}/>",
     );
-    assert.equal((all(tree, "B")[0] as Node).props.format, undefined);
+    assert.equal((all(tree, "Button")[0] as Node).props.format, undefined);
     click(tree);
     assert.deepEqual(calls, ["draft:ok"]);
   });
 
   it("discards every effect of a failing handler and caps actions", () => {
     const failing = setup(
-      "const [n, setN] = useState(1)\n<B onClick={() => { setN(2); eevee.copy('a'); null.x }}/>",
+      "const [n, setN] = useState(1)\n<Button onClick={() => { setN(2); eevee.copy('a'); null.x }}/>",
     );
     click(failing.tree);
     assert.equal(failing.state.get("n"), 1);
     assert.deepEqual(failing.calls, []);
     assert.match(failing.late[0] as string, /Cannot read x of null/);
-    const flood = setup("<B onClick={() => { for (const i of Array(100)) eevee.copy('a') }}/>");
+    const flood = setup(
+      "<Button onClick={() => { for (const i of Array(100)) eevee.copy('a') }}/>",
+    );
     click(flood.tree);
     assert.deepEqual(flood.calls, []);
   });
 
   it("does not hand host objects to handlers", () => {
     const { tree, calls } = setup(
-      "<B onClick={(e, d) => eevee.copy(typeof e + JSON.stringify(d))}/>",
+      "<Button onClick={(e, d) => eevee.copy(typeof e + JSON.stringify(d))}/>",
     );
     click(tree, new Event("click"), {
       a: [1],

@@ -1,6 +1,15 @@
-import { addDays, daysBetween, formatDate } from "../dates.ts";
+import {
+  addDays,
+  addHours,
+  addMinutes,
+  daysBetween,
+  formatDate,
+  formatTime,
+  inTimeZone,
+} from "../dates.ts";
 import type { Interpreter } from "../interpreter.ts";
 import { LIMITS } from "../limits.ts";
+import { durationText, isDurationUnit } from "../units.ts";
 import {
   Builtin,
   describe,
@@ -228,8 +237,22 @@ export const globals = new Map<string, unknown>([
     ]),
   ],
   ["addDays", pure("addDays", addDays)],
+  ["addHours", pure("addHours", addHours)],
+  ["addMinutes", pure("addMinutes", addMinutes)],
   ["daysBetween", pure("daysBetween", daysBetween)],
   ["formatDate", pure("formatDate", formatDate)],
+  ["formatTime", pure("formatTime", formatTime)],
+  ["inTimeZone", pure("inTimeZone", inTimeZone)],
+  [
+    "formatDuration",
+    pure("formatDuration", (vm, [seconds, pattern]) => {
+      if (typeof seconds !== "number" || !Number.isFinite(seconds))
+        return vm.fail("formatDuration expects a finite number of seconds.");
+      if (pattern !== undefined && !isDurationUnit(pattern))
+        return vm.fail("Use m:ss, mm:ss, h:mm:ss or hh:mm:ss for a duration.");
+      return durationText(seconds, pattern);
+    }),
+  ],
   ["parseFloat", number.members.get("parseFloat")],
   ["parseInt", number.members.get("parseInt")],
   ["isNaN", pure("isNaN", (vm, [x]) => Number.isNaN(vm.number(x)))],

@@ -65,6 +65,7 @@ const TARGETS = [
   "addDays",
   "daysBetween",
   "formatDate",
+  "formatDuration",
   '"2027-01-06"',
   'formatDate("2027-01-06")',
   '"a".split("")',
@@ -228,12 +229,12 @@ describe("escape", () => {
       `const [s, set] = useState(1)
 const t = useTicket("t-1")
 const show = (x) => [${probe}].join()
-<P onClick={(...args) => args.forEach((x) => eevee.draft(show(x)))}>{show(s)}|{show(t)}</P>`,
+<Button onClick={(...args) => args.forEach((x) => eevee.draft(show(x)))}>{show(s)}|{show(t)}</Button>`,
       { state: createStateStore({ s: hostile }), host: { useTicket: () => hostile } },
     );
     const none = Array(11).fill("undefined").join();
     assert.equal(text(tree), `${none}|${none}`);
-    const node = find(tree, "P");
+    const node = find(tree, "Button");
     fire(node, "onClick", hostile);
     assert.deepEqual(calls, [`draft:${none}`]);
   });

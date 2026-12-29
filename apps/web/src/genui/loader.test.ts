@@ -7,11 +7,14 @@ const web = fileURLToPath(new URL("..", import.meta.url));
 const language = fileURLToPath(new URL("../../../../packages/genui/src", import.meta.url));
 
 const LOADED_WITH_A_BLOCK = new Set([
+  "calendar-data.ts",
   "chart-data.ts",
   "chart.tsx",
+  "diff.tsx",
   "table-data.ts",
   "runtime.ts",
   "surface.tsx",
+  "svg.tsx",
   "tickets.ts",
   "to-react.tsx",
 ]);

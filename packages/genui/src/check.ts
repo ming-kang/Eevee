@@ -44,7 +44,7 @@ const HINTS: Record<string, string> = {
   WhileStatement: "while is not supported. Use for...of or an array method.",
   DoWhileStatement: "do...while is not supported. Use for...of or an array method.",
   ForStatement:
-    "for (;;) is not supported. Use for...of, or Array.from({ length: n }, (_, i) => ...).",
+    "Use a counted loop such as for (let i = 0; i < n; i++) inside a function, or use for...of.",
   ForInStatement:
     "for...in is not supported. Use for (const key of Object.keys(record)) inside a function.",
   ForOfStatement:
@@ -71,15 +71,18 @@ const HINTS: Record<string, string> = {
   LabeledStatement: "Labels are not supported.",
 };
 
+const DATE_HELP =
+  'Write dates as text such as "2027-01-06". Use addDays, daysBetween or formatDate. Convert an instant with inTimeZone("2027-01-06T12:00Z", "Europe/Paris").';
+
 const CONSTRUCTORS: Record<string, string> = {
   Set: "new Set is not supported. For unique values use items.filter((x, i, all) => all.indexOf(x) === i).",
   Map: "new Map is not supported. Use a plain record.",
-  Date: 'new Date is not supported. Write dates as text such as "2027-01-06" and use addDays, daysBetween, or formatDate.',
+  Date: `new Date is not supported. ${DATE_HELP}`,
   Array: "new Array is not supported. Use Array.from({ length: n }, (_, i) => ...).",
 };
 
 const NAME_HINTS: Record<string, string> = {
-  Date: 'Write dates as text such as "2027-01-06" and use addDays, daysBetween, or formatDate.',
+  Date: DATE_HELP,
   console: "Remove logging.",
   React: "useState and components are available without React.",
   useMemo: "Write a plain const; it is recomputed when state changes.",
@@ -87,7 +90,7 @@ const NAME_HINTS: Record<string, string> = {
   useEffect: "Derive values with const; there are no effects.",
   useRef: "Use useState at the top level.",
   setTimeout: "Timers are not available.",
-  setInterval: "Timers are not available.",
+  setInterval: "Use <Steps interval={750} ... /> for playback.",
   fetch: "Network access is not available. Put the data in the block.",
   window: "Browser objects are not available.",
   document: "Browser objects are not available.",
@@ -96,7 +99,7 @@ const NAME_HINTS: Record<string, string> = {
 };
 
 const BUILTIN_NAMES = new Set(
-  "undefined NaN Infinity Math Object Number String Boolean Array JSON parseInt parseFloat isNaN isFinite addDays daysBetween formatDate eevee useTicket useState".split(
+  "undefined NaN Infinity Math Object Number String Boolean Array JSON parseInt parseFloat isNaN isFinite addDays addHours addMinutes daysBetween formatDate formatTime inTimeZone formatDuration eevee useTicket useState".split(
     " ",
   ),
 );
@@ -147,6 +150,27 @@ function copiesField(value: AstNode, name: string): boolean {
 }
 
 type Local = { functionFrom?: number };
+
+function countedLoop({ init, test, update }: AstNode): boolean {
+  if (init?.type !== "VariableDeclaration" || init.kind !== "let" || init.declarations.length !== 1)
+    return false;
+  const [counter] = init.declarations;
+  if (counter.id.type !== "Identifier" || !counter.init) return false;
+  const isCounter = (node: AstNode) => node.type === "Identifier" && node.name === counter.id.name;
+  if (test?.type !== "BinaryExpression" || !isCounter(test.left)) return false;
+  const up = test.operator === "<" || test.operator === "<=";
+  if (!up && test.operator !== ">" && test.operator !== ">=") return false;
+  if (update?.type === "UpdateExpression")
+    return isCounter(update.argument) && update.operator === (up ? "++" : "--");
+  return (
+    update?.type === "AssignmentExpression" &&
+    isCounter(update.left) &&
+    update.operator === (up ? "+=" : "-=") &&
+    update.right.type === "Literal" &&
+    Number.isSafeInteger(update.right.value) &&
+    update.right.value > 0
+  );
+}
 
 class Scope {
   readonly names = new Map<string, Local>();
@@ -225,7 +249,7 @@ class Checker {
       } else {
         this.fail(
           node,
-          "Only const and function declarations and JSX are allowed at the top level.",
+          "Only const and function declarations and JSX are allowed at the top level. Derive values with const whenever state changes.",
         );
       }
     } else if (node.type === "FunctionDeclaration") {
@@ -365,6 +389,15 @@ class Checker {
         case "BlockStatement":
           this.block(node.body, new Scope(scope));
           return;
+        case "ForStatement": {
+          if (!countedLoop(node)) return this.unsupported(node);
+          const inner = new Scope(scope);
+          this.block([node.init], inner);
+          this.expression(node.test, inner);
+          this.expression(node.update, inner);
+          this.statement(node.body, inner);
+          return;
+        }
         case "ForOfStatement": {
           if (node.await) this.fail(node, "for await is not supported.");
           this.expression(node.right, scope);

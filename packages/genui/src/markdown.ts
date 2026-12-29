@@ -1,11 +1,12 @@
 import { isBlank } from "./blank.ts";
-import { chartSeries, rowKey, selectedRow } from "./chart-selection.ts";
+import { chartFields, chartNumber, rowKey, selectedRow } from "./chart-selection.ts";
 import { compile } from "./compile.ts";
 import { CATALOG } from "./components.ts";
+import { calendarDay } from "./dates.ts";
 import { isViewNode, render, type ViewNode } from "./render.ts";
 import { createStateStore } from "./state.ts";
 import { isTicketId, placeholderTicket } from "./ticket.ts";
-import { withUnit } from "./units.ts";
+import { durationText, withUnit } from "./units.ts";
 import { FAILED_TAG, UNKNOWN_TAG } from "./values.ts";
 
 type Node = Exclude<ViewNode, string>;
@@ -13,12 +14,22 @@ type Node = Exclude<ViewNode, string>;
 type Links = Set<unknown>;
 type Column = { key: string; label: string; unit?: string };
 
-const INLINE = new Set(["Row", "Text", "Code", "Link", "Badge", "Ticket"]);
-const CONTROLS = new Set(["Select", "Slider", "Number", "Input"]);
+const INLINE = new Set(["Row", "Text", "Code", "Link", "Badge", "Ticket", "Formula"]);
+const CONTROLS = new Set([
+  "Select",
+  "Slider",
+  "Number",
+  "Input",
+  "DatePicker",
+  "TimePicker",
+  "Steps",
+]);
 const MISSING = "[…]";
 
 const literal = (text: unknown) =>
   tidy(String(text ?? "")).replace(/[\\`*[\]<~]|&(?=#?\w+;)|(?<!\w)_|_(?!\w)/g, "\\$&");
+const plainLine = (text: unknown) =>
+  literal(text).replace(/^(?:\d{1,9}(?=[.)]\s)|(?=(?:[-+]|#{1,6})\s|>))/, "$&\\");
 const image = ({ src, alt }: Node["props"]) =>
   src === undefined
     ? MISSING
@@ -30,7 +41,8 @@ const measure = (value: unknown, unit: unknown) =>
 const field = (item: unknown, key: string) =>
   item && typeof item === "object" ? (item as Record<string, unknown>)[key] : undefined;
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
-const cell = (value: unknown, links: Links) => inline(value, links).replaceAll("|", "\\|") || " ";
+const cell = (value: unknown, links: Links) =>
+  tidy(inline(value, links)).replaceAll("|", "\\|") || " ";
 const table = (heads: string[], rows: string[][]) =>
   [heads, heads.map(() => "---"), ...rows].map((row) => `| ${row.join(" | ")} |`).join("\n");
 
@@ -57,6 +69,28 @@ const isOpen = (tabs: Node, panel: ViewNode) =>
 const panelName = (tabs: Node, panel: Node) =>
   `${isOpen(tabs, panel) ? "☑ " : ""}${panel.props.label}`;
 
+const cardTitle = (props: Node["props"]) =>
+  props.onClick ? `${props.selected ? "☑" : "☐"} ${props.title}` : props.title;
+
+function revision({ before, after }: Node["props"], compact = false) {
+  if (before === after)
+    return compact
+      ? literal(before)
+      : String(before)
+          .split(/\r\n?|\n/)
+          .map(plainLine)
+          .join("\n");
+  const lines = (value: unknown, mark: string) => {
+    if (!value) return "";
+    if (compact) return `${mark} ${literal(value)}`;
+    return String(value)
+      .split(/\r\n?|\n/)
+      .map((line) => (line.trim() ? `> ${mark} ${literal(line)}` : ">"))
+      .join("\n");
+  };
+  return [lines(before, "−"), lines(after, "+")].filter(Boolean).join(compact ? " · " : "\n");
+}
+
 function inline(value: unknown, links: Links = new Set()): string {
   if (
     value === undefined ||
@@ -75,20 +109,26 @@ function inline(value: unknown, links: Links = new Set()): string {
     );
   if (!isViewNode(value) || typeof value === "string") return "";
   const { tag, props, children } = value;
-  const text = () =>
-    tidy(
-      children
-        .map((child, index) => {
-          if (typeof child === "string") return child;
-          return `${typeof children[index - 1] === "object" ? " " : ""}${inline(child, links)}`;
-        })
-        .join(""),
-    );
+  const text = () => {
+    const content = children
+      .map((child, index) => {
+        if (typeof child === "string") return child;
+        return `${typeof children[index - 1] === "object" ? " " : ""}${inline(child, links)}`;
+      })
+      .join("");
+    return tag === "Text" && content.includes("\n")
+      ? content.trim().split(/\r?\n/).map(tidy).join("  \n")
+      : tidy(content);
+  };
   if (tag === "Code") return `\`${text()}\``;
+  if (tag === "Formula") return `$${tidy(String(props.tex))}$`;
   if (tag === "Link" || tag === "Ticket") links.add(props.href);
   if (tag === "Link") return `[${text() || props.href}](${props.href})`;
   if (tag === "Ticket") return `[${String(props.href).replace(/^eevee:/, "")}](${props.href})`;
   if (tag === "Image") return image(props);
+  if (tag === "Svg") return drawing(value).join(" · ");
+  if (tag === "Card") return [cardTitle(props), text()].filter(Boolean).join(": ");
+  if (tag === "Diff") return revision(props, true);
   if (tag === "Figure") return [text(), literal(props.caption)].filter(Boolean).join(" – ");
   if (tag === "Checkbox") return `${props.checked ? "☑" : "☐"} ${props.label}`;
   if (tag === "Button") return "";
@@ -107,12 +147,15 @@ function inline(value: unknown, links: Links = new Set()): string {
 }
 
 function control({ tag, props }: Node): string {
+  if (tag === "Steps") return `${props.label}: ${Number(props.index) + 1} / ${props.count}`;
   if (tag === "Checkbox") return `- [${props.checked ? "x" : " "}] ${props.label}`;
   const chosen = list(props.options).find(
     (option) => (typeof option === "object" ? field(option, "value") : option) === props.value,
   );
   const shown =
-    tag === "Select" ? (field(chosen, "label") ?? props.value) : measure(props.value, props.unit);
+    tag === "Select"
+      ? (field(chosen, "label") ?? props.value)
+      : (props.valueText ?? measure(props.value, props.unit));
   return shown === "" || shown === undefined ? "" : `${props.label}: ${shown}`;
 }
 
@@ -144,23 +187,62 @@ function picked({ selected }: Node["props"], row: unknown): boolean | undefined 
 }
 
 function chartSelection(node: Node): string[] {
-  const { type, title, data, x, y, selected, unit } = node.props;
-  const row = list(data)[selectedRow(list(data), x, selected) ?? -1];
+  const { title, selected, unit, xLabel, yLabel } = node.props;
+  if (selected == null) return [];
+  const data = list(node.props.data);
+  const { x, selectBy, separate, series, clock } = chartFields(data, node.props);
+  const row = data[selectedRow(data, selectBy, selected) ?? -1];
   if (row === undefined) return [];
-  const series = chartSeries(type, y);
   const values = series.map(({ key, label }) => {
-    const value = field(row, key);
-    const shown = typeof value === "number" ? measure(value, unit) : "—";
-    return series.length > 1 ? `${label} ${shown}` : shown;
+    const value = chartNumber(field(row, key), clock);
+    const shown =
+      value === undefined ? "—" : clock ? durationText(value, unit) : measure(value, unit);
+    if (series.length > 1) return `${label} ${shown}`;
+    return yLabel ? `${yLabel} ${shown}` : shown;
   });
-  return [`${title}: ${[selected, ...values].join(", ")}`];
+  const horizontal = separate ? [`${xLabel ?? x} ${rowKey(row, x) ?? "—"}`] : [];
+  return [`${title}: ${[selected, ...horizontal, ...values].join(", ")}`];
+}
+
+function handleValue({ label, valueText, axis, x, y }: Node["props"]): string {
+  return `${label}: ${valueText ?? (axis === "x" ? x : axis === "y" ? y : [x, y].join(", "))}`;
+}
+
+function drawing(node: Node): string[] {
+  const labels = new Set<string>();
+  const controls: string[] = [];
+  function visit(child: ViewNode) {
+    if (typeof child === "string") return;
+    if (child.tag === "Svg.Text") labels.add(literal(child.children.join("")));
+    else if (child.tag === "Svg.Handle") controls.push(literal(handleValue(child.props)));
+    else if (child.tag === "Svg.Region")
+      controls.push(`${child.props.selected ? "☑ " : ""}${literal(child.props.label)}`);
+    else if (child.tag === "Svg.Group") child.children.forEach(visit);
+  }
+  node.children.forEach(visit);
+  return [literal(node.props.label), [...labels].join(" · "), ...controls].filter(Boolean);
+}
+
+export function viewElements(tree: ViewNode): Node[] {
+  return nodesIn(tree);
 }
 
 export function controlValues(tree: ViewNode): string[] {
-  return nodesIn(tree).flatMap((node) => {
+  return viewElements(tree).flatMap((node) => {
     const { tag, props } = node;
     if (tag === "Checkbox") return [inline(node)];
+    if (tag === "Calendar" && props.selected && props.onSelect)
+      return [`${props.title}: ${props.selected}`];
+    if (tag === "Diff" && props.onChange) return [`${props.label}: ${props.after || "—"}`];
+    if (tag === "Card" && props.selected) return [`☑ ${props.title}`];
     if (isLed(node)) return openPanel(node);
+    if (tag === "Svg.Handle") return [handleValue(props)];
+    if (tag === "Svg")
+      return node.children.flatMap((child) =>
+        typeof child === "object" && child.tag === "Svg.Region" && child.props.selected
+          ? [`${props.label}: ${child.props.label}`]
+          : [],
+      );
     if (CONTROLS.has(tag)) return [control(node)].filter(Boolean);
     if (tag === "Chart") return props.onSelect ? chartSelection(node) : [];
     if (tag !== "Table" || props.selected === undefined || !props.onSelect) return [];
@@ -194,6 +276,7 @@ function block(node: Node, links: Links): string[] {
     case UNKNOWN_TAG:
       return [MISSING];
     case "Card":
+      return titled(cardTitle(props));
     case "Details":
       return titled(props.title);
     case "Tabs":
@@ -205,10 +288,7 @@ function block(node: Node, links: Links): string[] {
     case "Image":
       return [image(props)];
     case "Figure":
-      return [
-        ...blocks(children, links),
-        literal(props.caption).replace(/^(?:\d{1,9}(?=[.)]\s)|(?=(?:[-+]|#{1,6})\s|>))/, "$&\\"),
-      ];
+      return [...blocks(children, links), plainLine(props.caption)];
     case "Alert":
       return blocks(children, links).map((text) => `> ${text}`);
     case "List":
@@ -217,6 +297,12 @@ function block(node: Node, links: Links): string[] {
           .map((child, index) => `${props.ordered ? `${index + 1}.` : "-"} ${inline(child, links)}`)
           .join("\n"),
       ];
+    case "Calendar": {
+      const end = calendarDay(String(props.start), Number(props.duration));
+      const time = props.startHour ? ` ${props.startHour}` : "";
+      const selected = props.selected ? ` · ☑ ${props.selected}` : "";
+      return [`${props.title}: ${props.start}${time} → ${end}${time}${selected}`];
+    }
     case "Stat":
       return [
         `${props.label}: ${measure(props.value, props.unit)}${props.note ? ` (${props.note})` : ""}`,
@@ -228,11 +314,20 @@ function block(node: Node, links: Links): string[] {
       ];
     }
     case "Select":
+    case "DatePicker":
+    case "TimePicker":
+    case "Steps":
     case "Slider":
     case "Number":
     case "Checkbox":
-    case "Input":
       return [control(node)];
+    case "Input":
+      return [
+        control(node)
+          .split(/\r\n?|\n/)
+          .map(plainLine)
+          .join("\n"),
+      ];
     case "Button":
       return [];
     case "Table": {
@@ -249,26 +344,41 @@ function block(node: Node, links: Links): string[] {
       return [table([...(marks ? [" "] : []), ...heads.map(({ label }) => label)], rows)];
     }
     case "Chart": {
-      const series = chartSeries(props.type, props.y);
-      const x = String(props.x);
-      const chosen = selectedRow(list(props.data), x, props.selected);
+      const data = list(props.data);
+      const { x, selectBy, separate, series, clock, headings } = chartFields(data, props);
+      const chosen = selectedRow(data, selectBy, props.selected);
       const mark = (index: number) => (chosen === undefined ? [] : [index === chosen ? "☑" : "☐"]);
       const heads = [
         ...(chosen === undefined ? [] : [" "]),
-        "",
-        ...series.map(({ label }) => (props.unit ? `${label} (${props.unit})` : label)),
+        ...(separate ? [selectBy] : []),
+        String(props.xLabel ?? (props.type === "scatter" || separate ? x : "")),
+        ...series.map(({ label }, index) => {
+          const name = headings[index] || label;
+          return props.unit ? `${name} (${props.unit})` : name;
+        }),
       ];
       return [
         `**${props.title}**`,
         table(
           heads,
-          list(props.data).map((row, index) => [
+          data.map((row, index) => [
             ...mark(index),
+            ...(separate ? [cell(field(row, selectBy), links)] : []),
             cell(field(row, x), links),
-            ...series.map(({ key }) => cell(field(row, key), links)),
+            ...series.map(({ key }) => {
+              const value = field(row, key);
+              const seconds = clock ? chartNumber(value, true) : undefined;
+              return seconds !== undefined ? durationText(seconds, props.unit) : cell(value, links);
+            }),
           ]),
         ),
       ];
+    }
+    case "Sparkline": {
+      const values = list(props.values).map((n) =>
+        typeof n === "number" ? measure(n, props.unit) : "—",
+      );
+      return [`${literal(props.label)}: ${values.join(", ")}`];
     }
     case "Timeline": {
       const items = list(props.items);
@@ -284,6 +394,12 @@ function block(node: Node, links: Links): string[] {
     }
     case "Mock":
       return [wireframe(node).join("\n")];
+    case "Svg":
+      return drawing(node);
+    case "Diff":
+      return [revision(props)];
+    case "Formula":
+      return [`$$\n${String(props.tex).trim()}\n$$`];
     case "Row":
     case "Text":
     case "Code":

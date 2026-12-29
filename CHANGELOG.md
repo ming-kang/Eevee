@@ -6,7 +6,13 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 
 **Before switching builds:** Stop the Engine and back up your data. Use a new `EEVEE_HOME` and fresh browser site data. This build does not migrate older development data.
 
+### Added
+- Interactive replies can include diagrams with draggable points, live formulas, step-by-step playback, calendars and time zone conversions.
+- Switch a chart to a table to inspect exact values. Scatter plots let you pick points even when they share an x value.
+- Compare two drafts, edit the revision in place and carry it into the composer. If a control breaks, you can expand the error and quote it in your next message.
+
 ### Changed
+- Adjust controls while a reply streams. New results use your current selection as they appear.
 - Replies from a batch of assigned Workers now arrive together instead of waking the Router for each one, while a Worker asking for help gets the Router's attention sooner. Both sides can also end a turn quietly and let background work run.
 - **Breaking:** Removed `worker` trace; use `read` on a Worker or message link to inspect status and replies (`worker.close` stays).
 - Paste images or drop files to save the originals in the project (up to 500 MB per file). There’s no four-file limit. Use **+ → Reference** to point to local files without copying them, or **Mention** for workspace files and Tickets. Model previews depend on the model and the available space in its context.
@@ -45,6 +51,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - **Breaking:** The Router and Workers now start summarizing older messages in the background based on each model’s context window. The separate context limits are gone from Settings and the API. The conversation can continue while the summary is prepared, and new messages stay verbatim.
 
 ### Fixed
+- After you type in an interactive block, later changes in that block stay in memory until you reset it. This keeps copies of your text out of browser session storage.
 - The chat input’s border no longer fades on one side when resizing the chat pane in Firefox.
 - Long tab titles no longer leave a wide gap before the next tab or the tab menu in the center pane.
 - Withdrawing a queued message or stopping a turn keeps unsent messages available after a disconnect or restart. Editing a returned message preserves your current draft.

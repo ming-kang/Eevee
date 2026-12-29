@@ -1,5 +1,6 @@
-import { ChevronRight } from "lucide-react";
-import { type ReactNode, useId } from "react";
+import { Check, ChevronRight } from "lucide-react";
+import { type MouseEvent, type ReactNode, useId } from "react";
+import { picksContainer } from "./clicks.ts";
 import { Badge, Code, Link, Text } from "./content.tsx";
 import { Stack } from "./flow.tsx";
 import type { GenuiProps } from "./props.ts";
@@ -12,15 +13,39 @@ export const Body = ({ children }: { children?: ReactNode }) => (
   </Stack>
 );
 
-export function Card({ title, children }: GenuiProps<"Card">) {
+export function Card({ title, selected, onClick: choose, children }: GenuiProps<"Card">) {
   const id = useId();
+  const selection = choose && {
+    "data-selectable": true,
+    "data-selected": selected || undefined,
+    onClick(event: MouseEvent) {
+      if (picksContainer(event) && !window.getSelection()?.toString()) choose(undefined);
+    },
+  };
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset would add form semantics and default styles.
-    <div className="genui-card genui-stack" role="group" aria-labelledby={title ? id : undefined}>
+    <div
+      className="genui-card genui-stack"
+      role="group"
+      aria-labelledby={title ? id : undefined}
+      {...selection}
+    >
       {title && (
-        <h4 id={id} className="genui-title">
-          {title}
-        </h4>
+        <div id={id} className="genui-title">
+          {choose ? (
+            <button
+              type="button"
+              className="genui-card-pick"
+              aria-pressed={selected}
+              onClick={() => choose(undefined)}
+            >
+              <span>{title}</span>
+              <span aria-hidden="true">{selected && <Check />}</span>
+            </button>
+          ) : (
+            title
+          )}
+        </div>
       )}
       <Body>{children}</Body>
     </div>

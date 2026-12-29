@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { projectA, projectB } from "../test-projects.ts";
+import { createBlockState } from "./block-state.ts";
 import { blockId, createSavedStates, SAVED_STATE_KEY } from "./saved-state.ts";
 
 function memory(saved?: string) {
@@ -34,6 +35,30 @@ test("another window keeps its own values", () => {
   states.write(id("1:0"), changes({ plan: "b" }));
   states.flush();
   assert.equal(createSavedStates(() => two).read(id("1:0")), undefined);
+});
+
+test("a later interaction can use an edited draft without persisting a copy", () => {
+  const storage = memory();
+  const states = createSavedStates(() => storage);
+  const key = id("1:0");
+  const editor = createBlockState();
+  editor.set("tab", "edit");
+  editor.typing(() => editor.set("after", "unsent text"));
+  states.write(key, editor.changes());
+  const revisited = createBlockState(states.read(key));
+  revisited.init("tab", "first", () => "changes");
+  revisited.init("after", "second", () => "");
+  revisited.set("review", { paragraphs: [revisited.get("after")] });
+  states.write(key, revisited.changes());
+  states.flush();
+  assert.deepEqual(states.read(key)?.values.review, { paragraphs: ["unsent text"] });
+  const reload = () => createSavedStates(() => storage).read(key)?.values;
+  assert.deepEqual(reload(), { tab: "edit" });
+  revisited.reset();
+  revisited.set("tab", "original");
+  states.write(key, revisited.changes());
+  states.flush();
+  assert.deepEqual(reload(), { tab: "original" });
 });
 
 test("a reset block leaves nothing behind", () => {

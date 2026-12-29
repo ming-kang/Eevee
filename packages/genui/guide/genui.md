@@ -8,7 +8,9 @@ Decide what the user should understand, compare, or try, then use the plainest f
 
 - Prose, short lists, static tables, and code: Markdown. Code blocks already have a copy button.
 - Flows, sequences, and other directed graphs: Mermaid.
-- A trend, a schedule, or a layout: a `Chart`, `Timeline`, or `Mock`, often alone in its block. It needs no controls.
+- Trends and relationships: `Chart` or a `Sparkline` inside a table cell. Schedules: `Calendar` for a short span, `Timeline` for overlaps. Screen layouts: `Mock`.
+- Geometry or movement: `Svg`. Drive a drawing and its explanation from the same draggable point or `Steps` index.
+- Fixed equations: Markdown math. Changing equations: `Formula`. For the exact wording of two passages, use `Diff`; for file changes, link to the diff.
 - One image that exists as a file: a Markdown image. `Image` is for images next to data, a layout, or a choice; `Figure` adds a remark on what is shown.
 - Options to weigh: the same facts about each, aligned side by side.
 - The effect of an input: a control next to what it changes.
@@ -25,7 +27,7 @@ Use only numbers you have from the user, a report, or a source you read. Label a
 
 ## Language
 
-At the top level, write only `const`, `function`, and JSX. Put `let`, assignments, `if`, and `for...of` inside a function, never between elements. Elements appear top to bottom as you write, so declare only what the next one needs, write it, and go on:
+At the top level, write only `const`, `function`, and JSX. Keep `let`, assignments, `if` and loops inside functions. Elements appear top to bottom as you write, so declare only what the next one needs, write it, and go on:
 
 ```genui
 const [count, setCount] = useState(5)
@@ -33,7 +35,7 @@ const [count, setCount] = useState(5)
 
 const waits = Array.from({ length: count }, (_, i) => ({ retry: i + 1, seconds: 2 ** i }))
 const total = waits.reduce((sum, wait) => sum + wait.seconds, 0)
-<Text>The retries wait {total} seconds in total.</Text>
+<Text>Total wait in seconds: <Formula tex={`2^{${count}} - 1 = ${total}`} /></Text>
 
 <Chart type="bar" title="Wait before each retry" data={waits} x="retry" y="seconds" unit="s" />
 ```
@@ -41,14 +43,16 @@ const total = waits.reduce((sum, wait) => sum + wait.seconds, 0)
 All elements in a block share its declarations; separate blocks share nothing. Inside an element, write expressions in braces, not declarations.
 
 - Declare state at the top level: `const [x, setX] = useState(initial)`. Derive other values with `const`.
-- Not available: `while`, `for (;;)`, `class`, `new`, `async`, `import`, `try`, `this`, regular expressions, and browser APIs.
+- Use `for (const item of items)` or a small counted loop like `for (let i = 0; i < n; i++)`. Compare one local counter to a bound and step toward it with `++`, `--` or a fixed step like `i += 2`. Each iteration spends execution steps.
+- No open-ended loops, `class`, `new`, `async`, `import`, `try`, `this`, regular expressions, or browser APIs.
 - Destructuring, spread, optional chaining, and computed keys work, as do `Math`, `Object`, and the usual array, string, and number methods. For a range, use `Array.from({ length: n }, (_, i) => i)`. There is no `Set` or `Map`.
 - Dates are text. `addDays("2027-01-06", 14)` returns a date and takes negative numbers, `daysBetween(from, to)` a number, and `formatDate(date)` readable text with the weekday. There is no `Date` or current time.
+- For clock arithmetic, time zones and elapsed time, see `inputs` (`addMinutes`, `addHours`, `formatTime`, `inTimeZone`, `formatDuration`).
 - Never mutate state. Pass a new value: `setPicked([...picked, id])`.
 - Give elements from `.map()` a `key`.
 - Your own components are functions with capitalized names that return JSX.
 
-Only the components below exist. There is no HTML, `style`, `className`, or custom color. Use a `Card` only to set a group apart, such as one of several options. Meaning comes from `tone`: {{tones}}. Most elements need none: `warning` is for what needs attention, `danger` for what failed. Set an optional prop only when it changes the meaning.
+Use only the components below and their documented parts. There is no HTML, `style` or `className`. Use a `Card` only to set a group apart, such as one of several options. Meaning comes from `tone`: {{tones}}. Most elements need none: `warning` is for what needs attention, `danger` for what failed. Set an optional prop only when it changes the meaning.
 
 ## Components
 
@@ -66,7 +70,7 @@ Call these only from a Button's `onClick`, one per click:
 
 Drafted text must stand on its own in the conversation: name the object, the choice, and the values. Prefer "Set log retention to 30 days for the Engine" to "Apply this". Write drafts and labels in the user's language.
 
-You don't see what the user does in a block unless they draft it or quote its values. Add a draft button when the block shapes a request or leads to a clear next step. A block that only explains needs none.
+You don't see local choices unless the user shares them. An error reported after a simulated interaction is not evidence of a user action. Add a draft button when the block shapes a request or leads to a clear next step. A block that only explains needs none.
 
 A mistake costs only the parts that depend on it, but it turns off the `eevee` actions of the whole block. You get the error with the next message. Fix it only if the user still needs the block.
 
@@ -87,16 +91,26 @@ const used = Math.round(days * 1.2)
 Compare options on the same terms. Rebuilding nightly is simpler, and results up to a day old are fine for this report.
 
 ```genui
+const [nightly, setNightly] = useState(true)
 <Grid cols={2}>
-  <Card title="Nightly rebuild">
+  <Card title="Nightly rebuild" selected={nightly} onClick={() => setNightly(true)}>
     <Stat label="Work to build" value="2 days" />
     <Text>Results are up to 24 hours old. A failed run is retried the next night.</Text>
   </Card>
-  <Card title="Live updates">
+  <Card title="Live updates" selected={!nightly} onClick={() => setNightly(false)}>
     <Stat label="Work to build" value="8 days" />
     <Text>Results are seconds old. A missed event needs a repair job.</Text>
   </Card>
 </Grid>
+<Text>{nightly ? "Allow time for retries before the report." : "Monitor event delivery."}</Text>
+```
+
+Copy both passages exactly (up to {{revisionChars}} characters each). Keep the original fixed. Start an editable `Diff` with the proposed revision, not the original. Draft the current revision only on request.
+
+```genui
+const [revision, edit] = useState("Meet at noon by the station.")
+<Diff before="Meet at noon." after={revision} label="Invitation" onChange={edit} />
+<Button disabled={!revision.trim()} onClick={() => eevee.draft(revision)}>Draft invitation</Button>
 ```
 
 Let the rest follow the view. Paying yearly saves 72 over a year, but it is paid up front.

@@ -10,7 +10,7 @@ const STEPS: Readonly<Record<string, (from: number, last: number) => number>> = 
   End: (_, last) => last,
 };
 
-const nameOf = ({ key, name }: ChartPoint) => key ?? name;
+const nameOf = ({ selection, key, name }: ChartPoint) => selection ?? key ?? name;
 
 /** The point being looked at. It comes and goes with the pointer or focus; a selection doesn't. */
 export function useBrowse(
@@ -45,7 +45,11 @@ export function useBrowse(
   }
 
   /** Scrolling puts other points under a pointer that rests; that must not undo a key press. */
-  function follow({ type, clientX: x, clientY: y }: PointerEvent, index?: number) {
+  function follow({ type, clientX: x, clientY: y, pointerType }: PointerEvent, index?: number) {
+    if (pointerType === "touch") {
+      if (type === "pointerleave") return;
+      if (type === "pointerdown") plot?.focus({ preventScroll: true });
+    }
     const last = pointer.current;
     pointer.current = { x, y };
     const rests = !last || (last.x === x && last.y === y);

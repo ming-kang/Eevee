@@ -1,0 +1,46 @@
+const [day, setDay] = useState("2027-01-14")
+<DatePicker label="上海日期" min="2026-01-01" max="2030-12-31" value={day} onChange={setDay} />
+const [minutes, setMinutes] = useState(30)
+<Slider label="会议时长" unit="分钟" min={15} max={120} step={15} value={minutes} onChange={setMinutes} />
+
+const londonAt = time => inTimeZone(day + "T" + time + "+08:00", "Europe/London")
+const [at, setAt] = useState(17 * 60)
+const shanghai = addMinutes("00:00", at)
+const london = londonAt(shanghai)
+const clock = h => String(h).padStart(2, "0") + ":00"
+const start = 9 + 8 - londonAt("17:00").offsetMinutes / 60
+const previousEnd = 18 + 8 - londonAt("00:00").offsetMinutes / 60 - 24
+const season = london.offsetMinutes === 60 ? "夏令时" : "冬令时"
+const latest = 18 * 60 - minutes
+const last = addMinutes("18:00", -minutes)
+const fits = at >= start * 60 && at <= latest
+<Row justify="between">
+  <Stat label="上海" value={shanghai} />
+  <Stat label={london.date !== day ? "伦敦 · 前一天" : "伦敦 · " + season} value={london.time} />
+  <Stat label="重合时长" value={18 - start} unit="小时" />
+</Row>
+const x = 24 + at / 5
+<Svg label={`按上海时间，双方在 ${clock(start)} 到 18:00 同时办公`} viewBox="0 0 336 148">
+  {["上海", "伦敦"].map((name, i) => (
+    <Svg.Group key={name} y={22 + i * 47}>
+      <Svg.Text x={24} y={-5} fontSize={12}>{name}</Svg.Text>
+      <Svg.Rect x={24} y={0} width={288} height={19} rx={5} fill="line" fillOpacity={0.36} />
+      <Svg.Rect x={24 + 12 * (i ? start : 9)} y={0} width={12 * (i ? 24 - start : 9)} height={19} rx={4} fill={i ? "violet" : "blue"} fillOpacity={0.65} />
+      {i === 1 && <Svg.Rect x={24} y={0} width={12 * previousEnd} height={19} rx={4} fill="violet" fillOpacity={0.65} />}
+    </Svg.Group>
+  ))}
+  <Svg.Rect x={24 + 12 * start} y={17} width={12 * (18 - start)} height={76} rx={4} fill="accent" fillOpacity={0.15} stroke="accent" />
+  {[0,6,12,18,24].map(h => <Svg.Text key={h} x={24+h*12} y={110} textAnchor="middle" fontSize={11} fill="muted">{clock(h)}</Svg.Text>)}
+  <Svg.Rect x={x} y={16} width={Math.min(minutes, 1440 - at) / 5} height={78} rx={2} fill={fits ? "green" : "orange"} fillOpacity={0.22} />
+  {at + minutes > 1440 && <Svg.Rect x={24} y={16} width={(at + minutes - 1440) / 5} height={78} rx={2} fill="orange" fillOpacity={0.22} />}
+  <Svg.Line x1={x} y1={15} x2={x} y2={95} stroke="ink" />
+  <Svg.Line x1={24} x2={300} y1={130} y2={130} stroke="line" strokeWidth={3} />
+  <Svg.Handle label="上海时间" axis="x" x={x} y={130} step={3} valueText={shanghai} onChange={p => setAt(Math.max(0, Math.min(1425, Math.round((p.x - 24) / 3) * 15)))} />
+</Svg>
+<Text>按上海时间，重合时段是 <Text strong>{clock(start)}–18:00</Text>。{latest < start * 60
+  ? `只有 ${(18 - start) * 60} 分钟，排不下 ${minutes} 分钟的会。`
+  : fits ? `可以开到 ${addMinutes(shanghai, minutes)}，最晚 ${last} 开始。`
+  : at < start * 60 || at >= 18 * 60 ? "当前不在共同办公时段。" : `从现在开始会超出 ${at - latest} 分钟。`}</Text>
+{fits
+  ? <Button onClick={() => eevee.draft(`建议在 ${day} 开 ${minutes} 分钟的会，上海时间 ${shanghai}–${addMinutes(shanghai, minutes)}，伦敦时间 ${london.time}–${londonAt(addMinutes(shanghai, minutes)).time}（${season}）。请帮我写一封会议邀请。`)}>起草会议提议</Button>
+  : latest >= start * 60 && <Button onClick={() => setAt(latest)}>移到 {last} 开始</Button>}

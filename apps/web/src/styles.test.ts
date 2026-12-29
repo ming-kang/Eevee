@@ -52,6 +52,16 @@ test("router header bar layout is not toggled by draft or find state", () => {
   assert.doesNotMatch(css, /\.router-bar[^\n{]*\{[^}]*display:\s*none/);
 });
 
+test("narrow GenUI footers leave the center clear for the floating jump button", () => {
+  const css = readFileSync(new URL("styles/genui.css", here), "utf8");
+  const narrow = css.match(/@container \(max-width: 28rem\) \{([\s\S]*?)\n {2}\}/)?.[1] ?? "";
+  assert.match(narrow, /\.genui-host-actions[^{}]*\{[^}]*basis-full justify-between/);
+  assert.match(
+    narrow,
+    /\.genui-host-actions > button[^{}]*\{[^}]*max-width: calc\(50% - 1\.5rem\)/,
+  );
+});
+
 test("the composer stroke stays independent of shadow spread at fractional pane positions", () => {
   const css = readFileSync(new URL("styles/composer.css", here), "utf8");
   const box = css.match(/^\s*\.composer-box\s*\{([^}]*)\}/m)?.[1] ?? "";

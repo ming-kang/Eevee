@@ -10,11 +10,13 @@ export type PropType =
   | "number"
   | "boolean"
   | "enum"
+  | "paint"
   | "scalar"
   | "key"
   | "id"
   | "moment"
   | "array"
+  | "series"
   | "function"
   | "link"
   | "image"
@@ -23,6 +25,9 @@ export type PropType =
 export interface FieldSpec {
   /** For text: it is all there is to see, so it can't be blank. */
   readonly visible?: boolean;
+  readonly validate?: (text: string) => string | undefined;
+  readonly min?: number;
+  readonly max?: number;
   readonly type: PropType;
   readonly values?: readonly string[];
   readonly required?: boolean;
@@ -30,7 +35,8 @@ export interface FieldSpec {
 
 export interface PropSpec extends FieldSpec {
   readonly fields?: Readonly<Record<string, FieldSpec>>;
-  readonly shorthand?: "string";
+  /** A bare string or number stands for this field, which identifies each item. */
+  readonly shorthand?: "key" | "value";
   // Sibling props that name the fields a component shows, for records with free-form fields.
   readonly shownBy?: readonly string[];
   /** The default allows more than a wrong value may have meant, so the element fails instead. */
@@ -53,7 +59,9 @@ export type Conflict = { readonly problem?: string; readonly drop: readonly stri
 
 export interface ComponentSpec {
   readonly props: Readonly<Record<string, PropSpec>>;
+  readonly unknownProp?: (name: string) => string | undefined;
   readonly children?: ChildRule;
+  readonly within?: string;
   /** Its children say what it does, so it is not shown without any. */
   readonly labelled?: boolean;
   /** It only says something about its children, so without any to see it is left out. */
@@ -74,7 +82,11 @@ export type Catalog = Readonly<Record<string, ComponentSpec>>;
 
 export type Checked = { value: unknown } | { problem: string };
 
-export const isStyle = ({ type, required }: FieldSpec) => type === "enum" && !required;
+export const isStyle = ({ type, required, strict }: PropSpec) =>
+  (type === "enum" || type === "paint") && !required && !strict;
+
+export const isRgbHex = (text: string): text is `#${string}` =>
+  /^#[a-f\d]{3}(?:[a-f\d]{3})?$/i.test(text);
 
 export function checkProp(spec: FieldSpec, value: unknown, kind: string): Checked {
   if (value === UNKNOWN) return { value: undefined };
@@ -107,15 +119,23 @@ export function checkProp(spec: FieldSpec, value: unknown, kind: string): Checke
         problem: `expects a date such as "2027-01-06", a local time such as "2027-01-06T14:30", or a number, but got ${got}`,
       };
     }
-    case "string":
-      if (spec.visible && typeof value === "string" && value.trim() === "")
+    case "string": {
+      if (typeof value !== "string" && typeof value !== "number") break;
+      const text = String(value);
+      if (spec.visible && text.trim() === "")
         return { problem: "expects text that can be seen, but it is blank" };
-      if (typeof value === "string") return { value };
-      if (typeof value === "number") return { value: String(value) };
-      break;
+      const problem = spec.validate?.(text);
+      return problem ? { problem } : { value: text };
+    }
     case "number": {
       const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
-      if (typeof number === "number" && Number.isFinite(number)) return { value: number };
+      if (typeof number === "number" && Number.isFinite(number)) {
+        if (spec.min !== undefined && number < spec.min)
+          return { problem: `must be at least ${spec.min}, but got ${number}` };
+        if (spec.max !== undefined && number > spec.max)
+          return { problem: `must be at most ${spec.max}, but got ${number}` };
+        return { value: number };
+      }
       if (typeof number === "number")
         return {
           problem: `expects a finite number but got ${typeof value === "string" ? JSON.stringify(value.slice(0, 40)) : value}`,
@@ -126,15 +146,26 @@ export function checkProp(spec: FieldSpec, value: unknown, kind: string): Checke
       if (typeof value === "boolean") return { value };
       if (value === "true" || value === "false") return { value: value === "true" };
       break;
+    case "paint":
     case "enum": {
       const values = spec.values ?? [];
       if (values.includes(value as string)) return { value };
+      if (spec.type === "paint") {
+        if (typeof value === "string" && isRgbHex(value)) return { value };
+        return { problem: `must be a theme color (${values.join(", ")}) or #RGB or #RRGGBB` };
+      }
       const got = typeof value === "string" ? JSON.stringify(value.slice(0, 40)) : kind;
       return { problem: `must be one of ${values.join(", ")}, not ${got}` };
     }
     case "array":
       if (Array.isArray(value)) return { value };
       break;
+    case "series":
+      if (!Array.isArray(value) || value.length < 2 || value.length > 256)
+        return { problem: "needs an array of 2 to 256 readings" };
+      if (!value.every((n) => n === null || n === UNKNOWN || Number.isFinite(n)))
+        return { problem: "needs numbers or null for missing readings" };
+      return { value };
     case "link":
       if (typeof value !== "string") break;
       if (LINK.test(value) && value.length <= LIMITS.linkChars) return { value };
@@ -176,18 +207,41 @@ export function checkItems(
   value: unknown,
   siblings: Rec,
   inspect: (count: number) => void,
-): { value: unknown; problem?: string; style?: string } {
+  clash: Clash,
+): { value: unknown; problem?: string; style?: string; missingField?: string } {
   const single = !Array.isArray(value);
   const problems: string[] = [];
   const styles: string[] = [];
   const kept: unknown[] = [];
+  const seen = new Set<unknown>();
+  const keep = (item: unknown, at: string) => {
+    const field = spec.shorthand;
+    if (field) {
+      const raw = isRecord(item) ? item[field] : item;
+      if (isGiven(raw)) {
+        const id = field === "key" ? String(raw) : raw;
+        if (seen.has(id) && clash(JSON.stringify(id))) {
+          problems.push(
+            `${at}repeats ${field} ${JSON.stringify(id).slice(0, LIMITS.keyChars)}. Give each item a distinct ${field}`,
+          );
+          return;
+        }
+        seen.add(id);
+      }
+    }
+    kept.push(item);
+  };
   const shown = new Set(spec.shownBy?.flatMap((name) => fieldNames(siblings[name], inspect)));
+  const missing = shown.size ? new Set(shown) : undefined;
   for (const [index, item] of (single ? [value] : (value as unknown[])).entries()) {
     const at = single ? "" : `item ${index + 1} `;
     inspect(1);
-    if (item === UNKNOWN) continue;
+    if (item === UNKNOWN) {
+      missing?.clear();
+      continue;
+    }
     if (spec.shorthand && (typeof item === "string" || typeof item === "number")) {
-      kept.push(item);
+      keep(item, at);
       continue;
     }
     if (!isRecord(item)) {
@@ -226,6 +280,7 @@ export function checkItems(
     inspect(names.length);
     if (spec.shownBy) {
       for (const name of names) {
+        missing?.delete(name);
         const cell = item[name];
         if (isContent(cell, inspect)) continue;
         if (shown.has(name))
@@ -235,11 +290,16 @@ export function checkItems(
         drop(name);
       }
     }
-    if (usable) kept.push(next);
+    if (usable) keep(next, at);
   }
   const summary = ([first, ...more]: string[]) =>
     first && more.length > 0 ? `${first} (and ${more.length} more)` : first;
-  return { value: single ? kept[0] : kept, problem: summary(problems), style: summary(styles) };
+  return {
+    value: single ? kept[0] : kept,
+    problem: summary(problems),
+    style: summary(styles),
+    missingField: kept.length && !problems.length ? missing?.values().next().value : undefined,
+  };
 }
 
 export function closest(name: string, candidates: string[]): string | undefined {

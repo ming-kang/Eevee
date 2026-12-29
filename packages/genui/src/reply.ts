@@ -1,6 +1,6 @@
 import { compile } from "./compile.ts";
 import { CATALOG, REPLACEMENTS } from "./components.ts";
-import { check } from "./dry-run.ts";
+import { check, type Interaction, interactionMessage } from "./dry-run.ts";
 import { losesContent } from "./errors.ts";
 import type { GenuiFence } from "./fence.ts";
 import { fileLinks, imageProblem } from "./image-ref.ts";
@@ -15,18 +15,22 @@ import {
 } from "./parts.ts";
 import type { Shown } from "./render.ts";
 
-export type BlockProblem = {
-  readonly block: number;
+type Problem = {
   /** What the user sees. A block can be "whole" and still wrong, as when it reads a field that doesn't exist. */
   readonly shown: Shown;
   readonly line?: number;
   readonly message: string;
-};
+} & (
+  | { readonly after: string; readonly kind: Interaction["kind"] }
+  | { readonly after?: never; readonly kind?: never }
+);
+
+export type BlockProblem = Problem & { readonly block: number };
 
 const PROBLEMS_PER_BLOCK = 3;
 const CACHED_REPLIES = 100;
 
-function blockProblems({ code, closed }: GenuiFence, end: ReplyEnd): Omit<BlockProblem, "block">[] {
+function blockProblems({ code, closed }: GenuiFence, end: ReplyEnd): Problem[] {
   if (!closed) {
     if (end === "stopped") return [];
     const message =
@@ -35,10 +39,27 @@ function blockProblems({ code, closed }: GenuiFence, end: ReplyEnd): Omit<BlockP
         : "The closing fence is missing.";
     return [{ shown: "source", message }];
   }
-  const { shown, sound, diagnostics } = check(code, {
+  const { shown, sound, diagnostics, interaction } = check(code, {
     catalog: CATALOG,
     replacements: REPLACEMENTS,
+    tryInteraction: true,
   });
+  if (interaction) {
+    const {
+      tag,
+      kind,
+      diagnostic: { line },
+    } = interaction;
+    return [
+      {
+        shown,
+        after: tag,
+        kind,
+        message: interactionMessage(interaction),
+        ...(line !== undefined && { line }),
+      },
+    ];
+  }
   if (sound) return [];
   const losses = diagnostics.filter(losesContent);
   if (!losses.length) return [{ shown: "source", message: "The block renders nothing." }];

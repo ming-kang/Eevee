@@ -64,7 +64,12 @@ function propValue(value: unknown, options: BuildOptions): unknown {
 export function toReact(node: ViewNode, options: BuildOptions): ReactNode {
   if (typeof node === "string") return node;
   const { tag, key = "" } = node;
-  const children = node.children.map((child) => toReact(child, options));
+  const mark = tag.startsWith("Svg.");
+  const children = node.children.map((child) =>
+    (mark || tag === "Svg") && typeof child !== "string" && child.tag === FAILED_TAG
+      ? null
+      : toReact(child, options),
+  );
   if (tag === "#fragment") return createElement(Fragment, { key }, children);
   const View = Object.hasOwn(registry, tag) ? registry[tag] : undefined;
   if (tag === UNKNOWN_TAG || tag === FAILED_TAG || !View) return <Gap key={key} />;
@@ -76,7 +81,7 @@ export function toReact(node: ViewNode, options: BuildOptions): ReactNode {
         : propValue(value, options);
   if (children.length) props.children = children;
   const element = createElement(View as ComponentType<object>, { key, ...props });
-  if (READ_BY_PARENT.has(tag)) return element;
+  if (mark || READ_BY_PARENT.has(tag)) return element;
   return (
     <Guard key={key} options={options}>
       {element}

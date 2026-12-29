@@ -1,0 +1,29 @@
+const [minutes, setMinutes] = useState(120)
+const [guide, setGuide] = useState(true)
+<Slider label="曝光时长" min={15} max={480} step={15} value={minutes} valueText={minutes % 60 === 0 ? minutes / 60 + " 小时" : minutes + " 分钟"} onChange={setMinutes} />
+
+const angle = minutes / 4
+const rad = Math.PI * angle / 180
+const stars = Array.from({ length: 46 }, (_, i) => ({
+  radius: 28 + (i * 53) % 117,
+  rotation: (i * 137.51 + 31 * Math.sin(i * 7)) % 360,
+  color: ["blue", "muted", "violet", "orange", "blue"][i % 5],
+}))
+<Svg label={`面向北天极，${minutes} 分钟转过约 ${angle} 度`} viewBox="-160 -102 320 204">
+  <Svg.Rect x={-160} y={-102} width={320} height={204} rx={8} fill="blue" fillOpacity={0.045} />
+  {guide && [34, 64, 94, 124].map(r => <Svg.Circle key={r} cx={0} cy={0} r={r} stroke="line" strokeWidth={0.7} dashed />)}
+  {stars.map(({radius: r, rotation, color}, i) => (
+    <Svg.Group key={i} rotate={rotation}>
+      <Svg.Path d={`M0 -${r} A${r} ${r} 0 0 0 ${-r * Math.sin(rad)} ${-r * Math.cos(rad)}`}
+        stroke={color} strokeWidth={i % 4 === 0 ? 1.5 : 0.9} opacity={0.72} />
+      <Svg.Circle cx={-r * Math.sin(rad)} cy={-r * Math.cos(rad)} r={1.6} fill={color} />
+    </Svg.Group>
+  ))}
+  <Svg.Circle cx={0} cy={0} r={3.5} fill="ink" />
+  {guide && <Svg.Text x={0} y={-9} fontSize={12} textAnchor="middle">北天极</Svg.Text>}
+</Svg>
+<Row justify="between">
+  <Checkbox label="显示参考圆" checked={guide} onChange={setGuide} />
+  <Stat label="转过的角度" value={angle} unit="°" />
+</Row>
+<Text muted>示意图采用近似值，每小时转过 15°。同样的角度，离天极越远，弧线就越长。</Text>

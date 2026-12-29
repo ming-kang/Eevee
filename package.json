@@ -41,6 +41,7 @@
     "generate:genui-guide": "node scripts/generate-genui-guide.ts",
     "check:deps": "node scripts/check-deps.ts",
     "check:boundaries": "node scripts/check-boundaries.ts",
+    "bench:genui": "node --conditions=eevee-source scripts/bench-genui.ts",
     "test": "node scripts/test.ts",
     "check": "npm run check:deps && npm run check:boundaries && npm run typecheck && npm run lint && npm test",
     "release:pack": "node scripts/package-release.ts",

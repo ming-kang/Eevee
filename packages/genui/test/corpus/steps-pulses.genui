@@ -1,0 +1,17 @@
+const [i, setI] = useState(0)
+<Steps label="等长脉冲" count={6} index={i} interval={750} onChange={setI} />
+
+const slots = Array.from({ length: 6 }, (_, k) => k)
+<Svg label="左手每三格拍一下，右手每两格拍一下" viewBox="0 0 320 118">
+  <Svg.Rect x={48 + i * 45} y={2} width={40} height={114} rx={10} fillOpacity={0.09} />
+  <Svg.Text x={2} y={54} fill="blue" strong>左手</Svg.Text>
+  <Svg.Text x={2} y={97} fill="orange" strong>右手</Svg.Text>
+  {slots.map(k => (
+    <Svg.Group key={k} x={68 + k * 45}>
+      <Svg.Text x={0} y={21} fill={k === i ? "accent" : "muted"} textAnchor="middle">{k + 1}</Svg.Text>
+      <Svg.Circle cx={0} cy={49} r={k % 3 ? 4 : k === i ? 14 : 10} fill={k % 3 ? "line" : "blue"} />
+      <Svg.Circle cx={0} cy={92} r={k % 2 ? 4 : k === i ? 14 : 10} fill={k % 2 ? "line" : "orange"} />
+    </Svg.Group>
+  ))}
+</Svg>
+<Text strong>{["双手一起拍", "停一格", "右手拍", "左手拍", "右手拍", "停一格，下格回到开头"][i]}</Text>

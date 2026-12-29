@@ -8,6 +8,8 @@ import {
   REGION_TONES,
   TONES,
 } from "../packages/genui/src/components.ts";
+import { LIMITS } from "../packages/genui/src/limits.ts";
+import { PAINTS } from "../packages/genui/src/svg.ts";
 
 const templates = new URL("../packages/genui/guide/", import.meta.url);
 const target = new URL("../packages/genui/src/guide-text.ts", import.meta.url);
@@ -25,7 +27,8 @@ const isTone = ({ values }: DocumentedProp) => values === TONES || values === RE
 
 function signature(tag: string, { props }: DocumentedComponent): string {
   const names = Object.entries(props).map(([name, prop]) => {
-    const choices = prop.values && !isTone(prop) ? `=${prop.values.join("|")}` : "";
+    const choices =
+      prop.values && !isTone(prop) && prop.values !== PAINTS ? `=${prop.values.join("|")}` : "";
     return `${name}${prop.required ? "" : "?"}${choices}`;
   });
   return `\`${[tag, ...names].join(" ")}\``;
@@ -60,6 +63,7 @@ function componentIndex(): string {
       const topics = new Set(members.map(([, spec]) => spec.topic));
       const shared = topics.size === 1 ? members[0]?.[1].topic : undefined;
       const lines = members.flatMap(([tag, spec]) => {
+        if (spec.within && spec.topic) return [];
         const own = spec.topic && spec.topic !== shared && !tag.includes(".");
         const line = `- ${signature(tag, spec)}: ${spec.summary}${own ? ` Topic: ${spec.topic}.` : ""}`;
         if (spec.topic) return [line];
@@ -97,6 +101,8 @@ function readTemplates(): Map<string, string> {
       const text = readFileSync(new URL(file, templates), "utf8")
         .replaceAll("\r\n", "\n")
         .replace("{{tones}}", () => TONES.map((tone) => `\`${tone}\``).join(", "))
+        .replace("{{paints}}", () => PAINTS.map((paint) => `\`${paint}\``).join(", "))
+        .replace("{{revisionChars}}", String(LIMITS.revisionChars))
         .replace("{{components}}", componentIndex)
         .replace("{{reference}}", () => topicReference(page))
         .trimEnd();

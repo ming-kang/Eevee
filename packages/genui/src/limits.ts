@@ -1,5 +1,6 @@
 export const LIMITS = {
   sourceChars: 32_768,
+  revisionChars: 4_096,
   syntaxDepth: 128,
   renderSteps: 100_000,
   eventSteps: 50_000,

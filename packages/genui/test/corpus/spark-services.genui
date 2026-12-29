@@ -1,0 +1,24 @@
+const SERVICES = [
+  { id: "搜索", ms: [118, 122, 116, 120, 187, 212, 266] },
+  { id: "结算", ms: [158, 151, 159, 172, 166, 175, 168] },
+  { id: "登录", ms: [82, 91, null, 70, 88, 75, 79] },
+]
+const [selected, pick] = useState("搜索")
+<Table
+  columns={["服务", "近七天", {key: "latest", label: "最新", unit: "ms"}]}
+  rows={SERVICES.map(({ id, ms }) => ({
+    id,
+    服务: id,
+    近七天: <Sparkline label={id} values={ms} min={0} max={300} unit="ms" />,
+    latest: ms[6],
+  }))}
+  selected={selected}
+  onSelect={pick}
+/>
+
+const row = SERVICES.find(s => s.id === selected)
+const delta = row.ms[6] - row.ms[0]
+<Text><Text strong>{selected}</Text>比首日{delta >= 0 ? "慢" : "快"} {Math.abs(delta)} ms。{row.ms.includes(null) && "周三缺测，已留空。"}</Text>
+<Chart type="line" x="星期" y="响应时间" unit="ms" title={selected + " · P95 响应时间"}
+  data={row.ms.map((value, i) => ({ 星期: ["周一","周二","周三","周四","周五","周六","周日"][i], 响应时间: value }))} />
+<Button onClick={() => eevee.draft(`请分析${selected}服务最近七天的 P95 响应时间，单位为 ms。周一到周日依次为 ${row.ms.map(v => v == null ? "缺测" : v).join("、")}。列出需要先核对的指标。`)}>起草排查请求</Button>

@@ -1,18 +1,22 @@
 const RUNS = [
-  { date: "10-05", s: 1912, bpm: 171 },
-  { date: "10-19", s: 1880, bpm: 169 },
-  { date: "11-02", s: 1846, bpm: 170 },
-  { date: "11-09", s: 1851, bpm: 172 },
-  { date: "11-23", s: 1790, bpm: 168 },
-  { date: "12-07", s: 1775, bpm: 167 },
-  { date: "12-14", s: 1702, bpm: 169 },
-  { date: "12-21", s: 1675, bpm: 166 },
+  { 日期: "2026-10-05", s: 1912, bpm: 171 },
+  { 日期: "2026-10-19", s: 1880, bpm: 169 },
+  { 日期: "2026-11-02", s: 1846, bpm: 170 },
+  { 日期: "2026-11-09", s: 1851, bpm: 172 },
+  { 日期: "2026-11-23", s: 1790, bpm: 168 },
+  { 日期: "2026-12-07", s: 1775, bpm: 167 },
+  { 日期: "2026-12-14", s: 1702, bpm: 169 },
+  { 日期: "2026-12-21", s: 1675, bpm: 166 },
 ]
-const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`
-const [date, setDate] = useState("12-21")
-<Chart type="line" title="5 公里用时" data={RUNS} x="date" y="s" unit="秒" selected={date} onSelect={setDate} />
+const [date, setDate] = useState("2026-12-21")
+<Chart type="line" title="5 公里用时" data={RUNS} x="日期" y={[{ key: "s", label: "用时" }]} format="duration" selected={date} onSelect={setDate} />
 
-const at = RUNS.findIndex((run) => run.date === date)
+const at = RUNS.findIndex((run) => run.日期 === date)
 const run = RUNS[at]
-const gain = at > 0 ? RUNS[at - 1].s - run.s : 0
-<Text>{date} 用时 {clock(run.s)}，平均心率 {run.bpm}{at > 0 && `，比上一次${gain >= 0 ? "快" : "慢"} ${Math.abs(gain)} 秒`}。</Text>
+const diff = RUNS[0].s - run.s
+<Row justify="between">
+  <Stat label={date.slice(5) + " 成绩"} value={formatDuration(run.s)} />
+  <Stat label="平均心率" value={run.bpm} unit="次/分" />
+  <Stat label="比第一次" value={diff === 0 ? "基准" : "快 " + formatDuration(diff)} />
+</Row>
+<Text muted>{at === 0 ? "这是第一条记录。" : `相比上次，${run.s < RUNS[at-1].s ? "快" : "慢"}了 ${Math.abs(run.s - RUNS[at-1].s)} 秒。`}</Text>
