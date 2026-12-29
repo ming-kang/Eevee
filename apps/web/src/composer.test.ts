@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { type ConversationViewPayload, TicketId } from "@eevee/protocol";
 import { EeveeConnectionError } from "@eevee/protocol/client";
@@ -448,13 +449,12 @@ test("only plain Enter accepts an open suggestion; chords keep their sending beh
     shift: false,
     mod: false,
     coarsePointer: false,
-    canFollowUp: true,
   };
   assert.equal(resolveEnterAction(keys), "pick");
   assert.equal(resolveEnterAction({ ...keys, pref: "mod_enter" }), "pick");
   assert.equal(resolveEnterAction({ ...keys, shift: true }), "newline");
   assert.equal(resolveEnterAction({ ...keys, mod: true, pref: "mod_enter" }), "send");
-  assert.equal(resolveEnterAction({ ...keys, alt: true }), "followUp");
+  assert.equal(resolveEnterAction({ ...keys, alt: true }), "send");
 });
 
 test("slash commands only open for a command token and rank exact, name, then description", () => {
@@ -508,21 +508,57 @@ test("an image-only queued send preserves timing and identity on retry until the
   assert.deepEqual(draftMessage(changed), { text: "New direction", attachments: [photo] });
 });
 
-test("Alt+Enter queues only during a live turn, respecting line breaks and touch preference otherwise", () => {
-  const keys = {
-    pref: "enter" as const,
-    shift: false,
-    mod: false,
-    coarsePointer: false,
-    alt: true,
-  };
-  assert.equal(resolveEnterAction({ ...keys, canFollowUp: true }), "followUp");
-  assert.equal(resolveEnterAction({ ...keys, canFollowUp: false }), "send");
-  assert.equal(resolveEnterAction({ ...keys, shift: true, canFollowUp: true }), "newline");
-  assert.equal(
-    resolveEnterAction({ ...keys, coarsePointer: true, alt: false, canFollowUp: true }),
-    "newline",
+test("the composer has one primary button and only opens model settings to resolve readiness", () => {
+  const source = readFileSync(new URL("./message-composer.tsx", import.meta.url), "utf8");
+  const actions = source.slice(
+    source.indexOf('className="composer-actions"'),
+    source.indexOf("</fieldset>"),
   );
+  assert.equal(actions.match(/<button\b/g)?.length, 1);
+  assert.doesNotMatch(actions, /Workflow|Clock|Router model|openModels|queue-follow-up/);
+  assert.match(source, /openModels\(section, blocked.provider\)/);
+  assert.match(source, /current\.withdrawn\?\.mode \?\? "steer"/);
+});
+
+test("the primary button keeps a square hit area on narrow touch screens", () => {
+  const css = readFileSync(new URL("./styles/composer.css", import.meta.url), "utf8");
+  assert.match(css, /\.composer-actions > \.icon\s*\{[^}]*size-\(--ev-hit\)/);
+  assert.doesNotMatch(css, /\.composer-actions > \.icon[^{}]*\{[^}]*pointer-coarse:w-/);
+});
+
+test("context usage is labelled, read-only and warns near the limit", () => {
+  const meter = readFileSync(new URL("./context-usage.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(meter, /<button|usePickerPopover|onClick|tabIndex/);
+  assert.match(meter, /role="img"/);
+  assert.match(meter, /aria-label=\{label\}/);
+  assert.match(meter, /title=\{label\}/);
+  assert.match(meter, /data-warm=\{warm/);
+});
+
+test("Mention completion is typed with @ at the caret and offers open tickets", () => {
+  const source = readFileSync(new URL("./message-composer.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /<ActionMenu/);
+  assert.doesNotMatch(source, /startFileMention/);
+  const started = startMention("核对进度", 2);
+  const at = referenceAt(started.text, started.cursor);
+  assert.ok(at);
+  const [tickets] = mentionGroups(at.query, [{ id: TicketId.from(1), title: "计划" }], []);
+  const [ticket] = tickets.items;
+  assert.ok(ticket);
+  assert.deepEqual(insertMention(started.text, at, ticket.key), {
+    text: "核对@t-1 进度",
+    cursor: 7,
+  });
+});
+
+test("The + button opens local file picking directly without a menu", () => {
+  const source = readFileSync(new URL("./message-composer.tsx", import.meta.url), "utf8");
+  assert.match(
+    source,
+    /<button[^>]*className="composer-add icon"[^>]*onClick=\{\(\) => setPicker\("menu"\)\}/,
+  );
+  assert.match(source, /aria-label=\{t\("Reference local files"\)\}/);
+  assert.match(source, /picker && \(\s*<ReferenceBrowser/);
 });
 
 test("the queue previews the next delivery and keeps its timing and attachment count when opened", () => {

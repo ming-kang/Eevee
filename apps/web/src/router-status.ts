@@ -1,5 +1,6 @@
 import type { LiveState } from "@eevee/protocol";
 import { useEffect, useMemo, useState } from "react";
+import { type Draft, hasDraft } from "./drafts.ts";
 import type { LocaleKey } from "./i18n-core.ts";
 import { failureLabels, livePhaseLabel } from "./run-feedback.ts";
 
@@ -156,22 +157,6 @@ export function useStableRouterPresence(status: RouterHeaderStatus) {
   return shown.value;
 }
 
-export function composerWorkControls({
-  stoppable,
-  stopping,
-  sendBusy,
-  hasContent,
-}: {
-  stoppable: boolean;
-  stopping: boolean;
-  sendBusy: boolean;
-  hasContent: boolean;
-}): {
-  stop: "primary" | "secondary" | undefined;
-  stopDisabled: boolean;
-} {
-  return {
-    stop: !stoppable ? undefined : hasContent ? "secondary" : "primary",
-    stopDisabled: stopping || sendBusy,
-  };
+export function composerPrimaryAction(stoppable: boolean, draft: Draft): "stop" | "send" {
+  return stoppable && !hasDraft(draft) ? "stop" : "send";
 }

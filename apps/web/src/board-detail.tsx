@@ -219,14 +219,6 @@ export function BoardDetail(props: BoardDetailProps) {
                   )}
                   {ticket && (
                     <div className="ticket-actions">
-                      <button
-                        type="button"
-                        className="ticket-quote"
-                        data-ask-document
-                        onClick={() => quote(tabTitle, ticketAnchor(ticket))}
-                      >
-                        {t("Quote in chat")}
-                      </button>
                       <ActionMenu
                         label={t("Ticket actions")}
                         groups={[

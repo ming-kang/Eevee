@@ -25,10 +25,6 @@
   .picker-popover:popover-open {
     display: flex;
   }
-  .context-meter-popover { @apply gap-1.5 px-3 py-2.5 text-[0.8125rem] leading-4 whitespace-nowrap tabular-nums; }
-  .context-meter-bar { @apply h-1 overflow-hidden rounded-full bg-fill; }
-  .context-meter-bar > div { @apply h-full rounded-full bg-muted transition-[width]; }
-  .context-meter-popover[data-warm] .context-meter-bar > div { background: var(--ev-warning); }
   .button.select-trigger { @apply justify-between; }
   .button.select-trigger-field, .button.select-trigger-compact {
     @apply w-full py-1 font-normal;

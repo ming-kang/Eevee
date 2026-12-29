@@ -141,16 +141,17 @@ test("opening a Worker suspends the ticket reader and its interactive Markdown w
   assert.match(source, /ticket && !inactive && !singleWorker && \(\s*<SelectionQuote/);
 });
 
-test("ticket detail menu omits copy link and keeps quote and other actions", () => {
+test("ticket detail keeps selection quotes and lifecycle actions, not a whole-ticket quote button", () => {
   const source = readFileSync(new URL("./board-detail.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(source, /label: "Copy link"|copyText|webLink|ticketAddress/);
+  assert.doesNotMatch(source, /Quote in chat|className="ticket-quote"/);
   for (const kept of [
     'label: "Related conversations"',
     'label: "Mark as read"',
     'label: "Close ticket"',
     'label: "Reopen"',
     'label: "Delete ticket"',
-    't("Quote in chat")',
+    "<SelectionQuote",
   ]) {
     assert.ok(source.includes(kept), kept);
   }

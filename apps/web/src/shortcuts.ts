@@ -18,7 +18,6 @@ export const SHORTCUTS = {
   moveTicket: ["Alt+ArrowUp", "Alt+ArrowDown"],
   composer: ["Mod+I"],
   stop: ["Mod+Shift+Backspace"],
-  sendLater: ["Alt+Enter"],
   save: ["Mod+S"],
 } as const satisfies Record<string, readonly [string, ...string[]]>;
 
@@ -62,7 +61,6 @@ export const SHORTCUT_SHEET: ReadonlyArray<{
     rows: [
       ["composer", "Focus composer"],
       ["stop", "Stop"],
-      ["sendLater", "Send after this turn"],
       [{ keys: "Enter / Shift+Enter" }, "Send / new line"],
       [{ keys: "Tab" }, "Insert reference"],
       ["save", "Save"],

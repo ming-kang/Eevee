@@ -411,16 +411,15 @@ test("board overview rows use a centered 56rem measure, fluid tracks and wrapped
   assert.match(titleRule, /var\(--ev-reading-size\)/);
   assert.match(previewRule, /var\(--ev-reading-size\)/);
   assert.match(previewRule, /line-clamp-2/);
+  assert.match(
+    css,
+    /\.ticket-preview, \.board-list \.ticket-search-hit\s*\{[^}]*relative[^}]*cursor-text[^}]*select-text/,
+  );
 
   assert.doesNotMatch(css, /\.ticket-age[^{}]*\{[^}]*opacity:\s*0/);
 
-  const touchBlocks = Array.from(
-    css.matchAll(/@media\s*\(hover:\s*none\)\s*\{([\s\S]*?)\n {2}\}/g),
-    (match) => match[1] ?? "",
-  ).join("\n");
-  assert.ok(touchBlocks.length > 0);
   assert.doesNotMatch(css, /\.ticket-menu[^{}]*\{[^}]*opacity:\s*0/);
-  assert.match(touchBlocks, /\.ticket-grip[^{}]*\{[^}]*display:\s*none/);
+  assert.doesNotMatch(css, /\.ticket-grip/);
 });
 
 test("board rows keep running task entry and Worker failures without failed-task counts", () => {
@@ -466,15 +465,31 @@ test("row grid and typography stay scoped to BoardList so TicketDetail keeps its
   assert.match(css, /\.ticket-checklist\s*\{/);
 });
 
-test("ticket row menu omits copy link while keeping quote and row navigation", () => {
+test("ticket row menu offers sorting only where there is a zone and never duplicates quotes", () => {
   const source = readFileSync(new URL("./board-list.tsx", import.meta.url), "utf8");
   const start = source.indexOf("function menuGroups");
   const menu = source.slice(start, source.indexOf("function resetOrder", start));
   assert.doesNotMatch(menu, /Copy link|copyText|webLink/);
   assert.doesNotMatch(source, /webLink|copyText/);
   assert.match(menu, /label: pinned \? "Unpin ticket" : "Pin ticket"/);
-  assert.match(menu, /label: "Quote in chat"/);
-  assert.match(source, /href=\{ticketAddress\(projectId, destination\)\}/);
+  assert.match(menu, /label: "Move up"/);
+  assert.match(menu, /label: "Move down"/);
+  assert.doesNotMatch(source, /Quote in chat|askAbout/);
+  assert.match(source, /zone && \(\s*<span className="ticket-tools">\s*<ActionMenu/);
+});
+
+test("the ticket link supports opening, dragging to mention and keyboard reordering without a handle", () => {
+  const source = readFileSync(new URL("./board-list.tsx", import.meta.url), "utf8");
+  const link = source.slice(
+    source.indexOf('className="ticket-open"'),
+    source.indexOf("</PlaceLink>"),
+  );
+  assert.match(link, /href=\{ticketAddress\(projectId, destination\)\}/);
+  assert.match(link, /draggable/);
+  assert.match(link, /setData\(TICKET_DRAG, ticket.id\)/);
+  assert.match(link, /ariaShortcut\("moveTicket"\)/);
+  assert.match(link, /matchesShortcut\(event, "moveTicket"\)/);
+  assert.doesNotMatch(source, /ticket-grip|GripVertical/);
 });
 
 test("ticket states and labels are question, running, open and closed", () => {

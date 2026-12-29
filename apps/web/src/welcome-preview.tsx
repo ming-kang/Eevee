@@ -122,7 +122,6 @@ export function WelcomePreview({
             questions={[]}
             open={nothing}
             openQuestion={nothing}
-            askAbout={nothing}
             visitDraft={nothing}
           />
         </div>

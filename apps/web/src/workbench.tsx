@@ -22,7 +22,7 @@ import { placeSubject, whereabouts } from "./address.ts";
 import { useAnnotations } from "./annotations.tsx";
 import { useAction } from "./api.ts";
 import { attentionBadge, attentionTitle } from "./attention.ts";
-import { activeBoardWork, type BoardSelection, ticketAnchor } from "./board.ts";
+import { activeBoardWork, type BoardSelection } from "./board.ts";
 import { BoardList } from "./board-list.tsx";
 import { CenterTabs } from "./center-tabs.tsx";
 import { runCompactAttempt } from "./compact-attempts.ts";
@@ -739,7 +739,6 @@ export function Workbench({
                                 questions={questions}
                                 ticketsHistory={ticketsHistory}
                                 openQuestion={openQuestion}
-                                askAbout={(ticket) => quote(ticket.title, ticketAnchor(ticket))}
                                 visitDraft={visitDraft}
                                 open={openBoardItem}
                               />

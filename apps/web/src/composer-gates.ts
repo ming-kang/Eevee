@@ -22,11 +22,9 @@ export function resolveEnterAction(input: {
   pref: SendShortcut;
   coarsePointer: boolean;
   alt?: boolean;
-  canFollowUp?: boolean;
   suggestion?: boolean;
-}): "send" | "newline" | "followUp" | "pick" {
+}): "send" | "newline" | "pick" {
   if (input.suggestion && !input.shift && !input.mod && !input.alt) return "pick";
-  if (input.alt && !input.shift && !input.mod && input.canFollowUp) return "followUp";
   const effective = input.coarsePointer ? "mod_enter" : input.pref;
   if (effective === "mod_enter") return input.mod ? "send" : "newline";
   return input.shift ? "newline" : "send";

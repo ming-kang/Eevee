@@ -10,7 +10,6 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
-  GripVertical,
   ListChecks,
   MessageSquareText,
   Pin,
@@ -85,7 +84,6 @@ export function BoardList({
   ticketsHistory,
   open,
   openQuestion,
-  askAbout,
   visitDraft,
 }: {
   projectId: ProjectId;
@@ -95,7 +93,6 @@ export function BoardList({
   ticketsHistory?: ProjectHistoryLoader;
   open: (selection: BoardSelection) => void;
   openQuestion: (id: QuestionId) => void;
-  askAbout: (ticket: Ticket) => void;
   visitDraft: () => void;
 }) {
   const { t } = useI18n();
@@ -176,42 +173,34 @@ export function BoardList({
     setDropId(undefined);
   }
 
-  function menuGroups(ticket: Ticket, zone: readonly TicketId[] | undefined): MenuAction[][] {
+  function menuGroups(ticket: Ticket, zone: readonly TicketId[]): MenuAction[][] {
     const pinned = boardOrder.pinned.includes(ticket.id);
-    const position = zone?.indexOf(ticket.id) ?? -1;
-    const move = (to: number) => zone && applyOrder(moveTicket(boardOrder, zone, ticket.id, to));
-    return [
-      zone
-        ? [
-            {
-              label: pinned ? "Unpin ticket" : "Pin ticket",
-              icon: pinned ? <PinOff /> : <Pin />,
-              run: () =>
-                applyOrder({
-                  order: boardOrder.order,
-                  pinned: togglePin(boardOrder.pinned, ticket.id),
-                }),
-            },
-            ...(zone.length > 1
-              ? [
-                  {
-                    label: "Move up" as const,
-                    icon: <ArrowUp />,
-                    disabled: position <= 0,
-                    run: () => move(position - 1),
-                  },
-                  {
-                    label: "Move down" as const,
-                    icon: <ArrowDown />,
-                    disabled: position >= zone.length - 1,
-                    run: () => move(position + 1),
-                  },
-                ]
-              : []),
-          ]
-        : [],
-      [{ label: "Quote in chat", icon: <MessageSquareText />, run: () => askAbout(ticket) }],
+    const actions: MenuAction[] = [
+      {
+        label: pinned ? "Unpin ticket" : "Pin ticket",
+        icon: pinned ? <PinOff /> : <Pin />,
+        run: () => applyOrder({ ...boardOrder, pinned: togglePin(boardOrder.pinned, ticket.id) }),
+      },
     ];
+    if (zone.length > 1) {
+      const position = zone.indexOf(ticket.id);
+      const move = (to: number) => applyOrder(moveTicket(boardOrder, zone, ticket.id, to));
+      actions.push(
+        {
+          label: "Move up",
+          icon: <ArrowUp />,
+          disabled: position <= 0,
+          run: () => move(position - 1),
+        },
+        {
+          label: "Move down",
+          icon: <ArrowDown />,
+          disabled: position >= zone.length - 1,
+          run: () => move(position + 1),
+        },
+      );
+    }
+    return [actions];
   }
 
   function resetOrder() {
@@ -243,6 +232,7 @@ export function BoardList({
           }
         : undefined;
     const summaryId = `${rowId}-${ticket.id}`;
+    const title = summary ? `${ticket.title}\n${summary}` : ticket.title;
     const unseen = isUnseenFinish(ticket, ticketReads);
     const destination: BoardSelection = match ? matchSelection(match) : { id: ticket.id };
     return (
@@ -282,10 +272,34 @@ export function BoardList({
         <PlaceLink
           className="ticket-open"
           href={ticketAddress(projectId, destination)}
-          title={summary ? `${ticket.title}\n${summary}` : ticket.title}
+          title={
+            reorderable
+              ? `${title}\n${t("Drag to reorder ticket")} · ${shortcutKeys("moveTicket")}`
+              : title
+          }
           aria-label={ticket.title}
           aria-describedby={summary || waitingForUser || match ? summaryId : undefined}
+          aria-keyshortcuts={reorderable ? ariaShortcut("moveTicket") : undefined}
           open={() => open(destination)}
+          draggable
+          onDragStart={(event) => {
+            if (reorderable) setDragId(ticket.id);
+            event.dataTransfer.clearData();
+            event.dataTransfer.effectAllowed = reorderable ? "copyMove" : "copy";
+            event.dataTransfer.setData("text/plain", ticket.id);
+            event.dataTransfer.setData(TICKET_DRAG, ticket.id);
+          }}
+          onDragEnd={endDrag}
+          onKeyDownCapture={(event) => {
+            if (!reorderable || !matchesShortcut(event, "moveTicket")) return;
+            event.preventDefault();
+            const step = event.key === "ArrowUp" ? -1 : 1;
+            const next = moveTicket(boardOrder, zone, ticket.id, position + step);
+            if (next === boardOrder) return;
+            applyOrder(next);
+            const link = event.currentTarget;
+            requestAnimationFrame(() => link.focus({ preventScroll: true }));
+          }}
         >
           <span className="ticket-title">
             {filtered ? <Highlighted text={ticket.title} query={query} /> : ticket.title}
@@ -314,42 +328,15 @@ export function BoardList({
               <RelativeTime at={boardListTimestamp(ticket)} />
             </span>
           </span>
-          <span className="ticket-tools">
-            {reorderable && (
-              <button
-                type="button"
-                className="icon ticket-grip"
-                draggable
-                aria-label={t("Drag to reorder ticket")}
-                aria-keyshortcuts={ariaShortcut("moveTicket")}
-                title={`${t("Drag to reorder ticket")} · ${shortcutKeys("moveTicket")}`}
-                onDragStart={(event) => {
-                  setDragId(ticket.id);
-                  event.dataTransfer.effectAllowed = "copyMove";
-                  event.dataTransfer.setData("text/plain", ticket.id);
-                  event.dataTransfer.setData(TICKET_DRAG, ticket.id);
-                }}
-                onDragEnd={endDrag}
-                onKeyDown={(event) => {
-                  if (!matchesShortcut(event, "moveTicket")) return;
-                  event.preventDefault();
-                  const step = event.key === "ArrowUp" ? -1 : 1;
-                  const next = moveTicket(boardOrder, zone, ticket.id, position + step);
-                  if (next === boardOrder) return;
-                  applyOrder(next);
-                  const grip = event.currentTarget;
-                  requestAnimationFrame(() => grip.focus({ preventScroll: true }));
-                }}
-              >
-                <GripVertical />
-              </button>
-            )}
-            <ActionMenu
-              className="ticket-menu"
-              label={t("Actions for {name}", { name: ticket.title })}
-              groups={menuGroups(ticket, zone)}
-            />
-          </span>
+          {zone && (
+            <span className="ticket-tools">
+              <ActionMenu
+                className="ticket-menu"
+                label={t("Actions for {name}", { name: ticket.title })}
+                groups={menuGroups(ticket, zone)}
+              />
+            </span>
+          )}
         </div>
         {(waitingForUser || summary || match || workerLink || ticket.activeTasks > 0) && (
           <div className="ticket-summary" id={summaryId}>

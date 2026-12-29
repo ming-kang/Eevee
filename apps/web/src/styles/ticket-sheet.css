@@ -6,8 +6,8 @@
     margin-inline: auto;
   }
 
-  .ticket-actions { @apply ml-auto inline-flex shrink-0 items-center gap-1; }
-  .ticket-quote, .ticket-progress-jump {
+  .ticket-actions { @apply ml-auto shrink-0; }
+  .ticket-progress-jump {
     @apply inline-flex shrink-0 items-center gap-1.5 px-2 text-muted tabular-nums transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink;
     font-size: 0.8125rem;
     min-height: var(--ev-hit);
@@ -160,15 +160,20 @@
     .ticket-sheet-head { @apply pt-4 mb-3; }
     .ticket-questions .ticket-question-link { display: block; }
     .ticket-questions .ticket-question-answer { @apply ml-1 px-1 align-middle; }
-    .worker-detail-toolbar { @apply flex-wrap; }
-    .worker-identity { flex-basis: calc(100% - var(--ev-hit) - 0.25rem); }
-    .worker-meta { @apply mr-auto; padding-left: calc(var(--ev-hit) + 0.5rem); }
-    .worker-detail-toolbar:not(:has(.worker-tasks-button:not([hidden]))) .worker-identity { flex-basis: 0; }
+    .worker-detail-toolbar { @apply flex-wrap gap-0; }
+    .worker-detail-toolbar > .icon { @apply size-(--ev-hit); }
+    .worker-identity { @apply basis-18; }
+    .worker-meta { @apply mr-auto; }
   }
   .worker-detail-failure-actions { @apply flex shrink-0 flex-wrap items-center gap-2 px-3 py-1.5; }
   .worker-detail-transcript { @apply flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden; }
   .worker-detail-transcript > .transcript-frame { min-height: 0; }
-  .worker-detail-transcript .transcript-inner {
+  .worker-record-back { @apply inline-flex min-h-(--ev-hit) shrink-0 items-center gap-1 rounded-(--ev-radius-control) px-2 text-xs text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
+  .worker-record-back > svg { @apply size-4; }
+  .worker-record-name { @apply min-w-0 truncate px-1 font-medium text-ink; font-size: var(--ev-ui-size); }
+  .worker-call { @apply min-h-0 flex-1 overscroll-contain; }
+  .worker-call > .history-tool-detail { @apply mx-auto py-5 pb-10; }
+  .worker-call > .history-tool-detail, .worker-detail-transcript .transcript-inner {
     width: 100%;
     max-width: calc(var(--ev-prose-width) + 2 * var(--ev-page-inset));
     padding-inline: var(--ev-page-inset);

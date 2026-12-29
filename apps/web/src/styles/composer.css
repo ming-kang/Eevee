@@ -159,7 +159,6 @@
     @apply shrink-0 rounded-full;
   }
   .composer-add svg { @apply size-[1.125rem]; }
-  .composer-add[aria-expanded="true"] { @apply text-ink; background: var(--ev-hover); }
   .composer-box .composer-row textarea {
     grid-column: 1 / -1;
     grid-row: 1;
@@ -181,16 +180,13 @@
     justify-self: end;
     @apply flex min-w-0 max-w-full flex-nowrap items-center justify-end gap-1;
   }
-  .composer-add, .composer-actions > .icon, .composer-actions > .context-meter { @apply size-(--ev-hit) shrink-0 rounded-(--ev-radius-control); }
+  .composer-add, .composer-actions > .icon { @apply size-(--ev-hit) shrink-0 rounded-(--ev-radius-control); }
   @container (max-width: 300px) {
     .composer-row { @apply px-1; }
-    .composer-actions > .icon, .composer-actions > .context-meter, .composer-add { @apply pointer-coarse:w-10; }
   }
   .composer-send.primary { @apply ml-1 rounded-full; }
   .composer-send.primary svg { @apply size-[1.125rem]; stroke-width: 2.25; }
-  .composer-stop.icon:not(.primary) { @apply rounded-full text-ink; background: var(--ev-selected); }
-  .composer-stop.icon:not(.primary):not(:disabled) { @variant hover { background: var(--ev-hover); } }
-  .composer-actions .composer-stop svg { @apply size-3.5; }
+  .composer-send[data-mode="stop"] svg { @apply size-3.5; }
   .composer-send.primary:disabled { @apply text-subtle opacity-100; background: var(--ev-selected); }
   .composer-notice {
     @apply mx-2 mt-2 flex min-w-0 flex-wrap items-center gap-x-2 rounded-2xl py-1 pr-1.5 pl-3 text-[0.8125rem] leading-snug;
@@ -222,12 +218,7 @@
   @media (pointer: coarse) {
     .composer-notice .button { @apply min-h-11; }
   }
-  .context-meter {
-    font-size: var(--ev-reading-meta);
-    @apply inline-flex h-8 shrink-0 items-center justify-center rounded-full px-2 whitespace-nowrap text-muted tabular-nums;
-  }
-  button.context-meter { @apply bg-transparent pointer-coarse:min-w-10; }
-  button.context-meter { @variant can-hover-or-open { background: var(--ev-hover); } }
+  .context-meter { @apply inline-flex shrink-0 p-1 text-muted; }
   .context-meter-track { stroke: currentColor; opacity: 0.24; }
   .context-meter[data-warm] { color: var(--ev-warning-fg); }
   @container (max-width: 319px) {
@@ -332,5 +323,4 @@
   .mark-frame > canvas { @apply pointer-events-none absolute inset-0 size-full; }
   .attachment-preview textarea { @apply min-h-[min(24rem,60dvh)] w-[min(44rem,calc(100vw-2rem))] resize-none rounded-none border-0 bg-transparent p-4 text-sm; }
   .attachment-preview pre { @apply m-0 overflow-auto p-4 text-sm break-words whitespace-pre-wrap; }
-  .composer-actions .queue-follow-up svg { @apply size-4; }
 }

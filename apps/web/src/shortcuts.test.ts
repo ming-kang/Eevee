@@ -52,6 +52,7 @@ test("modifiers tell neighbouring shortcuts apart", () => {
   assert.deepEqual(matched(press("?", "Slash", "shift")), ["shortcuts"]);
   assert.deepEqual(matched(press("b", "KeyB")), []);
   assert.deepEqual(matched(press("Backspace", "Backspace", "ctrl", "shift")), ["stop"]);
+  assert.deepEqual(matched(press("Enter", "Enter", "alt")), []);
 });
 
 test("shortcuts follow the letter typed, and the key position when no Latin letter is", () => {

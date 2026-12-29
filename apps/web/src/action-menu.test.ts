@@ -59,7 +59,6 @@ test("action menus size to content with bounds instead of fixed pixel widths", (
   const hook = read("picker-popover.ts");
   const css = read("styles/pickers.css");
   const tabs = read("center-tabs.tsx");
-  const composer = read("message-composer.tsx");
   const modelPicker = read("model-picker.tsx");
 
   assert.match(menu, /usePickerPopover<\s*HTMLDivElement,\s*Anchor\s*>\("down", "content"/);
@@ -78,11 +77,5 @@ test("action menus size to content with bounds instead of fixed pixel widths", (
     tabs.indexOf("groups={", tabs.indexOf("<ActionMenu")),
   );
   assert.doesNotMatch(tabsMenu, /width=\{/);
-  const addMenu = composer.slice(
-    composer.indexOf("<ActionMenu"),
-    composer.indexOf("groups={", composer.indexOf("<ActionMenu")),
-  );
-  assert.doesNotMatch(addMenu, /width=\{/);
-
   assert.match(modelPicker, /usePickerPopover\("down", 276\)/);
 });

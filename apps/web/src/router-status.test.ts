@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LiveState } from "@eevee/protocol";
 import {
-  composerWorkControls,
+  composerPrimaryAction,
   routerHeaderStatus,
   shouldHoldPresence,
   staticStatusLabel,
@@ -176,27 +176,20 @@ test("only ordinary foreground phase changes wait for smoothing; compaction, sto
   assert.equal(shouldHoldPresence("Generating", undefined), false);
 });
 
-test("Stop stays in the composer, primary alone or secondary next to Send when typing", () => {
-  assert.deepEqual(
-    composerWorkControls({ stoppable: true, stopping: false, sendBusy: false, hasContent: false }),
-    { stop: "primary", stopDisabled: false },
+test("Stop replaces Send only while work can stop and the draft has no content", () => {
+  const empty = { text: "", attachments: [] };
+  assert.equal(composerPrimaryAction(false, empty), "send");
+  assert.equal(composerPrimaryAction(true, empty), "stop");
+  assert.equal(composerPrimaryAction(true, { ...empty, text: "继续" }), "send");
+  assert.equal(composerPrimaryAction(true, { ...empty, text: " \n" }), "stop");
+  assert.equal(
+    composerPrimaryAction(true, {
+      ...empty,
+      attachments: [{ kind: "paste", name: "Note", text: "A" }],
+    }),
+    "send",
   );
-  assert.deepEqual(
-    composerWorkControls({ stoppable: true, stopping: false, sendBusy: false, hasContent: true }),
-    { stop: "secondary", stopDisabled: false },
-  );
-  assert.deepEqual(
-    composerWorkControls({ stoppable: false, stopping: false, sendBusy: false, hasContent: false }),
-    { stop: undefined, stopDisabled: false },
-  );
-  assert.deepEqual(
-    composerWorkControls({ stoppable: true, stopping: true, sendBusy: false, hasContent: true }),
-    { stop: "secondary", stopDisabled: true },
-  );
-  assert.deepEqual(
-    composerWorkControls({ stoppable: true, stopping: false, sendBusy: true, hasContent: true }),
-    { stop: "secondary", stopDisabled: true },
-  );
+  assert.equal(composerPrimaryAction(true, { ...empty, annotations: [{ excerpt: "B" }] }), "send");
 });
 
 test("staticStatusLabel provides timer-free retry text for collapsed chat button", () => {

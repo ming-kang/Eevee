@@ -1,23 +1,10 @@
 import type {
   AgentState,
   ConversationViewPayload,
-  InputMode,
   ProjectId,
   TicketSummary,
 } from "@eevee/protocol";
-import {
-  ArrowUp,
-  AtSign,
-  Clock,
-  Link2,
-  LoaderCircle,
-  Paperclip,
-  Plus,
-  Square,
-  SquareSlash,
-  Workflow,
-  X,
-} from "lucide-react";
+import { ArrowUp, AtSign, LoaderCircle, Paperclip, Plus, Square, X } from "lucide-react";
 import {
   type ClipboardEvent,
   type KeyboardEvent,
@@ -30,7 +17,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { ActionMenu } from "./action-menu.tsx";
 import { quoteWebLinks } from "./address.ts";
 import { DraftAnnotations, SelectionPreview } from "./annotations.tsx";
 import { api, useModelCatalog, useQuery } from "./api.ts";
@@ -72,7 +58,7 @@ import { knownItems, noticeWorkspaces, workspaceCacheKey } from "./project-list-
 import type { QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
-import { composerWorkControls } from "./router-status.ts";
+import { composerPrimaryAction } from "./router-status.ts";
 import { useSelectionPreview } from "./selection-quote.tsx";
 import { ariaShortcut, shortcutHint } from "./shortcuts.ts";
 import { showToast } from "./toast.ts";
@@ -290,8 +276,6 @@ export function MessageComposer({
     gate.kind === "empty" ||
     gate.kind === "blocked" ||
     compactSendBlocked;
-  const canFollowUp =
-    liveBusy && !stopping && gate.kind === "message" && !draft.requestId && !draft.withdrawn;
   const sending = useLasting(busy);
   const withdrawnMode = draft.withdrawn?.mode;
   const sendLabel: LocaleKey =
@@ -333,18 +317,6 @@ export function MessageComposer({
     store.change((current) => ({ ...current, text }));
     setTarget({ text, cursor });
     setActive(0);
-  }
-
-  function startFileMention() {
-    const next = startMention(text, textarea.current?.selectionStart ?? text.length);
-    updateText(next.text, next.cursor);
-    focusAt(next.cursor);
-  }
-
-  function startCommand() {
-    const next = text || "/";
-    updateText(next, next.length);
-    focusAt(next.length);
   }
 
   function mentionTicket(ticket: TicketSummary["id"]) {
@@ -462,7 +434,6 @@ export function MessageComposer({
       suggestion: selected >= 0,
       shift: event.shiftKey,
       alt: event.altKey,
-      canFollowUp,
       mod: event.metaKey || event.ctrlKey,
       pref: readSendShortcut(),
       coarsePointer: window.matchMedia("(pointer: coarse)").matches,
@@ -471,11 +442,10 @@ export function MessageComposer({
     event.preventDefault();
     if (event.repeat) return;
     if (action === "pick") pick(selected);
-    else if (action === "followUp") send("followUp");
     else send();
   }
 
-  function send(mode: InputMode = "steer") {
+  function send() {
     const current = store.snapshot().draft;
     const currentGate = sendGate(current, {
       readiness,
@@ -505,17 +475,16 @@ export function MessageComposer({
     if (!liveBusy) showLatest();
     void store.send(
       (submitted) => api.sendRouterMessage(projectId, draftMessage(submitted)),
-      current.withdrawn?.mode ?? mode,
+      current.withdrawn?.mode ?? "steer",
     );
   }
 
-  const workControls = composerWorkControls({
-    stoppable: canStop && !!onStop,
-    stopping,
-    sendBusy: busy,
-    hasContent: hasDraft(draft),
-  });
-  const stopLabel = stopping ? t("Stopping…") : t("Stop Router");
+  const primaryAction = composerPrimaryAction(canStop && !!onStop, draft);
+  const showStop = primaryAction === "stop";
+  const primaryLabel = showStop
+    ? t(stopping ? "Stopping…" : "Stop Router")
+    : t(compactSendBlocked ? compactBlockedTitleKey(compactAttempt, compactionActive) : sendLabel);
+  const primaryTitle = showStop && !stopping ? shortcutHint(primaryLabel, "stop") : primaryLabel;
 
   const composer = (
     <form
@@ -634,25 +603,16 @@ export function MessageComposer({
           message={(storageError && t(storageError)) || (reference ? matches.error : undefined)}
         />
         <div className="composer-row">
-          <ActionMenu
-            className="composer-add"
-            label={t("Add to message")}
-            icon={Plus}
-            align="start"
+          <button
+            type="button"
+            className="composer-add icon"
+            aria-label={t("Reference local files")}
+            title={t("Reference local files")}
             disabled={locked}
-            groups={[
-              [
-                { label: "Reference", icon: <Link2 />, run: () => setPicker("menu") },
-                { label: "Mention", icon: <AtSign />, run: startFileMention },
-                {
-                  label: "Command",
-                  icon: <SquareSlash />,
-                  disabled: !!text && slashQuery(text, text.length) === undefined,
-                  run: startCommand,
-                },
-              ],
-            ]}
-          />
+            onClick={() => setPicker("menu")}
+          >
+            <Plus aria-hidden="true" />
+          </button>
           <textarea
             ref={textarea}
             id="routerMessage"
@@ -693,85 +653,38 @@ export function MessageComposer({
             onKeyDown={keyDown}
           />
           <div className="composer-actions">
-            {canFollowUp && (
-              <button
-                type="button"
-                className="icon queue-follow-up"
-                aria-keyshortcuts={ariaShortcut("sendLater")}
-                aria-label={t("Send after this turn")}
-                title={shortcutHint(t("Send after this turn"), "sendLater")}
-                disabled={sendDisabled}
-                onClick={() => send("followUp")}
-              >
-                <Clock />
-              </button>
-            )}
-            {model && !readiness && (
-              <button
-                type="button"
-                className="icon"
-                aria-label={t("Router model")}
-                aria-haspopup="dialog"
-                title={`${t("Router model")} · ${currentModel?.name ?? model.modelId}`}
-                disabled={locked}
-                onClick={() => {
-                  textarea.current?.focus({ preventScroll: true });
-                  openModels("models");
-                }}
-              >
-                <Workflow />
-              </button>
-            )}
             <ContextUsageMeter
               model={currentModel}
               entries={entries}
               compactionPolicy={agent.compaction}
             />
-            {workControls.stop && onStop && (
-              <button
-                key="stop"
-                type="button"
-                className={
-                  workControls.stop === "primary"
-                    ? "primary composer-send composer-stop icon"
-                    : "composer-stop icon"
-                }
-                data-mode="stop"
-                aria-label={stopLabel}
-                aria-busy={stopping || undefined}
-                aria-keyshortcuts={ariaShortcut("stop")}
-                title={stopping ? stopLabel : shortcutHint(stopLabel, "stop")}
-                disabled={workControls.stopDisabled || !!cooldown}
-                onClick={(event) => {
-                  if (event.detail === 0) textarea.current?.focus({ preventScroll: true });
-                  onStop();
-                }}
-              >
+            <button
+              key={primaryAction}
+              type={showStop ? "button" : "submit"}
+              className="primary composer-send icon"
+              data-mode={primaryAction}
+              aria-label={primaryLabel}
+              aria-busy={showStop ? stopping : sending}
+              aria-keyshortcuts={showStop ? ariaShortcut("stop") : undefined}
+              title={!showStop && blocked ? t(blocked.summary) : primaryTitle}
+              disabled={showStop ? stopping || busy || !!cooldown : sendDisabled}
+              onClick={
+                showStop
+                  ? (event) => {
+                      if (event.detail === 0) textarea.current?.focus({ preventScroll: true });
+                      onStop?.();
+                    }
+                  : undefined
+              }
+            >
+              {showStop ? (
                 <Square aria-hidden="true" fill="currentColor" stroke="none" />
-              </button>
-            )}
-            {workControls.stop !== "primary" && (
-              <button
-                key="send"
-                type="submit"
-                className="primary composer-send icon"
-                data-mode="send"
-                aria-label={
-                  compactSendBlocked
-                    ? t(compactBlockedTitleKey(compactAttempt, compactionActive))
-                    : t(sendLabel)
-                }
-                aria-busy={sending}
-                title={
-                  compactSendBlocked
-                    ? t(compactBlockedTitleKey(compactAttempt, compactionActive))
-                    : t(blocked?.summary ?? sendLabel)
-                }
-                disabled={sendDisabled}
-              >
-                {sending ? <LoaderCircle className="animate-spin" /> : <ArrowUp />}
-              </button>
-            )}
+              ) : sending ? (
+                <LoaderCircle className="animate-spin" />
+              ) : (
+                <ArrowUp />
+              )}
+            </button>
           </div>
         </div>
       </fieldset>
