@@ -376,6 +376,77 @@ test("loadMore history pages and local cursors survive later live snapshots with
   );
 });
 
+const displaced = { ...baseTicket, id: OTHER_TICKET, closedAt: 20 };
+const historical = { ...baseTicket, id: TicketId.from(3), closedAt: 10 };
+const newlyClosed = { ...baseTicket, closedAt: 30 };
+const windowBeforeClose: ProjectState = {
+  ...base,
+  counts: { ...base.counts, totalTickets: 3 },
+  tickets: [baseTicket, displaced],
+  history: { tickets: 1 },
+};
+const windowAfterClose: ProjectState = {
+  ...windowBeforeClose,
+  counts: { ...windowBeforeClose.counts, openTickets: 0 },
+  tickets: [newlyClosed],
+  history: { tickets: 2 },
+};
+
+function loadedWindow() {
+  const model = applyProjectSnapshot(createProjectFeedModel(), windowBeforeClose);
+  return applyProjectHistoryPage(model, { tickets: [historical] });
+}
+
+test("closing a ticket after consuming history keeps the displaced closed summary accessible", () => {
+  const moved = applyProjectSnapshot(loadedWindow(), windowAfterClose);
+  assert.equal(moved.extraTickets.get(displaced.id), displaced);
+  assert.equal(historyCursorOf(moved), undefined);
+  assert.deepEqual(selectProjectState(moved)?.tickets, [newlyClosed, historical, displaced]);
+});
+
+test("a fetched ticket also preserves the window edge, without duplicating overlapping history", () => {
+  const first = applyProjectSnapshot(createProjectFeedModel(), windowBeforeClose);
+  const moved = applyProjectSnapshot(applyFetchedTicket(first, historical), windowAfterClose);
+  assert.equal(moved.extraTickets.get(displaced.id), displaced);
+  const page = applyProjectHistoryPage(moved, { tickets: [historical, displaced] });
+  assert.equal(page.extraTickets.size, 2);
+  assert.deepEqual(selectProjectState(page)?.tickets, [newlyClosed, historical, displaced]);
+  const returned = applyProjectSnapshot(page, windowBeforeClose);
+  assert.deepEqual(selectProjectState(returned)?.tickets, [baseTicket, displaced, historical]);
+});
+
+test("reopening discards the cached closed copy; a later eviction keeps its newest revision", () => {
+  const previous = applyFetchedTicket(loadedWindow(), displaced);
+  const reopened = applyProjectSnapshot(previous, {
+    ...windowBeforeClose,
+    tickets: [newlyClosed, { ...baseTicket, id: displaced.id }],
+  });
+  assert.equal(reopened.extraTickets.has(displaced.id), false);
+  assert.equal(
+    selectProjectState(reopened)?.tickets.filter(({ id }) => id === displaced.id).length,
+    1,
+  );
+  const latest = { ...displaced, revision: 3, closedAt: 40, title: "Revised" };
+  const closed = applyProjectSnapshot(reopened, { ...windowAfterClose, tickets: [latest] });
+  const moved = applyProjectSnapshot(closed, {
+    ...windowAfterClose,
+    tickets: [{ ...baseTicket, id: TicketId.from(4), closedAt: 50 }],
+    counts: { ...windowAfterClose.counts, totalTickets: 4 },
+    history: { tickets: 3 },
+  });
+  assert.equal(moved.extraTickets.get(displaced.id), latest);
+});
+
+test("only closed summaries displaced by a growing window enter the history cache", () => {
+  const model = applyFetchedTicket(loadedWindow(), baseTicket);
+  const updated = applyProjectSnapshot(model, windowBeforeClose);
+  assert.equal(updated.extraTickets.has(baseTicket.id), false);
+  const removed = applyProjectSnapshot(updated, { ...windowBeforeClose, tickets: [] });
+  assert.deepEqual(selectProjectState(removed)?.tickets, [historical]);
+  const fresh = applyProjectSnapshot(createProjectFeedModel(), windowBeforeClose);
+  assert.equal(applyProjectSnapshot(fresh, windowAfterClose).extraTickets.size, 0);
+});
+
 test("window-out tickets fetched by ensureTicket merge once, dedupe concurrent loads, and 404 marks gone only for that id", async () => {
   const outsideId = TicketId.from(9);
   const outside: TicketSummary = { ...baseTicket, id: outsideId, title: "Outside window" };

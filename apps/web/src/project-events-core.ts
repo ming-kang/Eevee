@@ -125,8 +125,19 @@ export function applyProjectSnapshot(
 ): ProjectFeedModel {
   const liveIds = new Set(state.tickets.map(({ id }) => id));
   const missing = new Set([...model.missingTicketIds].filter((id) => !liveIds.has(id)));
+  const extraTickets = new Map(model.extraTickets);
+  if (model.live && (model.historyLoaded || extraTickets.size)) {
+    for (const id of liveIds) extraTickets.delete(id);
+    if ((state.history?.tickets ?? 0) > (model.live.history?.tickets ?? 0)) {
+      for (const ticket of model.live.tickets) {
+        if (ticket.closedAt !== undefined && !liveIds.has(ticket.id))
+          extraTickets.set(ticket.id, ticket);
+      }
+    }
+  }
   return {
     ...model,
+    extraTickets,
     live: state,
     reconnects: firstFrame && model.live ? model.reconnects + 1 : model.reconnects,
     missingTicketIds: missing,

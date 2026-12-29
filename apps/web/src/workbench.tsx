@@ -315,7 +315,7 @@ export function Workbench({
     showBoard();
     requestAnimationFrame(() =>
       shell.current
-        ?.querySelector(".board-list-section[data-active]")
+        ?.querySelector('.board-list-section[data-board-group="open"]')
         ?.scrollIntoView({ block: "start" }),
     );
   }, [showBoard]);

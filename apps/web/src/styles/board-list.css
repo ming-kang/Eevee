@@ -1,27 +1,27 @@
 @layer components {
   .board-list {
-    @apply flex min-h-0 min-w-0 flex-1 flex-col bg-surface;
+    @apply flex min-h-0 min-w-0 flex-1 flex-col;
+    background: color-mix(in oklab, var(--ev-sidebar) 42%, var(--ev-surface));
     container: board / inline-size;
   }
-  .board-list-content { @apply min-h-0 flex-1 overscroll-contain pt-6 pb-12; }
+  .board-list-content { @apply min-h-0 flex-1 overscroll-contain pt-4 pb-12; }
   .board-list-measure, .board-empty {
     width: min(calc(100% - 2 * var(--ev-page-inset)), 56rem);
     margin-inline: auto;
   }
-  .board-list-tools {
-    @apply float-right flex max-w-[55%] items-center gap-1;
+  .board-list-tools { @apply mb-3 flex items-center justify-end gap-2; }
+  .board-list-tools select {
+    @apply w-auto shrink-0 cursor-pointer border-0 bg-surface px-2 text-muted tabular-nums;
+    min-width: 44px;
+    height: var(--ev-hit);
   }
   .board-search {
-    @apply flex min-w-0 items-center gap-2 pl-2 text-subtle transition-colors;
-    width: 9rem;
+    @apply mr-auto flex min-w-0 items-center gap-2 bg-surface pl-3 text-subtle transition-colors;
+    width: 16rem;
     height: var(--ev-hit);
     border-radius: var(--ev-radius-control);
   }
-  .board-search:hover { background: var(--ev-hover); }
-  .board-search:focus-within {
-    outline: 2px solid var(--ev-focus);
-    background: var(--ev-control-bg);
-  }
+  .board-search:focus-within { outline: 2px solid var(--ev-focus); }
   .board-search > svg, .ticket-order-reset > svg, .board-search-clear > svg { @apply size-4 shrink-0; }
   .board-search > input { @apply h-full min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-sm text-ink placeholder:text-subtle; }
   .board-search > input:focus-visible { box-shadow: none; outline: none; }
@@ -31,119 +31,89 @@
     height: var(--ev-hit);
     border-radius: var(--ev-radius-control);
   }
+  .board-questions { @apply mb-3 grid grid-cols-1 gap-1; }
+  .board-questions .ticket-question-link { @apply justify-between pl-2; }
+  .board-questions .ticket-question-link > :first-child { @apply truncate; }
 
-  .board-list-section + .board-list-section { @apply mt-3; }
-  .board-list-heading, .board-list .board-group {
+  .board-list-section {
+    background: var(--ev-raised);
+    border-radius: 16px;
+    border: 1px solid var(--ev-border-faint);
+    box-shadow: 0 2px 5px color-mix(in oklab, var(--ev-fg) 3%, transparent);
+  }
+  .board-list-section + .board-list-section { @apply mt-4; }
+  .board-list-heading {
     @apply flex items-center gap-2 text-[0.8125rem] leading-5 font-semibold text-muted;
-    min-height: var(--ev-hit);
+    padding: 10px 14px 8px;
+    border-bottom: 1px solid var(--ev-border-faint);
+    border-radius: 16px 16px 0 0;
   }
-  .board-list-section + .board-list-section .board-list-heading { min-height: 1.75rem; }
-  .board-list .board-group { @apply w-full text-left transition-colors can-hover-or-open:text-ink; }
-  .board-list .board-group > svg { @apply size-4 text-subtle; }
-  .board-list .board-group[aria-expanded="false"] > svg { @apply -rotate-90; }
-  .board-count, .board-group-count { @apply text-xs font-normal text-subtle tabular-nums; }
-  .board-list-section[data-tone="attention"] .board-list-heading { color: var(--ev-accent); }
-  .board-list-section[data-tone="attention"] .board-list-heading::before {
-    @apply h-4 w-[3px] rounded-full bg-accent content-[""];
-  }
-
-  .board-list-items { @apply clear-both grid grid-cols-1 border-t border-line; }
+  .board-count { @apply text-xs font-normal text-subtle tabular-nums; }
+  .board-list-items { @apply grid grid-cols-1 px-2 py-1; }
   .board-list .ticket-row {
-    @apply relative grid items-start gap-x-3 gap-y-1 py-2.5 transition-colors;
+    @apply relative grid items-center gap-x-2 rounded-[10px] pl-2 transition-colors;
     grid-template-columns: minmax(0, 1fr) auto;
+    min-height: 46px;
   }
-  .board-list .ticket-row + .ticket-row { border-top: 1px solid var(--ev-border-faint); }
+  .board-list .ticket-row:is(:hover, :focus-within) { background: var(--ev-hover); }
   .board-list .ticket-row[data-dragging="true"] { @apply opacity-50; }
-  .board-list .ticket-row[data-drop="before"] { box-shadow: 0 -2px 0 var(--ev-accent); }
-  .board-list .ticket-row[data-drop="after"] { box-shadow: 0 2px 0 var(--ev-accent); }
+  .board-list .ticket-row[data-drop="before"] { box-shadow: inset 0 2px var(--ev-accent); }
+  .board-list .ticket-row[data-drop="after"] { box-shadow: inset 0 -2px var(--ev-accent); }
   .board-list .ticket-open { @apply block min-w-0 cursor-pointer text-left no-underline; }
-  .board-list .ticket-open::after { @apply absolute inset-0 content-[""]; }
+  .board-list .ticket-open::after { @apply absolute inset-0 rounded-[10px] content-[""]; }
   .board-list .ticket-open:focus-visible { outline: none; }
   .board-list .ticket-open:focus-visible::after { outline: 2px solid var(--ev-focus); outline-offset: 1px; }
   .board-list .ticket-title {
-    @apply line-clamp-2 font-semibold wrap-anywhere text-ink;
-    font-size: max(1rem, var(--ev-reading-size));
-    line-height: 1.5;
-  }
-  .board-list .ticket-open:is(:hover, :focus-visible) .ticket-title { color: var(--ev-accent); }
-  .board-list .ticket-row[data-closed] .ticket-title { @apply font-medium; }
-  .board-list .ticket-tail {
-    @apply flex min-h-6 items-center justify-end gap-2 text-xs whitespace-nowrap text-subtle tabular-nums;
-  }
-  .board-list .ticket-age { @apply flex items-center gap-1.5 empty:hidden; }
-  .board-list .ticket-age > svg { @apply size-3 text-accent; }
-  .board-list .ticket-time { @apply text-xs text-subtle tabular-nums; }
-  .board-list .board-question-row { @apply items-center; }
-  .board-list .board-question-row .ticket-time { margin-right: var(--ev-hit); }
-  .board-list .ticket-question-link > :first-child { @apply line-clamp-3; }
-  .board-list .ticket-question-link:has(mark) > :first-child { @apply line-clamp-none; }
-  .board-list .ticket-tools {
-    @apply flex h-6 items-center;
-    margin-right: -0.5rem;
-  }
-  .board-list .ticket-summary {
-    @apply col-span-full flex min-w-0 flex-col items-start gap-1;
-    font-family: var(--ev-font-prose);
-  }
-  .board-list .ticket-preview, .board-list .ticket-search-hit {
-    @apply relative max-w-full cursor-text select-text;
-  }
-  .board-list .ticket-preview {
-    @apply line-clamp-2 text-muted wrap-anywhere;
+    @apply block truncate font-medium text-ink;
     font-size: var(--ev-reading-size);
-    line-height: var(--ev-reading-line);
-  }
-  .board-list .ticket-search-hit {
-    @apply line-clamp-2 w-full text-muted wrap-anywhere;
-    font-size: var(--ev-reading-detail);
     line-height: 1.5;
   }
-  .board-list .ticket-side {
-    @apply flex w-full min-w-0 flex-wrap items-center gap-2 text-xs leading-5 text-subtle;
-    font-family: var(--ev-font-system-sans);
-  }
-  .board-list .ticket-failure {
-    @apply relative inline-flex min-w-0 items-center gap-1 no-underline can-hover-or-open:underline;
-    min-height: var(--ev-hit);
-    color: var(--ev-danger);
-  }
-  .board-list .ticket-failure > svg { @apply size-4 shrink-0; }
-  .board-list .ticket-failure > span { @apply min-w-0 truncate; }
-  .board-list .ticket-checklist { @apply inline-flex shrink-0 items-center gap-1; }
-  .board-list .ticket-checklist > svg { @apply size-3.5; }
-  .board-list .board-list-action {
-    @apply relative inline-flex items-center gap-1 font-medium no-underline can-hover-or-open:text-accent;
-    min-height: var(--ev-hit);
-  }
-  .board-list .board-list-action > svg { @apply size-4; }
+  .board-list .ticket-row[data-closed] .ticket-title { @apply font-normal text-muted; }
+  .board-list .ticket-tail { @apply flex items-center gap-1 text-subtle; }
+  .board-list .ticket-tail > svg { @apply size-3.5 text-accent; }
+  .board-list .ticket-tools { @apply relative flex; }
   .board-list .ticket-menu {
-    @apply relative grid place-items-center p-0 text-subtle;
-    width: var(--ev-hit);
-    height: var(--ev-hit);
+    @apply grid place-items-center p-0 text-subtle;
+    width: 44px;
+    height: 44px;
     border-radius: var(--ev-radius-control);
   }
   .board-list .ticket-menu[aria-expanded="true"] { background: var(--ev-fill); color: var(--ev-ink); }
-  @media (hover: none) {
-    .board-list .ticket-row { @apply py-3; }
-  }
-
-  .board-list .ticket-match { @apply font-medium text-ink; }
+  .board-list .ticket-search-hit { @apply block truncate pb-1 text-xs text-muted; }
   .board-list .ticket-row mark { @apply rounded-xs text-inherit; background: color-mix(in oklab, var(--ev-warning) 28%, transparent); }
-  .board-list .board-search-note { @apply py-5 text-[0.8125rem] text-muted; }
+  .board-list .board-search-note { @apply px-4 py-5 text-[0.8125rem] text-muted; }
   .board-list .board-search-note[data-pending] { animation: ev-modal-fade var(--ev-fast) 0.4s backwards; }
-  .board-list .board-search-error { @apply my-2 flex min-w-0 items-center justify-between gap-3 text-xs; color: var(--ev-danger); }
+  .board-list .board-search-error { @apply my-2 flex min-w-0 items-center justify-between gap-3 px-4 text-xs; color: var(--ev-danger); }
   .board-list .board-search-retry { @apply min-h-7 px-2.5 text-xs; }
-  .board-list .board-load-more { @apply grid justify-items-start gap-2 py-3; }
+  .board-list .board-load-more { @apply grid justify-items-start gap-2 p-2; }
   .board-list .board-load-more > .error { @apply w-full; }
+  .board-placeholder::before { @apply h-3 w-2/3 rounded-full bg-fill content-[""]; }
   .board-empty { @apply flex flex-wrap items-center gap-4 py-6; }
   .board-empty h2 { @apply text-base font-semibold text-ink; }
   .board-empty-action { @apply text-sm; }
 
-  @container board (max-width: 30rem) {
-    .board-list-content { @apply pt-4; }
-    .board-list-tools { @apply max-w-[58%]; }
-    .board-list .ticket-time, .board-list .ticket-tail:has(.ticket-status) .ticket-checklist { @apply sr-only; }
+  .board-pager {
+    @apply flex flex-nowrap items-center justify-end px-2 py-1 text-[0.8125rem] text-muted tabular-nums;
+    border-top: 1px solid var(--ev-border-faint);
+    background: color-mix(in oklab, var(--ev-fill) 28%, var(--ev-raised));
+    border-radius: 0 0 16px 16px;
+  }
+  .board-page-range { @apply mr-auto pl-2 text-xs whitespace-nowrap text-subtle; }
+  .board-page-gap { @apply w-4 text-center text-subtle; }
+  .board-pager button {
+    @apply grid place-items-center rounded-[10px] can-hover-or-open:bg-fill;
+    min-width: 44px;
+    height: 44px;
+  }
+  .board-pager button[aria-current="page"] { @apply font-semibold text-accent; background: var(--ev-accent-soft); }
+  .board-pager svg { @apply size-4; }
+  @media (pointer: coarse) {
+    .board-list .ticket-row { min-height: 50px; }
+  }
+  @container board (max-width: 25rem) {
+    .board-pager { @apply justify-center; }
+    .board-page-range { @apply sr-only; }
+    .board-search { @apply flex-1; }
     .board-list .ticket-row { @apply gap-x-1; }
-    .board-list-section + .board-list-section { @apply mt-2; }
   }
 }

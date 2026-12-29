@@ -5,31 +5,32 @@ import type {
   TicketSummary as Ticket,
   TicketId,
   TicketMatch,
+  TicketMutationRequest,
 } from "@eevee/protocol";
 import {
   ArrowDown,
   ArrowUp,
-  ChevronDown,
-  ListChecks,
+  ChevronLeft,
+  ChevronRight,
+  CircleX,
   MessageSquareText,
   Pin,
   PinOff,
   RotateCcw,
   Search,
-  SquareTerminal,
-  TriangleAlert,
   X,
 } from "lucide-react";
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActionMenu, type MenuAction } from "./action-menu.tsx";
 import { ticketAddress } from "./address.ts";
-import { type BoardSelection, ticketState } from "./board.ts";
+import { api } from "./api.ts";
+import type { BoardSelection } from "./board.ts";
 import {
-  boardListContent,
-  boardListTimestamp,
   boardTicketGroups,
+  pendingTicketQuestions,
   questionSubject,
   routerQuestions,
+  ticketZones,
 } from "./board-list-core.ts";
 import {
   type BoardOrder,
@@ -38,18 +39,20 @@ import {
   saveBoardOrder,
   togglePin,
 } from "./board-order.ts";
-import { QuestionLink, TicketStatus } from "./board-shared.tsx";
-import { problemText } from "./error-messages.ts";
+import { boardPages, PAGE_SIZES, paginateSlice, paginationItems } from "./board-pager.ts";
+import { QuestionLink } from "./board-shared.tsx";
+import { ProblemError, problemText, toActionProblem } from "./error-messages.ts";
 import { TICKET_DRAG } from "./file-drop.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey } from "./i18n-core.ts";
 import { useReadingMemory } from "./navigation.ts";
 import { PlaceLink } from "./place-link.tsx";
 import type { ProjectHistoryLoader } from "./project-events.tsx";
-import { RelativeTime } from "./relative-time.tsx";
-import { failureSummary } from "./run-feedback.ts";
 import { ariaShortcut, matchesShortcut, shortcutKeys } from "./shortcuts.ts";
-import { isUnseenFinish } from "./ticket-reads.ts";
+import {
+  isRevisionConflict,
+  TicketMutationAttempts,
+  ticketMutationRequest,
+} from "./ticket-lifecycle.ts";
 import { useTicketSearch } from "./ticket-search.ts";
 import {
   highlightParts,
@@ -57,15 +60,8 @@ import {
   matchSelection,
   mergeTicketHits,
 } from "./ticket-search-core.ts";
-import { showToast } from "./toast.ts";
-import { ErrorLine } from "./ui.tsx";
-import { useTicketReads } from "./use-ticket-reads.ts";
-
-const MATCH_LABELS = {
-  content: "Ticket content",
-  question: "Question",
-  worker: "Worker",
-} as const satisfies Record<TicketMatch["where"], LocaleKey>;
+import { showError, showToast } from "./toast.ts";
+import { ConfirmDialog, ErrorLine } from "./ui.tsx";
 
 function Highlighted({ text, query }: { text: string; query: string }) {
   let at = 0;
@@ -74,6 +70,235 @@ function Highlighted({ text, query }: { text: string; query: string }) {
     at += part.text.length;
     return part.hit ? <mark key={key}>{part.text}</mark> : part.text;
   });
+}
+
+function savedPages(key: string) {
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    const pages = boardPages(stored?.size);
+    if (Number.isSafeInteger(stored?.open)) pages.open = stored.open;
+    if (Number.isSafeInteger(stored?.closed)) pages.closed = stored.closed;
+    return pages;
+  } catch {
+    return boardPages();
+  }
+}
+
+function useBoardPages(
+  projectId: ProjectId,
+  open: Ticket[],
+  closed: Ticket[],
+  closedTotal: number,
+) {
+  const key = `eevee:board-pages:${projectId}`;
+  const [pages, setPages] = useState(() => savedPages(key));
+  const openPage = paginateSlice(open, pages.open, pages.size);
+  const closedPage = paginateSlice(closed, pages.closed, pages.size, closedTotal);
+  useLayoutEffect(() => {
+    if (pages.open !== openPage.page || pages.closed !== closedPage.page) {
+      setPages({ ...pages, open: openPage.page, closed: closedPage.page });
+      return;
+    }
+    try {
+      sessionStorage.setItem(key, JSON.stringify(pages));
+    } catch {}
+  }, [key, pages, openPage.page, closedPage.page]);
+  return { pages, setPages, openPage, closedPage };
+}
+
+function BoardPager({
+  slice: { page, pageCount, from, to },
+  total,
+  change,
+}: {
+  slice: ReturnType<typeof paginateSlice>;
+  total: number;
+  change: (page: number) => void;
+}) {
+  const { t } = useI18n();
+  const footer = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
+  useLayoutEffect(() => {
+    const node = footer.current;
+    if (!node) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setCompact(entry.contentRect.width < 96 + 44 * (2 + Math.min(7, pageCount)));
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [pageCount]);
+  if (pageCount <= 1) return null;
+  function go(next: number) {
+    const section = footer.current?.closest("section");
+    const container = section?.closest(".board-list-content");
+    if (container && section) {
+      container.scrollTop +=
+        section.getBoundingClientRect().top - container.getBoundingClientRect().top;
+      section.querySelector("h2")?.focus({ preventScroll: true });
+    }
+    change(next);
+  }
+  return (
+    <div className="board-pager" ref={footer}>
+      <span className="board-page-range">
+        {from}–{to} / {total}
+      </span>
+      <button
+        type="button"
+        disabled={page === 1}
+        aria-label={t("Previous page")}
+        onClick={() => go(page - 1)}
+      >
+        <ChevronLeft aria-hidden="true" />
+      </button>
+      {paginationItems(page, pageCount, compact).map((item, index) =>
+        item === "ellipsis" ? (
+          <span className="board-page-gap" key={index < 2 ? "left" : "right"} aria-hidden="true">
+            …
+          </span>
+        ) : (
+          <button
+            key={item}
+            type="button"
+            aria-current={item === page ? "page" : undefined}
+            aria-label={t("Page {page}", { page: item })}
+            onClick={() => go(item)}
+          >
+            {item}
+          </button>
+        ),
+      )}
+      <button
+        type="button"
+        disabled={page === pageCount}
+        aria-label={t("Next page")}
+        onClick={() => go(page + 1)}
+      >
+        <ChevronRight aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+function ClosedHistory({
+  history,
+  loaded,
+  slice,
+}: {
+  history: ProjectHistoryLoader;
+  loaded: number;
+  slice: ReturnType<typeof paginateSlice>;
+}) {
+  const { t } = useI18n();
+  const first = Math.max(loaded + 1, slice.from);
+  const missing = Array.from({ length: slice.to - first + 1 }, (_, offset) => first + offset);
+  const inFlight = useRef(false);
+  const [previous, setPrevious] = useState<number>();
+  const stalled = previous !== undefined && loaded <= previous;
+  const error = history.error ?? (stalled ? t("Couldn’t load older tickets.") : undefined);
+  function load() {
+    if (history.loading || inFlight.current) return;
+    inFlight.current = true;
+    setPrevious(undefined);
+    void history.loadMore().finally(() => {
+      inFlight.current = false;
+      setPrevious(loaded);
+    });
+  }
+  useEffect(() => {
+    if (!error) load();
+  });
+  return (
+    <>
+      {missing.map((position) => (
+        <div className="ticket-row board-placeholder" key={position} aria-hidden="true" />
+      ))}
+      {error && (
+        <div className="board-load-more">
+          <ErrorLine message={error} />
+          <button type="button" className="button" disabled={history.loading} onClick={load}>
+            {t("Retry")}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function useTicketActions(projectId: ProjectId, questions: readonly RouterQuestion[]) {
+  const { t } = useI18n();
+  const [attempts] = useState(() => new TicketMutationAttempts());
+  const [closing, setClosing] = useState<{
+    ticket: Ticket;
+    input: TicketMutationRequest;
+    hasOpenWorkers: boolean;
+  }>();
+  async function prepareClose(ticket: Ticket) {
+    try {
+      const { ticket: detail } = await api.getTicket(projectId, ticket.id);
+      setClosing({
+        ticket,
+        input: ticketMutationRequest(detail.revision),
+        hasOpenWorkers: detail.workers.some((worker) => worker.closedAt === undefined),
+      });
+    } catch (error) {
+      showError("Close ticket", toActionProblem(error));
+    }
+  }
+  async function reopen(ticket: Ticket) {
+    const input = attempts.for(ticket.id, ticket.revision);
+    try {
+      await api.openTicket(projectId, ticket.id, input);
+      attempts.forget(ticket.id, input.revision);
+    } catch (error) {
+      if (isRevisionConflict(error)) attempts.forget(ticket.id, input.revision);
+      showError("Reopen", toActionProblem(error));
+    }
+  }
+  function action(ticket: Ticket): MenuAction {
+    return ticket.closedAt === undefined
+      ? { label: "Close ticket", icon: <CircleX />, run: () => void prepareClose(ticket) }
+      : { label: "Reopen", icon: <RotateCcw />, run: () => void reopen(ticket) };
+  }
+  const confirmation = closing && (
+    <ConfirmDialog
+      title={t("Close {name}?", { name: closing.ticket.title })}
+      message={
+        <>
+          {t(
+            "Closing stops progress only, not accepting the result; unchecked items stay. You can reopen later without starting work.",
+          )}
+          {closing.hasOpenWorkers && (
+            <>
+              <br />
+              {t("Idle Workers also close with it and stay closed after reopening.")}
+            </>
+          )}
+          {pendingTicketQuestions(closing.ticket, questions).length > 0 && (
+            <>
+              <br />
+              {t("Pending questions will be withdrawn.")}
+            </>
+          )}
+        </>
+      }
+      confirm={t("Close")}
+      onClose={() => setClosing(undefined)}
+      onConfirm={async () => {
+        try {
+          await api.closeTicket(projectId, closing.ticket.id, closing.input);
+          setClosing(undefined);
+        } catch (error) {
+          if (isRevisionConflict(error))
+            throw new ProblemError({
+              text: "Ticket changed since this dialog opened. Cancel and review the latest text, then try again.",
+            });
+          throw error;
+        }
+      }}
+    />
+  );
+  return { action, confirmation };
 }
 
 export function BoardList({
@@ -96,12 +321,11 @@ export function BoardList({
   visitDraft: () => void;
 }) {
   const { t } = useI18n();
-  const [earlierOpen, setEarlierOpen] = useState(false);
-  const ticketReads = useTicketReads(projectId);
+  const { action, confirmation } = useTicketActions(projectId, questions);
+  const [searchPage, setSearchPage] = useState(1);
   const [query, setQuery] = useState("");
   const reader = useReadingMemory<HTMLElement>("board");
   const searchInput = useRef<HTMLInputElement>(null);
-  const rowId = useId();
   const [boardOrder, setBoardOrder] = useState<BoardOrder>(() => loadBoardOrder(projectId));
   const [dragId, setDragId] = useState<TicketId>();
   const [dropId, setDropId] = useState<TicketId>();
@@ -111,9 +335,19 @@ export function BoardList({
   }
 
   const asked = useMemo(() => routerQuestions(questions), [questions]);
-  const { attention, active, idle, recent, earlier, zones } = useMemo(
-    () => boardTicketGroups(tickets, questions, boardOrder),
-    [tickets, questions, boardOrder],
+  const { open: openTickets, closed } = useMemo(
+    () => boardTicketGroups(tickets, boardOrder),
+    [tickets, boardOrder],
+  );
+  const zones = useMemo(() => ticketZones(openTickets, boardOrder), [openTickets, boardOrder]);
+  const closedTotal = ticketsHistory?.hasMore
+    ? Math.max(closed.length, total - openTickets.length)
+    : closed.length;
+  const { pages, setPages, openPage, closedPage } = useBoardPages(
+    projectId,
+    openTickets,
+    closed,
+    closedTotal,
   );
   const search = useTicketSearch(projectId, query);
   const filtered = useMemo(() => {
@@ -132,13 +366,9 @@ export function BoardList({
     );
   }, [tickets, query, questions, search.tickets, search.matches]);
 
-  const hasMoreTickets = Boolean(ticketsHistory?.hasMore);
-  const earlierCount = Math.max(
-    earlier.length,
-    total - attention.length - active.length - idle.length - recent.length,
-  );
+  const matches = filtered && paginateSlice(filtered, searchPage, pages.size);
 
-  if (!tickets.length && !hasMoreTickets && !asked.length) {
+  if (!tickets.length && !ticketsHistory?.hasMore && !asked.length) {
     return (
       <div className="board-empty">
         <h1 className="sr-only">{t("Board")}</h1>
@@ -150,30 +380,13 @@ export function BoardList({
     );
   }
 
-  const loadMoreTickets = hasMoreTickets && ticketsHistory && (
-    <div className="board-load-more">
-      <ErrorLine message={ticketsHistory.error} />
-      <button
-        type="button"
-        className="button"
-        disabled={ticketsHistory.loading}
-        onClick={() => void ticketsHistory.loadMore()}
-      >
-        {ticketsHistory.loading
-          ? t("Loading…")
-          : ticketsHistory.error
-            ? t("Retry")
-            : t("Load earlier tickets")}
-      </button>
-    </div>
-  );
-
   function endDrag() {
     setDragId(undefined);
     setDropId(undefined);
   }
 
-  function menuGroups(ticket: Ticket, zone: readonly TicketId[]): MenuAction[][] {
+  function menuGroups(ticket: Ticket, zone?: readonly TicketId[]): MenuAction[][] {
+    if (!zone) return [[action(ticket)]];
     const pinned = boardOrder.pinned.includes(ticket.id);
     const actions: MenuAction[] = [
       {
@@ -200,7 +413,7 @@ export function BoardList({
         },
       );
     }
-    return [actions];
+    return [actions, [action(ticket)]];
   }
 
   function resetOrder() {
@@ -212,15 +425,7 @@ export function BoardList({
   }
 
   function ticketCard(ticket: Ticket, match?: TicketMatch) {
-    const { summary, pending, worker } = boardListContent(ticket, questions);
-    const todos = ticket.todoProgress;
-    const closed = ticket.closedAt !== undefined;
-    const showTodos = todos.total > 0 && !pending.length;
-    const failure = worker?.failure;
-    const workerLink = worker && { id: ticket.id, workerId: worker.workerId };
     const pinned = boardOrder.pinned.includes(ticket.id);
-    const waitingForUser = pending.length > 0;
-    const state = ticketState(ticket, waitingForUser);
     const zone = filtered ? undefined : zones.get(ticket.id);
     const reorderable = zone !== undefined && zone.length > 1;
     const position = zone?.indexOf(ticket.id) ?? -1;
@@ -231,15 +436,11 @@ export function BoardList({
             order: moveTicket(boardOrder, zone, dragId, position),
           }
         : undefined;
-    const summaryId = `${rowId}-${ticket.id}`;
-    const title = summary ? `${ticket.title}\n${summary}` : ticket.title;
-    const unseen = isUnseenFinish(ticket, ticketReads);
     const destination: BoardSelection = match ? matchSelection(match) : { id: ticket.id };
     return (
       <article
         className="ticket-row"
-        data-attention={waitingForUser || undefined}
-        data-closed={closed || undefined}
+        data-closed={ticket.closedAt !== undefined || undefined}
         data-dragging={(zone && dragId === ticket.id) || undefined}
         data-drop={dropId === ticket.id ? drop?.side : undefined}
         key={ticket.id}
@@ -274,11 +475,10 @@ export function BoardList({
           href={ticketAddress(projectId, destination)}
           title={
             reorderable
-              ? `${title}\n${t("Drag to reorder ticket")} · ${shortcutKeys("moveTicket")}`
-              : title
+              ? `${ticket.title}\n${t("Drag to reorder ticket")} · ${shortcutKeys("moveTicket")}`
+              : ticket.title
           }
           aria-label={ticket.title}
-          aria-describedby={summary || waitingForUser || match ? summaryId : undefined}
           aria-keyshortcuts={reorderable ? ariaShortcut("moveTicket") : undefined}
           open={() => open(destination)}
           draggable
@@ -304,142 +504,22 @@ export function BoardList({
           <span className="ticket-title">
             {filtered ? <Highlighted text={ticket.title} query={query} /> : ticket.title}
           </span>
+          {filtered && match?.text && match.text !== ticket.title && (
+            <span className="ticket-search-hit">
+              <Highlighted text={match.text} query={query} />
+            </span>
+          )}
         </PlaceLink>
         <div className="ticket-tail">
-          {filtered && <TicketStatus state={state} />}
-          {showTodos && (
-            <span className="ticket-checklist" title={t("Checklist")}>
-              <ListChecks aria-hidden="true" />
-              <span className="sr-only">{t("Checklist")}: </span>
-              <span>
-                {todos.completed}/{todos.total}
-              </span>
-            </span>
-          )}
-          <span className="ticket-age">
-            {unseen && (
-              <>
-                <span className="unread-dot" aria-hidden="true" />
-                <span className="sr-only">{t("Not opened yet")}</span>
-              </>
-            )}
-            {pinned && <Pin aria-hidden="true" />}
-            <span className="ticket-time">
-              <RelativeTime at={boardListTimestamp(ticket)} />
-            </span>
+          {pinned && <Pin aria-hidden="true" />}
+          <span className="ticket-tools">
+            <ActionMenu
+              className="ticket-menu"
+              label={t("Actions for {name}", { name: ticket.title })}
+              groups={menuGroups(ticket, zone)}
+            />
           </span>
-          {zone && (
-            <span className="ticket-tools">
-              <ActionMenu
-                className="ticket-menu"
-                label={t("Actions for {name}", { name: ticket.title })}
-                groups={menuGroups(ticket, zone)}
-              />
-            </span>
-          )}
         </div>
-        {(waitingForUser || summary || match || workerLink || ticket.activeTasks > 0) && (
-          <div className="ticket-summary" id={summaryId}>
-            {pending.map((item) => (
-              <QuestionLink key={item.id} open={() => openQuestion(item.id)}>
-                {filtered ? (
-                  <Highlighted text={questionSubject(item)} query={query} />
-                ) : (
-                  questionSubject(item)
-                )}
-              </QuestionLink>
-            ))}
-            {summary && (
-              <span className="ticket-preview">
-                {filtered ? <Highlighted text={summary} query={query} /> : summary}
-              </span>
-            )}
-            {match &&
-              !pending.some(
-                (item) => match.where === "question" && questionSubject(item) === match.text,
-              ) && (
-                <span className="ticket-search-hit">
-                  <span className="ticket-match">
-                    {t(MATCH_LABELS[match.where])}
-                    {match.workerId && ` · ${match.workerId}`}
-                  </span>{" "}
-                  <Highlighted text={match.text} query={query} />
-                </span>
-              )}
-            {(workerLink || ticket.activeTasks > 0) && (
-              <div className="ticket-side">
-                {workerLink && (
-                  <PlaceLink
-                    className={failure ? "ticket-failure" : "board-list-action"}
-                    href={ticketAddress(projectId, workerLink)}
-                    open={() => open(workerLink)}
-                    title={failure ? failureSummary(failure, t) : worker?.text}
-                  >
-                    {failure ? (
-                      <>
-                        <TriangleAlert aria-hidden="true" />
-                        <span>
-                          {t("Worker")} · {failureSummary(failure, t)}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <MessageSquareText aria-hidden="true" />
-                        {t("Worker replies")}
-                      </>
-                    )}
-                  </PlaceLink>
-                )}
-                {ticket.activeTasks > 0 && (
-                  <button
-                    type="button"
-                    className="board-list-action"
-                    onClick={() => open({ id: ticket.id })}
-                  >
-                    <SquareTerminal aria-hidden="true" />
-                    {t("Background tasks")}{" "}
-                    <span className="tabular-nums">{ticket.activeTasks}</span>
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </article>
-    );
-  }
-
-  function ticketGroup(
-    label: string,
-    group: readonly Ticket[],
-    options?: { active?: boolean; closed?: boolean },
-  ) {
-    if (!group.length) return null;
-    return (
-      <section
-        className="board-list-section"
-        aria-label={label}
-        data-active={options?.active || undefined}
-        data-tone={options?.closed ? "closed" : undefined}
-      >
-        <h2 className="board-list-heading">
-          {label}
-          <span className="board-count">{group.length}</span>
-        </h2>
-        <div className="board-list-items">{group.map((ticket) => ticketCard(ticket))}</div>
-      </section>
-    );
-  }
-
-  function questionCard(question: RouterQuestion) {
-    return (
-      <article className="ticket-row board-question-row" data-attention key={question.id}>
-        <QuestionLink open={() => openQuestion(question.id)}>
-          {questionSubject(question)}
-        </QuestionLink>
-        <span className="ticket-time">
-          <RelativeTime at={question.createdAt} />
-        </span>
       </article>
     );
   }
@@ -458,7 +538,10 @@ export function BoardList({
                 value={query}
                 placeholder={t("Search tickets")}
                 aria-label={t("Search tickets")}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setSearchPage(1);
+                }}
               />
               {query && (
                 <button
@@ -475,6 +558,21 @@ export function BoardList({
                 </button>
               )}
             </div>
+            <select
+              aria-label={t("Tickets per page")}
+              title={t("Tickets per page")}
+              value={pages.size}
+              onChange={(event) => {
+                setPages(boardPages(Number(event.target.value)));
+                setSearchPage(1);
+              }}
+            >
+              {PAGE_SIZES.map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+            </select>
             {!filtered && (boardOrder.order.length > 0 || boardOrder.pinned.length > 0) && (
               <button
                 type="button"
@@ -487,9 +585,9 @@ export function BoardList({
               </button>
             )}
           </div>
-          {filtered ? (
+          {filtered && matches ? (
             <section className="board-list-section" aria-label={t("Matching tickets")}>
-              <h2 className="board-list-heading">
+              <h2 className="board-list-heading" tabIndex={-1}>
                 {t("Matching tickets")}
                 <span className="board-count">{filtered.length}</span>
               </h2>
@@ -508,8 +606,9 @@ export function BoardList({
                 </div>
               )}
               <div className="board-list-items">
-                {filtered.map(({ ticket, match }) => ticketCard(ticket, match))}
+                {matches.items.map(({ ticket, match }) => ticketCard(ticket, match))}
               </div>
+              <BoardPager slice={matches} total={filtered.length} change={setSearchPage} />
               {search.more ? (
                 <p className="board-search-note">{t("More tickets match.")}</p>
               ) : (
@@ -523,68 +622,65 @@ export function BoardList({
             </section>
           ) : (
             <>
-              {asked.length + attention.length > 0 && (
+              {asked.length > 0 && (
+                <div className="board-questions">
+                  {asked.map((question) => (
+                    <QuestionLink key={question.id} open={() => openQuestion(question.id)}>
+                      {questionSubject(question)}
+                    </QuestionLink>
+                  ))}
+                </div>
+              )}
+              {openTickets.length > 0 && (
                 <section
                   className="board-list-section"
-                  data-tone="attention"
-                  aria-label={t("Needs attention")}
+                  data-board-group="open"
+                  aria-label={t("Open Tickets")}
                 >
-                  <h2 className="board-list-heading">
-                    {t("Needs attention")}
-                    <span className="board-count">{asked.length + attention.length}</span>
+                  <h2 className="board-list-heading" tabIndex={-1}>
+                    {t("Open Tickets")} <span className="board-count">{openTickets.length}</span>
                   </h2>
                   <div className="board-list-items">
-                    {asked.map(questionCard)}
-                    {attention.map((ticket) => ticketCard(ticket))}
+                    {openPage.items.map((ticket) => ticketCard(ticket))}
                   </div>
+                  <BoardPager
+                    slice={openPage}
+                    total={openTickets.length}
+                    change={(open) => setPages({ ...pages, open })}
+                  />
                 </section>
               )}
-              {ticketGroup(t("In progress"), active, { active: true })}
-              {ticketGroup(t("To do"), idle)}
-              {ticketGroup(t("Recently closed"), recent, { closed: true })}
-              {(earlier.length > 0 || hasMoreTickets) && (
+              {closedTotal > 0 && (
                 <section
-                  className="board-list-section board-list-earlier"
-                  data-tone="closed"
-                  aria-label={t("Earlier closed")}
+                  className="board-list-section"
+                  data-board-group="closed"
+                  aria-label={t("Closed Tickets")}
                 >
-                  <button
-                    type="button"
-                    className="board-group"
-                    aria-expanded={earlierOpen}
-                    onClick={() => {
-                      const next = !earlierOpen;
-                      setEarlierOpen(next);
-                      if (
-                        next &&
-                        !earlier.length &&
-                        ticketsHistory?.hasMore &&
-                        !ticketsHistory.loading
-                      ) {
-                        void ticketsHistory.loadMore();
-                      }
-                    }}
-                  >
-                    {t("Earlier closed")}
-                    <span className="board-group-count">{earlierCount}</span>
-                    <ChevronDown />
-                  </button>
-                  {earlierOpen && (
-                    <>
-                      {earlier.length > 0 && (
-                        <div className="board-list-items">
-                          {earlier.map((ticket) => ticketCard(ticket))}
-                        </div>
-                      )}
-                      {loadMoreTickets}
-                    </>
-                  )}
+                  <h2 className="board-list-heading" tabIndex={-1}>
+                    {t("Closed Tickets")} <span className="board-count">{closedTotal}</span>
+                  </h2>
+                  <div className="board-list-items">
+                    {closedPage.items.map((ticket) => ticketCard(ticket))}
+                    {ticketsHistory?.hasMore && closedPage.to > closed.length && (
+                      <ClosedHistory
+                        history={ticketsHistory}
+                        loaded={closed.length}
+                        slice={closedPage}
+                      />
+                    )}
+                  </div>
+                  <BoardPager
+                    slice={closedPage}
+                    total={closedTotal}
+                    change={(closed) => setPages({ ...pages, closed })}
+                  />
                 </section>
               )}
             </>
           )}
         </div>
       </div>
+      {confirmation}
     </div>
   );
 }
