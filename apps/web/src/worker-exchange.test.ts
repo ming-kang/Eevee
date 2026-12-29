@@ -6,7 +6,7 @@ import { groupModelErrorItems } from "./model-error-groups.ts";
 import { isToolStep, reduceTranscript, type TranscriptItem } from "./transcript.ts";
 import { entryIdFromKey } from "./transcript-history.ts";
 import { findMatches } from "./transcript-targets.ts";
-import { workerExchange, workerFocus, workerSpeaker } from "./worker-exchange.ts";
+import { workerExchange, workerFocus, workerSpeaker, workerTail } from "./worker-exchange.ts";
 
 const entry = (id: number, kind: string, message: EntryModelMessagePayload, data?: unknown) => ({
   id,
@@ -144,6 +144,56 @@ test("notices, interim messages, interrupted replies and unconfirmed calls never
   ]);
   assert.deepEqual(rows[1]?.kind === "notice" && rows[1].task, task);
   assert.equal(findMatches(rows, "Prior route")[0]?.key, "9:0");
+});
+
+test("task results project identically on either side of the live seam and never cross delivered speech", () => {
+  const task = (id: number, status = "completed") =>
+    entry(
+      id,
+      "eevee.task-notification",
+      { role: "user", content: "model wrapper" },
+      {
+        taskId: `task-${id}`,
+        command: `node check.mjs --id ${id}`,
+        status,
+      },
+    );
+  const source = reduceTranscript([
+    answer(1, [call("first", "read")], "toolUse"),
+    result(2, "first"),
+    task(3),
+    task(4),
+    answer(
+      5,
+      [call("second", "bash"), call("send", "message_router", { message: "Ready to review" })],
+      "toolUse",
+    ),
+    result(6, "second"),
+    result(7, "send"),
+    task(8),
+    task(9, "timed_out"),
+    task(10),
+    answer(11, "Final notes"),
+    task(12),
+    task(13),
+  ]);
+  const expected = workerExchange(source);
+  assert.deepEqual(expected.map(describe), [
+    ["read", "bash"],
+    ["Worker", "Ready to review"],
+    [undefined, "node check.mjs --id 8"],
+    ["Worker", "Final notes"],
+    [undefined, "node check.mjs --id 12"],
+  ]);
+  assert.deepEqual(
+    expected.map((row) => "taskResults" in row && row.taskResults?.map(({ key }) => key)),
+    [["3:0", "4:0"], false, ["8:0", "9:0", "10:0"], false, ["12:0", "13:0"]],
+  );
+  for (let cut = 0; cut <= source.length; cut++) {
+    const { prefix, tail } = workerTail(source.slice(0, cut))(source.slice(cut));
+    assert.deepEqual(prefix.concat(tail), expected, `seam at ${cut}`);
+  }
+  assert.ok(source.every((row) => !("taskResults" in row)));
 });
 
 test("live notes follow a sent message, not the preceding tools; live and failed drafts aren't deliveries", () => {

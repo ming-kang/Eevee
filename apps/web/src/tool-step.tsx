@@ -327,6 +327,10 @@ export const ToolView = memo(function ToolView({
             <span className="tool-path-tail">
               <bdi dir="ltr">{detail}</bdi>
             </span>
+          ) : mono ? (
+            <span className="tool-command-tail">
+              <bdi dir="ltr">{detail.slice(0, 512)}</bdi>
+            </span>
           ) : (
             detail.slice(0, 512)
           )}

@@ -9,7 +9,7 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { chatTail, projectChatRows } from "./chat-work.ts";
+import { projectChatRows } from "./chat-work.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { QuestionDecision } from "./question-decision.tsx";
@@ -17,7 +17,7 @@ import { clearQuestionDraft } from "./question-draft.ts";
 import { missingQuestion, questionRows, unloadedQuestions } from "./question-transcript.ts";
 import type { QuestionRow, TranscriptItem } from "./transcript.ts";
 import type { TranscriptTarget } from "./transcript-targets.ts";
-import { workerExchange } from "./worker-exchange.ts";
+import { workerTail } from "./worker-exchange.ts";
 
 export function useQuestionRows({
   rows,
@@ -65,13 +65,13 @@ export function useQuestionRows({
     return fallback ? [fallback, ...prefix.rows] : prefix.rows;
   }, [index, prefix.rows, tail.seen, selected, locating]);
   const joinWorker = useMemo(
-    () => (chat ? undefined : chatTail(workerExchange(withFallback))),
+    () => (chat ? undefined : workerTail(withFallback)),
     [chat, withFallback],
   );
   return useMemo(
     () =>
       joinWorker
-        ? { ...joinWorker(workerExchange(tail.rows)), background: false }
+        ? { ...joinWorker(tail.rows), background: false }
         : projectChatRows(withFallback, tail.rows, { busy, reveal }),
     [joinWorker, withFallback, tail.rows, busy, reveal],
   );

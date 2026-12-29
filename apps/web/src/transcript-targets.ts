@@ -6,6 +6,7 @@ import { compactionSearchSegments } from "./transcript-compaction.ts";
 import { BREAK, searchable, visibleText } from "./visible-text.ts";
 import { replyThoughtKey } from "./work-steps.ts";
 import { stepSearchText } from "./work-summary.ts";
+import { taskResultState } from "./worker-task-notices.ts";
 import { taskOutcome } from "./worker-tasks-core.ts";
 
 export type TranscriptTarget = { key: string; questionIndex?: number };
@@ -16,6 +17,8 @@ export type FindMatch = TranscriptTarget & {
 };
 export function focusRow(items: readonly TranscriptItem[], key: string) {
   for (const item of items) {
+    if ("taskResults" in item && item.taskResults?.some((result) => result.key === key))
+      return { key: item.key, stepKey: key };
     if (item.key === key || (item.kind === "question" && item.toolAnchor === key))
       return { key: item.key };
   }
@@ -78,6 +81,13 @@ export function findMatches(
   }
   for (const item of items) {
     if (isMarginal(item)) continue;
+    if ("taskResults" in item && item.taskResults) {
+      for (const result of item.taskResults) {
+        const text = [result.command, result.taskId, taskResultState(result, locale)].join(BREAK);
+        collect(inProse(text), { key: result.key }, item.key);
+      }
+      if (item.kind === "notice") continue;
+    }
     if (item.kind === "assistant") {
       if (item.thinking)
         collect(inProse(visibleText(item.thinking)), { key: replyThoughtKey(item.key) });

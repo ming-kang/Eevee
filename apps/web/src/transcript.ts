@@ -44,6 +44,7 @@ import {
   type ToolStep,
   type WorkedStep,
 } from "./work-steps.ts";
+import type { TaskResultItem } from "./worker-task-notices.ts";
 
 const REPLY_ENDS: Readonly<Record<string, ReplyEnd>> = {
   aborted: "stopped",
@@ -65,6 +66,7 @@ export type Worked = {
   kind: "worked";
   key: string;
   steps: WorkedStep[];
+  taskResults?: readonly TaskResultItem[];
   live: boolean;
   autoOpen: boolean;
   followup?: boolean;
@@ -102,6 +104,7 @@ export type Prose = {
   durationMs?: number;
   questionId?: QuestionId;
   task?: TaskNotification;
+  taskResults?: readonly TaskResultItem[];
   from?: "router" | WorkerId;
   sources?: readonly TicketSource[];
   thinking?: string;

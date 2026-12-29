@@ -1,4 +1,3 @@
-import { groupChatWork } from "./chat-work.ts";
 import {
   isToolStep,
   type Prose,
@@ -9,6 +8,7 @@ import {
   type WorkedStep,
 } from "./transcript.ts";
 import { focusRow } from "./transcript-targets.ts";
+import { mergeWorkerTaskResults } from "./worker-task-notices.ts";
 
 export function workerSpeaker(row: Prose) {
   if (!row.text.trim()) return;
@@ -58,7 +58,7 @@ function splitWork(row: Worked, output: TranscriptItem[]) {
   flush(row.live);
 }
 
-export function workerExchange(rows: readonly TranscriptItem[]) {
+function exchangeRows(rows: readonly TranscriptItem[]) {
   const output: TranscriptItem[] = [];
   for (const row of rows) {
     if (row.kind === "worked") splitWork(row, output);
@@ -66,7 +66,23 @@ export function workerExchange(rows: readonly TranscriptItem[]) {
       if (row.references?.length) output.push({ ...row, from: undefined, text: "" });
     } else output.push(row);
   }
-  return groupChatWork(output);
+  return output;
+}
+
+export function workerExchange(rows: readonly TranscriptItem[]) {
+  return mergeWorkerTaskResults(exchangeRows(rows));
+}
+
+export function workerTail(rows: readonly TranscriptItem[]) {
+  const prefix = workerExchange(rows);
+  const last = prefix.at(-1);
+  const carry = last?.kind === "worked" || (last?.kind === "notice" && last.task);
+  const head = carry ? prefix.slice(0, -1) : prefix;
+  return (tail: readonly TranscriptItem[]) => {
+    if (!carry || !tail.length) return { prefix, tail: workerExchange(tail) };
+    const joined = mergeWorkerTaskResults([last, ...exchangeRows(tail)]);
+    return joined[0] === last ? { prefix, tail: joined.slice(1) } : { prefix: head, tail: joined };
+  };
 }
 
 export function workerFocus(rows: readonly TranscriptItem[], key: string) {

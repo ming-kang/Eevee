@@ -555,8 +555,10 @@ export const Transcript = memo(function Transcript({
         {...prose}
         messageKey={key}
         mode={mode}
-        match={matchKey === key}
+        match={matchKey === key && !prose.taskResults}
         matchThought={matchKey === replyThoughtKey(key)}
+        taskMatchKey={match?.groupKey === key ? matchKey : undefined}
+        taskReveal={stepKey && destinationRow?.key === key ? found : undefined}
         grouped={chat && grouped}
         groupedNext={chat && groupedNext}
         flashing={flashingKey === key}
@@ -575,6 +577,10 @@ export const Transcript = memo(function Transcript({
       mode,
       chat,
       matchKey,
+      match?.groupKey,
+      stepKey,
+      destinationRow?.key,
+      found,
       flashingKey,
       quoteTargets,
       jumpTo,

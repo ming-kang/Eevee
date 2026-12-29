@@ -71,12 +71,31 @@
   .notice .markdown pre { font-size: inherit; }
   .notice-header { @apply mb-1 flex items-center justify-between gap-2 text-muted; font-size: var(--ev-reading-meta); line-height: 1.5; }
   .notice-task { @apply border-0 bg-transparent p-0; font-family: var(--ev-font-system-sans); }
-  .task-notice { @apply flex min-h-8 w-full min-w-0 items-center gap-2 rounded-lg text-left text-subtle pointer-coarse:min-h-10; }
-  .task-notice > svg { @apply size-3.5 shrink-0; }
-  .task-notice-state { @apply shrink-0 text-muted; }
-  .task-notice > code { @apply min-w-0 flex-1 truncate; font-family: var(--ev-font-mono); font-size: var(--ev-code-size); }
-  .notice-task[data-match] .task-notice > code { @apply whitespace-pre-wrap wrap-anywhere; }
-  button.task-notice { @apply cursor-pointer transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
+  .task-result-group { @apply min-w-0 text-muted; font-size: var(--ev-reading-meta); line-height: 1.5; }
+  .task-result-group:not([data-embedded]) {
+    @apply rounded-xl border border-line;
+    background: color-mix(in oklab, var(--ev-fill) 35%, transparent);
+  }
+  .task-result-group > ul { @apply border-t border-line; }
+  .task-notice, .task-result-toggle {
+    @apply flex min-h-10 w-full min-w-0 items-center gap-2 rounded-[inherit] px-2.5 py-1 text-left text-muted pointer-coarse:min-h-11;
+  }
+  .task-result-group[data-embedded] .task-result-toggle { @apply min-h-(--ev-hit) rounded-lg px-1; }
+  .task-result-group li .task-notice { @apply rounded-lg; }
+  button.task-notice, .task-result-toggle { @apply cursor-pointer transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
+  :is(.task-notice, .task-result-toggle) > svg { @apply size-3.5 shrink-0 text-subtle; }
+  .task-result-toggle[aria-expanded="true"] > svg:last-child { @apply rotate-90; }
+  .task-result-body { @apply flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5; }
+  .task-result-body code { @apply min-w-0 truncate text-muted; flex: 1 1 18ch; font-family: var(--ev-font-mono); font-size: var(--ev-code-size); }
+  .task-result-meta, .task-result-problem { @apply flex min-w-0 max-w-full flex-wrap items-center gap-x-2 tabular-nums wrap-anywhere; }
+  .task-result-id { @apply text-subtle; font-family: var(--ev-font-mono); }
+  .task-result-problem { flex: 1 1 13rem; }
+  .task-notice-state { @apply max-w-full truncate; }
+  .task-notice[data-match] .task-notice-state { @apply whitespace-normal; }
+  .task-notice[data-match] code, .notice-task[data-match] code { @apply whitespace-pre-wrap wrap-anywhere; }
+  :is(.task-notice, .task-result-toggle)[data-status="completed"] > svg:first-child { color: var(--ev-positive); }
+  :is(.task-notice, .task-result-toggle):not([data-status="completed"], [data-status="cancelled"]) :is(svg:first-child, .task-notice-state) { color: var(--ev-danger); }
+  .task-result-warning { @apply px-2.5 pb-2 wrap-anywhere; color: var(--ev-warning-fg); }
   .notice-from { @apply mb-1 inline-block text-subtle; font-size: var(--ev-reading-meta); }
   .question-turn { @apply min-w-0 wrap-anywhere; }
   .question-turn:focus { @apply outline-none; }
@@ -274,8 +293,8 @@
     content-visibility: auto;
     contain-intrinsic-size: auto 2rem;
   }
-  .worked-head { @apply relative flex min-w-0 flex-nowrap items-center gap-1; }
-  .worked-head > .worked-toggle { flex: 1 1 auto; width: auto; min-width: 0; }
+  .worked-head { @apply relative flex min-w-0 flex-wrap items-center gap-1; }
+  .worked-head > .worked-toggle { flex: 1 1 10rem; width: auto; max-width: 100%; }
   .worked-toggle { @apply relative flex min-h-8 w-full min-w-0 cursor-pointer select-none items-center gap-1.5 rounded-lg py-0.5 text-left text-subtle transition-colors can-hover-or-open:text-muted; font-size: inherit; line-height: inherit; }
   .worked-toggle > .tabular-nums { @apply shrink-0; }
   .worked-head > .worked-thinking { @apply flex-none gap-1 pl-1; }
@@ -357,7 +376,8 @@
   .worked-diff, .tool-diffstat { @apply inline-flex items-center gap-1 tabular-nums; font-family: inherit; font-size: var(--ev-reading-meta); }
   .worked-diff [data-added], .tool-diffstat [data-added], .pierre-diff-stat [data-added] { color: var(--ev-diff-added-fg); }
   .worked-diff [data-removed], .tool-diffstat [data-removed], .pierre-diff-stat [data-removed] { color: var(--ev-diff-removed-fg); }
-  .worked-title { @apply min-w-0 flex-initial shrink truncate; }
+  .worked-title { @apply min-w-0 flex-initial truncate; }
+  .worked-toggle:not(.worked-thinking) .worked-title { min-width: min(10ch, 100%); }
   .worked-failed { @apply shrink-0 whitespace-nowrap; font-size: var(--ev-reading-meta); color: var(--ev-muted); }
   .worked-title[data-live="true"],
   .worked-step[data-running="true"] .tool-name {
@@ -381,10 +401,10 @@
   @media (prefers-reduced-motion: reduce) {
     :is(.worked-title[data-live="true"], .worked-step[data-running="true"] .tool-name) { animation: none; background: none; color: var(--ev-fg); }
   }
-  .tool-row { @apply flex min-w-0 items-center gap-1; }
-  .tool-open { @apply grid size-6 shrink-0 place-items-center rounded-md text-subtle transition can-hover-or-open:text-ink pointer-coarse:size-9; }
+  .tool-row { @apply flex min-w-0 flex-wrap items-center gap-1; }
+  .tool-open { @apply grid size-6 shrink-0 place-items-center rounded-md text-subtle transition can-hover-or-open:text-ink pointer-coarse:size-11; }
   .tool-row:is(:hover, :focus-within) > .tool-open { background: var(--ev-hover); color: var(--ev-fg); }
-  .tool-handoff { @apply flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 whitespace-nowrap text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink disabled:pointer-events-none disabled:opacity-60; font-size: var(--ev-reading-meta); }
+  .tool-handoff { @apply ml-auto flex max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink disabled:pointer-events-none disabled:opacity-60 pointer-coarse:min-h-11; font-size: var(--ev-reading-meta); }
   .tool-handoff > svg { @apply size-3 shrink-0; }
   .tool-open > svg { @apply size-3.5; }
   .tool-block { @apply relative min-w-0; }
@@ -393,27 +413,30 @@
   .tool-copy { @apply absolute top-2 right-2 grid size-7 place-items-center rounded-lg text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink focus-visible:opacity-100 pointer-coarse:size-9 pointer-coarse:opacity-100; background: var(--ev-code-bg); }
   .tool-block:is(:hover, :focus-within) > .tool-copy { @apply opacity-100; }
   .tool-copy > svg { @apply size-3.5; }
-  .tool-heading { @apply flex min-h-7 min-w-0 flex-1 flex-col justify-center gap-1 rounded-md text-left text-subtle; line-height: inherit; }
-  .tool-heading-line { @apply w-full min-w-0; }
-  .tool-heading[data-record] .tool-heading-line { @apply flex-nowrap whitespace-nowrap; }
+  .tool-heading { @apply flex min-h-7 min-w-0 max-w-full flex-col justify-center gap-1 rounded-md text-left text-subtle; flex: 1 1 11rem; line-height: inherit; }
+  .tool-heading-line { @apply w-full min-w-0 flex-wrap gap-y-0; }
+  .tool-heading[data-record] .tool-heading-line { @apply whitespace-nowrap; }
   .tool-heading[data-record]:is(:hover, :focus-visible) .tool-name { @apply underline underline-offset-2; }
   div.tool-heading > .tool-heading-line { @apply pl-5; }
   button.tool-heading { @apply cursor-pointer transition-colors can-hover-or-open:text-muted; }
   button.tool-heading:hover .tool-name { @apply text-ink; }
   button.tool-heading:is(:hover, :focus-visible) .tool-chevron { @apply text-muted; }
   button.tool-heading[aria-expanded="true"] .tool-chevron { @apply rotate-90 text-subtle; }
-  .tool-name { @apply min-w-0 shrink truncate font-normal text-muted; }
-  .tool-summary { @apply min-w-0 flex-1 truncate; font-family: inherit; font-size: inherit; font-weight: inherit; color: var(--ev-subtle); }
+  .tool-name { @apply min-w-0 flex-initial truncate font-normal text-muted; }
+  .tool-chevron + .tool-name { max-width: calc(100% - 1.25rem); }
+  .tool-name:has(+ .tool-summary[data-mono]) { max-width: 35%; }
+  .tool-summary { @apply truncate; flex: 1 1 14ch; min-width: min(100%, max(6.5rem, 12ch)); font-family: inherit; font-size: inherit; font-weight: inherit; color: var(--ev-subtle); }
   .tool-summary[data-mono="true"] { font-family: var(--ev-font-mono); }
-  .worked-step:is([data-history], [data-file]) > .tool-row .tool-name { @apply whitespace-normal wrap-anywhere; }
+  .worked-step:is([data-history], [data-file]) > .tool-row .tool-name,
+  .tool-name:has(+ .tool-summary > .tool-path-tail) { @apply whitespace-normal wrap-anywhere; }
   .worked-step[data-history] > .tool-row .tool-summary { @apply flex-initial whitespace-normal wrap-anywhere; }
-  .worked-step[data-file] > .tool-row .tool-summary { @apply flex flex-initial items-center; }
-  .tool-path-tail { @apply min-w-0 truncate; direction: rtl; text-align: left; }
-  .tool-meta { @apply ml-auto flex shrink-0 items-center gap-2 empty:hidden; }
+  .tool-summary:has(> .tool-path-tail) { @apply flex items-center; }
+  .tool-path-tail, .tool-command-tail { @apply block min-w-0 max-w-full truncate; direction: rtl; text-align: left; }
+  .tool-meta { @apply ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 empty:hidden; }
   .tool-name + .tool-summary[data-mono="true"]::before { display: none; }
   .tool-children { @apply grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 border-l border-line pl-2.5; }
   .tool-status { @apply shrink-0 whitespace-nowrap normal-case; font-family: var(--ev-font-mono); font-size: var(--ev-reading-meta); line-height: 1.5; color: var(--ev-subtle); background: none; }
-  .tool-status[data-failed="true"] { color: var(--ev-muted); background: none; }
+  .tool-status[data-failed="true"] { color: var(--ev-danger); }
   .tool-outcome { @apply flex min-w-0 items-center gap-1.5 text-muted; }
   .tool-heading:hover .tool-outcome { color: var(--ev-fg); }
   .tool-outcome > svg { @apply size-3.5 shrink-0; color: var(--ev-danger); }
@@ -473,8 +496,7 @@
   .worker-event .message-completion { @apply mx-auto; }
   .transcript-frame[data-mode="worker"] :is(.activity, .message-completion, .run-feedback) { @apply self-center; }
   .transcript-frame[data-mode="worker"] .run-feedback { @apply max-w-full border-0 bg-transparent; }
-  .transcript-frame[data-mode="worker"] .task-notice { font-size: var(--ev-reading-meta); }
-  .transcript-frame[data-mode="worker"] :is(.worked-toggle, .tool-heading) { @apply pointer-coarse:min-h-10; }
+  .transcript-frame[data-mode="worker"] .worker-event.notice-task { @apply w-full p-0; }
   .transcript-action { @apply inline-flex min-h-6 shrink-0 items-center gap-1 rounded-lg px-1.5 text-subtle transition-colors can-hover-or-open:text-ink; font-size: var(--ev-reading-meta); }
   .transcript-action:not(:disabled) { @variant can-hover-or-open { background: var(--ev-hover); } }
   .transcript-action > svg { @apply size-3.5; }
@@ -496,8 +518,20 @@
   ::highlight(eevee-find-current) { color: inherit; background-color: color-mix(in oklab, var(--ev-warning) 58%, transparent); }
   ::highlight(transcript-find-all) { color: inherit; background-color: color-mix(in oklab, var(--ev-warning) 24%, transparent); }
   ::highlight(transcript-find) { color: inherit; background-color: color-mix(in oklab, var(--ev-warning) 58%, transparent); }
-  @container (max-width: 380px) {
+  @container (max-width: 420px) {
+    .worked-toggle:not(.worked-thinking) { @apply flex-wrap gap-y-0; }
+    .worked-toggle:not(.worked-thinking) .worked-title { flex: 1 1 10ch; }
+    .worked-toggle:not(.worked-thinking) .worked-title:not([data-live]) { @apply text-balance whitespace-normal wrap-anywhere; }
+    .task-notice { @apply gap-1.5 px-1.5; }
+    .task-result-body { @apply gap-x-2; }
+    .task-result-meta { @apply gap-x-1.5; }
+    .task-result-group > .task-notice:not([data-match]) .task-result-id { display: none; }
+    .tool-name:has(+ .tool-summary[data-mono]) { @apply sr-only; }
+    .tool-name + .tool-summary::before, .tool-meta :is(.tool-duration, .tool-diffstat), .worked-toggle > .worked-diff { display: none; }
     .tool-meta { @apply gap-1.5; }
-    .tool-meta .tool-duration, .worked-toggle > .worked-diff { display: none; }
   }
+}
+
+@media (pointer: coarse) {
+  .transcript-frame[data-mode="worker"] :is(.worked-toggle, .tool-heading) { min-height: var(--ev-hit); }
 }

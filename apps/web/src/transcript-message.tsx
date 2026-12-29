@@ -20,7 +20,7 @@ import {
   splitLeadingQuote,
 } from "./quote.ts";
 import { QuoteAnchorLabel } from "./selection-quote.tsx";
-import { TaskNotice } from "./task-notice.tsx";
+import { TaskNotice, TaskResultGroup } from "./task-notice.tsx";
 import { formatMessageTime, messageSpeaker, type Prose } from "./transcript.ts";
 import { RunError, Thoughts } from "./transcript-awareness.tsx";
 import { entryIdFromKey } from "./transcript-history.ts";
@@ -100,6 +100,8 @@ export const Message = memo(function Message({
   mode,
   match,
   matchThought,
+  taskMatchKey,
+  taskReveal,
   grouped,
   groupedNext,
   flashing,
@@ -118,6 +120,8 @@ export const Message = memo(function Message({
   mode: "chat" | "worker";
   match: boolean;
   matchThought?: boolean;
+  taskMatchKey?: string;
+  taskReveal?: TranscriptTarget;
   grouped?: boolean;
   groupedNext?: boolean;
   flashing?: boolean;
@@ -204,7 +208,8 @@ export const Message = memo(function Message({
   return (
     <div
       className={className}
-      data-transcript-key={item.key}
+      data-transcript-key={item.taskResults ? undefined : item.key}
+      data-reading-key={item.taskResults ? item.key : undefined}
       data-speaker={bubble}
       data-streaming={item.streaming || undefined}
       tabIndex={-1}
@@ -258,7 +263,14 @@ export const Message = memo(function Message({
               <Thoughts text={item.thinking} active={item.thinkingActive} reveal={matchThought} />
             </div>
           )}
-          {item.task ? (
+          {item.taskResults ? (
+            <TaskResultGroup
+              items={item.taskResults}
+              openTask={onOpenTask}
+              matchKey={taskMatchKey}
+              reveal={taskReveal}
+            />
+          ) : item.task ? (
             <TaskNotice task={item.task} open={onOpenTask} />
           ) : (
             item.text && (

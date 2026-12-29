@@ -6,6 +6,7 @@ import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { PlaceLink } from "./place-link.tsx";
 import { useRichMarkdown } from "./rich-markdown.tsx";
+import { TaskResultGroup } from "./task-notice.tsx";
 import { ToolView } from "./tool-step.tsx";
 import type { OpenRecord } from "./tool-step-action.ts";
 import {
@@ -175,7 +176,7 @@ export const WorkedGroup = memo(function WorkedGroup({
     thoughtChoice,
     matchKey ?? (showingTarget ? reveal.key : undefined),
   );
-  const hasTools = item.steps.some(isToolStep);
+  const hasTools = !!item.taskResults?.length || item.steps.some(isToolStep);
   const open = (hasTools && tools) || (hasThoughts && thoughts);
   const stepsRef = useRef<HTMLElement>(null);
   const shineRef = useShineGate<HTMLElement>();
@@ -349,6 +350,15 @@ export const WorkedGroup = memo(function WorkedGroup({
                         onOpenTask={onOpenTask}
                       />
                     ),
+              )}
+              {tools && item.taskResults && (
+                <TaskResultGroup
+                  embedded
+                  items={item.taskResults}
+                  openTask={onOpenTask}
+                  matchKey={matchKey}
+                  reveal={showingTarget ? reveal : undefined}
+                />
               )}
               {thoughts && item.liveThinking && (
                 <>
