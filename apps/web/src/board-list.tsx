@@ -588,40 +588,43 @@ export function BoardList({
           )}
         </PlaceLink>
         <div className="ticket-tail">
-          {runDescId && (
-            <>
-              <span className="board-worker-run" aria-hidden="true">
-                <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+          <span className="board-run-slot" aria-hidden="true">
+            {runDescId && (
+              <span className="board-worker-run">
+                <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
                   <circle
-                    cx="5"
-                    cy="5"
-                    r="3.4"
+                    cx="8"
+                    cy="8"
+                    r="5.4"
                     fill="none"
                     stroke="currentColor"
-                    strokeWidth="1.6"
-                    strokeDasharray="14 8"
+                    strokeWidth="1.9"
+                    strokeDasharray="22 12"
                     strokeLinecap="round"
-                    transform="rotate(-90 5 5)"
                   />
                 </svg>
-                {runningWorkerCount > 1 && runningWorkerCount}
               </span>
-              <span className="sr-only" id={runDescId}>
-                {t("{count} running Workers", { count: runningWorkerCount })}
-              </span>
-            </>
+            )}
+            {runningWorkerCount > 1 && <span>{runningWorkerCount}</span>}
+          </span>
+          {runDescId && (
+            <span className="sr-only" id={runDescId}>
+              {t("{count} running Workers", { count: runningWorkerCount })}
+            </span>
           )}
-          {firstPending && (
-            <button
-              type="button"
-              className="board-question-mark"
-              aria-label={pendingLabel}
-              title={pendingLabel}
-              onClick={() => openQuestion(firstPending.id)}
-            >
-              <CircleQuestionMark aria-hidden="true" />
-            </button>
-          )}
+          <span className="board-question-slot">
+            {firstPending && (
+              <button
+                type="button"
+                className="board-question-mark"
+                aria-label={pendingLabel}
+                title={pendingLabel}
+                onClick={() => openQuestion(firstPending.id)}
+              >
+                <CircleQuestionMark aria-hidden="true" />
+              </button>
+            )}
+          </span>
           {pinned && <Pin aria-hidden="true" />}
           <span className="ticket-tools">
             <ActionMenu

@@ -220,12 +220,40 @@ test("the questions card and ticket shortcuts go directly to answers outside the
   assert.match(source, /t\("\{count\} pending questions"/);
 });
 
-test("the static running signal describes the ticket without renaming its link", () => {
+test("ticket tails reserve columns even when there is no run, count, question or pin", () => {
+  assert.match(source, /className="board-run-slot" aria-hidden="true">\s*\{runDescId &&/);
+  assert.match(source, /className="board-question-slot">\s*\{firstPending &&/);
+  assert.match(
+    css,
+    /\.ticket-tail\s*\{[^}]*grid-template-columns: auto repeat\(3, var\(--tail-slot\)\)/,
+  );
+  assert.match(css, /\.ticket-tools\s*\{[^}]*grid-column: -2/);
+  assert.match(css, /\.board-run-slot\s*\{[^}]*tabular-nums[^}]*grid-template-columns: 15px 2ch/);
+});
+
+test("question and menu buttons share hit boxes and icon sizes", () => {
+  assert.match(css, /:is\(\.board-question-mark, \.ticket-menu\)\s*\{[^}]*size-\(--tail-slot\)/);
+  assert.match(css, /:is\(\.board-question-mark, \.ticket-menu\) > svg\s*\{[^}]*size-\[18px\]/);
+  assert.match(css, /@media \(pointer: coarse\)[\s\S]*--tail-slot: [^;]*44px/);
+  assert.doesNotMatch(css, /\.board-question-mark[^{}]*\{[^}]*(?:-mx-|margin:\s*-)/);
+});
+
+test("only the running ring spins, unless reduced motion is requested", () => {
   assert.match(source, /aria-label=\{ticket.title\}[\s\S]*aria-describedby=\{runDescId\}/);
   assert.match(source, /className="sr-only" id=\{runDescId\}[\s\S]*t\("\{count\} running Workers"/);
-  assert.match(source, /className="board-worker-run" aria-hidden="true"/);
   assert.match(source, /runningWorkerCount > 1/);
-  assert.doesNotMatch(css, /\.board-worker-run[^{]*\{[^}]*animation/);
+  assert.match(source, /viewBox="0 0 16 16" width="15" height="15"/);
+  assert.match(css, /\.board-run-slot\s*\{[^}]*pointer-events-none/);
+  assert.doesNotMatch(css, /\.board-(?:worker-run|run-slot)\s*\{[^}]*animation/);
+  assert.match(css, /@keyframes board-run-spin\s*\{\s*to\s*\{\s*transform: rotate\(360deg\)/);
+  assert.match(
+    css,
+    /\.board-worker-run > svg\s*\{[^}]*animation: board-run-spin [\d.]+s linear infinite/,
+  );
+  assert.match(
+    css,
+    /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.board-worker-run > svg\s*\{\s*animation: none/,
+  );
 });
 
 test("pagers stay at the bottom of their own group in a single row", () => {

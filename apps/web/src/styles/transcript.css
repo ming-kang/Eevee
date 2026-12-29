@@ -164,7 +164,7 @@
     line-height: var(--ev-reading-line);
   }
   .user-bubble {
-    @apply ml-auto w-fit max-w-full rounded-(--ev-radius-panel) rounded-br-sm px-3.5 py-2;
+    @apply ml-auto w-fit max-w-full rounded-(--ev-radius-panel) rounded-br-sm border border-line px-3.5 py-2;
     background: var(--ev-bubble-user);
   }
   @container (max-width: 560px) {
@@ -481,7 +481,8 @@
     overflow-wrap: anywhere;
   }
   .worker-bubble[data-speaker="Router"] {
-    @apply self-end rounded-(--ev-radius-panel) rounded-br-sm border-transparent;
+    @apply self-end rounded-(--ev-radius-panel) rounded-br-sm;
+    border: 1px solid var(--ev-bubble-router-border);
     background: var(--ev-bubble-router);
   }
   :root[data-theme="dark"] .worker-bubble[data-speaker="Router"] { --ev-subtle: var(--ev-muted); }

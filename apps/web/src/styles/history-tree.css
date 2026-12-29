@@ -74,7 +74,7 @@
   .history-message-text { @apply relative w-full min-w-0; }
   .history-text { @apply whitespace-pre-wrap; }
   .history-entry[data-source="user"] .history-main {
-    @apply w-fit items-end justify-self-end rounded-(--ev-radius-panel) rounded-br-sm px-3.5 pt-2 pb-1;
+    @apply w-fit items-end justify-self-end rounded-(--ev-radius-panel) rounded-br-sm border border-line px-3.5 pt-2 pb-1;
     max-width: min(88%, 36rem);
     background: var(--ev-bubble-user);
   }

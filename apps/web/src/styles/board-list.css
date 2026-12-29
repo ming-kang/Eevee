@@ -94,19 +94,33 @@
     line-height: 1.5;
   }
   .board-list .ticket-row[data-closed] .ticket-title { @apply font-normal text-muted; }
-  .board-list .ticket-tail { @apply flex items-center gap-1 text-subtle; }
-  .board-list .ticket-tail > svg { @apply size-3.5 text-accent; }
-  .board-worker-run { @apply flex items-center gap-0.5 text-[0.625rem] font-medium text-accent tabular-nums; }
-  .board-question-mark { @apply relative z-1 -mx-1 grid size-[32px] place-items-center rounded-full text-accent; }
-  .board-question-mark > svg { @apply size-5 rounded-full; background: var(--ev-accent-soft); }
-  .board-question-mark:is(:hover, :focus-visible) { background: var(--ev-accent-soft); }
-  .board-list .ticket-tools { @apply relative flex; }
-  .board-list .ticket-menu {
-    @apply grid place-items-center p-0 text-subtle;
-    width: 44px;
-    height: 44px;
-    border-radius: var(--ev-radius-control);
+  .board-list .ticket-tail {
+    @apply grid text-subtle;
+    --tail-slot: 36px;
+    grid-template-columns: auto repeat(3, var(--tail-slot));
   }
+  .board-list .ticket-tail > svg { @apply size-3.5 place-self-center text-accent; }
+  .board-run-slot {
+    @apply pointer-events-none grid items-center gap-[2px] text-xs leading-none font-medium text-accent tabular-nums;
+    grid-template-columns: 15px 2ch;
+  }
+  .board-worker-run { @apply grid size-[15px] place-items-center; }
+  @keyframes board-run-spin { to { transform: rotate(360deg); } }
+  .board-worker-run > svg {
+    animation: board-run-spin 1.6s linear infinite;
+    transform-origin: center;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .board-worker-run > svg { animation: none; }
+  }
+  .board-list :is(.board-question-mark, .ticket-menu) {
+    @apply grid size-(--tail-slot) place-items-center p-0;
+  }
+  .board-list :is(.board-question-mark, .ticket-menu) > svg { @apply size-[18px]; }
+  .board-question-mark { @apply relative z-1 rounded-full text-accent; }
+  .board-question-mark:is(:hover, :focus-visible) { background: var(--ev-accent-soft); }
+  .board-list .ticket-tools { @apply relative flex; grid-column: -2; }
+  .board-list .ticket-menu { @apply text-subtle; }
   .board-list .ticket-menu[aria-expanded="true"] { background: var(--ev-fill); color: var(--ev-ink); }
   .board-list .ticket-search-hit { @apply block truncate pb-1 text-xs text-muted; }
   .board-list .ticket-row mark { @apply rounded-xs text-inherit; background: color-mix(in oklab, var(--ev-warning) 28%, transparent); }
@@ -138,12 +152,14 @@
   .board-pager svg { @apply size-4; }
   @media (pointer: coarse) {
     .board-list .ticket-row { min-height: 50px; }
-    .board-question-mark { @apply size-[44px]; }
+    .board-list .ticket-tail { --tail-slot: max(44px, var(--ev-hit)); }
   }
   @container board (max-width: 25rem) {
     .board-pager { @apply justify-center; }
     .board-page-range { @apply sr-only; }
     .board-search { @apply flex-1; }
     .board-list .ticket-row { @apply gap-x-1; }
+    .board-list .ticket-tail { grid-template-columns: auto repeat(2, var(--tail-slot)); }
+    .board-list .ticket-tail > svg { @apply pointer-events-none absolute top-1/2 left-0 -translate-1/2; }
   }
 }

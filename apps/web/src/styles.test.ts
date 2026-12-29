@@ -117,47 +117,34 @@ test("the dark composer lift excludes the tray and light panel shadows have no s
   assert.match(dark, /background:\s*color-mix\(in oklab,[^;]*--ev-fill[^;]*--ev-surface/);
 });
 
-test("bubbles use distinct accent mixes in each mode, including user messages in history", () => {
+test("only Router bubbles carry the accent; chat and history share the neutral user surface", () => {
   const tokens = readFileSync(new URL("styles/tokens.css", here), "utf8");
   const transcript = readFileSync(new URL("styles/transcript.css", here), "utf8");
   const history = readFileSync(new URL("styles/history-tree.css", here), "utf8");
   const light = /:root\s*\{([^}]*)\}/.exec(tokens)?.[1] ?? "";
   const dark = /:root\[data-theme="dark"\]\s*\{([^}]*)\}/.exec(tokens)?.[1] ?? "";
-  const graphite = /\[data-theme-preset="graphite"\]\s*\{([^}]*)\}/.exec(tokens)?.[1] ?? "";
-  const strengths = (block: string) => {
-    const mix = (role: string) => {
-      const value = new RegExp(`--ev-bubble-${role}:\\s*([^;]+)`).exec(block)?.[1] ?? "";
-      const match =
-        /^color-mix\(in oklab,\s*var\(--ev-accent\)\s+([\d.]+)%,\s*var\(--ev-surface\)\)$/.exec(
-          value,
-        );
-      assert.ok(match, `${role}: ${value}`);
-      return Number(match[1]);
-    };
-    const worker = mix("worker");
-    const user = mix("user");
-    const router = mix("router");
-    assert.ok(worker > 0 && worker < user && user < router && router < 100);
-    return [worker, user, router];
-  };
-  const darkMix = strengths(dark);
-  const lightMix = strengths(light);
-  const graphiteMix = strengths(graphite);
-  for (const [index, strength] of lightMix.entries()) {
-    assert.notEqual(strength, darkMix[index]);
-    assert.notEqual(graphiteMix[index], darkMix[index]);
-    assert.ok(strength > (graphiteMix[index] ?? 0));
+  assert.match(light, /--ev-bubble-worker:\s*var\(--ev-surface\);/);
+  assert.doesNotMatch(tokens, /--ev-bubble-(user|worker):[^;]*--ev-accent/);
+  for (const mode of [light, dark]) {
+    assert.match(mode, /--ev-bubble-user:[^;]*--ev-fill[^;]*--ev-surface/);
+    assert.match(
+      mode,
+      /--ev-bubble-router:\s*color-mix\(in oklch,[^;]*--ev-accent[^;]*--ev-canvas/,
+    );
+    assert.match(mode, /--ev-bubble-router-border:[^;]*--ev-accent[^;]*--ev-bubble-router/);
   }
-  assert.match(transcript, /\.user-bubble\s*\{[^}]*background:\s*var\(--ev-bubble-user\)/);
-  assert.match(transcript, /\.worker-bubble\s*\{[^}]*background:\s*var\(--ev-bubble-worker\)/);
-  assert.match(
-    transcript,
-    /\.worker-bubble\[data-speaker="Router"\]\s*\{[^}]*background:\s*var\(--ev-bubble-router\)/,
-  );
-  assert.match(
-    history,
-    /\.history-entry\[data-source="user"\] \.history-main\s*\{[^}]*background:\s*var\(--ev-bubble-user\)/,
-  );
+  const user = /\.user-bubble\s*\{([^}]*)\}/.exec(transcript)?.[1] ?? "";
+  const historical =
+    /\.history-entry\[data-source="user"\] \.history-main\s*\{([^}]*)\}/.exec(history)?.[1] ?? "";
+  const worker = /\.worker-bubble\s*\{([^}]*)\}/.exec(transcript)?.[1] ?? "";
+  const router =
+    /\.worker-bubble\[data-speaker="Router"\]\s*\{([^}]*)\}/.exec(transcript)?.[1] ?? "";
+  for (const rule of [user, historical, worker]) assert.match(rule, /\bborder border-line\b/);
+  for (const rule of [user, historical])
+    assert.match(rule, /background:\s*var\(--ev-bubble-user\)/);
+  assert.match(worker, /background:\s*var\(--ev-bubble-worker\)/);
+  assert.match(router, /background:\s*var\(--ev-bubble-router\)/);
+  assert.match(router, /border:\s*1px solid var\(--ev-bubble-router-border\)/);
   assert.match(history, /\.history-result\[aria-pressed="true"\]\s*\{[^}]*var\(--ev-selected\)/);
   assert.match(
     transcript,
