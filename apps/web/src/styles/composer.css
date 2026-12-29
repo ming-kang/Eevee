@@ -125,7 +125,8 @@
     @apply relative min-w-0 rounded-3xl border-0;
     --ev-stroke-color: var(--ev-border-strong);
     background: var(--ev-raised);
-    box-shadow: var(--ev-shadow-panel);
+    outline: var(--ev-hairline) solid var(--ev-stroke-color);
+    box-shadow: var(--ev-shadow-panel-depth);
   }
   :root[data-theme="dark"] .composer-box { background: color-mix(in oklab, var(--ev-surface) 91%, var(--ev-muted)); }
   .composer-box:has(.composer-row textarea:focus-visible) { --ev-stroke-color: var(--ev-focus); }

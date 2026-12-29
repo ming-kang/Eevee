@@ -52,6 +52,13 @@ test("router header bar layout is not toggled by draft or find state", () => {
   assert.doesNotMatch(css, /\.router-bar[^\n{]*\{[^}]*display:\s*none/);
 });
 
+test("the composer stroke stays independent of shadow spread at fractional pane positions", () => {
+  const css = readFileSync(new URL("styles/composer.css", here), "utf8");
+  const box = css.match(/^\s*\.composer-box\s*\{([^}]*)\}/m)?.[1] ?? "";
+  assert.match(box, /outline: var\(--ev-hairline\) solid var\(--ev-stroke-color\)/);
+  assert.doesNotMatch(box, /var\(--ev-shadow-(?:stroke|panel)\)/);
+});
+
 test("shine pause rules outrank every active shine animation selector", () => {
   const css = readFileSync(new URL("styles/transcript.css", here), "utf8");
   const specificity = (selector: string): [number, number] => [

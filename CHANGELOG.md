@@ -45,6 +45,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - **Breaking:** The Router and Workers now start summarizing older messages in the background based on each model’s context window. The separate context limits are gone from Settings and the API. The conversation can continue while the summary is prepared, and new messages stay verbatim.
 
 ### Fixed
+- The chat input’s border no longer fades on one side when resizing the chat pane in Firefox.
 - Long tab titles no longer leave a wide gap before the next tab or the tab menu in the center pane.
 - Withdrawing a queued message or stopping a turn keeps unsent messages available after a disconnect or restart. Editing a returned message preserves your current draft.
 - Long messages no longer disconnect the live conversation at 4 MiB. The Router can look up the full text when only an excerpt fits.

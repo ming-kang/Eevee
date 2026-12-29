@@ -84,8 +84,8 @@
 :root,
 :root * {
   --ev-shadow-stroke: 0 0 0 0.5px var(--ev-stroke-color);
-  --ev-shadow-panel:
-    var(--ev-shadow-stroke),
+  --ev-shadow-panel: var(--ev-shadow-stroke), var(--ev-shadow-panel-depth);
+  --ev-shadow-panel-depth:
     0 1px 2px rgb(0 0 0 / calc(0.04 * var(--ev-shadow-strength))),
     0 4px 12px -4px rgb(0 0 0 / calc(0.07 * var(--ev-shadow-strength)));
   --ev-shadow-prominent:
