@@ -56,6 +56,7 @@ export function TicketActions({ route, closed, updatedAt, refresh }: Props) {
   const t = labels[useLocale()];
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [busy, setBusy] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const request = useRef<AbortController | undefined>(undefined);
   const sequence = useRef(0);
   useEffect(() => () => request.current?.abort(), []);
@@ -150,21 +151,24 @@ export function TicketActions({ route, closed, updatedAt, refresh }: Props) {
       {confirmation && (
         <Dialog
           open
+          danger={confirmation.action === "deleteTicket"}
+          initialFocusRef={cancelRef}
           title={t[confirmation.action].label}
           width="sm"
           onClose={dismiss}
           footer={
             <>
-              <Button disabled={busy} onClick={dismiss}>
+              <Button ref={cancelRef} disabled={busy} onClick={dismiss}>
                 {target ? t.cancel : t.dismiss}
               </Button>
               {target && (
                 <Button
-                  variant={confirmation.action === "deleteTicket" ? "outline" : "solid"}
-                  className={confirmation.action === "deleteTicket" ? "td-danger" : undefined}
+                  danger={confirmation.action === "deleteTicket"}
+                  variant="solid"
                   loading={busy}
                   onClick={() => change(confirmation.action, target)}
                 >
+                  {confirmation.action === "deleteTicket" && <Trash2 size={15} />}
                   {t[confirmation.action].label}
                 </Button>
               )}

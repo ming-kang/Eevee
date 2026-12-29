@@ -92,6 +92,7 @@ function AssetList({ projectId }: { projectId: ProjectId }) {
         <Confirm
           title={p.deleteFile}
           danger
+          icon={<Trash2 size={15} />}
           confirm={t.remove}
           onClose={() => setPending(undefined)}
           busy={task.busy}

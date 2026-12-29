@@ -1,4 +1,5 @@
 import type { AuthType, ProviderDetail } from "@eevee/protocol";
+import { LogOut } from "lucide-react";
 import { useState } from "react";
 import { useLocale } from "../i18n.ts";
 import { client } from "../lib/client.ts";
@@ -152,6 +153,7 @@ export function ProviderAuth({ provider }: { provider: ProviderDetail }) {
           title={`${provider.name} · ${remove}`}
           confirm={remove}
           danger
+          icon={<LogOut size={15} />}
           onClose={close}
           busy={task.busy}
           error={task.error}

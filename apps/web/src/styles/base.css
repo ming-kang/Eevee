@@ -5,19 +5,20 @@ body {
   overflow: hidden;
   background: var(--bg-canvas);
   color: var(--text-primary);
-  font: var(--ui-text-sm)/1.55 var(--font-ui);
+  font: var(--ui-text-md)/1.55 var(--font-ui);
   -webkit-font-smoothing: antialiased;
 }
 [hidden] { display: none !important; }
 button, input, select, textarea { font: inherit; color: inherit; accent-color: var(--accent); }
 button, select, summary { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
-:where(button, a) > svg.lucide { flex: none; stroke-width: 1.7; }
+:where(button, a) > svg.lucide { flex: none; stroke-width: 1.75; }
 button:not(:disabled), select:not(:disabled), summary { cursor: pointer; }
 button:disabled, select:disabled { cursor: not-allowed; }
 a { color: var(--link); }
 code, pre, kbd { font-family: var(--font-mono); }
-:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-::selection { background: color-mix(in oklab, var(--accent) 24%, transparent); }
+:focus-visible { outline: var(--focus-outline); outline-offset: 2px; }
+:is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select):focus-visible { outline-offset: -2px; }
+::selection { background: var(--bg-selected); color: var(--text-primary); }
 @media (prefers-reduced-motion: reduce) {
   :root *, :root *::before, :root *::after { animation: none; transition: none; scroll-behavior: auto; }
 }

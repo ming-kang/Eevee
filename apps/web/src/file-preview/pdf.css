@@ -14,6 +14,6 @@
 .rich-page-link > span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 .rich-page-link:is(:hover,:focus-visible) { background:var(--accent-soft); }
 .rich-go { display:flex; align-items:center; gap:5px; margin-inline:4px 12px; }
-.rich-go input { padding:3px 4px; text-align:right; border:1px solid var(--border); background:none; border-radius:var(--radius-xs); color:var(--text-primary); font-variant-numeric:tabular-nums; }
+.rich-go input { padding:3px 4px; text-align:right; border:1px solid var(--control-edge); background:var(--bg-raised); border-radius:var(--radius-xs); color:var(--text-primary); font-variant-numeric:tabular-nums; }
 .rich-search { position:absolute; top:8px; right:0; z-index:2; }
 @container rich (max-width:420px) { .rich-go { margin-inline:1px; } }

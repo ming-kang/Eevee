@@ -190,7 +190,15 @@ function messageText(row: UserRow | ReplyRow) {
   return [...parts, row.input?.text ?? row.bodyText, ...files].filter(Boolean).join("\n\n");
 }
 
-export function MessageView({ row, context }: { row: UserRow | ReplyRow; context: Context }) {
+export function MessageView({
+  row,
+  context,
+  compactSender = false,
+}: {
+  row: UserRow | ReplyRow;
+  context: Context;
+  compactSender?: boolean;
+}) {
   const locale = useLocale();
   const t = labels[locale];
   const { projectId, owner, conversationId } = context;
@@ -208,16 +216,25 @@ export function MessageView({ row, context }: { row: UserRow | ReplyRow; context
       ]
         .filter(Boolean)
         .join(" · ");
+  const dateTime = at === undefined ? undefined : new Date(at).toISOString();
   return (
     <>
       {user ? (
-        <UserBubble row={row} projectId={projectId} />
+        <>
+          <div className="ct-sender" data-side="end">
+            <time dateTime={dateTime}>{time}</time>
+            <strong>{t.user}</strong>
+          </div>
+          <UserBubble row={row} projectId={projectId} />
+        </>
       ) : (
         <>
-          {worker && !row.interim && (
-            <div className="ct-byline">
-              {row.report ? t.workerMessage : t.workerReply}
-              <time title={meta}>{time}</time>
+          {!compactSender && (
+            <div className="ct-sender">
+              <strong>{worker ? (row.report ? t.workerMessage : t.workerReply) : t.router}</strong>
+              <time dateTime={dateTime} title={meta || undefined}>
+                {time}
+              </time>
             </div>
           )}
           {row.text && (
@@ -247,7 +264,11 @@ export function MessageView({ row, context }: { row: UserRow | ReplyRow; context
               <Quote size={14} />
             </IconButton>
           )}
-          {(!worker || user) && <time title={meta}>{time}</time>}
+          {compactSender && (
+            <time dateTime={dateTime} title={meta || undefined}>
+              {time}
+            </time>
+          )}
         </footer>
       )}
     </>

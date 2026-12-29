@@ -6,7 +6,7 @@ import {
   type McpServerConfigPayload,
   type McpServerSnapshot,
 } from "@eevee/protocol";
-import { RefreshCw } from "lucide-react";
+import { LogOut, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "../lib/use-query.ts";
 import { LoginDialog } from "../login/LoginDialog.tsx";
@@ -239,7 +239,8 @@ export function ServerDetails({
       {config && (
         <Button
           size="sm"
-          className="st-danger"
+          danger
+          variant="outline"
           disabled={locked || draft}
           title={draft ? t.unsaved : undefined}
           onClick={() => {
@@ -247,6 +248,7 @@ export function ServerDetails({
             setConfirm({ kind: "remove", config });
           }}
         >
+          <Trash2 size={14} />
           {t.remove}
         </Button>
       )}
@@ -267,6 +269,7 @@ export function ServerDetails({
           title={`${t[confirm.kind]} · ${name}`}
           confirm={t[confirm.kind]}
           danger
+          icon={confirm.kind === "remove" ? <Trash2 size={15} /> : <LogOut size={15} />}
           busy={action.busy}
           disabled={busy}
           error={action.error}

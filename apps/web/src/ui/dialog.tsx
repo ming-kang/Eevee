@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { TriangleAlert, X } from "lucide-react";
 import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { IconButton } from "./button.tsx";
@@ -12,12 +12,16 @@ export type DialogProps = {
   footer?: ReactNode;
   width?: "sm" | "md" | "lg";
   className?: string;
+  danger?: boolean;
+  initialFocusRef?: { readonly current: HTMLElement | null };
 };
 
 function outside(dialog: HTMLDialogElement, x: number, y: number) {
   const rect = dialog.getBoundingClientRect();
   return x < rect.left || x > rect.right || y < rect.top || y > rect.bottom;
 }
+
+let handoffTrigger: HTMLElement | null = null;
 
 export function Dialog({
   open,
@@ -27,6 +31,8 @@ export function Dialog({
   footer,
   width = "md",
   className = "",
+  danger = false,
+  initialFocusRef,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const backdrop = useRef(false);
@@ -35,19 +41,38 @@ export function Dialog({
   useLayoutEffect(() => {
     const node = ref.current;
     if (!open || !node) return;
-    const trigger = document.activeElement;
+    const active = document.activeElement;
+    const usable =
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      !active.closest("dialog:not([open])");
+    const trigger = usable ? active : handoffTrigger?.isConnected ? handoffTrigger : null;
     node.showModal();
+    const initial = initialFocusRef?.current;
+    if (initial && !initial.matches(":disabled")) initial.focus({ preventScroll: true });
+
     return () => {
       node.close();
-      if (
-        document.activeElement === document.body &&
-        trigger instanceof HTMLElement &&
-        trigger.isConnected
-      ) {
-        trigger.focus({ preventScroll: true });
+      if (trigger && trigger !== document.body) {
+        handoffTrigger = trigger;
+        queueMicrotask(() => {
+          handoffTrigger = null;
+        });
       }
+      queueMicrotask(() => {
+        const current = document.activeElement;
+        if (
+          (current === document.body || (current instanceof Node && node.contains(current))) &&
+          trigger &&
+          trigger !== document.body &&
+          trigger.isConnected &&
+          !trigger.closest("dialog:not([open])")
+        ) {
+          trigger.focus({ preventScroll: true });
+        }
+      });
     };
-  }, [open]);
+  }, [open, initialFocusRef]);
 
   if (!open) return null;
   return createPortal(
@@ -55,6 +80,7 @@ export function Dialog({
       ref={ref}
       className={`ui-dialog ${className}`}
       data-width={width}
+      data-danger={danger}
       aria-labelledby={heading}
       onCancel={(event) => {
         if (event.target !== event.currentTarget) return;
@@ -93,7 +119,10 @@ export function Dialog({
       }}
     >
       <header className="ui-dialog-header">
-        <h2 id={heading}>{title}</h2>
+        <h2 id={heading}>
+          {danger && <TriangleAlert size={18} className="ui-dialog-warning" aria-hidden="true" />}
+          {title}
+        </h2>
         <IconButton aria-label={labels.close} onClick={onClose}>
           <X size={16} />
         </IconButton>

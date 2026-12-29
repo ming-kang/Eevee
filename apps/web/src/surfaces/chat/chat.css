@@ -6,21 +6,24 @@
   container: ct-panel / inline-size;
 }
 .ct-header {
-  height: var(--shell-bar-height, 50px);
+  height: var(--shell-bar-height);
   flex: none;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 15px 0 23px;
+  gap: 8px;
+  padding: 0 15px 0 18px;
+  border-bottom: 1px solid var(--border);
   color: var(--text-primary);
   user-select: none;
 }
 .ct-header strong { font-size: var(--ui-text-md); font-weight: 600; }
 .ct-spirit {
   flex: none;
-  color: color-mix(in srgb, var(--text-primary) 54%, var(--accent));
-  --ct-face: color-mix(in srgb, var(--accent) 9%, var(--bg-surface));
-  --ct-fold: color-mix(in srgb, var(--accent) 52%, var(--ct-face));
+  width: 24px;
+  height: 24px;
+  color: var(--text-primary);
+  --ct-face: var(--bg-raised);
+  --ct-fold: var(--border-strong);
 }
 @media (prefers-reduced-motion: no-preference) {
   .ct-header[data-busy="true"] .ct-eyes { transform-origin: 13px 14px; animation: ct-blink .64s ease-out; }
@@ -33,7 +36,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-tertiary);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-text-md);
 }
 .ct-header button { color: var(--text-secondary); }
 .ct-header .ct-history { padding-inline: 6px; }
@@ -44,9 +47,10 @@
   text-align: left;
   padding: 7px 10px;
   gap: 9px;
+  font-size: var(--ui-text-md);
   line-height: 1.5;
-  background: var(--accent-soft);
-  color: var(--link);
+  background: var(--bg-selected);
+  color: var(--text-primary);
   border-radius: var(--radius-md);
 }
 .ct-question svg { flex: none; }

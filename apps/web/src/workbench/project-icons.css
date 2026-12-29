@@ -17,6 +17,6 @@
   border-radius: var(--radius-md);
 }
 .wb-icons button:hover { background: var(--bg-hover); }
-.wb-icons button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.wb-icons button[aria-pressed="true"] { background: var(--bg-selected); border-color: var(--selected-mark); box-shadow: inset 0 0 0 1px var(--selected-mark); }
 .wb-icons img { width: 34px; height: 34px; }
 .wb-icons img + img { position: absolute; bottom: 1px; right: 1px; width: 16px; height: 16px; }

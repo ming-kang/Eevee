@@ -457,6 +457,12 @@ function addEntry(state: History, entry: EntryRecord) {
   }
 }
 
+export function shouldCompactSender(row: ChatRow, previous?: ChatRow) {
+  if (row.kind !== "assistant") return false;
+  if (row.interim) return true;
+  return previous?.kind === "assistant" && !previous.interim && !!row.report === !!previous.report;
+}
+
 export function needsDialogue(rows: readonly ChatRow[]) {
   return (
     rows[0]?.kind === "earlier" &&

@@ -1,4 +1,5 @@
 import type { ProjectDetail, ProjectId } from "@eevee/protocol";
+import { Trash2 } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { useLocale } from "../../i18n.ts";
 import { client } from "../../lib/client.ts";
@@ -66,6 +67,7 @@ function DeleteProject({
       onClose={onClose}
       onConfirm={remove}
       danger
+      icon={<Trash2 size={15} />}
       busy={task.busy}
       disabled={typed !== title}
       error={task.error}
@@ -206,11 +208,12 @@ function ProjectEditor({
       <ProjectAssets active={active} projectId={id} />
       <div className="st-inline">
         <Button
-          className="st-danger"
+          danger
           variant="outline"
           disabled={busy || editor.dirty}
           onClick={() => setConfirm("delete")}
         >
+          <Trash2 size={15} />
           {p.deleteProject}
         </Button>
         {editor.dirty && <span className="st-note">{p.saveFirst}</span>}

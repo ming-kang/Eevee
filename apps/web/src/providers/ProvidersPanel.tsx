@@ -4,7 +4,7 @@ import type {
   ProviderDetail,
   ProviderSummary,
 } from "@eevee/protocol";
-import { ArrowLeft, ChevronRight, Plus, RotateCcw } from "lucide-react";
+import { ArrowLeft, ChevronRight, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useLocale } from "../i18n.ts";
 import { client } from "../lib/client.ts";
@@ -153,7 +153,8 @@ function ProviderPane({
         </div>
         <div className="pv-actions">
           {(custom || provider.hasConfigOverride) && (
-            <Button size="sm" className="st-danger" onClick={() => setRemoving(true)}>
+            <Button size="sm" danger variant="outline" onClick={() => setRemoving(true)}>
+              {custom ? <Trash2 size={14} /> : <RotateCcw size={14} />}
               {remove}
             </Button>
           )}
@@ -175,6 +176,7 @@ function ProviderPane({
           title={`${remove} · ${provider.name}`}
           confirm={remove}
           danger
+          icon={custom ? <Trash2 size={15} /> : <RotateCcw size={15} />}
           busy={task.busy}
           error={task.error}
           onClose={() => {

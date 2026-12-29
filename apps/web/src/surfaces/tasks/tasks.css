@@ -1,7 +1,7 @@
 .tk-surface, .tk-popover {
   min-width: 0;
   color: var(--text-body);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-text-md);
   font-variant-numeric: tabular-nums;
 }
 .tk-sheet {
@@ -26,7 +26,7 @@
 }
 .tk-toolbar { flex: none; padding-block: 37px 25px; gap: 4px; }
 .tk-heading { flex: 1; }
-.tk-heading h1 { color: var(--text-primary); font-size: 21px; line-height: 1.4; font-weight: 600; }
+.tk-heading h1 { color: var(--text-primary); font-size: var(--ui-title-size); line-height: 1.4; font-weight: 600; }
 .tk-heading h1:focus { outline: none; }
 .tk-heading .ui-button, .tk-meta .tk-worker { flex: 0 1 auto; min-width: 0; }
 .tk-heading button span, .tk-meta .tk-worker span, .tk-id, .tk-meta time, .tk-menu-title > span, .tk-outcome {
@@ -51,18 +51,19 @@
   flex: 1;
   height: 100%;
   color: var(--text-primary);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-text-md);
   outline: none;
 }
 .tk-search input { padding-left: 26px; cursor: pointer; }
 .tk-search input::placeholder, .tk-log-filter input::placeholder { color: var(--text-tertiary); }
 .tk-toolbar:is([data-query="true"],:has(.tk-search:focus-within)) .tk-search {
   width: min(39%, 220px);
-  border-color: var(--border-strong);
+  border-color: var(--control-edge);
   border-radius: var(--radius-sm);
 }
 .tk-toolbar:is([data-query="true"],:has(.tk-search:focus-within)) input { padding-left: 29px; cursor: text; }
-.tk-search:focus-within, .tk-log-filter:focus-within { box-shadow: 0 0 0 1px var(--focus-ring); }
+.tk-search:has(input:focus-visible), .tk-log-filter:has(input:focus-visible) { outline: var(--focus-outline); outline-offset: -2px; }
+.tk-log-filter button:focus-visible, .tk-search button:focus-visible { outline-offset: -2px; }
 .tk-choices { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; }
 .tk-choices button { max-width: 100%; text-align: start; }
 .tk-choices button > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -86,7 +87,7 @@
   padding: 12px 10px;
   text-align: start;
   border-radius: var(--radius-xs);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-text-md);
   line-height: 1.45;
   color: var(--text-tertiary);
   scroll-margin-block: 12px clamp(18px, 100dvh - 300px, 560px);
@@ -103,7 +104,7 @@
 .tk-row-head[aria-expanded="true"] .tk-chevron { transform: rotate(90deg); }
 .tk-secondary { gap: 12px; white-space: nowrap; min-height: 1.45em; }
 .tk-secondary .tk-id { font-size: inherit; }
-.tk-reason, .tk-error, .tk-row[data-failed="true"] .tk-outcome, .tk-stop.ui-button { color: var(--danger); }
+.tk-reason, .tk-error, .tk-row[data-failed="true"] .tk-outcome { color: var(--danger); }
 
 .tk-detail { padding-block: 8px 12px; }
 .tk-meta { gap: 14px; min-height: 24px; }
@@ -149,7 +150,7 @@
 .tk-paging { gap: 3px; margin-block: 4px; }
 .tk-paging .ui-button[data-size="sm"] { padding-inline: 5px; gap: 2px; }
 .tk-log-filter { height: 32px; margin-block: 8px; gap: 2px; padding-left: 9px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); }
-.tk-confirm p { color: var(--text-secondary); font-size: var(--ui-text-sm); margin-top: 12px; }
+.tk-confirm p { color: var(--text-secondary); font-size: var(--ui-text-md); margin-top: 12px; }
 .tk-confirm .ui-error { margin-top: 12px; }
 
 .tk-trigger { white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -176,7 +177,7 @@
 .tk-popover .tk-row-head { width: 100%; margin: 2px 0 0; padding: 9px 8px; scroll-margin: 0; }
 .tk-popover .tk-info { gap: 2px; }
 .tk-popover .tk-secondary { font-size: var(--ui-text-xs); }
-.tk-popover .tk-command-label { font-size: var(--ui-text-sm); }
+.tk-popover .tk-command-label { font-size: var(--ui-text-md); }
 .tk-more { padding-left: 8px; }
 
 @media (hover: hover) {
@@ -201,7 +202,7 @@
 @container sheet (max-width: 475px) {
   .tk-toolbar { padding-block: 24px 16px; gap: 3px; }
   .tk-heading { gap: 0; }
-  .tk-heading h1 { font-size: 19px; }
+  .tk-heading h1 { font-size: var(--ui-section-size); }
   .tk-heading .ui-button[data-size="sm"] { padding-inline: 3px; }
   .tk-toolbar .ui-segments { margin-left: 2px; font-size: var(--ui-text-xs); }
   .tk-toolbar .ui-segments > button { padding-inline: 6px; gap: 3px; }
@@ -212,7 +213,6 @@
 @container sheet (max-width: 380px) {
   .tk-toolbar { gap: 0; }
   .tk-heading:has(button) h1, .tk-quote span { display: none; }
-  .tk-heading h1 { font-size: 17px; }
   .tk-toolbar .ui-segments > button { padding-inline: 3px; }
   .tk-toolbar:is([data-query="true"],:has(.tk-search:focus-within)) .tk-refresh { display: none; }
   .tk-log-actions .tk-quote { padding-inline: 4px; }

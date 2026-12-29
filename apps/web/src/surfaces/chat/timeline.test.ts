@@ -12,7 +12,7 @@ import {
   type TranscriptItem,
 } from "@eevee/protocol";
 import { tailIdentity, targetRow } from "./locations.ts";
-import { needsDialogue, projectHistory, timeline } from "./timeline.ts";
+import { needsDialogue, projectHistory, shouldCompactSender, timeline } from "./timeline.ts";
 
 test("a tool-dense window requests context; dispatches retain deep links inside one process", () => {
   const items: TranscriptItem[] = [
@@ -83,6 +83,28 @@ function chat(items: TranscriptItem[], live?: LiveState) {
   return timeline(projectHistory(items), live).filter((row) => row.kind !== "date");
 }
 const state = (value: unknown) => liveStateOf({ docs: { "pi.live": value } });
+
+test("compact timestamps never hide the change from a Worker report to its final reply", () => {
+  const rows = chat([
+    user(1, "check"),
+    assistant(2, text("still checking"), call("status", "message_router", { message: "progress" })),
+    result(3, "status"),
+    assistant(4, text("done")),
+    assistant(5, text("more details")),
+  ]);
+  const messages = rows.flatMap((row, index) =>
+    row.kind === "assistant" || row.kind === "user"
+      ? [[row.kind === "user" ? row.bodyText : row.text, shouldCompactSender(row, rows[index - 1])]]
+      : [],
+  );
+  assert.deepEqual(messages, [
+    ["check", false],
+    ["still checking", true],
+    ["progress", false],
+    ["done", false],
+    ["more details", true],
+  ]);
+});
 
 test("routine cross-agent chatter and successful work collapse without losing evidence or hiding urgent facts", () => {
   const notice = (id: number, data: unknown) =>

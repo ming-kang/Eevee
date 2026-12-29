@@ -1,18 +1,25 @@
 .hs-mark.ui-button[aria-pressed="true"] svg { color: var(--accent); }
-.hs-mark-form { display: grid; gap: 14px; font-size: var(--ui-text-sm); }
+.hs-mark-form { display: grid; gap: 14px; font-size: var(--ui-text-md); }
 .hs-mark-form p { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
 .hs-mark-form textarea, .hs-mark-form input {
-  display: block; width: 100%; min-width: 0; border: 1px solid var(--border-strong);
-  background: var(--bg-surface); color: var(--text-primary); border-radius: var(--radius-md);
-  padding: 9px 11px; font: inherit; line-height: 1.65; resize: vertical;
+  display: block; width: 100%; min-width: 0; min-height: 34px; border: 1px solid var(--control-edge);
+  background-color: var(--bg-raised); color: var(--text-primary); border-radius: var(--radius-xs);
+  padding: 6px 10px; font: inherit; font-size: var(--ui-text-md); line-height: 20px; resize: vertical;
 }
-.hs-mark-form textarea { font-size: var(--ui-text-md); }
+.hs-mark-form textarea { padding-block: 8px; }
+.hs-mark-form :is(textarea, input):disabled {
+  opacity: 1; color: var(--text-tertiary); background-color: var(--bg-sunken);
+  border-color: var(--border-strong); border-style: dashed;
+}
+.hs-mark-form :is(textarea, input)::placeholder { color: var(--text-tertiary); opacity: 1; }
 .hs-mark-form .hs-mark-refs { display: flex; flex-wrap: wrap; gap: 6px; }
 .hs-mark-form .hs-mark-matches { display: grid; max-height: 214px; overflow-y: auto; }
-.hs-mark-form .hs-mark-match { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px; text-align: left; border-radius: var(--radius-sm); }
-.hs-mark-match[aria-pressed="true"] { color: var(--accent); }
-.hs-mark-match:enabled:hover { background: var(--bg-hover); }
-.hs-mark-match:disabled { opacity: 0.6; }
+.hs-mark-form .hs-mark-match { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 6px 8px; text-align: left; border-radius: var(--radius-sm); }
+.hs-mark-match[aria-pressed="true"] { color: var(--text-primary); background: var(--bg-selected); font-weight: 600; }
+.hs-mark-match:enabled:not([aria-pressed="true"]):hover { background: var(--bg-hover); }
+.hs-mark-match:focus-visible { outline-offset: -2px; }
+.hs-mark-match:disabled { opacity: 1; color: var(--text-tertiary); background: transparent; cursor: not-allowed; }
+.hs-mark-match:disabled > small { color: var(--text-tertiary); }
 .hs-mark-match > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hs-mark-match > small { flex: none; color: var(--text-secondary); font-size: var(--ui-text-xs); }
 .hs-mark-match > svg { flex: none; }

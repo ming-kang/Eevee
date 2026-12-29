@@ -37,16 +37,17 @@
 .q-option {
   display: flex;
   gap: 9px;
-  align-items: baseline;
+  align-items: flex-start;
   min-height: 38px;
   margin-inline: -8px;
   padding: 7px 8px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   font-size: var(--ui-text-md);
+  line-height: 22px;
   color: var(--text-body);
   cursor: pointer;
 }
-.q-option > input { flex: none; height: 15px; width: 15px; cursor: pointer; accent-color: var(--accent); transform: translateY(2px); }
+.q-option > input { flex: none; margin: 3px 0 0; cursor: pointer; }
 .q-option > span { min-width: 0; }
 @media (hover: hover) {
   .q-option:hover { background: var(--bg-hover); }
@@ -67,15 +68,11 @@
   width: 100%;
   min-width: 0;
   resize: vertical;
-  padding: 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-surface);
+  padding: 8px 10px;
   font-size: var(--ui-text-md);
-  line-height: 1.6;
+  line-height: 22px;
 }
 .q-input + .q-input, .q-prompt + .q-input { margin-top: 10px; }
-.q-input::placeholder { color: var(--text-tertiary); }
 .q-submit { flex-shrink: 0; white-space: nowrap; }
 .q-error { min-width: 0; flex-basis: 100%; }
 @media (pointer: coarse) {

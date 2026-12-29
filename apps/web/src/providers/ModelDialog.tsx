@@ -9,7 +9,7 @@ import {
   THINKING_LEVELS,
   type ThinkingLevelConfig,
 } from "@eevee/protocol";
-import { ScanSearch } from "lucide-react";
+import { RotateCcw, ScanSearch, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { client } from "../lib/client.ts";
 import { useQuery } from "../lib/use-query.ts";
@@ -217,10 +217,13 @@ export function ModelDialog({
       actions={
         (model?.hasOverride || model?.isCustom) && (
           <Button
-            className="st-danger pv-start"
+            className="pv-start"
+            danger
+            variant="outline"
             disabled={editor.busy || editor.dirty}
             onClick={() => setRemoving(true)}
           >
+            {model.isCustom ? <Trash2 size={15} /> : <RotateCcw size={15} />}
             {removeLabel}
           </Button>
         )
@@ -363,6 +366,7 @@ export function ModelDialog({
       {removing && model && (
         <Confirm
           danger
+          icon={model.isCustom ? <Trash2 size={15} /> : <RotateCcw size={15} />}
           title={`${removeLabel} · ${model.name}`}
           confirm={removeLabel}
           busy={task.busy}

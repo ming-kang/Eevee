@@ -44,6 +44,30 @@ export function Notice({
       <MarkdownView projectId={projectId} text={row.text || row.title || ""} />
     </div>
   );
+  if (row.source === "router") {
+    return (
+      <div className="ct-notice ct-delegation" data-source={row.source} data-entry-id={row.entryId}>
+        <div className="ct-sender" data-side="end">
+          <time dateTime={row.at === undefined ? undefined : new Date(row.at).toISOString()}>
+            {timeOf(locale, row.at)}
+          </time>
+          {ticketId || questionId ? (
+            <Button className="ct-source" title={subject} size="sm" onClick={open}>
+              <span>{subject}</span>
+              <ArrowUpRight size={13} aria-hidden="true" />
+            </Button>
+          ) : (
+            <strong>{subject}</strong>
+          )}
+        </div>
+        <div className="ct-bubble">
+          {row.status === "failed" && <span className="ct-failed">{t.failed}</span>}
+          {row.status === "stopped" && <span>{t.stopped}</span>}
+          {message}
+        </div>
+      </div>
+    );
+  }
   const routine = row.source === "worker" && row.status !== "failed" && row.status !== "stopped";
   const body = (
     <div className="ct-notice" data-source={row.source} data-entry-id={row.entryId}>

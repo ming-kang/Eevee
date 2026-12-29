@@ -13,7 +13,6 @@ a.pv-row:hover { background: var(--bg-hover); }
 .pv-row > .st-note { font-variant-numeric: tabular-nums; }
 .pv-stack { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
 .pv-stack > .st-field-label { margin: 0; }
-.pv-stack input::placeholder, .pv-stack textarea::placeholder, .pv-toolbar input::placeholder, .pv-models input::placeholder { color: var(--text-tertiary); opacity: 1; }
 .pv-stack p { margin: 0; }
 .pv-subhead { margin: 26px 0 10px; font-weight: 600; font-size: var(--ui-text-md); }
 .pv-dialog .ui-dialog-footer > .ui-error { flex-basis: 100%; }
@@ -31,18 +30,19 @@ fieldset.pv-stack { border: 0; padding: 0; margin: 0; }
 .pv-rule, .pv-header, .pv-option { grid-template-columns: minmax(0,1fr) minmax(0,1.3fr) auto; margin: 7px 0; }
 .pv-option code, .pv-inherited code { font-size: var(--ui-text-xs); }
 .pv-details { border-top: 1px solid var(--border); padding-top: 10px; }
-.pv-details summary { cursor:pointer; font-size: var(--ui-text-sm); font-weight: 500; min-height: 25px; }
+.pv-details summary { cursor:pointer; font-size: var(--ui-text-md); font-weight: 500; min-height: 25px; }
 .pv-details[open] summary { margin-bottom: 9px; }
 .pv-details textarea.st-field { font-family: var(--font-mono); font-size: var(--ui-text-xs); min-height: 59px; }
 .pv-check, .pv-inherited { display: flex; align-items: center; gap: 7px; }
 .pv-check, .pv-pick { cursor: pointer; }
 .pv-inherited { justify-content: space-between; margin: 8px 0; }
-.pv-check input, .pv-pick input { margin: 0; accent-color: var(--accent); }
+.pv-check input, .pv-pick input { margin: 0; flex: none; }
 .pv-actions .pv-check { margin-inline: 4px; }
 .pv-filter { position: sticky; top: -16px; background: var(--bg-raised); padding: 8px 0; margin-bottom: 0; }
 .pv-pick { min-height: 43px; }
 .pv-connection { border-block: 1px solid var(--border); padding: 10px 0; }
-.pv-connection .pv-name { flex: 1; }
+.pv-connection { gap: 10px 16px; }
+.pv-connection .pv-name { flex: 1 1 160px; }
 .pv-warning { color: var(--warning); margin-block: 12px; }
 @media (max-width: 510px) {
   .pv-pair { grid-template-columns: minmax(0,1fr); }

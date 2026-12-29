@@ -4,14 +4,14 @@
   margin-inline: auto;
   padding-block: 37px 78px;
   color: var(--text-primary);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-text-md);
 }
 .bd-heading, .bd-filters, .bd-search, .bd-link, .bd-row, .bd-pager, .bd-size {
   display: flex;
   align-items: center;
 }
 .bd-heading { margin-bottom: 25px; gap: 8px; min-height: 31px; }
-.bd-heading h1 { font-size: calc(var(--ui-text-md) * 1.5); line-height: 1.35; font-weight: 620; }
+.bd-heading h1 { font-size: var(--ui-title-size); line-height: 1.35; font-weight: 620; }
 .bd-questions.ui-button { margin-inline: auto -7px; padding-inline: 6px; gap: 7px; }
 .bd-questions span { color: var(--accent); font-weight: 500; font-variant-numeric: tabular-nums; }
 .bd-prompt {
@@ -39,10 +39,10 @@
   height: 34px;
   gap: 7px;
   padding-inline: 9px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--control-edge);
   border-radius: var(--radius-sm);
 }
-.bd-search:focus-within { border-color: color-mix(in srgb, var(--text-primary) 50%, transparent); }
+.bd-search:has(input:focus-visible) { border-color: transparent; outline: var(--focus-outline); outline-offset: -2px; }
 .bd-search input {
   flex: 1;
   min-width: 0;
@@ -89,7 +89,7 @@
 .bd-id {
   flex: none;
   min-width: 32px;
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-text-md);
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
@@ -103,7 +103,7 @@
 .bd-row time { margin-inline-start: auto; }
 .bd-state {
   flex: 0 0 52px;
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-text-md);
   text-align: right;
   color: var(--text-secondary);
   white-space: nowrap;
@@ -126,19 +126,14 @@
 }
 .bd-size { margin-inline-end: auto; gap: 6px; }
 .bd-size select {
-  min-width: 46px;
-  height: 30px;
+  min-width: 66px;
   padding-left: 6px;
   color: var(--text-secondary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
-  background: var(--bg-surface);
 }
 .bd-confirm { display: grid; gap: 8px; overflow-wrap: anywhere; color: var(--text-secondary); }
 .bd-confirm strong { color: var(--text-primary); font-size: var(--ui-text-md); font-weight: 600; }
 .bd-confirm strong span { margin-right: 4px; color: var(--text-tertiary); font-size: var(--ui-text-xs); }
 .bd-confirm [role="alert"] { color: var(--danger); }
-.bd-delete.ui-button[data-variant="solid"] { background: var(--danger); color: var(--bg-surface); }
 @media (hover: hover) {
   .bd-menu, .bd-refresh:not([aria-busy]) { opacity: 0; }
   .bd-row:is(:hover,:focus-within) .bd-menu, .bd-menu[aria-expanded="true"], .bd-heading:is(:hover,:focus-within) .bd-refresh { opacity: 1; }

@@ -1,6 +1,6 @@
 import { EeveeApiError, isApiError } from "@eevee/protocol/client";
 import { Copy } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { client } from "../../lib/client.ts";
 import { useQuery } from "../../lib/use-query.ts";
 import { Button, Dialog, ErrorBanner, IconButton, pushToast, Spinner } from "../../ui/index.ts";
@@ -35,6 +35,8 @@ export function FileEditor({
   const [restored] = useState(() => !!draft);
   const [dialog, setDialog] = useState<"discard" | "compare">();
   const [issue, setIssue] = useState<unknown>();
+  const discardCancelRef = useRef<HTMLButtonElement>(null);
+  const compareKeepRef = useRef<HTMLButtonElement>(null);
   const text = draft?.text ?? initial.text;
   const oversized = tooLarge(text);
   const detached = binding !== initial.binding || isApiError(issue, "revision_conflict");
@@ -138,14 +140,18 @@ export function FileEditor({
         />
       </Suspense>
       <Dialog
+        danger
         open={dialog === "discard"}
+        initialFocusRef={discardCancelRef}
         title={t.confirm}
         width="sm"
         onClose={() => setDialog(undefined)}
         footer={
           <>
-            <Button onClick={() => setDialog(undefined)}>{t.keep}</Button>
-            <Button variant="solid" onClick={discard}>
+            <Button ref={discardCancelRef} onClick={() => setDialog(undefined)}>
+              {t.keep}
+            </Button>
+            <Button danger variant="solid" onClick={discard}>
               {t.discard}
             </Button>
           </>
@@ -155,20 +161,22 @@ export function FileEditor({
       </Dialog>
       <Dialog
         open={dialog === "compare"}
+        initialFocusRef={compareKeepRef}
         title={`${t.disk} → ${t.mine}`}
         width="lg"
         className="fp-comparison"
         onClose={() => setDialog(undefined)}
         footer={
           <>
-            <Button disabled={saving} onClick={() => setDialog(undefined)}>
+            <Button ref={compareKeepRef} disabled={saving} onClick={() => setDialog(undefined)}>
               {t.keep}
             </Button>
             <Button disabled={saving} onClick={() => setDialog("discard")}>
               {t.reload}
             </Button>
             <Button
-              variant="solid"
+              danger
+              variant="outline"
               loading={saving}
               disabled={
                 oversized ||

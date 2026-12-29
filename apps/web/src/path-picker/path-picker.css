@@ -1,12 +1,16 @@
 .pp-dialog .ui-dialog-body { display:flex; min-height:0; flex:1; overflow:hidden; }
-.pp-body { display:flex; flex-direction:column; width:100%; min-width:0; min-height:0; gap:12px; font-size:var(--ui-text-sm); }
+.pp-body { display:flex; flex-direction:column; width:100%; min-width:0; min-height:0; gap:12px; font-size:var(--ui-text-md); }
 .pp-bar,.pp-path,.pp-new,.pp-actions,.pp-search,.pp-name,.pp-picked,.pp-state,.pp-next { display:flex; align-items:center; gap:5px; min-width:0; }
 .pp-dialog svg { flex:none; }
-.pp-dialog button { font-size:var(--ui-text-sm); }
-.pp-path,.pp-search,.pp-new input { background:var(--bg-surface); border:1px solid var(--border-strong); border-radius:var(--radius-sm); min-height:34px; padding-inline:8px 3px; }
+.pp-dialog button { font-size:var(--ui-text-md); }
+.pp-path,.pp-search,.pp-new input { background:var(--bg-raised); border:1px solid var(--control-edge); border-radius:var(--radius-xs); min-height:34px; }
+.pp-path,.pp-search { padding-inline:8px 3px; }
+.pp-new input { padding:6px 10px; font-size:var(--ui-text-md); line-height:20px; }
 .pp-path { flex:1; gap:0; overflow:hidden; }
-.pp-path:focus-within,.pp-search:focus-within,.pp-new input:focus { border-color:var(--focus-ring); }
-.pp-path input,.pp-new input,.pp-search input { min-width:0; flex:1; width:100%; color:var(--text-primary); outline:none; }
+.pp-path:has(input:focus-visible),.pp-search:has(input:focus-visible) { border-color:transparent; outline:var(--focus-outline); outline-offset:-2px; }
+.pp-dialog :is(.pp-path,.pp-search,.pp-places,.pp-picked) button:focus-visible { outline-offset:-2px; }
+.pp-path input,.pp-search input { min-width:0; flex:1; width:100%; color:var(--text-primary); outline:none; }
+.pp-new input { min-width:0; flex:1; width:100%; color:var(--text-primary); }
 .pp-search { width:26%; color:var(--text-tertiary); }
 .pp-crumbs { display:flex; align-items:center; gap:1px; overflow-x:auto; flex:1; scrollbar-width:none; min-width:0; }
 .pp-crumbs .ui-button { padding-inline:4px; max-width:215px; }
@@ -16,20 +20,21 @@
 .pp-places { background:var(--bg-hover); padding:9px 7px; border-right:1px solid var(--border); }
 .pp-places strong { font-size:var(--ui-text-xs); color:var(--text-tertiary); display:block; padding:5px 8px; font-weight:500; }
 .pp-places .ui-button { width:100%; justify-content:flex-start; font-weight:400; }
-.pp-places .ui-button[aria-current] { background:var(--bg-active); }
+.pp-places .ui-button[aria-current] { background:var(--bg-selected); font-weight:600; color:var(--text-primary); }
 .pp-places div+div { margin-top:10px; }
 .pp-list-panel { display:grid; grid-template-rows:auto minmax(0,1fr); min-height:0; min-width:0; container-type:inline-size; }
 .pp-grid { width:100%; display:grid; align-items:center; grid-template-columns:minmax(0,1fr) 110px 30px; min-height:34px; }
 [data-files=true] .pp-grid { grid-template-columns:minmax(0,1fr) 85px 110px 30px; }
 .pp-list { min-height:1px; }
-.pp-list:focus-visible { outline:none; }
+.pp-list:focus-visible { outline-offset:-2px; }
+.pp-list:focus-visible:has([data-active=true]) { outline:none; }
 .pp-heading { border-bottom:1px solid var(--border); color:var(--text-secondary); }
 .pp-heading .ui-button { justify-content:start; padding:0 9px; width:fit-content; font-size:var(--ui-text-xs); }
 .pp-heading .pp-size { justify-self:end; }
 .pp-row { cursor:default; text-align:left; border:0; margin:0; padding:0; background:transparent; color:var(--text-primary); }
-.pp-row:hover,.pp-list:focus-within .pp-row[data-active=true] { background:var(--bg-hover); }
-.pp-list:focus-within .pp-row[data-active=true] { box-shadow:inset 2px 0 var(--accent); }
-.pp-list .pp-row[aria-selected=true] { background:var(--accent-soft); }
+.pp-row:hover { background:var(--bg-hover); }
+.pp-list:focus-visible .pp-row[data-active=true],.pp-row:focus-visible { outline:var(--focus-outline); outline-offset:-2px; }
+.pp-list .pp-row[aria-selected=true] { background:var(--bg-selected); font-weight:600; }
 .pp-name { padding-left:10px; gap:8px; }
 .pp-row .pp-modifiedAt,.pp-row .pp-size { color:var(--text-secondary); font-size:var(--ui-text-xs); padding-inline:9px; }
 .pp-row .pp-size { text-align:right; }

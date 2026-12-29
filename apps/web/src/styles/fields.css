@@ -1,0 +1,231 @@
+:root {
+  --ev-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2351514b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+:root[data-theme="dark"] {
+  --ev-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23c7c6bd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+.st-field,
+.wb-fields-row input,
+.wb-create-name,
+.wb-create-body textarea,
+.q-input,
+.login-stack input:not([type="checkbox"]):not([type="radio"]),
+.login-stack select {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--control-edge);
+  border-radius: var(--radius-xs);
+  background-color: var(--bg-raised);
+  color: var(--text-primary);
+}
+
+.st-field {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: var(--ui-text-md);
+  line-height: 20px;
+}
+textarea.st-field,
+.wb-create-body textarea {
+  resize: vertical;
+  min-height: 100px;
+  padding: 8px 10px;
+}
+.wb-create-body textarea { min-height: 0; }
+.wb-fields-row input,
+.wb-create-name {
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: var(--ui-text-md);
+  line-height: 20px;
+}
+
+.st-field::placeholder,
+.wb-fields-row input::placeholder,
+.wb-create-name::placeholder,
+.wb-create-body textarea::placeholder,
+.q-input::placeholder,
+.login-stack input::placeholder {
+  color: var(--text-tertiary);
+  opacity: 1;
+}
+
+select:not([multiple]):where(:not(.md-genui select)) {
+  appearance: none;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  padding-inline-end: 34px;
+  border: 1px solid var(--control-edge);
+  border-radius: var(--radius-xs);
+  background-color: var(--bg-raised);
+  background-image: var(--ev-select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 16px 16px;
+  font-size: var(--ui-text-md);
+  line-height: 20px;
+}
+select:not([multiple]):disabled {
+  cursor: not-allowed;
+}
+
+input[type="checkbox"]:where(:not([role="switch"], .md-view *, .md-genui *)),
+input[type="radio"]:where(:not(.md-view *, .md-genui *)) {
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  vertical-align: middle;
+  background-color: var(--bg-raised);
+  border: 1px solid var(--control-edge);
+  border-radius: 4px;
+  cursor: pointer;
+}
+input[type="radio"]:where(:not(.md-view *, .md-genui *)) {
+  border-radius: 50%;
+}
+input[type="checkbox"]:checked:where(:not([role="switch"], .md-view *, .md-genui *)),
+input[type="radio"]:checked:where(:not(.md-view *, .md-genui *)) {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+input[type="checkbox"]:checked:where(:not([role="switch"], .md-view *, .md-genui *))::before {
+  content: "";
+  width: 5px;
+  height: 9px;
+  border: solid var(--accent-fg);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+input[type="radio"]:checked:where(:not(.md-view *, .md-genui *))::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: 0;
+  border-radius: 50%;
+  background-color: var(--accent-fg);
+}
+
+input[role="switch"] {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  padding: 2px;
+  vertical-align: middle;
+  background-color: var(--bg-raised);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+input[role="switch"]::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background-color: var(--text-secondary);
+  transition: transform var(--ease-ui), background-color var(--ease-ui);
+}
+input[role="switch"]:checked {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+input[role="switch"]:checked::before {
+  background-color: var(--accent-fg);
+  transform: translateX(14px);
+}
+
+@media (hover: hover) {
+  input[type="checkbox"]:enabled:where(:not([role="switch"], .md-view *, .md-genui *)):hover,
+  input[type="radio"]:enabled:where(:not(.md-view *, .md-genui *)):hover,
+  input[role="switch"]:enabled:hover {
+    border-color: var(--accent);
+  }
+}
+
+.st-field:disabled,
+.wb-fields-row input:disabled,
+.wb-create-name:disabled,
+.wb-create-body textarea:disabled,
+.q-input:disabled,
+.login-stack input:disabled,
+.login-stack select:disabled {
+  opacity: 1;
+  color: var(--text-tertiary);
+  background-color: var(--bg-sunken);
+  border-color: var(--border-strong);
+  border-style: dashed;
+}
+input[type="checkbox"]:disabled:where(:not([role="switch"], .md-view *, .md-genui *)),
+input[type="radio"]:disabled:where(:not(.md-view *, .md-genui *)),
+input[role="switch"]:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+  background-color: var(--bg-sunken);
+  border-color: var(--border-strong);
+}
+input[type="checkbox"]:checked:disabled:where(:not([role="switch"], .md-view *, .md-genui *)),
+input[type="radio"]:checked:disabled:where(:not(.md-view *, .md-genui *)),
+input[role="switch"]:checked:disabled {
+  background-color: var(--text-tertiary);
+  border-color: var(--text-tertiary);
+}
+input[role="switch"]:disabled::before {
+  background-color: var(--text-tertiary);
+}
+input[role="switch"]:checked:disabled::before {
+  background-color: var(--bg-raised);
+}
+
+input[aria-invalid="true"]:not(:disabled),
+select[aria-invalid="true"]:not(:disabled),
+textarea[aria-invalid="true"]:not(:disabled) {
+  border-color: var(--danger);
+}
+
+@media (forced-colors: active) {
+  input[type="checkbox"],
+  input[type="radio"],
+  input[role="switch"],
+  input[type="checkbox"]:checked,
+  input[type="radio"]:checked,
+  input[role="switch"]:checked {
+    appearance: auto;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    border: revert;
+    background: revert;
+    forced-color-adjust: auto;
+  }
+  input[type="checkbox"]::before,
+  input[type="radio"]::before,
+  input[role="switch"]::before,
+  input[type="checkbox"]:checked::before,
+  input[type="radio"]:checked::before,
+  input[role="switch"]:checked::before {
+    content: none;
+  }
+  select:not([multiple]):where(:not(.md-genui select)) {
+    appearance: auto;
+    min-height: 0;
+    padding: revert;
+    border: revert;
+    background: revert;
+    forced-color-adjust: auto;
+  }
+}

@@ -14,7 +14,7 @@ export const codeStyle = `
   --diffs-addition-color-override:var(--success);
   --diffs-deletion-color-override:var(--danger);
   --diffs-modified-color-override:var(--accent);
-  --diffs-bg-selection-override:color-mix(in srgb,var(--accent) 13%,var(--bg-surface));
+  --diffs-bg-selection-override:var(--bg-selected);
   --diffs-bg-selection-number-override:var(--diffs-bg-selection-override);
   --diffs-bg-addition-override:color-mix(in srgb,var(--success) 9%,var(--bg-surface));
   --diffs-bg-deletion-override:color-mix(in srgb,var(--danger) 9%,var(--bg-surface));
@@ -27,6 +27,6 @@ export const codeStyle = `
   tab-size:2;
 }
 [data-column-number] { font-size:var(--ui-text-xs); }
-[data-column-number][data-selected-line] { box-shadow:inset 3px 0 var(--accent); }
+[data-column-number][data-selected-line] { color:var(--accent); font-weight:600; }
 [data-code] { scrollbar-width:thin; scrollbar-color:var(--border-strong) transparent; }
 `;

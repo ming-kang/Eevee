@@ -17,7 +17,7 @@
 .md-legend i { width:8px; height:8px; border-radius:50%; }
 .md-chart details summary { color:var(--text-secondary); font-size:var(--ui-text-xs); width:fit-content; padding:4px 0; }
 .md-genui :is(.md-chart,.md-calendar) figcaption, .md-period > div:first-child { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:3px 12px; color:var(--text-secondary); margin-bottom:6px; font-size:var(--ui-text-xs); }
-.md-genui :is(.md-chart,.md-calendar,.md-period) strong { color:var(--text-primary); font-size:var(--ui-text-sm); font-weight:580; }
+.md-genui :is(.md-chart,.md-calendar,.md-period) strong { color:var(--text-primary); font-size:var(--ui-text-md); font-weight:580; }
 .md-time-axis { height:7px; background:var(--bg-active); border-radius:var(--radius-xs); position:relative; color:var(--accent); overflow:hidden; }
 .md-time-axis > span { position:absolute; inset-block:0; min-width:6px; max-width:100%; border-radius:inherit; background:currentColor; }
 .md-week { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; font-variant-numeric:tabular-nums; text-align:center; }

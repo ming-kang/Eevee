@@ -1,5 +1,12 @@
 import { deepEqualJson } from "@eevee/protocol";
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { client } from "../../lib/client.ts";
 import { useQuery } from "../../lib/use-query.ts";
 import { Button, Dialog, ErrorBanner, errorToast, pushToast } from "../../ui/index.ts";
@@ -139,6 +146,7 @@ export function Confirm({
   confirm,
   onClose,
   onConfirm,
+  icon,
   busy,
   error,
   disabled,
@@ -149,31 +157,43 @@ export function Confirm({
   children: ReactNode;
   onClose: () => void;
   onConfirm: () => void;
+  icon?: ReactNode;
   busy?: boolean;
   disabled?: boolean;
   error?: unknown;
   danger?: boolean;
 }) {
   const t = useLabels();
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const wasBusy = useRef(busy);
+  useLayoutEffect(() => {
+    const ended = wasBusy.current && !busy;
+    wasBusy.current = busy;
+    if (ended && document.activeElement === document.body)
+      cancelRef.current?.focus({ preventScroll: true });
+  }, [busy]);
   return (
     <Dialog
       open
+      danger={danger}
+      initialFocusRef={cancelRef}
       title={title}
       onClose={() => {
         if (!busy) onClose();
       }}
       footer={
         <>
-          <Button disabled={busy} onClick={onClose}>
+          <Button ref={cancelRef} disabled={busy} onClick={onClose}>
             {t.cancel}
           </Button>
           <Button
+            danger={danger}
             variant="solid"
-            className={danger ? "st-danger" : undefined}
             loading={busy}
             disabled={disabled}
             onClick={onConfirm}
           >
+            {icon}
             {confirm}
           </Button>
         </>
@@ -222,6 +242,7 @@ export function SaveControls({
         <Confirm
           title={t.discard}
           confirm={t.discard}
+          danger
           onClose={() => setDiscarding(false)}
           onConfirm={() => {
             setDiscarding(false);

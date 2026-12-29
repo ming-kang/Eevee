@@ -1,23 +1,12 @@
-.wb-fields, .wb-field-options { display: grid; gap: 8px; min-width: 0; width: 100%; }
-.wb-fields > legend { padding: 0 0 7px; font-size: var(--ui-text-sm); font-weight: 550; }
+.wb-fields, .wb-field-options { display: grid; gap: 8px; min-width: 0; width: 100%; border: 0; padding: 0; margin: 0; }
+.wb-fields > legend { padding: 0 0 7px; font-size: var(--ui-text-md); font-weight: 550; }
 .wb-fields > button { justify-self: start; margin-left: -6px; }
-.wb-fields-row { display: flex; gap: 4px; align-items: center; }
-.wb-fields-row input, .wb-create-name, .wb-create-body textarea {
-  min-width: 0;
-  width: 100%;
-  flex: 1;
-  font: var(--ui-text-sm)/1.55 var(--font-ui);
-  padding: 7px 10px;
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-}
-.wb-fields-row input[aria-invalid] { border-color: var(--danger); }
-.wb-fields-row input:focus, .wb-create-name:focus, .wb-create-body textarea:focus { outline: 1px solid var(--focus-ring); outline-offset: 0; border-color: var(--focus-ring); }
+.wb-fields-row { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.wb-fields-row input, .wb-create-name { min-width: 0; width: 100%; flex: 1; }
 .wb-env-row input { font-family: var(--font-mono); }
-.wb-fields .wb-field-options { padding: 8px 0; color: var(--text-secondary); }
-.wb-field-options label { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
+.wb-fields .wb-field-options { padding: 8px 0; color: var(--text-secondary); font-size: var(--ui-text-md); }
+.wb-field-options label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; line-height: 20px; }
+.wb-field-options label > input { margin-top: 2px; }
 .wb-field-options legend { padding-top: 8px; overflow-wrap: anywhere; color: var(--text-tertiary); }
-.wb-field-error, .wb-field-note { margin-top: 4px; font-size: var(--ui-text-xs); color: var(--danger); overflow-wrap: anywhere; }
+.wb-field-error, .wb-field-note { margin-top: 4px; font-size: var(--ui-text-md); line-height: 18px; color: var(--danger); overflow-wrap: anywhere; }
 .wb-field-note { color: var(--warning); }

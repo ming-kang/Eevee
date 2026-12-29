@@ -5,6 +5,7 @@ export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "ghost" | "subtle" | "outline" | "solid";
   size?: "sm" | "md";
   loading?: boolean;
+  danger?: boolean;
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
@@ -12,6 +13,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     variant = "ghost",
     size = "md",
     loading = false,
+    danger,
     className = "",
     type = "button",
     disabled,
@@ -30,6 +32,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       className={`ui-button ${className}`}
       data-variant={variant}
       data-size={size}
+      data-danger={danger}
     >
       {loading && <Spinner />}
       {children}

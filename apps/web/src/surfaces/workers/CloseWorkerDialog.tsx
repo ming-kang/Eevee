@@ -1,3 +1,4 @@
+import { CircleStop, CircleX } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useLocale } from "../../i18n.ts";
 import { client } from "../../lib/client.ts";
@@ -31,8 +32,13 @@ export function CloseWorkerDialog({ target, dismiss, refresh }: Props) {
   const [blocked, setBlocked] = useState<BlockedClose>();
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const request = useRef<AbortController | undefined>(undefined);
   useLayoutEffect(() => () => request.current?.abort(), []);
+  const blockedStep = blocked !== undefined;
+  useLayoutEffect(() => {
+    if (blockedStep) cancelRef.current?.focus({ preventScroll: true });
+  }, [blockedStep]);
   const confirmation = blocked ?? preview.data;
   const changed = !preview.loading && !confirmation && preview.error === undefined;
 
@@ -74,18 +80,20 @@ export function CloseWorkerDialog({ target, dismiss, refresh }: Props) {
 
   return (
     <Dialog
-      key={blocked?.reason ?? "close"}
       open
+      danger
+      initialFocusRef={cancelRef}
       width={blocked ? "md" : "sm"}
       title={blocked ? t.stopConfirm : t.confirm}
       onClose={cancel}
       footer={
         <>
-          <Button disabled={busy} onClick={cancel}>
+          <Button ref={cancelRef} disabled={busy} onClick={cancel}>
             {blocked ? t.keep : t.cancel}
           </Button>
           {confirmation && (
-            <Button variant="solid" loading={busy} onClick={submit}>
+            <Button danger variant="solid" loading={busy} onClick={submit}>
+              {blocked ? <CircleStop size={15} /> : <CircleX size={15} />}
               {blocked ? t.stopAll : t.close}
             </Button>
           )}

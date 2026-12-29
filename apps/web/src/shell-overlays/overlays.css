@@ -34,7 +34,9 @@
   align-items: center;
   gap: 10px;
   min-height: 48px;
-  padding: 0 46px 0 12px;
+  margin-right: 42px;
+  padding: 0 8px 0 12px;
+  border-radius: var(--radius-sm);
   color: var(--text-tertiary);
 }
 
@@ -51,7 +53,8 @@
 }
 
 .go-search input::placeholder { color: var(--text-tertiary); }
-.go-search:focus-within svg { color: var(--accent); }
+.go-search:has(input:focus-visible) { outline: var(--focus-outline); outline-offset: -2px; }
+.go-search:focus-within svg { color: var(--focus-ring); }
 
 .go-results {
   margin-top: 3px;
@@ -82,11 +85,12 @@
   background: transparent;
   border: none;
   border-radius: var(--radius-xs);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-text-md);
   text-align: start;
 }
 
-.go-option[aria-selected="true"] { background: var(--bg-active); }
+.go-option[aria-selected="true"] { background: var(--bg-selected); }
+.go-option[aria-selected="true"] .go-label { font-weight: 600; }
 .go-option > svg { flex: none; color: var(--text-secondary); }
 .go-option .wb-avatar { width: 16px; height: 16px; }
 .go-option .go-label,
@@ -112,7 +116,7 @@
   margin: 4px 9px 0;
   min-height: 27px;
   color: var(--text-tertiary);
-  font-size: var(--ui-text-2xs);
+  font-size: var(--ui-text-xs);
 }
 .go-hints .ui-button { margin-left: auto; color: var(--text-secondary); }
 .go-help .ui-dialog-header h2,
@@ -123,7 +127,7 @@
   justify-content: space-between;
   align-items: baseline;
   padding: 7px 0;
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-text-md);
 }
 .go-help dd { text-align: right; }
 .go-help dl > div + div { border-top: 1px solid var(--border); }

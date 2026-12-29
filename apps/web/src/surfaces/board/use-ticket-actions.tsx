@@ -1,5 +1,6 @@
 import type { RouterQuestion, TicketId } from "@eevee/protocol";
 import { isApiError } from "@eevee/protocol/client";
+import { Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useLocale } from "../../i18n.ts";
 import { client } from "../../lib/client.ts";
@@ -20,6 +21,7 @@ export function useTicketActions(
   const [previews] = useState(() => new TicketPreviews());
   const [confirm, setConfirm] = useState<Confirmation & { changed: boolean }>();
   const [saving, setSaving] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const write = useRef<AbortController | undefined>(undefined);
 
   useLayoutEffect(() => {
@@ -86,19 +88,22 @@ export function useTicketActions(
   const dialog = active && confirm && (
     <Dialog
       open
+      danger={confirm.action === "delete"}
+      initialFocusRef={cancelRef}
       title={text.action[confirm.action]}
       onClose={dismiss}
       footer={
         <>
-          <Button disabled={saving} onClick={dismiss}>
+          <Button ref={cancelRef} disabled={saving} onClick={dismiss}>
             {text.cancel}
           </Button>
           <Button
-            className={confirm.action === "delete" ? "bd-delete" : undefined}
+            danger={confirm.action === "delete"}
             variant="solid"
             loading={saving}
             onClick={() => submit(confirm)}
           >
+            {confirm.action === "delete" && <Trash2 size={15} />}
             <span>{text.action[confirm.action]}</span>
           </Button>
         </>

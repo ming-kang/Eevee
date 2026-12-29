@@ -1,6 +1,6 @@
 import { type BackgroundTaskRecord, isActiveTaskStatus } from "@eevee/protocol";
-import { ArrowUpRight, Square } from "lucide-react";
-import { useState } from "react";
+import { ArrowUpRight, CircleStop } from "lucide-react";
+import { useRef, useState } from "react";
 import { useLocale } from "../../i18n.ts";
 import { client } from "../../lib/client.ts";
 import { getRoute, navigate } from "../../router-store.ts";
@@ -15,6 +15,7 @@ function StopButton({ projectId, owner, task, update }: ActionProps) {
   const t = labels[useLocale()];
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const [failure, setFailure] = useState<unknown>();
   function cancel() {
     if (pending) return;
@@ -30,7 +31,9 @@ function StopButton({ projectId, owner, task, update }: ActionProps) {
       update(result.task);
       setConfirming(false);
       requestAnimationFrame(() => {
-        if (getRoute() === route) focusOpenTask(task.id);
+        requestAnimationFrame(() => {
+          if (getRoute() === route) focusOpenTask(task.id);
+        });
       });
     } catch (error) {
       setFailure(error);
@@ -43,33 +46,38 @@ function StopButton({ projectId, owner, task, update }: ActionProps) {
     <>
       <Button
         size="sm"
+        danger
+        variant="outline"
         className="tk-stop"
         disabled={task.status === "stopping"}
         aria-label={t.stop}
         title={t.stop}
         onClick={() => setConfirming(true)}
       >
-        <Square size={12} />
+        <CircleStop size={14} />
         <span>{t.stop}</span>
       </Button>
       <Dialog
+        danger
         width="sm"
         className="tk-confirm"
         open={confirming}
+        initialFocusRef={cancelRef}
         title={t.confirmStop(task.id)}
         onClose={cancel}
         footer={
           <>
-            <Button disabled={pending} onClick={cancel}>
+            <Button ref={cancelRef} disabled={pending} onClick={cancel}>
               {t.cancel}
             </Button>
             <Button
-              variant="outline"
-              className="tk-stop"
+              danger
+              variant="solid"
               loading={pending}
               disabled={task.status === "stopping"}
               onClick={stop}
             >
+              <CircleStop size={15} />
               {t.stop}
             </Button>
           </>

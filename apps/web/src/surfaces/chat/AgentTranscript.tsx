@@ -13,7 +13,7 @@ import { dateOf, labels } from "./labels.ts";
 import { linkedEntry } from "./locations.ts";
 import { MessageView, SelectionQuote } from "./MessageView.tsx";
 import { Failure, Notice, Summary } from "./Notices.tsx";
-import { type ChatRow, projectHistory, timeline } from "./timeline.ts";
+import { type ChatRow, projectHistory, shouldCompactSender, timeline } from "./timeline.ts";
 import { useReading } from "./use-reading.ts";
 import "./transcript.css";
 
@@ -24,11 +24,13 @@ const Row = memo(function Row({
   context,
   reveal,
   connected,
+  compactSender,
 }: {
   row: ChatRow;
   context: Context;
   reveal?: number;
   connected: boolean;
+  compactSender?: boolean;
 }) {
   const locale = useLocale();
   const t = labels[locale];
@@ -38,7 +40,7 @@ const Row = memo(function Row({
       return owner.kind === "router" && <div className="ct-date">{dateOf(locale, row.at)}</div>;
     case "user":
     case "assistant":
-      return <MessageView row={row} context={context} />;
+      return <MessageView row={row} context={context} compactSender={compactSender} />;
     case "process":
       return <Process row={row} context={context} reveal={reveal} />;
     case "notice":
@@ -145,7 +147,7 @@ function Conversation({
           <div className="ct-dialogue">
             {!rows.length && <EmptyState title={router ? t.empty : t.noMessages} />}
             <div className="ct-rows">
-              {rows.map((row) => (
+              {rows.map((row, index) => (
                 <div
                   key={row.key}
                   className="ct-row"
@@ -175,6 +177,7 @@ function Conversation({
                       context={context}
                       reveal={row === focus ? reveal : undefined}
                       connected={agent.connection === "open"}
+                      compactSender={shouldCompactSender(row, rows[index - 1])}
                     />
                   )}
                 </div>

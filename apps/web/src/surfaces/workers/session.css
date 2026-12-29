@@ -15,7 +15,7 @@
   margin-inline: -12px;
   padding: 14px 12px;
   border-radius: var(--radius-sm);
-  font: var(--ui-text-sm)/1.55 var(--font-ui);
+  font: var(--ui-text-md)/1.55 var(--font-ui);
   color: var(--text-tertiary);
   text-decoration: none;
   overflow-wrap: anywhere;
@@ -23,8 +23,8 @@
 
 .ws-member:hover { background: var(--bg-hover); }
 .ws-member > strong {
-  font-size: calc(var(--ui-text-md) + 2px);
-  font-weight: 550;
+  font-size: var(--ui-text-md);
+  font-weight: 600;
   color: var(--text-primary);
 }
 .ws-meta, .ws-summary, .ws-cause { grid-column: 1 / -1; }
@@ -58,12 +58,12 @@
   gap: 10px;
   white-space: nowrap;
   color: var(--text-tertiary);
-  font: var(--ui-text-sm)/1.5 var(--font-ui);
+  font: var(--ui-text-md)/1.5 var(--font-ui);
 }
 .ws-toolbar {
   flex: none;
-  height: calc(var(--shell-bar-height) + 10px);
-  padding-inline: 15px;
+  height: var(--shell-bar-height);
+  padding-inline: 14px 16px;
   border-bottom: 1px solid var(--border);
 }
 .ws-identity { margin-inline-end: auto; }
@@ -74,12 +74,13 @@
   max-width: 100%;
   padding-inline: 4px;
   gap: 5px;
-  font-size: calc(var(--ui-text-md) + 1px);
-  font-weight: 550;
+  font-size: var(--ui-text-md);
+  font-weight: 600;
   color: var(--text-primary);
 }
 .ws-title > svg { color: var(--text-tertiary); }
 .ws-id, .ws-profile, .ws-state { flex: none; }
+.ws-id { font-size: var(--ui-text-xs); }
 .ws-state { color: var(--text-secondary); }
 .ws-session .ws-failure {
   justify-content: start;
@@ -105,7 +106,7 @@
 .ws-confirm strong { color: var(--text-primary); font-weight: 550; }
 .ws-confirm .ws-warning { color: var(--danger); }
 .ws-confirm p, .ws-confirm ul { margin: 0; }
-.ws-confirm ul { display: grid; gap: 10px; padding: 0; list-style: none; font-size: var(--ui-text-sm); }
+.ws-confirm ul { display: grid; gap: 10px; padding: 0; list-style: none; font-size: inherit; }
 .ws-confirm code { display: block; white-space: pre-wrap; color: var(--text-primary); }
 
 @container sheet (max-width: 610px) {

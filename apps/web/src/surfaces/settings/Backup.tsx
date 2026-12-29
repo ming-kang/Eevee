@@ -205,11 +205,10 @@ export function Backup() {
           }}
           busy={task.busy}
           error={task.error}
-          danger
           confirm={m.export}
           onConfirm={download}
         >
-          {m.warning}
+          <p className="st-warning">{m.warning}</p>
         </Confirm>
       )}
       {preview && (
@@ -219,6 +218,7 @@ export function Backup() {
           busy={task.busy}
           error={task.error}
           danger
+          icon={<Upload size={15} />}
           onClose={() => {
             setPreview(undefined);
             task.clear();

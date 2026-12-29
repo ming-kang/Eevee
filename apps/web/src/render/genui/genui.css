@@ -2,7 +2,7 @@
   container-type: inline-size;
   margin-block: .9em;
   color: var(--text-primary);
-  font: var(--ui-text-sm)/1.6 var(--font-ui);
+  font: var(--ui-text-md)/1.6 var(--font-ui);
   overflow-wrap: anywhere;
 }
 .md-genui :is(button, input, textarea, select, .md-table, .md-g-stack, .md-g-row > *) { min-width: 0; max-width: 100%; }

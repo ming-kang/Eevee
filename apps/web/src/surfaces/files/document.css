@@ -9,15 +9,14 @@
 .fp-path span:last-of-type { color:var(--text-secondary); }
 .fp-counts { font-size:var(--ui-text-xs); font-variant-numeric:tabular-nums; display:flex; gap:8px; color:var(--success); }
 .fp-counts span+span { color:var(--danger); }
-.fp-modes.ui-segments { flex:none; border-radius:var(--radius-sm); background:var(--bg-hover); font-size:var(--ui-text-sm); padding:3px; }
-.fp-modes.ui-segments>button { border-radius:var(--radius-xs); height:28px; }
+.fp-modes.ui-segments { flex:none; }
 .fp-loading { display:grid; place-items:center; flex:1; color:var(--text-tertiary); }
 .fp-code,.fp-markdown { flex:1; display:flex; flex-direction:column; min-height:0; min-width:0; position:relative; }
 .fp-code-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; }
 .fp-markdown .fp-prose { outline:none; }
 .fp-sheet { max-width:calc(var(--sheet-max,640px) + 2 * var(--sheet-inset,32px)); padding:25px var(--sheet-inset,32px) 90px; margin:auto; }
 .fp-prose ::highlight(fp-found) { background-color:color-mix(in srgb,var(--warning) 28%,transparent); }
-.fp-find { display:flex; align-items:center; max-width:calc(100% - 16px); background:var(--bg-raised); border:1px solid var(--border); border-radius:var(--radius-md); box-shadow:var(--shadow-md); font-size:var(--ui-text-sm); color:var(--text-secondary); padding:6px; align-self:end; gap:2px; width:min(360px,100%); margin:4px 10px; font-family:var(--font-ui); }
+.fp-find { display:flex; align-items:center; max-width:calc(100% - 16px); background:var(--bg-raised); border:1px solid var(--border); border-radius:var(--radius-md); box-shadow:var(--shadow-md); font-size:var(--ui-text-md); color:var(--text-secondary); padding:6px; align-self:end; gap:2px; width:min(360px,100%); margin:4px 10px; font-family:var(--font-ui); }
 .fp-find input { flex:1; min-width:0; padding:3px 6px; border-radius:var(--radius-xs); }
 .fp-find span { font-size:var(--ui-text-xs); margin-inline:6px; white-space:nowrap; }
 .fp-notice { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:5px 20px; font-size:var(--ui-text-xs); color:var(--text-secondary); background:var(--bg-hover); overflow-wrap:anywhere; }
