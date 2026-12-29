@@ -1,0 +1,6 @@
+.chat-messages { padding: 16px 18px 8px; }
+.chat-messages article { padding: 12px 14px; border-radius: var(--radius-lg); }
+.chat-messages article + article { margin-top: 12px; }
+.chat-messages article[data-role="user"] { background: var(--bubble-user); border: 1px solid var(--border); margin-left: 6%; }
+.chat-messages p { margin-top: 4px; }
+.app-heading [data-connection="open"]::before { content: ""; display: inline-block; height: 6px; width: 6px; border-radius: 50%; background: var(--success); margin: 0 6px 2px; }
