@@ -247,12 +247,13 @@
     container: chat / inline-size;
   }
   .workbench-center {
-    --ev-canvas: var(--ev-surface);
+    --ev-canvas: var(--ev-page-canvas);
     --ev-bg: var(--ev-canvas);
-    background: var(--ev-surface);
+    background: var(--ev-canvas);
     overflow: clip;
     container: page / inline-size;
   }
+  .workbench-center .pane.board-detail { @apply bg-canvas; }
   @container page (min-width: 480px) {
     .center-pages { --ev-page-inset: 24px; }
   }

@@ -105,6 +105,87 @@ test("the composer stroke stays independent of shadow spread at fractional pane 
   assert.doesNotMatch(box, /var\(--ev-shadow-(?:stroke|panel)\)/);
 });
 
+test("the dark composer lift excludes the tray and light panel shadows have no spread", () => {
+  const css = readFileSync(new URL("styles/composer.css", here), "utf8");
+  const panel = css.match(/^\s*\.composer-panel\s*\{([^}]*)\}/m)?.[1] ?? "";
+  const shadow = /box-shadow:\s*([^;]+)/.exec(panel)?.[1] ?? "";
+  assert.equal(shadow.match(/\brgb\(/g)?.length, 2);
+  assert.doesNotMatch(shadow, /-\d|inset|--ev-shadow-stroke/);
+  assert.match(css, /^\s*\.composer-box\s*\{[^}]*background:\s*var\(--ev-surface\)/m);
+  const dark = /\[data-theme="dark"\][^{}]*>\s*\.composer-box\s*\{[^}]+/.exec(css)?.[0] ?? "";
+  assert.match(dark, /\.composer-panel:not\(:has\(\s*>?\s*\.composer-queue\)\)/);
+  assert.match(dark, /background:\s*color-mix\(in oklab,[^;]*--ev-fill[^;]*--ev-surface/);
+});
+
+test("bubbles use distinct accent mixes in each mode, including user messages in history", () => {
+  const tokens = readFileSync(new URL("styles/tokens.css", here), "utf8");
+  const transcript = readFileSync(new URL("styles/transcript.css", here), "utf8");
+  const history = readFileSync(new URL("styles/history-tree.css", here), "utf8");
+  const light = /:root\s*\{([^}]*)\}/.exec(tokens)?.[1] ?? "";
+  const dark = /:root\[data-theme="dark"\]\s*\{([^}]*)\}/.exec(tokens)?.[1] ?? "";
+  const graphite = /\[data-theme-preset="graphite"\]\s*\{([^}]*)\}/.exec(tokens)?.[1] ?? "";
+  const strengths = (block: string) => {
+    const mix = (role: string) => {
+      const value = new RegExp(`--ev-bubble-${role}:\\s*([^;]+)`).exec(block)?.[1] ?? "";
+      const match =
+        /^color-mix\(in oklab,\s*var\(--ev-accent\)\s+([\d.]+)%,\s*var\(--ev-surface\)\)$/.exec(
+          value,
+        );
+      assert.ok(match, `${role}: ${value}`);
+      return Number(match[1]);
+    };
+    const worker = mix("worker");
+    const user = mix("user");
+    const router = mix("router");
+    assert.ok(worker > 0 && worker < user && user < router && router < 100);
+    return [worker, user, router];
+  };
+  const darkMix = strengths(dark);
+  const lightMix = strengths(light);
+  const graphiteMix = strengths(graphite);
+  for (const [index, strength] of lightMix.entries()) {
+    assert.notEqual(strength, darkMix[index]);
+    assert.notEqual(graphiteMix[index], darkMix[index]);
+    assert.ok(strength > (graphiteMix[index] ?? 0));
+  }
+  assert.match(transcript, /\.user-bubble\s*\{[^}]*background:\s*var\(--ev-bubble-user\)/);
+  assert.match(transcript, /\.worker-bubble\s*\{[^}]*background:\s*var\(--ev-bubble-worker\)/);
+  assert.match(
+    transcript,
+    /\.worker-bubble\[data-speaker="Router"\]\s*\{[^}]*background:\s*var\(--ev-bubble-router\)/,
+  );
+  assert.match(
+    history,
+    /\.history-entry\[data-source="user"\] \.history-main\s*\{[^}]*background:\s*var\(--ev-bubble-user\)/,
+  );
+  assert.match(history, /\.history-result\[aria-pressed="true"\]\s*\{[^}]*var\(--ev-selected\)/);
+  assert.match(
+    transcript,
+    /\.transcript-action\[aria-pressed="true"\]\s*\{[^}]*var\(--ev-selected\)/,
+  );
+});
+
+test("the sticky fence toolbar mixes the theme fill with the code surface", () => {
+  const css = readFileSync(new URL("style.css", here), "utf8");
+  const toolbar = /\.fence-toolbar\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(toolbar, /\bsticky\b/);
+  assert.match(toolbar, /background:\s*color-mix\(in oklab,[^;]*--ev-fill[^;]*--ev-code-bg/);
+  assert.match(css, /\.markdown pre\s*\{[^}]*background:\s*var\(--ev-code-bg\)/);
+});
+
+test("only a running tool marks the rail and its status never overrides failures", () => {
+  const css = readFileSync(new URL("styles/transcript.css", here), "utf8");
+  assert.match(
+    css,
+    /\.worked-list > \.worked-step\[data-running="true"\][^{]*::before\s*\{[^}]*background:\s*var\(--ev-accent\)/,
+  );
+  assert.match(
+    css,
+    /\.worked-step\[data-running="true"\] > \.tool-row [^{]*\.tool-status:not\(\[data-failed\]\)[^{]*\{[^}]*color:\s*var\(--ev-accent\)/,
+  );
+  assert.match(css, /\.tool-status\[data-failed="true"\]\s*\{[^}]*color:\s*var\(--ev-danger\)/);
+});
+
 test("shine pause rules outrank every active shine animation selector", () => {
   const css = readFileSync(new URL("styles/transcript.css", here), "utf8");
   const specificity = (selector: string): [number, number] => [
@@ -116,7 +197,7 @@ test("shine pause rules outrank every active shine animation selector", () => {
   const activeSelectors = [
     '.thoughts-toggle[data-active="true"] .thoughts-label',
     '.worked-title[data-live="true"]',
-    '.worked-step[data-running="true"] .tool-name',
+    '.worked-step[data-running="true"] > .tool-row .tool-name',
   ];
   const pauseBlock = css.slice(
     css.indexOf('[data-shine-paused="true"]'),
@@ -226,7 +307,13 @@ test("the center page has continuous edges and a full height resize target", () 
   assert.match(sash, /overflow: visible/);
   assert.match(indicator, /pointer-events-none/);
   assert.match(indicator, /inset-y-0/);
-  assert.match(css, /\.workbench-center\s*\{[^}]*--ev-canvas: var\(--ev-surface\)/);
+  const tokens = readFileSync(new URL("styles/tokens.css", here), "utf8");
+  assert.match(tokens, /--ev-page-canvas:\s*color-mix\(in oklab,[^;]*--ev-canvas[^;]*--ev-surface/);
+  assert.match(
+    css,
+    /\.workbench-center\s*\{[^}]*--ev-canvas:\s*var\(--ev-page-canvas\)[^}]*background:\s*var\(--ev-canvas\)/,
+  );
+  assert.match(css, /\.workbench-center \.pane\.board-detail\s*\{[^}]*bg-canvas/);
   assert.match(
     css,
     /\.workbench\[data-nav-closed="false"\] > \.workbench-center[^{}]*\{[^}]*border-left/,

@@ -406,7 +406,7 @@
   .markdown .fenced-code > pre { @apply m-0 rounded-t-none pt-1; }
   .fence-toolbar {
     @apply sticky top-0 z-[1] flex items-center gap-0.5 rounded-t-xl py-1.5 pr-2 pl-4;
-    background: var(--ev-code-bg);
+    background: color-mix(in oklab, var(--ev-fill) 40%, var(--ev-code-bg));
   }
   .fence-toolbar > span { @apply mr-auto truncate font-mono text-muted; }
   .fence-toolbar > :is(span, .transcript-action) { font-size: var(--ev-reading-meta); line-height: 1.4; }

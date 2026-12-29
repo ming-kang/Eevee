@@ -11,7 +11,10 @@
   --ev-raised: var(--ev-surface);
   --ev-code-bg: color-mix(in oklab, var(--ev-sidebar) 65%, var(--ev-surface));
   --ev-inline-code-bg: color-mix(in oklab, var(--ev-fill) 55%, var(--ev-surface));
-  --ev-bubble: var(--ev-fill);
+  --ev-page-canvas: color-mix(in oklab, var(--ev-canvas) 80%, var(--ev-surface));
+  --ev-bubble-user: color-mix(in oklab, var(--ev-accent) 13%, var(--ev-surface));
+  --ev-bubble-router: color-mix(in oklab, var(--ev-accent) 17%, var(--ev-surface));
+  --ev-bubble-worker: color-mix(in oklab, var(--ev-accent) 9%, var(--ev-surface));
   --ev-caption: color-mix(in oklab, var(--ev-subtle) 92%, var(--ev-canvas));
   --ev-faint: color-mix(in oklab, var(--ev-subtle) 60%, var(--ev-canvas));
   --ev-border-faint: color-mix(in oklab, var(--ev-border) 45%, transparent);
@@ -125,6 +128,9 @@
   --ev-raised: color-mix(in oklab, var(--ev-surface) 70%, var(--ev-fill));
   --ev-code-bg: color-mix(in oklab, var(--ev-canvas) 52%, var(--ev-surface));
   --ev-inline-code-bg: color-mix(in oklab, var(--ev-canvas) 40%, var(--ev-surface));
+  --ev-bubble-user: color-mix(in oklab, var(--ev-accent) 9%, var(--ev-surface));
+  --ev-bubble-router: color-mix(in oklab, var(--ev-accent) 14%, var(--ev-surface));
+  --ev-bubble-worker: color-mix(in oklab, var(--ev-accent) 4%, var(--ev-surface));
   --ev-control-bg: color-mix(in oklab, var(--ev-canvas) 42%, var(--ev-surface));
   --ev-segment-track: color-mix(in oklab, var(--ev-canvas) 82%, var(--ev-sidebar));
   --ev-segment-active: var(--ev-fill);
@@ -221,6 +227,9 @@
   --ev-border-strong: oklch(16% 0 0 / 0.22);
   --ev-accent: oklch(22% 0 0);
   --ev-accent-fg: oklch(99% 0 0);
+  --ev-bubble-user: color-mix(in oklab, var(--ev-accent) 8.5%, var(--ev-surface));
+  --ev-bubble-router: color-mix(in oklab, var(--ev-accent) 12%, var(--ev-surface));
+  --ev-bubble-worker: color-mix(in oklab, var(--ev-accent) 6%, var(--ev-surface));
   --ev-shadow-strength: 0.6;
 }
 

@@ -77,8 +77,9 @@
   .composer-panel {
     border-radius: 999px;
     corner-shape: round;
-    box-shadow: var(--ev-shadow-panel-depth);
+    box-shadow: 0 2px 4px rgb(0 0 0 / 0.04), 0 4px 10px rgb(0 0 0 / 0.02);
   }
+  :root[data-theme="dark"] .composer-panel { box-shadow: var(--ev-shadow-panel-depth); }
   .composer-panel:has(.composer-box[data-expanded="true"], .composer-notice, .compact-notice, .error) { border-radius: 20px; }
   .composer-dock:has(.composer-queue) .composer-panel {
     padding: 6px;
@@ -130,6 +131,9 @@
     --ev-stroke-color: var(--ev-border-strong);
     background: var(--ev-surface);
     outline: var(--ev-hairline) solid var(--ev-stroke-color);
+  }
+  :root[data-theme="dark"] .composer-panel:not(:has(> .composer-queue)) > .composer-box {
+    background: color-mix(in oklab, var(--ev-fill) 64%, var(--ev-surface));
   }
   .composer-box:has(.composer-row textarea:focus-visible) { --ev-stroke-color: var(--ev-focus); }
   .composer-box[data-drag-over="true"] { --ev-stroke-color: transparent; outline: 1px dashed var(--ev-accent); outline-offset: -1px; }

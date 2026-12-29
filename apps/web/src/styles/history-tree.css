@@ -76,7 +76,7 @@
   .history-entry[data-source="user"] .history-main {
     @apply w-fit items-end justify-self-end rounded-(--ev-radius-panel) rounded-br-sm px-3.5 pt-2 pb-1;
     max-width: min(88%, 36rem);
-    background: var(--ev-selected);
+    background: var(--ev-bubble-user);
   }
   .history-entry[data-active] .history-main:not([data-linking]) { @apply rounded-(--ev-radius-control); outline: 1px solid var(--ev-focus); outline-offset: 3px; }
   .history-meta { @apply flex items-center text-subtle; font-size: var(--ev-reading-meta); }
