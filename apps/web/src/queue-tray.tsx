@@ -1,6 +1,6 @@
 import type { ProjectId, QueuedConversationInput } from "@eevee/protocol";
 import { ArrowUp, ChevronDown, ChevronUp, Paperclip, Pencil, X } from "lucide-react";
-import { type RefObject, useCallback, useEffect, useState } from "react";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { api, type useAction, useQuery } from "./api.ts";
 import { queuedRowText, queueView } from "./composer-queue.ts";
 import { onReconnect } from "./connection.ts";
@@ -33,6 +33,14 @@ export function QueueTray({
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<number>();
   const [revision, refresh] = useState(0);
+  const withdrawnId = draft.withdrawn?.id;
+  const prevWithdrawnId = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (prevWithdrawnId.current !== withdrawnId) {
+      prevWithdrawnId.current = withdrawnId;
+      refresh((n) => n + 1);
+    }
+  }, [withdrawnId]);
   useEffect(() => {
     const reload = () => refresh((n) => n + 1);
     const unsubscribe = onReconnect(reload);

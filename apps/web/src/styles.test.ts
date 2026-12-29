@@ -40,11 +40,54 @@ test("signs of ongoing work keep moving gently when motion is reduced", () => {
       ([, selector = ""]) => selector.replace(/\s+/g, " ").trim(),
     ),
   );
-  assert.ok(working.length > 4);
+  assert.ok(working.length >= 3);
   assert.deepEqual(
     working.filter((selector) => !kept.includes(selector)),
     [],
   );
+});
+
+test("router header bar layout is not toggled by draft or find state", () => {
+  const css = readFileSync(new URL("styles/transcript.css", here), "utf8");
+  assert.doesNotMatch(css, /\.router-bar[^\n{]*\{[^}]*display:\s*none/);
+});
+
+test("shine pause rules outrank every active shine animation selector", () => {
+  const css = readFileSync(new URL("styles/transcript.css", here), "utf8");
+  const specificity = (selector: string): [number, number] => [
+    (selector.match(/\.|[[]/g) ?? []).length,
+    (selector.match(/(?:^|[\s>+~])[a-z][\w-]*/gi) ?? []).length,
+  ];
+  const outranks = (a: [number, number], b: [number, number]) =>
+    a[0] !== b[0] ? a[0] > b[0] : a[1] >= b[1];
+  const activeSelectors = [
+    '.thoughts-toggle[data-active="true"] .thoughts-label',
+    '.worked-title[data-live="true"]',
+    '.worked-step[data-running="true"] .tool-name',
+  ];
+  const pauseBlock = css.slice(
+    css.indexOf('[data-shine-paused="true"]'),
+    css.indexOf(".tool-duration"),
+  );
+  assert.ok(pauseBlock.includes("animation-play-state: paused"));
+  for (const active of activeSelectors) {
+    assert.ok(
+      pauseBlock.includes(`[data-shine-paused="true"] ${active}`),
+      `missing gated pause selector for ${active}`,
+    );
+  }
+  for (const rule of pauseBlock.matchAll(/([^{}]+)\{[^{}]*animation-play-state:\s*paused/g)) {
+    for (const selector of rule[1]?.split(",").map((s) => s.trim()) ?? []) {
+      for (const active of activeSelectors) {
+        if (active.endsWith(selector.split(" ").at(-1) ?? "")) {
+          assert.ok(
+            outranks(specificity(selector), specificity(active)),
+            `${selector} <= ${active}`,
+          );
+        }
+      }
+    }
+  }
 });
 
 test("work records scale with the reader instead of staying at a fixed UI size", () => {

@@ -170,25 +170,15 @@ export const LivePhase = memo(function LivePhase({
   const { t } = useI18n();
   const phase = useStableLivePhase(live);
   return (
-    <p className="activity tabular-nums" role="status">
+    <p className="activity tabular-nums">
       <span className="ev-dot" aria-hidden="true" />
-      {t(phase)}
+      <span role="status" aria-atomic="true">
+        {t(phase)}
+      </span>
       {speed !== undefined && phase !== "Compacting" && (
-        <span>· {t("{speed} tok/s", { speed })}</span>
+        <span aria-hidden="true">· {t("{speed} tok/s", { speed })}</span>
       )}
     </p>
-  );
-});
-
-export const TypingDots = memo(function TypingDots({ live }: { live?: LiveState }) {
-  const { t } = useI18n();
-  const phase = useStableLivePhase(live);
-  return (
-    <div className="typing-dots" role="status" aria-label={t(phase)}>
-      <span aria-hidden="true" />
-      <span aria-hidden="true" />
-      <span aria-hidden="true" />
-    </div>
   );
 });
 

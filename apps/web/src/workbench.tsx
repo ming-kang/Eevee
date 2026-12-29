@@ -25,6 +25,7 @@ import { attentionBadge, attentionTitle } from "./attention.ts";
 import { activeBoardWork, type BoardSelection, ticketAnchor } from "./board.ts";
 import { BoardList } from "./board-list.tsx";
 import { CenterTabs } from "./center-tabs.tsx";
+import { runCompactAttempt } from "./compact-attempts.ts";
 import { ConversationReaders, useConversationReaders } from "./conversation-readers.tsx";
 import { isTabBound } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
@@ -37,7 +38,6 @@ import type { Command } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { lazyPart } from "./lazy-part.ts";
 import { RichMarkdownProvider } from "./markdown.tsx";
-import { compactRouter } from "./message-composer.tsx";
 import { navigation, ReadingProvider, useReading, useVisit } from "./navigation.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import {
@@ -432,9 +432,9 @@ export function Workbench({
       reopen,
       appearance,
       compact: () => {
-        if (action.busy || removed) return;
+        if (removed) return;
         openChat();
-        void action.run(() => compactRouter(project.id));
+        void runCompactAttempt(project.id, {}, "/compact");
       },
       select,
       create,

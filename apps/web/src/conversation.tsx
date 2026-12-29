@@ -7,9 +7,6 @@ import {
   type ConversationViewPayload,
   liveStateOf,
   type ProjectId,
-  partialTextOf,
-  partialThinkingOf,
-  partialToolCallsOf,
   type QuestionId,
   type RouterQuestion,
   type TicketId,
@@ -52,7 +49,7 @@ import {
   stoppedBetweenReplies,
   type TranscriptItem,
 } from "./transcript.ts";
-import { LivePhase, RunFeedback, TypingDots, useTranscriptTps } from "./transcript-awareness.tsx";
+import { LivePhase, RunFeedback, useTranscriptTps } from "./transcript-awareness.tsx";
 import { useSummaryReader } from "./transcript-compaction.tsx";
 import { useTranscriptFind } from "./transcript-find.tsx";
 import type { ReadEntries } from "./transcript-history.ts";
@@ -383,7 +380,7 @@ export const Transcript = memo(function Transcript({
     () => groupModelErrorItems(settledRows, rows.tail, live),
     [settledRows, rows.tail, live],
   );
-  const { prefix, tail, background } = useQuestionRows({
+  const { prefix, tail } = useQuestionRows({
     rows: grouped,
     questions,
     selected,
@@ -655,17 +652,6 @@ export const Transcript = memo(function Transcript({
     ],
   );
   const stopped = stoppedBetweenReplies(visibleItems, live);
-  const showTypingDots =
-    chat &&
-    !background &&
-    Boolean(
-      busy &&
-        retryAt === undefined &&
-        !partialTextOf(live) &&
-        !partialThinkingOf(live) &&
-        !live?.tools?.length &&
-        !partialToolCallsOf(live).length,
-    );
   return (
     <div className="transcript-frame" data-mode={mode} ref={frame}>
       {quote && !hidden && (
@@ -762,11 +748,7 @@ export const Transcript = memo(function Transcript({
               />
             </ShellHandoffContext.Provider>
           </TranscriptPage>
-          {showTypingDots ? (
-            <TypingDots live={live} />
-          ) : (
-            !chat && busy && retryAt === undefined && <LivePhase live={live} speed={speed} />
-          )}
+          {!chat && busy && retryAt === undefined && <LivePhase live={live} speed={speed} />}
           {stopped && (
             <p className="message-completion" role="status">
               {t("Stopped")}
@@ -789,7 +771,6 @@ export const Transcript = memo(function Transcript({
         <button
           className="icon jump-latest"
           type="button"
-          data-busy={busy || undefined}
           aria-label={
             unreadCount > 0
               ? `${t("Jump to latest")} (${t("{count} unread", { count: unreadCount })})`

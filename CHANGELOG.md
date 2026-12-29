@@ -23,6 +23,8 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Closing a Ticket keeps unfinished items and withdraws pending questions. Reopening it doesn’t restart work. Only closed Tickets can be deleted. Older development projects with incompatible Ticket records need a separate home; this build doesn’t migrate them.
 - Reading size now scales messages, Tickets, drafts, tool output and code together without resizing the menus, file tree or tabs. Dark diffs make changed lines and words easier to distinguish.
 - Queued messages sit behind the composer in one expandable row. Restored drafts stay separate, and the context ring shows details on demand.
+- The chat header shows the project icon and what the Router is doing. During a reply, **Stop** replaces **Send** until you start typing, then moves to the header so you can stop without losing your draft.
+- Keep writing during compaction. The context ring still shows usage, and you can retry a failed or unconfirmed `/compact` command without replacing your next message.
 - Choose models and thinking effort separately for the Router and each Worker preset in Settings → Models. Manage providers in the same view. Deferred questions collapse to a single line without losing your draft.
 - Image previews use the full window for zooming and panning. Click outside the image or press Esc to return to your reading position.
 - Ctrl+P and Ctrl+K switch between files and actions without clearing your search. Ctrl+F searches the focused conversation, document or history view.

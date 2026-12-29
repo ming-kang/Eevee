@@ -1044,6 +1044,7 @@ export const zhCN = {
   Stop: "停止",
   Working: "处理中",
   Compacting: "正在压缩…",
+  "Compacting in background": "后台压缩中",
   "Conversation summary": "对话摘要",
   "Context compacted": "上下文已压缩",
   "Related messages": "相关消息",
@@ -1391,6 +1392,7 @@ export const zhCN = {
     "这段对话里有一条消息太大，无法在这里显示。",
   "There is too little conversation to compact.": "对话还太短，不需要压缩。",
   "Couldn’t compact the context. Try again.": "压缩上下文失败，请重试。",
+  "Compaction not confirmed.": "未能确认压缩结果。",
   "Compaction was stopped.": "已停止压缩。",
   "“{name}” is empty.": "“{name}”是空文件。",
   "This file isn’t an Eevee config backup, or it has errors.":

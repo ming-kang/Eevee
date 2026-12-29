@@ -7,9 +7,9 @@ import { CHAT_MIN, NAV_MIN } from "./layout.ts";
 import { navigation } from "./navigation.ts";
 import { chatPlace, type Place } from "./place.ts";
 import { useRouterConversation } from "./router-conversation.tsx";
+import { routerHeaderStatus, staticStatusLabel } from "./router-status.ts";
 import { Sash } from "./sash.tsx";
 import { shortcutHint } from "./shortcuts.ts";
-import { useStableLivePhase } from "./transcript-awareness.tsx";
 import type { useWorkbenchLayout } from "./workbench-layout.ts";
 
 type Layout = ReturnType<typeof useWorkbenchLayout>;
@@ -155,9 +155,11 @@ export function ChatButton({
 }) {
   const { t } = useI18n();
   const live = liveStateOf(useRouterConversation().view);
-  const phase = useStableLivePhase(live);
-  const presence =
-    live?.run !== undefined && live.generation?.retry === undefined ? t(phase) : undefined;
+  const status = routerHeaderStatus({ live });
+  const label = staticStatusLabel(status);
+  const presence = label
+    ? [t(label), status.detail ? t(status.detail) : undefined].filter(Boolean).join(" · ")
+    : undefined;
   const waiting = pendingQuestions
     ? t("{count} pending questions", { count: pendingQuestions })
     : undefined;

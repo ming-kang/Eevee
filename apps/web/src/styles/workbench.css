@@ -243,12 +243,14 @@
   }
   .chat .router { --ev-gutter: clamp(1rem, 4cqi, 2rem); }
   .router-resume { @apply inline-flex w-fit shrink-0 items-center gap-1 rounded-md px-1 py-0.5 text-xs text-accent can-hover-or-open:bg-fill; }
+  .router-resume[data-compact="true"] { @apply size-7 justify-center px-0; }
+  .router-resume[data-compact="true"] span { display: none; }
   .router-resume svg { @apply size-3.5 shrink-0; }
+  .router-resume[data-compact="true"] svg { @apply size-4; }
   @container chat (max-width: 410px) {
     .router-resume span { display: none; }
     .router-resume { @apply size-7 justify-center; }
     .router-resume svg { @apply size-4; }
-    :root[data-layout="mobile"] .router-contact-info:has(.router-resume) { @apply flex items-center gap-1; }
   }
   .conversation-reader { @apply overflow-hidden; }
   .workbench > .sidebar { grid-area: 1 / 1; }
@@ -269,7 +271,6 @@
     .workbench > .workbench-center { @apply mr-1; }
     .workbench[data-chat-closed="true"] > .workbench-center { @apply mr-2; }
     .workbench[data-nav-closed="true"] > .workbench-center { @apply ml-2; }
-    .router-contact-info h2 { font-size: var(--ev-ui-size); }
   }
   .workbench[data-nav-closed="true"] > .sidebar,
   .workbench[data-chat-closed="true"] > .chat {

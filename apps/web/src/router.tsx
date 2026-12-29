@@ -20,6 +20,7 @@ import {
   Map as MapIcon,
   Square,
   Undo2,
+  X,
 } from "lucide-react";
 import {
   memo,
@@ -35,7 +36,7 @@ import { api, useAction } from "./api.ts";
 import { isStopShortcut } from "./composer-gates.ts";
 import { pendingUserInputs } from "./composer-queue.ts";
 import { Transcript } from "./conversation.tsx";
-import { leaveDraft, routerDraftKey } from "./drafts.ts";
+import { hasDraft, leaveDraft, routerDraftKey } from "./drafts.ts";
 import { type RouterFocus, resolveRouterFocus } from "./eevee-links.ts";
 import type { Problem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
@@ -49,9 +50,10 @@ import { QueueTray } from "./queue-tray.tsx";
 import type { DisplayAnchor, Quote } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRouterConversation } from "./router-conversation.tsx";
+import { routerHeaderStatus, useStableRouterPresence } from "./router-status.ts";
 import { ROUTER_OWNER, RouterTasksButton } from "./router-tasks.tsx";
-import { shortcutHint } from "./shortcuts.ts";
-import { RouterRetry, useStableLivePhase } from "./transcript-awareness.tsx";
+import { ariaShortcut, shortcutHint } from "./shortcuts.ts";
+import { RouterRetry } from "./transcript-awareness.tsx";
 import type { ReturnToReading } from "./transcript-viewport.ts";
 import { ErrorLine } from "./ui.tsx";
 import { getDraftStore, useDraft } from "./use-draft.ts";
@@ -106,11 +108,13 @@ const RouterComposer = memo(function RouterComposer({
   run,
   stop,
   stopping,
+  canStop,
   ...context
 }: ComposerContext & {
   queued: readonly QueuedConversationInput[];
   run: ReturnType<typeof useAction>["run"];
-  stop?: () => void;
+  stop: () => void;
+  canStop: boolean;
   stopping: boolean;
 }) {
   const { t } = useI18n();
@@ -126,32 +130,22 @@ const RouterComposer = memo(function RouterComposer({
     <MessageComposer
       {...context}
       input={input}
-      disabled={stopping}
+      canStop={canStop}
+      stopping={stopping}
+      onStop={stop}
       actions={
-        <>
-          {paused && (
-            <button
-              type="button"
-              className="button cancel-edit"
-              disabled={input.busy || stopping}
-              onClick={cancelEdit}
-            >
-              {t("Cancel edit")}
-            </button>
-          )}
-          {stop && (
-            <button
-              type="button"
-              className="icon stop-router"
-              aria-label={t("Stop Router")}
-              title={shortcutHint(t("Stop Router"), "stop")}
-              disabled={stopping || input.busy}
-              onClick={stop}
-            >
-              <Square />
-            </button>
-          )}
-        </>
+        paused ? (
+          <button
+            type="button"
+            className="button cancel-edit"
+            aria-label={t("Cancel edit")}
+            disabled={input.busy}
+            onClick={cancelEdit}
+          >
+            <X aria-hidden="true" />
+            <span>{t("Cancel edit")}</span>
+          </button>
+        ) : undefined
       }
     >
       <QueueTray
@@ -164,6 +158,86 @@ const RouterComposer = memo(function RouterComposer({
         run={run}
       />
     </MessageComposer>
+  );
+});
+
+const HeaderStopButton = memo(function HeaderStopButton({
+  projectId,
+  canStop,
+  stopping,
+  onStop,
+  textarea,
+}: {
+  projectId: ProjectSummary["id"];
+  canStop: boolean;
+  stopping: boolean;
+  onStop: () => void;
+  textarea: RefObject<HTMLTextAreaElement | null>;
+}) {
+  const { t } = useI18n();
+  const { draft, busy } = useDraft(routerDraftKey(projectId));
+  if (!canStop || !hasDraft(draft)) return null;
+  return (
+    <button
+      type="button"
+      className="router-stop-draft"
+      data-slot="header-stop"
+      aria-label={t("Stop Router")}
+      aria-keyshortcuts={ariaShortcut("stop")}
+      title={shortcutHint(t("Stop Router"), "stop")}
+      disabled={stopping || busy}
+      onClick={(event) => {
+        if (event.detail === 0) textarea.current?.focus({ preventScroll: true });
+        onStop();
+      }}
+    >
+      <Square aria-hidden="true" fill="currentColor" stroke="none" />
+      <span>{t("Stop")}</span>
+    </button>
+  );
+});
+
+type ShownPresence = ReturnType<typeof useStableRouterPresence>;
+
+const RouterPresence = memo(function RouterPresence({
+  title,
+  presence,
+  paused,
+}: {
+  title: string;
+  presence: ShownPresence;
+  paused: boolean;
+}) {
+  const { t } = useI18n();
+  const { kind, label, detail, retry } = presence;
+  const fullText = label
+    ? [t(label), detail ? t(detail) : undefined].filter(Boolean).join(" · ")
+    : undefined;
+  return (
+    <div className="router-presence-slot">
+      {retry ? (
+        <RouterRetry at={retry.at} attempt={retry.attempt} error={retry.error} />
+      ) : label && fullText ? (
+        <span
+          className="router-presence"
+          role="status"
+          aria-atomic="true"
+          aria-label={fullText}
+          data-kind={kind}
+          data-tone={kind === "background-compacting" ? "background" : undefined}
+          data-paused={paused || undefined}
+          title={fullText}
+        >
+          <span className="ev-dot" aria-hidden="true" />
+          <span className="router-presence-label truncate">{t(label)}</span>
+          {detail && <span className="router-presence-detail">· {t(detail)}</span>}
+        </span>
+      ) : (
+        <span className="router-project-name truncate" aria-hidden="true" title={title}>
+          {title}
+        </span>
+      )}
+    </div>
   );
 });
 
@@ -242,6 +316,9 @@ export const Router = memo(function Router({
     [focus, view?.conversation.id],
   );
   const { run, busy, error: actionError } = useAction();
+  const stopAction = useAction();
+  const stopping = stopAction.busy;
+  const stoppingRef = useRef(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [resume, setResume] = useState<ReturnToReading>();
   const latestRef = useRef<() => void>(null);
@@ -251,31 +328,33 @@ export const Router = memo(function Router({
   const inbox = inboxStateOf(view);
   const queuedInputs = useMemo(() => selectQueuedInputs(inbox), [inbox]);
   const queued = useMemo(() => pendingUserInputs(queuedInputs), [queuedInputs]);
-  const stablePhase = useStableLivePhase(live);
   const liveBusy = live?.run !== undefined;
-  const compacting =
-    live?.compactions?.some((task) => task.blocking || task.trigger === "manual") ?? false;
-  const backoff = live?.generation?.retry;
-  const presence = liveBusy ? t(stablePhase) : undefined;
+  const headerStatus = routerHeaderStatus({ live, running, stopping });
+  const presence = useStableRouterPresence(headerStatus);
   const stopRouter = useCallback(() => {
-    if (busy || getDraftStore(draftKey).snapshot().busy) return;
-    void run(async () => {
-      await api.stopRouter(projectId);
+    if (stoppingRef.current || getDraftStore(draftKey).snapshot().busy) return;
+    stoppingRef.current = true;
+    void stopAction.run(async () => {
+      try {
+        await api.stopRouter(projectId);
+      } finally {
+        stoppingRef.current = false;
+      }
     });
-  }, [busy, draftKey, projectId, run]);
+  }, [draftKey, projectId, stopAction.run]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (hidden || !enabled || !isStopShortcut(event) || document.querySelector("dialog[open]")) {
         return;
       }
       if (event.target instanceof Element && event.target.closest(".board-detail")) return;
-      if (!running && !liveBusy) return;
+      if (!headerStatus.stoppable) return;
       event.preventDefault();
       stopRouter();
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [hidden, enabled, running, liveBusy, stopRouter]);
+  }, [hidden, enabled, headerStatus.stoppable, stopRouter]);
   const retryAction = useMemo(
     () => ({
       busy: busy || running || liveBusy,
@@ -339,31 +418,36 @@ export const Router = memo(function Router({
   return (
     <section className="pane router" hidden={hidden} aria-label={t("Router")}>
       <header className="bar router-bar">
-        <div className="router-contact-info flex-1">
-          {mobile ? <h1 className="truncate">{project.title}</h1> : <h2>{t("Router")}</h2>}
-          {backoff ? (
-            <RouterRetry
-              at={backoff.at}
-              attempt={live?.generation?.attempt}
-              error={backoff.error}
-            />
-          ) : resume ? (
+        <div className="router-contact-info">
+          <ProjectAvatar icon={projectIcon} />
+          {mobile ? (
+            <h1 className="sr-only">{project.title}</h1>
+          ) : (
+            <h2 className="sr-only">{project.title}</h2>
+          )}
+          <RouterPresence
+            title={project.title}
+            presence={presence}
+            paused={hidden || headerStatus.stopping}
+          />
+          <HeaderStopButton
+            projectId={projectId}
+            canStop={headerStatus.stoppable}
+            stopping={headerStatus.stopping}
+            onStop={stopRouter}
+            textarea={textarea}
+          />
+          {resume && (
             <button
               type="button"
               className="router-resume"
+              data-compact={Boolean(presence.label) || presence.retry !== undefined || undefined}
               onClick={resume.restore}
               title={t("Back to reading")}
               aria-label={t("Back to reading")}
             >
               <Undo2 aria-hidden="true" /> <span>{t("Back to reading")}</span>
             </button>
-          ) : (
-            presence && (
-              <span className="router-presence" role="status">
-                <span className="ev-dot" aria-hidden="true" />
-                <span className="truncate">{presence}</span>
-              </span>
-            )
           )}
         </div>
         <div className="header-actions">
@@ -376,7 +460,7 @@ export const Router = memo(function Router({
           {header}
         </div>
       </header>
-      <ErrorLine message={actionError || error || connectionError} />
+      <ErrorLine message={actionError || stopAction.error || error || connectionError} />
       <QuestionVisibility value={markVisible}>
         <PanelBoundary resetKeys={[projectId, view?.conversation.id]}>
           <Transcript
@@ -436,13 +520,14 @@ export const Router = memo(function Router({
           agent={agent}
           entries={view?.entries}
           liveBusy={liveBusy}
-          compacting={compacting}
-          stopping={busy}
+          compactionActive={(live?.compactions?.length ?? 0) > 0}
+          canStop={headerStatus.stoppable}
+          stopping={stopping}
           readiness={readiness}
           openModels={openModels}
           openQuoteAnchor={openQuoteAnchor}
           showLatest={showLatest}
-          stop={running ? stopRouter : undefined}
+          stop={stopRouter}
         />
       </div>
     </section>

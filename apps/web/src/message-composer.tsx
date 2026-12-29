@@ -1,6 +1,5 @@
 import type {
   AgentState,
-  CompactConversationRequest,
   ConversationViewPayload,
   InputMode,
   ProjectId,
@@ -14,14 +13,17 @@ import {
   LoaderCircle,
   Paperclip,
   Plus,
+  Square,
   SquareSlash,
   Workflow,
+  X,
 } from "lucide-react";
 import {
   type ClipboardEvent,
   type KeyboardEvent,
   type ReactNode,
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -32,6 +34,15 @@ import { ActionMenu } from "./action-menu.tsx";
 import { quoteWebLinks } from "./address.ts";
 import { DraftAnnotations, SelectionPreview } from "./annotations.tsx";
 import { api, useModelCatalog, useQuery } from "./api.ts";
+import {
+  canSubmitCompact,
+  compactBlockedTitleKey,
+  compactRetryAllowed,
+  dismissCompactAttempt,
+  retryCompactAttempt,
+  runCompactAttempt,
+  useCompactAttempt,
+} from "./compact-attempts.ts";
 import { DraftAttachments, ImportStatus, useAttachments } from "./composer-attachments.tsx";
 import { readSendShortcut, resolveEnterAction, sendGate } from "./composer-gates.ts";
 import { type Recall, recallMessage, sentMessages } from "./composer-history.ts";
@@ -49,7 +60,7 @@ import { filterSlashCommands, type SlashCommand, slashQuery } from "./composer-s
 import { createCompositionGuard } from "./composition-guard.ts";
 import { ContextUsageMeter } from "./context-usage.tsx";
 import { ReferenceBrowser } from "./directory-browser.tsx";
-import { draftMessage, hasDraft, isLongPaste } from "./drafts.ts";
+import { draftMessage, hasDraft, isLongPaste, leaveDraft } from "./drafts.ts";
 import { problemText } from "./error-messages.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useDropZone } from "./file-drop.ts";
@@ -60,24 +71,13 @@ import { knownItems, noticeWorkspaces, workspaceCacheKey } from "./project-list-
 import type { QuoteAnchor } from "./quote.ts";
 import type { ReadinessNotice } from "./readiness-core.ts";
 import { useRichMarkdown } from "./rich-markdown.tsx";
+import { composerWorkControls } from "./router-status.ts";
 import { useSelectionPreview } from "./selection-quote.tsx";
 import { ariaShortcut, shortcutHint } from "./shortcuts.ts";
 import { showToast } from "./toast.ts";
 import { ErrorLine } from "./ui.tsx";
 import type { useDraft } from "./use-draft.ts";
 import { useLasting } from "./use-lasting.ts";
-
-const COMPACTION_SKIPPED = {
-  too_short: "There is too little conversation to compact.",
-  failed: "Couldn’t compact the context. Try again.",
-  stopped: "Compaction was stopped.",
-} as const satisfies Record<string, LocaleKey>;
-
-export async function compactRouter(projectId: ProjectId, request?: CompactConversationRequest) {
-  const result = await api.compactRouter(projectId, request);
-  if (result.compacted) showToast("Context compacted");
-  else showToast(COMPACTION_SKIPPED[result.reason]);
-}
 
 function suggestionRow(item: Suggestion): MenuRow {
   if (item.kind === "ticket") return { key: item.key, main: item.label, title: item.label };
@@ -103,10 +103,10 @@ export type ComposerContext = {
   openModels: (section: "models" | "providers", provider?: string) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   showLatest: () => void;
+  compactionActive?: boolean;
   agent: Pick<AgentState, "compaction" | "model">;
   entries?: ConversationViewPayload["entries"];
   liveBusy: boolean;
-  compacting: boolean;
 };
 
 function useSlashCommands(projectId: ProjectId, query: string | undefined) {
@@ -151,10 +151,12 @@ export function MessageComposer({
   agent,
   entries,
   liveBusy,
-  compacting,
   tickets,
   hidden,
-  disabled,
+  canStop = false,
+  stopping = false,
+  compactionActive = false,
+  onStop,
   readiness,
   openModels,
   showLatest,
@@ -163,13 +165,15 @@ export function MessageComposer({
   openQuoteAnchor,
 }: ComposerContext & {
   input: ReturnType<typeof useDraft>;
-  disabled: boolean;
+  canStop?: boolean;
+  stopping?: boolean;
+  onStop?: () => void;
   actions?: ReactNode;
   children?: ReactNode;
 }) {
   const { t } = useI18n();
   const { draft, store, busy, error, storageError } = input;
-  const locked = busy || disabled;
+  const locked = busy;
   const selection = useSelectionPreview();
   const { text } = draft;
   useLayoutEffect(() => {
@@ -181,6 +185,22 @@ export function MessageComposer({
   const [target, setTarget] = useState<{ text: string; cursor: number }>();
   const [active, setActive] = useState(0);
   const [recall, setRecall] = useState<Recall>();
+  const compactAttempt = useCompactAttempt(projectId);
+  const compactFailure = compactAttempt.failure;
+  const [stopCooldown, setStopCooldown] = useState(false);
+  const cooldownTimer = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      window.clearTimeout(cooldownTimer.current);
+    },
+    [],
+  );
+
+  function markSubmitted() {
+    setStopCooldown(true);
+    window.clearTimeout(cooldownTimer.current);
+    cooldownTimer.current = window.setTimeout(() => setStopCooldown(false), 450);
+  }
   const popup = useRef<HTMLDivElement>(null);
   const [compositionGuard] = useState(() => createCompositionGuard());
   const menuId = useId();
@@ -251,8 +271,10 @@ export function MessageComposer({
     attaching: !!attachments.progress,
   });
   const blocked = gate.kind === "blocked" && !attachments.progress ? gate : undefined;
-  const sendDisabled = locked || gate.kind === "empty" || gate.kind === "blocked";
-  const canFollowUp = liveBusy && gate.kind === "message" && !draft.requestId;
+  const compactSendBlocked = gate.kind === "compact" && !canSubmitCompact(compactAttempt);
+  const sendDisabled =
+    locked || stopping || gate.kind === "empty" || gate.kind === "blocked" || compactSendBlocked;
+  const canFollowUp = liveBusy && !stopping && gate.kind === "message" && !draft.requestId;
   const sending = useLasting(busy);
   const withdrawnMode = draft.withdrawn?.mode;
   const sendLabel: LocaleKey =
@@ -436,14 +458,37 @@ export function MessageComposer({
   }
 
   function send(mode: InputMode = withdrawnMode ?? "steer") {
-    if (sendDisabled || attachments.pending() || picker) return;
+    const current = store.snapshot().draft;
+    const currentGate = sendGate(current, {
+      readiness,
+      attaching: !!attachments.progress,
+    });
+    if (locked || stopping || currentGate.kind === "empty" || currentGate.kind === "blocked")
+      return;
+    if (attachments.pending() || picker) return;
+    if (currentGate.kind === "compact") {
+      if (!canSubmitCompact(compactAttempt)) return;
+      const started = runCompactAttempt(projectId, currentGate.request, current.text);
+      if (!started) return;
+      closeMenus();
+      markSubmitted();
+      if (store.snapshot().draft === current) store.swap(leaveDraft);
+      void started;
+      return;
+    }
     closeMenus();
+    markSubmitted();
     if (!liveBusy) showLatest();
-    void store.send(async (submitted) => {
-      if (gate.kind === "compact") return compactRouter(projectId, gate.request);
-      return api.sendRouterMessage(projectId, draftMessage(submitted));
-    }, mode);
+    void store.send((submitted) => api.sendRouterMessage(projectId, draftMessage(submitted)), mode);
   }
+
+  const workControls = composerWorkControls({
+    stoppable: canStop,
+    stopping,
+    sendBusy: busy,
+    hasContent: hasDraft(draft),
+  });
+  const stopLabel = stopping ? t("Stopping…") : t("Stop Router");
 
   const composer = (
     <form
@@ -517,6 +562,46 @@ export function MessageComposer({
             </button>
           </div>
         ) : null}
+        {compactFailure && (
+          <div className="compact-notice" role="alert" data-kind={compactFailure.kind}>
+            <div className="compact-notice-body">
+              <div>
+                {compactFailure.kind === "unconfirmed"
+                  ? t("Compaction not confirmed.")
+                  : t("Couldn’t compact the context. Try again.")}{" "}
+                {compactFailure.problem && (
+                  <ProblemDetails detail={compactFailure.problem.detail} />
+                )}
+              </div>
+              <code className="compact-notice-command" title={compactFailure.text}>
+                {compactFailure.text}
+              </code>
+            </div>
+            <div className="compact-notice-actions">
+              <button
+                type="button"
+                className="button compact-retry"
+                aria-label={`${t("Retry")}: ${compactFailure.text}`}
+                title={compactionActive ? t("Compacting") : compactFailure.text}
+                disabled={!compactRetryAllowed(compactAttempt, compactionActive)}
+                onClick={() => {
+                  void retryCompactAttempt(projectId, compactionActive);
+                }}
+              >
+                {t("Retry")}
+              </button>
+              <button
+                type="button"
+                className="icon compact-dismiss"
+                aria-label={t("Close")}
+                title={t("Close")}
+                onClick={() => dismissCompactAttempt(projectId)}
+              >
+                <X aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
         <ImportStatus imports={attachments} reference={() => setPicker("oversized")} />
         <ErrorLine
           message={(storageError && t(storageError)) || (reference ? matches.error : undefined)}
@@ -574,6 +659,20 @@ export function MessageComposer({
             onKeyDown={keyDown}
           />
           <div className="composer-actions">
+            {actions}
+            {canFollowUp && !withdrawnMode && (
+              <button
+                type="button"
+                className="icon queue-follow-up"
+                aria-keyshortcuts={ariaShortcut("sendLater")}
+                aria-label={t("Send after this turn")}
+                title={shortcutHint(t("Send after this turn"), "sendLater")}
+                disabled={sendDisabled}
+                onClick={() => send("followUp")}
+              >
+                <Clock />
+              </button>
+            )}
             {model && !readiness && (
               <button
                 type="button"
@@ -593,33 +692,48 @@ export function MessageComposer({
             <ContextUsageMeter
               model={currentModel}
               entries={entries}
-              compacting={compacting}
               compactionPolicy={agent.compaction}
             />
-            {actions}
-            {canFollowUp && !withdrawnMode && (
+            {workControls.primary === "stop" && onStop ? (
               <button
+                key="stop"
                 type="button"
-                className="icon queue-follow-up"
-                aria-keyshortcuts={ariaShortcut("sendLater")}
-                aria-label={t("Send after this turn")}
-                title={shortcutHint(t("Send after this turn"), "sendLater")}
-                disabled={sendDisabled}
-                onClick={() => send("followUp")}
+                className="primary composer-send composer-stop icon"
+                data-mode="stop"
+                aria-label={stopLabel}
+                aria-busy={stopping || undefined}
+                aria-keyshortcuts={ariaShortcut("stop")}
+                title={stopping ? stopLabel : shortcutHint(stopLabel, "stop")}
+                disabled={workControls.stopDisabled || stopCooldown}
+                onClick={(event) => {
+                  if (event.detail === 0) textarea.current?.focus({ preventScroll: true });
+                  onStop();
+                }}
               >
-                <Clock />
+                <Square fill="currentColor" stroke="none" />
+              </button>
+            ) : (
+              <button
+                key="send"
+                type="submit"
+                className="primary composer-send icon"
+                data-mode="send"
+                aria-label={
+                  compactSendBlocked
+                    ? t(compactBlockedTitleKey(compactAttempt, compactionActive))
+                    : t(sendLabel)
+                }
+                aria-busy={sending}
+                title={
+                  compactSendBlocked
+                    ? t(compactBlockedTitleKey(compactAttempt, compactionActive))
+                    : t(blocked?.summary ?? sendLabel)
+                }
+                disabled={sendDisabled}
+              >
+                {sending ? <LoaderCircle className="animate-spin" /> : <ArrowUp />}
               </button>
             )}
-            <button
-              type="submit"
-              className="primary composer-send icon"
-              aria-label={t(sendLabel)}
-              aria-busy={sending}
-              title={t(blocked?.summary ?? sendLabel)}
-              disabled={sendDisabled}
-            >
-              {sending ? <LoaderCircle className="animate-spin" /> : <ArrowUp />}
-            </button>
           </div>
         </div>
       </fieldset>
