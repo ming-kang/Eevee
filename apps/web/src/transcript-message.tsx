@@ -164,12 +164,13 @@ export const Message = memo(function Message({
   const speaker = chat ? messageSpeaker(item) : undefined;
 
   function userContent() {
-    const split = item.text ? splitLeadingQuote(item.text) : { body: "" };
+    const text = item.displayText ?? item.text;
+    const split = text ? splitLeadingQuote(text) : { body: "" };
     const anchored = split.quote ? parseQuoteAnchor(split.quote) : undefined;
     return (
       <div className="user-bubble">
         {item.annotations && <SentAnnotations items={item.annotations} open={openQuoteAnchor} />}
-        {item.text && (
+        {text && (
           <>
             {split.quote &&
               (anchored?.anchor ? (
@@ -200,7 +201,9 @@ export const Message = memo(function Message({
             {split.body && <SentText text={split.body} reveal={match || !!flashing} />}
           </>
         )}
-        {(!!item.references?.length || !!item.images?.length) && <MessageReferences item={item} />}
+        {(!!item.pastes?.length || !!item.references?.length || !!item.images?.length) && (
+          <MessageReferences item={item} />
+        )}
       </div>
     );
   }

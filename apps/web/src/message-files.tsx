@@ -8,6 +8,7 @@ import { AttachmentGallery } from "./message-images.tsx";
 import { userReferenceKey } from "./message-references.ts";
 import { PlaceLink } from "./place-link.tsx";
 import { type RichMarkdownEnv, useRichMarkdown } from "./rich-markdown.tsx";
+import { TextPreviewCard } from "./text-preview.tsx";
 import type { Prose } from "./transcript.ts";
 
 function FileAction({ chip, rich }: { chip: FileChip; rich: RichMarkdownEnv }) {
@@ -24,6 +25,8 @@ function FileAction({ chip, rich }: { chip: FileChip; rich: RichMarkdownEnv }) {
     </>
   );
   switch (chip.action) {
+    case "view-text":
+      return <TextPreviewCard source={chip} />;
     case "download":
       return (
         <a href={chip.href} download={chip.name} title={`${t("Download file")} · ${chip.name}`}>
@@ -54,7 +57,11 @@ function FileAction({ chip, rich }: { chip: FileChip; rich: RichMarkdownEnv }) {
   }
 }
 
-export function MessageReferences({ item }: { item: Pick<Prose, "references" | "images"> }) {
+export function MessageReferences({
+  item,
+}: {
+  item: Pick<Prose, "references" | "images" | "pastes">;
+}) {
   const rich = useRichMarkdown();
   const { t } = useI18n();
   const { images, files } = messageAttachments(item, rich?.projectId, (number) =>
@@ -87,13 +94,22 @@ export function MessageReferences({ item }: { item: Pick<Prose, "references" | "
         </ul>
       )}
       <AttachmentGallery images={images} />
-      {rich && !!files.length && (
+      {(!!item.pastes?.length || !!files.length) && (
         <ul className="message-file-chips">
-          {files.map((chip) => (
-            <li key={chip.key}>
-              <FileAction chip={chip} rich={rich} />
-            </li>
-          ))}
+          {item.pastes?.map((paste, index, pastes) => {
+            const label = pastes.length > 1 ? `${paste.name} ${index + 1}` : paste.name;
+            return (
+              <li key={label}>
+                <TextPreviewCard source={paste} label={label} />
+              </li>
+            );
+          })}
+          {rich &&
+            files.map((chip) => (
+              <li key={chip.key}>
+                <FileAction chip={chip} rich={rich} />
+              </li>
+            ))}
         </ul>
       )}
     </>

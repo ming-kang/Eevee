@@ -1,0 +1,69 @@
+@layer components {
+  .message-file-chips:has(.text-preview-card) { width: 22.5rem; max-width: min(420px, 100%); }
+  .user-bubble > .message-file-chips:has(.text-preview-card) { @apply ml-auto; }
+  .message-file-chips li:has(.text-preview-card) { @apply w-full; }
+  .message-file-chips .text-preview-card {
+    @apply grid h-auto w-full grid-cols-1 gap-1.5 rounded-xl border border-line px-3 py-2.5 text-left text-ink transition-colors;
+    min-height: 4.125rem;
+    background: color-mix(in oklab, var(--ev-surface) 60%, transparent);
+    font: 400 var(--ev-ui-size)/1.4 var(--ev-font-system-sans);
+  }
+  .message-file-chips .text-preview-card:focus-visible { outline: 2px solid var(--ev-focus); }
+  .text-preview-heading, .text-preview-summary { @apply flex min-w-0 items-center gap-2; }
+  .text-preview-heading > svg { @apply size-4 text-accent; }
+  .text-preview-heading > .truncate { @apply flex-1 font-medium; }
+  .text-preview-size { @apply shrink-0 text-xs text-subtle tabular-nums; }
+  .text-preview-summary { @apply justify-between text-subtle; font-size: 0.8125rem; }
+  .text-preview-summary > svg { @apply size-3.5 text-subtle; }
+  @container (max-width: 24rem) {
+    .message-file-chips .text-preview-card { @apply px-2.5 text-[0.8125rem]; }
+    .text-preview-heading { @apply gap-1; }
+  }
+  @media (hover: hover) {
+    .message-file-chips .text-preview-card:hover { @apply border-line-strong bg-surface; }
+    .text-preview-card:hover .text-preview-summary > svg { @apply text-ink; }
+  }
+
+  .text-preview-dialog {
+    @apply fixed inset-0 m-auto max-h-[88dvh] max-w-none overflow-hidden rounded-2xl border-0 p-0 text-ink;
+    width: min(760px, calc(100vw - 24px));
+    background: var(--ev-raised);
+    box-shadow: var(--ev-shadow-prominent);
+  }
+  .text-preview-dialog[open] { @apply flex flex-col; }
+  .text-preview-dialog::backdrop { background: var(--ev-backdrop); }
+  .text-preview-dialog > header { @apply flex shrink-0 items-center gap-1 border-b border-line py-2.5 pr-3 pl-5; }
+  .text-preview-dialog h2 { @apply pr-2 text-sm font-semibold; }
+  .text-preview-dialog > pre {
+    @apply m-0 max-h-[68dvh] overscroll-contain px-5 py-4 wrap-anywhere whitespace-pre-wrap;
+    font: 400 var(--ev-code-size)/1.7 var(--ev-font-mono), monospace;
+    tab-size: 2;
+  }
+  .text-preview-dialog > pre:focus-visible { outline-offset: -3px; }
+  .text-preview-warning {
+    @apply px-5 py-2 text-[0.8125rem] wrap-anywhere;
+    background: var(--ev-warning-soft);
+    color: var(--ev-warning-fg);
+  }
+  .text-preview-error { @apply flex flex-wrap items-center justify-center gap-3 p-5 text-muted; }
+  @media (max-width: 30rem) {
+    .text-preview-dialog > header { @apply gap-0 py-2 pr-1.5 pl-3.5; }
+    .text-preview-dialog > pre, .text-preview-warning { @apply px-3.5; }
+  }
+
+  .composer-panel:has(.import-failures) { border-radius: 20px; }
+  .import-failures { @apply items-center; }
+  .attachment-failed {
+    @apply gap-1.5 border py-0.5;
+    color: var(--ev-danger);
+    background: color-mix(in oklab, var(--ev-danger) 5%, transparent);
+    border-color: color-mix(in oklab, var(--ev-danger) 40%, transparent);
+  }
+  .attachment-failed .truncate { @apply text-ink; }
+  .attachment-failed svg, .attachment-failed .attachment-remove { color: var(--ev-danger); }
+  .attachment-failed .attachment-remove:hover { background: var(--ev-danger-soft); }
+  @media (pointer: coarse) {
+    .text-preview-dialog > header .icon, .attachment-failed .attachment-remove { @apply size-11; }
+    .text-preview-error .button, .import-failures .button { @apply h-11; }
+  }
+}

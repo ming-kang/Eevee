@@ -7,7 +7,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ProjectHandle } from "@eevee/core";
 import { API_PREFIX, extractContentText, INPUT_ENTRY_KIND, routerInputData } from "@eevee/protocol";
-import { withTestEngine } from "./helpers.ts";
+import { apiError, withTestEngine } from "./helpers.ts";
 
 function holdPreparation(handle: ProjectHandle) {
   const entered = Promise.withResolvers<void>();
@@ -175,6 +175,42 @@ test("late preparation cannot start work after project deletion or Engine shutdo
       await assert.rejects(sent, { code: close ? "engine_closed" : "project_not_found" });
       assert.equal(engine.isProjectOpen(id), false);
     }
+  }, options);
+});
+
+test("HTTP paste metadata persists and affects replay identity but never the model content", async () => {
+  await withTestEngine(async ({ client, engine, dir }) => {
+    const { project } = await client.createProject({ workspaces: [dir] });
+    using lease = await engine.acquireProject(project.id);
+    const firstPaste = "  one\r\n".repeat(300);
+    const secondPaste = "二🧭\n\n  ".repeat(400);
+    const pastes = [
+      { name: "粘贴的文本", length: firstPaste.length },
+      { name: "Pasted text", length: secondPaste.length },
+    ];
+    const text = ["Review these", firstPaste, secondPaste].join("\n\n");
+    const input = { requestId: "with-pastes", text, pastes };
+    const first = await client.sendRouterMessage(project.id, input);
+    await lease.handle.root.waitForIdle(BACKGROUND_CONTEXT);
+    assert.deepEqual(await client.sendRouterMessage(project.id, input), {
+      ...first,
+      deduplicated: true,
+    });
+    await assert.rejects(
+      client.sendRouterMessage(project.id, { ...input, pastes: pastes.slice(1) }),
+      apiError(422, "idempotency_mismatch"),
+    );
+    await client.sendRouterMessage(project.id, { requestId: "plain", text });
+    await lease.handle.root.waitForIdle(BACKGROUND_CONTEXT);
+    const { entries } = await client.listAgentEntries(project.id, { kind: "router" });
+    const posted = entries.find((entry) => routerInputData(entry)?.requestId === input.requestId);
+    const plain = entries.find((entry) => routerInputData(entry)?.requestId === "plain");
+    assert.deepEqual(routerInputData(posted)?.pastes, pastes);
+    assert.equal(routerInputData(posted)?.text, text);
+    assert.equal(routerInputData(plain)?.text, text);
+    assert.equal(routerInputData(plain)?.pastes, undefined);
+    assert.equal(extractContentText(posted?.model?.[0]?.content), text);
+    assert.deepEqual(posted?.model?.[0]?.content, plain?.model?.[0]?.content);
   }, options);
 });
 

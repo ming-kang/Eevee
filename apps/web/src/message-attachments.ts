@@ -2,6 +2,7 @@ import { assetUrl, type ProjectId, type WorkspaceKey } from "@eevee/protocol";
 import { formatBytes } from "./document-text.ts";
 import { userReferenceKey } from "./message-references.ts";
 import { isConversationBlobUrl } from "./preview.ts";
+import { isTextLikeFile } from "./text-preview-core.ts";
 import type { Prose, TranscriptImages } from "./transcript.ts";
 
 type AttachmentInput = Pick<Prose, "references"> & {
@@ -18,6 +19,7 @@ export type GalleryImage = {
 };
 
 export type FileChip = { key: string; name: string; sizeLabel?: string } & (
+  | { action: "view-text"; href: string; assetId: string; size: number }
   | { action: "download"; href: string }
   | { action: "open-file"; ref: { kind: "file"; workspace: WorkspaceKey; path: string } }
   | { action: "copy-path"; path: string }
@@ -47,11 +49,13 @@ export function messageAttachments(
     };
     if (file.kind === "asset") {
       const href = assetUrl(projectId, file.assetId);
-      if (!imageType.test(file.mimeType)) files.push({ ...chip, action: "download", href });
-      else if (!seen.has(file.assetId)) {
+      if (imageType.test(file.mimeType)) {
+        if (seen.has(file.assetId)) continue;
         seen.add(file.assetId);
         add(`asset:${file.assetId}`, href, name, chip.sizeLabel);
-      }
+      } else if (isTextLikeFile(file.mimeType, name)) {
+        files.push({ ...chip, action: "view-text", href, assetId: file.assetId, size: file.size });
+      } else files.push({ ...chip, action: "download", href });
     } else if (file.kind === "workspace") {
       files.push({
         ...chip,

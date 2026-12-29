@@ -5,7 +5,7 @@ import { isOffline, watchConnection } from "./connection.ts";
 import { useCopyText } from "./copy-text.ts";
 import { problemText } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
-import { currentToasts, dismissToast, holdToasts, watchToasts } from "./toast.ts";
+import { currentToasts, dismissToast, holdToasts, runToastAction, watchToasts } from "./toast.ts";
 
 function CopyCommand({ command }: { command: string }) {
   const { t } = useI18n();
@@ -71,14 +71,7 @@ export function ToastHost({ inDialog = false }: { inDialog?: boolean }) {
             {t(key, message === undefined ? undefined : { message: problemText(message, t) })}
           </span>
           {action && (
-            <button
-              type="button"
-              className="toast-action"
-              onClick={() => {
-                dismissToast(id);
-                action.run();
-              }}
-            >
+            <button type="button" className="toast-action" onClick={() => runToastAction(id)}>
               {t(action.label)}
             </button>
           )}

@@ -176,6 +176,7 @@ test("long paste thresholds, sendable drafts, and paste-to-router message", () =
   assert.equal(hasDraft({ text: "", attachments: [photo] }), true);
   assert.deepEqual(draftMessage({ text: "Prompt", attachments: [paste, photo] }), {
     text: `Prompt\n\n${paste.text}`,
+    pastes: [{ name: paste.name, length: paste.text.length }],
     attachments: [photo],
   });
 });
@@ -415,6 +416,7 @@ test("attachments, compaction and long text share the same send decision", () =>
   assert.equal(sendGate(long, {}).kind, "message");
   assert.deepEqual(draftMessage(long), {
     text: `${paste.text}\n\n${long.text}`,
+    pastes: [{ name: paste.name, length: paste.text.length }],
     attachments: [photo],
   });
   assert.equal(

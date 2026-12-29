@@ -90,6 +90,8 @@ export type Prose = {
   kind: "user" | "assistant" | "notice" | "error";
   key: string;
   text: string;
+  displayText?: string;
+  pastes?: readonly { name: string; text: string }[];
   at?: number;
   byTaskId?: number;
   failedAttempt?: boolean;

@@ -5,8 +5,9 @@ type ToastAction = { label: LocaleKey; run: () => void };
 type ToastOptions = { tone?: "error"; action?: ToastAction };
 type Toast = ToastOptions & { id: number; key: LocaleKey; message?: string | Problem };
 
-const NOTICE_MS = 3500;
-const LASTING_MS = 8000;
+export function toastDuration(action?: ToastAction) {
+  return action ? 5000 : 3000;
+}
 
 const listeners = new Set<() => void>();
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
@@ -33,12 +34,19 @@ export function dismissToast(id: number) {
   for (const listener of listeners) listener();
 }
 
-function schedule({ id, tone, action }: Toast) {
+export function runToastAction(id: number) {
+  const action = toasts.find((toast) => toast.id === id)?.action;
+  if (!action) return;
+  dismissToast(id);
+  action.run();
+}
+
+function schedule({ id, action }: Toast) {
   clearTimeout(timers.get(id));
   if (held) return;
   timers.set(
     id,
-    setTimeout(() => dismissToast(id), tone || action ? LASTING_MS : NOTICE_MS),
+    setTimeout(() => dismissToast(id), toastDuration(action)),
   );
 }
 

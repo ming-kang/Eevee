@@ -16,7 +16,8 @@ const file = {
   modifiedAt: 100,
 };
 const original = {
-  text: "/test",
+  text: "/test\n\npasted",
+  pastes: [{ name: "Pasted text", length: "pasted".length }],
   annotations: [{ excerpt: "text", feedback: "check" }],
   attachments: [file],
 };

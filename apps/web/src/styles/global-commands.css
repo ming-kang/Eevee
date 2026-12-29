@@ -71,10 +71,24 @@
   .toast[data-tone="error"] { --ev-stroke-color: var(--ev-danger); }
   .toast-mark { @apply mt-2 size-4 shrink-0; }
   .toast > span { @apply min-w-0 flex-1 py-1.5 wrap-break-word; }
-  .toast-action { @apply shrink-0 rounded-lg px-2 py-1.5 font-medium underline underline-offset-2; }
+  .toast-action {
+    @apply shrink-0 rounded-lg px-2 py-1.5 font-semibold whitespace-nowrap underline underline-offset-4;
+    color: var(--ev-tooltip-fg);
+  }
+  @media (max-width: 24rem) {
+    .toast:has(.toast-action) { @apply grid grid-cols-[auto_minmax(0,1fr)_auto] gap-0; }
+    .toast:has(.toast-action) > span { @apply col-start-2 row-start-1; }
+    .toast:has(.toast-action) > .toast-mark { @apply mr-2; }
+    .toast:has(.toast-action) > .icon { @apply col-start-3 row-start-1; }
+    .toast-action { @apply col-start-2 row-start-2 -ml-2 justify-self-start; }
+  }
+  @media (pointer: coarse) {
+    .toast-action { @apply min-h-11 min-w-11; }
+    .toast .icon { @apply size-11; }
+  }
   .toast-command { @apply flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5; }
   .toast-command > svg { @apply size-3.5; }
-  :is(.toast-action, .toast-command) { @variant hover { background: rgb(255 255 255 / 0.12); } }
+  :is(.toast-action, .toast-command) { @variant hover { background: var(--ev-hover); } }
   .connection-toast { animation: connection-toast-in 200ms 600ms both; }
   .connection-toast > svg { animation: ev-spin 0.9s linear infinite; }
   @keyframes connection-toast-in { from { opacity: 0; visibility: hidden; } }

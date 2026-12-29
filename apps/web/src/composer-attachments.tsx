@@ -5,11 +5,12 @@ import {
   type Workspace,
   workspaceRoot,
 } from "@eevee/protocol";
-import { FileCheck, FileText, Link2, X } from "lucide-react";
+import { FileCheck, FileText, FileWarning, Link2, X } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
 import { AttachmentPreview, type AttachmentPreviewContent } from "./attachment-preview.tsx";
 import { assetRequest, sortAttachments } from "./composer-paste.ts";
+import { formatBytes } from "./document-text.ts";
 import { type Problem, ProblemError, problemText, toProblem } from "./error-messages.ts";
 import { useI18n } from "./i18n.tsx";
 import { workspaceUrl } from "./preview.ts";
@@ -22,7 +23,7 @@ const MARKABLE: ReadonlySet<string> = new Set([
   "image/bmp",
   "image/avif",
 ]);
-type Failure = { name: string; problem: Problem };
+type Failure = { id: number; name: string; problem: Problem; oversized?: boolean };
 
 function tooLarge(name: string): Problem {
   return { text: "“{name}” exceeds the 500 MB import limit.", params: { name } };
@@ -31,8 +32,8 @@ function tooLarge(name: string): Problem {
 export function useAttachments(projectId: ProjectId, { store }: ReturnType<typeof useDraft>) {
   const generation = store.generation();
   const [progress, setProgress] = useState<{ name: string; remaining: number }>();
-  const [oversized, setOversized] = useState<string[]>([]);
   const [failed, setFailed] = useState<Failure[]>([]);
+  const failureId = useRef(0);
   const pending = useRef<File[]>([]);
   const active = useRef<AbortController | null>(null);
   const mounted = useRef<{ store: typeof store; generation: number } | null>(null);
@@ -49,7 +50,6 @@ export function useAttachments(projectId: ProjectId, { store }: ReturnType<typeo
     mounted.current = { store, generation };
     setPicker(undefined);
     setFailed([]);
-    setOversized([]);
     return () => {
       mounted.current = null;
       cancel();
@@ -79,7 +79,8 @@ export function useAttachments(projectId: ProjectId, { store }: ReturnType<typeo
         store.change((draft) => ({ ...draft, attachments: [...draft.attachments, asset] }));
       } catch (error) {
         if (!controller.signal.aborted && current()) {
-          setFailed((items) => [...items, { name: file.name, problem: toProblem(error) }]);
+          const failure = { id: ++failureId.current, name: file.name, problem: toProblem(error) };
+          setFailed((items) => [...items, failure]);
         }
       }
     }
@@ -89,8 +90,15 @@ export function useAttachments(projectId: ProjectId, { store }: ReturnType<typeo
   function add(files: readonly File[]) {
     if (!current()) return;
     const batch = sortAttachments(files);
-    if (batch.oversized.length)
-      setOversized((names) => [...names, ...batch.oversized.map((file) => file.name)]);
+    if (batch.oversized.length) {
+      const errors = batch.oversized.map(({ name }) => ({
+        id: ++failureId.current,
+        name,
+        problem: tooLarge(name),
+        oversized: true,
+      }));
+      setFailed((items) => [...items, ...errors]);
+    }
     if (!batch.accepted.length) return;
     pending.current.push(...batch.accepted);
     if (active.current) {
@@ -112,9 +120,8 @@ export function useAttachments(projectId: ProjectId, { store }: ReturnType<typeo
     cancel,
     pending: () => !!active.current,
     failed,
-    oversized,
-    dismissFailures: () => setFailed([]),
-    dismissOversized: () => setOversized([]),
+    dismissFailure: (id: number) => setFailed((items) => items.filter((item) => item.id !== id)),
+    dismissOversized: () => setFailed((items) => items.filter((item) => !item.oversized)),
   };
 }
 
@@ -122,7 +129,7 @@ type Imports = ReturnType<typeof useAttachments>;
 
 export function ImportStatus({ imports, reference }: { imports: Imports; reference: () => void }) {
   const { t } = useI18n();
-  const { progress, failed, oversized } = imports;
+  const { progress, failed } = imports;
   return (
     <>
       {progress && (
@@ -133,26 +140,35 @@ export function ImportStatus({ imports, reference }: { imports: Imports; referen
           </button>
         </div>
       )}
-      {!!oversized.length && (
-        <div className="composer-notice" role="alert">
-          <span className="import-errors">{problemText(tooLarge(oversized.join(", ")), t)}</span>
-          <button type="button" className="button" onClick={reference}>
-            {t("Reference instead")}
-          </button>
-          <button type="button" className="button" onClick={imports.dismissOversized}>
-            {t("Dismiss notification")}
-          </button>
-        </div>
-      )}
       {!!failed.length && (
-        <div className="composer-notice" role="alert">
-          <span className="import-errors">
-            {t("Import failed. Drop or paste the files again.")}{" "}
-            {failed.map(({ name, problem }) => `${name}: ${problemText(problem, t)}`).join(" · ")}
-          </span>
-          <button type="button" className="button" onClick={imports.dismissFailures}>
-            {t("Dismiss notification")}
-          </button>
+        <div className="attachments import-failures" role="alert">
+          {failed.map(({ id, name, problem, oversized }) => (
+            <span
+              className="attachment attachment-failed"
+              key={id}
+              title={`${name}: ${problemText(problem, t)}`}
+            >
+              <FileWarning aria-hidden="true" />
+              <span className="truncate">{name}</span>
+              <span className="shrink-0">
+                {oversized ? `> ${formatBytes(MAX_ASSET_BYTES)}` : t("Failed")}
+              </span>
+              <span className="sr-only">{problemText(problem, t)}</span>
+              <button
+                className="attachment-remove"
+                type="button"
+                aria-label={t("Remove {name}", { name })}
+                onClick={() => imports.dismissFailure(id)}
+              >
+                <X aria-hidden="true" />
+              </button>
+            </span>
+          ))}
+          {failed.some((item) => item.oversized) && (
+            <button type="button" className="button" onClick={reference}>
+              {t("Reference instead")}
+            </button>
+          )}
         </div>
       )}
     </>

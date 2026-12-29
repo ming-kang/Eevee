@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createEeveeClient } from "../src/client.ts";
-import { ProjectId, SendMessageRequestSchema, validateWithSchema } from "../src/index.ts";
+import {
+  INPUT_ENTRY_KIND,
+  ProjectId,
+  routerInputData,
+  SendMessageRequestSchema,
+  validateWithSchema,
+} from "../src/index.ts";
 
 const attachment = {
   kind: "asset",
@@ -42,6 +48,27 @@ test("Router inputs preserve originals, local references, and structured feedbac
     { attachments: [{ kind: "inline", data: "YWJj", mimeType: "image/png" }] },
   ])
     assert.equal(validateWithSchema(SendMessageRequestSchema, invalid).ok, false);
+});
+
+test("paste metadata travels with a message but cannot stand in for its content", () => {
+  const pastes = [
+    { name: "Pasted text", length: "  hello\r\n".length },
+    { name: "Empty", length: 0 },
+  ];
+  const input = { text: "Check\n\n  hello\r\n", pastes };
+  assert.equal(validateWithSchema(SendMessageRequestSchema, input).ok, true);
+  assert.deepEqual(routerInputData({ kind: INPUT_ENTRY_KIND, data: input }), input);
+  for (const invalid of [
+    { pastes },
+    { text: "Check", pastes: [{ name: "", length: 5 }] },
+    { text: "Check", pastes: [{ name: "file" }] },
+    { text: "Check", pastes: [{ name: "file", length: -1 }] },
+    { text: "Check", pastes: [{ name: "file", length: 1.5 }] },
+    { text: "Check", pastes: [{ name: "file", length: 5, text: "Check" }] },
+  ]) {
+    assert.equal(validateWithSchema(SendMessageRequestSchema, invalid).ok, false);
+    assert.equal(routerInputData({ kind: INPUT_ENTRY_KIND, data: invalid }), undefined);
+  }
 });
 
 test("losing an asset receipt retries the lookup, not the blob", async () => {

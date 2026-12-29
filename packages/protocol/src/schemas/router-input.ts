@@ -56,6 +56,7 @@ export type MessageAttachment = Static<typeof MessageAttachmentSchema>;
 
 const draft = {
   text: str(),
+  pastes: opt(arr(obj({ name, length: size }))),
   annotations: opt(arr(AnnotationSchema)),
   attachments: opt(arr(MessageAttachmentSchema)),
 };

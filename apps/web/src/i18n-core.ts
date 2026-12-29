@@ -1597,6 +1597,12 @@ export const zhCN = {
   "has pending questions": "有提问等你回答",
   "{count} tasks completed": "{count} 项任务完成",
   "{count} tasks finished": "{count} 项任务结束",
+  "View text": "查看全文",
+  "{count} lines": "{count} 行",
+  "{count} characters": "{count} 个字符",
+  "Truncated preview: showing the first {size}. Download the original for the full text.":
+    "预览已截断：仅显示前 {size}，完整内容请下载原件。",
+  "Preview failed to load": "预览加载失败",
 };
 
 export type LocaleKey = keyof typeof zhCN;
@@ -1609,6 +1615,8 @@ const englishSingular: Partial<Record<LocaleKey, string>> = {
   "{count} running Workers": "{count} running Worker",
   "{count} tasks completed": "{count} task completed",
   "{count} tasks finished": "{count} task finished",
+  "{count} lines": "{count} line",
+  "{count} characters": "{count} character",
   "{count} parts can’t be shown": "{count} part can’t be shown",
   "Told the Router about {count} blocks with problems":
     "Told the Router about {count} block with problems",

@@ -110,6 +110,7 @@ function routerSendOptions(input: SendMessageRequest) {
     text,
     ...(attachments?.length && { attachments }),
     ...(annotations?.length && { annotations }),
+    ...(input.pastes?.length ? { pastes: input.pastes } : {}),
   };
   const options = { mode, original, ...(returnId !== undefined && { returnId }) };
   const fingerprint = createHash("sha256").update(canonicalJson(options)).digest("hex");

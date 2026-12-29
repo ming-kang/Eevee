@@ -94,7 +94,7 @@ export function editQueuedDraft(
   mode: InputMode = "steer",
 ): Draft {
   if (draft.paused) return draft;
-  const { id, ...content } = input;
+  const { id, pastes: _pastes, ...content } = input;
   return {
     ...content,
     attachments: input.attachments ?? [],
@@ -138,20 +138,59 @@ export function isLongPaste(text: string): boolean {
 }
 
 const LONG_MESSAGE_CHARS = 30_000;
+const PROMPT_SEPARATOR = "\n\n";
+
+function composePromptText(text: string, pasteTexts: readonly string[]) {
+  const long = text.length >= LONG_MESSAGE_CHARS;
+  return [long ? "" : text, ...pasteTexts, long ? text : ""].filter(Boolean).join(PROMPT_SEPARATOR);
+}
+
+export function splitPromptPastes(
+  promptText: string,
+  pastes: readonly { name: string; length: number }[],
+) {
+  const plain = { bodyText: promptText, items: [] };
+  let pasteLength = 0;
+  for (const { length } of pastes) {
+    if (!length) continue;
+    if (pasteLength) pasteLength += PROMPT_SEPARATOR.length;
+    pasteLength += length;
+  }
+  const remaining = promptText.length - pasteLength;
+  const body = {
+    name: undefined,
+    length: remaining && pasteLength ? remaining - PROMPT_SEPARATOR.length : remaining,
+  };
+  const parts = body.length >= LONG_MESSAGE_CHARS ? [...pastes, body] : [body, ...pastes];
+  let bodyText = "";
+  const items = [];
+  let cursor = 0;
+  for (const { name, length } of parts) {
+    if (!Number.isSafeInteger(length) || length < 0) return plain;
+    if (length && cursor) {
+      if (!promptText.startsWith(PROMPT_SEPARATOR, cursor)) return plain;
+      cursor += PROMPT_SEPARATOR.length;
+    }
+    const end = cursor + length;
+    const text = promptText.slice(cursor, end);
+    if (name === undefined) bodyText = text;
+    else items.push({ name, text });
+    cursor = end;
+  }
+  return cursor === promptText.length ? { bodyText, items } : plain;
+}
 
 export function draftMessage(draft: Draft) {
-  const long = draft.text.length >= LONG_MESSAGE_CHARS;
-  const text = [
-    long ? "" : draft.text,
-    ...draft.attachments.flatMap((item) => (item.kind === "paste" ? [item.text] : [])),
-    long ? draft.text : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  const pasteItems = draft.attachments.filter((item) => item.kind === "paste");
+  const pastes = pasteItems.map(({ name, text }) => ({ name, length: text.length }));
   const attachments = draft.attachments.filter((item) => item.kind !== "paste");
   return {
-    text,
+    text: composePromptText(
+      draft.text,
+      pasteItems.map((item) => item.text),
+    ),
     attachments,
+    ...(pastes.length ? { pastes } : {}),
     ...(draft.annotations?.length && { annotations: draft.annotations }),
     ...(draft.withdrawn && { returnId: draft.withdrawn.id }),
     ...(draft.requestId ? { requestId: draft.requestId } : {}),

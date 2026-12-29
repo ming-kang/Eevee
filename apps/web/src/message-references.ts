@@ -1,4 +1,5 @@
 import { formatEeveeRef, type MessageAttachment, type RouterInputData } from "@eevee/protocol";
+import { splitPromptPastes } from "./drafts.ts";
 import type { Translate } from "./i18n-core.ts";
 import { quoteAnchorLabel } from "./quote.ts";
 import type { Prose } from "./transcript.ts";
@@ -24,8 +25,10 @@ function fileReference(file: MessageAttachment): UserReference {
 
 export function inputProse(input: RouterInputData) {
   const references = (input.files ?? input.attachments ?? []).map(fileReference);
+  const split = input.pastes?.length ? splitPromptPastes(input.text, input.pastes) : undefined;
   return {
     text: input.text,
+    ...(split?.items.length && { pastes: split.items, displayText: split.bodyText }),
     ...(input.annotations?.length && { annotations: input.annotations }),
     ...(references.length && { references }),
   };

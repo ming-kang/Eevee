@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type AssetAttachment, assetUrl, ProjectId, type RouterInputData } from "@eevee/protocol";
+import { draftMessage, editQueuedDraft, emptyDraft, splitPromptPastes } from "./drafts.ts";
 import { messageAttachments } from "./message-attachments.ts";
 import { inputProse, userMessageText, userReferenceKey } from "./message-references.ts";
 import { pictureIndex } from "./preview.ts";
@@ -17,6 +18,7 @@ const asset = (id: number, name: string, mimeType: string, size: number): AssetA
 const first = asset(1, "image.png", "image/png", 38800);
 const second = asset(2, "image.png", "image/png", 1200);
 const text = asset(3, "agenda.txt", "text/plain", 0);
+const zip = asset(4, "archive.zip", "application/zip", 812);
 const local = {
   kind: "local" as const,
   name: "archive.jpg",
@@ -32,12 +34,87 @@ const workspace = {
 };
 const input: RouterInputData = {
   text: "复核附件",
-  files: [first, text, second, workspace, local],
+  files: [first, text, second, workspace, local, zip],
   attachments: [first],
 };
 const imageName = (number: number) => `图片 ${number}`;
 const blobUrl = `/api/projects/${project}/blobs/${"a".repeat(64)}`;
 const label = (key: string) => key;
+
+test("paste cards leave prompt bytes, copied prose and withdrawn drafts intact", () => {
+  const repeated = "\n\n段落🪶\r\n  ";
+  const bodies = [
+    "",
+    " ",
+    "\n\n",
+    repeated,
+    `before${repeated}after`,
+    `${repeated}\n\n${repeated}`,
+    "x".repeat(29_999),
+    "字".repeat(30_000),
+    `${"a".repeat(29_998)}🪶`,
+    `${repeated}${"x".repeat(30_000)}${repeated}`,
+  ];
+  for (const body of bodies) {
+    for (const blocks of [
+      [],
+      [""],
+      [repeated],
+      [repeated, repeated],
+      ["", repeated, "\n\n"],
+      ["a", "b"],
+      ["🪶x", "", "二🧭", ""],
+    ]) {
+      const pastes = blocks.map((text, i) => ({ name: `paste ${i}`, text }));
+      const message = draftMessage({
+        text: body,
+        attachments: pastes.map((item) => ({ kind: "paste", ...item })),
+      });
+      const long = body.length >= 30_000;
+      const expected = [long ? "" : body, ...blocks, long ? body : ""].filter(Boolean).join("\n\n");
+      assert.equal(message.text, expected);
+      assert.deepEqual(splitPromptPastes(message.text, message.pastes ?? []), {
+        bodyText: body,
+        items: pastes,
+      });
+      assert.deepEqual(message.attachments, []);
+      assert.deepEqual(
+        message.pastes,
+        pastes.length ? pastes.map(({ name, text }) => ({ name, length: text.length })) : undefined,
+      );
+      assert.equal("pastes" in message, !!pastes.length);
+      const prose = inputProse(message);
+      assert.equal(prose.text, expected);
+      assert.deepEqual(prose.pastes, pastes.length ? pastes : undefined);
+      if (!pastes.length) assert.deepEqual(prose, { text: expected });
+      assert.equal(prose.displayText ?? prose.text, body);
+      assert.equal(userMessageText({ kind: "user", key: "1:0", ...prose }, label), expected);
+      const edited = editQueuedDraft(emptyDraft(), { id: 1, ...message });
+      assert.equal(edited.text, expected);
+      assert.deepEqual(draftMessage(edited), { text: expected, attachments: [], returnId: 1 });
+    }
+  }
+});
+
+test("200 KiB of pasted text is serialized only once", () => {
+  const text = "a".repeat(200 * 1024);
+  const message = draftMessage({
+    text: "Review",
+    attachments: [{ kind: "paste", name: "Pasted text", text }],
+  });
+  const original = JSON.stringify({ text: `Review\n\n${text}`, attachments: [] });
+  const overhead = Buffer.byteLength(JSON.stringify(message)) - Buffer.byteLength(original);
+  assert.ok(overhead > 0 && overhead < 200, `unexpected paste metadata size: ${overhead}`);
+});
+
+test("unmatched metadata cannot strip a coincidental passage inside the body", () => {
+  const prompt = "Keep\n\nthis\n\nintact";
+  for (const length of [4, prompt.length - 1, prompt.length + 1]) {
+    const pastes = [{ name: "Pasted text", length }];
+    assert.deepEqual(splitPromptPastes(prompt, pastes), { bodyText: prompt, items: [] });
+    assert.deepEqual(inputProse({ text: prompt, pastes }), { text: prompt });
+  }
+});
 
 test("对照：eevee.input 只用原始 files，不重复展示投喂给模型的图片预览；复制仍含来源与路径", () => {
   const [row] = reduceTranscript([
@@ -51,7 +128,7 @@ test("对照：eevee.input 只用原始 files，不重复展示投喂给模型�
   ]);
   assert.ok(row?.kind === "user" && row.references);
   assert.equal(row.images, undefined);
-  assert.equal(row.references.length, 5);
+  assert.equal(row.references.length, 6);
   const copied = userMessageText(row, label);
   assert.ok(copied.includes(`Saved · image.png (eevee:asset/${first.assetId})`));
   assert.ok(copied.includes(`Reference · archive.jpg (${local.path})`));
@@ -102,7 +179,9 @@ test("messageAttachments：按原顺序合并已上传图与原始图，去除�
       key: keyAt(1),
       name: "agenda.txt",
       sizeLabel: "0 B",
-      action: "download",
+      action: "view-text",
+      assetId: text.assetId,
+      size: text.size,
       href: assetUrl(project, text.assetId),
     },
     {
@@ -117,6 +196,13 @@ test("messageAttachments：按原顺序合并已上传图与原始图，去除�
       sizeLabel: "4.1 KB",
       action: "copy-path",
       path: local.path,
+    },
+    {
+      key: keyAt(5),
+      name: zip.name,
+      sizeLabel: "812 B",
+      action: "download",
+      href: assetUrl(project, zip.assetId),
     },
   ]);
   const duplicates = inputProse({ text: "", files: [first, first] });
