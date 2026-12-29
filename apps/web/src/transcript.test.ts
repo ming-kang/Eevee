@@ -429,9 +429,10 @@ test("a reply to Worker reports names their tickets once, also while it streams 
     e(8, [u("Thanks"), a("Anytime.")]),
   ]);
   const visible = silenceBackgroundCoordination(settled);
-  assert.deepEqual(origins(visible), [undefined, ["t-1", "t-2", "t-5"], undefined]);
+  assert.deepEqual(origins(visible), [undefined, undefined, ["t-1", "t-2", "t-5"], undefined]);
   const labelled = visible.find((item) => item.kind === "assistant" && item.sources);
-  assert.equal(labelled?.kind === "assistant" && labelled.sources?.[0]?.title, "CSV");
+  assert.ok(labelled?.kind === "assistant" && labelled.text === "Both are ready.");
+  assert.equal(labelled.sources?.[0]?.title, "CSV");
   assert.equal(isGroupedMessage(visible[1], labelled), false);
 
   assert.deepEqual(
@@ -1616,7 +1617,7 @@ test("thinking streams standalone, settles as disclosure, and nests live", () =>
   );
 });
 
-test("mid-turn and streaming narration stay in flow between work groups", () => {
+test("mid-turn assistant text stays in flow between work groups", () => {
   const think = (thinking: string) => ({ type: "thinking", thinking });
   const items = reduce([
     e(1, [u0, a([think("Check the files"), c("a", "read")], { timestamp: 1100 })]),
@@ -1635,7 +1636,7 @@ test("mid-turn and streaming narration stay in flow between work groups", () => 
     items.map((i) => i.kind),
     ["user", "worked", "assistant", "worked", "assistant"],
   );
-  const [, first, narration, second, final] = items;
+  const [, first, interim, second, final] = items;
   assert.ok(first?.kind === "worked" && second?.kind === "worked");
   assert.deepEqual(
     first.steps.map((s) => (isThoughtStep(s) ? "thought" : "tool")),
@@ -1645,7 +1646,7 @@ test("mid-turn and streaming narration stay in flow between work groups", () => 
   assert.ok(firstStep && isThoughtStep(firstStep) && firstStep.thinking === "Check the files");
   assert.equal(first.durationMs, 500);
   assert.equal(first.autoOpen, false);
-  assert.deepEqual(narration, {
+  assert.deepEqual(interim, {
     kind: "assistant",
     key: "2:1",
     text: "I will edit it.",
@@ -1872,7 +1873,7 @@ test("a later result or live tool still updates an untimed group after a text-on
   assert.equal(stepsOf(thinking)[0]?.status, "unpaired");
 });
 
-test("streaming after narration in the tool call retains both tail rows", () => {
+test("streaming after interim text in the tool call retains both tail rows", () => {
   const settled = settledOf([e(1, [a([{ type: "text", text: "Looking" }, c("a", "read")])])]);
   const { tail } = splitLiveTranscript(settled, live({ partialText: "Found it" }));
   assert.deepEqual(

@@ -110,7 +110,7 @@ test("an empty Router notice never creates a bubble; an assignment retains its t
   assert.equal(reference.from, undefined);
 });
 
-test("notices, narration, interrupted replies and unconfirmed calls never impersonate either sender", () => {
+test("notices, interim messages, interrupted replies and unconfirmed calls never impersonate either sender", () => {
   const task = { taskId: "task-2", command: "npm test", status: "completed", exitCode: 0 };
   const rows = workerExchange(
     reduceTranscript([

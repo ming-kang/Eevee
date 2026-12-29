@@ -6,6 +6,7 @@ import { groupModelErrorItems } from "./model-error-groups.ts";
 import { questionRows } from "./question-transcript.ts";
 import { createRowKeys } from "./row-keys.ts";
 import {
+  messageSpeaker,
   type Prose,
   reduceSettledTranscript,
   reduceTranscript,
@@ -237,7 +238,7 @@ test("A5 多帧回放：只有定稿正文可以成为独立 Assistant 操作行
   const mismatch = [];
   for (const [index, { rows, expected }] of frames.entries()) {
     const candidates = rows
-      .filter((row) => row.kind === "assistant" && !row.streaming && row.text.trim())
+      .filter((row) => row.kind === "assistant" && messageSpeaker(row) === "Router")
       .map((row) => row.key);
     if (JSON.stringify(candidates) !== JSON.stringify(expected))
       mismatch.push({ index, candidates, expected });
@@ -281,29 +282,102 @@ test("a busy notification holds its place between deltas; idle and explicit reve
   assert.equal(display(second, live(2)).rows.at(-1)?.key, "12:0");
 });
 
+test("两段工具前的正文逐帧留在主列表，只有推理和工具进入折叠组", () => {
+  const entries = [user(1)];
+  const keys = createRowKeys();
+  const expected = new Map<string, string>();
+  const identities = new Map<string, [number, string]>();
+  function frame(session?: LiveState) {
+    const { prefix, tail, rows } = display(entries, session);
+    const identity = keys(prefix, tail);
+    const messages = rows.filter((row): row is Prose => row.kind === "assistant");
+    assert.ok(messages.every((row) => row.text.trim() && !row.thinking));
+    assert.deepEqual(
+      messages.filter((row) => !row.streaming).map((row) => [row.key, row.text]),
+      [...expected],
+    );
+    for (const message of messages) {
+      if (message.streaming) continue;
+      const position: [number, string] = [rows.indexOf(message), identity(message)];
+      if (!identities.has(message.key)) identities.set(message.key, position);
+      assert.deepEqual(position, identities.get(message.key));
+    }
+    return rows;
+  }
+  const reason = "internal reason";
+  for (let i = 1; i <= reason.length; i++) {
+    const onlyThought = frame(live(1, think(reason.slice(0, i))));
+    assert.deepEqual(
+      onlyThought.map((row) => row.kind),
+      ["user", "worked"],
+    );
+  }
+  for (const [id, text, tool] of [
+    [2, "我先查一下", shell],
+    [4, "查到结果如下", read],
+  ] as const) {
+    const parts = id === 2 ? [think(reason)] : [];
+    for (let i = 1; i <= text.length; i++) frame(live(1, ...parts, txt(text.slice(0, i))));
+    const calling = frame(live(1, ...parts, txt(text), tool));
+    const draft = calling.at(-2);
+    assert.ok(draft?.kind === "assistant" && draft.streaming && draft.interim);
+    assert.equal(draft.text, text);
+    entries.push(assistant(id, ...parts, txt(text), tool));
+    expected.set(`${id}:0`, text);
+    frame(live(1));
+    entries.push(result(id + 1, tool));
+    frame(live(1));
+    assert.equal(turnAfter(reduceTranscript(entries)).ended, false);
+  }
+  const finalText = "最终答复";
+  for (let i = 1; i <= finalText.length; i++) frame(live(1, txt(finalText.slice(0, i))));
+  entries.push(
+    entry(6, "pi.assistant", { role: "assistant", content: finalText, stopReason: "length" }),
+  );
+  expected.set("6:0", finalText);
+  const rows = frame();
+  assert.deepEqual(
+    rows.map((row) => row.kind),
+    ["user", "worked", "assistant", "worked", "assistant", "worked", "assistant"],
+  );
+  assert.deepEqual(
+    work(rows).map((row) =>
+      row.steps.map((step) => ("thinking" in step ? step.thinking : step.name)),
+    ),
+    [[reason], ["bash"], ["read"]],
+  );
+  for (const notice of [report(7), task(8)]) {
+    entries.push(notice);
+    frame(live(2, think("跟进")));
+    frame();
+  }
+});
+
 const initial = [user(1), assistant(2, think("先读"), read), result(3, read)];
 const narrated = [...initial, assistant(4, think("修订"), txt("准备编辑"), edit), result(5, edit)];
 const done = [...narrated, assistant(6, txt("完成"))];
-test("B1 中途旁白不应切碎一个工作区，也不能丢弃旁白搜索或工具定位", () => {
+test("B1 过程中的正文可直接定位，推理和工具分别定位到正文前后的折叠组", () => {
   const { rows } = display(done);
-  const matches = findMatches(rows, "准备编辑");
-  const target = focusRow(rows, "tool:4:0:b");
   assert.deepEqual(
     rows.map((row) => row.kind),
-    ["user", "worked", "assistant"],
+    ["user", "worked", "assistant", "worked", "assistant"],
   );
-  assert.equal(matches.length, 1);
-  assert.equal(matches[0]?.groupKey, rows[1]?.key);
-  assert.deepEqual(target, { key: rows[1]?.key, stepKey: "b" });
-  assert.deepEqual(focusRow(rows, "4:0"), { key: rows[1]?.key, stepKey: matches[0]?.key });
+  assert.deepEqual(
+    findMatches(rows, "准备编辑").map(({ key, groupKey }) => [key, groupKey]),
+    [["4:0", undefined]],
+  );
+  assert.deepEqual(focusRow(rows, "4:0"), { key: "4:0" });
+  assert.deepEqual(focusRow(rows, "tool:4:0:b"), { key: rows[3]?.key, stepKey: "b" });
+  const [thought] = findMatches(rows, "修订");
   assert.ok(rows[1]?.kind === "worked");
-  assert.deepEqual(chatWorkOpen(rows[1], false, false, matches[0]?.key), {
+  assert.equal(thought?.groupKey, rows[1].key);
+  assert.deepEqual(chatWorkOpen(rows[1], false, false, thought?.key), {
     tools: false,
     thoughts: true,
   });
 });
 
-test("B2 工具已出现，后续同一生成追加文字：同一工具的 group、React/fold 身份与显式展开选择不变", () => {
+test("B2 工具后补正文时前组保留，正文与后组各自保持 React 身份和展开选择", () => {
   const keys = createRowKeys();
   const choices = new Map<string, boolean>();
   const settled = [...initial, assistant(4, think("修订"), edit, txt("准备编辑")), result(5, edit)];
@@ -317,21 +391,28 @@ test("B2 工具已出现，后续同一生成追加文字：同一工具的 grou
   const timeline = states.map(([entries, session], index) => {
     const { prefix, tail, rows } = display(entries, session);
     const rowKey = keys(prefix, tail);
-    const group = work(rows).find((row) => row.steps.some((step) => step.key === "b"));
-    assert.ok(group);
-    const identity = rowKey(group);
-    const foldKey = JSON.stringify(["p-test", 1, identity]);
-    if (index === 0) rememberFold(choices, foldKey, true);
-    return {
-      chunk: tail.includes(group) ? "tail" : "prefix",
-      key: group.key,
-      identity,
-      open: chatWorkOpen(group, !!choices.get(foldKey), false).tools,
-    };
+    const [first, second] = work(rows);
+    assert.ok(first);
+    assert.ok(first.steps.some((step) => step.key === "a"));
+    if (!index) assert.ok(first.steps.some((step) => step.key === "b"));
+    const earlier = rowKey(first);
+    if (!index) rememberFold(choices, earlier, true);
+    assert.ok(chatWorkOpen(first, !!choices.get(earlier), false).tools);
+    if (!index) return { earlier };
+    const message = rows[2];
+    assert.ok(message?.kind === "assistant" && message.text === "准备编辑" && !message.thinking);
+    assert.ok(second && rows[3] === second && second.steps.some((step) => step.key === "b"));
+    const later = rowKey(second);
+    assert.notEqual(later, earlier);
+    if (index === 1) {
+      assert.equal(chatWorkOpen(second, !!choices.get(later), false).tools, false);
+      rememberFold(choices, later, true);
+    }
+    assert.ok(chatWorkOpen(second, !!choices.get(later), false).tools);
+    return { earlier, message: rowKey(message), key: second.key, later };
   });
-  assert.ok(timeline.every((row) => row.open));
-  assert.equal(new Set(timeline.map((row) => row.identity)).size, 1);
-  assert.equal(new Set(timeline.map((row) => row.key)).size, 1);
+  assert.equal(new Set(timeline.map((row) => row.earlier)).size, 1);
+  for (const row of timeline.slice(2)) assert.deepEqual(row, timeline[1]);
 });
 
 test("B3 对照：没有 interim 分割时，raw autoOpen 改变不应翻转 chat 的实际展开选择", () => {

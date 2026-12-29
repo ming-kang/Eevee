@@ -22,9 +22,7 @@ export function focusRow(items: readonly TranscriptItem[], key: string) {
   for (const item of items) {
     if (item.kind !== "worked") continue;
     const step = item.steps.find((step) =>
-      isThoughtStep(step)
-        ? step.key === key || (step.narration && step.entryKey === key)
-        : toolAnchor(step) === key,
+      isThoughtStep(step) ? step.key === key : toolAnchor(step) === key,
     );
     if (step) return { key: item.key, stepKey: step.key };
   }
@@ -118,7 +116,7 @@ export function findMatches(
 }
 
 export type SupplementMatch = FindMatch & {
-  label: "Thoughts" | "Worked" | "Generating" | "Interactive block";
+  label: "Thoughts" | "Generating" | "Interactive block";
   excerpt: string;
 };
 
@@ -150,8 +148,7 @@ export function supplementMatches(
   for (const row of rows) {
     if (row.kind === "worked") {
       for (const step of row.steps)
-        if (isThoughtStep(step))
-          collect(step.key, step.thinking, step.narration ? "Worked" : "Thoughts", row.key);
+        if (isThoughtStep(step)) collect(step.key, step.thinking, "Thoughts", row.key);
       if (row.liveThinking) collect("thought:streaming", row.liveThinking, "Thoughts", row.key);
     } else if (row.kind === "assistant") {
       if (row.thinking) collect(replyThoughtKey(row.key), row.thinking, "Thoughts");

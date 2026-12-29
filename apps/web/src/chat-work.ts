@@ -168,44 +168,35 @@ function project(items: Rows, initial: Turn, { busy, reveal }: ProjectionOptions
       continue;
     }
     if (item.kind === "assistant" && !item.failedAttempt) {
-      const reply = !item.interim && !!item.text.trim();
-      if (item.thinking || item.interim) {
+      if (item.thinking) {
         const current = work(`worked:thought:${item.key}`);
-        if (item.thinking) {
-          if (item.streaming) {
-            current.liveThinking = item.thinking;
-            current.live = true;
-          } else {
-            current.steps.push({
-              key: item.key.startsWith("thought:") ? item.key : replyThoughtKey(item.key),
-              entryKey: item.key,
-              thinking: item.thinking,
-              at: item.at,
-            });
-          }
-        }
-        if (item.interim)
+        if (item.streaming) {
+          current.liveThinking = item.thinking;
+          current.live = true;
+        } else {
           current.steps.push({
-            key: `narration:${item.key}`,
+            key: item.key.startsWith("thought:") ? item.key : replyThoughtKey(item.key),
             entryKey: item.key,
-            thinking: item.text,
-            narration: true,
+            thinking: item.thinking,
             at: item.at,
           });
-        if (!reply && !item.completion) continue;
+        }
       }
-      if (reply && followup) work(`worked:${item.key}`).live = !!item.streaming;
-      flush(reply);
+      const hasText = !!item.text.trim();
+      if (!hasText && !item.completion) continue;
+      if (hasText && followup) work(`worked:${item.key}`).live = !!item.streaming;
+      flush(hasText);
       rows.push({
         ...item,
         thinking: undefined,
-        ...(reply && before.sources.length && { sources: before.sources }),
+        ...(hasText && !item.interim && before.sources.length && { sources: before.sources }),
       });
+      anchor = item.interim ? undefined : item.key;
     } else {
       flush();
       rows.push(item);
+      anchor = item.key;
     }
-    anchor = item.key;
   }
   if (busy && !last.ended && followup) work(`worked:${followup}`).live = true;
   flush();

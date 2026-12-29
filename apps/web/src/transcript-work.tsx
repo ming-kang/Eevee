@@ -72,7 +72,6 @@ const ThoughtNote = memo(function ThoughtNote({
   return (
     <div
       className="worked-thought"
-      data-narration={step.narration}
       data-reading-key={step.entryKey}
       data-transcript-key={step.key}
       data-match={reveal || undefined}

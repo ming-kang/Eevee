@@ -57,6 +57,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - **Breaking:** The Router and Workers now start summarizing older messages in the background based on each model’s context window. The separate context limits are gone from Settings and the API. The conversation can continue while the summary is prepared, and new messages stay verbatim.
 
 ### Fixed
+- Assistant messages that precede a tool call now appear directly in the conversation in reading order instead of being folded into the thinking or work group.
 - After you type in an interactive block, later changes in that block stay in memory until you reset it. This keeps copies of your text out of browser session storage.
 - Collapsing and reopening the Router keeps your place in a long conversation, including when reduced motion is on.
 - The chat input’s border no longer fades on one side when resizing the chat pane in Firefox.

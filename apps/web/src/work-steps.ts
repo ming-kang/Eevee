@@ -28,7 +28,6 @@ export type ToolStep = {
 export type ThoughtStep = {
   key: string;
   thinking: string;
-  narration?: true;
   entryKey?: string;
   at?: number;
 };
