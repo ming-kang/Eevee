@@ -25,6 +25,11 @@ export function contextUsage(entries?: readonly EntryRecordPayload[]) {
   return tokens;
 }
 
+export function contextRingTone(percent: number, warm: boolean) {
+  if (warm || percent >= 85) return "critical";
+  return percent >= 60 ? "accent" : "soft";
+}
+
 export function contextMeterState({
   used,
   contextWindow,

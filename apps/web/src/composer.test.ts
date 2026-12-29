@@ -522,17 +522,23 @@ test("the composer has one primary button and only opens model settings to resol
 
 test("the primary button keeps a square hit area on narrow touch screens", () => {
   const css = readFileSync(new URL("./styles/composer.css", import.meta.url), "utf8");
-  assert.match(css, /\.composer-actions > \.icon\s*\{[^}]*size-\(--ev-hit\)/);
-  assert.doesNotMatch(css, /\.composer-actions > \.icon[^{}]*\{[^}]*pointer-coarse:w-/);
+  assert.match(css, /\.composer-send\s*\{[^}]*size-\[46px\]/);
+  assert.match(css, /\.composer-primary-disc\s*\{[^}]*size-\[36px\][^}]*var\(--ev-accent\)/);
 });
 
-test("context usage is labelled, read-only and warns near the limit", () => {
+test("a stationary context ring shares the primary button without changing its action label", () => {
+  const source = readFileSync(new URL("./message-composer.tsx", import.meta.url), "utf8");
   const meter = readFileSync(new URL("./context-usage.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(meter, /<button|usePickerPopover|onClick|tabIndex/);
-  assert.match(meter, /role="img"/);
-  assert.match(meter, /aria-label=\{label\}/);
-  assert.match(meter, /title=\{label\}/);
-  assert.match(meter, /data-warm=\{warm/);
+  const css = readFileSync(new URL("./styles/composer.css", import.meta.url), "utf8");
+  const button =
+    source.slice(source.indexOf('className="composer-actions"')).split("</button>")[0] ?? "";
+  assert.match(button, /<button[\s\S]*aria-label=\{primaryLabel\}[\s\S]*<ContextUsageRing/);
+  assert.match(button, /data-context-percent=\{usage\?\.percent\}/);
+  assert.match(button, /title=\{usage \?/);
+  assert.match(meter, /<svg[^>]*aria-hidden="true"/);
+  assert.match(meter, /strokeDasharray=\{`\$\{percent\} 100`\}/);
+  assert.doesNotMatch(meter, /<button|onClick|tabIndex|animate-spin|className="context-meter"/);
+  assert.doesNotMatch(css, /\.context-meter|\.context-ring[^{]*\{[^}]*animation/);
 });
 
 test("Mention completion is typed with @ at the caret and offers open tickets", () => {
@@ -611,6 +617,11 @@ test("a returned draft keeps its server identity through failure, editing and re
   assert.deepEqual(store.snapshot().draft, typing);
   store.discard();
   assert.equal(store.generation(), 3);
+});
+
+test("dismissing the last returned draft refreshes the tray without a window focus change", () => {
+  const tray = readFileSync(new URL("./queue-tray.tsx", import.meta.url), "utf8");
+  assert.match(tray, /await api\.dismissRouterReturn\(projectId, item\.id\);\s*refresh\(/);
 });
 
 test("queued rows never parse literal XML as files", () => {

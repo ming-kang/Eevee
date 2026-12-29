@@ -92,7 +92,10 @@ export function QueueTray({
     if (locked) return;
     void run(async () => {
       if ("mode" in item) await api.withdrawRouterInput(projectId, item.id);
-      else await api.dismissRouterReturn(projectId, item.id);
+      else {
+        await api.dismissRouterReturn(projectId, item.id);
+        refresh((n) => n + 1);
+      }
     });
   }
 

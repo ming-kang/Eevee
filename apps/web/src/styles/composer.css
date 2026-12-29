@@ -74,11 +74,27 @@
     padding-inline: clamp(0.75rem, calc(var(--ev-gutter) - 0.75rem), 1rem);
     container-type: inline-size;
   }
-  .composer-queue, .queue-tray, .composer-box { corner-shape: round; }
-  .composer-queue { @apply mb-1; }
+  .composer-panel {
+    border-radius: 999px;
+    corner-shape: round;
+    box-shadow: var(--ev-shadow-panel-depth);
+  }
+  .composer-panel:has(.composer-box[data-expanded="true"], .composer-notice, .compact-notice, .error) { border-radius: 20px; }
+  .composer-dock:has(.composer-queue) .composer-panel {
+    padding: 6px;
+    border-radius: 24px;
+    background: color-mix(in oklab, var(--ev-fill) 72%, var(--ev-surface));
+  }
+  .composer-queue + .composer-box { border-radius: 14px; }
   .queue-tray {
-    @apply max-h-[min(12rem,22dvh)] overflow-auto overscroll-contain px-1;
+    padding: 0 6px 6px 14px;
     font-size: var(--ev-reading-meta);
+  }
+  .composer-panel:has(.composer-box[data-expanded="false"]) .queue-tray {
+    padding-left: calc(14px + var(--ev-hit));
+  }
+  .queue-tray:has(li + li, ul + ul, [aria-expanded="true"]) {
+    @apply max-h-[min(12rem,22dvh)] overflow-y-auto overscroll-contain;
   }
   .queue-tray li { @apply flex min-h-9 min-w-0 flex-wrap items-center gap-x-3; }
   .queue-tray-timing { @apply shrink-0 whitespace-nowrap text-subtle; }
@@ -111,7 +127,9 @@
   .queue-tray-toggle > svg { @apply size-3.5 shrink-0 transition-transform; }
   .composer-box .error { @apply mt-2 mb-0; }
   .composer-box {
-    @apply relative min-w-0 rounded-(--ev-radius-panel) border-0;
+    @apply relative min-w-0 border-0;
+    border-radius: inherit;
+    corner-shape: round;
     --ev-stroke-color: var(--ev-border-strong);
     background: var(--ev-surface);
     outline: var(--ev-hairline) solid var(--ev-stroke-color);
@@ -149,45 +167,70 @@
   .composer-reply-dismiss { @variant hover { background: var(--ev-hover); } }
   .composer-reply-dismiss > svg { @apply size-3.5; }
   .composer-row {
-    @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1 gap-y-2 px-2 pt-3 pb-2;
+    @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1.5;
+    padding: 5px 6px 5px 8px;
   }
-  .composer-box:has(.composer-reply, .attachments) .composer-row { @apply pt-2; }
   .composer-add {
     grid-column: 1;
-    grid-row: 2;
-    justify-self: start;
-    @apply shrink-0 rounded-full;
+    grid-row: 1;
+    @apply size-(--ev-hit) rounded-full;
   }
   .composer-add svg { @apply size-[1.125rem]; }
+  .composer-single-line {
+    grid-area: 1 / 2;
+    pointer-events: none;
+    height: 1ch;
+    font-family: var(--ev-font-prose);
+    font-size: var(--ev-reading-size);
+  }
   .composer-box .composer-row textarea {
-    grid-column: 1 / -1;
+    grid-column: 2;
     grid-row: 1;
     width: 100%;
-    max-width: 100%;
     overflow-wrap: break-word;
     line-height: var(--ev-reading-line);
-    @apply block min-w-0 resize-none rounded-none border-0 bg-transparent px-1.5 py-0 outline-none;
-    max-height: min(14rem, 28dvh);
+    @apply block min-w-0 resize-none overflow-hidden rounded-none border-0 bg-transparent p-0 outline-none;
+    max-height: var(--ev-reading-line);
     field-sizing: content;
     font-family: var(--ev-font-prose);
     font-size: var(--ev-reading-size);
     caret-color: currentColor;
   }
   .composer-box .composer-row textarea:focus-visible { box-shadow: none; }
-  .composer-actions {
-    grid-column: 2;
-    grid-row: 2;
-    justify-self: end;
-    @apply flex min-w-0 max-w-full flex-nowrap items-center justify-end gap-1;
+  .composer-actions { grid-column: 3; grid-row: 1; }
+  .composer-box[data-expanded="true"] .composer-row { padding-block: 10px 8px; }
+  .composer-box[data-expanded="true"] .composer-add,
+  .composer-box[data-expanded="true"] .composer-actions { grid-row: 2; }
+  .composer-box[data-expanded="true"] .composer-row textarea {
+    grid-column: 1 / -1;
+    padding-inline: 6px;
+    max-height: min(14rem, 28dvh);
+    overflow-y: auto;
   }
-  .composer-add, .composer-actions > .icon { @apply size-(--ev-hit) shrink-0 rounded-(--ev-radius-control); }
-  @container (max-width: 300px) {
-    .composer-row { @apply px-1; }
+  .composer-send {
+    @apply relative grid size-[46px] place-items-center rounded-full bg-transparent;
+    corner-shape: round;
   }
-  .composer-send.primary { @apply ml-1 rounded-full; }
-  .composer-send.primary svg { @apply size-[1.125rem]; stroke-width: 2.25; }
-  .composer-send[data-mode="stop"] svg { @apply size-3.5; }
-  .composer-send.primary:disabled { @apply text-subtle opacity-100; background: var(--ev-selected); }
+  .composer-primary-disc {
+    @apply grid size-[36px] place-items-center rounded-full transition-colors;
+    corner-shape: round;
+    background: var(--ev-accent);
+    color: var(--ev-accent-fg);
+  }
+  .composer-primary-disc svg { @apply size-[1.125rem]; stroke-width: 2.25; }
+  .composer-send[data-mode="stop"] .composer-primary-disc svg { @apply size-3.5; }
+  .composer-send:not(:disabled) { @variant hover {
+    .composer-primary-disc { background: color-mix(in oklab, var(--ev-accent) 88%, var(--ev-fg)); }
+  } }
+  .composer-send:disabled { opacity: 1; }
+  .composer-send:disabled .composer-primary-disc { background: var(--ev-selected); color: var(--ev-subtle); }
+  .context-ring { @apply pointer-events-none absolute inset-0 size-full; }
+  .context-ring-arc {
+    stroke: var(--ev-accent);
+    transition: stroke-dasharray 240ms ease, stroke 200ms ease;
+  }
+  .context-ring[data-tone="soft"] .context-ring-arc { stroke: color-mix(in oklab, var(--ev-accent) 78%, transparent); }
+  .context-ring[data-tone="critical"] .context-ring-arc { stroke: var(--ev-danger); }
   .composer-notice {
     @apply mx-2 mt-2 flex min-w-0 flex-wrap items-center gap-x-2 rounded-2xl py-1 pr-1.5 pl-3 text-[0.8125rem] leading-snug;
     color: var(--ev-warning-fg);
@@ -217,13 +260,6 @@
   .composer-notice .button { @apply ml-auto shrink-0 text-[0.8125rem] font-medium text-ink; }
   @media (pointer: coarse) {
     .composer-notice .button { @apply min-h-11; }
-  }
-  .context-meter { @apply inline-flex shrink-0 p-1 text-muted; }
-  .context-meter-track { stroke: currentColor; opacity: 0.24; }
-  .context-meter[data-warm] { color: var(--ev-warning-fg); }
-  @container (max-width: 319px) {
-    .composer-row { @apply gap-x-0.5; }
-    .composer-actions { @apply gap-0.5; }
   }
   :root[data-layout="mobile"] .composer { @apply pb-3; }
   @media (max-height: 620px) {

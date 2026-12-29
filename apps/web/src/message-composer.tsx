@@ -32,6 +32,7 @@ import {
 import { DraftAttachments, ImportStatus, useAttachments } from "./composer-attachments.tsx";
 import { readSendShortcut, resolveEnterAction, sendGate } from "./composer-gates.ts";
 import { type Recall, recallMessage, sentMessages } from "./composer-history.ts";
+import { useComposerLayout } from "./composer-layout.ts";
 import {
   fileMention,
   insertMention,
@@ -45,7 +46,7 @@ import { filesInPaste } from "./composer-paste.ts";
 import { isEmptyQueueEdit } from "./composer-queue.ts";
 import { filterSlashCommands, type SlashCommand, slashQuery } from "./composer-slash.ts";
 import { createCompositionGuard } from "./composition-guard.ts";
-import { ContextUsageMeter } from "./context-usage.tsx";
+import { ContextUsageRing, useContextUsage } from "./context-usage.tsx";
 import { ReferenceBrowser } from "./directory-browser.tsx";
 import { type Draft, draftMessage, hasDraft, isLongPaste, leaveDraft } from "./drafts.ts";
 import { problemText } from "./error-messages.ts";
@@ -161,12 +162,11 @@ export function MessageComposer({
   const locked = busy;
   const selection = useSelectionPreview();
   const { text } = draft;
-  useLayoutEffect(() => {
-    const node = textarea.current;
-    if (!node || CSS.supports("field-sizing", "content")) return;
-    node.style.height = "auto";
-    node.style.height = text ? `${Math.min(node.scrollHeight, 224)}px` : "";
-  }, [text, textarea]);
+  const { expanded, singleLine } = useComposerLayout(
+    textarea,
+    text,
+    !!(draft.attachments.length || draft.annotations?.length || draft.paused || selection),
+  );
   const [target, setTarget] = useState<{ text: string; cursor: number }>();
   const [active, setActive] = useState(0);
   const [recall, setRecall] = useState<Recall>();
@@ -484,7 +484,13 @@ export function MessageComposer({
   const primaryLabel = showStop
     ? t(stopping ? "Stopping…" : "Stop Router")
     : t(compactSendBlocked ? compactBlockedTitleKey(compactAttempt, compactionActive) : sendLabel);
-  const primaryTitle = showStop && !stopping ? shortcutHint(primaryLabel, "stop") : primaryLabel;
+  const primaryTitle =
+    showStop && !stopping
+      ? shortcutHint(primaryLabel, "stop")
+      : !showStop && blocked
+        ? t(blocked.summary)
+        : primaryLabel;
+  const usage = useContextUsage(currentModel, entries, agent.compaction);
 
   const composer = (
     <form
@@ -494,200 +500,210 @@ export function MessageComposer({
         send();
       }}
     >
-      {children}
-      <fieldset
-        className="composer-box"
-        aria-label={t("Router composer")}
-        data-drag-over={!!dropping || undefined}
-      >
-        {dropping && (
-          <span className="composer-drop-label">
-            {dropping === "files" ? <Paperclip /> : <AtSign />}{" "}
-            {t(dropping === "files" ? "Drop to attach" : "Drop to mention")}
-          </span>
-        )}
-        {menuOpen && (
-          <ComposerMenu
-            id={menuId}
-            ref={popup}
-            label={t(slashOpen ? "Slash commands" : "Mention")}
-            groups={menuGroups}
-            selected={selected}
-            query={slashOpen ? slash : (query?.split("/").at(-1) ?? "")}
-            note={note}
-            alert={slashOpen && commandsFailed ? t("Some commands couldn’t be loaded.") : undefined}
-            activate={setActive}
-            pick={pick}
+      <div className="composer-panel">
+        {children}
+        <fieldset
+          className="composer-box"
+          data-expanded={expanded}
+          aria-label={t("Router composer")}
+          data-drag-over={!!dropping || undefined}
+        >
+          {dropping && (
+            <span className="composer-drop-label">
+              {dropping === "files" ? <Paperclip /> : <AtSign />}{" "}
+              {t(dropping === "files" ? "Drop to attach" : "Drop to mention")}
+            </span>
+          )}
+          {menuOpen && (
+            <ComposerMenu
+              id={menuId}
+              ref={popup}
+              label={t(slashOpen ? "Slash commands" : "Mention")}
+              groups={menuGroups}
+              selected={selected}
+              query={slashOpen ? slash : (query?.split("/").at(-1) ?? "")}
+              note={note}
+              alert={
+                slashOpen && commandsFailed ? t("Some commands couldn’t be loaded.") : undefined
+              }
+              activate={setActive}
+              pick={pick}
+            />
+          )}
+          <DraftAnnotations input={input} locked={locked} open={openQuoteAnchor} />
+          <DraftAttachments
+            key={`${projectId}:${store.generation()}`}
+            input={input}
+            imports={attachments}
+            locked={locked}
+            projectId={projectId}
+            workspaces={rich?.workspaces}
           />
-        )}
-        <DraftAnnotations input={input} locked={locked} open={openQuoteAnchor} />
-        <DraftAttachments
-          key={`${projectId}:${store.generation()}`}
-          input={input}
-          imports={attachments}
-          locked={locked}
-          projectId={projectId}
-          workspaces={rich?.workspaces}
-        />
-        <SelectionPreview locked={locked} />
-        {blocked ? (
-          <div className="composer-notice" role="status" id={noticeId}>
-            <span>{t(blocked.summary)}</span>
-            {section && (
+          <SelectionPreview locked={locked} />
+          {blocked ? (
+            <div className="composer-notice" role="status" id={noticeId}>
+              <span>{t(blocked.summary)}</span>
+              {section && (
+                <button
+                  type="button"
+                  className="button"
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    textarea.current?.focus({ preventScroll: true });
+                    openModels(section, blocked.provider);
+                  }}
+                >
+                  {t(section === "models" ? "Choose model" : "Open provider settings")}
+                </button>
+              )}
+            </div>
+          ) : error ? (
+            <div className="composer-notice" role="alert" id={noticeId}>
+              <span>
+                {t("Send not confirmed.")} {!error.offline && problemText(error, t)}
+                <ProblemDetails detail={error.detail} />
+              </span>
               <button
                 type="button"
                 className="button"
-                aria-haspopup="dialog"
-                onClick={() => {
-                  textarea.current?.focus({ preventScroll: true });
-                  openModels(section, blocked.provider);
-                }}
-              >
-                {t(section === "models" ? "Choose model" : "Open provider settings")}
-              </button>
-            )}
-          </div>
-        ) : error ? (
-          <div className="composer-notice" role="alert" id={noticeId}>
-            <span>
-              {t("Send not confirmed.")} {!error.offline && problemText(error, t)}
-              <ProblemDetails detail={error.detail} />
-            </span>
-            <button type="button" className="button" disabled={sendDisabled} onClick={() => send()}>
-              {t("Retry")}
-            </button>
-          </div>
-        ) : null}
-        {compactFailure && (
-          <div className="compact-notice" role="alert" data-kind={compactFailure.kind}>
-            <div className="compact-notice-body">
-              <div>
-                {compactFailure.kind === "unconfirmed"
-                  ? t("Compaction not confirmed.")
-                  : t("Couldn’t compact the context. Try again.")}{" "}
-                {compactFailure.problem && (
-                  <ProblemDetails detail={compactFailure.problem.detail} />
-                )}
-              </div>
-              <code className="compact-notice-command" title={compactFailure.text}>
-                {compactFailure.text}
-              </code>
-            </div>
-            <div className="compact-notice-actions">
-              <button
-                type="button"
-                className="button compact-retry"
-                aria-label={`${t("Retry")}: ${compactFailure.text}`}
-                title={compactionActive ? t("Compacting") : compactFailure.text}
-                disabled={!compactRetryAllowed(compactAttempt, compactionActive)}
-                onClick={() => {
-                  void retryCompactAttempt(projectId, compactionActive);
-                }}
+                disabled={sendDisabled}
+                onClick={() => send()}
               >
                 {t("Retry")}
               </button>
+            </div>
+          ) : null}
+          {compactFailure && (
+            <div className="compact-notice" role="alert" data-kind={compactFailure.kind}>
+              <div className="compact-notice-body">
+                <div>
+                  {compactFailure.kind === "unconfirmed"
+                    ? t("Compaction not confirmed.")
+                    : t("Couldn’t compact the context. Try again.")}{" "}
+                  {compactFailure.problem && (
+                    <ProblemDetails detail={compactFailure.problem.detail} />
+                  )}
+                </div>
+                <code className="compact-notice-command" title={compactFailure.text}>
+                  {compactFailure.text}
+                </code>
+              </div>
+              <div className="compact-notice-actions">
+                <button
+                  type="button"
+                  className="button compact-retry"
+                  aria-label={`${t("Retry")}: ${compactFailure.text}`}
+                  title={compactionActive ? t("Compacting") : compactFailure.text}
+                  disabled={!compactRetryAllowed(compactAttempt, compactionActive)}
+                  onClick={() => {
+                    void retryCompactAttempt(projectId, compactionActive);
+                  }}
+                >
+                  {t("Retry")}
+                </button>
+                <button
+                  type="button"
+                  className="icon compact-dismiss"
+                  aria-label={t("Close")}
+                  title={t("Close")}
+                  onClick={() => dismissCompactAttempt(projectId)}
+                >
+                  <X aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+          <ImportStatus imports={attachments} reference={() => setPicker("oversized")} />
+          <ErrorLine
+            message={(storageError && t(storageError)) || (reference ? matches.error : undefined)}
+          />
+          <div className="composer-row">
+            <span className="composer-single-line" ref={singleLine} aria-hidden="true" />
+            <button
+              type="button"
+              className="composer-add icon"
+              aria-label={t("Reference local files")}
+              title={t("Reference local files")}
+              disabled={locked}
+              onClick={() => setPicker("menu")}
+            >
+              <Plus aria-hidden="true" />
+            </button>
+            <textarea
+              ref={textarea}
+              id="routerMessage"
+              name="routerMessage"
+              rows={1}
+              aria-label={t("Message Router")}
+              aria-keyshortcuts={editingQueue ? "Escape" : undefined}
+              aria-describedby={blocked || error ? noticeId : undefined}
+              aria-autocomplete="list"
+              aria-controls={menuOpen ? menuId : undefined}
+              aria-activedescendant={selected >= 0 ? menuRowId(menuId, selected) : undefined}
+              placeholder={t("Message Router…")}
+              value={text}
+              readOnly={locked}
+              onChange={(event) => updateText(event.target.value, event.target.selectionStart)}
+              onPaste={paste}
+              onSelect={(event) => {
+                if (!reference && !slashOpen) return;
+                const { selectionStart, selectionEnd } = event.currentTarget;
+                if (selectionStart !== selectionEnd) closeMenus();
+                else if (cursor !== selectionStart) setTarget({ text, cursor: selectionStart });
+              }}
+              onPointerDown={(event) => {
+                if (event.button === 0 && !locked) selection?.choose("ask");
+              }}
+              onFocus={() => setFocused(true)}
+              onBlur={() => {
+                setFocused(false);
+                closeMenus();
+              }}
+              onCompositionStart={() => {
+                composing.current = true;
+              }}
+              onCompositionEnd={() => {
+                composing.current = false;
+                compositionGuard.markCompositionEnd();
+              }}
+              onKeyDown={keyDown}
+            />
+            <div className="composer-actions">
               <button
-                type="button"
-                className="icon compact-dismiss"
-                aria-label={t("Close")}
-                title={t("Close")}
-                onClick={() => dismissCompactAttempt(projectId)}
+                key={primaryAction}
+                type={showStop ? "button" : "submit"}
+                className="composer-send"
+                data-context-percent={usage?.percent}
+                data-mode={primaryAction}
+                aria-label={primaryLabel}
+                aria-busy={showStop ? stopping : sending}
+                aria-keyshortcuts={showStop ? ariaShortcut("stop") : undefined}
+                title={usage ? `${primaryTitle} · ${usage.label}` : primaryTitle}
+                disabled={showStop ? stopping || busy || !!cooldown : sendDisabled}
+                onClick={
+                  showStop
+                    ? (event) => {
+                        if (event.detail === 0) textarea.current?.focus({ preventScroll: true });
+                        onStop?.();
+                      }
+                    : undefined
+                }
               >
-                <X aria-hidden="true" />
+                {usage && <ContextUsageRing percent={usage.percent} warm={usage.warm} />}
+                <span className="composer-primary-disc" aria-hidden="true">
+                  {showStop ? (
+                    <Square fill="currentColor" stroke="none" />
+                  ) : sending ? (
+                    <LoaderCircle className="animate-spin" />
+                  ) : (
+                    <ArrowUp />
+                  )}
+                </span>
               </button>
             </div>
           </div>
-        )}
-        <ImportStatus imports={attachments} reference={() => setPicker("oversized")} />
-        <ErrorLine
-          message={(storageError && t(storageError)) || (reference ? matches.error : undefined)}
-        />
-        <div className="composer-row">
-          <button
-            type="button"
-            className="composer-add icon"
-            aria-label={t("Reference local files")}
-            title={t("Reference local files")}
-            disabled={locked}
-            onClick={() => setPicker("menu")}
-          >
-            <Plus aria-hidden="true" />
-          </button>
-          <textarea
-            ref={textarea}
-            id="routerMessage"
-            name="routerMessage"
-            rows={1}
-            aria-label={t("Message Router")}
-            aria-keyshortcuts={editingQueue ? "Escape" : undefined}
-            aria-describedby={blocked || error ? noticeId : undefined}
-            aria-autocomplete="list"
-            aria-controls={menuOpen ? menuId : undefined}
-            aria-activedescendant={selected >= 0 ? menuRowId(menuId, selected) : undefined}
-            placeholder={t("Message Router…")}
-            value={text}
-            readOnly={locked}
-            onChange={(event) => updateText(event.target.value, event.target.selectionStart)}
-            onPaste={paste}
-            onSelect={(event) => {
-              if (!reference && !slashOpen) return;
-              const { selectionStart, selectionEnd } = event.currentTarget;
-              if (selectionStart !== selectionEnd) closeMenus();
-              else if (cursor !== selectionStart) setTarget({ text, cursor: selectionStart });
-            }}
-            onPointerDown={(event) => {
-              if (event.button === 0 && !locked) selection?.choose("ask");
-            }}
-            onFocus={() => setFocused(true)}
-            onBlur={() => {
-              setFocused(false);
-              closeMenus();
-            }}
-            onCompositionStart={() => {
-              composing.current = true;
-            }}
-            onCompositionEnd={() => {
-              composing.current = false;
-              compositionGuard.markCompositionEnd();
-            }}
-            onKeyDown={keyDown}
-          />
-          <div className="composer-actions">
-            <ContextUsageMeter
-              model={currentModel}
-              entries={entries}
-              compactionPolicy={agent.compaction}
-            />
-            <button
-              key={primaryAction}
-              type={showStop ? "button" : "submit"}
-              className="primary composer-send icon"
-              data-mode={primaryAction}
-              aria-label={primaryLabel}
-              aria-busy={showStop ? stopping : sending}
-              aria-keyshortcuts={showStop ? ariaShortcut("stop") : undefined}
-              title={!showStop && blocked ? t(blocked.summary) : primaryTitle}
-              disabled={showStop ? stopping || busy || !!cooldown : sendDisabled}
-              onClick={
-                showStop
-                  ? (event) => {
-                      if (event.detail === 0) textarea.current?.focus({ preventScroll: true });
-                      onStop?.();
-                    }
-                  : undefined
-              }
-            >
-              {showStop ? (
-                <Square aria-hidden="true" fill="currentColor" stroke="none" />
-              ) : sending ? (
-                <LoaderCircle className="animate-spin" />
-              ) : (
-                <ArrowUp />
-              )}
-            </button>
-          </div>
-        </div>
-      </fieldset>
+        </fieldset>
+      </div>
     </form>
   );
   return (
