@@ -145,7 +145,7 @@ export function QueueTray({
     const pending = "mode" in item;
     const id = item.id;
     const timing = pending
-      ? t(item.mode === "followUp" ? "After this turn" : "Next step")
+      ? t(item.mode === "followUp" ? "After this turn" : "Next:")
       : t("Returned");
     const text = queuedRowText(item, t("Attachment"));
     const files = pending ? (item.attachmentCount ?? 0) : (item.attachments?.length ?? 0);

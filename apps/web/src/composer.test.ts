@@ -624,6 +624,14 @@ test("dismissing the last returned draft refreshes the tray without a window foc
   assert.match(tray, /await api\.dismissRouterReturn\(projectId, item\.id\);\s*refresh\(/);
 });
 
+test("steer queue rows use a calm next label without capsule-only left offset", () => {
+  const tray = readFileSync(new URL("./queue-tray.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("./styles/composer.css", import.meta.url), "utf8");
+  assert.match(tray, /"Next:"/);
+  assert.doesNotMatch(tray, /"Next step"/);
+  assert.doesNotMatch(css, /\.queue-tray[^{]*\{[^}]*calc\(14px \+ var\(--ev-hit\)\)/);
+});
+
 test("queued rows never parse literal XML as files", () => {
   const text = '<file name="notes.md" type="text/markdown" size="9">\nsecret body\n</file>';
   const row = queuedRowText({ text }, "Attachment");

@@ -87,16 +87,13 @@
   }
   .composer-queue + .composer-box { border-radius: 14px; }
   .queue-tray {
-    padding: 0 6px 6px 14px;
+    padding: 2px 6px 6px 12px;
     font-size: var(--ev-reading-meta);
-  }
-  .composer-panel:has(.composer-box[data-expanded="false"]) .queue-tray {
-    padding-left: calc(14px + var(--ev-hit));
   }
   .queue-tray:has(li + li, ul + ul, [aria-expanded="true"]) {
     @apply max-h-[min(12rem,22dvh)] overflow-y-auto overscroll-contain;
   }
-  .queue-tray li { @apply flex min-h-9 min-w-0 flex-wrap items-center gap-x-3; }
+  .queue-tray li { @apply flex min-h-9 min-w-0 flex-wrap items-center gap-x-2; }
   .queue-tray-timing { @apply shrink-0 whitespace-nowrap text-subtle; }
   .queue-tray-text {
     @apply min-w-[3em] flex-1 truncate rounded-md py-1 text-left can-hover-or-open:text-ink;
