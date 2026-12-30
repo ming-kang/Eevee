@@ -1,11 +1,16 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { useLocale } from "../../i18n.ts";
 import { DisclosureArrow } from "../../ui/DisclosureArrow.tsx";
 import { ScrollFade } from "../../ui/ScrollFade.tsx";
 import { labels } from "./labels.ts";
+import { thoughtsMarkdown } from "./thoughts-markdown.ts";
 import { thoughtsModel } from "./thoughts-model.ts";
 import type { Step } from "./timeline.ts";
 import "./thoughts.css";
+
+const Summary = memo(function Summary({ text }: { text: string }) {
+  return <div className="ct-thoughts-text">{thoughtsMarkdown(text)}</div>;
+});
 
 export function Thoughts({ steps }: { steps: readonly Step[] }) {
   const t = labels[useLocale()];
@@ -34,7 +39,7 @@ export function Thoughts({ steps }: { steps: readonly Step[] }) {
       {(streaming || open) && (
         <div className="ct-fold-body">
           <ScrollFade label="Thoughts" followTail={streaming} onRead={() => setOpen(true)}>
-            <div className="ct-thoughts-text">{text}</div>
+            <Summary text={text} />
           </ScrollFade>
         </div>
       )}

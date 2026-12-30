@@ -8,3 +8,22 @@
   line-height: 1.5;
 }
 .ct-thoughts-text { white-space: pre-wrap; }
+.ct-thoughts-text :is(p, blockquote, ul, ol, pre) { margin: 0; }
+.ct-thoughts-text :is(strong, .ct-thoughts-heading) { font-weight: 600; }
+.ct-thoughts-text ul { list-style: disc; }
+.ct-thoughts-text ol { list-style: decimal; }
+.ct-thoughts-text :is(ul, ol) { padding-inline-start: 1.5em; }
+.ct-thoughts-text blockquote { padding-inline-start: 1em; }
+.ct-thoughts-text code {
+  font: .94em/1 var(--font-mono);
+  background: var(--bg-sunken);
+  border-radius: var(--radius-xs);
+  padding-inline: .24em;
+}
+.ct-thoughts-text pre {
+  white-space: pre-wrap;
+  tab-size: 2;
+  background: var(--bg-sunken);
+  padding-inline: .5em;
+}
+.ct-thoughts-text pre code { padding: 0; }
