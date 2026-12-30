@@ -184,7 +184,8 @@ export function usePaging(
         return;
       if (
         event.target instanceof Element &&
-        event.target.closest("[data-group-body],textarea,input,select,[contenteditable]")
+        (event.target.closest("textarea,input,select,[contenteditable]") ||
+          (!(event instanceof WheelEvent) && event.target.closest("[data-group-body]")))
       )
         return;
       let intent = 0;
@@ -194,7 +195,7 @@ export function usePaging(
         else if (event.key === "ArrowDown" || event.key === "PageDown") intent = 1;
         else return;
       } else if (event instanceof WheelEvent) {
-        if (!event.deltaY) return;
+        if (event.buttons || !event.deltaY) return;
         intent = Math.sign(event.deltaY);
       }
       if (intent * direction.current < 0) {

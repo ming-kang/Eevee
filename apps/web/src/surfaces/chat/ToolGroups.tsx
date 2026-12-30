@@ -8,6 +8,7 @@ import { DecisionCard } from "./DecisionCard.tsx";
 import { labels } from "./labels.ts";
 import { type InspectHandler, ToolItem } from "./ToolItem.tsx";
 import type { ProcessRow, Step } from "./timeline.ts";
+import { useDetailWheel } from "./use-detail-wheel.ts";
 import { WorkDispatchItem, WorkNoticeItem, WorkTaskItem } from "./WorkItems.tsx";
 import {
   hiddenAnchorSteps,
@@ -91,6 +92,8 @@ export function ProcessGroup({
     const frame = requestAnimationFrame(scrollInner);
     return () => cancelAnimationFrame(frame);
   }, [showGroup, open, reveal, visible.length]);
+
+  useDetailWheel(bodyRef, !showGroup || open);
 
   const onInspect: InspectHandler = (step, childId) => {
     const request =
