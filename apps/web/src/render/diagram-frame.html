@@ -3,15 +3,23 @@
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__NONCE__'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'" />
-    <script nonce="__NONCE__" src="__LIBRARY__"></script>
   </head>
   <body>
     <script nonce="__NONCE__">
+      const scriptNonce = "__NONCE__";
       addEventListener("message", async (event) => {
         if (event.source !== parent || !event.ports.length) return;
         const port = event.ports[0];
-        const { source, dark } = event.data;
+        const { source, dark, library } = event.data;
         try {
+          if (!globalThis.mermaid) {
+            if (typeof library !== "string" || !library) throw new Error("Missing diagram library");
+            const script = document.createElement("script");
+            script.nonce = scriptNonce;
+            script.textContent = library;
+            document.head.append(script);
+            script.remove();
+          }
           mermaid.initialize({
             startOnLoad: false,
             securityLevel: "strict",
@@ -41,9 +49,10 @@
           image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(drawing));
           await image.decode();
           canvas.getContext("2d").drawImage(image, 0, 0);
-          canvas.toBlob(blob => port.postMessage(blob), "image/png");
+          canvas.toBlob(blob => { port.postMessage(blob); port.close(); }, "image/png");
         } catch (error) {
           port.postMessage(null);
+          port.close();
         }
       });
     </script>

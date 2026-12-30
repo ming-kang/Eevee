@@ -1,55 +1,44 @@
-import library from "mermaid/dist/mermaid.min.js?url";
+import libraryUrl from "mermaid/dist/mermaid.min.js?url";
 import documentSource from "./diagram-frame.html?raw";
+import { createDiagramDrawer } from "./diagram-stage.ts";
 
-let frame: HTMLIFrameElement | undefined;
-let idle: ReturnType<typeof setTimeout> | undefined;
-let queue: Promise<unknown> = Promise.resolve();
+let libraryText: Promise<string> | undefined;
 
-function release() {
-  frame?.remove();
-  frame = undefined;
+function loadLibrary() {
+  libraryText ??= fetch(libraryUrl)
+    .then((response) => {
+      if (!response.ok) throw new Error("Diagram library unavailable");
+      return response.text();
+    })
+    .catch((error: unknown) => {
+      libraryText = undefined;
+      throw error;
+    });
+  return libraryText;
 }
 
-function draw(source: string, dark: boolean, signal: AbortSignal) {
-  if (signal.aborted) return;
-  clearTimeout(idle);
-  return new Promise<Blob | undefined>((resolve) => {
-    const { port1, port2 } = new MessageChannel();
-    const send = () => frame?.contentWindow?.postMessage({ source, dark }, "*", [port2]);
-    const fail = () => finish();
-    const timer = setTimeout(fail, 15_000);
-    function finish(image?: Blob) {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", fail);
-      port1.close();
-      if (!image) release();
-      else idle = setTimeout(release, 10_000);
-      resolve(image);
-    }
-    signal.addEventListener("abort", fail, { once: true });
-    port1.onmessage = ({ data }) =>
-      finish(
-        data instanceof Blob && data.type === "image/png" && data.size < 12_000_000
-          ? data
-          : undefined,
-      );
-    if (frame) return send();
-    frame = document.createElement("iframe");
-    frame.className = "md-diagram-stage";
-    frame.setAttribute("sandbox", "allow-scripts");
-    frame.setAttribute("aria-hidden", "true");
-    frame.tabIndex = -1;
-    frame.referrerPolicy = "no-referrer";
-    frame.srcdoc = documentSource
-      .replaceAll("__NONCE__", crypto.randomUUID())
-      .replace("__LIBRARY__", new URL(library, location.href).href);
-    frame.addEventListener("load", send, { once: true });
-    document.body.append(frame);
-  });
-}
+const draw = createDiagramDrawer({
+  loadLibrary,
+  openStage(nonce) {
+    const element = document.createElement("iframe");
+    element.className = "md-diagram-stage";
+    element.setAttribute("sandbox", "allow-scripts");
+    element.setAttribute("aria-hidden", "true");
+    element.tabIndex = -1;
+    element.referrerPolicy = "no-referrer";
+    element.srcdoc = documentSource.replaceAll("__NONCE__", nonce);
+    const ready = new Promise<void>((resolve) => {
+      element.addEventListener("load", () => resolve(), { once: true });
+    });
+    document.body.append(element);
+    return {
+      ready,
+      post: (data, port) => element.contentWindow?.postMessage(data, "*", [port]),
+      dispose: () => element.remove(),
+    };
+  },
+});
 
 export function drawDiagram(source: string, dark: boolean, signal: AbortSignal) {
-  const next = queue.then(() => draw(source, dark, signal));
-  queue = next.catch(release);
-  return next;
+  return draw(source, dark, signal);
 }

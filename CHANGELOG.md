@@ -63,6 +63,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Assistant messages that precede a tool call now appear directly in the conversation in reading order instead of being folded into the thinking or work group.
 - After you type in an interactive block, later changes in that block stay in memory until you reset it. This keeps copies of your text out of browser session storage.
 - Collapsing and reopening the Router keeps your place in a long conversation, including when reduced motion is on.
+- Mermaid diagrams in Firefox now render when you open the WebUI directly from the Engine.
 - The chat input’s border no longer fades on one side when resizing the chat pane in Firefox.
 - Long tab titles no longer leave a wide gap before the next tab or the tab menu in the center pane.
 - Withdrawing a queued message or stopping a turn keeps unsent messages available after a disconnect or restart. Editing a returned message preserves your current draft.
