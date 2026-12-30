@@ -84,6 +84,51 @@ function chat(items: TranscriptItem[], live?: LiveState) {
 }
 const state = (value: unknown) => liveStateOf({ docs: { "pi.live": value } });
 
+test("Worker reports have their own result target even when a mixed message reuses a call id", () => {
+  const send = (body: string) => call("again", "message_router", { message: body });
+  const receipt = (id: number) =>
+    entry(id, "pi.toolResult", {
+      role: "toolResult",
+      toolCallId: "again",
+      toolName: "message_router",
+      content: [text("Sent")],
+      isError: false,
+    });
+  const items = [
+    assistant(2, text("working"), send("first")),
+    receipt(3),
+    assistant(4, send("second")),
+    receipt(5),
+  ];
+  const rows = chat(items);
+  for (const [id, body] of [
+    [2, "working"],
+    [3, "first"],
+    [5, "second"],
+  ] as const) {
+    const row = targetRow(rows, id);
+    assert.equal(row?.kind === "assistant" && row.text, body);
+  }
+  assert.equal(new Set(rows.map((r) => r.key)).size, rows.length);
+  const prior = assistant(2, send("wrong"));
+  const last = receipt(5);
+  assert.ok(prior.kind === "entry" && last.kind === "entry");
+  const orphan: TranscriptItem[] = [
+    prior,
+    { kind: "gap", after: prior.entry.id, upTo: last.entry.id },
+    last,
+  ];
+  const partial = projectHistory(orphan);
+  assert.deepEqual([...partial.missingReports], [5]);
+  const hydrated = projectHistory(orphan, new Map([[5, "confirmed"]]));
+  const target = targetRow(hydrated.rows, 5);
+  assert.ok(target?.kind === "assistant" && target.report && target.text === "confirmed");
+  assert.equal(
+    partial.rows.some((row) => row.kind === "assistant" && row.report),
+    false,
+  );
+});
+
 test("compact timestamps never hide the change from a Worker report to its final reply", () => {
   const rows = chat([
     user(1, "check"),

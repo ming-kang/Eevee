@@ -44,7 +44,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Router summaries now focus on the conversation, decisions and unanswered questions instead of appending old messages and a work snapshot. Worker summaries keep the assignment, recent instructions and running tasks.
 - History searches messages by default. Choose **Tool** to look up calls, or open a call directly from chat. Inspect its arguments, result and status together, then jump to the original conversation.
 - Router and Worker task views show running work and up to 100 recent completed, failed or stopped tasks. Look up older tasks by ID. Logs load on demand and support search, download and quoting.
-- Router and Worker conversations load earlier messages as you scroll. Hover over the Router outline and scroll through nearby turns without moving the conversation. Select a turn to jump to it, or use the down arrow to follow the latest replies.
+- Router and Worker conversations load earlier messages as you scroll. Hover over the outline to preview nearby user turns in Router chat or messages from both sides in a Worker conversation. Select a message to jump to it, or use the down arrow to follow the latest replies.
 - In long Ticket overviews and Markdown files, use the right margin to preview nearby headings without moving the page. Click a heading or press Enter to jump to it.
 - Scrollbars appear only in the area you scroll or when you interact with a thumb.
 - Typing is less prone to long pauses while the Router streams a long reply.

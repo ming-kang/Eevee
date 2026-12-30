@@ -209,7 +209,7 @@ export class AgentStore extends SharedStore<AgentSnapshot> {
     const end = entries.at(-1)?.id;
     const transcript = this.#transcript;
     if (
-      !this.#signal ||
+      request.aborted ||
       !view ||
       !end ||
       !Number.isSafeInteger(entryId) ||
@@ -217,9 +217,9 @@ export class AgentStore extends SharedStore<AgentSnapshot> {
       entryId > end
     )
       return false;
-    const signal = AbortSignal.any([this.#signal, request]);
-    if (signal.aborted) return false;
     if (entries.some((entry) => entry.id === entryId)) return true;
+    if (!this.#signal || this.#signal.aborted) return false;
+    const signal = AbortSignal.any([this.#signal, request]);
     const radius = 30;
     const [older, newer] = await Promise.all([
       this.#api.listAgentEntries(this.#projectId, this.#owner, {
@@ -268,6 +268,7 @@ export function useAgent(projectId: ProjectId, owner: AgentRef, { active }: Acti
   );
   return {
     ...useShared(store, active),
+    subscribed: store.retained,
     loadOlder: store.loadOlder,
     fillGap: store.fillGap,
     loadAround: store.loadAround,

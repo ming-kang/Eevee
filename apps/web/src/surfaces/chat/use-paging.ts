@@ -122,6 +122,7 @@ export function usePaging(
     const height = node.clientHeight;
     const line = node.scrollTop + height * 0.3;
     const anchor = readAnchor();
+    if (anchor?.located && direction.current === 0) return;
     const short = node.scrollHeight <= height + 1;
     if ((short || direction.current !== 0) && !anchor?.located) {
       const edge = short

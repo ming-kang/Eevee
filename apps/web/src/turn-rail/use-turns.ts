@@ -34,7 +34,7 @@ function fetchWindow(
   };
 }
 
-function useViewport(ref: RefObject<HTMLDivElement | null>) {
+export function useViewport(ref: RefObject<HTMLDivElement | null>) {
   const [view, setView] = useState<Viewport>();
   const [top, setTop] = useState(0);
   useLayoutEffect(() => {

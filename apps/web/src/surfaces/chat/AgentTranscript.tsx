@@ -7,12 +7,14 @@ import { useAgent } from "../../store/agent-store.ts";
 import { agentKey } from "../../store/shared.ts";
 import { TurnRail } from "../../turn-rail/TurnRail.tsx";
 import { Button, EmptyState, ErrorBanner, IconButton } from "../../ui/index.ts";
+import { WorkerRail } from "../../worker-rail/WorkerRail.tsx";
 import { type Context, Process } from "./Evidence.tsx";
 import { dateOf, labels } from "./labels.ts";
 import { atPageBoundary, linkedEntry, processEnd } from "./locations.ts";
 import { MessageView, SelectionQuote } from "./MessageView.tsx";
 import { Failure, Notice, Summary } from "./Notices.tsx";
-import { type ChatRow, projectHistory, shouldCompactSender, timeline } from "./timeline.ts";
+import { type ChatRow, shouldCompactSender, timeline, workerMessageEntry } from "./timeline.ts";
+import { useHistory } from "./use-history.ts";
 import { useReading } from "./use-reading.ts";
 import { hasVisibleWorkSteps } from "./work-model.ts";
 import "./transcript.css";
@@ -67,13 +69,13 @@ function Conversation({
   const locale = useLocale();
   const t = labels[locale];
   const { projectId, owner, conversationId } = context;
-  const history = useMemo(() => projectHistory(agent.items), [agent.items]);
+  const { history, waiting, error, retry } = useHistory(context, agent.items);
   const rows = useMemo(() => timeline(history, agent.live), [history, agent.live]);
   const router = owner.kind === "router";
   const link = linkedEntry(route, owner);
   const memoryKey = `eevee:reading:${agentKey(projectId, owner)}:${conversationId}`;
   const { scrollRef, paging, latest, away, jumpToEntry, locator, cancel, focus, reveal } =
-    useReading(memoryKey, agent, rows, link);
+    useReading(memoryKey, agent, rows, link, waiting);
   const tooLarge = agent.error instanceof Error && agent.error.message === "too_large";
   function clearLink() {
     if (link) navigate({ ...route, entry: undefined }, { replace: true });
@@ -86,6 +88,7 @@ function Conversation({
           {t.reload}
         </Button>
       )}
+      {error !== undefined && <ErrorBanner error={error} onRetry={retry} />}
       {locator && (
         <div className="ct-locator">
           {locator.pending ? (
@@ -148,6 +151,7 @@ function Conversation({
                       : undefined
                   }
                   data-user-entry={router && row.kind === "user" ? row.entryId : undefined}
+                  data-rail-entry={router ? undefined : workerMessageEntry(row)}
                 >
                   {row.kind === "gap" || row.kind === "earlier" ? (
                     paging.failures.has(row.key) ? (
@@ -180,7 +184,7 @@ function Conversation({
             </div>
           </div>
         </div>
-        {router && (
+        {owner.kind === "router" ? (
           <TurnRail
             projectId={projectId}
             active
@@ -191,6 +195,19 @@ function Conversation({
             }}
             conversationId={conversationId}
             latestEntryId={agent.entries.at(-1)?.id}
+          />
+        ) : (
+          <WorkerRail
+            focusedEntryId={focus && workerMessageEntry(focus)}
+            projectId={projectId}
+            owner={owner}
+            conversationId={conversationId}
+            scrollRef={scrollRef}
+            latestEntryId={agent.entries.at(-1)?.id}
+            jumpToEntry={(id) => {
+              jumpToEntry(id);
+              clearLink();
+            }}
           />
         )}
         {away && (

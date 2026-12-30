@@ -54,7 +54,10 @@ export function measureViewport(panel: HTMLElement): Viewport {
     const entryId = Number(row.dataset.userEntry ?? row.dataset.entryId);
     if (!Number.isSafeInteger(entryId) || entryId < 1) continue;
     group.first ??= entryId;
-    if (row.dataset.userEntry && group.users.at(-1)?.entryId !== entryId) {
+    if (
+      (row.dataset.userEntry || row.dataset.railEntry) &&
+      group.users.at(-1)?.entryId !== entryId
+    ) {
       group.users.push({ entryId, top: origin + row.getBoundingClientRect().top });
     }
   }

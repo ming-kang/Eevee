@@ -5,7 +5,7 @@
   min-height: 0;
   min-width: 0;
 }
-.ct-viewport:has(.turn-rail) .ct-scroll { scrollbar-width: none; }
+.ct-viewport:has(> .reading-rail) .ct-scroll { scrollbar-width: none; }
 .ct-viewport > .ct-latest {
   position: absolute;
   z-index: 3;

@@ -122,6 +122,8 @@ type Position = { row: number; step: number };
 type History = {
   rows: ChatRow[];
   calls: Map<string, Position>;
+  missingReports: Set<number>;
+  reports?: ReadonlyMap<number, string | null>;
   lastDay?: string;
   lastGeneration?: string;
 };
@@ -148,7 +150,7 @@ function appendStep(state: History, step: Step) {
     };
     state.rows.push(group);
   }
-  if (step.kind === "tool")
+  if (step.kind === "tool" && step.resultId === undefined)
     state.calls.set(step.callId, { row: state.rows.length - 1, step: group.steps.length });
   group.steps.push(step);
 }
@@ -208,23 +210,7 @@ function addResult(
   };
   if (matched) {
     Object.assign(matched, result);
-    const text = matched.args?.message;
-    if (
-      matched.name === "message_router" &&
-      matched.status === "done" &&
-      typeof text === "string" &&
-      text.trim()
-    ) {
-      state.rows.push({
-        ...base,
-        entryId: matched.entryId,
-        key: `report:${matched.key}`,
-        kind: "assistant",
-        report: true,
-        streaming: false,
-        text,
-      });
-    }
+    state.calls.delete(callId);
   } else {
     dateBoundary(state, base);
     appendStep(state, {
@@ -236,6 +222,23 @@ function addResult(
       ...result,
     });
   }
+  const id = base.entryId;
+  if (!id || (matched?.name ?? message.toolName) !== "message_router") return;
+  const local = matched?.args?.message;
+  const text =
+    !message.isError && typeof local === "string" && local.trim()
+      ? local.trim()
+      : state.reports?.get(id);
+  if (text === undefined) state.missingReports.add(id);
+  if (text)
+    state.rows.push({
+      ...base,
+      key: `report:${id}`,
+      kind: "assistant",
+      report: true,
+      streaming: false,
+      text,
+    });
 }
 
 function generationKey(base: Base, taskId?: number) {
@@ -293,7 +296,7 @@ function addAssistant(
     if (!call.id || state.calls.has(call.id)) continue;
     appendStep(state, {
       ...base,
-      key: `tool:${call.id}`,
+      key: `tool:${base.key}:${call.id}`,
       kind: "tool",
       name: call.name,
       args: call.arguments,
@@ -456,6 +459,11 @@ function addEntry(state: History, entry: EntryRecord) {
   }
 }
 
+export function workerMessageEntry(row: ChatRow) {
+  if (row.kind === "notice" && row.source === "router" && row.text.trim()) return row.entryId;
+  if (row.kind === "assistant" && (row.markable || row.report)) return row.entryId;
+}
+
 export function shouldCompactSender(row: ChatRow, previous?: ChatRow) {
   if (row.kind !== "assistant") return false;
   if (row.interim) return true;
@@ -475,12 +483,18 @@ export function needsDialogue(rows: readonly ChatRow[]) {
   );
 }
 
-export function projectHistory(items: readonly TranscriptItem[]): History {
-  const state: History = { rows: [], calls: new Map() };
+export function projectHistory(
+  items: readonly TranscriptItem[],
+  reports?: ReadonlyMap<number, string | null>,
+): History {
+  const state: History = { rows: [], calls: new Map(), missingReports: new Set(), reports };
   for (const item of items) {
     if (item.kind === "entry") addEntry(state, item.entry);
     else if (item.kind === "earlier") state.rows.push({ kind: "earlier", key: "earlier" });
-    else state.rows.push({ kind: "gap", key: `gap:${item.after}:${item.upTo}`, gap: item });
+    else {
+      state.calls.clear();
+      state.rows.push({ kind: "gap", key: `gap:${item.after}:${item.upTo}`, gap: item });
+    }
   }
   const rows = prepareSemanticRows(state.rows);
   return { ...state, rows, calls: rebuildToolCalls(rows) };

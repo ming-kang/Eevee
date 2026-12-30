@@ -59,6 +59,13 @@ test("hidden views do not retain an agent; two active subscriptions share one re
   stop2();
   assert.equal(signals[0]?.aborted, true);
   assert.equal(store.getSnapshot().connection, "closed");
+  const restore = new AbortController();
+  assert.equal(await store.loadAround(4, restore.signal), true);
+  assert.equal(await store.loadAround(3, restore.signal), false);
+  restore.abort();
+  assert.equal(await store.loadAround(4, restore.signal), false);
+  assert.equal(reads, 1);
+  assert.equal(store.retained, false);
   const stop3 = store.subscribe(() => {});
   await tick();
   assert.deepEqual(starts, [undefined, 6]);

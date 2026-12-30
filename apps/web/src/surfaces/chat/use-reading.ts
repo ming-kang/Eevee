@@ -120,6 +120,7 @@ export function useReading(
   agent: ReturnType<typeof useAgent>,
   rows: readonly ChatRow[],
   link?: number,
+  missingReports?: ReadonlySet<number>,
 ) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const state = useRef<Reading>({ pinned: true });
@@ -129,12 +130,13 @@ export function useReading(
   const [away, setAway] = useState(false);
   const handled = useRef<Position>(undefined);
   const { loadAround, setAnchor } = agent;
-  const ready = !!rows.length;
+  const ready = !!rows.length && agent.subscribed;
   const initialLink = useRef(link);
+  const waiting = position && position !== handled.current && missingReports?.has(position.id);
   const { stop, hold, moved, frontier, ...paging } = usePaging(
     scrollRef,
     agent,
-    !!locator?.pending,
+    !ready || !!locator?.pending || !!waiting,
     !link && needsDialogue(rows),
     () => state.current.anchor,
     () => {
@@ -167,6 +169,7 @@ export function useReading(
     pending.current?.abort();
     pending.current = undefined;
     setLocator(undefined);
+    setPosition((current) => (current === handled.current ? current : undefined));
   }, []);
 
   const jumpToEntry = useCallback(
@@ -178,6 +181,7 @@ export function useReading(
       pending.current = controller;
       const { signal } = controller;
       stop();
+      setPosition(undefined);
       setLocator({ id, pending: true });
       void loadAround(id, signal)
         .then((found) => {
@@ -271,10 +275,10 @@ export function useReading(
     };
   }, [ready, link, jumpToEntry, cancel]);
 
-  const focus = position ? targetRow(rows, position.id) : undefined;
+  const focus = position && !waiting ? targetRow(rows, position.id) : undefined;
   useLayoutEffect(() => {
     const node = scrollRef.current;
-    if (!node || !rows.length) return;
+    if (!node || !rows.length || waiting) return;
     const view = state.current;
     if (position && position !== handled.current) {
       handled.current = position;
@@ -315,7 +319,7 @@ export function useReading(
       }
     }
     record(node);
-  }, [focus, position, rows, record]);
+  }, [focus, position, rows, record, waiting]);
 
   function latest() {
     const node = scrollRef.current;
@@ -334,7 +338,7 @@ export function useReading(
     latest,
     away,
     jumpToEntry,
-    locator,
+    locator: waiting ? { id: position.id, pending: true, error: undefined } : locator,
     cancel,
     focus,
     reveal: position?.restore && !position.restore.located ? undefined : position?.id,
