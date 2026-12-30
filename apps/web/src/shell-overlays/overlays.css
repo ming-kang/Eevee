@@ -131,3 +131,18 @@
 }
 .go-help dd { text-align: right; }
 .go-help dl > div + div { border-top: 1px solid var(--border); }
+
+@media (max-width: 480px) {
+  .go-option { min-height: 40px; }
+  .go-option:has(.go-detail) {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    row-gap: 2px;
+  }
+  .go-option .go-detail { grid-column: 2; max-width: none; }
+  .go-option[data-file] :is(.go-label, .go-detail) { white-space: normal; overflow-wrap: anywhere; }
+  .go-hints { flex-wrap: wrap; row-gap: 2px; padding-block: 4px; flex: none; }
+  .go-hints span { white-space: nowrap; }
+  .go-help dd { flex: none; }
+  .go-help kbd { white-space: normal; }
+}

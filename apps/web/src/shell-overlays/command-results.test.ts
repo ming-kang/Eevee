@@ -215,6 +215,35 @@ test("quick open merges recent file tabs and server hits by workspace + path, pr
   });
 });
 
+test("same-name roots remain distinct before and after file lookup, including recent tabs", () => {
+  const roots = [
+    { key: "ws-east" as const, path: "C:\\east\\repo" },
+    { key: "ws-west" as const, path: "/west/repo" },
+  ];
+  const path = "src/main.ts";
+  const files = roots.map(({ key }) => ({
+    workspace: key,
+    path,
+    label: `repo/${path}`,
+    name: "main.ts",
+    dir: "repo/src",
+  }));
+  const tab = { projectId, view: "file" as const, ws: "ws-west" as const, path, mode: "diff" };
+  const data: CommandContext = { ...context, mode: "quick-open", roots, openFiles: [tab] };
+  assert.equal(results("main.ts:36", data)[0]?.detail, "west/repo · src");
+  for (const mode of ["quick-open", "commands"] as const) {
+    const found = results("main.ts:36", { ...data, mode, files });
+    assert.deepEqual(
+      found.map((item) => item.detail),
+      ["west/repo · src", "east/repo · src"],
+    );
+    assert.deepEqual(found[1]?.operation, {
+      kind: "go",
+      route: { projectId, view: "file", ws: "ws-east", path, line: "36" },
+    });
+  }
+});
+
 test("shortcuts respect composition, handled keys, editable targets and lower dialogs", () => {
   const key = {
     key: "k",

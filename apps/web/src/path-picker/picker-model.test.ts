@@ -1,9 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addFiles, address, broad, crumbs, mergePage, verifyFiles, visit } from "./picker-model.ts";
+import {
+  addFiles,
+  address,
+  broad,
+  crumbs,
+  fileCursor,
+  mergePage,
+  pickerLabels,
+  verifyFiles,
+  visit,
+} from "./picker-model.ts";
 
 const one = { kind: "file" as const, name: "a", size: 42, modifiedAt: 11, path: "/foo/a" };
 const two = { ...one, path: "/bar/a" };
+
+test("recent directories and selected files distinguish matching names across roots", () => {
+  assert.deepEqual(pickerLabels([one, two]), ["foo/a", "bar/a"]);
+  assert.deepEqual(
+    pickerLabels([{ path: "C:\\east\\repo" }, { path: "D:\\west\\repo" }, { path: "D:\\docs" }]),
+    ["east/repo", "west/repo", "docs"],
+  );
+  assert.deepEqual(pickerLabels([{ path: "/root/a\\b" }]), ["a\\b"]);
+});
+
+test("a typed file outside the loaded page must not activate an unrelated first row", () => {
+  assert.equal(fileCursor([one], two), -1);
+  assert.equal(fileCursor([one, two], two), 1);
+});
 
 test("local file selection spans directories and is re-inspected in order before confirmation", async () => {
   const files = addFiles(addFiles([], [one]), [

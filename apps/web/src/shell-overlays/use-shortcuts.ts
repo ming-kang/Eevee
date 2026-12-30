@@ -38,8 +38,8 @@ export function useShortcuts(route: RouteState, showHelp: () => void) {
   >(undefined);
 
   function find(route: ProjectRoute, target: Element | null) {
-    const pane = target?.closest(PANE) ?? lastPane.current;
-    if (target?.closest(EDITABLE) && !target.closest(".cmp-root")) return false;
+    const pane = target === document.body ? lastPane.current : target?.closest(PANE);
+    if (target?.closest(EDITABLE) && !target.closest(".cmp-root,.fp-find")) return false;
     if (pane?.getClientRects().length && !pane.closest("[inert]")) {
       if (pane.matches(".ct-panel")) {
         const navigation: Navigation | undefined = window.navigation;
@@ -56,6 +56,11 @@ export function useShortcuts(route: RouteState, showHelp: () => void) {
         runAction("file-search");
         return true;
       }
+    }
+    if (route.view === "file") {
+      const reader = document.querySelector("main.app-center");
+      if (!reader?.getClientRects().length || reader.closest("[inert]")) return false;
+      return (target === document.body || pane === reader) && runAction("find-file-content");
     }
     if (route.view === "history") return focusSearch(HISTORY_FIELD);
     if (route.view === "tasks") return focusSearch(".tk-search input");

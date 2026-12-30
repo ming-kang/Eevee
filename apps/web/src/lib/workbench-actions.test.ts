@@ -13,6 +13,17 @@ test("focus requests reveal the right pane before its control receives focus", (
   assert.deepEqual(received, ["show-sidebar", "file-search", "show-chat", "focus-composer"]);
 });
 
+test("file find leaves browser search available unless the reader accepts it", () => {
+  assert.equal(runAction("find-file-content"), false);
+  const ignore = onAction("find-file-content", () => {});
+  assert.equal(runAction("find-file-content"), false);
+  const accept = onAction("find-file-content", (event) => event.preventDefault());
+  assert.equal(runAction("find-file-content"), true);
+  accept();
+  assert.equal(runAction("find-file-content"), false);
+  ignore();
+});
+
 test("unmounted command listeners do not respond to later requests", () => {
   let calls = 0;
   const unsubscribe = onAction("commands", () => {

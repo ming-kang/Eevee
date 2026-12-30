@@ -16,7 +16,7 @@ import { type RefObject, useId, useLayoutEffect } from "react";
 import { useLocale } from "../i18n.ts";
 import { Button, Spinner } from "../ui/index.ts";
 import { useLabels } from "./labels.ts";
-import type { Sort } from "./picker-model.ts";
+import { pickerLabels, type Sort } from "./picker-model.ts";
 import type { useListing } from "./use-listing.ts";
 
 type Listing = ReturnType<typeof useListing>;
@@ -24,10 +24,11 @@ export function Places({ data, go }: { data: Listing; go: (path: string) => void
   const t = useLabels();
   function group(title: string, items: DirectoryEntry[] | undefined, Icon: typeof Clock3) {
     if (!items?.length) return null;
+    const names = pickerLabels(items);
     return (
       <div>
         <strong>{title}</strong>
-        {items.map((item) => {
+        {items.map((item, index) => {
           const PlaceIcon = item.place === "home" ? House : Icon;
           return (
             <Button
@@ -38,7 +39,11 @@ export function Places({ data, go }: { data: Listing; go: (path: string) => void
               onClick={() => go(item.path)}
             >
               <PlaceIcon size={14} />
-              <span>{item.place && item.place !== "system" ? t[item.place] : item.name}</span>
+              <span>
+                {item.place && item.place !== "system"
+                  ? t[item.place]
+                  : (names[index] ?? item.name)}
+              </span>
             </Button>
           );
         })}

@@ -1,5 +1,7 @@
 import type { DirectoryEntry, ListDirectoriesResponse, MessageAttachment } from "@eevee/protocol";
 
+import { shortestUniqueSuffixes, suffixTails } from "../lib/workspace-labels.ts";
+
 export type LocalFile = Extract<MessageAttachment, { kind: "local" }>;
 export type History = { current: string; back: string[]; forward: string[] };
 export type Direction = "back" | "forward";
@@ -39,6 +41,19 @@ export function crumbs(path: string) {
   return result;
 }
 
+export function pickerLabels(items: readonly { path: string }[]) {
+  return shortestUniqueSuffixes(
+    items.map(({ path }) => {
+      const parts = crumbs(path);
+      return suffixTails(
+        parts.map(({ name }, i) =>
+          i === 0 && parts.length > 1 ? name.replace(/[/\\]$/, "") : name,
+        ),
+      );
+    }),
+  );
+}
+
 export function broad(path: string, roots: DirectoryEntry[]) {
   return (
     /^(?:~|\/|\/root|\/(?:Users|home)\/[^/]+|[a-z]:|[a-z]:[/\\]Users[/\\][^/\\]+|[/\\]{2}[^/\\]+[/\\][^/\\]+)[/\\]?$/i.test(
@@ -66,6 +81,10 @@ function local(entry?: DirectoryEntry): LocalFile | undefined {
   if (entry?.kind !== "file" || entry.size === undefined || entry.modifiedAt === undefined) return;
   const { name, path, size, modifiedAt } = entry;
   return { kind: "local", name, path, size, modifiedAt };
+}
+
+export function fileCursor(entries: DirectoryEntry[], file: DirectoryEntry) {
+  return entries.findIndex((entry) => entry.path === file.path);
 }
 
 export function addFiles(files: LocalFile[], entries: DirectoryEntry[]) {

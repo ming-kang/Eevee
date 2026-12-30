@@ -52,4 +52,4 @@
 .pp-picked { flex-wrap:wrap; max-height:78px; overflow:auto; }
 .pp-picked .ui-button { max-width:min(240px,100%); }
 @container(max-width:430px){.pp-grid,.pp-list-panel[data-files=true] .pp-grid {grid-template-columns:minmax(0,1fr) 30px;}.pp-grid .pp-size,.pp-grid .pp-modifiedAt {display:none;}}
-@media(max-width:610px){.pp-dialog .ui-dialog-body{padding:10px}.pp-bar{flex-wrap:wrap}.pp-search{width:100%}.pp-center{display:flex;flex-direction:column}.pp-places{display:flex;flex:none;padding:3px;border:none}.pp-places strong{display:none}.pp-places div{display:flex}.pp-places div+div{margin:0}.pp-list-panel{flex:1}.pp-actions{flex-wrap:wrap}.pp-actions>span{flex-basis:100%}}
+@media(max-width:610px){.pp-dialog .ui-dialog-body{padding:10px}.pp-bar{flex-wrap:wrap}.pp-search{width:100%}.pp-center{display:flex;flex-direction:column}.pp-places{display:flex;flex:none;padding:3px;border:none}.pp-places strong{display:none}.pp-places div{display:flex;flex:none}.pp-places .ui-button{width:auto;max-width:200px}.pp-places div+div{margin:0}.pp-list-panel{flex:1}.pp-actions{flex-wrap:wrap}.pp-actions>span{flex-basis:100%}}

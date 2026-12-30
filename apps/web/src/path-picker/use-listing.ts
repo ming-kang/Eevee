@@ -5,6 +5,7 @@ import { errorDetail } from "../lib/errors.ts";
 import {
   addFiles,
   type Direction,
+  fileCursor,
   type History,
   type LocalFile,
   mergePage,
@@ -45,12 +46,7 @@ export function useListing(mode: "files" | "directories", initialPath: string) {
         if (mode === "files" && data.file) {
           const file = data.file;
           setFiles((values) => addFiles(values, [file]));
-          setCursor(
-            Math.max(
-              0,
-              data.entries.findIndex((entry) => entry.path === file.path),
-            ),
-          );
+          setCursor(fileCursor(data.entries, file));
         } else if (data.exactDirectory !== data.resolvedDir) throw new Error(query.path);
         setHistory((h) => visit(h, data.resolvedDir, move));
         setPage((old) => mergePage(old, data, query.offset));

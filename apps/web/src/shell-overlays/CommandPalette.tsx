@@ -26,7 +26,7 @@ import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "re
 import { flushSync } from "react-dom";
 import { runAction } from "../lib/workbench-actions.ts";
 import type { RouteState } from "../route.ts";
-import { navigate } from "../router-store.ts";
+import { getRoute, navigate } from "../router-store.ts";
 import { useProject, useProjects } from "../store/projects-store.ts";
 import { useThemeSettings } from "../store/settings-store.ts";
 import { Button, Dialog, EmptyState, ErrorBanner, Spinner } from "../ui/index.ts";
@@ -148,6 +148,7 @@ export function CommandPalette({
       reopenTitle,
       recent,
       files: lookup.files.data,
+      roots: project?.workspaces,
       openFiles,
       found: lookup.tickets.data?.tickets,
       messages: lookup.messages.data?.rows,
@@ -183,8 +184,19 @@ export function CommandPalette({
     switch (operation.kind) {
       case "run":
         return runAction(operation.action);
-      case "go":
-        return navigate(operation.route);
+      case "go": {
+        navigate(operation.route);
+        if (operation.route.view !== "file") return;
+        const destination = getRoute();
+        const trigger = document.activeElement;
+        requestAnimationFrame(() => {
+          if (getRoute() !== destination || document.activeElement !== trigger) return;
+          document
+            .querySelector<HTMLElement>('.wb-tabs .wb-tab-select[aria-current="page"]')
+            ?.focus({ preventScroll: true });
+        });
+        return;
+      }
       case "project":
         return navigate(historyFor(operation.projectId).latest());
       case "help":
@@ -212,7 +224,7 @@ export function CommandPalette({
       if (!event.repeat && current) choose(current);
       return;
     }
-    if (!current) return;
+    if (!current || (query && (event.key === "Home" || event.key === "End"))) return;
     const target =
       event.key === "Home"
         ? 0
@@ -269,6 +281,7 @@ export function CommandPalette({
                 type="button"
                 id={`${id}-${row}`}
                 className="go-option"
+                data-file={item.id.startsWith("file:") || undefined}
                 role="option"
                 aria-selected={index === row}
                 tabIndex={-1}

@@ -10,6 +10,7 @@ import {
   type WorkspaceFile,
 } from "@eevee/protocol";
 import type { WorkbenchAction } from "../lib/workbench-actions.ts";
+import { rootLabels, type WorkspaceRoot } from "../lib/workspace-labels.ts";
 import type { ProjectRoute, RouteState } from "../route.ts";
 import type { ThemePreference, ThemePreset } from "../store/settings-store.ts";
 import { localDay, snippet, termsOf } from "../surfaces/history/history.ts";
@@ -49,6 +50,7 @@ export type CommandContext = {
   messages?: readonly TreeRow[];
   files?: readonly FileItem[];
   openFiles?: readonly ProjectRoute[];
+  roots?: readonly WorkspaceRoot[];
   reopenTitle?: string;
   recent?: readonly string[];
 };
@@ -317,13 +319,16 @@ export function buildCommandResults(
   if (projectId && (query || mode === "quick-open")) {
     const { path, line } = fileLocation(input);
     const fileWords = path.toLowerCase().split(/\s+/);
+    const roots = context.roots && context.roots.length > 1 ? rootLabels(context.roots) : undefined;
     const includeFile = (file: FileItem, tab?: ProjectRoute) => {
       const route: ProjectRoute =
         tab && !line ? tab : { view: "file", projectId, ws: file.workspace, path: file.path, line };
+      const root = roots?.get(file.workspace);
+      const directory = file.path.slice(0, Math.max(0, file.path.lastIndexOf("/")));
       const item: CommandResult = {
         id: `file:${file.workspace}:${file.path}`,
         label: line ? `${file.name}:${line}` : file.name,
-        detail: file.dir,
+        detail: root ? [root, directory].filter(Boolean).join(" · ") : file.dir,
         keywords: file.label,
         operation: { kind: "go", route },
       };

@@ -8,7 +8,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { client } from "../lib/client.ts";
 import { errorDetail } from "../lib/errors.ts";
 import { Button, Dialog, IconButton } from "../ui/index.ts";
@@ -21,6 +21,7 @@ import {
   crumbs,
   type Direction,
   type LocalFile,
+  pickerLabels,
   type Sort,
   verifyFiles,
 } from "./picker-model.ts";
@@ -47,6 +48,7 @@ function Picker(
   const files = props.mode === "files";
   const data = useListing(props.mode, props.mode === "directories" ? props.initialPath : "");
   const { cursor, entries, query, location, target } = data;
+  const names = useMemo(() => pickerLabels(data.files), [data.files]);
   const [path, setPath] = useState<string>();
   const [folder, setFolder] = useState<string>();
   const [problem, setProblem] = useState("");
@@ -182,7 +184,8 @@ function Picker(
       else if (query.q) refine("");
       else return;
     } else if ((mod && key === "l") || (e.altKey && key === "d")) edit();
-    else if (mod && key === "f") search.current?.select();
+    else if (mod && !e.altKey && !e.shiftKey && key === "f" && !search.current?.disabled)
+      search.current?.select();
     else if (e.altKey && key === "arrowleft" && data.back)
       go(data.back, data.error ? undefined : "back");
     else if (e.altKey && key === "arrowright" && data.forward) go(data.forward, "forward");
@@ -196,9 +199,10 @@ function Picker(
     else if (e.target === list.current && !blocked) {
       if (key === "backspace" && data.parent) go(data.parent);
       else if (mod && key === "a" && files) data.setFiles(addFiles(data.files, entries));
-      else if (!row) return;
-      else if (key === " ") choose(cursor, e.shiftKey);
-      else if (key === "enter") {
+      else if (cursor === -1 && key === "enter" && canConfirm) confirm();
+      else if (!entries.length) return;
+      else if (key === " " && row) choose(cursor, e.shiftKey);
+      else if (key === "enter" && row) {
         if (row.kind !== "file") go(row.path);
         else {
           const selected = addFiles(data.files, [row]);
@@ -369,20 +373,20 @@ function Picker(
         {files
           ? data.files.length > 0 && (
               <div className="pp-picked">
-                {data.files.map((file) => (
+                {data.files.map((file, index) => (
                   <Button
                     variant="subtle"
                     size="sm"
                     disabled={pending}
                     title={file.path}
-                    aria-label={`${t.remove} ${file.name}`}
+                    aria-label={`${t.remove} ${names[index] ?? file.name}`}
                     key={file.path}
                     onClick={() => {
                       setProblem("");
                       data.setFiles(data.files.filter((item) => item.path !== file.path));
                     }}
                   >
-                    <span>{file.name}</span>
+                    <span>{names[index] ?? file.name}</span>
                     <X size={13} />
                   </Button>
                 ))}
