@@ -1,9 +1,10 @@
-import { isTreeSearch, type TreeRow } from "@eevee/protocol";
+import { isHistoryMessage, isTreeSearch, type TreeRow } from "@eevee/protocol";
 import { Bookmark, BookmarkCheck, ListFilter, Search, X } from "lucide-react";
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLocale } from "../../i18n.ts";
 import { useScrollMemory } from "../../lib/scroll-memory.ts";
+import { toolName } from "../../lib/tool-name.ts";
 import type { ProjectRoute } from "../../route.ts";
 import { navigate, useProjectRoute } from "../../router-store.ts";
 import { Button, EmptyState, IconButton, MenuButton, SegmentedControl } from "../../ui/index.ts";
@@ -12,7 +13,6 @@ import { MarkedText, Notice, PageButton, Updates } from "./Content.tsx";
 import {
   dayGroups,
   type Filters,
-  type Mode,
   needsAll,
   resultPairs,
   snippet,
@@ -59,8 +59,8 @@ function ResultList({
     year: "numeric",
     month: "short",
     day: "numeric",
-    weekday: "short",
   });
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: "short" });
   const reset = () => navigate({ projectId, view: "history" });
   return (
     <>
@@ -82,7 +82,9 @@ function ResultList({
           {dayGroups(page?.rows ?? []).map(({ day, rows }) => (
             <section className="hs-day" key={`${day}:${rows[0]?.entryId}`}>
               <h2>
-                <time dateTime={day}>{date.format(new Date(`${day}T12:00`))}</time>
+                <time dateTime={day}>
+                  {`${date.format(new Date(`${day}T12:00`))} · ${weekday.format(new Date(`${day}T12:00`))}`}
+                </time>
               </h2>
               {resultPairs(rows, paired).map(({ row, prompt, key }) => {
                 const role = t.sources[row.source];
@@ -92,16 +94,21 @@ function ResultList({
                   prompt &&
                   (snippet(prompt, terms, 95) ||
                     (prompt.imageCount ? t.images(prompt.imageCount) : t.attachment));
+                const rowTool = row.source === "tool" ? row.tools?.[0] : undefined;
                 const title =
                   promptText ??
-                  [role, row.workerId, row.ticketId, row.source === "tool" && row.tools?.[0]?.name]
+                  [role, row.workerId, row.ticketId, rowTool ? toolName(rowTool.name) : undefined]
                     .filter(Boolean)
                     .join(" · ");
                 const marked = row.marks.length || prompt?.marks.length;
+                const noteText = [...(prompt?.marks ?? []), ...row.marks].find(
+                  (mark) => mark.text,
+                )?.text;
+                const dialogue = isHistoryMessage(row);
                 return (
                   <button
                     type="button"
-                    className="hs-result"
+                    className={`hs-result${dialogue ? "" : " hs-result-compact"}${prompt ? " hs-result-pair" : ""}`}
                     key={key}
                     data-hs-result={key}
                     data-source={row.source}
@@ -110,14 +117,47 @@ function ResultList({
                       open(row);
                     }}
                   >
-                    <strong>
-                      <MarkedText text={title} terms={terms} />
-                    </strong>
-                    <time dateTime={new Date(row.at).toISOString()}>{time.format(row.at)}</time>
-                    <span>
-                      <MarkedText text={body} terms={terms} />
+                    {dialogue ? (
+                      <span className="hs-lines">
+                        {prompt && promptText && (
+                          <span className="hs-line hs-line-prompt">
+                            <span className="hs-role">{t.sources.user}</span>
+                            <span className="hs-text">
+                              <MarkedText text={promptText} terms={terms} />
+                            </span>
+                          </span>
+                        )}
+                        <span className="hs-line">
+                          <span className="hs-role">{role}</span>
+                          <span className="hs-text">
+                            <MarkedText text={body} terms={terms} />
+                          </span>
+                        </span>
+                        {!!noteText && (
+                          <span className="hs-marknote">
+                            <Bookmark size={11} aria-hidden="true" />
+                            <span>
+                              <MarkedText text={noteText} terms={terms} />
+                            </span>
+                          </span>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="hs-compact-text">
+                        <strong>
+                          <MarkedText text={title} terms={terms} />
+                        </strong>
+                        {!!body && (
+                          <span className="hs-compact-preview">
+                            <MarkedText text={body} terms={terms} />
+                          </span>
+                        )}
+                      </span>
+                    )}
+                    <span className="hs-side">
+                      <time dateTime={new Date(row.at).toISOString()}>{time.format(row.at)}</time>
+                      {!!marked && <Bookmark size={14} aria-label={t.marked} fill="currentColor" />}
                     </span>
-                    {!!marked && <Bookmark size={14} aria-label={t.marked} fill="currentColor" />}
                   </button>
                 );
               })}
@@ -145,6 +185,7 @@ function ResultList({
   );
 }
 
+type Scope = "dialogue" | "tool" | "all";
 type Change = Pick<ProjectRoute, "date" | "q" | "source" | "marked" | "mode" | "entry">;
 
 export function Results({ active, filters, open }: Props) {
@@ -155,6 +196,8 @@ export function Results({ active, filters, open }: Props) {
   const [updates, setUpdates] = useState<HTMLDivElement | null>(null);
   const [composing, setComposing] = useState(false);
   const { mode, source, marked } = filters;
+  const scope: Scope = source === "tool" ? "tool" : mode;
+  const searchLabel = source === "tool" ? t.searchTool : t.search;
   function change(params: Change, replace = false) {
     navigate({ ...route, panel: undefined, entry: undefined, ...params }, { replace });
   }
@@ -212,18 +255,22 @@ export function Results({ active, filters, open }: Props) {
         <div className="hs-title">
           <h1 title={t.title}>{t.title}</h1>
           <div className="hs-update-slot" ref={setUpdates} />
-          <SegmentedControl<Mode>
+          <SegmentedControl<Scope>
             label={t.scope}
-            value={mode}
+            value={scope}
             options={[
               { value: "dialogue", label: t.dialogue },
+              { value: "tool", label: t.sources.tool },
               { value: "all", label: t.all },
             ]}
             onChange={(next) =>
-              change({
-                mode: next,
-                source: next === "dialogue" && needsAll(source) ? undefined : source,
-              })
+              change(
+                next === "tool"
+                  ? { mode: "all", source: "tool", marked: undefined }
+                  : next === "dialogue"
+                    ? { mode: "dialogue", source: needsAll(source) ? undefined : source }
+                    : { mode: "all", source: source === "tool" ? undefined : source },
+              )
             }
           />
           <Button
@@ -233,6 +280,7 @@ export function Results({ active, filters, open }: Props) {
             onClick={() =>
               change({
                 marked: marked ? undefined : "1",
+                mode: !marked && needsAll(source) ? "dialogue" : mode,
                 source: needsAll(source) ? undefined : source,
               })
             }
@@ -250,8 +298,8 @@ export function Results({ active, filters, open }: Props) {
               data-history-search=""
               autoComplete="off"
               spellCheck={false}
-              aria-label={t.search}
-              placeholder={t.search}
+              aria-label={searchLabel}
+              placeholder={searchLabel}
               maxLength={256}
               value={q ?? ""}
               onChange={(event) => change({ q: event.target.value || undefined }, true)}
@@ -284,7 +332,8 @@ export function Results({ active, filters, open }: Props) {
               {
                 label: t.anySource,
                 current: !source,
-                onSelect: () => change({ source: undefined }),
+                onSelect: () =>
+                  change({ source: undefined, mode: source === "tool" ? "dialogue" : mode }),
               },
               ...sources.map((item) => ({
                 label: t.sources[item],
@@ -292,7 +341,7 @@ export function Results({ active, filters, open }: Props) {
                 onSelect: () =>
                   change({
                     source: item,
-                    mode: needsAll(item) ? "all" : route.mode,
+                    mode: needsAll(item) ? "all" : "dialogue",
                     marked: needsAll(item) ? undefined : route.marked,
                   }),
               })),

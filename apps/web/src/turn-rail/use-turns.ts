@@ -4,6 +4,7 @@ import { pickLabel, useLocale } from "../i18n.ts";
 import { client } from "../lib/client.ts";
 import { errorDetail } from "../lib/errors.ts";
 import { pushToast } from "../ui/index.ts";
+import { previewTurns } from "./browse.ts";
 import { bindTurns, measureViewport, mergeWindow, type TurnIndex, type Viewport } from "./turns.ts";
 
 type Session = { projectId: ProjectId; conversationId: number };
@@ -113,15 +114,24 @@ export function useTurnIndex({
 export function useTurnPreview(
   { projectId, conversationId }: Session,
   page: RouterTurnsPage,
-  turn?: number,
-  commit = false,
+  turn: number | undefined,
+  count: number,
+  commit: boolean,
 ) {
   const [recent, save] = useState<RouterTurnsPage>();
   const [failure, setFailure] = useState<{ turn: number; detail: string }>();
   const preview = recent?.firstEntryId === page.firstEntryId ? recent : undefined;
-  const row =
-    page.rows.find((row) => row.turn === turn) ?? preview?.rows.find((row) => row.turn === turn);
-  const request = row ? undefined : turn;
+  const entries =
+    turn === undefined
+      ? []
+      : previewTurns(turn, page.total, count).map((index) => ({
+          turn: index,
+          row:
+            page.rows.find((row) => row.turn === index) ??
+            preview?.rows.find((row) => row.turn === index),
+        }));
+  const row = entries.find((entry) => entry.turn === turn)?.row;
+  const request = entries.some((entry) => !entry.row) && !(commit && row) ? turn : undefined;
   const first = page.firstEntryId;
   useEffect(() => {
     setFailure(undefined);
@@ -136,5 +146,10 @@ export function useTurnPreview(
       (error) => setFailure({ turn: request, detail: errorDetail(error) }),
     );
   }, [projectId, conversationId, request, commit, first]);
-  return { row, preview, error: failure && failure.turn === turn ? failure.detail : undefined };
+  return {
+    entries,
+    row,
+    preview,
+    error: failure && failure.turn === turn ? failure.detail : undefined,
+  };
 }

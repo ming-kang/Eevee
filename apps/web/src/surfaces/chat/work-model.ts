@@ -1,0 +1,369 @@
+import { type AgentRef, extractContentText, type ProjectId } from "@eevee/protocol";
+import type { Locale } from "../../i18n.ts";
+import { codeModeModel } from "../../tool-inspector/codemode.ts";
+import type { ToolInspectorRequest } from "../../tool-inspector/ToolInspectorDialog.tsx";
+import type { ToolLineState } from "../../ui/ToolLine.tsx";
+import { stripThinkingBlocks } from "../history/lookup.ts";
+import { labels } from "./labels.ts";
+import type { DispatchStep, NoticeRow, Step, TaskStep, ToolStep } from "./timeline.ts";
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function activeTool(step: ToolStep) {
+  return (
+    step.status === "running" ||
+    step.status === "pending" ||
+    step.status === "sleeping" ||
+    step.status === "waiting"
+  );
+}
+
+export function stepAborted(step: ToolStep) {
+  return (
+    step.status === "failed" &&
+    (/\bwas aborted\b/i.test(extractContentText(step.output)) ||
+      (isObject(step.details) && step.details.aborted === true))
+  );
+}
+
+export function toolItemState(step: ToolStep): ToolLineState {
+  if (stepAborted(step)) return "cancelled";
+  if (step.status === "running") return "running";
+  if (activeTool(step) || step.status === "unpaired") return "waiting";
+  if (step.exitCode !== undefined && step.exitCode !== 0) return "warning";
+  if (step.status === "failed") return "failed";
+  return "done";
+}
+
+export function taskLineState(task: TaskStep["task"]): ToolLineState {
+  if (task.status === "cancelled" || task.status === "interrupted") return "cancelled";
+  if (task.exitCode) return "warning";
+  if (task.status === "timed_out") return "warning";
+  if (task.status === "failed" || task.error) return "failed";
+  return "done";
+}
+
+export function toolLineContent(step: ToolStep, exitLabel: string): string {
+  const args = step.args ?? {};
+  let base = "";
+  if (typeof args.command === "string") base = args.command;
+  else if (typeof args.pattern === "string") {
+    base = typeof args.path === "string" ? `${args.pattern} · ${args.path}` : args.pattern;
+  } else if (typeof args.path === "string") base = args.path;
+  else if (step.name === "worker") {
+    base = [args.action, args.workerId ?? args.ticketId].filter(Boolean).join(" ");
+  } else if (step.name === "ticket") {
+    base = [args.action, args.ticketId ?? args.query].filter(Boolean).join(" ");
+  } else if (step.name === "ask_user" && Array.isArray(args.questions)) {
+    const questions = args.questions
+      .map((item) => (isObject(item) && typeof item.question === "string" ? item.question : ""))
+      .filter(Boolean);
+    base =
+      questions.slice(0, 2).join(" / ") ||
+      (typeof args.questionId === "string" ? args.questionId : "");
+  } else {
+    const fallback = args.title ?? args.query ?? args.questionId ?? args.taskId ?? args.ticketId;
+    if (typeof fallback === "string") base = fallback;
+  }
+  if (step.exitCode !== undefined && step.exitCode !== 0) {
+    base += `${base ? " · " : ""}${exitLabel} ${step.exitCode}`;
+  }
+  return base;
+}
+
+function isHiddenReceipt(step: Step): boolean {
+  if (step.kind !== "tool") return false;
+  if (step.name === "end_turn") return true;
+  return step.name === "message_router" && step.status === "done";
+}
+
+function isWorkNotice(step: Step) {
+  return step.kind === "notice" && (step.source === "worker" || step.source === "ticket");
+}
+
+export function isStandaloneWorkNotice(step: Step): step is NoticeRow {
+  return step.kind === "notice" && !isWorkNotice(step);
+}
+
+function pairedDispatchSet(steps: readonly Step[]): Set<Step> {
+  const set = new Set<Step>();
+  for (const step of steps) {
+    if (step.kind === "tool" && step.dispatchNote) set.add(step.dispatchNote);
+  }
+  return set;
+}
+
+function workerToolWorkerId(step: ToolStep): string | undefined {
+  if (isObject(step.details) && typeof step.details.workerId === "string")
+    return step.details.workerId;
+  if (typeof step.args?.workerId === "string") return step.args.workerId;
+  return undefined;
+}
+
+export function pairDispatches(run: readonly Step[]): Step[] {
+  const steps = run.slice();
+  const assignedTool = new Set<number>();
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    if (s?.kind === "tool" && s.name === "worker" && s.dispatchNote) assignedTool.add(i);
+  }
+  for (let i = 0; i < steps.length; i++) {
+    const d = steps[i];
+    if (d?.kind !== "dispatch") continue;
+    let chosen = -1;
+    for (let j = i - 1; j >= 0; j--) {
+      const t = steps[j];
+      if (
+        t?.kind !== "tool" ||
+        t.name !== "worker" ||
+        t.args?.action === "close" ||
+        t.status === "failed" ||
+        assignedTool.has(j)
+      )
+        continue;
+      if (workerToolWorkerId(t) !== d.workerId) continue;
+      chosen = j;
+      break;
+    }
+    if (chosen >= 0) {
+      steps[chosen] = { ...(steps[chosen] as ToolStep), dispatchNote: d };
+      assignedTool.add(chosen);
+    }
+  }
+  return steps;
+}
+
+export function visibleWorkSteps(steps: readonly Step[]): Step[] {
+  const paired = pairedDispatchSet(steps);
+  return steps.filter((step) => {
+    if (step.kind === "thinking") return Boolean(step.streaming);
+    if (step.kind === "dispatch") return !paired.has(step);
+    if (isHiddenReceipt(step)) return false;
+    return true;
+  });
+}
+
+export function hasVisibleWorkSteps(steps: readonly Step[]): boolean {
+  return visibleWorkSteps(steps).length > 0;
+}
+
+export type WorkAnchor = { entryId?: number; resultId?: number; key: string };
+
+export function hiddenAnchorSteps(steps: readonly Step[]): WorkAnchor[] {
+  const visible = new Set(visibleWorkSteps(steps));
+  const seen = new Set<string>();
+  return steps.flatMap((step) => {
+    if (visible.has(step) || step.kind === "thinking") return [];
+    if (step.kind === "dispatch") {
+      const pairedByTool = steps.some(
+        (s) =>
+          s.kind === "tool" &&
+          s.dispatchNote?.entryId !== undefined &&
+          s.dispatchNote.entryId === step.entryId,
+      );
+      if (pairedByTool) return [];
+    }
+    const anchorKey = `a:${step.key}`;
+    if (seen.has(anchorKey)) return [];
+    seen.add(anchorKey);
+    return [
+      {
+        key: anchorKey,
+        ...(step.entryId !== undefined ? { entryId: step.entryId } : {}),
+        ...(step.kind === "tool" && step.resultId !== undefined ? { resultId: step.resultId } : {}),
+      },
+    ];
+  });
+}
+
+export function stepMatchesReveal(step: Step, reveal?: number) {
+  if (reveal === undefined) return false;
+  if (step.entryId === reveal) return true;
+  if (step.kind === "tool") {
+    if (step.resultId === reveal) return true;
+    return step.dispatchNote?.entryId === reveal;
+  }
+  return false;
+}
+
+function stepIssues(step: Step): { issues: number; cancelled: number } {
+  if (step.kind === "tool") {
+    const st = toolItemState(step);
+    if (step.name === "codemode") {
+      const model = codeModeModel(step);
+      const parentExtra = st === "failed" && model.errors === 0 ? 1 : 0;
+      return {
+        issues: model.errors + parentExtra,
+        cancelled: (st === "cancelled" ? 1 : 0) + model.cancelled,
+      };
+    }
+    return {
+      issues: st === "warning" || st === "failed" ? 1 : 0,
+      cancelled: st === "cancelled" ? 1 : 0,
+    };
+  }
+  if (step.kind === "task") {
+    const st = taskLineState(step.task);
+    return {
+      issues: st === "warning" || st === "failed" ? 1 : 0,
+      cancelled: st === "cancelled" ? 1 : 0,
+    };
+  }
+  if (step.kind === "notice") {
+    return {
+      issues: step.status === "failed" ? 1 : 0,
+      cancelled: step.status === "stopped" ? 1 : 0,
+    };
+  }
+  return { issues: 0, cancelled: 0 };
+}
+
+export type WorkSummary = {
+  state: "running" | "waiting" | "done" | "warning" | "cancelled";
+  summary: string;
+  total: number;
+  issues: number;
+  cancelled: number;
+};
+
+export function workSummary(steps: readonly Step[], locale: Locale): WorkSummary {
+  const t = labels[locale];
+  const visible = visibleWorkSteps(steps);
+  let ops = 0;
+  let workerOps = 0;
+  let tasks = 0;
+  let updates = 0;
+  let hasRunning = false;
+  let hasLiveThinking = false;
+  let hasWaiting = false;
+  let issues = 0;
+  let cancelled = 0;
+
+  for (const step of visible) {
+    if (step.kind === "thinking") {
+      hasRunning = true;
+      hasLiveThinking = true;
+      continue;
+    }
+    if (step.kind === "tool") {
+      if (step.name === "worker") workerOps += 1;
+      else ops += 1;
+      const st = toolItemState(step);
+      if (st === "running") hasRunning = true;
+      else if (st === "waiting") hasWaiting = true;
+    } else if (step.kind === "dispatch") {
+      workerOps += 1;
+    } else if (step.kind === "task") {
+      tasks += 1;
+    } else if (step.kind === "notice") {
+      updates += 1;
+    }
+    const agg = stepIssues(step);
+    issues += agg.issues;
+    cancelled += agg.cancelled;
+  }
+
+  const parts: string[] = [];
+  if (ops) parts.push(t.tools(ops));
+  if (workerOps) parts.push(t.collabWorkers(workerOps));
+  if (tasks) parts.push(t.workTasks(tasks));
+  if (updates) parts.push(t.workUpdates(updates));
+  if (hasRunning) parts.push(hasLiveThinking ? t.thinkingActive : t.statuses.running);
+  if (cancelled) parts.push(t.workInterrupted(cancelled));
+  if (issues) parts.push(t.workIssues(issues));
+
+  const total = ops + workerOps + tasks + updates;
+  const summary = parts.length ? parts.join(" · ") : t.thinkingActive;
+  const state: WorkSummary["state"] = hasRunning
+    ? "running"
+    : hasWaiting
+      ? "waiting"
+      : issues > 0
+        ? "warning"
+        : cancelled > 0
+          ? "cancelled"
+          : "done";
+  return { state, summary, total, issues, cancelled };
+}
+
+export function toolInspectorRequest(
+  step: ToolStep,
+  context: { projectId: ProjectId; owner: AgentRef; conversationId: number },
+  childId?: string,
+): ToolInspectorRequest {
+  const resultOnly = step.resultId !== undefined && step.entryId === step.resultId;
+  const base: ToolInspectorRequest = {
+    owner: context.owner,
+    conversationId: context.conversationId,
+    toolCallId: step.callId,
+    ...(step.entryId !== undefined && !resultOnly ? { callEntryId: step.entryId } : {}),
+    ...(step.resultId !== undefined ? { resultEntryId: step.resultId } : {}),
+    toolName: step.name,
+  };
+  return childId !== undefined ? { ...base, childId } : base;
+}
+
+export type PreviewText = {
+  text: string;
+  truncated: boolean;
+  totalLines: number;
+  totalChars: number;
+};
+
+export const INPUT_PREVIEW_LIMITS = { maxChars: 480, maxLines: 8 } as const;
+export const OUTPUT_PREVIEW_LIMITS = { maxChars: 1200, maxLines: 24 } as const;
+export const INPUT_PREVIEW_FIELDS = [
+  "path",
+  "command",
+  "action",
+  "workerId",
+  "ticketId",
+  "query",
+  "pattern",
+  "offset",
+  "limit",
+] as const;
+
+export function previewText(text: string, maxChars: number, maxLines: number): PreviewText {
+  const lines = text.split("\n");
+  const totalLines = lines.length;
+  const totalChars = text.length;
+  const lineCut = lines.slice(0, maxLines).join("\n");
+  const truncated = totalLines > maxLines || lineCut.length > maxChars;
+  const sliced = truncated ? lineCut.slice(0, maxChars).trimEnd() : lineCut;
+  return { text: sliced, truncated, totalLines, totalChars };
+}
+
+export function inputPreview(
+  args: Record<string, unknown> | undefined,
+  limits: { maxChars: number; maxLines: number } = INPUT_PREVIEW_LIMITS,
+): PreviewText | undefined {
+  if (!args) return undefined;
+  const picked: Record<string, string | number | boolean> = {};
+  for (const field of INPUT_PREVIEW_FIELDS) {
+    const value = args[field];
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+      picked[field] = value;
+    }
+  }
+  if (!Object.keys(picked).length) return undefined;
+  let json = "";
+  try {
+    json = JSON.stringify(stripThinkingBlocks(picked), null, 2) ?? "";
+  } catch {
+    json = String(picked.path ?? picked.action ?? "");
+  }
+  return previewText(json, limits.maxChars, limits.maxLines);
+}
+
+export function outputPreview(
+  output: unknown,
+  limits: { maxChars: number; maxLines: number } = OUTPUT_PREVIEW_LIMITS,
+): PreviewText {
+  const text = extractContentText(stripThinkingBlocks(output));
+  return previewText(text, limits.maxChars, limits.maxLines);
+}
+
+export type { DispatchStep, NoticeRow };

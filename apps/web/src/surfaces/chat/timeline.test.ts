@@ -148,16 +148,16 @@ test("routine cross-agent chatter and successful work collapse without losing ev
     assistant(12, text("答")),
   ]);
   assert.deepEqual(
-    rows.map((r) => r.kind),
-    ["user", "process", "notice", "notice", "notice", "assistant"],
+    rows.map((r) => (r.kind === "process" ? r.category : r.kind)),
+    ["user", "work", "notice", "assistant"],
   );
   const process = rows[1];
-  assert.ok(process?.kind === "process");
+  assert.ok(process?.kind === "process" && process.category === "work");
   assert.equal(process.key, chat(first)[1]?.key);
-  for (let id = 2; id <= 8; id++) assert.equal(targetRow(rows, id), process);
+  for (let id = 2; id <= 10; id++) assert.equal(targetRow(rows, id), process);
   assert.deepEqual(
     process.steps.map((s) => s.kind),
-    ["notice", "tool", "dispatch", "notice", "completed", "thinking"],
+    ["notice", "tool", "dispatch", "notice", "task", "thinking", "notice", "notice"],
   );
   const active = process.steps[0];
   assert.ok(active?.kind === "notice");
@@ -168,9 +168,9 @@ test("routine cross-agent chatter and successful work collapse without losing ev
     [report.workerId, report.ticketId, report.answerEntryId],
     [worker.workerId, worker.ticketId, 91],
   );
-  assert.equal(rows[2]?.kind === "notice" && rows[2].status, "failed");
-  assert.equal(rows[3]?.kind === "notice" && rows[3].status, "stopped");
-  assert.equal(rows[4]?.kind === "notice" && rows[4].questionId, "q-11");
+  assert.equal(process.steps[6]?.kind === "notice" && process.steps[6].status, "failed");
+  assert.equal(process.steps[7]?.kind === "notice" && process.steps[7].status, "stopped");
+  assert.equal(rows[2]?.kind === "notice" && rows[2].questionId, "q-11");
 });
 
 test("interim and final replies are always outside the process, even in the same message as thoughts and tools", () => {
@@ -200,6 +200,7 @@ test("interim and final replies are always outside the process, even in the same
   assert.equal(targetRow(rows, 4), rows[2]);
   const fail = targetRow(rows, 5);
   assert.ok(fail?.kind === "process");
+  assert.equal(fail.category, "work");
   const tool = fail.steps[0];
   assert.ok(tool?.kind === "tool");
   assert.deepEqual(
@@ -256,7 +257,7 @@ test("live rows share committed identities; tool status updates never mutate the
   assert.equal(chat([...items, result(3, "a"), assistant(4, call("b"))])[1]?.key, original.key);
 });
 
-test("success only merges with adjacent successes; errors and speech separate clusters", () => {
+test("background tasks join the surrounding work run in order while user and assistant speech split", () => {
   const task = (id: number, exitCode = 0) =>
     entry(
       id,
@@ -283,10 +284,15 @@ test("success only merges with adjacent successes; errors and speech separate cl
   assert.equal(rows[0]?.key, single[0]?.key);
   assert.deepEqual(
     rows.map((r) => r.kind),
-    ["completed", "task", "completed", "user", "completed", "assistant", "completed"],
+    ["process", "user", "process", "assistant", "process"],
   );
-  assert.equal(targetRow(rows, 2), rows[0]);
-  assert.equal(rows[1]?.kind === "task" && rows[1].task.exitCode, 7);
+  const first = rows[0];
+  assert.ok(first?.kind === "process" && first.category === "work");
+  assert.equal(targetRow(rows, 2), first);
+  assert.equal(targetRow(rows, 3), first);
+  const taskSteps = first.steps.filter((s) => s.kind === "task");
+  assert.equal(taskSteps.length, 4);
+  assert.ok(taskSteps[2]?.kind === "task" && taskSteps[2].task.exitCode === 7);
 });
 
 test("user inputs, Router delegation, Worker reports and notices keep distinct identities", () => {
@@ -322,8 +328,8 @@ test("user inputs, Router delegation, Worker reports and notices keep distinct i
     result(8, "report"),
   ]);
   assert.deepEqual(
-    rows.map((r) => r.kind),
-    ["user", "notice", "process", "notice", "compaction", "process", "assistant"],
+    rows.map((r) => (r.kind === "process" ? r.category : r.kind)),
+    ["user", "notice", "work", "notice", "compaction", "work", "assistant"],
   );
   assert.equal(rows[0]?.kind === "user" && rows[0].bodyText, "ask");
   assert.equal(rows[1]?.kind === "notice" && rows[1].source, "router");

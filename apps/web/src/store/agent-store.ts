@@ -24,6 +24,7 @@ import {
   type StreamStatus,
   useShared,
 } from "./shared.ts";
+import { historyPageSize, TranscriptWindow } from "./transcript-window.ts";
 
 type AgentClient = Pick<EeveeClient, "streamAgent" | "listAgentEntries">;
 type Gap = Extract<TranscriptItem, { kind: "gap" }>;
@@ -35,14 +36,13 @@ export type AgentSnapshot = StreamStatus & {
   entries: readonly EntryRecord[];
   hasOlder: boolean;
   loadingOlder: boolean;
-  historyError?: unknown;
 };
 
 export class AgentStore extends SharedStore<AgentSnapshot> {
   #projectId: ProjectId;
   #owner: AgentRef;
   #api: AgentClient;
-  #transcript: ConversationTranscript;
+  #transcript: TranscriptWindow;
   #signal?: AbortSignal;
   #pending?: Partial<AgentSnapshot>;
   #frame?: number;
@@ -56,11 +56,16 @@ export class AgentStore extends SharedStore<AgentSnapshot> {
   }
 
   #createTranscript() {
-    return new ConversationTranscript(
-      httpEntryLoader((options) =>
-        this.#api.listAgentEntries(this.#projectId, this.#owner, options),
-      ),
-      { pageSize: 60 },
+    return new TranscriptWindow(
+      () =>
+        new ConversationTranscript(
+          httpEntryLoader(async (options) => {
+            const page = await this.#api.listAgentEntries(this.#projectId, this.#owner, options);
+            options.signal?.throwIfAborted();
+            return page;
+          }),
+          { pageSize: historyPageSize },
+        ),
     );
   }
 
@@ -72,7 +77,13 @@ export class AgentStore extends SharedStore<AgentSnapshot> {
     this.patch({ ...pending, ...change });
   };
 
-  #rows(items: readonly TranscriptItem[]) {
+  setAnchor = (id?: number, visible?: readonly number[]) => {
+    this.#transcript.anchor = id;
+    if (visible) this.#transcript.visible = visible;
+  };
+
+  #rows(input: readonly TranscriptItem[], frontier?: number) {
+    const items = this.#transcript.bound(input, frontier);
     const current = this.getSnapshot();
     const entries =
       items === current.items
@@ -82,14 +93,18 @@ export class AgentStore extends SharedStore<AgentSnapshot> {
   }
 
   #receive(view: ConversationViewPayload, batch: boolean) {
-    const previous = this.getSnapshot().view;
+    const previous = this.#pending?.view ?? this.getSnapshot().view;
     if (previous && previous.conversation.id !== view.conversation.id) {
       this.#transcript = this.#createTranscript();
-      this.patch({ historyError: undefined, loadingOlder: false });
+      this.patch({ loadingOlder: false });
     }
-    const { items } = this.#transcript.merge(asConversationView(view));
+    const items = this.#transcript.merge(asConversationView(view));
+    const rows =
+      items === (this.#pending?.items ?? this.getSnapshot().items)
+        ? this.#pending
+        : this.#rows(items);
     this.#pending = {
-      ...this.#rows(items),
+      ...rows,
       view,
       live: liveStateOf(view),
       connection: "open",
@@ -142,21 +157,51 @@ export class AgentStore extends SharedStore<AgentSnapshot> {
     );
   }
 
-  #load = async (gap?: Gap) => {
-    const signal = this.#signal;
-    if (!signal || signal.aborted || this.getSnapshot().loadingOlder) return;
+  async #backward(signal: AbortSignal, gap?: Gap) {
+    const { entries, view } = this.getSnapshot();
+    const edge = gap?.upTo ?? entries[0]?.id ?? (view?.before && view.before + 1);
+    if (!edge || !view) return;
     const transcript = this.#transcript;
-    const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
-    this.patch({ loadingOlder: true, historyError: undefined });
+    const page = await this.#api.listAgentEntries(this.#projectId, this.#owner, {
+      order: "descending",
+      maxEntryId: edge - 1,
+      minEntryId: gap?.after,
+      limit: historyPageSize + 1,
+      signal,
+    });
+    if (signal.aborted || transcript !== this.#transcript) return;
+    const older = page.entries.filter((entry) => entry.id !== gap?.after);
+    const count = page.nextCursor
+      ? Math.max(0, older.length - 1)
+      : Math.min(historyPageSize, older.length);
+    const before = older[count]?.id ?? gap?.after;
+    const window = older.slice(0, count).reverse();
+    if (!window.length) return;
+    return transcript.merge(syntheticWindowView(view, window, before));
+  }
+
+  #load = async (request?: AbortSignal, gap?: Gap, reverse = false, frontier?: number) => {
+    const stream = this.#signal;
+    if (!stream || stream.aborted || request?.aborted || this.getSnapshot().loadingOlder) return;
+    const signal = request ? AbortSignal.any([request, stream]) : stream;
+    const transcript = this.#transcript;
+    this.patch({ loadingOlder: true });
     try {
-      const result = await (gap
-        ? transcript.fillGap(gap, context)
-        : transcript.loadEarlier(context));
-      if (signal.aborted || transcript !== this.#transcript) return;
-      this.#flush({ ...this.#rows(result.items), loadingOlder: false });
-    } catch (historyError) {
-      if (!signal.aborted && transcript === this.#transcript)
-        this.patch({ loadingOlder: false, historyError });
+      const items = await (gap && !reverse
+        ? transcript.forward(gap, withAbortSignal(signal, BACKGROUND_CONTEXT))
+        : this.#backward(signal, gap));
+      if (stream.aborted || transcript !== this.#transcript) return;
+      const stalled = !signal.aborted && (!items || items === this.getSnapshot().items);
+      this.#flush({
+        ...(!signal.aborted && items && this.#rows(items, frontier)),
+        loadingOlder: false,
+      });
+      if (stalled) return { error: null };
+    } catch (error) {
+      if (!stream.aborted && transcript === this.#transcript) {
+        this.patch({ loadingOlder: false });
+        if (!signal.aborted) return { error };
+      }
     }
   };
   loadAround = async (entryId: number, request: AbortSignal): Promise<boolean> => {
@@ -198,15 +243,21 @@ export class AgentStore extends SharedStore<AgentSnapshot> {
       newer.entries[0]?.id !== entryId
     )
       return false;
-    const before = older.entries[radius + 1]?.id;
-    const window = [...older.entries.slice(0, radius + 1).reverse(), ...newer.entries.slice(1)];
-    const { items } = transcript.merge(syntheticWindowView(view, window, before));
+    const count = older.nextCursor ? older.entries.length - 1 : radius + 1;
+    if (!count) return false;
+    const before = older.entries[count]?.id;
+    const window = [...older.entries.slice(0, count).reverse(), ...newer.entries.slice(1)];
+    transcript.anchor = entryId;
+    transcript.visible = [];
+    const items = transcript.merge(syntheticWindowView(view, window, before));
     this.#flush(this.#rows(items));
     return true;
   };
 
-  loadOlder = () => this.#load();
-  fillGap = (gap: Gap) => this.#load(gap);
+  loadOlder = (signal?: AbortSignal, frontier?: number) =>
+    this.#load(signal, undefined, false, frontier);
+  fillGap = (gap: Gap, reverse = false, signal?: AbortSignal, frontier?: number) =>
+    this.#load(signal, gap, reverse, frontier);
 }
 
 const agents = new StoreCache<AgentStore>(12);
@@ -220,5 +271,6 @@ export function useAgent(projectId: ProjectId, owner: AgentRef, { active }: Acti
     loadOlder: store.loadOlder,
     fillGap: store.fillGap,
     loadAround: store.loadAround,
+    setAnchor: store.setAnchor,
   };
 }

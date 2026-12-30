@@ -6,6 +6,23 @@
   min-width: 0;
 }
 .ct-viewport:has(.turn-rail) .ct-scroll { scrollbar-width: none; }
+.ct-viewport > .ct-latest {
+  position: absolute;
+  z-index: 3;
+  bottom: 6px;
+  right: 4px;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-md);
+  color: var(--text-primary);
+}
+.ct-row:is([data-kind="earlier"], [data-kind="gap"]) {
+  min-height: 20px;
+  font: var(--ui-text-xs)/20px var(--font-ui);
+  color: var(--text-tertiary);
+}
 .ct-viewport {
   flex: 1 1 0;
   min-height: 0;

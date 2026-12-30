@@ -25,10 +25,7 @@ export function filtersFor(
 ): Filters {
   const source = sources.find((source) => route.source === source);
   const query = route.q?.trim().slice(0, 256) || undefined;
-  const mode =
-    route.mode === "all" || needsAll(source) || (route.mode !== "dialogue" && query)
-      ? "all"
-      : "dialogue";
+  const mode = route.mode === "all" || needsAll(source) ? "all" : "dialogue";
   return {
     mode,
     source,

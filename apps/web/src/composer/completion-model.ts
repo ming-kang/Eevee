@@ -69,6 +69,17 @@ export function fileChoices(
   });
 }
 
+export function completionTabEnter(
+  input: { tab: boolean; repeat: boolean; newline: boolean },
+  state: { hasChoice: boolean; loading: boolean },
+): "pass" | "pick" | "swallow" | "close" {
+  if (!state.hasChoice) {
+    if (!input.tab && state.loading && !input.newline) return "close";
+    return "pass";
+  }
+  return input.repeat ? "swallow" : "pick";
+}
+
 export function compactRequest(text: string) {
   const match = /^\/compact(?:\s+([\s\S]*))?$/.exec(text.trim());
   if (!match) return;

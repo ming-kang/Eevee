@@ -158,7 +158,8 @@ function RoleSettings({
             {choice && supported.length > 1 && (
               <select
                 className="st-field"
-                aria-label={`${role} · ${t.effort}`}
+                aria-label={`${role} · ${t.thinkingLevel}`}
+                title={`${role} · ${t.thinkingLevel}`}
                 disabled={busy}
                 value={current}
                 onChange={(event) => {
@@ -176,7 +177,11 @@ function RoleSettings({
                 ))}
               </select>
             )}
-            {supported.length === 1 && <span className="st-note">{current}</span>}
+            {supported.length === 1 && (
+              <span className="st-note" title={t.thinkingLevel}>
+                {current}
+              </span>
+            )}
           </div>
         );
       })}

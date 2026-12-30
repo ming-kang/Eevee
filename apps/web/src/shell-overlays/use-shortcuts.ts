@@ -2,6 +2,11 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { runAction } from "../lib/workbench-actions.ts";
 import type { ProjectRoute, RouteState } from "../route.ts";
 import { getRoute, navigate, subscribeRoute } from "../router-store.ts";
+import {
+  adjacentHistoryOriginKey,
+  captureHistoryOrigin,
+  type HistoryReturnOrigin,
+} from "./history-return.ts";
 import { shortcutFor } from "./shortcuts.ts";
 
 const HISTORY_FIELD = "[data-history-search]";
@@ -28,15 +33,23 @@ export function searchConversation(route: ProjectRoute, query?: string) {
 
 export function useShortcuts(route: RouteState, showHelp: () => void) {
   const lastPane = useRef<Element | null>(null);
-  const resume = useRef<{ route: ProjectRoute; trigger: Element | null } | undefined>(undefined);
+  const resume = useRef<
+    { route: ProjectRoute; trigger: Element | null; origin?: HistoryReturnOrigin } | undefined
+  >(undefined);
 
   function find(route: ProjectRoute, target: Element | null) {
     const pane = target?.closest(PANE) ?? lastPane.current;
     if (target?.closest(EDITABLE) && !target.closest(".cmp-root")) return false;
     if (pane?.getClientRects().length && !pane.closest("[inert]")) {
       if (pane.matches(".ct-panel")) {
-        resume.current = { route, trigger: document.activeElement };
+        const navigation: Navigation | undefined = window.navigation;
+        const trigger = document.activeElement;
+        const before = navigation?.currentEntry;
+        const alreadyInHistory = route.view === "history" || getRoute().view === "history";
+        resume.current = { route, trigger };
         searchConversation(route);
+        const origin = captureHistoryOrigin(alreadyInHistory, before, navigation?.currentEntry);
+        if (origin) resume.current = { route, trigger, origin };
         return true;
       }
       if (pane.matches(".ft-panel")) {
@@ -70,13 +83,33 @@ export function useShortcuts(route: RouteState, showHelp: () => void) {
       target?.matches(HISTORY_FIELD) &&
       resume.current
     ) {
-      const { route: original, trigger } = resume.current;
+      const { route: original, trigger, origin } = resume.current;
       resume.current = undefined;
       if (route.projectId === original.projectId && route.view === "history") {
         event.preventDefault();
-        navigate(original, { replace: true });
-        if (trigger instanceof HTMLElement && trigger.isConnected)
-          trigger.focus({ preventScroll: true });
+        const navigation: Navigation | undefined = window.navigation;
+        const targetKey =
+          origin && navigation
+            ? adjacentHistoryOriginKey(origin, navigation.entries(), navigation.currentEntry)
+            : undefined;
+        const focusTrigger = () => {
+          if (trigger instanceof HTMLElement && trigger.isConnected)
+            trigger.focus({ preventScroll: true });
+        };
+        const replaceSearch = () => {
+          if (getRoute() !== route) return;
+          navigate(original, { replace: true });
+          focusTrigger();
+        };
+        if (!targetKey || !navigation) return replaceSearch();
+        void navigation.traverseTo(targetKey).finished?.then(
+          () => {
+            if (navigation.currentEntry?.key === targetKey) focusTrigger();
+          },
+          (error: unknown) => {
+            if (!(error instanceof DOMException && error.name === "AbortError")) replaceSearch();
+          },
+        );
       }
       return;
     }

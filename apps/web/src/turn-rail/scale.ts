@@ -2,70 +2,49 @@ export type Position = { turn: number; ratio: number };
 
 const spacing = 22;
 
+export type ProgressAnchor = Position & { measured: number };
+
+export function progressAt(position: Position, anchor?: ProgressAnchor) {
+  const { ratio, turn } = position;
+  if (!anchor || anchor.turn !== turn || ratio <= 0 || ratio >= 1) return position;
+  const { measured, ratio: prior } = anchor;
+  return {
+    turn,
+    ratio:
+      ratio < measured
+        ? (prior * ratio) / measured
+        : prior + ((1 - prior) * (ratio - measured)) / (1 - measured),
+  };
+}
+
 export function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(value, max));
 }
 
-export function createScale(total: number, heights: ReadonlyMap<number, number>) {
-  let extra = 0;
-  const additions = [...heights]
-    .filter(([turn, height]) => turn >= 0 && turn < total && height > 200)
-    .sort(([a], [b]) => a - b)
-    .map(([turn, height]) => {
-      const excess = height - 200;
-      extra += Math.round((170 * excess) / (3000 + excess));
-      return { turn, extra };
-    });
-
-  function offset(turn: number) {
-    let lo = 0;
-    let hi = additions.length;
-    while (lo < hi) {
-      const mid = Math.floor((lo + hi) / 2);
-      if ((additions[mid]?.turn ?? Infinity) < turn) lo = mid + 1;
-      else hi = mid;
-    }
-    return spacing * turn + (additions[lo - 1]?.extra ?? 0);
-  }
-
-  function locate(y: number) {
-    let lo = 0;
-    let hi = total;
-    while (hi - lo > 1) {
-      const mid = Math.floor((lo + hi) / 2);
-      if (offset(mid) <= y) lo = mid;
-      else hi = mid;
-    }
-    return lo;
-  }
-
-  const length = offset(total);
+export function createScale(total: number) {
+  const length = spacing * total;
+  const offset = (turn: number) => spacing * turn;
   return {
     offset,
     hit(y: number): Position {
-      const turn = locate(y);
-      const start = offset(turn);
-      const gap = offset(turn + 1) - start;
-      const ratio = clamp((y - start) / gap, 0, 1);
-      const snap = gap >= 42 ? 9 / gap : 0.5;
-      if (turn + 1 < total && ratio >= 1 - snap) return { turn: turn + 1, ratio: 0 };
-      return { turn, ratio: ratio <= snap || gap < 42 ? 0 : ratio };
+      return { turn: clamp(Math.round(y / spacing), 0, total - 1), ratio: 0 };
     },
-    frame({ turn, ratio }: Position, height: number) {
-      const start = offset(turn);
-      const progress = ratio * (offset(turn + 1) - start);
-      const position = start + progress;
+    frame({ turn, ratio }: Position, height: number, browse?: number) {
+      const progress = ratio * spacing;
+      const position = offset(turn) + progress;
       const extent = clamp(height - 40, 1, length);
-      const fraction = total * spacing > extent ? (turn + ratio) / total : position / length;
-      const head = (height - extent) / 2 + extent * fraction;
-      const shift = head - position;
+      const pad = (height - extent) / 2;
+      const shift =
+        browse === undefined
+          ? pad + (extent * position) / length - position
+          : clamp(browse, height - pad - length, pad);
       const ticks = [];
-      for (let i = locate(-shift); i < total; i++) {
+      for (let i = Math.max(0, Math.ceil(-shift / spacing)); i < total; i++) {
         const top = offset(i) + shift;
-        if (top > height + 1) break;
-        if (top >= -1) ticks.push({ turn: i, top });
+        if (top > height) break;
+        ticks.push({ turn: i, top });
       }
-      return { head, offset: shift, progress, ticks, length };
+      return { head: position + shift, offset: shift, progress, ticks, length };
     },
   };
 }

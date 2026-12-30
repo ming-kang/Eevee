@@ -8,25 +8,49 @@ import {
   Images,
   Quote,
 } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { addAnnotation } from "../../composer/draft-actions.ts";
 import { useLocale } from "../../i18n.ts";
+import { toolName } from "../../lib/tool-name.ts";
 import { MarkdownView } from "../../render/MarkdownView.tsx";
 import type { ProjectRoute } from "../../route.ts";
 import { navigate, useProjectRoute } from "../../router-store.ts";
+import { sourceJumpRoute } from "../../tool-inspector/route.ts";
+import type { ToolInspectorRequest } from "../../tool-inspector/ToolInspectorDialog.tsx";
 import { Button } from "../../ui/index.ts";
 import { messageAnnotation } from "../chat/locations.ts";
 import { CopyText, MarkedText, Notice, PageButton } from "./Content.tsx";
-import { SummaryDetails, ToolDetails } from "./Details.tsx";
+import { SummaryDetails } from "./Details.tsx";
 import { contextItems, dayGroups, matches, rowKey, termsOf } from "./history.ts";
 import { useLabels } from "./labels.ts";
 import { MarkButton } from "./MarkButton.tsx";
 import { useTree } from "./use-tree.ts";
 
-type Session = { route: ProjectRoute; active: boolean; conversationId: number; terms: string[] };
+const LazyToolInspector = lazy(() =>
+  import("../../tool-inspector/ToolInspectorDialog.tsx").then((mod) => ({
+    default: mod.ToolInspectorDialog,
+  })),
+);
+
+const contextPositions = new Map<string, number>();
+
+function rememberContextPosition(key: string, top: number) {
+  contextPositions.delete(key);
+  contextPositions.set(key, top);
+  const oldest = contextPositions.keys().next().value;
+  if (contextPositions.size > 60 && oldest !== undefined) contextPositions.delete(oldest);
+}
+
+type Session = {
+  route: ProjectRoute;
+  active: boolean;
+  conversationId: number;
+  terms: string[];
+  openTool: (request: ToolInspectorRequest) => void;
+};
 
 function original(route: ProjectRoute, entryId: number) {
-  navigate({ ...route, panel: "chat", entry: String(entryId) });
+  navigate(sourceJumpRoute(route, { owner: { kind: "router" }, entryId }));
 }
 
 function ChatLink({ route, entryId }: { route: ProjectRoute; entryId: number }) {
@@ -211,13 +235,12 @@ function Tools({
   target?: TreeRow;
   callId?: string;
 }) {
-  const { route, active, conversationId, terms } = session;
+  const { terms } = session;
   const t = useLabels();
   const focused = calls.find(
     ({ row, tool }) => row === target && (callId ? tool.id === callId : row.source === "tool"),
   );
   const [expanded, setExpanded] = useState(!!focused);
-  const [selected, setSelected] = useState(focused && `${focused.row.entryId}:${focused.tool.id}`);
   return (
     <div className="hs-activity hs-tools">
       <button
@@ -234,38 +257,31 @@ function Tools({
           {calls.map((call) => {
             const { tool, row } = call;
             const key = `${row.entryId}:${tool.id}`;
-            const open = key === selected;
             return (
               <div key={key} data-hs-focus={focused === call || undefined}>
                 <button
                   type="button"
                   className="hs-toggle hs-call"
                   data-hs-call-entry={row.entryId}
-                  aria-expanded={open}
-                  onClick={() => setSelected(open ? undefined : key)}
+                  aria-haspopup="dialog"
+                  onClick={() =>
+                    session.openTool({
+                      owner: { kind: "router" },
+                      conversationId: session.conversationId,
+                      toolCallId: tool.id,
+                      callEntryId: row.entryId,
+                      toolName: tool.name,
+                    })
+                  }
                 >
                   <ChevronRight size={13} />
-                  <strong>{tool.name || t.sources.tool}</strong>
+                  <strong title={tool.name || undefined}>
+                    {tool.name ? toolName(tool.name) : t.sources.tool}
+                  </strong>
                   <span>
                     <MarkedText text={tool.preview} terms={terms} />
                   </span>
                 </button>
-                {open && (
-                  <>
-                    <ToolDetails
-                      active={active}
-                      projectId={route.projectId}
-                      target={{ entryId: row.entryId, conversationId }}
-                      tool={tool}
-                      terms={terms}
-                    />
-                    {!tool.recordOnly && (
-                      <div className="hs-actions">
-                        <ChatLink route={route} entryId={row.entryId} />
-                      </div>
-                    )}
-                  </>
-                )}
               </div>
             );
           })}
@@ -308,6 +324,7 @@ export function HistoryContext({
   const { projectId, q } = route;
   const locale = useLocale();
   const t = useLabels();
+  const [toolRequest, setToolRequest] = useState<ToolInspectorRequest>();
   const dialogue = route.mode === "dialogue";
   const tree = useTree(
     projectId,
@@ -324,12 +341,27 @@ export function HistoryContext({
       (row) =>
         row.entryId === entryId && (!callId || row.tools?.some((tool) => tool.id === callId)),
     );
-  const session = page && { route, active, conversationId: page.conversationId, terms };
+  const session = page
+    ? {
+        route,
+        active,
+        conversationId: page.conversationId,
+        terms,
+        openTool: (next: ToolInspectorRequest) => setToolRequest(next),
+      }
+    : undefined;
+  const positionKey = `${projectId}:${entryId}`;
   const header = useRef<HTMLButtonElement>(null);
   const located = useRef(false);
   useLayoutEffect(() => {
     if (active) header.current?.focus({ preventScroll: true });
   }, [active]);
+  useLayoutEffect(() => {
+    return () => {
+      const element = scroll.current;
+      if (element) rememberContextPosition(positionKey, element.scrollTop);
+    };
+  }, [positionKey, scroll]);
   useLayoutEffect(() => {
     const container = scroll.current;
     if (!active || !container || !target) return;
@@ -340,34 +372,39 @@ export function HistoryContext({
     const cleanup = new AbortController();
     if (!located.current) {
       located.current = true;
-      const position = () => {
-        const anchor = hit ?? element.querySelector(".hs-block mark") ?? element;
-        container.scrollTop +=
-          anchor.getBoundingClientRect().top -
-          container.getBoundingClientRect().top -
-          Math.min(145, container.clientHeight * 0.24);
-      };
-      position();
-      if (element.querySelector(".ui-spinner")) {
-        const observer = new ResizeObserver(() => {
-          if (element.querySelector(".ui-spinner")) return;
-          position();
-          cleanup.abort();
-        });
-        observer.observe(element);
-        cleanup.signal.addEventListener("abort", () => observer.disconnect());
-        for (const type of ["wheel", "pointerdown", "keydown"])
-          container.addEventListener(type, () => cleanup.abort(), {
-            signal: cleanup.signal,
-            passive: true,
+      const saved = contextPositions.get(positionKey);
+      if (saved !== undefined) {
+        container.scrollTop = saved;
+      } else {
+        const position = () => {
+          const anchor = hit ?? element.querySelector(".hs-block mark") ?? element;
+          container.scrollTop +=
+            anchor.getBoundingClientRect().top -
+            container.getBoundingClientRect().top -
+            Math.min(145, container.clientHeight * 0.24);
+        };
+        position();
+        if (element.querySelector(".ui-spinner")) {
+          const observer = new ResizeObserver(() => {
+            if (element.querySelector(".ui-spinner")) return;
+            position();
+            cleanup.abort();
           });
+          observer.observe(element);
+          cleanup.signal.addEventListener("abort", () => observer.disconnect());
+          for (const type of ["wheel", "pointerdown", "keydown"])
+            container.addEventListener(type, () => cleanup.abort(), {
+              signal: cleanup.signal,
+              passive: true,
+            });
+        }
       }
     }
     return () => {
       cleanup.abort();
       CSS.highlights?.delete("hs-hit");
     };
-  }, [active, scroll, target, terms]);
+  }, [active, scroll, target, terms, positionKey]);
 
   return (
     <section
@@ -452,6 +489,17 @@ export function HistoryContext({
           <PageButton window={tree} direction="newer" label={t.newer} />
         </div>
       </div>
+      {toolRequest && (
+        <Suspense fallback={null}>
+          <LazyToolInspector
+            open
+            projectId={projectId}
+            request={toolRequest}
+            terms={terms}
+            onClose={() => setToolRequest(undefined)}
+          />
+        </Suspense>
+      )}
     </section>
   );
 }

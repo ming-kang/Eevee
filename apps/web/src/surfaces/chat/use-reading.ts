@@ -1,46 +1,77 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useScrollMemory } from "../../lib/scroll-memory.ts";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { useAgent } from "../../store/agent-store.ts";
-import { entryTop, tailIdentity, targetRow } from "./locations.ts";
-import { type ChatRow, type Gap, needsDialogue } from "./timeline.ts";
+import { entryTop, targetRow } from "./locations.ts";
+import { type ChatRow, needsDialogue } from "./timeline.ts";
+import { usePaging } from "./use-paging.ts";
 
 type RowPosition = { key: string; inset: number };
-type Anchor = RowPosition & { entryId: number; top: number; next?: RowPosition };
-type Reading = { pinned: boolean; anchor?: Anchor; tail?: string; height: number };
+type Anchor = RowPosition & {
+  entryId: number;
+  located?: boolean;
+  next?: RowPosition;
+  block?: { index: number; inset: number };
+};
+type Reading = { pinned: boolean; anchor?: Anchor; top?: number };
 type Position = { id: number; restore?: Anchor };
 type Locator = { id: number; pending: boolean; error?: unknown };
 const memory = new Map<string, Reading>();
 
 function nearEnd(node: HTMLElement) {
-  return node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+  return node.scrollHeight - node.scrollTop - node.clientHeight <= 1;
 }
 
-function readAnchor(node: HTMLElement) {
-  const rows = node.querySelector(".ct-rows")?.children;
-  if (!rows?.length) return;
+function firstVisible(rows: HTMLCollection, top: number) {
   let low = 0;
   let high = rows.length;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    const row = rows[mid] as HTMLElement;
-    if (row.offsetTop + row.offsetHeight <= node.scrollTop) low = mid + 1;
+    const row = rows[mid];
+    if (row && row.getBoundingClientRect().bottom <= top) low = mid + 1;
     else high = mid;
   }
-  for (let i = low; i < rows.length; i++) {
+  return low;
+}
+
+function visibleBlock(row: HTMLElement, top: number) {
+  if (row.dataset.kind !== "assistant" || row.getBoundingClientRect().top >= top) return;
+  const blocks = row.querySelector(".md-view")?.children;
+  if (!blocks?.length) return;
+  const index = firstVisible(blocks, top);
+  const block = blocks[index];
+  if (block) return { index, inset: block.getBoundingClientRect().top - top };
+}
+
+function readWindow(node: HTMLElement): { anchor?: Anchor; visible: number[] } {
+  const rows = node.querySelector(".ct-rows")?.children;
+  const visible: number[] = [];
+  if (!rows?.length) return { visible };
+  const top = node.getBoundingClientRect().top;
+  let first: Anchor | undefined;
+  let stable: Anchor | undefined;
+  for (let i = firstVisible(rows, top); i < rows.length; i++) {
     const row = rows[i] as HTMLElement;
+    const inset = row.offsetTop - node.scrollTop;
+    if (inset >= node.clientHeight) break;
     const entryId = Number(row.dataset.entryId);
-    if (!entryId || !row.dataset.key) continue;
+    if (!entryId || !row.dataset.key || !row.offsetHeight) continue;
+    visible.push(entryId);
+    const process = row.dataset.kind === "process";
+    if (process && row.dataset.through) visible.push(Number(row.dataset.through));
+    if (stable) continue;
     const next = rows[i + 1] as HTMLElement | undefined;
-    return {
+    const anchor = {
       key: row.dataset.key,
       entryId,
-      inset: row.offsetTop - node.scrollTop,
-      top: node.scrollTop,
+      block: visibleBlock(row, top),
+      inset,
       next: next?.dataset.key
         ? { key: next.dataset.key, inset: next.offsetTop - node.scrollTop }
         : undefined,
     };
+    first ??= anchor;
+    if (!process || row.querySelector("[aria-expanded=true]")) stable = anchor;
   }
+  return { anchor: stable ?? first, visible: stable ? visible : [] };
 }
 
 function findRow(node: HTMLElement, key: string) {
@@ -55,14 +86,30 @@ function restoreAnchor(node: HTMLElement, anchor: Anchor) {
     neighbor ||
     node.querySelector<HTMLElement>(`.ct-row[data-entry-id="${anchor.entryId}"]`);
   if (!row) return false;
-  const top = row.offsetTop - (neighbor && anchor.next ? anchor.next.inset : anchor.inset);
+  const block = anchor.block && exact?.querySelector(".md-view")?.children[anchor.block.index];
+  const top =
+    block && anchor.block
+      ? node.scrollTop +
+        block.getBoundingClientRect().top -
+        node.getBoundingClientRect().top -
+        anchor.block.inset
+      : row.offsetTop - (neighbor && anchor.next ? anchor.next.inset : anchor.inset);
   if (Math.abs(node.scrollTop - top) > 0.5) node.scrollTop = top;
   return true;
 }
 
-function record(node: HTMLElement, view: Reading) {
-  view.height = node.scrollHeight;
-  view.anchor = view.pinned ? undefined : readAnchor(node);
+function savedAnchor(key: string): Anchor | undefined {
+  const saved = memory.get(key);
+  if (saved) return saved.anchor;
+  try {
+    const value = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    if (
+      Number.isSafeInteger(value?.entryId) &&
+      typeof value.key === "string" &&
+      Number.isFinite(value.inset)
+    )
+      return value;
+  } catch {}
 }
 
 export function useReading(
@@ -72,19 +119,46 @@ export function useReading(
   link?: number,
 ) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const state = useRef<Reading>({ pinned: true, height: 0 });
+  const state = useRef<Reading>({ pinned: true });
   const pending = useRef<AbortController>(undefined);
   const [locator, setLocator] = useState<Locator>();
   const [position, setPosition] = useState<Position>();
-  const [unread, setUnread] = useState(false);
-  const [resume, setResume] = useState<Reading>();
+  const [away, setAway] = useState(false);
   const handled = useRef<Position>(undefined);
-  const prepend = useRef(false);
-  const seedPages = useRef(2);
-  const { loadAround, loadingOlder, loadOlder, historyError, error } = agent;
+  const { loadAround, setAnchor } = agent;
   const ready = !!rows.length;
-  const tail = tailIdentity(rows.at(-1));
-  useScrollMemory(key, scrollRef, ready, "end");
+  const initialLink = useRef(link);
+  const { stop, hold, moved, frontier, ...paging } = usePaging(
+    scrollRef,
+    agent,
+    !!locator?.pending,
+    !link && needsDialogue(rows),
+    () => state.current.anchor,
+    () => {
+      state.current.pinned = false;
+      const node = scrollRef.current;
+      if (node)
+        state.current.anchor =
+          node.scrollHeight <= node.clientHeight + 1 ? undefined : readWindow(node).anchor;
+    },
+  );
+  const record = useCallback(
+    (node: HTMLElement) => {
+      const view = state.current;
+      view.top = node.scrollTop;
+      const frame = readWindow(node);
+      if (view.pinned) view.anchor = undefined;
+      else if (!view.anchor?.located) view.anchor = frame.anchor;
+      if (node.scrollHeight > node.clientHeight + 1 || view.anchor?.located)
+        frontier.current = undefined;
+      setAnchor(frontier.current ?? view.anchor?.entryId, frame.visible);
+      setAway(
+        !view.pinned &&
+          (!!view.anchor?.located || !nearEnd(node) || frontier.current !== undefined),
+      );
+    },
+    [setAnchor, frontier],
+  );
 
   const cancel = useCallback(() => {
     pending.current?.abort();
@@ -100,14 +174,13 @@ export function useReading(
       const controller = new AbortController();
       pending.current = controller;
       const { signal } = controller;
-      const before = { ...state.current };
+      stop();
       setLocator({ id, pending: true });
       void loadAround(id, signal)
         .then((found) => {
           if (signal.aborted) return;
           pending.current = undefined;
           if (!found) return setLocator({ id, pending: false });
-          if (!restore) setResume((old) => old ?? before);
           setLocator(undefined);
           setPosition({ id, restore });
         })
@@ -115,47 +188,25 @@ export function useReading(
           if (!signal.aborted) setLocator({ id, pending: false, error });
         });
     },
-    [loadAround],
+    [loadAround, stop],
   );
-
-  useEffect(() => {
-    if (!ready || !seedPages.current) return;
-    if (link || historyError || error || !state.current.pinned || !needsDialogue(rows)) {
-      seedPages.current = 0;
-      return;
-    }
-    if (loadingOlder) return;
-    seedPages.current--;
-    void loadOlder();
-  }, [ready, link, historyError, error, rows, loadingOlder, loadOlder]);
 
   useLayoutEffect(() => {
     const node = scrollRef.current;
     if (!ready || !node) return;
-    const saved = memory.get(key);
-    function stopSeeding() {
-      seedPages.current = 0;
-    }
-    if (saved) stopSeeding();
-    const interaction = new AbortController();
-    for (const type of ["pointerdown", "keydown", "wheel"])
-      node.parentElement?.addEventListener(type, stopSeeding, {
-        passive: true,
-        signal: interaction.signal,
-      });
+    const anchor = initialLink.current ? undefined : savedAnchor(key);
     const view = state.current;
-    view.pinned = saved?.pinned ?? nearEnd(node);
-    view.tail = saved?.tail;
-    if (view.pinned) node.scrollTop = node.scrollHeight;
-    else if (saved?.anchor && !restoreAnchor(node, saved.anchor))
-      jumpToEntry(saved.anchor.entryId, saved.anchor);
-    record(node, view);
+    view.pinned = !anchor;
+    view.anchor = anchor;
+    if (!anchor) node.scrollTop = node.scrollHeight;
+    else if (anchor.located || !restoreAnchor(node, anchor)) jumpToEntry(anchor.entryId, anchor);
+    record(node);
     function scrolled() {
-      if (!node?.clientHeight) return;
+      if (!node?.clientHeight || view.top === node.scrollTop) return;
+      moved();
+      view.anchor = undefined;
       view.pinned = nearEnd(node);
-      if (!view.pinned) stopSeeding();
-      if (view.pinned) setUnread(false);
-      record(node, view);
+      record(node);
     }
     function toggle(event: MouseEvent) {
       if (
@@ -163,55 +214,73 @@ export function useReading(
         event.target instanceof Element &&
         event.target.closest("[aria-expanded],summary")
       ) {
+        hold();
         view.pinned = false;
-        record(node, view);
+        record(node);
+        const row = event.target.closest(".cg-group-head")?.closest<HTMLElement>(".ct-row");
+        if (row?.dataset.key && row.dataset.entryId)
+          view.anchor = {
+            key: row.dataset.key,
+            entryId: Number(row.dataset.entryId),
+            inset: row.offsetTop - node.scrollTop,
+          };
       }
     }
     const observer = new ResizeObserver(() => {
       if (!node.clientHeight) return;
       if (view.pinned) node.scrollTop = node.scrollHeight;
       else if (view.anchor) restoreAnchor(node, view.anchor);
-      record(node, view);
+      record(node);
     });
     observer.observe(node);
     if (node.firstElementChild) observer.observe(node.firstElementChild);
     node.addEventListener("scroll", scrolled, { passive: true });
+    node.addEventListener("pointerdown", toggle, true);
     node.addEventListener("click", toggle, true);
     function save() {
+      try {
+        if (view.anchor) sessionStorage.setItem(key, JSON.stringify(view.anchor));
+        else sessionStorage.removeItem(key);
+      } catch {}
       memory.delete(key);
       memory.set(key, { ...view });
       const oldest = memory.keys().next().value;
       if (oldest && memory.size > 24) memory.delete(oldest);
     }
+    window.addEventListener("pagehide", save);
     return () => {
       pending.current?.abort();
-      interaction.abort();
+      window.removeEventListener("pagehide", save);
       observer.disconnect();
       node.removeEventListener("scroll", scrolled);
+      node.removeEventListener("pointerdown", toggle, true);
       node.removeEventListener("click", toggle, true);
       save();
     };
-  }, [ready, key, jumpToEntry]);
+  }, [ready, key, jumpToEntry, record, hold, moved]);
 
   useLayoutEffect(() => {
     if (!ready || !link) return;
     jumpToEntry(link);
-    return cancel;
+    const request = pending.current;
+    return () => {
+      if (!pending.current || pending.current === request) cancel();
+    };
   }, [ready, link, jumpToEntry, cancel]);
 
   const focus = position ? targetRow(rows, position.id) : undefined;
   useLayoutEffect(() => {
     const node = scrollRef.current;
-    if (!node || !ready) return;
+    if (!node || !rows.length) return;
     const view = state.current;
-    const changed = view.tail !== undefined && view.tail !== tail;
-    view.tail = tail;
     if (position && position !== handled.current) {
       handled.current = position;
       const row = focus && findRow(node, focus.key);
       if (!row) return setLocator({ id: position.id, pending: false });
-      if (position.restore) restoreAnchor(node, position.restore);
-      else {
+      if (position.restore) {
+        if (!restoreAnchor(node, position.restore))
+          node.scrollTop = row.offsetTop - position.restore.inset;
+      } else {
         const target =
           row.querySelector<HTMLElement>(
             `[data-entry-id="${position.id}"],[data-result-id="${position.id}"]`,
@@ -225,68 +294,46 @@ export function useReading(
             { duration: 1800, easing: "ease-in" },
           );
       }
-      view.pinned = nearEnd(node);
-    } else if (prepend.current && !loadingOlder) {
-      prepend.current = false;
-      if (!view.anchor || !restoreAnchor(node, view.anchor))
-        node.scrollTop += node.scrollHeight - view.height;
-      view.pinned = nearEnd(node);
+      view.pinned = false;
+      view.anchor = position.restore ?? {
+        entryId: position.id,
+        key: focus.key,
+        inset: row.offsetTop - node.scrollTop,
+        located: true,
+      };
     } else if (view.pinned) {
       node.scrollTop = node.scrollHeight;
-    } else {
-      if (view.anchor) restoreAnchor(node, view.anchor);
-      if (changed) setUnread(true);
+    } else if (view.anchor && !restoreAnchor(node, view.anchor)) {
+      const group = targetRow(rows, view.anchor.entryId);
+      const row = group && findRow(node, group.key);
+      if (row && group) {
+        node.scrollTop = row.offsetTop - view.anchor.inset;
+        view.anchor.key = group.key;
+      }
     }
-    record(node, view);
-  }, [ready, focus, position, tail, loadingOlder]);
-
-  function load(gap?: Gap) {
-    const node = scrollRef.current;
-    if (loadingOlder || !node) return;
-    prepend.current = true;
-    state.current.pinned = false;
-    record(node, state.current);
-    void (gap ? agent.fillGap(gap) : agent.loadOlder());
-  }
+    record(node);
+  }, [focus, position, rows, record]);
 
   function latest() {
     const node = scrollRef.current;
     if (!node) return;
     cancel();
-    state.current.pinned = true;
-    record(node, state.current);
-    setUnread(false);
-    node.scrollTo({
-      top: node.scrollHeight,
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "instant"
-        : "smooth",
-    });
-  }
-
-  function back() {
-    const node = scrollRef.current;
-    if (!node || !resume) return;
-    setResume(undefined);
+    stop();
     setPosition(undefined);
-    if (resume.pinned || !resume.anchor) return latest();
-    cancel();
-    if (!restoreAnchor(node, resume.anchor)) node.scrollTop = resume.anchor.top;
-    state.current.pinned = nearEnd(node);
-    record(node, state.current);
+    state.current.pinned = true;
+    node.scrollTop = node.scrollHeight;
+    record(node);
   }
 
   return {
     scrollRef,
-    load,
+    paging,
     latest,
-    unread,
-    resume,
-    back,
+    away,
     jumpToEntry,
     locator,
     cancel,
     focus,
-    reveal: position?.restore ? undefined : position?.id,
+    reveal: position?.restore && !position.restore.located ? undefined : position?.id,
   };
 }

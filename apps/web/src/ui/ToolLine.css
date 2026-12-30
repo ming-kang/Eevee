@@ -1,0 +1,112 @@
+.tl {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  margin: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  font-family: var(--font-ui);
+  cursor: default;
+}
+button.tl {
+  cursor: pointer;
+}
+button.tl:hover {
+  background: var(--bg-hover);
+}
+button.tl:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 0;
+}
+.tl-status {
+  position: relative;
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+.tl-status svg {
+  display: block;
+}
+.tl-st-done {
+  color: color-mix(in srgb, var(--success) 24%, var(--text-tertiary));
+}
+.tl-st-running {
+  color: var(--link);
+}
+.tl-st-waiting {
+  color: var(--text-tertiary);
+}
+.tl-st-warning {
+  color: var(--warning);
+}
+.tl-st-failed {
+  color: var(--danger);
+}
+.tl-st-cancelled {
+  color: var(--text-tertiary);
+}
+.tl-st-question {
+  color: var(--link);
+}
+.tl-type {
+  flex: none;
+  min-width: 0;
+  max-width: min(50%, 26ch);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-ui);
+  font-size: var(--ui-text-md);
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.tl-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--ui-text-md);
+  font-weight: 400;
+  line-height: 20px;
+  color: var(--text-tertiary);
+}
+.tl-content.tl-content-path {
+  direction: rtl;
+  text-align: left;
+}
+.tl-content.tl-content-ui {
+  font-family: var(--font-ui);
+  color: var(--text-secondary);
+}
+.tl[data-state="failed"] .tl-content {
+  color: var(--text-secondary);
+}
+.tl[data-state="cancelled"] .tl-type,
+.tl[data-state="cancelled"] .tl-content {
+  color: var(--text-tertiary);
+}
+.tl-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

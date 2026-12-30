@@ -58,7 +58,7 @@ function TestDialog({ model, close }: { model: ModelDetail; close: () => void })
         <p className="st-note">{t.testHint}</p>
         {model.supportedThinkingLevels.length > 0 && (
           <label className="st-field-label">
-            {t.thinking}
+            {t.thinkingLevel}
             <select
               className="st-field"
               value={thinkingLevel ?? ""}

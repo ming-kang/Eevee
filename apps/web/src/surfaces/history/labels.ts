@@ -1,9 +1,10 @@
 import { useLocale } from "../../i18n.ts";
 
-const labels = {
+export const labels = {
   "zh-CN": {
     title: "对话历史",
-    search: "搜索消息和回复",
+    search: "搜索对话与 Mark 笔记",
+    searchTool: "搜索工具调用与命令",
     clear: "清除搜索",
     marked: "已标记",
     scope: "搜索范围",
@@ -15,7 +16,7 @@ const labels = {
       user: "你",
       assistant: "Router",
       worker: "Worker",
-      tool: "工具",
+      tool: "Tool",
       compaction: "对话摘要",
       dispatch: "委派",
       reply: "Worker 回复",
@@ -74,7 +75,8 @@ const labels = {
   },
   en: {
     title: "Chat history",
-    search: "Search messages and replies",
+    search: "Search dialogue and Marks",
+    searchTool: "Search tool calls and commands",
     clear: "Clear search",
     marked: "Marked",
     scope: "Search scope",

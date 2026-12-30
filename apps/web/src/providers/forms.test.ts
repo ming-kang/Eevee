@@ -262,3 +262,10 @@ test("catalog matching preserves IDs and limits API-specific thinking maps to co
   assert.equal(matched.thinkingLevels?.xhigh.enabled, false);
   assert.equal(applyCandidate(draft, candidate, "another").thinkingLevels, undefined);
 });
+
+test("thinking level labels distinguish singular option from plural config object with exact keys", () => {
+  assert.equal(labels["zh-CN"].thinkingLevel, "thinkingLevel");
+  assert.equal(labels["zh-CN"].thinkingLevels, "thinkingLevels");
+  assert.equal(labels.en.thinkingLevel, "thinkingLevel");
+  assert.equal(labels.en.thinkingLevels, "thinkingLevels");
+});

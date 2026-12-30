@@ -33,21 +33,22 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - The chat header shows what the Router is doing and lets you return to pending questions. The composer starts as a single-line pill and expands into a card when text wraps or you attach files, keeping your cursor and draft intact. Its one primary button combines **Stop** (empty draft during a reply) or **Send** (once you type or attach) with a static context usage ring that follows your Theme accent and turns red near the limit. The delayed-send and model icon buttons are removed.
 - Keep writing during compaction. The context ring still shows usage, and you can retry a failed or unconfirmed `/compact` command without replacing your next message.
 - Settings → General brings together themes, language, reading preferences and the network proxy. Manage provider connections and choose models for the Router and each Worker profile under Models. Add MCP servers with a form or paste a JSON configuration to review before saving.
-- Routine tool calls, delegation and Worker reports fold into a collaboration summary. Expand it for the original evidence. Questions and failures remain visible.
+- Chat groups tool calls, background tasks and Worker updates between replies. Expand a group to see each action in order. Questions, answers and failures that need your attention stay visible.
+- Expand a CodeMode call to see which tools ran and which failed, even if the script finished successfully. Open its details to inspect the script, its output and the recorded calls.
 - Ctrl+K or Ctrl+Shift+P searches commands, settings, messages, Tickets and files. Ctrl+P opens files by name and line number. Alt+3 focuses the composer.
-- Ctrl+F in Router chat opens History in the middle pane. Search by text, date, source or marks, inspect surrounding messages and return without losing your reading position. From a document, Ctrl+F searches that document.
+- Ctrl+F in Router chat opens History in the middle pane. Search by text, date, source or marks, inspect surrounding messages and return without losing your reading position. Esc clears the query, then returns to the tab you searched from. From a document, Ctrl+F searches that document.
 - Open message images in a lightbox. Queued messages and failed attachments have their own controls, and dismissing a question keeps the draft answer.
 - The Router is prompted to look up relevant earlier exchanges before guessing. Marks remain searchable instead of being copied into every handoff.
 - Router summaries now focus on the conversation, decisions and unanswered questions instead of appending old messages and a work snapshot. Worker summaries keep the assignment, recent instructions and running tasks.
-- In History, inspect a tool call alongside its arguments and result. Long records can be read in sections or copied in full.
+- History searches messages by default. Choose **Tool** to look up calls, or open a call directly from chat. Inspect its arguments, result and status together, then jump to the original conversation.
 - Router and Worker task views show running work and up to 100 recent completed, failed or stopped tasks. Look up older tasks by ID. Logs load on demand and support search, download and quoting.
-- Each user message has its own tick in the Router outline. Preview a turn without scrolling the conversation, follow progress through a long reply, then jump back to your earlier reading position.
+- Router and Worker conversations load earlier messages as you scroll. Hover over the Router outline and scroll through nearby turns without moving the conversation. Select a turn to jump to it, or use the down arrow to follow the latest replies.
 - Scrollbars appear only in the area you scroll or when you interact with a thumb.
 - Typing is less prone to long pauses while the Router streams a long reply.
 - Opening a project makes fewer requests. Long conversations do less work during tool calls, streaming and keyboard navigation.
 - Large file trees refresh faster and use less memory. Unrelated activity no longer reloads the Ticket you’re reading or the Router’s task list.
 - **Breaking:** Set project instructions once for the Router and all Workers. The separate Router instructions in Settings and project settings are gone. The API uses `sharedInstructions` on the project.
-- Code Mode is on by default for the Router as well as Workers. Scripts can batch searches and filter results, but only direct calls can manage Tickets, delegate work, ask or withdraw questions, message the Router or end a turn.
+- CodeMode is on by default for the Router as well as Workers. Scripts can batch searches and filter results, but only direct calls can manage Tickets, delegate work, ask or withdraw questions, message the Router or end a turn.
 - **Breaking:** Workers use three fixed presets: Quick, Balanced and Precise. Configure only the presets you need. The Router must choose one for each `worker.start`; Tickets no longer have a `profile`. Continuing a Worker keeps its original model and thinking effort. The API and config backups use `settings.models.workers` instead of a separate profile list.
 - **Breaking:** The Router and Workers now start summarizing older messages in the background based on each model’s context window. The separate context limits are gone from Settings and the API. The conversation can continue while the summary is prepared, and new messages stay verbatim.
 - Tickets, documents, chat, history and the message editor now share one reading size. Paper, Slate, Graphite and Lagoon each have light and dark palettes with a single theme-colored focus ring. Destructive confirmations start on Cancel.
@@ -55,8 +56,10 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Failed attachments show a red border, short reason and their own remove button on each attachment chip (oversized files still offer **Reference instead**). Toasts dismiss after 3 seconds, or 5 seconds when they carry an action link.
 
 ### Fixed
-- Consecutive completed background commands in a Worker session no longer split its work into separate tool groups or repeat **Background task completed** rows. Purely successful results fold into a single expandable line inside the adjacent work group, while failures, timeouts, cancellations and interruptions stay visible as compact result cards that show the failing command and exit code or reason without expanding. Each task opens its details on click and remains searchable and locatable by its original entry key; Worker messages and replies never merge into these results.
-- Narrow Worker sessions keep command and file names readable: process group headers wrap by phrase rather than cutting a phrase in half, and long commands ellipsize the leading path (`…/script.mjs --flag`) so the script name and flags stay visible instead of shrinking to zero width. Row actions wrap instead of squeezing out titles.
+- Scrolling through a long stretch of tool calls no longer reloads the same pages, skips replies or collapses the group you’re reading.
+- Background task notifications and routine end-of-turn messages no longer split a long run of work into separate groups. Group summaries flag errors and interruptions. Select a task to open its log.
+- In narrow conversations, group summaries wrap and long commands no longer push tool names out of view.
+- While suggestions are loading and none are selected, Tab leaves the message editor. Pressing Enter to send dismisses the suggestions first, without sending an unfinished reference.
 - Assistant messages that precede a tool call now appear directly in the conversation in reading order instead of being folded into the thinking or work group.
 - After you type in an interactive block, later changes in that block stay in memory until you reset it. This keeps copies of your text out of browser session storage.
 - Collapsing and reopening the Router keeps your place in a long conversation, including when reduced motion is on.

@@ -12,6 +12,7 @@ import {
   validateWithSchema,
 } from "@eevee/protocol";
 import { type Draft, emptyDraft, readyFile } from "../../composer/draft-model.ts";
+import { labels as settingsLabels } from "./labels.ts";
 import { backupChanges, diagnosticsSummary, proxyValue, removedOverrides } from "./maintenance.ts";
 import { bindings, groupedModels, levels, modelChanges, selectModel } from "./models.ts";
 import { assetBlock, projectChanges, projectConflict, projectForm } from "./project.ts";
@@ -226,4 +227,9 @@ test("usage includes tools once, distinguishes unknown prices and separates dail
   );
   assert.equal(report.period.tokens, 0);
   assert.equal(report.roles.router.tokens, 6);
+});
+
+test("model role thinking level label uses exact config key spelling", () => {
+  assert.equal(settingsLabels["zh-CN"].thinkingLevel, "thinkingLevel");
+  assert.equal(settingsLabels.en.thinkingLevel, "thinkingLevel");
 });

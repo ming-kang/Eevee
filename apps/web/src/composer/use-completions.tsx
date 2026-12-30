@@ -13,9 +13,16 @@ import {
 import { client } from "../lib/client.ts";
 import { useQuery } from "../lib/use-query.ts";
 import { useProject, useProjects } from "../store/projects-store.ts";
-import { type Completion, fileChoices, insertCompletion, triggerAt } from "./completion-model.ts";
+import {
+  type Completion,
+  completionTabEnter,
+  fileChoices,
+  insertCompletion,
+  triggerAt,
+} from "./completion-model.ts";
 import { readyFile } from "./draft-model.ts";
 import type { DraftStore } from "./draft-store.ts";
+import { enterAction } from "./input-model.ts";
 import { useLabels } from "./labels.ts";
 
 async function loadCommands(projectId: ProjectId, signal: AbortSignal) {
@@ -155,7 +162,7 @@ export function useCompletions(
       node.setSelectionRange(result.cursor, result.cursor);
     });
   }
-  function handle(event: KeyboardEvent<HTMLTextAreaElement>) {
+  function handle(event: KeyboardEvent<HTMLTextAreaElement>, modifier = false) {
     if (!trigger) return false;
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
     if (event.key === "Escape") close();
@@ -163,8 +170,17 @@ export function useCompletions(
       setIndex((selected + (event.key === "ArrowUp" ? -1 : 1) + options.length) % options.length);
     else if (plain && (event.key === "Tab" || event.key === "Enter")) {
       const choice = options[selected];
-      if (choice && !event.repeat) pick(choice);
-      else if (!loading && !choice) return false;
+      const action = completionTabEnter(
+        {
+          tab: event.key === "Tab",
+          repeat: event.repeat,
+          newline: event.key === "Enter" && enterAction(event, modifier) === "newline",
+        },
+        { hasChoice: !!choice, loading },
+      );
+      if (action === "pass") return false;
+      if (action === "pick" && choice) pick(choice);
+      if (action === "close") close();
     } else return false;
     event.preventDefault();
     event.stopPropagation();

@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createScale, stepTurn } from "./scale.ts";
+import { createScale, progressAt, stepTurn } from "./scale.ts";
+
+test("extending a partial answer keeps the same progress at the reading line", () => {
+  const anchor = { turn: 7, ratio: 0.84, measured: 0.35 };
+  const at = (ratio: number) => progressAt({ turn: 7, ratio }, anchor).ratio;
+  assert.equal(at(0.35), 0.84);
+  assert.ok(at(0.36) > 0.84);
+  assert.ok(at(0.34) < 0.84);
+  assert.equal(at(1), 1);
+  assert.equal(at(0), 0);
+  assert.equal(progressAt({ turn: 8, ratio: 0.22 }, anchor).ratio, 0.22);
+});
 
 test("190 turns have distinct targets and interpolation never rewinds across long answers", () => {
-  const heights = new Map([
-    [92, 2300],
-    [93, 3200],
-    [94, 2450],
-  ]);
-  const scale = createScale(190, heights);
+  const scale = createScale(190);
   let last = { head: 0, offset: Infinity };
   for (let turn = 0; turn < 190; turn++) {
     const top = scale.offset(turn);
@@ -23,26 +29,19 @@ test("190 turns have distinct targets and interpolation never rewinds across lon
       last = frame;
     }
   }
-  assert.ok(scale.offset(94) - scale.offset(93) > scale.offset(93) - scale.offset(92));
-  assert.deepEqual(scale.hit((scale.offset(94) + scale.offset(93)) / 2), { turn: 93, ratio: 0.5 });
+  assert.equal(scale.offset(94) - scale.offset(93), scale.offset(93) - scale.offset(92));
 });
 
-test("measuring older history does not move the reading mark or adjacent loaded ticks", () => {
+test("independent rail browsing clips a million uniformly spaced turns and never changes the reading head", () => {
+  const scale = createScale(1_000_000);
   const reading = { turn: 500000, ratio: 0.36 };
-  const before = createScale(1_000_000, new Map([[reading.turn, 1870]])).frame(reading, 612);
-  const after = createScale(
-    1_000_000,
-    new Map([
-      [17, 2450],
-      [reading.turn, 1870],
-      [800000, 850],
-    ]),
-  ).frame(reading, 612);
-  assert.equal(before.head, after.head);
-  assert.deepEqual(
-    before.ticks.map(({ turn, top }) => [turn, Math.round(top)]),
-    after.ticks.map(({ turn, top }) => [turn, Math.round(top)]),
-  );
+  const before = scale.frame(reading, 612);
+  const after = scale.frame(reading, 612, before.offset + 440);
+  assert.equal(after.ticks[0]?.turn, (before.ticks[0]?.turn ?? 0) - 20);
+  assert.ok(after.ticks.length < 30);
+  assert.equal(after.head - after.offset, before.head - before.offset);
+  assert.equal(scale.frame(reading, 612, Infinity).ticks[0]?.turn, 0);
+  assert.equal(scale.frame(reading, 612, -Infinity).ticks.at(-1)?.turn, 999999);
 });
 
 test("keyboard preview moves one real turn at a time and clamps at both ends", () => {

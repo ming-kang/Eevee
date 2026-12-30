@@ -25,6 +25,11 @@ export function mergeWindow(
     previous.page.firstEntryId === page.firstEntryId &&
     previous.page.total <= page.total;
   const byEntry = new Map(retain ? previous.byEntry : undefined);
+  while (byEntry.size > 384) {
+    const oldest = byEntry.keys().next().value;
+    if (oldest === undefined) break;
+    byEntry.delete(oldest);
+  }
   if (page.firstEntryId !== null) byEntry.set(page.firstEntryId, 0);
   for (const row of page.rows) byEntry.set(row.entryId, row.turn);
   if (entryId && page.focus !== null) byEntry.set(entryId, page.focus);
@@ -84,7 +89,6 @@ export function bindTurns(view: Viewport, index?: TurnIndex) {
   const bottom = Math.max(0, scrollHeight - height);
   const stop = (top: number) => clamp(Math.round(top - line), 0, bottom);
   const total = index?.page.total ?? 0;
-  const heights = new Map<number, number>();
   const slots = new Map<number, Slot>();
   const regions = view.groups.map((group) => {
     const rows: Slot[] = [];
@@ -99,7 +103,6 @@ export function bindTurns(view: Viewport, index?: TurnIndex) {
       row.entryId ??= entryId;
       rows.push(row);
       slots.set(turn, row);
-      heights.set(turn, (heights.get(turn) ?? 0) + to - from);
     };
     const user = group.users[0];
     if (!user) add(first, group.top, group.bottom);
@@ -111,7 +114,7 @@ export function bindTurns(view: Viewport, index?: TurnIndex) {
   });
   const newest = view.groups.at(-1)?.users.at(-1)?.entryId;
   const update = newest && index && newest > index.page.through ? newest : undefined;
-  const scale = createScale(total, heights);
+  const scale = createScale(total);
   return {
     scale,
     slots,

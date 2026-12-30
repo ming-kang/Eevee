@@ -34,6 +34,19 @@ export function messageAnnotation(
   };
 }
 
+export function atPageBoundary(rows: readonly ChatRow[], index: number) {
+  const previous = rows[index - 1]?.kind === "date" ? rows[index - 2] : rows[index - 1];
+  return (
+    previous?.kind === "earlier" || previous?.kind === "gap" || rows[index + 1]?.kind === "gap"
+  );
+}
+
+export function processEnd(row: ChatRow) {
+  if (row.kind !== "process") return;
+  const step = row.steps.at(-1);
+  return step?.kind === "tool" ? (step.resultId ?? step.entryId) : step?.entryId;
+}
+
 export function targetRow(rows: readonly ChatRow[], id: number) {
   const direct = rows.find(
     (row) => row.entryId === id && (row.kind === "assistant" || row.kind === "user"),
@@ -43,9 +56,10 @@ export function targetRow(rows: readonly ChatRow[], id: number) {
     if (row.entryId === id) return true;
     if (row.kind === "process")
       return row.steps.some(
-        (step) => step.entryId === id || (step.kind === "tool" && step.resultId === id),
+        (step) =>
+          step.entryId === id ||
+          (step.kind === "tool" && (step.resultId === id || step.dispatchNote?.entryId === id)),
       );
-    if (row.kind === "completed") return row.tasks.some((task) => task.entryId === id);
     if (row.kind === "failure") return row.attempts.some((attempt) => attempt.entryId === id);
     return false;
   });
@@ -62,8 +76,6 @@ export function tailIdentity(row?: ChatRow) {
         last?.kind === "tool" ? last.status : last?.kind === "thinking" ? last.text.length : "";
       return `${row.key}:${last?.key}:${progress}`;
     }
-    case "completed":
-      return row.tasks.at(-1)?.key;
     case "failure":
       return `${row.key}:${row.attempts.length}:${row.state}`;
     default:

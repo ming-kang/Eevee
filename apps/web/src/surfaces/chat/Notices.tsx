@@ -10,6 +10,7 @@ import type { Context } from "./Evidence.tsx";
 import { Fold } from "./Fold.tsx";
 import { labels, timeOf } from "./labels.ts";
 import type { FailureRow, NoticeRow } from "./timeline.ts";
+import "./group.css";
 
 export function Notice({
   row,
@@ -68,6 +69,50 @@ export function Notice({
       </div>
     );
   }
+  if (row.source === "answered") {
+    if (row.hasAskCard && row.redundantAnswered) {
+      return (
+        <span
+          className="cg-locate-point"
+          data-entry-id={row.entryId}
+          data-answered-anchor={questionId}
+          data-revealed={reveal !== undefined || undefined}
+        />
+      );
+    }
+    if (row.hasAskCard && row.askResultId !== undefined) {
+      return (
+        <div className="cg-receipt" data-answered-dedupe={questionId} data-entry-id={row.entryId}>
+          <span>
+            {t.answered}
+            {questionId ? ` · ${questionId}` : ""}
+          </span>
+          <Button
+            size="sm"
+            onClick={() => navigate({ ...getRoute(), entry: String(row.askResultId) })}
+          >
+            {t.backToDecision}
+          </Button>
+        </div>
+      );
+    }
+    return (
+      <div
+        className="cg-decision"
+        data-status="answered"
+        data-question-id={questionId}
+        data-entry-id={row.entryId}
+      >
+        <div className="cg-decision-kicker">
+          <span>{t.answered}</span>
+          {questionId && <span>· {questionId}</span>}
+        </div>
+        <div className="cg-decision-answer">
+          <MarkdownView projectId={projectId} text={row.text} />
+        </div>
+      </div>
+    );
+  }
   const routine = row.source === "worker" && row.status !== "failed" && row.status !== "stopped";
   const body = (
     <div className="ct-notice" data-source={row.source} data-entry-id={row.entryId}>
@@ -100,7 +145,7 @@ export function Notice({
       )}
     </div>
   );
-  if (row.source === "ticket" || row.source === "answered" || row.source === "system") {
+  if (row.source === "ticket" || row.source === "system") {
     return (
       <Fold label={<span className="ct-process-title">{subject}</span>} reveal={reveal}>
         {body}

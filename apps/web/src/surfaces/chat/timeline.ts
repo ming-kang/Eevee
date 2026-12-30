@@ -24,6 +24,7 @@ import {
   type TranscriptItem,
   WorkerId,
 } from "@eevee/protocol";
+import { prepareSemanticRows, rebuildToolCalls, reconcileProcessRows } from "./grouping.ts";
 import { type Paste, splitPastedSegments } from "./messages.ts";
 
 export type Gap = Extract<TranscriptItem, { kind: "gap" }>;
@@ -47,6 +48,10 @@ export type NoticeRow = Base & {
   status?: RunOutcome;
   questionId?: QuestionId;
   answerEntryId?: number;
+  answers?: readonly string[];
+  hasAskCard?: boolean;
+  askResultId?: number;
+  redundantAnswered?: boolean;
 };
 export type ToolStep = Base & {
   kind: "tool";
@@ -57,19 +62,33 @@ export type ToolStep = Base & {
   durationMs?: number;
   exitCode?: number;
   resultId?: number;
+  dispatchNote?: DispatchStep;
   output?: unknown;
   details?: unknown;
   diagnostics?: unknown;
   nested?: unknown;
 };
+export type DispatchStep = Base & {
+  kind: "dispatch";
+  workerId: WorkerId;
+  ticketId: TicketId;
+  text: string;
+};
+export type TaskItem = Base & { task: TaskNotification };
+export type TaskStep = TaskItem & { kind: "task" };
 export type Step =
   | ToolStep
   | NoticeRow
-  | (TaskItem & { kind: "completed" })
+  | TaskStep
   | (Base & { kind: "thinking"; text: string; streaming?: boolean })
-  | (Base & { kind: "dispatch"; workerId: WorkerId; ticketId: TicketId; text: string });
-export type ProcessRow = Base & { kind: "process"; steps: Step[] };
-export type TaskItem = Base & { task: TaskNotification };
+  | DispatchStep;
+export type ProcessCategory = "work" | "decision";
+export type ProcessRow = Base & {
+  kind: "process";
+  category?: ProcessCategory;
+  steps: Step[];
+  answers?: readonly string[];
+};
 export type FailureRow = Base & {
   kind: "failure";
   attempts: (Base & { text: string })[];
@@ -94,8 +113,6 @@ export type ChatRow =
   | ProcessRow
   | FailureRow
   | ReplyRow
-  | (Base & { kind: "completed"; tasks: TaskItem[] })
-  | (TaskItem & { kind: "task" })
   | (Base & { kind: "compaction"; summary: CompactionSummary })
   | (Base & { kind: "date"; at: number })
   | (Base & { kind: "earlier" })
@@ -121,21 +138,12 @@ function appendStep(state: History, step: Step) {
   const last = state.rows.at(-1);
   let group: ProcessRow;
   if (last?.kind === "process") group = last;
-  else if (last?.kind === "completed") {
-    group = {
-      kind: "process",
-      key: last.key,
-      entryId: last.entryId,
-      at: last.at,
-      steps: last.tasks.map((item) => ({ ...item, kind: "completed" })),
-    };
-    state.rows[state.rows.length - 1] = group;
-  } else {
+  else {
     group = {
       kind: "process",
       key: `process:${step.key}`,
-      entryId: step.entryId,
-      at: step.at,
+      ...(step.entryId !== undefined ? { entryId: step.entryId } : {}),
+      ...(step.at !== undefined ? { at: step.at } : {}),
       steps: [],
     };
     state.rows.push(group);
@@ -194,7 +202,7 @@ function addResult(
     durationMs: message.durationMs,
     output: message.content,
     details: message.details,
-    nested: message.nestedCalls,
+    ...(message.nestedCalls !== undefined ? { nested: message.nestedCalls } : {}),
     diagnostics:
       data && typeof data === "object" && "diagnostics" in data ? data.diagnostics : undefined,
   };
@@ -331,7 +339,8 @@ function noticeRows(entry: EntryRecord, base: Base): NoticeRow[] {
         ...row,
         source: "answered",
         questionId: notice.questionId,
-        ticketId: notice.ticketId,
+        ...(notice.ticketId ? { ticketId: notice.ticketId } : {}),
+        answers: notice.answers,
         text: notice.questions.map((q, i) => `${q}\n\n${notice.answers[i] ?? ""}`).join("\n\n"),
       },
     ];
@@ -353,15 +362,7 @@ function noticeRows(entry: EntryRecord, base: Base): NoticeRow[] {
 
 function addTask(state: History, base: Base, task: TaskNotification) {
   dateBoundary(state, base);
-  if (task.status !== "completed" || task.error || task.exitCode) {
-    state.rows.push({ ...base, kind: "task", task });
-    return;
-  }
-  const last = state.rows.at(-1);
-  const item = { ...base, task };
-  if (last?.kind === "completed") last.tasks.push(item);
-  else if (last?.kind === "process") appendStep(state, { ...item, kind: "completed" });
-  else state.rows.push({ ...base, kind: "completed", tasks: [item] });
+  appendStep(state, { ...base, kind: "task", task });
 }
 
 function addEntry(state: History, entry: EntryRecord) {
@@ -423,9 +424,7 @@ function addEntry(state: History, entry: EntryRecord) {
     const notices = noticeRows(entry, base);
     if (notices.length) dateBoundary(state, base);
     for (const notice of notices) {
-      const report =
-        notice.source === "worker" && notice.status !== "failed" && notice.status !== "stopped";
-      if (report || notice.source === "ticket") appendStep(state, notice);
+      if (notice.source === "worker" || notice.source === "ticket") appendStep(state, notice);
       else state.rows.push(notice);
     }
     return;
@@ -483,7 +482,8 @@ export function projectHistory(items: readonly TranscriptItem[]): History {
     else if (item.kind === "earlier") state.rows.push({ kind: "earlier", key: "earlier" });
     else state.rows.push({ kind: "gap", key: `gap:${item.after}:${item.upTo}`, gap: item });
   }
-  return state;
+  const rows = prepareSemanticRows(state.rows);
+  return { ...state, rows, calls: rebuildToolCalls(rows) };
 }
 
 export function timeline(history: History, live?: LiveState): readonly ChatRow[] {
@@ -491,12 +491,14 @@ export function timeline(history: History, live?: LiveState): readonly ChatRow[]
   const retry = live?.generation?.retry;
   const failure = live?.run ? undefined : live?.runFailure;
   if (!partial && !live?.tools?.length && !retry && !failure) return history.rows;
-  const rows = history.rows.slice();
+  const rows = history.rows.map((row) =>
+    row.kind === "process"
+      ? { ...row, steps: row.steps.slice() }
+      : row.kind === "failure"
+        ? { ...row, attempts: row.attempts.slice() }
+        : row,
+  );
   const state = { ...history, rows, calls: new Map<string, Position>() };
-  const tail = rows.at(-1);
-  if (tail?.kind === "process") rows[rows.length - 1] = { ...tail, steps: tail.steps.slice() };
-  if (tail?.kind === "failure")
-    rows[rows.length - 1] = { ...tail, attempts: tail.attempts.slice() };
   if (partial) {
     const base = { key: "partial", at: partial.timestamp };
     base.key = generationKey(base, live?.run?.taskId);
@@ -504,10 +506,6 @@ export function timeline(history: History, live?: LiveState): readonly ChatRow[]
   }
   for (const slot of live?.tools ?? []) {
     const pos = history.calls.get(slot.callId);
-    const old = pos && rows[pos.row];
-    if (pos && old?.kind === "process" && old === history.rows[pos.row]) {
-      rows[pos.row] = { ...old, steps: old.steps.slice() };
-    }
     if (pos) state.calls.set(slot.callId, pos);
     const step = toolAt(state, slot.callId);
     if (step?.resultId) continue;
@@ -543,5 +541,5 @@ export function timeline(history: History, live?: LiveState): readonly ChatRow[]
     error.state = retry ? "retrying" : "failed";
     if (failure) error.reason = failure.reason;
   }
-  return rows;
+  return reconcileProcessRows(prepareSemanticRows(rows), history.rows);
 }

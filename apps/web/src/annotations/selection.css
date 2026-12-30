@@ -4,7 +4,6 @@
   align-items: center;
   gap: 6px;
   padding: 6px 4px 6px 10px;
-  border-inline-start: 2px solid var(--accent);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   background: var(--bg-hover);

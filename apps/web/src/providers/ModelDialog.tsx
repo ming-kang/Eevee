@@ -114,7 +114,7 @@ function Thinking({
   return (
     <details className="pv-details">
       <summary>
-        {t.thinking} · {THINKING_LEVELS.filter((level) => rules[level].enabled).length}
+        {t.thinkingLevels} · {THINKING_LEVELS.filter((level) => rules[level].enabled).length}
       </summary>
       {THINKING_LEVELS.map((level) => {
         const rule = rules[level];

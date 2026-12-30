@@ -3,6 +3,7 @@ import { RefreshCw } from "lucide-react";
 import { type KeyboardEvent, useMemo, useState } from "react";
 import { useLocale } from "../../i18n.ts";
 import { client } from "../../lib/client.ts";
+import { toolName } from "../../lib/tool-name.ts";
 import { useQuery } from "../../lib/use-query.ts";
 import { navigate, useRoute } from "../../router-store.ts";
 import { useProjects } from "../../store/projects-store.ts";
@@ -77,7 +78,11 @@ function Report({
     if (!row.cost && row.unpriced) return t.noPrice;
     return `${row.unpriced ? t.minimum : ""}${row.cost > 0 && row.cost < 0.0001 ? `< ${usd.format(0.0001)}` : usd.format(row.cost)}`;
   }
-  function table(title: string, rows: (Usage & { name: string })[]) {
+  function table(
+    title: string,
+    rows: (Usage & { name: string })[],
+    displayName: (name: string) => string = (name) => name,
+  ) {
     if (!rows.length) return null;
     return (
       <>
@@ -85,7 +90,7 @@ function Report({
         <dl className="st-usage-list">
           {rows.map((row) => (
             <div key={row.name}>
-              <dt title={row.name}>{row.name}</dt>
+              <dt title={row.name}>{displayName(row.name)}</dt>
               <dd>{numbers.format(row.tokens)} tokens</dd>
               <dd>{price(row)}</dd>
             </div>
@@ -172,7 +177,7 @@ function Report({
         <span>{daily.at(-1)?.date}</span>
       </div>
       {table(t.model, models)}
-      {table(t.tool, tools)}
+      {table(t.tool, tools, toolName)}
       {table(
         t.role,
         (["router", "worker", "compaction"] as const)

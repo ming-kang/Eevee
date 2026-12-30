@@ -1,0 +1,188 @@
+.cg {
+  min-width: 0;
+  margin: 2px 0 8px;
+  font: var(--ui-text-md) / 1.5 var(--font-ui);
+  color: var(--text-secondary);
+}
+.ct-row[data-kind="process"][data-empty-process="true"] {
+  margin: 0;
+  padding: 0;
+  height: 0;
+  min-height: 0;
+}
+.ct-row[data-empty-process="true"] > .cg {
+  margin: 0;
+}
+.cg-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  margin: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font: var(--ui-text-md) / 20px var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.cg-group-head:hover {
+  background: var(--bg-hover);
+}
+.cg-group-head:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 0;
+}
+.cg-group-summary {
+  min-width: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.cg-body {
+  max-height: 40vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  margin: 2px 0 4px;
+  padding: 2px 0 4px 18px;
+}
+.cg-body-flat {
+  display: contents;
+}
+.cg-unit {
+  min-width: 0;
+  border-radius: var(--radius-xs);
+}
+.cg-unit[data-revealed="true"],
+.cg-withdrawn[data-revealed="true"] {
+  background: var(--bg-selected);
+}
+.cg-locate-point {
+  display: block;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.cg-inline-detail {
+  margin: 0 0 6px;
+  padding: 4px 6px 4px 32px;
+  font: var(--ui-text-xs) / 1.6 var(--font-ui);
+  color: var(--text-secondary);
+}
+.cg-part-label {
+  display: block;
+  margin: 4px 0 2px;
+  font-size: var(--ui-text-xs);
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+.cg-preview-pre {
+  margin: 0 0 4px;
+  padding: 0;
+  font: var(--ui-text-xs) / 1.6 var(--font-mono);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  max-height: none;
+}
+.cg-fact {
+  margin: 2px 0 4px;
+  font: var(--ui-text-xs) / 1.5 var(--font-ui);
+  color: var(--text-secondary);
+}
+.cg-preview-cut {
+  font: var(--ui-text-xs) / 1.5 var(--font-ui);
+  color: var(--text-tertiary);
+}
+.cg-inline-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 4px 0 2px;
+}
+.cg-md-body,
+.cg-md-body .md-view {
+  font-size: var(--message-size);
+  line-height: var(--message-line);
+  color: var(--text-body);
+}
+.cg-md-body .md-view p {
+  margin: 0 0 4px;
+}
+
+.cg-decision {
+  min-width: 0;
+  margin: 4px 0 10px;
+  font-family: var(--font-ui);
+  scroll-margin-block: 12px;
+}
+.cg-decision[data-status="pending"] {
+  background: var(--bg-selected);
+  border-radius: var(--radius-xs);
+}
+.cg-decision[data-revealed="true"] {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+.cg-decision-body {
+  padding: 4px 8px 8px 32px;
+}
+.cg-decision-item + .cg-decision-item {
+  margin-top: 8px;
+}
+.cg-decision-question,
+.cg-decision-question .md-view {
+  font: var(--message-size) / var(--message-line) var(--font-prose);
+  color: var(--text-primary);
+}
+.cg-decision-question {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cg-options-line {
+  margin: 4px 0 0;
+  font: var(--ui-text-xs) / 1.6 var(--font-ui);
+  color: var(--text-tertiary);
+}
+.cg-decision-answer {
+  margin-top: 6px;
+  font: 500 var(--message-size) / var(--message-line) var(--font-prose);
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cg-answer-prefix {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+.cg-decision-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.cg-receipt {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 28px;
+  font: var(--ui-text-md) / 1.5 var(--font-ui);
+  color: var(--text-tertiary);
+  scroll-margin-block: 10px;
+}
+.cg-receipt .ui-button:last-child {
+  margin-left: auto;
+}

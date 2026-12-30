@@ -1,0 +1,42 @@
+import { clamp } from "./scale.ts";
+
+export function previewTurns(turn: number, total: number, count: number) {
+  const size = Math.min(total, count);
+  const first = clamp(turn - Math.floor(size / 2), 0, total - size);
+  return Array.from({ length: size }, (_, i) => first + i);
+}
+
+type Region = "body" | "rail";
+
+const notch = 100;
+
+function wheelPixels(delta: number, mode: number) {
+  if (mode === 2) return delta * 10 * notch;
+  if (mode === 1) return (delta * notch) / 3;
+  const amount = Math.abs(delta);
+  return amount >= notch && amount <= 125 ? Math.sign(delta) * notch : delta;
+}
+
+export class WheelSequence {
+  #region?: Region;
+  #last = 0;
+  #fraction = 0;
+
+  reset() {
+    this.#region = undefined;
+    this.#fraction = 0;
+  }
+
+  step(region: Region, delta: number, mode: number, now: number) {
+    if (now - this.#last >= 150) this.reset();
+    this.#last = now;
+    this.#region ??= region;
+    if (this.#region !== region) return 0;
+    if (region === "body") return;
+    if (this.#fraction * delta < 0) this.#fraction = 0;
+    this.#fraction += wheelPixels(delta, mode);
+    const steps = Math.trunc(this.#fraction / notch);
+    this.#fraction -= steps * notch;
+    return steps || 0;
+  }
+}

@@ -133,7 +133,10 @@ function Dock({ projectId, active }: ComposerProps) {
       event.preventDefault();
       return;
     }
-    if (completions.handle(event)) return;
+    const mod =
+      event.key === "Enter" &&
+      (readSendShortcut() === "mod_enter" || matchMedia("(pointer: coarse)").matches);
+    if (completions.handle(event, mod)) return;
     if (event.key === "Escape" && send.leave) {
       event.preventDefault();
       event.stopPropagation();
@@ -141,7 +144,6 @@ function Dock({ projectId, active }: ComposerProps) {
       return;
     }
     if (event.key === "Enter") {
-      const mod = readSendShortcut() === "mod_enter" || matchMedia("(pointer: coarse)").matches;
       const action = enterAction(event, mod);
       if (action === "newline") return;
       event.preventDefault();

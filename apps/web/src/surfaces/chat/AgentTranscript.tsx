@@ -1,20 +1,20 @@
 import type { AgentRef, ProjectId } from "@eevee/protocol";
-import { ArrowDown, Check, Undo2, X } from "lucide-react";
+import { ArrowDown, X } from "lucide-react";
 import { memo, useMemo } from "react";
-import { useLocale } from "../../i18n.ts";
+import { pickLabel, useLocale } from "../../i18n.ts";
 import { navigate, useProjectRoute } from "../../router-store.ts";
 import { useAgent } from "../../store/agent-store.ts";
 import { agentKey } from "../../store/shared.ts";
 import { TurnRail } from "../../turn-rail/TurnRail.tsx";
 import { Button, EmptyState, ErrorBanner, IconButton } from "../../ui/index.ts";
-import { type Context, Process, TaskLink } from "./Evidence.tsx";
-import { Fold } from "./Fold.tsx";
+import { type Context, Process } from "./Evidence.tsx";
 import { dateOf, labels } from "./labels.ts";
-import { linkedEntry } from "./locations.ts";
+import { atPageBoundary, linkedEntry, processEnd } from "./locations.ts";
 import { MessageView, SelectionQuote } from "./MessageView.tsx";
 import { Failure, Notice, Summary } from "./Notices.tsx";
 import { type ChatRow, projectHistory, shouldCompactSender, timeline } from "./timeline.ts";
 import { useReading } from "./use-reading.ts";
+import { hasVisibleWorkSteps } from "./work-model.ts";
 import "./transcript.css";
 
 type Props = { projectId: ProjectId; owner: AgentRef; active: boolean };
@@ -24,16 +24,17 @@ const Row = memo(function Row({
   context,
   reveal,
   connected,
+  partial,
   compactSender,
 }: {
   row: ChatRow;
   context: Context;
   reveal?: number;
   connected: boolean;
+  partial: boolean;
   compactSender?: boolean;
 }) {
   const locale = useLocale();
-  const t = labels[locale];
   const { projectId, owner } = context;
   switch (row.kind) {
     case "date":
@@ -42,27 +43,9 @@ const Row = memo(function Row({
     case "assistant":
       return <MessageView row={row} context={context} compactSender={compactSender} />;
     case "process":
-      return <Process row={row} context={context} reveal={reveal} />;
+      return <Process row={row} context={context} reveal={reveal} partial={partial} />;
     case "notice":
       return <Notice row={row} projectId={projectId} reveal={reveal} />;
-    case "completed":
-      return (
-        <Fold
-          reveal={reveal}
-          label={
-            <>
-              <Check size={14} aria-hidden="true" />
-              {t.tasks(row.tasks.length)}
-            </>
-          }
-        >
-          {row.tasks.map((item) => (
-            <TaskLink key={item.key} context={context} item={item} />
-          ))}
-        </Fold>
-      );
-    case "task":
-      return <TaskLink context={context} item={row} />;
     case "failure":
       return <Failure context={context} row={row} reveal={reveal} connected={connected} />;
     case "compaction":
@@ -81,28 +64,16 @@ function Conversation({
   agent: ReturnType<typeof useAgent>;
 }) {
   const route = useProjectRoute();
-  const t = labels[useLocale()];
+  const locale = useLocale();
+  const t = labels[locale];
   const { projectId, owner, conversationId } = context;
   const history = useMemo(() => projectHistory(agent.items), [agent.items]);
   const rows = useMemo(() => timeline(history, agent.live), [history, agent.live]);
   const router = owner.kind === "router";
   const link = linkedEntry(route, owner);
-  const memoryKey = router
-    ? `router-chat:${projectId}`
-    : `worker-chat:${projectId}:${conversationId}`;
-  const {
-    scrollRef,
-    load,
-    latest,
-    unread,
-    resume,
-    back,
-    jumpToEntry,
-    locator,
-    cancel,
-    focus,
-    reveal,
-  } = useReading(memoryKey, agent, rows, link);
+  const memoryKey = `eevee:reading:${agentKey(projectId, owner)}:${conversationId}`;
+  const { scrollRef, paging, latest, away, jumpToEntry, locator, cancel, focus, reveal } =
+    useReading(memoryKey, agent, rows, link);
   const tooLarge = agent.error instanceof Error && agent.error.message === "too_large";
   function clearLink() {
     if (link) navigate({ ...route, entry: undefined }, { replace: true });
@@ -137,13 +108,20 @@ function Conversation({
           </IconButton>
         </div>
       )}
-      {agent.historyError !== undefined && <ErrorBanner error={agent.historyError} />}
       <section
         className="ct-viewport"
         data-agent={owner.kind}
         aria-label={router ? t.chat : t.session}
       >
-        <div ref={scrollRef} className="ct-scroll">
+        <div
+          ref={scrollRef}
+          className="ct-scroll"
+          role="log"
+          aria-live="off"
+          aria-label={router ? t.chat : t.session}
+          tabIndex={rows.length ? 0 : undefined}
+          style={{ outlineOffset: -2 }}
+        >
           <div className="ct-dialogue">
             {!rows.length && <EmptyState title={router ? t.empty : t.noMessages} />}
             <div className="ct-rows">
@@ -161,22 +139,39 @@ function Conversation({
                         : undefined
                   }
                   data-entry-id={row.entryId}
+                  data-through={processEnd(row)}
+                  data-empty-process={
+                    row.kind === "process" &&
+                    row.category !== "decision" &&
+                    !hasVisibleWorkSteps(row.steps)
+                      ? "true"
+                      : undefined
+                  }
                   data-user-entry={router && row.kind === "user" ? row.entryId : undefined}
                 >
                   {row.kind === "gap" || row.kind === "earlier" ? (
-                    <Button
-                      size="sm"
-                      disabled={agent.loadingOlder}
-                      onClick={() => load(row.kind === "gap" ? row.gap : undefined)}
-                    >
-                      {agent.loadingOlder ? t.loading : t[row.kind]}
-                    </Button>
+                    paging.failures.has(row.key) ? (
+                      <ErrorBanner
+                        error={
+                          paging.failures.get(row.key) ??
+                          pickLabel(
+                            locale,
+                            "未能加载这段对话",
+                            "Couldn’t load this part of the conversation",
+                          )
+                        }
+                        onRetry={() => paging.retry(row.key)}
+                      />
+                    ) : paging.loading === row.key ? (
+                      <span role="status">{t.loading}</span>
+                    ) : null
                   ) : (
                     <Row
                       row={row}
                       context={context}
                       reveal={row === focus ? reveal : undefined}
                       connected={agent.connection === "open"}
+                      partial={row.kind === "process" && atPageBoundary(rows, index)}
                       compactSender={shouldCompactSender(row, rows[index - 1])}
                     />
                   )}
@@ -190,38 +185,29 @@ function Conversation({
             projectId={projectId}
             active
             scrollRef={scrollRef}
-            jumpToEntry={jumpToEntry}
+            jumpToEntry={(id) => {
+              jumpToEntry(id);
+              clearLink();
+            }}
             conversationId={conversationId}
             latestEntryId={agent.entries.at(-1)?.id}
           />
         )}
-      </section>
-      <div className="ct-reading-actions">
-        {resume && (
-          <Button
-            size="sm"
-            onClick={() => {
-              back();
-              clearLink();
-            }}
-          >
-            <Undo2 size={14} />
-            {t.back}
-          </Button>
-        )}
-        <SelectionQuote scrollRef={scrollRef} context={context} />
-        {unread && (
-          <Button
-            size="sm"
+        {away && (
+          <IconButton
+            className="ct-latest"
+            title={pickLabel(locale, "回到最新消息", "Jump to latest")}
             onClick={() => {
               latest();
               clearLink();
             }}
           >
-            {t.newMessages}
-            <ArrowDown size={14} />
-          </Button>
+            <ArrowDown size={16} />
+          </IconButton>
         )}
+      </section>
+      <div className="ct-reading-actions">
+        <SelectionQuote scrollRef={scrollRef} context={context} />
       </div>
     </div>
   );
