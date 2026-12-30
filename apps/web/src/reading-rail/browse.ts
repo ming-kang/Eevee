@@ -6,6 +6,10 @@ export function previewTurns(turn: number, total: number, count: number) {
   return Array.from({ length: size }, (_, i) => first + i);
 }
 
+export function messageNeighbors(turn: number, total: number) {
+  return [turn - 1, turn, turn + 1].filter((index) => index >= 0 && index < total);
+}
+
 type Region = "body" | "rail";
 
 const notch = 100;
@@ -27,12 +31,13 @@ export class WheelSequence {
     this.#fraction = 0;
   }
 
-  step(region: Region, delta: number, mode: number, now: number) {
+  step(region: Region, delta: number, mode: number, now: number, continuous = false) {
     if (now - this.#last >= 150) this.reset();
     this.#last = now;
     this.#region ??= region;
     if (this.#region !== region) return 0;
     if (region === "body") return;
+    if (continuous) return wheelPixels(delta, mode) / notch;
     if (this.#fraction * delta < 0) this.#fraction = 0;
     this.#fraction += wheelPixels(delta, mode);
     const steps = Math.trunc(this.#fraction / notch);

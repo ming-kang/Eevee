@@ -24,20 +24,26 @@ export function clamp(value: number, min: number, max: number) {
 export function createScale(total: number) {
   const length = spacing * total;
   const offset = (turn: number) => spacing * turn;
+  const padding = (height: number) => (height - clamp(height - 40, 1, length)) / 2;
+  const constrain = (height: number, value: number) => {
+    const pad = padding(height);
+    return clamp(value, height - pad - length, pad);
+  };
   return {
     offset,
     hit(y: number): Position {
       return { turn: clamp(Math.round(y / spacing), 0, total - 1), ratio: 0 };
     },
+    pan(shift: number, height: number, steps: number) {
+      return constrain(height, shift - steps * spacing);
+    },
     frame({ turn, ratio }: Position, height: number, browse?: number) {
       const progress = ratio * spacing;
       const position = offset(turn) + progress;
-      const extent = clamp(height - 40, 1, length);
-      const pad = (height - extent) / 2;
+      const pad = padding(height);
+      const travel = Math.max(0, length - height + 2 * pad);
       const shift =
-        browse === undefined
-          ? pad + (extent * position) / length - position
-          : clamp(browse, height - pad - length, pad);
+        browse === undefined ? pad - travel * (position / length) : constrain(height, browse);
       const ticks = [];
       for (let i = Math.max(0, Math.ceil(-shift / spacing)); i < total; i++) {
         const top = offset(i) + shift;

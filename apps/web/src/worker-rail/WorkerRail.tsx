@@ -3,7 +3,7 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "re
 import { pickLabel, useLocale } from "../i18n.ts";
 import { client } from "../lib/client.ts";
 import { errorDetail } from "../lib/errors.ts";
-import { previewTurns } from "../reading-rail/browse.ts";
+import { messageNeighbors } from "../reading-rail/browse.ts";
 import { ReadingRail } from "../reading-rail/ReadingRail.tsx";
 import { type Choice, useRail } from "../reading-rail/use-rail.ts";
 import { getRoute } from "../router-store.ts";
@@ -117,7 +117,7 @@ export function WorkerRail(props: Props) {
     Choice & { route?: ReturnType<typeof getRoute>; top?: number }
   >();
   const rail = useRail(
-    { total, height, compact, position },
+    { total, height, compact, position, pan: true },
     {
       choice,
       choose,
@@ -126,7 +126,7 @@ export function WorkerRail(props: Props) {
     },
   );
   const { reset } = rail;
-  const indices = choice ? previewTurns(rail.turn, total, compact ? 3 : 5) : [];
+  const indices = choice ? messageNeighbors(rail.turn, total) : [];
   const local = (i: number) => page?.rows.find((row) => row.index === i);
   const lookup = (current?: MessageWindow) => (index: number) =>
     local(index) ??
@@ -178,16 +178,6 @@ export function WorkerRail(props: Props) {
         selected ? `${sender(selected)} · ${selected.preview}` : choice ? waiting : undefined
       }
       preview={{
-        meta: selected?.at !== undefined && (
-          <time>
-            {new Date(selected.at).toLocaleString(locale, {
-              month: "short",
-              day: "numeric",
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-          </time>
-        ),
         rows: indices.map((index) => {
           const row = find(index);
           return { index, label: row ? sender(row) : "", text: row?.preview ?? waiting };

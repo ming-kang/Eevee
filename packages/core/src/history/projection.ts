@@ -53,7 +53,12 @@ export function originalInput(input: RouterInputData) {
     return `[file: ${file.path} · ${file.workspace}]`;
   });
   const text = [input.text, ...references].filter(Boolean).join("\n");
-  return { text, annotations: input.annotations ?? [], ...(imageCount && { imageCount }) };
+  return {
+    text,
+    annotations: input.annotations ?? [],
+    ...(files.length && { bodyEnd: input.text.length }),
+    ...(imageCount && { imageCount }),
+  };
 }
 
 function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
@@ -83,7 +85,7 @@ test("Router turns share the history cursor, keep anchors across compaction and 
       assert.ok(answer && user);
       assert.equal(first.firstEntryId, user.entryId);
       assert.deepEqual(first.rows, [
-        { turn: 0, at: user.at, entryId: user.entryId, preview: "First [image]" },
+        { turn: 0, at: user.at, entryId: user.entryId, preview: "First [image]", bodyLength: 13 },
       ]);
       await router.send("Next");
       await root.waitForIdle(context);
@@ -133,6 +135,29 @@ test("a cold index counts only turns after the last reset across sync pages", as
   });
 });
 
+test("turn length counts the author's raw text, not generated workspace references", async () => {
+  await withTestEngine(
+    async ({ client, engine, dir }) => {
+      const { id, workspaces } = await engine.projects.create({ workspaces: [dir] });
+      const root = workspaces[0];
+      assert.ok(root);
+      await writeFile(join(dir, "note.txt"), "attachment contents");
+      const attachments = [{ kind: "workspace" as const, workspace: root.key, path: "note.txt" }];
+      await engine.projects.sendRouterMessage(id, { text: "**Hi**🙂", attachments });
+      using lease = await engine.acquireProject(id);
+      await lease.handle.root.waitForIdle(context);
+      await engine.projects.sendRouterMessage(id, { text: "", attachments });
+      await lease.handle.root.waitForIdle(context);
+      const page = await client.getRouterTurns(id);
+      assert.deepEqual(
+        page.rows.map((row) => row.bodyLength),
+        [7, 0],
+      );
+    },
+    { responseFactory: () => reply("independent answer") },
+  );
+});
+
 test("turn previews bound long messages and distinguish attachment counts from literal text", async () => {
   await withTestEngine(async ({ client, engine, dir }) => {
     const { id } = (await client.createProject({ workspaces: [dir] })).project;
@@ -153,6 +178,10 @@ test("turn previews bound long messages and distinguish attachment counts from l
       }
     }, context);
     const { rows } = await client.getRouterTurns(id, { turn: 0 });
+    assert.deepEqual(
+      rows.map((row) => row.bodyLength),
+      [0, 7, 0, 7, 1159],
+    );
     assert.deepEqual(
       rows.map(({ turn, preview, imageCount }) => [turn, preview, imageCount]),
       [

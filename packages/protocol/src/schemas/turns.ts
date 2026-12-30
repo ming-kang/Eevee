@@ -17,6 +17,7 @@ export const RouterTurnSchema = obj({
   entryId,
   at: num(),
   preview: str({ maxLength: TURN_PREVIEW_LENGTH }),
+  bodyLength: ordinal,
   imageCount: opt(int({ minimum: 1 })),
 });
 export type RouterTurn = Static<typeof RouterTurnSchema>;

@@ -2,6 +2,24 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createScale, progressAt, stepTurn } from "./scale.ts";
 
+test("panning stops at the physical ends even when the pointer is well inside the track", () => {
+  const scale = createScale(2000);
+  const top = scale.frame({ turn: 0, ratio: 0 }, 640).offset;
+  const bottom = scale.frame({ turn: 1999, ratio: 1 }, 640).offset;
+  assert.equal(scale.pan(top, 640, -5), top);
+  assert.equal(scale.pan(bottom, 640, 5), bottom);
+  const at = (steps: number) => scale.hit(488 - scale.pan(bottom, 640, steps)).turn;
+  assert.equal(at(0), 1994);
+  assert.equal(at(4), 1994);
+  assert.equal(at(-0.45), 1994);
+  assert.equal(at(-0.55), 1993);
+  assert.equal(at(-1), 1993);
+  const short = createScale(4);
+  const fixed = short.frame({ turn: 2, ratio: 0.5 }, 640).offset;
+  assert.equal(short.pan(fixed, 640, 100), fixed);
+  assert.equal(short.pan(fixed, 640, -100), fixed);
+});
+
 test("extending a partial answer keeps the same progress at the reading line", () => {
   const anchor = { turn: 7, ratio: 0.84, measured: 0.35 };
   const at = (ratio: number) => progressAt({ turn: 7, ratio }, anchor).ratio;

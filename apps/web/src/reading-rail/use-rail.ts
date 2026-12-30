@@ -19,10 +19,16 @@ type Selection = {
   commit: (turn: number) => void;
   pending?: boolean;
 };
-type Geometry = { total: number; height: number; compact: boolean; position?: Position };
+type Geometry = {
+  total: number;
+  height: number;
+  compact: boolean;
+  position?: Position;
+  pan?: boolean;
+};
 
 export function useRail(
-  { total, height, compact, position }: Geometry,
+  { total, height, compact, position, pan = false }: Geometry,
   { choice, choose, commit, pending }: Selection,
 ) {
   const root = useRef<HTMLDivElement>(null);
@@ -46,8 +52,21 @@ export function useRail(
     if (!visible || (choice && choice.turn >= total)) reset();
   }, [choice, total, visible, reset]);
 
+  const pointer = useRef<number>(undefined);
+  const shift = useRef(offset);
+  useLayoutEffect(() => {
+    shift.current = offset;
+  }, [offset]);
   const advance = useEffectEvent((steps: number, y: number) => {
     if (drag.current || pending || !frame) return;
+    if (pan) {
+      const next = scale.pan(shift.current, height, steps);
+      if (next === shift.current) return;
+      shift.current = next;
+      setBrowse(next);
+      choose({ turn: scale.hit(y - next).turn });
+      return;
+    }
     const hit = scale.hit(y - offset).turn;
     choose((previous) => ({
       turn: clamp((previous?.turn ?? hit) + steps, 0, total - 1),
@@ -71,17 +90,21 @@ export function useRail(
       (event) => {
         if (event.ctrlKey || !event.deltaY || !(event.target instanceof Node)) return;
         const region = rail.contains(event.target) ? "rail" : "body";
-        const steps = sequence.step(region, event.deltaY, event.deltaMode, event.timeStamp);
+        const steps = sequence.step(region, event.deltaY, event.deltaMode, event.timeStamp, pan);
         if (steps === undefined) return;
         event.preventDefault();
-        if (steps) advance(steps, event.clientY - rail.getBoundingClientRect().top);
+        if (!steps) return;
+        const y = pointer.current;
+        const clientY =
+          pan && y !== undefined && Math.abs(y - event.clientY) < 1 ? y : event.clientY;
+        advance(steps, clientY - rail.getBoundingClientRect().top);
       },
       { ...options, passive: false },
     );
     viewport.addEventListener("pointerdown", clear, options);
     viewport.addEventListener("keydown", clear, options);
     return () => events.abort();
-  }, [visible]);
+  }, [visible, pan]);
 
   const hovering = !!choice && !pending;
   useLayoutEffect(() => {
@@ -141,7 +164,9 @@ export function useRail(
       choose({ turn: hit });
     },
     onPointerMove(event: Pointer) {
-      if (event.isPrimary && !pending) choose({ turn: point(event) });
+      if (!event.isPrimary || pending) return;
+      pointer.current = event.clientY;
+      choose({ turn: point(event) });
     },
     onPointerUp(event: Pointer) {
       if (drag.current?.id !== event.pointerId) return;
@@ -169,6 +194,7 @@ export function useRail(
     location: clamp(choice?.wheelY ?? y, 12, height - 12),
     focus: keyboard ? clamp(y, 6, height - 6) : undefined,
     leave() {
+      pointer.current = undefined;
       if (!drag.current && !pending) cancel();
     },
   };

@@ -23,6 +23,7 @@ export type RouterHistoryEvent = {
   source: RouterHistorySource;
   at: number;
   text: string;
+  bodyEnd?: number;
   annotations?: Annotation[];
   imageCount?: number;
   ticketId?: TicketId;

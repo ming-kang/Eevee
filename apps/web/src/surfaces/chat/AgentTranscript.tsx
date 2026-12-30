@@ -225,16 +225,18 @@ function Conversation({
             />
           )}
           {away && (
-            <IconButton
+            <button
+              type="button"
               className="ct-latest"
+              aria-label={pickLabel(locale, "回到最新消息", "Jump to latest")}
               title={pickLabel(locale, "回到最新消息", "Jump to latest")}
               onClick={() => {
                 latest();
                 clearLink();
               }}
             >
-              <ArrowDown size={16} />
-            </IconButton>
+              <ArrowDown size={17} aria-hidden="true" />
+            </button>
           )}
         </section>
         <div className="ct-reading-actions">

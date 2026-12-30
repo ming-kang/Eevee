@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RouterTurnsPage } from "@eevee/protocol";
-import { bindTurns, mergeWindow, type Viewport } from "./turns.ts";
+import { bindTurns, mergeWindow, tickWidth, type Viewport } from "./turns.ts";
+
+test("message ticks distinguish body sizes beyond preview limits on a fixed nonlinear scale", () => {
+  const widths = [0, 1, 5, 10, 100, 200, 1000, 10000, 100000].map(tickWidth);
+  assert.ok(widths.every((width, i) => width >= 4 && width <= 18 && width > (widths[i - 1] ?? 0)));
+  assert.ok(tickWidth(100) - tickWidth(0) > tickWidth(200) - tickWidth(100));
+});
 
 function page(turn: number, count = 1): RouterTurnsPage {
   return {
@@ -15,6 +21,7 @@ function page(turn: number, count = 1): RouterTurnsPage {
       entryId: 101 + (turn + i) * 10,
       at: 0,
       preview: "",
+      bodyLength: 0,
     })),
   };
 }
@@ -132,7 +139,7 @@ test("a late window cannot overwrite a newer reset with the same conversation id
     firstEntryId: 2111,
     through: 2111,
     total: 1,
-    rows: [{ entryId: 2111, turn: 0, at: 0, preview: "new" }],
+    rows: [{ entryId: 2111, turn: 0, at: 0, preview: "new", bodyLength: 3 }],
   });
   assert.equal(reset.byEntry.has(1031), false);
   assert.equal(mergeWindow(reset, page(93)), reset);

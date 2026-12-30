@@ -9,9 +9,10 @@ type Props = {
   label: string;
   description?: string;
   level?: (index: number) => number;
+  tickWidth?: (index: number) => number | undefined;
   preview: {
     meta?: ReactNode;
-    rows: { index: number; label: string; text: string; title?: string }[];
+    rows: { index: number; label?: string; text: string; title?: string }[];
   };
   style?: CSSProperties;
   children?: ReactNode;
@@ -23,6 +24,7 @@ export function ReadingRail({
   label,
   description,
   level,
+  tickWidth,
   preview,
   style,
   children,
@@ -30,8 +32,8 @@ export function ReadingRail({
   const { frame, turn, input, height, compact, location } = rail;
   if (!frame) return null;
   const number = `${turn + 1} / ${input.max}`;
-  const size = Math.min(height - 4, 36 + preview.rows.length * (compact ? 38 : 48));
-  const top = clamp(location - size / 2 - 12, 2, height - size - 2);
+  const size = Math.min(height - 4, level ? 36 + preview.rows.length * (compact ? 38 : 48) : 112);
+  const top = clamp(location - size / 2 - (level ? 12 : 0), 2, height - size - 2);
   const identify = (index: number) => (level ? { "data-index": index } : { "data-turn": index });
   return (
     <div
@@ -55,10 +57,9 @@ export function ReadingRail({
             key={tick.turn}
             {...identify(tick.turn)}
             data-level={level?.(tick.turn)}
-            data-major={(!level && (tick.turn + 1) % 5 === 0) || undefined}
             data-preview={tick.turn === rail.preview || undefined}
             data-reading={tick.turn === rail.reading || undefined}
-            style={{ top: tick.top }}
+            style={{ top: tick.top, width: tickWidth?.(tick.turn) }}
           />
         ))}
         {!level && <b style={{ top: frame.head - frame.progress, height: frame.progress }} />}
@@ -78,13 +79,15 @@ export function ReadingRail({
         <div
           className="rail-peek"
           style={{ top, height: size }}
-          data-compact={compact || undefined}
+          data-compact={(level ? compact : size < 104) || undefined}
         >
           <div className="rail-list">
-            <div className="rail-meta">
-              <span>{number}</span>
-              {preview.meta}
-            </div>
+            {level && (
+              <div className="rail-meta">
+                <span>{number}</span>
+                {preview.meta}
+              </div>
+            )}
             {preview.rows.map((row) => (
               <button
                 key={row.index}
@@ -92,12 +95,14 @@ export function ReadingRail({
                 tabIndex={-1}
                 {...identify(row.index)}
                 title={row.title}
+                aria-label={row.label === undefined ? `${row.index + 1} · ${row.text}` : undefined}
+                style={level ? undefined : { gridRow: row.index - turn + 2 }}
                 data-far={Math.abs(row.index - turn) > 1 || undefined}
                 aria-current={row.index === turn || undefined}
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={() => rail.commit(row.index)}
               >
-                <span>{row.label}</span>
+                {row.label !== undefined && <span>{row.label}</span>}
                 <span>{row.text}</span>
               </button>
             ))}

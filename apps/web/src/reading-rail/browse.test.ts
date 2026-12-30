@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { previewTurns, scrub, WheelSequence } from "./browse.ts";
+import { messageNeighbors, previewTurns, scrub, WheelSequence } from "./browse.ts";
+
+test("messages never backfill a missing neighbor at the edge", () => {
+  assert.deepEqual(messageNeighbors(0, 10), [0, 1]);
+  assert.deepEqual(messageNeighbors(4, 10), [3, 4, 5]);
+  assert.deepEqual(messageNeighbors(9, 10), [8, 9]);
+});
+
+test("continuous wheel movement preserves touchpad fractions and owns momentum across regions", () => {
+  const seq = new WheelSequence();
+  assert.equal(seq.step("rail", -15, 0, 10, true), -0.15);
+  assert.equal(seq.step("body", -30, 0, 45, true), 0);
+  assert.equal(seq.step("body", -30, 0, 210, true), undefined);
+});
 
 test("a wheel sequence belongs to one surface until idle or explicit takeover", () => {
   const seq = new WheelSequence();

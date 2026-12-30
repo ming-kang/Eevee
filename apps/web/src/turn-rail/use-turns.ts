@@ -3,7 +3,7 @@ import { type RefObject, useEffect, useLayoutEffect, useMemo, useState } from "r
 import { pickLabel, useLocale } from "../i18n.ts";
 import { client } from "../lib/client.ts";
 import { errorDetail } from "../lib/errors.ts";
-import { previewTurns } from "../reading-rail/browse.ts";
+import { messageNeighbors } from "../reading-rail/browse.ts";
 import { pushToast } from "../ui/index.ts";
 import { bindTurns, measureViewport, mergeWindow, type TurnIndex, type Viewport } from "./turns.ts";
 
@@ -19,7 +19,7 @@ function fetchWindow(
   const controller = new AbortController();
   const { signal } = controller;
   const timer = setTimeout(() => {
-    void client.getRouterTurns(session.projectId, { ...query, limit: 33 }, signal).then(
+    void client.getRouterTurns(session.projectId, { ...query, limit: 41 }, signal).then(
       (page) => {
         if (!signal.aborted && page.conversationId === session.conversationId) receive(page);
       },
@@ -115,41 +115,57 @@ export function useTurnPreview(
   { projectId, conversationId }: Session,
   page: RouterTurnsPage,
   turn: number | undefined,
-  count: number,
+  ticks: readonly { turn: number }[],
   commit: boolean,
 ) {
-  const [recent, save] = useState<RouterTurnsPage>();
+  const [windows, save] = useState<RouterTurnsPage[]>([]);
   const [failure, setFailure] = useState<{ turn: number; detail: string }>();
-  const preview = recent?.firstEntryId === page.firstEntryId ? recent : undefined;
+  const first = page.firstEntryId;
+  const rows = useMemo(() => {
+    const pages = [page, ...windows.filter((window) => window.firstEntryId === first)];
+    return new Map(
+      pages
+        .reverse()
+        .flatMap((source) => source.rows.map((row) => [row.turn, { row, source }] as const)),
+    );
+  }, [page, first, windows]);
+  const at = (index: number) => rows.get(index)?.row;
   const entries =
     turn === undefined
       ? []
-      : previewTurns(turn, page.total, count).map((index) => ({
-          turn: index,
-          row:
-            page.rows.find((row) => row.turn === index) ??
-            preview?.rows.find((row) => row.turn === index),
-        }));
-  const row = entries.find((entry) => entry.turn === turn)?.row;
-  const request = entries.some((entry) => !entry.row) && !(commit && row) ? turn : undefined;
-  const first = page.firstEntryId;
+      : messageNeighbors(turn, page.total).map((index) => ({ turn: index, row: at(index) }));
+  const row = turn === undefined ? undefined : at(turn);
+  const missing = ticks.find((tick) => !at(tick.turn))?.turn;
+  const needsPreview =
+    turn !== undefined && (!row || (!commit && entries.some((entry) => !entry.row)));
+  const block =
+    missing === undefined
+      ? undefined
+      : Math.min(page.total - 1, Math.floor(missing / 32) * 32 + 16);
+  const request = needsPreview ? turn : block;
+  const capacity = Math.ceil(ticks.length / 32) + 3;
   useEffect(() => {
     setFailure(undefined);
     if (request === undefined) return;
     return fetchWindow(
       { projectId, conversationId },
       { turn: request },
-      commit ? 0 : 90,
+      commit ? 0 : 60,
       (result) => {
-        if (result.firstEntryId === first && result.focus === request) save(result);
+        if (result.firstEntryId === first && result.focus === request)
+          save((previous) =>
+            [result, ...previous.filter((p) => p.focus !== result.focus)].slice(0, capacity),
+          );
       },
       (error) => setFailure({ turn: request, detail: errorDetail(error) }),
     );
-  }, [projectId, conversationId, request, commit, first]);
+  }, [projectId, conversationId, request, commit, first, capacity]);
+  const source = turn === undefined ? undefined : rows.get(turn)?.source;
   return {
     entries,
     row,
-    preview,
-    error: failure && failure.turn === turn ? failure.detail : undefined,
+    preview: source === page ? undefined : source,
+    at,
+    error: failure?.turn === turn ? failure?.detail : undefined,
   };
 }

@@ -12,6 +12,13 @@ import { userTextForPreview } from "./excerpt.ts";
 import type { RouterHistoryEvent, RouterHistoryIndex } from "./records.ts";
 import { excerpt } from "./text.ts";
 
+function bodyLength({ text, bodyEnd, annotations }: RouterHistoryEvent) {
+  const { body } = userTextForPreview(text.slice(0, bodyEnd), annotations, true);
+  let length = 0;
+  for (const _ of body) length++;
+  return length;
+}
+
 function turnPreview({ text, annotations }: RouterHistoryEvent) {
   const { body, quote } = userTextForPreview(text, annotations);
   const sample = excerpt(body || quote || "", 0, TURN_PREVIEW_LENGTH * 2);
@@ -42,6 +49,7 @@ export function readTurns(index: RouterHistoryIndex, input: RouterTurnsQuery): R
         entryId: event.entryId,
         at: event.at,
         preview: turnPreview(event),
+        bodyLength: bodyLength(event),
         ...(event.imageCount && { imageCount: event.imageCount }),
       })) ?? [],
   };

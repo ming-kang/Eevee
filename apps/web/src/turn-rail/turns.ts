@@ -1,6 +1,10 @@
 import type { RouterTurnsPage } from "@eevee/protocol";
 import { clamp, type Position } from "../reading-rail/scale.ts";
 
+export function tickWidth(length: number) {
+  return 4 + 14 * (1 - Math.exp(-Math.log1p(length) / 5.5));
+}
+
 type Anchor = { entryId: number; top: number };
 type Group = { first?: number; top: number; bottom: number; users: Anchor[] };
 export type Viewport = {

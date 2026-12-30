@@ -5,6 +5,7 @@ import { ReadingRail } from "../reading-rail/ReadingRail.tsx";
 import { type Position, type ProgressAnchor, progressAt } from "../reading-rail/scale.ts";
 import { type Choice, useRail } from "../reading-rail/use-rail.ts";
 import { getRoute } from "../router-store.ts";
+import { tickWidth } from "./turns.ts";
 import { useTurnIndex, useTurnPreview } from "./use-turns.ts";
 
 function promptText(locale: Locale, row: RouterTurn) {
@@ -84,11 +85,11 @@ function Track({
   const { total, slots } = map;
   const { position: reading, pinned } = map.read(top, pin);
   const position = useProgress(view, reading);
-  const height = view.height - 42;
+  const height = view.height - 40 - 42;
 
   const compact = height < 300 || view.width < 390;
   const rail = useRail(
-    { total, height, compact, position },
+    { total, height, compact, position, pan: true },
     {
       choice,
       choose,
@@ -97,11 +98,11 @@ function Track({
     },
   );
   const { reset } = rail;
-  const { entries, row, preview, error } = useTurnPreview(
+  const { entries, row, preview, error, at } = useTurnPreview(
     { projectId, conversationId },
     page,
     choice?.turn,
-    compact ? 3 : 5,
+    rail.frame?.ticks ?? [],
     !!choice?.pending,
   );
 
@@ -156,23 +157,16 @@ function Track({
   return (
     <ReadingRail
       className="turn-rail"
+      tickWidth={(index) => {
+        const row = at(index);
+        return row && tickWidth(row.bodyLength);
+      }}
       rail={rail}
       label={pickLabel(locale, "对话轮次", "Conversation turns")}
       description={choice ? (row ? promptText(locale, row) : waiting) : undefined}
       preview={{
-        meta: row && (
-          <time>
-            {new Date(row.at).toLocaleString(locale, {
-              month: "short",
-              day: "numeric",
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-          </time>
-        ),
         rows: entries.map(({ turn, row }) => ({
           index: turn,
-          label: String(turn + 1),
           text: row ? promptText(locale, row) : waiting,
         })),
       }}
