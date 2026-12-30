@@ -1,3 +1,4 @@
+import { messageNeighbors } from "../reading-rail/browse.ts";
 import { clamp } from "../reading-rail/scale.ts";
 
 export type HeadingItem = {
@@ -59,6 +60,15 @@ export function headingDisplayText(item: HeadingItem): string {
   return item.duplicates > 1
     ? `(${item.occurrence}/${item.duplicates}) ${item.preview}`
     : item.preview;
+}
+
+export function headingPreview(items: readonly HeadingItem[], index: number) {
+  return messageNeighbors(index, items.length).flatMap((i) => {
+    const item = items[i];
+    return item
+      ? [{ index: i, text: headingDisplayText(item), title: `H${item.level} · ${item.preview}` }]
+      : [];
+  });
 }
 
 export function shouldShowOutline(

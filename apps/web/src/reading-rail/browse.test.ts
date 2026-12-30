@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { messageNeighbors, previewTurns, scrub, WheelSequence } from "./browse.ts";
+import { messageNeighbors, scrub, WheelSequence } from "./browse.ts";
 
 test("messages never backfill a missing neighbor at the edge", () => {
   assert.deepEqual(messageNeighbors(0, 10), [0, 1]);
@@ -37,13 +37,6 @@ test("individual wheel notches step one turn and fractional input accumulates pe
   assert.equal(seq.step("rail", -55, 0, 880), 0);
   for (let i = 0; i < 9; i++) assert.equal(seq.step("rail", 10, 0, 1200 + i * 10), 0);
   assert.equal(seq.step("rail", 10, 0, 1290), 1);
-});
-
-test("preview windows keep the current turn central except at the ends and never invent neighbors", () => {
-  assert.deepEqual(previewTurns(13, 2000, 5), [11, 12, 13, 14, 15]);
-  assert.deepEqual(previewTurns(0, 2000, 5), [0, 1, 2, 3, 4]);
-  assert.deepEqual(previewTurns(1999, 2000, 3), [1997, 1998, 1999]);
-  assert.deepEqual(previewTurns(1, 2, 5), [0, 1]);
 });
 
 test("scrubbing previews from the grabbed tick to both ends without moving on a click", () => {

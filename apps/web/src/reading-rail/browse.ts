@@ -1,11 +1,5 @@
 import { clamp } from "./scale.ts";
 
-export function previewTurns(turn: number, total: number, count: number) {
-  const size = Math.min(total, count);
-  const first = clamp(turn - Math.floor(size / 2), 0, total - size);
-  return Array.from({ length: size }, (_, i) => first + i);
-}
-
 export function messageNeighbors(turn: number, total: number) {
   return [turn - 1, turn, turn + 1].filter((index) => index >= 0 && index < total);
 }

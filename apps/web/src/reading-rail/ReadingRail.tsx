@@ -11,7 +11,6 @@ type Props = {
   level?: (index: number) => number;
   tickWidth?: (index: number) => number | undefined;
   preview: {
-    meta?: ReactNode;
     rows: { index: number; label?: string; text: string; title?: string }[];
   };
   style?: CSSProperties;
@@ -32,8 +31,8 @@ export function ReadingRail({
   const { frame, turn, input, height, compact, location } = rail;
   if (!frame) return null;
   const number = `${turn + 1} / ${input.max}`;
-  const size = Math.min(height - 4, level ? 36 + preview.rows.length * (compact ? 38 : 48) : 112);
-  const top = clamp(location - size / 2 - (level ? 12 : 0), 2, height - size - 2);
+  const size = Math.min(height - 4, 112);
+  const top = clamp(location - size / 2, 2, height - size - 2);
   const identify = (index: number) => (level ? { "data-index": index } : { "data-turn": index });
   return (
     <div
@@ -79,15 +78,9 @@ export function ReadingRail({
         <div
           className="rail-peek"
           style={{ top, height: size }}
-          data-compact={(level ? compact : size < 104) || undefined}
+          data-compact={(compact && size < 104) || undefined}
         >
           <div className="rail-list">
-            {level && (
-              <div className="rail-meta">
-                <span>{number}</span>
-                {preview.meta}
-              </div>
-            )}
             {preview.rows.map((row) => (
               <button
                 key={row.index}
@@ -95,9 +88,15 @@ export function ReadingRail({
                 tabIndex={-1}
                 {...identify(row.index)}
                 title={row.title}
-                aria-label={row.label === undefined ? `${row.index + 1} · ${row.text}` : undefined}
-                style={level ? undefined : { gridRow: row.index - turn + 2 }}
-                data-far={Math.abs(row.index - turn) > 1 || undefined}
+                aria-label={
+                  row.label === undefined
+                    ? `${row.index + 1} · ${level ? `H${level(row.index)} · ` : ""}${row.text}`
+                    : undefined
+                }
+                style={{
+                  gridRow: row.index - turn + 2,
+                  paddingInlineStart: level ? 10 + 4 * (level(row.index) - 1) : undefined,
+                }}
                 aria-current={row.index === turn || undefined}
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={() => rail.commit(row.index)}

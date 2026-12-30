@@ -1,11 +1,10 @@
 import { ArrowDown } from "lucide-react";
 import { type CSSProperties, useLayoutEffect, useState } from "react";
 import { pickLabel, useLocale } from "../i18n.ts";
-import { previewTurns } from "../reading-rail/browse.ts";
 import { ReadingRail } from "../reading-rail/ReadingRail.tsx";
 import { clamp } from "../reading-rail/scale.ts";
 import { type Choice, useRail } from "../reading-rail/use-rail.ts";
-import { type HeadingItem, headingDisplayText } from "./headings.ts";
+import { type HeadingItem, headingPreview } from "./headings.ts";
 import type { RailSize, ReadingPosition } from "./use-headings.ts";
 import "./heading-outline.css";
 
@@ -36,7 +35,6 @@ export function HeadingOutline({ items, reading, size, onJump, onJumpEnd }: Prop
   }, [items, reset]);
   const item = items[turn];
   if (!item) return null;
-  const indices = choice ? previewTurns(turn, total, compact ? 3 : 5) : [];
   const duplicate = item.duplicates > 1 ? `${item.occurrence}/${item.duplicates}` : undefined;
   const bottom = pickLabel(locale, "到文末", "Jump to bottom");
   return (
@@ -45,8 +43,7 @@ export function HeadingOutline({ items, reading, size, onJump, onJumpEnd }: Prop
       rail={rail}
       style={
         {
-          right: size.right,
-          "--peek-width": `${clamp(size.width - size.right - 44, 160, 320)}px`,
+          "--peek-width": `${clamp(size.width - 52, 160, 320)}px`,
         } as CSSProperties
       }
       label={pickLabel(locale, "标题大纲", "Heading outline")}
@@ -58,24 +55,7 @@ export function HeadingOutline({ items, reading, size, onJump, onJumpEnd }: Prop
       ]
         .filter(Boolean)
         .join(" · ")}
-      preview={{
-        meta: (
-          <span>
-            H{item.level}
-            {duplicate ? ` · ${duplicate}` : ""}
-          </span>
-        ),
-        rows: indices.flatMap((index) => {
-          const entry = items[index];
-          if (!entry) return [];
-          return {
-            index,
-            label: `H${entry.level}`,
-            text: headingDisplayText(entry),
-            title: entry.preview,
-          };
-        }),
-      }}
+      preview={{ rows: choice ? headingPreview(items, turn) : [] }}
     >
       <button
         type="button"

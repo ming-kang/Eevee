@@ -17,7 +17,7 @@ import {
 } from "./headings.ts";
 
 export type ReadingPosition = { index: number; ratio: number };
-export type RailSize = { width: number; height: number; right: number };
+export type RailSize = { width: number; height: number };
 
 function sameItems(a: readonly HeadingItem[], b: readonly HeadingItem[]) {
   if (a.length !== b.length) return false;
@@ -45,7 +45,7 @@ export function useDocumentHeadings(options: {
   const [items, setItems] = useState<HeadingItem[]>([]);
   const [canScroll, setCanScroll] = useState(false);
   const [reading, setReading] = useState<ReadingPosition>({ index: 0, ratio: 0 });
-  const [size, setSize] = useState<RailSize>({ width: 0, height: 0, right: 14 });
+  const [size, setSize] = useState<RailSize>({ width: 0, height: 0 });
   const stopsRef = useRef<number[]>([]);
   const confirmedRef = useRef<number | undefined>(undefined);
   const elementsRef = useRef<HTMLElement[]>([]);
@@ -80,13 +80,13 @@ export function useDocumentHeadings(options: {
     const nextItems = decorateHeadings(elements);
     setItems((prev) => (sameItems(prev, nextItems) ? prev : nextItems));
     setCanScroll(shouldShowOutline(elements.length, scroller.scrollHeight, scroller.clientHeight));
-    const right = Math.max(8, scroller.offsetWidth - scroller.clientWidth + 6);
+    const width = scroller.offsetWidth;
+    if (!scroller.previousElementSibling?.classList.contains("heading-outline")) {
+      scroller.style.setProperty("--heading-gutter", `${width - scroller.clientWidth}px`);
+    }
     setSize((prev) => {
-      const width = scroller.clientWidth;
       const height = scroller.clientHeight;
-      return prev.width === width && prev.height === height && prev.right === right
-        ? prev
-        : { width, height, right };
+      return prev.width === width && prev.height === height ? prev : { width, height };
     });
     updateReading();
   });

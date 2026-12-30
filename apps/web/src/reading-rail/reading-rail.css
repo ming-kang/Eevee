@@ -79,8 +79,8 @@
 }
 .rail-list {
   height: 100%;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-rows: 28% 44% 28%;
   padding: 5px;
   background: var(--bg-raised);
   border: 1px solid var(--border);
@@ -89,17 +89,11 @@
   font: var(--ui-text-md)/1.4 var(--font-ui);
   font-variant-numeric: tabular-nums;
 }
-.rail-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 24px;
-  padding-inline: 10px;
-  font-size: var(--ui-text-xs);
-  color: var(--text-secondary);
+.rail-peek[data-compact] .rail-list {
+  grid-template-rows: repeat(3, minmax(0, 1fr));
 }
 .rail-list button {
-  flex: 1 1 0;
+  min-width: 0;
   min-height: 0;
   display: flex;
   align-items: center;
@@ -108,22 +102,31 @@
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   text-align: left;
   font: inherit;
+  line-height: 1.32;
   cursor: pointer;
 }
-.rail-list button[data-far] { color: var(--text-tertiary); }
-.rail-list button[aria-current] {
-  background: var(--accent-soft);
-  color: var(--text-primary);
-  font-weight: 550;
+.rail-list button[aria-current] { font-weight: 500; }
+.rail-list button:not([aria-current]) {
+  transform: scale(.92);
+  color: var(--text-secondary);
+  mask-image: linear-gradient(to bottom, transparent, black 78%);
 }
-.rail-list button:not([aria-current]):hover { background: var(--bg-hover); color: var(--text-primary); }
+.rail-list button[aria-current] ~ button {
+  mask-image: linear-gradient(to top, transparent, black 78%);
+}
+.rail-list button:not([aria-current]):hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  mask-image: none;
+}
 @media (forced-colors: active) {
   .rail-list button[aria-current] { outline: 1px solid Highlight; }
 }
 .rail-list button span:not(:last-child) {
+  flex-shrink: 0;
   min-width: 4ch;
   text-align: right;
   font-size: var(--ui-text-xs);
@@ -138,7 +141,7 @@
   overflow: hidden;
 }
 .rail-peek[data-compact] button span:last-child,
-.ct-viewport .rail-list button:not([aria-current]) span:last-child { -webkit-line-clamp: 1; }
+.rail-list button:not([aria-current]) span:last-child { -webkit-line-clamp: 1; }
 
 .ct-viewport {
   --chat-rail-axis: 14px;
@@ -165,35 +168,6 @@
   width: min(344px, 100cqi - 46px);
   padding-right: 3px;
 }
-.ct-viewport .rail-list {
-  display: grid;
-  grid-template-rows: 28% 44% 28%;
-}
-.ct-viewport .rail-peek[data-compact] .rail-list {
-  grid-template-rows: repeat(3, minmax(0, 1fr));
-}
-.ct-viewport .rail-list button {
-  min-width: 0;
-  color: var(--text-primary);
-  line-height: 1.32;
-}
-.ct-viewport .rail-list button[aria-current] {
-  background: transparent;
-  font-weight: 500;
-}
-.ct-viewport .rail-list button span:not(:last-child) { flex-shrink: 0; }
-.ct-viewport .rail-list button:not([aria-current]) {
-  transform: scale(.92);
-  color: var(--text-secondary);
-  mask-image: linear-gradient(to bottom, transparent, black 78%);
-}
-.ct-viewport .rail-list button[aria-current] ~ button {
-  mask-image: linear-gradient(to top, transparent, black 78%);
-}
-.ct-viewport .rail-list button:not([aria-current]):hover {
-  mask-image: none;
-  color: var(--text-primary);
-}
 .ct-viewport > .ct-latest {
   position: absolute;
   z-index: 3;
@@ -215,5 +189,5 @@
 .ct-viewport > .ct-latest:hover svg { stroke-width: 2.6; }
 .ct-viewport > .ct-latest:focus-visible { outline: var(--focus-outline); outline-offset: -2px; }
 @media (forced-colors: active) {
-  .ct-viewport .rail-list button:not([aria-current]) { mask-image: none; }
+  .rail-list button:not([aria-current]) { mask-image: none; }
 }

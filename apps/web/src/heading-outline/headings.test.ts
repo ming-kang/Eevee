@@ -4,6 +4,7 @@ import {
   decorateHeadings,
   type HeadingItem,
   headingDisplayText,
+  headingPreview,
   jumpTopFor,
   readingAt,
   scrollStops,
@@ -34,6 +35,23 @@ test("decorateHeadings keeps real levels and distinguishes duplicate titles by o
   );
   assert.equal(headingDisplayText(items[1] as HeadingItem), "(1/3) 验证");
   assert.equal(headingDisplayText(items[3] as HeadingItem), "实现");
+});
+
+test("heading previews keep adjacent titles without repeating level labels or filling missing ends", () => {
+  const items = decorateHeadings(["A", "B", "C", "B", "D"].map((text) => fakeHeading(3, text)));
+  assert.deepEqual(headingPreview(items, 2), [
+    { index: 1, text: "(1/2) B", title: "H3 · B" },
+    { index: 2, text: "C", title: "H3 · C" },
+    { index: 3, text: "(2/2) B", title: "H3 · B" },
+  ]);
+  assert.deepEqual(
+    headingPreview(items, 0).map((row) => row.index),
+    [0, 1],
+  );
+  assert.deepEqual(
+    headingPreview(items, 4).map((row) => row.index),
+    [3, 4],
+  );
 });
 
 test("shouldShowOutline rejects short documents and non-scrollable content", () => {
