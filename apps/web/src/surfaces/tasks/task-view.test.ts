@@ -8,9 +8,7 @@ import {
 import {
   commandDisplayLabel,
   filterTasks,
-  groupHeaderLabel,
   logStartByte,
-  popoverTasks,
   taskLookupId,
   taskResultMeta,
   taskWindow,
@@ -105,50 +103,26 @@ test("filters use protocol states and a case-insensitive command or ID search wi
       "stopping",
     ] as const
   ).map((status, i) => task(status, i + 1));
-  assert.deepEqual(filterTasks(tasks, "failed", ""), [tasks[2], tasks[3], tasks[5]]);
-  assert.deepEqual(filterTasks(tasks, "active", " NpM "), [tasks[0], tasks[4], tasks[7]]);
-  assert.deepEqual(filterTasks(tasks, "all", "TASK-7"), [tasks[6]]);
+  assert.deepEqual(filterTasks(tasks, "failed", ""), [tasks[2]]);
+  assert.deepEqual(filterTasks(tasks, "timed_out", ""), [tasks[3]]);
+  assert.deepEqual(filterTasks(tasks, "interrupted", ""), [tasks[5]]);
+  assert.deepEqual(filterTasks(tasks, "all", " NpM "), tasks);
+  assert.deepEqual(filterTasks([...tasks, task("completed", 71)], "all", "TASK-7"), [tasks[6]]);
   assert.deepEqual(filterTasks(tasks, "failed", "CHECK-7"), []);
 });
 
-test("the failed group is never headed 'Recently finished' in either locale", () => {
-  assert.equal(groupHeaderLabel("failed", "zh-CN"), "失败");
-  assert.equal(groupHeaderLabel("failed", "en"), "Failed");
-  assert.equal(groupHeaderLabel("all", "zh-CN"), "最近完成");
-  assert.equal(groupHeaderLabel("active", "en"), "Active");
-});
-
-test("the three-row popover prioritizes active tasks and reports only omitted active rows", () => {
-  const running = Array.from({ length: 9 }, (_, i) => task("running", i + 1));
-  const finished = Array.from({ length: 30 }, (_, i) => task("completed", i + 10));
-  assert.deepEqual(popoverTasks(running, finished), {
-    active: running.slice(0, 3),
-    recent: [],
-    hiddenActive: 6,
-  });
-  assert.deepEqual(popoverTasks(running.slice(0, 1), finished).recent, finished.slice(0, 2));
-  assert.deepEqual(popoverTasks([], []), { active: [], recent: [], hiddenActive: 0 });
-});
-
-test("only an exact owner-local task ID can trigger a historical lookup", () => {
+test("only an exact task ID can trigger a historical lookup", () => {
   assert.equal(taskLookupId(" Task-51 "), BackgroundTaskId.from(51));
   assert.equal(taskLookupId("51"), BackgroundTaskId.from(51));
   for (const input of ["task-", "task-0", "run 51", "t-51", "task-51x", "1.0", "9999999999999999"])
     assert.equal(taskLookupId(input), undefined);
 });
 
-test("pages bound unfiltered rows; a deep link reveals its page immediately without scanning more owners", () => {
+test("both views page through more than three matching tasks", () => {
   const tasks = Array.from({ length: 100 }, (_, i) => task("completed", i + 1));
   assert.deepEqual(taskWindow(tasks, 25), { rows: tasks.slice(0, 25), hasMore: true });
   assert.deepEqual(taskWindow(tasks, 50), { rows: tasks.slice(0, 50), hasMore: true });
-  assert.deepEqual(taskWindow(tasks, 25, BackgroundTaskId.from(92)), {
-    rows: tasks,
-    hasMore: false,
-  });
-  assert.deepEqual(taskWindow(tasks, 25, BackgroundTaskId.from(166)), {
-    rows: tasks.slice(0, 25),
-    hasMore: true,
-  });
+  assert.deepEqual(taskWindow(tasks, 100), { rows: tasks, hasMore: false });
 });
 
 test("backward paging counts the visible tail in UTF-8 bytes, not JS characters", () => {

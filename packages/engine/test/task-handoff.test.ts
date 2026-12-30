@@ -75,6 +75,11 @@ test("manual handoff moves a live foreground Shell call to the same background t
         assert.ok(attached, "the streaming command has an ID before handoff");
         const taskId = attached;
         assert.deepEqual((await client.listTasks(projectId, owner)).tasks, []);
+        assert.deepEqual((await client.listProjectTasks(projectId)).tasks, []);
+        await assert.rejects(
+          client.lookupTask(projectId, undefined, taskId),
+          apiError(404, "task_not_found"),
+        );
         await assert.rejects(
           client.readTask(projectId, owner, taskId),
           apiError(404, "task_not_found"),
@@ -82,6 +87,8 @@ test("manual handoff moves a live foreground Shell call to the same background t
         const handedOff = await client.handoffTask(projectId, owner, taskId);
         assert.equal(handedOff.task.id, taskId);
         assert.equal(handedOff.task.status, "running");
+        const active = await client.listProjectTasks(projectId, { status: "active" });
+        assert.deepEqual(active.tasks, [{ ...handedOff.task, owner }]);
 
         await writeFile(flagPath, "release");
 

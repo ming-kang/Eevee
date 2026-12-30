@@ -699,6 +699,17 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
   ];
 
   const ticketRoutes: readonly Route[] = [
+    route("GET", "/projects/:projectId/tasks", async ({ res, params, url }) => {
+      const query = parseListTasksQuery(url);
+      await sendFrom(res, params.projectId, async ({ backgroundTasks }) => ({
+        tasks: await backgroundTasks.listProject(query),
+      }));
+    }),
+    route("GET", "/projects/:projectId/tasks/:taskId", async ({ res, params }) => {
+      await sendFrom(res, params.projectId, async ({ backgroundTasks }) => ({
+        task: await backgroundTasks.lookup(params.taskId),
+      }));
+    }),
     route("GET", "/projects/:projectId/tickets", async ({ res, url, params }) => {
       const query = parseSearchTicketsQuery(url);
       await sendFrom<SearchTicketsResponse>(res, params.projectId, ({ tickets }) =>

@@ -200,13 +200,12 @@ export function backgroundTaskRecordFromTask(
 
 const ACTIVE = ["pending", "running", "waiting", "sleeping"] as const;
 
-async function backgroundTasksInTx(
+export async function* scanBackgroundShellTasks(
   tx: Tx,
-  conversationId: ConversationId,
+  conversationId: ConversationId | undefined,
   activeOnly: boolean,
-  resolveLog?: TaskLogPath,
-): Promise<BackgroundTaskRecord[]> {
-  const records: BackgroundTaskRecord[] = [];
+  order: "ascending" | "descending",
+) {
   for (const status of activeOnly ? ACTIVE : [undefined]) {
     let cursor: Cursor | undefined;
     do {
@@ -214,18 +213,30 @@ async function backgroundTasksInTx(
         {
           kind: BACKGROUND_SHELL_TASK_NAME,
           background: true,
-          conversationId,
+          ...(conversationId !== undefined && { conversationId }),
           ...(status !== undefined && { status }),
-          order: "ascending",
+          order,
         },
         256,
         cursor,
       );
       for (const task of page.items)
-        if (isOwnedBackgroundShellTask(task, conversationId, task.id))
-          records.push(backgroundTaskRecordFromTask(task, resolveLog));
+        if (isOwnedBackgroundShellTask(task, conversationId ?? task.conversationId, task.id))
+          yield task;
       cursor = page.next;
     } while (cursor !== undefined);
+  }
+}
+
+async function backgroundTasksInTx(
+  tx: Tx,
+  conversationId: ConversationId,
+  activeOnly: boolean,
+  resolveLog?: TaskLogPath,
+): Promise<BackgroundTaskRecord[]> {
+  const records: BackgroundTaskRecord[] = [];
+  for await (const task of scanBackgroundShellTasks(tx, conversationId, activeOnly, "ascending")) {
+    records.push(backgroundTaskRecordFromTask(task, resolveLog));
   }
   return activeOnly
     ? records.sort((a, b) => durableTaskIdOf(a.id) - durableTaskIdOf(b.id))

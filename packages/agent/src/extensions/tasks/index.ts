@@ -106,6 +106,7 @@ export {
   type ShellResult,
   ShellTaskCountsDoc,
   type ShellTaskCountsDocValue,
+  scanBackgroundShellTasks,
   shellTaskCountsOf,
   TASKS_TOOL_NAME,
   type TaskLogPath,

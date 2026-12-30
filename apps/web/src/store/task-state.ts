@@ -18,10 +18,10 @@ function phase(status: BackgroundTaskStatus) {
   }
 }
 
-export function mergeTaskRecords(
-  previous: BackgroundTaskRecord | undefined,
-  next: BackgroundTaskRecord,
-): BackgroundTaskRecord {
+export function mergeTaskRecords<T extends BackgroundTaskRecord>(
+  previous: T | undefined,
+  next: T,
+): T {
   if (!previous || previous.id !== next.id) return next;
   if (
     previous.status !== next.status &&
@@ -37,12 +37,12 @@ export function mergeTaskRecords(
   return { ...previous, ...next };
 }
 
-export function partitionTasks(
-  previous: readonly BackgroundTaskRecord[],
-  next: readonly BackgroundTaskRecord[],
+export function partitionTasks<T extends BackgroundTaskRecord>(
+  previous: readonly T[],
+  next: readonly T[],
 ) {
   const known = new Map(previous.map((task) => [task.id, task]));
-  const records = new Map<BackgroundTaskRecord["id"], BackgroundTaskRecord>();
+  const records = new Map<BackgroundTaskRecord["id"], T>();
   for (const task of next) {
     records.set(task.id, mergeTaskRecords(records.get(task.id) ?? known.get(task.id), task));
   }

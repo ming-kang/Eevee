@@ -62,6 +62,7 @@ export {
   ShellTaskCountsDoc,
   type ShellTaskCountsDocValue,
   type ShellTaskDeps,
+  scanBackgroundShellTasks,
   shellTaskCountsOf,
   sliceOutputBytes,
   subscribeTaskOutput,

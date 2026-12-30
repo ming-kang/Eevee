@@ -1,41 +1,71 @@
-import type { AgentRef, BackgroundTaskId, BackgroundTaskRecord, ProjectId } from "@eevee/protocol";
+import {
+  type AgentRef,
+  type BackgroundTaskId,
+  isTerminalTaskStatus,
+  type OwnedTask,
+  type ProjectId,
+} from "@eevee/protocol";
 import type { EeveeClient } from "@eevee/protocol/client";
 import { client } from "../lib/client.ts";
 import { type ProjectSnapshot, projectStore } from "./projects-store.ts";
-import { type Activity, agentKey, SharedStore, StoreCache, useShared } from "./shared.ts";
+import { agentKey, type Listener, SharedStore, StoreCache, useShared } from "./shared.ts";
 import { TaskLogHub } from "./task-log.ts";
 import { partitionTasks } from "./task-state.ts";
 
 export { TaskLogHub, type TaskLogSnapshot } from "./task-log.ts";
 export { mergeTaskRecords, partitionTasks } from "./task-state.ts";
 
-export type TasksSnapshot = ReturnType<typeof partitionTasks> & {
+export type TasksSnapshot = ReturnType<typeof partitionTasks<OwnedTask>> & {
   loading: boolean;
   loaded: boolean;
+  ownerRevision: string;
   error?: unknown;
 };
 
+function taskWindow(previous: OwnedTask[], incoming: OwnedTask[]) {
+  const result = partitionTasks(previous, incoming);
+  if (result.finishedTasks.length <= 100) return result;
+  const finishedTasks = result.finishedTasks.slice(0, 100);
+  return { ...result, finishedTasks, tasks: [...result.activeTasks, ...finishedTasks] };
+}
+
 type Revisions = Pick<SharedStore<ProjectSnapshot>, "subscribe" | "getSnapshot">;
-type TasksClient = Pick<EeveeClient, "listTasks" | "readTask">;
+type TasksClient = Pick<EeveeClient, "listTasks" | "listProjectTasks" | "lookupTask">;
 export class TasksStore extends SharedStore<TasksSnapshot> {
   #projectId: ProjectId;
-  #owner: AgentRef;
+  #owner: AgentRef | undefined;
   #api: TasksClient;
-  #missing = new Map<BackgroundTaskId, number>();
   #feed: () => Revisions;
   #signal?: AbortSignal;
   #timer?: ReturnType<typeof setTimeout>;
   #loading?: Promise<void>;
   #refreshAgain = false;
-  #writes = new Map<BackgroundTaskId, BackgroundTaskRecord>();
+  #readers = 0;
+  #writes = new Map<BackgroundTaskId, OwnedTask>();
 
-  constructor(projectId: ProjectId, owner: AgentRef, api: TasksClient, feed: () => Revisions) {
-    super({ ...partitionTasks([], []), loading: false, loaded: false });
+  constructor(
+    projectId: ProjectId,
+    owner: AgentRef | undefined,
+    api: TasksClient,
+    feed: () => Revisions,
+  ) {
+    super({ ...partitionTasks([], []), loading: false, loaded: false, ownerRevision: "0:0" });
     this.#projectId = projectId;
     this.#owner = owner;
     this.#api = api;
     this.#feed = feed;
   }
+
+  subscribeList = (listener: Listener) => {
+    const upgrade = this.retained && !this.#readers;
+    this.#readers++;
+    const stop = this.subscribe(listener);
+    if (upgrade) this.#invalidate();
+    return () => {
+      this.#readers--;
+      stop();
+    };
+  };
 
   protected start(signal: AbortSignal) {
     this.#signal = signal;
@@ -45,14 +75,16 @@ export class TasksStore extends SharedStore<TasksSnapshot> {
       const { revisions, seq, reconnects, connection } = feed.getSnapshot();
       if (seq === undefined && connection !== "error") return;
       const revision =
-        this.#owner.kind === "router"
-          ? revisions?.routerTasks
-          : revisions?.tickets[this.#owner.ticketId];
-      const key = `${reconnects}:${revision ?? 0}`;
+        this.#owner?.kind === "router" ? revisions?.routerTasks : revisions?.projectTasks;
+      const ownerRevision = `${reconnects}:${revisions?.taskOwners ?? 0}`;
+      if (ownerRevision !== this.getSnapshot().ownerRevision) {
+        this.#writes.clear();
+        this.patch({ ...partitionTasks([], []), loaded: false, ownerRevision });
+      }
+      const key = `${ownerRevision}:${revision ?? 0}`;
       if (key === last) return;
       last = key;
-      if (this.#loading) this.#refreshAgain = true;
-      else void this.refresh();
+      this.#invalidate();
     };
     const stop = feed.subscribe(check);
     signal.addEventListener(
@@ -71,18 +103,20 @@ export class TasksStore extends SharedStore<TasksSnapshot> {
     if (last === undefined) this.#timer = setTimeout(this.refresh, 1500);
   }
 
-  #schedule() {
-    clearTimeout(this.#timer);
-    if (this.retained && !this.#loading && this.getSnapshot().activeTasks.length) {
-      this.#timer = setTimeout(this.refresh, 30_000);
-    }
+  #invalidate() {
+    if (this.#loading) this.#refreshAgain = true;
+    else void this.refresh();
   }
 
-  update = (task: BackgroundTaskRecord) => {
+  update = (task: OwnedTask) => {
+    if (
+      this.#owner &&
+      agentKey(this.#projectId, this.#owner) !== agentKey(this.#projectId, task.owner)
+    )
+      return;
     const { tasks } = this.getSnapshot();
-    if (this.#loading) this.#writes.set(task.id, task);
-    this.patch(partitionTasks(tasks, [task, ...tasks.filter((t) => t.id !== task.id)]));
-    this.#schedule();
+    if (this.#loading && isTerminalTaskStatus(task.status)) this.#writes.set(task.id, task);
+    this.patch(taskWindow(tasks, [task, ...tasks.filter((t) => t.id !== task.id)]));
   };
 
   refresh = (): Promise<void> => {
@@ -91,89 +125,78 @@ export class TasksStore extends SharedStore<TasksSnapshot> {
     if (this.#loading) return this.#loading;
     clearTimeout(this.#timer);
     this.patch({ loading: true, error: undefined });
-    this.#loading = this.#read(signal).finally(() => {
+    this.#loading = this.#read(
+      signal,
+      this.#readers === 0,
+      this.getSnapshot().ownerRevision,
+    ).finally(() => {
       if (signal.aborted) return;
       this.#loading = undefined;
       this.#writes.clear();
       if (this.#refreshAgain) {
         this.#refreshAgain = false;
         void this.refresh();
-      } else this.#schedule();
+      }
     });
     return this.#loading;
   };
 
-  async #reconcile(tasks: BackgroundTaskRecord[], signal: AbortSignal) {
-    const { activeTasks, finishedTasks } = this.getSnapshot();
-    const now = Date.now();
-    const reported = new Set(tasks.map((task) => task.id));
-    const missing = activeTasks.filter((task) => !reported.has(task.id));
-    const retained = finishedTasks.filter(
-      (task) =>
-        !reported.has(task.id) && task.endedAt !== undefined && now - task.endedAt < 300_000,
-    );
-    const recovered = await Promise.allSettled(
-      missing.map((task) =>
-        this.#api.readTask(this.#projectId, this.#owner, task.id, {
-          signal,
-          mode: "tail",
-          bytes: 1,
-        }),
-      ),
-    );
-    if (signal.aborted) return;
-    const deadlines = new Map<BackgroundTaskId, number>();
-    for (const [i, task] of missing.entries()) {
-      const result = recovered[i];
-      if (result?.status === "fulfilled") retained.push(result.value.task);
-      else {
-        const deadline = this.#missing.get(task.id) ?? now + 120_000;
-        if (now < deadline) {
-          deadlines.set(task.id, deadline);
-          retained.push(task);
+  async #read(signal: AbortSignal, activeOnly: boolean, ownerRevision: string) {
+    const stale = () => signal.aborted || ownerRevision !== this.getSnapshot().ownerRevision;
+    try {
+      const owner = this.#owner;
+      const tasks = owner
+        ? (
+            await this.#api.listTasks(
+              this.#projectId,
+              owner,
+              activeOnly ? { status: "active", signal } : { limit: 100, signal },
+            )
+          ).tasks.map((task) => ({ ...task, owner }))
+        : (
+            await this.#api.listProjectTasks(
+              this.#projectId,
+              activeOnly ? { status: "active", signal } : { signal },
+            )
+          ).tasks;
+      if (stale()) return;
+      const { activeTasks, finishedTasks } = this.getSnapshot();
+      const retained = activeOnly ? finishedTasks : [];
+      if (!activeOnly && owner) {
+        const reported = new Set(tasks.map((task) => task.id));
+        const missing = activeTasks.filter((task) => !reported.has(task.id));
+        const recovered = await Promise.allSettled(
+          missing.map((task) => this.#api.lookupTask(this.#projectId, task.owner, task.id, signal)),
+        );
+        if (stale()) return;
+        for (const result of recovered) {
+          if (result.status === "fulfilled") retained.push(result.value.task);
         }
       }
-    }
-    this.#missing = deadlines;
-    this.patch({
-      ...partitionTasks(this.getSnapshot().tasks, [
-        ...tasks,
-        ...retained,
-        ...this.#writes.values(),
-      ]),
-      loading: false,
-      loaded: true,
-    });
-  }
-
-  async #read(signal: AbortSignal) {
-    try {
-      const { tasks } = await this.#api.listTasks(this.#projectId, this.#owner, {
-        limit: 100,
-        signal,
+      this.patch({
+        ...taskWindow(this.getSnapshot().tasks, [...tasks, ...retained, ...this.#writes.values()]),
+        loading: false,
+        loaded: !activeOnly,
       });
-      if (!signal.aborted) await this.#reconcile(tasks, signal);
     } catch (error) {
-      if (!signal.aborted) this.patch({ loading: false, error });
+      if (!stale()) this.patch({ loading: false, error });
     }
   }
 }
 
 const lists = new StoreCache<TasksStore>(24);
-function taskStore(projectId: ProjectId, owner: AgentRef) {
+export function taskStore(projectId: ProjectId, owner?: AgentRef) {
   return lists.get(
-    agentKey(projectId, owner),
+    owner ? agentKey(projectId, owner) : projectId,
     () => new TasksStore(projectId, owner, client, () => projectStore(projectId)),
   );
 }
-const logs = new TaskLogHub(client, (projectId, owner, task) =>
-  taskStore(projectId, owner).update(task),
-);
-
-export function useTasks(projectId: ProjectId, owner: AgentRef, { active }: Activity = {}) {
-  const store = taskStore(projectId, owner);
-  return { ...useShared(store, active), refresh: store.refresh, update: store.update };
-}
+const logs = new TaskLogHub(client, (projectId, owner, task) => {
+  const record = { ...task, owner };
+  for (const store of [taskStore(projectId, owner), taskStore(projectId)]) {
+    if (store.getSnapshot().tasks.some((item) => item.id === task.id)) store.update(record);
+  }
+});
 
 export function useTaskLog(
   projectId: ProjectId,
@@ -181,5 +204,6 @@ export function useTaskLog(
   taskId: BackgroundTaskId,
   { enabled = true }: { enabled?: boolean } = {},
 ) {
-  return useShared(logs.get(projectId, owner, taskId), enabled);
+  const store = logs.get(projectId, owner, taskId);
+  return { ...useShared(store, enabled), reconnect: store.reconnect };
 }

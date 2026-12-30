@@ -1,20 +1,33 @@
-import { type BackgroundTaskRecord, isActiveTaskStatus } from "@eevee/protocol";
-import { ArrowUpRight, CircleStop } from "lucide-react";
-import { useRef, useState } from "react";
+import { isActiveTaskStatus } from "@eevee/protocol";
+import { CircleStop } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useLocale } from "../../i18n.ts";
 import { client } from "../../lib/client.ts";
-import { getRoute, navigate } from "../../router-store.ts";
-import { Button, Dialog, ErrorBanner, errorToast } from "../../ui/index.ts";
+import type { OwnedTask } from "../../store/task-list.ts";
+import { Button, Dialog, ErrorBanner, TaskStatusIcon, taskStatusLabel } from "../../ui/index.ts";
 import { labels } from "./labels.ts";
+import { DetailHeading, type Popup, WorkerLink } from "./TaskHeading.tsx";
 import { TaskOutput, type TaskTarget } from "./TaskOutput.tsx";
-import { focusOpenTask } from "./TaskRowView.tsx";
+import { RunningTime } from "./TaskRowView.tsx";
+import { timeTaken } from "./task-output.ts";
+import { taskResultMeta } from "./task-view.ts";
 
-type ActionProps = TaskTarget & { update: (task: BackgroundTaskRecord) => void };
+type ActionProps = TaskTarget & { update: (task: OwnedTask) => void };
 
-function StopButton({ projectId, owner, task, update }: ActionProps) {
+function StopButton({ projectId, task, update }: ActionProps) {
+  const { owner } = task;
   const t = labels[useLocale()];
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!confirming) return;
+    const back = button.current?.closest(".tk-manager")?.querySelector<HTMLElement>(".tk-back");
+    return () =>
+      queueMicrotask(() => {
+        if (document.activeElement === document.body) back?.focus({ preventScroll: true });
+      });
+  }, [confirming]);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const [failure, setFailure] = useState<unknown>();
   function cancel() {
@@ -23,21 +36,14 @@ function StopButton({ projectId, owner, task, update }: ActionProps) {
     setFailure(undefined);
   }
   async function stop() {
-    const route = getRoute();
     setPending(true);
     setFailure(undefined);
     try {
       const result = await client.killTask(projectId, owner, task.id);
-      update(result.task);
+      update({ ...result.task, owner });
       setConfirming(false);
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          if (getRoute() === route) focusOpenTask(task.id);
-        });
-      });
     } catch (error) {
       setFailure(error);
-      errorToast(t.stopFailed, error);
     } finally {
       setPending(false);
     }
@@ -48,6 +54,7 @@ function StopButton({ projectId, owner, task, update }: ActionProps) {
         size="sm"
         danger
         variant="outline"
+        ref={button}
         className="tk-stop"
         disabled={task.status === "stopping"}
         aria-label={t.stop}
@@ -85,52 +92,47 @@ function StopButton({ projectId, owner, task, update }: ActionProps) {
       >
         <pre className="tk-command-full">{task.command}</pre>
         <p>{t.stopHint}</p>
-        {failure !== undefined && <ErrorBanner error={failure} />}
+        {failure !== undefined && <ErrorBanner title={t.stopFailed} error={failure} />}
       </Dialog>
     </>
   );
 }
 
-export function TaskDetails(props: ActionProps & { active: boolean }) {
-  const { task, owner, projectId } = props;
+export function TaskDetails(props: ActionProps & { back: () => void; popup?: Popup }) {
+  const { task, back, popup } = props;
+  const { owner } = task;
+  const result = taskResultMeta(task);
   const locale = useLocale();
   const t = labels[locale];
-  const [revision, setRevision] = useState(0);
-  const start = new Date(task.startedAt);
-  const time = start.toLocaleTimeString(locale, {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
+  const active = isActiveTaskStatus(task.status);
   return (
     <>
-      <div className="tk-meta">
-        <span className="tk-id" title={task.id}>
-          {task.id}
-        </span>
-        <time title={start.toLocaleString(locale)}>{t.started(time)}</time>
-        {owner.kind === "worker" && (
-          <Button
-            className="tk-worker"
-            size="sm"
-            title={t.openWorker(owner.workerId)}
-            onClick={() =>
-              navigate({
-                projectId,
-                view: "ticket",
-                ticketId: owner.ticketId,
-                workerId: owner.workerId,
-              })
-            }
-          >
-            <span>{owner.workerId}</span>
-            <ArrowUpRight size={13} />
-          </Button>
+      <DetailHeading id={task.id} back={back} popup={popup}>
+        <div className="tk-spacer" />
+        {active && <StopButton {...props} />}
+      </DetailHeading>
+      <div className="tk-meta" role="status" data-status={task.status}>
+        <TaskStatusIcon status={task.status} />
+        {taskStatusLabel(task.status, locale)}
+        {result.kind === "exitCode" && <span>{t.exitCode(result.exitCode)}</span>}
+        {active ? <RunningTime task={task} /> : <span>{timeTaken(task, locale)}</span>}
+        {owner.kind === "worker" ? (
+          <WorkerLink owner={owner} />
+        ) : (
+          <span className="tk-router">Router</span>
         )}
-        {isActiveTaskStatus(task.status) && <StopButton {...props} />}
+        <time>
+          {new Date(task.startedAt).toLocaleString(locale, {
+            month: "numeric",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+            hourCycle: "h23",
+          })}
+        </time>
       </div>
       {task.error && <div className="tk-error">{task.error}</div>}
-      <TaskOutput key={revision} {...props} reconnect={() => setRevision((value) => value + 1)} />
+      <TaskOutput {...props} />
     </>
   );
 }

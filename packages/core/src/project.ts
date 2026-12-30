@@ -64,7 +64,9 @@ import {
 import {
   handoffTask,
   killTask,
+  listProjectTasks,
   listTasks,
+  lookupTask,
   readTaskOutput,
   subscribeTaskStream,
 } from "./task-ops.ts";
@@ -201,6 +203,9 @@ function projectOperations(
   };
 
   const backgroundTasks = {
+    listProject: (query?: ListTasksQuery) =>
+      listProjectTasks(harness, query, context, runtime.taskLogPath),
+    lookup: (taskId: BackgroundTaskId) => lookupTask(harness, taskId, context, runtime.taskLogPath),
     list: (owner: AgentRef, query?: ListTasksQuery) =>
       listTasks(harness, owner, query, context, runtime.taskLogPath),
     read: (owner: AgentRef, taskId: BackgroundTaskId, options?: OutputReadOptions) =>

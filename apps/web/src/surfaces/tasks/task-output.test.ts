@@ -9,7 +9,14 @@ const taskId = BackgroundTaskId.from(81);
 const router = { kind: "router" } as const;
 const worker = { kind: "worker", ticketId: TicketId.from(7), workerId: WorkerId.from(18) } as const;
 
-test("task popovers route unambiguously to the owner for a row or its full list", () => {
+test("project popovers open any selected task without narrowing the list to its worker", () => {
+  assert.equal(
+    formatHash(taskTarget(projectId, undefined, taskId)),
+    `#/p/${projectId}/tasks?task=task-81`,
+  );
+});
+
+test("worker popovers preserve the ticket and worker for a row or the full list", () => {
   assert.equal(formatHash(taskTarget(projectId, router)), `#/p/${projectId}/tasks`);
   assert.equal(
     formatHash(taskTarget(projectId, worker)),

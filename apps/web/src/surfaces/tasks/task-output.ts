@@ -5,14 +5,14 @@ import { clockDuration } from "./task-view.ts";
 
 export function taskTarget(
   projectId: ProjectId,
-  owner: AgentRef,
+  owner: AgentRef | undefined,
   taskId?: BackgroundTaskId,
 ): ProjectRoute {
   return {
     projectId,
     view: "tasks",
     taskId,
-    ...(owner.kind === "worker" && { ticketId: owner.ticketId, workerId: owner.workerId }),
+    ...(owner?.kind === "worker" && { ticketId: owner.ticketId, workerId: owner.workerId }),
   };
 }
 

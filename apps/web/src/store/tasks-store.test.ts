@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setImmediate as tick } from "node:timers/promises";
+import { setTimeout as delay, setImmediate as tick } from "node:timers/promises";
 import {
   BackgroundTaskId,
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
   ProjectId,
+  TicketId,
+  WorkerId,
 } from "@eevee/protocol";
 import { createEeveeClient } from "@eevee/protocol/client";
 import { mergeTaskRecords, partitionTasks, TaskLogHub, TasksStore } from "./tasks-store.ts";
@@ -71,14 +73,15 @@ test("two readers share a bounded revision-driven list, missed active tasks are 
     {
       async listTasks(_p, _owner, options) {
         limits.push(options?.limit);
-        return { tasks: revision === 0 ? [task("running")] : [] };
+        return { tasks: revision === 0 ? [task("running", 2), task("running")] : [] };
       },
-      async readTask(_p, _owner, taskId, options) {
-        assert.equal(taskId, id);
-        assert.equal(options?.bytes, 1);
+      async listProjectTasks() {
+        throw new Error("not project scope");
+      },
+      async lookupTask(_p, _owner, taskId) {
         single++;
-        if (single === 1) throw new Error("Transient outage");
-        return { task: { ...task("completed"), endedAt: Date.now() }, output };
+        if (taskId !== id) throw new Error("Transient outage");
+        return { task: { ...task("completed"), owner, endedAt: Date.now() } };
       },
     },
     () => ({
@@ -92,14 +95,14 @@ test("two readers share a bounded revision-driven list, missed active tasks are 
         connection: "open",
         reconnects: 0,
         seq: 4,
-        revisions: { routerTasks: revision, tickets: {} },
+        revisions: { routerTasks: revision, projectTasks: revision, taskOwners: 0, tickets: {} },
         tickets: [],
         questions: [],
       }),
     }),
   );
-  const a = store.subscribe(() => {});
-  const b = store.subscribe(() => {});
+  const a = store.subscribeList(() => {});
+  const b = store.subscribeList(() => {});
   await Promise.all([store.refresh(), store.refresh()]);
   assert.equal(listeners.size, 1);
   for (const fn of listeners) fn();
@@ -108,12 +111,11 @@ test("two readers share a bounded revision-driven list, missed active tasks are 
   for (const fn of listeners) fn();
   await tick();
   assert.deepEqual(limits, [100, 100]);
-  assert.equal(store.getSnapshot().activeTasks.length, 1);
-  await store.refresh();
+  assert.equal(single, 2);
   assert.equal(store.getSnapshot().activeTasks.length, 0);
   assert.equal(store.getSnapshot().finishedTasks[0]?.status, "completed");
   await store.refresh();
-  assert.equal(store.getSnapshot().finishedTasks.length, 1);
+  assert.equal(store.getSnapshot().finishedTasks.length, 0);
   a();
   b();
   assert.equal(listeners.size, 0);
@@ -169,6 +171,12 @@ test("the protocol client opens one WebSocket per shared log and replays its tai
   assert.equal(socket.closed, false);
   b();
   await tick();
+  assert.equal(socket.closed, false);
+  const transferred = second.subscribe(() => {});
+  await delay(110);
+  assert.equal(sockets.length, 1);
+  transferred();
+  await delay(110);
   assert.equal(socket.closed, true);
   const again = hub.get(projectId, owner, id);
   const stop = again.subscribe(() => {});
@@ -180,4 +188,258 @@ test("the protocol client opens one WebSocket per shared log and replays its tai
   assert.equal(again.getSnapshot().done, true);
   assert.equal(sockets[1]?.closed, true);
   stop();
+  await delay(110);
+  const reopen = again.subscribe(() => {});
+  assert.equal(again.getSnapshot().done, true);
+  assert.equal(sockets.length, 2);
+  reopen();
+});
+
+test("failed task stream retries immediately inside the transfer grace period", async () => {
+  let attempts = 0;
+  const hub = new TaskLogHub({
+    async *streamTask() {
+      attempts++;
+      if (attempts === 1) yield { type: "end", reason: "failed", message: "unavailable" };
+      else {
+        yield { type: "snapshot", task: task("completed"), output };
+        yield { type: "end", reason: "terminal" };
+      }
+    },
+  });
+  const log = hub.get(projectId, owner, id);
+  const stop = log.subscribe(() => {});
+  await tick();
+  assert.equal(log.getSnapshot().connection, "error");
+  assert.equal(log.getSnapshot().done, false);
+  log.reconnect();
+  await tick();
+  assert.equal(attempts, 2);
+  assert.equal(log.getSnapshot().done, true);
+  assert.equal(log.getSnapshot().error, undefined);
+  stop();
+});
+
+test("the header upgrades in flight, keeps a bounded history on downgrade and invalidates retired owners", async () => {
+  const worker = {
+    kind: "worker",
+    ticketId: TicketId.from(3),
+    workerId: WorkerId.from(6),
+  } as const;
+  let revision = 0;
+  let taskOwners = 0;
+  let changed = () => {};
+  const statuses: (string | undefined)[] = [];
+  const pending: ((tasks: (BackgroundTaskRecord & { owner: typeof worker })[]) => void)[] = [];
+  const store = new TasksStore(
+    projectId,
+    undefined,
+    {
+      async listTasks() {
+        throw new Error("no agent reads");
+      },
+      async lookupTask() {
+        throw new Error("no fan out");
+      },
+      listProjectTasks(_p, options) {
+        statuses.push(options?.status);
+        return new Promise((resolve) => pending.push((tasks) => resolve({ tasks })));
+      },
+    },
+    () => ({
+      subscribe(fn) {
+        changed = fn;
+        return () => {};
+      },
+      getSnapshot: () => ({
+        connection: "open",
+        reconnects: 0,
+        seq: revision,
+        revisions: { taskOwners, projectTasks: revision, routerTasks: 0, tickets: {} },
+        tickets: [],
+        questions: [],
+      }),
+    }),
+  );
+  const header = store.subscribe(() => {});
+  const popup = store.subscribeList(() => {});
+  const center = store.subscribeList(() => {});
+  assert.deepEqual(statuses, ["active"]);
+  const running = { ...task("running"), owner: worker };
+  pending[0]?.([running]);
+  await tick();
+  assert.deepEqual(statuses, ["active", undefined]);
+  assert.equal(store.getSnapshot().loaded, false);
+  const done = { ...running, status: "completed" as const, endedAt: 1 };
+  store.update(done);
+  pending[1]?.([running]);
+  await tick();
+  assert.equal(store.getSnapshot().loaded, true);
+  assert.equal(store.getSnapshot().activeTasks.length, 0);
+  popup();
+  center();
+  revision++;
+  changed();
+  pending[2]?.([]);
+  await tick();
+  assert.deepEqual(statuses, ["active", undefined, "active"]);
+  assert.deepEqual(store.getSnapshot().finishedTasks, [done]);
+  const reopen = store.subscribeList(() => {});
+  for (let i = 5; i <= 110; i++)
+    store.update({ ...done, id: BackgroundTaskId.from(i), endedAt: i });
+  assert.equal(store.getSnapshot().finishedTasks.length, 100);
+  const before = store.getSnapshot().ownerRevision;
+  revision++;
+  taskOwners++;
+  changed();
+  assert.notEqual(store.getSnapshot().ownerRevision, before);
+  assert.deepEqual(store.getSnapshot().tasks, []);
+  pending[3]?.([done]);
+  await tick();
+  assert.deepEqual(store.getSnapshot().tasks, []);
+  pending[4]?.([]);
+  await tick();
+  assert.equal(store.getSnapshot().loaded, true);
+  assert.deepEqual(store.getSnapshot().tasks, []);
+  assert.deepEqual(statuses, ["active", undefined, "active", undefined, undefined]);
+  reopen();
+  header();
+});
+
+test("a late running snapshot cannot keep an old task active after it falls outside the finished window", async () => {
+  const old = { ...task("running"), owner };
+  const recent = Array.from({ length: 100 }, (_, i) => ({
+    ...task("completed", i + 10),
+    owner,
+    endedAt: i + 10,
+  }));
+  let revision = 0;
+  let changed = () => {};
+  let lookups = 0;
+  const store = new TasksStore(
+    projectId,
+    undefined,
+    {
+      async listTasks() {
+        throw new Error("unexpected agent read");
+      },
+      async listProjectTasks() {
+        return { tasks: revision === 0 ? [old, ...recent] : recent };
+      },
+      async lookupTask() {
+        lookups++;
+        throw new Error("unexpected automatic lookup");
+      },
+    },
+    () => ({
+      subscribe(fn) {
+        changed = fn;
+        return () => {};
+      },
+      getSnapshot: () => ({
+        connection: "open",
+        reconnects: 0,
+        seq: revision,
+        revisions: { taskOwners: 0, projectTasks: revision, routerTasks: revision, tickets: {} },
+        tickets: [],
+        questions: [],
+      }),
+    }),
+  );
+  const stop = store.subscribeList(() => {});
+  await tick();
+  assert.deepEqual(store.getSnapshot().activeTasks, [old]);
+  revision++;
+  changed();
+  store.update(old);
+  await tick();
+  assert.equal(store.getSnapshot().tasks.length, 100);
+  assert.equal(store.getSnapshot().activeTasks.length, 0);
+  assert.equal(
+    store.getSnapshot().tasks.some((row) => row.id === id),
+    false,
+  );
+  assert.equal(lookups, 0);
+  stop();
+});
+
+test("project task refresh ignores worker chatter, coalesces revisions, and rejects stale releases", async () => {
+  const worker = {
+    kind: "worker",
+    ticketId: TicketId.from(3),
+    workerId: WorkerId.from(6),
+  } as const;
+  let revision = 0;
+  let seq = 1;
+  let reconnects = 0;
+  let notify = () => {};
+  const pending: { signal?: AbortSignal; resolve: (status: BackgroundTaskStatus) => void }[] = [];
+  const store = new TasksStore(
+    projectId,
+    undefined,
+    {
+      async listTasks() {
+        throw new Error("no agent reads");
+      },
+      async lookupTask() {
+        throw new Error("unexpected lookup");
+      },
+      listProjectTasks(_projectId, options) {
+        return new Promise((resolve) =>
+          pending.push({
+            signal: options?.signal,
+            resolve: (status) => resolve({ tasks: [{ ...task(status), owner: worker }] }),
+          }),
+        );
+      },
+    },
+    () => ({
+      subscribe(fn) {
+        notify = fn;
+        return () => {};
+      },
+      getSnapshot: () => ({
+        connection: "open",
+        reconnects,
+        seq,
+        revisions: {
+          routerTasks: 0,
+          projectTasks: revision,
+          taskOwners: 0,
+          tickets: { [worker.ticketId]: seq },
+        },
+        tickets: [],
+        questions: [],
+      }),
+    }),
+  );
+  const stop = store.subscribeList(() => {});
+  pending[0]?.resolve("running");
+  await tick();
+  for (seq = 2; seq < 500; seq++) notify();
+  assert.equal(pending.length, 1);
+  revision++;
+  notify();
+  revision++;
+  notify();
+  pending[1]?.resolve("running");
+  await tick();
+  assert.equal(pending.length, 3);
+  store.update({ ...task("completed"), owner: worker });
+  pending[2]?.resolve("running");
+  await tick();
+  assert.equal(store.getSnapshot().activeTasks.length, 0);
+  reconnects++;
+  notify();
+  stop();
+  assert.equal(pending[3]?.signal?.aborted, true);
+  const release = store.subscribeList(() => {});
+  pending[4]?.resolve("completed");
+  await tick();
+  const latest = store.getSnapshot();
+  pending[3]?.resolve("queued");
+  await tick();
+  assert.equal(store.getSnapshot(), latest);
+  assert.deepEqual(latest.finishedTasks[0]?.owner, worker);
+  release();
 });

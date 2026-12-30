@@ -22,7 +22,14 @@ import {
   TicketIndexDoc,
   WorkerRunDoc,
 } from "../src/docs.ts";
-import { handoffTask, killTask, listTasks, readTaskOutput } from "../src/task-ops.ts";
+import {
+  handoffTask,
+  killTask,
+  listProjectTasks,
+  listTasks,
+  lookupTask,
+  readTaskOutput,
+} from "../src/task-ops.ts";
 
 function worker(serial: number): StoredWorker {
   return {
@@ -164,6 +171,67 @@ function source(tickets: StoredTicket[], tasks: Record<number, BackgroundTaskRec
 }
 
 const a = TicketId.from(1);
+test("task windows page past attached calls but stop once full, with older active and exact IDs accessible", async () => {
+  const old = piTask(1, task(1));
+  const finished = Array.from({ length: 500 }, (_, i) =>
+    piTask(
+      1,
+      task(i + 2, { id: BackgroundTaskId.from(i + 2), status: "completed", endedAt: 1000 - i }),
+    ),
+  ).reverse();
+  const hidden = Array.from({ length: 270 }, (_, i) => ({
+    ...piTask(1, task(600 + i, { id: BackgroundTaskId.from(600 + i) })),
+    input: { command: "attached", caller: { mode: "model" } },
+    state: { status: "running", checkpoint: { phase: "run", detached: false } },
+  }));
+  let pages = 0;
+  const reader = {
+    commit: (change: (tx: unknown) => unknown) =>
+      change({
+        task: (id: number) => finished.find((t) => t.id === id),
+        scanTasks(
+          query: { status?: string; order: string; kind: string; background: boolean },
+          limit: number,
+          cursor = 0,
+        ) {
+          assert.equal(query.kind, BACKGROUND_SHELL_TASK_NAME);
+          assert.equal(query.background, true);
+          if (!query.status) {
+            pages++;
+            assert.equal(query.order, "descending");
+          }
+          const items = query.status
+            ? query.status === "running"
+              ? [...hidden, old]
+              : []
+            : [...hidden, ...finished, old];
+          const end = cursor + limit;
+          return { items: items.slice(cursor, end), next: end < items.length ? end : undefined };
+        },
+      }),
+  } as unknown as DocumentReader & Pick<Harness, "commit">;
+  assert.deepEqual(
+    (await listProjectTasks(reader, { status: "active" }, context)).map((row) => row.id),
+    [BackgroundTaskId.from(1)],
+  );
+  assert.equal(pages, 0);
+  const rows = await listProjectTasks(reader, undefined, context);
+  assert.equal(pages, 2);
+  assert.equal(rows.length, 101);
+  assert.equal(rows[1]?.id, BackgroundTaskId.from(402));
+  assert.equal(rows.at(-1)?.id, BackgroundTaskId.from(501));
+  assert.deepEqual((await lookupTask(reader, BackgroundTaskId.from(2), context)).owner, {
+    kind: "router",
+  });
+  assert.equal(pages, 2);
+  const scoped = await listTasks(reader, { kind: "router" }, { limit: 100 }, context);
+  assert.equal(pages, 4);
+  assert.deepEqual(
+    scoped.map((row) => row.id),
+    rows.map((row) => row.id),
+  );
+});
+
 test("active task limits choose the newest id across live Pi states", async () => {
   const older = piTask(1, task(10));
   const newer = {

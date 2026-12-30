@@ -23,27 +23,47 @@ function tail(text: string) {
 }
 
 class TaskLogStore extends SharedStore<TaskLogSnapshot> {
+  #stream?: AbortController;
   #connect: (signal: AbortSignal) => AsyncIterable<TaskStreamEvent>;
   #update?: (task: BackgroundTaskRecord) => void;
   constructor(
     connect: (signal: AbortSignal) => AsyncIterable<TaskStreamEvent>,
     update?: (task: BackgroundTaskRecord) => void,
   ) {
-    super({
-      connection: "closed",
-      text: "",
-      endByte: 0,
-      totalBytes: 0,
-      truncated: false,
-      done: false,
-    });
+    super(
+      {
+        connection: "closed",
+        text: "",
+        endByte: 0,
+        totalBytes: 0,
+        truncated: false,
+        done: false,
+      },
+      80,
+    );
     this.#connect = connect;
     this.#update = update;
   }
 
   protected start(signal: AbortSignal) {
+    if (this.getSnapshot().done) return;
+    signal.addEventListener(
+      "abort",
+      () => {
+        this.#stream?.abort();
+        this.patch({ connection: "closed" });
+      },
+      { once: true },
+    );
+    this.reconnect();
+  }
+
+  reconnect = () => {
+    if (!this.retained || this.getSnapshot().done) return;
+    this.#stream?.abort();
+    this.#stream = new AbortController();
+    const { signal } = this.#stream;
     this.patch({ connection: "connecting", error: undefined, done: false });
-    signal.addEventListener("abort", () => this.patch({ connection: "closed" }), { once: true });
     void followStream(
       signal,
       () => this.#connect(signal),
@@ -84,13 +104,13 @@ class TaskLogStore extends SharedStore<TaskLogSnapshot> {
             if (event.reason === "closed") throw new Error(event.message ?? event.reason);
             if (event.reason === "failed" || event.reason === "aborted") {
               this.patch({ connection: "error", error: new Error(event.message ?? event.reason) });
-            } else this.patch({ done: true, connection: "closed" });
+            } else this.patch({ done: event.reason === "terminal", connection: "closed" });
             return "done";
         }
       },
       (error) => this.patch({ connection: "error", error }),
     );
-  }
+  };
 }
 
 type ReportTask = (projectId: ProjectId, owner: AgentRef, task: BackgroundTaskRecord) => void;

@@ -1,10 +1,24 @@
-import { arr, bool, int, num, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
+import {
+  arr,
+  bool,
+  int,
+  lit,
+  num,
+  obj,
+  oneOf,
+  opt,
+  type Static,
+  str,
+  union,
+} from "@earendil-works/pi-schema";
 import {
   BackgroundTaskId,
   BackgroundTaskStatusSchema,
   TaskCancelReasonSchema,
   TaskShellSchema,
+  TicketId,
   validateWithSchema,
+  WorkerId,
 } from "./common.ts";
 
 const BACKGROUND_TASK_RECORD_PROPERTIES = {
@@ -27,6 +41,17 @@ const BACKGROUND_TASK_RECORD_PROPERTIES = {
 
 export const BackgroundTaskRecordSchema = obj(BACKGROUND_TASK_RECORD_PROPERTIES);
 export type BackgroundTaskRecord = Static<typeof BackgroundTaskRecordSchema>;
+
+const OwnedTaskSchema = obj({
+  ...BACKGROUND_TASK_RECORD_PROPERTIES,
+  owner: union([
+    obj({ kind: lit("router") }),
+    obj({ kind: lit("worker"), ticketId: TicketId.schema, workerId: WorkerId.schema }),
+  ]),
+});
+export type OwnedTask = Static<typeof OwnedTaskSchema>;
+export const ListProjectTasksResponseSchema = obj({ tasks: arr(OwnedTaskSchema) });
+export const LookupTaskResponseSchema = obj({ task: OwnedTaskSchema });
 
 export const TASK_NOTIFICATION_ENTRY_KIND = "eevee.task-notification";
 

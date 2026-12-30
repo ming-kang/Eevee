@@ -1,19 +1,13 @@
-import {
-  type AgentRef,
-  API_PREFIX,
-  type BackgroundTaskRecord,
-  cleanOutputText,
-  type ProjectId,
-  type TaskOutputSlice,
-} from "@eevee/protocol";
+import { API_PREFIX, cleanOutputText, type ProjectId } from "@eevee/protocol";
 import { taskLogPath } from "@eevee/protocol/client";
 import {
+  ArrowDown,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
   Download,
-  ListFilter,
+  Ellipsis,
   Search,
   X,
 } from "lucide-react";
@@ -21,22 +15,16 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { addAnnotation } from "../../composer/draft-actions.ts";
 import { useLocale } from "../../i18n.ts";
 import { client } from "../../lib/client.ts";
+import type { OwnedTask } from "../../store/task-list.ts";
 import { useTaskLog } from "../../store/tasks-store.ts";
-import {
-  Button,
-  ErrorBanner,
-  errorToast,
-  IconButton,
-  pushToast,
-  Spinner,
-  taskStatusLabel,
-} from "../../ui/index.ts";
+import { Button, ErrorBanner, errorToast, IconButton, pushToast, Spinner } from "../../ui/index.ts";
 import { QuoteIcon } from "../../ui/QuoteIcon.tsx";
 import { labels } from "./labels.ts";
+import { type Reading, readingPosition, scopeKey } from "./task-memory.ts";
 import { logAnnotation, outputParts } from "./task-output.ts";
 import { logStartByte } from "./task-view.ts";
 
-export type TaskTarget = { projectId: ProjectId; owner: AgentRef; task: BackgroundTaskRecord };
+export type TaskTarget = { projectId: ProjectId; task: OwnedTask };
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const t = labels[useLocale()];
@@ -66,8 +54,8 @@ type Request =
   | { mode: "head"; sinceBytes: number }
   | { mode: "tail"; filter: string };
 
-function useLogPage({ projectId, owner, task }: TaskTarget) {
-  const [output, setOutput] = useState<TaskOutputSlice>();
+function useLogPage({ projectId, task }: TaskTarget, memory: Reading) {
+  const [output, setOutput] = useState(memory.page);
   const [failure, setFailure] = useState<{ error: unknown; request: Request }>();
   const [loading, setLoading] = useState(false);
   const controller = useRef<AbortController>(null);
@@ -77,6 +65,7 @@ function useLogPage({ projectId, owner, task }: TaskTarget) {
     controller.current?.abort();
     setFailure(undefined);
     setLoading(false);
+    memory.page = undefined;
     setOutput(undefined);
   }
   async function read(request: Request) {
@@ -86,12 +75,17 @@ function useLogPage({ projectId, owner, task }: TaskTarget) {
     setLoading(true);
     setFailure(undefined);
     try {
-      const result = await client.readTask(projectId, owner, task.id, {
+      const result = await client.readTask(projectId, task.owner, task.id, {
         ...request,
         signal,
         bytes: 48 * 1024,
       });
-      if (!signal.aborted) setOutput(result.output);
+      if (!signal.aborted) {
+        memory.top = 0;
+        memory.left = 0;
+        memory.page = result.output;
+        setOutput(result.output);
+      }
     } catch (error) {
       if (!signal.aborted) setFailure({ error, request });
     } finally {
@@ -120,20 +114,24 @@ function TerminalText({ text }: { text: string }) {
   });
 }
 
-export function TaskOutput(props: TaskTarget & { active: boolean; reconnect: () => void }) {
-  const { projectId, owner, task, active, reconnect } = props;
-  const locale = useLocale();
-  const t = labels[locale];
-  const log = useTaskLog(projectId, owner, task.id, { enabled: active });
-  const { output, failure, loading, read, reset } = useLogPage(props);
-  const [filter, setFilter] = useState<string>();
+export function TaskOutput(props: TaskTarget) {
+  const { projectId, task } = props;
+  const { owner } = task;
+  const t = labels[useLocale()];
+  const log = useTaskLog(projectId, owner, task.id);
+  const [memory] = useState(() => readingPosition(`${scopeKey(projectId, owner)}/${task.id}`));
+  const { output, failure, loading, read, reset } = useLogPage(props, memory);
+  const [paused, pause] = useState(memory.paused);
+  const [filter, setFilter] = useState(memory.filter);
+  const [more, showMore] = useState(false);
   const filterButton = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const pre = useRef<HTMLPreElement>(null);
-  const follow = useRef(true);
-  const raw = output?.text ?? log.text;
+  const followed = useRef<{ top: number; height: number }>(null);
+  const page = output ?? paused;
+  const raw = page?.text ?? log.text;
   const text = useMemo(() => cleanOutputText(raw), [raw]);
-  const earlier = output ? output.fromByte > 0 : log.truncated;
+  const earlier = page ? page.fromByte > 0 : log.truncated;
   const filtered = output?.matchedLines !== undefined;
   const isSearching = filter !== undefined;
 
@@ -141,15 +139,51 @@ export function TaskOutput(props: TaskTarget & { active: boolean; reconnect: () 
     if (isSearching) search.current?.focus({ preventScroll: true });
   }, [isSearching]);
   useLayoutEffect(() => {
-    if (!text || !pre.current) return;
-    if (output) pre.current.scrollTop = 0;
-    else if (follow.current) pre.current.scrollTop = pre.current.scrollHeight;
-  }, [text, output]);
+    const node = pre.current;
+    const previous = followed.current;
+    if (page || !node) followed.current = null;
+    if (!node || !text) return;
+    if (!page && previous?.height === node.clientHeight && node.scrollTop < previous.top - 8)
+      return;
+    node.scrollTop = page ? memory.top : node.scrollHeight;
+    node.scrollLeft = memory.left;
+    if (!page) followed.current = { top: node.scrollTop, height: node.clientHeight };
+  }, [text, page, memory]);
 
+  function scroll(node: HTMLPreElement) {
+    const bottom = node.scrollHeight - node.scrollTop - node.clientHeight < 8;
+    const down = node.scrollTop > memory.top;
+    if (!paused && !output && bottom) {
+      if (!memory.paused && !memory.page) memory.left = node.scrollLeft;
+      return;
+    }
+    memory.top = node.scrollTop;
+    memory.left = node.scrollLeft;
+    if (output) return;
+    if (!bottom && !paused) {
+      memory.paused = {
+        text: log.text,
+        endByte: log.endByte,
+        totalBytes: log.totalBytes,
+        truncated: log.truncated,
+        fromByte: logStartByte(log),
+      };
+      pause(memory.paused);
+    } else if (bottom && paused && down) {
+      memory.paused = undefined;
+      pause(undefined);
+    }
+  }
+  function changeFilter(value?: string) {
+    memory.filter = value;
+    setFilter(value);
+  }
   function latest() {
     reset();
-    follow.current = true;
-    setFilter(undefined);
+    memory.paused = undefined;
+    memory.left = 0;
+    pause(undefined);
+    changeFilter(undefined);
     if (isSearching) filterButton.current?.focus({ preventScroll: true });
   }
   function quote() {
@@ -165,7 +199,11 @@ export function TaskOutput(props: TaskTarget & { active: boolean; reconnect: () 
   }
   return (
     <>
-      {log.error !== undefined && <ErrorBanner error={log.error} onRetry={reconnect} />}
+      <div className="tk-prompt">
+        <pre className="tk-command-full">{task.command}</pre>
+        <CopyButton text={task.command} label={t.copyCommand} />
+      </div>
+      {log.error !== undefined && <ErrorBanner error={log.error} onRetry={log.reconnect} />}
       {task.logError && <ErrorBanner error={task.logError} />}
       {task.logTruncated && <div className="tk-muted">{t.truncated}</div>}
       {isSearching && (
@@ -181,7 +219,7 @@ export function TaskOutput(props: TaskTarget & { active: boolean; reconnect: () 
             value={filter}
             placeholder={t.filterLog}
             aria-label={t.filterLog}
-            onChange={(event) => setFilter(event.currentTarget.value)}
+            onChange={(event) => changeFilter(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape" && !event.nativeEvent.isComposing) {
                 event.preventDefault();
@@ -215,7 +253,7 @@ export function TaskOutput(props: TaskTarget & { active: boolean; reconnect: () 
             <Button
               size="sm"
               disabled={loading}
-              onClick={() => read({ mode: "tail", endByte: output?.fromByte ?? logStartByte(log) })}
+              onClick={() => read({ mode: "tail", endByte: page?.fromByte ?? logStartByte(log) })}
             >
               <ChevronLeft size={14} />
               {t.earlier}
@@ -247,21 +285,14 @@ export function TaskOutput(props: TaskTarget & { active: boolean; reconnect: () 
         />
       )}
       <div className="tk-terminal">
-        <div className="tk-prompt">
-          <pre className="tk-command-full">{task.command}</pre>
-          <CopyButton text={task.command} label={t.copyCommand} />
-        </div>
         {!log.task && log.error === undefined && !text ? (
           <Spinner />
         ) : text ? (
           <pre
             className="tk-log"
             ref={pre}
-            onScroll={(event) => {
-              const node = event.currentTarget;
-              if (!output)
-                follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 8;
-            }}
+            data-follow={!page}
+            onScroll={(event) => scroll(event.currentTarget)}
           >
             <TerminalText text={text} />
           </pre>
@@ -270,30 +301,47 @@ export function TaskOutput(props: TaskTarget & { active: boolean; reconnect: () 
         )}
       </div>
       <div className="tk-log-actions">
-        <span className="tk-outcome" title={taskStatusLabel(task.status, locale)}>
-          {taskStatusLabel(task.status, locale)}
-        </span>
+        {!output && paused && (
+          <Button size="sm" aria-label={t.latest} onClick={latest}>
+            <ArrowDown size={15} />
+            <span>{t.latest}</span>
+          </Button>
+        )}
+        <div className="tk-spacer" />
+        {more && (
+          <>
+            <CopyButton text={text} label={t.copyLog} />
+            {task.logPath && (
+              <a
+                className="tk-download"
+                href={API_PREFIX + taskLogPath(projectId, owner, task.id)}
+                download={`${task.id}.log`}
+                title={t.download}
+                aria-label={t.download}
+              >
+                <Download size={15} />
+              </a>
+            )}
+          </>
+        )}
+        <IconButton
+          size="sm"
+          aria-label={t.more}
+          aria-expanded={more}
+          onClick={() => showMore(!more)}
+        >
+          <Ellipsis size={16} />
+        </IconButton>
         <IconButton
           size="sm"
           ref={filterButton}
+          className="tk-find"
           aria-label={t.filterLog}
           aria-expanded={isSearching}
-          onClick={() => (isSearching ? latest() : setFilter(""))}
+          onClick={() => (isSearching ? latest() : changeFilter(""))}
         >
-          <ListFilter size={15} />
+          <Search size={15} />
         </IconButton>
-        <CopyButton text={text} label={t.copyLog} />
-        {task.logPath && (
-          <a
-            className="tk-download"
-            href={API_PREFIX + taskLogPath(projectId, owner, task.id)}
-            download={`${task.id}.log`}
-            title={t.download}
-            aria-label={t.download}
-          >
-            <Download size={15} />
-          </a>
-        )}
         <Button
           size="sm"
           className="tk-quote"

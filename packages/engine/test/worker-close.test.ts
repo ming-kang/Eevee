@@ -83,6 +83,17 @@ test("HTTP Board close refuses active tasks without mutating Worker, then stopTa
         return tasks[0]?.status === "running";
       }, "worker replied with a running background task");
 
+      const owner = { kind: "worker", ticketId: ticket.id, workerId } as const;
+      const [active] = (await client.listProjectTasks(projectId, { status: "active" })).tasks;
+      const startedRevisions = (await client.getProjectState(projectId)).revisions;
+      assert.ok(startedRevisions?.projectTasks);
+      assert.equal(startedRevisions.routerTasks, 0);
+      assert.ok(active);
+      assert.deepEqual(active.owner, owner);
+      assert.equal(active.status, "running");
+      await assert.rejects(client.lookupTask(projectId, { kind: "router" }, active.id), {
+        status: 404,
+      });
       const refused = await client.closeWorker(projectId, ticket.id, workerId);
       assert.equal(refused.closed, false);
       assert.equal(refused.reason, "background_tasks_active");
@@ -109,12 +120,22 @@ test("HTTP Board close refuses active tasks without mutating Worker, then stopTa
         ),
       );
       assert.ok(closed.ticket.closedAt !== undefined);
+      const stoppedRevisions = (await client.getProjectState(projectId)).revisions;
+      assert.ok(stoppedRevisions && stoppedRevisions.projectTasks > startedRevisions.projectTasks);
+      assert.equal(stoppedRevisions.taskOwners, startedRevisions.taskOwners);
+      const finished = await client.lookupTask(projectId, undefined, active.id);
+      assert.deepEqual(finished.task.owner, owner);
+      assert.equal(finished.task.status, "cancelled");
+      assert.deepEqual(await client.lookupTask(projectId, owner, active.id), finished);
       const deleted = await client.deleteTicket(
         projectId,
         ticket.id,
         ticketMutation(closed.ticket.revision),
       );
       assert.equal(deleted.id, ticket.id);
+      assert.deepEqual((await client.listProjectTasks(projectId)).tasks, []);
+      assert.ok((await client.getProjectState(projectId)).revisions?.taskOwners);
+      await assert.rejects(client.lookupTask(projectId, undefined, active.id), { status: 404 });
     });
   });
 });

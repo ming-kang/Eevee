@@ -185,6 +185,8 @@ export class ProjectStateTracker {
       ...bounded,
       revisions: {
         routerTasks: 0,
+        projectTasks: 0,
+        taskOwners: 0,
         tickets: Object.fromEntries(bounded.tickets.map(({ id }) => [id, 0])),
       },
     };
@@ -320,6 +322,8 @@ export class ProjectStateTracker {
     const changedQuestions = new Map<QuestionId, RouterQuestion>();
     let windowChanged = false;
     let routerTasksChanged = false;
+    let projectTasksChanged = false;
+    let taskOwnersChanged = false;
 
     for (const change of publication.changes) {
       if (change.type === "entry" && change.value.conversationId === ROOT_CONVERSATION_ID) {
@@ -339,6 +343,7 @@ export class ProjectStateTracker {
       if (change.type === "task") {
         const task = change.value;
         if (isOwnedBackgroundShellTask(task, task.conversationId, task.id)) {
+          projectTasksChanged = true;
           if (task.conversationId === ROOT_CONVERSATION_ID) {
             routerTasksChanged = true;
           } else {
@@ -412,6 +417,10 @@ export class ProjectStateTracker {
           else this.#runs.delete(id);
         }
         const newTicketId = this.#runs.get(id)?.ticketId;
+        if (oldTicketId && oldTicketId !== newTicketId) {
+          projectTasksChanged = true;
+          taskOwnersChanged = true;
+        }
         if (oldTicketId !== undefined) dirtyTickets.add(oldTicketId);
         if (newTicketId !== undefined) dirtyTickets.add(newTicketId);
         touchedWorkers.add(id);
@@ -501,6 +510,7 @@ export class ProjectStateTracker {
       !questionsChanged &&
       nextRouter === prevState.router &&
       !routerTasksChanged &&
+      !projectTasksChanged &&
       deepEqualJson(counts, prevState.counts)
     )
       return;
@@ -565,6 +575,7 @@ export class ProjectStateTracker {
       bounded.router === prevState.router &&
       (bounded.history?.tickets ?? 0) === (prevState.history?.tickets ?? 0) &&
       !routerTasksChanged &&
+      !projectTasksChanged &&
       forceTickets.size === 0
     )
       return;
@@ -577,6 +588,8 @@ export class ProjectStateTracker {
       tickets: finalTickets,
       questions: finalQuestions,
       revisions: {
+        taskOwners: taskOwnersChanged ? seq : (prevRevisions?.taskOwners ?? 0),
+        projectTasks: projectTasksChanged ? seq : (prevRevisions?.projectTasks ?? 0),
         routerTasks: routerTasksChanged ? seq : (prevRevisions?.routerTasks ?? 0),
         tickets: Object.fromEntries(
           finalTickets.map(({ id }) => [

@@ -8,8 +8,10 @@ import {
 } from "../schemas/common.ts";
 import type { ListTasksQuery } from "../schemas/queries.ts";
 import {
+  ListProjectTasksResponseSchema,
   type ListTasksResponse,
   ListTasksResponseSchema,
+  LookupTaskResponseSchema,
   type ReadTaskResponse,
   ReadTaskResponseSchema,
   type TaskResponse,
@@ -18,7 +20,7 @@ import {
   TaskStreamChunkEventSchema,
 } from "../schemas/tasks.ts";
 import { agentPath } from "./agent.ts";
-import { buildQuery, type HttpTransport } from "./transport.ts";
+import { buildQuery, EeveeApiError, type HttpTransport } from "./transport.ts";
 
 type ListTasksOptions = ListTasksQuery & { readonly signal?: AbortSignal };
 
@@ -55,6 +57,38 @@ function agentTaskPath(projectId: ProjectId, ref: AgentRef): string {
 
 export function createTasksClient(transport: HttpTransport) {
   return {
+    listProjectTasks(projectId: ProjectId, opts?: ListTasksOptions) {
+      const query = buildQuery({ status: opts?.status, limit: opts?.limit });
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/tasks${query}`,
+        ListProjectTasksResponseSchema,
+        opts?.signal,
+      );
+    },
+
+    async lookupTask(
+      projectId: ProjectId,
+      owner: AgentRef | undefined,
+      taskId: BackgroundTaskId,
+      signal?: AbortSignal,
+    ) {
+      const { task } = await transport.get(
+        `/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
+        LookupTaskResponseSchema,
+        signal,
+      );
+      if (
+        task.id !== taskId ||
+        (owner && owner.kind !== task.owner.kind) ||
+        (owner?.kind === "worker" &&
+          task.owner.kind === "worker" &&
+          (task.owner.workerId !== owner.workerId || task.owner.ticketId !== owner.ticketId))
+      ) {
+        throw new EeveeApiError(404, { code: "task_not_found", message: `Unknown task ${taskId}` });
+      }
+      return { task };
+    },
+
     listTasks(
       projectId: ProjectId,
       ref: AgentRef,

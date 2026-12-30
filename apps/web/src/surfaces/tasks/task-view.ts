@@ -4,10 +4,9 @@ import {
   FAILED_TASK_STATUSES,
   isActiveTaskStatus,
 } from "@eevee/protocol";
-import type { Locale } from "../../i18n.ts";
-import { labels } from "./labels.ts";
 
-export type TaskFilter = "all" | "active" | "failed";
+export const reasons = ["completed", "failed", "cancelled", "timed_out", "interrupted"] as const;
+export type TaskFilter = "all" | (typeof reasons)[number];
 
 function compactPath(word: string) {
   const path = word.replace(/^(["'])(.*)\1$/s, "$2");
@@ -61,51 +60,30 @@ export function taskResultMeta(task: BackgroundTaskRecord, now?: number) {
   return { kind: "statusLabel", duration } as const;
 }
 
-export function filterTasks(
-  tasks: readonly BackgroundTaskRecord[],
+export function filterTasks<T extends BackgroundTaskRecord>(
+  tasks: readonly T[],
   filter: TaskFilter,
   query: string,
 ) {
   const term = query.trim().toLowerCase();
+  const lookup = taskLookupId(term);
   return tasks.filter((task) => {
-    if (filter === "active" && !isActiveTaskStatus(task.status)) return false;
-    if (filter === "failed" && !FAILED_TASK_STATUSES.has(task.status)) return false;
-    return !term || task.id.includes(term) || task.command.toLowerCase().includes(term);
+    if (filter !== "all" && task.status !== filter) return false;
+    if (lookup === term) return task.id === lookup;
+    return !term || task.command.toLowerCase().includes(term) || task.id === lookup;
   });
 }
 
 export const PAGE_SIZE = 25;
 
-export function taskWindow(
-  tasks: readonly BackgroundTaskRecord[],
-  limit: number,
-  selected?: BackgroundTaskId,
-) {
-  const position = selected ? tasks.findIndex((task) => task.id === selected) + 1 : 0;
-  const end = Math.max(limit, Math.ceil(position / PAGE_SIZE) * PAGE_SIZE);
-  return { rows: tasks.slice(0, end), hasMore: tasks.length > end };
+export function taskWindow<T>(tasks: readonly T[], limit: number) {
+  return { rows: tasks.slice(0, limit), hasMore: tasks.length > limit };
 }
 
 export function taskLookupId(query: string) {
   const term = query.trim().toLowerCase();
   const id = term.startsWith("task-") ? term : `task-${term}`;
   return BackgroundTaskId.is(id) ? id : undefined;
-}
-
-export function groupHeaderLabel(filter: TaskFilter, locale: Locale = "zh-CN") {
-  return labels[locale][filter === "all" ? "recent" : filter];
-}
-
-export function popoverTasks(
-  activeTasks: readonly BackgroundTaskRecord[],
-  finishedTasks: readonly BackgroundTaskRecord[],
-) {
-  const active = activeTasks.slice(0, 3);
-  return {
-    active,
-    recent: finishedTasks.slice(0, 3 - active.length),
-    hiddenActive: activeTasks.length - active.length,
-  };
 }
 
 export function logStartByte({ endByte, text }: { endByte: number; text: string }) {
