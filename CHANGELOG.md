@@ -24,8 +24,8 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - The workbench keeps project files on the left, a pinned Board and work tabs in the middle, and the Router on the right. Resize or hide either side, reopen a closed tab, or switch projects and pick up where you left off. Tabs distinguish files with the same name. The project switcher flags questions and Router failures even when the side panes are hidden.
 - The Board switches between open and closed Tickets. Each row shows when it changed and whether it needs an answer or has work in progress. Pin or reorder open Tickets with the mouse or Alt+↑/↓. Open pending questions from the Board and resume an unfinished answer after switching projects.
 - Tickets keep **Overview / Implement** (**概览 / 执行**), the Ticket number, update time and Ticket actions in view while you read a Worker conversation. **Implement** lists Workers by their most recent exchange and shows who sent the latest message. Select **Implement** again to return to your place in the list.
-- Select a passage in a Ticket, message, PDF or document, or a range of source or diff lines, to discuss it with the Router. Quotes keep their source, including PDF pages and the original side of a diff. Use **@** to mention an entire Ticket.
-- The file tree groups workspaces and can narrow results to changed files. Compare changes side by side or inline. If a file changes on disk, review it against your unsaved edits before overwriting it.
+- Select a passage in a Ticket, message, PDF or document, or a range of source or diff lines, to discuss it with the Router. Quotes show the same source in the preview, draft and sent message, including line ranges, PDF pages and the original side of a diff. Use **@** to mention an entire Ticket.
+- The file tree, quick open, document header and quotes distinguish workspaces with the same name. Filter the tree to changed files, compare changes inline or side by side, and keep the selected working-copy lines when switching between source and diff.
 - The Router can revise a Ticket and queue instructions for specific Workers together. Workers share the Ticket, not each other’s transcripts. You can still open exact Worker replies to check the evidence.
 - Closing a Ticket keeps unfinished items and withdraws pending questions. Reopening it doesn’t restart work. Only closed Tickets can be deleted. Older development projects with incompatible Ticket records need a separate home; this build doesn’t migrate them.
 - Reading size now scales messages, Tickets, drafts, tool output and code together without resizing the menus, file tree or tabs. Dark diffs make changed lines and words easier to distinguish.
@@ -41,7 +41,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Expand a CodeMode call to see which tools ran and which failed, even if the script finished successfully. Open its details to inspect the script, its output and the recorded calls.
 - Ctrl+K or Ctrl+Shift+P searches commands, settings, messages, Tickets and files. Ctrl+P opens files by name and line number. Alt+3 focuses the composer.
 - Ctrl+F in Router chat opens History in the middle pane. Search by text, date, source or marks, inspect surrounding messages and return without losing your reading position. Esc clears the query, then returns to the tab you searched from. From a document, Ctrl+F searches that document.
-- Open message images in a lightbox. Queued messages and failed attachments have their own controls, and dismissing a question keeps the draft answer.
+- Zoom and pan images in the lightbox, switch between fit and actual size, and use the arrow keys to browse images. Queued messages and failed attachments have their own controls, and dismissing a question keeps the draft answer.
 - The Router is prompted to look up relevant earlier exchanges before guessing. Marks remain searchable instead of being copied into every handoff.
 - Router summaries now focus on the conversation, decisions and unanswered questions instead of appending old messages and a work snapshot. Worker summaries keep the assignment, recent instructions and running tasks.
 - History searches messages by default. Choose **Tool** to look up calls, or open a call directly from chat. Inspect its arguments, result and status together, then jump to the original conversation.
@@ -61,6 +61,10 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Failed attachments show a red border, short reason and their own remove button on each attachment chip (oversized files still offer **Reference instead**). Toasts dismiss after 3 seconds, or 5 seconds when they carry an action link.
 
 ### Fixed
+- Saving checks the file’s contents even if another app preserved its size and timestamp. If it changes again after you open the comparison, Eevee keeps your draft and asks you to review the new version before overwriting it.
+- Ctrl+F after quick open searches the document instead of the previous chat. Markdown search finds phrases across inline formatting, and quotes can distinguish repeated formatted paragraphs.
+- Entering an exact local file path and pressing Enter no longer adds an unrelated file from the first page of results.
+- PDF search jumps to the first matching page and highlights the first match on each page you visit. The page counter now reaches the last page in narrow views. Quote previews follow selection changes in PDFs, documents and tables.
 - Scrolling through a long stretch of tool calls no longer reloads the same pages, skips replies or collapses the group you’re reading.
 - Background task notifications and routine end-of-turn messages no longer split a long run of work into separate groups. Group summaries flag errors and interruptions. Select a task to open its log.
 - In narrow conversations, group summaries wrap and long commands no longer push tool names out of view.
