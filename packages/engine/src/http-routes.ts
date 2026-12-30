@@ -58,6 +58,7 @@ import {
   UpsertProviderModelRequestSchema,
   UpsertProviderRequestSchema,
   WithdrawRouterInputRequestSchema,
+  type WorkerMessagesPage,
   type WorkerResult,
   type WorkerTicketResponse,
 } from "@eevee/protocol";
@@ -84,6 +85,7 @@ import {
   parseTicketMentionsQuery,
   parseTreeQuery,
   parseUploadQuery,
+  parseWorkerMessagesQuery,
   prefixedRoutes,
   type Route,
   readBody,
@@ -709,6 +711,15 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       await sendFrom<WorkerTicketResponse>(res, params.projectId, async ({ tickets }) => ({
         ticketId: await tickets.workerTicket(params.workerId),
       }));
+    }),
+    route("GET", `${WORKER_PATH}/messages`, async ({ req, res, params, url }) => {
+      const query = parseWorkerMessagesQuery(url);
+      const { ticketId, workerId } = params;
+      await withDisconnectSignal(req, (signal) =>
+        sendFrom<WorkerMessagesPage>(res, params.projectId, ({ agents }) =>
+          agents.messages({ kind: "worker", ticketId, workerId }, query, signal),
+        ),
+      );
     }),
     route("GET", `${WORKER_PATH}/result`, async ({ res, params }) => {
       await sendFrom<WorkerResult>(res, params.projectId, ({ tickets }) =>

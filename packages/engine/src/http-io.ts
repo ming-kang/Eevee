@@ -49,6 +49,7 @@ import {
   validateWithSchema,
   WindowQuerySchema,
   WorkerId,
+  WorkerMessagesQuerySchema,
 } from "@eevee/protocol";
 import { isBlobId } from "./conversation-blobs.ts";
 import { EngineError } from "./engine-error.ts";
@@ -341,6 +342,12 @@ export function parseFileThreadsQuery(url: URL): FileThreadsQuery {
   const fields = { path: queryString, workspace: queryOptionalNonEmptyString };
   validateQueryKeys(url, fields);
   return parseQueryWithSchema(url, FileThreadsQuerySchema, fields);
+}
+
+export function parseWorkerMessagesQuery(url: URL) {
+  const fields = { index: queryInt, entryId: queryInt, limit: queryInt, includeBody: queryBool };
+  validateQueryKeys(url, fields);
+  return parseQueryWithSchema(url, WorkerMessagesQuerySchema, fields);
 }
 
 export function parseRouterTurnsQuery(url: URL): RouterTurnsQuery {

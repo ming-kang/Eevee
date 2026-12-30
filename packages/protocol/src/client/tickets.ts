@@ -10,6 +10,7 @@ import {
   WorkerResultSchema,
   WorkerTicketResponseSchema,
 } from "../schemas/ticket.ts";
+import { WorkerMessagesPageSchema, type WorkerMessagesQuery } from "../schemas/worker-messages.ts";
 import { agentPath } from "./agent.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
@@ -79,6 +80,18 @@ export function createTicketsClient(transport: HttpTransport) {
       transport.get(
         `/projects/${encodeURIComponent(projectId)}/workers/${encodeURIComponent(workerId)}`,
         WorkerTicketResponseSchema,
+        signal,
+      ),
+    getWorkerMessages: (
+      projectId: ProjectId,
+      ticketId: TicketId,
+      workerId: WorkerId,
+      query: WorkerMessagesQuery = {},
+      signal?: AbortSignal,
+    ) =>
+      transport.get(
+        `${workerPath(projectId, ticketId, workerId)}/messages${buildQuery(query)}`,
+        WorkerMessagesPageSchema,
         signal,
       ),
     getWorkerResult: (

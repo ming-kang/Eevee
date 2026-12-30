@@ -15,6 +15,7 @@ import { compactionFiles } from "./compaction-files.ts";
 import { ProjectError } from "./errors.ts";
 import { requireWorkerInTx } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
+import { workerMessages } from "./worker-message-window.ts";
 
 export async function resolveWorkerIdInTx(
   tx: Tx,
@@ -47,6 +48,7 @@ export function agentOperations(
     return target;
   }
   return {
+    messages: workerMessages(harness, storage, context, resolveWorkerIdInTx),
     entries: async (
       ref: AgentRef,
       query: Omit<EntryQuery, "conversationId">,
