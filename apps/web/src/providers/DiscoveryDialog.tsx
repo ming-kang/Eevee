@@ -4,34 +4,80 @@ import type {
   ProviderDetail,
 } from "@eevee/protocol";
 import { RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { client } from "../lib/client.ts";
 import { useQuery } from "../lib/use-query.ts";
 import { settingsChanged, useTask } from "../surfaces/settings/forms.tsx";
 import { Button, Dialog, ErrorBanner, IconButton, pushToast, Spinner } from "../ui/index.ts";
 import { importEntries, selectModels } from "./connection.ts";
-import { ApiSelect, Filter } from "./EditorFields.tsx";
+import { useConnectionLabels } from "./connection-labels.ts";
+import { ApiSelect, Field, Filter } from "./EditorFields.tsx";
 import { safeProblem } from "./fields.ts";
 import { useLabels } from "./labels.ts";
 
-type DiscoveryProps = { apis: string[]; close: () => void } & (
-  | { provider: ProviderDetail }
-  | {
-      draft: ProbeProviderRequest;
-      selected: ImportProviderModelsRequest["models"];
-      choose: (models: ImportProviderModelsRequest["models"]) => void;
-    }
+type NewConnection = {
+  draft: ProbeProviderRequest;
+  name: string;
+  busy: boolean;
+  error?: unknown;
+  choose: (models: ImportProviderModelsRequest["models"]) => void;
+  close: () => void;
+};
+
+export function ManualModelDialog({ name, draft, busy, error, choose, close }: NewConnection) {
+  const t = useLabels();
+  const copy = useConnectionLabels();
+  const [value, setValue] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const id = value.trim();
+  return (
+    <Dialog
+      open
+      className="pv-dialog pv-setup"
+      title={`${name} · ${copy.manual}`}
+      initialFocusRef={input}
+      onClose={() => {
+        if (!busy) close();
+      }}
+      footer={
+        <>
+          {error != null && <ErrorBanner error={error} />}
+          <Button disabled={busy} onClick={close}>
+            {t.back}
+          </Button>
+          <Button
+            variant="solid"
+            loading={busy}
+            disabled={!id || id === "." || id === ".."}
+            onClick={() => choose([{ id }])}
+          >
+            {copy.create}
+          </Button>
+        </>
+      }
+    >
+      <fieldset className="pv-stack" disabled={busy}>
+        <p className="st-note">{draft.baseUrl}</p>
+        <Field label={t.modelId} value={value} change={setValue} inputRef={input} />
+      </fieldset>
+    </Dialog>
+  );
+}
+
+type DiscoveryProps = { apis: string[] } & (
+  | { provider: ProviderDetail; close: () => void }
+  | (NewConnection & { manual: () => void })
 );
 
 export function DiscoveryDialog(props: DiscoveryProps) {
   const { apis, close } = props;
   const t = useLabels();
   const [filter, setFilter] = useState("");
-  const [selection, setSelection] = useState(
-    () => new Set("draft" in props ? props.selected.map((m) => m.id) : []),
-  );
+  const [selection, setSelection] = useState(new Set<string>());
+  const copy = useConnectionLabels();
   const [api, setApi] = useState("");
   const task = useTask();
+  const busy = "draft" in props ? props.busy : task.busy;
   const needsApi = "provider" in props && !props.provider.api;
   const query = useQuery(`probe:${api}`, !needsApi || !!api, async (signal) => {
     await Promise.resolve();
@@ -48,48 +94,67 @@ export function DiscoveryDialog(props: DiscoveryProps) {
   const available = matches.filter((m) => !m.exists);
   const all = !!available.length && available.every((m) => selection.has(m.id));
   const models = importEntries(rows, selection, api);
-  const error =
-    task.error ??
-    query.error ??
-    (result && !result.ok ? (result.error ?? t.probeFailed) : undefined);
+  const failure =
+    query.error ?? (result && !result.ok ? (result.error ?? t.probeFailed) : undefined);
+  const error = failure ?? ("draft" in props ? props.error : task.error);
   const secrets =
     "draft" in props ? [props.draft.apiKey ?? "", ...Object.values(props.draft.headers ?? {})] : [];
-  const confirm = () =>
+  function confirm() {
+    if ("draft" in props) return props.choose(models);
     void task.run(async () => {
-      if ("draft" in props) props.choose(models);
-      else {
-        const response = await client.importProviderModels(props.provider.id, { models });
-        settingsChanged();
-        pushToast({ tone: "success", title: `${t.import} · ${response.imported}` });
-      }
+      const response = await client.importProviderModels(props.provider.id, { models });
+      settingsChanged();
+      pushToast({ tone: "success", title: `${t.import} · ${response.imported}` });
       close();
     });
+  }
   return (
     <Dialog
       open
-      title={"draft" in props ? t.discover : `${props.provider.name} · ${t.import}`}
+      title={
+        "draft" in props ? `${props.name} · ${t.discover}` : `${props.provider.name} · ${t.import}`
+      }
       onClose={() => {
-        if (!task.busy) close();
+        if (!busy) close();
       }}
-      className="pv-dialog"
+      className="pv-dialog pv-setup"
       footer={
         <>
           {error != null && <ErrorBanner error={safeProblem(error, secrets)} />}
-          <Button disabled={task.busy} onClick={close}>
-            {t.cancel}
-          </Button>
+          {"draft" in props ? (
+            <Button disabled={busy} onClick={props.manual}>
+              {copy.manual}
+            </Button>
+          ) : (
+            <Button disabled={busy} onClick={close}>
+              {t.cancel}
+            </Button>
+          )}
           <Button
             variant="solid"
-            loading={task.busy}
-            disabled={query.loading || !result?.ok || (!models.length && "provider" in props)}
+            loading={busy}
+            disabled={query.loading || !result?.ok || !models.length || !!query.error}
             onClick={confirm}
           >
-            {"draft" in props ? t.confirm : t.import} · {models.length}
+            {"draft" in props ? copy.create : t.import} · {models.length}
           </Button>
         </>
       }
     >
-      <fieldset className="pv-stack" disabled={task.busy}>
+      <fieldset className="pv-stack" disabled={busy}>
+        {"draft" in props && <p className="st-note">{props.draft.baseUrl}</p>}
+        {failure != null && (
+          <>
+            {"draft" in props && <p>{copy.retry}</p>}
+            <div className="pv-actions">
+              {"draft" in props && <Button onClick={close}>{t.back}</Button>}
+              <Button loading={query.loading} onClick={query.refresh}>
+                <RefreshCw size={14} />
+                {t.tryAgain}
+              </Button>
+            </div>
+          </>
+        )}
         {needsApi && (
           <ApiSelect
             value={api}
@@ -101,7 +166,7 @@ export function DiscoveryDialog(props: DiscoveryProps) {
             }}
           />
         )}
-        {(!needsApi || !!api) && (
+        {result?.ok && failure == null && (
           <div className="pv-toolbar pv-filter">
             <Filter label={t.filter} value={filter} change={setFilter} />
             <Button

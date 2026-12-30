@@ -18,7 +18,7 @@ import {
   headerValues,
 } from "./fields.ts";
 import type { Labels } from "./labels.ts";
-import { presetForUrl, slug } from "./presets.ts";
+import { availableId, presetForUrl, slug, validBaseUrl } from "./presets.ts";
 
 export function connectionDraft(config?: ProviderDetail["config"]) {
   return {
@@ -30,7 +30,6 @@ export function connectionDraft(config?: ProviderDetail["config"]) {
     authHeader: config?.authHeader,
     headers: headerRows(config?.headers),
     compat: compatDraft(config?.compat),
-    models: [] as ImportProviderModelsRequest["models"],
   };
 }
 export type ConnectionDraft = ReturnType<typeof connectionDraft>;
@@ -56,13 +55,15 @@ export function defaultsFor(
 export function customValues(draft: ConnectionDraft, apis: string[], taken: ReadonlySet<string>) {
   const preset = presetForUrl(draft.baseUrl, apis, taken);
   const name = draft.name ?? preset.name;
-  const id = draft.id?.trim() || (draft.name && slug(name)) || preset.id;
-  const api = draft.api ?? preset.api;
+  const id = draft.id?.trim() || availableId(slug(draft.name ?? ""), taken) || preset.id;
+  const api =
+    draft.api ?? (preset.api || (apis.includes("openai-responses") ? "openai-responses" : apis[0]));
   return { ...draft, name, id, api };
 }
 
 export function probeRequest(draft: ConnectionDraft, t: Labels): ProbeProviderRequest {
-  const baseUrl = checkUrl(draft.baseUrl, true, t);
+  const baseUrl = draft.baseUrl.trim();
+  if (!validBaseUrl(baseUrl)) throw new Error(t.badUrl);
   if (!draft.api) throw new Error(t.badApi);
   const headers = headerValues(draft.headers, undefined, t);
   return {
@@ -79,6 +80,7 @@ export function createRequest(
   taken: ReadonlySet<string>,
   schema: CompatFieldInfo[],
   t: Labels,
+  models: ImportProviderModelsRequest["models"] = [],
 ): CreateProviderRequest {
   const { apiKey, ...connection } = probeRequest(draft, t);
   const id = checkId(draft.id ?? "", t);
@@ -89,7 +91,7 @@ export function createRequest(
     id,
     name: draft.name?.trim() || undefined,
     credential: apiKey ? { key: apiKey } : undefined,
-    models: draft.models,
+    models,
     compat: Object.keys(compat).length ? compat : undefined,
   };
 }

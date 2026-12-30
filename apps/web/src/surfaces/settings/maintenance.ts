@@ -4,18 +4,34 @@ import type {
   NetworkProxy,
   SystemDiagnosticsResponse,
 } from "@eevee/protocol";
-import { REDACTED_SECRET } from "@eevee/protocol";
+import { deepEqualJson, isValidProxyUrl, REDACTED_SECRET } from "@eevee/protocol";
 import { bindings } from "./models.ts";
 
-export function proxyValue(input: NetworkProxy): NetworkProxy | null {
+export type ProxyDraft = NetworkProxy & { enabled: boolean };
+
+export function proxyDraft(saved?: NetworkProxy, paused?: NetworkProxy): ProxyDraft {
+  return { ...(saved ?? paused ?? { url: "" }), enabled: !!saved };
+}
+
+export function proxyValue(input: ProxyDraft): NetworkProxy | null | undefined {
+  if (!input.enabled) return null;
   const value = input.url.trim();
-  if (!value) return null;
   const url = value.includes("://") ? value : `http://${value}`;
+  if (!isValidProxyUrl(url)) return undefined;
   const noProxy = input.noProxy
     ?.split(/[\s,]+/)
     .filter(Boolean)
     .join(",");
   return noProxy ? { url, noProxy } : { url };
+}
+
+export function proxyChange(base: ProxyDraft, draft: ProxyDraft, current?: NetworkProxy) {
+  const proxy = proxyValue(draft);
+  if (proxy === undefined) return { invalid: true };
+  if (deepEqualJson(proxy, current ?? null)) return { patch: null };
+  const { enabled, ...saved } = base;
+  if (!deepEqualJson(enabled ? saved : null, current ?? null)) return { conflict: true };
+  return { patch: { proxy } };
 }
 
 function modelNames(bundle: ConfigBundle) {

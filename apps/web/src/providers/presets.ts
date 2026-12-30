@@ -1,3 +1,54 @@
+import {
+  type ProviderDetail,
+  providerBaseUrlPlaceholder,
+  validateProviderBaseUrlCode,
+} from "@eevee/protocol";
+
+export function baseExample(api?: string) {
+  switch (api) {
+    case "openai-responses":
+    case "openai-completions":
+      return "https://demo.invalid/v1";
+    case "anthropic-messages":
+    case "mistral-conversations":
+    case "pi-messages":
+      return "https://demo.invalid";
+    case "openai-codex-responses":
+      return "https://demo.invalid/backend-api";
+    case "google-interactions":
+      return "https://demo.invalid/v1beta";
+    default:
+      return providerBaseUrlPlaceholder(api);
+  }
+}
+
+export function validBaseUrl(url: string) {
+  return /^https?:\/\//i.test(url) && !/[@?#\\\s]/.test(url) && !validateProviderBaseUrlCode(url);
+}
+
+export function requestPreview(raw: string, api?: string, provider?: ProviderDetail) {
+  if (provider?.kind === "builtin" || !validBaseUrl(raw)) return;
+  const url = new URL(raw);
+  const base = url.origin + url.pathname.replace(/\/+$/, "");
+  switch (api) {
+    case "openai-responses":
+      return `${base}/responses`;
+    case "openai-completions":
+      return `${base}/chat/completions`;
+    case "anthropic-messages":
+      return `${base}/v1/messages`;
+    case "mistral-conversations":
+      return `${base}/v1/chat/completions`;
+    case "pi-messages":
+      return `${base}/messages`;
+    case "google-interactions":
+      return `${base}/interactions:createPerUserQuota`;
+    case "openai-codex-responses":
+      if (base.endsWith("/codex/responses")) return base;
+      return `${base}${base.endsWith("/codex") ? "" : "/codex"}/responses`;
+  }
+}
+
 const rules: [string, string, ...string[]][] = [
   ["api.openai.com", "OpenAI", "openai-responses", "openai-completions"],
   ["api.anthropic.com", "Anthropic", "anthropic-messages"],
@@ -29,11 +80,13 @@ export function presetForUrl(raw: string, apis: readonly string[], taken: Readon
   const short = host.replace(/^(api|www)\./, "");
   const label = rule?.[1] ?? "";
   const base = slug(label || (/^[\d.]+$/.test(short) ? short : (short.split(".")[0] ?? "")));
-  let id = base;
-  if (taken.has(id)) {
-    id = `${base}-custom`;
-    for (let n = 2; taken.has(id); n++) id = `${base}-custom-${n}`;
-  }
   const api = rule?.slice(2).find((api) => apis.includes(api)) ?? "";
-  return { id, name: label, api };
+  return { id: availableId(base, taken), name: label, api };
+}
+
+export function availableId(base: string, taken: ReadonlySet<string>) {
+  if (!taken.has(base)) return base;
+  let id = `${base}-custom`;
+  for (let n = 2; taken.has(id); n++) id = `${base}-custom-${n}`;
+  return id;
 }

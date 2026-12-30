@@ -12,8 +12,8 @@ import {
 export function matchingSkills(skills: SkillEntry[], query: string) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return skills;
-  return skills.filter(({ name, description, path }) => {
-    const text = `${name} ${description} ${path}`.toLowerCase();
+  return skills.filter(({ name, description }) => {
+    const text = `${name} ${description}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
 }

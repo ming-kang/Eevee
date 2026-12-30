@@ -2,12 +2,16 @@ import { useLocale } from "../../i18n.ts";
 
 const zh = {
   proxy: "网络代理",
-  proxyNote: "所有项目共用。清空代理地址并保存可停用代理。",
+  proxyNote: "沿用原环境的代理设置。地址仅保留到刷新页面。",
+  saveProxy: "保存代理",
   url: "代理地址",
-  bypass: "绕过代理的地址",
+  bypass: "绕过代理",
   invalid: "请输入不带路径的 HTTP 或 HTTPS 代理地址。",
   show: "显示地址",
   hide: "隐藏地址",
+  system: "系统",
+  contents: "备份内容",
+  copyCommand: "复制命令",
   backup: "配置备份",
   includes:
     "包含全局设置、模型定义、MCP 服务和 Skills 策略，不包含项目、对话、单独保存的密钥和登录凭据。",
@@ -16,8 +20,8 @@ const zh = {
   warning:
     "文件将包含内联 API Key、敏感请求头、MCP 环境变量和客户端密钥、代理凭据。请妥善保存，勿分享。",
   excluded: "未导出的供应商账号",
-  export: "导出",
-  import: "导入",
+  export: "导出备份",
+  import: "导入备份",
   preview: "核对导入内容",
   replace: "将替换全局配置。只导入可信文件；它可以执行命令或使用你的本地凭据重定向请求。",
   invalidFile: "此文件不是有效的 Eevee 配置备份。",
@@ -57,12 +61,17 @@ const zh = {
 };
 const en: typeof zh = {
   proxy: "Network proxy",
-  proxyNote: "Shared across all projects. Clear the URL and save to disable the proxy.",
+  proxyNote:
+    "Use the original environment’s proxy settings. The address is kept until you reload this page.",
+  saveProxy: "Save proxy",
   url: "Proxy URL",
   bypass: "Bypass proxy for",
   invalid: "Use an HTTP or HTTPS proxy URL without a path.",
   show: "Show URL",
   hide: "Hide URL",
+  system: "System",
+  contents: "Backup contents",
+  copyCommand: "Copy command",
   backup: "Configuration backup",
   includes:
     "Includes global settings, model definitions, MCP servers and skill policies. Excludes projects, conversations, separately stored keys and sign-ins.",
@@ -72,8 +81,8 @@ const en: typeof zh = {
   warning:
     "Inline API keys, sensitive headers, MCP environment values and client secrets, and proxy credentials will be readable. Keep this file private.",
   excluded: "Provider accounts not exported",
-  export: "Export",
-  import: "Import",
+  export: "Export backup",
+  import: "Import backup",
   preview: "Review import",
   replace:
     "This replaces global settings. Import only trusted files. They can run commands or redirect requests using your local credentials.",

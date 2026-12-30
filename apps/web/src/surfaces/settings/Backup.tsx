@@ -148,19 +148,28 @@ export function Backup() {
   return (
     <>
       <h2 className="st-heading">{m.backup}</h2>
-      <p className="st-note">{m.includes}</p>
-      <label className="st-inline">
-        <input
-          type="checkbox"
-          checked={includeSecrets}
-          disabled={task.busy}
-          onChange={(event) => setSecrets(event.currentTarget.checked)}
-        />
-        {m.secrets}
-      </label>
-      <p className={includeSecrets ? "st-warning" : "st-note"}>
-        {includeSecrets ? m.warning : m.masked}
-      </p>
+      <details
+        className="st-fold"
+        onToggle={(event) => {
+          if (!event.currentTarget.open && !task.busy) setSecrets(false);
+        }}
+      >
+        <summary>{m.contents}</summary>
+        <div className="st-fold-body">
+          <p>{m.includes}</p>
+          <label className="st-inline">
+            <input
+              type="checkbox"
+              checked={includeSecrets}
+              disabled={task.busy}
+              onChange={(event) => setSecrets(event.currentTarget.checked)}
+            />
+            {m.secrets}
+          </label>
+          <p className="st-note">{m.masked}</p>
+        </div>
+      </details>
+      {includeSecrets && <p className="st-warning">{m.warning}</p>}
       <div className="st-inline">
         <Button
           variant="outline"

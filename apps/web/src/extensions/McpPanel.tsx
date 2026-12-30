@@ -1,4 +1,4 @@
-import { ChevronRight, Plus, RefreshCw } from "lucide-react";
+import { Plus, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { getRoute, navigate, useRoute } from "../router-store.ts";
 import { useShared } from "../store/shared.ts";
@@ -9,7 +9,7 @@ import { mcpState } from "./mcp-state.ts";
 import { serverConfig, serverNames } from "./policies.ts";
 import { ServerDetails } from "./ServerDetails.tsx";
 
-export function McpPanel({ inProject }: { inProject: boolean }) {
+export function McpPanel() {
   const t = useLabels();
   const route = useRoute();
   const { data, error, loading, streamError, writing } = useShared(mcpState);
@@ -32,7 +32,6 @@ export function McpPanel({ inProject }: { inProject: boolean }) {
           {drafts.has("") && <span className="st-warning"> · {t.unsaved}</span>}
         </Button>
       </div>
-      <p className="st-note">{inProject ? t.inProject : t.scope}</p>
       {error != null && <ErrorBanner error={error} onRetry={mcpState.refresh} />}
       {streamError != null && (
         <ErrorBanner title={t.liveError} error={streamError} onRetry={mcpState.refresh} />
@@ -47,46 +46,21 @@ export function McpPanel({ inProject }: { inProject: boolean }) {
           const config = serverConfig(data, name);
           const server = statuses.get(name);
           const expanded = route.q === name;
-          const state = server?.status ?? (config?.enabled === false ? "disabled" : "idle");
-          const transport = server?.transport ?? (config && ("url" in config ? "http" : "stdio"));
-          const draft = drafts.has(name);
           return (
-            <section className="ext-server" key={name}>
-              <button
-                type="button"
-                className="ext-summary"
-                aria-expanded={expanded}
-                title={name}
-                onClick={() => navigate({ ...route, q: expanded ? undefined : name })}
-              >
-                <ChevronRight size={15} aria-hidden="true" />
-                <span className="st-label">{name}</span>
-                {draft && <span className="st-warning">{t.unsaved}</span>}
-                {transport && (
-                  <span className="ext-transport">{transport === "http" ? "HTTP" : "stdio"}</span>
-                )}
-                {!!server?.toolCount && (
-                  <span className="ext-count">
-                    {t.tools} {server.toolCount}
-                  </span>
-                )}
-                <span data-state={state}>{server || config ? t.status[state] : t.missing}</span>
-              </button>
-              {expanded && (
-                <ServerDetails
-                  name={name}
-                  config={config}
-                  server={server}
-                  draft={draft}
-                  busy={busy}
-                  edit={() => setEditing(name)}
-                  removed={() => {
-                    if (getRoute() === route)
-                      navigate({ ...route, q: undefined }, { replace: true });
-                  }}
-                />
-              )}
-            </section>
+            <ServerDetails
+              key={name}
+              expanded={expanded}
+              toggle={() => navigate({ ...route, q: expanded ? undefined : name })}
+              name={name}
+              config={config}
+              server={server}
+              draft={drafts.has(name)}
+              busy={busy}
+              edit={() => setEditing(name)}
+              removed={() => {
+                if (getRoute() === route) navigate({ ...route, q: undefined }, { replace: true });
+              }}
+            />
           );
         })}
       {editing !== undefined && data && (

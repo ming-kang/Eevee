@@ -62,9 +62,6 @@
   background: var(--bg-canvas);
 }
 
-:root[data-prose-font="mono"] { --font-prose: var(--font-mono); }
-:root[data-prose-font="wenkai"] { --font-prose: "LXGW WenKai", "LXGW WenKai Screen", "Niphra Serif", var(--font-ui); }
-
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg-sidebar: #191a19;

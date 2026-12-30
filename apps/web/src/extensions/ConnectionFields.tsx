@@ -2,7 +2,7 @@ import { deepEqualJson, REDACTED_SECRET } from "@eevee/protocol";
 import { Plus, X } from "lucide-react";
 import { useState } from "react";
 import { Confirm } from "../surfaces/settings/forms.tsx";
-import { Button, IconButton, SegmentedControl } from "../ui/index.ts";
+import { Button, IconButton } from "../ui/index.ts";
 import { type EnvRow, pasteEnvRows } from "../workbench/project-form/fields.ts";
 import { type Connection, connection, presets } from "./connection.ts";
 import { useLabels } from "./labels.ts";
@@ -94,8 +94,7 @@ function PresetChoices({
   }));
   const current = choices.find(({ form }) => deepEqualJson(value, form));
   return (
-    <fieldset className="ext-presets">
-      <legend>{t.presets}</legend>
+    <fieldset className="ext-presets" aria-label={t.presets}>
       {choices.map(({ label, form }) => (
         <Button
           key={form.name}
@@ -103,7 +102,14 @@ function PresetChoices({
           size="sm"
           aria-pressed={current?.form === form}
           onClick={() => {
-            if (current || deepEqualJson(value, { ...connection(), start: value.start }))
+            if (
+              current ||
+              deepEqualJson(value, {
+                ...connection(),
+                transport: value.transport,
+                start: value.start,
+              })
+            )
               change(form);
             else setPending(form);
           }}
@@ -141,7 +147,6 @@ export function ConnectionFields({
   const patch = (fields: Partial<Connection>) => change({ ...value, ...fields });
   return (
     <>
-      {taken && <PresetChoices value={value} change={change} taken={taken} />}
       {taken && (
         <label className="st-field-label">
           {t.name}
@@ -155,75 +160,92 @@ export function ConnectionFields({
           />
         </label>
       )}
-      <div className="ext-options">
+      <label className="st-field-label">
         {t.transport}
-        <SegmentedControl<Connection["transport"]>
-          label={t.transport}
-          options={[
-            { value: "stdio", label: t.local },
-            { value: "http", label: t.remote },
-          ]}
+        <select
+          className="st-field"
           value={value.transport}
-          onChange={(transport) => patch({ transport })}
-        />
-      </div>
+          onChange={(e) =>
+            patch({ transport: e.currentTarget.value === "http" ? "http" : "stdio" })
+          }
+        >
+          <option value="http">{t.remote}</option>
+          <option value="stdio">{t.local}</option>
+        </select>
+      </label>
       {value.transport === "stdio" ? (
-        <>
-          <label className="st-field-label">
-            {t.command}
-            <textarea
-              className="st-field ext-command"
-              rows={2}
-              autoComplete="off"
-              spellCheck={false}
-              value={value.command}
-              placeholder={t.commandHint}
-              onChange={(e) => patch({ command: e.currentTarget.value })}
-            />
-          </label>
-          <label className="st-field-label">
-            {t.cwd}
-            <input
-              className="st-field"
-              autoComplete="off"
-              spellCheck={false}
-              value={value.cwd}
-              onChange={(e) => patch({ cwd: e.currentTarget.value })}
-            />
-          </label>
-          <ValueRows key="env" headers={false} rows={value.env} change={(env) => patch({ env })} />
-        </>
+        <label className="st-field-label">
+          {t.command}
+          <textarea
+            className="st-field ext-command"
+            rows={2}
+            autoComplete="off"
+            spellCheck={false}
+            value={value.command}
+            placeholder={t.commandHint}
+            onChange={(e) => patch({ command: e.currentTarget.value })}
+          />
+        </label>
       ) : (
-        <>
-          <label className="st-field-label">
-            {t.url}
-            <input
-              className="st-field"
-              type="url"
-              autoComplete="off"
-              spellCheck={false}
-              value={value.url}
-              placeholder="https://example.com/mcp"
-              onChange={(e) => patch({ url: e.currentTarget.value })}
+        <label className="st-field-label">
+          {t.url}
+          <input
+            className="st-field"
+            type="url"
+            autoComplete="off"
+            spellCheck={false}
+            value={value.url}
+            placeholder="https://example.com/mcp"
+            onChange={(e) => patch({ url: e.currentTarget.value })}
+          />
+        </label>
+      )}
+      <details className="ext-fold">
+        <summary>{t.advanced}</summary>
+        {value.transport === "stdio" ? (
+          <>
+            {" "}
+            <label className="st-field-label">
+              {t.cwd}
+              <input
+                className="st-field"
+                autoComplete="off"
+                spellCheck={false}
+                value={value.cwd}
+                onChange={(e) => patch({ cwd: e.currentTarget.value })}
+              />
+            </label>
+            <ValueRows
+              key="env"
+              headers={false}
+              rows={value.env}
+              change={(env) => patch({ env })}
             />
-          </label>
+          </>
+        ) : (
           <ValueRows
             key="headers"
             headers
             rows={value.headers}
             change={(headers) => patch({ headers })}
           />
-        </>
+        )}
+        <label className="st-field-label">
+          {t.description}
+          <input
+            className="st-field"
+            autoComplete="off"
+            value={value.description}
+            onChange={(e) => patch({ description: e.currentTarget.value })}
+          />
+        </label>
+      </details>
+      {taken && (
+        <details className="ext-fold">
+          <summary>{t.presets}</summary>
+          <PresetChoices value={value} change={change} taken={taken} />
+        </details>
       )}
-      <label className="st-field-label">
-        {t.description}
-        <input
-          className="st-field"
-          autoComplete="off"
-          value={value.description}
-          onChange={(e) => patch({ description: e.currentTarget.value })}
-        />
-      </label>
     </>
   );
 }

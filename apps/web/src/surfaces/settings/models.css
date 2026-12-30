@@ -1,0 +1,29 @@
+.model-roles { container: roles / inline-size; margin-top:26px; }
+.model-row { display:grid; align-items:center; grid-template-columns:minmax(82px,1fr) minmax(0,2.25fr) minmax(112px,.85fr); min-height:62px; gap:16px; }
+.model-role { font-size:15px; font-weight:550; }
+.model-role small { display:none; }
+.model-columns { color:var(--text-tertiary); min-height:22px; margin-bottom:3px; font-size:13px; }
+.model-choice { min-width:0; width:100%; display:flex; align-items:center; gap:10px; background:var(--bg-raised); color:var(--text-primary); padding:8px 10px; text-align:start; border:1px solid var(--control-edge); border-radius:var(--radius-xs); }
+.model-choice, .model-row select.st-field { min-height:40px; }
+.model-choice:hover, .model-row select.st-field:hover { background-color:var(--bg-hover); }
+.model-choice span,.model-choice small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.model-choice span { flex:1; }
+.model-choice small,.model-choice svg { color:var(--text-tertiary); flex:none; }
+.model-choice small { font-size:13px; max-width:42%; }
+.model-choice[data-unavailable=true] { border-color:var(--warning); }
+.model-choice[data-unavailable=true] span { color:var(--warning); }
+.model-setup { margin:8px 0 16px; color:var(--text-secondary); font-size:var(--ui-text-md); }
+.model-options { margin:14px 0 2px; }
+.model-options h3 { margin:0 0 4px; font-size:13px; font-weight:500; color:var(--text-tertiary); }
+.model-missing { color:var(--text-secondary); display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin-block:12px; }
+@container roles (max-width:470px) {
+ .model-row { grid-template-columns:minmax(0,1fr) 98px; gap:6px 10px; margin-bottom:17px; }
+ .model-columns { display:none; }
+ .model-role { grid-column:1 / -1; font-size:var(--ui-text-md); display:flex; justify-content:space-between; align-items:baseline; }
+ .model-role small { display:inline; font-size:var(--ui-text-xs); color:var(--text-tertiary); font-weight:400; }
+ .model-choice { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 4px; padding:6px 9px; }
+ .model-choice svg { grid-column:2; grid-row:1/3; }
+ .model-choice small { max-width:100%; font-size:var(--ui-text-xs); }
+ .model-choice,.model-row select.st-field { min-height:50px; }
+}
+@media(pointer:coarse){.model-choice,.model-row select.st-field{min-height:44px}}

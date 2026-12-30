@@ -1,4 +1,4 @@
-import type { McpServerConfigPayload } from "@eevee/protocol";
+import { deepEqualJson, type McpServerConfigPayload } from "@eevee/protocol";
 import { useState, useSyncExternalStore } from "react";
 import { useLocale } from "../i18n.ts";
 import { errorDetail } from "../lib/errors.ts";
@@ -9,8 +9,9 @@ import {
   useEditor,
 } from "../surfaces/settings/forms.tsx";
 import { useLabels as useSettingLabels } from "../surfaces/settings/labels.ts";
-import { Dialog, SegmentedControl } from "../ui/index.ts";
+import { Button, Dialog, ErrorBanner, SegmentedControl } from "../ui/index.ts";
 import { ConnectionFields } from "./ConnectionFields.tsx";
+import { ConnectionReview } from "./ConnectionReview.tsx";
 import {
   buildConfig,
   type Connection,
@@ -18,10 +19,10 @@ import {
   connectionChanged,
   validateName,
 } from "./connection.ts";
-import { importServers, parseServers } from "./import.ts";
+import { importServers, parseServers, type ServerEntry, updateServerChoice } from "./import.ts";
 import { useLabels } from "./labels.ts";
 import { mcp, mcpState } from "./mcp-state.ts";
-import { serverConfig, serverNames } from "./policies.ts";
+import { serverConfig, withEnabled } from "./policies.ts";
 
 const forms = createEditor<Connection>();
 const imports = createEditor<string>();
@@ -54,60 +55,103 @@ export function ConnectionDialog({
     !name && json.dirty && !form.dirty ? "json" : "form",
   );
   const editor = mode === "json" ? json : form;
-  let preview: ReturnType<typeof parseServers> | undefined;
-  let issue: string | undefined;
-  if (editor.dirty) {
+  const [review, setReview] = useState<{
+    entries: ServerEntry[];
+    before?: McpServerConfigPayload;
+  }>();
+  const [issue, setIssue] = useState<string>();
+  const enabling = review?.entries.filter(([, entry]) => entry.enabled !== false).length;
+  const close = () => {
+    if (!editor.busy) onClose();
+  };
+  function inspect() {
+    setIssue(undefined);
     try {
-      if (mode === "json") preview = parseServers(json.value, editor.busy ? [] : names, t);
-      else if (!editor.busy) {
-        if (!name) validateName(form.value.name.trim(), names, t);
-        buildConfig(form.value, locale, config);
+      if (mode === "json") {
+        setReview({ entries: parseServers(json.value, names, t) });
+      } else {
+        const id = name ?? form.value.name.trim();
+        if (!name) validateName(id, names, t);
+        else if (connectionChanged(form.base, config)) throw new Error(settings.conflict);
+        const next = buildConfig(form.value, locale, config);
+        setReview({ entries: [[id, next]], before: config });
       }
     } catch (error) {
-      issue = errorDetail(error);
+      setIssue(errorDetail(error));
     }
   }
-  const enabling = preview?.filter(([, entry]) => entry.enabled !== false).length;
-  let saveLabel: string | undefined;
-  if (enabling) saveLabel = t.enableCount(enabling);
-  if (!name && mode === "form" && form.value.start) saveLabel = t.saveAndEnable;
   function save() {
+    if (!review) return;
     void editor.save(async () => {
       let partial = false;
       await mcpState.change(async (latest) => {
-        if (mode === "json") {
-          const result = await importServers(
-            json.value,
-            latest,
-            (id, config) => mcp.upsertServer(id, { config }),
-            t,
-          );
-          if (result) {
-            partial = true;
-            imports.publish("", { base: "", value: result.text, busy: false, error: result.error });
-          }
+        if (name) {
+          const entry = review.entries[0];
+          if (!entry || !deepEqualJson(review.before, serverConfig(latest, name)))
+            throw new Error(settings.conflict);
+          await mcp.upsertServer(name, { config: entry[1] });
           return;
         }
-        const id = name ?? form.value.name.trim();
-        const previous = serverConfig(latest, id);
-        if (name) {
-          if (connectionChanged(form.base, previous)) throw new Error(settings.conflict);
-        } else validateName(id, serverNames(latest), t);
-        const config = buildConfig(form.value, locale, previous);
-        await mcp.upsertServer(id, { config });
+        const result = await importServers(
+          review.entries,
+          latest,
+          (id, config) => mcp.upsertServer(id, { config }),
+          t,
+        );
+        if (result) {
+          partial = true;
+          imports.publish("", { base: "", value: result.text, busy: false, error: result.error });
+          setReview(undefined);
+        }
       }, t.changed);
       settingsChanged();
       if (!partial) onClose();
     });
   }
+  if (review)
+    return (
+      <Dialog
+        key="review"
+        open
+        className="ext-edit"
+        title={t.reviewServers}
+        onClose={close}
+        footer={
+          <>
+            {editor.error != null && <ErrorBanner title={t.saveFailed} error={editor.error} />}
+            <Button disabled={editor.busy} onClick={() => setReview(undefined)}>
+              {t.back}
+            </Button>
+            <Button variant="solid" disabled={!editor.dirty} loading={editor.busy} onClick={save}>
+              {enabling ? t.enableCount(enabling) : t.onlySave}
+            </Button>
+          </>
+        }
+      >
+        <fieldset className="ext-form" disabled={editor.busy}>
+          <ConnectionReview
+            editing={!!name}
+            entries={review.entries}
+            change={(id, enabled) => {
+              if (mode === "json") json.change(updateServerChoice(json.value, id, enabled, t));
+              else form.change({ ...form.value, start: enabled });
+              const entries = review.entries.map(
+                (entry): ServerEntry =>
+                  entry[0] === id ? [id, withEnabled(entry[1], enabled)] : entry,
+              );
+              setReview({ ...review, entries });
+            }}
+          />
+        </fieldset>
+      </Dialog>
+    );
   return (
     <Dialog
+      key="form"
       open
       className="ext-edit"
-      title={name ? `${t.edit} · ${name}` : t.add}
-      onClose={() => {
-        if (!editor.busy) onClose();
-      }}
+      title={name ? `${t.edit} · ${name}` : t.addServer}
+      onClose={close}
       footer={
         <>
           {issue && (
@@ -115,16 +159,17 @@ export function ConnectionDialog({
               {issue}
             </span>
           )}
+          {!editor.dirty && <Button onClick={close}>{settings.cancel}</Button>}
           <SaveControls
             editor={editor}
-            onSave={save}
-            saveLabel={saveLabel}
-            disabled={!!issue || (!!name && !config)}
+            onSave={inspect}
+            saveLabel={t.review}
+            disabled={!!name && !config}
           />
         </>
       }
     >
-      <fieldset disabled={editor.busy} className="ext-form">
+      <fieldset disabled={editor.busy} className="ext-form" onInput={() => setIssue(undefined)}>
         {!name && (
           <SegmentedControl<"form" | "json">
             label={t.add}
@@ -133,7 +178,10 @@ export function ConnectionDialog({
               { value: "form", label: t.form },
               { value: "json", label: t.json },
             ]}
-            onChange={setMode}
+            onChange={(value) => {
+              setIssue(undefined);
+              setMode(value);
+            }}
           />
         )}
         {mode === "json" ? (
@@ -156,24 +204,9 @@ export function ConnectionDialog({
             taken={name ? undefined : names}
           />
         )}
-        {preview && (
-          <div className="ext-review">
-            <strong>
-              {t.importReview} · {preview.length}
-            </strong>
-            {preview.map(([id, entry]) => (
-              <div key={id}>
-                <span>{id}</span>
-                <span>
-                  {"url" in entry ? "HTTP" : "stdio"} ·{" "}
-                  {entry.enabled === false ? t.status.disabled : t.enabled}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-        {!name && mode === "form" && (
-          <label className="ext-check">
+        {mode === "form" && (
+          <label className="ext-check ext-start">
+            {t.start}
             <input
               type="checkbox"
               className="st-switch"
@@ -182,16 +215,9 @@ export function ConnectionDialog({
               checked={form.value.start}
               onChange={(e) => form.change({ ...form.value, start: e.currentTarget.checked })}
             />
-            {t.start}
           </label>
         )}
-        <p className="st-note">
-          {name && !config
-            ? t.missing
-            : !name && mode === "form" && !form.value.start
-              ? t.statusOff
-              : t.trust}
-        </p>
+        {name && !config && <p className="st-note">{t.missing}</p>}
       </fieldset>
     </Dialog>
   );

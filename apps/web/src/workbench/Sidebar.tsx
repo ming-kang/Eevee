@@ -6,7 +6,6 @@ import {
   MessageCircleQuestionMark,
   Moon,
   PanelLeft,
-  Pencil,
   Plus,
   Settings,
   SquareTerminal,
@@ -90,12 +89,6 @@ export function ProjectMenu({
     icon: <Plus size={16} />,
     onSelect: () => runAction("new-project"),
   });
-  if (project)
-    items.push({
-      label: t.projectSettings,
-      icon: <Pencil size={15} />,
-      onSelect: () => navigate({ projectId: project.id, view: "settings", section: "project" }),
-    });
   return (
     <MenuButton
       label={hint ? `${t.switchProject} · ${hint}` : t.switchProject}

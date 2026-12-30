@@ -4,11 +4,9 @@ export const THEME_PRESETS = ["paper", "slate", "graphite", "lagoon"] as const;
 export type ThemePreset = (typeof THEME_PRESETS)[number];
 export type Locale = "zh-CN" | "en";
 export type ThemePreference = "system" | "light" | "dark";
-export type ProseFont = "wenkai" | "sans" | "mono";
 type Preferences = {
   preset: ThemePreset;
   preference: ThemePreference;
-  proseFont: ProseFont;
   fontSize: number;
   locale: Locale;
 };
@@ -16,7 +14,6 @@ type Preferences = {
 const keys = {
   preset: "eevee-theme-preset",
   preference: "eevee-theme",
-  proseFont: "eevee-prose-font",
   fontSize: "eevee-font-size",
   locale: "eevee:locale",
 } satisfies Record<keyof Preferences, string>;
@@ -36,13 +33,11 @@ function size(value: number) {
 function preferences(): Preferences {
   const preset = read("preset");
   const preference = read("preference");
-  const font = read("proseFont");
   const locale = read("locale");
   const language = globalThis.navigator?.language ?? "zh-CN";
   return {
     preset: THEME_PRESETS.find((id) => id === preset) ?? "paper",
     preference: preference === "dark" || preference === "light" ? preference : "system",
-    proseFont: font === "wenkai" || font === "mono" ? font : "sans",
     fontSize: size(Number(read("fontSize"))),
     locale:
       locale === "en" || locale === "zh-CN"
@@ -64,7 +59,6 @@ function apply(prefs: Preferences) {
     const root = document.documentElement;
     root.dataset.theme = scheme;
     root.dataset.themePreset = prefs.preset;
-    root.dataset.proseFont = prefs.proseFont;
     root.style.removeProperty("color-scheme");
     root.style.setProperty("--reading-size", `${prefs.fontSize}px`);
     root.lang = prefs.locale;
@@ -88,7 +82,6 @@ const actions = {
   setPreset: (value: ThemePreset) => set("preset", value),
   setPreference: (value: ThemePreference) => set("preference", value),
   setFontSize: (value: number) => set("fontSize", size(value)),
-  setProseFont: (value: ProseFont) => set("proseFont", value),
   setLocale: (value: Locale) => set("locale", value),
 };
 

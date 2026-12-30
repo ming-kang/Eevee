@@ -20,6 +20,7 @@ import {
   useEditor,
   useTask,
 } from "../surfaces/settings/forms.tsx";
+import type { RoleBindings } from "../surfaces/settings/models.ts";
 import { Button, Dialog, ErrorBanner } from "../ui/index.ts";
 import { ApiSelect, Compatibility, EditorDialog, Field, Filter, Headers } from "./EditorFields.tsx";
 import { safeProblem } from "./fields.ts";
@@ -35,6 +36,7 @@ import {
   modelPatch,
   thinkingRules,
 } from "./model.ts";
+import { RoleUsage } from "./RoleUsage.tsx";
 
 function MatchDialog({
   provider,
@@ -148,6 +150,7 @@ function Thinking({
 
 const drafts = createEditor<ModelDraft>();
 export function ModelDialog({
+  bindings,
   provider,
   model,
   catalog,
@@ -158,6 +161,7 @@ export function ModelDialog({
   model?: ModelDetail;
   catalog: ProviderCatalogResponse;
   close: () => void;
+  bindings: RoleBindings;
   changed: (result: ProviderDetailResponse) => void;
 }) {
   const t = useLabels();
@@ -169,6 +173,7 @@ export function ModelDialog({
     JSON.stringify([provider.id, model?.id]),
     modelDraft(provider, model),
     close,
+    t.modelSaved,
   );
   const draft = editor.value;
   const edit = (patch: Partial<ModelDraft>) => editor.change({ ...draft, ...patch });
@@ -385,6 +390,7 @@ export function ModelDialog({
           }
         >
           {model.isCustom ? t.removeModel : t.resetModel}
+          <RoleUsage provider={provider.id} modelId={model.id} bindings={bindings} />
         </Confirm>
       )}
     </EditorDialog>

@@ -78,6 +78,7 @@ export function useEditor<T>(
   key: string,
   saved: T,
   refresh: () => void,
+  successTitle?: string,
 ) {
   const { pending, subscribe, publish } = store;
   const t = useLabels();
@@ -101,7 +102,7 @@ export function useEditor<T>(
       if (pending.get(key) !== saving) return;
       publish(key);
       refresh();
-      pushToast({ tone: "success", title: t.saved });
+      pushToast({ tone: "success", title: successTitle ?? t.saved });
     } catch (error) {
       if (pending.get(key) !== saving) return;
       publish(key, { ...edit, error });

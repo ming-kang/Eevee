@@ -23,20 +23,21 @@ function UpdateCheck({ version }: { version: string }) {
   return (
     <>
       <div className="st-row">
-        <span>
-          {m.version} · {version}
-        </span>
-        {!version.startsWith("dev") && !found && (
-          <Button
-            variant="outline"
-            size="sm"
-            loading={task.busy}
-            onClick={() => void task.run(async () => setFound(await client.checkForUpdate()))}
-          >
-            {m.check}
-          </Button>
-        )}
-        {found?.action === "none" && <span className="st-note">{m.latest}</span>}
+        <span>{m.version}</span>
+        <div className="st-inline">
+          <span>{version}</span>
+          {!version.startsWith("dev") && !found && (
+            <Button
+              variant="outline"
+              size="sm"
+              loading={task.busy}
+              onClick={() => void task.run(async () => setFound(await client.checkForUpdate()))}
+            >
+              {m.check}
+            </Button>
+          )}
+          {found?.action === "none" && <span className="st-note">{m.latest}</span>}
+        </div>
       </div>
       {found && found.action !== "none" && (
         <div>
@@ -53,7 +54,7 @@ function UpdateCheck({ version }: { version: string }) {
           <div className="st-inline">
             <code>{commands[found.action]}</code>
             <IconButton
-              aria-label={m.copy}
+              aria-label={m.copyCommand}
               onClick={() =>
                 void task.run(async () => {
                   if (found.action === "none") return;
@@ -72,33 +73,28 @@ function UpdateCheck({ version }: { version: string }) {
   );
 }
 
-function Diagnostics() {
+function Diagnostics({ version }: { version: string }) {
   const m = useMaintenanceLabels();
   const t = useLabels();
   const copy = useTask();
   const { data, error, refresh, loading } = useQuery("diagnostics", true, async (signal) => {
-    const [system, health, mcp] = await Promise.all([
+    const [system, mcp] = await Promise.all([
       client.getDiagnostics(signal),
-      client.health(signal),
       client.mcp(undefined).getState(signal),
     ]);
     return {
       system,
-      version: health.engineVersion,
       servers: Object.keys(mcp.servers).length,
       connected: mcp.status.filter((item) => item.status === "connected").length,
     };
   });
   if (error != null) return <ErrorBanner error={error} onRetry={refresh} />;
   if (!data) return <Spinner />;
-  const { system, version, connected, servers } = data;
+  const { system, connected, servers } = data;
   const projects = system.projects.filter((project) => project.state === "active");
   return (
     <>
-      <UpdateCheck version={version} />
       <dl className="st-summary">
-        <dt>{m.data}</dt>
-        <dd>{system.dataDir}</dd>
         <dt>{m.uptime}</dt>
         <dd>
           {Math.floor(system.uptimeMs / 60000)} {m.minutes}
@@ -120,11 +116,15 @@ function Diagnostics() {
           ),
       )}
       {!!system.recentLogs.length && (
-        <details className="st-logs">
+        <details className="st-fold">
           <summary>{m.logs}</summary>
           <pre>{system.recentLogs.join("\n")}</pre>
         </details>
       )}
+      <details className="st-fold">
+        <summary>{m.data}</summary>
+        <p className="st-fold-body">{system.dataDir}</p>
+      </details>
       <div className="st-inline">
         <Button
           variant="outline"
@@ -155,17 +155,32 @@ function Diagnostics() {
 export function Maintenance({ active }: { active: boolean }) {
   const m = useMaintenanceLabels();
   const [open, setOpen] = useState(false);
+  const { data, error, refresh } = useQuery("maintenance:health", active, (signal) =>
+    client.health(signal),
+  );
   return (
     <>
-      <Backup />
-      <details
-        className="st-details"
-        open={open}
-        onToggle={(event) => setOpen(event.currentTarget.open)}
-      >
-        <summary>{m.diagnostics}</summary>
-        {open && active && <Diagnostics />}
-      </details>
+      <section className="st-group">
+        <h2 className="st-heading">{m.system}</h2>
+        {error != null ? (
+          <ErrorBanner error={error} onRetry={refresh} />
+        ) : data ? (
+          <UpdateCheck version={data.engineVersion} />
+        ) : (
+          <Spinner />
+        )}
+        <details className="st-fold" onToggle={(event) => setOpen(event.currentTarget.open)}>
+          <summary>{m.diagnostics}</summary>
+          {open && active && data && (
+            <div className="st-fold-body">
+              <Diagnostics version={data.engineVersion} />
+            </div>
+          )}
+        </details>
+      </section>
+      <section className="st-group">
+        <Backup />
+      </section>
     </>
   );
 }

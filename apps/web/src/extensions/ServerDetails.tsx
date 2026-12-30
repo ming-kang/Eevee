@@ -6,12 +6,13 @@ import {
   type McpServerConfigPayload,
   type McpServerSnapshot,
 } from "@eevee/protocol";
-import { LogOut, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronRight, LogOut, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "../lib/use-query.ts";
 import { LoginDialog } from "../login/LoginDialog.tsx";
 import { Confirm, settingsChanged, useTask } from "../surfaces/settings/forms.tsx";
 import { Button, ErrorBanner, Spinner } from "../ui/index.ts";
+import { ConnectionTarget } from "./ConnectionReview.tsx";
 import { useLabels } from "./labels.ts";
 import { mcp, mcpState } from "./mcp-state.ts";
 import { serverConfig, withEnabled, withExposure, withRole, withToolExposure } from "./policies.ts";
@@ -47,12 +48,10 @@ function Exposure({
 
 function Permissions({
   config,
-  server,
   save,
   busy,
 }: {
   config: McpServerConfigPayload;
-  server?: McpServerSnapshot;
   save: (next: McpServerConfigPayload) => void;
   busy: boolean;
 }) {
@@ -82,24 +81,6 @@ function Permissions({
           change={(value) => save(withExposure(config, value))}
         />
       </div>
-      {!!server?.tools?.length && (
-        <details className="ext-fold">
-          <summary>{t.tools}</summary>
-          {server.tools.map((tool) => (
-            <div className="ext-tool" key={tool.name}>
-              <div>
-                <code>{tool.name}</code>
-                {tool.description && <span className="ext-description">{tool.description}</span>}
-              </div>
-              <Exposure
-                label={tool.name}
-                value={tool.exposure}
-                change={(value) => save(withToolExposure(config, tool.name, value))}
-              />
-            </div>
-          ))}
-        </details>
-      )}
     </fieldset>
   );
 }
@@ -132,10 +113,14 @@ function Logs({ name }: { name: string }) {
   );
 }
 
-type Decision = { kind: "remove" | "signOut"; config?: McpServerConfigPayload };
+type Decision =
+  | { kind: "remove" | "signOut" | "reconnect"; config?: McpServerConfigPayload }
+  | { kind: "enabled"; config: McpServerConfigPayload };
 
 export function ServerDetails({
   name,
+  expanded,
+  toggle,
   config,
   server,
   busy,
@@ -144,6 +129,8 @@ export function ServerDetails({
   draft,
 }: {
   name: string;
+  expanded: boolean;
+  toggle: () => void;
   config?: McpServerConfigPayload;
   server?: McpServerSnapshot;
   busy: boolean;
@@ -157,6 +144,8 @@ export function ServerDetails({
   const [loggingIn, setLoggingIn] = useState(false);
   const [logVersion, setLogVersion] = useState(0);
   const enabled = config ? config.enabled !== false : server?.enabled;
+  const state = server?.status ?? (config?.enabled === false ? "disabled" : "idle");
+  const transport = server?.transport ?? (config && ("url" in config ? "http" : "stdio"));
   const locked = busy || action.busy;
   function commit(write: () => Promise<unknown>, before = config) {
     return mcpState
@@ -172,85 +161,155 @@ export function ServerDetails({
     action.clear();
     setConfirm(undefined);
   };
+  const ask = (decision: Decision) => {
+    action.clear();
+    setConfirm(decision);
+  };
+  function decide(decision: Decision) {
+    switch (decision.kind) {
+      case "enabled":
+        return mcp.upsertServer(name, { config: withEnabled(decision.config, true) });
+      case "reconnect":
+        return mcp.reconnect({ server: name });
+      case "remove":
+        return mcp.deleteServer(name);
+      case "signOut":
+        return mcp.logoutProvider(name);
+    }
+  }
   return (
-    <div className="ext-server-body">
-      {server?.error && <ErrorBanner error={server.error} />}
-      {!server && !config && <p className="st-note">{t.missing}</p>}
-      {(config?.description || server?.description) && (
-        <span className="ext-description">{config?.description || server?.description}</span>
-      )}
-      {!confirm && action.error != null && <ErrorBanner error={action.error} />}
-      <div className="ext-options">
-        <div className="st-inline">
-          {enabled && server?.status === "auth_required" && server.transport === "http" && (
-            <Button variant="solid" disabled={locked} onClick={() => setLoggingIn(true)}>
-              {t.signIn}
-            </Button>
+    <section className="ext-server">
+      <div className="ext-row">
+        <button
+          type="button"
+          className="ext-summary"
+          aria-expanded={expanded}
+          title={name}
+          onClick={toggle}
+        >
+          <ChevronRight size={15} aria-hidden="true" />
+          <span className="st-label">{name}</span>
+          {transport && (
+            <span className="ext-transport">{transport === "http" ? "HTTP" : "stdio"}</span>
           )}
-          {enabled && (
-            <Button
-              variant="outline"
-              disabled={locked}
-              onClick={() =>
-                void action.run(async () => {
-                  await commit(() => mcp.reconnect({ server: name }));
-                  setLogVersion((version) => version + 1);
-                })
-              }
-            >
-              <RefreshCw size={14} />
-              {t.reconnect}
-            </Button>
-          )}
-          {(config || draft) && (
-            <Button variant="outline" disabled={locked} onClick={edit}>
-              {t.edit}
-            </Button>
-          )}
-          {server?.signedIn && (
-            <Button
-              disabled={locked}
-              onClick={() => {
-                action.clear();
-                setConfirm({ kind: "signOut", config });
-              }}
-            >
-              {t.signOut}
-            </Button>
-          )}
-        </div>
+          <span className="ext-count" data-state={state}>
+            {draft && <span className="st-warning">{t.unsaved} · </span>}
+            {server && state === "connected"
+              ? t.tools(server.toolCount)
+              : server || config
+                ? t.status[state]
+                : t.missing}
+          </span>
+        </button>
         {config && (
-          <label className="ext-check">
-            {t.enabled}
+          <label className="ext-check ext-toggle">
             <input
               type="checkbox"
               role="switch"
-              className="st-switch"
+              aria-label={name}
               aria-checked={!!enabled}
               checked={!!enabled}
               disabled={locked}
-              onChange={(e) => save(withEnabled(config, e.currentTarget.checked))}
+              onChange={(e) =>
+                e.currentTarget.checked
+                  ? ask({ kind: "enabled", config })
+                  : save(withEnabled(config, false))
+              }
             />
           </label>
         )}
       </div>
-      {config && <Permissions config={config} server={server} busy={locked} save={save} />}
-      {(server || config) && <Logs key={logVersion} name={name} />}
-      {config && (
-        <Button
-          size="sm"
-          danger
-          variant="outline"
-          disabled={locked || draft}
-          title={draft ? t.unsaved : undefined}
-          onClick={() => {
-            action.clear();
-            setConfirm({ kind: "remove", config });
-          }}
-        >
-          <Trash2 size={14} />
-          {t.remove}
-        </Button>
+      {!confirm && action.error != null && <ErrorBanner error={action.error} />}
+      {expanded && (
+        <div className="ext-server-body">
+          {server?.error && <ErrorBanner error={server.error} />}
+          {!server && !config && <p className="st-note">{t.missing}</p>}
+          <div className="st-inline">
+            {enabled && state === "auth_required" && transport === "http" && (
+              <Button variant="solid" disabled={locked} onClick={() => setLoggingIn(true)}>
+                {t.signIn}
+              </Button>
+            )}
+            {enabled && state !== "connected" && state !== "connecting" && (
+              <Button
+                variant="outline"
+                disabled={locked}
+                onClick={() => ask({ kind: "reconnect", config })}
+              >
+                <RefreshCw size={14} />
+                {t.reconnect}
+              </Button>
+            )}
+          </div>
+          {config && (
+            <fieldset className="ext-permissions" disabled={locked}>
+              {server?.tools?.map((tool) => (
+                <div className="ext-tool" key={tool.name}>
+                  <div>
+                    {tool.description ? (
+                      <details>
+                        <summary>
+                          <code>{tool.name}</code>
+                        </summary>
+                        <span className="ext-tool-info">{tool.description}</span>
+                      </details>
+                    ) : (
+                      <code>{tool.name}</code>
+                    )}
+                  </div>
+                  <Exposure
+                    label={tool.name}
+                    value={tool.exposure}
+                    change={(value) => save(withToolExposure(config, tool.name, value))}
+                  />
+                </div>
+              ))}
+            </fieldset>
+          )}
+          <div className="ext-options">
+            <details className="ext-fold ext-details">
+              <summary>{t.details}</summary>
+              {config && <ConnectionTarget config={config} />}
+              {(config?.description || server?.description) && (
+                <p className="ext-tool-info">{config?.description || server?.description}</p>
+              )}
+              <div className="st-inline">
+                {(config || draft) && (
+                  <Button variant="outline" disabled={locked} onClick={edit}>
+                    {t.edit}
+                  </Button>
+                )}
+                {enabled && state === "connected" && (
+                  <Button
+                    variant="outline"
+                    disabled={locked}
+                    onClick={() => ask({ kind: "reconnect", config })}
+                  >
+                    <RefreshCw size={14} />
+                    {t.reconnect}
+                  </Button>
+                )}
+                {server?.signedIn && (
+                  <Button disabled={locked} onClick={() => ask({ kind: "signOut", config })}>
+                    {t.signOut}
+                  </Button>
+                )}
+              </div>
+              {config && <Permissions config={config} busy={locked} save={save} />}
+              {(server || config) && <Logs key={logVersion} name={name} />}
+            </details>
+            {config && (
+              <Button
+                danger
+                disabled={locked || draft}
+                title={draft ? t.unsaved : undefined}
+                onClick={() => ask({ kind: "remove", config })}
+              >
+                {t.remove}
+              </Button>
+            )}
+          </div>
+        </div>
       )}
       {loggingIn && (
         <LoginDialog
@@ -268,27 +327,39 @@ export function ServerDetails({
         <Confirm
           title={`${t[confirm.kind]} · ${name}`}
           confirm={t[confirm.kind]}
-          danger
-          icon={confirm.kind === "remove" ? <Trash2 size={15} /> : <LogOut size={15} />}
+          danger={confirm.kind === "remove" || confirm.kind === "signOut"}
+          icon={
+            confirm.kind === "remove" ? (
+              <Trash2 size={15} />
+            ) : confirm.kind === "signOut" ? (
+              <LogOut size={15} />
+            ) : undefined
+          }
           busy={action.busy}
           disabled={busy}
           error={action.error}
           onClose={close}
           onConfirm={() =>
             void action.run(async () => {
-              await commit(
-                () =>
-                  confirm.kind === "remove" ? mcp.deleteServer(name) : mcp.logoutProvider(name),
-                confirm.config,
-              );
+              await commit(() => decide(confirm), confirm.config);
+              if (confirm.kind === "reconnect") setLogVersion((v) => v + 1);
               setConfirm(undefined);
               if (confirm.kind === "remove") removed();
             })
           }
         >
-          {confirm.kind === "remove" ? t.removeNote : t.logoutNote}
+          {confirm.kind === "remove" ? (
+            t.removeNote
+          ) : confirm.kind === "signOut" ? (
+            t.logoutNote
+          ) : (
+            <>
+              {confirm.config && <ConnectionTarget config={confirm.config} />}
+              <span className="st-warning">{t.trust}</span>
+            </>
+          )}
         </Confirm>
       )}
-    </div>
+    </section>
   );
 }

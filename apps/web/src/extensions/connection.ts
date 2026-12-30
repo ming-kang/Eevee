@@ -67,20 +67,31 @@ export function splitCommand(line: string, t: Labels) {
   return parts;
 }
 
+function commandLine(config: Extract<McpServerConfigPayload, { command: string }>) {
+  return [config.command, ...(config.args ?? [])].map(quotePart).join(" ");
+}
+
 export function connection(name = "", config?: McpServerConfigPayload): Connection {
   const local = config && "command" in config ? config : undefined;
   const remote = config && "url" in config ? config : undefined;
   return {
     name,
-    transport: remote ? "http" : "stdio",
-    command: local ? [local.command, ...(local.args ?? [])].map(quotePart).join(" ") : "",
+    transport: local ? "stdio" : "http",
+    command: local ? commandLine(local) : "",
     cwd: local?.cwd ?? "",
     env: envRowsFromRecord(local?.env),
     url: remote?.url ?? "",
     headers: envRowsFromRecord(remote?.headers),
     description: config?.description ?? "",
-    start: true,
+    start: config?.enabled !== false,
   };
+}
+
+export function connectionTarget(config: McpServerConfigPayload) {
+  if ("command" in config) return commandLine(config);
+  if (!URL.canParse(config.url)) return REDACTED_SECRET;
+  const url = new URL(config.url);
+  return url.origin + url.pathname + (url.search ? "?…" : "");
 }
 
 export function validateName(name: string, taken: readonly string[], t: Labels) {
@@ -145,8 +156,7 @@ export function buildConfig(form: Connection, locale: Locale, latest?: McpServer
     ...(latest?.roles && { roles: latest.roles }),
     ...(latest?.exposure && { exposure: latest.exposure }),
     ...(latest?.toolExposure && { toolExposure: latest.toolExposure }),
-    ...(latest?.enabled !== undefined && { enabled: latest.enabled }),
-    ...(!latest && !form.start && { enabled: false }),
+    ...(!form.start && { enabled: false }),
     ...(latest?.timeout !== undefined && { timeout: latest.timeout }),
     ...(latest?.protocol && { protocol: latest.protocol }),
     ...(form.description.trim() && { description: form.description.trim() }),

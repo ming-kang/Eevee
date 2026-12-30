@@ -34,7 +34,8 @@ function Readiness() {
         onClick={() =>
           navigate({
             view: "settings",
-            section: provider ? "providers" : "models",
+            section: "models",
+            entry: provider ? "providers" : undefined,
             q: provider ? issue.provider : undefined,
           })
         }

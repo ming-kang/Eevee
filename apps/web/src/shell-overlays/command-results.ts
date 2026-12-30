@@ -111,7 +111,6 @@ const sectionAliases = {
 const generalAliases = {
   language: ["语言", "界面语言", "language", "locale"],
   theme: ["主题", "明暗", "配色", "theme", "color scheme"],
-  font: ["字体", "阅读字体", "font", "typeface"],
   "font-size": [
     "字号",
     "字体大小",
@@ -148,10 +147,14 @@ function actions(
       keywords: `${labels.en[id]} ${labels["zh-CN"][id]}`,
     });
   }
-  const settings = (section: string): Operation => ({
-    kind: "go",
-    route: { view: "settings", projectId, section },
-  });
+  const settings = (section: keyof Labels["sections"]): Operation => {
+    const route = { view: "settings", projectId } as const;
+    if (section === "providers")
+      return { kind: "go", route: { ...route, section: "models", entry: section } };
+    if (section === "usage")
+      return { kind: "go", route: { ...route, section: "project", entry: section } };
+    return { kind: "go", route: { ...route, section } };
+  };
   if (projectId) {
     add("board", { kind: "go", route: { projectId, view: "board" } }, "board");
     add("history", { kind: "go", route: { projectId, view: "history" } });
@@ -176,7 +179,7 @@ function actions(
   if (show("language")) add("language", { kind: "language" });
   for (const section of Object.keys(t.sections) as (keyof Labels["sections"])[]) {
     const id = `settings:${section}`;
-    if (!show(id) || (!projectId && section === "project")) continue;
+    if (!show(id) || (!projectId && (section === "project" || section === "usage"))) continue;
     list.push({
       id,
       label: t.sections[section],

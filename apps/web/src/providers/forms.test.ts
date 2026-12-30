@@ -19,7 +19,7 @@ import {
 import { checkUrl, compatValues, headerRows, headerValues, safeProblem } from "./fields.ts";
 import { labels } from "./messages.ts";
 import { applyCandidate, inheritedCompat, modelDraft, modelPatch, thinkingRules } from "./model.ts";
-import { presetForUrl } from "./presets.ts";
+import * as presets from "./presets.ts";
 
 const t = labels.en;
 const api = "openai-completions";
@@ -79,13 +79,13 @@ test("credentials go to the credential store, not the provider configuration or 
 
 test("known hosts suggest only supported APIs and unused IDs", () => {
   const taken = new Set(["openai", "openai-custom"]);
-  assert.deepEqual(presetForUrl("https://api.openai.com", [api], taken), {
+  assert.deepEqual(presets.presetForUrl("https://api.openai.com", [api], taken), {
     api,
     name: "OpenAI",
     id: "openai-custom-2",
   });
-  assert.equal(presetForUrl("https://api.anthropic.com", [api], taken).api, "");
-  assert.equal(presetForUrl("http://127.0.0.1:1234", [], taken).id, "127-0-0-1");
+  assert.equal(presets.presetForUrl("https://api.anthropic.com", [api], taken).api, "");
+  assert.equal(presets.presetForUrl("http://127.0.0.1:1234", [], taken).id, "127-0-0-1");
 });
 
 test("URL validation rejects credentials, query, fragment, non-HTTP and missing custom URLs", () => {
@@ -99,6 +99,93 @@ test("URL validation rejects credentials, query, fragment, non-HTTP and missing 
     assert.throws(() => checkUrl(value, true, t), /HTTPS/);
   assert.equal(checkUrl("", false, t), "");
   assert.equal(checkUrl(` ${baseUrl} `, true, t), baseUrl);
+});
+
+test("API examples switch independently of the submitted BaseURL and preview inference, not discovery", () => {
+  const base = "https://demo.invalid";
+  const draft = { ...connectionDraft(), baseUrl: `${base}/gateway/v1`, api: "anthropic-messages" };
+  assert.equal(presets.baseExample(api), `${base}/v1`);
+  assert.equal(presets.baseExample("openai-responses"), `${base}/v1`);
+  assert.equal(presets.baseExample(draft.api), base);
+  assert.equal(presets.requestPreview(draft.baseUrl, draft.api), `${base}/gateway/v1/v1/messages`);
+  assert.equal(presets.requestPreview(`${base}/`, api), `${base}/chat/completions`);
+  assert.equal(presets.requestPreview(base, "openai-responses"), `${base}/responses`);
+  assert.equal(probeRequest(draft, t).baseUrl, draft.baseUrl);
+});
+
+test("changing a built-in provider API does not preview its default as the built-in model endpoint", () => {
+  const builtin: ProviderDetail = {
+    ...provider,
+    kind: "builtin",
+    api: "openai-responses",
+    models: [{ ...model, api: "openai-responses" }],
+  };
+  assert.equal(presets.requestPreview(baseUrl, "anthropic-messages", builtin), undefined);
+  assert.equal(
+    presets.requestPreview(baseUrl, "anthropic-messages", { ...builtin, models: [] }),
+    undefined,
+  );
+  assert.equal(
+    presets.requestPreview(baseUrl, "anthropic-messages", provider),
+    `${baseUrl}/v1/messages`,
+  );
+});
+
+test("host presets suggest an API until the user selects one; preview and creation agree", () => {
+  const draft = { ...connectionDraft(), baseUrl: "https://api.anthropic.com" };
+  const taken = new Set<string>();
+  for (const [chosen, expected, path] of [
+    [undefined, "anthropic-messages", "/v1/messages"],
+    ["openai-responses", "openai-responses", "/responses"],
+  ] as const) {
+    const fields = customValues(
+      { ...draft, api: chosen },
+      ["openai-responses", "anthropic-messages"],
+      taken,
+    );
+    assert.equal(fields.api, expected);
+    assert.equal(presets.requestPreview(fields.baseUrl, fields.api), draft.baseUrl + path);
+    assert.equal(createRequest(fields, taken, [], t).api, expected);
+  }
+});
+
+test("request previews omit unsafe or unresolved endpoints", () => {
+  for (const raw of [
+    "https://user:secret@demo.invalid",
+    `${baseUrl}?key=private`,
+    `${baseUrl}#secret`,
+    "https:demo.invalid",
+    "file:///private",
+  ])
+    assert.equal(presets.requestPreview(raw, api), undefined);
+  assert.equal(presets.requestPreview(baseUrl, "unknown"), undefined);
+  assert.equal(presets.requestPreview(baseUrl, "pi-messages"), `${baseUrl}/messages`);
+  assert.equal(
+    presets.requestPreview(baseUrl, "mistral-conversations"),
+    `${baseUrl}/v1/chat/completions`,
+  );
+  assert.equal(
+    presets.requestPreview(baseUrl, "google-interactions"),
+    `${baseUrl}/interactions:createPerUserQuota`,
+  );
+  assert.equal(
+    presets.requestPreview(`${baseUrl}/codex`, "openai-codex-responses"),
+    `${baseUrl}/codex/responses`,
+  );
+});
+
+test("new connections default to Responses with a unique ID and accept a manual model in one request", () => {
+  const taken = new Set(["my-lab"]);
+  const draft = customValues(
+    { ...connectionDraft(), name: "My Lab", baseUrl },
+    [api, "openai-responses"],
+    taken,
+  );
+  assert.equal(draft.api, "openai-responses");
+  assert.equal(draft.id, "my-lab-custom");
+  const request = createRequest(draft, taken, [], t, [{ id: "my/model" }]);
+  assert.deepEqual(request.models, [{ id: "my/model" }]);
+  assert.equal(request.credential, undefined);
 });
 
 test("provider patches omit unchanged fields and use null to remove overrides", () => {
@@ -264,8 +351,8 @@ test("catalog matching preserves IDs and limits API-specific thinking maps to co
 });
 
 test("thinking level labels distinguish singular option from plural config object with exact keys", () => {
-  assert.equal(labels["zh-CN"].thinkingLevel, "thinkingLevel");
+  assert.equal(labels["zh-CN"].thinkingLevel, "ThinkingLevel");
   assert.equal(labels["zh-CN"].thinkingLevels, "thinkingLevels");
-  assert.equal(labels.en.thinkingLevel, "thinkingLevel");
+  assert.equal(labels.en.thinkingLevel, "ThinkingLevel");
   assert.equal(labels.en.thinkingLevels, "thinkingLevels");
 });

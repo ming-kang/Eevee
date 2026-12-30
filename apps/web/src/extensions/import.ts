@@ -26,7 +26,7 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-export function parseServers(text: string, taken: string[], t: Labels) {
+function readServers(text: string, t: Labels) {
   let root: unknown;
   try {
     root = JSON.parse(text);
@@ -35,6 +35,20 @@ export function parseServers(text: string, taken: string[], t: Labels) {
   }
   const entries = record(root) ? (root.mcpServers ?? root.servers ?? root) : undefined;
   if (!record(entries) || !Object.keys(entries).length) throw new Error(t.emptyJSON);
+  return { root, entries };
+}
+
+export function updateServerChoice(text: string, name: string, enabled: boolean, t: Labels) {
+  const { root, entries } = readServers(text, t);
+  const raw = entries[name];
+  if (!record(raw)) throw new Error(t.invalidConfig);
+  delete raw.disabled;
+  raw.enabled = enabled;
+  return JSON.stringify(root, null, 2);
+}
+
+export function parseServers(text: string, taken: string[], t: Labels) {
+  const { entries } = readServers(text, t);
   return Object.entries(entries).map(([name, raw]) => {
     validateName(name, taken, t);
     if (!record(raw)) throw new Error(`${name} · ${t.invalidConfig}`);
@@ -49,13 +63,16 @@ export function parseServers(text: string, taken: string[], t: Labels) {
   });
 }
 
+export type ServerEntry = readonly [string, McpServerConfigPayload];
+
 export async function importServers(
-  text: string,
+  servers: ServerEntry[],
   state: McpStateResponse,
   save: (name: string, config: McpServerConfigPayload) => Promise<McpStateResponse>,
   t: Labels,
 ) {
-  const servers = parseServers(text, serverNames(state), t);
+  const taken = serverNames(state);
+  for (const [name] of servers) validateName(name, taken, t);
   const added: string[] = [];
   let current = state;
   for (const [name, config] of servers) {

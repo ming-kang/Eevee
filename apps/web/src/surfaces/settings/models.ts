@@ -50,11 +50,49 @@ export function sameModel(model: ModelInfo, choice: ModelChoice | null) {
   return model.provider === choice?.provider && model.id === choice.modelId;
 }
 
-export function groupedModels(models: ModelInfo[], query: string) {
+export function mergeBindings(base: Bindings, draft: Bindings, saved: Bindings): Bindings {
+  const merged = { ...draft };
+  for (const role of roles) if (deepEqualJson(draft[role], base[role])) merged[role] = saved[role];
+  return merged;
+}
+
+export type RoleBindings = { saved: Bindings; draft: Bindings };
+
+export function roleUsage(saved: Bindings, draft: Bindings, provider: string, modelId?: string) {
+  const matches = (choice: ModelChoice | null) =>
+    choice?.provider === provider && (modelId === undefined || choice.modelId === modelId);
+  return {
+    current: roles.filter((role) => matches(saved[role])),
+    pending: roles.filter(
+      (role) => matches(draft[role]) && !deepEqualJson(saved[role], draft[role]),
+    ),
+  };
+}
+
+export function modelRequirement(value: Bindings, models: ModelInfo[]) {
+  if (!value.Router) return "router";
+  if (!WORKER_PROFILES.some((role) => value[role])) return "worker";
+  if (
+    roles.some(
+      (role) => value[role] && !models.some((m) => m.available && sameModel(m, value[role])),
+    )
+  )
+    return "unavailable";
+  return undefined;
+}
+
+export function groupedModels(
+  models: ModelInfo[],
+  query: string,
+  preferred?: string,
+  names?: ReadonlyMap<string, string>,
+) {
   const words = query.toLowerCase().trim().split(/\s+/);
   const filtered = models.filter(({ provider, id, name, available }) => {
-    const text = `${provider} ${name} ${id}`.toLowerCase();
+    const text = `${provider} ${names?.get(provider) ?? ""} ${name} ${id}`.toLowerCase();
     return available && words.every((word) => text.includes(word));
   });
+  if (preferred)
+    filtered.sort((a, b) => Number(b.provider === preferred) - Number(a.provider === preferred));
   return Map.groupBy(filtered, (model) => model.provider);
 }

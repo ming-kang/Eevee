@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { useLocale } from "../i18n.ts";
 import { client } from "../lib/client.ts";
 import { settingsChanged, useTask } from "../surfaces/settings/forms.tsx";
+import type { RoleBindings } from "../surfaces/settings/models.ts";
 import { Button, Dialog, ErrorBanner, IconButton, pushToast } from "../ui/index.ts";
 import { DiscoveryDialog } from "./DiscoveryDialog.tsx";
 import { Filter } from "./EditorFields.tsx";
@@ -106,12 +107,13 @@ function TestDialog({ model, close }: { model: ModelDetail; close: () => void })
 }
 
 type Props = {
+  bindings: RoleBindings;
   provider: ProviderDetail;
   catalog: ProviderCatalogResponse;
   changed: (result: ProviderDetailResponse) => void;
 };
 
-export function ProviderModels({ provider, catalog, changed }: Props) {
+export function ProviderModels({ provider, catalog, changed, bindings }: Props) {
   const t = useLabels();
   const locale = useLocale();
   const [query, setQuery] = useState("");
@@ -134,7 +136,7 @@ export function ProviderModels({ provider, catalog, changed }: Props) {
   return (
     <section className="pv-models">
       <div className="pv-toolbar">
-        <h3 className="st-heading">
+        <h3 className="pv-subhead">
           {t.models} · {provider.models.length}
         </h3>
         <div className="pv-actions">
@@ -210,6 +212,7 @@ export function ProviderModels({ provider, catalog, changed }: Props) {
       {matches.length > limit && <Button onClick={() => setLimit(limit + 50)}>{t.more}</Button>}
       {editor && (
         <ModelDialog
+          bindings={bindings}
           provider={provider}
           catalog={catalog}
           model={editor === "new" ? undefined : editor}

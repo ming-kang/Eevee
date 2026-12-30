@@ -1,131 +1,45 @@
 import type {
   AffectedModelReference,
+  ListProvidersResponse,
   ProviderCatalogResponse,
   ProviderDetail,
   ProviderSummary,
+  ReadinessIssue,
 } from "@eevee/protocol";
-import { ArrowLeft, ChevronRight, Plus, RotateCcw, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronRight, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocale } from "../i18n.ts";
 import { client } from "../lib/client.ts";
 import { useQuery } from "../lib/use-query.ts";
 import { loginText } from "../login/labels.ts";
-import { formatHash } from "../route.ts";
-import { getRoute, navigate, useRoute } from "../router-store.ts";
 import { Confirm, settingsChanged, useTask } from "../surfaces/settings/forms.tsx";
-import { Button, ErrorBanner, pushToast, Spinner } from "../ui/index.ts";
+import { type Role, type RoleBindings, roles } from "../surfaces/settings/models.ts";
+import { Button, ErrorBanner, IconButton, pushToast, Spinner } from "../ui/index.ts";
 import { ConnectionDialog } from "./ConnectionDialog.tsx";
-import { Filter } from "./EditorFields.tsx";
 import { safeProblem } from "./fields.ts";
-import { type Labels, useLabels } from "./labels.ts";
+import { useLabels } from "./labels.ts";
 import { ProviderAuth } from "./ProviderAuth.tsx";
 import { ProviderModels } from "./ProviderModels.tsx";
+import { managed } from "./provider-list.ts";
+import { RoleUsage } from "./RoleUsage.tsx";
 import "./providers.css";
 
-function managed(p: ProviderSummary) {
-  return !!(p.configured || p.hasConfigOverride || p.kind === "custom");
-}
-
-function method(p: ProviderSummary, t: Labels) {
-  if (p.configured)
-    return p.authType === "oauth" ? "OAuth" : p.authType === "api_key" ? t.key : t.configured;
-  if (managed(p)) return t.notConfigured;
-  if (p.authMethods.oauth) return p.authMethods.oauthLabel ?? "OAuth";
-  return p.authMethods.apiKey ? t.key : p.id;
-}
-
-function ProviderList({ providers }: { providers: ProviderSummary[] }) {
-  const route = useRoute();
-  const t = useLabels();
-  const locale = useLocale();
-  const [adding, setAdding] = useState(false);
-  const [query, setQuery] = useState("");
-  const catalog = useQuery("catalog", adding, client.getProviderCatalog);
-  const search = query.trim().toLowerCase();
-  const items = providers
-    .filter((p) =>
-      [
-        p.id,
-        p.name,
-        p.authMethods.oauthLabel,
-        p.authMethods.oauthName,
-        loginText(method(p, t), locale),
-      ].some((value) => value?.toLowerCase().includes(search)),
-    )
-    .sort((a, b) => a.name.localeCompare(b.name));
-  return (
-    <>
-      <div className="pv-toolbar">
-        <Filter label={t.search} value={query} change={setQuery} />
-        <Button
-          variant="outline"
-          loading={catalog.loading}
-          onClick={() => {
-            if (adding) catalog.refresh();
-            else setAdding(true);
-          }}
-        >
-          <Plus size={14} />
-          {t.add}
-        </Button>
-      </div>
-      {adding && catalog.error != null && (
-        <ErrorBanner error={safeProblem(catalog.error)} onRetry={catalog.refresh} />
-      )}
-      {adding && catalog.data && (
-        <ConnectionDialog
-          catalog={catalog.data}
-          taken={new Set(providers.map((p) => p.id))}
-          close={() => setAdding(false)}
-          changed={({ provider }) => {
-            if (getRoute() === route) navigate({ ...route, q: provider.id });
-          }}
-        />
-      )}
-      {!items.length && <p className="st-note">{t.noResults}</p>}
-      {[true, false].map((group) => {
-        const entries = items.filter((p) => managed(p) === group);
-        if (!entries.length) return null;
-        return (
-          <section key={String(group)}>
-            <h2 className="st-heading">{group ? t.connections : t.builtin}</h2>
-            {entries.map((p) => (
-              <a className="pv-row" key={p.id} href={formatHash({ ...route, q: p.id })}>
-                <div className="pv-name">
-                  <span title={p.id}>
-                    {p.name}
-                    {p.id === "openai-codex" && ` · ${t.legacy}`}
-                  </span>
-                  <small className="st-note">
-                    {p.kind === "custom" && `${t.custom} · `}
-                    {loginText(method(p, t), locale)}
-                  </small>
-                </div>
-                <span className="st-note">
-                  {t.models} · {p.modelCount}
-                </span>
-                <ChevronRight size={15} />
-              </a>
-            ))}
-          </section>
-        );
-      })}
-    </>
-  );
-}
-
 type Changed = (response: { affectedRoles?: AffectedModelReference[] }) => void;
+export type ProviderTarget = { id: string; role?: Role };
 
 function ProviderPane({
   provider,
   catalog,
   changed,
+  bindings,
+  removed,
 }: {
   provider: ProviderDetail;
   catalog: ProviderCatalogResponse;
   changed: Changed;
+  bindings: RoleBindings;
+  removed: () => void;
 }) {
-  const route = useRoute();
   const t = useLabels();
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -134,16 +48,7 @@ function ProviderPane({
   const remove = custom ? t.removeProvider : t.reset;
   return (
     <>
-      <div className="pv-toolbar">
-        <h2 className="st-heading" title={provider.id}>
-          {provider.name}
-        </h2>
-        <a className="pv-link" href={formatHash({ ...route, section: "models", q: undefined })}>
-          {t.roles}
-          <ChevronRight size={14} />
-        </a>
-      </div>
-      <ProviderAuth provider={provider} />
+      <ProviderAuth provider={provider} bindings={bindings} />
       <div className="st-row pv-connection">
         <div className="pv-name">
           <span>{t.connection}</span>
@@ -188,76 +93,176 @@ function ProviderPane({
               const response = await client.deleteProvider(provider.id);
               changed(response);
               setRemoving(false);
-              if (custom && getRoute() === route)
-                navigate({ ...route, q: undefined }, { replace: true });
+              if (custom) removed();
               settingsChanged();
             })
           }
         >
           {custom ? t.deleteWarning : t.resetWarning}
+          <RoleUsage bindings={bindings} provider={provider.id} />
         </Confirm>
       )}
-      <ProviderModels provider={provider} catalog={catalog} changed={changed} />
+      <ProviderModels provider={provider} catalog={catalog} changed={changed} bindings={bindings} />
     </>
   );
 }
 
-export function ProvidersPanel({ active }: { active: boolean }) {
-  const t = useLabels();
-  const route = useRoute();
-  const list = useQuery("providers", active, client.listProviders);
-  const selected = list.data?.providers.find((p) => p.id === route.q);
-  const catalog = useQuery("catalog", active && !!selected, client.getProviderCatalog);
-  const detail = useQuery(`provider:${selected?.id}`, active && !!selected, (signal) =>
-    client.getProviderDetail(selected?.id ?? "", signal),
-  );
-  const { refresh } = list;
+function ExpandedProvider({
+  id,
+  bindings,
+  changed,
+  removed,
+}: {
+  id: string;
+  bindings: RoleBindings;
+  changed: Changed;
+  removed: () => void;
+}) {
+  const catalog = useQuery("catalog", true, client.getProviderCatalog);
+  const detail = useQuery(id, true, (signal) => client.getProviderDetail(id, signal));
   const { refresh: refreshDetail } = detail;
   const { refresh: refreshCatalog } = catalog;
   useEffect(() => {
-    if (!active) return;
     const reload = () => {
-      refresh();
       refreshDetail();
       refreshCatalog();
     };
     window.addEventListener("eevee:settings-changed", reload);
     return () => window.removeEventListener("eevee:settings-changed", reload);
-  }, [active, refresh, refreshDetail, refreshCatalog]);
+  }, [refreshDetail, refreshCatalog]);
+  const error = detail.error ?? catalog.error;
+  if (error != null)
+    return (
+      <ErrorBanner
+        error={safeProblem(error)}
+        onRetry={() => {
+          refreshDetail();
+          refreshCatalog();
+        }}
+      />
+    );
+  if (!detail.data || !catalog.data) return <Spinner />;
+  return (
+    <ProviderPane
+      provider={detail.data.provider}
+      catalog={catalog.data}
+      changed={changed}
+      bindings={bindings}
+      removed={removed}
+    />
+  );
+}
+
+function ProviderHeading({
+  provider: p,
+  open,
+  onClick,
+  warning,
+}: {
+  provider: ProviderSummary;
+  open: boolean;
+  onClick: () => void;
+  warning: boolean;
+}) {
+  const t = useLabels();
+  const locale = useLocale();
+  const method =
+    p.kind === "custom"
+      ? t.custom
+      : p.authType === "oauth"
+        ? loginText(p.authMethods.oauthName ?? "OAuth", locale)
+        : p.authType === "api_key"
+          ? t.key
+          : "";
+  return (
+    <button
+      className="pv-heading"
+      type="button"
+      aria-expanded={open}
+      title={p.id}
+      onClick={onClick}
+    >
+      <ChevronRight size={15} />
+      <span className="pv-title">
+        {p.name}
+        {p.id === "openai-codex" && ` · ${t.legacy}`}
+      </span>
+      {method && <span className="pv-method">{method}</span>}
+      <span className={warning ? "st-warning" : "pv-count"}>
+        {warning ? t.notConfigured : t.modelCount(p.modelCount)}
+      </span>
+    </button>
+  );
+}
+
+type Props = {
+  list: ListProvidersResponse;
+  bindings: RoleBindings;
+  issues: Map<string, ReadinessIssue[]>;
+  selected?: ProviderTarget;
+  select: (target?: ProviderTarget) => void;
+  add: () => void;
+  resume: (role: Role, id: string) => void;
+  locate: boolean;
+};
+export function ProvidersPanel({
+  list,
+  bindings,
+  issues,
+  selected,
+  select,
+  add,
+  resume,
+  locate,
+}: Props) {
+  const t = useLabels();
+  const root = useRef<HTMLElement>(null);
   const reload = useTask();
   const [affected, setAffected] = useState<AffectedModelReference[]>([]);
-  if (!active) return null;
-  if (list.error != null) return <ErrorBanner error={safeProblem(list.error)} onRetry={refresh} />;
-  if (!list.data) return <Spinner />;
-  const error = detail.error ?? catalog.error;
+  const refs = new Set(
+    roles.flatMap((role) => [bindings.saved[role]?.provider, bindings.draft[role]?.provider]),
+  );
+  const providers = list.providers.filter(
+    (p) => managed(p) || refs.has(p.id) || issues.has(p.id) || p.id === selected?.id,
+  );
+  const missing = selected && !providers.some((p) => p.id === selected.id);
+  const absent = [...issues.entries()].filter(([id]) => !providers.some((p) => p.id === id));
+  useLayoutEffect(() => {
+    if (missing || (!selected && !locate)) return;
+    const section = root.current;
+    const target =
+      section?.querySelector<HTMLElement>(".pv-heading[aria-expanded=true]") ?? section;
+    if (!target) return;
+    target.scrollIntoView({ block: "nearest" });
+    target.focus({ preventScroll: true });
+  }, [selected, locate, missing]);
   return (
-    <>
+    <section className="pv-section" ref={root} tabIndex={-1} aria-label={t.providers}>
       <div className="pv-toolbar">
-        {route.q ? (
-          <a className="pv-link" href={formatHash({ ...route, q: undefined })}>
-            <ArrowLeft size={14} />
-            {t.all}
-          </a>
-        ) : (
-          <h2 className="st-heading">{t.all}</h2>
-        )}
-        <Button
-          size="sm"
-          loading={reload.busy}
-          onClick={() =>
-            void reload.run(async () => {
-              const result = await client.reloadModels();
-              settingsChanged();
-              if (!result.diagnostics.length) pushToast({ tone: "success", title: t.reloaded });
-            })
-          }
-        >
-          <RotateCcw size={14} />
-          {t.reload}
-        </Button>
+        <h2 className="st-heading">{t.providers}</h2>
+        <div className="pv-actions">
+          <IconButton
+            size="sm"
+            aria-label={t.reload}
+            loading={reload.busy}
+            onClick={() =>
+              void reload.run(async () => {
+                const result = await client.reloadModels();
+                settingsChanged();
+                if (!result.diagnostics.length) pushToast({ tone: "success", title: t.reloaded });
+              })
+            }
+          >
+            <RotateCcw size={15} />
+          </IconButton>
+          <Button variant="outline" onClick={add}>
+            <Plus size={15} />
+            {t.connect}
+          </Button>
+        </div>
       </div>
       {reload.error != null && <ErrorBanner error={safeProblem(reload.error)} />}
-      {list.data.diagnostics?.map(({ path, line, column, message }) => (
+      {list.diagnostics?.map(({ path, line, column, message }) => (
         <ErrorBanner
           key={`${path}:${line}:${column}`}
           title={t.diagnostic}
@@ -272,30 +277,72 @@ export function ProvidersPanel({ active }: { active: boolean }) {
               {item.modelId} · {item.impact === "missing" ? t.unavailable : t.changed}
             </div>
           ))}
-          <a href={formatHash({ ...route, section: "models", q: undefined })}>{t.affected}</a>
         </aside>
       )}
-      {!selected && !list.loading && route.q && <p className="st-note">{t.missing}</p>}
-      {!selected ? (
-        <ProviderList providers={list.data.providers} />
-      ) : error != null ? (
-        <ErrorBanner
-          error={safeProblem(error)}
-          onRetry={() => {
-            refreshDetail();
-            refreshCatalog();
-          }}
-        />
-      ) : detail.data && catalog.data ? (
-        <ProviderPane
-          key={selected.id}
-          provider={detail.data.provider}
-          catalog={catalog.data}
-          changed={(response) => setAffected(response.affectedRoles ?? [])}
-        />
-      ) : (
-        <Spinner />
-      )}
-    </>
+      {absent.map(([id, items]) => (
+        <div key={id} className="pv-warning" role="status">
+          <span>
+            {id} · {t.missing}
+          </span>
+          <RoleUsage bindings={bindings} provider={id} />
+          {items
+            .filter((i) => i.code !== "model_provider_missing")
+            .map((issue) => (
+              <ErrorBanner key={issue.message} error={issue} />
+            ))}
+        </div>
+      ))}
+      {missing && !issues.has(selected.id) && <p className="st-note">{t.missing}</p>}
+      {!providers.length && !absent.length && <p className="st-note">{t.none}</p>}
+      {providers.map((p) => {
+        const open = p.id === selected?.id;
+        const role = selected?.role;
+        const problems = issues.get(p.id) ?? [];
+        const authIssue = problems.some((issue) => issue.area === "auth");
+        const needAuth = authIssue || !p.configured;
+        return (
+          <div key={p.id} className="pv-item">
+            <div className="pv-line">
+              <ProviderHeading
+                provider={p}
+                open={open}
+                warning={needAuth}
+                onClick={() => select(open ? undefined : { id: p.id })}
+              />
+              {!open && needAuth && (
+                <Button size="sm" onClick={() => select({ id: p.id })}>
+                  {p.authMethods.oauth ? t.login : p.authMethods.apiKey ? t.setKey : t.edit}
+                </Button>
+              )}
+            </div>
+            {(open || !!problems.length) && (
+              <div className="pv-indent">
+                <RoleUsage bindings={bindings} provider={p.id} />
+                {problems
+                  .filter((issue) => issue.area !== "auth")
+                  .map((issue) => (
+                    <ErrorBanner key={issue.message} error={issue} />
+                  ))}
+                {open && (
+                  <>
+                    {role && (
+                      <Button variant="outline" onClick={() => resume(role, p.id)}>
+                        {t.selectRole(role)}
+                      </Button>
+                    )}
+                    <ExpandedProvider
+                      id={p.id}
+                      bindings={bindings}
+                      changed={(response) => setAffected(response.affectedRoles ?? [])}
+                      removed={() => select()}
+                    />
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </section>
   );
 }

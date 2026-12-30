@@ -34,12 +34,24 @@ export function projectForm(
   };
 }
 
+export type BasicField = "title" | "instructions";
+
+export function basicPatch(
+  base: ProjectForm,
+  field: BasicField,
+  value: string,
+): UpdateProjectRequest {
+  if (base[field] === value) return {};
+  if (field === "instructions") return { sharedInstructions: value || null };
+  const title = value.trim();
+  return title && title !== base.title ? { title } : {};
+}
+
 export function projectChanges(base: ProjectForm, value: ProjectForm, locale: Locale) {
-  const patch: UpdateProjectRequest = {};
-  const title = value.title.trim();
-  if (title !== base.title) patch.title = title;
-  if (value.instructions !== base.instructions)
-    patch.sharedInstructions = value.instructions || null;
+  const patch: UpdateProjectRequest = {
+    ...basicPatch(base, "title", value.title),
+    ...basicPatch(base, "instructions", value.instructions),
+  };
   const { roots, issues } = workspaceEdits(value.rows, locale);
   const before = workspaceEdits(base.rows).roots;
   if (!deepEqualJson(before, roots)) patch.workspaces = { revision: base.revision, roots };
@@ -58,7 +70,7 @@ export function projectChanges(base: ProjectForm, value: ProjectForm, locale: Lo
   ) {
     patch.env = Object.keys(env.env).length ? env.env : null;
   }
-  const valid = !!title && !Object.keys(issues).length && !(env && "issue" in env);
+  const valid = !!value.title.trim() && !Object.keys(issues).length && !(env && "issue" in env);
   return { patch, removed, moved, valid };
 }
 

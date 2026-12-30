@@ -5,11 +5,9 @@ import {
   type SendShortcut,
   writeSendShortcut,
 } from "../../composer/send-shortcut.ts";
-import { client } from "../../lib/client.ts";
-import { preference } from "../../render/genui/preference.ts";
 import { THEME_PRESETS, useThemeSettings } from "../../store/settings-store.ts";
-import { ErrorBanner, IconButton, SegmentedControl, Spinner } from "../../ui/index.ts";
-import { Setting, settingsChanged, useSettings, useTask } from "./forms.tsx";
+import { ErrorBanner, IconButton, SegmentedControl } from "../../ui/index.ts";
+import { Setting, useSettings, useTask } from "./forms.tsx";
 import { useLabels } from "./labels.ts";
 import { Network } from "./Network.tsx";
 import type { GeneralTarget } from "./navigation.ts";
@@ -86,54 +84,20 @@ function InputSettings() {
         }
         hint={blocked && t[status]}
       >
-        <input
-          id="st-notification"
-          type="checkbox"
-          role="switch"
-          className="st-switch"
-          aria-label={t.notifications}
-          aria-checked={status === "on"}
-          checked={status === "on"}
-          disabled={blocked || task.busy}
-          onChange={(event) => toggleNotifications(event.currentTarget.checked)}
-        />
-      </Setting>
-      {task.error != null && <ErrorBanner error={task.error} />}
-    </>
-  );
-}
-
-function InteractiveContent({ settings }: { settings: ReturnType<typeof useSettings> }) {
-  const t = useLabels();
-  const task = useTask();
-  const enabled = settings.data?.genui !== false;
-  const toggle = () =>
-    void task.run(async () => {
-      const saved = await client.patchSettings({ genui: !enabled });
-      preference.update(saved.genui !== false);
-      settingsChanged();
-    });
-  return (
-    <>
-      <h2 className="st-heading">{t.global}</h2>
-      {settings.error != null ? (
-        <ErrorBanner error={settings.error} onRetry={settings.refresh} />
-      ) : settings.data ? (
-        <Setting label={t.genui} hint={t.genuiNote}>
+        <label className="st-switch-hit">
           <input
+            id="st-notification"
             type="checkbox"
-            className="st-switch"
             role="switch"
-            aria-label={t.genui}
-            aria-checked={enabled}
-            checked={enabled}
-            disabled={task.busy || settings.loading}
-            onChange={toggle}
+            className="st-switch"
+            aria-label={t.notifications}
+            aria-checked={status === "on"}
+            checked={status === "on"}
+            disabled={blocked || task.busy}
+            onChange={(event) => toggleNotifications(event.currentTarget.checked)}
           />
-        </Setting>
-      ) : (
-        <Spinner />
-      )}
+        </label>
+      </Setting>
       {task.error != null && <ErrorBanner error={task.error} />}
     </>
   );
@@ -142,10 +106,9 @@ function InteractiveContent({ settings }: { settings: ReturnType<typeof useSetti
 const targets: Record<GeneralTarget, string> = {
   theme: '.st-preset[aria-pressed="true"]',
   language: '.st-language [aria-pressed="true"]',
-  font: '.st-font [aria-pressed="true"]',
   "font-size": ".st-stepper input",
   notifications: "#st-notification:enabled",
-  proxy: "#st-proxy",
+  proxy: "#st-proxy-enabled:enabled",
 };
 
 export function Appearance({ active, target }: { active: boolean; target?: GeneralTarget }) {
@@ -168,143 +131,135 @@ export function Appearance({ active, target }: { active: boolean; target?: Gener
   const [number, setNumber] = useState<string>();
   return (
     <>
-      <h2 className="st-heading">{t.browser}</h2>
-      <Setting label={t.scheme}>
-        <SegmentedControl
-          className="st-modes"
-          label={t.scheme}
-          value={settings.preference}
-          options={[
-            {
-              value: "system",
-              label: (
-                <>
-                  <Monitor size={14} />
-                  {t.system}
-                </>
-              ),
-            },
-            {
-              value: "light",
-              label: (
-                <>
-                  <Sun size={14} />
-                  {t.light}
-                </>
-              ),
-            },
-            {
-              value: "dark",
-              label: (
-                <>
-                  <Moon size={14} />
-                  {t.dark}
-                </>
-              ),
-            },
-          ]}
-          onChange={settings.setPreference}
-        />
-      </Setting>
-      <fieldset className="st-presets" aria-label={t.theme}>
-        {THEME_PRESETS.map((preset) => (
-          <button
-            type="button"
-            key={preset}
-            className="st-preset"
-            data-preset={preset}
-            aria-pressed={settings.preset === preset}
-            onClick={() => settings.setPreset(preset)}
-          >
-            <span aria-hidden="true" className="st-sample">
-              <span />
-            </span>
-            {t[preset]}
-            {preset === settings.preset && <Check size={14} aria-hidden="true" />}
-          </button>
-        ))}
-      </fieldset>
-      <Setting label={t.size} hint={t.sizeNote}>
-        <div className="st-inline">
-          {fontSize !== 16 && (
+      <section className="st-group">
+        <div className="st-head">
+          <h2 className="st-heading">{t.look}</h2>
+          <SegmentedControl
+            className="st-modes"
+            label={t.scheme}
+            value={settings.preference}
+            options={[
+              {
+                value: "system",
+                label: (
+                  <>
+                    <Monitor size={14} />
+                    {t.system}
+                  </>
+                ),
+              },
+              {
+                value: "light",
+                label: (
+                  <>
+                    <Sun size={14} />
+                    {t.light}
+                  </>
+                ),
+              },
+              {
+                value: "dark",
+                label: (
+                  <>
+                    <Moon size={14} />
+                    {t.dark}
+                  </>
+                ),
+              },
+            ]}
+            onChange={settings.setPreference}
+          />
+        </div>
+        <fieldset className="st-presets" aria-label={t.theme}>
+          {THEME_PRESETS.map((preset) => (
+            <button
+              type="button"
+              key={preset}
+              className="st-preset"
+              data-preset={preset}
+              aria-pressed={settings.preset === preset}
+              onClick={() => settings.setPreset(preset)}
+            >
+              <span aria-hidden="true" className="st-sample">
+                <span />
+              </span>
+              <span>
+                {preset === settings.preset && <Check size={14} aria-hidden="true" />}
+                {t[preset]}
+              </span>
+            </button>
+          ))}
+        </fieldset>
+        <Setting label={t.language}>
+          <SegmentedControl
+            className="st-language"
+            label={t.language}
+            value={settings.locale}
+            options={[
+              { value: "zh-CN", label: <span lang="zh-CN">中文</span> },
+              { value: "en", label: <span lang="en">English</span> },
+            ]}
+            onChange={settings.setLocale}
+          />
+        </Setting>
+        <Setting label={t.size}>
+          <div className="st-inline">
             <IconButton aria-label={t.resetSize} onClick={() => setFontSize(16)}>
               <RotateCcw size={14} />
             </IconButton>
-          )}
-          <div className="st-stepper">
-            <IconButton
-              aria-label={t.decrease}
-              disabled={fontSize <= 12}
-              onClick={() => setFontSize(fontSize - 1)}
-            >
-              <Minus size={14} />
-            </IconButton>
-            <label>
-              <input
-                type="number"
-                inputMode="numeric"
-                aria-label={t.size}
-                min={12}
-                max={20}
-                value={number ?? fontSize}
-                onChange={(event) => {
-                  const value = event.currentTarget.valueAsNumber;
-                  setNumber(event.currentTarget.value);
-                  if (Number.isInteger(value) && value >= 12 && value <= 20) setFontSize(value);
-                }}
-                onBlur={() => {
-                  if (number && Number(number) > 0) setFontSize(Number(number));
-                  setNumber(undefined);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") event.currentTarget.blur();
-                }}
-              />{" "}
-              px
-            </label>
-            <IconButton
-              aria-label={t.increase}
-              disabled={fontSize >= 20}
-              onClick={() => setFontSize(fontSize + 1)}
-            >
-              <Plus size={14} />
-            </IconButton>
+            <div className="st-stepper">
+              <IconButton
+                aria-label={t.decrease}
+                disabled={fontSize <= 12}
+                onClick={() => setFontSize(fontSize - 1)}
+              >
+                <Minus size={14} />
+              </IconButton>
+              <label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  aria-label={t.size}
+                  min={12}
+                  max={20}
+                  value={number ?? fontSize}
+                  onChange={(event) => {
+                    const value = event.currentTarget.valueAsNumber;
+                    setNumber(event.currentTarget.value);
+                    if (Number.isInteger(value) && value >= 12 && value <= 20) setFontSize(value);
+                  }}
+                  onBlur={() => {
+                    if (number && Number(number) > 0) setFontSize(Number(number));
+                    setNumber(undefined);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.currentTarget.blur();
+                  }}
+                />{" "}
+                px
+              </label>
+              <IconButton
+                aria-label={t.increase}
+                disabled={fontSize >= 20}
+                onClick={() => setFontSize(fontSize + 1)}
+              >
+                <Plus size={14} />
+              </IconButton>
+            </div>
           </div>
+        </Setting>
+        <div className="st-reading">
+          {t.previewStart}
+          <code>README.md</code>
+          {t.previewEnd}
         </div>
-      </Setting>
-      <div className="st-reading">
-        一本书可以有很多种读法。
-        <br />
-        Take a moment to read. <code>page 42</code>
-      </div>
-      <Setting label={t.font}>
-        <SegmentedControl
-          className="st-font"
-          label={t.font}
-          value={settings.proseFont}
-          options={[
-            { value: "wenkai", label: t.wenkai },
-            { value: "sans", label: t.sans },
-            { value: "mono", label: t.mono },
-          ]}
-          onChange={settings.setProseFont}
-        />
-      </Setting>
-      <Setting label={t.language}>
-        <SegmentedControl
-          className="st-language"
-          label={t.language}
-          value={settings.locale}
-          options={[
-            { value: "zh-CN", label: <span lang="zh-CN">中文</span> },
-            { value: "en", label: <span lang="en">English</span> },
-          ]}
-          onChange={settings.setLocale}
-        />
-      </Setting>
-      <InputSettings />
-      <InteractiveContent settings={engine} />
-      <Network settings={engine} />
+      </section>
+      <section className="st-group">
+        <InputSettings />
+      </section>
+      <section className="st-group">
+        <Network settings={engine} />
+      </section>
     </>
   );
 }

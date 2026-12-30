@@ -13,7 +13,14 @@ import {
 } from "@eevee/protocol";
 import { type Draft, emptyDraft, readyFile } from "../../composer/draft-model.ts";
 import { labels as settingsLabels } from "./labels.ts";
-import { backupChanges, diagnosticsSummary, proxyValue, removedOverrides } from "./maintenance.ts";
+import {
+  backupChanges,
+  diagnosticsSummary,
+  proxyChange,
+  proxyDraft,
+  proxyValue,
+  removedOverrides,
+} from "./maintenance.ts";
 import { bindings, groupedModels, levels, modelChanges, selectModel } from "./models.ts";
 import { assetBlock, projectChanges, projectConflict, projectForm } from "./project.ts";
 import { usageReport } from "./usage.ts";
@@ -146,11 +153,29 @@ test("deletion is blocked for all four draft locations, pending uploads, reads a
 });
 
 test("proxy clearing and bypass parsing do not write unrelated settings", () => {
-  assert.equal(proxyValue({ url: "  ", noProxy: "localhost" }), null);
-  assert.deepEqual(proxyValue({ url: " localhost:4500 ", noProxy: " a, b  , c " }), {
+  assert.equal(proxyValue({ enabled: false, url: "  ", noProxy: "localhost" }), null);
+  assert.deepEqual(proxyValue({ enabled: true, url: " localhost:4500 ", noProxy: " a, b  , c " }), {
     url: "http://localhost:4500",
     noProxy: "a,b,c",
   });
+});
+
+test("disabling a proxy clears the Engine setting without losing this session’s draft", () => {
+  const saved = { url: "http://user:password@host:8888", noProxy: "local, test" };
+  const base = proxyDraft(saved);
+  const off = { ...base, enabled: false };
+  assert.deepEqual(proxyChange(base, off, saved), { patch: { proxy: null } });
+  assert.deepEqual(proxyChange(base, off, undefined), { patch: null });
+  assert.deepEqual(proxyChange(base, off, { url: "http://different" }), { conflict: true });
+  const draft = proxyDraft(undefined, saved);
+  assert.deepEqual(draft, off);
+  assert.deepEqual(proxyChange(draft, { ...draft, enabled: true }, undefined), {
+    patch: { proxy: { url: saved.url, noProxy: "local,test" } },
+  });
+  assert.deepEqual(proxyDraft(undefined), { enabled: false, url: "" });
+  for (const url of ["", "  ", "socks5://host", "http://proxy/path"]) {
+    assert.equal(proxyValue({ enabled: true, url }), undefined);
+  }
 });
 
 test("import preview distinguishes absent provider definitions and pruned overrides", () => {
@@ -229,7 +254,7 @@ test("usage includes tools once, distinguishes unknown prices and separates dail
   assert.equal(report.roles.router.tokens, 6);
 });
 
-test("model role thinking level label uses exact config key spelling", () => {
-  assert.equal(settingsLabels["zh-CN"].thinkingLevel, "thinkingLevel");
-  assert.equal(settingsLabels.en.thinkingLevel, "thinkingLevel");
+test("model role thinking level label keeps the English display spelling", () => {
+  assert.equal(settingsLabels["zh-CN"].thinkingLevel, "ThinkingLevel");
+  assert.equal(settingsLabels.en.thinkingLevel, "ThinkingLevel");
 });

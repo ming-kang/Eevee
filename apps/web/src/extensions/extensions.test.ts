@@ -10,10 +10,11 @@ import {
   buildConfig,
   connection,
   connectionChanged,
+  connectionTarget,
   splitCommand,
   validateName,
 } from "./connection.ts";
-import { importServers, parseServers } from "./import.ts";
+import { importServers, parseServers, updateServerChoice } from "./import.ts";
 import { labels } from "./labels.ts";
 import { McpStore } from "./mcp-state.ts";
 import {
@@ -43,7 +44,7 @@ const updated: McpStateResponse = {
   status: [],
 };
 
-test("skill searches combine name, description and path; restoring defaults keeps other global policies", () => {
+test("skill search matches visible names and descriptions only; restoring defaults keeps other global policies", () => {
   const current = {
     skills: [skill],
     diagnostics: [],
@@ -51,7 +52,8 @@ test("skill searches combine name, description and path; restoring defaults keep
     projectPolicy: { elsewhere: "model" },
   } as const;
   const latest = { ...current, skills: [skill], diagnostics: [] };
-  assert.equal(matchingSkills([skill], "DOCS extract READ").length, 1);
+  assert.equal(matchingSkills([skill], "extract READ").length, 1);
+  assert.deepEqual(matchingSkills([skill], "DOCS"), []);
   assert.deepEqual(matchingSkills([skill], "extract other"), []);
   assert.deepEqual(globalPolicy(latest, skill, "model"), { archive: "disabled" });
   assert.deepEqual(globalPolicy(latest, skill, "disabled"), {
@@ -132,7 +134,7 @@ test("an HTTP edit retains redacted headers and OAuth, adopts fresh grants, and 
 });
 
 test("the structured form can save without starting and mixed JSON keeps disabled servers off", () => {
-  const local = { ...connection("local"), command: "runner" };
+  const local = { ...connection("local"), transport: "stdio" as const, command: "runner" };
   assert.deepEqual(buildConfig({ ...local, start: false }, "en"), {
     type: "stdio",
     command: "runner",
@@ -152,6 +154,56 @@ test("the structured form can save without starting and mixed JSON keeps disable
     servers.map(([, entry]) => entry.enabled !== false),
     [true, false, false],
   );
+});
+
+test("review shows the command with argument boundaries, but not environment or HTTP credentials", () => {
+  assert.equal(
+    connectionTarget({ command: "run", args: ["a b", "--preview"], env: { KEY: "secret" } }),
+    'run "a b" --preview',
+  );
+  assert.equal(
+    connectionTarget({
+      url: "https://name:pass@example.test/mcp?key=secret#token",
+      headers: { Authorization: "secret" },
+    }),
+    "https://example.test/mcp?…",
+  );
+});
+
+test("back from JSON review keeps per-server decisions without dropping other input fields", () => {
+  const text = JSON.stringify({
+    servers: { docs: { command: "one", disabled: true, extra: "keep" }, local: { command: "two" } },
+  });
+  const updated = updateServerChoice(updateServerChoice(text, "docs", true, t), "local", false, t);
+  assert.deepEqual(JSON.parse(updated).servers.docs, {
+    command: "one",
+    enabled: true,
+    extra: "keep",
+  });
+  assert.deepEqual(
+    parseServers(updated, [], t).map(([, entry]) => entry.enabled),
+    [true, false],
+  );
+});
+
+test("reviewed entries are saved with explicit per-server choices, including initially disabled servers", async () => {
+  const entries = parseServers(
+    '{"local":{"command":"one"},"remote":{"url":"https://example.test","disabled":true}}',
+    [],
+    t,
+  );
+  const saved = new Map<string, McpServerConfigPayload>();
+  await importServers(
+    entries.map(([name, config]) => [name, withEnabled(config, name === "remote")]),
+    state,
+    async (name, config) => {
+      saved.set(name, config);
+      return state;
+    },
+    t,
+  );
+  assert.deepEqual(saved.get("local"), { command: "one", enabled: false });
+  assert.deepEqual(saved.get("remote"), { url: "https://example.test" });
 });
 
 test("global tools and role defaults are removed without losing matching wildcard exceptions", () => {
@@ -214,10 +266,17 @@ test("imports validate the whole batch first; partial failures retain only uncom
     second: { command: "two" },
     third: { command: "three" },
   };
-  await assert.rejects(importServers(JSON.stringify({ ...entries, invalid: {} }), state, save, t));
-  await assert.rejects(importServers(JSON.stringify({ ...entries, existing: {} }), state, save, t));
+  assert.throws(() => parseServers(JSON.stringify({ ...entries, invalid: {} }), [], t));
+  await assert.rejects(
+    importServers(
+      parseServers(JSON.stringify({ ...entries, existing: { command: "run" } }), [], t),
+      state,
+      save,
+      t,
+    ),
+  );
   assert.deepEqual(saved, []);
-  const result = await importServers(JSON.stringify(entries), state, save, t);
+  const result = await importServers(parseServers(JSON.stringify(entries), [], t), state, save, t);
   assert.ok(result);
   assert.deepEqual(saved, ["first"]);
   assert.match(result.error.message, /Transport mismatch/);

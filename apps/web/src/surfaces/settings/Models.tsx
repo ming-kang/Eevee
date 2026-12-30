@@ -1,276 +1,425 @@
-import type { EngineSettings, ModelChoice, ModelInfo } from "@eevee/protocol";
-import { Check, ChevronRight, ChevronsUpDown } from "lucide-react";
+import type { ModelChoice, ModelInfo, ProviderSummary } from "@eevee/protocol";
+import { Check, ChevronDown, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { client } from "../../lib/client.ts";
 import { useQuery } from "../../lib/use-query.ts";
 import { runAction } from "../../lib/workbench-actions.ts";
+import { safeProblem } from "../../providers/fields.ts";
+import { movePickerFocus, PickerSearch } from "../../providers/PickerSearch.tsx";
+import { ProviderPicker } from "../../providers/ProviderPicker.tsx";
+import { ProvidersPanel, type ProviderTarget } from "../../providers/ProvidersPanel.tsx";
+import { modelIssues } from "../../providers/provider-list.ts";
+import { useRoute } from "../../router-store.ts";
 import { useProjects } from "../../store/projects-store.ts";
 import { Button, Dialog, ErrorBanner, Spinner } from "../../ui/index.ts";
 import { createEditor, SaveControls, settingsChanged, useEditor, useSettings } from "./forms.tsx";
 import { useLabels } from "./labels.ts";
+import { useModelLabels } from "./model-labels.ts";
 import {
   type Bindings,
   bindings,
   groupedModels,
   levels,
+  mergeBindings,
   modelChanges,
+  modelRequirement,
   type Role,
   roles,
   sameModel,
   selectModel,
 } from "./models.ts";
+import "./models.css";
 
-type Manage = (providerId?: string) => void;
 const modelEditor = createEditor<Bindings>();
+type Picker =
+  | { view: "models"; role: Role; preferred?: string }
+  | { view: "providers"; role?: Role; back?: boolean };
 
 function ChooseModel({
-  role,
+  picker,
   models,
   current,
+  providers,
+  loading,
+  error,
+  retry,
   choose,
   close,
+  connect,
+  manage,
 }: {
-  role: Role;
+  picker: Extract<Picker, { view: "models" }>;
   models: ModelInfo[];
   current: ModelChoice | null;
-  choose: (model: ModelChoice | null) => void;
+  providers: ProviderSummary[];
+  loading: boolean;
+  error?: unknown;
+  retry: () => void;
+  choose: (choice: ModelChoice | null) => void;
   close: () => void;
+  connect: () => void;
+  manage: (id: string) => void;
 }) {
   const t = useLabels();
+  const m = useModelLabels();
   const [query, setQuery] = useState("");
-  const groups = groupedModels(models, query);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    input.current?.focus();
-  }, []);
+  const { role, preferred } = picker;
+  const names = new Map(providers.map((p) => [p.id, p.name]));
+  const groups = groupedModels(models, query, preferred, names);
+  const target = preferred ?? current?.provider;
+  const missing =
+    target && !loading && !error && !models.some((model) => model.provider === target);
+  const pick = (model: ModelInfo) => choose(selectModel(model, current));
   return (
     <Dialog
       open
-      title={`${role} · ${t.model}`}
+      title={`${role} · ${m.pick}`}
+      initialFocusRef={input}
       onClose={close}
+      className="pv-picker"
       footer={
         <>
-          {current && <Button onClick={() => choose(null)}>{t.select}</Button>}
-          <Button onClick={close}>{t.cancel}</Button>
+          {current && role !== "Router" && (
+            <Button className="pv-start" onClick={() => choose(null)}>
+              {m.clear}
+            </Button>
+          )}
+          <Button onClick={connect}>
+            <Plus size={15} />
+            {m.connect}
+          </Button>
         </>
       }
     >
-      <input
-        className="st-field st-find"
-        ref={input}
-        value={query}
-        type="search"
-        aria-label={t.modelSearch}
-        placeholder={t.modelSearch}
-        onChange={(e) => setQuery(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape" && query) {
-            e.preventDefault();
-            setQuery("");
-          }
+      <PickerSearch
+        input={input}
+        label={t.modelSearch}
+        query={query}
+        change={setQuery}
+        submit={() => {
+          const first = groups.values().next().value?.[0];
+          if (!loading && !error && first) pick(first);
         }}
       />
-      {!groups.size && <p className="st-note">{t.noMatches}</p>}
-      {Array.from(groups, ([provider, choices]) => (
-        <div key={provider} className="st-choices">
-          <h3>{provider}</h3>
-          {choices.map((model) => (
-            <button
-              key={model.id}
-              type="button"
-              aria-pressed={sameModel(model, current)}
-              onClick={() => choose(selectModel(model, current))}
-            >
+      {error != null ? (
+        <ErrorBanner error={error} onRetry={retry} />
+      ) : loading ? (
+        <Spinner />
+      ) : (
+        <>
+          {missing && (
+            <div className="model-missing">
               <span>
-                {model.id}
-                {model.name !== model.id && <small>{model.name}</small>}
+                {names.get(target) ?? target} · {m.missing}
               </span>
-              {sameModel(model, current) && <Check size={16} />}
-            </button>
+              <Button variant="outline" onClick={() => manage(target)}>
+                {t.manage}
+              </Button>
+            </div>
+          )}
+          {!groups.size && !missing && <p className="st-note">{t.noMatches}</p>}
+          {Array.from(groups, ([provider, choices]) => (
+            <div key={provider} className="model-options">
+              <h3 title={provider}>{names.get(provider) ?? provider}</h3>
+              {choices.map((model) => (
+                <button
+                  key={model.id}
+                  type="button"
+                  className="pv-option-row"
+                  aria-pressed={sameModel(model, current)}
+                  onKeyDown={movePickerFocus}
+                  onClick={() => pick(model)}
+                >
+                  <span>
+                    {model.id}
+                    {model.name !== model.id && <small>{model.name}</small>}
+                  </span>
+                  {sameModel(model, current) && <Check size={16} />}
+                </button>
+              ))}
+            </div>
           ))}
-        </div>
-      ))}
+        </>
+      )}
     </Dialog>
   );
 }
 
-function RoleSettings({
-  models,
-  settings,
-  loading,
-  refresh,
+function RoleRow({
+  role,
+  choice,
+  model,
+  first,
+  busy,
+  change,
+  pick,
 }: {
-  models: ModelInfo[];
-  settings: EngineSettings;
-  loading: boolean;
-  refresh: () => void;
+  role: Role;
+  choice: ModelChoice | null;
+  model?: ModelInfo;
+  first: boolean;
+  busy: boolean;
+  change: (value: ModelChoice) => void;
+  pick: () => void;
 }) {
   const t = useLabels();
-  const [choosing, setChoosing] = useState<Role>();
-  const editor = useEditor(modelEditor, "roles", bindings(settings), refresh);
-  const { value, busy } = editor;
-  const save = () =>
-    void editor.save(async () => {
-      const latest = await client.getSettings();
-      const changes = modelChanges(editor.base, value, bindings(latest));
-      if (changes.conflict) throw new Error(`${changes.conflict} · ${t.conflict}`);
-      if (Object.keys(changes.patch.models ?? {}).length) await client.patchSettings(changes.patch);
-      settingsChanged();
-    });
+  const m = useModelLabels();
+  const supported = levels(model);
+  const label = `${role} · ${t.thinkingLevel}`;
+  const unavailable = !!choice && !model;
   return (
-    <>
-      <p className="st-note">{t.modelNote}</p>
-      {roles.map((role) => {
-        const choice = value[role];
-        const model = models.find((model) => sameModel(model, choice));
-        const supported = levels(model);
-        const current =
-          choice?.thinkingLevel && supported.includes(choice.thinkingLevel)
-            ? choice.thinkingLevel
-            : supported.includes("off")
-              ? "off"
-              : supported[0];
-        return (
-          <div className="st-model" key={role}>
-            <div className="st-label">
-              {role}
-              <small>{t[role]}</small>
-            </div>
-            <button
-              type="button"
-              className="st-model-button"
-              aria-label={`${role} · ${t.model}`}
-              title={choice ? `${choice.provider} / ${choice.modelId}` : t.select}
-              disabled={busy}
-              onClick={() => setChoosing(role)}
-            >
-              <span>
-                {choice?.modelId ?? t.select}
-                {choice && (
-                  <small className={model ? undefined : "st-warning"}>
-                    {choice.provider}
-                    {!model && ` · ${t.unavailable}`}
-                  </small>
-                )}
-              </span>
-              <ChevronsUpDown size={14} />
-            </button>
-            {choice && supported.length > 1 && (
-              <select
-                className="st-field"
-                aria-label={`${role} · ${t.thinkingLevel}`}
-                title={`${role} · ${t.thinkingLevel}`}
-                disabled={busy}
-                value={current}
-                onChange={(event) => {
-                  const thinkingLevel = supported.find(
-                    (level) => level === event.currentTarget.value,
-                  );
-                  if (thinkingLevel)
-                    editor.change({ ...value, [role]: { ...choice, thinkingLevel } });
-                }}
-              >
-                {supported.map((level) => (
-                  <option key={level} value={level}>
-                    {level}
-                  </option>
-                ))}
-              </select>
-            )}
-            {supported.length === 1 && (
-              <span className="st-note" title={t.thinkingLevel}>
-                {current}
-              </span>
-            )}
-          </div>
-        );
-      })}
-      <SaveControls editor={editor} onSave={save} disabled={loading} />
-      {choosing && (
-        <ChooseModel
-          role={choosing}
-          current={value[choosing]}
-          models={models}
-          close={() => setChoosing(undefined)}
-          choose={(model) => {
-            editor.change({ ...value, [choosing]: model });
-            setChoosing(undefined);
+    <div className="model-row">
+      <div className="model-role" title={t[role]}>
+        {role}
+        {!!supported.length && <small>{t.thinkingLevel}</small>}
+      </div>
+      <button
+        className="model-choice"
+        data-role={role}
+        type="button"
+        disabled={busy}
+        onClick={pick}
+        aria-label={`${role} · ${t.model}`}
+        title={choice ? `${choice.provider} / ${choice.modelId}` : m.pick}
+        data-unavailable={unavailable}
+      >
+        <span>{choice?.modelId ?? (first ? m.connect : m.pick)}</span>
+        {choice && <small>{choice.provider}</small>}
+        <ChevronDown size={14} />
+      </button>
+      {unavailable ? (
+        <span className="st-warning">{t.unavailable}</span>
+      ) : choice && supported.length > 1 ? (
+        <select
+          className="st-field"
+          aria-label={label}
+          title={label}
+          disabled={busy}
+          value={
+            choice.thinkingLevel && supported.includes(choice.thinkingLevel)
+              ? choice.thinkingLevel
+              : ""
+          }
+          onChange={(event) => {
+            const thinkingLevel = supported.find((level) => level === event.currentTarget.value);
+            change({
+              provider: choice.provider,
+              modelId: choice.modelId,
+              ...(thinkingLevel && { thinkingLevel }),
+            });
           }}
-        />
-      )}
-    </>
+        >
+          <option value="">{m.default}</option>
+          {supported.map((level) => (
+            <option key={level} value={level}>
+              {level}
+            </option>
+          ))}
+        </select>
+      ) : choice ? (
+        <span className="st-note" title={label}>
+          {supported[0] ?? m.unsupported}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
-export function Models({ active, manage }: { active: boolean; manage: Manage }) {
-  const t = useLabels();
-  const { projects, loading } = useProjects();
+function useModelData(active: boolean) {
   const settings = useSettings(active);
   const catalog = useQuery("available", active, (signal) =>
     client.listModels({ available: true, signal }),
   );
   const readiness = useQuery("ready", active, client.ready);
-  const { refresh } = readiness;
-  const { refresh: reloadModels } = catalog;
+  const providers = useQuery("providers", active, client.listProviders);
+  const { refresh: refreshReady } = readiness;
+  const { refresh: refreshCatalog } = catalog;
+  const { refresh: refreshProviders } = providers;
   useEffect(() => {
     if (!active) return;
     const reload = () => {
-      refresh();
-      reloadModels();
+      refreshCatalog();
+      refreshReady();
+      refreshProviders();
     };
     window.addEventListener("eevee:settings-changed", reload);
     return () => window.removeEventListener("eevee:settings-changed", reload);
-  }, [active, refresh, reloadModels]);
-  const models = catalog.data?.models.filter((model) => model.available);
-  const issues = readiness.data?.issues.filter(
-    (issue) =>
-      ["router_model", "worker_model", "auth"].includes(issue.area) &&
-      issue.code !== "model_unconfigured",
-  );
-  const error = settings.error ?? catalog.error;
-  const reload = () => {
-    settings.refresh();
-    reloadModels();
-    refresh();
+  }, [active, refreshCatalog, refreshReady, refreshProviders]);
+  return { settings, catalog, readiness, providers };
+}
+
+export function Models({ active }: { active: boolean }) {
+  const route = useRoute();
+  const t = useLabels();
+  const m = useModelLabels();
+  const { projects, loading } = useProjects();
+  const { settings, catalog, readiness, providers } = useModelData(active);
+  const [picker, setPicker] = useState<Picker>();
+  const [selected, select] = useState<ProviderTarget>();
+  const locate = route.entry === "providers";
+  const target = locate ? route.q : undefined;
+  useEffect(() => {
+    if (active) select(target ? { id: target } : undefined);
+  }, [active, target]);
+  const saved = bindings(settings.data ?? {});
+  const editor = useEditor(modelEditor, "roles", saved, settings.refresh, m.saved);
+  const value = mergeBindings(editor.base, editor.value, saved);
+  const issues = modelIssues(readiness.data?.issues ?? []);
+  const models =
+    catalog.data?.models.filter(
+      (model) => model.available && !issues.unauthenticated.has(model.provider),
+    ) ?? [];
+  const ready =
+    !catalog.loading &&
+    !!catalog.data &&
+    !settings.loading &&
+    !!settings.data &&
+    !readiness.loading;
+  const requirement = ready ? modelRequirement(value, models) : undefined;
+  const refs = { saved, draft: value };
+  const resume = (role: Role, preferred?: string) => setPicker({ view: "models", role, preferred });
+  const closeProviders = () => {
+    if (picker?.view === "providers" && picker.back && picker.role) resume(picker.role);
+    else setPicker(undefined);
   };
+  const manage = (id: string) => {
+    select({ id, role: picker?.role });
+    setPicker(undefined);
+  };
+  const connected = (id: string) => {
+    if (picker?.role) resume(picker.role, id);
+    else manage(id);
+  };
+  const save = () =>
+    void editor.save(async () => {
+      const latest = bindings(await client.getSettings());
+      const changes = modelChanges(editor.base, editor.value, latest);
+      if (changes.conflict) throw new Error(`${changes.conflict} · ${t.conflict}`);
+      const reason = modelRequirement(mergeBindings(editor.base, editor.value, latest), models);
+      if (reason) throw new Error(m[reason]);
+      if (Object.keys(changes.patch.models ?? {}).length) await client.patchSettings(changes.patch);
+      settingsChanged();
+    });
+  if (!active) return null;
+  if (settings.error != null)
+    return <ErrorBanner error={settings.error} onRetry={settings.refresh} />;
+  if (!settings.data) return <Spinner />;
   return (
     <>
-      <div className="st-row">
-        <h2 className="st-label">{t.defaults}</h2>
-        <Button
-          variant="outline"
-          onClick={() => manage(issues?.find((issue) => issue.provider)?.provider)}
-        >
-          {t.manage}
-          <ChevronRight size={15} />
-        </Button>
-      </div>
-      {error != null ? (
-        <ErrorBanner error={error} onRetry={reload} />
-      ) : !models || !settings.data ? (
-        <Spinner />
-      ) : (
-        <>
-          {!models.length && <p className="st-note">{t.noModels}</p>}
-          {issues?.map((issue) => (
-            <ErrorBanner key={`${issue.area}:${issue.provider}:${issue.message}`} error={issue} />
-          ))}
-          <RoleSettings
-            models={models}
-            settings={settings.data}
-            loading={catalog.loading || settings.loading}
-            refresh={reload}
+      <section className="model-roles" aria-label={t.models}>
+        {catalog.error != null ? (
+          <ErrorBanner error={catalog.error} onRetry={catalog.refresh} />
+        ) : !catalog.data ? (
+          <Spinner />
+        ) : (
+          <>
+            {!roles.some((role) => value[role]) && <p className="model-setup">{m.setup}</p>}
+            <div className="model-row model-columns" aria-hidden="true">
+              <span>{m.role}</span>
+              <span>{t.model}</span>
+              {roles.some((role) => value[role]) && <span>{t.thinkingLevel}</span>}
+            </div>
+            {roles.map((role) => (
+              <RoleRow
+                key={role}
+                role={role}
+                choice={value[role]}
+                first={!models.length && role === "Router"}
+                model={models.find((model) => sameModel(model, value[role]))}
+                busy={editor.busy}
+                change={(choice) => editor.change({ ...editor.value, [role]: choice })}
+                pick={() => {
+                  if (!models.length && !value[role]) setPicker({ view: "providers", role });
+                  else resume(role);
+                }}
+              />
+            ))}
+            {requirement && roles.some((role) => value[role]) && requirement !== "unavailable" && (
+              <p className="model-setup" role="status">
+                {m[requirement]}
+              </p>
+            )}
+          </>
+        )}
+        {editor.dirty && (
+          <SaveControls
+            editor={editor}
+            disabled={!ready || !!requirement}
+            saveLabel={m.save}
+            onSave={save}
           />
-        </>
+        )}
+        {issues.other
+          .filter((issue) => issue.code !== "model_unconfigured" || (!ready && !editor.dirty))
+          .map((issue) => (
+            <ErrorBanner key={issue.message} error={issue} />
+          ))}
+        {readiness.error != null && (
+          <ErrorBanner error={readiness.error} onRetry={readiness.refresh} />
+        )}
+        {readiness.data?.ready && !editor.dirty && !loading && !projects.length && (
+          <div className="st-row">
+            <span>{t.setupDone}</span>
+            <Button variant="solid" onClick={() => runAction("new-project")}>
+              {t.create}
+            </Button>
+          </div>
+        )}
+      </section>
+      {providers.error != null ? (
+        <ErrorBanner error={safeProblem(providers.error)} onRetry={providers.refresh} />
+      ) : providers.data ? (
+        <ProvidersPanel
+          list={providers.data}
+          bindings={refs}
+          issues={issues.providers}
+          selected={selected}
+          select={select}
+          locate={locate}
+          resume={resume}
+          add={() => setPicker({ view: "providers" })}
+        />
+      ) : (
+        <Spinner />
       )}
-      {readiness.error != null && <ErrorBanner error={readiness.error} onRetry={refresh} />}
-      {readiness.data?.ready && !loading && !projects.length && (
-        <div className="st-row">
-          <span>{t.setupDone}</span>
-          <Button variant="solid" onClick={() => runAction("new-project")}>
-            {t.create}
-          </Button>
-        </div>
+      {picker?.view === "models" && (
+        <ChooseModel
+          picker={picker}
+          models={models}
+          current={value[picker.role]}
+          providers={providers.data?.providers ?? []}
+          loading={catalog.loading || readiness.loading}
+          error={catalog.error}
+          retry={catalog.refresh}
+          choose={(choice) => {
+            editor.change({ ...editor.value, [picker.role]: choice });
+            setPicker(undefined);
+          }}
+          close={() => setPicker(undefined)}
+          connect={() => setPicker({ view: "providers", role: picker.role, back: true })}
+          manage={manage}
+        />
+      )}
+      {picker?.view === "providers" && !providers.data && (
+        <Dialog open title={m.connect} onClose={closeProviders}>
+          {providers.error != null ? (
+            <ErrorBanner error={safeProblem(providers.error)} onRetry={providers.refresh} />
+          ) : (
+            <Spinner />
+          )}
+        </Dialog>
+      )}
+      {picker?.view === "providers" && providers.data && (
+        <ProviderPicker
+          providers={providers.data.providers}
+          unauthenticated={issues.unauthenticated}
+          bindings={refs}
+          role={picker.role}
+          close={closeProviders}
+          connected={connected}
+          manage={manage}
+        />
       )}
     </>
   );

@@ -1,0 +1,40 @@
+.st-project-dialog.ui-dialog { max-width: min(calc(100vw - 24px), 456px); }
+.st-project-basic {
+  display: grid;
+  grid-template-columns: clamp(68px, 14cqi, 100px) minmax(0, 1fr) auto;
+  align-items: center;
+  text-align: start;
+  width: 100%;
+  gap: 10px;
+  min-height: 50px;
+  padding: 6px 0;
+  border-radius: var(--radius-sm);
+}
+.st-project-basic:lang(en) { grid-template-columns: clamp(84px, 14cqi, 100px) minmax(0, 1fr) auto; }
+.st-project-basic bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-body); }
+.st-project-basic svg, .st-workspace svg, .st-workspace > span { color: var(--text-tertiary); flex: none; }
+.st-project-basic:hover, .st-workspace > button:first-child:hover { background: var(--bg-hover); }
+.st-project-section, .st-project-more { border-top: 1px solid var(--border); margin-top: 20px; padding-top: 20px; }
+.st-project-section h2 { font-size: var(--ui-section-size); font-weight: 600; line-height: 1.5; margin: 0; }
+.st-workspace-head, .st-workspace { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.st-workspace-head { margin-bottom: 8px; flex-wrap: wrap; min-height: 34px; }
+.st-workspace + .st-workspace { border-top: 1px solid var(--border); }
+.st-workspace > button:first-child { display: flex; flex: 1; min-width: 0; align-items: center; gap: 9px; text-align: start; padding: 6px 0; min-height: 44px; border-radius: var(--radius-sm); }
+.st-workspace > button:first-child svg:last-child { opacity: 0; }
+.st-workspace > button:first-child:is(:hover,:focus-visible) svg:last-child { opacity: 1; }
+.st-workspace .ui-button[data-danger] { color: var(--danger); background: transparent; border-color: transparent; }
+.st-project-more { padding-top: 12px; }
+.st-project-more > details { margin: 0; padding: 0; border: 0; }
+.st-project-more > details > summary { color: var(--text-secondary); padding: 11px 0; min-height: 44px; font-weight: 450; cursor: pointer; }
+.st-project-more > details[open] { padding-bottom: 16px; }
+.st-project-more fieldset { min-width: 0; margin: 0; border: 0; }
+.st-project-more > details > fieldset { padding: 0; display: grid; gap: 18px; }
+@container settings (max-width: 450px) {
+  .st-project-basic { gap: 8px; }
+  .st-workspace > button:first-child svg:last-child { display: none; }
+}
+@media (pointer: coarse) {
+  .st-project-more .st-asset a { width: 44px; height: 44px; }
+  :is(.st-project-section, .st-project-more) .wb-fields-row input { min-height: 44px; }
+  .st-project-section .wb-field-options label { min-height: 44px; }
+}

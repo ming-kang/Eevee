@@ -33,10 +33,9 @@ export const labels = {
     general: {
       language: "语言",
       theme: "主题与明暗",
-      font: "阅读字体",
       "font-size": "阅读字号",
       proxy: "网络代理",
-      notifications: "浏览器通知",
+      notifications: "系统通知",
     },
     messages: "消息",
     user: "你",
@@ -101,10 +100,9 @@ export const labels = {
     general: {
       language: "Language",
       theme: "Theme and color scheme",
-      font: "Reading font",
       "font-size": "Reading size",
       proxy: "Network proxy",
-      notifications: "Browser notifications",
+      notifications: "System notifications",
     },
     messages: "Messages",
     user: "You",

@@ -1,4 +1,8 @@
-import type { ProjectUsageResponse, UsageStatePayload } from "@eevee/protocol";
+import type { ProjectId, ProjectUsageResponse, UsageStatePayload } from "@eevee/protocol";
+
+export function usageIds(projects: readonly { id: ProjectId }[], wanted: string | undefined) {
+  return projects.filter(({ id }) => wanted === "all" || id === wanted).map(({ id }) => id);
+}
 
 export type Usage = { tokens: number; cost: number; unpriced: boolean };
 const empty = (): Usage => ({ tokens: 0, cost: 0, unpriced: false });

@@ -1,0 +1,17 @@
+.pv-setup.ui-dialog { width: min(calc(100vw - 24px), 456px); }
+.pv-setup .ui-dialog-footer { border-top: 1px solid var(--border); padding-block: 12px 16px; }
+.pv-setup .ui-dialog-footer .ui-button { white-space: normal; min-width: 0; }
+.pv-setup .pv-stack > *, .pv-setup .st-field { min-width: 0; }
+.pv-target .st-field-label { margin: 0; }
+.pv-target .st-note { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 7px; }
+.pv-target .st-note:empty { display: none; }
+.pv-target code { font-family: var(--font-mono); font-size: var(--ui-text-xs); }
+.pv-advanced > summary { display: flex; gap: 6px; align-items: center; min-height: 32px; color: var(--text-secondary); cursor: pointer; font-size: var(--ui-text-md); }
+.pv-advanced[open] > summary svg { transform: rotate(90deg); }
+.pv-advanced > div { padding: 10px 0 0 20px; }
+.pv-setup .pv-pick .pv-name > * { white-space: normal; }
+@media (max-width: 420px) {
+  .pv-setup :is(.ui-dialog-header, .ui-dialog-body, .ui-dialog-footer) { padding-inline: 14px; }
+  .pv-setup .ui-dialog-footer .ui-button { flex: 1; padding-inline: 6px; }
+}
+@media (pointer: coarse) { .pv-advanced > summary { min-height: 44px; } }

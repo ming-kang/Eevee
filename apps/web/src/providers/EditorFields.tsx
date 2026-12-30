@@ -14,8 +14,14 @@ export function EditorDialog({
   close,
   actions,
   confirm,
+  footer,
+  className = "",
+  initialFocusRef,
 }: {
   title: string;
+  footer?: ReactNode;
+  className?: string;
+  initialFocusRef?: { current: HTMLElement | null };
   children: ReactNode;
   editor: { busy: boolean; dirty: boolean; error?: unknown; discard: () => void };
   save: () => void;
@@ -35,17 +41,22 @@ export function EditorDialog({
       open
       title={title}
       onClose={cancel}
-      className="pv-dialog"
+      className={`pv-dialog ${className}`}
+      initialFocusRef={initialFocusRef}
       footer={
         <>
           {editor.error != null && <ErrorBanner error={editor.error} />}
-          {actions}
-          <Button disabled={editor.busy} onClick={cancel}>
-            {t.cancel}
-          </Button>
-          <Button variant="solid" disabled={!editor.dirty} loading={editor.busy} onClick={save}>
-            {confirm ?? t.save}
-          </Button>
+          {footer ?? (
+            <>
+              {actions}
+              <Button disabled={editor.busy} onClick={cancel}>
+                {t.cancel}
+              </Button>
+              <Button variant="solid" disabled={!editor.dirty} loading={editor.busy} onClick={save}>
+                {confirm ?? t.save}
+              </Button>
+            </>
+          )}
         </>
       }
     >
@@ -74,8 +85,21 @@ type TextProps = {
   placeholder?: string;
   readOnly?: boolean;
   numeric?: boolean;
+  inputRef?: { current: HTMLInputElement | null };
+  describedBy?: string;
+  invalid?: boolean;
 };
-export function Field({ label, value, change, placeholder, readOnly, numeric }: TextProps) {
+export function Field({
+  label,
+  value,
+  change,
+  placeholder,
+  readOnly,
+  numeric,
+  inputRef,
+  describedBy,
+  invalid,
+}: TextProps) {
   return (
     <label className="st-field-label">
       {label}
@@ -85,6 +109,9 @@ export function Field({ label, value, change, placeholder, readOnly, numeric }: 
         autoComplete="off"
         value={value}
         readOnly={readOnly}
+        ref={inputRef}
+        aria-describedby={describedBy}
+        aria-invalid={invalid}
         inputMode={numeric ? "decimal" : undefined}
         placeholder={placeholder}
         onChange={(event) => change(event.currentTarget.value)}
@@ -93,7 +120,15 @@ export function Field({ label, value, change, placeholder, readOnly, numeric }: 
   );
 }
 
-export function SecretField({ value, change }: { value: string; change: (value: string) => void }) {
+export function SecretField({
+  value,
+  change,
+  placeholder,
+}: {
+  value: string;
+  change: (value: string) => void;
+  placeholder?: string;
+}) {
   const t = useLabels();
   const id = useId();
   const [show, setShow] = useState(false);
@@ -105,6 +140,7 @@ export function SecretField({ value, change }: { value: string; change: (value: 
           id={id}
           className="st-field"
           type={show ? "text" : "password"}
+          placeholder={placeholder}
           autoComplete="new-password"
           autoCapitalize="off"
           spellCheck={false}
@@ -124,7 +160,9 @@ export function ApiSelect({
   value,
   change,
   fallback,
+  label,
 }: {
+  label?: string;
   apis: string[];
   value: string;
   change: (value: string) => void;
@@ -133,7 +171,7 @@ export function ApiSelect({
   const t = useLabels();
   return (
     <label className="st-field-label">
-      {t.api}
+      {label ?? t.api}
       <select
         className="st-field"
         value={value}

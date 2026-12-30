@@ -88,9 +88,15 @@ test("project switch, bilingual aliases, settings and global scope produce only 
   assert.equal(results("外观")[0]?.id, "settings:appearance");
   assert.deepEqual(results("岩灰")[0]?.operation, { kind: "preset", value: "slate" });
   for (const section of Object.keys(labels.en.sections)) {
+    const target =
+      section === "providers"
+        ? { section: "models", entry: section }
+        : section === "usage"
+          ? { section: "project", entry: section }
+          : { section };
     assert.deepEqual(
       results(section).find((item) => item.id === `settings:${section}`)?.operation,
-      { kind: "go", route: { projectId, view: "settings", section } },
+      { kind: "go", route: { projectId, view: "settings", ...target } },
     );
   }
   const global = results("", { route: { view: "projects" } });
@@ -104,7 +110,7 @@ test("settings aliases target exact General items in both locales without applyi
     for (const [word, q] of Object.entries({
       语言: "language",
       theme: "theme",
-      字体: "font",
+
       字号: "font-size",
       "font size": "font-size",
       proxy: "proxy",
@@ -115,16 +121,38 @@ test("settings aliases target exact General items in both locales without applyi
         route: { projectId, view: "settings", section: "appearance", q },
       });
     }
+    assert.deepEqual(find("供应商"), {
+      kind: "go",
+      route: { projectId, view: "settings", section: "models", entry: "providers" },
+    });
+    assert.deepEqual(find("tokens"), {
+      kind: "go",
+      route: { projectId, view: "settings", section: "project", entry: "usage" },
+    });
     for (const [word, section] of Object.entries({
       通用: "appearance",
       model: "models",
-      供应商: "providers",
+
       技能: "skills",
       MCP: "mcp",
-      tokens: "usage",
     })) {
       assert.deepEqual(find(word), { kind: "go", route: { projectId, view: "settings", section } });
     }
+  }
+});
+
+test("without a project, provider setup is available but usage and removed font commands are absent", () => {
+  const route = { view: "projects" } as const;
+  assert.deepEqual(results("providers", { route })[0]?.operation, {
+    kind: "go",
+    route: { view: "settings", projectId: undefined, section: "models", entry: "providers" },
+  });
+  for (const word of ["usage", "tokens", "typeface", "字体", "font", ""]) {
+    assert.ok(
+      !results(word, { route, recent: ["settings:appearance:font", "settings:usage"] }).some(
+        (item) => ["settings:appearance:font", "settings:usage"].includes(item.id),
+      ),
+    );
   }
 });
 

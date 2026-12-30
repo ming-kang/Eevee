@@ -155,7 +155,8 @@ export function useSend(
               navigate({
                 projectId,
                 view: "settings",
-                section: issue.area === "router_model" ? "models" : "providers",
+                section: "models",
+                entry: issue.area === "auth" ? "providers" : undefined,
                 q: issue.area === "auth" ? issue.provider : undefined,
               })
             }

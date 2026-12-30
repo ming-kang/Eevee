@@ -1,6 +1,6 @@
 import type { SkillEntry, SkillTriggerMode } from "@eevee/protocol";
-import { ChevronRight, RefreshCw } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { ChevronDown, RefreshCw, Search } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { client } from "../lib/client.ts";
 import { useQuery } from "../lib/use-query.ts";
 import { navigate, useRoute } from "../router-store.ts";
@@ -12,7 +12,39 @@ import { globalPolicy, matchingSkills } from "./policies.ts";
 const api = client.skills();
 const modes = ["model", "user", "disabled"] as const;
 
-export function SkillsPanel({ inProject }: { inProject: boolean }) {
+function Description({ text }: { text: string }) {
+  const probe = useRef<HTMLSpanElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const span = probe.current;
+    const row = span?.parentElement;
+    if (!span || !row) return;
+    const measure = () => setOverflow(span.offsetWidth > row.clientWidth);
+    const observer = new ResizeObserver(measure);
+    observer.observe(span);
+    observer.observe(row);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div className="ext-description">
+      <span ref={probe} className="ext-probe" aria-hidden="true">
+        {text}
+      </span>
+      {overflow ? (
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span>{text}</span>
+          <ChevronDown size={15} aria-hidden="true" />
+        </button>
+      ) : (
+        text
+      )}
+    </div>
+  );
+}
+
+export function SkillsPanel() {
   const t = useLabels();
   const route = useRoute();
   const query = route.q ?? "";
@@ -30,7 +62,12 @@ export function SkillsPanel({ inProject }: { inProject: boolean }) {
   }, [refresh]);
   const busy = loading || action.busy;
   function change(skill: SkillEntry, mode: SkillTriggerMode) {
-    if (busy || skill.effectiveMode === mode) return;
+    if (
+      busy ||
+      (skill.effectiveMode === mode &&
+        (mode !== skill.defaultMode || !Object.hasOwn(data?.globalPolicy ?? {}, skill.name)))
+    )
+      return;
     void action.run(async () => {
       const controller = new AbortController();
       pending.current = controller;
@@ -46,7 +83,23 @@ export function SkillsPanel({ inProject }: { inProject: boolean }) {
   return (
     <>
       <div className="ext-heading">
-        <h2 className="st-heading">{t.skills}</h2>
+        <label className="ext-search">
+          <Search size={15} aria-hidden="true" />
+          <input
+            className="st-field"
+            type="search"
+            aria-label={t.search}
+            placeholder={t.search}
+            value={query}
+            onChange={(e) => search(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && query) {
+                e.preventDefault();
+                search("");
+              }
+            }}
+          />
+        </label>
         <IconButton
           aria-label={t.refresh}
           disabled={busy}
@@ -58,7 +111,6 @@ export function SkillsPanel({ inProject }: { inProject: boolean }) {
           <RefreshCw size={15} />
         </IconButton>
       </div>
-      <p className="st-note">{inProject ? t.inProject : t.scope}</p>
       {error != null && <ErrorBanner error={error} onRetry={refresh} />}
       {action.error != null && <ErrorBanner title={t.saveFailed} error={action.error} />}
       {loading && !data && <Spinner />}
@@ -72,39 +124,10 @@ export function SkillsPanel({ inProject }: { inProject: boolean }) {
           <span>{path}</span>
         </div>
       ))}
-      {data && (data.skills.length > 0 || query) && (
-        <input
-          className="st-field ext-search"
-          type="search"
-          aria-label={t.search}
-          placeholder={t.search}
-          value={query}
-          onChange={(e) => search(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && query) {
-              e.preventDefault();
-              search("");
-            }
-          }}
-        />
-      )}
       {skills && !skills.length && <EmptyState title={query.trim() ? t.noMatches : t.noSkills} />}
       {skills?.map((skill) => (
         <div className="ext-skill" key={skill.path}>
-          <details className="ext-text">
-            <summary>
-              <span className="st-label">{skill.name}</span>
-              {skill.description && <span className="ext-description">{skill.description}</span>}
-              <span className="ext-source st-note" title={skill.path}>
-                <ChevronRight size={13} aria-hidden="true" />
-                <span>{skill.path}</span>
-              </span>
-            </summary>
-            <span className="st-note">
-              {t.source} · {t[skill.source]}
-              {skill.workspace && ` · ${skill.workspace}`}　{t.standard} · {t[skill.defaultMode]}
-            </span>
-          </details>
+          <span className="st-label">{skill.name}</span>
           <div aria-disabled={busy}>
             <SegmentedControl<SkillTriggerMode>
               label={skill.name}
@@ -113,6 +136,7 @@ export function SkillsPanel({ inProject }: { inProject: boolean }) {
               onChange={(mode) => change(skill, mode)}
             />
           </div>
+          {skill.description && <Description text={skill.description} />}
         </div>
       ))}
     </>

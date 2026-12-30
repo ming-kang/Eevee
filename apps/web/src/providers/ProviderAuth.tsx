@@ -6,16 +6,22 @@ import { client } from "../lib/client.ts";
 import { LoginDialog } from "../login/LoginDialog.tsx";
 import { loginText } from "../login/labels.ts";
 import { Confirm, settingsChanged, useTask } from "../surfaces/settings/forms.tsx";
+import type { RoleBindings } from "../surfaces/settings/models.ts";
 import { Button, Dialog, ErrorBanner, pushToast } from "../ui/index.ts";
 import { SecretField } from "./EditorFields.tsx";
 import { safeProblem } from "./fields.ts";
 import { useLabels } from "./labels.ts";
+import { RoleUsage } from "./RoleUsage.tsx";
 
 function KeyEditor({
+  bindings,
   provider,
   title,
   close,
+  success,
 }: {
+  success: () => void;
+  bindings: RoleBindings;
   provider: ProviderDetail;
   title: string;
   close: () => void;
@@ -40,11 +46,12 @@ function KeyEditor({
           void task.run(async () => {
             await client.setProviderApiKey(provider.id, { key: value.trim() });
             settingsChanged();
-            pushToast({ title: t.saved, tone: "success" });
-            close();
+            pushToast({ title: t.keySaved, tone: "success" });
+            success();
           });
         }}
       >
+        <RoleUsage bindings={bindings} provider={provider.id} />
         <fieldset className="pv-stack" disabled={task.busy}>
           <SecretField
             value={value}
@@ -79,7 +86,15 @@ function KeyEditor({
   );
 }
 
-export function ProviderAuth({ provider }: { provider: ProviderDetail }) {
+export function ProviderAuth({
+  provider,
+  bindings,
+  connected,
+}: {
+  provider: ProviderDetail;
+  bindings: RoleBindings;
+  connected?: () => void;
+}) {
   const t = useLabels();
   const locale = useLocale();
   const [dialog, setDialog] = useState<AuthType | "key" | "logout">();
@@ -88,6 +103,10 @@ export function ProviderAuth({ provider }: { provider: ProviderDetail }) {
   const close = () => {
     task.clear();
     setDialog(undefined);
+  };
+  const success = () => {
+    close();
+    connected?.();
   };
   const keyLabel = authType === "api_key" ? t.replaceKey : t.setKey;
   const remove = authType === "api_key" ? t.removeKey : t.logout;
@@ -100,7 +119,7 @@ export function ProviderAuth({ provider }: { provider: ProviderDetail }) {
   const type = authType === "api_key" ? t.key : authType === "oauth" ? "OAuth" : t.configured;
   return (
     <section>
-      <h3 className="pv-subhead">{t.auth}</h3>
+      {!connected && <h3 className="pv-subhead">{t.auth}</h3>}
       {provider.id === "openai-codex" && <p className="st-note">{t.codexHint}</p>}
       <div className="st-row">
         <span className="st-note">
@@ -134,7 +153,15 @@ export function ProviderAuth({ provider }: { provider: ProviderDetail }) {
           )}
         </div>
       </div>
-      {dialog === "key" && <KeyEditor provider={provider} title={keyLabel} close={close} />}
+      {dialog === "key" && (
+        <KeyEditor
+          bindings={bindings}
+          provider={provider}
+          title={keyLabel}
+          close={close}
+          success={success}
+        />
+      )}
       {(dialog === "oauth" || dialog === "api_key") && (
         <LoginDialog
           api={client}
@@ -145,6 +172,7 @@ export function ProviderAuth({ provider }: { provider: ProviderDetail }) {
           onSuccess={() => {
             settingsChanged();
             pushToast({ title: t.signedIn, tone: "success" });
+            connected?.();
           }}
         />
       )}
@@ -166,6 +194,7 @@ export function ProviderAuth({ provider }: { provider: ProviderDetail }) {
           }
         >
           {t.removeHint}
+          <RoleUsage bindings={bindings} provider={provider.id} />
         </Confirm>
       )}
     </section>
