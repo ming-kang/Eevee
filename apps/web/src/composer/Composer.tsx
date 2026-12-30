@@ -145,9 +145,15 @@ function Dock({ projectId, active }: ComposerProps) {
     }
     if (event.key === "Enter") {
       const action = enterAction(event, mod);
-      if (action === "newline") return;
+      if (action === "newline") {
+        if (event.shiftKey && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          insert("\n");
+        }
+        return;
+      }
       event.preventDefault();
-      if (!event.repeat && !send.stop) send.submit(action);
+      if (!event.repeat) send.submit(action);
       return;
     }
     if (
@@ -220,7 +226,12 @@ function Dock({ projectId, active }: ComposerProps) {
         {send.notices}
         <SelectionPreview projectId={projectId} active={active} area={area} />
       </div>
-      <div className="cmp-box" data-expanded={expanded} data-over={drag}>
+      <div
+        className="cmp-box"
+        data-expanded={expanded}
+        data-over={drag}
+        data-touch={send.touch ? "true" : undefined}
+      >
         {completions.menu}
         <IconButton
           className="cmp-add"
@@ -271,6 +282,7 @@ function Dock({ projectId, active }: ComposerProps) {
           }}
         />
         <Clips store={store} projectId={projectId} uploads={uploads} reference={setLocal} />
+        {send.touch}
         <Primary
           projectId={projectId}
           active={active}

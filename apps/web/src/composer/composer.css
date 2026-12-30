@@ -63,8 +63,15 @@
 }
 .cmp-box[data-expanded=true] .cmp-measure { right: 65px; }
 .cmp-box .cmp-add { grid-area: add; --height: var(--cmp-add); border-radius: 50%; color: var(--text-secondary); }
-.cmp-box .cmp-primary {
+.cmp-primary-slot {
   grid-area: primary;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.cmp-touch { display: none; }
+.cmp-box .cmp-primary {
   display: grid;
   place-items: center;
   --height: 44px;
@@ -90,7 +97,9 @@
   right: 6px;
   bottom: calc(100% + 6px);
   z-index: 4;
-  max-width: 100%;
+  width: max-content;
+  max-width: min(220px, calc(100vw - 24px));
+  white-space: nowrap;
   display: none;
   padding: 6px 10px;
   background: var(--bg-raised);
@@ -198,13 +207,11 @@ textarea.cmp-feedback { height: 112px; }
 canvas.cmp-image { touch-action: none; cursor: crosshair; }
 .cmp-notices { display: flex; flex-direction: column; gap: 5px; max-height: min(220px,28dvh); overflow: auto; overscroll-behavior: contain; }
 .cmp-notices:not(:empty) { margin-bottom: 6px; }
-.cmp-error,.cmp-info,.cmp-queue,.cmp-later { color: var(--text-secondary); font-size: var(--ui-text-xs); }
-.cmp-error,.cmp-info,.cmp-later,.cmp-queue-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.cmp-error,.cmp-info,.cmp-queue { color: var(--text-secondary); font-size: var(--ui-text-xs); }
+.cmp-error,.cmp-info,.cmp-queue-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .cmp-info,.cmp-error { padding: 5px 9px; border-radius: var(--radius-sm); background: var(--bg-hover); }
 .cmp-error { color: var(--danger); background: var(--danger-soft); }
 .cmp-error>span,.cmp-info>span { flex: 1; overflow-wrap: anywhere; min-width: 0; }
-.cmp-later { justify-content: flex-end; }
-.cmp-later .ui-button { color: var(--accent); }
 .cmp-queue { background: var(--bg-sunken); border-radius: var(--radius-md); padding: 6px 8px 6px 11px; }
 .cmp-queue-row { min-height: 30px; gap: 3px; }
 .cmp-queue-row > span { flex: none; }
@@ -213,5 +220,8 @@ canvas.cmp-image { touch-action: none; cursor: crosshair; }
 .cmp-count { display: inline-flex; align-items: center; gap: 2px; }
 @media (pointer:coarse) {
   .cmp-root { --cmp-add:44px; }
+  .cmp-box[data-touch="true"] { grid-template-columns: var(--cmp-add) minmax(0,1fr) auto 44px; grid-template-areas: "add text touch primary"; }
+  .cmp-box[data-touch="true"][data-expanded="true"] { grid-template-areas: "text text text text" "clips clips clips clips" "add . touch primary"; }
+  .cmp-box .cmp-touch { display: inline-flex; grid-area: touch; --height: 32px; min-height: 32px; color: var(--text-primary); }
   .cmp-root button,.cmp-clip-main,.cmp-row-text { min-height: 44px; min-width: 44px; }
 }

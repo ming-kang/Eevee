@@ -23,7 +23,6 @@ export function enterAction(
   modifier: boolean,
 ) {
   if (event.altKey) return "newline";
-  if (event.shiftKey && (event.ctrlKey || event.metaKey)) return "followUp";
   return event.shiftKey || (modifier && !event.ctrlKey && !event.metaKey) ? "newline" : "send";
 }
 
@@ -61,6 +60,12 @@ export function contextUsage(entries: readonly EntryRecordPayload[]) {
     for (const msg of entry.model ?? []) tokens += estimateMessageTokens(msg as Message);
   }
   return tokens;
+}
+
+export function tokenSize(tokens: number) {
+  if (tokens >= 1_000_000) return `${Number((tokens / 1_000_000).toFixed(1))}M`;
+  if (tokens >= 1_000) return `${Number((tokens / 1_000).toFixed(1))}k`;
+  return `${tokens}`;
 }
 
 export function meter(

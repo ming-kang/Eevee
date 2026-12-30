@@ -7,7 +7,7 @@ import { useQuery } from "../lib/use-query.ts";
 import { navigate } from "../router-store.ts";
 import { Button, Dialog, errorToast, IconButton, pushToast } from "../ui/index.ts";
 import { compactRequest } from "./completion-model.ts";
-import { canSend, emptyDraft, hasContent } from "./draft-model.ts";
+import { canSend, emptyDraft } from "./draft-model.ts";
 import type { DraftStore } from "./draft-store.ts";
 import { stoppable } from "./input-model.ts";
 import { useLabels } from "./labels.ts";
@@ -53,7 +53,7 @@ export function useSend(
   const busy = sending || !!queue.busy;
   const locked = !active || loading || busy;
   const running = live?.run !== undefined;
-  const stop = stoppable(live) && !hasContent(draft);
+  const stop = stoppable(live);
   const mode = draft.submission?.mode ?? draft.returned?.mode ?? (running ? "steer" : "followUp");
   const blocked =
     locked ||
@@ -62,15 +62,7 @@ export function useSend(
     !canSend(draft) ||
     compactBlocked ||
     (!!compact && (!!live?.compactions?.length || !!attempt));
-  const buttonLabel = stop
-    ? t.stop
-    : compact
-      ? t.compact
-      : running
-        ? mode === "steer"
-          ? t.steer
-          : t.followUp
-        : t.send;
+  const buttonLabel = stop ? t.stop : compact ? t.compact : t.send;
   async function compactNow(text: string, retry = false) {
     const request = compactRequest(text);
     if (!request || compacting || locked || live?.compactions?.length) return;
@@ -94,7 +86,7 @@ export function useSend(
       errorToast(t.compactFailed, reason);
     }
   }
-  function submit(action: "send" | "followUp" | "retry" = "send") {
+  function submit(action: "send" | "retry" = "send") {
     if (locked || issue || store.snapshot().draft !== draft) return;
     const retry = action === "retry" && !!outbox;
     if (!retry && blocked) return;
@@ -106,11 +98,7 @@ export function useSend(
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setCooldown(false), 450);
     void store
-      .send(
-        (input) => client.sendRouterMessage(projectId, input),
-        action === "followUp" ? "followUp" : mode,
-        retry,
-      )
+      .send((input) => client.sendRouterMessage(projectId, input), mode, retry)
       .catch((reason) => errorToast(t.sendFailed, reason));
     store.focus(true);
   }
@@ -228,18 +216,6 @@ export function useSend(
           </Button>
         </div>
       )}
-      {running && hasContent(draft) && !draft.submission && !draft.returned && !compact && (
-        <div className="cmp-later">
-          <Button
-            size="sm"
-            disabled={!!blocked}
-            title={`${t.followUp} · Ctrl+Shift+Enter`}
-            onClick={() => submit("followUp")}
-          >
-            <span>{t.followUp}</span>
-          </Button>
-        </div>
-      )}
       <Dialog
         open={confirm}
         title={t.confirmDiscard}
@@ -266,6 +242,18 @@ export function useSend(
     notices,
     running,
     stop,
+    touch:
+      stop && !locked && !issue && !blocked ? (
+        <Button
+          size="sm"
+          variant="subtle"
+          className="cmp-touch"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => submit()}
+        >
+          <span>{compact ? t.compact : t.touchQueue}</span>
+        </Button>
+      ) : null,
     buttonLabel,
     disabled: stop ? !!locked || cooldown : !!blocked,
     busy: sending || queue.busy === "stop",
