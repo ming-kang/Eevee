@@ -6,6 +6,7 @@ import type {
   WorkspaceKey,
   WorkspaceTreeSnapshot,
 } from "@eevee/protocol";
+import { rootLabels, rootPrefix } from "../../lib/workspace-labels.ts";
 
 export type FileRef = { workspace: WorkspaceKey; path: string };
 export type TreeRow = FileRef & {
@@ -28,14 +29,9 @@ export function absolutePath(root: string, path: string) {
   const separator = /^(?:[a-z]:|\\\\)/i.test(root) ? "\\" : "/";
   return root.replace(/[/\\]+$/, "") + separator + path.replaceAll("/", separator);
 }
-export function rootLabels(roots: readonly Workspace[]) {
-  const names = roots.map((root) => basename(root.path));
-  return new Map(
-    roots.map((root, index) => {
-      const name = names[index] ?? root.path;
-      return [root.key, names.indexOf(name) === names.lastIndexOf(name) ? name : root.path];
-    }),
-  );
+function pathLabel(root: string, path: string, multi: boolean) {
+  if (!path) return root;
+  return multi ? rootPrefix(root) + path : path;
 }
 export function parents(ref: FileRef) {
   const segments = ref.path.split("/");
@@ -75,7 +71,7 @@ export function buildIndex(
         parent: parent?.id,
         depth: parent ? parent.depth + 1 : 0,
         name: path ? path.slice(split + 1) : rootName,
-        label: roots.length > 1 ? `${rootName}/${path}` : path || rootName,
+        label: pathLabel(rootName, path, roots.length > 1),
         directory: folder,
         status,
       };
@@ -131,11 +127,11 @@ export function fileMatches(
   query: string,
   extra: readonly WorkspaceFile[] = [],
 ) {
-  const terms = query.trim().replaceAll("\\", "/").toLowerCase().split(/\s+/);
+  const terms = query.trim().replaceAll("\\", "/").replace(/^\.\//, "").toLowerCase().split(/\s+/);
   const hits = new Map<string, { row: TreeRow; score: number }>();
-  for (const row of index.rows.values()) {
+  function add(row: TreeRow, remote = false) {
     if (row.directory || (workspace && workspace !== row.workspace) || (changedOnly && !row.status))
-      continue;
+      return;
     const name = row.name.toLowerCase(),
       path = (workspace ? row.path : row.label).toLowerCase();
     let score = 0;
@@ -150,17 +146,27 @@ export function fileMatches(
         break;
       }
     }
-    if (Number.isFinite(score)) hits.set(row.id, { row, score });
+    if (remote || Number.isFinite(score)) hits.set(row.id, { row, score });
   }
-  if (!changedOnly)
+  for (const row of index.rows.values()) add(row);
+  if (!changedOnly) {
+    const roots = index.children.get("") ?? [];
     for (const file of extra) {
       const id = rowId(file);
-      if (!hits.has(id) && (!workspace || file.workspace === workspace))
-        hits.set(id, {
-          score: 5,
-          row: index.rows.get(id) ?? { ...file, id, depth: 0, directory: false },
-        });
+      const root = roots.find((row) => row.workspace === file.workspace);
+      if (!root || hits.has(id)) continue;
+      add(
+        index.rows.get(id) ?? {
+          ...file,
+          id,
+          depth: 0,
+          directory: false,
+          label: pathLabel(root.name, file.path, roots.length > 1),
+        },
+        true,
+      );
     }
+  }
   return [...hits.values()]
     .sort((a, b) => a.score - b.score || byName.compare(a.row.label, b.row.label))
     .map(({ row }) => ({ ...row, depth: 0 }));

@@ -1,14 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Workspace, WorkspaceGitStatus, WorkspaceTreeSnapshot } from "@eevee/protocol";
-import {
-  absolutePath,
-  buildIndex,
-  fileMatches,
-  parents,
-  rootLabels,
-  visibleRows,
-} from "./tree-model.ts";
+import { absolutePath, buildIndex, fileMatches, parents, visibleRows } from "./tree-model.ts";
 
 const roots: Workspace[] = [
   { key: "ws-a", path: "C:\\Projects\\source", binding: 1 },
@@ -52,7 +45,9 @@ const git: WorkspaceGitStatus[] = [
 ];
 test("Tree scopes keep same-named roots distinct and expand by workspace and full path", () => {
   const index = buildIndex(roots, snapshots, git);
-  assert.equal(rootLabels(roots).get("ws-b"), "/repo/source");
+  assert.equal(index.rows.get("ws-b/")?.name, "repo/source");
+  assert.equal(index.rows.get("ws-a/")?.name, "Projects/source");
+  assert.equal(index.rows.get("ws-b/README.md")?.label, "repo/source/README.md");
   assert.deepEqual(
     visibleRows(index, undefined, new Set(), false).map((row) => row.id),
     ["ws-a/", "ws-b/"],
@@ -82,6 +77,30 @@ test("Tree scopes keep same-named roots distinct and expand by workspace and ful
     1,
   );
 });
+test("Root labels retain drive letters when the entire directory suffix matches", () => {
+  const index = buildIndex(
+    [...roots, { key: "ws-c", path: "D:\\Projects\\source", binding: 3 }],
+    [],
+    [],
+  );
+  assert.deepEqual(
+    index.children.get("")?.map((row) => row.name),
+    ["C:/Projects/source", "repo/source", "D:/Projects/source"],
+  );
+});
+test("A filesystem root keeps its slash without duplicating separators", () => {
+  const index = buildIndex(
+    [
+      { key: "ws-a", path: "/", binding: 1 },
+      { key: "ws-b", path: "C:\\", binding: 2 },
+    ],
+    snapshots,
+    [],
+  );
+  assert.equal(index.rows.get("ws-a/")?.name, "/");
+  assert.equal(index.rows.get("ws-a/README.md")?.label, "/README.md");
+  assert.equal(index.rows.get("ws-b/README.md")?.label, "C:/README.md");
+});
 test("Changed mode includes deleted and untracked paths, but only their ancestors", () => {
   const index = buildIndex(roots, snapshots, git);
   const shown = visibleRows(index, "ws-a", new Set(index.rows.keys()), true);
@@ -107,7 +126,17 @@ test("Search normalizes separators and case, ranks exact names, merges remote hi
     label: "source/extra.txt",
     dir: "source",
   };
-  assert.equal(fileMatches(index, undefined, false, "extra", [remote, remote]).length, 1);
+  assert.deepEqual(
+    fileMatches(index, undefined, false, "extra", [remote, remote]).map((row) => row.label),
+    ["repo/source/extra.txt"],
+  );
+  const exact = { ...remote, name: "readme", path: "readme", label: "source/readme" };
+  assert.equal(fileMatches(index, undefined, false, "readme", [exact])[0]?.id, "ws-b/readme");
+  assert.equal(
+    fileMatches(index, undefined, false, "Projects\\source\\README.md")[0]?.id,
+    "ws-a/README.md",
+  );
+  assert.equal(fileMatches(index, "ws-a", false, "./app/v12.ts")[0]?.id, "ws-a/app/v12.ts");
   assert.equal(absolutePath("C:\\repo\\", "a/b"), "C:\\repo\\a\\b");
   assert.equal(absolutePath("/repo/", "a/b"), "/repo/a/b");
 });

@@ -1,6 +1,6 @@
 import { LocateFixed } from "lucide-react";
 import { runAction } from "../../lib/workbench-actions.ts";
-import { rootLabels } from "../../lib/workspace-labels.ts";
+import { rootLabels, rootPrefix } from "../../lib/workspace-labels.ts";
 import { useProjects } from "../../store/projects-store.ts";
 import { Button } from "../../ui/index.ts";
 import type { DocumentId } from "./drafts.ts";
@@ -10,8 +10,10 @@ import { revealFile } from "./workspace.ts";
 export function DocumentPath({ id }: { id: DocumentId }) {
   const t = useLabels();
   const roots = useProjects().projects.find((item) => item.id === id.projectId)?.workspaces;
-  const root = roots && roots.length > 1 ? rootLabels(roots).get(id.workspace) : undefined;
-  const path = root ? `${root}/${id.path}` : id.path;
+  const prefix = rootPrefix(
+    roots && roots.length > 1 ? rootLabels(roots).get(id.workspace) : undefined,
+  );
+  const path = prefix + id.path;
   const nameIndex = id.path.lastIndexOf("/") + 1;
   const filename = id.path.slice(nameIndex);
   const dot = filename.lastIndexOf(".");
@@ -28,7 +30,7 @@ export function DocumentPath({ id }: { id: DocumentId }) {
       }}
     >
       <LocateFixed size={15} />
-      {root && <span className="fp-root">{root}/</span>}
+      {prefix && <span className="fp-root">{prefix}</span>}
       {nameIndex > 0 && (
         <span className="fp-folder" dir="rtl">
           <bdi dir="ltr">{id.path.slice(0, nameIndex)}</bdi>

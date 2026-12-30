@@ -15,6 +15,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { client } from "../../lib/client.ts";
 import { useQuery } from "../../lib/use-query.ts";
 import { runAction, useAction } from "../../lib/workbench-actions.ts";
+import { rootLabels } from "../../lib/workspace-labels.ts";
 import type { ProjectRoute } from "../../route.ts";
 import { navigate, useProjectRoute } from "../../router-store.ts";
 import {
@@ -34,7 +35,6 @@ import {
   buildIndex,
   fileMatches,
   parents,
-  rootLabels,
   rowId,
   type TreeRow,
   visibleRows,
@@ -75,7 +75,7 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
   const [focus, setFocus] = useState(false);
   const [query, setQuery] = useState("");
   const [settled, setSettled] = useState("");
-  const [match, setMatch] = useState(0);
+  const [match, setMatch] = useState<string>();
   const [changed, setChanged] = useState(false);
   const [request, setRequest] = useState<RevealRequest>();
   const [locating, setLocating] = useState(false);
@@ -94,7 +94,7 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
     setQuery("");
     setSearch(false);
     setFocus(false);
-    setMatch(0);
+    setMatch(undefined);
   }, []);
   useAction("file-search", searchFiles);
   useLayoutEffect(() => {
@@ -177,7 +177,15 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
     () => (files?.length ? fileMatches(index, workspace, false, filtered, files) : local),
     [files, index, workspace, filtered, local],
   );
-  const selected = Math.min(match, rows.length - 1);
+  const selected = match
+    ? Math.max(
+        0,
+        rows.findIndex((row) => row.id === match),
+      )
+    : 0;
+  useLayoutEffect(() => {
+    if (filtered) tree.current?.show(selected);
+  }, [filtered, selected]);
   const hidden = activeRoots.flatMap((item) =>
     item.hidden.map((name) =>
       activeRoots.length > 1 ? `${names.get(item.workspace)}/${name}` : name,
@@ -327,8 +335,13 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
           size="sm"
           className="ft-workspace"
         >
-          {t.files}
-          <span className="ft-workspace-label">{scopeName}</span>
+          <span className={workspace ? "ft-workspace-kind" : undefined}>{t.files}</span>
+          <span
+            className="ft-workspace-label"
+            title={roots.find((root) => root.key === workspace)?.path}
+          >
+            {scopeName}
+          </span>
           <ChevronDown size={13} />
         </MenuButton>
         <IconButton
@@ -350,7 +363,7 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
             onClick={() => {
               setChanged(!changeMode);
               setCollapsed(new Set());
-              setMatch(0);
+              setMatch(undefined);
             }}
           >
             <GitCompareArrows size={15} />
@@ -369,8 +382,7 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
             value={query}
             onChange={(event) => {
               setQuery(event.currentTarget.value);
-              setMatch(0);
-              tree.current?.show(0);
+              setMatch(undefined);
             }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
@@ -382,8 +394,7 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
                 else {
                   const at =
                     (selected + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
-                  setMatch(at);
-                  tree.current?.show(at);
+                  setMatch(rows[at]?.id);
                 }
               } else if (event.key === "Enter" && filtered && rows[selected]) open(rows[selected]);
               else return;

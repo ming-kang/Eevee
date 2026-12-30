@@ -29,6 +29,16 @@ test("same relative path and range in two roots have different visible sources",
   );
 });
 
+test("a filesystem root gets one path separator in a quoted source", () => {
+  const volumes = [
+    { key: "ws-a", path: "/" },
+    { key: "ws-b", path: "C:\\" },
+  ];
+  assert.equal(annotationLink(project, { source: file }, volumes)?.label, "/doc/note.md:5-8");
+  const drive = annotationLink(project, { source: { ...file, workspace: "ws-b" } }, volumes);
+  assert.equal(drive?.label, "C:/doc/note.md:5-8");
+});
+
 test("display the same page or diff side as the destination", () => {
   const page = annotationLink(project, { source: { ...file, path: "spec.pdf", page: 7 } });
   assert.equal(page?.label, "spec.pdf · p.7");

@@ -25,7 +25,7 @@ import { navigate } from "../../router-store.ts";
 import { MenuButton, type MenuItem } from "../../ui/index.ts";
 import { fileActions } from "./file-actions.tsx";
 import { useLabels } from "./labels.ts";
-import type { TreeRow } from "./tree-model.ts";
+import { absolutePath, basename, type TreeRow } from "./tree-model.ts";
 
 function FileIcon({ name }: { name: string }) {
   const ext = name.split(".").at(-1)?.toLowerCase() ?? "";
@@ -52,6 +52,24 @@ function FileIcon({ name }: { name: string }) {
       className={`ft-icon ft-${ext.match(/^[a-z]+$/)?.[0] ?? "file"}`}
       aria-hidden="true"
     />
+  );
+}
+function SearchLocation({ row, root }: { row: TreeRow; root: Workspace }) {
+  const prefix = row.label.slice(0, -row.path.length);
+  const directory = row.path.slice(0, -row.name.length - 1);
+  if (!directory)
+    return (
+      <span className="ft-detail">
+        <span>{prefix.slice(0, -1) || basename(root.path)}</span>
+      </span>
+    );
+  return (
+    <span className="ft-detail">
+      {prefix && <span>{prefix}</span>}
+      <span dir="rtl">
+        <bdi dir="ltr">{directory}</bdi>
+      </span>
+    </span>
   );
 }
 export function fileRoute(projectId: ProjectId, row: TreeRow, diff: boolean) {
@@ -97,7 +115,8 @@ export function TreeList({
   const scroll = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState<string>();
   const [windowed, setWindowed] = useState({ height: 800, top: 0, step: 28 });
-  const { height, top, step } = windowed;
+  const { height, top } = windowed;
+  const step = filtered ? 48 : windowed.step;
   const [pending, setPending] = useState<string>();
   const first = Math.min(Math.max(0, Math.floor(top / step) - 10), Math.max(0, rows.length - 1));
   const last = first + Math.ceil(height / step) + 20;
@@ -186,7 +205,8 @@ export function TreeList({
           if (!root) return null;
           const isCurrent = current === row.id;
           const isOpen = expanded.has(row.id);
-          const title = row.status ? `${row.label} · ${t.git[row.status]}` : row.label;
+          const path = row.path ? absolutePath(root.path, row.path) : root.path;
+          const title = row.status ? `${path} · ${t.git[row.status]}` : path;
           const actions: MenuItem[] = [];
           if (!row.directory && row.status !== "D")
             actions.push({
@@ -211,16 +231,18 @@ export function TreeList({
             onKeyDown: (event: KeyboardEvent) => keydown(event, row, i),
             onFocus: () => setFocused(row.id),
             style: {
-              paddingInlineStart: `min(${row.directory ? 4 : 21}px + ${row.depth} * var(--ft-indent), 49%)`,
+              paddingInlineStart: filtered
+                ? 7
+                : `calc(${row.directory ? 4 : 21}px + min(${row.depth} * var(--ft-indent), 34%))`,
             },
             className: "ft-node",
           };
-          const detail = filtered ? row.label.slice(0, -row.name.length - 1) : "";
           const Chevron = isOpen ? ChevronDown : ChevronRight;
           return (
             <div
               className="ft-row"
               key={row.id}
+              style={{ height: step }}
               data-active={isCurrent || undefined}
               data-match={(filtered && i === match) || undefined}
               role="none"
@@ -254,12 +276,10 @@ export function TreeList({
                   }}
                 >
                   <FileIcon name={row.name} />
-                  <span className="ft-name">{row.name}</span>
-                  {detail && (
-                    <span className="ft-detail" dir="rtl">
-                      <bdi dir="ltr">{detail}</bdi>
-                    </span>
-                  )}
+                  <span className="ft-file">
+                    <span className="ft-name">{row.name}</span>
+                    {filtered && <SearchLocation row={row} root={root} />}
+                  </span>
                   {row.status && (
                     <span className="ft-git" data-code={row.status} title={t.git[row.status]}>
                       {row.status}
@@ -268,8 +288,9 @@ export function TreeList({
                 </a>
               )}
               <MenuButton
-                label={`${t.fileMenu} · ${row.name}`}
+                label={`${t.fileMenu} · ${row.label}`}
                 size="sm"
+                tabIndex={props.tabIndex}
                 className="ft-row-actions"
                 items={actions}
               />

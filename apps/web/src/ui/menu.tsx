@@ -29,6 +29,7 @@ export type MenuProps = {
   children?: ReactNode;
   size?: ButtonProps["size"];
   variant?: ButtonProps["variant"];
+  tabIndex?: number;
   className?: string;
   menuClassName?: string;
 };
@@ -40,6 +41,7 @@ export function MenuButton({
   children,
   size,
   variant,
+  tabIndex,
   className,
   menuClassName,
 }: MenuProps) {
@@ -138,6 +140,7 @@ export function MenuButton({
     <>
       <IconButton
         ref={trigger}
+        tabIndex={tabIndex}
         aria-label={name}
         aria-haspopup="menu"
         aria-expanded={open}

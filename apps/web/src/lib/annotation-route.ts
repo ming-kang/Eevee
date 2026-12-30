@@ -6,7 +6,7 @@ import {
   WorkerId,
 } from "@eevee/protocol";
 import type { ProjectRoute } from "../route.ts";
-import { rootLabels, type WorkspaceRoot } from "./workspace-labels.ts";
+import { rootLabels, rootPrefix, type WorkspaceRoot } from "./workspace-labels.ts";
 
 export function entryNumber(text?: string) {
   if (!text || !/^[1-9]\d*$/.test(text)) return;
@@ -70,7 +70,7 @@ export function annotationLink(
       roots && (roots.length > 1 || roots[0]?.key !== source.workspace)
         ? (rootLabels(roots).get(source.workspace) ?? source.workspace)
         : undefined;
-    const prefix = root ? `${root}/` : "";
+    const prefix = rootPrefix(root);
     const where = route.page ? ` · p.${route.page}` : route.line ? `:${route.line}` : "";
     const side = route.revision ? " · HEAD" : route.mode === "diff" ? " · Diff" : "";
     const position = where + side;

@@ -26,6 +26,10 @@ export function shortestUniqueSuffixes(ladders: readonly (readonly string[])[]) 
   }
 }
 
+export function rootPrefix(label?: string) {
+  return label ? `${label.replace(/\/$/, "")}/` : "";
+}
+
 export function rootLabels(roots?: readonly WorkspaceRoot[]) {
   const result = new Map<string, string>();
   if (!roots?.length) return result;
