@@ -1,3 +1,7 @@
+.an-source { display: inline-flex; max-width: 100%; min-width: 0; vertical-align: bottom; }
+.an-source > bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.an-source .an-dir { min-width: 1em; flex-shrink: 10000; }
+.an-source .an-position { flex: none; white-space: pre; }
 .an-preview {
   display: flex;
   flex: none;

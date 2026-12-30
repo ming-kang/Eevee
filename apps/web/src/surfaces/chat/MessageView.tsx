@@ -1,10 +1,10 @@
 import { type Annotation, assetUrl, type MessageAttachment, type ProjectId } from "@eevee/protocol";
 import { ChevronRight, Clipboard, Copy, Download, FileText } from "lucide-react";
 import { type RefObject, useState } from "react";
+import { AnnotationSource, useAnnotationLink } from "../../annotations/AnnotationSource.tsx";
 import { useTextSelection } from "../../annotations/use-selection.ts";
 import { addAnnotation } from "../../composer/draft-actions.ts";
 import { useLocale } from "../../i18n.ts";
-import { sourceRoute } from "../../lib/annotation-route.ts";
 import { ImageGallery } from "../../render/ImageGallery.tsx";
 import { MarkdownView } from "../../render/MarkdownView.tsx";
 import { navigate } from "../../router-store.ts";
@@ -116,19 +116,18 @@ function FileChip({ projectId, file }: { projectId: ProjectId; file: MessageAtta
 
 function SentQuote({ projectId, item }: { projectId: ProjectId; item: Annotation }) {
   const t = labels[useLocale()];
-  const { source, excerpt, feedback } = item;
-  const target = sourceRoute(projectId, item);
-  const title =
-    source?.kind === "file"
-      ? `${source.path}${source.start ? `:${source.start}` : ""}`
-      : source?.kind === "ticket"
-        ? source.title
-        : (item.replyTo ?? t.original);
+  const { excerpt, feedback } = item;
+  const link = useAnnotationLink(projectId, item);
   return (
     <div className="ct-sent-quote">
-      {target ? (
-        <Button size="sm" className="ct-original" title={title} onClick={() => navigate(target)}>
-          <QuoteIcon size={13} /> <span>{title}</span> <ChevronRight size={13} />
+      {link ? (
+        <Button
+          size="sm"
+          className="ct-original"
+          title={link.label}
+          onClick={() => navigate(link.route)}
+        >
+          <QuoteIcon size={13} /> <AnnotationSource link={link} /> <ChevronRight size={13} />
         </Button>
       ) : (
         <span>{t.excerpt}</span>

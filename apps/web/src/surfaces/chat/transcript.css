@@ -207,7 +207,7 @@
 .ct-sent-quote { border-inline-start: 2px solid var(--control-edge); padding-inline-start: 10px; }
 .ct-sent-quote blockquote { margin: 2px 0 0; color: var(--text-secondary); line-height: 1.6; white-space: pre-wrap; }
 .ct-sent-quote p { margin: 4px 0 0; }
-.ct-sent-quote .ct-original { margin-left: -6px; font-size: var(--ui-text-xs); }
+.ct-sent-quote .ct-original { margin-left: -6px; max-width: calc(100% + 6px); padding-inline-end: 0; font-size: var(--ui-text-xs); }
 
 .ct-error { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px; font: var(--ui-text-md)/1.5 var(--font-ui); }
 .ct-error > .ct-fold { flex: 1 0 60%; min-width: 0; }

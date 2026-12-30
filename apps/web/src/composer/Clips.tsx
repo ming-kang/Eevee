@@ -1,7 +1,7 @@
 import { type Annotation, API_PREFIX, assetUrl, type ProjectId } from "@eevee/protocol";
 import { Clipboard, FileText, ImageIcon, Link2, Paperclip, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { sourceRoute } from "../lib/annotation-route.ts";
+import { AnnotationSource, useAnnotationLink } from "../annotations/AnnotationSource.tsx";
 import { formatHash } from "../route.ts";
 import { Button, Dialog, IconButton, Spinner } from "../ui/index.ts";
 import { QuoteIcon } from "../ui/QuoteIcon.tsx";
@@ -10,19 +10,6 @@ import type { UploadAttachment } from "./draft-model.ts";
 import type { DraftStore } from "./draft-store.ts";
 import { useLabels } from "./labels.ts";
 import type { useUploads } from "./use-uploads.ts";
-
-function sourceLink(projectId: ProjectId, item: Annotation) {
-  const route = sourceRoute(projectId, item);
-  const source = item.source;
-  if (!route || !source) return;
-  const label =
-    source.kind === "ticket"
-      ? `${source.ticketId} · ${source.title}`
-      : source.kind === "message"
-        ? `${route.workerId ?? "Router"} · ${route.entry}`
-        : `${source.path}${route.line ? `:${route.line}` : source.page ? ` · p.${source.page}` : ""}${route.revision ? " (HEAD)" : ""}`;
-  return { label, url: formatHash(route) };
-}
 
 function bytes(n: number) {
   const index = n > 0 ? Math.min(3, Math.floor(Math.log10(n) / 3)) : 0;
@@ -41,7 +28,7 @@ function QuoteChip({
   const t = useLabels();
   const [open, setOpen] = useState(false);
   const [feedback, setFeedback] = useState(item.feedback ?? "");
-  const source = sourceLink(projectId, item);
+  const source = useAnnotationLink(projectId, item);
   const title = source?.label ?? item.excerpt ?? t.annotation;
   function remove() {
     store.change((draft) => ({
@@ -71,7 +58,7 @@ function QuoteChip({
       >
         <QuoteIcon />
         <span>
-          {title}
+          {source ? <AnnotationSource link={source} /> : title}
           {item.feedback && ` · ${item.feedback}`}
         </span>
       </button>
@@ -96,7 +83,7 @@ function QuoteChip({
         {source && (
           <a
             className="cmp-source"
-            href={source.url}
+            href={formatHash(source.route)}
             title={t.source}
             onClick={() => setOpen(false)}
           >

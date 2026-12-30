@@ -5,13 +5,13 @@ import { createPortal } from "react-dom";
 import { addAnnotation } from "../composer/draft-actions.ts";
 import { draftStore } from "../composer/draft-store.ts";
 import { useLocale } from "../i18n.ts";
-import { sourceRoute } from "../lib/annotation-route.ts";
 import { formatHash } from "../route.ts";
 import { getRoute, subscribeRoute } from "../router-store.ts";
 import { keyLabel } from "../shell-overlays/shortcuts.ts";
 import { Button, IconButton } from "../ui/index.ts";
 import { QuoteIcon } from "../ui/QuoteIcon.tsx";
-import { available, historyAnnotation, mayFollowUp, type Preview } from "./selection.ts";
+import { AnnotationSource, useAnnotationLink } from "./AnnotationSource.tsx";
+import { available, historyAnnotation, mayFollowUp } from "./selection.ts";
 import { editable, rememberCopy, selection, useTextSelection } from "./use-selection.ts";
 import "./selection.css";
 
@@ -56,6 +56,7 @@ function useFollowUp(projectId: ProjectId, area: Props["area"]) {
     function keydown(event: KeyboardEvent) {
       if (
         event.defaultPrevented ||
+        composing ||
         event.isComposing ||
         event.keyCode === 229 ||
         event.repeat ||
@@ -74,7 +75,6 @@ function useFollowUp(projectId: ProjectId, area: Props["area"]) {
         event.preventDefault();
         cancel(projectId);
       } else if (
-        target !== input &&
         (event.ctrlKey || event.metaKey) &&
         !event.shiftKey &&
         !event.altKey &&
@@ -141,26 +141,6 @@ function useFollowUp(projectId: ProjectId, area: Props["area"]) {
   }, [projectId, area]);
 }
 
-function origin({ item, projectId }: Preview) {
-  const source = item.source;
-  const route = sourceRoute(projectId, item);
-  if (!route || !source) return;
-  if (source.kind === "file") {
-    const where = source.page ? ` · p.${source.page}` : route.line ? `:${route.line}` : "";
-    const title = `${source.path}${where}${route.revision ? " · HEAD" : ""}`;
-    return {
-      route,
-      label: `${source.path.split("/").at(-1)}${where}${route.revision ? " · HEAD" : ""}`,
-      title: `${source.workspace} · ${title}`,
-    };
-  }
-  const label =
-    source.kind === "ticket"
-      ? `${source.ticketId} · ${source.title}`
-      : `${route.workerId ?? "Router"} · m-${route.entry}`;
-  return { label, title: label, route };
-}
-
 export function SelectionPreview({ active, area, projectId }: Props) {
   const zh = useLocale() === "zh-CN";
   useFollowUp(projectId, area);
@@ -171,9 +151,8 @@ export function SelectionPreview({ active, area, projectId }: Props) {
     if (root) return historyAnnotation(root.dataset, excerpt);
   });
   const pending = useSyncExternalStore(selection.subscribe, selection.snapshot);
-  if (!pending || pending.projectId !== projectId) return null;
-  const from = origin(pending);
-  if (!from) return null;
+  const from = useAnnotationLink(projectId, pending?.item);
+  if (!pending || pending.projectId !== projectId || !from) return null;
   const auto = active && mayFollowUp(pending.draft);
   const action = zh ? "引用" : "Quote";
   const preview = (
@@ -184,8 +163,8 @@ export function SelectionPreview({ active, area, projectId }: Props) {
     >
       <QuoteIcon />
       <div className="an-text">
-        <a href={formatHash(from.route)} title={from.title} onClick={() => cancel(projectId)}>
-          {from.label}
+        <a href={formatHash(from.route)} title={from.label} onClick={() => cancel(projectId)}>
+          <AnnotationSource link={from} />
         </a>
         <span title={pending.item.excerpt}>{pending.item.excerpt?.slice(0, 240)}</span>
       </div>

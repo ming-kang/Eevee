@@ -6,6 +6,7 @@ import {
   WorkerId,
 } from "@eevee/protocol";
 import type { ProjectRoute } from "../route.ts";
+import { rootLabels, type WorkspaceRoot } from "./workspace-labels.ts";
 
 export function entryNumber(text?: string) {
   if (!text || !/^[1-9]\d*$/.test(text)) return;
@@ -54,4 +55,41 @@ export function sourceRoute(
     };
   }
   return { projectId, view: "board", panel: "chat", entry };
+}
+
+export function annotationLink(
+  projectId: ProjectId,
+  item: Annotation,
+  roots?: readonly WorkspaceRoot[],
+) {
+  const route = sourceRoute(projectId, item);
+  const { source } = item;
+  if (!route || !source) return;
+  if (source.kind === "file") {
+    const root =
+      roots && (roots.length > 1 || roots[0]?.key !== source.workspace)
+        ? (rootLabels(roots).get(source.workspace) ?? source.workspace)
+        : undefined;
+    const prefix = root ? `${root}/` : "";
+    const where = route.page ? ` · p.${route.page}` : route.line ? `:${route.line}` : "";
+    const side = route.revision ? " · HEAD" : route.mode === "diff" ? " · Diff" : "";
+    const position = where + side;
+    const label = prefix + source.path + position;
+    const split = Math.max(0, source.path.lastIndexOf("/"));
+    return {
+      route,
+      label,
+      file: {
+        prefix,
+        directory: source.path.slice(0, split),
+        name: source.path.slice(split),
+        position,
+      },
+    };
+  }
+  const label =
+    source.kind === "ticket"
+      ? `${source.ticketId} · ${source.title}`
+      : `${route.workerId ?? "Router"} · m-${route.entry}`;
+  return { route, label };
 }
