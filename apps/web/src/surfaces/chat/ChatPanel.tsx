@@ -10,6 +10,7 @@ import { Button, IconButton } from "../../ui/index.ts";
 import type { SurfaceProps } from "../contracts.ts";
 import { AgentTranscript } from "./AgentTranscript.tsx";
 import { labels } from "./labels.ts";
+import { spiritLabel, spiritStatusOf, spiritToneOf } from "./spirit-model.ts";
 import "./chat.css";
 
 const router = { kind: "router" } as const;
@@ -17,9 +18,7 @@ const router = { kind: "router" } as const;
 function PaperSpirit() {
   return (
     <svg
-      className="ct-spirit"
-      width="25"
-      height="25"
+      className="ct-spirit-svg"
       viewBox="0 0 28 28"
       fill="none"
       stroke="currentColor"
@@ -43,40 +42,49 @@ function PaperSpirit() {
   );
 }
 
-function RouterHeader({ projectId, active }: SurfaceProps & { projectId: ProjectId }) {
+function TopActions({ projectId }: { projectId: ProjectId }) {
   const t = labels[useLocale()];
-  const { live, connection } = useAgent(projectId, router, { active });
-  function status() {
-    if (connection === "connecting") return t.connecting;
-    if (connection !== "open") return t.offline;
-    if (live?.compactions?.some((item) => item.blocking || item.trigger === "manual"))
-      return t.compacting;
-    if (live?.generation?.retry) return t.retrying;
-    if (live?.tools?.some((slot) => slot.status !== "done")) return t.working;
-    if (live?.run) return t.replying;
-    return "";
-  }
-  const text = status();
   return (
-    <header className="ct-header" data-busy={Boolean(live?.run)}>
-      <PaperSpirit />
-      <strong>Router</strong>
-      <span className="ct-status" role="status" title={text}>
-        {text}
-      </span>
-      <Button
+    <div className="ct-top-actions">
+      <IconButton
         title={t.historyTitle}
         aria-label={t.historyTitle}
-        className="ct-history"
         onClick={() => navigate({ projectId, view: "history" })}
       >
         <History size={16} aria-hidden="true" />
-        <span>{t.history}</span>
-      </Button>
-      <IconButton aria-label={t.collapse} onClick={() => runAction("toggle-chat")}>
+      </IconButton>
+      <IconButton
+        title={t.collapse}
+        aria-label={t.collapse}
+        onClick={() => runAction("toggle-chat")}
+      >
         <PanelRight size={16} aria-hidden="true" />
       </IconButton>
-    </header>
+    </div>
+  );
+}
+
+function SpiritStatus({ projectId, active }: SurfaceProps & { projectId: ProjectId }) {
+  const locale = useLocale();
+  const { live, connection } = useAgent(projectId, router, { active });
+  if (!active) return null;
+  const kind = spiritStatusOf(live, connection);
+  if (!kind) return null;
+  const text = spiritLabel(kind, locale);
+  return (
+    <>
+      <span
+        className="ct-spirit-label"
+        data-status={kind}
+        data-tone={spiritToneOf(kind)}
+        aria-hidden="true"
+      >
+        {text}
+      </span>
+      <span className="ct-spirit-sr" role="status">
+        {text}
+      </span>
+    </>
   );
 }
 
@@ -108,10 +116,24 @@ export function ChatPanel({ active }: SurfaceProps) {
   const { projectId } = useProjectRoute();
   return (
     <div className="ct-panel">
-      <RouterHeader active={active} projectId={projectId} />
+      <div className="ct-top-veil" aria-hidden="true" />
+      <TopActions projectId={projectId} />
       <AgentTranscript projectId={projectId} owner={router} active={active} />
+      <div className="ct-status-dock">
+        <SpiritStatus projectId={projectId} active={active} />
+      </div>
       <PendingQuestion active={active} />
-      <Composer active={active} projectId={projectId} />
+      <Composer
+        active={active}
+        projectId={projectId}
+        spirit={
+          active ? (
+            <span className="ct-spirit-peek" aria-hidden="true">
+              <PaperSpirit />
+            </span>
+          ) : undefined
+        }
+      />
     </div>
   );
 }

@@ -30,11 +30,11 @@ import { useSend } from "./use-send.tsx";
 import { useUploads } from "./use-uploads.ts";
 import "./composer.css";
 
-export function Composer(props: ComposerProps): ReactNode {
+export function Composer(props: ComposerProps & { spirit?: ReactNode }): ReactNode {
   return <Dock key={props.projectId} {...props} />;
 }
 
-function Dock({ projectId, active }: ComposerProps) {
+function Dock({ projectId, active, spirit }: ComposerProps & { spirit?: ReactNode }) {
   const t = useLabels();
   const store = draftStore(projectId);
   const { draft, loading, focus } = useSyncExternalStore(store.subscribe, store.snapshot);
@@ -233,6 +233,7 @@ function Dock({ projectId, active }: ComposerProps) {
         data-touch={send.touch ? "true" : undefined}
       >
         {completions.menu}
+        {spirit}
         <IconButton
           className="cmp-add"
           disabled={disabled}
