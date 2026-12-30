@@ -104,6 +104,25 @@ export function extractContentThinking(content: unknown): string {
   return parts.join("\n\n");
 }
 
+export const PUBLIC_SUMMARY_MARKER = "eeveeResponsesSummary";
+
+export function extractPublicSummary(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return;
+  const parts: string[] = [];
+  for (const block of content) {
+    if (
+      isRecord(block) &&
+      block.type === "thinking" &&
+      block[PUBLIC_SUMMARY_MARKER] === true &&
+      !block.redacted &&
+      typeof block.thinking === "string"
+    ) {
+      parts.push(block.thinking);
+    }
+  }
+  return parts.join("\n\n").trim() || undefined;
+}
+
 function toolCallFrom(block: unknown): ExtractedToolCall | undefined {
   if (
     !isRecord(block) ||

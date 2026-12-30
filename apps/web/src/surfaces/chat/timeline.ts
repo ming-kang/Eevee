@@ -4,6 +4,7 @@ import {
   extractContentText,
   extractContentThinking,
   extractContentToolCalls,
+  extractPublicSummary,
   GENUI_CHECK_ENTRY_KIND,
   isCompactionEntry,
   type LiveState,
@@ -52,6 +53,7 @@ export type NoticeRow = Base & {
   hasAskCard?: boolean;
   askResultId?: number;
   redundantAnswered?: boolean;
+  internal?: boolean;
 };
 export type ToolStep = Base & {
   kind: "tool";
@@ -80,7 +82,7 @@ export type Step =
   | ToolStep
   | NoticeRow
   | TaskStep
-  | (Base & { kind: "thinking"; text: string; streaming?: boolean })
+  | (Base & { kind: "thinking"; text: string; publicSummary?: string; streaming?: boolean })
   | DispatchStep;
 export type ProcessCategory = "work" | "decision";
 export type ProcessRow = Base & {
@@ -272,6 +274,8 @@ function addAssistant(
       key: `thought:${base.key}`,
       kind: "thinking",
       text: thinking,
+      publicSummary:
+        stop === "aborted" || stop === "error" ? undefined : extractPublicSummary(content),
       streaming: streaming && !text && !calls.length,
     });
   if (text || completion)
@@ -356,6 +360,7 @@ function noticeRows(entry: EntryRecord, base: Base): NoticeRow[] {
           ...row,
           text,
           title: routed?.assignment?.title,
+          internal: entry.kind === GENUI_CHECK_ENTRY_KIND,
           source: routed ? "router" : "system",
           ticketId: routed?.assignment?.ticketId,
         },
