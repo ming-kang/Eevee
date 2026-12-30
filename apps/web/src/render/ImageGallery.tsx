@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, ImageOff } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "../i18n.ts";
-import { Dialog, IconButton } from "../ui/index.ts";
+import { Dialog, IconButton, Spinner } from "../ui/index.ts";
 import { labels } from "./labels.ts";
 import "./gallery.css";
 
@@ -18,21 +18,28 @@ export type ImageGalleryProps = {
 
 type ImageItem = ImageGalleryProps["images"][number];
 
-function Picture({ image, full }: { image: ImageItem; full?: boolean }) {
-  const [failed, setFailed] = useState(false);
+function Unavailable() {
   const t = labels[useLocale()];
-  if (failed)
-    return (
-      <span className="md-unavailable">
-        <ImageOff size={18} />
-        {t.unavailable}
-      </span>
-    );
+  return (
+    <span className="md-unavailable">
+      <ImageOff size={18} />
+      {t.unavailable}
+    </span>
+  );
+}
+
+const ImageView = lazy(() =>
+  import("../file-preview/ImageView.tsx").catch(() => ({ default: Unavailable })),
+);
+
+function Picture({ image }: { image: ImageItem }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <Unavailable />;
   return (
     <img
-      src={full ? (image.fullSrc ?? image.src) : image.src}
+      src={image.src}
       alt={image.alt ?? image.name}
-      loading={full ? "eager" : "lazy"}
+      loading="lazy"
       decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
@@ -52,6 +59,8 @@ function Lightbox({
   const [index, setIndex] = useState(start);
   const t = labels[useLocale()];
   const stage = useRef<HTMLDivElement>(null);
+  const previous = useRef<HTMLButtonElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
   const count = images.length;
   const current = index % count;
   const image = images[current];
@@ -65,7 +74,10 @@ function Lightbox({
       if (event.defaultPrevented || count < 2) return;
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
-      move(event.key === "ArrowLeft" ? -1 : 1);
+      const back = event.key === "ArrowLeft";
+      if (stage.current?.contains(document.activeElement))
+        (back ? previous : next).current?.focus();
+      move(back ? -1 : 1);
     }
     dialog?.addEventListener("keydown", onKey);
     return () => dialog?.removeEventListener("keydown", onKey);
@@ -74,17 +86,25 @@ function Lightbox({
   return (
     <Dialog open onClose={close} title={image.name || t.preview} className="md-lightbox" width="lg">
       <div ref={stage} className="md-lightbox-stage">
-        <Picture image={image} key={image.fullSrc ?? image.src} full />
+        <Suspense fallback={<Spinner />}>
+          <ImageView
+            key={`${current}:${image.fullSrc ?? image.src}`}
+            src={image.fullSrc ?? image.src}
+            name={image.alt || image.name}
+            allowCopy={false}
+            fallback={() => <Unavailable />}
+          />
+        </Suspense>
       </div>
       {count > 1 && (
         <div className="md-lightbox-controls">
-          <IconButton aria-label={t.previous} onClick={() => move(-1)}>
+          <IconButton ref={previous} aria-label={t.previous} onClick={() => move(-1)}>
             <ChevronLeft size={18} />
           </IconButton>
           <span aria-live="polite">
             {current + 1} / {count}
           </span>
-          <IconButton aria-label={t.next} onClick={() => move(1)}>
+          <IconButton ref={next} aria-label={t.next} onClick={() => move(1)}>
             <ChevronRight size={18} />
           </IconButton>
         </div>

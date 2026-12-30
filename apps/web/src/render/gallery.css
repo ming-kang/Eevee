@@ -37,6 +37,6 @@
 }
 .md-unavailable { display: grid; place-items: center; gap: 4px; color: var(--text-secondary); }
 .md-lightbox .ui-dialog-header h2 { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.md-lightbox-stage { display: grid; place-items: center; }
-.md-lightbox-stage img { max-height: calc(90dvh - 175px); max-width: 100%; object-fit: contain; }
+.md-lightbox-stage { display: flex; align-items: stretch; justify-content: center; height: max(140px, 90dvh - 165px); }
+.md-lightbox-stage > :is(.md-unavailable, .ui-spinner) { align-self: center; }
 .md-lightbox-controls { display: flex; align-items: center; justify-content: center; gap: 12px; padding-top: 12px; font-variant-numeric: tabular-nums; }

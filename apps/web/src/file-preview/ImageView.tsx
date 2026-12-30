@@ -13,6 +13,7 @@ import {
 } from "./image-geometry.ts";
 import { usePreviewLabels } from "./labels.ts";
 import { Zoom } from "./Zoom.tsx";
+import "./preview.css";
 
 function png(image: HTMLImageElement) {
   const canvas = document.createElement("canvas");
@@ -30,10 +31,12 @@ export default function ImageView({
   src,
   name,
   fallback,
+  allowCopy = true,
 }: {
   src: string;
   name: string;
   fallback: Fallback;
+  allowCopy?: boolean;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
@@ -140,6 +143,7 @@ export default function ImageView({
           src={src}
           alt={name}
           decoding="async"
+          referrerPolicy="no-referrer"
           draggable={false}
           onError={() => setError(true)}
           onLoad={({ currentTarget }) => {
@@ -175,7 +179,8 @@ export default function ImageView({
           >
             1:1
           </Button>
-          {typeof ClipboardItem !== "undefined" &&
+          {allowCopy &&
+            typeof ClipboardItem !== "undefined" &&
             typeof navigator.clipboard?.write === "function" &&
             size.width * size.height <= 16_000_000 && (
               <IconButton size="sm" title={t.copyImage} onClick={() => void copy()}>
