@@ -26,11 +26,15 @@
   overflow: clip;
   mask-image: linear-gradient(transparent, black 16px, black calc(100% - 16px), transparent);
 }
-.turn-rail:has(input:focus-visible) .turn-rail-track {
-  border-radius: var(--radius-xs);
-  mask-image: none;
+.turn-rail-focus {
+  position: absolute;
+  right: 4px;
+  width: 10px;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
   outline: var(--focus-outline);
-  outline-offset: -2px;
+  outline-offset: 1px;
 }
 .turn-rail-track::before, .turn-rail-track > * {
   position: absolute;

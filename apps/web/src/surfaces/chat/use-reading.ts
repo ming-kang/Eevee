@@ -48,15 +48,17 @@ function readWindow(node: HTMLElement): { anchor?: Anchor; visible: number[] } {
   const top = node.getBoundingClientRect().top;
   let first: Anchor | undefined;
   let stable: Anchor | undefined;
+  let last: number | undefined;
   for (let i = firstVisible(rows, top); i < rows.length; i++) {
     const row = rows[i] as HTMLElement;
     const inset = row.offsetTop - node.scrollTop;
     if (inset >= node.clientHeight) break;
     const entryId = Number(row.dataset.entryId);
     if (!entryId || !row.dataset.key || !row.offsetHeight) continue;
-    visible.push(entryId);
-    const process = row.dataset.kind === "process";
-    if (process && row.dataset.through) visible.push(Number(row.dataset.through));
+    const collapsed = row.dataset.kind === "process" && !row.querySelector("[aria-expanded=true]");
+    last = Number(row.dataset.through) || entryId;
+    if (!first || !collapsed) visible.push(entryId);
+    if (!collapsed && last !== entryId) visible.push(last);
     if (stable) continue;
     const next = rows[i + 1] as HTMLElement | undefined;
     const anchor = {
@@ -69,8 +71,9 @@ function readWindow(node: HTMLElement): { anchor?: Anchor; visible: number[] } {
         : undefined,
     };
     first ??= anchor;
-    if (!process || row.querySelector("[aria-expanded=true]")) stable = anchor;
+    if (!collapsed) stable = anchor;
   }
+  if (last !== undefined && visible.at(-1) !== last) visible.push(last);
   return { anchor: stable ?? first, visible: stable ? visible : [] };
 }
 

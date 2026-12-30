@@ -87,6 +87,7 @@ function Track({
 }: Props & Window) {
   const locale = useLocale();
   const [choice, choose] = useState<Choice>();
+  const [keyboard, setKeyboard] = useState(false);
   const [pin, setPin] = useState<number>();
   const landed = useRef(false);
   const drag = useRef<Drag>(undefined);
@@ -184,6 +185,7 @@ function Track({
       cancel();
       setBrowse(undefined);
     } else return;
+    setKeyboard(true);
     event.preventDefault();
     event.stopPropagation();
   };
@@ -227,6 +229,13 @@ function Track({
         <b style={{ top: frame.head - frame.progress, height: frame.progress }} />
         <span style={{ top: frame.head }} />
       </div>
+      {keyboard && (
+        <span
+          aria-hidden="true"
+          className="turn-rail-focus"
+          style={{ top: clamp(frame.offset + scale.offset(turn), 6, height - 6) }}
+        />
+      )}
       <input
         type="range"
         min={1}
@@ -238,13 +247,19 @@ function Track({
         onChange={(event) => {
           if (!drag.current) commit({ turn: event.currentTarget.valueAsNumber - 1, ratio: 0 });
         }}
-        onFocus={() => {
-          if (!drag.current) choose({ turn, ratio: 0 });
+        onFocus={(event) => {
+          if (drag.current) return;
+          setKeyboard(event.currentTarget.matches(":focus-visible"));
+          choose({ turn, ratio: 0 });
         }}
-        onBlur={cancel}
+        onBlur={() => {
+          setKeyboard(false);
+          cancel();
+        }}
         onKeyDown={keyDown}
         onPointerDown={(event) => {
           if (!event.isPrimary || event.button !== 0) return;
+          setKeyboard(false);
           event.preventDefault();
           const hit =
             choice?.wheelY !== undefined && event.pointerType === "mouse" ? choice : point(event);
