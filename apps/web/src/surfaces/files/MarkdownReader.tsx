@@ -9,6 +9,14 @@ import {
   useRef,
   useState,
 } from "react";
+import { HeadingOutline } from "../../heading-outline/HeadingOutline.tsx";
+import {
+  collectTopLevelHeadings,
+  HEADING_TAG_SELECTOR,
+  headingDisplayText,
+  jumpTopFor,
+} from "../../heading-outline/headings.ts";
+import { useDocumentHeadings } from "../../heading-outline/use-headings.ts";
 import { useScrollMemory } from "../../lib/scroll-memory.ts";
 import { headingIndex } from "../../render/links.ts";
 import { MarkdownView } from "../../render/MarkdownView.tsx";
@@ -111,26 +119,44 @@ export function MarkdownReader({
   const [find, setFind] = useState(false);
   useImperativeHandle(tools, () => ({ find: () => setFind(true) }));
   useScrollMemory(`${projectId}/${workspace}/${path}/preview`, root);
+  const outlineState = useDocumentHeadings({
+    scrollerRef: root,
+    active: true,
+    collect: (scroller) => {
+      const md = scroller.querySelector("[data-markdown-view]");
+      return md ? collectTopLevelHeadings(md) : [];
+    },
+    remapKey: text,
+  });
   useLayoutEffect(() => {
     void text;
-    const headings = Array.from(
-      root.current?.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6") ?? [],
-    );
-    if (section)
+    if (!section) return;
+    const scroller = root.current;
+    const md = scroller?.querySelector("[data-markdown-view]");
+    if (!scroller || !md) return;
+    const headings = Array.from(md.querySelectorAll<HTMLElement>(HEADING_TAG_SELECTOR));
+    const target =
       headings[
         headingIndex(
           headings.map((h) => h.textContent ?? ""),
           section,
         )
-      ]?.scrollIntoView({ block: "start" });
-    outline(
-      headings.map((heading, index) => ({
-        label: `${index + 1} · ${heading.textContent}`,
-        onSelect: () => heading.scrollIntoView({ block: "start" }),
+      ];
+    if (target) scroller.scrollTop = jumpTopFor(scroller, target);
+  }, [section, text]);
+  const menuItems = useMemo<MenuItem[]>(
+    () =>
+      outlineState.items.map((item) => ({
+        label: `${item.index + 1} · H${item.level} · ${headingDisplayText(item)}`,
+        current: item.index === outlineState.reading.index,
+        onSelect: () => outlineState.jumpTo(item.index),
       })),
-    );
-    return () => outline([]);
-  }, [text, outline, section]);
+    [outlineState.items, outlineState.reading.index, outlineState.jumpTo],
+  );
+  useEffect(() => {
+    outline(menuItems);
+  }, [menuItems, outline]);
+  useEffect(() => () => outline([]), [outline]);
   function select() {
     const selection = window.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed || !root.current)
@@ -159,6 +185,15 @@ export function MarkdownReader({
   return (
     <div className="fp-markdown">
       {find && <Find root={root.current} close={() => setFind(false)} />}
+      {outlineState.visible && (
+        <HeadingOutline
+          items={outlineState.items}
+          reading={outlineState.reading}
+          size={outlineState.size}
+          onJump={outlineState.jumpTo}
+          onJumpEnd={outlineState.jumpToBottom}
+        />
+      )}
       <div
         className="fp-prose panel-scroll"
         role="document"

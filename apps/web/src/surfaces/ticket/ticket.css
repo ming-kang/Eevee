@@ -87,6 +87,15 @@
   scrollbar-gutter: stable both-edges;
 }
 .td-panel:focus-visible { outline-offset: -2px; }
+.td-overview-stage {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.td-overview-stage[hidden] { display: none; }
 .td-reading { padding-block: clamp(28px, 6cqi, 48px) 64px; }
 .td-reading > .ui-empty { user-select: none; }
 .td-title {

@@ -1,6 +1,9 @@
 import { isClosedTicket, ticketTitle } from "@eevee/protocol";
 import { isApiError } from "@eevee/protocol/client";
 import { useEffect, useId, useMemo, useRef } from "react";
+import { HeadingOutline } from "../../heading-outline/HeadingOutline.tsx";
+import { collectTicketHeadings } from "../../heading-outline/headings.ts";
+import { useDocumentHeadings } from "../../heading-outline/use-headings.ts";
 import { useLocale } from "../../i18n.ts";
 import { useScrollMemory } from "../../lib/scroll-memory.ts";
 import { MarkdownView } from "../../render/MarkdownView.tsx";
@@ -57,6 +60,12 @@ export function TicketSurface({ active }: SurfaceProps) {
   const content = ticket?.content ?? "";
   const heading = useMemo(() => ticketTitle(content), [content]);
   const body = useMemo(() => stripDuplicateHeading(content, heading), [content, heading]);
+  const outlineState = useDocumentHeadings({
+    scrollerRef: overview,
+    active: ready && tab === "overview",
+    collect: (panel) => collectTicketHeadings(panel),
+    remapKey: body,
+  });
   const question = useMemo(() => pendingQuestions(questions, ticketId)[0], [questions, ticketId]);
 
   useEffect(() => {
@@ -132,20 +141,31 @@ export function TicketSurface({ active }: SurfaceProps) {
         </div>
       </header>
       {error !== undefined && <ErrorBanner error={error} onRetry={refresh} />}
-      <div
-        ref={overview}
-        className="td-panel td-overview"
-        {...(hasWorkers ? panelProps(`${id}-overview`) : {})}
-        hidden={tab !== "overview"}
-      >
-        <article className="td-sheet td-reading">
-          <h1 className="td-title">{title}</h1>
-          {body ? (
-            <MarkdownView className="td-prose" text={body} projectId={projectId} />
-          ) : (
-            <EmptyState title={t.empty} />
-          )}
-        </article>
+      <div className="td-overview-stage" hidden={tab !== "overview"}>
+        {outlineState.visible && (
+          <HeadingOutline
+            items={outlineState.items}
+            reading={outlineState.reading}
+            size={outlineState.size}
+            onJump={outlineState.jumpTo}
+            onJumpEnd={outlineState.jumpToBottom}
+          />
+        )}
+        <div
+          ref={overview}
+          className="td-panel td-overview"
+          {...(hasWorkers ? panelProps(`${id}-overview`) : {})}
+          hidden={tab !== "overview"}
+        >
+          <article className="td-sheet td-reading">
+            <h1 className="td-title">{title}</h1>
+            {body ? (
+              <MarkdownView className="td-prose" text={body} projectId={projectId} />
+            ) : (
+              <EmptyState title={t.empty} />
+            )}
+          </article>
+        </div>
       </div>
       {ready && tab === "overview" && !route.questionId && (
         <TicketSelection
