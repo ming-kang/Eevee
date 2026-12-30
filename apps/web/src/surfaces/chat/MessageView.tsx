@@ -11,6 +11,7 @@ import { navigate } from "../../router-store.ts";
 import { Button, Dialog, errorToast, IconButton, pushToast } from "../../ui/index.ts";
 import { MarkButton } from "../history/MarkButton.tsx";
 import type { Context } from "./Evidence.tsx";
+import { ExecutionAction } from "./Execution.tsx";
 import { labels, timeOf } from "./labels.ts";
 import { messageAnnotation } from "./locations.ts";
 import { messageAttachments, type Paste } from "./messages.ts";
@@ -245,7 +246,7 @@ export function MessageView({
           {row.completion && <div className="ct-meta">{t.completion[row.completion]}</div>}
         </>
       )}
-      {entryId && (text || row.markable) && (
+      {entryId && (text || row.markable || (!worker && user)) && (
         <footer className="ct-actions" data-side={user ? "end" : "start"}>
           {text && (
             <IconButton aria-label={t.copy} size="sm" onClick={() => void copyText(text, t)}>
@@ -264,6 +265,7 @@ export function MessageView({
               <Quote size={14} />
             </IconButton>
           )}
+          {!worker && <ExecutionAction rowKey={row.key} />}
           {compactSender && (
             <time dateTime={dateTime} title={meta || undefined}>
               {time}

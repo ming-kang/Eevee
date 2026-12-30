@@ -139,7 +139,8 @@ function InspectorBody({
       "projectId" in current && current.projectId === projectId
         ? current
         : { projectId, view: "board" };
-    const target = sourceJumpRoute(base, { owner: request.owner, entryId: record.entryId });
+    const entryId = request.owner.kind === "router" && result ? result.entryId : record.entryId;
+    const target = sourceJumpRoute(base, { owner: request.owner, entryId });
     onClose();
     navigate(target);
   }

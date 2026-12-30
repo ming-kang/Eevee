@@ -9,10 +9,12 @@ import { TurnRail } from "../../turn-rail/TurnRail.tsx";
 import { Button, EmptyState, ErrorBanner, IconButton } from "../../ui/index.ts";
 import { WorkerRail } from "../../worker-rail/WorkerRail.tsx";
 import { type Context, Process } from "./Evidence.tsx";
+import { ExecutionAction, ExecutionRecords, RouterWork } from "./Execution.tsx";
 import { dateOf, labels } from "./labels.ts";
 import { atPageBoundary, linkedEntry, processEnd } from "./locations.ts";
 import { MessageView, SelectionQuote } from "./MessageView.tsx";
 import { Failure, Notice, Summary } from "./Notices.tsx";
+import { routerDialogue } from "./router-dialogue.ts";
 import { type ChatRow, shouldCompactSender, timeline, workerMessageEntry } from "./timeline.ts";
 import { useHistory } from "./use-history.ts";
 import { useReading } from "./use-reading.ts";
@@ -45,6 +47,8 @@ const Row = memo(function Row({
     case "assistant":
       return <MessageView row={row} context={context} compactSender={compactSender} />;
     case "process":
+      if (owner.kind === "router")
+        return <RouterWork row={row} context={context} reveal={reveal} partial={partial} />;
       return <Process row={row} context={context} reveal={reveal} partial={partial} />;
     case "notice":
       return <Notice row={row} projectId={projectId} reveal={reveal} />;
@@ -70,12 +74,17 @@ function Conversation({
   const t = labels[locale];
   const { projectId, owner, conversationId } = context;
   const { history, waiting, error, retry } = useHistory(context, agent.items);
-  const rows = useMemo(() => timeline(history, agent.live), [history, agent.live]);
+  const source = useMemo(() => timeline(history, agent.live), [history, agent.live]);
   const router = owner.kind === "router";
   const link = linkedEntry(route, owner);
   const memoryKey = `eevee:reading:${agentKey(projectId, owner)}:${conversationId}`;
   const { scrollRef, paging, latest, away, jumpToEntry, locator, cancel, focus, reveal } =
-    useReading(memoryKey, agent, rows, link, waiting);
+    useReading(memoryKey, agent, source, link, waiting);
+  const dialogue = useMemo(
+    () => (router ? routerDialogue(source, reveal === undefined ? undefined : focus) : undefined),
+    [router, source, reveal, focus],
+  );
+  const rows = dialogue?.rows ?? source;
   const tooLarge = agent.error instanceof Error && agent.error.message === "too_large";
   function clearLink() {
     if (link) navigate({ ...route, entry: undefined }, { replace: true });
@@ -111,121 +120,128 @@ function Conversation({
           </IconButton>
         </div>
       )}
-      <section
-        className="ct-viewport"
-        data-agent={owner.kind}
-        aria-label={router ? t.chat : t.session}
-      >
-        <div
-          ref={scrollRef}
-          className="ct-scroll"
-          role="log"
-          aria-live="off"
+      <ExecutionRecords context={context} dialogue={dialogue}>
+        <section
+          className="ct-viewport"
+          data-agent={owner.kind}
           aria-label={router ? t.chat : t.session}
-          tabIndex={rows.length ? 0 : undefined}
-          style={{ outlineOffset: -2 }}
         >
-          <div className="ct-dialogue">
-            {!rows.length && <EmptyState title={router ? t.empty : t.noMessages} />}
-            <div className="ct-rows">
-              {rows.map((row, index) => (
-                <div
-                  key={row.key}
-                  className="ct-row"
-                  data-key={row.key}
-                  data-kind={row.kind}
-                  data-party={
-                    !router && row.kind === "notice" && row.source === "router"
-                      ? "router"
-                      : !router && row.kind === "assistant"
-                        ? "worker"
+          <div
+            ref={scrollRef}
+            className="ct-scroll"
+            data-tail={router ? agent.entries.at(-1)?.id : undefined}
+            role="log"
+            aria-live="off"
+            aria-label={router ? t.chat : t.session}
+            tabIndex={rows.length ? 0 : undefined}
+            style={{ outlineOffset: -2 }}
+          >
+            <div className="ct-dialogue">
+              {!rows.length && !dialogue?.detached.rows.length && (
+                <EmptyState title={router ? t.empty : t.noMessages} />
+              )}
+              <div className="ct-rows">
+                {rows.map((row, index) => (
+                  <div
+                    key={row.key}
+                    className="ct-row"
+                    data-key={row.key}
+                    data-kind={row.kind}
+                    data-party={
+                      !router && row.kind === "notice" && row.source === "router"
+                        ? "router"
+                        : !router && row.kind === "assistant"
+                          ? "worker"
+                          : undefined
+                    }
+                    data-entry-id={row.entryId}
+                    data-through={processEnd(row)}
+                    data-empty-process={
+                      !router &&
+                      row.kind === "process" &&
+                      row.category !== "decision" &&
+                      !hasVisibleWorkSteps(row.steps)
+                        ? "true"
                         : undefined
-                  }
-                  data-entry-id={row.entryId}
-                  data-through={processEnd(row)}
-                  data-empty-process={
-                    row.kind === "process" &&
-                    row.category !== "decision" &&
-                    !hasVisibleWorkSteps(row.steps)
-                      ? "true"
-                      : undefined
-                  }
-                  data-user-entry={router && row.kind === "user" ? row.entryId : undefined}
-                  data-rail-entry={router ? undefined : workerMessageEntry(row)}
-                >
-                  {row.kind === "gap" || row.kind === "earlier" ? (
-                    paging.failures.has(row.key) ? (
-                      <ErrorBanner
-                        error={
-                          paging.failures.get(row.key) ??
-                          pickLabel(
-                            locale,
-                            "未能加载这段对话",
-                            "Couldn’t load this part of the conversation",
-                          )
-                        }
-                        onRetry={() => paging.retry(row.key)}
+                    }
+                    data-user-entry={router && row.kind === "user" ? row.entryId : undefined}
+                    data-rail-entry={router ? undefined : workerMessageEntry(row)}
+                  >
+                    {row.kind === "gap" || row.kind === "earlier" ? (
+                      paging.failures.has(row.key) ? (
+                        <ErrorBanner
+                          error={
+                            paging.failures.get(row.key) ??
+                            pickLabel(
+                              locale,
+                              "未能加载这段对话",
+                              "Couldn’t load this part of the conversation",
+                            )
+                          }
+                          onRetry={() => paging.retry(row.key)}
+                        />
+                      ) : paging.loading === row.key ? (
+                        <span role="status">{t.loading}</span>
+                      ) : null
+                    ) : (
+                      <Row
+                        row={row}
+                        context={context}
+                        reveal={row === focus ? reveal : undefined}
+                        connected={agent.connection === "open"}
+                        partial={row.kind === "process" && atPageBoundary(rows, index)}
+                        compactSender={shouldCompactSender(row, rows[index - 1])}
                       />
-                    ) : paging.loading === row.key ? (
-                      <span role="status">{t.loading}</span>
-                    ) : null
-                  ) : (
-                    <Row
-                      row={row}
-                      context={context}
-                      reveal={row === focus ? reveal : undefined}
-                      connected={agent.connection === "open"}
-                      partial={row.kind === "process" && atPageBoundary(rows, index)}
-                      compactSender={shouldCompactSender(row, rows[index - 1])}
-                    />
-                  )}
-                </div>
-              ))}
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
+          {owner.kind === "router" ? (
+            <TurnRail
+              projectId={projectId}
+              active
+              scrollRef={scrollRef}
+              jumpToEntry={(id) => {
+                jumpToEntry(id);
+                clearLink();
+              }}
+              conversationId={conversationId}
+              latestEntryId={agent.entries.at(-1)?.id}
+            />
+          ) : (
+            <WorkerRail
+              focusedEntryId={focus && workerMessageEntry(focus)}
+              projectId={projectId}
+              owner={owner}
+              conversationId={conversationId}
+              scrollRef={scrollRef}
+              latestEntryId={agent.entries.at(-1)?.id}
+              jumpToEntry={(id) => {
+                jumpToEntry(id);
+                clearLink();
+              }}
+            />
+          )}
+          {away && (
+            <IconButton
+              className="ct-latest"
+              title={pickLabel(locale, "回到最新消息", "Jump to latest")}
+              onClick={() => {
+                latest();
+                clearLink();
+              }}
+            >
+              <ArrowDown size={16} />
+            </IconButton>
+          )}
+        </section>
+        <div className="ct-reading-actions">
+          <SelectionQuote scrollRef={scrollRef} context={context} />
+          {router && <ExecutionAction />}
         </div>
-        {owner.kind === "router" ? (
-          <TurnRail
-            projectId={projectId}
-            active
-            scrollRef={scrollRef}
-            jumpToEntry={(id) => {
-              jumpToEntry(id);
-              clearLink();
-            }}
-            conversationId={conversationId}
-            latestEntryId={agent.entries.at(-1)?.id}
-          />
-        ) : (
-          <WorkerRail
-            focusedEntryId={focus && workerMessageEntry(focus)}
-            projectId={projectId}
-            owner={owner}
-            conversationId={conversationId}
-            scrollRef={scrollRef}
-            latestEntryId={agent.entries.at(-1)?.id}
-            jumpToEntry={(id) => {
-              jumpToEntry(id);
-              clearLink();
-            }}
-          />
-        )}
-        {away && (
-          <IconButton
-            className="ct-latest"
-            title={pickLabel(locale, "回到最新消息", "Jump to latest")}
-            onClick={() => {
-              latest();
-              clearLink();
-            }}
-          >
-            <ArrowDown size={16} />
-          </IconButton>
-        )}
-      </section>
-      <div className="ct-reading-actions">
-        <SelectionQuote scrollRef={scrollRef} context={context} />
-      </div>
+      </ExecutionRecords>
     </div>
   );
 }

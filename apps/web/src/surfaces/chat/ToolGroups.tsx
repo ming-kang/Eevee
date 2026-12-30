@@ -39,8 +39,10 @@ export function ProcessGroup({
   context,
   reveal,
   partial,
+  initiallyOpen = false,
 }: {
   row: ProcessRow;
+  initiallyOpen?: boolean;
   partial?: boolean;
   context: Context;
   reveal?: number;
@@ -53,7 +55,7 @@ export function ProcessGroup({
     (reveal !== undefined && row.entryId === reveal) ||
     row.steps.some((step) => stepMatchesReveal(step, reveal));
   const showGroup = visible.length > 1;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const [handledReveal, setHandledReveal] = useState<number>();
   const [wasMulti, setWasMulti] = useState(showGroup);
   const bodyRef = useRef<HTMLDivElement>(null);

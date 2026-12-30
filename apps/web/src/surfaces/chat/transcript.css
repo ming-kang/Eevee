@@ -167,6 +167,14 @@
 .ct-actions time { margin-left: 6px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ct-actions button { color: var(--text-tertiary); }
 .ct-actions button:hover { color: var(--text-primary); }
+.ct-records { padding: 0; }
+.ct-records > * + * { margin-top: 12px; }
+.ct-viewport[data-agent="router"] .ct-row:is([data-kind="gap"], [data-kind="earlier"]):is(:empty, :has(> span[role="status"])) { min-height: 0; margin: 0; }
+.ct-viewport[data-agent="router"] .ct-row:is([data-kind="gap"], [data-kind="earlier"]) > span[role="status"] { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+@container (max-width: 280px) {
+  .ct-row:has(> .ct-sender) > .ct-actions:has(.ct-execution) { position: static; height: auto; flex-wrap: wrap; }
+  .ct-actions[data-side="end"] { justify-content: flex-end; }
+}
 .ct-row:hover .ct-actions, .ct-row:focus-within .ct-actions, .ct-row .ct-actions:has([aria-pressed="true"]) { opacity: 1; pointer-events: auto; }
 
 .ct-reading-actions, .ct-locator {
