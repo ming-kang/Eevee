@@ -1,6 +1,7 @@
 import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { pickLabel, useLocale } from "../../i18n.ts";
 import type { ToolInspectorRequest } from "../../tool-inspector/ToolInspectorDialog.tsx";
+import { DisclosureArrow } from "../../ui/DisclosureArrow.tsx";
 import { ToolLine, ToolLineStatus } from "../../ui/ToolLine.tsx";
 import type { Context } from "./context.tsx";
 import { DecisionCard } from "./DecisionCard.tsx";
@@ -139,6 +140,7 @@ export function ProcessGroup({
             aria-busy={head.state === "running" || undefined}
             onClick={() => setOpen((prev) => !prev)}
           >
+            <DisclosureArrow />
             <ToolLineStatus state={head.state} />
             <span className="cg-group-summary">
               {partial && pickLabel(locale, "已加载：", "Loaded: ")}

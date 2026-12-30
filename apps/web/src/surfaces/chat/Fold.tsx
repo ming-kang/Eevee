@@ -1,6 +1,5 @@
-import { ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { Button } from "../../ui/index.ts";
+import { DisclosureArrow } from "../../ui/DisclosureArrow.tsx";
 
 export function Fold({
   label,
@@ -21,10 +20,15 @@ export function Fold({
   }
   return (
     <div className={`ct-fold ${className}`}>
-      <Button className="ct-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <ChevronRight size={13} aria-hidden="true" />
+      <button
+        type="button"
+        className="ct-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <DisclosureArrow />
         {label}
-      </Button>
+      </button>
       {open && <div className="ct-fold-body">{children}</div>}
     </div>
   );

@@ -13,30 +13,6 @@
 .ct-row[data-empty-process="true"] > .cg {
   margin: 0;
 }
-.cg-group-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-width: 0;
-  min-height: 30px;
-  margin: 0;
-  padding: 5px 6px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-secondary);
-  font: var(--ui-text-md) / 20px var(--font-ui);
-  text-align: left;
-  cursor: pointer;
-}
-.cg-group-head:hover {
-  background: var(--bg-hover);
-}
-.cg-group-head:focus-visible {
-  outline: 2px solid var(--link);
-  outline-offset: 0;
-}
 .cg-group-summary {
   min-width: 0;
   color: var(--text-secondary);
@@ -50,7 +26,7 @@
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   margin: 2px 0 4px;
-  padding: 2px 0 4px 18px;
+  padding-block: 2px 4px;
 }
 .cg-body-flat {
   display: contents;
@@ -72,7 +48,8 @@
 
 .cg-inline-detail {
   margin: 0 0 6px;
-  padding: 4px 6px 4px 32px;
+  padding-block: 4px;
+  padding-inline-end: 6px;
   font: var(--ui-text-xs) / 1.6 var(--font-ui);
   color: var(--text-secondary);
 }

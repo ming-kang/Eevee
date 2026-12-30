@@ -8,6 +8,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { type Locale, useLocale } from "../i18n.ts";
+import { DisclosureArrow } from "./DisclosureArrow.tsx";
 import "./ToolLine.css";
 
 export type ToolLineState =
@@ -98,6 +99,7 @@ export function ToolLine({
         aria-label={label}
         onClick={() => onClick()}
       >
+        {expanded !== undefined && <DisclosureArrow />}
         {inner}
       </button>
     );

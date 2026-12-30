@@ -43,6 +43,10 @@
   overflow-wrap: anywhere;
 }
 .ct-dialogue {
+  --ct-slot: 16px;
+  --ct-gap: 4px;
+  --ct-indent: calc(var(--ct-slot) + var(--ct-gap));
+  --ct-axis: calc(var(--ct-slot) / 2);
   margin: 0 auto;
   max-width: var(--sheet-max);
   padding: 24px clamp(18px, 5.8cqi, 36px) 32px;
@@ -229,11 +233,58 @@
 .ct-error > .ct-fold { flex: 1 0 60%; min-width: 0; }
 .ct-error[data-failed="true"] > .ct-fold { color: var(--danger); }
 .ct-summary { border-top: 1px solid var(--border); padding-top: 6px; }
-.ct-summary > .ct-toggle { display: flex; margin-inline: auto; }
 .ct-report-preview { color: var(--text-secondary); font-weight: 400; }
 
 .ct-fold { color: var(--text-secondary); font: var(--ui-text-md)/1.5 var(--font-ui); }
-.ct-fold .ct-toggle, .ct-row .ct-task {
+.ct-toggle, .cg-group-head {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  font: var(--ui-text-md)/20px var(--font-ui);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.ct-toggle:hover, .cg-group-head:hover { background: var(--bg-hover); }
+.ct-toggle:focus-visible, .cg-group-head:focus-visible { outline: var(--focus-outline); outline-offset: -2px; }
+.ct-toggle[aria-expanded="true"], .ct-toggle:hover { color: var(--text-primary); }
+.ct-dialogue :is(.ct-toggle, .cg-group-head, .cg-unit > .tl) {
+  min-height: 30px;
+  gap: var(--ct-gap);
+  padding: 5px 6px 5px 0;
+}
+.cg-unit > .tl:not([aria-expanded]) { padding-inline-start: var(--ct-indent); }
+.cg-unit > .tl > .tl-type { margin-inline-end: var(--ct-gap); }
+.ui-disclosure-arrow, .ct-toggle > svg {
+  flex: none;
+  align-self: center;
+  width: var(--ct-slot);
+}
+.ui-disclosure-arrow { color: var(--text-tertiary); }
+[aria-expanded="true"] > .ui-disclosure-arrow { transform: rotate(90deg); }
+
+.ct-fold-body {
+  margin-block: 2px 6px;
+  padding-block: 2px 4px;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--ui-text-md);
+}
+.ct-dialogue :is(.ct-fold-body, .cg-body:not(.cg-body-flat), .cg-inline-detail, .cg-unit > .cm-preview) {
+  margin-inline-start: var(--ct-axis);
+  border-inline-start: 1px solid var(--border-strong);
+  padding-inline-start: calc(var(--ct-indent) - var(--ct-axis) - 1px);
+}
+
+.ct-row .ct-task {
   text-align: left;
   justify-content: flex-start;
   max-width: 100%;
@@ -247,16 +298,9 @@
   font-size: var(--ui-text-md);
   overflow-wrap: anywhere;
 }
-.ct-fold .ct-toggle[aria-expanded="true"] { background: transparent; color: var(--text-primary); }
-.ct-fold .ct-toggle[aria-expanded="true"] > svg:first-child { transform: rotate(90deg); }
-.ct-fold .ct-toggle:hover { color: var(--text-primary); }
-.ct-toggle svg, .ct-task svg { flex: none; }
-.ct-fold-body { margin: 4px 0 8px 4px; padding: 1px 0 1px 14px; border-left: 1px solid var(--border-strong); display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; color: var(--text-secondary); font-size: var(--ui-text-md); }
-.ct-fold-body .ct-fold-body { padding-inline-start: 10px; }
+.ct-task svg { flex: none; }
 .ct-tool-label { min-width: 0; }
 .ct-tool-label code { margin-left: 6px; font-size: var(--ui-text-xs); color: var(--text-secondary); }
-.ct-step .ct-toggle { width: 100%; align-items: baseline; }
-.ct-step .ct-toggle > svg { align-self: flex-start; margin-top: 4px; }
 .ct-step-meta { margin-inline-start: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 6px; max-width: 40%; flex: none; font-size: var(--ui-text-xs); font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
 .ct-process-title { min-width: 0; }
 .ct-running, .ct-failed { flex: none; }
@@ -281,12 +325,11 @@
   .ct-bubble, .ct-row[data-party="router"] { max-width: 96%; }
 }
 @container (max-width: 380px) {
-  .ct-fold-body { padding-inline-start: 8px; }
   .ct-dialogue { padding-inline: 14px; }
 }
 @media (pointer: coarse), (hover: none) {
   .ct-actions { opacity: 1; pointer-events: auto; }
   .ct-row:has(> .ct-sender) > .ct-actions { top: -6px; }
   .ct-actions .ui-button { --height: 32px; width: 32px; }
-  .ct-fold .ct-toggle, .ct-row .ct-task, .ct-files .ct-file { min-height: 44px; }
+  .ct-dialogue :is(.ct-toggle, .cg-group-head, .cg-unit > button.tl), .ct-row .ct-task, .ct-files .ct-file { min-height: 44px; }
 }
