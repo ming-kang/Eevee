@@ -2,45 +2,62 @@ import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "../lib/use-query.ts";
+import { useAction } from "../lib/workbench-actions.ts";
 import { useLabels } from "../surfaces/files/labels.ts";
 import { IconButton } from "../ui/index.ts";
 import { usePreviewLabels } from "./labels.ts";
-import { pageText } from "./pdf-layout.ts";
+import { pageMatch, type TextMatch } from "./pdf-layout.ts";
 
-export function PdfFind({ pdf, jump }: { pdf: PDFDocumentProxy; jump: (page: number) => void }) {
+export type PageMatch = TextMatch & { page: number };
+
+export function PdfFind({
+  pdf,
+  reveal,
+}: {
+  pdf: PDFDocumentProxy;
+  reveal: (hit?: PageMatch) => void;
+}) {
   const t = useLabels();
   const preview = usePreviewLabels();
   const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
-  const [index, setIndex] = useState(-1);
-  const query = text.trim().toLowerCase();
-  const { data, loading, error } = useQuery(query, open && !!query, async (signal) => {
-    const matches: number[] = [];
+  const [index, setIndex] = useState(0);
+  const query = text.trim();
+  const [term, setTerm] = useState("");
+  useEffect(() => {
+    if (!query || !open) return;
+    const timer = setTimeout(() => setTerm(query), 180);
+    return () => clearTimeout(timer);
+  }, [open, query]);
+  const active = open && !!query && term === query;
+  const { data, loading, error } = useQuery(term, active, async (signal) => {
+    const matches: PageMatch[] = [];
     for (let i = 1; i <= pdf.numPages; i++) {
       signal.throwIfAborted();
       const page = await pdf.getPage(i);
       signal.throwIfAborted();
       const { items } = await page.getTextContent();
-      if (
-        pageText(items.filter((item) => "str" in item))
-          .toLowerCase()
-          .includes(query)
-      )
-        matches.push(i);
+      signal.throwIfAborted();
+      const match = pageMatch(
+        items.filter((item) => "str" in item),
+        term,
+      );
+      if (match) matches.push({ page: i, ...match });
     }
     return matches;
   });
-  const pages = data ?? [];
+  const pages = active ? data : undefined;
+  const count = pages?.length ?? 0;
+  const current = pages?.[index];
+  useEffect(() => {
+    reveal(current);
+  }, [current, reveal]);
   const move = (by: number) => {
-    if (!pages.length) return;
-    const next = (Math.max(by < 0 ? 0 : -1, index) + by + pages.length) % pages.length;
-    const page = pages[next];
-    if (page) {
-      setIndex(next);
-      jump(page);
-    }
+    if (!count) return;
+    if (count === 1) reveal(current);
+    else setIndex((old) => (old + by + count) % count);
   };
   const close = () => {
     setOpen(false);
@@ -49,29 +66,12 @@ export function PdfFind({ pdf, jump }: { pdf: PDFDocumentProxy; jump: (page: num
   useLayoutEffect(() => {
     if (open) input.current?.select();
   }, [open]);
-  useEffect(() => {
-    function find(event: KeyboardEvent) {
-      if (
-        event.defaultPrevented ||
-        event.key.toLowerCase() !== "f" ||
-        !(event.ctrlKey || event.metaKey) ||
-        event.altKey ||
-        event.shiftKey
-      )
-        return;
-      if (
-        event.target instanceof Element &&
-        event.target !== document.body &&
-        !event.target.closest(".fp-document")
-      )
-        return;
-      event.preventDefault();
-      setOpen(true);
-      input.current?.select();
-    }
-    window.addEventListener("keydown", find);
-    return () => window.removeEventListener("keydown", find);
-  }, []);
+  useAction("find-file-content", (event) => {
+    event.preventDefault();
+    setOpen(true);
+    input.current?.focus();
+    input.current?.select();
+  });
   return (
     <>
       <IconButton
@@ -84,7 +84,17 @@ export function PdfFind({ pdf, jump }: { pdf: PDFDocumentProxy; jump: (page: num
         <Search size={15} />
       </IconButton>
       {open && (
-        <div className="rich-search fp-find">
+        <div
+          role="toolbar"
+          aria-label={preview.searchPages}
+          className="rich-search fp-find"
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              close();
+            }
+          }}
+        >
           <input
             ref={input}
             aria-label={preview.searchPages}
@@ -92,23 +102,29 @@ export function PdfFind({ pdf, jump }: { pdf: PDFDocumentProxy; jump: (page: num
             value={text}
             onChange={(event) => {
               setText(event.currentTarget.value);
-              setIndex(-1);
+              setIndex(0);
             }}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Enter") move(event.shiftKey ? -1 : 1);
-              else if (event.key === "Escape") close();
-              else return;
+              if (event.nativeEvent.isComposing || event.key !== "Enter") return;
+              move(event.shiftKey ? -1 : 1);
               event.preventDefault();
             }}
           />
           <span role="status">
-            {error ? t.readError : loading ? preview.searching : `${index + 1} / ${pages.length}`}
+            {!query
+              ? null
+              : !active || loading
+                ? preview.searching
+                : error
+                  ? t.readError
+                  : count
+                    ? `${index + 1} / ${count}`
+                    : preview.noPages}
           </span>
-          <IconButton size="sm" title={t.prev} onClick={() => move(-1)} disabled={!pages.length}>
+          <IconButton size="sm" title={t.prev} onClick={() => move(-1)} disabled={!count}>
             <ChevronUp size={15} />
           </IconButton>
-          <IconButton size="sm" title={t.next} onClick={() => move(1)} disabled={!pages.length}>
+          <IconButton size="sm" title={t.next} onClick={() => move(1)} disabled={!count}>
             <ChevronDown size={15} />
           </IconButton>
           <IconButton size="sm" title={t.close} onClick={close}>

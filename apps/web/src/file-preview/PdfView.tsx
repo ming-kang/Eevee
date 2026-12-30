@@ -9,7 +9,7 @@ import { Spinner } from "../ui/index.ts";
 import type { Fallback } from "./FilePreview.tsx";
 import { usePreviewLabels } from "./labels.ts";
 import { PreviewLimit } from "./limits.ts";
-import { PdfFind } from "./PdfFind.tsx";
+import { type PageMatch, PdfFind } from "./PdfFind.tsx";
 import { PdfPage } from "./PdfPage.tsx";
 import { PdfData } from "./pdf-data.ts";
 import {
@@ -20,6 +20,7 @@ import {
   PDF_UNIT,
   pageAt,
   pageLayout,
+  type TextMatch,
   visible,
 } from "./pdf-layout.ts";
 import { Zoom } from "./Zoom.tsx";
@@ -148,6 +149,23 @@ function Pages({ src, pdf, first }: { src: string; pdf: PDFDocumentProxy; first:
     if (route.page === number) latest.current(number);
     else navigate({ ...route, mode: "preview", page: number, line: undefined });
   }, []);
+  const [hit, setHit] = useState<PageMatch>();
+  const pending = useRef<TextMatch | undefined>(undefined);
+  const locate = useCallback((match: TextMatch, range: Range) => {
+    const root = node.current;
+    if (!root || match !== pending.current) return;
+    pending.current = undefined;
+    const rect = range.getBoundingClientRect();
+    const bounds = root.getBoundingClientRect();
+    root.scrollTop += rect.top - bounds.top - root.clientHeight * 0.35;
+    root.scrollLeft += rect.left - bounds.left - root.clientWidth / 3;
+  }, []);
+  const reveal = useCallback((result?: PageMatch) => {
+    const next = result && { ...result };
+    pending.current = next;
+    setHit(next);
+    if (result) latest.current(result.page);
+  }, []);
   const adjust = useCallback(
     (factor: number) =>
       setZoom((current) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, (current ?? scale) * factor))),
@@ -184,7 +202,15 @@ function Pages({ src, pdf, first }: { src: string; pdf: PDFDocumentProxy; first:
         {ready && (
           <div style={{ width: Math.max(room.width, width), height }}>
             {pages.slice(view.first, view.end).map((box) => (
-              <PdfPage key={box.number} pdf={pdf} measure={measure} jump={jump} box={box} />
+              <PdfPage
+                key={box.number}
+                pdf={pdf}
+                measure={measure}
+                jump={jump}
+                box={box}
+                reveal={locate}
+                match={hit?.page === box.number ? hit : undefined}
+              />
             ))}
           </div>
         )}
@@ -205,7 +231,7 @@ function Pages({ src, pdf, first }: { src: string; pdf: PDFDocumentProxy; first:
             aria-label={t.goTo}
             title={t.goTo}
             style={{ width: `${String(pdf.numPages).length + 2.5}ch` }}
-            value={typed ?? view.current + 1}
+            value={typed ?? (page ? Math.min(page, pdf.numPages) : view.current + 1)}
             onChange={(event) => setTyped(event.currentTarget.value)}
             onFocus={(event) => event.currentTarget.select()}
             onBlur={() => setTyped(undefined)}
@@ -226,7 +252,7 @@ function Pages({ src, pdf, first }: { src: string; pdf: PDFDocumentProxy; first:
           zoom={adjust}
           fit={() => setZoom(undefined)}
         />
-        <PdfFind pdf={pdf} jump={jump} />
+        <PdfFind pdf={pdf} reveal={reveal} />
       </div>
     </>
   );

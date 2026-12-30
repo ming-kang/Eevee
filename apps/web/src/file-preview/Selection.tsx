@@ -1,6 +1,6 @@
 import type { Annotation, ProjectId } from "@eevee/protocol";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { QuoteBar } from "../surfaces/files/QuoteBar.tsx";
+import { type ReactNode, useRef } from "react";
+import { useTextSelection } from "../annotations/use-selection.ts";
 import type { FileRef } from "../surfaces/files/tree-model.ts";
 
 function contextText(node: Node, offset: number, before: boolean) {
@@ -8,25 +8,27 @@ function contextText(node: Node, offset: number, before: boolean) {
   if (!(node instanceof Text) || !scope) return "";
   const walk = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
   walk.currentNode = node;
-  let text = before ? node.data.slice(0, offset) : node.data.slice(offset);
-  while (text.length < 60) {
+  const limit = 60;
+  let text = before
+    ? node.data.slice(Math.max(0, offset - limit), offset)
+    : node.data.slice(offset, offset + limit);
+  while (text.length < limit) {
     const other = before ? walk.previousNode() : walk.nextNode();
     if (!(other instanceof Text)) break;
-    text = before ? other.data + text : text + other.data;
+    const left = limit - text.length;
+    text = before ? other.data.slice(-left) + text : text + other.data.slice(0, left);
   }
-  return before ? text.slice(-60) : text.slice(0, 60);
+  return text;
 }
 
-function selectedText(root: HTMLElement, file: FileRef): Annotation | undefined {
-  const selection = window.getSelection();
-  if (!selection?.rangeCount || selection.isCollapsed) return;
-  const range = selection.getRangeAt(0);
-  if (!root.contains(range.commonAncestorContainer)) return;
-  const first = range.startContainer.parentElement;
-  const last = range.endContainer.parentElement;
+function selectedText(range: Range, excerpt: string, file: FileRef): Annotation | undefined {
+  const first =
+    range.startContainer instanceof Element
+      ? range.startContainer
+      : range.startContainer.parentElement;
+  const last =
+    range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement;
   if (!first?.closest("[data-rich-text]") || !last?.closest("[data-rich-text]")) return;
-  const excerpt = selection.toString().trim();
-  if (!excerpt) return;
   const page = Number(first.closest<HTMLElement>("[data-page]")?.dataset.page);
   const start = Number(first.closest<HTMLElement>("[data-start]")?.dataset.start);
   const end = Number(last.closest<HTMLElement>("[data-end]")?.dataset.end);
@@ -54,35 +56,13 @@ export function Selection({
   file: FileRef;
   children: ReactNode;
 }) {
-  const [item, setItem] = useState<Annotation>();
   const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!item) return;
-    const changed = () => setItem(undefined);
-    document.addEventListener("selectionchange", changed);
-    return () => document.removeEventListener("selectionchange", changed);
-  }, [item]);
-  const select = () => setItem(root.current ? selectedText(root.current, file) : undefined);
+  useTextSelection(projectId, (element, excerpt, range) => {
+    if (root.current?.contains(element)) return selectedText(range, excerpt, file);
+  });
   return (
-    <div
-      className="rich-view panel-stack"
-      role="document"
-      aria-label={file.path}
-      ref={root}
-      onPointerUp={select}
-      onKeyUp={select}
-    >
+    <div className="rich-view panel-stack" role="document" aria-label={file.path} ref={root}>
       {children}
-      {item && (
-        <QuoteBar
-          projectId={projectId}
-          item={item}
-          clear={() => {
-            window.getSelection()?.removeAllRanges();
-            setItem(undefined);
-          }}
-        />
-      )}
     </div>
   );
 }

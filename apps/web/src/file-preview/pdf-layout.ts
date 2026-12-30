@@ -40,7 +40,13 @@ export function pageAt(pages: PageBox[], top: number) {
 export function visible(pages: PageBox[], top: number, height: number) {
   const first = pageAt(pages, top);
   const last = pageAt(pages, top + height);
-  const current = pageAt(pages, top + height * 0.35);
+  const tail = pages.at(-1);
+  const current =
+    top <= 0
+      ? 0
+      : tail && top + height >= tail.top + tail.height + PAGE_GAP - 1
+        ? pages.length - 1
+        : pageAt(pages, top + height * 0.35);
   return { first: Math.max(0, first - 1), end: Math.min(pages.length, last + 2), current };
 }
 
@@ -48,7 +54,9 @@ const unspaced = String.raw`[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana
 const end = new RegExp(`${unspaced}$`, "u");
 const start = new RegExp(`^${unspaced}`, "u");
 
-export function pageText(items: readonly { str: string; hasEOL: boolean }[]) {
+type TextItems = readonly { str: string; hasEOL: boolean }[];
+
+export function pageText(items: TextItems, offsets?: number[]) {
   let text = "";
   let wrap = false;
   for (const { str, hasEOL } of items) {
@@ -57,7 +65,23 @@ export function pageText(items: readonly { str: string; hasEOL: boolean }[]) {
       text += str;
       wrap = false;
     }
+    offsets?.push(text.length - str.length);
     wrap ||= hasEOL;
   }
   return text;
+}
+
+export type TextMatch = { first: number; start: number; last: number; end: number };
+
+export function pageMatch(items: TextItems, query: string): TextMatch | undefined {
+  if (!query) return;
+  const offsets: number[] = [];
+  const text = pageText(items, offsets);
+  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+  const hit = pattern.exec(text);
+  if (!hit) return;
+  const end = hit.index + hit[0].length;
+  const first = offsets.findLastIndex((offset) => offset <= hit.index);
+  const last = offsets.findLastIndex((offset) => offset < end);
+  return { first, start: hit.index - (offsets[first] ?? 0), last, end: end - (offsets[last] ?? 0) };
 }

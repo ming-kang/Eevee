@@ -4,7 +4,7 @@ import { type CSSProperties, memo, useEffect, useRef, useState } from "react";
 import { useQuery } from "../lib/use-query.ts";
 import { ErrorBanner } from "../ui/index.ts";
 import { usePreviewLabels } from "./labels.ts";
-import type { PageBox, PageSize } from "./pdf-layout.ts";
+import type { PageBox, PageSize, TextMatch } from "./pdf-layout.ts";
 import { externalLink } from "./word.ts";
 
 type Destination = string | unknown[];
@@ -48,13 +48,16 @@ async function linkedPage(pdf: PDFDocumentProxy, dest: Destination) {
 type Props = {
   pdf: PDFDocumentProxy;
   box: PageBox;
+  match?: TextMatch;
+  reveal: (match: TextMatch, range: Range) => void;
   measure: (number: number, size: PageSize) => void;
   jump: (number: number) => void;
 };
 
-export const PdfPage = memo(function PdfPage({ pdf, box, measure, jump }: Props) {
+export const PdfPage = memo(function PdfPage({ pdf, box, measure, jump, match, reveal }: Props) {
   const { number, width, height, top, scale } = box;
   const picture = useRef<HTMLDivElement>(null);
+  const [text, setText] = useState<HTMLElement[]>();
   const words = useRef<HTMLDivElement>(null);
   const [failure, setFailure] = useState<unknown>();
   const t = usePreviewLabels();
@@ -105,7 +108,7 @@ export const PdfPage = memo(function PdfPage({ pdf, box, measure, jump }: Props)
     let layer: TextLayer | undefined;
     void page
       .getTextContent()
-      .then((content) => {
+      .then(async (content) => {
         if (!live) return;
         host.lang = content.lang || "und";
         layer = new TextLayer({
@@ -113,7 +116,8 @@ export const PdfPage = memo(function PdfPage({ pdf, box, measure, jump }: Props)
           container: host,
           viewport: page.getViewport({ scale: 1 }),
         });
-        return layer.render();
+        await layer.render();
+        if (live) setText(layer.textDivs);
       })
       .catch(() => {});
     return () => {
@@ -123,6 +127,27 @@ export const PdfPage = memo(function PdfPage({ pdf, box, measure, jump }: Props)
       page.cleanup();
     };
   }, [page]);
+  useEffect(() => {
+    if (!match || !text) return;
+    const first = text[match.first]?.firstChild;
+    const last = text[match.last]?.firstChild;
+    if (
+      !(first instanceof Text) ||
+      !(last instanceof Text) ||
+      first.length < match.start ||
+      last.length < match.end
+    )
+      return;
+    const range = document.createRange();
+    range.setStart(first, match.start);
+    range.setEnd(last, match.end);
+    reveal(match, range);
+    if (!CSS.highlights || typeof Highlight === "undefined") return;
+    CSS.highlights.set("rich-match", new Highlight(range));
+    return () => {
+      CSS.highlights.delete("rich-match");
+    };
+  }, [match, text, reveal]);
   return (
     <section
       className="rich-page"

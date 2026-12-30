@@ -28,6 +28,7 @@ const labels = {
     page: (page: number) => `第 ${page} 页`,
     linkedPage: "转到链接位置",
     searchPages: "查找包含此内容的页面",
+    noPages: "未找到",
     searching: "正在查找…",
   },
   en: {
@@ -59,6 +60,7 @@ const labels = {
     page: (page: number) => `Page ${page}`,
     linkedPage: "Go to the linked location",
     searchPages: "Find pages containing this text",
+    noPages: "No matches",
     searching: "Searching…",
   },
 };

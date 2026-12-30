@@ -17,3 +17,4 @@
 .rich-go input { padding:3px 4px; text-align:right; border:1px solid var(--control-edge); background:var(--bg-raised); border-radius:var(--radius-xs); color:var(--text-primary); font-variant-numeric:tabular-nums; }
 .rich-search { position:absolute; top:8px; right:0; z-index:2; }
 @container rich (max-width:420px) { .rich-go { margin-inline:1px; } }
+.rich-page-text ::highlight(rich-match) { background-color:color-mix(in srgb,var(--warning) 50%,transparent); color:transparent; }
