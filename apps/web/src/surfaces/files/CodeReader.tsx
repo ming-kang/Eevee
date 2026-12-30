@@ -53,7 +53,7 @@ const poolOptions = {
 const highlighterOptions = { theme, lineDiffType: "word-alt" } as const;
 type Handle = CodeViewHandle<undefined, undefined>;
 type Selection = { id: string; range: SelectedLineRange };
-export type ReadingTools = { find: () => void };
+export type ReadingTools = { find: () => void; selection?: Annotation["source"] };
 const positions = new Map<string, ReturnType<Handle["captureScrollAnchor"]>>();
 function SearchBar({
   search,
@@ -73,7 +73,7 @@ function SearchBar({
         placeholder={t.find}
         aria-label={t.find}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Escape") search.close();
           else if (e.key === "Enter") search.navigate(e.shiftKey ? "previous" : "next");
           else return;
@@ -160,14 +160,12 @@ export default function CodeReader({
 }) {
   const t = useLabels();
   const code = useRef<Handle>(null);
-  const host = useRef<HTMLDivElement>(null);
   const { scheme, locale, fontSize } = useThemeSettings();
   const { workspace, path } = file;
   const key = `${projectId}/${workspace}/${path}/${diff ? "diff" : "source"}`;
   const [initialScroll] = useState(() => (readOnly ? undefined : positions.get(key)));
   const [selected, setSelected] = useState<Selection | null>();
   const [drag, setDrag] = useState<Annotation>();
-  const [narrow, setNarrow] = useState(true);
   const input = diff ?? text;
   const [previous, setPrevious] = useState({ input, version: 1 });
   const version = previous.version + Number(previous.input !== input);
@@ -177,7 +175,7 @@ export default function CodeReader({
       const items: CodeViewItem<undefined>[] = diff
         ? diffItems(diff).map((item) => ({ ...item, version }))
         : [{ id: "0", version, type: "file", file: { name: path, contents: text ?? "" } }];
-      return { items, counts: diff ? diffCounts(items) : undefined };
+      return { items, counts: diff && items.length ? diffCounts(items) : undefined };
     } catch (error) {
       return { items: [], error };
     }
@@ -187,13 +185,6 @@ export default function CodeReader({
     publish?.(parsed.counts);
     return () => publish?.(undefined);
   }, [parsed, publish]);
-  useLayoutEffect(() => {
-    const node = host.current;
-    if (!node) return;
-    const observer = new ResizeObserver(() => setNarrow(node.clientWidth < 680));
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
   useEffect(() => {
     i18n.set(
       locale === "zh-CN"
@@ -209,7 +200,6 @@ export default function CodeReader({
         : { locale, messages: {} },
     );
   }, [locale]);
-  useImperativeHandle(tools, () => ({ find: () => code.current?.openSearch({ mode: "find" }) }));
   const focus = useMemo(() => {
     const range = lineRange(
       line,
@@ -232,7 +222,8 @@ export default function CodeReader({
     () => ({
       theme,
       themeType: scheme,
-      diffStyle: options.split && !narrow ? "split" : "unified",
+      diffStyle: options.split ? "split" : "unified",
+      searchOptions: { disableShortcuts: !readOnly },
       diffIndicators: "classic",
       lineDiffType: "word-alt",
       hunkSeparators: "line-info",
@@ -252,7 +243,6 @@ export default function CodeReader({
       options.wrap,
       options.expand,
       focus,
-      narrow,
       items.length,
       readOnly,
       fontSize,
@@ -268,12 +258,15 @@ export default function CodeReader({
         : undefined),
     [drag, selected, workspace, path, item, diff?.prevRelPath],
   );
+  useImperativeHandle(tools, () => ({
+    find: () => code.current?.openSearch({ mode: "find" }),
+    selection: quote?.source,
+  }));
   if (parsed.error) return <ErrorBanner error={parsed.error} />;
   if (!items.length || (!diff && !text))
     return <EmptyState title={diff ? t.noDiff : t.noContent} />;
   return (
     <div
-      ref={host}
       className="fp-code"
       onPointerUp={(event) => {
         if (readOnly) return;

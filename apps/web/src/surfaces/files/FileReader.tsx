@@ -24,6 +24,7 @@ import { FilePreview } from "../../file-preview/FilePreview.tsx";
 import { isRichPreview } from "../../file-preview/formats.ts";
 import { client } from "../../lib/client.ts";
 import { useQuery } from "../../lib/use-query.ts";
+import { useAction } from "../../lib/workbench-actions.ts";
 import { navigate, useProjectRoute } from "../../router-store.ts";
 import { useProjects } from "../../store/projects-store.ts";
 import {
@@ -36,6 +37,7 @@ import {
   SegmentedControl,
   Spinner,
 } from "../../ui/index.ts";
+import { readingMode } from "./anchors.ts";
 import type { CodeOptions, ReadingTools } from "./CodeReader.tsx";
 import { DiffMedia } from "./DiffMedia.tsx";
 import { Discussions } from "./Discussions.tsx";
@@ -53,6 +55,7 @@ import {
   pageBytes,
   readText,
 } from "./text.ts";
+import { absolutePath } from "./tree-model.ts";
 
 const CodeReader = lazy(() => import("./CodeReader.tsx"));
 type Props = {
@@ -103,6 +106,15 @@ export function FileReader({ id, file, git, pulse, refresh, edit }: Props) {
     ...(diff || status ? [{ value: "diff", label: t.diff }] : []),
   ];
   const [options, setOptions] = useState<CodeOptions>({ wrap: true, split: false, expand: false });
+  const toolbar = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const node = toolbar.current;
+    if (!node || !diff) return;
+    const observer = new ResizeObserver(() => setWide(node.clientWidth >= 680));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [diff]);
   const [counts, publish] = useState<{ added: number; deleted: number }>();
   const tools = useRef<ReadingTools>(null);
   const [outline, setOutline] = useState<MenuItem[]>([]);
@@ -131,30 +143,16 @@ export function FileReader({ id, file, git, pulse, refresh, edit }: Props) {
   const mtimeMs = document.data?.mtimeMs;
   const data = diff ? patch.data : undefined;
   const readable = text !== undefined || !!(data && !data.binary);
-  useEffect(() => {
-    if (!readable || (large && !diff)) return;
-    function find(event: KeyboardEvent) {
-      if (
-        !tools.current ||
-        event.defaultPrevented ||
-        !(event.metaKey || event.ctrlKey) ||
-        event.key.toLowerCase() !== "f" ||
-        event.altKey ||
-        event.shiftKey
-      )
-        return;
-      if (
-        event.target instanceof Element &&
-        event.target !== window.document.body &&
-        !event.target.closest(".fp-document")
-      )
-        return;
+  const searchable = (!!text && !large) || !!(data && !data.binary && counts);
+  useAction(
+    "find-file-content",
+    (event) => {
+      if (!tools.current) return;
       event.preventDefault();
       tools.current.find();
-    }
-    window.addEventListener("keydown", find);
-    return () => window.removeEventListener("keydown", find);
-  }, [readable, large, diff]);
+    },
+    searchable,
+  );
   if (!root) return <EmptyState title={t.missing} />;
   function step(delta: number) {
     const next = changes[at + delta];
@@ -162,21 +160,13 @@ export function FileReader({ id, file, git, pulse, refresh, edit }: Props) {
       navigate({ projectId, view: "file", ws: next.workspace, path: next.relPath, mode: "diff" });
   }
   const actions: MenuItem[] = [];
-  if (!large && text !== undefined && mtimeMs !== undefined && !document.data?.encoding)
-    actions.push({
-      label: t.edit,
-      icon: <Pencil size={15} />,
-      onSelect: () => edit({ text, mtimeMs, binding: root.binding, workspace, path }),
-    });
-  if (readable && (!large || diff))
-    actions.push({
-      label: t.find,
-      icon: <Search size={15} />,
-      onSelect: () => tools.current?.find(),
-    });
+  const startEditing =
+    !large && text !== undefined && mtimeMs !== undefined && !document.data?.encoding
+      ? () => edit({ text, mtimeMs, binding: root.binding, workspace, path })
+      : undefined;
   if (text !== undefined)
     actions.push({
-      label: t.copyContent,
+      label: large ? t.copyPart : t.copyContent,
       icon: <Copy size={15} />,
       onSelect: () => void copy(t, text),
     });
@@ -197,12 +187,13 @@ export function FileReader({ id, file, git, pulse, refresh, edit }: Props) {
           await copy(t, patch);
         },
       });
-    actions.push({
-      label: options.split ? t.unified : t.split,
-      icon: <Columns2 size={15} />,
-      onSelect: () => setOptions({ ...options, split: !options.split }),
-    });
-    if (data.oldContent != null && data.newContent != null)
+    if (wide && counts)
+      actions.push({
+        label: options.split ? t.unified : t.split,
+        icon: <Columns2 size={15} />,
+        onSelect: () => setOptions({ ...options, split: !options.split }),
+      });
+    if (counts && data.oldContent != null && data.newContent != null)
       actions.push({
         label: options.expand ? t.fold : t.expand,
         icon: <UnfoldVertical size={15} />,
@@ -318,7 +309,7 @@ export function FileReader({ id, file, git, pulse, refresh, edit }: Props) {
           file={file}
           text={text}
           diff={data}
-          options={options}
+          options={{ ...options, split: wide && options.split }}
           tools={tools}
           publish={publish}
           line={route.line}
@@ -329,32 +320,50 @@ export function FileReader({ id, file, git, pulse, refresh, edit }: Props) {
   }
   return (
     <>
-      <div className="fp-toolbar">
-        <DocumentPath id={id} />
-        {diff && counts && (
-          <div className="fp-counts">
-            <span>+{counts.added}</span>
-            <span>−{counts.deleted}</span>
-          </div>
-        )}
-        {outline.length > 1 && (
-          <MenuButton label={t.outline} size="sm" items={outline}>
-            <ListTree size={15} />
-          </MenuButton>
-        )}
-        <Discussions id={id} text={text} pulse={pulse} />
-        {modes.length > 1 && (
-          <SegmentedControl
-            className="fp-modes"
-            label={t.modes}
-            options={modes}
-            value={mode}
-            onChange={(mode) =>
-              navigate({ ...route, mode, line: undefined, page: undefined, revision: undefined })
-            }
+      <div className="fp-toolbar fp-reader-toolbar" ref={toolbar}>
+        <div className="fp-location">
+          <DocumentPath id={id} />
+          {diff && counts && (
+            <div className="fp-counts">
+              <span title={t.after}>+{counts.added}</span>
+              <span title={t.before}>−{counts.deleted}</span>
+            </div>
+          )}
+          {outline.length > 1 && (
+            <MenuButton label={t.outline} size="sm" items={outline}>
+              <ListTree size={15} />
+            </MenuButton>
+          )}
+          <Discussions id={id} text={text} pulse={pulse} />
+        </div>
+        <div className="fp-reader-tools">
+          {searchable && (
+            <IconButton size="sm" title={t.find} onClick={() => tools.current?.find()}>
+              <Search size={15} />
+            </IconButton>
+          )}
+          {startEditing && (
+            <IconButton size="sm" title={t.edit} onClick={startEditing}>
+              <Pencil size={15} />
+            </IconButton>
+          )}
+          {modes.length > 1 && (
+            <SegmentedControl
+              className="fp-modes"
+              label={t.modes}
+              options={modes}
+              value={mode}
+              onChange={(mode) =>
+                navigate({ ...route, ...readingMode(mode, route, tools.current?.selection) })
+              }
+            />
+          )}
+          <MenuButton
+            label={t.fileMenu}
+            heading={<bdi className="fp-full-path">{absolutePath(root.path, path)}</bdi>}
+            items={actions}
           />
-        )}
-        <MenuButton label={t.fileMenu} items={actions} />
+        </div>
       </div>
       {data?.prevRelPath && (
         <div className="fp-notice">
@@ -384,7 +393,7 @@ export function FileReader({ id, file, git, pulse, refresh, edit }: Props) {
       )}
       {textView && large && (
         <div className="fp-notice">
-          <span>
+          <span role="status">
             {t.large} · {page + 1} / {pages}
           </span>
           <IconButton size="sm" title={t.first} disabled={page === 0} onClick={() => setPart(0)}>
@@ -414,6 +423,7 @@ export function FileReader({ id, file, git, pulse, refresh, edit }: Props) {
           >
             <ChevronLast size={15} />
           </IconButton>
+          {route.line && <span>{t.largeLine}</span>}
         </div>
       )}
       {body()}

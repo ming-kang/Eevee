@@ -42,9 +42,20 @@ const mentions: TokenizerExtension = {
 
 const parser = new Marked({ gfm: true, extensions: [math("inline"), math("block"), mentions] });
 
-export function lexMarkdown(source: string): ViewToken[] {
+export function lexMarkdown(source: string, offsets?: Map<ViewToken, number>): ViewToken[] {
   try {
-    return parser.lexer(source.replace(/^\uFEFF/, "")) as ViewToken[];
+    const text = source.replace(/^\uFEFF/, "");
+    const tokens = parser.lexer(text) as ViewToken[];
+    if (offsets) {
+      const normalized = text.replace(/\r\n?/g, "\n");
+      let offset = 0;
+      for (const token of tokens) {
+        if (!normalized.startsWith(token.raw, offset)) break;
+        if (token.type === "paragraph" || token.type === "heading") offsets.set(token, offset);
+        offset += token.raw.length;
+      }
+    }
+    return tokens;
   } catch {
     return [{ type: "text", raw: source, text: source }];
   }

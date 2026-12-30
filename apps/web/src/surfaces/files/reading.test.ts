@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { isAnnotation, type WorkspaceGitDiffResponse } from "@eevee/protocol";
-import { fileThreads, followUp, lineRange, locatePassage } from "./anchors.ts";
+import {
+  fileThreads,
+  followUp,
+  lineRange,
+  locatePassage,
+  markdownLine,
+  readingMode,
+} from "./anchors.ts";
 import { diffCounts, diffItems, lineAnnotation } from "./code-model.ts";
 import { decode, isImage, isMarkdown, pageBytes, slicePage, tooLarge } from "./text.ts";
 
@@ -27,6 +34,24 @@ test("Deep-link ranges are positive, bounded integers and reveal in document ord
   });
   for (const invalid of ["3-0", "1.1", "-6", "3-9-1", "99999999999999999"])
     assert.equal(lineRange(invalid), undefined);
+});
+test("Source and diff share working-tree lines, never HEAD, preview sections or pages", () => {
+  const route = { line: "21-23", section: "heading", page: 1, mode: "diff" };
+  const source = readingMode("source", route);
+  assert.deepEqual(source, {
+    mode: "source",
+    line: "21-23",
+    section: undefined,
+    revision: undefined,
+    page: undefined,
+  });
+  assert.equal(readingMode("diff", source).line, "21-23");
+  assert.equal(readingMode("source", { ...route, revision: "HEAD" }).line, undefined);
+  assert.equal(readingMode("preview", route).line, undefined);
+  const current = { kind: "file" as const, ...file, start: 9, end: 13 };
+  assert.equal(readingMode("source", route, current).line, "9-13");
+  assert.equal(readingMode("source", route, { kind: "file", ...file, diff: true }).line, undefined);
+  assert.equal(readingMode("source", route, { ...current, revision: "HEAD" }).line, undefined);
 });
 test("Diff citations retain previous path and HEAD only for old-side lines", () => {
   const items = diffItems(patch);
@@ -83,6 +108,22 @@ test("Patch-only hunks preserve actual line numbers; omitted context cannot be q
   );
   assert.equal(lineAnnotation(file, item, { start: 88, end: 88, side: "deletions" })?.excerpt, "d");
   assert.equal(lineAnnotation(file, item, { start: 24, end: 88 }), undefined);
+});
+test("Markdown block offsets disambiguate repeated lines and inline formatting in CRLF files", () => {
+  const block = "阅读**工作台**与[文件](doc.md)。";
+  const prefix = `# 标题\n\n${block}\n\n`;
+  const text = `\uFEFF${prefix}${block}`.replaceAll("\n", "\r\n");
+  const visible = "阅读工作台与文件。";
+  assert.deepEqual(markdownLine(text, "0", "标题"), { start: 1, end: 1 });
+  const lines = markdownLine(text, String(prefix.length), visible);
+  assert.deepEqual(lines, { start: 5, end: 5 });
+  const anchor = { kind: "file" as const, ...file, ...lines, context: { before: "", after: "。" } };
+  assert.deepEqual(locatePassage(text, anchor, "阅读工作台与文件"), lines);
+  for (const offset of [undefined, "", "0", "1", "2.5", "-1", "9999"]) {
+    assert.equal(markdownLine(text, offset, visible), undefined);
+  }
+  assert.equal(markdownLine(text, String(prefix.length), "工作台"), undefined);
+  assert.equal(locatePassage(text, { kind: "file", ...file }, "工作台"), undefined);
 });
 test("Threads only merge replies on this file; stale excerpts relocate when unambiguous", () => {
   const note = { source: { kind: "file" as const, ...file, start: 2 }, excerpt: "question" };

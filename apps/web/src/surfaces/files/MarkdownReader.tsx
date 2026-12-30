@@ -2,6 +2,7 @@ import type { Annotation } from "@eevee/protocol";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import {
   type Ref,
+  type RefObject,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -22,42 +23,35 @@ import { headingIndex } from "../../render/links.ts";
 import { MarkdownView } from "../../render/MarkdownView.tsx";
 import { useRouteParam } from "../../router-store.ts";
 import { IconButton, type MenuItem } from "../../ui/index.ts";
-import { locatePassage } from "./anchors.ts";
+import { locatePassage, markdownLine } from "./anchors.ts";
 import type { ReadingTools } from "./CodeReader.tsx";
+import { findPassages } from "./document-find.ts";
 import type { DocumentId } from "./drafts.ts";
 import { useLabels } from "./labels.ts";
 import { QuoteBar } from "./QuoteBar.tsx";
 
-function matches(root: HTMLElement | null, query: string) {
-  if (!root || !query) return [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const ranges: Range[] = [];
-  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "igu");
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.parentElement?.closest("button,svg,script,style")) continue;
-    for (const hit of (node.textContent ?? "").matchAll(pattern)) {
-      const range = document.createRange();
-      range.setStart(node, hit.index);
-      range.setEnd(node, hit.index + hit[0].length);
-      ranges.push(range);
-    }
-  }
-  return ranges;
-}
-function Find({ root, close }: { root: HTMLElement | null; close: () => void }) {
+function Find({
+  root,
+  input,
+  close,
+}: {
+  root: HTMLElement | null;
+  input: RefObject<HTMLInputElement | null>;
+  close: () => void;
+}) {
   const t = useLabels();
   const [query, setQuery] = useState("");
   const [step, setStep] = useState(0);
-  const input = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => input.current?.focus(), []);
-  const ranges = useMemo(() => matches(root, query), [root, query]);
-  const index = Math.min(step, ranges.length - 1);
+  const matches = useMemo(() => findPassages(root, query), [root, query]);
+  const count = matches?.count ?? 0;
+  useLayoutEffect(() => input.current?.focus(), [input]);
   const move = (by: number) => {
-    if (ranges.length) setStep((index + by + ranges.length) % ranges.length);
+    if (count) setStep((step + by + count) % count);
   };
   useEffect(() => {
-    const current = ranges[index];
-    if (!current || !root) return;
+    if (!root) return;
+    const current = matches?.range(step);
+    if (!current) return;
     const box = root.getBoundingClientRect();
     root.scrollTop += current.getBoundingClientRect().top - box.top - box.height / 2;
     if (typeof Highlight === "undefined") return;
@@ -65,7 +59,7 @@ function Find({ root, close }: { root: HTMLElement | null; close: () => void }) 
     return () => {
       CSS.highlights.delete("fp-found");
     };
-  }, [index, ranges, root]);
+  }, [step, matches, root]);
   return (
     <div className="fp-find">
       <input
@@ -78,7 +72,7 @@ function Find({ root, close }: { root: HTMLElement | null; close: () => void }) 
           setStep(0);
         }}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") move(event.shiftKey ? -1 : 1);
           else if (event.key === "Escape") close();
           else return;
@@ -86,7 +80,7 @@ function Find({ root, close }: { root: HTMLElement | null; close: () => void }) 
         }}
       />
       <span>
-        {index + 1} / {ranges.length}
+        {count ? step + 1 : 0} / {count}
       </span>
       <IconButton size="sm" title={t.prev} onClick={() => move(-1)}>
         <ChevronUp size={14} />
@@ -117,7 +111,19 @@ export function MarkdownReader({
   const root = useRef<HTMLDivElement>(null);
   const [quote, setQuote] = useState<Annotation>();
   const [find, setFind] = useState(false);
-  useImperativeHandle(tools, () => ({ find: () => setFind(true) }));
+  const input = useRef<HTMLInputElement>(null);
+  useImperativeHandle(tools, () => ({
+    selection: quote?.source,
+    find: () => {
+      setFind(true);
+      input.current?.select();
+    },
+  }));
+  useLayoutEffect(() => {
+    void text;
+    setQuote(undefined);
+    setFind(false);
+  }, [text]);
   useScrollMemory(`${projectId}/${workspace}/${path}/preview`, root);
   const outlineState = useDocumentHeadings({
     scrollerRef: root,
@@ -171,50 +177,68 @@ export function MarkdownReader({
     const after = range.cloneRange();
     after.selectNodeContents(root.current);
     after.setStart(range.endContainer, range.endOffset);
+    const parent = range.commonAncestorContainer;
+    const element = parent instanceof Element ? parent : parent.parentElement;
+    const block = element?.closest<HTMLElement>("[data-source-offset]");
+    const lines = block && markdownLine(text, block.dataset.sourceOffset, block.textContent);
     const context = { before: before.toString().slice(-60), after: after.toString().slice(0, 60) };
     setQuote({
       excerpt,
       source: {
         kind: "file",
         ...file,
-        ...locatePassage(text, { kind: "file", ...file }, excerpt),
+        ...(lines ??
+          (parent instanceof Text
+            ? locatePassage(text, { kind: "file", ...file }, excerpt)
+            : undefined)),
         context,
       },
     });
   }
   return (
-    <div className="fp-markdown">
-      {find && <Find root={root.current} close={() => setFind(false)} />}
-      {outlineState.visible && (
-        <HeadingOutline
-          items={outlineState.items}
-          reading={outlineState.reading}
-          size={outlineState.size}
-          onJump={outlineState.jumpTo}
-          onJumpEnd={outlineState.jumpToBottom}
-        />
-      )}
-      <div
-        className="fp-prose panel-scroll"
-        role="document"
-        aria-label={path}
-        ref={root}
-        onPointerUp={select}
-        onKeyUp={select}
-        tabIndex={-1}
-      >
-        <MarkdownView text={text} file={file} projectId={projectId} className="fp-sheet" />
-      </div>
-      {quote && (
-        <QuoteBar
-          projectId={projectId}
-          item={quote}
-          clear={() => {
-            setQuote(undefined);
-            window.getSelection()?.removeAllRanges();
+    <>
+      {find && (
+        <Find
+          input={input}
+          root={root.current}
+          close={() => {
+            setFind(false);
+            root.current?.focus({ preventScroll: true });
           }}
         />
       )}
-    </div>
+      <div className="fp-markdown">
+        {outlineState.visible && (
+          <HeadingOutline
+            items={outlineState.items}
+            reading={outlineState.reading}
+            size={outlineState.size}
+            onJump={outlineState.jumpTo}
+            onJumpEnd={outlineState.jumpToBottom}
+          />
+        )}
+        <div
+          className="fp-prose panel-scroll"
+          role="document"
+          aria-label={path}
+          ref={root}
+          onPointerUp={select}
+          onKeyUp={select}
+          tabIndex={-1}
+        >
+          <MarkdownView text={text} file={file} projectId={projectId} className="fp-sheet" />
+        </div>
+        {quote && (
+          <QuoteBar
+            projectId={projectId}
+            item={quote}
+            clear={() => {
+              setQuote(undefined);
+              window.getSelection()?.removeAllRanges();
+            }}
+          />
+        )}
+      </div>
+    </>
   );
 }

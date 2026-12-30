@@ -39,13 +39,17 @@ function renderTokens(
   projectId?: ProjectId,
   file?: MarkdownFile,
   linked = false,
+  offsets?: Map<ViewToken, number>,
 ): ReactNode {
   let offset = 0;
   return tokens.map((token) => {
     const key = offset;
     offset += token.raw.length;
+    const block = token as ViewToken;
     return (
-      <Fragment key={key}>{renderToken(token as ViewToken, projectId, file, linked)}</Fragment>
+      <Fragment key={key}>
+        {renderToken(block, projectId, file, linked, offsets?.get(block))}
+      </Fragment>
     );
   });
 }
@@ -55,6 +59,7 @@ function renderToken(
   projectId: ProjectId | undefined,
   file: MarkdownFile | undefined,
   linked: boolean,
+  sourceOffset?: number,
 ): ReactNode {
   const children = (tokens: Token[]) => renderTokens(tokens, projectId, file, linked);
   switch (token.type) {
@@ -71,7 +76,11 @@ function renderToken(
     case "hr":
       return <hr />;
     case "heading":
-      return createElement(`h${token.depth}`, null, children(token.tokens));
+      return createElement(
+        `h${token.depth}`,
+        { "data-source-offset": sourceOffset },
+        children(token.tokens),
+      );
     case "strong":
     case "em":
     case "del":
@@ -101,7 +110,7 @@ function renderToken(
           );
         }
       }
-      return <p>{children(token.tokens)}</p>;
+      return <p data-source-offset={sourceOffset}>{children(token.tokens)}</p>;
     }
     case "formula":
       return <Formula text={token.text} display={token.display} />;
@@ -179,9 +188,11 @@ export const MarkdownView = memo(function MarkdownView({
   file,
   className = "",
 }: MarkdownViewProps) {
+  const offsets = file ? new Map<ViewToken, number>() : undefined;
+  const tokens = lexMarkdown(text, offsets);
   return (
     <div data-markdown-view="" className={`md-view ${className}`}>
-      {renderTokens(lexMarkdown(text), projectId, file)}
+      {renderTokens(tokens, projectId, file, false, offsets)}
     </div>
   );
 });

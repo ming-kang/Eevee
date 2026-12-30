@@ -1,6 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { lexMarkdown } from "./lexer.ts";
+import { lexMarkdown, type ViewToken } from "./lexer.ts";
+
+test("file offsets identify top-level blocks in normalized UTF-16 source, not nested paragraphs", () => {
+  const text =
+    "\uFEFF# 🐾\r\n\r\n**同文**\r\r[n]: /note\r\n \n> **同文**\n\n**同文**\n\nTitle\n===";
+  const offsets = new Map<ViewToken, number>();
+  const tokens = lexMarkdown(text, offsets);
+  const normalized = text.slice(1).replace(/\r\n?/g, "\n");
+  assert.deepEqual(
+    [...offsets.values()],
+    [
+      0,
+      normalized.indexOf("**同文**"),
+      normalized.lastIndexOf("**同文**"),
+      normalized.indexOf("Title"),
+    ],
+  );
+  assert.deepEqual(
+    [...offsets.keys()],
+    tokens.filter((t) => t.type === "heading" || t.type === "paragraph"),
+  );
+});
 
 test("math tokens keep TeX intact, excluding escaped dollars, prices and literal code", () => {
   const tokens = lexMarkdown(
