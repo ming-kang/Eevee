@@ -30,13 +30,14 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Closing a Ticket keeps unfinished items and withdraws pending questions. Reopening it doesn’t restart work. Only closed Tickets can be deleted. Older development projects with incompatible Ticket records need a separate home; this build doesn’t migrate them.
 - Reading size now scales messages, Tickets, drafts, tool output and code together without resizing the menus, file tree or tabs. Dark diffs make changed lines and words easier to distinguish.
 - Queued messages sit in a soft tray above the composer and share one expandable row. Edit one and send it again to return to your previous draft, even if you didn’t change the message. Removing the last returned item now clears the tray right away.
-- The chat header shows what the Router is doing and lets you return to pending questions. The composer expands as you type or attach files, keeping your cursor and draft intact.
+- History and the control to hide chat sit in the top right. The paper mascot shows the Router’s activity at the edge of the composer without taking up a line of chat. The composer expands as you type or attach files, keeping your cursor and draft intact.
 - The primary button stays on **Stop** while the Router is working, even with a draft. Use your send shortcut to queue a message, or tap **Queue** on touchscreens. When idle, the button returns to **Send**. The separate send-after-turn action is gone. Hover over the button to see context usage.
 - Keep writing during compaction. The context ring still shows usage, and you can retry a failed or unconfirmed `/compact` command without replacing your next message.
 - Settings → General brings together themes, language, reading preferences and the network proxy. Manage provider connections and choose models for the Router and each Worker profile under Models. Add MCP servers with a form or paste a JSON configuration to review before saving.
 - Router chat keeps replies, Worker exchanges, questions, answers and failures that need your attention in view. Open **Execution log** from the message actions to inspect tools, task results and diffs. Worker conversations still show their tool groups inline.
-- Select a Worker exchange to open its conversation. When a reply has a direct link, it opens at the original message.
-- When a provider streams a verified public reasoning summary, Router chat shows the latest three lines. Scroll back without losing your place, or expand **Thoughts** to read it after the reply.
+- Hover over a message or focus its controls to see its time and actions underneath. Touchscreens show the controls directly. Worker conversations label the two speakers **Router** and **Worker**.
+- Expand a group of Worker exchanges to open a conversation or jump to the original reply. Failures that need attention stay visible when the group is collapsed.
+- When a provider streams a verified public reasoning summary, Router chat shows the latest three lines with Markdown emphasis, lists and code. Scroll back without losing your place, or expand **Thoughts** to read it after the reply.
 - Expand a CodeMode call to see which tools ran and which failed, even if the script finished successfully. Open its details to inspect the script, its output and the recorded calls.
 - Ctrl+K or Ctrl+Shift+P searches commands, settings, messages, Tickets and files. Ctrl+P opens files by name and line number. Alt+3 focuses the composer.
 - Ctrl+F in Router chat opens History in the middle pane. Search by text, date, source or marks, inspect surrounding messages and return without losing your reading position. Esc clears the query, then returns to the tab you searched from. From a document, Ctrl+F searches that document.
@@ -45,7 +46,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Router summaries now focus on the conversation, decisions and unanswered questions instead of appending old messages and a work snapshot. Worker summaries keep the assignment, recent instructions and running tasks.
 - History searches messages by default. Choose **Tool** to look up calls, or open a call directly from chat. Inspect its arguments, result and status together, then jump to the original conversation.
 - Router and Worker task views show running work and up to 100 recent completed, failed or stopped tasks. Look up older tasks by ID. Logs load on demand and support search, download and quoting.
-- Router and Worker conversations load earlier messages as you scroll. Hover over the outline to preview nearby user turns in Router chat or messages from both sides in a Worker conversation. Select a message to jump to it, or use the down arrow to follow the latest replies.
+- Router and Worker conversations load earlier messages as you scroll. Longer ticks in Router chat indicate longer prompts. Scroll the outline to preview the message under your pointer and its neighbors without moving the conversation. Select a message to jump to it, or use the down arrow to follow the latest replies.
 - In long Ticket overviews and Markdown files, use the right margin to preview nearby headings without moving the page. Click a heading or press Enter to jump to it.
 - Scrollbars appear only in the area you scroll or when you interact with a thumb.
 - Typing is less prone to long pauses while the Router streams a long reply.
