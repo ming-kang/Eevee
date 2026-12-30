@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isAnnotation, QuestionId, type RouterQuestion, TicketId } from "@eevee/protocol";
-import { pendingQuestions, stripDuplicateHeading, ticketAnnotation } from "./ticket-view.ts";
+import {
+  formatTicketTime,
+  pendingQuestions,
+  stripDuplicateHeading,
+  ticketAnnotation,
+} from "./ticket-view.ts";
 
 test("only an identical leading H1 is replaced by the reading title", () => {
   assert.equal(stripDuplicateHeading("# 标题\n\n正文\n# 标题", "标题"), "正文\n# 标题");
@@ -58,4 +63,9 @@ test("a ticket quote needs selected text and keeps its original ticket revision"
     source: { kind: "ticket", ticketId: "t-54", title: "工单标题", revision: 3 },
     excerpt: "范围开始\n    code();\n范围结束",
   });
+});
+
+test("formatTicketTime renders local YYYY/MM/DD HH:MM with padding", () => {
+  assert.equal(formatTicketTime(new Date(2026, 11, 30, 7, 5, 0).getTime()), "2026/12/30 07:05");
+  assert.equal(formatTicketTime(new Date(2026, 0, 2, 23, 59, 59).getTime()), "2026/01/02 23:59");
 });

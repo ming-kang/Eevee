@@ -12,6 +12,13 @@ export function pendingQuestions(questions: readonly RouterQuestion[], ticketId:
     .sort((a, b) => a.createdAt - b.createdAt || QuestionId.number(a.id) - QuestionId.number(b.id));
 }
 
+export function formatTicketTime(ms: number) {
+  const date = new Date(ms);
+  if (!Number.isFinite(date.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export type TicketSource = { ticketId: TicketId; title: string; revision: number };
 
 export function ticketAnnotation(source: TicketSource, selection: string): Annotation | undefined {

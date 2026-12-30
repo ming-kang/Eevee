@@ -1,8 +1,7 @@
 import type { AgentRef, ProjectId, Ticket, TicketWorker } from "@eevee/protocol";
-import { ArrowLeft, ChevronDown, ChevronRight, CircleX, MessageSquare } from "lucide-react";
+import { ArrowLeft, ChevronRight, CircleX, MessageSquare } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useLocale } from "../../i18n.ts";
-import { formatHash } from "../../route.ts";
 import { navigate, useProjectRoute } from "../../router-store.ts";
 import { useTicket } from "../../store/ticket-store.ts";
 import {
@@ -10,11 +9,9 @@ import {
   Dialog,
   EmptyState,
   ErrorBanner,
-  IconButton,
   MenuButton,
   type MenuItem,
   Spinner,
-  workerStatusLabel,
 } from "../../ui/index.ts";
 import { AgentTranscript } from "../chat/AgentTranscript.tsx";
 import type { SurfaceProps } from "../contracts.ts";
@@ -37,62 +34,48 @@ function WorkerHeader({ projectId, ticket, worker, owner, refresh }: HeaderProps
   const t = labels[locale];
   const [dialog, setDialog] = useState<"close" | "failure">();
   const { ticketId, workerId } = owner;
-  const { title, profile, activity, failure, reply } = worker;
+  const { title, profile, failure, reply } = worker;
   const target = { projectId, ticketId, workerId };
   const detail = failure && failureDescription(failure, locale);
   const closeable = canCloseWorker(ticket, worker);
-  const choices = [worker, ...ticket.workers.filter((item) => item.id !== workerId)];
-  const items: MenuItem[] = choices.map((item) => ({
-    id: item.id,
-    label: workerIdentity(item),
-    current: item.id === workerId,
-    onSelect: () => {
-      if (item.id !== workerId)
-        navigate({ projectId, view: "ticket", ticketId, workerId: item.id });
-    },
-  }));
-  if (reply || closeable) items.push("separator");
-  if (reply)
+  const items: MenuItem[] = [];
+  if (reply) {
     items.push({
       label: t.jumpToReply,
       icon: <MessageSquare size={15} aria-hidden="true" />,
       onSelect: () => navigate({ ...target, view: "ticket", entry: String(reply.entryId) }),
     });
-  if (closeable)
+  }
+  if (closeable) {
+    if (items.length) items.push("separator");
     items.push({
       label: t.close,
       icon: <CircleX size={15} aria-hidden="true" />,
       danger: true,
       onSelect: () => setDialog("close"),
     });
+  }
 
   return (
     <>
-      <header className="ws-toolbar">
-        <IconButton
-          aria-label={t.back}
-          onClick={() => navigate({ projectId, view: "ticket", ticketId, tab: "workers" })}
-        >
-          <ArrowLeft size={16} aria-hidden="true" />
-        </IconButton>
+      <header className="ws-toolbar ws-subbar">
         <div className="ws-identity">
-          <h1>
-            <MenuButton
-              items={items}
-              className="ws-title"
-              label={`${t.actions}: ${workerIdentity(worker)}`}
-            >
-              <span className="ws-truncate">{title}</span>
-              <ChevronDown size={14} aria-hidden="true" />
-            </MenuButton>
+          <span className="ws-id">{`#${workerId}`}</span>
+          <h1 className="ws-heading">
+            <span className="ws-truncate">{title}</span>
           </h1>
-          <span className="ws-id">{workerId}</span>
           {profile && <span className="ws-profile">{profile}</span>}
         </div>
-        {(!failure || activity !== "idle") && (
-          <span className="ws-state">{workerStatusLabel(activity, locale)}</span>
-        )}
         <TasksHeaderButton projectId={projectId} owner={owner} />
+        {items.length > 0 && (
+          <MenuButton
+            items={items}
+            size="sm"
+            variant="ghost"
+            label={t.actions}
+            className="ws-more"
+          />
+        )}
       </header>
       {failure && (
         <Button
@@ -171,7 +154,6 @@ export function WorkerSessionSurface({ active }: SurfaceProps) {
   return (
     <div className="ws-session">
       <WorkerHeader
-        key={formatHash(route)}
         projectId={projectId}
         ticket={ticket}
         worker={worker}

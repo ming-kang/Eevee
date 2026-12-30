@@ -14,8 +14,7 @@ import { FilesTreePanel } from "./surfaces/files/FilesTreePanel.tsx";
 import { HistorySurface } from "./surfaces/history/HistorySurface.tsx";
 import { SettingsSurface } from "./surfaces/settings/SettingsSurface.tsx";
 import { TasksSurface } from "./surfaces/tasks/TasksSurface.tsx";
-import { TicketSurface } from "./surfaces/ticket/TicketSurface.tsx";
-import { WorkerSessionSurface } from "./surfaces/workers/WorkerSessionSurface.tsx";
+import { TicketRouteSurface } from "./surfaces/ticket/TicketRouteSurface.tsx";
 import { pushToast, Spinner, ToastHost } from "./ui/index.ts";
 import { Boundary } from "./workbench/Boundary.tsx";
 import { useLabels } from "./workbench/labels.ts";
@@ -32,11 +31,7 @@ const Content = memo(function Content({ route, active }: { route: ProjectRoute; 
     case "board":
       return <BoardSurface active={active} />;
     case "ticket":
-      return route.workerId ? (
-        <WorkerSessionSurface key={route.workerId} active={active} />
-      ) : (
-        <TicketSurface key={route.ticketId} active={active} />
-      );
+      return <TicketRouteSurface key={route.ticketId} active={active} />;
     case "tasks":
       return <TasksSurface active={active} />;
     case "history":

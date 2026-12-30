@@ -37,7 +37,7 @@ export const labels = {
   en: {
     view: "Ticket view",
     overview: "Overview",
-    workers: "Workers",
+    workers: "Implement",
     closed: "Closed",
     empty: "No description yet",
     pending: "Answer",

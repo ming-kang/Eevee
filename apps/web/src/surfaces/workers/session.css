@@ -1,46 +1,83 @@
 .ws-list {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  margin: 24px 0 0;
+  width: 100%;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .ws-member {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 6px 14px;
-  margin-inline: -12px;
-  padding: 14px 12px;
-  border-radius: var(--radius-sm);
-  font: var(--ui-text-md)/1.55 var(--font-ui);
-  color: var(--text-tertiary);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  margin-inline: -10px;
+  padding: 10px 10px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  font: var(--ui-text-md)/1.45 var(--font-ui);
+  color: var(--text-primary);
   text-decoration: none;
-  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .ws-member:hover { background: var(--bg-hover); }
-.ws-member > strong {
-  font-size: var(--ui-text-md);
+.ws-member:focus-visible,
+.ws-member[data-return-focus="true"] {
+  outline: var(--focus-outline);
+  outline-offset: -2px;
+}
+.ws-line1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.ws-wid,
+.ws-id {
+  flex: none;
+  font-size: var(--ui-text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+.ws-title {
+  flex: 0 1 auto;
+  min-width: 24px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
 }
-.ws-meta, .ws-summary, .ws-cause { grid-column: 1 / -1; }
-.ws-meta, .ws-id { font-variant-numeric: tabular-nums; }
-.ws-summary, .ws-cause {
-  margin-top: 3px;
-  color: var(--text-secondary);
-  font-size: var(--ui-text-md);
-  line-height: 1.7;
+.ws-profile {
+  flex: none;
+  font-size: var(--ui-text-xs);
+  color: var(--text-tertiary);
+  white-space: nowrap;
 }
-.ws-cause {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+.ws-right {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-inline-start: auto;
+}
+.ws-status {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.ws-chevron { flex: none; color: var(--text-tertiary); }
+.ws-line2 {
+  min-width: 0;
+  min-height: 1.45em;
   overflow: hidden;
-  color: var(--danger);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-secondary);
 }
 .ws-truncate { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
@@ -50,38 +87,36 @@
   min-height: 0;
   min-width: 0;
 }
+.ws-session { flex: 1 1 0; }
 .ws-placeholder { align-items: center; justify-content: center; gap: 12px; padding: var(--sheet-inset); }
 .ws-toolbar, .ws-identity {
   display: flex;
   align-items: center;
   min-width: 0;
-  gap: 10px;
+  gap: 8px;
   white-space: nowrap;
   color: var(--text-tertiary);
   font: var(--ui-text-md)/1.5 var(--font-ui);
 }
 .ws-toolbar {
   flex: none;
-  height: var(--shell-bar-height);
-  padding-inline: 14px 16px;
+  min-height: 44px;
+  padding: 5px 14px;
   border-bottom: 1px solid var(--border);
 }
-.ws-identity { margin-inline-end: auto; }
-.ws-identity h1 { min-width: 0; margin: 0; }
-.ws-identity .ws-title {
-  min-width: 0;
-  width: auto;
-  max-width: 100%;
-  padding-inline: 4px;
-  gap: 5px;
+.ws-identity { flex: 1 1 auto; margin-inline-end: auto; }
+.ws-heading {
+  flex: 0 1 auto;
+  min-width: 24px;
+  margin: 0;
+  overflow: hidden;
   font-size: var(--ui-text-md);
   font-weight: 600;
   color: var(--text-primary);
 }
-.ws-title > svg { color: var(--text-tertiary); }
-.ws-id, .ws-profile, .ws-state { flex: none; }
-.ws-id { font-size: var(--ui-text-xs); }
-.ws-state { color: var(--text-secondary); }
+.ws-heading .ws-truncate { display: block; }
+.ws-more { flex: none; }
+.ws-subbar .tk-trigger { flex: none; }
 .ws-session .ws-failure {
   justify-content: start;
   gap: 10px;
@@ -112,14 +147,4 @@
 @container sheet (max-width: 610px) {
   .ws-toolbar, .ws-identity { gap: 8px; }
   .ws-toolbar { padding-inline: 10px; }
-}
-@container sheet (max-width: 505px) {
-  .ws-profile { display: none; }
-}
-@container sheet (max-width: 450px) {
-  .ws-member { margin-inline: -6px; padding-inline: 6px; }
-}
-@container sheet (max-width: 440px) {
-  .ws-id { display: none; }
-  .ws-toolbar { gap: 5px; padding-inline: 7px; }
 }

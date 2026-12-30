@@ -1,6 +1,6 @@
-import { isClosedTicket, type ProjectId, TicketId, ticketTitle } from "@eevee/protocol";
+import { isClosedTicket, type ProjectId, type TicketId, ticketTitle } from "@eevee/protocol";
 import { isApiError } from "@eevee/protocol/client";
-import { CircleCheck, RotateCcw, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useLocale } from "../../i18n.ts";
 import { client } from "../../lib/client.ts";
@@ -14,7 +14,6 @@ import {
   MenuButton,
   type MenuItem,
   pushToast,
-  Spinner,
 } from "../../ui/index.ts";
 import { labels } from "./labels.ts";
 
@@ -30,45 +29,50 @@ type Confirmation = { action: Action; target?: Target; error?: unknown };
 type Props = {
   route: Extract<ProjectRoute, { view: "ticket" }>;
   closed: boolean;
-  updatedAt: number;
+  active: boolean;
   refresh: () => void;
 };
 
-function TicketHeading({ ticketId, updatedAt }: { ticketId: TicketId; updatedAt: number }) {
-  const locale = useLocale();
-  const t = labels[locale];
-  const date = new Date(updatedAt);
-  return (
-    <>
-      <span>
-        {t.ticket} #{TicketId.number(ticketId)}
-      </span>
-      {updatedAt > 0 && Number.isFinite(date.getTime()) && (
-        <time dateTime={date.toISOString()}>
-          {t.updated(date.toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }))}
-        </time>
-      )}
-    </>
-  );
-}
-
-export function TicketActions({ route, closed, updatedAt, refresh }: Props) {
+export function TicketActions({ route, closed, active, refresh }: Props) {
   const t = labels[useLocale()];
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [busy, setBusy] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const request = useRef<AbortController | undefined>(undefined);
   const sequence = useRef(0);
-  useEffect(() => () => request.current?.abort(), []);
+  const mounted = useRef(false);
+  const activeRef = useRef(active);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      sequence.current += 1;
+      request.current?.abort();
+    };
+  }, []);
+  useEffect(() => {
+    activeRef.current = active;
+    if (!active) {
+      sequence.current += 1;
+      request.current?.abort();
+      setConfirmation(undefined);
+      setBusy(false);
+    }
+  }, [active]);
 
   async function change(action: Action, target?: Target) {
-    if (getRoute() !== route || (target && busy)) return;
+    if (!active || getRoute() !== route || (target && busy)) return;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     const id = ++sequence.current;
     const { signal } = controller;
-    const current = () => id === sequence.current && !signal.aborted && getRoute() === route;
+    const current = () =>
+      mounted.current &&
+      activeRef.current &&
+      id === sequence.current &&
+      !signal.aborted &&
+      getRoute() === route;
     setBusy(true);
     try {
       if (!target) {
@@ -107,47 +111,49 @@ export function TicketActions({ route, closed, updatedAt, refresh }: Props) {
       setConfirmation({ action, target: outdated ? undefined : target, error });
       errorToast(conflict ? t.changed : t[action].failed, error);
     } finally {
-      if (current()) setBusy(false);
+      if (mounted.current && id === sequence.current) setBusy(false);
     }
   }
 
-  const items: MenuItem[] = [
-    closed
-      ? {
-          label: t.openTicket.label,
-          icon: <RotateCcw size={15} />,
-          onSelect: () => change("openTicket"),
-        }
-      : {
-          label: t.closeTicket.label,
-          icon: <CircleCheck size={15} />,
-          onSelect: () => change("closeTicket"),
+  const items: MenuItem[] = closed
+    ? [
+        {
+          label: t.deleteTicket.label,
+          icon: <Trash2 size={15} />,
+          danger: true,
+          onSelect: () => change("deleteTicket"),
         },
-  ];
-  if (closed) {
-    items.push("separator", {
-      label: t.deleteTicket.label,
-      icon: <Trash2 size={15} />,
-      danger: true,
-      onSelect: () => change("deleteTicket"),
-    });
-  }
-
+      ]
+    : [];
   const dismiss = () => {
     if (!busy) setConfirmation(undefined);
   };
   const { target, error } = confirmation ?? {};
   return (
     <>
-      <MenuButton
-        label={t.actions}
-        heading={<TicketHeading ticketId={route.ticketId} updatedAt={updatedAt} />}
-        items={items}
-        size="sm"
-        variant="ghost"
-      >
-        {busy && !confirmation ? <Spinner /> : undefined}
-      </MenuButton>
+      {closed ? (
+        <>
+          <Button size="sm" variant="ghost" onClick={() => change("openTicket")}>
+            {t.openTicket.label}
+          </Button>
+          <MenuButton
+            label={t.actions}
+            items={items}
+            size="sm"
+            variant="ghost"
+            className="td-ticket-menu"
+          />
+        </>
+      ) : (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="td-close-ticket"
+          onClick={() => change("closeTicket")}
+        >
+          {t.closeTicket.label}
+        </Button>
+      )}
       {confirmation && (
         <Dialog
           open

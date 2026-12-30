@@ -9,20 +9,21 @@ import type {
 } from "@eevee/protocol";
 import type { EeveeClient } from "@eevee/protocol/client";
 import type { Locale } from "../../i18n.ts";
+import type { WorkerStatus } from "../../ui/status.tsx";
 import { labels } from "./labels.ts";
 
 function isClosed(worker: TicketWorker) {
   return worker.closedAt !== undefined || worker.activity === "closed";
 }
 
-function priority(worker: TicketWorker) {
-  if (isClosed(worker)) return 3;
-  if (worker.activity === "running" || worker.activity === "queued") return 0;
-  return worker.failure ? 1 : 2;
+export function sortTicketWorkers(workers: readonly TicketWorker[]) {
+  return workers.toSorted((a, b) => (b.lastMessage?.order ?? 0) - (a.lastMessage?.order ?? 0));
 }
 
-export function sortTicketWorkers(workers: readonly TicketWorker[]) {
-  return workers.toSorted((a, b) => priority(a) - priority(b));
+export function workerStatusKey(worker: TicketWorker): WorkerStatus {
+  if (isClosed(worker)) return "closed";
+  if (worker.failure && worker.activity === "idle") return "failed";
+  return worker.activity;
 }
 
 export function workerIdentity({ title, id, profile }: TicketWorker) {

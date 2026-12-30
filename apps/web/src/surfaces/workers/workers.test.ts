@@ -15,6 +15,7 @@ import {
   prepareClose,
   sortTicketWorkers,
   workerIdentity,
+  workerStatusKey,
 } from "./workers.ts";
 
 const target = {
@@ -47,23 +48,34 @@ function ticket(...workers: TicketWorker[]): Ticket {
   };
 }
 
-test("active, failed, idle and closed groups preserve ticket order without mutating the source", () => {
+test("sorts by latest cross-party message order descending with message-less workers last", () => {
+  const last = (role: "router" | "worker", order: number, preview: string) => ({
+    role,
+    order,
+    preview,
+  });
   const workers = Object.freeze([
-    worker(1, { closedAt: 0, failure: failed }),
-    worker(2),
-    worker(3, { activity: "queued" }),
-    worker(4, { failure: failed }),
-    worker(5, { reply: { entryId: 71, summary: "Done" } }),
-    worker(6, { activity: "running" }),
-    worker(7, { closedAt: 80, activity: "closed" }),
-    worker(8, { failure: failed, reply: { entryId: 98 } }),
-    worker(9, { activity: "queued", failure: failed }),
+    worker(1, { activity: "queued", lastMessage: last("worker", 5, "q") }),
+    worker(2, { activity: "running", lastMessage: last("router", 9, "r9") }),
+    worker(3, { activity: "idle", lastMessage: last("worker", 10, "w10") }),
+    worker(4, { lastMessage: last("router", 8, "r8") }),
+    worker(5, { closedAt: 90, activity: "closed", lastMessage: last("worker", 7, "w7") }),
+    worker(6, { activity: "running", reply: { entryId: 99, summary: "old reply only" } }),
+    worker(7, { activity: "running" }),
   ]);
   assert.deepEqual(
     sortTicketWorkers(workers).map(({ id }) => id),
-    [3, 6, 9, 4, 8, 2, 5, 1, 7].map(WorkerId.from),
+    [3, 2, 4, 5, 1, 6, 7].map(WorkerId.from),
   );
   assert.deepEqual(sortTicketWorkers([]), []);
+});
+
+test("workerStatusKey exposes failed separately from idle and closed", () => {
+  assert.equal(workerStatusKey(worker(1, { activity: "idle", failure: failed })), "failed");
+  assert.equal(workerStatusKey(worker(2, { activity: "running", failure: failed })), "running");
+  assert.equal(workerStatusKey(worker(3, { activity: "idle" })), "idle");
+  assert.equal(workerStatusKey(worker(4, { activity: "closed", closedAt: 10 })), "closed");
+  assert.equal(workerStatusKey(worker(5, { closedAt: 10 })), "closed");
 });
 
 test("compact labels keep the full identity, optional profile and the original cause", () => {
