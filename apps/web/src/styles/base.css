@@ -16,6 +16,20 @@ button:not(:disabled), select:not(:disabled), summary { cursor: pointer; }
 button:disabled, select:disabled { cursor: not-allowed; }
 a { color: var(--link); }
 ::placeholder { font-family: var(--font-ui); }
+:is(.md-view, .rich-word, .ct-thoughts-text) :is(h1, h2, h3, h4, h5, h6, th, strong, b, .ct-thoughts-heading):where(:not(.md-genui *, .md-ticket *, .q-prompt *)),
+.rich-grid th:not(:first-child) {
+  font-weight: 500;
+  color: var(--prose-emphasis, var(--text-primary));
+  -webkit-text-stroke-width: var(--prose-stroke);
+  & .md-formula { color: var(--text-body); font-weight: 400; }
+}
+:where(.md-view, .rich-word) :where(a, .md-ref) {
+  --prose-emphasis: var(--link);
+  --prose-stroke: 0;
+}
+:where(.md-view, .rich-word, .ct-thoughts-text) :where(a, button, code, pre, kbd, .md-formula, .md-ticket, .md-genui) {
+  -webkit-text-stroke-width: 0;
+}
 code, pre, kbd {
   font-family: var(--font-mono);
   font-weight: 400;

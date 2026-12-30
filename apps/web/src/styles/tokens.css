@@ -1,7 +1,8 @@
 :root {
   --font-ui: "Eevee Inter", "Eevee Noto", system-ui, sans-serif;
   --font-mono: "Eevee Maple", "Eevee Noto", monospace;
-  --font-prose: "Eevee Latin", "Eevee WenKai", var(--font-ui);
+  --font-prose: "Eevee WenKai", var(--font-ui);
+  --prose-stroke: .015em;
   --ui-text-xs: 12px;
   --ui-text-md: 14px;
   --ui-section-size: 18px;
@@ -64,6 +65,7 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --prose-stroke: .012em;
   --bg-sidebar: #191a19;
   --bg-canvas: #1e1f1e;
   --bg-surface: #232422;

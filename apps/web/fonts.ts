@@ -22,16 +22,11 @@ export function fontStyles(assetUrl: (file: string) => string): string {
     });
   }
 
-  const [inter] = faces("Inter", "@fontsource-variable/inter/wght.css");
-  if (!inter) throw new Error("Missing Inter Latin");
-  const latin = inter
-    .replace("Eevee Inter", "Eevee Latin")
-    .replace(/unicode-range:[^;]+;/, "unicode-range: U+0000-00FF, U+20AC;");
   return [
-    inter,
-    latin,
+    ...faces("Inter", "@fontsource-variable/inter/wght.css"),
     ...faces("Noto", "@fontsource-variable/noto-sans-sc/wght.css"),
     ...faces("WenKai", "@callmebill/lxgw-wenkai-web/lxgwwenkai-regular/result.css"),
+    ...faces("WenKai", "@callmebill/lxgw-wenkai-web/lxgwwenkai-medium/result.css"),
     ...faces("Maple", "@automann/maple-mono-cn/regular.css"),
   ].join("\n");
 }

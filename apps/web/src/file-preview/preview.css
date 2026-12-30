@@ -31,17 +31,16 @@
 .rich-sheets .ui-button[aria-pressed=true] { color:var(--text-primary); background:var(--bg-selected); font-weight:600; }
 .rich-grid { overflow:auto; padding:0 clamp(12px,3cqi,26px) 60px; }
 .rich-grid table, .rich-word-table table { border-spacing:0; width:100%; text-align:left; }
-.rich-grid table { font:calc(var(--reading-size) * .9)/1.6 var(--font-ui); font-variant-numeric:tabular-nums; }
+.rich-grid table { font:calc(var(--reading-size) * .9)/1.6 var(--font-prose); font-variant-numeric:tabular-nums; }
 .rich-grid :is(td,th), .rich-word-table :is(td,th) { padding:7px 14px; vertical-align:top; border-bottom:1px solid var(--border); }
 .rich-grid :is(td,th) { white-space:pre-wrap; word-break:normal; min-width:8ch; max-width:42ch; overflow-wrap:break-word; }
-.rich-grid th { position:sticky; background:var(--bg-canvas); font-weight:550; }
+.rich-grid th { position:sticky; background:var(--bg-canvas); }
 .rich-grid thead th { top:0; z-index:1; }
 .rich-grid th:first-child { left:0; min-width:4ch; width:1%; text-align:right; font:var(--ui-text-xs)/1.9 var(--font-mono); color:var(--text-tertiary); user-select:none; white-space:nowrap; }
 .rich-grid thead th:first-child { z-index:2; }
 .rich-grid tbody tr:hover { background:var(--bg-hover); }
 .rich-word { font:var(--reading-size)/var(--reading-line) var(--font-prose); letter-spacing:.012em; overflow-wrap:anywhere; color:var(--text-body); }
-.rich-word :is(h1,h2,h3,h4,h5,h6,strong,b,th) { font-family:var(--font-ui); font-weight:600; }
-.rich-word :is(h1,h2,h3,h4,h5,h6) { color:var(--text-primary); line-height:1.5; letter-spacing:0; margin:1.5em 0 .5em; }
+.rich-word :is(h1,h2,h3,h4,h5,h6) { line-height:1.5; letter-spacing:0; margin:1.5em 0 .5em; }
 .rich-word h1 { font-size:calc(var(--reading-size) * 1.5); line-height:1.4; letter-spacing:-.018em; margin:12px 0 16px; }
 .rich-word h2 { font-size:calc(var(--reading-size) * 1.125); margin:32px 0 10px; }
 .rich-word :is(h3,h4,h5,h6) { font-size:1em; }

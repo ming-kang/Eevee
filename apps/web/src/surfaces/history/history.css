@@ -38,6 +38,8 @@
 .hs-side { display:flex; align-items:center; gap:6px; min-height:22px; padding-top:2px; color:var(--accent); }
 .hs-compact-text { display:flex; flex-direction:column; gap:2px; min-width:0; }
 .hs-compact-text > strong { overflow:hidden; color:var(--text-secondary); font-size:var(--ui-text-md); font-weight:550; line-height:1.5; text-overflow:ellipsis; white-space:nowrap; }
+.hs-result:not([data-source="tool"]) .hs-compact-preview, .hs-indent > p,
+.hs-marknote > span, .hs-note > span { font-family:var(--font-prose); }
 .hs-compact-preview { display:-webkit-box; overflow:hidden; -webkit-box-orient:vertical; -webkit-line-clamp:2; color:var(--text-tertiary); font-size:var(--ui-text-md); line-height:1.5; }
 .hs-result-compact { padding-block:8px; }
 .hs-result time, .hs-actions time, .hs-back time { font-size:var(--ui-text-xs); font-variant-numeric:tabular-nums; color:var(--text-tertiary); white-space:nowrap; }

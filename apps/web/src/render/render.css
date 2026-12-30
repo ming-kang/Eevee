@@ -10,14 +10,10 @@
   text-wrap: pretty;
 }
 .md-view :is(p, ul, ol, blockquote, .md-fence, .md-table, .md-ticket) { margin: .75em 0; }
-.md-view :is(h1, h2, h3, h4, h5, h6, strong, th) {
-  font-family: var(--font-ui);
-  font-weight: 600;
-}
+.md-view :where(.md-genui, .md-ticket) strong { font-weight: 600; }
 .md-view :is(h1, h2, h3, h4, h5, h6) {
   margin: 1.5em 0 .5em;
   line-height: 1.5;
-  color: var(--text-primary);
   letter-spacing: 0;
   text-wrap: balance;
 }
@@ -62,7 +58,8 @@
 .md-table table { border-spacing: 0; min-width: 100%; font-variant-numeric: tabular-nums; }
 .md-table :is(td,th) { text-align: start; padding: .38em .75em; overflow-wrap: normal; }
 .md-table [data-compact="true"] { white-space: nowrap; }
-.md-table th { background: var(--bg-sunken); font-weight: 600; color: var(--text-primary); }
+.md-table th { background: var(--bg-sunken); }
+.md-genui .md-table th { font-weight: 600; color: var(--text-primary); }
 .md-table td { border-top: 1px solid var(--border); }
 .md-fence { overflow: hidden; background: var(--bg-sunken); }
 .md-fence-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 3px 5px 3px 12px; border-bottom: 1px solid var(--border); font: var(--ui-text-xs)/1.5 var(--font-ui); color: var(--text-secondary); }

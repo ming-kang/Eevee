@@ -7,9 +7,8 @@
   --scroll-fade-height: 3lh;
   line-height: 1.5;
 }
-.ct-thoughts-text { white-space: pre-wrap; }
+.ct-thoughts-text { white-space: pre-wrap; font-family: var(--font-prose); }
 .ct-thoughts-text :is(p, blockquote, ul, ol, pre) { margin: 0; }
-.ct-thoughts-text :is(strong, .ct-thoughts-heading) { font-weight: 600; }
 .ct-thoughts-text ul { list-style: disc; }
 .ct-thoughts-text ol { list-style: decimal; }
 .ct-thoughts-text :is(ul, ol) { padding-inline-start: 1.5em; }
