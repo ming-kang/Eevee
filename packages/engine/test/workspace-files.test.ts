@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { hash } from "node:crypto";
 import fs, {
   chmod,
   mkdir,
@@ -282,19 +283,50 @@ test("an unbound key never resolves to a directory with that name", async () => 
   });
 });
 
+test("saving rejects different bytes with identical size and mtime, even after comparison", async () => {
+  await withTempDir(async (workspace) => {
+    const path = join(workspace, "draft.txt");
+    const query = new URLSearchParams({
+      workspace: "ws-1",
+      binding: "1",
+      relPath: "draft.txt",
+      expectedMtime: "100000",
+    });
+    const save = () =>
+      writeWorkspaceFile(() => fixtureRoots(workspace), query, Buffer.from("mine"));
+    for (const [seen, external] of [
+      ["aaaa", "bbbb"],
+      ["bbbb", "cccc"],
+    ] as const) {
+      query.set("expectedSha256", hash("sha256", seen));
+      await writeFile(path, external);
+      await utimes(path, 100, 100);
+      await assert.rejects(save(), { code: "file_conflict" });
+      assert.equal(await readFile(path, "utf8"), external);
+    }
+    query.delete("expectedSha256");
+    await assert.rejects(save(), { code: "invalid_request" });
+    query.set("expectedSha256", hash("sha256", "cccc"));
+    query.delete("expectedMtime");
+    await assert.rejects(save(), { code: "invalid_request" });
+    query.set("expectedMtime", "100000");
+    await save();
+    assert.equal(await readFile(path, "utf8"), "mine");
+  });
+});
+
 test("a forced save cannot overwrite a relocated workspace", async () => {
   await withTempDir(async (workspace) => {
     const path = join(workspace, "note.md");
     await writeFile(path, "before");
     const query = new URLSearchParams({ workspace: "ws-1", relPath: "note.md", binding: "1" });
     const changed = fixtureRoots(workspace).map((root) => ({ ...root, binding: 2 }));
-    for (const expected of [undefined, (await stat(path)).mtimeMs]) {
-      if (expected !== undefined) query.set("expectedMtime", String(expected));
-      await assert.rejects(
-        writeWorkspaceFile(() => changed, query, Buffer.from("after")),
-        { code: "revision_conflict" },
-      );
-    }
+    query.set("expectedMtime", String((await stat(path)).mtimeMs));
+    query.set("expectedSha256", hash("sha256", "before"));
+    await assert.rejects(
+      writeWorkspaceFile(() => changed, query, Buffer.from("after")),
+      { code: "revision_conflict" },
+    );
     for (const values of [[], ["2", "1"], ["0"], ["1.5"], ["2e0"]]) {
       query.delete("binding");
       for (const value of values) query.append("binding", value);
@@ -319,6 +351,7 @@ test("writeWorkspaceFile replaces the file atomically and only one matching writ
       binding: "1",
       relPath: "draft.txt",
       expectedMtime: String(before.mtimeMs),
+      expectedSha256: hash("sha256", "before"),
     });
     const candidates = ["left", "right"];
     const results = await Promise.allSettled(
@@ -1047,8 +1080,13 @@ test("a file's address means the same folder however the workspaces are ordered"
       const raw = (workspace: string) => text(`raw?workspace=${workspace}&relPath=page.png`);
       const serve = (workspace: string) => text(`serve/${workspace}/page.html`);
       const { key, binding } = appRoot;
-      const write = (content: string) =>
-        client.writeWorkspaceFile(id, { workspace: key, path: "note.md" }, content, { binding });
+      const note = join(app, "note.md");
+      const write = async (content: string) =>
+        client.writeWorkspaceFile(id, { workspace: key, path: "note.md" }, content, {
+          binding,
+          expectedMtime: (await stat(note)).mtimeMs,
+          expectedSha256: hash("sha256", await readFile(note)),
+        });
 
       const named = { [key]: "app/note.md", [docsRoot.key]: "docs/note.md" };
       const rootOf = { [key]: "app", [docsRoot.key]: "docs" };
@@ -1355,10 +1393,11 @@ test("a save still arriving when its workspace is removed changes nothing", asyn
           bodyReads.delete(target);
         }
       };
+      const mtime = (await stat(join(docs, "note.md"))).mtimeMs;
       const target = () => {
         const root = project.workspaces[1];
         assert.ok(root);
-        return `raw?workspace=${root.key}&relPath=note.md&binding=${root.binding}`;
+        return `raw?workspace=${root.key}&relPath=note.md&binding=${root.binding}&expectedMtime=${mtime}&expectedSha256=${hash("sha256", "before")}`;
       };
       const remove = () => update([appRoot]);
       const kept = async () => {
@@ -1417,6 +1456,8 @@ test("a forced save rechecks the workspace after preparing the replacement", asy
       syncBuiltinESMExports();
     });
     const query = new URLSearchParams({ workspace: "ws-1", relPath: "note.md", binding: "1" });
+    query.set("expectedMtime", String((await stat(path)).mtimeMs));
+    query.set("expectedSha256", hash("sha256", "before"));
     for (replacement of [
       [],
       fixtureRoots(join(workspace, "moved")),

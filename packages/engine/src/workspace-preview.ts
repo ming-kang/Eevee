@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHmac, hash, randomBytes, randomUUID } from "node:crypto";
 import { constants, renameSync, type Stats } from "node:fs";
 import { type FileHandle, lstat, open, rm, stat as statFile } from "node:fs/promises";
 import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   type BackgroundTaskRecord,
+  MAX_PREVIEW_BYTES,
   mimeForFilename,
   type ProjectId,
   type Workspace,
@@ -106,9 +107,31 @@ export function workspaceServeCapability(projectId: ProjectId, root: Workspace) 
   );
 }
 
+function fileConflict(relPath: string | null) {
+  return new EngineError("file_conflict", "Workspace file changed on disk", {
+    params: { path: relPath ?? "" },
+  });
+}
+
+async function snapshotBytes(file: FileHandle, size: number, relPath: string | null) {
+  if (size > MAX_PREVIEW_BYTES) throw fileConflict(relPath);
+  const bytes = Buffer.alloc(size);
+  let offset = 0;
+  while (offset < size) {
+    const { bytesRead } = await file.read(bytes, offset, size - offset, offset);
+    if (!bytesRead) throw fileConflict(relPath);
+    offset += bytesRead;
+  }
+  return bytes;
+}
+
 async function sendFileRange(
   res: ServerResponse,
-  { file, stat }: { readonly file: FileHandle; readonly stat: Stats },
+  {
+    file,
+    stat,
+    bytes,
+  }: { readonly file: FileHandle; readonly stat: Stats; readonly bytes?: Buffer },
   requested: string | undefined,
   headers: OutgoingHttpHeaders,
 ): Promise<void> {
@@ -126,14 +149,15 @@ async function sendFileRange(
   res.writeHead(range ? 206 : 200, {
     "Content-Length": range ? range.end - range.start + 1 : stat.size,
     "Accept-Ranges": "bytes",
+    ...(bytes && { "X-File-Sha256": hash("sha256", bytes) }),
     ...(range && { "Content-Range": `bytes ${range.start}-${range.end}/${stat.size}` }),
     "Cache-Control": "no-store",
     "X-File-Mtime": String(stat.mtimeMs),
     "X-Content-Type-Options": "nosniff",
     ...headers,
   });
-  if (end < 0) {
-    res.end();
+  if (bytes || end < 0) {
+    res.end(bytes);
     return;
   }
   await pipeline(file.createReadStream({ autoClose: false, start: range?.start ?? 0, end }), res);
@@ -146,9 +170,11 @@ export async function serveWorkspaceFile(
   relPath: string | null,
   {
     range: requested,
+    snapshot,
     asset,
   }: {
     range?: string | undefined;
+    snapshot?: boolean;
     asset?: { scope: string; authorized: boolean; crossSite: boolean };
   } = {},
 ): Promise<void> {
@@ -171,7 +197,11 @@ export async function serveWorkspaceFile(
     const preview =
       PREVIEW_TYPES.has(mime) || (asset !== undefined && mime !== "application/octet-stream");
     const sources = asset ? ` ${asset.scope}` : "";
-    await sendFileRange(res, { file, stat }, requested, {
+    const bytes =
+      snapshot && !requested && stat.size <= MAX_PREVIEW_BYTES
+        ? await snapshotBytes(file, stat.size, relPath)
+        : undefined;
+    await sendFileRange(res, { file, stat, bytes }, requested, {
       "Content-Type": preview ? mime : "application/octet-stream",
       "Content-Disposition": preview ? "inline" : "attachment",
       ...(asset?.authorized ? { "Access-Control-Allow-Origin": "null" } : {}),
@@ -276,11 +306,15 @@ export async function writeWorkspaceFile(
   }
   const expected = query.get("expectedMtime") ?? ifMatch?.replace(/^"([^"]+)"$/, "$1");
   if (
-    expected !== null &&
-    expected !== undefined &&
-    (!expected.trim() || !Number.isFinite(Number(expected)))
+    !expected?.trim() ||
+    !Number.isFinite(Number(expected)) ||
+    query.getAll("expectedMtime").length > 1
   ) {
     throw new EngineError("invalid_request", "expectedMtime must be a number");
+  }
+  const digests = query.getAll("expectedSha256");
+  if (digests.length !== 1 || !/^[0-9a-f]{64}$/.test(digests[0] ?? "")) {
+    throw new EngineError("invalid_request", "expectedSha256 must be a SHA-256 digest");
   }
   const workspace = query.get("workspace");
   const relPath = query.get("relPath");
@@ -291,12 +325,8 @@ export async function writeWorkspaceFile(
     binding,
   );
   await file.close();
-  const conflict = () =>
-    new EngineError("file_conflict", "Workspace file changed on disk", {
-      params: { path: relPath ?? "" },
-    });
-  const guarded = expected !== undefined && expected !== null;
-  if (guarded && Number(expected) !== stat.mtimeMs) throw conflict();
+  if (Number(expected) !== stat.mtimeMs || stat.size > MAX_PREVIEW_BYTES)
+    throw fileConflict(relPath);
   const temporary = join(dirname(path), `.eevee-write-${randomUUID()}.tmp`);
   const output = await open(temporary, "wx", stat.mode & 0o777);
   try {
@@ -307,16 +337,26 @@ export async function writeWorkspaceFile(
       await output.close();
     }
     return await withWriteLock(path, async () => {
-      if ((await resolveInsideWorkspace(root.path, relPath ?? "")) !== path) throw conflict();
+      const disk = await openWorkspaceFile(workspaces(), workspace, relPath, binding);
+      try {
+        if (
+          disk.path !== path ||
+          disk.stat.size !== stat.size ||
+          hash("sha256", await snapshotBytes(disk.file, disk.stat.size, relPath)) !== digests[0]
+        )
+          throw fileConflict(relPath);
+      } finally {
+        await disk.file.close();
+      }
       const current = await lstat(path);
       if (
         !current.isFile() ||
-        (guarded &&
-          (current.mtimeMs !== stat.mtimeMs ||
-            current.ctimeMs !== stat.ctimeMs ||
-            current.ino !== stat.ino))
+        current.mtimeMs !== stat.mtimeMs ||
+        current.ctimeMs !== stat.ctimeMs ||
+        current.size !== stat.size ||
+        current.ino !== stat.ino
       ) {
-        throw conflict();
+        throw fileConflict(relPath);
       }
       const latest = requireWorkspace(workspaces(), root.key);
       if (latest.path !== root.path || latest.binding !== binding) throw bindingConflict();

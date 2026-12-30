@@ -12,6 +12,7 @@ const draft = {
   workspace: doc.workspace,
   path: doc.path,
   mtimeMs: 32.7,
+  sha256: "a".repeat(64),
   binding: 4,
   text: "unsaved",
 };
@@ -43,6 +44,16 @@ test("Draft identity survives reload and isolates workspace, project, and file",
   loaded.update(doc);
   assert.equal(draftStorage(() => storage).read(doc), undefined);
 });
+test("Restoration refuses drafts without a valid snapshot digest", () => {
+  const storage = session();
+  draftStorage(() => storage).update(doc, draft);
+  const key = storage.key(0);
+  assert.ok(key);
+  for (const sha256 of [undefined, "", "a".repeat(63), [draft.sha256]]) {
+    storage.setItem(key, JSON.stringify({ ...draft, sha256 }));
+    assert.equal(draftStorage(() => storage).read(doc), undefined);
+  }
+});
 test("Failed writes keep edits; late saves cannot remove a newer edit or submit twice", async () => {
   const storage = session();
   const state = draftStorage(() => storage);
@@ -59,7 +70,7 @@ test("Failed writes keep edits; late saves cannot remove a newer edit or submit 
   const newest = { ...draft, text: "second" };
   state.update(doc, newest);
   deferred.resolve();
-  await saving;
+  assert.equal(await saving, false);
   assert.deepEqual(draftStorage(() => storage).read(doc), newest);
   await state.save(doc, newest, async () => {});
   assert.equal(state.read(doc), undefined);

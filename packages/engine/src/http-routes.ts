@@ -542,6 +542,7 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       else
         await serveWorkspaceFile(res, workspaces, workspace, relPath, {
           range: req.headers.range,
+          snapshot: req.headers["x-file-snapshot"] === "1",
         });
     }),
     route("PUT", "/projects/:projectId/files/raw", async ({ req, res, url, params }) => {

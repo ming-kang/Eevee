@@ -2,7 +2,7 @@ import type { ProjectId } from "@eevee/protocol";
 import { useSyncExternalStore } from "react";
 import { type FileRef, rowId } from "./tree-model.ts";
 
-export type Draft = FileRef & { binding: number; mtimeMs: number; text: string };
+export type Draft = FileRef & { binding: number; mtimeMs: number; sha256: string; text: string };
 export type DocumentId = FileRef & { projectId: ProjectId };
 const prefix = "eevee:editor:";
 const keyOf = ({ projectId, ...file }: DocumentId) => `${prefix}${projectId}/${rowId(file)}`;
@@ -35,6 +35,8 @@ export function draftStorage(storage: () => Storage) {
           /^ws-[0-9a-z]+$/.test(value.workspace) &&
           Number.isSafeInteger(value.binding) &&
           Number.isFinite(value.mtimeMs) &&
+          typeof value.sha256 === "string" &&
+          /^[0-9a-f]{64}$/.test(value.sha256) &&
           key.endsWith(`/${rowId(value)}`)
         )
           drafts.set(key, value);
@@ -73,7 +75,8 @@ export function draftStorage(storage: () => Storage) {
       notify();
       try {
         await write();
-        if (drafts.get(key) === draft) update(id);
+        if (drafts.get(key) !== draft) return false;
+        update(id);
         return true;
       } finally {
         saving.delete(key);

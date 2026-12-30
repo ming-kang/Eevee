@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { hash } from "node:crypto";
 import { chmod, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -474,7 +475,22 @@ test("Workspace previews and write-back stay within their binding, and workspace
         assert.ok(wb);
         const wbRaw = (path: string) =>
           `${url}${API_PREFIX}/projects/${project.id}/files/raw?workspace=${wb.key}&relPath=${encodeURIComponent(path)}`;
-        const read = await fetch(wbRaw("notes.md"));
+        const snapshot = { "X-File-Snapshot": "1" };
+        const plain = await fetch(wbRaw("notes.md"));
+        assert.equal(plain.headers.has("X-File-Sha256"), false);
+        assert.equal(await plain.text(), "old");
+        const slice = await fetch(wbRaw("notes.md"), {
+          headers: { ...snapshot, Range: "bytes=0-1" },
+        });
+        assert.equal(slice.headers.has("X-File-Sha256"), false);
+        assert.equal(await slice.text(), "ol");
+        await writeFile(join(wbWorkspace, "large.txt"), Buffer.alloc(1024 * 1024 + 1));
+        const large = await fetch(wbRaw("large.txt"), { headers: snapshot });
+        assert.equal(large.headers.has("X-File-Sha256"), false);
+        assert.equal((await large.arrayBuffer()).byteLength, 1024 * 1024 + 1);
+        const read = await fetch(wbRaw("notes.md"), { headers: snapshot });
+        const expectedSha256 = read.headers.get("X-File-Sha256");
+        assert.equal(expectedSha256, hash("sha256", "old"));
         const mtime = read.headers.get("X-File-Mtime");
         assert.ok(mtime);
         assert.equal(await read.text(), "old");
@@ -487,25 +503,19 @@ test("Workspace previews and write-back stay within their binding, and workspace
         const wbUpdated = await client.writeWorkspaceFile(project.id, file, content, {
           binding: wb.binding,
           expectedMtime: Number(mtime),
+          expectedSha256,
         });
         assert.equal(wbUpdated.size, Buffer.byteLength(content));
         assert.equal(await readFile(join(wbWorkspace, "notes.md"), "utf8"), content);
         await writeFile(join(wbWorkspace, "notes.md"), "Worker update");
         await utimes(join(wbWorkspace, "notes.md"), new Date(1000), new Date(1000));
-        const put = (
-          path: string,
-          body: string | Uint8Array<ArrayBuffer>,
-          headers?: Record<string, string>,
-        ) =>
-          fetch(`${wbRaw(path)}&binding=${wb.binding}`, {
+        const put = (path: string, body: string | Uint8Array<ArrayBuffer>) =>
+          fetch(`${wbRaw(path)}&binding=${wb.binding}&expectedSha256=${hash("sha256", content)}`, {
             method: "PUT",
             body,
-            headers: headers ?? {},
+            headers: { "If-Match": `"${wbUpdated.mtimeMs}"` },
           });
-        assert.equal(
-          (await put("notes.md", "stale", { "If-Match": `"${wbUpdated.mtimeMs}"` })).status,
-          409,
-        );
+        assert.equal((await put("notes.md", "stale")).status, 409);
         assert.equal(await readFile(join(wbWorkspace, "notes.md"), "utf8"), "Worker update");
         assert.equal((await put("notes.md", new Uint8Array([255]))).status, 400);
         assert.equal((await put("notes.md", "a".repeat(1024 * 1024 + 1))).status, 413);
@@ -514,10 +524,19 @@ test("Workspace previews and write-back stay within their binding, and workspace
         if (process.platform !== "win32") assert.equal((await put("escape.md", "no")).status, 400);
         assert.equal(await readFile(join(dir, "outside.md"), "utf8"), "outside");
         assert.equal(
-          (await client.writeWorkspaceFile(project.id, file, "", { binding: wb.binding })).size,
+          (
+            await client.writeWorkspaceFile(project.id, file, "", {
+              binding: wb.binding,
+              expectedMtime: 1000,
+              expectedSha256: hash("sha256", "Worker update"),
+            })
+          ).size,
           0,
         );
 
+        const empty = await fetch(wbRaw("notes.md"), { headers: snapshot });
+        assert.equal(empty.headers.get("X-File-Sha256"), hash("sha256", ""));
+        assert.equal(await empty.text(), "");
         const serve = `${url}${API_PREFIX}/projects/${project.id}/files/serve/${wb.key}/`;
         const html = await fetch(`${serve}report/index.html`);
         assert.equal(html.status, 200);

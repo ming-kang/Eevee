@@ -299,7 +299,8 @@ export function createProjectsClient(transport: HttpTransport) {
       content: string,
       opts: {
         readonly binding: number;
-        readonly expectedMtime?: number;
+        readonly expectedMtime: number;
+        readonly expectedSha256: string;
         readonly signal?: AbortSignal;
       },
     ): Promise<WriteWorkspaceFileResponse> {
@@ -308,6 +309,7 @@ export function createProjectsClient(transport: HttpTransport) {
         relPath: file.path,
         binding: opts.binding,
         expectedMtime: opts.expectedMtime,
+        expectedSha256: opts.expectedSha256,
       });
       return transport.putText(
         `/projects/${encodeURIComponent(projectId)}/files/raw${query}`,

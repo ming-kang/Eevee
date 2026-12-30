@@ -10,7 +10,7 @@ export const encodings = [
   "utf-16be",
 ] as const;
 export type Encoding = (typeof encodings)[number];
-export type TextDocument = { text: string; mtimeMs?: number; encoding?: Encoding };
+export type TextDocument = { text: string; mtimeMs?: number; sha256?: string; encoding?: Encoding };
 export const isMarkdown = (path: string, mime: string) =>
   mime === "text/markdown" || /\.(?:md|markdown|mdx|mdown|mkdn)$/i.test(path);
 export const isImage = (mime: string) => mime.startsWith("image/");
@@ -70,9 +70,14 @@ export async function readText(
   const response = await requestRaw(url, {
     signal,
     cache: "no-store",
-    headers: page ? { Range: pageRange(page.part, page.size) } : undefined,
+    headers: page
+      ? { Range: pageRange(page.part, page.size) }
+      : encoding
+        ? undefined
+        : { "X-File-Snapshot": "1" },
   });
   const header = response.headers.get("X-File-Mtime");
+  const sha256 = response.headers.get("X-File-Sha256");
   const size = Number(response.headers.get("Content-Length"));
   if (size > MAX_PREVIEW_BYTES || (page && response.status !== 206)) {
     await response.body?.cancel();
@@ -84,6 +89,7 @@ export async function readText(
   return (
     document && {
       ...document,
+      sha256: sha256 && /^[0-9a-f]{64}$/.test(sha256) ? sha256 : undefined,
       mtimeMs: header !== null && Number.isFinite(Number(header)) ? Number(header) : undefined,
     }
   );

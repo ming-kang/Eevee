@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { hash } from "node:crypto";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -102,14 +103,20 @@ test("workspace identities follow explicit moves across a HOME relocation, not r
         assert.equal((await client.listFileThreads(id, target)).exchanges.length, 1);
         const path = join(moved, target.path);
         const expectedMtime = (await stat(path)).mtimeMs;
+        const expectedSha256 = hash("sha256", "Original");
         await assert.rejects(
-          client.writeWorkspaceFile(id, target, "stale", { binding: root.binding, expectedMtime }),
+          client.writeWorkspaceFile(id, target, "stale", {
+            binding: root.binding,
+            expectedMtime,
+            expectedSha256,
+          }),
           apiError(409, "revision_conflict"),
         );
         assert.equal(await readFile(path, "utf8"), "Original");
         await client.writeWorkspaceFile(id, target, "new", {
           binding: updated.binding,
           expectedMtime,
+          expectedSha256,
         });
         assert.equal(await readFile(path, "utf8"), "new");
         const { project: left } = await client.updateProject(id, change(current, second));

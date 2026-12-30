@@ -141,6 +141,7 @@ export function FileReader({ id, file, git, pulse, refresh, edit }: Props) {
   }, [checked, pulse, diff, textView, patch.refresh, document.refresh]);
   const text = textView ? document.data?.text : undefined;
   const mtimeMs = document.data?.mtimeMs;
+  const sha256 = document.data?.sha256;
   const data = diff ? patch.data : undefined;
   const readable = text !== undefined || !!(data && !data.binary);
   const searchable = (!!text && !large) || !!(data && !data.binary && counts);
@@ -161,8 +162,12 @@ export function FileReader({ id, file, git, pulse, refresh, edit }: Props) {
   }
   const actions: MenuItem[] = [];
   const startEditing =
-    !large && text !== undefined && mtimeMs !== undefined && !document.data?.encoding
-      ? () => edit({ text, mtimeMs, binding: root.binding, workspace, path })
+    !large &&
+    text !== undefined &&
+    mtimeMs !== undefined &&
+    sha256 !== undefined &&
+    !document.data?.encoding
+      ? () => edit({ text, mtimeMs, sha256, binding: root.binding, workspace, path })
       : undefined;
   if (text !== undefined)
     actions.push({

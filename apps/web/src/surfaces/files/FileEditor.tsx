@@ -1,6 +1,6 @@
 import { EeveeApiError, isApiError } from "@eevee/protocol/client";
 import { Copy } from "lucide-react";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { client } from "../../lib/client.ts";
 import { useQuery } from "../../lib/use-query.ts";
 import { Button, Dialog, ErrorBanner, IconButton, pushToast, Spinner } from "../../ui/index.ts";
@@ -33,6 +33,9 @@ export function FileEditor({
   const { projectId, path, workspace } = id;
   const { draft, saving, failed } = useFileDraft(id);
   const [restored] = useState(() => !!draft);
+  useEffect(() => {
+    if (restored && !draft) close();
+  }, [restored, draft, close]);
   const [dialog, setDialog] = useState<"discard" | "compare">();
   const [issue, setIssue] = useState<unknown>();
   const discardCancelRef = useRef<HTMLButtonElement>(null);
@@ -42,27 +45,32 @@ export function FileEditor({
   const detached = binding !== initial.binding || isApiError(issue, "revision_conflict");
   const url = rawPath(projectId, id);
   const disk = useQuery(
-    `${url}/${pulse}/${dialog === "compare"}`,
+    `${url}/${dialog === "compare" ? "compare" : pulse}`,
     !detached && (restored || pulse > 0 || dialog === "compare"),
     (signal) => readText(url, signal),
   );
+  const snapshot = disk.data;
+  const checked =
+    snapshot && !snapshot.encoding && snapshot.mtimeMs !== undefined && snapshot.sha256
+      ? { mtimeMs: snapshot.mtimeMs, sha256: snapshot.sha256 }
+      : undefined;
   const conflict =
     isApiError(issue, "file_conflict") ||
     (issue instanceof EeveeApiError && issue.status === 409 && !detached) ||
-    (disk.data?.mtimeMs !== undefined && initial.mtimeMs !== disk.data.mtimeMs);
+    (checked && (initial.mtimeMs !== checked.mtimeMs || initial.sha256 !== checked.sha256));
   function discard() {
     if (saving) return;
     edits.update(id);
     close();
   }
-  async function save(checkedMtime?: number) {
-    if (!draft || saving || oversized || detached || (conflict && checkedMtime === undefined))
-      return;
+  async function save(compared?: typeof checked) {
+    if (!draft || saving || oversized || detached || (conflict && !compared)) return;
     try {
       const saved = await edits.save(id, draft, () =>
         client.writeWorkspaceFile(projectId, { workspace, path }, draft.text, {
           binding: draft.binding,
-          expectedMtime: checkedMtime ?? draft.mtimeMs,
+          expectedMtime: compared?.mtimeMs ?? draft.mtimeMs,
+          expectedSha256: compared?.sha256 ?? draft.sha256,
         }),
       );
       if (saved) {
@@ -178,15 +186,8 @@ export function FileEditor({
               danger
               variant="outline"
               loading={saving}
-              disabled={
-                oversized ||
-                detached ||
-                !draft ||
-                disk.loading ||
-                !!disk.data?.encoding ||
-                disk.data?.mtimeMs === undefined
-              }
-              onClick={() => void save(disk.data?.mtimeMs)}
+              disabled={oversized || detached || !draft || disk.loading || !checked}
+              onClick={() => checked && void save(checked)}
             >
               {t.overwrite}
             </Button>
