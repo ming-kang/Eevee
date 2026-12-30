@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { previewTurns, WheelSequence } from "./browse.ts";
+import { previewTurns, scrub, WheelSequence } from "./browse.ts";
 
 test("a wheel sequence belongs to one surface until idle or explicit takeover", () => {
   const seq = new WheelSequence();
@@ -31,4 +31,13 @@ test("preview windows keep the current turn central except at the ends and never
   assert.deepEqual(previewTurns(0, 2000, 5), [0, 1, 2, 3, 4]);
   assert.deepEqual(previewTurns(1999, 2000, 3), [1997, 1998, 1999]);
   assert.deepEqual(previewTurns(1, 2, 5), [0, 1]);
+});
+
+test("scrubbing previews from the grabbed tick to both ends without moving on a click", () => {
+  const held = { start: 120, turn: 785 };
+  assert.equal(scrub(held, 124, 780, 2000), 785);
+  assert.equal(scrub(held, 12, 780, 2000), 0);
+  assert.equal(scrub(held, 444, 780, 2000), 1392);
+  assert.equal(scrub(held, 768, 780, 2000), 1999);
+  assert.equal(scrub(held, 120, 780, 4), 3);
 });

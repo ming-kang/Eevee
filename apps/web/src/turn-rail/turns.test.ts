@@ -121,7 +121,7 @@ test("a page consisting of tools within an indexed reply uses its measured exten
   );
   assert.equal(view.read(1200).request, undefined);
   assert.equal(view.read(1200).position?.turn, 92);
-  assert.equal(view.scale.offset(93) - view.scale.offset(92), 22);
+  assert.equal(view.total, 190);
   assert.ok((view.read(3000).position?.ratio ?? 0) > (view.read(1200).position?.ratio ?? 0));
 });
 

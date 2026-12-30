@@ -3,8 +3,8 @@ import { type RefObject, useEffect, useLayoutEffect, useMemo, useState } from "r
 import { pickLabel, useLocale } from "../i18n.ts";
 import { client } from "../lib/client.ts";
 import { errorDetail } from "../lib/errors.ts";
+import { previewTurns } from "../reading-rail/browse.ts";
 import { pushToast } from "../ui/index.ts";
-import { previewTurns } from "./browse.ts";
 import { bindTurns, measureViewport, mergeWindow, type TurnIndex, type Viewport } from "./turns.ts";
 
 type Session = { projectId: ProjectId; conversationId: number };

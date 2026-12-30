@@ -1,5 +1,5 @@
 import type { RouterTurnsPage } from "@eevee/protocol";
-import { clamp, createScale, type Position } from "./scale.ts";
+import { clamp, type Position } from "../reading-rail/scale.ts";
 
 type Anchor = { entryId: number; top: number };
 type Group = { first?: number; top: number; bottom: number; users: Anchor[] };
@@ -114,9 +114,7 @@ export function bindTurns(view: Viewport, index?: TurnIndex) {
   });
   const newest = view.groups.at(-1)?.users.at(-1)?.entryId;
   const update = newest && index && newest > index.page.through ? newest : undefined;
-  const scale = createScale(total);
   return {
-    scale,
     slots,
     total,
     read(scrollTop: number, confirmed?: number): Reading {

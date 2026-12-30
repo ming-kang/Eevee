@@ -29,6 +29,7 @@ test("190 turns have distinct targets and interpolation never rewinds across lon
       last = frame;
     }
   }
+  assert.equal(scale.offset(93) - scale.offset(92), 22);
   assert.equal(scale.offset(94) - scale.offset(93), scale.offset(93) - scale.offset(92));
 });
 

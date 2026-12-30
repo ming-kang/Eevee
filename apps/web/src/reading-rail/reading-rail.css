@@ -1,32 +1,33 @@
-.turn-rail {
+.reading-rail {
   --rail-axis: 6px;
   position: absolute;
   z-index: 2;
-  inset-block: 0 42px;
+  top: 0;
   right: 0;
   width: 18px;
   color: var(--text-primary);
   pointer-events: none;
 }
-.turn-rail > input {
+.reading-rail > input {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   margin: 0;
   opacity: 0;
+  outline: none;
   writing-mode: vertical-lr;
   pointer-events: auto;
   touch-action: none;
   cursor: pointer;
 }
-.turn-rail-track {
+.rail-track {
   position: absolute;
   inset: 0;
   overflow: clip;
   mask-image: linear-gradient(transparent, black 16px, black calc(100% - 16px), transparent);
 }
-.turn-rail-focus {
+.rail-focus {
   position: absolute;
   right: 4px;
   width: 10px;
@@ -36,48 +37,48 @@
   outline: var(--focus-outline);
   outline-offset: 1px;
 }
-.turn-rail-track::before, .turn-rail-track > * {
+.rail-track::before, .rail-track > * {
   position: absolute;
   right: var(--rail-axis);
   border-radius: var(--radius-pill);
 }
-.turn-rail-track::before {
+.rail-track::before {
   content: "";
   width: 1px;
   top: var(--track-start);
   bottom: var(--track-end);
   background: var(--border);
 }
-.turn-rail-track i {
+.rail-track i {
   width: 6px;
   height: 2px;
   margin-top: -1px;
   background: color-mix(in srgb, var(--text-tertiary) 36%, transparent);
 }
-.turn-rail-track i[data-major] { width: 9px; background: color-mix(in srgb, var(--text-tertiary) 56%, transparent); }
-.turn-rail-track i[data-preview] { width: 11px; background: var(--text-primary); }
-.turn-rail-track i[data-reading] { width: 12px; background: var(--accent); }
-.turn-rail-track b {
+.rail-track i[data-major] { width: 9px; background: color-mix(in srgb, var(--text-tertiary) 56%, transparent); }
+.rail-track i[data-preview] { width: 11px; background: var(--text-primary); }
+.rail-track i[data-reading] { width: 12px; background: var(--accent); }
+.rail-track b {
   width: 2px;
   right: calc(var(--rail-axis) - .5px);
   background: var(--accent);
   opacity: .7;
 }
-.turn-rail-track span {
+.rail-track span {
   width: 4px;
   height: 10px;
   right: calc(var(--rail-axis) - 1.5px);
   margin-top: -5px;
   background: var(--accent);
 }
-.turn-rail-peek {
+.rail-peek {
   position: absolute;
   right: 100%;
-  width: min(364px, 100cqi - 32px);
+  width: var(--peek-width, min(364px, 100cqi - 32px));
   padding-right: 6px;
   pointer-events: auto;
 }
-.turn-rail-list {
+.rail-list {
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -89,7 +90,7 @@
   font: var(--ui-text-md)/1.4 var(--font-ui);
   font-variant-numeric: tabular-nums;
 }
-.turn-rail-meta {
+.rail-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -98,7 +99,7 @@
   font-size: var(--ui-text-xs);
   color: var(--text-secondary);
 }
-.turn-rail-list button {
+.rail-list button {
   flex: 1 1 0;
   min-height: 0;
   display: flex;
@@ -113,28 +114,28 @@
   font: inherit;
   cursor: pointer;
 }
-.turn-rail-list button[data-far] { color: var(--text-tertiary); }
-.turn-rail-list button[aria-current] {
+.rail-list button[data-far] { color: var(--text-tertiary); }
+.rail-list button[aria-current] {
   background: var(--accent-soft);
   color: var(--text-primary);
   font-weight: 550;
 }
-.turn-rail-list button:not([aria-current]):hover { background: var(--bg-hover); color: var(--text-primary); }
+.rail-list button:not([aria-current]):hover { background: var(--bg-hover); color: var(--text-primary); }
 @media (forced-colors: active) {
-  .turn-rail-list button[aria-current] { outline: 1px solid Highlight; }
+  .rail-list button[aria-current] { outline: 1px solid Highlight; }
 }
-.turn-rail-list button span:first-child {
+.rail-list button span:first-child {
   min-width: 4ch;
   text-align: right;
   font-size: var(--ui-text-xs);
   font-variant-numeric: tabular-nums;
 }
-.turn-rail-list button[aria-current] span:first-child { color: var(--link); }
-.turn-rail-list button span + span {
+.rail-list button[aria-current] span:first-child { color: var(--link); }
+.rail-list button span + span {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
   overflow: hidden;
 }
-.turn-rail-peek[data-compact] button span + span { -webkit-line-clamp: 1; }
+.rail-peek[data-compact] button span + span { -webkit-line-clamp: 1; }

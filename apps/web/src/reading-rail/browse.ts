@@ -40,3 +40,16 @@ export class WheelSequence {
     return steps || 0;
   }
 }
+
+export function scrub(
+  drag: { start: number; turn: number },
+  y: number,
+  height: number,
+  count: number,
+) {
+  const { start, turn } = drag;
+  if (Math.abs(y - start) <= 5) return clamp(turn, 0, count - 1);
+  const range = y < start ? turn : count - 1 - turn;
+  const distance = y < start ? start - 12 : height - 12 - start;
+  return clamp(turn + Math.round(((y - start) * range) / Math.max(1, distance)), 0, count - 1);
+}
