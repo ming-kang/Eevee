@@ -15,7 +15,13 @@ button, select, summary { -webkit-tap-highlight-color: transparent; touch-action
 button:not(:disabled), select:not(:disabled), summary { cursor: pointer; }
 button:disabled, select:disabled { cursor: not-allowed; }
 a { color: var(--link); }
-code, pre, kbd { font-family: var(--font-mono); }
+::placeholder { font-family: var(--font-ui); }
+code, pre, kbd {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-synthesis-weight: none;
+  font-variant-ligatures: none;
+}
 :focus-visible { outline: var(--focus-outline); outline-offset: 2px; }
 :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select):focus-visible { outline-offset: -2px; }
 ::selection { background: var(--bg-selected); color: var(--text-primary); }

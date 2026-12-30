@@ -3,7 +3,7 @@
 .wb-fields > button { justify-self: start; margin-left: -6px; }
 .wb-fields-row { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .wb-fields-row input, .wb-create-name { min-width: 0; width: 100%; flex: 1; }
-.wb-env-row input { font-family: var(--font-mono); }
+.wb-fields-row input { font-family: var(--font-mono); }
 .wb-fields .wb-field-options { padding: 8px 0; color: var(--text-secondary); font-size: var(--ui-text-md); }
 .wb-field-options label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; line-height: 20px; }
 .wb-field-options label > input { margin-top: 2px; }

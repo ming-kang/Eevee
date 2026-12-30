@@ -4,13 +4,14 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { workbenchFonts } from "./fonts.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const localHost = /^(?:localhost|127\.0\.0\.1):\d+$/;
 const engineTarget = process.env.EEVEE_ENGINE_URL ?? "http://127.0.0.1:13300";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), workbenchFonts(), tailwindcss()],
   optimizeDeps: {
     include: ["@pierre/diffs/worker/worker.js", "mammoth", "@e965/xlsx"],
   },

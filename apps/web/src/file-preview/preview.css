@@ -40,7 +40,8 @@
 .rich-grid thead th:first-child { z-index:2; }
 .rich-grid tbody tr:hover { background:var(--bg-hover); }
 .rich-word { font:var(--reading-size)/var(--reading-line) var(--font-prose); letter-spacing:.012em; overflow-wrap:anywhere; color:var(--text-body); }
-.rich-word :is(h1,h2,h3,h4,h5,h6) { color:var(--text-primary); font-weight:600; line-height:1.5; letter-spacing:0; margin:1.5em 0 .5em; }
+.rich-word :is(h1,h2,h3,h4,h5,h6,strong,b,th) { font-family:var(--font-ui); font-weight:600; }
+.rich-word :is(h1,h2,h3,h4,h5,h6) { color:var(--text-primary); line-height:1.5; letter-spacing:0; margin:1.5em 0 .5em; }
 .rich-word h1 { font-size:calc(var(--reading-size) * 1.5); line-height:1.4; letter-spacing:-.018em; margin:12px 0 16px; }
 .rich-word h2 { font-size:calc(var(--reading-size) * 1.125); margin:32px 0 10px; }
 .rich-word :is(h3,h4,h5,h6) { font-size:1em; }

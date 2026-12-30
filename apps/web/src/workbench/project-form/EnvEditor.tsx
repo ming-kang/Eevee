@@ -30,7 +30,7 @@ export function EnvEditor({
         const invalid = issue?.rowId === row.id;
         return (
           <div key={row.id}>
-            <div className="wb-fields-row wb-env-row">
+            <div className="wb-fields-row">
               <input
                 value={row.name}
                 aria-label={`${name} ${index + 1}`}

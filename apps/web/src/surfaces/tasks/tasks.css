@@ -77,7 +77,7 @@
 .tk-row > :last-child { text-align: end; }
 .tk-surface .tk-row { min-height: 44px; }
 .tk-row[data-status=completed] .ui-status svg { color: var(--text-tertiary); }
-.tk-command-label { display: flex; align-items: center; color: var(--text-primary); font-size: var(--ui-text-md); white-space: pre; }
+.tk-command-label { display: flex; align-items: center; color: var(--text-primary); font-family: var(--font-mono); font-size: var(--ui-text-md); white-space: pre; }
 .tk-command-label > span, .tk-owner, .tk-worker span, .tk-id, .tk-choice > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk-command-label > span + span { flex: none; max-width: 46%; }
 .tk-owner { max-width: 92px; }
@@ -98,7 +98,7 @@
   user-select: text;
   tab-size: 4;
 }
-.tk-command-full { color: var(--text-primary); font-weight: 550; max-height: min(14dvh, 100px); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tk-command-full { color: var(--text-primary); max-height: min(14dvh, 100px); white-space: pre-wrap; overflow-wrap: anywhere; }
 .tk-command-full::before { content: "$ "; }
 .tk-log { flex: 1; min-height: 60px; white-space: pre; padding: 0 6px; overflow-anchor: none; }
 .tk-log a { text-decoration: underline; text-underline-offset: 2px; }

@@ -27,6 +27,11 @@ export const codeStyle = `
   tab-size:2;
 }
 [data-column-number] { font-size:var(--ui-text-xs); }
-[data-column-number][data-selected-line] { color:var(--accent); font-weight:600; }
-[data-code] { scrollbar-width:thin; scrollbar-color:var(--border-strong) transparent; }
+[data-column-number][data-selected-line] { color:var(--accent); }
+[data-code] {
+  font-synthesis-weight:none;
+  font-variant-ligatures:none;
+  scrollbar-width:thin;
+  scrollbar-color:var(--border-strong) transparent;
+}
 `;

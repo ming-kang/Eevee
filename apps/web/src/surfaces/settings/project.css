@@ -20,6 +20,7 @@
 .st-workspace-head { margin-bottom: 8px; flex-wrap: wrap; min-height: 34px; }
 .st-workspace + .st-workspace { border-top: 1px solid var(--border); }
 .st-workspace > button:first-child { display: flex; flex: 1; min-width: 0; align-items: center; gap: 9px; text-align: start; padding: 6px 0; min-height: 44px; border-radius: var(--radius-sm); }
+.st-workspace bdi { font-family: var(--font-mono); }
 .st-workspace > button:first-child svg:last-child { opacity: 0; }
 .st-workspace > button:first-child:is(:hover,:focus-visible) svg:last-child { opacity: 1; }
 .st-workspace .ui-button[data-danger] { color: var(--danger); background: transparent; border-color: transparent; }

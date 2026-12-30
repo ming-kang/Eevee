@@ -7,6 +7,7 @@
 .pp-path,.pp-search { padding-inline:8px 3px; }
 .pp-new input { padding:6px 10px; font-size:var(--ui-text-md); line-height:20px; }
 .pp-path { flex:1; gap:0; overflow:hidden; }
+.pp-path input { font-family:var(--font-mono); }
 .pp-path:has(input:focus-visible),.pp-search:has(input:focus-visible) { border-color:transparent; outline:var(--focus-outline); outline-offset:-2px; }
 .pp-dialog :is(.pp-path,.pp-search,.pp-places,.pp-picked) button:focus-visible { outline-offset:-2px; }
 .pp-path input,.pp-search input { min-width:0; flex:1; width:100%; color:var(--text-primary); outline:none; }

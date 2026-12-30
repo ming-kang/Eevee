@@ -1,4 +1,5 @@
 .ui-button {
+  font-family: var(--font-ui);
   --height: 32px;
   --button-hover: var(--bg-hover);
   --button-active: var(--bg-active);

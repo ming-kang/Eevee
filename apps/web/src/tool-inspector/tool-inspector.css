@@ -4,7 +4,7 @@
 .ti-body > .ui-spinner { align-self:center; margin:24px; color:var(--text-tertiary); }
 .ti-summary { display:flex; flex-direction:column; gap:6px; padding:10px 12px; border-radius:var(--radius-sm); background:var(--bg-sunken); }
 .ti-name { display:flex; align-items:center; gap:8px; min-width:0; font-weight:600; color:var(--text-primary); font-size:var(--ui-text-md); overflow-wrap:anywhere; }
-.ti-name code { font:600 var(--ui-text-md)/1.5 var(--font-mono); }
+.ti-name code { font:var(--ui-text-md)/1.5 var(--font-mono); }
 .ti-status { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; color:var(--text-secondary); font-size:var(--ui-text-xs); }
 .ti-status > span { display:inline-flex; align-items:center; gap:5px; }
 .ti-status .ti-ok { color:var(--text-secondary); }

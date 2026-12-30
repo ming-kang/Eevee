@@ -31,7 +31,7 @@
   padding: 0;
   margin: 0 3px;
   min-width: 0;
-  font: var(--message-size)/1.5 var(--font-ui);
+  font: var(--message-size)/1.5 var(--font-prose);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   letter-spacing: normal;
@@ -197,12 +197,12 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   padding: 10px;
-  font: var(--reading-size)/1.6 var(--font-ui);
+  font: var(--reading-size)/1.6 var(--font-prose);
 }
 textarea.cmp-editor { height: 45dvh; resize: vertical; }
 textarea.cmp-feedback { height: 112px; }
 .cmp-source,.cmp-quote { overflow-wrap: anywhere; }
-.cmp-quote { margin: 12px 0; white-space: pre-wrap; padding-left: 12px; border-left: 2px solid var(--control-edge); font-size: var(--reading-size); line-height: 1.65; color: var(--text-secondary); }
+.cmp-quote { margin: 12px 0; white-space: pre-wrap; padding-left: 12px; border-left: 2px solid var(--control-edge); font: var(--reading-size)/1.65 var(--font-prose); color: var(--text-secondary); }
 .cmp-image { max-width: 100%; max-height: 60dvh; margin: auto; display: block; }
 canvas.cmp-image { touch-action: none; cursor: crosshair; }
 .cmp-notices { display: flex; flex-direction: column; gap: 5px; max-height: min(220px,28dvh); overflow: auto; overscroll-behavior: contain; }

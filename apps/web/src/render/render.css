@@ -10,10 +10,13 @@
   text-wrap: pretty;
 }
 .md-view :is(p, ul, ol, blockquote, .md-fence, .md-table, .md-ticket) { margin: .75em 0; }
+.md-view :is(h1, h2, h3, h4, h5, h6, strong, th) {
+  font-family: var(--font-ui);
+  font-weight: 600;
+}
 .md-view :is(h1, h2, h3, h4, h5, h6) {
   margin: 1.5em 0 .5em;
   line-height: 1.5;
-  font-weight: 600;
   color: var(--text-primary);
   letter-spacing: 0;
   text-wrap: balance;
@@ -67,7 +70,7 @@
 .md-fence-head [aria-pressed="true"] { background: var(--bg-active); color: var(--text-primary); }
 .md-fence pre { margin: 0; padding: 10px 14px; overflow-x: auto; font-size: .88em; line-height: 1.65; tab-size: 2; white-space: pre; letter-spacing: 0; }
 .md-fence .hljs-comment { color: var(--text-secondary); font-style: italic; }
-.md-fence :is(.hljs-keyword,.hljs-title,.hljs-built_in,.hljs-tag) { color: var(--link); font-weight: 600; }
+.md-fence :is(.hljs-keyword,.hljs-title,.hljs-built_in,.hljs-tag) { color: var(--link); }
 .md-fence :is(.hljs-string,.hljs-addition,.hljs-symbol) { color: color-mix(in oklab, var(--success) 80%, var(--text-primary)); }
 .md-fence :is(.hljs-number,.hljs-literal,.hljs-deletion,.hljs-attr) { color: color-mix(in oklab, var(--danger) 80%, var(--text-primary)); }
 .md-fence pre[data-wrap="true"] { white-space: pre-wrap; overflow-wrap: anywhere; }

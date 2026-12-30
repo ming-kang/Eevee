@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { useAgent } from "../../store/agent-store.ts";
+import { fontLine } from "./font-line.ts";
 import { entryTop, targetRow } from "./locations.ts";
 import { type ChatRow, needsDialogue } from "./timeline.ts";
 import { usePaging } from "./use-paging.ts";
@@ -210,12 +211,19 @@ export function useReading(
     if (!anchor) node.scrollTop = node.scrollHeight;
     else if (anchor.located || !restoreAnchor(node, anchor)) jumpToEntry(anchor.entryId, anchor);
     record(node);
+    let line: ReturnType<typeof fontLine>;
     function scrolled() {
       if (!node?.clientHeight || view.top === node.scrollTop) return;
       moved();
+      line = undefined;
       view.anchor = undefined;
       view.pinned = nearEnd(node);
       record(node);
+      const current = state.current.anchor;
+      if (!current?.block || current.block.inset >= 0) return;
+      const restore = fontLine(node);
+      if (restore)
+        line = () => view.anchor?.key === current.key && !view.anchor.located && restore();
     }
     function toggle(event: MouseEvent) {
       if (
@@ -224,6 +232,7 @@ export function useReading(
         event.target.closest("[aria-expanded],summary")
       ) {
         hold();
+        line = undefined;
         view.pinned = false;
         record(node);
         const row = event.target.closest(".cg-group-head")?.closest<HTMLElement>(".ct-row");
@@ -235,10 +244,17 @@ export function useReading(
           };
       }
     }
+    const fonts = node.ownerDocument.fonts;
+    const loaded = () => {
+      if (node.clientHeight && node.scrollTop === view.top && line?.()) record(node);
+      line = undefined;
+    };
+    fonts.addEventListener("loadingdone", loaded);
     const observer = new ResizeObserver(() => {
       if (!node.clientHeight) return;
+      if (line && node.scrollTop !== view.top) return scrolled();
       if (view.pinned) node.scrollTop = node.scrollHeight;
-      else if (view.anchor) restoreAnchor(node, view.anchor);
+      else if (view.anchor && !line?.()) restoreAnchor(node, view.anchor);
       record(node);
     });
     observer.observe(node);
@@ -261,6 +277,7 @@ export function useReading(
       pending.current?.abort();
       window.removeEventListener("pagehide", save);
       observer.disconnect();
+      fonts.removeEventListener("loadingdone", loaded);
       node.removeEventListener("scroll", scrolled);
       node.removeEventListener("pointerdown", toggle, true);
       node.removeEventListener("click", toggle, true);

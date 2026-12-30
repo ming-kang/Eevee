@@ -87,7 +87,6 @@
 .ct-meta { margin-top: 4px; }
 
 .ct-dialogue .md-view { font-size: var(--message-size); line-height: var(--message-line); letter-spacing: inherit; color: inherit; text-align: left; }
-.ct-row .md-view strong { font-weight: 600; }
 .ct-bubble {
   width: fit-content;
   max-width: 91%;
