@@ -3,12 +3,15 @@ import {
   Check,
   ChevronDown,
   ChevronsDownUp,
+  Eye,
   FileSearch,
   Folder,
   GitCompareArrows,
   LocateFixed,
   RefreshCw,
   Search,
+  Square,
+  SquareCheck,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -30,15 +33,18 @@ import {
 import type { SurfaceProps } from "../contracts.ts";
 import { edits, useDraftPaths } from "./drafts.ts";
 import { useLabels } from "./labels.ts";
-import { fileRoute, type TreeHandle, TreeList } from "./TreeList.tsx";
+import { fileRoute } from "./TreeItem.tsx";
+import { type TreeHandle, TreeList } from "./TreeList.tsx";
 import {
   buildIndex,
   fileMatches,
+  ordinaryOpenIds,
   parents,
   rowId,
   type TreeRow,
   visibleRows,
 } from "./tree-model.ts";
+import { useDirectoryBrowser } from "./use-directory-browser.ts";
 import { onReveal, type RevealRequest, useWorkspace } from "./workspace.ts";
 import "./tree.css";
 
@@ -104,11 +110,6 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
       setFocus(false);
     }
   }, [active, focus]);
-  useEffect(() => {
-    try {
-      sessionStorage.setItem(key, JSON.stringify([...expanded]));
-    } catch {}
-  }, [key, expanded]);
   useLayoutEffect(
     () =>
       onReveal((target) => {
@@ -132,16 +133,33 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
     client.listProjectFileTree(projectId, { signal, refresh: pulse > 0 || undefined }),
   );
   const snapshots = listing.data?.workspaces;
-  const index = useMemo(
-    () => buildIndex(roots ?? [], snapshots ?? [], git ?? [], request),
-    [roots, snapshots, git, request],
+  const filtered = query.trim();
+  const browser = useDirectoryBrowser(
+    projectId,
+    roots,
+    `${directoryKey}/${workspace}`,
+    pulse,
+    active,
+    !filtered && !changed,
   );
+  const index = useMemo(
+    () => buildIndex(roots ?? [], snapshots ?? [], git ?? [], request, browser.pages),
+    [roots, snapshots, git, request, browser.pages],
+  );
+  useEffect(() => {
+    if (!snapshots) return;
+    try {
+      const ordinary = [...expanded].filter((id) => index.rows.get(id)?.ignored === false);
+      sessionStorage.setItem(key, JSON.stringify(ordinary));
+    } catch {}
+  }, [key, expanded, index, snapshots]);
   const activeRoots = snapshots?.filter((root) => !workspace || root.workspace === workspace) ?? [];
   const changedCount = index.changes.filter(
     (row) => !workspace || row.workspace === workspace,
   ).length;
-  const filtered = query.trim();
-  const partial = activeRoots.some((root) => root.truncated);
+  const partial = activeRoots.some(
+    (root) => root.truncated || (browser.pages && root.hiddenTruncated),
+  );
   const changeMode = changed;
   const openIds = useMemo(
     () =>
@@ -151,8 +169,8 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
               .filter((row) => row.directory && row.changed && !collapsed.has(row.id))
               .map((row) => row.id),
           )
-        : expanded,
-    [changeMode, index, collapsed, expanded],
+        : ordinaryOpenIds(index, expanded, request),
+    [changeMode, index, collapsed, expanded, request],
   );
   const local = useMemo(
     () =>
@@ -186,11 +204,6 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
   useLayoutEffect(() => {
     if (filtered) tree.current?.show(selected);
   }, [filtered, selected]);
-  const hidden = activeRoots.flatMap((item) =>
-    item.hidden.map((name) =>
-      activeRoots.length > 1 ? `${names.get(item.workspace)}/${name}` : name,
-    ),
-  );
   useEffect(() => {
     if (active && pulse > 0) listing.refresh();
   }, [active, pulse, listing.refresh]);
@@ -216,7 +229,7 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
     }
     const required = parents(target);
     if (target.directory) required.push(id);
-    if (required.some((item) => !openIds.has(item))) {
+    if (required.some((item) => !(changeMode ? openIds : expanded).has(item))) {
       if (changeMode)
         setCollapsed((prev) => new Set([...prev].filter((item) => !required.includes(item))));
       else setExpanded((prev) => new Set([...prev, ...required]));
@@ -233,6 +246,7 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
     index,
     changeMode,
     openIds,
+    expanded,
     rows,
     filtered,
     closeSearch,
@@ -244,10 +258,19 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
     navigate(fileRoute(projectId, row, changeMode));
   };
   const toggle = (row: TreeRow) => {
+    const closing = openIds.has(row.id);
+    if (row.notice || (!closing && browser.pages && row.ignored)) {
+      browser.load(row);
+      return;
+    }
+    if (closing && browser.pages) browser.clear(row.id);
     const edit = changeMode ? setCollapsed : setExpanded;
     edit((previous) => {
       const next = new Set(previous);
-      if (!next.delete(row.id)) next.add(row.id);
+      for (const id of row.chain ?? [row.id]) {
+        if (closing !== changeMode) next.delete(id);
+        else next.add(id);
+      }
       return next;
     });
   };
@@ -293,14 +316,24 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
       onSelect: () => {
         closeSearch();
         if (changeMode) setCollapsed(new Set(index.rows.keys()));
-        else setExpanded(new Set());
+        else {
+          browser.clear();
+          setExpanded(new Set());
+        }
       },
     },
-    { label: t.refresh, icon: <RefreshCw size={15} />, onSelect: refresh },
+    {
+      label: t.refresh,
+      icon: <RefreshCw size={15} />,
+      onSelect: () => {
+        browser.clear();
+        refresh();
+      },
+    },
   ];
   if (request)
     menu.push({
-      label: t.reveal,
+      label: t.locate,
       icon: <LocateFixed size={15} />,
       onSelect: () => setLocating(true),
     });
@@ -314,17 +347,18 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
       })),
     );
   }
-  if (hidden.length)
-    menu.push(
-      "separator",
-      { label: t.hidden, disabled: true, onSelect: () => {} },
-      ...hidden.map((label) => ({
-        label,
-        disabled: true,
-        icon: <Folder size={14} />,
-        onSelect: () => {},
-      })),
-    );
+  menu.push("separator", {
+    label: t.hidden,
+    checked: browser.enabled,
+    icon: browser.enabled ? <SquareCheck size={15} /> : <Square size={15} />,
+    onSelect: () => {
+      if (!browser.enabled) {
+        closeSearch();
+        setChanged(false);
+      }
+      browser.display(!browser.enabled);
+    },
+  });
   const searching = remote && (settled !== filtered || results.loading);
   return (
     <section aria-label={t.files} className="ft-panel panel-stack">
@@ -335,7 +369,7 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
           size="sm"
           className="ft-workspace"
         >
-          <span className={workspace ? "ft-workspace-kind" : undefined}>{t.files}</span>
+          <span className="ft-workspace-kind">{t.files}</span>
           <span
             className="ft-workspace-label"
             title={roots.find((root) => root.key === workspace)?.path}
@@ -370,7 +404,24 @@ function ProjectFiles({ route, active }: { route: ProjectRoute; active: boolean 
             <span>{changedCount}</span>
           </Button>
         )}
-        <MenuButton label={t.treeMenu} size="sm" items={menu} />
+        {browser.enabled && (
+          <IconButton
+            className="ft-eye"
+            size="sm"
+            title={t.hideIgnored}
+            aria-label={t.hideIgnored}
+            aria-pressed={true}
+            onClick={(event) => {
+              event.currentTarget.parentElement
+                ?.querySelector<HTMLButtonElement>(".ft-more")
+                ?.focus({ preventScroll: true });
+              browser.display(false);
+            }}
+          >
+            <Eye size={15} />
+          </IconButton>
+        )}
+        <MenuButton className="ft-more" label={t.treeMenu} size="sm" items={menu} />
       </div>
       {search && (
         <div className="ft-filter">

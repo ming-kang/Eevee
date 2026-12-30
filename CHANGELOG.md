@@ -26,6 +26,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Tickets keep **Overview / Implement** (**概览 / 执行**), the Ticket number, update time and Ticket actions in view while you read a Worker conversation. **Implement** lists Workers by their most recent exchange and shows who sent the latest message. Select **Implement** again to return to your place in the list.
 - Select a passage in a Ticket, message, PDF or document, or a range of source or diff lines, to discuss it with the Router. Quotes show the same source in the preview, draft and sent message, including line ranges, PDF pages and the original side of a diff. Use **@** to mention an entire Ticket.
 - The file tree, quick open, document header and quotes distinguish workspaces with the same name. Filter the tree to changed files, compare changes inline or side by side, and keep the selected working-copy lines when switching between source and diff.
+- Choose **Show ignored folders** in the file tree to browse folders such as `dist` on demand without adding them to search. Click the eye to hide them again without closing files. Single-folder chains share a row, and you can jump back to the parent folder as you scroll.
 - The Router can revise a Ticket and queue instructions for specific Workers together. Workers share the Ticket, not each other’s transcripts. You can still open exact Worker replies to check the evidence.
 - Closing a Ticket keeps unfinished items and withdraws pending questions. Reopening it doesn’t restart work. Only closed Tickets can be deleted. Older development projects with incompatible Ticket records need a separate home; this build doesn’t migrate them.
 - Reading size now scales messages, Tickets, drafts, tool output and code together without resizing the menus, file tree or tabs. Dark diffs make changed lines and words easier to distinguish.
@@ -47,7 +48,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - History searches messages by default. Choose **Tool** to look up calls, or open a call directly from chat. Inspect its arguments, result and status together, then jump to the original conversation.
 - Router and Worker task views show running work and up to 100 recent completed, failed or stopped tasks. Look up older tasks by ID. Logs load on demand and support search, download and quoting.
 - Router and Worker conversations load earlier messages as you scroll. Longer ticks in Router chat indicate longer prompts. Scroll the outline to preview the message under your pointer and its neighbors without moving the conversation. Select a message to jump to it, or use the down arrow to follow the latest replies.
-- In long Ticket overviews and Markdown files, use the right margin to preview nearby headings without moving the page. Click a heading or press Enter to jump to it.
+- In long Ticket overviews and Markdown files, the outline replaces the scrollbar. Preview a heading and its neighbors without moving the page, then click or press Enter to jump to it.
 - Scrollbars appear only in the area you scroll or when you interact with a thumb.
 - Typing is less prone to long pauses while the Router streams a long reply.
 - Opening a project makes fewer requests. Long conversations do less work during tool calls, streaming and keyboard navigation.

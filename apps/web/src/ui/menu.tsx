@@ -17,6 +17,7 @@ export type MenuItem =
       label: string;
       icon?: ReactNode;
       current?: boolean;
+      checked?: boolean;
       danger?: boolean;
       disabled?: boolean;
       onSelect: () => void;
@@ -83,7 +84,7 @@ export function MenuButton({
         setOpen(false);
     }
     place();
-    const options = menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:enabled');
+    const options = menu.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:enabled');
     (options[last.current ? options.length - 1 : 0] ?? menu).focus({ preventScroll: true });
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("focusin", dismiss);
@@ -110,7 +111,7 @@ export function MenuButton({
       return;
     }
     const options = Array.from(
-      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:enabled'),
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:enabled'),
     );
     const current = document.activeElement;
     const index = current instanceof HTMLButtonElement ? options.indexOf(current) : -1;
@@ -188,7 +189,9 @@ export function MenuButton({
                   title={item.label}
                   aria-current={item.current || undefined}
                   type="button"
-                  role="menuitem"
+                  {...(item.checked === undefined
+                    ? { role: "menuitem" }
+                    : { role: "menuitemcheckbox", "aria-checked": item.checked })}
                   tabIndex={-1}
                   disabled={item.disabled}
                   data-danger={item.danger}

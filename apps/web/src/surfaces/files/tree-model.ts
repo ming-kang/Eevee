@@ -7,6 +7,7 @@ import type {
   WorkspaceTreeSnapshot,
 } from "@eevee/protocol";
 import { rootLabels, rootPrefix } from "../../lib/workspace-labels.ts";
+import type { DirectoryPage, DirectoryPages } from "./tree-pages.ts";
 
 export type FileRef = { workspace: WorkspaceKey; path: string };
 export type TreeRow = FileRef & {
@@ -18,6 +19,10 @@ export type TreeRow = FileRef & {
   directory: boolean;
   status?: GitFileStatusCode;
   changed?: boolean;
+  ignored?: boolean;
+  compactable?: boolean;
+  chain?: string[];
+  notice?: DirectoryPage["state"] | "more" | "moreLimited" | "load" | "empty" | "truncated";
 };
 export const rowId = ({ workspace, path }: FileRef) => `${workspace}/${path}`;
 export const basename = (path: string) =>
@@ -48,13 +53,18 @@ export function buildIndex(
   snapshots: readonly WorkspaceTreeSnapshot[],
   statuses: readonly WorkspaceGitStatus[],
   reveal?: FileRef & { directory?: boolean },
+  pages?: DirectoryPages,
 ) {
   const labels = rootLabels(roots);
   const children = new Map<string, TreeRow[]>();
   const rows = new Map<string, TreeRow>();
   const changes: TreeRow[] = [];
+  const parentsFirst = pages ? [...pages].sort(([a], [b]) => a.length - b.length) : [];
   for (const { key: workspace, path: directory } of roots) {
     const rootName = labels.get(workspace) ?? directory;
+    const snapshot = snapshots.find((item) => item.workspace === workspace);
+    const hidden = new Set(snapshot?.hidden);
+    let complete = !!snapshot && !snapshot.truncated && !snapshot.hiddenTruncated;
     const ensure = (path: string, folder: boolean, status?: GitFileStatusCode): TreeRow => {
       const id = rowId({ workspace, path });
       const known = rows.get(id);
@@ -73,6 +83,8 @@ export function buildIndex(
         name: path ? path.slice(split + 1) : rootName,
         label: pathLabel(rootName, path, roots.length > 1),
         directory: folder,
+        ignored: parent?.ignored || hidden.has(path),
+        compactable: complete && folder && !!path,
         status,
       };
       rows.set(id, row);
@@ -83,8 +95,16 @@ export function buildIndex(
       return row;
     };
     ensure("", true);
-    for (const path of snapshots.find((item) => item.workspace === workspace)?.paths ?? []) {
+    for (const path of snapshot?.paths ?? []) {
       ensure(path.replace(/\/$/, ""), path.endsWith("/"));
+    }
+    complete = false;
+    for (const path of hidden) {
+      const parent = rows.get(
+        rowId({ workspace, path: path.slice(0, Math.max(0, path.lastIndexOf("/"))) }),
+      );
+      if (parent) parent.compactable = false;
+      if (pages) ensure(path, true);
     }
     const git = statuses.find((item) => item.workspace === workspace && item.isGitRepo);
     for (const entry of git?.entries ?? []) {
@@ -97,12 +117,30 @@ export function buildIndex(
       )
         item.changed = true;
     }
-    if (reveal?.workspace === workspace) ensure(reveal.path, !!reveal.directory);
+    if (reveal?.workspace === workspace) {
+      const target = ensure(reveal.path, !!reveal.directory);
+      if (target.directory) target.compactable = false;
+    }
+    for (const [id, page] of parentsFirst) {
+      const directory = rows.get(id);
+      if (directory?.workspace !== workspace || !directory.ignored) continue;
+      for (const path of page.paths) ensure(path.replace(/\/$/, ""), path.endsWith("/"));
+    }
   }
   for (const [key, items] of children) if (key) items.sort(compare);
-  return { rows, children, changes };
+  return { rows, children, changes, pages };
 }
 export type TreeIndex = ReturnType<typeof buildIndex>;
+export function ordinaryOpenIds(index: TreeIndex, expanded: ReadonlySet<string>, target?: FileRef) {
+  const current = target && rowId(target);
+  const open = new Set(index.pages?.keys());
+  for (const id of expanded) {
+    const row = index.rows.get(id);
+    if (!row?.ignored || row.changed || id === current || current?.startsWith(`${id}/`))
+      open.add(id);
+  }
+  return open;
+}
 export function visibleRows(
   index: TreeIndex,
   workspace: WorkspaceKey | undefined,
@@ -110,15 +148,58 @@ export function visibleRows(
   changedOnly: boolean,
 ) {
   const output: TreeRow[] = [];
-  function visit(key: string) {
-    for (const row of index.children.get(key) ?? []) {
-      if (changedOnly && !row.changed) continue;
-      output.push(workspace ? { ...row, depth: row.depth - 1 } : row);
-      if (row.directory && expanded.has(row.id)) visit(row.id);
+  function visit(key: string, depth: number) {
+    for (const entry of index.children.get(key) ?? []) {
+      if (changedOnly && !entry.changed) continue;
+      let row = entry;
+      let chain: string[] | undefined;
+      while (!changedOnly && row.compactable) {
+        const children = index.children.get(row.id);
+        const next = children?.[0];
+        if (children?.length !== 1 || !next?.compactable) break;
+        chain ??= [entry.id];
+        chain.push(next.id);
+        row = next;
+      }
+      output.push(
+        chain
+          ? {
+              ...row,
+              chain,
+              depth,
+              parent: entry.parent,
+              name: row.path.slice(entry.path.lastIndexOf("/") + 1),
+            }
+          : row.depth === depth
+            ? row
+            : { ...row, depth },
+      );
+      if (!row.directory || !expanded.has(row.id)) continue;
+      visit(row.id, depth + 1);
+      if (!changedOnly && row.ignored && index.pages) {
+        const page = index.pages.get(row.id);
+        const notice = directoryNotice(page, index.children.has(row.id));
+        if (notice)
+          output.push({
+            ...row,
+            depth: depth + 1,
+            notice,
+            id: `${row.id}/`,
+            parent: row.id,
+            directory: false,
+          });
+      }
     }
   }
-  visit(workspace ? `${workspace}/` : "");
+  visit(workspace ? `${workspace}/` : "", 0);
   return output;
+}
+function directoryNotice(page: DirectoryPage | undefined, hasChildren: boolean): TreeRow["notice"] {
+  if (!page) return "load";
+  if (page.state) return page.state;
+  if (page.nextCursor) return page.truncated ? "moreLimited" : "more";
+  if (page.truncated) return "truncated";
+  if (!hasChildren) return "empty";
 }
 export function fileMatches(
   index: TreeIndex,
@@ -130,7 +211,11 @@ export function fileMatches(
   const terms = query.trim().replaceAll("\\", "/").replace(/^\.\//, "").toLowerCase().split(/\s+/);
   const hits = new Map<string, { row: TreeRow; score: number }>();
   function add(row: TreeRow, remote = false) {
-    if (row.directory || (workspace && workspace !== row.workspace) || (changedOnly && !row.status))
+    if (
+      row.directory ||
+      (workspace && workspace !== row.workspace) ||
+      ((changedOnly || row.ignored) && !row.status)
+    )
       return;
     const name = row.name.toLowerCase(),
       path = (workspace ? row.path : row.label).toLowerCase();
