@@ -49,6 +49,7 @@ import { assertWorkspacesReady } from "./readiness.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
 import type { EngineStore } from "./store.ts";
 import { buildUserMessageContent } from "./workspace-attachments.ts";
+import { createDirectoryBrowser } from "./workspace-directory.ts";
 import { requireWorkspace, resolveWorkspaceRef } from "./workspace-files.ts";
 import { isDeletedWorkspaceFile } from "./workspace-git.ts";
 
@@ -248,6 +249,8 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
         workspace === undefined ? workspaces : [requireWorkspace(workspaces, workspace)];
       return { files: await deps.workspaceIndex.search(searched, q, limit) };
     },
+
+    listDirectory: createDirectoryBrowser(deps.requireProject),
 
     listFileTree: async (
       projectId: ProjectId,

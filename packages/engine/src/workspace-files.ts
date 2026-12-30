@@ -41,7 +41,8 @@ const SKIP_DIRS = new Set([
 const MAX_DEPTH = 12;
 const MAX_SCAN = 30_000;
 const MAX_TREE_PATHS = 25_000;
-const MAX_HIDDEN_DIRS = 50;
+const MAX_HIDDEN_DIRS = 4096;
+const MAX_HIDDEN_BYTES = 1024 * 1024;
 const SCAN_CONCURRENCY = 12;
 const WORKSPACE_INDEX_TTL_MS = 10_000;
 const MAX_CACHED_WORKSPACES = 32;
@@ -56,7 +57,7 @@ export function isContainedIn(root: string, candidate: string): boolean {
   return rel !== ".." && !rel.startsWith(`..${sep}`);
 }
 
-function workspaceUnreadableError(targetPath: string, error: unknown): EngineError {
+export function workspaceUnreadableError(targetPath: string, error: unknown): EngineError {
   return new EngineError("workspace_unreadable", `Workspace path is unreadable: ${targetPath}`, {
     params: { path: targetPath },
     detail: errorMessage(error),
@@ -166,6 +167,7 @@ type CachedWorkspace = {
   readonly truncated: boolean;
   readonly total: number;
   readonly hidden: readonly string[];
+  readonly hiddenTruncated: boolean;
 };
 
 type SearchHit = {
@@ -199,13 +201,32 @@ function selectHit(hits: SearchHit[], hit: SearchHit, limit: number): void {
   if (hits.length > limit) hits.pop();
 }
 
-async function readIgnoreRule(dir: string, relBase: string): Promise<IgnoreRule | undefined> {
-  try {
-    const raw = await readFile(join(dir, ".gitignore"), "utf8");
-    return createIgnoreRule(relBase, raw);
-  } catch {
-    return undefined;
-  }
+export function isSkippedDirectory(
+  name: string,
+  path: string,
+  rules: readonly IgnoreRule[],
+): boolean {
+  return SKIP_DIRS.has(name) || isIgnoredByRules(rules, path, true);
+}
+
+export function isBrowsableName(name: string): boolean {
+  return (
+    name !== "" &&
+    name !== "." &&
+    name !== ".." &&
+    name.toLowerCase() !== ".git" &&
+    !/[\\:\0]/.test(name) &&
+    !(process.platform === "win32" && /[. ]$/.test(name))
+  );
+}
+
+export async function readIgnoreRule(
+  dir: string,
+  relBase: string,
+  signal?: AbortSignal,
+): Promise<IgnoreRule> {
+  const raw = await readFile(join(dir, ".gitignore"), { encoding: "utf8", signal });
+  return createIgnoreRule(relBase, raw);
 }
 
 function isSubsequence(needle: string, haystack: string): boolean {
@@ -270,9 +291,10 @@ async function buildWorkspaceSnapshot(
     readonly depth: number;
     readonly rules: readonly IgnoreRule[];
     readonly opened?: Awaited<ReturnType<typeof opendir>>;
+    readonly browsable: boolean;
   };
   let frontier: PendingDir[] = [
-    { dir: resolvedRoot, relDir: "", depth: 0, rules: [], opened: rootDir },
+    { dir: resolvedRoot, relDir: "", depth: 0, rules: [], opened: rootDir, browsable: true },
   ];
   let scanned = 0;
   let scanCapped = false;
@@ -325,7 +347,7 @@ async function buildWorkspaceSnapshot(
             (await lstat(join(current.dir, ".gitignore")).catch(() => undefined))?.isFile() ===
               true);
         const dirIgnore = hasGitignore
-          ? await readIgnoreRule(current.dir, current.relDir)
+          ? await readIgnoreRule(current.dir, current.relDir).catch(() => undefined)
           : undefined;
         const rules = dirIgnore ? [...current.rules, dirIgnore] : current.rules;
 
@@ -334,10 +356,10 @@ async function buildWorkspaceSnapshot(
         let visibleChildCount = 0;
         const pathOf = (name: string) =>
           current.relDir === "" ? name : `${current.relDir}/${name}`;
-        const addDirectory = (dir: string, relDir: string) => {
+        const addDirectory = (dir: string, relDir: string, browsable: boolean) => {
           visibleChildCount += 1;
           if (current.depth + 1 <= MAX_DEPTH) {
-            subdirs.push({ dir, relDir, depth: current.depth + 1, rules });
+            subdirs.push({ dir, relDir, depth: current.depth + 1, rules, browsable });
           } else {
             scanCapped = true;
           }
@@ -362,11 +384,12 @@ async function buildWorkspaceSnapshot(
           if (entry.name === ".git") continue;
           const relPath = pathOf(entry.name);
           if (entry.isDirectory()) {
-            if (SKIP_DIRS.has(entry.name) || isIgnoredByRules(rules, relPath, true)) {
-              hidden.push(relPath);
+            const browsable = current.browsable && isBrowsableName(entry.name);
+            if (isSkippedDirectory(entry.name, relPath, rules)) {
+              if (browsable) hidden.push(relPath);
               continue;
             }
-            addDirectory(join(current.dir, entry.name), relPath);
+            addDirectory(join(current.dir, entry.name), relPath, browsable);
             continue;
           }
           if (entry.isFile()) {
@@ -390,11 +413,10 @@ async function buildWorkspaceSnapshot(
           }
           const relPath = pathOf(entry.name);
           if (info.isDirectory()) {
-            if (SKIP_DIRS.has(entry.name)) continue;
-            if (isIgnoredByRules(rules, relPath, true)) continue;
+            if (isSkippedDirectory(entry.name, relPath, rules)) continue;
             if (visitedRealDirs.has(absPath)) continue;
             visitedRealDirs.add(absPath);
-            addDirectory(absPath, relPath);
+            addDirectory(absPath, relPath, false);
           } else if (info.isFile()) {
             addFile(entry.name, relPath, absPath);
           }
@@ -424,6 +446,13 @@ async function buildWorkspaceSnapshot(
   const truncated = scanCapped || total > limits.maxTreePaths;
   const treePaths = total > limits.maxTreePaths ? allPaths.slice(0, limits.maxTreePaths) : allPaths;
 
+  hidden.sort(compareTreePath);
+  let hiddenBytes = 0;
+  const hiddenLimit = hidden.findIndex((path, index) => {
+    hiddenBytes += Buffer.byteLength(path);
+    return index >= MAX_HIDDEN_DIRS || hiddenBytes > MAX_HIDDEN_BYTES;
+  });
+
   return {
     root: resolvedRoot,
     rootName,
@@ -434,7 +463,8 @@ async function buildWorkspaceSnapshot(
     treePaths,
     truncated,
     total,
-    hidden: hidden.sort(compareTreePath).slice(0, MAX_HIDDEN_DIRS),
+    hidden: hiddenLimit < 0 ? hidden : hidden.slice(0, hiddenLimit),
+    hiddenTruncated: hiddenLimit >= 0 || scanCapped,
   };
 }
 
@@ -549,6 +579,7 @@ export class WorkspaceFileIndex {
           truncated: snapshot.truncated,
           total: snapshot.total,
           hidden: [...snapshot.hidden],
+          ...(snapshot.hiddenTruncated ? { hiddenTruncated: true } : {}),
         };
       }),
     );

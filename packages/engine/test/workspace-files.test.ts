@@ -140,6 +140,44 @@ test("a wide scan retains no more than the entry budget, including across worker
   });
 });
 
+test("tree snapshots retain skipped directories beyond the old menu limit", async () => {
+  await withTempDir(async (workspace) => {
+    const names = Array.from({ length: 55 }, (_, i) => `skip-${100 + i}`);
+    await writeFile(join(workspace, ".gitignore"), "skip-*/\n");
+    await Promise.all(names.map((name) => mkdir(join(workspace, name))));
+    const { workspaces } = await new WorkspaceFileIndex().listTree(fixtureRoots(workspace));
+    assert.deepEqual(workspaces[0]?.hidden, names);
+    assert.equal(workspaces[0]?.truncated, false);
+  });
+});
+
+test("the skipped-directory budget is reported separately from indexed path truncation", async (t) => {
+  await withTempDir(async (workspace) => {
+    await writeFile(join(workspace, ".gitignore"), "skip-*/\n");
+    const open = fs.opendir;
+    const wide = t.mock.method(fs, "opendir", async () => {
+      const dir = await open(workspace);
+      const read = dir.read.bind(dir);
+      let index = 0;
+      t.mock.method(dir, "read", async () =>
+        index < 4100 ? { name: `skip-${index++}`, isDirectory: (): boolean => true } : read(),
+      );
+      return dir;
+    });
+    syncBuiltinESMExports();
+    try {
+      const { workspaces } = await new WorkspaceFileIndex().listTree(fixtureRoots(workspace));
+      assert.equal(workspaces[0]?.hidden.length, 4096);
+      assert.equal(workspaces[0]?.hiddenTruncated, true);
+      assert.equal(workspaces[0]?.truncated, false);
+      assert.deepEqual(workspaces[0]?.paths, [".gitignore"]);
+    } finally {
+      wide.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+});
+
 test("tree snapshots mark paths omitted by the depth limit", async () => {
   await withTempDir(async (workspace) => {
     const deep = join(workspace, ...Array.from({ length: 13 }, () => "dir"));

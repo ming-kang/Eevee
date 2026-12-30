@@ -74,6 +74,7 @@ import {
   parseListDirectoriesQuery,
   parseListTasksQuery,
   parseModelsQuery,
+  parseProjectDirectoryQuery,
   parseProjectFilesQuery,
   parseProjectFileTreeQuery,
   parseProjectHistoryQuery,
@@ -587,6 +588,12 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
     route("GET", "/projects/:projectId/files/resolve", async ({ res, url, params }) => {
       const ref = parseResolveProjectFileQuery(url);
       sendJson(res, 200, await projects.resolveFile(params.projectId, ref));
+    }),
+    route("GET", "/projects/:projectId/files/directory", async ({ req, res, url, params }) => {
+      const query = parseProjectDirectoryQuery(url);
+      await withDisconnectSignal(req, async (signal) => {
+        sendJson(res, 200, await projects.listDirectory(params.projectId, query, signal));
+      });
     }),
     route("GET", "/projects/:projectId/files/tree", async ({ res, url, params }) => {
       const query = parseProjectFileTreeQuery(url);

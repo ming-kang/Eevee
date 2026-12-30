@@ -19,6 +19,8 @@ import {
   ListTasksQuerySchema,
   MAX_ASSET_BYTES,
   ModelsQuerySchema,
+  type ProjectDirectoryQuery,
+  ProjectDirectoryQuerySchema,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
   type ProjectFileTreeQuery,
@@ -321,6 +323,17 @@ export function parseResolveProjectFileQuery(url: URL): ResolveProjectFileQuery 
     routerGeneration: queryString,
     diff: queryBool,
   });
+}
+
+export function parseProjectDirectoryQuery(url: URL): ProjectDirectoryQuery {
+  const fields = {
+    workspace: queryString,
+    binding: queryInt,
+    path: queryString,
+    cursor: queryString,
+  };
+  validateQueryKeys(url, fields);
+  return parseQueryWithSchema(url, ProjectDirectoryQuerySchema, fields);
 }
 
 export function parseProjectFileTreeQuery(url: URL): ProjectFileTreeQuery {

@@ -259,6 +259,7 @@ const WorkspaceTreeSnapshotSchema = obj({
   truncated: bool(),
   total: int({ minimum: 0 }),
   hidden: arr(str({ minLength: 1 })),
+  hiddenTruncated: opt(bool()),
 });
 export type WorkspaceTreeSnapshot = Static<typeof WorkspaceTreeSnapshotSchema>;
 
@@ -266,6 +267,13 @@ export const ProjectFileTreeResponseSchema = obj({
   workspaces: arr(WorkspaceTreeSnapshotSchema),
 });
 export type ProjectFileTreeResponse = Static<typeof ProjectFileTreeResponseSchema>;
+
+export const ProjectDirectoryResponseSchema = obj({
+  paths: arr(str({ minLength: 1 })),
+  nextCursor: opt(str({ minLength: 1 })),
+  truncated: bool(),
+});
+export type ProjectDirectoryResponse = Static<typeof ProjectDirectoryResponseSchema>;
 
 const GitFileStatusCodeSchema = oneOf(["M", "A", "D", "R", "U"]);
 export type GitFileStatusCode = Static<typeof GitFileStatusCodeSchema>;

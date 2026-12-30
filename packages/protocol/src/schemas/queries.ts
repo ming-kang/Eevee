@@ -85,6 +85,14 @@ export const ProjectFileTreeQuerySchema = obj({
 });
 export type ProjectFileTreeQuery = Static<typeof ProjectFileTreeQuerySchema>;
 
+export const ProjectDirectoryQuerySchema = obj({
+  workspace: WorkspaceKeySchema,
+  binding: int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+  path: str({ minLength: 1, maxLength: 4096 }),
+  cursor: opt(str({ minLength: 1, maxLength: 128 })),
+});
+export type ProjectDirectoryQuery = Static<typeof ProjectDirectoryQuerySchema>;
+
 export const ListDirectoriesQuerySchema = obj({
   mode: opt(oneOf(["files", "directories"])),
   offset: opt(int({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),

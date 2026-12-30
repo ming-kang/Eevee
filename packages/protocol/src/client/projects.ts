@@ -21,6 +21,8 @@ import {
   ListProjectsResponseSchema,
   type OpenWorkspaceFileRequest,
   type ProjectActivitySummary,
+  type ProjectDirectoryResponse,
+  ProjectDirectoryResponseSchema,
   type ProjectFileTreeResponse,
   ProjectFileTreeResponseSchema,
   type ProjectGitStatusResponse,
@@ -47,7 +49,11 @@ import {
   type WriteWorkspaceFileResponse,
   WriteWorkspaceFileResponseSchema,
 } from "../schemas/project.ts";
-import type { ProjectHistoryCursor, ResolveProjectFileQuery } from "../schemas/queries.ts";
+import type {
+  ProjectDirectoryQuery,
+  ProjectHistoryCursor,
+  ResolveProjectFileQuery,
+} from "../schemas/queries.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
 export type ProjectEventsStreamEvent =
@@ -290,6 +296,24 @@ export function createProjectsClient(transport: HttpTransport) {
         `/projects/${encodeURIComponent(projectId)}/files/tree${query}`,
         ProjectFileTreeResponseSchema,
         opts?.signal,
+      );
+    },
+
+    listProjectDirectory(
+      projectId: ProjectId,
+      {
+        workspace,
+        binding,
+        path,
+        cursor,
+        signal,
+      }: ProjectDirectoryQuery & { readonly signal?: AbortSignal },
+    ): Promise<ProjectDirectoryResponse> {
+      const query = buildQuery({ workspace, binding, path, cursor });
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/files/directory${query}`,
+        ProjectDirectoryResponseSchema,
+        signal,
       );
     },
 
