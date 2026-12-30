@@ -59,7 +59,7 @@ function readWindow(node: HTMLElement): { anchor?: Anchor; visible: number[] } {
     last = Number(row.dataset.through) || entryId;
     if (!first || !collapsed) visible.push(entryId);
     if (!collapsed && last !== entryId) visible.push(last);
-    if (stable) continue;
+    if (stable && (!node.dataset.tail || stable.inset >= 0 || inset < 0 || collapsed)) continue;
     const next = rows[i + 1] as HTMLElement | undefined;
     const anchor = {
       key: row.dataset.key,
@@ -156,6 +156,8 @@ export function useReading(
       else if (!view.anchor?.located) view.anchor = frame.anchor;
       if (node.scrollHeight > node.clientHeight + 1 || view.anchor?.located)
         frontier.current = undefined;
+      const tail = Number(node.dataset.tail);
+      if (view.pinned && tail && frame.visible.at(-1) !== tail) frame.visible.push(tail);
       setAnchor(frontier.current ?? view.anchor?.entryId, frame.visible);
       setAway(
         !view.pinned &&

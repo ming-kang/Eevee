@@ -85,6 +85,7 @@ test("execution never joins a different user turn or crosses an unloaded gap; to
     gap: { kind: "gap", after: 3 as EntryId, upTo: 14 as EntryId },
   };
   const next = { ...user, key: "next", entryId: 17 };
+  assert.deepEqual(routerDialogue([date, group, gap, reply]).rows, [gap, date, reply]);
   const { rows, actions, detached } = routerDialogue([user, group, gap, orphan, next, reply]);
   assert.deepEqual(rows, [user, gap, next, reply]);
   assert.deepEqual(actions.get(user.key), { turnKey: user.key, rows: [group], partial: true });

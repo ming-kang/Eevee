@@ -300,6 +300,12 @@ test("live-only updates do not compact the prefetched page away from a dense vie
   await tick();
   assert.equal(store.getSnapshot().live?.generation?.attempt, 2);
   assert.equal(store.getSnapshot().entries[0]?.id, first);
+  await store.loadOlder(undefined, first);
+  assert.equal(store.getSnapshot().entries[0]?.id, 41);
+  assert.equal(
+    store.getSnapshot().items.some((item) => item.kind === "gap"),
+    false,
+  );
   stop();
 });
 

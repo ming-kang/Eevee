@@ -81,7 +81,7 @@ export class TranscriptWindow {
     return source === this.#transcript ? items : undefined;
   }
 
-  bound(items: readonly TranscriptItem[], anchor = this.anchor) {
+  bound(items: readonly TranscriptItem[], anchor = this.anchor, visible = this.visible) {
     const view = this.#view;
     if (!view || items.length <= capacity) return items;
     const entries: EntryRecord[] = [];
@@ -91,7 +91,7 @@ export class TranscriptWindow {
       else starts.add(entries.length);
     }
     if (entries.length <= capacity) return items;
-    const keep = retained(entries, anchor, this.visible);
+    const keep = retained(entries, anchor, visible);
     if (keep.size === entries.length) return items;
     const newest = this.#transcript.newest;
     const old = this.#before;

@@ -99,8 +99,10 @@ export function routerDialogue(rows: readonly ChatRow[], focus?: ChatRow) {
         )
       )
         continue;
-      if (date && row.kind !== "gap" && row.kind !== "earlier") visible.push(date);
-      date = undefined;
+      if (date && row.kind !== "gap" && row.kind !== "earlier") {
+        visible.push(date);
+        date = undefined;
+      }
       visible.push(row);
     }
   }

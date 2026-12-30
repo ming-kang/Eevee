@@ -15,6 +15,7 @@ import {
 } from "@eevee/protocol";
 import type { EeveeClient } from "@eevee/protocol/client";
 import { client } from "../lib/client.ts";
+import { earlierDialogue } from "./router-boundary.ts";
 import {
   type Activity,
   agentKey,
@@ -83,7 +84,9 @@ export class AgentStore extends SharedStore<AgentSnapshot> {
   };
 
   #rows(input: readonly TranscriptItem[], frontier?: number) {
-    const items = this.#transcript.bound(input, frontier);
+    const visible = this.#transcript.visible;
+    const span = frontier && this.#owner.kind === "router" ? [frontier, ...visible] : visible;
+    const items = this.#transcript.bound(input, frontier, span);
     const current = this.getSnapshot();
     const entries =
       items === current.items
@@ -272,6 +275,25 @@ export function useAgent(projectId: ProjectId, owner: AgentRef, { active }: Acti
     loadOlder: store.loadOlder,
     fillGap: store.fillGap,
     loadAround: store.loadAround,
+    async loadDialogue(before: number, signal: AbortSignal) {
+      const conversationId = store.getSnapshot().view?.conversation.id;
+      if (!conversationId || owner.kind !== "router" || !store.retained || signal.aborted) return;
+      try {
+        const target = await earlierDialogue(
+          (query) => client.getRouterTree(projectId, query, signal),
+          conversationId,
+          before,
+        );
+        if (
+          target &&
+          !signal.aborted &&
+          store.getSnapshot().view?.conversation.id === conversationId
+        )
+          await store.loadAround(target, signal);
+      } catch (error) {
+        if (!signal.aborted) return { error };
+      }
+    },
     setAnchor: store.setAnchor,
   };
 }

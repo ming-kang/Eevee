@@ -32,6 +32,7 @@ export function usePaging(
   const [loading, setLoading] = useState<string>();
   const controller = useRef<AbortController>(undefined);
   const budget = useRef(3);
+  const seeking = useRef(false);
   const direction = useRef(0);
   const frontier = useRef<number>(undefined);
   const last = useRef<string>(undefined);
@@ -53,7 +54,7 @@ export function usePaging(
     budget.current = 0;
   }, [stop]);
   const load = useCallback(
-    async (row: HTMLElement) => {
+    async (row: HTMLElement, seek = false) => {
       const node = ref.current;
       const key = row.dataset.key;
       if (!node || !key || controller.current || agent.loadingOlder) return;
@@ -75,15 +76,23 @@ export function usePaging(
         !canPrefetch(agent.entries, readAnchor()?.entryId, edge)
       )
         return;
-      const token = `${reverse ? "before" : "after"}:${edge}`;
+      const token = `${seek ? "dialogue" : reverse ? "before" : "after"}:${edge}`;
       if (last.current === token && !failures.has(key)) return;
       last.current = token;
       const pivot = directed && !readAnchor()?.located ? edge : undefined;
       frontier.current = compact ? edge : undefined;
-      if (frontier.current) agent.setAnchor(frontier.current);
+      if (frontier.current) {
+        const tail = agent.entries.at(-1)?.id;
+        const span =
+          tail && node.parentElement?.dataset.agent === "router"
+            ? [frontier.current, tail]
+            : undefined;
+        agent.setAnchor(frontier.current, span);
+      }
       const request = new AbortController();
       controller.current = request;
       budget.current--;
+      seeking.current = seek;
       setLoading(key);
       if (failures.has(key))
         setFailures((old) => {
@@ -91,9 +100,11 @@ export function usePaging(
           next.delete(key);
           return next;
         });
-      const result = await (gap?.kind === "gap"
-        ? agent.fillGap(gap, reverse, request.signal, pivot)
-        : agent.loadOlder(request.signal, pivot));
+      const result = await (seek && edge
+        ? agent.loadDialogue(edge, request.signal)
+        : gap?.kind === "gap"
+          ? agent.fillGap(gap, reverse, request.signal, pivot)
+          : agent.loadOlder(request.signal, pivot));
       if (request.signal.aborted) last.current = undefined;
       if (!request.signal.aborted && result?.error !== undefined) {
         const next = new Map(
@@ -103,6 +114,7 @@ export function usePaging(
         setFailures(next);
       }
       controller.current = undefined;
+      seeking.current = false;
       setLoading(undefined);
     },
     [agent, ref, failures, readAnchor],
@@ -116,7 +128,7 @@ export function usePaging(
       controller.current ||
       agent.loadingOlder ||
       agent.error ||
-      budget.current <= 0
+      held.current
     )
       return;
     const height = node.clientHeight;
@@ -124,6 +136,13 @@ export function usePaging(
     const anchor = readAnchor();
     if (anchor?.located && direction.current === 0) return;
     const short = node.scrollHeight <= height + 1;
+    const seek =
+      budget.current === 0 &&
+      short &&
+      !!node.dataset.tail &&
+      direction.current === 0 &&
+      !node.querySelector("[data-user-entry]");
+    if (budget.current <= 0 && !seek) return;
     if ((short || direction.current !== 0) && !anchor?.located) {
       const edge = short
         ? frontier.current
@@ -140,7 +159,7 @@ export function usePaging(
         row.offsetTop + row.offsetHeight >= node.scrollTop - height * 0.75 &&
         row.offsetTop <= node.scrollTop + height * 1.75
       )
-        void load(row);
+        void load(row, seek);
       return;
     }
     let nearest: HTMLElement | undefined;
@@ -199,7 +218,7 @@ export function usePaging(
         if (event.buttons || !event.deltaY) return;
         intent = Math.sign(event.deltaY);
       }
-      if (intent * direction.current < 0) {
+      if (seeking.current || intent * direction.current < 0) {
         controller.current?.abort();
         last.current = undefined;
       }
@@ -240,7 +259,7 @@ export function usePaging(
       const row = ref.current?.querySelector<HTMLElement>(`.ct-row[data-key="${CSS.escape(key)}"]`);
       if (row) {
         budget.current = 3;
-        void load(row);
+        void load(row, last.current?.startsWith("dialogue:"));
       }
     },
   };
