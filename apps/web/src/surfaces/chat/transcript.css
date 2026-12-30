@@ -278,7 +278,7 @@
   color: var(--text-secondary);
   font-size: var(--ui-text-md);
 }
-.ct-dialogue :is(.ct-fold-body, .cg-body:not(.cg-body-flat), .cg-inline-detail, .cg-unit > .cm-preview) {
+.ct-dialogue :is(.ct-fold-body, .cg-body:not(.cg-body-flat), .cg-inline-detail) {
   margin-inline-start: var(--ct-axis);
   border-inline-start: 1px solid var(--border-strong);
   padding-inline-start: calc(var(--ct-indent) - var(--ct-axis) - 1px);

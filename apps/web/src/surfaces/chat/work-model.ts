@@ -34,6 +34,8 @@ export function toolItemState(step: ToolStep): ToolLineState {
   if (activeTool(step) || step.status === "unpaired") return "waiting";
   if (step.exitCode !== undefined && step.exitCode !== 0) return "warning";
   if (step.status === "failed") return "failed";
+  if (step.name === "worker" && isObject(step.details) && step.details.closed === false)
+    return "warning";
   return "done";
 }
 
@@ -52,9 +54,7 @@ export function toolLineContent(step: ToolStep, exitLabel: string): string {
   else if (typeof args.pattern === "string") {
     base = typeof args.path === "string" ? `${args.pattern} · ${args.path}` : args.pattern;
   } else if (typeof args.path === "string") base = args.path;
-  else if (step.name === "worker") {
-    base = [args.action, args.workerId ?? args.ticketId].filter(Boolean).join(" ");
-  } else if (step.name === "ticket") {
+  else if (step.name === "ticket") {
     base = [args.action, args.ticketId ?? args.query].filter(Boolean).join(" ");
   } else if (step.name === "ask_user" && Array.isArray(args.questions)) {
     const questions = args.questions
@@ -95,11 +95,32 @@ function pairedDispatchSet(steps: readonly Step[]): Set<Step> {
   return set;
 }
 
-function workerToolWorkerId(step: ToolStep): string | undefined {
+function explicitWorkerId(step: ToolStep): string | undefined {
   if (isObject(step.details) && typeof step.details.workerId === "string")
     return step.details.workerId;
   if (typeof step.args?.workerId === "string") return step.args.workerId;
   return undefined;
+}
+
+export function workerIds(step: ToolStep): { workerId?: string; ticketId?: string } {
+  const args = step.args ?? {};
+  const details = isObject(step.details) ? step.details : undefined;
+  let workerId = explicitWorkerId(step);
+  let ticketId =
+    typeof details?.ticketId === "string"
+      ? details.ticketId
+      : typeof args.ticketId === "string"
+        ? args.ticketId
+        : undefined;
+  const note = step.dispatchNote;
+  if (note) {
+    if (!workerId && ticketId && note.ticketId === ticketId) workerId = note.workerId;
+    if (!ticketId && workerId && note.workerId === workerId) ticketId = note.ticketId;
+  }
+  return {
+    ...(workerId ? { workerId } : {}),
+    ...(ticketId ? { ticketId } : {}),
+  };
 }
 
 export function pairDispatches(run: readonly Step[]): Step[] {
@@ -113,7 +134,8 @@ export function pairDispatches(run: readonly Step[]): Step[] {
     const d = steps[i];
     if (d?.kind !== "dispatch") continue;
     let chosen = -1;
-    for (let j = i - 1; j >= 0; j--) {
+    let fallback = -1;
+    for (let j = 0; j < i; j++) {
       const t = steps[j];
       if (
         t?.kind !== "tool" ||
@@ -123,10 +145,15 @@ export function pairDispatches(run: readonly Step[]): Step[] {
         assignedTool.has(j)
       )
         continue;
-      if (workerToolWorkerId(t) !== d.workerId) continue;
-      chosen = j;
-      break;
+      if (explicitWorkerId(t) !== d.workerId) continue;
+      if (fallback < 0) fallback = j;
+      const sentText = t.args?.action === "start" ? t.args?.prompt : t.args?.message;
+      if (typeof sentText === "string" && sentText === d.text) {
+        chosen = j;
+        break;
+      }
     }
+    if (chosen < 0) chosen = fallback;
     if (chosen >= 0) {
       steps[chosen] = { ...(steps[chosen] as ToolStep), dispatchNote: d };
       assignedTool.add(chosen);
@@ -312,19 +339,7 @@ export type PreviewText = {
   totalChars: number;
 };
 
-export const INPUT_PREVIEW_LIMITS = { maxChars: 480, maxLines: 8 } as const;
 export const OUTPUT_PREVIEW_LIMITS = { maxChars: 1200, maxLines: 24 } as const;
-export const INPUT_PREVIEW_FIELDS = [
-  "path",
-  "command",
-  "action",
-  "workerId",
-  "ticketId",
-  "query",
-  "pattern",
-  "offset",
-  "limit",
-] as const;
 
 export function previewText(text: string, maxChars: number, maxLines: number): PreviewText {
   const lines = text.split("\n");
@@ -336,34 +351,158 @@ export function previewText(text: string, maxChars: number, maxLines: number): P
   return { text: sliced, truncated, totalLines, totalChars };
 }
 
-export function inputPreview(
-  args: Record<string, unknown> | undefined,
-  limits: { maxChars: number; maxLines: number } = INPUT_PREVIEW_LIMITS,
-): PreviewText | undefined {
-  if (!args) return undefined;
-  const picked: Record<string, string | number | boolean> = {};
-  for (const field of INPUT_PREVIEW_FIELDS) {
-    const value = args[field];
-    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-      picked[field] = value;
-    }
-  }
-  if (!Object.keys(picked).length) return undefined;
-  let json = "";
-  try {
-    json = JSON.stringify(stripThinkingBlocks(picked), null, 2) ?? "";
-  } catch {
-    json = String(picked.path ?? picked.action ?? "");
-  }
-  return previewText(json, limits.maxChars, limits.maxLines);
-}
-
 export function outputPreview(
   output: unknown,
   limits: { maxChars: number; maxLines: number } = OUTPUT_PREVIEW_LIMITS,
 ): PreviewText {
   const text = extractContentText(stripThinkingBlocks(output));
   return previewText(text, limits.maxChars, limits.maxLines);
+}
+
+export type WorkerLineView = {
+  state: ToolLineState;
+  type: string;
+  content: string;
+  mono: boolean;
+};
+
+export function plainSummary(text: string | undefined, maxChars = 56): string {
+  const plain = String(text ?? "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/^\s*(?:#{1,6}|>)\s+/gm, " ")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/^\s*[-*+]\s+/gm, " ")
+    .replace(/^\s*\d+\.\s+/gm, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const chars = Array.from(plain);
+  return chars.length > maxChars ? `${chars.slice(0, maxChars - 1).join("")}…` : plain;
+}
+
+export function workerMessageText(step: ToolStep): string {
+  const args = step.args ?? {};
+  const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+  const dispatchText = step.dispatchNote?.text;
+  if (args.action === "start") {
+    if (nonEmpty(args.prompt)) return args.prompt;
+    if (nonEmpty(dispatchText)) return dispatchText;
+    return nonEmpty(args.title) ? args.title : "";
+  }
+  if (args.action === "send") {
+    return nonEmpty(args.message) ? args.message : (dispatchText ?? "");
+  }
+  return "";
+}
+
+export function ordinaryInputText(step: ToolStep): string | undefined {
+  const args = step.args;
+  if (!args) return undefined;
+  if (typeof args.command === "string" && args.command.trim()) return args.command;
+  if (step.name === "write" && typeof args.content === "string" && args.content.trim())
+    return args.content;
+  return undefined;
+}
+
+export function closeWorkerTasks(
+  details: unknown,
+): { id: string; status: string; command: string }[] {
+  if (!isObject(details) || !Array.isArray(details.tasks)) return [];
+  return details.tasks.flatMap((task) => {
+    if (!isObject(task) || typeof task.id !== "string") return [];
+    return [
+      {
+        id: task.id,
+        status: typeof task.status === "string" ? task.status : "",
+        command: typeof task.command === "string" ? task.command : "",
+      },
+    ];
+  });
+}
+
+export function workerToolLine(step: ToolStep, locale: Locale): WorkerLineView {
+  const t = labels[locale];
+  const args = step.args ?? {};
+  const details = isObject(step.details) ? step.details : undefined;
+  const state = toolItemState(step);
+  const { workerId, ticketId } = workerIds(step);
+  const subject = workerId ?? (ticketId ? `#${ticketId}` : "");
+  const errSummary = plainSummary(extractContentText(step.output), 40);
+
+  if (args.action === "start") {
+    const summary =
+      state === "failed" && errSummary
+        ? `${t.failed} · ${errSummary}`
+        : plainSummary(workerMessageText(step), 56);
+    return {
+      state,
+      type: "Start Worker",
+      content: [subject, summary].filter(Boolean).join(" · ") || t.collabWorker,
+      mono: false,
+    };
+  }
+  if (args.action === "close") {
+    let summary = t.workerClosedShort;
+    if (details?.closed === false) summary = t.workerCloseBusy;
+    else if (state === "failed") summary = errSummary ? `${t.failed} · ${errSummary}` : t.failed;
+    else if (state === "running") summary = t.statuses.running;
+    else if (state === "waiting") summary = t.statuses.waiting;
+    else if (state === "cancelled") summary = t.stopped;
+    return {
+      state,
+      type: "Close Worker",
+      content: [subject, summary].filter(Boolean).join(" · ") || t.collabWorker,
+      mono: false,
+    };
+  }
+  const summary =
+    state === "failed" && errSummary
+      ? `${t.failed} · ${errSummary}`
+      : plainSummary(workerMessageText(step), 56);
+  return {
+    state,
+    type: args.action === "send" || args.action === undefined ? "Router → Worker" : "Worker",
+    content: [subject, summary].filter(Boolean).join(" · ") || t.collabWorker,
+    mono: false,
+  };
+}
+
+export function noticeWorkLine(row: NoticeRow, locale: Locale): WorkerLineView {
+  const t = labels[locale];
+  const text = row.text || row.title || "";
+  if (row.source === "worker") {
+    const subject = row.workerId ?? t.worker;
+    const state: ToolLineState =
+      row.status === "failed" ? "failed" : row.status === "stopped" ? "cancelled" : "done";
+    const summary = plainSummary(text, 54);
+    let content = [subject, summary].filter(Boolean).join(" · ");
+    if (state === "failed")
+      content = [subject, summary ? `${t.failed} · ${summary}` : t.failed]
+        .filter(Boolean)
+        .join(" · ");
+    if (state === "cancelled")
+      content = [subject, `${t.stopped}${summary ? ` · ${summary}` : ""}`]
+        .filter(Boolean)
+        .join(" · ");
+    return { state, type: "Worker → Router", content: content || t.worker, mono: false };
+  }
+  return {
+    state: "done",
+    type: "Ticket",
+    content: [row.ticketId, plainSummary(text, 56)].filter(Boolean).join(" · ") || t.ticket,
+    mono: false,
+  };
+}
+
+export function dispatchWorkLine(step: DispatchStep): WorkerLineView {
+  return {
+    state: "done",
+    type: "Router → Worker",
+    content: `${step.workerId} · ${plainSummary(step.text, 56)}`,
+    mono: false,
+  };
 }
 
 export type { DispatchStep, NoticeRow };

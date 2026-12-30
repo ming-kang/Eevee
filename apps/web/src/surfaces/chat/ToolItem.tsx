@@ -1,4 +1,10 @@
-import { BackgroundTaskId, QuestionId, TicketId, WorkerId } from "@eevee/protocol";
+import {
+  BackgroundTaskId,
+  extractContentText,
+  QuestionId,
+  TicketId,
+  WorkerId,
+} from "@eevee/protocol";
 import { ExternalLink } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { useLocale } from "../../i18n.ts";
@@ -10,15 +16,20 @@ import { codeModeModel, codeModeSummary } from "../../tool-inspector/codemode.ts
 import { Button } from "../../ui/index.ts";
 import { ToolLine, type ToolLineState } from "../../ui/ToolLine.tsx";
 import { type Context, taskTarget } from "./context.tsx";
+import { InlineDetail } from "./InlineDetail.tsx";
 import { labels } from "./labels.ts";
 import { messageAttachments } from "./messages.ts";
 import type { ToolStep } from "./timeline.ts";
 import {
-  inputPreview,
+  closeWorkerTasks,
+  ordinaryInputText,
   outputPreview,
   stepMatchesReveal,
   toolItemState,
   toolLineContent,
+  workerIds,
+  workerMessageText,
+  workerToolLine,
 } from "./work-model.ts";
 
 const LazyCodeModePreview = lazy(() =>
@@ -75,6 +86,102 @@ function ToolLinks({ step, context }: { step: ToolStep; context: Context }) {
   );
 }
 
+function WorkerToolBody({
+  step,
+  context,
+  onInspect,
+}: {
+  step: ToolStep;
+  context: Context;
+  onInspect: InspectHandler;
+}) {
+  const t = labels[useLocale()];
+  const args = step.args ?? {};
+  const state = toolItemState(step);
+  const details = step.details && typeof step.details === "object" ? step.details : undefined;
+  const { workerId, ticketId } = workerIds(step);
+
+  const messageText = workerMessageText(step);
+  const dispatchText = step.dispatchNote?.text;
+  const showExtraDispatch =
+    Boolean(dispatchText?.trim()) && dispatchText?.trim() !== messageText.trim();
+
+  const tasks = closeWorkerTasks(step.details);
+  const closeBusy =
+    args.action === "close" && details && "closed" in details && details.closed === false;
+  const closeOk = args.action === "close" && state === "done" && !closeBusy;
+  const errorText =
+    state === "failed" || state === "cancelled" ? extractContentText(step.output).trim() : "";
+  const { images } = messageAttachments(context.projectId, undefined, step.output, t.image);
+
+  const body = closeBusy ? (
+    tasks.length ? (
+      <ul className="cg-task-list">
+        {tasks.map((task) => (
+          <li key={task.id}>
+            <code className="cg-task-id">{task.id}</code>
+            <span className="cg-task-status">{task.status}</span>
+            <code>{task.command}</code>
+          </li>
+        ))}
+      </ul>
+    ) : (
+      <p className="cg-fact">{t.workerCloseBusy}</p>
+    )
+  ) : closeOk ? (
+    <p className="cg-fact">{t.workerClosedShort}</p>
+  ) : (
+    <>
+      {errorText && <pre className="cg-preview-pre">{errorText}</pre>}
+      {messageText && (
+        <div className="cg-md-body">
+          <MarkdownView projectId={context.projectId} text={messageText} />
+        </div>
+      )}
+      {showExtraDispatch && dispatchText && (
+        <>
+          <span className="cg-part-label">{t.dispatch}</span>
+          <div className="cg-md-body">
+            <MarkdownView projectId={context.projectId} text={dispatchText} />
+          </div>
+        </>
+      )}
+      {images.length > 0 && <ImageGallery images={images} />}
+    </>
+  );
+
+  return (
+    <InlineDetail
+      quoteId={step.resultId ?? step.entryId}
+      footer={
+        <>
+          {TicketId.is(ticketId) && (
+            <Button
+              size="sm"
+              onClick={() =>
+                navigate({
+                  projectId: context.projectId,
+                  view: "ticket",
+                  ticketId,
+                  workerId: WorkerId.is(workerId) ? workerId : undefined,
+                })
+              }
+            >
+              {WorkerId.is(workerId) ? `${t.openWorkerChat} ${workerId}` : `${ticketId}`}{" "}
+              <ExternalLink size={12} />
+            </Button>
+          )}
+          <Button size="sm" onClick={() => onInspect(step)}>
+            {t.viewDetail}
+          </Button>
+        </>
+      }
+    >
+      {body}
+    </InlineDetail>
+  );
+}
+
 function OrdinaryToolBody({
   step,
   context,
@@ -85,52 +192,40 @@ function OrdinaryToolBody({
   onInspect: InspectHandler;
 }) {
   const t = labels[useLocale()];
-  const input = inputPreview(step.args);
+  const inputText = ordinaryInputText(step);
   const out = outputPreview(step.output);
   const { images } = messageAttachments(context.projectId, undefined, step.output, t.image);
-  const cut = out.truncated ? out : input?.truncated ? input : undefined;
   return (
-    <div className="cg-inline-detail" data-ct-quote={step.resultId ?? step.entryId}>
-      <div className="cg-inline-actions">
-        <ToolLinks context={context} step={step} />
-      </div>
-      {step.exitCode !== undefined && (
+    <InlineDetail
+      quoteId={step.resultId ?? step.entryId}
+      footer={
+        <>
+          {out.truncated && (
+            <span className="cg-preview-cut">
+              {t.previewTruncated(out.totalLines, out.totalChars)}
+            </span>
+          )}
+          <ToolLinks context={context} step={step} />
+          <Button size="sm" onClick={() => onInspect(step)}>
+            {t.viewDetail}
+          </Button>
+        </>
+      }
+    >
+      {step.exitCode !== undefined && step.exitCode !== 0 && (
         <p className="cg-fact">
           {t.exit} {step.exitCode}
         </p>
       )}
-      {input && (
+      {out.text && <pre className="cg-preview-pre">{out.text}</pre>}
+      {inputText && (
         <>
-          <strong className="cg-part-label">{t.args}</strong>
-          <pre className="cg-preview-pre">{input.text}</pre>
-        </>
-      )}
-      {out.text && (
-        <>
-          <strong className="cg-part-label">{t.output}</strong>
-          <pre className="cg-preview-pre">{out.text}</pre>
-        </>
-      )}
-      {step.dispatchNote && (
-        <>
-          <strong className="cg-part-label">{t.dispatch}</strong>
-          <div className="cg-md-body">
-            <MarkdownView projectId={context.projectId} text={step.dispatchNote.text} />
-          </div>
+          <span className="cg-part-label">{t.args}</span>
+          <pre className="cg-preview-pre">{inputText}</pre>
         </>
       )}
       <ImageGallery images={images} />
-      <div className="cg-inline-actions">
-        {cut && (
-          <span className="cg-preview-cut">
-            {t.previewTruncated(cut.totalLines, cut.totalChars)}
-          </span>
-        )}
-        <Button size="sm" onClick={() => onInspect(step)}>
-          {t.viewDetail}
-        </Button>
-      </div>
-    </div>
+    </InlineDetail>
   );
 }
 
@@ -180,17 +275,22 @@ export function ToolItem({
           expanded={open}
           onClick={() => setOpen(!open)}
         />
-        {step.dispatchNote?.entryId !== undefined && (
-          <span className="cg-locate-point" data-entry-id={step.dispatchNote.entryId} />
-        )}
         {open && (
-          <Suspense fallback={null}>
-            <LazyCodeModePreview step={step} onInspect={(childId) => onInspect(step, childId)} />
-          </Suspense>
+          <InlineDetail quoteId={step.resultId ?? step.entryId}>
+            <Suspense fallback={null}>
+              <LazyCodeModePreview step={step} onInspect={(childId) => onInspect(step, childId)} />
+            </Suspense>
+          </InlineDetail>
         )}
       </div>
     );
   }
+
+  const workerLine = step.name === "worker" ? workerToolLine(step, locale) : undefined;
+  const dispatchAnchor =
+    step.dispatchNote?.entryId !== undefined && step.dispatchNote.entryId !== step.entryId
+      ? step.dispatchNote.entryId
+      : undefined;
 
   return (
     <div
@@ -198,18 +298,27 @@ export function ToolItem({
       data-entry-id={step.entryId}
       data-result-id={step.resultId}
       data-revealed={matches || undefined}
+      {...(step.name === "worker" && typeof step.args?.action === "string"
+        ? { "data-worker-action": step.args.action }
+        : {})}
     >
       <ToolLine
-        state={toolItemState(step)}
-        type={toolName(step.name)}
-        content={toolLineContent(step, t.exit)}
+        state={workerLine ? workerLine.state : toolItemState(step)}
+        type={workerLine ? workerLine.type : toolName(step.name)}
+        content={workerLine ? workerLine.content : toolLineContent(step, t.exit)}
+        mono={workerLine ? workerLine.mono : true}
         expanded={open}
         onClick={() => setOpen(!open)}
       />
-      {step.dispatchNote?.entryId !== undefined && (
-        <span className="cg-locate-point" data-entry-id={step.dispatchNote.entryId} />
+      {dispatchAnchor !== undefined && (
+        <span className="cg-locate-point" data-entry-id={dispatchAnchor} />
       )}
-      {open && <OrdinaryToolBody step={step} context={context} onInspect={onInspect} />}
+      {open &&
+        (step.name === "worker" ? (
+          <WorkerToolBody step={step} context={context} onInspect={onInspect} />
+        ) : (
+          <OrdinaryToolBody step={step} context={context} onInspect={onInspect} />
+        ))}
     </div>
   );
 }

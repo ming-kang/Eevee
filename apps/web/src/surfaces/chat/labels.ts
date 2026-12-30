@@ -93,11 +93,6 @@ export const labels = {
     reportSent: "汇报已送达",
     reportSending: "汇报中",
     turnEnded: "结束本轮",
-    workerActionLabels: {
-      start: "启动 Worker",
-      send: "给 Worker 发消息",
-      close: "关闭 Worker",
-    },
     ticketActionLabels: {
       open: "打开工单",
       edit: "更新工单",
@@ -110,13 +105,6 @@ export const labels = {
     collabTickets: (n: number) => `${n} 次工单变更`,
     collabReports: (n: number) => `${n} 条汇报`,
     previewTruncated: (lines: number, chars: number) => `预览已截断 · 共 ${lines} 行 / ${chars} 字`,
-    previewFull: "完整参数与结果",
-    argsInDetail: "其他参数请在详情中查看",
-    failureTitle: "执行失败",
-    expandOutput: "展开完整错误",
-    collapseOutput: "收起完整错误",
-    filesAndCommands: (files: number, commands: number) =>
-      `${files} 个文件操作 · ${commands} 条命令`,
     statuses: {
       unpaired: "未收到结果",
       pending: "准备中",
@@ -132,6 +120,11 @@ export const labels = {
     diagnostics: "诊断",
     log: "查看日志",
     exit: "退出码",
+    workerCloseBusy: "仍有后台任务，未关闭",
+    workerClosedShort: "已关闭",
+    openWorkerChat: "进入 Worker",
+    originalAnswer: "原回复",
+    detailScrollRegion: "详情正文（可滚动）",
     compaction: "会话摘要",
     retrying: "即将自动重试",
     retry: "重试",
@@ -237,11 +230,6 @@ export const labels = {
     reportSent: "Report delivered",
     reportSending: "Reporting",
     turnEnded: "Turn ended",
-    workerActionLabels: {
-      start: "Start Worker",
-      send: "Message Worker",
-      close: "Close Worker",
-    },
     ticketActionLabels: {
       open: "Open ticket",
       edit: "Edit ticket",
@@ -255,13 +243,6 @@ export const labels = {
     collabReports: (n: number) => (n === 1 ? "1 report" : `${n} reports`),
     previewTruncated: (lines: number, chars: number) =>
       `Preview truncated · ${lines} lines / ${chars} chars`,
-    previewFull: "Full input & result",
-    argsInDetail: "See details for other arguments",
-    failureTitle: "Action failed",
-    expandOutput: "Show full error",
-    collapseOutput: "Hide full error",
-    filesAndCommands: (files: number, commands: number) =>
-      `${files} file ${files === 1 ? "action" : "actions"} · ${commands} ${commands === 1 ? "command" : "commands"}`,
     statuses: {
       unpaired: "No result received",
       pending: "Preparing",
@@ -277,6 +258,11 @@ export const labels = {
     diagnostics: "Diagnostics",
     log: "View log",
     exit: "Exit code",
+    workerCloseBusy: "Still open: background tasks running",
+    workerClosedShort: "Closed",
+    openWorkerChat: "Open Worker",
+    originalAnswer: "Original reply",
+    detailScrollRegion: "Detail content (scrollable)",
     compaction: "Conversation summary",
     retrying: "Retrying automatically",
     retry: "Retry",

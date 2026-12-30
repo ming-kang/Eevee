@@ -13,7 +13,7 @@ import { projectHistory, type ToolStep, timeline } from "./timeline.ts";
 import {
   hasVisibleWorkSteps,
   hiddenAnchorSteps,
-  inputPreview,
+  ordinaryInputText,
   outputPreview,
   taskLineState,
   toolInspectorRequest,
@@ -316,10 +316,14 @@ test("hidden end_turn produces zero visible steps, keeps locatable anchor, and r
 });
 
 test("bounded previews only use whitelisted fields and toolInspectorRequest carries childId without callEntryId when result-only", () => {
-  const args = { path: "src/a.ts", apiKey: "SECRET_KEY", command: undefined };
-  const pre = pick(inputPreview(args));
-  assert.ok(pre.text.includes("src/a.ts"));
-  assert.equal(pre.text.includes("SECRET_KEY"), false);
+  const cmd = pick(
+    toolSteps([
+      assistant(60, call("cmd1", "bash", { command: "node a.mjs --flag", apiKey: "SECRET_KEY" })),
+      result(61, "cmd1", "bash"),
+    ])[0],
+  );
+  assert.equal(ordinaryInputText(cmd), "node a.mjs --flag");
+  assert.equal(ordinaryInputText(cmd)?.includes("SECRET_KEY"), false);
   const long = outputPreview([
     text(`${"x".repeat(5000)}\n${Array.from({ length: 40 }, () => "line").join("\n")}`),
   ]);

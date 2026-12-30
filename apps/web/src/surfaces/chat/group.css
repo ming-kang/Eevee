@@ -1,4 +1,5 @@
 .cg {
+  --cg-detail-max: clamp(64px, calc(40vh * 2 / 3), 280px);
   min-width: 0;
   margin: 2px 0 8px;
   font: var(--ui-text-md) / 1.5 var(--font-ui);
@@ -48,10 +49,68 @@
 
 .cg-inline-detail {
   margin: 0 0 6px;
-  padding-block: 4px;
-  padding-inline-end: 6px;
+  padding-block: 2px 4px;
+  padding-inline-end: 4px;
   font: var(--ui-text-xs) / 1.6 var(--font-ui);
   color: var(--text-secondary);
+  min-width: 0;
+}
+.cg-detail-scroll {
+  max-height: var(--cg-detail-max, 200px);
+  overflow-y: visible;
+  min-width: 0;
+  overscroll-behavior-y: auto;
+  user-select: text;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.cg-detail-scroll[data-overflow="true"] {
+  overflow-y: auto;
+  padding-right: 10px;
+  margin-right: 6px;
+}
+.cg-detail-scroll:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+.cg-detail-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cg-detail-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 6px 6px 0 0;
+}
+.cg-task-list {
+  list-style: none;
+  margin: 2px 0 4px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cg-task-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.cg-task-list code {
+  font: var(--ui-text-xs) / 1.5 var(--font-mono);
+  color: var(--text-body);
+  overflow-wrap: anywhere;
+}
+.cg-task-id {
+  flex: none;
+}
+.cg-task-status {
+  flex: none;
+  color: var(--text-tertiary);
+  font: var(--ui-text-xs) / 1.5 var(--font-ui);
 }
 .cg-part-label {
   display: block;
