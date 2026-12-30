@@ -18,9 +18,8 @@
 .ft-row[data-ignored] .ft-node[aria-expanded] { color:var(--text-secondary); }
 .ft-row[data-ignored] .ft-node[aria-expanded] svg:nth-child(2) { fill:none;stroke-dasharray:4 3; }
 .ft-chain { display:flex; }
-.ft-chain > span { white-space:nowrap;min-width:0;text-overflow:ellipsis;overflow:hidden; }
-.ft-chain > span:first-child { max-width:35%; flex:none; }
-.ft-chain > .ft-middle { flex-shrink:12; min-width:1.1em; }
+.ft-chain > span { flex:12 1 0; max-width:max-content; white-space:nowrap;min-width:0;text-overflow:ellipsis;overflow:hidden; }
+.ft-chain > .ft-middle { flex:1 1 1.1em; }
 .ft-chain > span:last-child { text-align:left; }
 .ft-node.ft-page { font-size:var(--ui-text-xs);color:var(--accent); }
 .ft-node.ft-page[aria-disabled=true] { color:var(--text-tertiary);cursor:default; }
