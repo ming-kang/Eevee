@@ -1,5 +1,5 @@
 import { type Annotation, assetUrl, type MessageAttachment, type ProjectId } from "@eevee/protocol";
-import { ChevronRight, Clipboard, Copy, Download, FileText, Quote } from "lucide-react";
+import { ChevronRight, Clipboard, Copy, Download, FileText } from "lucide-react";
 import { type RefObject, useState } from "react";
 import { useTextSelection } from "../../annotations/use-selection.ts";
 import { addAnnotation } from "../../composer/draft-actions.ts";
@@ -8,23 +8,17 @@ import { sourceRoute } from "../../lib/annotation-route.ts";
 import { ImageGallery } from "../../render/ImageGallery.tsx";
 import { MarkdownView } from "../../render/MarkdownView.tsx";
 import { navigate } from "../../router-store.ts";
-import { Button, Dialog, errorToast, IconButton, pushToast } from "../../ui/index.ts";
+import { Button, Dialog, IconButton } from "../../ui/index.ts";
+import { QuoteIcon } from "../../ui/QuoteIcon.tsx";
 import { MarkButton } from "../history/MarkButton.tsx";
 import type { Context } from "./Evidence.tsx";
 import { ExecutionAction } from "./Execution.tsx";
-import { labels, timeOf } from "./labels.ts";
+import { labels } from "./labels.ts";
 import { messageAnnotation } from "./locations.ts";
+import { copyText, MessageActions } from "./MessageActions.tsx";
+import { messageInfo } from "./message-info.ts";
 import { messageAttachments, type Paste } from "./messages.ts";
 import type { ReplyRow, UserRow } from "./timeline.ts";
-
-async function copyText(text: string, t: (typeof labels)[keyof typeof labels]) {
-  try {
-    await navigator.clipboard.writeText(text);
-    pushToast({ title: t.copied, tone: "success" });
-  } catch (error) {
-    errorToast(t.copyFailed, error);
-  }
-}
 
 function PasteButton({ paste }: { paste: Paste }) {
   const [open, setOpen] = useState(false);
@@ -134,7 +128,7 @@ function SentQuote({ projectId, item }: { projectId: ProjectId; item: Annotation
     <div className="ct-sent-quote">
       {target ? (
         <Button size="sm" className="ct-original" title={title} onClick={() => navigate(target)}>
-          <Quote size={13} /> <span>{title}</span> <ChevronRight size={13} />
+          <QuoteIcon size={13} /> <span>{title}</span> <ChevronRight size={13} />
         </Button>
       ) : (
         <span>{t.excerpt}</span>
@@ -155,7 +149,7 @@ function UserBubble({ row, projectId }: { row: UserRow; projectId: ProjectId }) 
     return `${name}:${ordinal}`;
   }
   return (
-    <article className="ct-bubble" aria-label={t.user}>
+    <div className="ct-bubble">
       {row.input?.annotations?.map((item) => (
         <SentQuote key={unique(item.replyTo ?? "quote")} projectId={projectId} item={item} />
       ))}
@@ -175,7 +169,7 @@ function UserBubble({ row, projectId }: { row: UserRow; projectId: ProjectId }) 
         </div>
       )}
       <ImageGallery images={images} />
-    </article>
+    </div>
   );
 }
 
@@ -207,37 +201,18 @@ export function MessageView({
   const worker = owner.kind === "worker";
   const user = row.kind === "user";
   const text = messageText(row);
-  const time = timeOf(locale, at);
-  const meta = user
-    ? undefined
-    : [
-        row.model,
-        row.durationMs != null ? `${(row.durationMs / 1000).toFixed(1)} s` : "",
-        row.tokens != null ? `${row.tokens.toLocaleString(locale)} tokens` : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-  const dateTime = at === undefined ? undefined : new Date(at).toISOString();
+  const { sender, side, showSender, meta } = messageInfo(row, owner.kind, locale, compactSender);
   return (
-    <>
+    <article aria-label={sender}>
+      {showSender && (
+        <div className="ct-sender" data-side={side}>
+          <strong>{sender}</strong>
+        </div>
+      )}
       {user ? (
-        <>
-          <div className="ct-sender" data-side="end">
-            <time dateTime={dateTime}>{time}</time>
-            <strong>{t.user}</strong>
-          </div>
-          <UserBubble row={row} projectId={projectId} />
-        </>
+        <UserBubble row={row} projectId={projectId} />
       ) : (
         <>
-          {!compactSender && (
-            <div className="ct-sender">
-              <strong>{worker ? (row.report ? t.workerMessage : t.workerReply) : t.router}</strong>
-              <time dateTime={dateTime} title={meta || undefined}>
-                {time}
-              </time>
-            </div>
-          )}
           {row.text && (
             <div data-ct-quote={entryId}>
               <MarkdownView projectId={projectId} text={row.text} />
@@ -246,13 +221,8 @@ export function MessageView({
           {row.completion && <div className="ct-meta">{t.completion[row.completion]}</div>}
         </>
       )}
-      {entryId && (text || row.markable || (!worker && user)) && (
-        <footer className="ct-actions" data-side={user ? "end" : "start"}>
-          {text && (
-            <IconButton aria-label={t.copy} size="sm" onClick={() => void copyText(text, t)}>
-              <Copy size={14} />
-            </IconButton>
-          )}
+      {entryId && (
+        <MessageActions side={side} at={at} text={text} meta={meta}>
           {!worker && row.markable && <MarkButton projectId={projectId} entryId={entryId} />}
           {text && (
             <IconButton
@@ -262,18 +232,13 @@ export function MessageView({
                 addAnnotation(projectId, messageAnnotation(owner, conversationId, entryId, text))
               }
             >
-              <Quote size={14} />
+              <QuoteIcon />
             </IconButton>
           )}
           {!worker && <ExecutionAction rowKey={row.key} />}
-          {compactSender && (
-            <time dateTime={dateTime} title={meta || undefined}>
-              {time}
-            </time>
-          )}
-        </footer>
+        </MessageActions>
       )}
-    </>
+    </article>
   );
 }
 

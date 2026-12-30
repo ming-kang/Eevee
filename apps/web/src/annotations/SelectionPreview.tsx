@@ -1,5 +1,5 @@
 import type { ProjectId } from "@eevee/protocol";
-import { Quote, X } from "lucide-react";
+import { X } from "lucide-react";
 import { type RefObject, useEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { addAnnotation } from "../composer/draft-actions.ts";
@@ -10,6 +10,7 @@ import { formatHash } from "../route.ts";
 import { getRoute, subscribeRoute } from "../router-store.ts";
 import { keyLabel } from "../shell-overlays/shortcuts.ts";
 import { Button, IconButton } from "../ui/index.ts";
+import { QuoteIcon } from "../ui/QuoteIcon.tsx";
 import { available, historyAnnotation, mayFollowUp, type Preview } from "./selection.ts";
 import { editable, rememberCopy, selection, useTextSelection } from "./use-selection.ts";
 import "./selection.css";
@@ -181,7 +182,7 @@ export function SelectionPreview({ active, area, projectId }: Props) {
       data-floating={!active}
       onPointerDown={(event) => event.preventDefault()}
     >
-      <Quote size={14} aria-hidden="true" />
+      <QuoteIcon />
       <div className="an-text">
         <a href={formatHash(from.route)} title={from.title} onClick={() => cancel(projectId)}>
           {from.label}

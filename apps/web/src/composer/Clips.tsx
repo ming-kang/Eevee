@@ -1,9 +1,10 @@
 import { type Annotation, API_PREFIX, assetUrl, type ProjectId } from "@eevee/protocol";
-import { Clipboard, FileText, ImageIcon, Link2, Paperclip, Quote, X } from "lucide-react";
+import { Clipboard, FileText, ImageIcon, Link2, Paperclip, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { sourceRoute } from "../lib/annotation-route.ts";
 import { formatHash } from "../route.ts";
 import { Button, Dialog, IconButton, Spinner } from "../ui/index.ts";
+import { QuoteIcon } from "../ui/QuoteIcon.tsx";
 import { ImagePreview, PasteEditor } from "./AttachmentDialogs.tsx";
 import type { UploadAttachment } from "./draft-model.ts";
 import type { DraftStore } from "./draft-store.ts";
@@ -68,7 +69,7 @@ function QuoteChip({
           setOpen(true);
         }}
       >
-        <Quote size={14} />
+        <QuoteIcon />
         <span>
           {title}
           {item.feedback && ` · ${item.feedback}`}

@@ -9,6 +9,7 @@ import { Button, errorToast } from "../../ui/index.ts";
 import type { Context } from "./Evidence.tsx";
 import { Fold } from "./Fold.tsx";
 import { labels, timeOf } from "./labels.ts";
+import { MessageActions } from "./MessageActions.tsx";
 import type { FailureRow, NoticeRow } from "./timeline.ts";
 import "./group.css";
 
@@ -24,11 +25,7 @@ export function Notice({
   const locale = useLocale();
   const t = labels[locale];
   const { ticketId, workerId, questionId, answerEntryId } = row;
-  const name = row.source === "router" ? (row.title ? t.assignment : t.followUp) : t[row.source];
-  const subject =
-    row.source === "router"
-      ? name
-      : [row.title ?? name, workerId ?? ticketId].filter(Boolean).join(" · ");
+  const subject = [row.title ?? t[row.source], workerId ?? ticketId].filter(Boolean).join(" · ");
   function open() {
     if (questionId) navigate({ ...getRoute(), questionId });
     else if (ticketId)
@@ -47,18 +44,20 @@ export function Notice({
   );
   if (row.source === "router") {
     return (
-      <div className="ct-notice ct-delegation" data-source={row.source} data-entry-id={row.entryId}>
+      <article
+        className="ct-notice ct-delegation"
+        aria-label={t.router}
+        data-source={row.source}
+        data-entry-id={row.entryId}
+      >
         <div className="ct-sender" data-side="end">
-          <time dateTime={row.at === undefined ? undefined : new Date(row.at).toISOString()}>
-            {timeOf(locale, row.at)}
-          </time>
           {ticketId || questionId ? (
             <Button className="ct-source" title={subject} size="sm" onClick={open}>
-              <span>{subject}</span>
+              <span>{t.router}</span>
               <ArrowUpRight size={13} aria-hidden="true" />
             </Button>
           ) : (
-            <strong>{subject}</strong>
+            <strong>{t.router}</strong>
           )}
         </div>
         <div className="ct-bubble">
@@ -66,7 +65,8 @@ export function Notice({
           {row.status === "stopped" && <span>{t.stopped}</span>}
           {message}
         </div>
-      </div>
+        <MessageActions side="end" at={row.at} text={row.text || row.title} />
+      </article>
     );
   }
   if (row.source === "answered") {

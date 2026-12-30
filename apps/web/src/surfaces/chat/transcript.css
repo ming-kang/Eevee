@@ -58,8 +58,9 @@
   overflow-wrap: anywhere;
 }
 .ct-row { position: relative; min-width: 0; margin: 0; }
-.ct-row[data-kind="user"], .ct-row[data-kind="assistant"], .ct-row[data-party="router"] { margin-top: 24px; }
-.ct-row[data-kind="assistant"]:not(:has(> .ct-sender)) { margin-top: 8px; }
+.ct-row:is([data-kind="user"], [data-kind="assistant"], [data-party="router"]) { margin-top: 8px; }
+.ct-row:has(> article) + .ct-row:has(> article) { margin-top: 4px; }
+.ct-row[data-kind="assistant"] + .ct-row[data-kind="assistant"] { margin-top: 1px; }
 .ct-rows > .ct-row:first-child, .ct-row[data-kind="date"]:empty { margin-top: 0; }
 .ct-row[data-kind="date"] { margin-top: 24px; }
 .ct-row[data-kind="date"] + .ct-row { margin-top: 8px; }
@@ -76,23 +77,15 @@
 }
 .ct-sender[data-side="end"] { justify-content: flex-end; }
 .ct-sender strong { font-size: var(--ui-text-md); font-weight: 600; line-height: 20px; color: var(--text-primary); }
-.ct-sender time {
-  font-size: var(--ui-text-xs);
-  font-weight: 400;
-  line-height: 18px;
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
 .ct-sender .ct-source {
   --height: 24px;
   min-height: 24px;
   padding-inline: 3px;
-  margin: -2px -3px -3px 0;
+  margin: -2px -3px -2px 0;
   align-self: center;
   gap: 3px;
-  font-size: var(--ui-text-xs);
-  font-weight: 500;
+  font-size: var(--ui-text-md);
+  font-weight: 600;
   color: var(--link);
 }
 .ct-sender .ct-source:hover { background: var(--bg-hover); color: var(--link); }
@@ -145,38 +138,29 @@
 .ct-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 1px;
   min-height: 26px;
-  margin: 4px 0 0 -4px;
+  margin: 2px 0 0 -4px;
   color: var(--text-tertiary);
-  font-size: var(--ui-text-xs);
-  opacity: 0;
-  pointer-events: none;
+  font: var(--ui-text-xs)/18px var(--font-ui);
   user-select: none;
-  transition: opacity var(--ease-ui);
 }
-.ct-row:has(> .ct-sender) > .ct-actions {
-  position: absolute;
-  top: -4px;
-  inset-inline-end: -4px;
-  height: 28px;
-  min-height: 0;
-  margin: 0;
-}
-.ct-row:has(> .ct-sender) > .ct-actions[data-side="end"] { inset-inline: -4px auto; }
-.ct-actions time { margin-left: 6px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ct-actions button { color: var(--text-tertiary); }
+.ct-actions[data-side="end"] { margin-inline-start: 0; justify-content: flex-end; }
+.ct-actions time { margin-inline-start: 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ct-actions .ui-button { --height: 26px; color: var(--text-tertiary); }
 .ct-actions button:hover { color: var(--text-primary); }
+@media (hover: hover) and (pointer: fine) {
+  .ct-actions > * { transition: opacity var(--ease-ui); }
+  .ct-row:not(:hover, :focus-within) .ct-actions > :not([aria-pressed="true"]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
 .ct-records { padding: 0; }
 .ct-records > * + * { margin-top: 12px; }
 .ct-viewport[data-agent="router"] .ct-row:is([data-kind="gap"], [data-kind="earlier"]):is(:empty, :has(> span[role="status"])) { min-height: 0; margin: 0; }
 .ct-viewport[data-agent="router"] .ct-row:is([data-kind="gap"], [data-kind="earlier"]) > span[role="status"] { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
-@container (max-width: 280px) {
-  .ct-row:has(> .ct-sender) > .ct-actions:has(.ct-execution) { position: static; height: auto; flex-wrap: wrap; }
-  .ct-actions[data-side="end"] { justify-content: flex-end; }
-}
-.ct-row:hover .ct-actions, .ct-row:focus-within .ct-actions, .ct-row .ct-actions:has([aria-pressed="true"]) { opacity: 1; pointer-events: auto; }
-
 .ct-reading-actions, .ct-locator {
   display: flex;
   align-items: center;
@@ -336,8 +320,7 @@
   .ct-dialogue { padding-inline: 14px; }
 }
 @media (pointer: coarse), (hover: none) {
-  .ct-actions { opacity: 1; pointer-events: auto; }
-  .ct-row:has(> .ct-sender) > .ct-actions { top: -6px; }
   .ct-actions .ui-button { --height: 32px; width: 32px; }
+  .ct-sender .ct-source { min-height: 32px; }
   .ct-dialogue :is(.ct-toggle, .cg-group-head, .cg-unit > button.tl), .ct-row .ct-task, .ct-files .ct-file { min-height: 44px; }
 }

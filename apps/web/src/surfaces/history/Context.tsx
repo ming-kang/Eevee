@@ -1,13 +1,5 @@
 import { isHistoryMessage, type TreeRow, type TreeToolSummary } from "@eevee/protocol";
-import {
-  ArrowLeft,
-  ArrowRight,
-  ArrowUpRight,
-  Bookmark,
-  ChevronRight,
-  Images,
-  Quote,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Bookmark, ChevronRight, Images } from "lucide-react";
 import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { addAnnotation } from "../../composer/draft-actions.ts";
 import { useLocale } from "../../i18n.ts";
@@ -18,6 +10,7 @@ import { navigate, useProjectRoute } from "../../router-store.ts";
 import { sourceJumpRoute } from "../../tool-inspector/route.ts";
 import type { ToolInspectorRequest } from "../../tool-inspector/ToolInspectorDialog.tsx";
 import { Button } from "../../ui/index.ts";
+import { QuoteIcon } from "../../ui/QuoteIcon.tsx";
 import { messageAnnotation } from "../chat/locations.ts";
 import { CopyText, MarkedText, Notice, PageButton } from "./Content.tsx";
 import { SummaryDetails } from "./Details.tsx";
@@ -155,7 +148,7 @@ function Message({
               )
             }
           >
-            <Quote size={14} />
+            <QuoteIcon />
             {selected && <span>{quote}</span>}
           </Button>
         )}

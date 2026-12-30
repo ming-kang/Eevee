@@ -14,7 +14,6 @@ import {
   Copy,
   Download,
   ListFilter,
-  Quote,
   Search,
   X,
 } from "lucide-react";
@@ -32,6 +31,7 @@ import {
   Spinner,
   taskStatusLabel,
 } from "../../ui/index.ts";
+import { QuoteIcon } from "../../ui/QuoteIcon.tsx";
 import { labels } from "./labels.ts";
 import { logAnnotation, outputParts } from "./task-output.ts";
 import { logStartByte } from "./task-view.ts";
@@ -303,7 +303,7 @@ export function TaskOutput(props: TaskTarget & { active: boolean; reconnect: () 
           onMouseDown={(event) => event.preventDefault()}
           onClick={quote}
         >
-          <Quote size={14} />
+          <QuoteIcon />
           <span>{t.quote}</span>
         </Button>
       </div>
