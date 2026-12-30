@@ -70,6 +70,7 @@ import {
 } from "./task-ops.ts";
 import { mutateTicket } from "./ticket-changes.ts";
 import { listTicketMentions } from "./ticket-mentions.ts";
+import { attachTicketMessages } from "./ticket-messages.ts";
 import { closeWorker, listTickets, readTicket } from "./ticket-ops.ts";
 import { readWorkerResult } from "./ticket-results.ts";
 import { searchTickets } from "./ticket-search.ts";
@@ -171,7 +172,12 @@ function projectOperations(
   const tickets = {
     list: () => listTickets(harness, context),
     search: (query: SearchTicketsQuery) => searchTickets(harness, query, context),
-    get: (id: TicketId) => readTicket(harness, id, context),
+    get: async (id: TicketId, request = context) => {
+      const ticket = await readTicket(harness, id, request);
+      if (runtime.historyIndex)
+        await attachTicketMessages(ticket, harness, storage, runtime.historyIndex, request);
+      return ticket;
+    },
     mentions: (id: TicketId, query: TicketMentionsQuery = {}) =>
       listTicketMentions(harness, root, projectId, id, query, context),
     workerTicket: (workerId: WorkerId) => workerTicketId(harness, workerId, context),

@@ -16,6 +16,24 @@ function event(
   return { id, entryId, source: "user", at, text, ...overrides };
 }
 
+test("Ticket activity selects only the owner while ordinary history also matches mentions", () => {
+  const index = openRouterIndex(":memory:");
+  try {
+    const owner = TicketId.parse("t-1");
+    const other = TicketId.parse("t-2");
+    const first = event(0, 1, 10, "Progress", { source: "worker", ticketId: owner });
+    const mention = event(1, 2, 10, "See t-1", { source: "worker", ticketId: other });
+    const latest = event(2, 3, 10, "Second", { source: "worker", ticketId: owner });
+    index.replaceTail(0, [first, mention, latest], 3);
+    assert.deepEqual(index.search({ ticketId: owner, limit: 3 }), [latest, mention, first]);
+    const query = { ownerTicketId: owner, source: "worker", limit: 1 } as const;
+    assert.deepEqual(index.search(query), [latest]);
+    assert.deepEqual(index.search({ ...query, cursor: latest.id }), [first]);
+  } finally {
+    index.close();
+  }
+});
+
 test("Router index persists events, cursor, ranges and entry counts", async () => {
   await withTempDir(async (dir) => {
     const path = join(dir, "router-index.sqlite");

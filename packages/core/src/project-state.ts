@@ -8,6 +8,8 @@ import {
   type ConversationId,
   type EntryRecord,
   type Harness,
+  InboxDoc,
+  type InboxState,
   LiveDoc,
   type LiveState,
   ROOT_CONVERSATION_ID,
@@ -37,8 +39,10 @@ import {
   type AgentSchedule,
   AgentScheduleDoc,
   cloneRouterQuestion,
+  NoticeEntry,
   ProjectIndexDoc,
   type ProjectIndexState,
+  RouterDispatchEntry,
   RouterQuestionDoc,
   type StoredRouterQuestion,
   type StoredTicket,
@@ -58,6 +62,7 @@ import {
   waitingTicketIds,
 } from "./project-history.ts";
 import type { TaskCounts } from "./task-events.ts";
+import { queuedWorkerMessage } from "./ticket-messages.ts";
 import { indexedTicketIds, readTicketsById } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 import {
@@ -317,13 +322,14 @@ export class ProjectStateTracker {
     let routerTasksChanged = false;
 
     for (const change of publication.changes) {
-      if (
-        change.type === "entry" &&
-        change.value.conversationId === ROOT_CONVERSATION_ID &&
-        AssistantEntry.is(change.value)
-      ) {
-        this.#options.onAssistantEntry?.(change.value);
-        const visible = visibleReply(change.value, this.#options.readable);
+      if (change.type === "entry" && change.value.conversationId === ROOT_CONVERSATION_ID) {
+        const entry = change.value;
+        if (RouterDispatchEntry.is(entry)) forceTickets.add(entry.data.ticketId);
+        if (NoticeEntry.is(entry) && entry.data?.type === "ticket_message")
+          forceTickets.add(entry.data.ticketId);
+        if (!AssistantEntry.is(entry)) continue;
+        this.#options.onAssistantEntry?.(entry);
+        const visible = visibleReply(entry, this.#options.readable);
         if (visible) {
           lastReplyAt = Math.max(visible.at, (lastReplyAt ?? 0) + 1);
           lastReply = visible.text;
@@ -350,7 +356,20 @@ export class ProjectStateTracker {
       const id = change.conversationId;
       const value = change.kind === "change" ? change.value : undefined;
 
-      if (kind === LiveDoc.definition.kind && id !== undefined) {
+      if (kind === InboxDoc.definition.kind && id === ROOT_CONVERSATION_ID) {
+        const inbox = value as InboxState | undefined;
+        if (!inbox?.items.length) continue;
+        const queued = new Set(
+          publication.changes.flatMap((event) =>
+            event.type === "submission" && event.value.status === "queued" ? [event.value.id] : [],
+          ),
+        );
+        for (const item of inbox.items) {
+          if (!queued.has(item.id)) continue;
+          const message = queuedWorkerMessage(item);
+          if (message) forceTickets.add(message.ticketId);
+        }
+      } else if (kind === LiveDoc.definition.kind && id !== undefined) {
         const live = value as LiveState | undefined;
         if (id === ROOT_CONVERSATION_ID) {
           ({ activity, runFailure } = routerRunStatus(live));
@@ -382,10 +401,13 @@ export class ProjectStateTracker {
           if (ticketId !== undefined) dirtyTickets.add(ticketId);
         }
       } else if (kind === WorkerRunDoc.definition.kind && id !== undefined) {
-        const oldTicketId = this.#runs.get(id)?.ticketId;
+        const previous = this.#runs.get(id);
+        const oldTicketId = previous?.ticketId;
         if (change.kind === "retire") this.#runs.delete(id);
         else {
           const run = runEntryOf(value as WorkerRunState | undefined);
+          if (run?.ticketId && run.worker?.reply?.entryId !== previous?.worker?.reply?.entryId)
+            forceTickets.add(run.ticketId);
           if (run) this.#runs.set(id, run);
           else this.#runs.delete(id);
         }
@@ -473,6 +495,7 @@ export class ProjectStateTracker {
 
     if (
       dirtyTickets.size === 0 &&
+      forceTickets.size === 0 &&
       removedTickets.size === 0 &&
       !windowChanged &&
       !questionsChanged &&

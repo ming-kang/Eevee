@@ -66,6 +66,13 @@ export const TicketWorkerSchema = obj({
   closedAt: opt(num()),
   activity: TicketWorkerActivitySchema,
   reply: opt(TicketWorkerReplySchema),
+  lastMessage: opt(
+    obj({
+      role: oneOf(["router", "worker"]),
+      order: int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+      preview: str({ maxLength: 160 }),
+    }),
+  ),
   failure: opt(RunFailureSummarySchema),
   startedAt: num(),
 });

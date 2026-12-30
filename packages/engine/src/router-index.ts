@@ -82,6 +82,7 @@ class SqliteRouterIndex implements RouterHistoryIndex {
       CREATE INDEX IF NOT EXISTS idx_router_events_entry_id ON events(entry_id, exchange_no);
       CREATE INDEX IF NOT EXISTS idx_router_turns ON events(entry_id) WHERE source = 'user';
       CREATE INDEX IF NOT EXISTS idx_router_calendar ON events(at, exchange_no);
+      CREATE INDEX IF NOT EXISTS idx_router_ticket_messages ON events(ticket_id, source, at, exchange_no) WHERE ticket_id IS NOT NULL;
       CREATE TABLE IF NOT EXISTS position (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         through INTEGER NOT NULL
@@ -342,6 +343,10 @@ class SqliteRouterIndex implements RouterHistoryIndex {
     if (query.limit <= 0) return [];
     const filter = this.#filter(query);
     const order = query.oldestFirst ? "ASC" : "DESC";
+    if (query.ownerTicketId !== undefined) {
+      filter.sql += " AND e.ticket_id = ?";
+      filter.parameters.push(query.ownerTicketId);
+    }
     if (query.cursor !== undefined) {
       filter.sql += ` AND (e.at, e.exchange_no) ${query.oldestFirst ? ">" : "<"} (SELECT at, exchange_no FROM events WHERE exchange_no = ?)`;
       filter.parameters.push(query.cursor);

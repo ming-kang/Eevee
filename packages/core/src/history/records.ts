@@ -75,6 +75,7 @@ export type RouterHistoryFilter = MarksFilter & {
 };
 
 export type RouterHistoryQuery = RouterHistoryFilter & {
+  ownerTicketId?: TicketId;
   query?: string;
   limit: number;
   cursor?: number;
