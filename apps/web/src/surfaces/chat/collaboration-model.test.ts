@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { asConversationView, TicketId, type TranscriptItem, WorkerId } from "@eevee/protocol";
-import { collaboration, hasCollaboration } from "./collaboration-model.ts";
+import { collaboration, forSession, hasCollaboration, returnPoint } from "./collaboration-model.ts";
 import {
   type DispatchStep,
   type NoticeRow,
@@ -9,6 +9,21 @@ import {
   type Step,
   type ToolStep,
 } from "./timeline.ts";
+
+test("a history entry remembers nearby open folds for its own conversation only", () => {
+  const session = { projectId: "a", conversationId: 1 };
+  const keys = ["first", "second", "last"];
+  const point = returnPoint(session, "last/w-7", keys);
+  keys.splice(1, 1);
+  assert.deepEqual(forSession(session, point)?.expanded, ["first", "second", "last"]);
+  assert.deepEqual(returnPoint(session, "last/w-7", keys).expanded, ["first", "last"]);
+  assert.equal(forSession({ ...session, conversationId: 2 }, point), undefined);
+  assert.equal(forSession({ ...session, projectId: "b" }, point), undefined);
+  const many = Array.from({ length: 500 }, (_, index) => `key-${index}`);
+  const large = returnPoint(session, "key-484/w-7", many);
+  assert.equal(large.expanded.length, 64);
+  assert.ok(large.expanded.includes("key-484") && large.expanded.includes("key-483"));
+});
 
 const ids = { ticketId: TicketId.from(2), workerId: WorkerId.from(4) };
 const dispatch: DispatchStep = {
@@ -63,18 +78,26 @@ test("a late batch cannot supersede the instruction; a newer answer links to the
 });
 
 test("reports do not gain an anchor or replace a possibly newer assignment", () => {
-  assert.deepEqual(
-    collaboration([dispatch, report, report]).map((item) => [item.from, item.answerEntryId]),
-    [
-      ["router", undefined],
-      ["worker", undefined],
-    ],
-  );
+  const merged = collaboration([dispatch, report, report]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0]?.from, "router");
+  assert.equal(merged[0]?.answerEntryId, undefined);
+  assert.equal(merged[0]?.report, report.text);
+  const reply = collaboration([oldReply, report]);
+  assert.equal(reply.length, 1);
+  assert.equal(reply[0]?.answerEntryId, 21);
+  assert.equal(reply[0]?.report, report.text);
   assert.equal(collaboration([{ ...report, entryId: 11 }, dispatch]).length, 1);
   assert.equal(collaboration([oldReply, { ...report, text: oldReply.text }]).length, 1);
   for (const status of ["failed", "stopped"] as const) {
     const failure = collaboration([{ ...oldReply, status, text: "" }]);
-    assert.equal(failure[0]?.status, status);
+    assert.equal(failure[0]?.issue, status);
+    const unresolved = collaboration([dispatch, { ...report, status }, report]);
+    assert.equal(unresolved.length, 1);
+    assert.equal(unresolved[0]?.issue, status);
+    const retry = [{ ...report, status, entryId: 10 }, dispatch];
+    assert.equal(collaboration(retry)[0]?.issue, status);
+    assert.equal(collaboration([...retry, oldReply])[0]?.issue, undefined);
     assert.equal(failure[0]?.answerEntryId, undefined);
   }
 });
@@ -117,7 +140,7 @@ test("multiple Workers retain distinct bounded previews, including code-only mes
     [ids.workerId, WorkerId.from(9)],
   );
   assert.match(messages[0]?.text ?? "", /const value = 1;/);
-  assert.equal(messages[1]?.text.length, 128);
+  assert.equal(messages[1]?.text.length, 64);
 });
 
 test("projected tool + dispatch is one exchange; gaps keep unrelated windows separate", () => {

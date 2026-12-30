@@ -1,40 +1,27 @@
-.ct-collaboration {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  padding-block: 4px;
-}
-.ct-exchange {
-  display: block;
-  border-inline-start: 2px solid var(--border-strong);
-  padding-inline-start: 10px;
-  text-align: left;
-  text-decoration: none;
-  color: var(--text-secondary);
-}
-.ct-exchange-heading {
+.ct-collaboration > .ct-fold-body { gap: 2px; }
+.ct-exchange, .ct-task-alert {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 8px;
-  font: 500 var(--ui-text-xs)/18px var(--font-ui);
-  color: var(--text-tertiary);
-}
-.ct-exchange-title {
-  flex: 1 1 5em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  gap: 8px;
+  padding-block: 4px;
   color: var(--text-secondary);
+  text-decoration: none;
+  font: var(--ui-text-md)/20px var(--font-ui);
+  white-space: nowrap;
 }
-.ct-exchange-body {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  font-size: var(--message-size);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
+.ct-task-alert {
+  display: block;
+  width: fit-content;
+  padding-inline-start: var(--ct-indent);
+  color: var(--danger);
+  white-space: normal;
 }
-.ct-exchange:is(:hover, :focus-visible) { border-color: var(--link); color: var(--text-body); }
-.ct-exchange:is(:hover, :focus-visible) .ct-exchange-heading { color: var(--link); }
+.ct-exchange > span:first-child { white-space: normal; overflow-wrap: anywhere; flex-shrink: 0; max-width: 65%; }
+.ct-exchange-title, .ct-exchange-body { overflow: hidden; text-overflow: ellipsis; }
+.ct-exchange-title { max-width: 46%; color: var(--text-body); }
+.ct-exchange-body { flex: 1 1 4em; color: var(--text-tertiary); }
+.ct-exchange:is(:hover, :focus-visible), .ct-task-alert:is(:hover, :focus-visible) { color: var(--link); }
+.ct-exchange:is(:hover, :focus-visible) .ct-exchange-title { color: inherit; }
+@media (pointer: coarse), (hover: none) {
+  .ct-exchange, .ct-task-alert { padding-block: 12px; }
+}

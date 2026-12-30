@@ -43,7 +43,7 @@ export const labels = {
     dispatch: "委派给 Worker",
     user: "你",
     reports: (n: number) => (n === 1 ? "Worker 汇报" : `${n} 条汇报`),
-    collaboration: (n: number) => `与 ${n} 个 Worker 协作`,
+    collaboration: (n: number) => `与 ${n} 位 Worker 协作`,
     worker: "来自 Worker",
     ticket: "工单更新",
     answered: "已回答",

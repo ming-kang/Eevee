@@ -3,13 +3,12 @@ import { createContext, type ReactNode, type RefObject, useContext, useRef, useS
 import { pickLabel, useLocale } from "../../i18n.ts";
 import { useProjectRoute } from "../../router-store.ts";
 import { Dialog, IconButton } from "../../ui/index.ts";
-import { Collaboration } from "./Collaboration.tsx";
+import { Collaboration, TaskAlert } from "./Collaboration.tsx";
 import { type Context, Process } from "./Evidence.tsx";
 import { Failure } from "./Notices.tsx";
 import { currentExecution, type Execution, type routerDialogue } from "./router-dialogue.ts";
 import { Thoughts } from "./Thoughts.tsx";
 import type { ProcessRow } from "./timeline.ts";
-import { WorkTaskItem } from "./WorkItems.tsx";
 
 type Dialogue = ReturnType<typeof routerDialogue>;
 const Records = createContext<
@@ -125,15 +124,17 @@ export function RouterWork({
   reveal?: number;
   partial: boolean;
 }) {
-  const tasks = useContext(Records)?.dialogue.alerts.get(row.key);
+  const dialogue = useContext(Records)?.dialogue;
+  const tasks = dialogue?.alerts.get(row.key);
+  const exchanges = dialogue?.collaborations.get(row.key);
   return (
     <>
       <Thoughts steps={row.steps} />
-      {row.category !== "decision" && <Collaboration steps={row.steps} context={context} />}
+      {exchanges && <Collaboration steps={exchanges} rowKey={row.key} context={context} />}
       {row.category === "decision" || reveal !== undefined ? (
         <Process row={row} context={context} reveal={reveal} partial={partial} />
       ) : (
-        tasks?.map((item) => <WorkTaskItem key={item.key} item={item} context={context} />)
+        tasks?.map((item) => <TaskAlert key={item.key} item={item} context={context} />)
       )}
     </>
   );

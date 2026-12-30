@@ -164,6 +164,60 @@ test("a nearby answer is not repeated across hidden tools, but later receipts an
   assert.deepEqual(routerDialogue([ask, reply, notice]).rows, [ask, reply, notice]);
 });
 
+test("adjacent exchanges share one fold across hidden work, never across messages, questions or gaps", () => {
+  const dispatch: Step = {
+    key: "sent",
+    kind: "dispatch",
+    ticketId: TicketId.from(2),
+    workerId: WorkerId.from(3),
+    text: "review",
+    entryId: 3,
+  };
+  const first = work(dispatch);
+  const next = work({ ...dispatch, workerId: WorkerId.from(4), key: "again", entryId: 9 });
+  const hidden: ChatRow = {
+    kind: "notice",
+    key: "internal",
+    internal: true,
+    source: "system",
+    text: "check",
+  };
+  const source = [user, first, past, hidden, next, reply];
+  const result = routerDialogue(source);
+  assert.deepEqual(result.rows, [user, first, reply]);
+  assert.deepEqual(result.collaborations.get(first.key), [...first.steps, ...next.steps]);
+  assert.deepEqual(result.actions.get(reply.key)?.rows, [first, past, next]);
+  assert.ok(routerDialogue(source, next).rows.includes(next));
+  const boundaries: ChatRow[] = [
+    user,
+    reply,
+    { ...work(read), category: "decision" },
+    { kind: "earlier", key: "earlier" },
+    { kind: "gap", key: "gap", gap: { kind: "gap", after: 4 as EntryId, upTo: 7 as EntryId } },
+  ];
+  for (const boundary of boundaries) {
+    assert.equal(routerDialogue([first, boundary, next]).collaborations.size, 2, boundary.kind);
+  }
+});
+
+test("task alerts require positive recovery for the same ID, not a matching command", () => {
+  const issue = { ...task, task: { ...task.task, exitCode: 7 } };
+  const another = {
+    ...task,
+    key: "retry",
+    task: { ...task.task, taskId: BackgroundTaskId.from(2) },
+  };
+  const failed = work(issue, another);
+  const recovered = work({ ...task, key: "completed" });
+  const result = routerDialogue([user, failed, reply]);
+  assert.deepEqual(result.alerts.get(failed.key), [issue]);
+  const clear = routerDialogue([user, failed, reply, { ...user, key: "again" }, recovered]);
+  assert.equal(clear.alerts.size, 0);
+  assert.deepEqual(clear.actions.get(reply.key)?.rows, [failed]);
+  const blocked = work({ ...task, task: { ...task.task, status: "interrupted" } });
+  assert.ok(routerDialogue([blocked]).alerts.has(blocked.key));
+});
+
 test("private and streaming thought-only steps never create execution logs", () => {
   const thought: Step = { kind: "thinking", key: "draft", text: "private" };
   const live = work({ ...thought, streaming: true });

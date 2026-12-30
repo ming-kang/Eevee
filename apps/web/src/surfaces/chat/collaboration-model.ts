@@ -2,6 +2,24 @@ import { TicketId, WorkerId } from "@eevee/protocol";
 import type { NoticeRow, Step } from "./timeline.ts";
 import { plainSummary, workerIds } from "./work-model.ts";
 
+type Session = { projectId: string; conversationId: number };
+type ReturnPoint = Session & { origin: string; expanded: string[] };
+
+export function returnPoint(
+  { projectId, conversationId }: Session,
+  origin: string,
+  keys: readonly string[],
+): ReturnPoint {
+  const limit = 64;
+  const index = keys.findIndex((key) => origin.startsWith(`${key}/`));
+  const start = Math.max(0, Math.min(keys.length - limit, index - limit / 2));
+  return { projectId, conversationId, origin, expanded: keys.slice(start, start + limit) };
+}
+
+export function forSession({ projectId, conversationId }: Session, point?: ReturnPoint) {
+  if (point?.projectId === projectId && point.conversationId === conversationId) return point;
+}
+
 type Exchange = {
   ticketId: TicketId;
   workerId: WorkerId;
@@ -69,7 +87,41 @@ export function hasCollaboration(steps: readonly Step[]) {
   return steps.some(exchange);
 }
 
-type Thread = { title?: string; latest?: Exchange; notice?: Exchange };
+type Thread = {
+  title?: string;
+  latest?: Exchange;
+  notice?: Exchange;
+  failure?: Exchange;
+  lastAnswer?: number;
+};
+
+function preview(text: string) {
+  const prefix = text.slice(0, 2048);
+  return plainSummary(prefix, 64) || plainSummary(prefix.replace(/^\s*```.*$/gm, ""), 64);
+}
+
+function summarize({ title, latest, notice, failure, lastAnswer }: Thread) {
+  // A queued report's arrival is an upper bound, not its send order.
+  const order = latest?.order ?? 0;
+  const report = notice && (notice.received ?? Infinity) > order ? notice : undefined;
+  const problem =
+    failure && (failure.received ?? Infinity) > (lastAnswer ?? 0) ? failure : undefined;
+  const primary = latest ?? problem ?? report;
+  if (!primary) return [];
+  const extra =
+    report &&
+    report !== primary &&
+    (primary.from === "router" || primary.text.trim() !== report.text.trim());
+  return [
+    {
+      ...primary,
+      title,
+      issue: problem?.status,
+      text: preview(primary.text),
+      report: extra ? preview(report.text) : undefined,
+    },
+  ];
+}
 
 export function collaboration(steps: readonly Step[]) {
   const threads = new Map<string, Thread>();
@@ -80,24 +132,15 @@ export function collaboration(steps: readonly Step[]) {
     const thread = threads.get(key) ?? {};
     threads.set(key, thread);
     thread.title ||= item.title?.trim();
-    if (item.from === "worker" && item.order === undefined) {
+    if (item.answerEntryId)
+      thread.lastAnswer = Math.max(thread.lastAnswer ?? 0, item.answerEntryId);
+    if (item.status === "failed" || item.status === "stopped") {
+      thread.failure = item;
+    } else if (item.from === "worker" && item.order === undefined) {
       thread.notice = item;
     } else if (!thread.latest || (item.order ?? 0) >= (thread.latest.order ?? 0)) {
       thread.latest = item;
     }
   }
-  const items: Exchange[] = [];
-  for (const { title, latest, notice } of threads.values()) {
-    if (latest) items.push({ ...latest, title });
-    // A queued report's arrival is an upper bound, not its send order.
-    if (!notice || (notice.received ?? Infinity) <= (latest?.order ?? 0)) continue;
-    const duplicate = latest?.from === "worker" && latest.text.trim() === notice.text.trim();
-    if (duplicate && notice.status !== "failed" && notice.status !== "stopped") continue;
-    items.push({ ...notice, title });
-  }
-  return items.map((item) => {
-    const prefix = item.text.slice(0, 2048);
-    const text = plainSummary(prefix, 128) || plainSummary(prefix.replace(/^\s*```.*$/gm, ""), 128);
-    return { ...item, text };
-  });
+  return Array.from(threads.values()).flatMap(summarize);
 }

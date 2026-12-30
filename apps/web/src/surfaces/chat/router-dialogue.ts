@@ -1,7 +1,7 @@
 import { hasCollaboration } from "./collaboration-model.ts";
 import { atPageBoundary } from "./locations.ts";
 import { hasThoughts } from "./thoughts-model.ts";
-import type { ChatRow, FailureRow, ProcessRow, TaskStep } from "./timeline.ts";
+import type { ChatRow, FailureRow, ProcessRow, Step, TaskStep } from "./timeline.ts";
 import { taskLineState, visibleWorkSteps } from "./work-model.ts";
 
 export type Execution = {
@@ -10,19 +10,32 @@ export type Execution = {
   partial: boolean;
 };
 
+function taskAlerts(rows: readonly ChatRow[]) {
+  const alerts = new Map<string, TaskStep[]>();
+  const seen = new Set<string>();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row?.kind === "gap" || row?.kind === "earlier") seen.clear();
+    if (row?.kind !== "process" || row.category === "decision") continue;
+    const blocked: TaskStep[] = [];
+    for (let j = row.steps.length - 1; j >= 0; j--) {
+      const step = row.steps[j];
+      if (step?.kind !== "task" || step.task.status === "cancelled" || seen.has(step.task.taskId))
+        continue;
+      seen.add(step.task.taskId);
+      if (taskLineState(step.task) !== "done") blocked.push(step);
+    }
+    if (blocked.length) alerts.set(row.key, blocked.reverse());
+  }
+  return alerts;
+}
+
 function executionFor(rows: readonly ChatRow[], start: number, end: number) {
   let message: ChatRow | undefined;
   const execution: Execution = { rows: [], partial: false };
-  const tasks = new Map<string, TaskStep>();
   for (let i = start; i < end; i++) {
     const row = rows[i];
     if (row?.kind === "process" && row.category !== "decision") {
-      for (const step of row.steps) {
-        if (step.kind !== "task") continue;
-        const status = taskLineState(step.task);
-        if (status === "failed" || status === "warning") tasks.set(step.task.taskId, step);
-        else tasks.delete(step.task.taskId);
-      }
       if (!visibleWorkSteps(row.steps).some((step) => step.kind !== "thinking")) continue;
       execution.rows.push(row);
       execution.partial ||= atPageBoundary(rows, i);
@@ -34,7 +47,7 @@ function executionFor(rows: readonly ChatRow[], start: number, end: number) {
   }
   const first = rows[start];
   if (first?.kind === "user") execution.turnKey = first.key;
-  return { message, execution, tasks };
+  return { message, execution };
 }
 
 export function currentExecution(dialogue: ReturnType<typeof routerDialogue>, opened: Execution) {
@@ -48,12 +61,14 @@ export function currentExecution(dialogue: ReturnType<typeof routerDialogue>, op
 export function routerDialogue(rows: readonly ChatRow[], focus?: ChatRow) {
   const visible: ChatRow[] = [];
   const actions = new Map<string, Execution>();
-  const alerts = new Map<string, TaskStep[]>();
+  const alerts = taskAlerts(rows);
+  const collaborations = new Map<string, Step[]>();
   const detached: Execution = { rows: [], partial: false };
   let date: ChatRow | undefined;
 
   function turn(start: number, end: number) {
-    const { message, execution, tasks } = executionFor(rows, start, end);
+    const { message, execution } = executionFor(rows, start, end);
+    let exchanges: Step[] | undefined;
     if (execution.rows.length) {
       if (message) actions.set(message.key, execution);
       else {
@@ -68,22 +83,25 @@ export function routerDialogue(rows: readonly ChatRow[], focus?: ChatRow) {
         date = row;
         continue;
       }
-      if (row.kind === "notice" && (row.internal || row.redundantAnswered) && row !== focus)
-        continue;
+      if (row.kind === "notice" && row.internal && row !== focus) continue;
+      if (row.kind === "failure" && row.state === "past" && row !== focus) continue;
       if (row.kind === "process" && row.category !== "decision") {
-        const blocked = row.steps.filter(
-          (step): step is TaskStep => step.kind === "task" && tasks.get(step.task.taskId) === step,
-        );
-        if (blocked.length) alerts.set(row.key, blocked);
+        if (hasCollaboration(row.steps)) {
+          if (!exchanges) {
+            exchanges = [];
+            collaborations.set(row.key, exchanges);
+          }
+          exchanges.push(...row.steps);
+        }
         if (
           row !== focus &&
-          !blocked.length &&
-          !hasCollaboration(row.steps) &&
+          !alerts.has(row.key) &&
+          !collaborations.has(row.key) &&
           !hasThoughts(row.steps)
         )
           continue;
-      }
-      if (row.kind === "failure" && row.state === "past" && row !== focus) continue;
+      } else exchanges = undefined;
+      if (row.kind === "notice" && row.redundantAnswered && row !== focus) continue;
       const previous = visible.at(-1);
       if (
         row.kind === "notice" &&
@@ -115,5 +133,5 @@ export function routerDialogue(rows: readonly ChatRow[], focus?: ChatRow) {
     }
   }
   turn(start, rows.length);
-  return { rows: visible, actions, alerts, detached };
+  return { rows: visible, actions, alerts, collaborations, detached };
 }
