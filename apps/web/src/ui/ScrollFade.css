@@ -1,0 +1,45 @@
+.ui-scroll-fade {
+  --fade-depth: min(.75lh, 30%);
+  position: relative;
+  min-width: 0;
+  max-height: var(--scroll-fade-height, none);
+}
+.ui-scroll-fade-view {
+  max-height: inherit;
+  overflow-y: auto;
+  overscroll-behavior-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ui-scroll-fade-view > div { display: flow-root; }
+.ui-scroll-fade:has(> .ui-scroll-fade-view:focus-visible) {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+.ui-scroll-fade-view:focus-visible { outline: none; }
+.ui-scroll-fade[data-above="true"] { --fade-top: #0003; }
+.ui-scroll-fade[data-below="true"] { --fade-bottom: #0003; }
+.ui-scroll-fade:is([data-above="true"], [data-below="true"]) > .ui-scroll-fade-view {
+  mask-image: linear-gradient(to bottom,
+    var(--fade-top, black), black var(--fade-depth),
+    black calc(100% - var(--fade-depth)), var(--fade-bottom, black));
+}
+.ui-scroll-fade[data-above="true"]::before,
+.ui-scroll-fade[data-below="true"]::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  inset-inline: 0;
+  height: var(--fade-depth);
+  backdrop-filter: blur(1.2px);
+  mask-image: linear-gradient(black, transparent);
+}
+.ui-scroll-fade::before { top: 0; }
+.ui-scroll-fade::after {
+  bottom: 0;
+  transform: scaleY(-1);
+}

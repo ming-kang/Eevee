@@ -1,0 +1,40 @@
+.ct-collaboration {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding-block: 4px;
+}
+.ct-exchange {
+  display: block;
+  border-inline-start: 2px solid var(--border-strong);
+  padding-inline-start: 10px;
+  text-align: left;
+  text-decoration: none;
+  color: var(--text-secondary);
+}
+.ct-exchange-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  font: 500 var(--ui-text-xs)/18px var(--font-ui);
+  color: var(--text-tertiary);
+}
+.ct-exchange-title {
+  flex: 1 1 5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.ct-exchange-body {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--message-size);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ct-exchange:is(:hover, :focus-visible) { border-color: var(--link); color: var(--text-body); }
+.ct-exchange:is(:hover, :focus-visible) .ct-exchange-heading { color: var(--link); }

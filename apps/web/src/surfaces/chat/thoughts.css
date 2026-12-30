@@ -1,0 +1,10 @@
+.ct-thinking, .ct-thoughts {
+  color: var(--text-secondary);
+  font: var(--ui-text-md)/1.5 var(--font-ui);
+}
+.ct-thinking { padding-block: 5px; }
+.ct-thoughts .ct-fold-body {
+  --scroll-fade-height: 3lh;
+  line-height: 1.5;
+}
+.ct-thoughts-text { white-space: pre-wrap; }
