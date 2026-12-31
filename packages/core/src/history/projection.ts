@@ -51,7 +51,7 @@ export function originalInput(input: RouterInputData) {
   const files = input.files ?? input.attachments ?? [];
   const imageCount = files.filter(isImageAttachment).length;
   const references = files.map((file) => {
-    if (file.kind === "asset") return `[file: ${file.name} · eevee:asset/${file.assetId}]`;
+    if (file.kind === "asset") return `[file: ${file.name} · ${formatEeveeRef(file)}]`;
     if (file.kind === "local") return `[local: ${file.path}]`;
     const reference = formatEeveeRef({ kind: "file", workspace: file.workspace, path: file.path });
     return `[file: ${file.path} · ${reference}]`;

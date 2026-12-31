@@ -61,7 +61,7 @@ function AssetList({ projectId }: { projectId: ProjectId }) {
             <div>
               <bdi>{file.name}</bdi>
               <div className="st-note">
-                {size(file.size)} · {file.assetId.slice(0, 8)}
+                {size(file.size)} · {file.assetId}
                 {reason && ` · ${p[reason]}`}
               </div>
             </div>

@@ -1,5 +1,6 @@
 import {
   API_PREFIX,
+  assetUrl,
   type EeveeFileRef,
   formatEeveeRef,
   type LinkOrigin,
@@ -106,6 +107,7 @@ export function parseMarkdownLink(
   if (ref.kind === "file") return projectId && fileLink(projectId, ref);
   const id = ref.projectId ?? projectId;
   if (!id) return;
+  if (ref.kind === "asset") return { kind: "external", href: assetUrl(id, ref.assetId) };
   if (ref.kind === "ticket")
     return { kind: "internal", route: { projectId: id, view: "ticket", ticketId: ref.ticketId } };
   const entry = ref.kind === "message" ? String(ref.entryId) : undefined;

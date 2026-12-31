@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  AssetId,
   type ConfigBundle,
   CreateProjectRequestSchema,
   EngineSettingsPatchSchema,
@@ -125,7 +126,7 @@ test("unloaded environment cannot be cleared; concurrent changes block only over
 test("deletion is blocked for all four draft locations, pending uploads, reads and failed storage", () => {
   const file = readyFile({
     kind: "asset",
-    assetId: "id",
+    assetId: AssetId.from(1),
     name: "local.txt",
     size: 1,
     mimeType: "text/plain",
@@ -134,7 +135,7 @@ test("deletion is blocked for all four draft locations, pending uploads, reads a
   const referenced = { ...empty, attachments: [file] };
   const previous: Draft = { ...empty, returned: { id: 1, mode: "followUp", previous: referenced } };
   const free = { draft: empty, sending: false };
-  assert.equal(assetBlock(free, "id"), undefined);
+  assert.equal(assetBlock(free, "a-1"), undefined);
   for (const state of [
     { loading: true },
     { unsaved: true },
@@ -146,7 +147,7 @@ test("deletion is blocked for all four draft locations, pending uploads, reads a
       },
     },
   ]) {
-    assert.equal(assetBlock({ ...free, ...state }, "id"), "unknown");
+    assert.equal(assetBlock({ ...free, ...state }, "a-1"), "unknown");
   }
   for (const state of [
     { draft: referenced },
@@ -154,7 +155,7 @@ test("deletion is blocked for all four draft locations, pending uploads, reads a
     { outbox: referenced },
     { outbox: previous },
   ]) {
-    assert.equal(assetBlock({ ...free, ...state }, "id"), "referenced");
+    assert.equal(assetBlock({ ...free, ...state }, "a-1"), "referenced");
     assert.equal(assetBlock({ ...free, ...state }, "other"), undefined);
   }
 });

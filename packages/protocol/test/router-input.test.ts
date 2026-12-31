@@ -11,7 +11,7 @@ import {
 
 const attachment = {
   kind: "asset",
-  assetId: "1497fe62-55d2-494e-b9fa-84cf0bad1d32",
+  assetId: "a-1",
   name: "same.png",
   mimeType: "image/png",
   size: 27,
@@ -45,6 +45,7 @@ test("Router inputs preserve originals, local references, and structured feedbac
     { annotations: [{}] },
     { annotations: [{ source: { kind: "report" } }] },
     { attachments: [{ ...attachment, assetId: "../another" }] },
+    { attachments: [{ ...attachment, assetId: "1497fe62-55d2-494e-b9fa-84cf0bad1d32" }] },
     { attachments: [{ kind: "inline", data: "YWJj", mimeType: "image/png" }] },
   ])
     assert.equal(validateWithSchema(SendMessageRequestSchema, invalid).ok, false);

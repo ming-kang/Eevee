@@ -163,12 +163,7 @@ test("workspace mutation rejects ambiguous, read-only and view references; creat
   const ambiguous = await run("read", { path: "eevee:file/note.txt" }, true);
   for (const key of ["ws-1", "ws-2"])
     assert.ok(ambiguous.includes(`eevee:file/note.txt?workspace=${key}`));
-  for (const path of [
-    "eevee:file/note.txt",
-    "eevee:file/missing.txt",
-    "eevee:t-1",
-    "eevee:asset/example",
-  ]) {
+  for (const path of ["eevee:file/note.txt", "eevee:file/missing.txt", "eevee:t-1", "eevee:a-1"]) {
     await run("write", { path, content: "no" }, true);
   }
   for (const view of ["#L1", "&diff", "#section"]) {

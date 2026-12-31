@@ -1,9 +1,8 @@
-import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, statfs } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { defineDocFamily, type Harness } from "@earendil-works/pi-durable";
+import { defineDoc, defineDocFamily, type Harness } from "@earendil-works/pi-durable";
 import { errorCode } from "@eevee/agent";
 import {
   InputAssetDoc,
@@ -13,6 +12,7 @@ import {
 } from "@eevee/core";
 import {
   type AssetAttachment,
+  AssetId,
   MAX_ASSET_BYTES,
   type ProjectId,
   type UploadAssetRequest,
@@ -36,7 +36,15 @@ import { KeyedSerialQueue } from "./serial-queue.ts";
 
 export { resolveAssetFile } from "./asset-files.ts";
 
-const UploadDoc = defineDocFamily<{ assetId?: string }, null>({
+const AssetIndexDoc = defineDoc<{ last: number }>({
+  kind: "eevee.asset-index",
+  scope: "session",
+  version: 1,
+  initial: () => ({ last: 0 }),
+  checkpointWhen: () => true,
+});
+
+const UploadDoc = defineDocFamily<{ assetId?: AssetId }, null>({
   kind: "eevee.asset-upload",
   scope: "session",
   version: 1,
@@ -124,7 +132,12 @@ async function transfer(
   const { requestId, name, mimeType, size } = input;
   const prior = (await harness.snapshot(UploadDoc, requestId, context))?.assetId;
   if (!prior && !stream) return;
-  const assetId = prior ?? randomUUID();
+  const assetId =
+    prior ??
+    (await harness.commit(async (tx) => {
+      const index = await tx.doc(AssetIndexDoc);
+      return AssetId.from(++index.last);
+    }, context));
   const file: AssetAttachment = { kind: "asset", assetId, name, mimeType, size };
   const root = join(dir, "assets");
   if (prior && (await resume(harness, dir, file, stream))) return file;

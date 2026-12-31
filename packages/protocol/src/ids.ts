@@ -47,6 +47,7 @@ export const ProjectId = {
 };
 
 export const WorkspaceId = serial("ws");
+export const AssetId = serial("a");
 export const TicketId = serial("t");
 export const QuestionId = serial("q");
 export const WorkerId = serial("w");
@@ -54,6 +55,7 @@ export const BackgroundTaskId = serial("task");
 
 export type ProjectId = Static<typeof ProjectId.schema>;
 export type WorkspaceId = Static<typeof WorkspaceId.schema>;
+export type AssetId = Static<typeof AssetId.schema>;
 export type TicketId = Static<typeof TicketId.schema>;
 export type QuestionId = Static<typeof QuestionId.schema>;
 export type WorkerId = Static<typeof WorkerId.schema>;

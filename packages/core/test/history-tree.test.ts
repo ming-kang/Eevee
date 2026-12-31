@@ -10,7 +10,7 @@ import {
   ROOT_CONVERSATION_ID,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { annotationBlock, INPUT_ENTRY_KIND } from "@eevee/protocol";
+import { AssetId, annotationBlock, INPUT_ENTRY_KIND } from "@eevee/protocol";
 import { projectExchanges, syncEvents } from "../src/history/projection.ts";
 import type {
   HistoryUpdate,
@@ -155,7 +155,7 @@ test("user tree previews only unwrap valid annotation envelopes and keep attachm
           name: "image.png",
           mimeType: "image/png",
           size: 10,
-          assetId: "00000000-0000-4000-8000-000000000001",
+          assetId: AssetId.from(1),
         },
       ],
     },
@@ -164,6 +164,7 @@ test("user tree previews only unwrap valid annotation envelopes and keep attachm
   assert.ok(projected);
   const attachmentRow = readTree(treeIndex([[{ ...projected, id: 0 }]]), { source: "user" })
     .rows[0];
+  assert.ok(projected.text.includes("eevee:a-1"));
   assert.ok(projected.text.includes("eevee:file/notes.md?workspace=ws-1"));
   assert.equal(attachmentRow?.preview, "检查这张截图\nAttachment English words survive intact.");
   assert.equal(attachmentRow?.files?.length, 2);

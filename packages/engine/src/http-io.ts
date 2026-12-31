@@ -6,7 +6,7 @@ import { bool, int, obj, opt, type Schema, type Static } from "@earendil-works/p
 import { errorMessage } from "@eevee/agent";
 import type { OutputReadOptions } from "@eevee/core";
 import {
-  AssetIdSchema,
+  AssetId,
   BackgroundTaskId,
   type CodedError,
   type EntriesQuery,
@@ -505,7 +505,7 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   taskId: (raw) => parseWithSchema(BackgroundTaskId.schema, raw, "taskId"),
   entryId: (raw) =>
     parseWithSchema(int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }), Number(raw), "entryId"),
-  assetId: (raw) => parseWithSchema(AssetIdSchema, raw, "assetId"),
+  assetId: (raw) => parseWithSchema(AssetId.schema, raw, "assetId"),
   blobId: (raw) => {
     if (!isBlobId(raw)) throw new EngineError("invalid_request", "Invalid blob ID");
     return raw;

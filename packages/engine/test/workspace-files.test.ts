@@ -891,7 +891,7 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
       const modelText = userMsg.content
         .flatMap((part) => (part.type === "text" ? [part.text] : []))
         .join("\n");
-      assert.ok(modelText.includes(`eevee:asset/${asset.assetId}`));
+      assert.ok(modelText.includes(`eevee:${asset.assetId}`));
       assert.match(modelText, /export const ok = true/);
       assert.ok(modelText.endsWith("Review @src/app.ts"));
     } finally {

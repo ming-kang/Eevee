@@ -123,7 +123,7 @@ async function collectMentions(
         ids.add(source.ticketId);
     }
     for (const ref of extractMarkdownRefs(body, message.role)) {
-      if (ref.kind === "file") continue;
+      if (ref.kind === "file" || ref.kind === "asset") continue;
       if (ref.projectId !== undefined && ref.projectId !== projectId) continue;
       if (ref.kind === "ticket") {
         ids.add(ref.ticketId);

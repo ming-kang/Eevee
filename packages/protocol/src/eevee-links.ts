@@ -1,4 +1,4 @@
-import { ProjectId, TicketId, WorkerId, WorkspaceId } from "./ids.ts";
+import { AssetId, ProjectId, TicketId, WorkerId, WorkspaceId } from "./ids.ts";
 import type { Workspace } from "./schemas/project.ts";
 
 export type EeveeTicketRef = {
@@ -30,7 +30,14 @@ export type EeveeMessageRef = {
   readonly workerId?: WorkerId;
 };
 
-export type EeveeRef = EeveeTicketRef | EeveeWorkerRef | EeveeFileRef | EeveeMessageRef;
+export type EeveeAssetRef = {
+  readonly kind: "asset";
+  readonly projectId?: ProjectId;
+  readonly assetId: AssetId;
+};
+
+export type EeveeRef =
+  EeveeTicketRef | EeveeWorkerRef | EeveeFileRef | EeveeMessageRef | EeveeAssetRef;
 
 const LINE_HASH = /^L([1-9]\d*)(?:-L?([1-9]\d*))?$/;
 const LINE_LIKE = /^L\d/;
@@ -52,7 +59,7 @@ function messageEntryId(segment: string | undefined): number | undefined {
 
 function parseResource(
   path: string,
-): EeveeTicketRef | EeveeWorkerRef | EeveeMessageRef | undefined {
+): EeveeTicketRef | EeveeWorkerRef | EeveeMessageRef | EeveeAssetRef | undefined {
   const parts = path.split("/");
   const scope = ProjectId.is(parts[0]) ? { projectId: parts[0] } : {};
   if (scope.projectId) parts.shift();
@@ -64,6 +71,7 @@ function parseResource(
     return;
   }
   if (parts.length !== 1) return;
+  if (AssetId.is(id)) return { kind: "asset", ...scope, assetId: id };
   if (TicketId.is(id)) return { kind: "ticket", ...scope, ticketId: id };
   const entryId = messageEntryId(id);
   return entryId === undefined ? undefined : { kind: "message", ...scope, entryId };
@@ -96,6 +104,7 @@ export function formatEeveeRef(ref: EeveeRef): string {
   if (ref.kind === "file") return formatFileRef(ref);
   const scope = ref.projectId === undefined ? "" : `${ProjectId.parse(ref.projectId)}/`;
   const base = `eevee:${scope}`;
+  if (ref.kind === "asset") return base + AssetId.parse(ref.assetId);
   if (ref.kind === "message") {
     if (safePositiveInt(String(ref.entryId)) !== ref.entryId)
       throw new RangeError("Invalid message ID");

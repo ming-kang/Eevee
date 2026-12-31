@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { type FauxResponseFactory, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
-import { INPUT_ENTRY_KIND, routerInputData } from "@eevee/protocol";
+import { AssetId, INPUT_ENTRY_KIND, routerInputData } from "@eevee/protocol";
 import { RouterReceiptDoc, RouterReturnsDoc } from "../src/docs.ts";
 import { conversationEntries, openTestProject } from "./project-fixture.ts";
 
@@ -56,7 +56,7 @@ test("withdrawn originals survive lost replies and restart, with only one succes
         files: [
           {
             kind: "asset",
-            assetId: "12345678-0000-4000-8000-000000000000",
+            assetId: AssetId.from(1),
             name: "missing",
             mimeType: "text/plain",
             size: 1,

@@ -6,12 +6,7 @@ import {
   type SubmissionId,
   type Tx,
 } from "@earendil-works/pi-durable";
-import {
-  type AssetAttachment,
-  AssetIdSchema,
-  type MessageAttachment,
-  validateWithSchema,
-} from "@eevee/protocol";
+import { type AssetAttachment, AssetId, type MessageAttachment } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
 import { visibleRouterInput } from "./history/visibility.ts";
 
@@ -41,12 +36,12 @@ export function matchesInputAsset(a: AssetAttachment, b: AssetAttachment): boole
 
 function unavailable(assetId: string) {
   return new ProjectError("file_not_found", "Input asset unavailable", {
-    params: { path: `eevee:asset/${assetId}` },
+    params: { path: `eevee:${assetId}` },
   });
 }
 
 function assetRecord(reader: Pick<DocumentReader, "snapshot">, assetId: string, context: Context) {
-  if (!validateWithSchema(AssetIdSchema, assetId).ok) throw unavailable(assetId);
+  if (!AssetId.is(assetId)) throw unavailable(assetId);
   return reader.snapshot(InputAssetDoc, assetId, context);
 }
 

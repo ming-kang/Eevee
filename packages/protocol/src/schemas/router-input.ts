@@ -11,13 +11,16 @@ import {
   union,
 } from "@earendil-works/pi-schema";
 import { AnnotationSchema } from "../annotations.ts";
-import { API_PREFIX, type ProjectId, validateWithSchema, WorkspaceKeySchema } from "./common.ts";
+import {
+  API_PREFIX,
+  AssetId,
+  type ProjectId,
+  validateWithSchema,
+  WorkspaceKeySchema,
+} from "./common.ts";
 
 export const INPUT_ENTRY_KIND = "eevee.input";
 export const MAX_ASSET_BYTES = 500_000_000;
-export const AssetIdSchema = str({
-  pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-});
 const RequestIdSchema = str({ pattern: "^[A-Za-z0-9._:-]{1,128}$" });
 const size = int({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 const path = str({ minLength: 1, pattern: "^[^\\x00]+$" });
@@ -26,7 +29,7 @@ const mimeType = str({ minLength: 1, maxLength: 255, pattern: "^[^\\x00\\r\\n]+$
 const asset = { name, mimeType, size: int({ minimum: 0, maximum: MAX_ASSET_BYTES }) };
 export const UploadAssetRequestSchema = obj({ requestId: RequestIdSchema, ...asset });
 export type UploadAssetRequest = Static<typeof UploadAssetRequestSchema>;
-export const AssetAttachmentSchema = obj({ kind: lit("asset"), assetId: AssetIdSchema, ...asset });
+export const AssetAttachmentSchema = obj({ kind: lit("asset"), assetId: AssetId.schema, ...asset });
 export type AssetAttachment = Static<typeof AssetAttachmentSchema>;
 export const ProjectAssetUsageSchema = obj({
   boundBytes: size,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  AssetId,
   isAnnotation,
   type ProjectId as Project,
   ProjectId,
@@ -85,7 +86,7 @@ test("copy preserves the original message and carries selected files by key", ()
 });
 
 test("only same-project blobs or inline image data are used; asset images replace corresponding model previews", () => {
-  const id = "43e621ad-b688-4ab6-b241-d6ef3624a39e";
+  const id = AssetId.from(1);
   const img = { type: "image", mimeType: "image/png" };
   const good = `/api/projects/${projectId}/blobs/${"f".repeat(64)}`;
   const content = [

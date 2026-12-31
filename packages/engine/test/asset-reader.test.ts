@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { hash, randomUUID } from "node:crypto";
+import { hash } from "node:crypto";
 import fs, { type FileHandle, link, mkdir, readFile, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -8,6 +8,7 @@ import test, { type TestContext } from "node:test";
 import { BACKGROUND_CONTEXT as context, withCancel } from "@earendil-works/chord/context";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import type { VerifiedInputAsset } from "@eevee/core";
+import { AssetId } from "@eevee/protocol";
 import { createAssetReader } from "../src/asset-reader.ts";
 
 async function fixture(t: TestContext, onCopy?: (file: FileHandle) => void) {
@@ -42,10 +43,11 @@ async function fixture(t: TestContext, onCopy?: (file: FileHandle) => void) {
     await assets.close();
     await root.remove();
   });
+  let serial = 0;
   async function upload(name: string, data: Buffer) {
     const asset: VerifiedInputAsset = {
       kind: "asset",
-      assetId: randomUUID(),
+      assetId: AssetId.from(++serial),
       size: data.length,
       name,
       mimeType: "application/octet-stream",
@@ -114,7 +116,12 @@ test("verification reads each original byte once, including the header and the w
 test("invalid attachment metadata and missing project originals are rejected before staging", async (t) => {
   const { assets, upload, copies, originals } = await fixture(t);
   const { asset } = await upload("sample.txt", Buffer.from("one"));
-  for (const invalid of [{ assetId: randomUUID() }, { size: 2 }, { sha256: "bad" }, { name: "" }]) {
+  for (const invalid of [
+    { assetId: AssetId.from(100) },
+    { size: 2 },
+    { sha256: "bad" },
+    { name: "" },
+  ]) {
     await assert.rejects(assets.open({ ...asset, ...invalid }, "local_path", context), {
       code: "file_not_found",
     });

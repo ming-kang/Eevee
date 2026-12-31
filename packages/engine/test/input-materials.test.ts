@@ -29,21 +29,24 @@ test("Router can read bound originals but binary tools get a disposable copy", a
         new Blob(["BM: a line from notes"], { type: "text/plain" }),
       );
       const other = await upload("draft.txt", new Blob(["not submitted"], { type: "text/plain" }));
-      const archiveRef = `eevee:asset/${archive.assetId}`;
-      const notesRef = `eevee:asset/${notes.assetId}`;
+      const archiveRef = `eevee:${archive.assetId}`;
+      const notesRef = `eevee:${id}/${notes.assetId}`;
+      const foreign = `eevee:p-0000000001/${notes.assetId}`;
       const source = join(dir, "home", "projects", id, "assets", notes.assetId, "original");
       requests.push(
         ...[archive, notes, other].map((asset) =>
-          fauxToolCall("read", { path: `eevee:asset/${asset.assetId}` }),
+          fauxToolCall("read", { path: `eevee:${asset.assetId}` }),
         ),
         fauxToolCall("local_path", { path: archiveRef }),
-        fauxToolCall("local_path", { path: `eevee:asset/${other.assetId}` }),
+        fauxToolCall("local_path", { path: `eevee:${other.assetId}` }),
         fauxToolCall("codemode", {
           code: `const copy = await tools.local_path({path: '${notesRef}'});
           if (!copy.workingCopy || copy.ref !== '${notesRef}') throw Error('invalid copy');
           return copy.path;`,
         }),
         fauxToolCall("write", { path: source, content: "forbidden" }),
+        fauxToolCall("read", { path: foreign }),
+        fauxToolCall("local_path", { path: foreign }),
       );
       using lease = await engine.acquireProject(id);
       await client.sendRouterMessage(id, {
@@ -51,7 +54,8 @@ test("Router can read bound originals but binary tools get a disposable copy", a
         attachments: [archive, notes],
       });
       await lease.handle.root.waitForIdle(BACKGROUND_CONTEXT);
-      assert.equal(results.length, 7);
+      assert.equal(results.length, 9);
+      for (const result of results.slice(7)) assert.match(result, /another project/);
       assert.match(results[0] ?? "", /local_path/);
       assert.doesNotMatch(results[0] ?? "", /Working copy:/);
       assert.ok(results[3]?.includes(archiveRef));
@@ -109,7 +113,7 @@ test("disabled attachment tools cannot be recovered through Code Mode or binary 
         { requestId: "binary", name: "test.bin", mimeType: body.type, size: body.size },
         body,
       );
-      const path = `eevee:asset/${file.assetId}`;
+      const path = `eevee:${file.assetId}`;
       const direct = () => fauxToolCall("local_path", { path });
       const script = () =>
         fauxToolCall("codemode", { code: `return await tools.local_path({path:'${path}'})` });
@@ -163,7 +167,7 @@ test("Router reads only assets already placed in the visible conversation", asyn
         { requestId: "test", name: "sample.txt", mimeType: body.type, size: body.size },
         body,
       );
-      path = `eevee:asset/${asset.assetId}`;
+      path = `eevee:${asset.assetId}`;
       await client.sendRouterMessage(id, { text: "wait" });
       await started.promise;
       try {

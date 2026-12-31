@@ -17,7 +17,14 @@ import {
   truncateHead,
   utf8HeadClip,
 } from "@eevee/agent";
-import { guidePath, parseEeveeRef, type WorkerId } from "@eevee/protocol";
+import {
+  type EeveeAssetRef,
+  formatEeveeRef,
+  guidePath,
+  type ProjectId,
+  parseEeveeRef,
+  type WorkerId,
+} from "@eevee/protocol";
 import { ProjectIndexDoc } from "../docs.ts";
 import { guideText } from "../guides.ts";
 import { originalInput } from "../history/projection.ts";
@@ -46,7 +53,17 @@ export type OpenInputAsset = (
   | { kind: "workingCopy"; path: string }
 >;
 
-export const assetPrefix = "eevee:asset/";
+export async function checkProjectScope(
+  projectId: ProjectId | undefined,
+  api: ToolExecutionApi,
+  context: Context,
+) {
+  if (
+    projectId !== undefined &&
+    projectId !== (await api.snapshot(ProjectIndexDoc, context))?.projectId
+  )
+    throw new Error("This link belongs to another project.");
+}
 
 function assetError(error: unknown, path: string, context: Context): Error {
   const code = errorCode(error);
@@ -79,16 +96,16 @@ function assetError(error: unknown, path: string, context: Context): Error {
 export async function openToolAsset(
   openAsset: OpenInputAsset | undefined,
   intent: "read" | "local_path",
-  path: string,
+  ref: EeveeAssetRef,
   api: ToolExecutionApi,
   context: Context,
 ) {
   if (!openAsset) throw new Error("Input asset unavailable.");
-  const asset = await visibleInputAsset(api, path.slice(assetPrefix.length), context);
+  const asset = await visibleInputAsset(api, ref.assetId, context);
   try {
     return { asset, opened: await openAsset(asset, intent, context) };
   } catch (error) {
-    throw assetError(error, path, context);
+    throw assetError(error, formatEeveeRef(ref), context);
   }
 }
 
@@ -105,7 +122,7 @@ export function wrapUniversalRead(deps: ReadDeps) {
     getIndex &&
       "Read an exact Router message (eevee:m-3) or original input (eevee:input/<requestId>).",
     openAsset &&
-      "Preview text or images from an imported file by its read-only eevee:asset/… reference.",
+      "Preview text or images from an imported file by its read-only reference (eevee:a-1).",
     "Workspace links (eevee:file/src/main.ts#L2-L5) select lines unless offset or limit is supplied, which pages the whole file instead.",
   ]
     .filter(Boolean)
@@ -115,38 +132,6 @@ export function wrapUniversalRead(deps: ReadDeps) {
     description: `${files.description} ${links}`,
     async execute(args, api, context) {
       try {
-        if (args.path.startsWith(assetPrefix)) {
-          const { asset, opened } = await openToolAsset(openAsset, "read", args.path, api, context);
-          if (opened.kind === "binary") {
-            const local = (await api.agent(context)).tools.some(
-              (tool) => tool.name === "local_path",
-            );
-            const hint = local ? ` Use local_path with ${args.path} for a working copy.` : "";
-            return resourceLines(
-              `${asset.name} (${asset.mimeType}, ${asset.size} bytes) cannot be previewed.${hint}`,
-              { path: args.path },
-            );
-          }
-          if (opened.kind !== "preview") return toolErrorResult("Input preview unavailable.");
-          const result = await readPreview(files, opened.reader, args, api, context).catch(
-            (error: unknown) => {
-              if (
-                error instanceof Error &&
-                /^Offset \d+ is beyond end of file \(\d+ lines total\)$/.test(error.message)
-              )
-                throw error;
-              throw assetError(error, args.path, context);
-            },
-          );
-          if (result.kind || !result.diagnostics) return result;
-          return {
-            ...result,
-            diagnostics: result.diagnostics.map((item) => ({
-              ...item,
-              message: item.message.replace(/ Use bash: .*/, ""),
-            })),
-          };
-        }
         return await executeUniversalRead(args, api, context, files, deps);
       } catch (error) {
         return toolErrorResult(error instanceof Error ? error.message : String(error));
@@ -171,7 +156,7 @@ async function executeUniversalRead(
   api: Parameters<BaseRead["execute"]>[1],
   context: Parameters<BaseRead["execute"]>[2],
   files: BaseRead,
-  { config, getIndex }: ReadDeps,
+  { config, getIndex, openAsset }: ReadDeps,
 ) {
   const guide = guidePath(args.path);
   if (guide !== undefined) {
@@ -208,11 +193,37 @@ async function executeUniversalRead(
     const env = api.env && exactFileEnv(api.env, path);
     return files.execute(input, { ...api, env }, context);
   }
-  if (
-    ref.projectId !== undefined &&
-    ref.projectId !== (await api.snapshot(ProjectIndexDoc, context))?.projectId
-  )
-    throw new Error("This link belongs to another project.");
+  await checkProjectScope(ref.projectId, api, context);
+  if (ref.kind === "asset") {
+    const { asset, opened } = await openToolAsset(openAsset, "read", ref, api, context);
+    if (opened.kind === "binary") {
+      const local = (await api.agent(context)).tools.some((tool) => tool.name === "local_path");
+      const hint = local ? ` Use local_path with ${args.path} for a working copy.` : "";
+      return resourceLines(
+        `${asset.name} (${asset.mimeType}, ${asset.size} bytes) cannot be previewed.${hint}`,
+        { path: args.path },
+      );
+    }
+    if (opened.kind !== "preview") return toolErrorResult("Input preview unavailable.");
+    const result = await readPreview(files, opened.reader, args, api, context).catch(
+      (error: unknown) => {
+        if (
+          error instanceof Error &&
+          /^Offset \d+ is beyond end of file \(\d+ lines total\)$/.test(error.message)
+        )
+          throw error;
+        throw assetError(error, args.path, context);
+      },
+    );
+    if (result.kind || !result.diagnostics) return result;
+    return {
+      ...result,
+      diagnostics: result.diagnostics.map((item) => ({
+        ...item,
+        message: item.message.replace(/ Use bash: .*/, ""),
+      })),
+    };
+  }
 
   if (ref.kind === "message" && ref.workerId === undefined) {
     if (!getIndex) throw new Error("History is unavailable.");

@@ -119,7 +119,7 @@ async function prepareFile(
     file.kind === "workspace"
       ? formatEeveeRef({ kind: "file", workspace: file.workspace, path: file.path })
       : file.kind === "asset"
-        ? `eevee:asset/${file.assetId}`
+        ? formatEeveeRef(file)
         : file.path;
   const unavailable = () =>
     new EngineError("file_not_found", `File unavailable: ${reference}`, {

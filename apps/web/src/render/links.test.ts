@@ -19,6 +19,17 @@ const taskId = BackgroundTaskId.from(3);
 const source = { entryId: 8 };
 const resolve = (link: string) => parseMarkdownLink(link, projectId, origin, source);
 
+test("imported file links download the selected project's original", () => {
+  for (const id of [projectId, other]) {
+    const address = id === projectId ? "eevee:a-2" : `eevee:${id}/a-2`;
+    assert.deepEqual(resolve(address), {
+      kind: "external",
+      href: `/api/projects/${id}/assets/a-2`,
+    });
+  }
+  assert.equal(resolve("eevee:a-02"), undefined);
+});
+
 test("content without an origin cannot query today's workspace table", () => {
   for (const href of [
     "文%20件.png",

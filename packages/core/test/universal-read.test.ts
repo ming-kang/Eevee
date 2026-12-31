@@ -9,7 +9,7 @@ import {
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import type { EntryId } from "@earendil-works/pi-durable";
-import type { TicketId, WorkerId } from "@eevee/protocol";
+import { AssetId, type TicketId, type WorkerId } from "@eevee/protocol";
 import { ProjectIndexDoc } from "../src/docs.ts";
 import type { RouterHistoryIndex } from "../src/history/records.ts";
 import { InputAssetDoc } from "../src/input-assets.ts";
@@ -47,7 +47,7 @@ function memoryHistoryIndex(): RouterHistoryIndex {
 }
 
 test("asset tools distinguish cancellation, storage failures and a missing original without showing internal paths", async (t) => {
-  const assetId = "12345678-0000-4000-8000-000000000000";
+  const assetId = AssetId.from(1);
   const file = {
     kind: "asset" as const,
     assetId,
@@ -55,7 +55,7 @@ test("asset tools distinguish cancellation, storage failures and a missing origi
     size: 42,
     mimeType: "text/plain",
   };
-  const path = `eevee:asset/${assetId}`;
+  const path = `eevee:${assetId}`;
   let code = "";
   const f = await openTestProject({
     project: {

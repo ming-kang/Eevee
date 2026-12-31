@@ -829,7 +829,7 @@ test("two Workers open one Router image directly and in Code Mode; reset revokes
         project: { id },
       } = await client.createProject({ workspaces: [dir] });
       const image = await uploadImage(client, id);
-      path = `eevee:asset/${image.assetId}`;
+      path = `eevee:${image.assetId}`;
       using lease = await engine.acquireProject(id);
       await client.sendRouterMessage(id, { attachments: [image] });
       await lease.handle.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -905,7 +905,7 @@ test("A text-only model receives a file reference, replaying with vision does no
       const { entries } = await client.listAgentEntries(project.id, { kind: "router" });
       const submitted = entries.find((entry) => entry.kind === INPUT_ENTRY_KIND);
       assert.deepEqual(routerInputData(submitted)?.attachments, [image]);
-      assert.ok(JSON.stringify(submitted?.model).includes(`eevee:asset/${image.assetId}`));
+      assert.ok(JSON.stringify(submitted?.model).includes(`eevee:${image.assetId}`));
       assert.doesNotMatch(JSON.stringify(submitted?.model), /blobUrl/);
       await client.patchSettings({ models: { router: vision } });
       assert.deepEqual(await client.sendRouterMessage(project.id, request), {

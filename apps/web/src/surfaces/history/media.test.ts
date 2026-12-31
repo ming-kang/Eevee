@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  AssetId,
   assetUrl,
   isProjectImage,
   type MessageAttachment,
@@ -33,7 +34,7 @@ test("History Markdown images are restricted to project image files", () => {
 });
 
 test("History displays assets and workspace images by MIME or suffix without fetching local paths", () => {
-  const assetId = "8628ceba-1985-47a6-9fda-c9933a383b1f";
+  const assetId = AssetId.from(1);
   const local: MessageAttachment = {
     kind: "local",
     path: "C:/private/photo.jpg",

@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { VerifiedInputAsset } from "@eevee/core";
-import { AssetIdSchema, validateWithSchema } from "@eevee/protocol";
+import { AssetId } from "@eevee/protocol";
 import { sniffImageMime } from "./conversation-blobs.ts";
 import { EngineError } from "./engine-error.ts";
 
@@ -21,7 +21,7 @@ export async function exists(path: string) {
 
 export function unavailable(id: string) {
   return new EngineError("file_not_found", "Asset original unavailable", {
-    params: { path: `eevee:asset/${id}` },
+    params: { path: `eevee:${id}` },
   });
 }
 
@@ -43,8 +43,7 @@ export async function assetRoot(dir: string, creating = false) {
 }
 
 export async function assetPath(dir: string, id: string, creating = false) {
-  if (!validateWithSchema(AssetIdSchema, id).ok)
-    throw new EngineError("invalid_request", "Invalid asset ID");
+  if (!AssetId.is(id)) throw new EngineError("invalid_request", "Invalid asset ID");
   const root = await assetRoot(dir, creating);
   if (!root) throw unavailable(id);
   const folder = join(root, id);

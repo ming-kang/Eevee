@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import fs, { mkdir, stat, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import type { AssetAttachment, MessageAttachment } from "@eevee/protocol";
+import { type AssetAttachment, AssetId, type MessageAttachment } from "@eevee/protocol";
 import { buildUserMessageContent } from "../src/workspace-attachments.ts";
 import { roots, withTempDir } from "./helpers.ts";
 
@@ -142,17 +141,17 @@ test("assets keep distinct tool references beyond preview limits and reject a fa
       "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489",
       "hex",
     );
-    const attachments: AssetAttachment[] = Array.from({ length: 6 }, () => ({
+    const attachments: AssetAttachment[] = Array.from({ length: 6 }, (_, i) => ({
       kind: "asset",
-      assetId: randomUUID(),
-      name: "same.png",
+      assetId: AssetId.from(i + 1),
+      name: `${"same-".repeat(24)}image.png`,
       mimeType: "image/png",
       size: bytes.length,
     }));
     for (const file of attachments) await writeFile(join(dir, file.assetId), bytes);
     const zip: AssetAttachment = {
       kind: "asset",
-      assetId: randomUUID(),
+      assetId: AssetId.from(7),
       name: "data.zip",
       mimeType: "application/zip",
       size: 128,
@@ -174,7 +173,7 @@ test("assets keep distinct tool references beyond preview limits and reject a fa
     assert.equal(content.filter((part) => part.type === "image").length, 6);
     const manifest = JSON.stringify(content);
     for (const file of files)
-      assert.ok(file.kind === "asset" && manifest.includes(`eevee:asset/${file.assetId}`));
+      assert.ok(file.kind === "asset" && manifest.includes(`eevee:${file.assetId}`));
     assert.match(manifest, /binary file/);
     const compact = await buildUserMessageContent({
       ...options,

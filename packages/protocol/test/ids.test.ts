@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compile, type Static } from "@earendil-works/pi-schema";
 import {
+  AssetId,
   BackgroundTaskId,
   bareWorkspaceLink,
   formatEeveeRef,
@@ -54,7 +55,7 @@ test("project IDs use exactly ten lowercase Crockford Base32 symbols", () => {
 });
 
 test("serial codecs and wire schemas accept exactly one representation of each number", () => {
-  const types = [TicketId, QuestionId, WorkerId, BackgroundTaskId, WorkspaceId];
+  const types = [TicketId, QuestionId, WorkerId, BackgroundTaskId, WorkspaceId, AssetId];
   for (const id of types) {
     const validator = compile(id.schema);
     const prefix = id.from(1).slice(0, -1);
@@ -97,6 +98,25 @@ test("serial codecs and wire schemas accept exactly one representation of each n
   const worker: Pick<Static<typeof TicketWorkerSchema>, "id"> = { id: WorkerId.from(MAX_SERIAL) };
   assert.equal(WorkerId.number(worker.id), MAX_SERIAL);
   assert.equal(BackgroundTaskId.number(BackgroundTaskId.from(138)), 138);
+});
+
+test("import references retain project scope and have no implicit views", () => {
+  for (const projectId of [undefined, project]) {
+    const href = projectId ? `eevee:${projectId}/a-17` : "eevee:a-17";
+    const ref = parseEeveeRef(href);
+    assert.ok(ref?.kind === "asset");
+    assert.equal(ref.assetId, "a-17");
+    assert.equal(ref.projectId, projectId);
+    assert.equal(formatEeveeRef(ref), href);
+    for (const suffix of ["/", "#L2", "?diff", "/m-2"])
+      assert.equal(parseEeveeRef(href + suffix), undefined);
+  }
+  for (const address of [
+    "eevee:asset/1497fe62-55d2-494e-b9fa-84cf0bad1d32",
+    "eevee:a-0",
+    "eevee:a-01",
+  ])
+    assert.equal(parseEeveeRef(address), undefined);
 });
 
 test("ticket and worker references round-trip and reject removed report and delivery views", () => {

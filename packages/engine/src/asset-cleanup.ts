@@ -5,7 +5,7 @@ import type { Harness } from "@earendil-works/pi-durable";
 import { InputAssetDoc, matchesInputAsset, type VerifiedInputAsset } from "@eevee/core";
 import {
   AssetAttachmentSchema,
-  AssetIdSchema,
+  AssetId,
   type ProjectAssetUsage,
   validateWithSchema,
 } from "@eevee/protocol";
@@ -17,7 +17,7 @@ function conflict() {
 }
 
 async function uploadRecord(harness: Harness, id: string) {
-  if (!validateWithSchema(AssetIdSchema, id).ok) return;
+  if (!AssetId.is(id)) return;
   const doc = await harness.snapshot(InputAssetDoc, id, context);
   if (
     !doc?.file ||
