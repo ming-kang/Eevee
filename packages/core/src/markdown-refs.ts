@@ -1,5 +1,11 @@
 import { blockImages, fileLinks, replyFences } from "@eevee/genui";
-import { type EeveeRef, parseEeveeRef, TicketId, ticketMentions } from "@eevee/protocol";
+import {
+  type EeveeRef,
+  isProjectImage,
+  parseEeveeRef,
+  TicketId,
+  ticketMentions,
+} from "@eevee/protocol";
 import { Marked, type Token } from "marked";
 
 const markdown = new Marked({ gfm: true });
@@ -33,11 +39,21 @@ export const extractBlockFileRefs = (source: string): EeveeRef[] =>
 /** Images a reply shows or may come to show, even when it was stopped. */
 export function extractImageRefs(source: string): EeveeRef[] {
   const links = replyFences(source).flatMap(blockImages);
+  for (const image of markdownImages(source)) links.push(image.src);
+  return links.flatMap((href) => parseEeveeRef(href) ?? []);
+}
+
+function markdownImages(source: string) {
+  const images: { src: string; alt: string }[] = [];
   if (source.includes("!["))
     markdown.walkTokens(markdown.lexer(source), (token) => {
-      if (token.type === "image") links.push(token.href);
+      if (token.type === "image") images.push({ src: token.href, alt: token.text });
     });
-  return links.flatMap((href) => parseEeveeRef(href) ?? []);
+  return images;
+}
+
+export function historyImages(source: string) {
+  return markdownImages(source).filter(({ src }) => isProjectImage(src));
 }
 
 function skipLabelRefs(link: { tokens?: Token[] }): void {

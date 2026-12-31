@@ -39,11 +39,20 @@ test("hashes preserve work references and arbitrary Unicode and Windows file nam
 });
 
 test("history filters survive navigation without leaking into other views", () => {
-  const filters = { source: "tool", marked: "1" };
-  const history = { view: "history", projectId, mode: "all", q: "读取文件", ...filters } as const;
+  const filters = { source: "assistant", marked: "1", jump: "345" };
+  const history = {
+    view: "history",
+    projectId,
+    mode: "images",
+    q: "读取文件",
+    ...filters,
+  } as const;
   const link = formatHash(history);
   assert.deepEqual(parseHash(link), history);
-  assert.deepEqual(parseHash(`${base}/board?source=tool&marked=1`), { projectId, view: "board" });
+  assert.deepEqual(parseHash(`${base}/board?source=tool&marked=1&jump=345`), {
+    projectId,
+    view: "board",
+  });
   assert.equal(formatHash({ projectId, view: "board", ...filters }), `${base}/board`);
 });
 

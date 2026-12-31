@@ -26,9 +26,10 @@ type RouteParams = {
   date?: string;
   source?: string;
   marked?: string;
+  jump?: string;
 };
 
-const historyFilters = ["source", "marked"] as const;
+const historyFilters = ["source", "marked", "jump"] as const;
 
 export type ProjectRoute = RouteParams & { projectId: ProjectId } & (
     | { view: "ticket"; ticketId: TicketId }

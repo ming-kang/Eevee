@@ -12,6 +12,8 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Compare two drafts, edit the revision in place and carry it into the composer. If a control breaks, you can expand the error and quote it in your next message.
 
 ### Changed
+- Browse chat history by day, expand individual messages, or find images and tool calls in Filters. Step through matches in context and return to the same result without moving the active chat.
+- Mark a message in Chat or History with one click. Add a searchable note, link related messages, or undo a removal without losing your note or links. Router notes stay separate.
 - Adjust controls while a reply streams. New results use your current selection as they appear.
 - Replies from a batch of assigned Workers now arrive together instead of waking the Router for each one, while a Worker asking for help gets the Router's attention sooner. Both sides can also end a turn quietly and let background work run.
 - **Breaking:** Removed `worker` trace; use `read` on a Worker or message link to inspect status and replies (`worker.close` stays).

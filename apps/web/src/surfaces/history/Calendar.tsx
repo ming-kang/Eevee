@@ -1,10 +1,17 @@
 import type { ProjectId } from "@eevee/protocol";
-import { CalendarDays, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { type KeyboardEvent, useState } from "react";
 import { useLocale } from "../../i18n.ts";
 import { client } from "../../lib/client.ts";
 import { useQuery } from "../../lib/use-query.ts";
-import { Button, Dialog, ErrorBanner, IconButton, Spinner } from "../../ui/index.ts";
+import {
+  Button,
+  Dialog,
+  ErrorBanner,
+  IconButton,
+  SegmentedControl,
+  Spinner,
+} from "../../ui/index.ts";
 import { type Filters, localDay } from "./history.ts";
 import { useLabels } from "./labels.ts";
 
@@ -22,7 +29,7 @@ function CalendarGrid({ projectId, filters, select }: Props) {
   const [month, setMonth] = useState(() =>
     date && date.length >= 7 ? date.slice(0, 7) : today.slice(0, 7),
   );
-  const [jump, setJump] = useState(false);
+  const [action, setAction] = useState<"jump" | "day">(date ? "day" : "jump");
   const { data, error, refresh } = useQuery(
     JSON.stringify([projectId, month, search]),
     true,
@@ -105,7 +112,9 @@ function CalendarGrid({ projectId, filters, select }: Props) {
                 style={i === 0 ? { gridColumn: first.getDay() + 1 } : undefined}
                 disabled={!available.has(day)}
                 aria-pressed={date === day}
-                onClick={() => select(jump ? date : day, jump ? available.get(day) : undefined)}
+                onClick={() =>
+                  action === "jump" ? select(undefined, available.get(day)) : select(day)
+                }
               >
                 <span>{i + 1}</span>
               </button>
@@ -114,10 +123,15 @@ function CalendarGrid({ projectId, filters, select }: Props) {
           {!available.size ? (
             <p role="status">{t.noDates}</p>
           ) : (
-            <label className="hs-switch">
-              <input type="checkbox" checked={jump} onChange={(e) => setJump(e.target.checked)} />
-              <span>{t.firstOfDay}</span>
-            </label>
+            <SegmentedControl<"jump" | "day">
+              label={t.calendar}
+              value={action}
+              options={[
+                { value: "jump", label: t.jump },
+                { value: "day", label: t.onlyDay },
+              ]}
+              onChange={setAction}
+            />
           )}
           <div className="hs-month">
             {date && (
@@ -154,13 +168,8 @@ export function Calendar(props: Props) {
         }}
       >
         <CalendarDays size={15} />
-        <span>{date ?? t.dates}</span>
+        <span>{t.calendar}</span>
       </Button>
-      {date && (
-        <IconButton size="sm" aria-label={t.clearDate} onClick={() => props.select()}>
-          <X size={13} />
-        </IconButton>
-      )}
       {open && (
         <Dialog width="sm" title={t.calendar} open onClose={() => setOpen(false)}>
           <CalendarGrid

@@ -1,13 +1,18 @@
-import type { ProjectId, TreePage, TreeQuery } from "@eevee/protocol";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ProjectId, TreePage, TreeQuery, TreeRow } from "@eevee/protocol";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { client } from "../../lib/client.ts";
-import { cursorFor, type Direction, joinPage, listHistory } from "./history.ts";
-import { observeMarks } from "./marks.ts";
+import { cursorFor, type Direction, joinPage } from "./history.ts";
+import { messageAt, observeMarks, personalMark, replaceMarked, sameMark } from "./marks.ts";
 
 type Read = { query: TreeQuery; direction?: Direction; debounce?: boolean };
 type Failure = { request: Read; error: unknown };
 
-export function useTree(projectId: ProjectId, initial: TreeQuery, active: boolean) {
+export function useTree(
+  projectId: ProjectId,
+  initial: TreeQuery,
+  active: boolean,
+  order: "list" | "reading",
+) {
   const [page, setPage] = useState<TreePage>();
   const [failure, setFailure] = useState<Failure>();
   const [request, setRequest] = useState<Read | undefined>(() => ({
@@ -25,11 +30,10 @@ export function useTree(projectId: ProjectId, initial: TreeQuery, active: boolea
     const { query, direction } = request;
     async function load() {
       try {
-        const read = (params: TreeQuery) => client.getRouterTree(projectId, params, signal);
-        const response = await (root.around ? read(query) : listHistory(read, query));
+        const response = await client.getRouterTree(projectId, query, signal);
         if (signal.aborted) return;
         const element = scroll.current;
-        if (direction === "older" && root.around && element) {
+        if (direction === (order === "reading" ? "older" : "newer") && element?.clientHeight) {
           prepend.current = { height: element.scrollHeight, top: element.scrollTop };
         }
         setPage((previous) =>
@@ -46,28 +50,56 @@ export function useTree(projectId: ProjectId, initial: TreeQuery, active: boolea
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [projectId, request, active, root]);
+  }, [projectId, request, active, order]);
 
-  useEffect(
-    () =>
-      observeMarks((change) => {
-        if (change.projectId !== projectId || change.kind === "read") return;
-        setPage(
-          (previous) =>
-            previous && {
-              ...previous,
-              rows: previous.rows.map((row) =>
-                row.entryId === change.entryId ? { ...row, marks: change.marks } : row,
-              ),
-            },
-        );
-        if (root.query || root.marked) {
-          setFailure(undefined);
-          setRequest({ query: root });
-        } else setRequest((previous) => previous && { ...previous });
-      }),
-    [projectId, root],
-  );
+  const visibleRow = useEffectEvent((entryId: number) => page && messageAt(page.rows, entryId));
+  useEffect(() => {
+    const checks = new Map<number, AbortController>();
+    const removed = new Map<number, TreeRow>();
+    const stop = observeMarks((change) => {
+      if (change.projectId !== projectId || change.kind === "read" || root.source === "tool")
+        return;
+      const { entryId, marks } = change;
+      setRequest((previous) => previous && { ...previous });
+      const before = visibleRow(entryId);
+      const cached = removed.get(entryId);
+      const restore = cached && sameMark(personalMark(cached.marks), personalMark(marks));
+      const hide = root.marked && !marks.length;
+      if (before && hide) removed.set(entryId, before);
+      setPage((previous) => {
+        if (!previous) return previous;
+        if (hide) return replaceMarked(previous, entryId);
+        if (!before && cached && restore)
+          return replaceMarked(previous, entryId, { ...cached, marks }, true);
+        const found = messageAt(previous.rows, entryId);
+        if (!found) return previous;
+        return {
+          ...previous,
+          rows: previous.rows.map((row) => (row === found ? { ...row, marks } : row)),
+        };
+      });
+      checks.get(entryId)?.abort();
+      if (order !== "list" || hide || (!root.query && (!root.marked || before || restore))) return;
+      const controller = new AbortController();
+      checks.set(entryId, controller);
+      client
+        .getRouterTree(projectId, { ...root, around: entryId, limit: 1 }, controller.signal)
+        .then((response) => {
+          if (controller.signal.aborted) return;
+          const match = messageAt(response.rows, entryId);
+          if (!match && before) removed.set(entryId, before);
+          setPage((previous) => previous && replaceMarked(previous, entryId, match, !!cached));
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (checks.get(entryId) === controller) checks.delete(entryId);
+        });
+    });
+    return () => {
+      stop();
+      for (const check of checks.values()) check.abort();
+    };
+  }, [projectId, root, order]);
 
   useLayoutEffect(() => {
     const previous = prepend.current;

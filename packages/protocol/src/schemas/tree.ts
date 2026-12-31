@@ -1,6 +1,19 @@
-import { arr, bool, int, num, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
+import {
+  arr,
+  bool,
+  int,
+  lit,
+  nullable,
+  num,
+  obj,
+  oneOf,
+  opt,
+  type Static,
+  str,
+} from "@earendil-works/pi-schema";
 import { QuestionId, TicketId, WorkerId } from "../ids.ts";
 import { ActorSchema } from "./common.ts";
+import { MessageAttachmentSchema } from "./router-input.ts";
 
 export const ROUTER_HISTORY_SOURCES = [
   "user",
@@ -27,11 +40,15 @@ export const MarkRequestSchema = obj({
   text: opt(text),
   references: opt(references),
   remove: opt(bool()),
+  expected: opt(nullable(obj({ text, references }))),
 });
 export type MarkRequest = Static<typeof MarkRequestSchema>;
 
+export const MarkResponseSchema = obj({ ok: lit(true), marks: arr(HistoryMarkSchema) });
+export type MarkResponse = Static<typeof MarkResponseSchema>;
+
 const treeFilters = {
-  mode: opt(oneOf(["dialogue", "all"])),
+  mode: opt(oneOf(["dialogue", "all", "messages", "images"])),
   source: opt(oneOf(["user", "assistant", "worker", "tool", "compaction"])),
   marked: opt(bool()),
   query: opt(str({ maxLength: 256 })),
@@ -84,6 +101,11 @@ const TreeRowSchema = obj({
   preview: str(),
   text: opt(str()),
   quote: opt(str()),
+  turnEntryId: opt(entryId),
+  promptPreview: opt(str()),
+  hasMoreText: opt(bool()),
+  files: opt(arr(MessageAttachmentSchema)),
+  imageRefs: opt(arr(obj({ src: str(), alt: str() }))),
   imageCount: opt(int({ minimum: 1 })),
   tools: opt(arr(TreeToolSummarySchema)),
   marks: arr(HistoryMarkSchema),
@@ -93,6 +115,15 @@ const TreeRowSchema = obj({
   toolCallId: opt(str()),
 });
 export type TreeRow = Static<typeof TreeRowSchema>;
+
+export const RouterMessageLookupSchema = obj({
+  entryIds: arr(entryId, { minItems: 1, maxItems: 100 }),
+});
+export type RouterMessageLookup = Static<typeof RouterMessageLookupSchema>;
+export const RouterMessageLookupResponseSchema = obj({
+  rows: arr(TreeRowSchema, { maxItems: 100 }),
+});
+export type RouterMessageLookupResponse = Static<typeof RouterMessageLookupResponseSchema>;
 
 export function isHistoryMessage({ source }: Pick<TreeRow, "source">) {
   return source === "user" || source === "assistant";

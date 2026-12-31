@@ -1,0 +1,67 @@
+.hs-media {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font: var(--ui-text-md)/1.45 var(--font-ui);
+}
+.hs-media[data-variant="list"] { margin-bottom: 6px; }
+.hs-media[data-variant="context"] { margin-top: 8px; }
+.hs-media-images {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 168px), 168px));
+  gap: 8px;
+  min-width: 0;
+}
+.hs-media[data-variant="gallery"] .hs-media-images { grid-template-columns: minmax(0, 1fr); }
+.hs-media-images .md-gallery { display: contents; }
+.hs-media-images :is(.md-thumbnail, .md-workspace-image, .hs-media-placeholder) {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 28 / 15;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  color: var(--text-secondary);
+  font: var(--ui-text-xs)/1.4 var(--font-ui);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.hs-media-images .md-workspace-image { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.hs-media-images .md-thumbnail:focus-visible { outline-offset: -2px; }
+.hs-media-images .md-thumbnail img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+}
+.hs-media-images .hs-media-placeholder { align-content: center; gap: 4px; }
+.hs-media-files { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.hs-media-files .hs-media-file {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-active);
+  color: var(--text-primary);
+  font: inherit;
+  text-decoration: none;
+}
+.hs-media-files :is(a, button):hover { color: var(--accent); }
+.hs-media-file > svg { flex: none; }
+.hs-media-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs-media-files span.hs-media-file { color: var(--text-secondary); }
+.hs-lightbox.ui-dialog[data-width="lg"] { width: min(calc(100vw - 24px), 832px); }
+.hs-lightbox .ui-dialog-header { padding: 10px 12px 0 16px; }
+.hs-lightbox .ui-dialog-header h2 { font: var(--ui-text-xs)/1.5 var(--font-ui); color: var(--text-secondary); }
+.hs-lightbox .ui-dialog-body { padding: 10px 12px; }
+.hs-lightbox .ui-dialog-footer { padding: 0 12px 10px; }
+.hs-lightbox .hs-locate-image { color: var(--accent); }
+.hs-lightbox .md-lightbox-stage { height: clamp(140px, 90dvh - 165px, 600px); }

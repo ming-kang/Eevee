@@ -25,9 +25,14 @@ import {
 } from "../schemas/threads.ts";
 import {
   type MarkRequest,
+  type MarkResponse,
+  MarkResponseSchema,
   type RouterCalendar,
   type RouterCalendarQuery,
   RouterCalendarSchema,
+  type RouterMessageLookup,
+  type RouterMessageLookupResponse,
+  RouterMessageLookupResponseSchema,
   type TreePage,
   TreePageSchema,
   type TreeQuery,
@@ -215,14 +220,27 @@ export function createRouterClient(transport: HttpTransport) {
       );
     },
 
+    lookupRouterMessages(
+      projectId: ProjectId,
+      input: RouterMessageLookup,
+      signal?: AbortSignal,
+    ): Promise<RouterMessageLookupResponse> {
+      return transport.post(
+        `/projects/${encodeURIComponent(projectId)}/router/messages/lookup`,
+        RouterMessageLookupResponseSchema,
+        input,
+        signal,
+      );
+    },
+
     markRouterMessage(
       projectId: ProjectId,
       input: MarkRequest,
       signal?: AbortSignal,
-    ): Promise<OkResponse> {
+    ): Promise<MarkResponse> {
       return transport.patch(
         `/projects/${encodeURIComponent(projectId)}/router/mark`,
-        OkResponseSchema,
+        MarkResponseSchema,
         input,
         signal,
       );

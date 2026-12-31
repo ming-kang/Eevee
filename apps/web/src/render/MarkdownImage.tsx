@@ -1,21 +1,26 @@
 import {
   API_PREFIX,
   type EeveeFileRef,
+  isProjectImage,
   type ProjectId,
   publicWorkspaceHint,
 } from "@eevee/protocol";
+import { createContext, useContext } from "react";
 import { useLocale } from "../i18n.ts";
 import { client } from "../lib/client.ts";
 import { useQuery } from "../lib/use-query.ts";
-import { ImageGallery } from "./ImageGallery.tsx";
+import { ImageGallery, type ImageGalleryProps } from "./ImageGallery.tsx";
 import { labels } from "./labels.ts";
 import { type MarkdownFile, markdownReference } from "./links.ts";
 import { useVisible } from "./use-visible.ts";
+
+export const ProjectImages = createContext<Pick<ImageGalleryProps, "lightbox"> | null>(null);
 
 type ImageProps = { src: string; alt: string; linked?: boolean };
 
 function InlineImage({ src, alt, linked }: ImageProps) {
   const t = labels[useLocale()];
+  const policy = useContext(ProjectImages);
   if (linked)
     return (
       <img
@@ -27,7 +32,11 @@ function InlineImage({ src, alt, linked }: ImageProps) {
       />
     );
   return (
-    <ImageGallery className="md-inline-image" images={[{ src, name: alt || t.preview, alt }]} />
+    <ImageGallery
+      className="md-inline-image"
+      images={[{ src, name: alt || t.preview, alt }]}
+      lightbox={policy?.lightbox}
+    />
   );
 }
 
@@ -42,7 +51,8 @@ function WorkspaceImage({
   alt: string;
   linked?: boolean;
 }) {
-  const { ref, visible } = useVisible<HTMLSpanElement>();
+  const projectOnly = !!useContext(ProjectImages);
+  const { ref, visible } = useVisible<HTMLSpanElement>({ once: projectOnly });
   const t = labels[useLocale()];
   const { path, workspace } = file;
   const { data, loading, error } = useQuery(
@@ -83,9 +93,13 @@ export function MarkdownImage({
   linked,
   from,
 }: ImageProps & { projectId?: ProjectId; from?: MarkdownFile }) {
+  const projectOnly = !!useContext(ProjectImages);
+  const t = labels[useLocale()];
+  if (projectOnly && !isProjectImage(src)) return alt ? `${alt} · ${t.unavailable}` : t.unavailable;
   if (
-    /^(?:https:\/\/|data:image\/(?:png|jpeg|gif|webp|avif);base64,)/i.test(src) ||
-    (!from && src.startsWith("/api/"))
+    !projectOnly &&
+    (/^(?:https:\/\/|data:image\/(?:png|jpeg|gif|webp|avif);base64,)/i.test(src) ||
+      (!from && src.startsWith("/api/")))
   )
     return <InlineImage src={src} alt={alt} linked={linked} />;
   const file = markdownReference(src, from);

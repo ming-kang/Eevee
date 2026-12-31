@@ -1,364 +1,309 @@
-import { isHistoryMessage, isTreeSearch, type TreeRow } from "@eevee/protocol";
-import { Bookmark, BookmarkCheck, ListFilter, Search, X } from "lucide-react";
-import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
+import type { TreeRow } from "@eevee/protocol";
+import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLocale } from "../../i18n.ts";
+import { entryNumber } from "../../lib/annotation-route.ts";
 import { useScrollMemory } from "../../lib/scroll-memory.ts";
-import { toolName } from "../../lib/tool-name.ts";
-import type { ProjectRoute } from "../../route.ts";
-import { navigate, useProjectRoute } from "../../router-store.ts";
-import { Button, EmptyState, IconButton, MenuButton, SegmentedControl } from "../../ui/index.ts";
-import { Calendar } from "./Calendar.tsx";
-import { MarkedText, Notice, PageButton, Updates } from "./Content.tsx";
+import { getRoute, navigate, useProjectRoute } from "../../router-store.ts";
+import { Button, EmptyState } from "../../ui/index.ts";
+import { Notice, PageButton, Updates } from "./Content.tsx";
+import { HistoryContext } from "./Context.tsx";
 import {
-  dayGroups,
+  destination,
   type Filters,
-  needsAll,
-  resultPairs,
-  snippet,
-  sources,
+  hitCount,
+  localDay,
+  resultDays,
+  rowKey,
+  type Step,
   termsOf,
 } from "./history.ts";
 import { useLabels } from "./labels.ts";
+import { MarkPanel } from "./MarkPanel.tsx";
+import { ResultMessage } from "./ResultMessage.tsx";
 import { useTree } from "./use-tree.ts";
 
-type Props = { active: boolean; filters: Filters; open: (row: TreeRow) => void };
+type Props = {
+  active: boolean;
+  filters: Filters;
+  entry?: number;
+  slot: HTMLDivElement | null;
+  input: RefObject<HTMLInputElement | null>;
+};
 
-function ResultList({
-  active,
-  filters,
-  open,
-  updates,
-}: Props & { updates: HTMLDivElement | null }) {
-  const locale = useLocale();
+type ReturnLink = {
+  entry: number;
+  to: number;
+  origin: string;
+  top: number;
+  mode?: string;
+  hint?: TreeRow;
+};
+
+type Place = { node: HTMLElement | null; key: string; top: number; offset?: number };
+
+export function Results({ active, filters, entry, slot, input }: Props) {
+  const route = useProjectRoute();
+  const { projectId, panel } = route;
   const t = useLabels();
-  const { projectId, panel } = useProjectRoute();
-  const tree = useTree(projectId, { ...filters, limit: 40 }, active);
-  const { page, scroll } = tree;
-  const returning = useRef<{ key: string; top: number } | undefined>(undefined);
-  const terms = termsOf(filters.query);
-  const paired = filters.mode === "dialogue" && !isTreeSearch(filters);
-  useScrollMemory(`history:${projectId}:${JSON.stringify(filters)}`, scroll, active && !!page);
-  useLayoutEffect(() => {
-    const place = returning.current;
-    const container = scroll.current;
-    if (!active || !container || !place || !page) return;
-    returning.current = undefined;
-    container.scrollTop = place.top;
-    if (panel === "chat") return;
-    const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>("[data-hs-result]"));
-    const target = buttons.find((button) => button.dataset.hsResult === place.key);
-    (target ?? buttons[0])?.focus({ preventScroll: true });
-  }, [active, panel, scroll, page]);
+  const locale = useLocale();
+  const jump = useRef(entryNumber(route.jump) ?? (filters.query ? entry : undefined)).current;
+  const visible = active && !entry;
+  const [step, setStep] = useState<Step>();
+  const trail = useRef<ReturnLink[]>([]);
+  const resume = useRef<ReturnLink | undefined>(undefined);
+  const clicked = useRef<TreeRow | undefined>(undefined);
+  const returning = useRef<Place | undefined>(undefined);
+  const jumped = useRef(false);
+  const tree = useTree(
+    projectId,
+    { ...filters, around: jump, limit: 40 },
+    active && (visible || !!step || !!jump),
+    "list",
+  );
+  const { page, scroll, failure, request, loadMore } = tree;
+  const days = useMemo(() => resultDays(page?.rows ?? []), [page]);
+  const terms = useMemo(() => termsOf(filters.query), [filters.query]);
+  const results = useMemo(() => days.flatMap((day) => day.turns.flat()), [days]);
+  const hint = clicked.current?.entryId === entry ? clicked.current : undefined;
+  const current = hint ?? results.find((row) => row.entryId === entry);
+  const index = current ? results.findIndex((row) => rowKey(row) === rowKey(current)) : -1;
+  const gallery = filters.mode === "images";
+  const single = !!(filters.query || filters.source || filters.marked);
+  const filtered = single || gallery || !!filters.date;
   const time = new Intl.DateTimeFormat(locale, {
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
   });
-  const date = new Intl.DateTimeFormat(locale, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  const date = new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric" });
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "short" });
-  const reset = () => navigate({ projectId, view: "history" });
+  const now = new Date();
+  const today = localDay(now.getTime());
+  const yesterday = localDay(now.setDate(now.getDate() - 1));
+  useScrollMemory(
+    `history:${projectId}:${JSON.stringify(filters)}:${jump ?? ""}`,
+    scroll,
+    visible && !!page,
+  );
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!visible || !el || !page) return;
+    const place = returning.current;
+    if (place) {
+      returning.current = undefined;
+      const node = place.node?.isConnected
+        ? place.node
+        : Array.from(el.querySelectorAll<HTMLButtonElement>("[data-hs-result]")).find(
+            (b) => b.dataset.hsResult === place.key,
+          );
+      el.scrollTop = place.top;
+      if (node && place.offset !== undefined)
+        el.scrollTop +=
+          node.getBoundingClientRect().top - el.getBoundingClientRect().top - place.offset;
+      if (panel !== "chat") node?.focus({ preventScroll: true });
+    } else if (jump && !jumped.current) {
+      jumped.current = true;
+      const row = page.rows.find((row) => row.entryId === jump);
+      const day = row && el.querySelector<HTMLElement>(`[data-hs-day="${localDay(row.at)}"]`);
+      if (day) el.scrollTop += day.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    }
+  }, [visible, scroll, page, panel, jump]);
+  function open(row?: TreeRow, linkId?: number) {
+    trail.current = [];
+    resume.current = undefined;
+    const container = scroll.current;
+    const focused = document.activeElement;
+    const node = focused instanceof HTMLElement && container?.contains(focused) ? focused : null;
+    returning.current = {
+      node,
+      key: row ? rowKey(row) : "",
+      top: container?.scrollTop ?? 0,
+      offset:
+        container && node && container.contains(node)
+          ? node.getBoundingClientRect().top - container.getBoundingClientRect().top
+          : undefined,
+    };
+    clicked.current = row;
+    navigate({
+      ...route,
+      panel: undefined,
+      mode: filters.mode,
+      entry: String(row?.entryId ?? linkId),
+    });
+  }
+  function follow(to: number) {
+    if (!entry) return;
+    const origin = document.activeElement?.closest<HTMLElement>("[data-mark-entry]");
+    const top = origin?.closest(".hs-scroll")?.scrollTop ?? 0;
+    trail.current.push({
+      entry,
+      to,
+      top,
+      origin: origin?.dataset.markEntry ?? "",
+      mode: route.mode,
+      hint: current,
+    });
+    resume.current = undefined;
+    navigate({ ...route, entry: String(to) });
+  }
+  function back(search = false) {
+    setStep(undefined);
+    const link = trail.current.pop();
+    if (!search && link && link.to === entry) {
+      resume.current = link;
+      clicked.current = link.hint;
+      navigate({ ...route, mode: link.mode, entry: String(link.entry) }, { replace: true });
+      return;
+    }
+    trail.current = [];
+    resume.current = undefined;
+    navigate({ ...route, entry: undefined }, { replace: true });
+    if (!search) return;
+    const target = getRoute();
+    requestAnimationFrame(() => {
+      if (getRoute() === target) {
+        input.current?.focus({ preventScroll: true });
+        input.current?.select();
+      }
+    });
+  }
+  useLayoutEffect(() => {
+    if (!step || !active || request) return;
+    if (failure && entry) return;
+    if (entry && page && current) {
+      const next = destination(page, current, step);
+      if (typeof next === "string") {
+        loadMore(next);
+        return;
+      }
+      if (next) {
+        clicked.current = next;
+        navigate({ ...route, entry: String(next.entryId) }, { replace: true });
+      }
+    }
+    setStep(undefined);
+  }, [step, entry, active, request, page, current, failure, loadMore, route]);
+  const navigation =
+    page && current && index >= 0
+      ? {
+          count: `${index + 1} / ${hitCount(page)}`,
+          previous: !!destination(page, current, -1),
+          next: !!destination(page, current, 1),
+          move: (direction: Step) => {
+            if (failure) tree.retry();
+            setStep(direction);
+          },
+          busy: !!step && !failure,
+          error: step ? failure?.error : undefined,
+          retry: tree.retry,
+        }
+      : undefined;
   return (
     <>
-      <div className="hs-scroll" ref={scroll}>
-        <div className="hs-sheet hs-results">
-          <Notice window={tree} />
-          {page && !page.rows.length && !tree.request && !tree.failure && (
-            <EmptyState
-              title={isTreeSearch(filters) ? t.noMatches : t.empty}
-              action={
-                isTreeSearch(filters) && (
-                  <Button onClick={reset}>
-                    <span>{t.reset}</span>
-                  </Button>
-                )
-              }
-            />
-          )}
-          {dayGroups(page?.rows ?? []).map(({ day, rows }) => (
-            <section className="hs-day" key={`${day}:${rows[0]?.entryId}`}>
-              <h2>
-                <time dateTime={day}>
-                  {`${date.format(new Date(`${day}T12:00`))} · ${weekday.format(new Date(`${day}T12:00`))}`}
-                </time>
-              </h2>
-              {resultPairs(rows, paired).map(({ row, prompt, key }) => {
-                const role = t.sources[row.source];
-                const body =
-                  snippet(row, terms) || (row.imageCount ? t.images(row.imageCount) : t.attachment);
-                const promptText =
-                  prompt &&
-                  (snippet(prompt, terms, 95) ||
-                    (prompt.imageCount ? t.images(prompt.imageCount) : t.attachment));
-                const rowTool = row.source === "tool" ? row.tools?.[0] : undefined;
-                const title =
-                  promptText ??
-                  [role, row.workerId, row.ticketId, rowTool ? toolName(rowTool.name) : undefined]
-                    .filter(Boolean)
-                    .join(" · ");
-                const marked = row.marks.length || prompt?.marks.length;
-                const noteText = [...(prompt?.marks ?? []), ...row.marks].find(
-                  (mark) => mark.text,
-                )?.text;
-                const dialogue = isHistoryMessage(row);
+      <MarkPanel active={visible} follow={(id) => open(undefined, id)}>
+        <div className="hs-scroll hs-list" tabIndex={-1} hidden={!!entry} ref={scroll}>
+          <div className="hs-sheet hs-results">
+            <Notice window={tree} />
+            {page && !results.length && !request && !failure && (
+              <EmptyState
+                title={filtered ? t.noMatches : t.empty}
+                action={
+                  filtered && (
+                    <Button onClick={() => navigate({ projectId, view: "history" })}>
+                      <span>{t.reset}</span>
+                    </Button>
+                  )
+                }
+              />
+            )}
+            <PageButton window={tree} direction="newer" label={t.newer} />
+            {page &&
+              days.map(({ day, turns }) => {
+                const stamp = new Date(`${day}T12:00`);
                 return (
-                  <button
-                    type="button"
-                    className={`hs-result${dialogue ? "" : " hs-result-compact"}${prompt ? " hs-result-pair" : ""}`}
-                    key={key}
-                    data-hs-result={key}
-                    data-source={row.source}
-                    onClick={() => {
-                      returning.current = { key, top: scroll.current?.scrollTop ?? 0 };
-                      open(row);
-                    }}
-                  >
-                    {dialogue ? (
-                      <span className="hs-lines">
-                        {prompt && promptText && (
-                          <span className="hs-line hs-line-prompt">
-                            <span className="hs-role">{t.sources.user}</span>
-                            <span className="hs-text">
-                              <MarkedText text={promptText} terms={terms} />
-                            </span>
-                          </span>
-                        )}
-                        <span className="hs-line">
-                          <span className="hs-role">{role}</span>
-                          <span className="hs-text">
-                            <MarkedText text={body} terms={terms} />
-                          </span>
-                        </span>
-                        {!!noteText && (
-                          <span className="hs-marknote">
-                            <Bookmark size={11} aria-hidden="true" />
-                            <span>
-                              <MarkedText text={noteText} terms={terms} />
-                            </span>
-                          </span>
-                        )}
+                  <section className="hs-day" key={day} data-hs-day={day}>
+                    <h2>
+                      <span>
+                        {day === today
+                          ? t.today
+                          : day === yesterday
+                            ? t.yesterday
+                            : weekday.format(stamp)}
                       </span>
-                    ) : (
-                      <span className="hs-compact-text">
-                        <strong>
-                          <MarkedText text={title} terms={terms} />
-                        </strong>
-                        {!!body && (
-                          <span className="hs-compact-preview">
-                            <MarkedText text={body} terms={terms} />
-                          </span>
-                        )}
-                      </span>
-                    )}
-                    <span className="hs-side">
-                      <time dateTime={new Date(row.at).toISOString()}>{time.format(row.at)}</time>
-                      {!!marked && <Bookmark size={14} aria-label={t.marked} fill="currentColor" />}
-                    </span>
-                  </button>
+                      <time dateTime={day}>{date.format(stamp)}</time>
+                    </h2>
+                    <div className={gallery ? "hs-gallery" : "hs-turns"}>
+                      {turns.map(
+                        (turn) =>
+                          turn[0] && (
+                            <div className="hs-turn" key={turn[0]?.turnEntryId ?? rowKey(turn[0])}>
+                              {turn.map((row) => (
+                                <ResultMessage
+                                  key={rowKey(row)}
+                                  row={row}
+                                  conversationId={page.conversationId}
+                                  terms={terms}
+                                  single={single}
+                                  promptVisible={turn[0]?.source === "user"}
+                                  gallery={gallery}
+                                  time={time}
+                                  onLocate={() => open(row)}
+                                />
+                              ))}
+                            </div>
+                          ),
+                      )}
+                    </div>
+                  </section>
                 );
               })}
-            </section>
-          ))}
-          <PageButton window={tree} direction="older" label={t.more} />
-        </div>
-      </div>
-      {updates &&
-        page &&
-        !tree.request &&
-        !tree.failure &&
-        createPortal(
-          <Updates
-            projectId={projectId}
-            active={active}
-            refresh={() => {
-              tree.refresh();
-              scroll.current?.scrollTo(0, 0);
-            }}
-          />,
-          updates,
-        )}
-    </>
-  );
-}
-
-type Scope = "dialogue" | "tool" | "all";
-type Change = Pick<ProjectRoute, "date" | "q" | "source" | "marked" | "mode" | "entry">;
-
-export function Results({ active, filters, open }: Props) {
-  const route = useProjectRoute();
-  const { projectId, q } = route;
-  const t = useLabels();
-  const input = useRef<HTMLInputElement>(null);
-  const [updates, setUpdates] = useState<HTMLDivElement | null>(null);
-  const [composing, setComposing] = useState(false);
-  const { mode, source, marked } = filters;
-  const scope: Scope = source === "tool" ? "tool" : mode;
-  const searchLabel = source === "tool" ? t.searchTool : t.search;
-  function change(params: Change, replace = false) {
-    navigate({ ...route, panel: undefined, entry: undefined, ...params }, { replace });
-  }
-  function clear() {
-    change({ q: undefined }, true);
-    input.current?.focus({ preventScroll: true });
-  }
-  function keyDown(event: KeyboardEvent<HTMLElement>) {
-    if (
-      event.defaultPrevented ||
-      event.nativeEvent.isComposing ||
-      composing ||
-      event.keyCode === 229 ||
-      event.altKey ||
-      event.metaKey ||
-      event.ctrlKey
-    )
-      return;
-    const target = event.target;
-    if (
-      !(target instanceof HTMLElement) ||
-      (target !== input.current && !target.matches("[data-hs-result]"))
-    )
-      return;
-    if (event.key === "Escape" && target === input.current && q && !event.repeat) {
-      event.preventDefault();
-      clear();
-      return;
-    }
-    const rows = Array.from(
-      event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-hs-result]"),
-    );
-    if (event.key === "Enter" && target === input.current && rows[0]) {
-      event.preventDefault();
-      rows[0].click();
-      return;
-    }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const index = target instanceof HTMLButtonElement ? rows.indexOf(target) : -1;
-    const next =
-      event.key === "ArrowDown"
-        ? Math.min(index + 1, rows.length - 1)
-        : index < 0
-          ? rows.length - 1
-          : index - 1;
-    const button = next < 0 ? input.current : rows[next];
-    if (!button) return;
-    event.preventDefault();
-    button.focus({ preventScroll: true });
-    button.scrollIntoView({ block: "nearest" });
-  }
-  return (
-    <section className="hs-stack" aria-label={t.title} onKeyDown={keyDown}>
-      <header className="hs-sheet hs-head">
-        <div className="hs-title">
-          <h1 title={t.title}>{t.title}</h1>
-          <div className="hs-update-slot" ref={setUpdates} />
-          <SegmentedControl<Scope>
-            label={t.scope}
-            value={scope}
-            options={[
-              { value: "dialogue", label: t.dialogue },
-              { value: "tool", label: t.sources.tool },
-              { value: "all", label: t.all },
-            ]}
-            onChange={(next) =>
-              change(
-                next === "tool"
-                  ? { mode: "all", source: "tool", marked: undefined }
-                  : next === "dialogue"
-                    ? { mode: "dialogue", source: needsAll(source) ? undefined : source }
-                    : { mode: "all", source: source === "tool" ? undefined : source },
-              )
-            }
-          />
-          <Button
-            className="hs-marked"
-            aria-label={t.marked}
-            aria-pressed={!!marked}
-            onClick={() =>
-              change({
-                marked: marked ? undefined : "1",
-                mode: !marked && needsAll(source) ? "dialogue" : mode,
-                source: needsAll(source) ? undefined : source,
-              })
-            }
-          >
-            {marked ? <BookmarkCheck size={15} /> : <Bookmark size={15} />}
-            <span>{t.marked}</span>
-          </Button>
-        </div>
-        <div className="hs-filters">
-          <div className="hs-find">
-            <Search size={15} aria-hidden="true" />
-            <input
-              ref={input}
-              type="search"
-              data-history-search=""
-              autoComplete="off"
-              spellCheck={false}
-              aria-label={searchLabel}
-              placeholder={searchLabel}
-              maxLength={256}
-              value={q ?? ""}
-              onChange={(event) => change({ q: event.target.value || undefined }, true)}
-              onCompositionStart={() => setComposing(true)}
-              onCompositionEnd={() => setComposing(false)}
-            />
-            {q && (
-              <IconButton size="sm" aria-label={t.clear} onClick={clear}>
-                <X size={14} />
-              </IconButton>
-            )}
+            <PageButton window={tree} direction="older" label={t.more} />
           </div>
-          {active && (
-            <Calendar
-              projectId={projectId}
-              filters={filters}
-              select={(date, entry) =>
-                change({
-                  date,
-                  mode: entry ? mode : route.mode,
-                  entry: entry ? String(entry) : undefined,
-                })
-              }
-            />
-          )}
-          <MenuButton
-            className={`hs-source${source ? " hs-filtered" : ""}`}
-            label={source ? `${t.source} · ${t.sources[source]}` : t.source}
-            items={[
-              {
-                label: t.anySource,
-                current: !source,
-                onSelect: () =>
-                  change({ source: undefined, mode: source === "tool" ? "dialogue" : mode }),
-              },
-              ...sources.map((item) => ({
-                label: t.sources[item],
-                current: item === source,
-                onSelect: () =>
-                  change({
-                    source: item,
-                    mode: needsAll(item) ? "all" : "dialogue",
-                    marked: needsAll(item) ? undefined : route.marked,
-                  }),
-              })),
-            ]}
-          >
-            <ListFilter size={16} />
-            {source && <span>{t.sources[source]}</span>}
-          </MenuButton>
         </div>
-      </header>
-      <ResultList
-        key={JSON.stringify([projectId, filters])}
-        filters={filters}
-        updates={updates}
-        active={active && !composing}
-        open={open}
-      />
-    </section>
+      </MarkPanel>
+      {slot &&
+        page &&
+        createPortal(
+          <>
+            {!!terms.length && (
+              <span className="hs-count" aria-live="polite">
+                <span className="hs-count-label">{t.hits(hitCount(page))}</span>
+                <span className="hs-count-number" aria-hidden="true">
+                  {hitCount(page)}
+                </span>
+              </span>
+            )}
+            {!request && !failure && (
+              <Updates
+                projectId={projectId}
+                active={visible}
+                refresh={() => {
+                  if (jump) navigate({ ...route, jump: undefined });
+                  else tree.refresh();
+                  scroll.current?.scrollTo(0, 0);
+                }}
+              />
+            )}
+          </>,
+          slot,
+        )}
+      {entry && (
+        <MarkPanel
+          key={`${entry}:${route.mode}:${current?.toolCallId ?? ""}`}
+          follow={follow}
+          active={active}
+        >
+          <HistoryContext
+            resume={resume.current?.entry === entry ? resume.current : undefined}
+            active={active}
+            entryId={entry}
+            hint={current}
+            back={back}
+            navigation={trail.current.at(-1)?.to === entry ? undefined : navigation}
+          />
+        </MarkPanel>
+      )}
+    </>
   );
 }

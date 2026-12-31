@@ -81,6 +81,7 @@ class SqliteRouterIndex implements RouterHistoryIndex {
       );
       CREATE INDEX IF NOT EXISTS idx_router_events_entry_id ON events(entry_id, exchange_no);
       CREATE INDEX IF NOT EXISTS idx_router_turns ON events(entry_id) WHERE source = 'user';
+      CREATE INDEX IF NOT EXISTS idx_router_images ON events(entry_id) WHERE json_extract(event_json, '$.imageCount') > 0;
       CREATE INDEX IF NOT EXISTS idx_router_calendar ON events(at, exchange_no);
       CREATE INDEX IF NOT EXISTS idx_router_ticket_messages ON events(ticket_id, source, at, exchange_no) WHERE ticket_id IS NOT NULL;
       CREATE TABLE IF NOT EXISTS position (
@@ -203,7 +204,9 @@ class SqliteRouterIndex implements RouterHistoryIndex {
       clauses.push("e.source IN ('user','assistant','tool')");
     } else {
       if (mode !== "all") clauses.push("e.exchange_no IS NOT NULL");
-      if (mode === "dialogue" || query.marked) clauses.push("e.source IN ('user','assistant')");
+      if ((mode && mode !== "all") || query.marked)
+        clauses.push("e.source IN ('user','assistant')");
+      if (mode === "images") clauses.push("json_extract(e.event_json, '$.imageCount') > 0");
     }
     if (query.marked) {
       clauses.push("e.entry_id IN (SELECT value FROM json_each(?))");
@@ -297,9 +300,13 @@ class SqliteRouterIndex implements RouterHistoryIndex {
 
   treeDays(query: TreeFilter) {
     const filter = this.#filter(query);
+    const newestFirst =
+      query.mode === "messages" ||
+      query.mode === "images" ||
+      (query.mode === "all" && query.source === "tool");
     const rows = this.#db
       .prepare(`
-      SELECT event_day(e.at) AS date, min(e.entry_id) AS entryId
+      SELECT event_day(e.at) AS date, ${newestFirst ? "max" : "min"}(e.entry_id) AS entryId
       FROM events AS e WHERE 1 ${filter.sql}
       GROUP BY date ORDER BY date
     `)
@@ -311,6 +318,10 @@ class SqliteRouterIndex implements RouterHistoryIndex {
     const { before, after, limit } = query;
     const filter = this.#filter(query, query.dialogueTools);
     const order = after === undefined ? "DESC" : "ASC";
+    if (query.entryIds) {
+      filter.sql += " AND e.entry_id IN (SELECT value FROM json_each(?))";
+      filter.parameters.push(JSON.stringify(query.entryIds));
+    }
     const cursor = before ?? after;
     if (cursor !== undefined) {
       filter.sql += ` AND e.entry_id ${after === undefined ? "<" : ">"} ?`;
@@ -332,11 +343,38 @@ class SqliteRouterIndex implements RouterHistoryIndex {
       .all(...filter.parameters, limit, query.query ? 1 : 0) as (EventRow & {
       search_text: string | null;
     })[];
-    const groups = Map.groupBy(
-      rows.map((row) => matchedEntry(row, query.query)),
-      (entry) => entry.entryId,
-    );
+    const entries = rows.map((row) => matchedEntry(row, query.query));
+    if (!query.entryIds && (query.mode === "messages" || query.mode === "images"))
+      this.#attachPrompts(entries);
+    const groups = Map.groupBy(entries, (entry) => entry.entryId);
     return [...groups.values()].map(assembleTreeGroup);
+  }
+
+  #attachPrompts(entries: TreeEntry[]) {
+    const replies = new Map(
+      entries
+        .filter((entry) => entry.source === "assistant")
+        .map((entry) => [entry.entryId, entry]),
+    );
+    if (!replies.size) return;
+    const prompts = this.#db
+      .prepare(`
+      SELECT prompt.event_json, json_group_array(reply.value) AS ids
+      FROM json_each(?) AS reply
+      JOIN events AS prompt ON prompt.row_id = (
+        SELECT row_id FROM events WHERE source = 'user' AND entry_id < reply.value
+        ORDER BY entry_id DESC LIMIT 1
+      )
+      GROUP BY prompt.row_id
+    `)
+      .all(JSON.stringify([...replies.keys()])) as (EventRow & { ids: string })[];
+    for (const row of prompts) {
+      const prompt = eventFromRow(row);
+      for (const id of JSON.parse(row.ids) as number[]) {
+        const reply = replies.get(id);
+        if (reply) reply.prompt = prompt;
+      }
+    }
   }
 
   search(query: RouterHistoryQuery): HistoryHit[] {

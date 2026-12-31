@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, ImageOff } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "../i18n.ts";
 import { Dialog, IconButton, Spinner } from "../ui/index.ts";
 import { labels } from "./labels.ts";
@@ -14,6 +14,11 @@ export type ImageGalleryProps = {
     sizeLabel?: string;
   }[];
   className?: string;
+  lightbox?: {
+    title: string;
+    className: string;
+    footer?: (close: () => void) => ReactNode;
+  };
 };
 
 type ImageItem = ImageGalleryProps["images"][number];
@@ -51,8 +56,10 @@ function Lightbox({
   images,
   start,
   close,
+  lightbox,
 }: {
   images: ImageGalleryProps["images"];
+  lightbox?: ImageGalleryProps["lightbox"];
   start: number;
   close: () => void;
 }) {
@@ -71,6 +78,8 @@ function Lightbox({
   useEffect(() => {
     const dialog = stage.current?.closest("dialog");
     function onKey(event: KeyboardEvent) {
+      if (lightbox && (event.key === "Escape" || event.key.startsWith("Arrow")))
+        event.stopPropagation();
       if (event.defaultPrevented || count < 2) return;
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
@@ -81,10 +90,17 @@ function Lightbox({
     }
     dialog?.addEventListener("keydown", onKey);
     return () => dialog?.removeEventListener("keydown", onKey);
-  }, [count, move]);
+  }, [count, move, lightbox]);
   if (!image) return null;
   return (
-    <Dialog open onClose={close} title={image.name || t.preview} className="md-lightbox" width="lg">
+    <Dialog
+      open
+      onClose={close}
+      title={lightbox?.title ?? (image.name || t.preview)}
+      className={`md-lightbox ${lightbox?.className ?? ""}`}
+      width="lg"
+      footer={lightbox?.footer?.(close)}
+    >
       <div ref={stage} className="md-lightbox-stage">
         <Suspense fallback={<Spinner />}>
           <ImageView
@@ -113,7 +129,7 @@ function Lightbox({
   );
 }
 
-export function ImageGallery({ images, className = "" }: ImageGalleryProps) {
+export function ImageGallery({ images, className = "", lightbox }: ImageGalleryProps) {
   const [open, setOpen] = useState<number>();
   const t = labels[useLocale()];
   if (!images.length) return null;
@@ -141,7 +157,12 @@ export function ImageGallery({ images, className = "" }: ImageGalleryProps) {
         );
       })}
       {open !== undefined && (
-        <Lightbox images={images} start={open} close={() => setOpen(undefined)} />
+        <Lightbox
+          images={images}
+          start={open}
+          close={() => setOpen(undefined)}
+          lightbox={lightbox}
+        />
       )}
     </span>
   );

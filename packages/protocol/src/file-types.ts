@@ -1,3 +1,6 @@
+import { parseEeveeRef } from "./eevee-links.ts";
+import type { MessageAttachment } from "./schemas/router-input.ts";
+
 const BINARY = "application/octet-stream";
 
 const extensionTypes: Readonly<Record<string, string>> = {
@@ -156,4 +159,16 @@ export function knownFileType(name: string): string | undefined {
 
 export function mimeForFilename(name: string): string {
   return knownFileType(name) ?? (name.lastIndexOf(".") <= 0 ? "text/plain" : BINARY);
+}
+
+export function isProjectImage(src: string): boolean {
+  const ref = parseEeveeRef(src);
+  return ref?.kind === "file" && mimeForFilename(ref.path).startsWith("image/");
+}
+
+export function isImageAttachment(file: MessageAttachment): boolean {
+  const path = file.kind === "asset" ? file.name : file.path;
+  return (
+    file.mimeType?.toLowerCase().startsWith("image/") || mimeForFilename(path).startsWith("image/")
+  );
 }

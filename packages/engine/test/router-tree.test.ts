@@ -109,6 +109,20 @@ test("calendar finds the first visible local entry across months, midnight and c
       ["first", "second"],
     );
     assert.equal(earlier.text, "User later");
+    const exact = await client.lookupRouterMessages(id, {
+      entryIds: [
+        earlier.entryId,
+        tools.entryId,
+        later.entryId,
+        earlier.entryId,
+        Number.MAX_SAFE_INTEGER,
+      ],
+    });
+    assert.deepEqual(
+      exact.rows.map((row) => row.entryId),
+      [earlier.entryId, later.entryId],
+    );
+    assert.ok(exact.rows.every((row) => !row.text && !row.tools));
     assert.equal(later.text, "Daylight response");
     assert.deepEqual((await client.getRouterTree(id, { before: later.entryId, limit: 2 })).rows, [
       tools,
@@ -134,6 +148,221 @@ test("calendar finds the first visible local entry across months, midnight and c
       assert.deepEqual((await client.getRouterTree(id, { ...all, query })).rows, []);
     assert.equal((await client.getRouterTree(id, { ...all, date: "2024-03-10" })).rows.length, 1);
     assert.equal((await client.getRouterTree(id, { date: "2024-03-10" })).rows.length, 0);
+  });
+});
+
+test("message and image pages look up the real turn and apply filters before paging and calendar anchors", async () => {
+  await withTestEngine(async ({ client, engine, dir }) => {
+    const { id } = (await client.createProject({ workspaces: [dir] })).project;
+    using lease = await engine.acquireProject(id);
+    const { root, harness } = lease.handle;
+    const timestamp = new Date(2024, 2, 2, 0, 0).getTime();
+    const prompt = "What did the header look like?";
+    await harness.commit(async (tx) => {
+      await tx.appendEntry(UserEntry, root.id, {
+        model: [{ role: "user", content: prompt, timestamp: timestamp - 1 }],
+      });
+      for (const name of ["before", "after"]) {
+        await tx.appendEntry(AssistantEntry, root.id, {
+          model: [
+            reply(
+              [
+                fauxText(`![Header](eevee:file/${name}.png) ${"text ".repeat(80)}`),
+                fauxToolCall("read", { path: "secret.txt" }, { id: name }),
+              ],
+              { timestamp, stopReason: "toolUse" },
+            ),
+          ],
+        });
+      }
+      for (let i = 0; i < 135; i++)
+        await tx.appendEntry(UserEntry, root.id, {
+          model: [{ role: "user", content: `Other question ${i}`, timestamp }],
+        });
+    }, context);
+    const month = "2024-03";
+    const date = "2024-03-02";
+    const images = { mode: "images", limit: 1 } as const;
+    const page = await client.getRouterTree(id, images);
+    const latest = page.rows[0];
+    assert.ok(latest && page.older && !page.newer);
+    assert.equal(latest.promptPreview, prompt);
+    assert.equal(latest.hasMoreText, true);
+    assert.equal(latest.text, undefined);
+    assert.equal(latest.tools, undefined);
+    assert.deepEqual(latest.imageRefs, [{ src: "eevee:file/after.png", alt: "Header" }]);
+    const older = await client.getRouterTree(id, { ...images, before: latest.entryId });
+    const first = older.rows[0];
+    assert.ok(first && !older.older && older.newer);
+    assert.equal(first.turnEntryId, latest.turnEntryId);
+    assert.deepEqual((await client.getRouterTree(id, { ...images, after: first.entryId })).rows, [
+      latest,
+    ]);
+    const messages = { mode: "messages" } as const;
+    const [user] = (
+      await client.getRouterTree(id, { ...messages, around: first.turnEntryId, limit: 1 })
+    ).rows;
+    assert.equal(user?.entryId, first.turnEntryId);
+    assert.equal(user?.turnEntryId, user?.entryId);
+    assert.equal(user?.preview, prompt);
+    const replies = await client.getRouterTree(id, { ...messages, source: "assistant", date });
+    assert.deepEqual(replies.rows, [latest, first]);
+    assert.deepEqual((await client.getRouterTree(id, { ...images, source: "user" })).rows, []);
+    const tools = { mode: "all", source: "tool" } as const;
+    for (const filter of [images.mode, messages.mode] as const) {
+      const days = (
+        await client.getRouterCalendar(id, { mode: filter, month, source: "assistant" })
+      ).days;
+      assert.deepEqual(days, [{ date, entryId: latest.entryId }]);
+    }
+    assert.deepEqual((await client.getRouterCalendar(id, { ...tools, month })).days, [
+      { date, entryId: latest.entryId },
+    ]);
+    assert.equal(
+      (await client.getRouterCalendar(id, { month })).days.at(-1)?.entryId,
+      first.entryId,
+    );
+    await client.markRouterMessage(id, { entryId: first.entryId, text: "bookmark" });
+    const filters = {
+      mode: "images",
+      source: "assistant",
+      query: "Header bookmark",
+      marked: true,
+    } as const;
+    assert.deepEqual((await client.getRouterCalendar(id, { ...filters, month })).days, [
+      { date, entryId: first.entryId },
+    ]);
+    const hit = await client.getRouterTree(id, {
+      ...filters,
+      date,
+      around: first.entryId,
+      limit: 1,
+    });
+    assert.equal(hit.rows[0]?.entryId, first.entryId);
+    assert.equal(hit.rows[0]?.promptPreview, prompt);
+    assert.ok(!hit.older && !hit.newer);
+    const exact = await client.lookupRouterMessages(id, {
+      entryIds: [first.entryId, latest.entryId],
+    });
+    assert.deepEqual(
+      exact.rows.map((row) => row.entryId),
+      [first.entryId, latest.entryId],
+    );
+    assert.ok(
+      exact.rows.every(
+        (row) =>
+          row.hasMoreText && row.text === undefined && !row.tools && row.preview.length < 250,
+      ),
+    );
+    assert.deepEqual(exact.rows[0]?.marks, hit.rows[0]?.marks);
+    assert.deepEqual(exact.rows[1]?.imageRefs, latest.imageRefs);
+  });
+});
+
+test("images retain project asset and workspace metadata without binary input or generated file tails", async () => {
+  await withTestEngine(
+    async ({ client, engine, dir }) => {
+      const { id, workspaces } = await engine.projects.create({ workspaces: [dir] });
+      const ws = workspaces[0];
+      assert.ok(ws);
+      const png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+      const bytes = Buffer.from(png, "base64");
+      await writeFile(join(dir, "table.png"), bytes);
+      const asset = await client.uploadAsset(
+        id,
+        { requestId: "view", name: "view.png", mimeType: "image/png", size: bytes.length },
+        new Blob([bytes]),
+      );
+      using lease = await engine.acquireProject(id);
+      await client.sendRouterMessage(id, {
+        text: "Look",
+        attachments: [asset, { kind: "workspace", workspace: ws.key, path: "table.png" }],
+      });
+      await lease.handle.root.waitForIdle(context);
+      const page = await client.getRouterTree(id, {
+        mode: "images",
+        source: "user",
+        query: "table.png",
+      });
+      assert.equal(page.rows.length, 1);
+      const [row] = page.rows;
+      assert.equal(row?.preview, "Look");
+      assert.equal(row.imageCount, 2);
+      assert.deepEqual(row.files?.[0], asset);
+      assert.equal(row.files?.[1]?.kind, "workspace");
+      assert.ok(!JSON.stringify(page).includes(png));
+      assert.deepEqual((await client.lookupRouterMessages(id, { entryIds: [row.entryId] })).rows, [
+        row,
+      ]);
+    },
+    { responseFactory: () => reply("Done") },
+  );
+});
+
+test("conditional marks serialize concurrent creates, reject stale writes and protect undo", async () => {
+  await withTestEngine(async ({ client, engine, dir }) => {
+    const { id } = (await client.createProject({ workspaces: [dir] })).project;
+    using lease = await engine.acquireProject(id);
+    const { root, harness } = lease.handle;
+    await harness.commit(async (tx) => {
+      const image = { type: "image", data: "aGVsbG8=", mimeType: "image/png" } as const;
+      await tx.appendEntry(UserEntry, root.id, {
+        model: [{ role: "user", content: [image], timestamp: 1000 }],
+      });
+      await tx.appendEntry(AssistantEntry, root.id, { model: [reply("Answer")] });
+    }, context);
+    for (const entryIds of [[], [0], [Number.MAX_SAFE_INTEGER + 1], Array(101).fill(1)])
+      await assert.rejects(client.lookupRouterMessages(id, { entryIds }), apiError(400));
+    const [answer, user] = (await client.getRouterTree(id)).rows;
+    assert.ok(answer && user);
+    const entryId = user.entryId;
+    const lookup = async () =>
+      (await client.lookupRouterMessages(id, { entryIds: [entryId] })).rows[0];
+    assert.equal((await lookup())?.imageCount, 1);
+    assert.equal((await lookup())?.preview, "");
+    const conflict = apiError(409, "revision_conflict");
+    const create = () => client.markRouterMessage(id, { entryId, expected: null });
+    const settled = await Promise.allSettled([create(), create()]);
+    const empty = { text: "", references: [] };
+    const success = settled.find((result) => result.status === "fulfilled");
+    assert.deepEqual(success?.value, { ok: true, marks: [{ author: "user", ...empty }] });
+    assert.ok(conflict(settled.find((result) => result.status === "rejected")?.reason));
+    const note = { text: "Saved", references: [answer.entryId] };
+    const saved = await client.markRouterMessage(id, {
+      entryId,
+      expected: empty,
+      ...note,
+      text: " Saved ",
+    });
+    assert.deepEqual(saved.marks, [{ author: "user", ...note }]);
+    await assert.rejects(
+      client.markRouterMessage(id, { entryId, expected: empty, text: "Stale" }),
+      conflict,
+    );
+    await assert.rejects(
+      client.markRouterMessage(id, {
+        entryId,
+        expected: { ...note, references: [] },
+        remove: true,
+      }),
+      conflict,
+    );
+    assert.deepEqual((await lookup())?.marks, saved.marks);
+    assert.deepEqual(
+      await client.markRouterMessage(id, { entryId, expected: note, remove: true }),
+      { ok: true, marks: [] },
+    );
+    await assert.rejects(
+      client.markRouterMessage(id, { entryId, expected: note, text: "Stale" }),
+      conflict,
+    );
+    const restore = () => client.markRouterMessage(id, { entryId, expected: null, ...note });
+    assert.deepEqual(await restore(), saved);
+    await client.markRouterMessage(id, { entryId, expected: note, remove: true });
+    await client.markRouterMessage(id, { entryId, text: "New" });
+    await assert.rejects(restore(), conflict);
+    assert.equal((await lookup())?.marks[0]?.text, "New");
   });
 });
 
@@ -203,6 +432,17 @@ test("Tree and history share attributed marks but keep original messages and mod
       assert.match(call.preview, /^history\b/);
       assert.equal(call.tools?.length, 1);
       await assert.rejects(client.markRouterMessage(id, { entryId: call.entryId }), apiError(400));
+      const mine = { text: "我的备忘", references: [prompt.entryId] };
+      const removed = await client.markRouterMessage(id, { entryId, expected: mine, remove: true });
+      assert.deepEqual(removed.marks, both[0]?.marks.slice(1));
+      assert.deepEqual(
+        (await client.lookupRouterMessages(id, { entryIds: [entryId, call.entryId] })).rows.map(
+          (row) => row.marks,
+        ),
+        [removed.marks],
+      );
+      const restored = await client.markRouterMessage(id, { entryId, expected: null, ...mine });
+      assert.deepEqual(restored.marks, both[0]?.marks);
       await talk(project, "browse");
       assert.match(results[2] ?? "", /1 events \(0 user, 0 replies\)/);
       await talk(project, "original");
@@ -631,6 +871,13 @@ test("a committed reset fences marks before index sync and history even after co
         (entry) => entry.model?.[0]?.role === "user",
       );
       assert.ok(current);
+      const exact = await client.lookupRouterMessages(id, {
+        entryIds: [marked.entryId, current.id],
+      });
+      assert.deepEqual(
+        exact.rows.map((row) => row.entryId),
+        [current.id],
+      );
       await assert.rejects(
         project.router.mark({ entryId: current.id, references: [marked.entryId] }),
         /No such Router message/,

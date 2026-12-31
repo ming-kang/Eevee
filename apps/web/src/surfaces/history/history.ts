@@ -1,6 +1,5 @@
 import {
   isHistoryMessage,
-  isTreeSearch,
   plainText,
   type TreePage,
   type TreeQuery,
@@ -11,25 +10,21 @@ import {
 } from "@eevee/protocol";
 import type { ProjectRoute } from "../../route.ts";
 
-export const sources = ["user", "assistant", "worker", "tool", "compaction"] as const;
+export const sources = ["user", "assistant", "tool"] as const;
 export type Mode = NonNullable<TreeQuery["mode"]>;
 export type Direction = "older" | "newer";
 export type Filters = Pick<TreeQuery, "source" | "marked" | "query" | "date"> & { mode: Mode };
-
-export function needsAll(source: TreeQuery["source"]) {
-  return source === "worker" || source === "tool" || source === "compaction";
-}
 
 export function filtersFor(
   route: Pick<ProjectRoute, "source" | "marked" | "mode" | "date" | "q">,
 ): Filters {
   const source = sources.find((source) => route.source === source);
   const query = route.q?.trim().slice(0, 256) || undefined;
-  const mode = route.mode === "all" || needsAll(source) ? "all" : "dialogue";
+  const mode = source === "tool" ? "all" : route.mode === "images" ? "images" : "messages";
   return {
     mode,
     source,
-    marked: route.marked === "1" || undefined,
+    marked: (source !== "tool" && route.marked === "1") || undefined,
     query,
     date:
       route.date && validateWithSchema(TreeQuerySchema, { date: route.date }).ok
@@ -51,28 +46,6 @@ export function joinPage(current: TreePage, next: TreePage, direction: Direction
     ...current,
     [direction]: next[direction] && unique.length > 0,
     rows: direction === "older" ? [...current.rows, ...unique] : [...unique, ...current.rows],
-  };
-}
-
-type ReadTree = (query: TreeQuery) => Promise<TreePage>;
-
-export async function listHistory(read: ReadTree, query: TreeQuery): Promise<TreePage> {
-  if (query.mode !== "dialogue" || isTreeSearch(query) || query.around || query.after)
-    return read(query);
-  // Unfiltered dialogue includes tools. Page the two message sources together so long runs cannot hide entire pages.
-  const [user, assistant] = await Promise.all([
-    read({ ...query, source: "user" }),
-    read({ ...query, source: "assistant" }),
-  ]);
-  const ordered = [...user.rows, ...assistant.rows]
-    .filter(isHistoryMessage)
-    .sort((a, b) => b.entryId - a.entryId);
-  const rows = ordered.slice(0, query.limit ?? 50);
-  return {
-    conversationId: user.conversationId,
-    rows,
-    older: user.older || assistant.older || rows.length < ordered.length,
-    newer: user.newer || assistant.newer,
   };
 }
 
@@ -100,21 +73,53 @@ export function rowKey(row: TreeRow) {
   );
 }
 
-export function resultPairs(rows: readonly TreeRow[], pair: boolean) {
-  const results: { row: TreeRow; prompt?: TreeRow; key: string }[] = [];
-  const seen = new Map<string, number>();
-  for (const row of rows) {
-    const last = results.at(-1);
-    if (pair && !last?.prompt && last?.row.source === "assistant" && row.source === "user") {
-      last.prompt = row;
-      continue;
-    }
-    const key = rowKey(row);
-    const ordinal = seen.get(key) ?? 0;
-    seen.set(key, ordinal + 1);
-    results.push({ row, key: `${key}:${ordinal}` });
-  }
-  return results;
+export function resultDays(rows: readonly TreeRow[]) {
+  return dayGroups(rows).map(({ day, rows }) => {
+    const groups = Map.groupBy(rows, (row) =>
+      isHistoryMessage(row) ? (row.turnEntryId ?? row) : row,
+    );
+    const turns = Array.from(groups.values(), (turn) => turn.toReversed());
+    return { day, turns };
+  });
+}
+
+export function orderedResults(page: TreePage) {
+  return resultDays(page.rows).flatMap(({ turns }) => turns.flat());
+}
+
+export type Step = -1 | 1;
+export function destination(
+  page: TreePage,
+  current: TreeRow,
+  delta: Step,
+): TreeRow | Direction | undefined {
+  const rows = orderedResults(page);
+  const index = rows.findIndex((row) => rowKey(row) === rowKey(current));
+  if (index < 0) return;
+  const candidate = rows[index + delta];
+  const oldest = page.rows.at(-1);
+  const newest = page.rows[0];
+  // Pages descend by entry, but replies inside each turn ascend. Resolve split turns before crossing their edges.
+  if (
+    page.older &&
+    oldest?.turnEntryId &&
+    oldest.entryId !== oldest.turnEntryId &&
+    ((delta === 1 && candidate === oldest) || (delta === -1 && rows[index] === oldest))
+  )
+    return "older";
+  if (
+    page.newer &&
+    newest?.turnEntryId &&
+    ((delta === -1 && candidate === newest) || (delta === 1 && rows[index] === newest))
+  )
+    return "newer";
+  if (candidate) return candidate;
+  const direction = delta === 1 ? "older" : "newer";
+  return page[direction] ? direction : undefined;
+}
+
+export function hitCount(page: TreePage) {
+  return String(page.rows.length) + (page.older || page.newer ? "+" : "");
 }
 
 type Call = { row: TreeRow; tool: TreeToolSummary };
@@ -123,7 +128,12 @@ type ContextItem =
 
 export function contextItems(rows: readonly TreeRow[]) {
   const items: ContextItem[] = [];
-  for (const { key, row } of resultPairs(rows, false)) {
+  const seen = new Map<string, number>();
+  for (const row of rows) {
+    const id = rowKey(row);
+    const ordinal = seen.get(id) ?? 0;
+    seen.set(id, ordinal + 1);
+    const key = `${id}:${ordinal}`;
     const tools = row.tools?.length
       ? row.tools
       : row.source === "tool" && row.toolCallId
@@ -161,10 +171,42 @@ export function snippet(row: TreeRow, terms: readonly string[], length = 125) {
     (text): text is string => Boolean(text),
   );
   const candidate = choices.find((text) => matches(text, terms).length) ?? choices[0] ?? "";
+  return excerpt(candidate, terms, length);
+}
+
+export function markPreview(text: string, terms: readonly string[]) {
+  return excerpt(text, terms, 140, 12);
+}
+
+export function previewParts(row: TreeRow, terms: readonly string[]) {
+  const plain = plainText(row.preview);
+  const useRaw =
+    row.source !== "assistant" ||
+    !plain ||
+    (matches(row.preview, terms).length > 0 && !matches(plain, terms).length);
+  const body = useRaw ? row.preview : plain;
+  const first = row.preview.split(/\n\s*\n/)[0] ?? "";
+  const paragraph = useRaw ? first : plainText(first);
+  const brief =
+    first.length < row.preview.length && paragraph.length >= 30 ? `${paragraph}…` : body;
+  const relevant = (s: string) => !!s && (!terms.length || !!matches(s, terms).length);
+  const trim = (s: string) => excerpt(s, terms, 140, 14);
+  return {
+    body: terms.length ? trim(body) : brief,
+    quote: row.quote && relevant(row.quote) ? trim(row.quote) : undefined,
+  };
+}
+
+function excerpt(
+  candidate: string,
+  terms: readonly string[],
+  length: number,
+  lead = Math.round(length / 4),
+) {
   const text = candidate.replace(/\s+/g, " ").trim();
   const hit = matches(text, terms)[0];
-  if (text.length <= length) return text;
-  let start = Math.max(0, (hit?.start ?? 0) - Math.round(length / 4));
+  if (text.length <= length && (!hit || hit.start < lead * 2)) return text;
+  let start = Math.max(0, (hit?.start ?? 0) - lead);
   let end = Math.max(start + length, hit?.end ?? 0);
   if (start && /[\uDC00-\uDFFF]/.test(text.charAt(start))) start--;
   if (/[\uDC00-\uDFFF]/.test(text.charAt(end))) end++;

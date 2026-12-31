@@ -5,12 +5,14 @@ import {
   formatEeveeRef,
   type HistoryMark,
   isHistoryMessage,
+  type MessageAttachment,
   type QuestionId,
   type RouterCalendar,
   type RouterHistorySource,
   type RouterTurnsQuery,
   type TicketId,
   type TreeQuery,
+  type TreeRow,
   type TreeToolSummary,
   type WorkerId,
   type WorkerReplyNoticeData,
@@ -26,6 +28,8 @@ export type RouterHistoryEvent = {
   bodyEnd?: number;
   annotations?: Annotation[];
   imageCount?: number;
+  files?: MessageAttachment[];
+  imageRefs?: TreeRow["imageRefs"];
   ticketId?: TicketId;
   workerId?: WorkerId;
   questionId?: QuestionId;
@@ -61,8 +65,13 @@ export type TreeFilter = Pick<TreeQuery, "query" | "source" | "marked"> &
     until?: number;
   };
 export type TreeSlice = TreeFilter &
-  Pick<TreeQuery, "before" | "after"> & { limit: number; dialogueTools?: boolean };
+  Pick<TreeQuery, "before" | "after"> & {
+    limit: number;
+    dialogueTools?: boolean;
+    entryIds?: readonly number[];
+  };
 export type TreeEntry = (RouterHistoryEvent | HistoryActivity) & {
+  prompt?: RouterHistoryEvent;
   marks?: HistoryMark[];
   tools?: TreeToolSummary[];
 };

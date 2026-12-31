@@ -6,6 +6,9 @@ import {
   type RouterCalendar,
   type RouterCalendarQuery,
   RouterCalendarQuerySchema,
+  type RouterMessageLookup,
+  type RouterMessageLookupResponse,
+  RouterMessageLookupSchema,
   type TreePage,
   type TreeQuery,
   TreeQuerySchema,
@@ -15,7 +18,7 @@ import {
 import { ProjectError } from "../errors.ts";
 import { periodRange } from "./browse.ts";
 import { centeredExcerpt, userTextForPreview } from "./excerpt.ts";
-import type { RouterHistoryIndex, TreeEntry } from "./records.ts";
+import type { RouterHistoryEvent, RouterHistoryIndex, TreeEntry } from "./records.ts";
 
 type Readable = (reply: string) => string;
 
@@ -26,16 +29,18 @@ function toolPreview(tools: readonly TreeToolSummary[], query?: string): string 
   return centeredExcerpt(text, query, 240).trim();
 }
 
+function userMessage(entry: RouterHistoryEvent, reading = false) {
+  return userTextForPreview(entry.text.slice(0, entry.bodyEnd), entry.annotations, reading);
+}
+
 function treeRow(entry: TreeEntry, readable: Readable, reading: boolean, query?: string): TreeRow {
-  const user =
-    entry.source === "user"
-      ? userTextForPreview(entry.text, entry.annotations, reading)
-      : undefined;
+  const user = entry.source === "user" ? userMessage(entry, reading) : undefined;
+  const prompt = entry.prompt && userMessage(entry.prompt);
   const text = entry.source === "assistant" ? readable(entry.text) : (user?.body ?? entry.text);
   const preview =
     entry.source === "tool" && entry.tools?.length
       ? toolPreview(entry.tools, query)
-      : centeredExcerpt(text, query, 240).trim();
+      : centeredExcerpt(text.trim(), query, 240).trim();
   const quote =
     user?.quote && !reading ? centeredExcerpt(user.quote, query, 240).trim() : user?.quote;
   return {
@@ -44,6 +49,15 @@ function treeRow(entry: TreeEntry, readable: Readable, reading: boolean, query?:
     source: entry.source,
     preview,
     ...(reading && isHistoryMessage(entry) && { text }),
+    ...(!reading && isHistoryMessage(entry) && preview !== text.trim() && { hasMoreText: true }),
+    ...(user && { turnEntryId: entry.entryId }),
+    ...(entry.prompt &&
+      prompt && {
+        turnEntryId: entry.prompt.entryId,
+        promptPreview: centeredExcerpt(prompt.body || prompt.quote || "", undefined, 120),
+      }),
+    ...("files" in entry && { files: entry.files }),
+    ...("imageRefs" in entry && { imageRefs: entry.imageRefs }),
     ...(quote ? { quote } : {}),
     ...("imageCount" in entry && { imageCount: entry.imageCount }),
     ...(entry.tools?.length ? { tools: entry.tools } : {}),
@@ -52,6 +66,23 @@ function treeRow(entry: TreeEntry, readable: Readable, reading: boolean, query?:
     ...("workerId" in entry && { workerId: entry.workerId }),
     ...("questionId" in entry && { questionId: entry.questionId }),
     ...("toolCallId" in entry && { toolCallId: entry.toolCallId }),
+  };
+}
+
+export function lookupRouterMessages(
+  index: RouterHistoryIndex,
+  input: RouterMessageLookup,
+  readable: Readable,
+): RouterMessageLookupResponse {
+  const { entryIds } = parseWithSchema(RouterMessageLookupSchema, input, "RouterMessageLookup");
+  const ids = [...new Set(entryIds)];
+  const groups = index.tree({ mode: "messages", entryIds: ids, limit: ids.length });
+  const entries = new Map(groups.flat().map((entry) => [entry.entryId, entry]));
+  return {
+    rows: ids.flatMap((id) => {
+      const entry = entries.get(id);
+      return entry ? [treeRow(entry, readable, false)] : [];
+    }),
   };
 }
 
@@ -90,7 +121,7 @@ export function readTree(
   } = parseWithSchema(TreeQuerySchema, input, "TreeQuery");
   if ([before, after, around].filter((x) => x !== undefined).length > 1)
     throw new ProjectError("invalid_request", "Use only one of before, after or around.");
-  const reading = !isTreeSearch(input);
+  const reading = mode !== "messages" && mode !== "images" && !isTreeSearch(input);
   const filter = {
     mode,
     dialogueTools: reading && mode === "dialogue",

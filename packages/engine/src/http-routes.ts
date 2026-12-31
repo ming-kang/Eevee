@@ -21,6 +21,7 @@ import {
   LoginInputRequestSchema,
   MAX_PREVIEW_BYTES,
   MarkRequestSchema,
+  type MarkResponse,
   type McpStateResponse,
   OpenWorkspaceFileRequestSchema,
   ProbeProviderRequestSchema,
@@ -39,6 +40,7 @@ import {
   ReconnectMcpRequestSchema,
   RefreshModelsRequestSchema,
   type RouterCalendar,
+  RouterMessageLookupSchema,
   type RouterQuestionResponse,
   type RouterTurnsPage,
   type SearchTicketsResponse,
@@ -690,11 +692,22 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         router.fileThreads(query),
       );
     }),
+    route(
+      "POST",
+      "/projects/:projectId/router/messages/lookup",
+      async ({ req, res, url, params }) => {
+        validateQueryKeys(url, {});
+        const input = await readBody(req, RouterMessageLookupSchema, "RouterMessageLookup");
+        await sendFrom(res, params.projectId, ({ router }) => router.lookupMessages(input));
+      },
+    ),
     route("PATCH", "/projects/:projectId/router/mark", async ({ req, res, url, params }) => {
       validateQueryKeys(url, {});
       const input = await readBody(req, MarkRequestSchema, "MarkRequest");
-      await engine.withProject(params.projectId, ({ router }) => router.mark(input));
-      sendJson(res, 200, { ok: true });
+      await sendFrom<MarkResponse>(res, params.projectId, async ({ router }) => ({
+        ok: true,
+        marks: await router.mark(input),
+      }));
     }),
   ];
 

@@ -27,7 +27,9 @@ import {
   extractContentThinking,
   extractContentToolCalls,
   inboxStateOf,
+  isImageAttachment,
   isMcpOverrideEntry,
+  isProjectImage,
   isSecretReference,
   isSensitiveHeaderName,
   liveStateOf,
@@ -51,6 +53,7 @@ import {
   QuestionId,
   REDACTED_SECRET,
   ReadTaskQuerySchema,
+  RouterMessageLookupSchema,
   redactEnvMap,
   redactHeaders,
   redactSecretValue,
@@ -780,11 +783,45 @@ test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles",
   assert.deepEqual(await client.deleteProvider("custom"), { ok: true, affectedRoles });
 });
 
+test("project images use safe workspace references and attachment MIME or filename", () => {
+  for (const src of ["eevee:file/docs/a%20b.png?workspace=ws-a", "./docs/header.JPG"])
+    assert.ok(isProjectImage(src), src);
+  for (const src of [
+    "https://example.com/a.jpg",
+    "//example.com/b.png",
+    "data:image/png;base64,eA==",
+    "/api/test.png",
+    "eevee:file/%2E%2E/secret.png",
+    "C:/secret.png",
+    "notes.txt",
+  ])
+    assert.equal(isProjectImage(src), false, src);
+  const file = { kind: "workspace", workspace: "ws-a", path: "no-extension" } as const;
+  assert.ok(isImageAttachment({ ...file, mimeType: "IMAGE/AVIF" }));
+  assert.ok(isImageAttachment({ ...file, path: "photo.webp" }));
+  assert.equal(isImageAttachment(file), false);
+});
+
 test("Tree rows can carry a complete readable message independently of its search preview", () => {
   const row = { entryId: 1, source: "assistant", at: 42, preview: "Short", marks: [] };
   const page = { conversationId: 1, older: false, newer: false };
   ok(TreePageSchema, { ...page, rows: [{ ...row, text: "**Long**\n".repeat(1000) }] });
   ok(TreePageSchema, { ...page, rows: [row] });
+  for (const mode of ["messages", "images"]) ok(TreeQuerySchema, { mode, around: 1 });
+  ok(TreePageSchema, {
+    ...page,
+    rows: [
+      {
+        ...row,
+        turnEntryId: 1,
+        promptPreview: "What?",
+        hasMoreText: true,
+        files: [{ kind: "workspace", workspace: "ws-a", path: "a.jpg" }],
+        imageRefs: [{ src: "eevee:file/b.png", alt: "b" }],
+      },
+    ],
+  });
+  bad(TreePageSchema, { ...page, rows: [{ ...row, turnEntryId: 0 }] });
   bad(TreePageSchema, { ...page, rows: [{ ...row, text: 123 }] });
 });
 
@@ -806,10 +843,18 @@ test("Tree filters and Mark requests enforce bounds and keep authors server-owne
     { limit: 101 },
   ])
     bad(TreeQuerySchema, query);
+  ok(RouterMessageLookupSchema, { entryIds: Array(100).fill(1) });
+  for (const entryIds of [[], [0], [Number.MAX_SAFE_INTEGER + 1], [1.2], Array(101).fill(1)])
+    bad(RouterMessageLookupSchema, { entryIds });
   ok(MarkRequestSchema, { entryId: 1, remove: true });
+  ok(MarkRequestSchema, { entryId: 1, expected: null });
+  ok(MarkRequestSchema, { entryId: 1, remove: true, expected: { text: "note", references: [3] } });
   ok(MarkRequestSchema, { entryId: Number.MAX_SAFE_INTEGER, text: "x".repeat(MARK_TEXT_LIMIT) });
   for (const fields of [
     { author: "router" },
+    { expected: { text: "missing references" } },
+    { expected: { text: "", references: [0] } },
+    { expected: { author: "router", text: "", references: [] } },
     { entryId: 0 },
     { text: "x".repeat(MARK_TEXT_LIMIT + 1) },
     { references: [Number.MAX_SAFE_INTEGER + 1] },
@@ -820,7 +865,7 @@ test("Tree filters and Mark requests enforce bounds and keep authors server-owne
 
 test("Router client fetches Tree pages and patches a message Mark", async () => {
   const { signal } = new AbortController();
-  const mark = { entryId: 5, text: "Follow up", references: [2] };
+  const mark = { entryId: 5, text: "Follow up", references: [2], expected: null };
   const page = {
     conversationId: 1,
     older: true,
@@ -843,7 +888,12 @@ test("Router client fetches Tree pages and patches a message Mark", async () => 
       if (init?.method === "PATCH") {
         assert.equal(String(input), `${base}/mark`);
         assert.deepEqual(JSON.parse(String(init.body)), mark);
-        return Response.json({ ok: true });
+        return Response.json({ ok: true, marks: page.rows[0]?.marks });
+      }
+      if (init?.method === "POST") {
+        assert.equal(String(input), `${base}/messages/lookup`);
+        assert.deepEqual(JSON.parse(String(init.body)), { entryIds: [5, 7] });
+        return Response.json({ rows: page.rows });
       }
       assert.equal(init?.method, "GET");
       if (String(input).includes("/calendar")) {
@@ -854,7 +904,13 @@ test("Router client fetches Tree pages and patches a message Mark", async () => 
       return Response.json(page);
     },
   });
-  assert.deepEqual(await client.markRouterMessage(demo, mark, signal), { ok: true });
+  assert.deepEqual(await client.markRouterMessage(demo, mark, signal), {
+    ok: true,
+    marks: page.rows[0]?.marks,
+  });
+  assert.deepEqual(await client.lookupRouterMessages(demo, { entryIds: [5, 7] }, signal), {
+    rows: page.rows,
+  });
   assert.deepEqual(
     await client.getRouterCalendar(
       demo,

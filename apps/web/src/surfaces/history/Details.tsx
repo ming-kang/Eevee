@@ -6,8 +6,8 @@ import {
 } from "@eevee/protocol";
 import { client } from "../../lib/client.ts";
 import { useQuery } from "../../lib/use-query.ts";
-import { MarkdownView } from "../../render/MarkdownView.tsx";
 import { ErrorBanner, Spinner } from "../../ui/index.ts";
+import { HistoryMarkdown } from "./HistoryMedia.tsx";
 import { useLabels } from "./labels.ts";
 import { readEntry } from "./lookup.ts";
 
@@ -39,13 +39,13 @@ export function SummaryDetails({ projectId, target, active }: Props) {
   return (
     <div className="hs-detail">
       <div data-entry-id={target.entryId} data-conversation-id={target.conversationId}>
-        <MarkdownView projectId={projectId} text={summary.text} />
+        <HistoryMarkdown projectId={projectId} text={summary.text} />
       </div>
       {summary.sections.map((section) => (
         <details key={section.kind}>
           <summary>{section.ticketId ?? section.kind}</summary>
           <div data-entry-id={target.entryId} data-conversation-id={target.conversationId}>
-            <MarkdownView text={section.text} projectId={projectId} />
+            <HistoryMarkdown text={section.text} projectId={projectId} />
           </div>
         </details>
       ))}

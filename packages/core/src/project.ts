@@ -24,6 +24,7 @@ import type {
   QuestionId,
   RouterCalendarQuery,
   RouterFileSource,
+  RouterMessageLookup,
   RouterTurnsQuery,
   SearchTicketsQuery,
   TicketId,
@@ -40,7 +41,7 @@ import type { OpenInputAsset } from "./extensions/router-read.ts";
 import { setMark } from "./history/marks.ts";
 import type { RouterHistoryIndex } from "./history/records.ts";
 import { readFileThreads } from "./history/threads.ts";
-import { readCalendar, readTree } from "./history/tree.ts";
+import { lookupRouterMessages, readCalendar, readTree } from "./history/tree.ts";
 import { readTurns } from "./history/turns.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
@@ -146,6 +147,8 @@ function projectOperations(
     turns: async (query: RouterTurnsQuery = {}) => readTurns(await historyIndex()(context), query),
     fileThreads: async (query: FileThreadsQuery) =>
       readFileThreads(await historyIndex()(context), query),
+    lookupMessages: async (input: RouterMessageLookup) =>
+      lookupRouterMessages(await historyIndex()(context), input, runtime.readable),
     mark: async (input: MarkRequest) => setMark(harness, "user", input, context),
     send: (input: RouterInput, options?: RouterSendOptions) =>
       runtime.sendRouterMessage(input, options),

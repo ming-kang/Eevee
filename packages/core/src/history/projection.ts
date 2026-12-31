@@ -12,6 +12,7 @@ import {
 import {
   extractContentText,
   isCompactionEntry,
+  isImageAttachment,
   parseCompaction,
   parseTaskNotification,
   type RouterInputData,
@@ -20,6 +21,7 @@ import {
   type WorkerReplyNoticeData,
 } from "@eevee/protocol";
 import { NoticeEntry, RouterDispatchEntry } from "../docs.ts";
+import { historyImages } from "../markdown-refs.ts";
 import type {
   HistoryActivity,
   HistoryUpdate,
@@ -46,7 +48,7 @@ function userContent(content: UserMessage["content"]) {
 
 export function originalInput(input: RouterInputData) {
   const files = input.files ?? input.attachments ?? [];
-  const imageCount = files.filter((file) => file.mimeType?.startsWith("image/")).length;
+  const imageCount = files.filter(isImageAttachment).length;
   const references = files.map((file) => {
     if (file.kind === "asset") return `[file: ${file.name} · eevee:asset/${file.assetId}]`;
     if (file.kind === "local") return `[local: ${file.path}]`;
@@ -56,7 +58,7 @@ export function originalInput(input: RouterInputData) {
   return {
     text,
     annotations: input.annotations ?? [],
-    ...(files.length && { bodyEnd: input.text.length }),
+    ...(files.length && { bodyEnd: input.text.length, files }),
     ...(imageCount && { imageCount }),
   };
 }
@@ -125,9 +127,17 @@ export function projectExchanges(entry: EntryRecord): Exchange[] {
   if (AssistantEntry.is(entry) && message?.role === "assistant") {
     if (message.stopReason === "error" || message.stopReason === "aborted") return [];
     const text = contentText(message.content);
-    return text.trim()
-      ? [{ entryId: entry.id, at: message.timestamp, source: "assistant", text }]
-      : [];
+    if (!text.trim()) return [];
+    const imageRefs = historyImages(text);
+    return [
+      {
+        entryId: entry.id,
+        at: message.timestamp,
+        source: "assistant",
+        text,
+        ...(imageRefs.length && { imageCount: imageRefs.length, imageRefs }),
+      },
+    ];
   }
   return message?.role === "user" ? incoming(entry, message) : [];
 }

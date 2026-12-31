@@ -1,26 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  MARK_REFERENCE_LIMIT,
-  ProjectId,
-  type TreePage,
-  type TreeQuery,
-  type TreeRow,
-} from "@eevee/protocol";
+import { MARK_REFERENCE_LIMIT, ProjectId, type TreePage, type TreeRow } from "@eevee/protocol";
 import {
   contextItems,
   cursorFor,
   dayGroups,
+  destination,
   filtersFor,
+  hitCount,
   joinPage,
-  listHistory,
+  markPreview,
   matches,
-  resultPairs,
+  previewParts,
+  resultDays,
   snippet,
   termsOf,
 } from "./history.ts";
 import * as historyLabelsModule from "./labels.ts";
-import { applyMark, knownMarks, messageAt, observeMarks, shareMarks, toggleLink } from "./marks.ts";
+import {
+  knownMarks,
+  markRequest,
+  messageAt,
+  observeMarks,
+  personalMark,
+  shareMarks,
+  toggleLink,
+} from "./marks.ts";
 
 function row(entryId: number, source: TreeRow["source"] = "user", preview = "preview"): TreeRow {
   return { entryId, source, at: new Date(2026, 11, 29, 16).getTime(), preview, marks: [] };
@@ -32,67 +37,92 @@ const page = (...rows: TreeRow[]): TreePage => ({
   rows,
 });
 
-test("History validates URL filters; default search stays dialogue and tool/all scopes are explicit", () => {
-  assert.equal(filtersFor({}).mode, "dialogue");
-  assert.equal(filtersFor({ q: "a" }).mode, "dialogue");
-  assert.equal(filtersFor({ q: "a", mode: "dialogue" }).mode, "dialogue");
-  assert.equal(filtersFor({ q: "a", mode: "all" }).mode, "all");
-  assert.equal(filtersFor({ q: "a", source: "user" }).mode, "dialogue");
-  assert.equal(filtersFor({ q: "a", source: "assistant" }).mode, "dialogue");
-  assert.equal(filtersFor({ source: "tool" }).mode, "all");
-  assert.equal(filtersFor({ source: "tool" }).source, "tool");
-  assert.equal(filtersFor({ source: "worker", mode: "dialogue" }).mode, "all");
+test("History lists only messages unless explicitly finding images or tools", () => {
+  for (const mode of [undefined, "dialogue", "messages", "all"])
+    assert.equal(filtersFor({ mode, q: "word" }).mode, "messages");
+  const images = filtersFor({
+    mode: "images",
+    source: "assistant",
+    marked: "1",
+    q: " word ",
+    date: "2026-12-29",
+  });
+  assert.deepEqual(images, {
+    mode: "images",
+    source: "assistant",
+    marked: true,
+    query: "word",
+    date: "2026-12-29",
+  });
+  assert.equal(filtersFor({ source: "user" }).source, "user");
   assert.equal(filtersFor({ source: "dispatch" }).source, undefined);
-  assert.equal(filtersFor({ marked: "false" }).marked, undefined);
-  assert.equal(filtersFor({ marked: "1" }).marked, true);
-  assert.equal(filtersFor({ date: "2026-12-29" }).date, "2026-12-29");
+  assert.equal(filtersFor({ source: "tool" }).mode, "all");
+  assert.equal(filtersFor({ source: "tool", marked: "1" }).marked, undefined);
   assert.equal(filtersFor({ date: "2026-19-wrong" }).date, undefined);
 });
 
-test("Dialogue paginates both message sources as one descending index without losing mixed replies or surfacing tool calls", async () => {
-  const mixed = { ...row(3, "assistant"), tools: [{ name: "read", id: "a", preview: "path" }] };
-  const read = async ({ source }: TreeQuery) =>
-    source === "user" ? page(row(4), row(2)) : page(mixed, row(1, "assistant"), row(5, "tool"));
-  const data = await listHistory(read, { mode: "dialogue", limit: 3 });
+test("Turns use real IDs even when replies span pages, dates or filtered gaps", () => {
+  const prompt = { ...row(2), turnEntryId: 2 };
+  const replies = [3, 4].map((id) => ({
+    ...row(id, "assistant"),
+    turnEntryId: 2,
+    promptPreview: "question",
+  }));
+  const newer = { ...row(5, "assistant"), turnEntryId: 1 };
+  const yesterday = { ...row(1), turnEntryId: 1, at: new Date(2026, 11, 28, 23, 59).getTime() };
+  const first = { ...page(newer, ...replies.toReversed()), older: true };
+  assert.equal(hitCount(first), "3+");
+  assert.equal(destination(first, newer, 1), "older");
+  const joined = joinPage(first, page(prompt, yesterday), "older");
+  assert.equal(hitCount(joined), "5");
+  const groups = resultDays(joined.rows);
   assert.deepEqual(
-    data.rows.map((item) => item.entryId),
-    [4, 3, 2],
+    groups.map((d) => d.turns.map((t) => t.map((r) => r.entryId))),
+    [[[5], [2, 3, 4]], [[1]]],
   );
-  assert.equal(data.older, true);
-  const pairs = resultPairs(data.rows, true);
-  assert.equal(pairs[1]?.row, mixed);
-  assert.equal(pairs[1]?.prompt?.entryId, 2);
-  assert.equal(resultPairs(data.rows, false).length, 3);
-  const all = page(row(1, "tool"), mixed);
-  assert.equal(await listHistory(async () => all, { mode: "all" }), all);
-  assert.equal(await listHistory(async () => all, { mode: "dialogue", query: "term" }), all);
+  assert.deepEqual(
+    resultDays([row(4, "assistant"), row(3)])[0]?.turns.map((t) => t.length),
+    [1, 1],
+  );
+  assert.equal(destination(joined, newer, 1), prompt);
+  assert.equal(destination(joined, prompt, -1), newer);
+  assert.equal(destination(joined, yesterday, 1), undefined);
 });
 
-test("Default text search queries dialogue once and leaves explicit tool or all scope untouched", async () => {
-  const seen: TreeQuery[] = [];
-  const read = async (query: TreeQuery): Promise<TreePage> => {
-    seen.push(query);
-    return query.mode === "all"
-      ? page(row(14, "tool"), row(16, "assistant"))
-      : page(row(16, "assistant"));
-  };
-  const dialogue = await listHistory(read, { ...filtersFor({ q: "needle" }), limit: 40 });
-  assert.equal(seen.length, 1);
-  assert.equal(seen[0]?.mode, "dialogue");
-  assert.deepEqual(
-    dialogue.rows.map((item) => item.entryId),
-    [16],
-  );
+test("Multi-paragraph previews keep a recognizable lead without hiding later search hits", () => {
+  const first =
+    "先看最常读的地方：消息、工单和草稿都用标准霞鹜文楷。段落里夹着 English，整段跟着正文走。";
+  const message = row(4, "assistant", `${first}\n\n第二段是标题。`);
+  assert.equal(previewParts(message, []).body, `${first}…`);
+  assert.match(previewParts(message, ["标题"]).body, /第二段是标题/);
+  const heading = row(5, "assistant", `## 正文\n\n${first}`);
+  assert.ok(previewParts(heading, []).body.includes(first));
+  const code = row(6, "assistant", "代码示例\n\n```ts\nconst answer = 42;\n```");
+  assert.match(previewParts(code, ["answer"]).body, /answer/);
+});
 
-  seen.length = 0;
-  const tools = await listHistory(read, {
-    ...filtersFor({ q: "needle", source: "tool" }),
-    limit: 40,
+test("Search shows late note hits on a narrow row without truncating the editable original", () => {
+  const original = `${"不相关的开头。".repeat(110)}笔记线索${"另一段".repeat(100)}`;
+  const slice = markPreview(original, ["笔记线索"]);
+  assert.match(slice, /^….{0,12}笔记线索.*…$/u);
+  assert.ok(original.length > 800);
+});
+
+test("Matching notes and quotes remain distinct from body text", () => {
+  const message = {
+    ...row(1, "user", "original"),
+    quote: "from a quote",
+    marks: [{ author: "user" as const, text: "from my note", references: [] }],
+  };
+  assert.equal(markPreview(message.marks[0]?.text ?? "", ["from"]), "from my note");
+  assert.deepEqual(previewParts(message, ["from"]), {
+    body: "original",
+    quote: "from a quote",
   });
-  assert.equal(seen.length, 1);
-  assert.equal(seen[0]?.mode, "all");
-  assert.equal(seen[0]?.source, "tool");
-  assert.equal(tools.rows[0]?.source, "tool");
+  assert.deepEqual(previewParts(message, ["original"]), {
+    body: "original",
+    quote: undefined,
+  });
 });
 
 test("Reading groups adjacent tools without consuming assistant text on the same entry", () => {
@@ -169,9 +199,9 @@ test("Only the exact matching message may be edited; removing my mark preserves 
   assert.equal(messageAt([row(4), row(5, "tool")], 5), undefined);
   assert.equal(messageAt([target], 5), target);
   const original = [{ author: "router" as const, text: "Router", references: [1] }];
-  const next = applyMark(original, { entryId: 5, text: "  hi ", references: [2] });
-  assert.deepEqual(next[0], { author: "user", text: "hi", references: [2] });
-  assert.deepEqual(applyMark(next, { entryId: 5, remove: true }), original);
+  const next = markRequest(5, personalMark(original), { text: "  hi ", references: [2] });
+  assert.deepEqual(next, { entryId: 5, expected: null, text: "hi", references: [2] });
+  assert.equal(original[0]?.text, "Router");
   const all = Array.from({ length: MARK_REFERENCE_LIMIT }, (_, i) => i + 20);
   assert.deepEqual(toggleLink(5, all, 2), all);
   assert.deepEqual(toggleLink(5, [], 5), []);
@@ -190,7 +220,7 @@ test("Chat and History share successful changes, scoped to project and entry", (
   assert.deepEqual(seen, [9]);
 });
 
-test("history Tool category filter uses Tool while narrative tool text stays natural Chinese", () => {
+test("History identifies sources consistently in both locales", () => {
   const labels = Reflect.get(historyLabelsModule, "labels") as
     | {
         "zh-CN": {
@@ -203,10 +233,10 @@ test("history Tool category filter uses Tool while narrative tool text stays nat
     | undefined;
   assert.ok(labels);
   const zh = labels["zh-CN"];
-  assert.equal(zh.sources.tool, "Tool");
-  assert.equal(labels.en.sources.tool, "Tool");
+  assert.equal(zh.sources.tool, "工具");
+  assert.equal(labels.en.sources.tool, "Tools");
   assert.equal(zh.toolCount(3), "3 次工具调用");
   assert.match(zh.searchTool, /工具调用/);
   assert.equal(zh.sources.worker, "Worker");
-  assert.equal(zh.sources.user, "你");
+  assert.equal(zh.sources.user, "User");
 });

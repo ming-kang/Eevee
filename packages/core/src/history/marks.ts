@@ -8,6 +8,7 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   type Actor,
+  deepEqualJson,
   type HistoryMark,
   isHistoryMessage,
   type MarkRequest,
@@ -93,8 +94,8 @@ export async function setMark(
   author: Actor,
   input: MarkRequest,
   context: Context,
-): Promise<void> {
-  const { entryId, text, references, remove } = parseWithSchema(
+): Promise<HistoryMark[]> {
+  const { entryId, text, references, remove, expected } = parseWithSchema(
     MarkRequestSchema,
     input,
     "MarkRequest",
@@ -104,21 +105,27 @@ export async function setMark(
   const related = [...new Set(references)].filter((id) => id !== entryId);
   const value = { text: text?.trim() ?? "", references: related };
 
-  await host.commit(async (tx) => {
+  return host.commit(async (tx) => {
     const resetFrom = await latestReset(tx, Math.min(entryId, ...related));
     await requireVisibleMessage(tx, resetFrom, entryId);
     for (const id of related) await requireVisibleMessage(tx, resetFrom, id);
     const doc = await tx.doc(MarksDoc);
     const key = String(entryId);
+    const byAuthor = doc.byEntry[key];
+    if (expected !== undefined && !deepEqualJson(expected, byAuthor?.[author] ?? null))
+      throw new ProjectError(
+        "revision_conflict",
+        "Mark changed; reload the message and try again.",
+      );
     if (remove) {
-      const byAuthor = doc.byEntry[key];
       if (byAuthor) {
         delete byAuthor[author];
         if (Object.keys(byAuthor).length === 0) delete doc.byEntry[key];
       }
     } else {
-      doc.byEntry[key] = { ...(doc.byEntry[key] ?? {}), [author]: value };
+      doc.byEntry[key] = { ...byAuthor, [author]: value };
     }
+    return marksForEntry(doc, entryId) ?? [];
   }, context);
 }
 
@@ -132,6 +139,7 @@ function filterQuery<Q extends { marked?: boolean; query?: string }>(
   state: MarksState,
 ): Q & MarksFilter {
   const terms = searchTerms(query.query);
+  if (!query.marked && !terms.length) return query;
   const byEntry = Object.entries(state.byEntry);
   return {
     ...query,

@@ -51,6 +51,37 @@ test("reading pages keep complete readable Markdown and quotes, filters return e
   }
 });
 
+test("message lists keep compact excerpts and only project Markdown images", () => {
+  const text = [
+    "![表头](eevee:file/screens/table%201.png?workspace=ws-1)",
+    "![figure](docs/figure.JPG)",
+    "![external](https://example.org/image.png)",
+    "![unsafe](eevee:file/%2E%2E/private.png)",
+    "![other](notes.md)",
+    "`![sample](a.jpg)`",
+    "```md\n![example](b.png)\n```",
+    "paragraph ".repeat(80),
+  ].join("\n\n");
+  const [event] = projectExchanges({
+    id: 4 as EntryId,
+    conversationId: ROOT_CONVERSATION_ID,
+    kind: AssistantEntry.kind,
+    model: [fauxAssistantMessage(text)],
+  });
+  assert.ok(event);
+  const index = treeIndex([[{ ...event, id: 0 }]]);
+  for (const mode of ["messages", "images"] as const) {
+    const [row] = readTree(index, { mode }).rows;
+    assert.equal(row?.text, undefined);
+    assert.equal(row?.hasMoreText, true);
+    assert.equal(row?.imageCount, 2);
+    assert.deepEqual(row?.imageRefs, [
+      { src: "eevee:file/screens/table%201.png?workspace=ws-1", alt: "表头" },
+      { src: "docs/figure.JPG", alt: "figure" },
+    ]);
+  }
+});
+
 test("user tree previews unwrap valid annotations before clipping and separate quotes", () => {
   const longExcerpt = `quoted opening ${"quoted English passage ".repeat(30)}quoted ending`;
   const annotations = [
@@ -133,10 +164,12 @@ test("user tree previews only unwrap valid annotation envelopes and keep attachm
   assert.ok(projected);
   const attachmentRow = readTree(treeIndex([[{ ...projected, id: 0 }]]), { source: "user" })
     .rows[0];
-  assert.equal(
-    attachmentRow?.preview,
-    "检查这张截图\nAttachment English words survive intact.\n[file: notes.md · ws-1]\n[file: image.png · eevee:asset/00000000-0000-4000-8000-000000000001]",
-  );
+  assert.match(projected.text, /\[file: notes.md · ws-1\]/);
+  assert.equal(attachmentRow?.preview, "检查这张截图\nAttachment English words survive intact.");
+  assert.equal(attachmentRow?.files?.length, 2);
+  const full = readTree(treeIndex([[{ ...projected, id: 0 }]]), { around: 5 }).rows[0];
+  assert.equal(full?.text, attachmentRow?.preview);
+  assert.deepEqual(full?.files, attachmentRow?.files);
   assert.equal(attachmentRow?.imageCount, 1);
   assert.equal(attachmentRow?.quote, "图 2");
 

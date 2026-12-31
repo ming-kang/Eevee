@@ -1,16 +1,18 @@
-import { type Annotation, assetUrl, type MessageAttachment, type ProjectId } from "@eevee/protocol";
-import { ChevronRight, Clipboard, Copy, Download, FileText } from "lucide-react";
+import type { Annotation, ProjectId } from "@eevee/protocol";
+import { ChevronRight, Clipboard, Copy, Download } from "lucide-react";
 import { type RefObject, useState } from "react";
 import { AnnotationSource, useAnnotationLink } from "../../annotations/AnnotationSource.tsx";
 import { useTextSelection } from "../../annotations/use-selection.ts";
 import { addAnnotation } from "../../composer/draft-actions.ts";
 import { useLocale } from "../../i18n.ts";
+import { FileChip } from "../../render/FileChip.tsx";
 import { ImageGallery } from "../../render/ImageGallery.tsx";
 import { MarkdownView } from "../../render/MarkdownView.tsx";
 import { navigate } from "../../router-store.ts";
 import { Button, Dialog, IconButton } from "../../ui/index.ts";
 import { QuoteIcon } from "../../ui/QuoteIcon.tsx";
-import { MarkButton } from "../history/MarkButton.tsx";
+import { MarkButton, MarkNotes } from "../history/MarkButton.tsx";
+import { MarkSlot } from "../history/MarkPanel.tsx";
 import type { Context } from "./Evidence.tsx";
 import { ExecutionAction } from "./Execution.tsx";
 import { labels } from "./labels.ts";
@@ -80,40 +82,6 @@ function PasteButton({ paste }: { paste: Paste }) {
   );
 }
 
-function FileChip({ projectId, file }: { projectId: ProjectId; file: MessageAttachment }) {
-  const content = (
-    <>
-      <FileText size={14} aria-hidden="true" />
-      <span>{file.name ?? (file.kind === "workspace" && file.path.split("/").at(-1))}</span>
-    </>
-  );
-  switch (file.kind) {
-    case "asset":
-      return (
-        <a className="ct-file" href={assetUrl(projectId, file.assetId)} download={file.name}>
-          {content}
-        </a>
-      );
-    case "local":
-      return (
-        <span className="ct-file" title={file.path}>
-          {content}
-        </span>
-      );
-    case "workspace":
-      return (
-        <Button
-          size="sm"
-          className="ct-file"
-          title={file.path}
-          onClick={() => navigate({ projectId, view: "file", ws: file.workspace, path: file.path })}
-        >
-          {content}
-        </Button>
-      );
-  }
-}
-
 function SentQuote({ projectId, item }: { projectId: ProjectId; item: Annotation }) {
   const t = labels[useLocale()];
   const { excerpt, feedback } = item;
@@ -160,6 +128,7 @@ function UserBubble({ row, projectId }: { row: UserRow; projectId: ProjectId }) 
         <div className="ct-files">
           {files.map((file) => (
             <FileChip
+              className="ct-file"
               key={unique(file.kind === "asset" ? file.assetId : file.path)}
               file={file}
               projectId={projectId}
@@ -202,7 +171,7 @@ export function MessageView({
   const text = messageText(row);
   const { sender, side, showSender, meta } = messageInfo(row, owner.kind, locale, compactSender);
   return (
-    <article aria-label={sender}>
+    <article aria-label={sender} data-mark-entry={!worker && row.markable ? entryId : undefined}>
       {showSender && (
         <div className="ct-sender" data-side={side}>
           <strong>{sender}</strong>
@@ -236,6 +205,12 @@ export function MessageView({
           )}
           {!worker && <ExecutionAction rowKey={row.key} />}
         </MessageActions>
+      )}
+      {!worker && row.markable && entryId && (
+        <>
+          <MarkNotes projectId={projectId} entryId={entryId} />
+          <MarkSlot projectId={projectId} entryId={entryId} />
+        </>
       )}
     </article>
   );
