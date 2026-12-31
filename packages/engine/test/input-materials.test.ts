@@ -46,7 +46,11 @@ test("open previews visible assets and creates independent path copies without t
         fauxToolCall("open", { ref: archiveRef, as: "path" }),
         fauxToolCall("open", { ref: otherRef, as: "path" }),
         fauxToolCall("codemode", {
-          code: `const copy = await tools.open({ ref: '${notesRef}', as: 'path' });
+          code: `const notes = await tools.open({ ref: '${notesRef}' });
+          if(notes.text!=='BM: a line from notes'||notes.truncated)throw Error('invalid preview');
+          const binary=await tools.open({ref:'${archiveRef}'});
+          if(!binary.unavailable?.includes('cannot be previewed'))throw Error('expected no preview');
+          const copy = await tools.open({ ref: '${notesRef}', as: 'path' });
           if (!copy.workingCopy || copy.ref !== '${notesRef}') throw Error('invalid copy');
           return copy.path;`,
         }),

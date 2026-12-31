@@ -21,6 +21,7 @@ const grepStructuredOutput = obj({
   matches: arr(obj({ path: str(), line: num(), text: str() })),
   truncated: bool(),
   matchLimitReached: opt(num()),
+  linesTruncated: opt(bool()),
 });
 
 type GrepArgs = {
@@ -431,7 +432,7 @@ export const grepTool = defineTool({
       diagnostics.push({ severity: "info", code: "match_limit", message });
     }
     if (linesTruncated) {
-      const message = "Some lines truncated to 500 chars. Use read tool to see full lines";
+      const message = "Some lines truncated to 500 chars.";
       notices.push(message);
       diagnostics.push({ severity: "info", code: "lines_truncated", message });
     }
@@ -457,6 +458,7 @@ export const grepTool = defineTool({
       structuredOutput: {
         matches: matchesOut,
         truncated: truncation.truncated,
+        ...(linesTruncated && { linesTruncated: true }),
         ...(matchLimitReached ? { matchLimitReached: effectiveLimit } : {}),
       },
       details,

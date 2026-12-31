@@ -46,6 +46,10 @@ export type RoleAgentOptions = Pick<
   readonly model?: ModelChoice | null;
 };
 
+function hasShell({ tools }: PromptInput["agent"]) {
+  return tools.some((tool) => tool.name === "bash" || tool.name === "powershell");
+}
+
 const roles = {
   router: {
     preamble: "You are Eevee. Think with the user and help them get things done.",
@@ -65,7 +69,7 @@ const roles = {
         has("ticket") &&
           "You're the sole author of each Ticket. Keep it current and self-contained, with the goal or conclusion up front, reasons for key decisions and links to the evidence.",
         has("worker") &&
-          "Workers share the workspace, not this chat. They start with the Ticket and their assignment. Give them inputs they can open and room for judgment. Keep the user's exact words where they matter.",
+          "Workers share the project files, not this chat. They start with the Ticket and their assignment. Give them inputs they can open and room for judgment. Keep the user's exact words where they matter.",
         has("worker") &&
           "Coordinate overlapping edits. When the user changes direction, tell the affected Workers directly.",
         has("end_turn") &&
@@ -88,7 +92,8 @@ const roles = {
           "When earlier context matters and isn't in view, use history to find it.",
         agent.tools.some((tool) => tool.name === "message_router") &&
           "If the Router can help or act on something now, send a message.",
-        "Your final answer goes back to the Router. Briefly report the result, link to the work and evidence, and note what remains unverified. Background tasks you start still report to you after you reply.",
+        "Your final answer goes back to the Router. Briefly report the result, link to the work and evidence, and note what remains unverified.",
+        hasShell(agent) && "Background tasks you start still report to you after you reply.",
       ]
         .filter(Boolean)
         .join("\n\n"),
@@ -98,10 +103,10 @@ const roles = {
 export function formatRouterReferences(workspace: WorkspaceKey): string {
   const file = { kind: "file", workspace, path: "src/main.ts" } as const;
   return [
-    "Link to workspace files and results in Markdown replies using the target workspace key:",
+    "Link to files and results in Markdown replies:",
     `- [source](${formatEeveeRef({ ...file, start: 18, end: 24 })})`,
-    `- [changes](${formatEeveeRef({ ...file, diff: true })})`,
-    `- ![preview](${formatEeveeRef({ ...file, path: "chart.png" })})`,
+    ...(workspace === "work" ? [] : [`- [changes](${formatEeveeRef({ ...file, diff: true })})`]),
+    "- ![preview](eevee:work/chart.png)",
     "- [Ticket](eevee:t-1)",
     "- [Worker reply](eevee:w-42/m-18)",
     "A standalone link renders as a card; an inline link renders as a chip.",
@@ -206,7 +211,7 @@ export function rolePromptParts(
   return {
     sections: [
       dateSection(),
-      section("project", () => {
+      section("project", ({ agent }) => {
         const project = config();
         const { workspaces, title, workDir } = project;
         return [
@@ -218,7 +223,8 @@ export function rolePromptParts(
             return `- ${ref}: ${path}`;
           }),
           "Relative links in Tickets and Router messages start at eevee:work/. In Worker replies they start in that Worker's directory.",
-          "Use local paths in file tools and shell commands. Relative paths start in your working directory. Each shell command starts fresh.",
+          "Relative paths in local tools start in your working directory.",
+          ...(hasShell(agent) ? ["Each shell command starts fresh in that directory."] : []),
         ].join("\n");
       }),
       section(`${role}-role`, roles[role].instructions),

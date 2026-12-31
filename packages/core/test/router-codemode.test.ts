@@ -102,7 +102,7 @@ test("Worker Code Mode follows project references while history searches only it
       const last = ctx.messages.at(-1);
       const text = last ? messageText(last) : "";
       if (last?.role === "user" && text.includes("Peer assignment"))
-        return reply("Peer original finding");
+        return reply("Peer original finding: [data](evidence.txt)");
       if (last?.role === "user" && text.includes("Peer update"))
         return reply("Peer latest finding");
       return reply("Acknowledged.");
@@ -115,7 +115,7 @@ test("Worker Code Mode follows project references while history searches only it
   const peer = await routerSendTicket(
     project,
     other.id,
-    { kind: "start", profile: "Balanced", title: "Peer" },
+    { kind: "start", profile: "Balanced", title: "Peer", cwd: "eevee:ws-1/" },
     "Peer assignment",
   );
   await waitFor(() => isProjectQuiet(project), "first reply");
@@ -139,15 +139,16 @@ test("Worker Code Mode follows project references while history searches only it
       const assignment = "Caller" + " assignment";
       const history = await tools.history({ action: "search", query: original });
       const self = await tools.history({ action: "search", query: assignment });
-      const own = await tools.open({ ref: "eevee:${own.id}" });
-      const other = await tools.open({ ref: "eevee:${other.id}" });
-      const summary = await tools.open({ ref: "eevee:${peer.workerId}" });
-      const exact = await tools.open({ ref: "${uri}" });
+      const { text: own } = await tools.open({ ref: "eevee:${own.id}" });
+      const { text: other } = await tools.open({ ref: "eevee:${other.id}" });
+      const { text: summary } = await tools.open({ ref: "eevee:${peer.workerId}" });
+      const { text: exact, links } = await tools.open({ ref: "${uri}" });
       return {
         historyScoped: !history.includes(original) && self.includes(assignment),
         linked: own.includes("${uri}") && other.includes("Other brief"),
         latest: summary.includes("Peer latest finding"),
         original: exact.includes(original) && !exact.includes("Peer latest finding"),
+        source: exact.includes("[data](evidence.txt)") && !exact.includes("eevee:ws-1/") && links.includes("eevee:ws-1/evidence.txt"),
       };
     `),
     reply("Checked."),
@@ -170,6 +171,6 @@ test("Worker Code Mode follows project references while history searches only it
     .find((m) => m.role === "toolResult" && m.toolName === "codemode");
   assert.ok(result?.role === "toolResult");
   assert.equal(result.isError, false, messageText(result));
-  for (const key of ["historyScoped", "linked", "latest", "original"])
+  for (const key of ["historyScoped", "linked", "latest", "original", "source"])
     assert.ok(messageText(result).includes(`"${key}":true`), messageText(result));
 });

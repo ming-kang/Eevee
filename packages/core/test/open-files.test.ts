@@ -113,6 +113,79 @@ test("open lists project directories and file tools take local paths directly", 
   await run("open", { ref: base, offset: 2 }, true);
 });
 
+test("Code Mode can resume text pages without treating clipped file data as complete", async (t) => {
+  const { run, file } = await setup(t);
+  await writeFile(file, Array.from({ length: 3000 }, (_, i) => String(i + 1)).join("\n"));
+  const code = `
+    let next = {ref: "${ref}"}, pages = 0;
+    const lines = [];
+    while (next && pages++ < 5) {
+      const part = await tools.open(next);
+      if (part.truncated !== !!part.next) throw Error("missing cursor");
+      lines.push(...part.text.split("\\n"));
+      next = part.next;
+    }
+    if (pages < 2 || lines.length !== 3000 || lines.some((s,i) => s !== String(i+1))) throw Error("gap");
+
+    const line = await tools.open({ref: "${ref}#L3"});
+    if (line.text !== "3" || line.next || line.truncated) throw Error("wrong line");
+    const range = await tools.open({ref: "${ref}#L500-L2600"});
+    const rest = await tools.open(range.next);
+    if (rest.truncated || !rest.text.endsWith("\\n2600")) throw Error("lost range end");
+
+    const page = await tools.open({ref: "${ref}", offset: 10, limit: 2});
+    if (page.text !== "10\\n11" || page.next.offset !== 12 || page.next.ref !== "${ref}") throw Error("wrong page");
+    return "complete";
+  `;
+  assert.match(await run("codemode", { code }), /complete/);
+  await writeFile(file, "a".repeat(60_000));
+  const long = `
+    const page = await tools.open({ref: "${ref}"});
+    if (!page.truncated || page.next || page.text.length !== 51200) throw Error("invalid long line");
+    return page.notice;
+  `;
+  const result = await run("codemode", { code: long });
+  assert.match(result, /exceeds/);
+  assert.doesNotMatch(result, /Use bash/);
+});
+
+test("a long native line does not prescribe a disabled shell", async (t) => {
+  const { file, run, config, project } = await setup(t);
+  config.update((c) => ({ ...c, toolPolicy: { router: { bash: false, powershell: false } } }));
+  await project.configApplied();
+  await writeFile(file, "a".repeat(60_000));
+  const result = await run("read", { path: file });
+  assert.match(result, /exceeds/);
+  assert.doesNotMatch(result, /Use bash/);
+});
+
+test("disabled read leaves create and tracked writes available without invalid recovery suggestions", async (t) => {
+  const { run, config, project, file, workDir } = await setup(t);
+  config.update((c) => ({ ...c, toolPolicy: { router: { read: false, grep: true } } }));
+  await project.configApplied();
+  await writeFile(file, "target".repeat(500));
+  const grep = await run("grep", { path: file, pattern: "target" });
+  assert.match(grep, /truncated/);
+  assert.doesNotMatch(grep, /Use read/);
+  await run("open", { ref });
+  const error = await run("write", { path: file, content: "unsafe" }, true);
+  assert.doesNotMatch(error, /read the file first/);
+  assert.match(error, /read.*disabled|no verified version/i);
+  assert.doesNotMatch(
+    (await project.root.agent(BACKGROUND_CONTEXT)).tools.find((t) => t.name === "write")
+      ?.description ?? "",
+    /reread/,
+  );
+  await run("write", { path: "demo", content: "a" });
+  await run("write", { path: "demo", content: "b" });
+  const path = join(workDir, "demo");
+  await writeFile(path, "external");
+  const stale = await run("write", { path, content: "unsafe" }, true);
+  assert.match(stale, /changed.*merge/i);
+  assert.doesNotMatch(stale, /read it again/i);
+  assert.equal(await readFile(path, "utf8"), "external");
+});
+
 test("native read, edit and write share the same guard through reorder but not rebind", async (t) => {
   const { run, file, dir, config, project } = await setup(t);
   const alias = join(dir, "alias", "note.txt");

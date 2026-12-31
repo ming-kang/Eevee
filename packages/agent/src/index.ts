@@ -19,6 +19,7 @@ export {
 export { createCodemodeExtension } from "./extensions/codemode/index.ts";
 export {
   createCodingToolsExtension,
+  createFileReader,
   findTool,
   grepTool,
   lsTool,

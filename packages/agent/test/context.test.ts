@@ -309,6 +309,17 @@ test("codemode description matches actual callable script tools rather than all 
       stubTool("model_only_tool", ["model"]),
       stubTool("nested_only_tool", ["tools"]),
       stubTool("shared_tool", undefined),
+      { ...stubTool("deferred_tool", undefined), deferred: true },
+      {
+        ...stubTool("library__search", ["tools"]),
+        namespace: { name: "library", description: "Documents." },
+      },
+      defineTool({
+        name: "text_tool",
+        description: "Plain text.",
+        parameters: obj({}),
+        execute: async () => ({ output: [] }),
+      }),
     ],
   });
   const th = await createTestHarness({
@@ -350,6 +361,12 @@ test("codemode description matches actual callable script tools rather than all 
     assert.ok(sectionText?.includes("nested_only_tool"), sectionText);
     assert.ok(!sectionText?.includes("model_only_tool"), sectionText);
     assert.ok(sectionText?.includes("shared_tool"), sectionText);
+    assert.match(sectionText ?? "", /Tools scripts can call: .*text_tool/);
+    assert.doesNotMatch(
+      sectionText ?? "",
+      /the tools you are offered|deferred_tool|library__search/,
+    );
+    assert.match(sectionText ?? "", /library: Documents\./);
   } finally {
     await th.cleanup();
   }

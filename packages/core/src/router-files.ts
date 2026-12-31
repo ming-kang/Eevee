@@ -80,11 +80,15 @@ export async function sourceHints(tx: Tx, origin: LinkOrigin, text: string) {
 }
 
 export async function sourcePage<
-  T extends { structuredOutput: string; output: { type: "text"; text: string }[] },
->(tx: Tx, origin: LinkOrigin, page: T, end = page.structuredOutput.length) {
-  const text = page.structuredOutput;
-  const hints = await sourceHints(tx, origin, text.slice(0, end));
+  T extends { structuredOutput: { text: string }; output: { type: "text"; text: string }[] },
+>(tx: Tx, origin: LinkOrigin, page: T) {
+  const { text } = page.structuredOutput;
+  const hints = await sourceHints(tx, origin, text);
   if (!hints) return page;
-  const content = text.slice(0, end) + hints + text.slice(end);
-  return { ...page, structuredOutput: content, output: [{ type: "text" as const, text: content }] };
+  const trailer = page.output[0]?.text.slice(text.length) ?? "";
+  return {
+    ...page,
+    structuredOutput: { ...page.structuredOutput, links: hints.trim() },
+    output: [{ type: "text" as const, text: text + hints + trailer }],
+  };
 }

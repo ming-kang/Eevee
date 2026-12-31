@@ -1,10 +1,13 @@
 import type { Context } from "@earendil-works/chord/context";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import { codemodeSection, offeredToolsLine } from "@earendil-works/pi-codemode/discovery";
 import { parseCodemodeSource } from "@earendil-works/pi-codemode/source";
-import { defineExtension, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineExtension, section, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import {
   type CodemodeToolInput,
   createCodemodeExtension as createDurableCodemodeExtension,
+  DEFAULT_CODEMODE_INLINE_BUDGET,
+  discoveryCatalog,
 } from "@earendil-works/pi-durable/codemode";
 import { AGENT_EXTENSIONS } from "../index.ts";
 
@@ -39,5 +42,22 @@ Default timeout: ${defaultSeconds}s across the whole call. Optional first line: 
     execute: (args: CodemodeToolInput, api: ToolExecutionApi, context: Context) =>
       tool.execute({ ...args, code: withDefaultTimeoutMs(args.code, defaultMs) }, api, context),
   }));
-  return defineExtension({ ...upstream, name: AGENT_EXTENSIONS.codemode, tools });
+  const catalog = section("codemode", ({ agent }) => {
+    const available = discoveryCatalog({
+      ...agent,
+      callable: agent.callable.filter((tool) => !tool.deferred),
+    });
+    const names = codemodeSection(available, DEFAULT_CODEMODE_INLINE_BUDGET);
+    const results = offeredToolsLine(available.tools.filter((tool) => !tool.namespace))?.replace(
+      "the tools you are offered",
+      "the tools listed by name",
+    );
+    return [names, results].filter(Boolean).join("\n") || undefined;
+  });
+  return defineExtension({
+    ...upstream,
+    name: AGENT_EXTENSIONS.codemode,
+    tools,
+    sections: [catalog],
+  });
 }

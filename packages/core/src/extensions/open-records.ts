@@ -67,14 +67,14 @@ export async function openRecord(
         throw new Error(
           `Ticket ${ref.ticketId} is now revision ${revision}, not revision ${query.revision} from your earlier page. Do not splice pages across revisions; re-read the current content from ${ticketPageHref(basePath, revision, { offset: 1 })} or ${basePath}.`,
         );
-      const { bodyLength, ...page } = ticketPageLines(await routerTicketViewInTx(tx, ticket), {
+      const page = ticketPageLines(await routerTicketViewInTx(tx, ticket), {
         basePath,
         revision,
         offset: query.offset ?? args.offset,
         limit: query.limit ?? args.limit,
         charOffset: query.charOffset,
       });
-      return sourcePage(tx, { ticketId: ticket.id, revision }, page, bodyLength);
+      return sourcePage(tx, { ticketId: ticket.id, revision }, page);
     }
 
     const { workerId } = ref;
@@ -113,7 +113,7 @@ export async function openRecord(
 
 export function resourceLines(
   text: string,
-  { offset = 1, limit }: Pick<OpenArgs, "offset" | "limit">,
+  { ref, offset = 1, limit }: Pick<OpenArgs, "ref" | "offset" | "limit">,
   longLineHint = "Only its beginning is shown.",
 ) {
   const lines = text.split("\n");
@@ -123,23 +123,28 @@ export function resourceLines(
   const page = truncateHead(selected.join("\n"));
   const diagnostics: ToolDiagnostic[] = [];
   let content = page.content;
+  let next: { ref: string; offset: number } | undefined;
+  let notice: string | undefined;
   if (page.outputLines === 0 && page.truncated) {
     content = utf8HeadClip(selected[0] ?? "", DEFAULT_MAX_BYTES);
-    diagnostics.push({
-      severity: "warn",
-      code: "truncated",
-      message: `Line too long. ${longLineHint}`,
-    });
+    notice = `Line too long. ${longLineHint}`;
+    diagnostics.push({ severity: "warn", code: "truncated", message: notice });
   } else if (start + selected.length < lines.length || page.truncated) {
+    next = { ref, offset: start + (page.truncated ? page.outputLines : selected.length) + 1 };
     diagnostics.push({
       severity: "info",
       code: "truncated",
-      message: `Continue with offset=${start + Math.min(page.outputLines, selected.length) + 1}.`,
+      message: `Continue with offset=${next.offset}.`,
     });
   }
   return {
     output: [{ type: "text" as const, text: content }],
-    structuredOutput: content,
+    structuredOutput: {
+      text: content,
+      truncated: !!(next || notice),
+      ...(next && { next }),
+      ...(notice && { notice }),
+    },
     diagnostics,
   };
 }

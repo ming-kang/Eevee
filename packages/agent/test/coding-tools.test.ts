@@ -368,6 +368,7 @@ test("ls, find, and grep emit native diagnostics for notices and errors and repo
         (d) => d.severity === "info" && d.code === "lines_truncated",
       ),
     );
+    assert.partialDeepStrictEqual(grepLongLine, { structuredOutput: { linesTruncated: true } });
     assert.equal(
       (grepLongLine as { details?: { linesTruncated?: boolean } }).details?.linesTruncated,
       true,

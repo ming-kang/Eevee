@@ -77,7 +77,7 @@ async function revision(reader: BinaryReader, context: Context): Promise<string>
     const chunk = getOrThrow(
       await reader.read(offset, Math.min(256 * 1024, size - offset), context),
     );
-    if (!chunk.length) throw new Error("The file changed during the read. Read it again.");
+    if (!chunk.length) throw new Error("The file changed while its version was being verified.");
     hash.update(chunk);
     offset += chunk.length;
   }
@@ -181,7 +181,7 @@ export function createWriteGuard(
   const generation = workspaceGeneration(workspaces);
   const assertCurrent = (binding: string) => {
     if (binding !== generation())
-      throw new Error("Workspace bindings changed. Read the file again.");
+      throw new Error("Workspace bindings changed. Earlier file versions are no longer valid.");
   };
   const localReads = new Map<ConversationId, Map<string, string>>();
 
@@ -286,7 +286,7 @@ export function createWriteGuard(
       wrapTool(tool, (base) => ({
         ...base,
         description:
-          "Create a file or rewrite one you have opened with read in this context; cat output does not count. If it changed, reread and merge first. Parent directories are created automatically.",
+          "Create a file and its parent directories, or overwrite a file if its version still matches a read, edit or write in this context. Previews and shell output do not record versions.",
         async execute(args, api, context) {
           const env = api.env;
           if (env === undefined) return base.execute(args, api, context);
@@ -311,8 +311,13 @@ export function createWriteGuard(
             };
             if (expected === undefined) {
               if (getOrThrow(await env.exists(path, ctx))) {
+                const canRead = (await api.agent(context)).tools.some(
+                  (tool) => tool.name === "read",
+                );
                 throw new Error(
-                  `Cannot overwrite "${args.path}": read the file first in the current context, then retry write.`,
+                  canRead
+                    ? `Cannot overwrite "${args.path}": read the file first in the current context, then retry write.`
+                    : `Cannot overwrite "${args.path}": no verified version in this context. The read tool is disabled.`,
                 );
               }
               return writeAndTrack();
@@ -322,13 +327,13 @@ export function createWriteGuard(
               if (current.error.code !== "not_found") throw current.error;
               versions.delete(file.key);
               throw new Error(
-                `Cannot overwrite "${args.path}": it was removed since your read. Check whether to recreate it before retrying.`,
+                `Cannot overwrite "${args.path}": it was removed after its version was recorded. Check whether to recreate it before retrying.`,
               );
             }
             try {
               if ((await revision(current.value, ctx)) !== expected) {
                 throw new Error(
-                  `Cannot overwrite "${args.path}": the file changed since your read. Read it again and merge your changes before retrying.`,
+                  `Cannot overwrite "${args.path}": the file changed since your read or last change. Merge with the current contents before replacing it.`,
                 );
               }
             } finally {

@@ -47,7 +47,10 @@ test("a preview uses the supplied reader without another digest or write evidenc
   await withTempDir(async (dir) => {
     const path = join(dir, "text.txt");
     const env = new NodeExecutionEnv({ cwd: dir });
-    const api = { env } as unknown as ToolExecutionApi;
+    const api = {
+      env,
+      agent: async () => ({ tools: [createReadTool()] }),
+    } as unknown as ToolExecutionApi;
     const guard = createWriteGuard();
     await writeFile(path, `first\n${"x".repeat(100_000)}`);
     const reader = getOrThrow(await env.openBinaryReader(path, undefined, BACKGROUND_CONTEXT));

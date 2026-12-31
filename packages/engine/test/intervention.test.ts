@@ -879,7 +879,11 @@ test("two Workers open one Router image directly and in Code Mode; reset revokes
             return fauxAssistantMessage(
               [
                 fauxToolCall("codemode", {
-                  code: `image(await tools.open({ ref: "${path}" }))`,
+                  code: `
+                    const ref = "${path}";
+                    const reason = await tools.open({ ref, offset: 1 }).then(() => "", e => String(e));
+                    if (!reason.includes("Images have no lines")) throw Error("ignored image offset");
+                    image(await tools.open({ ref }));`,
                 }),
               ],
               { stopReason: "toolUse" },

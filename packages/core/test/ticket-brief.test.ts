@@ -40,15 +40,14 @@ test("long Ticket brief includes lead, outline outside fences, omitted range and
 
 const TRAILER = /\n\[Continue Ticket: open\(\{ ref: "([^"]+)" \}\)\]$/;
 
-function pageParts(page: { output: { text: string }[]; structuredOutput: string }) {
-  assert.equal(page.output[0]?.text, page.structuredOutput);
-  const match = TRAILER.exec(page.structuredOutput);
-  return {
-    body: match
-      ? page.structuredOutput.slice(0, page.structuredOutput.length - match[0].length)
-      : page.structuredOutput,
-    nextHref: match?.[1],
-  };
+function pageParts(page: ReturnType<typeof ticketPageLines>) {
+  const displayed = page.output[0]?.text ?? "";
+  const match = TRAILER.exec(displayed);
+  const { text: body, truncated, next } = page.structuredOutput;
+  assert.equal(truncated, !!match);
+  assert.equal(next?.ref, match?.[1]);
+  assert.equal(body, displayed.slice(0, match?.index));
+  return { body, nextHref: next?.ref };
 }
 
 test("ticketPageLines caps omitted-limit pages at 2000 lines and keeps trailer within output limits", () => {
@@ -58,7 +57,7 @@ test("ticketPageLines caps omitted-limit pages at 2000 lines and keeps trailer w
   const parts = pageParts(first);
   assert.ok(parts.nextHref, "expected continuation trailer in Direct/Code Mode result");
   assert.ok(parts.body.split("\n").length <= 2000);
-  assert.ok(Buffer.byteLength(first.structuredOutput, "utf8") <= 50 * 1024);
+  assert.ok(Buffer.byteLength(first.output[0]?.text ?? "", "utf8") <= 50 * 1024);
   const parsedNext = parseTicketPath(parts.nextHref ?? "").query;
   assert.equal(parsedNext.offset, parts.body.split("\n").length + 1);
   assert.equal(parts.body.split("\n")[0], "r1");
@@ -73,7 +72,7 @@ test("ticketPageLines pages lines exactly and parses continuation hrefs from out
   assert.ok(text.startsWith(firstParts.body));
   assert.ok(Buffer.byteLength(firstParts.body, "utf8") > 40_000);
   const shortFull = ticketPageLines("alpha\nbeta", { basePath: "eevee:t-1", revision: 3 });
-  assert.equal(shortFull.structuredOutput, "alpha\nbeta");
+  assert.equal(shortFull.structuredOutput.text, "alpha\nbeta");
   assert.equal(shortFull.output[0]?.text, "alpha\nbeta");
   assert.equal(pageParts(shortFull).nextHref, undefined);
 
@@ -110,7 +109,7 @@ test("ticketPageLines resumes a long single line by charOffset without splitting
     });
     const parts = pageParts(page);
     assert.ok(parts.body.isWellFormed());
-    assert.ok(Buffer.byteLength(page.structuredOutput, "utf8") <= 50 * 1024);
+    assert.ok(Buffer.byteLength(page.output[0]?.text ?? "", "utf8") <= 50 * 1024);
     assert.ok(!parts.body.includes("\nbottom"));
     joined += parts.body;
     const href = parts.nextHref;
@@ -127,7 +126,7 @@ test("ticketPageLines resumes a long single line by charOffset without splitting
   }
   assert.equal(joined, longLine);
   const nextLinePage = ticketPageLines(text, { basePath: "eevee:t-1", offset: 3 });
-  assert.equal(nextLinePage.structuredOutput, "bottom");
+  assert.equal(nextLinePage.structuredOutput.text, "bottom");
 });
 
 test("long Ticket brief resumes at first incomplete line when an early line is huge or budget stops", () => {

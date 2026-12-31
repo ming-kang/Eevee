@@ -1,8 +1,8 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-durable";
-import { createReadTool, type ImageProcessor } from "@earendil-works/pi-durable/tools";
+import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { arr, bool, int, lit, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
-import { errorMessage, isRecord } from "@eevee/agent";
+import { createFileReader, errorMessage, isRecord } from "@eevee/agent";
 import { guidePath, parseEeveeRef } from "@eevee/protocol";
 import { ProjectIndexDoc } from "../docs.ts";
 import { guideText } from "../guides.ts";
@@ -38,7 +38,14 @@ const parameters = obj({
 export type OpenArgs = Static<typeof parameters>;
 
 const output = union([
-  str(),
+  obj({
+    text: str(),
+    truncated: bool(),
+    next: opt(obj({ ref: str(), offset: opt(int()) })),
+    notice: opt(str()),
+    links: opt(str()),
+  }),
+  obj({ unavailable: str() }),
   obj({ type: lit("image"), data: str(), mimeType: str() }, { open: true }),
   obj({ ref: str(), entries: arr(str()), truncated: bool(), entryLimitReached: opt(int()) }),
   obj({ ref: str(), path: str(), workingCopy: bool() }),
@@ -59,13 +66,14 @@ export function parseOpenRef(ref: string) {
 }
 
 export function createOpenTool(deps: OpenDeps) {
-  const files = createReadTool({ images: deps.images });
+  const files = createFileReader(deps.images);
   return defineTool({
     name: "open",
     description: [
       "Open an Eevee reference: project files (eevee:work/), workspace files (eevee:ws-2/src/main.ts#L2-L5), a Ticket (eevee:t-1), a Worker with its latest reply (eevee:w-2), or an exact Worker message (eevee:w-2/m-4).",
       deps.getIndex && "Router messages: eevee:m-3. Original inputs: eevee:input/<requestId>.",
       "Project and workspace paths are live. Previews don't count as a local read for overwriting files.",
+      "In scripts, text pages include truncated and, when available, next (the arguments for the next page).",
       deps.openAsset &&
         'For imported files (eevee:a-1), as: "path" creates a fresh temporary copy. The original stays unchanged.',
     ]

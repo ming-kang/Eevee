@@ -37,14 +37,37 @@ function lazyPhotonImages(): ImageProcessor {
   };
 }
 
+export function createFileReader(images?: ImageProcessor): ReturnType<typeof createReadTool> {
+  const read = createReadTool({ images });
+  return {
+    ...read,
+    async execute(args, api, context) {
+      const result = await read.execute(args, api, context);
+      if (result.kind) return result;
+      const cut = result.details?.truncation;
+      if (!cut?.firstLineExceedsLimit) return result;
+      return {
+        ...result,
+        diagnostics: [
+          {
+            severity: "warn",
+            code: "truncated",
+            message: `Line ${args.offset ?? 1} exceeds the preview limit. Only its first ${cut.outputBytes} bytes are shown.`,
+          },
+        ],
+      };
+    },
+  };
+}
+
 export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
   const guard = createWriteGuard(options.workspaces, options.onFileWritten);
-  const read = createReadTool({ images: options.images ?? lazyPhotonImages() });
+  const read = createFileReader(options.images ?? lazyPhotonImages());
   read.subject ??= ({ path }) => ({ path });
   const guardedRead = guard.read(read);
   const readTool = {
     ...guardedRead,
-    description: `${guardedRead.description} Use read rather than cat for file contents.`,
+    description: `${guardedRead.description} Use read rather than cat for file contents. Scripts get the text alone, without truncation notices.`,
   };
   const writeTool = guard.write(createWriteTool());
   const guardedEdit = guard.edit(createEditTool());

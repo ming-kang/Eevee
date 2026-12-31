@@ -312,13 +312,20 @@ test("Router open reports unavailable message history when the index is disabled
 });
 
 test("message reads are line-based and bounded, with character paging for an oversized line", () => {
-  const page = resourceLines("before\noriginal\nafter", { offset: 2, limit: 1 });
+  const ref = "eevee:m-23";
+  const page = resourceLines("before\noriginal\nafter", { ref, offset: 2, limit: 1 });
   assert.equal(page.output[0]?.text, "original");
-  assert.equal(page.structuredOutput, "original");
+  assert.deepEqual(page.structuredOutput, {
+    text: "original",
+    truncated: true,
+    next: { ref, offset: 3 },
+  });
   assert.match(page.diagnostics[0]?.message ?? "", /offset=3/);
-  assert.throws(() => resourceLines("line", { offset: 2 }), /beyond end/);
-  const long = resourceLines("界".repeat(20_000), {}, "Use history read.");
-  assert.equal(long.structuredOutput, "界".repeat(Math.floor((50 * 1024) / 3)));
+  assert.throws(() => resourceLines("line", { ref, offset: 2 }), /beyond end/);
+  const long = resourceLines("界".repeat(20_000), { ref }, "Use history read.");
+  assert.equal(long.structuredOutput.truncated, true);
+  assert.match(long.structuredOutput.notice ?? "", /history read/);
+  assert.equal(long.structuredOutput.text, "界".repeat(Math.floor((50 * 1024) / 3)));
   assert.match(long.diagnostics[0]?.message ?? "", /history read/);
 });
 

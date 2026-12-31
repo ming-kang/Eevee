@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { ToolExecutionApi, ToolExecutionResult } from "@earendil-works/pi-durable";
+import type { ToolExecutionApi, ToolExecutionResult, ToolPark } from "@earendil-works/pi-durable";
 import type { BinaryReader } from "@earendil-works/pi-durable/env";
 import type { createReadTool } from "@earendil-works/pi-durable/tools";
 import { errorCode, exactFileEnv, isRecord, lsTool, readPreview } from "@eevee/agent";
@@ -67,6 +67,7 @@ export async function openAssetFile(
   const asset = await visibleInputAsset(api, ref.assetId, context);
   const { offset, limit } = args;
   const path = formatEeveeRef(ref);
+  let result: Awaited<ReturnType<FileReader["execute"]>>;
   try {
     const opened = await openAsset(asset, args.as ?? "content", context);
     if (opened.kind === "workingCopy") {
@@ -77,17 +78,9 @@ export async function openAssetFile(
     }
     if (opened.kind === "binary") {
       const text = `${asset.name} (${asset.mimeType}, ${asset.size} bytes) cannot be previewed. Use as: "path" for a temporary working copy.`;
-      return { output: [{ type: "text" as const, text }], structuredOutput: text };
+      return toolResult(text, { unavailable: text });
     }
-    const result = await readPreview(files, opened.reader, { path, offset, limit }, api, context);
-    if (result.kind || !result.diagnostics) return result;
-    return {
-      ...result,
-      diagnostics: result.diagnostics.map((item) => ({
-        ...item,
-        message: item.message.replace(/ Use bash: .*/, ""),
-      })),
-    };
+    result = await readPreview(files, opened.reader, { path, offset, limit }, api, context);
   } catch (error) {
     if (
       error instanceof Error &&
@@ -96,6 +89,7 @@ export async function openAssetFile(
       throw error;
     throw assetError(error, path, context);
   }
+  return filePreview(result, path, args);
 }
 
 export async function openLiveFile(
@@ -148,28 +142,52 @@ export async function openLiveFile(
     : { offset: args.offset, limit: args.limit };
   const result = await files.execute({ path: nativePath, ...range }, { ...api, env }, context);
   checkBinding();
-  if (result.kind || result.isError) return result;
-  return filePreview(result, plain, !!start, paged);
+  return filePreview(result, plain, range, ref);
 }
 
 function filePreview(
-  result: ToolExecutionResult,
+  result: Awaited<ReturnType<FileReader["execute"]>>,
   ref: string,
-  range: boolean,
-  paged: boolean,
-): ToolExecutionResult {
-  if ((range || paged) && result.output?.some((part) => part.type === "image"))
-    throw new Error("Images have no lines.");
-  const details = isRecord(result.details) ? result.details : {};
+  { offset, limit }: Pick<OpenArgs, "offset" | "limit">,
+  live?: EeveeFileRef,
+): ToolExecutionResult | ToolPark {
+  if (result.kind || result.isError) return result;
+  const details = live ? { ...result.details, fileRef: ref } : result.details;
+  if (typeof result.structuredOutput !== "string") {
+    if (offset !== undefined || limit !== undefined) throw new Error("Images have no lines.");
+    return { ...result, details };
+  }
+
+  const cut = result.details?.truncation;
+  let diagnostics = result.diagnostics;
+  let next: { ref: string; offset?: number } | undefined;
+  let notice: string | undefined;
+  if (cut?.firstLineExceedsLimit) {
+    notice = diagnostics?.[0]?.message;
+  } else if (live?.start) {
+    if (cut?.truncated) {
+      next = { ref: formatEeveeRef({ ...live, start: live.start + cut.outputLines }) };
+      diagnostics = [
+        {
+          severity: "info",
+          code: "truncated",
+          message: `Continue the selected lines at ${next.ref}.`,
+        },
+      ];
+    } else diagnostics = undefined;
+  } else {
+    const shown = cut?.truncated ? cut.outputLines : diagnostics?.length ? limit : undefined;
+    if (shown !== undefined) next = { ref, offset: (offset ?? 1) + shown };
+  }
   return {
     ...result,
-    details: { ...details, fileRef: ref },
-    ...(range &&
-      result.diagnostics && {
-        diagnostics: result.diagnostics.map((item) => ({
-          ...item,
-          message: item.message.replace("Use offset=", `Use ${ref} with offset=`),
-        })),
-      }),
+    details,
+    diagnostics,
+    structuredOutput: {
+      text: result.structuredOutput,
+      truncated: !!(notice || next),
+      ...(next && { next }),
+      ...(notice && { notice }),
+    },
   };
 }

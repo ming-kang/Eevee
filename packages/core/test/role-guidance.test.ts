@@ -52,7 +52,7 @@ test("roles keep the user's authority and the boundary between the two conversat
   assert.match(role, /self-contained.*reasons.*evidence/);
   assert.match(role, /Delegate substantial execution.*profile/);
   assert.match(role, /existing open Ticket or open one first/);
-  assert.match(role, /share the workspace, not this chat/);
+  assert.match(role, /share the project files, not this chat/);
   assert.match(role, /Ticket and their assignment/);
   assert.match(role, /tell the affected Workers directly/);
   assert.match(role, /End quietly.*waiting.*no reply/);
@@ -85,6 +85,18 @@ test("roles keep the user's authority and the boundary between the two conversat
   assert.match(worker.tools.get("open") ?? "", /eevee:w-2\/m-4/);
 });
 
+test("a project without workspaces or a shell only advertises applicable file examples", async (t) => {
+  const f = await openTestProject({
+    config: { workspaces: [], toolPolicy: { router: { bash: false, powershell: false } } },
+  });
+  t.after(() => f.close());
+  const { sections } = await prompt(f.project, f.project.root);
+  const files = sections.get("references") ?? "";
+  assert.match(files, /eevee:work\//);
+  assert.doesNotMatch(files, /\?diff|workspace key/);
+  assert.doesNotMatch(sections.get("project") ?? "", /shell command/);
+});
+
 test("role guidance includes collaboration and messaging rules only when their tools are available", async (t) => {
   const directOnly = await openTestProject({
     config: {
@@ -108,7 +120,16 @@ test("role guidance includes collaboration and messaging rules only when their t
 
   const quietWorker = await openTestProject({
     config: {
-      toolPolicy: { worker: { message_router: false, history: false, read: false, open: false } },
+      toolPolicy: {
+        worker: {
+          message_router: false,
+          history: false,
+          read: false,
+          open: false,
+          bash: false,
+          powershell: false,
+        },
+      },
     },
   });
   t.after(() => quietWorker.close());
@@ -133,7 +154,7 @@ test("role guidance includes collaboration and messaging rules only when their t
   );
   const workerRole = workerPrompt.sections.get("worker-role") ?? "";
   assert.match(workerRole, /final answer goes back to the Router/);
-  assert.doesNotMatch(workerRole, /send a message|use read|use history/i);
+  assert.doesNotMatch(workerRole, /send a message|use read|use history|background tasks/i);
 });
 
 test("without the ticket tool the Router can still delegate on an existing open Ticket", async (t) => {

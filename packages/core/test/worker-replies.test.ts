@@ -121,6 +121,27 @@ for (const [kind, text, stopReason] of [
   });
 }
 
+test("a clipped Worker notice identifies the exact reply without prescribing a disabled tool", async (t) => {
+  let received = "";
+  const f = await openTestProject({
+    config: { toolPolicy: { router: { open: false, history: false } } },
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (text.endsWith("Long report.")) return reply(`${"x".repeat(17_000)}tail`);
+      received = text;
+      return reply("Noted.");
+    }),
+  });
+  t.after(() => f.close());
+  const ticket = await startTicket(f.project, { title: "Long", prompt: "Long report." });
+  await waitFor(() => isProjectQuiet(f.project), "clipped reply");
+  const worker = await workerOf(f.project, ticket.id, ticket.workerId);
+  assert.ok(received.includes(`eevee:${ticket.workerId}/m-${worker.reply?.entryId}`));
+  assert.match(received, /1004 more characters omitted/);
+  assert.doesNotMatch(received, /open the reply|tail/);
+});
+
 test("a true model output limit does not trigger an identical expensive retry", async () => {
   let attempts = 0;
   const f = await openTestProject({

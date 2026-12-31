@@ -7,7 +7,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 **Before switching builds:** Stop the Engine and back up your data. Use a new `EEVEE_HOME` and fresh browser site data. This build does not migrate older development data.
 
 ### Added
-- Workers can start in different project folders. Queued work follows a linked workspace when you move it, and stops with an explanation if you remove it.
+- Workers can start in different project folders. Queued work follows a linked workspace when you move it. If a Worker’s folder disappears, even during a run or after a restart, the Worker stops and reports why.
 - Start a project without choosing a folder. Each project has its own files, separate from any linked workspaces. Move those files out before deleting the project.
 - Interactive replies can include diagrams with draggable points, live formulas, step-by-step playback, calendars and time zone conversions.
 - Switch a chart to a table to inspect exact values. Scatter plots let you pick points even when they share an x value.

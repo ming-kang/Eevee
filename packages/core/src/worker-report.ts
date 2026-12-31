@@ -32,7 +32,7 @@ const NOTICE_BODY_CHARS = 16_000;
 function clipWorkerReportBody(body: string): string {
   if (body.length <= NOTICE_BODY_CHARS) return body;
   const omitted = body.length - NOTICE_BODY_CHARS;
-  return `${body.slice(0, NOTICE_BODY_CHARS)}\n\n[+${omitted} more characters omitted; open the reply link for the full text]`;
+  return `${body.slice(0, NOTICE_BODY_CHARS)}\n\n[+${omitted} more characters omitted]`;
 }
 
 function failureNoticeBody({ reason, detail }: RunFailureSummary): string {
