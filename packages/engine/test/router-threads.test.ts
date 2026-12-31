@@ -53,7 +53,7 @@ test("a file lists the questions asked beside it with the replies they got", asy
         both.map(({ replies }) => replies.map(({ text }) => text)),
         [["Reply 1"], ["Reply 4"]],
       );
-      assert.deepEqual(await threads(source.path, "ws-other"), []);
+      assert.deepEqual(await threads(source.path, "ws-999"), []);
       assert.deepEqual(await threads("网络.md"), []);
       await assert.rejects(client.listFileThreads(id, { path: "", workspace }), apiError(400));
     },

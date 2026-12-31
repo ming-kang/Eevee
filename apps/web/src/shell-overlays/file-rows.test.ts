@@ -112,9 +112,9 @@ test("file results carry relative trail, unique root label, line and distinguish
   const longA = "D:/手记/第一辑/田野调查/2024/城南片区/复访/录音";
   const longB = "D:/手记/第一辑/田野调查/2024/城南片区/初访/录音";
   const roots = [
-    { key: "ws-a", path: longA },
-    { key: "ws-b", path: longB },
-    { key: "ws-c", path: "/elsewhere/城南片区/补访/录音" },
+    { key: "ws-1", path: longA },
+    { key: "ws-2", path: longB },
+    { key: "ws-3", path: "/elsewhere/城南片区/补访/录音" },
   ];
   const sub = "城南口述史/第三章/老车站";
   const mk = (workspace: WorkspaceKey, dir: string, name: string) => {
@@ -128,10 +128,10 @@ test("file results carry relative trail, unique root label, line and distinguish
     };
   };
   const files = [
-    mk("ws-a", `${sub}/候车室/逐字稿`, "老车站访谈录音稿-043.txt"),
-    mk("ws-b", `${sub}/候车室/逐字稿`, "老车站访谈录音稿-043.txt"),
-    mk("ws-a", `${sub}/月台/逐字稿`, "老车站访谈录音稿-043.txt"),
-    mk("ws-b", `${sub}/候车室/补录/迁站时间与钟楼档案交叉核对/逐字稿`, "老车站访谈补录稿-043.txt"),
+    mk("ws-1", `${sub}/候车室/逐字稿`, "老车站访谈录音稿-043.txt"),
+    mk("ws-2", `${sub}/候车室/逐字稿`, "老车站访谈录音稿-043.txt"),
+    mk("ws-1", `${sub}/月台/逐字稿`, "老车站访谈录音稿-043.txt"),
+    mk("ws-2", `${sub}/候车室/补录/迁站时间与钟楼档案交叉核对/逐字稿`, "老车站访谈补录稿-043.txt"),
   ];
   const context: CommandContext = {
     route: { projectId, view: "board" },
@@ -170,7 +170,7 @@ test("file results carry relative trail, unique root label, line and distinguish
     "Case",
     {
       ...context,
-      openFiles: [{ projectId, view: "file", ws: "ws-c", path: "src/Case.ts" }],
+      openFiles: [{ projectId, view: "file", ws: "ws-3", path: "src/Case.ts" }],
     },
     labels["zh-CN"],
   );
@@ -180,7 +180,7 @@ test("file results carry relative trail, unique root label, line and distinguish
 
   const rootOnly = buildCommandResults(
     "README",
-    { ...context, files: [mk("ws-a", "", "README.md")] },
+    { ...context, files: [mk("ws-1", "", "README.md")] },
     labels["zh-CN"],
   )[0]?.file;
   assert.deepEqual(rootOnly?.segments, []);
@@ -188,7 +188,7 @@ test("file results carry relative trail, unique root label, line and distinguish
 
   const uniqueName = buildCommandResults(
     "044",
-    { ...context, files: [mk("ws-a", `${sub}/月台/逐字稿`, "独立命名访谈-044.txt")] },
+    { ...context, files: [mk("ws-1", `${sub}/月台/逐字稿`, "独立命名访谈-044.txt")] },
     labels["zh-CN"],
   )[0]?.file;
   assert.ok(uniqueName);
@@ -203,8 +203,8 @@ test("file results carry relative trail, unique root label, line and distinguish
 
 test("multi-segment distinguishing root suffixes stay intact and non-file results never use file layout", () => {
   const roots = [
-    { key: "ws-x", path: "/data/项目资料/城南/甲组/共享/录音" },
-    { key: "ws-y", path: "/data/项目资料/城南/乙组/共享/录音" },
+    { key: "ws-24", path: "/data/项目资料/城南/甲组/共享/录音" },
+    { key: "ws-25", path: "/data/项目资料/城南/乙组/共享/录音" },
   ];
   const sharedDir = "一级/二级/三级/四级/五级目录名称较长/逐字稿";
   const items = buildCommandResults(
@@ -217,7 +217,7 @@ test("multi-segment distinguishing root suffixes stay intact and non-file result
       roots,
       files: [
         {
-          workspace: "ws-x",
+          workspace: "ws-24",
           path: `${sharedDir}/笔记-1.txt`,
           name: "笔记-1.txt",
           dir: `录音/${sharedDir}`,

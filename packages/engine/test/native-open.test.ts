@@ -58,7 +58,7 @@ test("opening stays inside the workspace and follows links to the real file type
     await assert.rejects(run("docs", "open"), { code: "not_a_file" });
     await assert.rejects(run("../outside.txt", "reveal"), { code: "path_outside_workspace" });
     await assert.rejects(run("gone.txt", "reveal"), { code: "file_not_found" });
-    await assert.rejects(run("docs/a.txt", "open", "ws-other"), { code: "workspace_not_found" });
+    await assert.rejects(run("docs/a.txt", "open", "ws-999"), { code: "workspace_not_found" });
     if (process.platform !== "win32") {
       await symlink(join(root, "run.sh"), join(root, "report.pdf"));
       await assert.rejects(run("report.pdf", "open"), { code: "invalid_request" });

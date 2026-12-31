@@ -9,8 +9,8 @@ async function setup(t: TestContext) {
   const temp = await mkdtemp(join(tmpdir(), "eevee-paths-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const dir = await realpath(temp);
-  const app = { key: "ws-a", path: join(dir, "app"), binding: 1 } as const;
-  const docs = { key: "ws-b", path: join(app.path, "docs"), binding: 1 } as const;
+  const app = { key: "ws-1", path: join(dir, "app"), binding: 1 } as const;
+  const docs = { key: "ws-2", path: join(app.path, "docs"), binding: 1 } as const;
   await mkdir(docs.path, { recursive: true });
   return { dir, app, docs };
 }
@@ -33,7 +33,7 @@ test("nested logical identities stay distinct and exact keys skip other roots", 
         e instanceof WorkspacePathError &&
         e.code === "ambiguous_workspace" &&
         e.candidates.length === 2 &&
-        e.message.includes("?workspace=ws-b"),
+        e.message.includes("?workspace=ws-2"),
     );
   }
   const broken = { ...app, path: join(dir, "gone") };
@@ -47,7 +47,7 @@ test("nested logical identities stay distinct and exact keys skip other roots", 
   const hit = await locateWorkspacePath([moved], { path: `docs/${path}` }, { snapshot: [docs] });
   assert.equal(hit.nativePath, join(moved.path, path));
   assert.equal(hit.binding, 5);
-  await assert.rejects(locateWorkspacePath([{ ...docs, key: "ws-c" }], request), {
+  await assert.rejects(locateWorkspacePath([{ ...docs, key: "ws-3" }], request), {
     code: "workspace_not_found",
   });
 });

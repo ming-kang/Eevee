@@ -1,4 +1,4 @@
-import { ProjectId, TicketId, WorkerId } from "./ids.ts";
+import { ProjectId, TicketId, WorkerId, WorkspaceId } from "./ids.ts";
 import type { Workspace } from "./schemas/project.ts";
 
 export type EeveeTicketRef = {
@@ -235,7 +235,7 @@ export function projectFileRoots(project: {
 }
 
 export type WorkspaceKey = "work" | `ws-${string}`;
-export const WORKSPACE_KEY = /^(?:work|ws-[0-9a-z]+)$/;
+export const WORKSPACE_KEY = new RegExp(`^(?:work|${WorkspaceId.source})$`);
 export const isWorkspaceKey = (value: unknown): value is WorkspaceKey =>
   typeof value === "string" && WORKSPACE_KEY.test(value);
 

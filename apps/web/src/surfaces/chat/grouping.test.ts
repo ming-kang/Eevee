@@ -562,7 +562,7 @@ test("decision helper and shouldCompactSender invariants remain intact", () => {
   );
   if (row?.kind !== "process") assert.fail("expected process row");
   const tool = pick(row.steps[0]);
-  assert.ok(tool.kind === "tool" && askQuestionId(tool) === "q-9");
+  assert.ok(tool.kind === "tool" && askQuestionId(tool) === QuestionId.from(9));
   const finalReply = chat([assistant(20, text("final answer"))]).find(
     (r) => r.kind === "assistant",
   );

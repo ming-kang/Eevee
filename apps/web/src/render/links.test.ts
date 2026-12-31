@@ -24,12 +24,12 @@ test("content without an origin cannot query today's workspace table", () => {
     "文%20件.png",
     "eevee:file/a",
     "eevee:file/a?workspace=1",
-    "eevee:file/a?workspace=ws-a&workspace=ws-a",
+    "eevee:file/a?workspace=ws-1&workspace=ws-1",
     `#/p/${projectId}/file?path=x`,
   ]) {
     assert.equal(parseMarkdownLink(href, projectId, origin), undefined, href);
   }
-  assert.equal(parseMarkdownLink("eevee:file/a?workspace=ws-b", projectId)?.kind, "internal");
+  assert.equal(parseMarkdownLink("eevee:file/a?workspace=ws-2", projectId)?.kind, "internal");
   assert.deepEqual(parseMarkdownLink("eevee:file/notes/a.md?workspace=work", projectId), {
     kind: "internal",
     route: { projectId, view: "file", ws: "work", path: "notes/a.md" },
@@ -46,7 +46,7 @@ test("document headings support literal names, mixed-script slugs and repeated h
 });
 
 test("document links stay in their workspace, resolve fragments, and never escape the root", () => {
-  const file = { workspace: "ws-abc", path: "docs/intro/hello world.md" } as const;
+  const file = { workspace: "ws-4", path: "docs/intro/hello world.md" } as const;
   const open = (href: string) => parseMarkdownLink(href, projectId, origin, file);
   const target = { projectId, view: "file", ws: file.workspace };
   assert.deepEqual(open("./same.md"), {
@@ -88,7 +88,7 @@ test("document links stay in their workspace, resolve fragments, and never escap
 });
 
 test("only complete, safe page fragments on PDF files become page targets", () => {
-  const file = { workspace: "ws-docs", path: "docs/index.md" } as const;
+  const file = { workspace: "ws-27", path: "docs/index.md" } as const;
   assert.deepEqual(resolve("eevee:file/a.pdf#page=2"), {
     kind: "workspace",
     origin: source,
@@ -125,7 +125,7 @@ test("same-origin work links preserve project, worker, task, and focused message
     { view: "ticket", projectId, ticketId },
     { view: "ticket", projectId: other, ticketId, workerId, entry: "867" },
     { view: "tasks", projectId, ticketId, workerId, taskId },
-    { view: "file", projectId, ws: "ws-z2", path: "文件/1 + % #.ts", line: "9-15" },
+    { view: "file", projectId, ws: "ws-26", path: "文件/1 + % #.ts", line: "9-15" },
   ] as const) {
     const hash = formatHash(route);
     for (const prefix of ["", "/", "/index.html", `${origin}/`, `${origin}/index.html`]) {
@@ -198,7 +198,7 @@ test("worker and workspace lookups retain message, line and workspace binding", 
       assert.deepEqual(query.origin, source);
       assert.equal(query.workspace, undefined);
       assert.equal(cancellation, signal);
-      return { directory: { workspace: "ws-x", path: "src" } };
+      return { directory: { workspace: "ws-24", path: "src" } };
     },
   };
   const worker = resolve(`eevee:${other}/w-42/m-17`);
@@ -214,7 +214,7 @@ test("worker and workspace lookups retain message, line and workspace binding", 
   assert.deepEqual(await resolveLink(api, file, signal), {
     view: "file",
     projectId,
-    ws: "ws-x",
+    ws: "ws-24",
     path: "src",
     line: "5",
   });
@@ -226,7 +226,7 @@ test("image and link use the original binding after switching sources; missing b
   const signal = new AbortController().signal;
   const generation = { conversationId: 2, taskId: 4, attempt: 1 };
   const origins = [generation, { entryId: 21 }, { ticketId, revision: 3 }, { entryId: 22 }];
-  const keys = ["ws-b", "ws-b", "ws-a", "ws-a"] as const;
+  const keys = ["ws-2", "ws-2", "ws-1", "ws-1"] as const;
   const api: Parameters<typeof resolveLink>[0] = {
     async getWorkerTicket() {
       throw new Error("unexpected worker");
@@ -266,10 +266,10 @@ test("image and link use the original binding after switching sources; missing b
   assert.ok(missing?.kind === "workspace");
   await assert.rejects(resolveLink(api, missing, signal), /unbound/);
   assert.equal(markdownReference(href), undefined);
-  assert.deepEqual(markdownReference(`${href}?workspace=ws-b`, generation), {
+  assert.deepEqual(markdownReference(`${href}?workspace=ws-2`, generation), {
     kind: "file",
     path,
-    workspace: "ws-b",
+    workspace: "ws-2",
   });
 });
 

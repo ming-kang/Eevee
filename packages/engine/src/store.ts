@@ -3,10 +3,11 @@ import { mkdirSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
-import { map, obj, opt, type Schema, type Static, str } from "@earendil-works/pi-schema";
+import { int, map, obj, opt, type Schema, type Static, str } from "@earendil-works/pi-schema";
 import {
   AGENT_ROLES,
   type CreateProjectRequest,
+  MAX_SERIAL,
   type McpServerEntryInput,
   McpServerEntryInputSchema,
   PROJECT_FIELDS,
@@ -28,6 +29,7 @@ import { initialWorkspaces, updateWorkspaces, validRoots } from "./workspace-bin
 
 const StoredProjectDocSchema = obj({
   ...PROJECT_FIELDS,
+  workspaceSerial: int({ minimum: 0, maximum: MAX_SERIAL }),
   env: opt(ProjectEnvSchema),
   envRevision: str({ minLength: 1 }),
   skillsPolicy: opt(SkillPolicyMapSchema),
@@ -189,7 +191,7 @@ function rowToProjectEntry(row: ProjectRow): CachedProjectEntry | undefined {
     console.warn(`Skipping project "${row.id}": unreadable project document`);
     return undefined;
   }
-  if (!validRoots(doc.workspaces, doc.workspaceRevision)) {
+  if (!validRoots(doc)) {
     console.warn(`Skipping project "${row.id}": conflicting workspace identities`);
     return undefined;
   }

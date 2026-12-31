@@ -41,14 +41,33 @@ test("hashes preserve work references and arbitrary Unicode and Windows file nam
 
 test("invalid or repeated file selectors never downgrade to a path lookup", () => {
   for (const query of [
-    "ws=ws-a&ws=ws-b",
+    "ws=ws-1&ws=ws-2",
     "ws=1",
     "ws=app",
-    "ws=ws-a&path=other.md",
+    "ws=ws-1&path=other.md",
     "ws=C%3A%2Fprojects",
+    "ws=ws-01",
+    "ws=ws-0",
+    "ws=ws-a",
+    "ws=ws-0000000000000001",
+    "ws=ws-1000000000000000",
+    "ws=ws-1a",
+    "ws=WS-1",
   ]) {
     assert.equal(parseHash(`${base}/file?path=文.md&${query}`).view, "board");
   }
+  assert.deepEqual(parseHash(`${base}/file?ws=ws-1&path=notes.md`), {
+    projectId,
+    view: "file",
+    ws: "ws-1",
+    path: "notes.md",
+  });
+  assert.deepEqual(parseHash(`${base}/file?ws=ws-999999999999999&path=notes.md`), {
+    projectId,
+    view: "file",
+    ws: "ws-999999999999999",
+    path: "notes.md",
+  });
 });
 
 test("history filters survive navigation without leaking into other views", () => {

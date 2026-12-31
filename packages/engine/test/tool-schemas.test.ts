@@ -64,7 +64,7 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
   const config = (): ProjectConfig => ({
     title: "Schema Check",
     workDir: "/project/work",
-    workspaces: [{ key: "ws-one", path: ".", binding: 1 }],
+    workspaces: [{ key: "ws-1", path: ".", binding: 1 }],
     limits: DEFAULT_PROJECT_LIMITS,
     modelSlots: {},
     skillPolicy: {},

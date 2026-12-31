@@ -251,7 +251,7 @@ test("git status and diff endpoints handle non-git workspaces, changes, traversa
         await assert.rejects(
           () =>
             client.getWorkspaceGitDiff(project.id, {
-              workspace: "ws-missing",
+              workspace: "ws-999",
               relPath: "src/tracked.ts",
             }),
           (err) => isApiError(err, "workspace_not_found"),

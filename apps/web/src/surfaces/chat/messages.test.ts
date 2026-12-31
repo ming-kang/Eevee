@@ -76,11 +76,11 @@ test("copy preserves the original message and carries selected files by key", ()
       items: [],
       input: {
         text,
-        annotations: [{ source: { kind: "file", workspace: "ws-a", path: "only.md" } }],
-        files: [{ kind: "workspace", workspace: "ws-b", path: "文 件.md" }],
+        annotations: [{ source: { kind: "file", workspace: "ws-1", path: "only.md" } }],
+        files: [{ kind: "workspace", workspace: "ws-2", path: "文 件.md" }],
       },
     }),
-    `eevee:file/only.md?workspace=ws-a\n\n${text}\n\neevee:file/%E6%96%87%20%E4%BB%B6.md?workspace=ws-b`,
+    `eevee:file/only.md?workspace=ws-1\n\n${text}\n\neevee:file/%E6%96%87%20%E4%BB%B6.md?workspace=ws-2`,
   );
 });
 

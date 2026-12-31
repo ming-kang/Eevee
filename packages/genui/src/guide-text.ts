@@ -420,7 +420,7 @@ A standalone Markdown link already renders as a card. Use these components only 
 - Worker: \`eevee:w-42\`
 - Worker message (exact evidence link): \`eevee:w-42/m-318\`
 - Router message: \`eevee:m-42\`
-- File: \`eevee:file/src/main.ts?workspace=ws-b\` (use the actual workspace key). Append \`#L18-L24\` for lines or \`&diff\` for changes.
+- File: \`eevee:file/src/main.ts?workspace=ws-2\` (use the actual workspace key). Append \`#L18-L24\` for lines or \`&diff\` for changes.
 
 Use only ids and paths you have seen. Eevee looks up the object; if it no longer exists, the user sees that it is unavailable. Worker links have no \`/report\` or \`/result\` suffix.
 
@@ -479,7 +479,7 @@ One image that already exists needs no block: \`![what it shows](eevee:file/shot
 
 - Show only files you have seen: made or listed in this conversation, or named in a report. Never guess a path, or describe an image you haven't looked at.
 - \`alt\` says what is in the image. \`caption\` says why it matters. If they would say the same, leave out the Figure.
-- Links lead to image files in a workspace. Encode special characters, such as \`%20\` for a space. Use the exact workspace key from the project, as in \`eevee:file/shots/home.png?workspace=ws-b\`.
+- Links lead to image files in a workspace. Encode special characters, such as \`%20\` for a space. Use the exact workspace key from the project, as in \`eevee:file/shots/home.png?workspace=ws-2\`.
 - A block can choose between links that are written out in it, but can't build one: \`eevee:file/shots/\${name}.png\` is refused.
 - Eevee sets the size, and opens the file on a click.
 

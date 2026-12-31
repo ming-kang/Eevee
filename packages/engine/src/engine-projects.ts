@@ -265,7 +265,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
       const workspaces = fileRoots(projectId);
       const searched =
         workspace === undefined ? workspaces : [requireWorkspace(workspaces, workspace)];
-      return { files: await deps.workspaceIndex.search(searched, q, limit) };
+      return { files: await deps.workspaceIndex.search(projectId, searched, q, limit) };
     },
 
     listDirectory: createDirectoryBrowser((id) => ({ workspaces: fileRoots(id) })),
@@ -274,7 +274,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
       projectId: ProjectId,
       query: ProjectFileTreeQuery,
     ): Promise<ProjectFileTreeResponse> =>
-      deps.workspaceIndex.listTree(fileRoots(projectId), query),
+      deps.workspaceIndex.listTree(projectId, fileRoots(projectId), query),
 
     resolveFile: async (
       projectId: ProjectId,

@@ -5,14 +5,14 @@ import { annotationLink } from "./annotation-route.ts";
 
 const project = ProjectId.parse("p-43e621adb6");
 const roots = [
-  { key: "ws-a", path: "C:\\demo\\alpha" },
-  { key: "ws-b", path: "/demo/beta" },
+  { key: "ws-1", path: "C:\\demo\\alpha" },
+  { key: "ws-2", path: "/demo/beta" },
 ];
-const file = { kind: "file", workspace: "ws-a", path: "doc/note.md", start: 5, end: 8 } as const;
+const file = { kind: "file", workspace: "ws-1", path: "doc/note.md", start: 5, end: 8 } as const;
 
 test("same relative path and range in two roots have different visible sources", () => {
   const a = annotationLink(project, { source: file }, roots);
-  const b = annotationLink(project, { source: { ...file, workspace: "ws-b" } }, roots);
+  const b = annotationLink(project, { source: { ...file, workspace: "ws-2" } }, roots);
   assert.equal(a?.label, "alpha/doc/note.md:5-8");
   assert.equal(b?.label, "beta/doc/note.md:5-8");
   assert.deepEqual(a?.file, {
@@ -21,8 +21,8 @@ test("same relative path and range in two roots have different visible sources",
     name: "/note.md",
     position: ":5-8",
   });
-  assert.equal(a?.route.ws, "ws-a");
-  assert.equal(b?.route.ws, "ws-b");
+  assert.equal(a?.route.ws, "ws-1");
+  assert.equal(b?.route.ws, "ws-2");
   assert.equal(
     annotationLink(project, { source: file }, roots.slice(0, 1))?.label,
     "doc/note.md:5-8",
@@ -32,7 +32,7 @@ test("same relative path and range in two roots have different visible sources",
 test("project work root file links use the project files label alongside external roots", () => {
   const all = projectFileRoots({
     workDir: "/data/work",
-    workspaces: [{ key: "ws-a", path: "C:\\demo\\alpha", binding: 1 }],
+    workspaces: [{ key: "ws-1", path: "C:\\demo\\alpha", binding: 1 }],
   });
   const linked = annotationLink(
     project,
@@ -52,11 +52,11 @@ test("project work root file links use the project files label alongside externa
 
 test("a filesystem root gets one path separator in a quoted source", () => {
   const volumes = [
-    { key: "ws-a", path: "/" },
-    { key: "ws-b", path: "C:\\" },
+    { key: "ws-1", path: "/" },
+    { key: "ws-2", path: "C:\\" },
   ];
   assert.equal(annotationLink(project, { source: file }, volumes)?.label, "/doc/note.md:5-8");
-  const drive = annotationLink(project, { source: { ...file, workspace: "ws-b" } }, volumes);
+  const drive = annotationLink(project, { source: { ...file, workspace: "ws-2" } }, volumes);
   assert.equal(drive?.label, "C:/doc/note.md:5-8");
 });
 

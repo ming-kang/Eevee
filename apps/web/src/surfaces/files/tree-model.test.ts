@@ -4,12 +4,12 @@ import type { Workspace, WorkspaceGitStatus, WorkspaceTreeSnapshot } from "@eeve
 import { absolutePath, buildIndex, fileMatches, parents, visibleRows } from "./tree-model.ts";
 
 const roots: Workspace[] = [
-  { key: "ws-a", path: "C:\\Projects\\source", binding: 1 },
-  { key: "ws-b", path: "/repo/source", binding: 2 },
+  { key: "ws-1", path: "C:\\Projects\\source", binding: 1 },
+  { key: "ws-2", path: "/repo/source", binding: 2 },
 ];
 const snapshots: WorkspaceTreeSnapshot[] = [
   {
-    workspace: "ws-a",
+    workspace: "ws-1",
     rootName: "source",
     paths: [
       "app/nested/README.md",
@@ -24,7 +24,7 @@ const snapshots: WorkspaceTreeSnapshot[] = [
     hidden: ["dist"],
   },
   {
-    workspace: "ws-b",
+    workspace: "ws-2",
     rootName: "source",
     paths: ["README.md"],
     truncated: true,
@@ -34,7 +34,7 @@ const snapshots: WorkspaceTreeSnapshot[] = [
 ];
 const git: WorkspaceGitStatus[] = [
   {
-    workspace: "ws-a",
+    workspace: "ws-1",
     isGitRepo: true,
     entries: [
       { relPath: "README.md", status: "M" },
@@ -45,15 +45,15 @@ const git: WorkspaceGitStatus[] = [
 ];
 test("Tree scopes keep same-named roots distinct and expand by workspace and full path", () => {
   const index = buildIndex(roots, snapshots, git);
-  assert.equal(index.rows.get("ws-b/")?.name, "repo/source");
-  assert.equal(index.rows.get("ws-a/")?.name, "Projects/source");
-  assert.equal(index.rows.get("ws-b/README.md")?.label, "repo/source/README.md");
+  assert.equal(index.rows.get("ws-2/")?.name, "repo/source");
+  assert.equal(index.rows.get("ws-1/")?.name, "Projects/source");
+  assert.equal(index.rows.get("ws-2/README.md")?.label, "repo/source/README.md");
   assert.deepEqual(
     visibleRows(index, undefined, new Set(), false).map((row) => row.id),
-    ["ws-a/", "ws-b/"],
+    ["ws-1/", "ws-2/"],
   );
-  const open = new Set(parents({ workspace: "ws-a", path: "app/nested/README.md" }));
-  const shown = visibleRows(index, "ws-a", open, false);
+  const open = new Set(parents({ workspace: "ws-1", path: "app/nested/README.md" }));
+  const shown = visibleRows(index, "ws-1", open, false);
   assert.deepEqual(
     shown.map((row) => row.name),
     [
@@ -70,10 +70,10 @@ test("Tree scopes keep same-named roots distinct and expand by workspace and ful
     ],
   );
   assert.equal(shown[2]?.depth, 2);
-  assert.equal(index.rows.get("ws-a/empty")?.directory, true);
-  assert.equal(index.rows.get("ws-a/dist"), undefined);
+  assert.equal(index.rows.get("ws-1/empty")?.directory, true);
+  assert.equal(index.rows.get("ws-1/dist"), undefined);
   assert.equal(
-    visibleRows(index, undefined, open, false).filter((row) => row.workspace === "ws-b").length,
+    visibleRows(index, undefined, open, false).filter((row) => row.workspace === "ws-2").length,
     1,
   );
 });
@@ -118,7 +118,7 @@ test("project work root is browsable with zero external roots and labeled withou
 
 test("Root labels retain drive letters when the entire directory suffix matches", () => {
   const index = buildIndex(
-    [...roots, { key: "ws-c", path: "D:\\Projects\\source", binding: 3 }],
+    [...roots, { key: "ws-3", path: "D:\\Projects\\source", binding: 3 }],
     [],
     [],
   );
@@ -130,34 +130,34 @@ test("Root labels retain drive letters when the entire directory suffix matches"
 test("A filesystem root keeps its slash without duplicating separators", () => {
   const index = buildIndex(
     [
-      { key: "ws-a", path: "/", binding: 1 },
-      { key: "ws-b", path: "C:\\", binding: 2 },
+      { key: "ws-1", path: "/", binding: 1 },
+      { key: "ws-2", path: "C:\\", binding: 2 },
     ],
     snapshots,
     [],
   );
-  assert.equal(index.rows.get("ws-a/")?.name, "/");
-  assert.equal(index.rows.get("ws-a/README.md")?.label, "/README.md");
-  assert.equal(index.rows.get("ws-b/README.md")?.label, "C:/README.md");
+  assert.equal(index.rows.get("ws-1/")?.name, "/");
+  assert.equal(index.rows.get("ws-1/README.md")?.label, "/README.md");
+  assert.equal(index.rows.get("ws-2/README.md")?.label, "C:/README.md");
 });
 test("Changed mode includes deleted and untracked paths, but only their ancestors", () => {
   const index = buildIndex(roots, snapshots, git);
-  const shown = visibleRows(index, "ws-a", new Set(index.rows.keys()), true);
+  const shown = visibleRows(index, "ws-1", new Set(index.rows.keys()), true);
   assert.deepEqual(
     shown.map((row) => row.path),
     ["app", "app/new.ts", "removed", "removed/old.md", "README.md"],
   );
   assert.equal(shown[3]?.status, "D");
   assert.equal(index.changes.length, 3);
-  assert.equal(fileMatches(index, "ws-b", true, "README").length, 0);
+  assert.equal(fileMatches(index, "ws-2", true, "README").length, 0);
 });
 test("Search normalizes separators and case, ranks exact names, merges remote hits without duplicates", () => {
   const index = buildIndex(roots, snapshots, git);
-  assert.equal(fileMatches(index, "ws-a", false, "NESTED\\ReADme")[0]?.name, "README.md");
-  assert.equal(fileMatches(index, "ws-a", false, "README.MD").length, 2);
-  assert.equal(fileMatches(index, "ws-a", false, "V12")[0]?.name, "v12.ts");
+  assert.equal(fileMatches(index, "ws-1", false, "NESTED\\ReADme")[0]?.name, "README.md");
+  assert.equal(fileMatches(index, "ws-1", false, "README.MD").length, 2);
+  assert.equal(fileMatches(index, "ws-1", false, "V12")[0]?.name, "v12.ts");
   const remote = {
-    workspace: "ws-b" as const,
+    workspace: "ws-2" as const,
     path: "extra.txt",
     name: "extra.txt",
     size: 10,
@@ -170,12 +170,12 @@ test("Search normalizes separators and case, ranks exact names, merges remote hi
     ["repo/source/extra.txt"],
   );
   const exact = { ...remote, name: "readme", path: "readme", label: "source/readme" };
-  assert.equal(fileMatches(index, undefined, false, "readme", [exact])[0]?.id, "ws-b/readme");
+  assert.equal(fileMatches(index, undefined, false, "readme", [exact])[0]?.id, "ws-2/readme");
   assert.equal(
     fileMatches(index, undefined, false, "Projects\\source\\README.md")[0]?.id,
-    "ws-a/README.md",
+    "ws-1/README.md",
   );
-  assert.equal(fileMatches(index, "ws-a", false, "./app/v12.ts")[0]?.id, "ws-a/app/v12.ts");
+  assert.equal(fileMatches(index, "ws-1", false, "./app/v12.ts")[0]?.id, "ws-1/app/v12.ts");
   assert.equal(absolutePath("C:\\repo\\", "a/b"), "C:\\repo\\a\\b");
   assert.equal(absolutePath("/repo/", "a/b"), "/repo/a/b");
 });

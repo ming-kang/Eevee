@@ -151,7 +151,7 @@ test("taskLineState aligns non-zero exit code with Bash warning semantics and ca
 });
 
 test("local_path shows only the requested reference", () => {
-  const path = "eevee:file/文%20件?workspace=ws-b";
+  const path = "eevee:file/文%20件?workspace=ws-2";
   const [step] = toolSteps([assistant(1, call("p", "local_path", { path }))]);
   assert.equal(toolLineContent(pick(step), "退出码"), path);
 });

@@ -209,12 +209,12 @@ test("quick open normalizes Windows input, keeps workspace identity and routes t
     name: "a #1.ts",
     path: "src/a #1.ts",
     dir: "src",
-    workspace: "ws-abc" as const,
+    workspace: "ws-4" as const,
     label: "src/a #1.ts",
   };
   const files = results("src/a #1.ts:4-7", {
     mode: "quick-open",
-    files: [file, file, { ...file, workspace: "ws-def" }],
+    files: [file, file, { ...file, workspace: "ws-5" }],
   });
   assert.equal(files.length, 2);
   const op = files[0]?.operation;
@@ -235,7 +235,7 @@ test("quick open merges recent file tabs and server hits by workspace + path, pr
   const tab = {
     projectId,
     view: "file" as const,
-    ws: "ws-abc" as const,
+    ws: "ws-4" as const,
     path: "src/Case.ts",
     mode: "diff",
   };
@@ -257,8 +257,8 @@ test("quick open merges recent file tabs and server hits by workspace + path, pr
 
 test("same-name roots remain distinct before and after file lookup, including recent tabs", () => {
   const roots = [
-    { key: "ws-east" as const, path: "C:\\east\\repo" },
-    { key: "ws-west" as const, path: "/west/repo" },
+    { key: "ws-6" as const, path: "C:\\east\\repo" },
+    { key: "ws-7" as const, path: "/west/repo" },
   ];
   const path = "src/main.ts";
   const files = roots.map(({ key }) => ({
@@ -268,7 +268,7 @@ test("same-name roots remain distinct before and after file lookup, including re
     name: "main.ts",
     dir: "repo/src",
   }));
-  const tab = { projectId, view: "file" as const, ws: "ws-west" as const, path, mode: "diff" };
+  const tab = { projectId, view: "file" as const, ws: "ws-7" as const, path, mode: "diff" };
   const data: CommandContext = { ...context, mode: "quick-open", roots, openFiles: [tab] };
   assert.equal(results("main.ts:36", data)[0]?.detail, "west/repo · src");
   for (const mode of ["quick-open", "commands"] as const) {
@@ -279,14 +279,14 @@ test("same-name roots remain distinct before and after file lookup, including re
     );
     assert.deepEqual(found[1]?.operation, {
       kind: "go",
-      route: { projectId, view: "file", ws: "ws-east", path, line: "36" },
+      route: { projectId, view: "file", ws: "ws-6", path, line: "36" },
     });
   }
 });
 
 test("quick open labels files from the project work root with the project files label", () => {
   const roots = [
-    { key: "ws-east" as const, path: "C:\\east\\repo" },
+    { key: "ws-6" as const, path: "C:\\east\\repo" },
     { key: "work" as const, path: "C:\\state\\work" },
   ];
   const file = {

@@ -138,18 +138,18 @@ test("duplicate file basenames get shortest clear suffixes and labels never expo
     settings: "设置",
   } as const;
   const roots = [
-    { key: "ws-alpha", path: "C:\\work\\eevee" },
-    { key: "ws-beta", path: "C:\\work\\eevee-plugins" },
+    { key: "ws-1", path: "C:\\work\\eevee" },
+    { key: "ws-2", path: "C:\\work\\eevee-plugins" },
   ];
   const mk = (ws: `ws-${string}`, path: string) => ({
     id: `file:${ws}/${path}`,
     route: { projectId, view: "file" as const, ws, path },
   });
   const open = [
-    mk("ws-alpha", "README.md"),
-    mk("ws-alpha", "docs/README.md"),
-    mk("ws-alpha", "packages/ui/README.md"),
-    mk("ws-alpha", "src/main.ts"),
+    mk("ws-1", "README.md"),
+    mk("ws-1", "docs/README.md"),
+    mk("ws-1", "packages/ui/README.md"),
+    mk("ws-1", "src/main.ts"),
   ];
   const t = labels as unknown as Parameters<typeof tabLabels>[1];
   const map = tabLabels(open, t, roots);
@@ -159,7 +159,7 @@ test("duplicate file basenames get shortest clear suffixes and labels never expo
   assert.equal(new Set(values).size, values.length);
   assert.equal(map.get(ts.id), "main.ts");
   assert.ok(map.get(first.id)?.includes("eevee"));
-  assert.ok(!values.some((v) => v?.includes("ws-alpha")));
+  assert.ok(!values.some((v) => v?.includes("ws-")));
   assert.equal(tabDetail(docs, t, roots), "eevee · docs/README.md");
   const root = roots[0];
   assert.ok(root);
@@ -185,40 +185,40 @@ test("same-named roots and deep shared paths disambiguate by shortest unique pat
     settings: "设置",
   } as unknown as Parameters<typeof tabLabels>[1];
   const roots = [
-    { key: "ws-key-one", path: "C:/repos/client" },
-    { key: "ws-key-two", path: "D:\\scratch\\client" },
-    { key: "ws-key-three", path: "C:\\client" },
-    { key: "ws-key-four", path: "D:/client" },
+    { key: "ws-1", path: "C:/repos/client" },
+    { key: "ws-2", path: "D:\\scratch\\client" },
+    { key: "ws-3", path: "C:\\client" },
+    { key: "ws-4", path: "D:/client" },
   ];
   const mk = (ws: string, path: string) => ({
     id: `file:${ws}/${path}`,
     route: { projectId, view: "file" as const, ws: ws as `ws-${string}`, path },
   });
   const open = [
-    mk("ws-key-one", "src/main.ts"),
-    mk("ws-key-two", "src/main.ts"),
-    mk("ws-key-one", "docs/main.ts"),
-    mk("ws-key-three", "src/main.ts"),
-    mk("ws-key-four", "src/main.ts"),
+    mk("ws-1", "src/main.ts"),
+    mk("ws-2", "src/main.ts"),
+    mk("ws-1", "docs/main.ts"),
+    mk("ws-3", "src/main.ts"),
+    mk("ws-4", "src/main.ts"),
   ];
   const map = tabLabels(open, labels, roots);
   const labelsOut = open.map((tab) => map.get(tab.id) ?? "");
   assert.equal(new Set(labelsOut).size, open.length, `labels collide: ${labelsOut.join(" | ")}`);
   assert.equal(labelsOut[2], "main.ts · docs");
-  assert.ok(labelsOut.every((value) => !value.includes("ws-key")));
+  assert.ok(labelsOut.every((value) => !value.includes("ws-")));
   const details = open.map((tab) => tabDetail(tab, labels, roots));
   assert.equal(new Set(details).size, open.length, `details collide: ${details.join(" | ")}`);
-  assert.ok(details.every((value) => !value.includes("ws-key")));
+  assert.ok(details.every((value) => !value.includes("ws-")));
   const [repoA, repoB] = open;
   assert.ok(repoA && repoB);
   assert.equal(tabDetail(repoA, labels, roots), "repos/client · src/main.ts");
   assert.equal(tabDetail(repoB, labels, roots), "scratch/client · src/main.ts");
 
   const deepRoots = [
-    { key: "ws-deep-a", path: "C:/one/a/b/c/d/e/f/g/h/i/client" },
-    { key: "ws-deep-b", path: "D:/two/a/b/c/d/e/f/g/h/i/client" },
+    { key: "ws-1", path: "C:/one/a/b/c/d/e/f/g/h/i/client" },
+    { key: "ws-2", path: "D:/two/a/b/c/d/e/f/g/h/i/client" },
   ];
-  const deep = [mk("ws-deep-a", "src/main.ts"), mk("ws-deep-b", "src/main.ts")];
+  const deep = [mk("ws-1", "src/main.ts"), mk("ws-2", "src/main.ts")];
   const deepLabels = deepLabelsFor(deep, labels, deepRoots);
   assert.equal(new Set(deepLabels).size, 2, `deep suffix still capped: ${deepLabels.join(" | ")}`);
 });

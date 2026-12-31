@@ -14,6 +14,7 @@ import {
   type TicketWorkerSchema,
   ticketMentions,
   WorkerId,
+  WorkspaceId,
 } from "../src/index.ts";
 
 const project = ProjectId.parse("p-7k3m9x2d6r");
@@ -53,7 +54,7 @@ test("project IDs use exactly ten lowercase Crockford Base32 symbols", () => {
 });
 
 test("serial codecs and wire schemas accept exactly one representation of each number", () => {
-  const types = [TicketId, QuestionId, WorkerId, BackgroundTaskId];
+  const types = [TicketId, QuestionId, WorkerId, BackgroundTaskId, WorkspaceId];
   for (const id of types) {
     const validator = compile(id.schema);
     const prefix = id.from(1).slice(0, -1);
@@ -235,18 +236,18 @@ test("a file link can name only one stable root, not a slot or display name", ()
     "?workspace=docs",
     "?workspace=0",
     "?workspace=C%3A%5Capp",
-    "?workspace=ws-b#L3",
-    "a?workspace=ws-a&workspace=ws-b",
-    "a?workspace=ws-a&workspace=ws-a",
+    "?workspace=ws-2#L3",
+    "a?workspace=ws-1&workspace=ws-2",
+    "a?workspace=ws-1&workspace=ws-1",
     "a?diff&diff",
     "a?workspace=1",
     "a?workspace=docs",
-    "a?workspace=ws-b&workspace=1",
+    "a?workspace=ws-2&workspace=1",
     "a?workspace=/app",
     "a?diff=true",
     "a?diff=1",
-    "a?workspace=ws-b?diff",
-    "a?workspace=ws-b#L1-L0",
+    "a?workspace=ws-2?diff",
+    "a?workspace=ws-2#L1-L0",
     "a/%2e%2e/b",
     "a/b%2Fc",
     "a/b%5Cc",
@@ -255,17 +256,17 @@ test("a file link can name only one stable root, not a slot or display name", ()
   ])
     assert.equal(parseEeveeRef(`eevee:file/${suffix}`), undefined, suffix);
   assert.equal(
-    formatEeveeRef({ kind: "file", workspace: "ws-b", path: "" }),
-    "eevee:file/?workspace=ws-b",
+    formatEeveeRef({ kind: "file", workspace: "ws-2", path: "" }),
+    "eevee:file/?workspace=ws-2",
   );
 });
 
 test("bare file references preserve the workspace and Markdown punctuation", () => {
   for (const ref of [
-    { kind: "file", path: "docs/a(b).md", workspace: "ws-b" },
-    { kind: "file", path: "d'ir/a'b.ts", workspace: "ws-b" },
-    { kind: "file", path: "docs/foo", workspace: "ws-b", heading: "'See (a)'!" },
-    { kind: "file", path: "docs/foo", workspace: "ws-b", heading: "L2." },
+    { kind: "file", path: "docs/a(b).md", workspace: "ws-2" },
+    { kind: "file", path: "d'ir/a'b.ts", workspace: "ws-2" },
+    { kind: "file", path: "docs/foo", workspace: "ws-2", heading: "'See (a)'!" },
+    { kind: "file", path: "docs/foo", workspace: "ws-2", heading: "L2." },
     { kind: "file", path: "docs/a!" },
     { kind: "file", path: "docs/a..." },
   ] as const) {
@@ -279,9 +280,9 @@ test("bare file references preserve the workspace and Markdown punctuation", () 
 
 test("file references survive formatting", () => {
   for (const ref of [
-    { kind: "file", path: "docs/a b#c.md", workspace: "ws-b", start: 2, end: 5, diff: true },
-    { kind: "file", path: "", workspace: "ws-b" },
-    { kind: "file", path: "文 件#%2F?.ts", workspace: "ws-b" },
+    { kind: "file", path: "docs/a b#c.md", workspace: "ws-2", start: 2, end: 5, diff: true },
+    { kind: "file", path: "", workspace: "ws-2" },
+    { kind: "file", path: "文 件#%2F?.ts", workspace: "ws-2" },
     { kind: "file", path: "docs/a.md", heading: "安装 setup" },
     { kind: "file", path: "README.md", start: 7 },
     { kind: "file", path: "图表.png" },

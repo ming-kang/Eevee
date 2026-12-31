@@ -12,7 +12,7 @@ A standalone Markdown link already renders as a card. Use these components only 
 - Worker: `eevee:w-42`
 - Worker message (exact evidence link): `eevee:w-42/m-318`
 - Router message: `eevee:m-42`
-- File: `eevee:file/src/main.ts?workspace=ws-b` (use the actual workspace key). Append `#L18-L24` for lines or `&diff` for changes.
+- File: `eevee:file/src/main.ts?workspace=ws-2` (use the actual workspace key). Append `#L18-L24` for lines or `&diff` for changes.
 
 Use only ids and paths you have seen. Eevee looks up the object; if it no longer exists, the user sees that it is unavailable. Worker links have no `/report` or `/result` suffix.
 

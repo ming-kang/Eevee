@@ -57,24 +57,24 @@ test("bare Eevee references become explicit links without splitting a worker mes
 
 test("bare file links keep line ranges and do not absorb adjacent punctuation", () => {
   const [paragraph] = lexMarkdown(
-    "文件 eevee:file/src/a.ts?workspace=ws-a#L2-L7，或 eevee:file/docs/README.md.",
+    "文件 eevee:file/src/a.ts?workspace=ws-1#L2-L7，或 eevee:file/docs/README.md.",
   );
   assert.ok(paragraph?.type === "paragraph");
   assert.deepEqual(
     paragraph.tokens.flatMap((token) => (token.type === "link" ? [token.href] : [])),
-    ["eevee:file/src/a.ts?workspace=ws-a#L2-L7", "eevee:file/docs/README.md"],
+    ["eevee:file/src/a.ts?workspace=ws-1#L2-L7", "eevee:file/docs/README.md"],
   );
 });
 
 test("user text remains byte-for-byte plain except for clickable workspace file destinations", () => {
   const text =
-    "**你好**\r\n\teevee:file/文%20件?workspace=ws-b， [原文](docs/a.md#L2)\n" +
+    "**你好**\r\n\teevee:file/文%20件?workspace=ws-2， [原文](docs/a.md#L2)\n" +
     "![图](eevee:file/img.png) `eevee:file/no` eevee:t-1 https://example.org";
   const parts = userFileLinks(text);
   assert.equal(parts.map((part) => part.raw).join(""), text);
   assert.deepEqual(
     parts.flatMap((part) => part.href ?? []),
-    ["eevee:file/文%20件?workspace=ws-b", "docs/a.md#L2"],
+    ["eevee:file/文%20件?workspace=ws-2", "docs/a.md#L2"],
   );
 });
 

@@ -12,7 +12,7 @@ import {
 import { diffCounts, diffItems, lineAnnotation } from "./code-model.ts";
 import { decode, isImage, isMarkdown, pageBytes, slicePage, tooLarge } from "./text.ts";
 
-const file = { workspace: "ws-a", path: "src/new.ts" } as const;
+const file = { workspace: "ws-1", path: "src/new.ts" } as const;
 const patch: WorkspaceGitDiffResponse = {
   workspace: file.workspace,
   relPath: file.path,
@@ -67,7 +67,7 @@ test("Diff citations retain previous path and HEAD only for old-side lines", () 
   assert.deepEqual(old, {
     source: {
       kind: "file",
-      workspace: "ws-a",
+      workspace: "ws-1",
       path: "src/old.ts",
       diff: true,
       revision: "HEAD",
@@ -133,7 +133,7 @@ test("Threads only merge replies on this file; stale excerpts relocate when unam
         entryId: 5,
         at: 100,
         text: "First",
-        annotations: [note, { source: { ...note.source, workspace: "ws-b" } }],
+        annotations: [note, { source: { ...note.source, workspace: "ws-2" } }],
         replies: [],
       },
       {

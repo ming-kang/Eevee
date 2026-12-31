@@ -3,7 +3,7 @@ import test from "node:test";
 import { EeveeApiError } from "@eevee/protocol/client";
 import { type DirectoryPages, DirectoryRequests } from "./tree-pages.ts";
 
-const folder = "ws-a/dist";
+const folder = "ws-1/dist";
 const first = { paths: ["dist/a.txt"], nextCursor: "page2", truncated: false };
 const second = { paths: ["dist/b.txt"], truncated: true };
 function browser() {
@@ -42,7 +42,7 @@ test("Scope invalidation aborts even nested requests and late replies cannot rep
     });
     return held.promise;
   });
-  const other = "ws-a/distinct";
+  const other = "ws-1/distinct";
   await requests.load(other, async () => first);
   requests.clear(folder);
   assert.ok(aborted);

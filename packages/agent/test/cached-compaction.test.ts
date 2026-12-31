@@ -234,7 +234,7 @@ test("extractFileOps and checkpointSummary ignore prior handoff file tags and tr
 });
 
 test("compaction keeps bound workspace files without views and skips unresolved queries", () => {
-  const path = "eevee:file/a%20b.txt?workspace=ws-b";
+  const path = "eevee:file/a%20b.txt?workspace=ws-2";
   const entries = [
     makeEntry(1, "pi.assistant", [
       assistantMsg(

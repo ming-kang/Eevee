@@ -165,7 +165,7 @@ test("content helpers and built-in doc selectors read live, inbox and agent stat
           data: {
             text: "/hold test",
             annotations: [{ excerpt: "quoted text" }],
-            files: Array(6).fill({ kind: "workspace", workspace: "ws-app", path: "x.png" }),
+            files: Array(6).fill({ kind: "workspace", workspace: "ws-1", path: "x.png" }),
           },
         },
       },
@@ -783,7 +783,7 @@ test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles",
 });
 
 test("project images use safe workspace references and attachment MIME or filename", () => {
-  for (const src of ["eevee:file/docs/a%20b.png?workspace=ws-a", "./docs/header.JPG"])
+  for (const src of ["eevee:file/docs/a%20b.png?workspace=ws-1", "./docs/header.JPG"])
     assert.ok(isProjectImage(src), src);
   for (const src of [
     "https://example.com/a.jpg",
@@ -795,7 +795,7 @@ test("project images use safe workspace references and attachment MIME or filena
     "notes.txt",
   ])
     assert.equal(isProjectImage(src), false, src);
-  const file = { kind: "workspace", workspace: "ws-a", path: "no-extension" } as const;
+  const file = { kind: "workspace", workspace: "ws-1", path: "no-extension" } as const;
   assert.ok(isImageAttachment({ ...file, mimeType: "IMAGE/AVIF" }));
   assert.ok(isImageAttachment({ ...file, path: "photo.webp" }));
   assert.equal(isImageAttachment(file), false);
@@ -815,7 +815,7 @@ test("Tree rows can carry a complete readable message independently of its searc
         turnEntryId: 1,
         promptPreview: "What?",
         hasMoreText: true,
-        files: [{ kind: "workspace", workspace: "ws-a", path: "a.jpg" }],
+        files: [{ kind: "workspace", workspace: "ws-1", path: "a.jpg" }],
         imageRefs: [{ src: "eevee:file/b.png", alt: "b" }],
       },
     ],

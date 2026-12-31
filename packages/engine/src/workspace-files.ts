@@ -13,6 +13,7 @@ import {
 import {
   mimeForFilename,
   type ProjectFileTreeResponse,
+  type ProjectId,
   type ResolveProjectFileResponse,
   type Workspace,
   type WorkspaceFile,
@@ -459,10 +460,6 @@ type WorkspaceFileIndexOptions = {
   readonly maxTreePaths?: number;
 };
 
-function snapshotKey({ key, binding, path }: Workspace): string {
-  return JSON.stringify([key, binding, path]);
-}
-
 export class WorkspaceFileIndex {
   readonly #maxScan: number;
   readonly #maxTreePaths: number;
@@ -487,6 +484,7 @@ export class WorkspaceFileIndex {
   }
 
   async search(
+    projectId: ProjectId,
     workspaces: readonly Workspace[],
     query = "",
     limit = DEFAULT_SEARCH_LIMIT,
@@ -503,7 +501,7 @@ export class WorkspaceFileIndex {
     const indexes = await Promise.all(
       workspaces.map(async (root) => ({
         workspace: root.key,
-        index: await this.#getSnapshot(root),
+        index: await this.#getSnapshot(projectId, root),
       })),
     );
     const selected: SearchHit[] = [];
@@ -554,6 +552,7 @@ export class WorkspaceFileIndex {
   }
 
   async listTree(
+    projectId: ProjectId,
     workspaces: readonly Workspace[],
     opts?: { readonly workspace?: WorkspaceKey; readonly refresh?: boolean },
   ): Promise<ProjectFileTreeResponse> {
@@ -562,7 +561,7 @@ export class WorkspaceFileIndex {
 
     const snapshots = await Promise.all(
       selected.map(async (root) => {
-        const snapshot = await this.#getSnapshot(root, opts?.refresh);
+        const snapshot = await this.#getSnapshot(projectId, root, opts?.refresh);
         return {
           workspace: root.key,
           rootName: snapshot.rootName,
@@ -588,8 +587,12 @@ export class WorkspaceFileIndex {
     }
   }
 
-  async #getSnapshot(root: Workspace, refresh = false): Promise<CachedWorkspace> {
-    const key = snapshotKey(root);
+  async #getSnapshot(
+    projectId: ProjectId,
+    root: Workspace,
+    refresh = false,
+  ): Promise<CachedWorkspace> {
+    const key = JSON.stringify([projectId, root.key, root.binding, root.path]);
     const active = this.#inflight.get(key);
     if (active && (!refresh || active.refresh)) return active.task;
     if (refresh) this.#cache.delete(key);

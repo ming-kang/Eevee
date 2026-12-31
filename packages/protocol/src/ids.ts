@@ -1,6 +1,6 @@
 import { type Static, str, unsafe } from "@earendil-works/pi-schema";
 
-type Id<K extends string> = string & { readonly __eeveeId: K };
+type Id<K extends string> = `${K}-${string}` & { readonly __eeveeId: K };
 
 const SERIAL = "[1-9][0-9]{0,14}";
 export const MAX_SERIAL = 999_999_999_999_999;
@@ -46,12 +46,14 @@ export const ProjectId = {
   },
 };
 
+export const WorkspaceId = serial("ws");
 export const TicketId = serial("t");
 export const QuestionId = serial("q");
 export const WorkerId = serial("w");
 export const BackgroundTaskId = serial("task");
 
 export type ProjectId = Static<typeof ProjectId.schema>;
+export type WorkspaceId = Static<typeof WorkspaceId.schema>;
 export type TicketId = Static<typeof TicketId.schema>;
 export type QuestionId = Static<typeof QuestionId.schema>;
 export type WorkerId = Static<typeof WorkerId.schema>;

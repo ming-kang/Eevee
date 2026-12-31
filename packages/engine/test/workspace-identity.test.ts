@@ -37,11 +37,12 @@ test("workspace identities follow explicit moves across a HOME relocation, not r
         const { project: other } = await client.createProject({ workspaces: [a] });
         const [root, second] = project.workspaces;
         assert.ok(root?.key && second?.key);
-        assert.notEqual(other.workspaces[0]?.key, root.key);
-        const foreign = other.workspaces[0];
-        assert.ok(foreign);
+        assert.deepEqual(
+          [root.key, second.key, other.workspaces[0]?.key],
+          ["ws-1", "ws-2", "ws-1"],
+        );
         await assert.rejects(
-          client.updateProject(project.id, change(project, foreign, second)),
+          client.updateProject(project.id, change(project, { ...root, key: "ws-3" }, second)),
           apiError(409, "revision_conflict"),
         );
         await assert.rejects(
@@ -132,7 +133,7 @@ test("workspace identities follow explicit moves across a HOME relocation, not r
         });
         const replacement = replaced.workspaces[1];
         assert.ok(replacement);
-        assert.notEqual(replacement.key, root.key);
+        assert.equal(replacement.key, "ws-3");
         await assert.rejects(client.resolveProjectFile(id, query), apiError(404));
         assert.equal(
           (await client.listFileThreads(id, { path: query.path, workspace: replacement.key }))

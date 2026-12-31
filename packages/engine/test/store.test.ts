@@ -7,6 +7,37 @@ import { ProjectId, SchemaValidationError } from "@eevee/protocol";
 import { EngineStore } from "../src/store.ts";
 import { withTempDir } from "./helpers.ts";
 
+test("workspace numbers survive an empty list and restart without leaking across transactions", async () => {
+  await withTempDir(async (dir) => {
+    const path = join(dir, "engine.db");
+    const first = EngineStore.open(path);
+    const { id, workspaceRevision } = first.createProject({ workspaces: [dir, join(dir, "b")] });
+    const cleared = first.updateProject(id, {
+      workspaces: { revision: workspaceRevision, roots: [] },
+    });
+    assert.ok(cleared);
+    first.close();
+    const reopened = EngineStore.open(path);
+    try {
+      const workspaces = { revision: cleared.workspaceRevision, roots: [{ path: dir }] };
+      assert.throws(
+        () =>
+          reopened.transaction(() => {
+            const staged = reopened.updateProject(id, { workspaces });
+            assert.equal(staged?.workspaces[0]?.key, "ws-3");
+            throw new Error("rollback");
+          }),
+        /rollback/,
+      );
+      const added = reopened.updateProject(id, { workspaces });
+      assert.equal(added?.workspaces[0]?.key, "ws-3");
+      assert.equal(reopened.createProject({ workspaces: [dir] }).workspaces[0]?.key, "ws-1");
+    } finally {
+      reopened.close();
+    }
+  });
+});
+
 test("EngineStore.transaction commits nested savepoints and rolls back cleanly on error", async () => {
   await withTempDir(async (dir) => {
     const store = EngineStore.open(join(dir, "engine.db"));

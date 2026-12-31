@@ -11,7 +11,7 @@ import {
 } from "./fields.ts";
 
 test("workspace changes never silently inherit the identity of a different folder", () => {
-  const current = { key: "ws-abc", path: "D:\\repo", binding: 3 } as const;
+  const current = { key: "ws-4", path: "D:\\repo", binding: 3 } as const;
   const [row] = workspaceRows([current]);
   assert.ok(row);
   assert.deepEqual(workspaceEdits([row]).roots, [{ key: current.key, path: current.path }]);

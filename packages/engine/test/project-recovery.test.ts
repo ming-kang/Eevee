@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import type { TicketId } from "@eevee/protocol";
+import type { ProjectId, TicketId } from "@eevee/protocol";
 import { createEeveeClient, type ProjectSummariesStreamEvent } from "@eevee/protocol/client";
 import { projectPaths } from "../src/data-dir.ts";
 import { Engine } from "../src/engine.ts";
@@ -39,7 +39,7 @@ async function startHomeEngine(
   models.setProvider(faux.provider);
   const slot = { provider: faux.provider.id, modelId: MODEL_ID };
   seedWorkerProfile(home, slot);
-  const storageOpens: string[] = [];
+  const storageOpens: ProjectId[] = [];
   const foreground = await startForegroundEngine({
     ...options,
     env: { EEVEE_HOME: home },

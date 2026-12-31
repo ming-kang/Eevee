@@ -382,7 +382,7 @@ test("answerQuestion handles valid answers, 404, 400 count mismatch, duplicate d
       await client.sendRouterMessage(projectId, { text: "ask-me" });
       await waitFor(async () => {
         const state = await client.getProjectState(projectId);
-        return state.questions.some((item) => item.id === "q-1" && item.status === "pending");
+        return state.questions.some((item) => item.id === questionId && item.status === "pending");
       }, "question q-1 to be recorded");
       await waitFor(async () => {
         const { entryId } = await client.locateQuestion(projectId, questionId);
@@ -1067,7 +1067,7 @@ test("Router messages share attachments, workspace mentions, templates and skill
         await assert.rejects(
           client.sendRouterMessage(id, {
             text: "look",
-            attachments: [{ kind: "workspace", workspace: "ws-elsewhere", path: "notes.md" }],
+            attachments: [{ kind: "workspace", workspace: "ws-999", path: "notes.md" }],
           }),
           apiError(404, "workspace_not_found"),
         );

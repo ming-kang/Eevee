@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ProjectId } from "@eevee/protocol";
+import { ProjectId, type WorkspaceKey } from "@eevee/protocol";
 import { draftStorage } from "./drafts.ts";
 
 const doc = {
   projectId: ProjectId.parse("p-43e621adb6"),
-  workspace: "ws-a",
+  workspace: "ws-1",
   path: "file.md",
 } as const;
 const draft = {
@@ -35,7 +35,7 @@ test("Draft identity survives reload and isolates workspace, project, and file",
   first.update(doc, draft);
   const loaded = draftStorage(() => storage);
   assert.deepEqual(loaded.read(doc), draft);
-  assert.equal(loaded.read({ ...doc, workspace: "ws-b" }), undefined);
+  assert.equal(loaded.read({ ...doc, workspace: "ws-2" }), undefined);
   assert.equal(loaded.read({ ...doc, path: "other.md" }), undefined);
   assert.equal(loaded.read({ ...doc, projectId: ProjectId.parse("p-1111111111") }), undefined);
   loaded.update(doc);
@@ -53,6 +53,53 @@ test("project work root drafts persist and reject invalid workspace keys on relo
   assert.ok(key);
   storage.setItem(key, JSON.stringify({ ...workDraft, workspace: "work2" }));
   assert.equal(draftStorage(() => storage).read(workDoc), undefined);
+});
+
+test("canonical numeric and work keys restore while zero, leading-zero and legacy keys are refused", () => {
+  const invalid = [
+    "ws-0",
+    "ws-01",
+    "ws-0000000000000001",
+    "ws-a",
+    "ws-",
+    "work2",
+    "WS-1",
+    "ws-1000000000000000",
+  ];
+  for (const workspace of invalid) {
+    const storage = session();
+    const value = { ...draft, workspace };
+    storage.setItem(`eevee:editor:${doc.projectId}/${workspace}/file.md`, JSON.stringify(value));
+    assert.equal(
+      draftStorage(() => storage).read({ ...doc, workspace: workspace as WorkspaceKey }),
+      undefined,
+      workspace,
+    );
+  }
+  for (const workspace of ["ws-1", "ws-999999999999999"] as const) {
+    const storage = session();
+    const value = { ...draft, workspace };
+    draftStorage(() => storage).update({ ...doc, workspace }, value);
+    assert.deepEqual(draftStorage(() => storage).read({ ...doc, workspace }), value);
+  }
+});
+
+test("same canonical workspace key is isolated by project across reload and deletion", () => {
+  const storage = session();
+  const first = draftStorage(() => storage);
+  const otherProject = ProjectId.parse("p-1111111111");
+  const otherDoc = { ...doc, projectId: otherProject };
+  const otherDraft = { ...draft, text: "other project" };
+  first.update(doc, draft);
+  first.update(otherDoc, otherDraft);
+  const loaded = draftStorage(() => storage);
+  assert.deepEqual(loaded.read(doc), draft);
+  assert.deepEqual(loaded.read(otherDoc), otherDraft);
+  assert.deepEqual(loaded.list(doc.projectId), [draft]);
+  assert.deepEqual(loaded.list(otherProject), [otherDraft]);
+  loaded.update(otherDoc);
+  assert.equal(loaded.read(otherDoc), undefined);
+  assert.deepEqual(draftStorage(() => storage).read(doc), draft);
 });
 
 test("Restoration refuses drafts without a valid snapshot digest", () => {

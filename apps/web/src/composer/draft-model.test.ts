@@ -6,6 +6,7 @@ import {
   SendMessageRequestSchema,
   validateWithSchema,
 } from "@eevee/protocol";
+import { parseHash } from "../route.ts";
 import {
   compactRequest,
   fileChoices,
@@ -306,9 +307,30 @@ test("pasted file URLs keep the selected workspace and do not guess a missing or
     quoteLinks(`${url}&ws=ws-2`, project, origin),
     "eevee:file/docs/%E4%B8%AD%E6%96%87%20%231.md?workspace=ws-2#L2-L5",
   );
-  for (const suffix of ["", "&ws=1", "&ws=ws-2&ws=ws-1", "&ws=ws-2&path=other.md"]) {
+  for (const suffix of [
+    "",
+    "&ws=1",
+    "&ws=ws-2&ws=ws-1",
+    "&ws=ws-2&path=other.md",
+    "&ws=ws-02",
+    "&ws=ws-0",
+    "&ws=ws-a",
+  ]) {
     assert.equal(quoteLinks(url + suffix, project, origin), url + suffix);
   }
+});
+
+test("pasted foreign project file URLs sharing local workspace keys stay project-scoped and unmodified", () => {
+  const local = ProjectId.parse("p-43e621adb6");
+  const foreign = ProjectId.parse("p-1111111111");
+  const origin = "http://localhost:5221";
+  for (const workspace of ["ws-1", "ws-2", "work"]) {
+    const url = `${origin}/#/p/${foreign}/file?ws=${workspace}&path=docs%2Fnote.md&line=3`;
+    assert.equal(parseHash(new URL(url).hash).ws, workspace);
+    assert.equal(quoteLinks(url, local, origin), url);
+  }
+  const localUrl = `${origin}/#/p/${local}/file?ws=ws-2&path=docs%2Fnote.md`;
+  assert.equal(quoteLinks(localUrl, local, origin), "eevee:file/docs/note.md?workspace=ws-2");
 });
 
 test("pasted internal worker and task links do not degrade to ticket IDs", () => {

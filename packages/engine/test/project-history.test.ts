@@ -9,7 +9,7 @@ import {
   parseWithSchema,
   QuestionId,
   type RouterQuestion,
-  type TicketId,
+  TicketId,
 } from "@eevee/protocol";
 import { MAX_FRAME_BYTES } from "../src/live-stream.ts";
 import { apiError, createRouterWork, TEST_PROJECT_ID, withTestEngine } from "./helpers.ts";
@@ -69,7 +69,7 @@ test("ticket search reaches Tickets outside the snapshot and validates its query
       await work.close(ticket.id);
     }
     const { tickets } = await client.getProjectState(projectId);
-    assert.ok(!tickets.some(({ id }) => id === "t-1"));
+    assert.ok(!tickets.some(({ id }) => id === TicketId.from(1)));
 
     const found = await client.searchTickets(projectId, { q: "needle & thread" });
     assert.deepEqual(

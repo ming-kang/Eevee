@@ -8,7 +8,7 @@ import { createSelection, historyAnnotation, mayFollowUp } from "./selection.ts"
 const project = ProjectId.parse("p-43e621adb6");
 const other = ProjectId.parse("p-79a6cd5180");
 const item: Annotation = {
-  source: { kind: "file", workspace: "ws-example", path: "spec.pdf", page: 7 },
+  source: { kind: "file", workspace: "ws-28", path: "spec.pdf", page: 7 },
   excerpt: "First selection",
 };
 const noop = () => {};

@@ -32,6 +32,7 @@ import { type ImageProcessor, imageLimits } from "@earendil-works/pi-durable/too
 import {
   API_PREFIX,
   type ProjectDetail,
+  ProjectId,
   type ResolveProjectFileResponse,
   type Workspace,
   type WorkspaceFile,
@@ -49,7 +50,13 @@ import {
 } from "../src/workspace-files.ts";
 import { getWorkspaceGitDiff } from "../src/workspace-git.ts";
 import { writeWorkspaceFile } from "../src/workspace-preview.ts";
-import { roots as fixtureRoots, waitFor, withTempDir, withTestEngine } from "./helpers.ts";
+import {
+  roots as fixtureRoots,
+  TEST_PROJECT_ID,
+  waitFor,
+  withTempDir,
+  withTestEngine,
+} from "./helpers.ts";
 
 function workspaceUpdate(
   project: ProjectDetail,
@@ -96,24 +103,24 @@ test("an older scan cannot replace a forced refresh and concurrent refreshes sha
     });
     syncBuiltinESMExports();
     try {
-      const initial = index.listTree(fixtureRoots(workspace));
+      const initial = index.listTree(TEST_PROJECT_ID, fixtureRoots(workspace));
       await listingCaptured.promise;
       await writeFile(join(nested, "new.txt"), "");
-      const first = index.listTree(fixtureRoots(workspace), { refresh: true });
+      const first = index.listTree(TEST_PROJECT_ID, fixtureRoots(workspace), { refresh: true });
       firstRefresh = first;
       const refreshes = await Promise.all([
         first,
-        index.listTree(fixtureRoots(workspace), { refresh: true }),
+        index.listTree(TEST_PROJECT_ID, fixtureRoots(workspace), { refresh: true }),
       ]);
       firstRefresh = undefined;
       assert.deepEqual(refreshes[0], refreshes[1]);
       assert.deepEqual(refreshes[0].workspaces[0]?.paths, ["nested/new.txt", "nested/old.txt"]);
       release.resolve();
       assert.deepEqual((await initial).workspaces[0]?.paths, ["nested/old.txt"]);
-      assert.deepEqual((await index.listTree(fixtureRoots(workspace))).workspaces[0]?.paths, [
-        "nested/new.txt",
-        "nested/old.txt",
-      ]);
+      assert.deepEqual(
+        (await index.listTree(TEST_PROJECT_ID, fixtureRoots(workspace))).workspaces[0]?.paths,
+        ["nested/new.txt", "nested/old.txt"],
+      );
       assert.equal(nestedReads, 2);
     } finally {
       release.resolve();
@@ -134,7 +141,7 @@ test("a wide scan retains no more than the entry budget, including across worker
       );
     }
     const index = new WorkspaceFileIndex({ maxScan: 100, maxTreePaths: 40 });
-    const tree = (await index.listTree(fixtureRoots(workspace))).workspaces[0];
+    const tree = (await index.listTree(TEST_PROJECT_ID, fixtureRoots(workspace))).workspaces[0];
     assert.ok((tree?.total ?? 0) > 40);
     assert.ok((tree?.total ?? 0) <= 100);
     assert.equal(tree?.paths.length, 40);
@@ -147,7 +154,10 @@ test("tree snapshots retain skipped directories beyond the old menu limit", asyn
     const names = Array.from({ length: 55 }, (_, i) => `skip-${100 + i}`);
     await writeFile(join(workspace, ".gitignore"), "skip-*/\n");
     await Promise.all(names.map((name) => mkdir(join(workspace, name))));
-    const { workspaces } = await new WorkspaceFileIndex().listTree(fixtureRoots(workspace));
+    const { workspaces } = await new WorkspaceFileIndex().listTree(
+      TEST_PROJECT_ID,
+      fixtureRoots(workspace),
+    );
     assert.deepEqual(workspaces[0]?.hidden, names);
     assert.equal(workspaces[0]?.truncated, false);
   });
@@ -168,7 +178,10 @@ test("the skipped-directory budget is reported separately from indexed path trun
     });
     syncBuiltinESMExports();
     try {
-      const { workspaces } = await new WorkspaceFileIndex().listTree(fixtureRoots(workspace));
+      const { workspaces } = await new WorkspaceFileIndex().listTree(
+        TEST_PROJECT_ID,
+        fixtureRoots(workspace),
+      );
       assert.equal(workspaces[0]?.hidden.length, 4096);
       assert.equal(workspaces[0]?.hiddenTruncated, true);
       assert.equal(workspaces[0]?.truncated, false);
@@ -185,7 +198,10 @@ test("tree snapshots mark paths omitted by the depth limit", async () => {
     const deep = join(workspace, ...Array.from({ length: 13 }, () => "dir"));
     await mkdir(deep, { recursive: true });
     await writeFile(join(deep, "hidden.txt"), "");
-    const { workspaces } = await new WorkspaceFileIndex().listTree(fixtureRoots(workspace));
+    const { workspaces } = await new WorkspaceFileIndex().listTree(
+      TEST_PROJECT_ID,
+      fixtureRoots(workspace),
+    );
     assert.equal(workspaces[0]?.truncated, true);
     assert.deepEqual(workspaces[0]?.paths, []);
   });
@@ -204,11 +220,11 @@ test("the workspace index builds absolute file paths only for selected search hi
     });
     syncBuiltinESMExports();
     try {
-      await index.listTree(fixtureRoots(workspace));
+      await index.listTree(TEST_PROJECT_ID, fixtureRoots(workspace));
       assert.deepEqual(joined, []);
-      const [hit] = await index.search(fixtureRoots(workspace), "two", 1);
+      const [hit] = await index.search(TEST_PROJECT_ID, fixtureRoots(workspace), "two", 1);
       assert.equal(hit?.size, 3);
-      await index.search(fixtureRoots(workspace), "two", 1);
+      await index.search(TEST_PROJECT_ID, fixtureRoots(workspace), "two", 1);
       assert.deepEqual(joined, ["two.txt"]);
     } finally {
       patch.mock.restore();
@@ -237,10 +253,10 @@ test("indexed symlinks keep their resolved targets and displayed file types", as
     }
     await symlink(source, folder, process.platform === "win32" ? "junction" : "dir");
     const index = new WorkspaceFileIndex();
-    await index.listTree(fixtureRoots(workspace));
+    await index.listTree(TEST_PROJECT_ID, fixtureRoots(workspace));
     await unlink(alias);
     await unlink(folder);
-    const hits = await index.search(fixtureRoots(workspace), "links/");
+    const hits = await index.search(TEST_PROJECT_ID, fixtureRoots(workspace), "links/");
     assert.deepEqual(
       hits.map(({ path, size, mimeType }) => [path, size, mimeType]),
       [
@@ -280,7 +296,10 @@ test("symlink resolution is bounded across directory workers", {
     });
     syncBuiltinESMExports();
     try {
-      const { workspaces } = await new WorkspaceFileIndex().listTree(fixtureRoots(workspace));
+      const { workspaces } = await new WorkspaceFileIndex().listTree(
+        TEST_PROJECT_ID,
+        fixtureRoots(workspace),
+      );
       assert.equal(workspaces[0]?.total, 41);
       assert.ok(peak <= 2, `resolved ${peak} links at once with two directory workers`);
     } finally {
@@ -294,19 +313,22 @@ test("an index never serves another project's cached tree at the same path", asy
   await withTempDir(async (path) => {
     const index = new WorkspaceFileIndex();
     const first = fixtureRoots(path);
-    const second = fixtureRoots(path, path).slice(1);
+    const second = fixtureRoots(path);
     const nested = join(path, "nested");
     await mkdir(nested);
     await writeFile(join(nested, "old.txt"), "");
-    await index.listTree(first);
+    await index.listTree(TEST_PROJECT_ID, first);
     await unlink(join(nested, "old.txt"));
     await writeFile(join(nested, "new.txt"), "");
-    const [tree] = (await index.listTree(second)).workspaces;
-    assert.equal(tree?.workspace, "ws-2");
+    const [tree] = (await index.listTree(ProjectId.parse("p-0000000002"), second)).workspaces;
+    assert.equal(tree?.workspace, "ws-1");
     assert.deepEqual(tree?.paths, ["nested/new.txt"]);
     assert.deepEqual(
-      (await index.search(second)).map((file) => [file.workspace, file.path]),
-      [["ws-2", "nested/new.txt"]],
+      (await index.search(ProjectId.parse("p-0000000002"), second)).map((file) => [
+        file.workspace,
+        file.path,
+      ]),
+      [["ws-1", "nested/new.txt"]],
     );
   });
 });
@@ -320,12 +342,14 @@ test("invalidating a nested mount refreshes both logical trees but not a sibling
     await mkdir(sibling);
     const roots = fixtureRoots(app, docs, sibling);
     const index = new WorkspaceFileIndex();
-    await index.listTree(roots);
+    await index.listTree(TEST_PROJECT_ID, roots);
     await writeFile(join(docs, "src", "new.md"), "new");
     index.invalidatePath(docs);
     assert.equal(index.size, 1);
     assert.deepEqual(
-      (await index.search(roots)).map((file) => [file.workspace, file.path]).sort(),
+      (await index.search(TEST_PROJECT_ID, roots))
+        .map((file) => [file.workspace, file.path])
+        .sort(),
       [
         ["ws-1", "docs/src/new.md"],
         ["ws-2", "src/new.md"],
@@ -334,7 +358,7 @@ test("invalidating a nested mount refreshes both logical trees but not a sibling
     await writeFile(join(docs, "src", "new.md"), "longer");
     index.invalidatePath(app);
     assert.deepEqual(
-      (await index.search(roots)).map((file) => file.size),
+      (await index.search(TEST_PROJECT_ID, roots)).map((file) => file.size),
       [6, 6],
     );
   });
@@ -400,7 +424,7 @@ test("file search, tree and Git diff never choose between repeated workspace sel
         const query = new URLSearchParams();
         query.set("workspace", root.key);
         if (suffix === "/git-diff") query.set("relPath", "x.md");
-        query.append("workspace", "ws-b");
+        query.append("workspace", "ws-2");
         assert.equal((await fetch(`${files}${suffix}?${query}`)).status, 400, suffix);
         query.set("workspace", "");
         assert.equal((await fetch(`${files}${suffix}?${query}`)).status, 400, suffix);
@@ -456,11 +480,11 @@ test("a save refreshes the size through both nested roots and rejects repeated s
 
 test("an unbound key never resolves to a directory with that name", async () => {
   await withTempDir(async (dir) => {
-    const path = join(dir, "ws-missing");
+    const path = join(dir, "ws-999");
     await mkdir(path);
     await writeFile(join(path, "note.md"), "other");
     await assert.rejects(
-      resolveWorkspaceRef(fixtureRoots(path), { workspace: "ws-missing", path: "note.md" }),
+      resolveWorkspaceRef(fixtureRoots(path), { workspace: "ws-999", path: "note.md" }),
       { code: "workspace_not_found" },
     );
   });
@@ -575,26 +599,26 @@ test("WorkspaceFileIndex.search respects ignore rules, skips vendor dirs, and ra
     await writeFile(join(ws2, "src", "utils.ts"), "export const u = 3;\n", "utf8");
 
     const index = new WorkspaceFileIndex();
-    const single = await index.search(fixtureRoots(ws1), "router", 10);
+    const single = await index.search(TEST_PROJECT_ID, fixtureRoots(ws1), "router", 10);
     assert.deepEqual(
       single.map((f) => f.path),
       ["src/router.ts", "src/my-router-helper.ts"],
     );
     assert.equal(single[0]?.label, "src/router.ts");
 
-    const multi = await index.search(fixtureRoots(ws1, ws2), "", 10);
+    const multi = await index.search(TEST_PROJECT_ID, fixtureRoots(ws1, ws2), "", 10);
     const labels = multi.map((f) => f.label);
     assert.ok(labels.includes("app/src/router.ts"));
     assert.ok(labels.includes("lib/src/utils.ts"));
     assert.ok(!labels.some((label) => label.includes("secret") || label.includes("ignored-dir")));
 
-    const fuzzy = await index.search(fixtureRoots(ws1), "mrh", 10);
+    const fuzzy = await index.search(TEST_PROJECT_ID, fixtureRoots(ws1), "mrh", 10);
     assert.equal(fuzzy[0]?.path, "src/my-router-helper.ts");
 
-    const top = await index.search(fixtureRoots(ws1), "router", 1);
+    const top = await index.search(TEST_PROJECT_ID, fixtureRoots(ws1), "router", 1);
     assert.deepEqual(top, single.slice(0, 1));
 
-    const multiToken = await index.search(fixtureRoots(ws1, ws2), "lib ut", 10);
+    const multiToken = await index.search(TEST_PROJECT_ID, fixtureRoots(ws1, ws2), "lib ut", 10);
     assert.equal(multiToken[0]?.label, "lib/src/utils.ts");
   });
 });
@@ -885,12 +909,12 @@ test("WorkspaceFileIndex.search, resolveInsideWorkspace, and GET /projects/:id/f
     await writeFile(fileAsRoot, "plain file", "utf8");
 
     await assert.rejects(
-      () => index.search(fixtureRoots(missingRoot)),
+      () => index.search(TEST_PROJECT_ID, fixtureRoots(missingRoot)),
       (err: unknown) =>
         err instanceof EngineError && err.status === 422 && err.code === "workspace_unreadable",
     );
     await assert.rejects(
-      () => index.search(fixtureRoots(fileAsRoot)),
+      () => index.search(TEST_PROJECT_ID, fixtureRoots(fileAsRoot)),
       (err: unknown) =>
         err instanceof EngineError && err.status === 422 && err.code === "workspace_unreadable",
     );
@@ -938,7 +962,7 @@ test("WorkspaceFileIndex.search, resolveInsideWorkspace, and GET /projects/:id/f
         await chmod(lockedRoot, 0o000);
         try {
           await assert.rejects(
-            () => index.search(fixtureRoots(lockedRoot)),
+            () => index.search(TEST_PROJECT_ID, fixtureRoots(lockedRoot)),
             (err: unknown) =>
               err instanceof EngineError &&
               err.status === 422 &&
@@ -1012,7 +1036,7 @@ test("WorkspaceFileIndex.listTree returns path-first snapshots with dotfiles, em
     await writeFile(join(outside, "secret.txt"), "nope", "utf8");
 
     const index = new WorkspaceFileIndex();
-    const tree = await index.listTree(fixtureRoots(ws, docs));
+    const tree = await index.listTree(TEST_PROJECT_ID, fixtureRoots(ws, docs));
     assert.equal(tree.workspaces.length, 2);
     const repoSnap = tree.workspaces[0];
     assert.ok(repoSnap);
@@ -1029,17 +1053,19 @@ test("WorkspaceFileIndex.listTree returns path-first snapshots with dotfiles, em
     assert.equal(repoSnap.total, repoSnap.paths.length);
     assert.deepEqual(repoSnap.hidden, ["dist"]);
 
-    const scoped = await index.listTree(fixtureRoots(ws, docs), { workspace: "ws-2" });
+    const scoped = await index.listTree(TEST_PROJECT_ID, fixtureRoots(ws, docs), {
+      workspace: "ws-2",
+    });
     assert.equal(scoped.workspaces.length, 1);
     assert.deepEqual(scoped.workspaces[0]?.paths, ["guide.md"]);
 
     await assert.rejects(
-      () => index.listTree(fixtureRoots(ws, docs), { workspace: "ws-missing" }),
+      () => index.listTree(TEST_PROJECT_ID, fixtureRoots(ws, docs), { workspace: "ws-999" }),
       (err: unknown) => err instanceof EngineError && err.code === "workspace_not_found",
     );
 
     await writeFile(join(ws, "src", "added.ts"), "export const y = 2;\n", "utf8");
-    const refreshed = await index.listTree(fixtureRoots(ws, docs), {
+    const refreshed = await index.listTree(TEST_PROJECT_ID, fixtureRoots(ws, docs), {
       workspace: "ws-1",
       refresh: true,
     });

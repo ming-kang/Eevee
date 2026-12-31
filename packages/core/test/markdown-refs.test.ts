@@ -18,13 +18,13 @@ test("Markdown refs retain link order, normalized file locations, images and tic
     `- [follow-up](${ticket}) and [worker](eevee:w-42)`,
     "- ![plot][p] and [reply][r] from [a discussion](eevee:m-27) or [reply link](eevee:w-42/m-9)",
     "",
-    "[d]: eevee:file/./notes//plan.md?workspace=ws-b&diff#L2-5",
+    "[d]: eevee:file/./notes//plan.md?workspace=ws-2&diff#L2-5",
     "[p]: eevee:file/plot.svg",
     `[r]: eevee:w-42/m-8`,
     `[unused]: ${ticket}`,
   ].join("\n");
   assert.deepEqual(extractMarkdownRefs(source), [
-    { kind: "file", path: "notes/plan.md", workspace: "ws-b", start: 2, end: 5, diff: true },
+    { kind: "file", path: "notes/plan.md", workspace: "ws-2", start: 2, end: 5, diff: true },
     { kind: "file", path: "fig 1.png" },
     { kind: "ticket", ticketId },
     { kind: "worker", workerId: "w-42" },
@@ -100,7 +100,7 @@ test("only real user envelopes count, without hiding adjacent Markdown", () => {
 });
 
 test("GenUI and Markdown reject unstable or repeated workspace selectors", () => {
-  for (const selector of ["1", "docs", "My%20Docs", "ws-a&workspace=ws-b", "C%3A%5Croot"]) {
+  for (const selector of ["1", "docs", "My%20Docs", "ws-1&workspace=ws-2", "C%3A%5Croot"]) {
     const link = `eevee:file/a.png?workspace=${selector}`;
     assert.ok(imageProblem(link));
     assert.equal(parseEeveeRef(link), undefined);
@@ -126,7 +126,7 @@ test("links written out in a genui block point at files, whatever holds them", (
 
 test("every link an Image accepts names one file, and is one that gets bound", () => {
   const names = ["a.png", "b%20c.svg", "%E5%9B%BE.webp", "x/y.z/a%23b.jpg", "a%3Fb.gif"];
-  const queries = ["", "?workspace=ws-a", "?workspace=ws-12"];
+  const queries = ["", "?workspace=ws-1", "?workspace=ws-12"];
   for (const link of names.flatMap((name) =>
     queries.map((query) => `eevee:file/${name}${query}`),
   )) {

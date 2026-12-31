@@ -324,7 +324,7 @@ test("published links follow a relocated root, not a replacement at the same pat
   fixture.config.update((config) => ({ ...config, workspaces: [main] }));
   fixture.config.update((config) => ({
     ...config,
-    workspaces: [main, { ...moved, key: "ws-new", binding: 1 }],
+    workspaces: [main, { ...moved, key: "ws-3", binding: 1 }],
   }));
   await fixture.restart();
   assert.equal(await current(), undefined);
@@ -613,7 +613,7 @@ test("Router tool text keeps the named fallback, never a shadow, deleted source 
   assert.deepEqual(await target(fixture, first.id, image), pinned);
   for (const workspaces of [
     [main],
-    [main, { key: "ws-new", path: join(fixture.dir, "other/docs"), binding: 1 }],
+    [main, { key: "ws-3", path: join(fixture.dir, "other/docs"), binding: 1 }],
   ] as const) {
     fixture.config.update((config) => ({ ...config, workspaces: [...workspaces] }));
     await fixture.restart();
