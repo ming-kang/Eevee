@@ -58,6 +58,7 @@ export async function settleDispatches(
   workerId: WorkerId,
   answer?: EntryId,
   notice?: WorkerReplyNoticeData,
+  includeQueued = false,
 ) {
   const schedule = await tx.doc(AgentScheduleDoc);
   let latest: ReplyBatch | undefined;
@@ -65,14 +66,19 @@ export async function settleDispatches(
     for (let i = batch.waiting.length - 1; i >= 0; i--) {
       const member = batch.waiting[i];
       if (member?.workerId !== workerId) continue;
-      const input = await tx.submissionByRequest(workerConversationId(workerId), member.requestId);
-      if (!input) continue;
-      if (
-        answer !== undefined &&
-        (input.status !== "done" ||
-          (input.type === "write" ? input.entry > answer : input.answer !== answer))
-      )
-        continue;
+      if (!includeQueued) {
+        const input = await tx.submissionByRequest(
+          workerConversationId(workerId),
+          member.requestId,
+        );
+        if (!input) continue;
+        if (
+          answer !== undefined &&
+          (input.status !== "done" ||
+            (input.type === "write" ? input.entry > answer : input.answer !== answer))
+        )
+          continue;
+      }
       batch.waiting.splice(i, 1);
       latest = batch;
     }

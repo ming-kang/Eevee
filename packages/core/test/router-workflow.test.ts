@@ -76,11 +76,11 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
             prompt: "Verify correction.",
           });
         }
-        if (text.startsWith("Started Worker") && text.includes(workerId)) {
+        if (text.startsWith("Assigned Worker") && text.includes(workerId)) {
           return tool("end_turn");
         }
-        if (text.startsWith("Started Worker")) {
-          workerId = WorkerId.parse(/Started Worker (w-\d+)/.exec(text)?.[1]);
+        if (text.startsWith("Assigned Worker")) {
+          workerId = WorkerId.parse(/Assigned Worker (w-\d+)/.exec(text)?.[1]);
           return tool("end_turn");
         }
         if (last.toolName === "ticket" && text.startsWith("Updated t-")) {

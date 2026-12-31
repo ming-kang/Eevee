@@ -808,6 +808,242 @@ test("code mode shell calls are strict sync by default and explicit async works 
   });
 });
 
+type SchemaProps = { properties?: Record<string, { description?: string }> };
+
+function propDescription(schema: unknown, key: string): string {
+  return (schema as SchemaProps).properties?.[key]?.description ?? "";
+}
+
+test("tasks read receipts and schemas distinguish filter matches, scan limits, and sinceBytes semantics", async () => {
+  await withTempDir(async (dir) => {
+    const { env } = fakeEnv(dir);
+    const logPath = (convId: ConversationId, taskId: BackgroundTaskId) =>
+      join(dir, `${convId}-${taskId}.log`);
+    let th!: TestHarness;
+    th = await createTestHarness({
+      env,
+      extensions: [
+        createCodemodeExtension({ timeoutMs: 15_000 }),
+        createCodingToolsExtension(),
+        createTasksExtension({
+          backgroundAfterMs: 60_000,
+          logPath,
+          getHarness: () => th.harness,
+        }),
+      ],
+    });
+    try {
+      const conv = await th.createConversation();
+      const hitCmd =
+        "node -e \"for (let i = 0; i < 100; i++) console.log('HIT ' + String(i).padStart(2, '0') + ' ' + 'x'.repeat(90))\"";
+      const started = await runTurn(
+        th,
+        conv,
+        [
+          toolMessage("bash", { command: `wait-for hit-gate && ${hitCmd}`, async: true }),
+          textMessage("started"),
+          textMessage("hit task done"),
+        ],
+        "start hits",
+      );
+      const bashStart = started.find((e) => e.toolName === "bash");
+      assert.ok(bashStart);
+      const taskId = taskIdFromText(resultText(bashStart));
+      await releaseCommand(dir, "hit-gate");
+      await waitForRecord(th, conv.id, taskId, "completed");
+      await waitFor(() => hasNotification(conv), "hit completion notification");
+      await conv.waitForIdle(BACKGROUND_CONTEXT);
+      await waitFor(() => th.faux.state.callCount === 3, "hit notification wake turn");
+
+      const readTasksText = async (
+        args: Record<string, unknown>,
+        label: string,
+      ): Promise<string> => {
+        await runTurn(th, conv, [toolMessage("tasks", args), textMessage(label)], label, {
+          append: true,
+        });
+        const page = await conv.entries({ order: "ascending" }, 500, undefined, BACKGROUND_CONTEXT);
+        const texts: string[] = [];
+        for (const entry of page.items) {
+          if (entry.kind !== "pi.tool-result") continue;
+          const model = (entry as { model?: unknown[] }).model ?? [];
+          for (const msg of model) {
+            if ((msg as { toolName?: string }).toolName === "tasks") {
+              texts.push(resultText(msg as Parameters<typeof resultText>[0]));
+            }
+          }
+        }
+        const last = texts.at(-1);
+        assert.ok(last !== undefined, `no tasks result for ${label}`);
+        return last;
+      };
+
+      const tailText = await readTasksText(
+        { action: "read", taskId, filter: "HIT", bytes: 256 },
+        "read tail",
+      );
+      assert.ok(tailText.includes("Showing the last 2 of 100 matching lines."), tailText);
+      assert.ok(tailText.includes("Scanned bytes [0, 9800) of 9800."), tailText);
+      assert.ok(tailText.includes("99: HIT 98 "), tailText);
+      assert.ok(tailText.includes("100: HIT 99 "), tailText);
+      assert.match(tailText, /next sinceBytes: 9800 /);
+      assert.ok(tailText.includes("98 omitted matching lines"), tailText);
+      assert.ok(!/matched 2 of 100/.test(tailText), tailText);
+
+      const headText = await readTasksText(
+        { action: "read", taskId, filter: "HIT", bytes: 256, mode: "head" },
+        "read head",
+      );
+      assert.ok(headText.includes("Showing the first 2 of 100 matching lines."), headText);
+
+      const unfilteredTail = await readTasksText(
+        { action: "read", taskId, sinceBytes: 500, bytes: 256, mode: "tail" },
+        "read unfiltered",
+      );
+      assert.ok(unfilteredTail.includes("bytes 9544..9800 of 9800"), unfilteredTail);
+      assert.match(unfilteredTail, /next sinceBytes: 9800 \(byte lower bound/);
+      assert.ok(unfilteredTail.includes("endByte: 9544"), unfilteredTail);
+
+      const agent = await conv.agent(BACKGROUND_CONTEXT);
+      const tasksTool = agent.tools.find((tool) => tool.name === "tasks");
+      assert.ok(tasksTool);
+      assert.ok(tasksTool.description.includes("Completion notices arrive automatically"));
+      const tasksParams = propDescription(tasksTool.parameters, "sinceBytes");
+      assert.match(tasksParams, /lower bound/i);
+      assert.match(tasksParams, /filter/i);
+      const tasksOut = (tasksTool as unknown as { structuredOutputSchema?: unknown })
+        .structuredOutputSchema;
+      assert.match(propDescription(tasksOut, "sinceBytes"), /omitted/i);
+      assert.match(propDescription(tasksOut, "totalMatchedLines"), /scanned/i);
+      assert.match(propDescription(tasksOut, "matchedLines"), /shown|output/i);
+
+      const cm = (
+        await runTurn(
+          th,
+          conv,
+          [
+            toolMessage("codemode", {
+              code: `const r = await tools.tasks({ action: "read", taskId: ${JSON.stringify(taskId)}, filter: "HIT", bytes: 256 }); return JSON.stringify({ matchedLines: r.matchedLines, totalMatchedLines: r.totalMatchedLines, fromByte: r.fromByte, endByte: r.endByte, totalBytes: r.totalBytes, sinceBytes: r.sinceBytes, scanTruncated: r.scanTruncated, output: r.output });`,
+            }),
+            textMessage("cm tasks done"),
+          ],
+          "cm read tasks",
+          { append: true },
+        )
+      )
+        .filter((e) => e.toolName === "codemode")
+        .at(-1);
+      assert.ok(cm && !cm.isError, resultText(cm ?? { content: [] }));
+      const cmValue = JSON.parse(
+        resultText(cm).slice(resultText(cm).indexOf("{"), resultText(cm).lastIndexOf("}") + 1),
+      ) as Record<string, unknown>;
+      assert.equal(cmValue.matchedLines, 2);
+      assert.equal(cmValue.totalMatchedLines, 100);
+      assert.equal(cmValue.fromByte, 0);
+      assert.equal(cmValue.endByte, 9800);
+      assert.equal(cmValue.totalBytes, 9800);
+      assert.equal(cmValue.sinceBytes, 9800);
+      assert.equal(cmValue.scanTruncated, false);
+      assert.ok(String(cmValue.output).includes("100: HIT 99"));
+    } finally {
+      await releaseCommand(dir, "hit-gate");
+      await th.cleanup();
+    }
+  });
+});
+
+test("shell background handoff distinguishes taskId handle from completion for text and code mode", async () => {
+  await withTempDir(async (dir) => {
+    const { env } = fakeEnv(dir);
+    const logPath = (convId: ConversationId, taskId: BackgroundTaskId) =>
+      join(dir, `${convId}-${taskId}.log`);
+    let th!: TestHarness;
+    th = await createTestHarness({
+      env,
+      extensions: [
+        createCodemodeExtension({ timeoutMs: 15_000 }),
+        createCodingToolsExtension(),
+        createTasksExtension({
+          backgroundAfterMs: 25,
+          logPath,
+          getHarness: () => th.harness,
+        }),
+      ],
+    });
+    try {
+      const conv = await th.createConversation();
+      const handedOff = await runTurn(
+        th,
+        conv,
+        [
+          toolMessage("bash", { command: "wait-for detach-gate && echo detach-done" }),
+          textMessage("detached noted"),
+          textMessage("detach finished"),
+        ],
+        "handoff",
+      );
+      const fgBash = handedOff.find((e) => e.toolName === "bash");
+      assert.ok(fgBash);
+      const fgText = resultText(fgBash);
+      assert.match(fgText, /has not finished/);
+      assert.match(fgText, /automatic/i);
+      assert.match(fgText, /poll/i);
+      const fgId = taskIdFromText(fgText);
+      await releaseCommand(dir, "detach-gate");
+      await waitForRecord(th, conv.id, fgId, "completed");
+      await waitFor(() => hasNotification(conv), "detach completion notice");
+      await conv.waitForIdle(BACKGROUND_CONTEXT);
+      await waitFor(() => th.faux.state.callCount === 3, "detach wake turn");
+
+      const cmResults = await runTurn(
+        th,
+        conv,
+        [
+          toolMessage("codemode", {
+            code: `const r = await tools.bash({ command: "wait-for cm-bg-gate && echo cm-bg-done", async: true }); return JSON.stringify(r);`,
+          }),
+          textMessage("cm submitted"),
+          textMessage("cm finished"),
+        ],
+        "cm async",
+        { append: true },
+      );
+      const cm = cmResults.filter((e) => e.toolName === "codemode").at(-1);
+      assert.ok(cm && !cm.isError, resultText(cm ?? { content: [] }));
+      const jsonStart = resultText(cm).indexOf("{");
+      const payload = JSON.parse(
+        resultText(cm).slice(jsonStart, resultText(cm).lastIndexOf("}") + 1),
+      ) as { output: string; truncated: boolean; taskId: string };
+      assert.equal(typeof payload.taskId, "string");
+      assert.match(payload.taskId, /^task-\d+$/);
+      assert.equal(payload.output, "");
+      assert.equal(payload.truncated, false);
+
+      const agent = await conv.agent(BACKGROUND_CONTEXT);
+      const bashTool = agent.tools.find((tool) => tool.name === "bash");
+      assert.ok(bashTool);
+      assert.match(bashTool.description, /taskId.*not/i);
+      assert.match(bashTool.description, /automatic/i);
+      assert.match(bashTool.description, /poll/i);
+      const bashOut = (bashTool as unknown as { structuredOutputSchema?: unknown })
+        .structuredOutputSchema;
+      const taskIdDesc = propDescription(bashOut, "taskId");
+      assert.match(taskIdDesc, /handle|still/i);
+      assert.match(taskIdDesc, /automatic/i);
+
+      await releaseCommand(dir, "cm-bg-gate");
+      await waitForRecord(th, conv.id, BackgroundTaskId.parse(payload.taskId), "completed");
+      await waitFor(() => hasNotification(conv), "cm bg completion notice");
+      await conv.waitForIdle(BACKGROUND_CONTEXT);
+      await waitFor(() => th.faux.state.callCount === 6, "cm bg wake turn");
+    } finally {
+      await releaseCommand(dir, "detach-gate");
+      await releaseCommand(dir, "cm-bg-gate");
+      await th.cleanup();
+    }
+  });
+});
+
 test("nested executeTool shell calls are strict sync and not eligible for manual handoff", async () => {
   await withTempDir(async (dir) => {
     const { env } = fakeEnv(dir);

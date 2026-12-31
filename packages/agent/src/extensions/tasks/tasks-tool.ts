@@ -16,7 +16,7 @@ import {
   type TaskListStatusFilter,
 } from "@eevee/protocol";
 import { errorMessage } from "../../shared/guards.ts";
-import { formatSize, truncateLine } from "../../shared/truncate.ts";
+import { truncateLine } from "../../shared/truncate.ts";
 import {
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
@@ -30,7 +30,6 @@ import {
   type TaskLogPath,
 } from "./docs.ts";
 import {
-  MAX_FILTER_SCAN_BYTES,
   type OutputReadOptions,
   readTaskOutput,
   TASK_READ_DEFAULT_BYTES,
@@ -163,21 +162,40 @@ async function readTaskResult(
     lines.push("Note: full output log was truncated at the size limit.");
   }
   if (args.filter !== undefined && args.filter !== "") {
+    const shown = slice.matchedLines ?? 0;
+    const found = slice.totalMatchedLines ?? 0;
+    const omitted = found - shown;
+    const noun = found === 1 ? "line" : "lines";
+    const summary =
+      omitted > 0
+        ? `Showing ${(args.mode ?? "tail") === "head" ? "the first" : "the last"} ${shown} of ${found} matching ${noun}.`
+        : `Showing all ${found} matching ${noun}.`;
+    const outsideNote =
+      slice.fromByte > 0 || slice.endByte < slice.totalBytes
+        ? " Bytes outside this range were not scanned."
+        : "";
+    const scanNote = slice.scanTruncated
+      ? " Partial scan (scan limit or unavailable log bytes); match counts cover scanned bytes only."
+      : outsideNote;
     lines.push(
-      `matched ${slice.matchedLines ?? 0} of ${slice.totalMatchedLines ?? 0} lines in bytes ${slice.fromByte}..${slice.endByte} of ${slice.totalBytes}` +
-        (slice.scanTruncated ? ` (scan capped at ${formatSize(MAX_FILTER_SCAN_BYTES)})` : ""),
+      `${summary} Scanned bytes [${slice.fromByte}, ${slice.endByte}) of ${slice.totalBytes}.${scanNote}`,
       slice.text === "" ? "(no matching lines)" : slice.text,
+      `next sinceBytes: ${slice.endByte} (later output${omitted ? `, not the ${omitted} omitted matching lines` : ""})`,
     );
   } else if (slice.totalBytes === 0) {
-    lines.push("(no output recorded)");
+    lines.push("(no output recorded)", `next sinceBytes: ${slice.endByte}`);
   } else {
+    const notShown: string[] = [];
+    if (slice.fromByte > 0) notShown.push(`0..${slice.fromByte}`);
+    if (slice.endByte < slice.totalBytes) notShown.push(`${slice.endByte}..${slice.totalBytes}`);
     lines.push(
       `bytes ${slice.fromByte}..${slice.endByte} of ${slice.totalBytes}` +
-        (slice.truncated ? " (truncated)" : ""),
+        (notShown.length > 0 ? ` (log bytes ${notShown.join(" and ")} not shown)` : ""),
       slice.text === "" ? "(empty)" : slice.text,
+      `next sinceBytes: ${slice.endByte} (byte lower bound for later output)`,
+      ...(slice.fromByte > 0 ? [`Earlier output: mode "tail", endByte: ${slice.fromByte}`] : []),
     );
   }
-  lines.push(`next sinceBytes: ${slice.endByte}`);
   return {
     output: [{ type: "text", text: lines.join("\n") }],
     structuredOutput: {
@@ -261,7 +279,7 @@ export function createTasksTool(
   return defineTool({
     name: TASKS_TOOL_NAME,
     description:
-      "Inspect or stop background shell tasks by exact task-N ID. list shows active and recent finished tasks; read returns bounded output (tail by default; page with sinceBytes/endByte or search with filter); kill stops an active task. Never poll tasks. Continue independent work or end the turn while waiting for completion notices.",
+      "List background tasks, read their output or stop one by its task-N ID. Completion notices arrive automatically, even after your turn ends. Never poll tasks. Continue independent work or end the turn while waiting.",
     parameters: obj(
       {
         action: StringEnum(["list", "read", "kill"] as const, {
@@ -295,19 +313,19 @@ export function createTasksTool(
         sinceBytes: opt(
           num({
             description:
-              "Incremental cursor: read output starting at this byte offset (a previous read's endByte)",
+              "Inclusive byte lower bound. Tail may start later. With a filter, this advances the scan, not the list of matches.",
           }),
         ),
         endByte: opt(
           num({
             description:
-              "Backward paging cursor: read output ending before this byte offset (a previous read's fromByte)",
+              "Exclusive byte limit. For earlier output use tail with the previous fromByte as endByte.",
           }),
         ),
         filter: opt(
           str({
             description:
-              "Filter output to matching lines (case-insensitive substring or /regex/flags) (read)",
+              "Search a bounded byte range for a case-insensitive substring or /regex/flags. Output is capped by bytes.",
           }),
         ),
         contextLines: opt(
@@ -325,14 +343,40 @@ export function createTasksTool(
         taskId: opt(BackgroundTaskId.schema),
         status: opt(str()),
         output: opt(str()),
-        fromByte: opt(num()),
-        endByte: opt(num()),
-        totalBytes: opt(num()),
-        truncated: opt(bool()),
-        sinceBytes: opt(num()),
-        matchedLines: opt(num()),
-        totalMatchedLines: opt(num()),
-        scanTruncated: opt(bool()),
+        fromByte: opt(
+          num({
+            description: "Start of shown output, or of the scanned range with a filter.",
+          }),
+        ),
+        endByte: opt(
+          num({
+            description: "Exclusive end of shown output, or of the scanned range with a filter.",
+          }),
+        ),
+        totalBytes: opt(num({ description: "Current task log size in bytes" })),
+        truncated: opt(
+          bool({
+            description: "Output or scan was limited. Some matches may be omitted.",
+          }),
+        ),
+        sinceBytes: opt(
+          num({
+            description: "Same as endByte. For new output, not omitted matches.",
+          }),
+        ),
+        matchedLines: opt(
+          num({ description: "Matching lines shown in output (excludes context lines)" }),
+        ),
+        totalMatchedLines: opt(
+          num({
+            description: "Matching lines in the scanned range only.",
+          }),
+        ),
+        scanTruncated: opt(
+          bool({
+            description: "Only part of the requested range was scanned.",
+          }),
+        ),
         logPath: opt(str()),
         lastOutputAt: opt(num()),
       },

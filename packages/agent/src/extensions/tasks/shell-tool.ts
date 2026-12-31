@@ -90,8 +90,10 @@ function handleResult(
   const output = retained?.text ?? "";
   const truncated = retained?.truncated ?? false;
   const notice = retained
-    ? `Background task ${taskId} detached from this tool call. You will be notified when it finishes.`
-    : `Submitted background task ${taskId}. You will be notified when it finishes.`;
+    ? `Background task ${taskId} detached from this tool call and has not finished.${
+        output ? " Output above is partial." : ""
+      } Completion notice arrives automatically; do not poll.`
+    : `Submitted background task ${taskId}. Completion will be reported automatically.`;
   return {
     output: [{ type: "text", text: output ? `${output}\n${notice}` : notice }],
     structuredOutput: { output, truncated, taskId },
@@ -222,7 +224,7 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
 
   const tool = defineTool({
     name: shell,
-    description: `${base.description} Runs synchronously by default, streaming output live; long-running foreground commands move to a background task after a short wait and report completion automatically. Use async: true to submit a background task immediately and get a taskId (e.g. task-138) without waiting. Code mode and nested calls run strictly synchronously unless async: true is passed. ${shellGuidance}`,
+    description: `${base.description} Runs in the foreground. Long direct calls move to the background; nested calls stay synchronous. Set async: true for immediate handoff. A taskId means handoff, not completion. Completion notices arrive automatically; do not poll. ${shellGuidance}`,
     parameters: obj({
       command: str({ description: `${label} command to execute` }),
       timeout: opt(
@@ -240,7 +242,7 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
     structuredOutputSchema: obj(
       {
         output: str({
-          description: "Combined stdout and stderr: the retained tail, as the model sees it",
+          description: "Retained stdout and stderr. May be partial or empty on handoff.",
         }),
         truncated: bool({ description: "Whether earlier output was dropped" }),
         fullOutputPath: opt(
@@ -250,7 +252,8 @@ export function createBackgroundShellTool(deps: BackgroundShellToolDeps): ToolRe
         taskId: opt(
           str({
             ...BackgroundTaskId.schema,
-            description: "Exact background task ID, when async or moved to background",
+            description:
+              "Background task handle, not a completion signal. Completion is reported automatically.",
           }),
         ),
       },

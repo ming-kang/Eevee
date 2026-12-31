@@ -167,6 +167,7 @@ export const WorkerTargetSchema = union([
     kind: lit("start"),
     title: WorkerTitleSchema,
     profile: WorkerProfileSchema,
+    cwd: opt(str({ minLength: 1 })),
   }),
   obj({ kind: lit("send"), workerId: WorkerId.schema }),
 ]);

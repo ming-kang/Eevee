@@ -395,6 +395,34 @@ test("relative links keep source binding while explicit root and foreign links n
   });
 });
 
+test("canonical deep links to images and foreign roots route directly and legacy hashes are not links", () => {
+  const imageRoute = {
+    view: "file" as const,
+    projectId,
+    ws: "work" as const,
+    path: "图片/封面 #1+.png",
+    mode: "preview",
+  };
+  const href = formatHash(imageRoute);
+  assert.ok(href.startsWith(`#/${projectId}/work/`));
+  assert.deepEqual(parseMarkdownLink(href, other, origin, source), {
+    kind: "internal",
+    route: imageRoute,
+  });
+  const foreignRoute = { view: "ticket" as const, projectId: other, ticketId };
+  assert.deepEqual(parseMarkdownLink(formatHash(foreignRoute), projectId, origin, source), {
+    kind: "internal",
+    route: foreignRoute,
+  });
+  for (const legacy of [
+    `#/p/${projectId}/board`,
+    `#/p/${projectId}/file?ws=work&path=x.png`,
+    `#/${projectId}/file?ws=work&path=x.png`,
+  ]) {
+    assert.equal(parseMarkdownLink(legacy, projectId, origin, source), undefined, legacy);
+  }
+});
+
 test("file links decode once and move the line range to a query instead of nesting hashes", () => {
   const route = { view: "file", projectId, path: "src/hello world.ts", line: "5-12" };
   for (const href of [

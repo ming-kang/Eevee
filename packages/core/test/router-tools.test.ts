@@ -100,7 +100,7 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
     assert.ok(workerTool);
     assert.match(
       workerTool.description,
-      /^Start a Worker or continue with someone who knows the work\. Results from work assigned together come back together\./,
+      /^Start a Worker or continue with someone who knows the work\. Workers assigned to the same Ticket in one turn normally report back together\./,
     );
     const workerSchema = JSON.stringify(workerTool.parameters);
     assert.match(workerSchema, /"enum":\["start","send","close"\]/);
@@ -209,9 +209,9 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
     pick(lookup, "read", true, /t-999/);
     const ticketView = pick(lookup, "read", false, "Private ticket body");
     assert.match(ticketView.text, /Open Workers: \d+/);
-    const start = pick(lookup, "worker", false, "Started Worker");
-    const workerId = WorkerId.parse(/Started Worker (w-\d+)/.exec(start.text)?.[1]);
-    assert.equal(start.text, `Started Worker ${workerId} on ${createdTicketId}.`);
+    const start = pick(lookup, "worker", false, "Assigned Worker");
+    const workerId = WorkerId.parse(/Assigned Worker (w-\d+)/.exec(start.text)?.[1]);
+    assert.equal(start.text, `Assigned Worker ${workerId} to ${createdTicketId}.`);
 
     await waitFor(() => isProjectQuiet(project), "Worker reply settles");
     const tickets = await project.tickets.list();

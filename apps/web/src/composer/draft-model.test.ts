@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  BackgroundTaskId,
+  formatEeveeRef,
   ProjectId,
   type SendMessageRequest,
   SendMessageRequestSchema,
+  TicketId,
   validateWithSchema,
+  WorkerId,
 } from "@eevee/protocol";
-import { parseMarkdownLink } from "../render/links.ts";
+import { parseMarkdownLink, resolveLink } from "../render/links.ts";
+import { formatHash, type RouteState } from "../route.ts";
 import {
   compactRequest,
   fileChoices,
@@ -299,81 +304,157 @@ test("mention replacement respects cursor, spaces, same-root fallback and fullwi
   assert.equal(compactRequest("/compacting"), undefined);
 });
 
-test("pasted file URLs keep the selected workspace and do not guess a missing or ambiguous root", () => {
+test("pasted canonical file URLs compact losslessly and keep explicit root scope", () => {
   const project = ProjectId.parse("p-1111111111");
   const origin = "http://localhost:5221";
-  const url = `${origin}/#/p/${project}/file?path=docs%2F中文+%231.md&line=2-5`;
+  const url =
+    origin +
+    formatHash({
+      projectId: project,
+      view: "file",
+      ws: "ws-2",
+      path: "docs/中文 #1.md",
+      line: "2-5",
+    });
   assert.equal(
-    quoteLinks(`${url}&ws=ws-2`, project, origin),
+    quoteLinks(url, project, origin),
     "eevee:ws-2/docs/%E4%B8%AD%E6%96%87%20%231.md#L2-L5",
   );
-  for (const suffix of [
-    "",
-    "&ws=1",
-    "&ws=ws-2&ws=ws-1",
-    "&ws=ws-2&path=other.md",
-    "&ws=ws-02",
-    "&ws=ws-0",
-    "&ws=ws-a",
+  const lossyOrInvalid = [
+    formatHash({ projectId: project, view: "file", ws: "ws-2", path: "a.md", mode: "preview" }),
+    formatHash({ projectId: project, view: "file", ws: "ws-2", path: "a.md", revision: "HEAD" }),
+    formatHash({ projectId: project, view: "file", ws: "work", path: "a.pdf", page: 2 }),
+    formatHash({ projectId: project, view: "file" }),
+  ].map((hash) => origin + hash);
+  for (const link of [
+    ...lossyOrInvalid,
+    `${origin}?extra=1${formatHash({ projectId: project, view: "file", ws: "work", path: "a.md" })}`,
+    `${url}&foo=bar`,
+    `${url}&ws=ws-1`,
+    `${origin}/other${formatHash({ projectId: project, view: "file", ws: "ws-2", path: "a.md" })}`,
+    url.replace(origin, "http://untrusted.example"),
   ]) {
-    assert.equal(quoteLinks(url + suffix, project, origin), url + suffix);
+    assert.equal(quoteLinks(link, project, origin), link, link);
   }
 });
 
-test("pasted foreign file URLs compact with project scope while lossy or untrusted URLs stay intact", () => {
+test("pasted foreign file URLs compact with project scope and resolve back losslessly", () => {
   const local = ProjectId.parse("p-43e621adb6");
   const foreign = ProjectId.parse("p-1111111111");
   const origin = "http://localhost:5221";
-  for (const workspace of ["ws-1", "ws-2", "work"]) {
-    const url = `${origin}/#/p/${foreign}/file?ws=${workspace}&path=docs%2Fnote.md&line=3`;
+  for (const workspace of ["ws-1", "ws-2", "work"] as const) {
+    const target = {
+      projectId: foreign,
+      view: "file",
+      ws: workspace,
+      path: "docs/文 #1+%.md",
+      line: "3",
+    } as const;
+    const url = origin + formatHash(target);
     const compact = quoteLinks(url, local, origin);
-    assert.equal(compact, `eevee:${foreign}/${workspace}/docs/note.md#L3`);
+    assert.equal(
+      compact,
+      formatEeveeRef({
+        kind: "file",
+        projectId: foreign,
+        workspace,
+        path: target.path,
+        start: 3,
+      }),
+    );
     assert.deepEqual(parseMarkdownLink(compact, local, origin), {
       kind: "internal",
-      route: { projectId: foreign, view: "file", ws: workspace, path: "docs/note.md", line: "3" },
+      route: target,
     });
   }
-  const localUrl = `${origin}/#/p/${local}/file?ws=ws-2&path=docs%2Fnote.md&mode=diff`;
-  const localCompact = quoteLinks(localUrl, local, origin);
-  assert.equal(localCompact, "eevee:ws-2/docs/note.md?diff");
-  assert.deepEqual(parseMarkdownLink(localCompact, local, origin), {
-    kind: "internal",
-    route: { projectId: local, view: "file", ws: "ws-2", path: "docs/note.md", mode: "diff" },
-  });
-  const base = `${origin}/#/p/${foreign}/file`;
-  for (const link of [
-    `${base}?path=docs%2Fnote.md`,
-    `${base}?ws=ws-2&path=docs%2Fnote.md&revision=HEAD`,
-    `${base}?ws=ws-2&path=docs%2Fnote.md&page=2`,
-    `${base}?ws=ws-2&path=docs%2Fnote.md&mode=preview`,
-    `${base}?ws=ws-2&path=docs%2Fnote.md&line=bad`,
-    `${base}?ws=ws-2&ws=ws-3&path=docs%2Fnote.md`,
-    `${base}?ws=ws-02&path=docs%2Fnote.md`,
-    `${origin}/other#/p/${foreign}/file?ws=ws-2&path=docs%2Fnote.md`,
-    `http://untrusted.example/#/p/${foreign}/file?ws=ws-2&path=docs%2Fnote.md`,
-  ]) {
-    assert.equal(quoteLinks(link, local, origin), link, link);
-  }
+  const localDiff = {
+    projectId: local,
+    view: "file",
+    ws: "ws-2",
+    path: "docs/note.md",
+    mode: "diff",
+  } as const;
+  assert.equal(
+    quoteLinks(origin + formatHash(localDiff), local, origin),
+    "eevee:ws-2/docs/note.md?diff",
+  );
 });
 
-test("pasted internal worker and task links do not degrade to ticket IDs", () => {
+test("ticket, worker and Router deep links quote with their actual scope and retain ticket identity", async () => {
   const project = ProjectId.parse("p-1111111111");
+  const local = ProjectId.parse("p-43e621adb6");
   const origin = "http://localhost:5221";
-  const url = `${origin}/#/p/${project}`;
-  const task = `${url}/tasks?ticket=t-4&worker=w-5&task=task-6`;
+  const link = (route: RouteState) => origin + formatHash(route);
+  const task = link({
+    projectId: project,
+    view: "tasks",
+    ticketId: TicketId.from(4),
+    workerId: WorkerId.from(5),
+    taskId: BackgroundTaskId.from(6),
+  });
   assert.equal(quoteLinks(task, project, origin), task);
-  const head = `${url}/file?path=foo.ts&mode=diff&revision=HEAD&line=3-5`;
-  assert.equal(quoteLinks(head, project, origin), head);
-  for (const anchor of ["page=12&mode=preview", "section=overview&mode=preview"]) {
-    const source = `${url}/file?path=reader.pdf&${anchor}`;
-    assert.equal(quoteLinks(source, project, origin), source);
-  }
-  const malformed = `${url}/ticket/t-4?worker=w-5。`;
-  assert.equal(quoteLinks(malformed, project, origin), malformed);
   assert.equal(
-    quoteLinks(`${url}/ticket/t-4?worker=w-5&entry=17`, project, origin),
-    "eevee:w-5/m-17",
+    quoteLinks(
+      link({ projectId: project, view: "ticket", ticketId: TicketId.from(4) }),
+      project,
+      origin,
+    ),
+    "eevee:t-4",
   );
+  assert.equal(
+    quoteLinks(
+      link({ projectId: project, view: "ticket", ticketId: TicketId.from(4) }),
+      local,
+      origin,
+    ),
+    `eevee:${project}/t-4`,
+  );
+  const quoted = quoteLinks(
+    link({
+      projectId: project,
+      view: "ticket",
+      ticketId: TicketId.from(4),
+      workerId: WorkerId.from(5),
+      entry: "17",
+    }),
+    local,
+    origin,
+  );
+  assert.equal(quoted, `eevee:${project}/w-5/m-17`);
+  const target = parseMarkdownLink(quoted, local, origin);
+  assert.ok(target?.kind === "worker");
+  const { signal } = new AbortController();
+  const resolved = await resolveLink(
+    {
+      async getWorkerTicket(id, worker) {
+        assert.equal(id, project);
+        assert.equal(worker, "w-5");
+        return { ticketId: TicketId.from(4) };
+      },
+      async resolveProjectFile() {
+        throw new Error("unexpected file lookup");
+      },
+    },
+    target,
+    signal,
+  );
+  assert.deepEqual(resolved, {
+    view: "ticket",
+    projectId: project,
+    ticketId: TicketId.from(4),
+    workerId: WorkerId.from(5),
+    entry: "17",
+  });
+  assert.equal(
+    quoteLinks(link({ projectId: project, view: "board", entry: "4" }), local, origin),
+    `eevee:${project}/m-4`,
+  );
+  assert.equal(
+    quoteLinks(link({ projectId: project, view: "board", entry: "4" }), project, origin),
+    "eevee:m-4",
+  );
+  const malformed = `${origin}#/p-1111111111/t-4/w-5/m-0`;
+  assert.equal(quoteLinks(malformed, project, origin), malformed);
   assert.equal(meter(undefined), undefined);
   assert.deepEqual(
     meter(850, { provider: "x", id: "a", contextWindow: 1200 }, { reserveTokens: 200 }),

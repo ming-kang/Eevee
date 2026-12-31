@@ -7,6 +7,7 @@ import {
   type Conversation,
   type ConversationId,
   createRegistry,
+  type EnvTarget,
   Harness,
   type HarnessSettings,
   type Registry,
@@ -31,7 +32,7 @@ import type {
 import { isRetryTaskSleep } from "./agent-state.ts";
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
 import { waitForIdleCompaction } from "./compaction-pressure.ts";
-import { AgentScheduleDoc } from "./docs.ts";
+import { AgentScheduleDoc, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { MarksDoc, marksIndexView } from "./history/marks.ts";
 import { syncEvents } from "./history/projection.ts";
@@ -68,6 +69,7 @@ import { TicketMentionIndexSync } from "./ticket-mentions.ts";
 import { closeWorker, readTicket } from "./ticket-ops.ts";
 import { DailyUsageTracker, projectUsage, ticketUsage } from "./usage.ts";
 import { createWorkerCleanupTask, type WorkerCleanupTask } from "./worker-cleanup.ts";
+import { workerDirectory } from "./worker-directory.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
 
 export class ProjectRuntime {
@@ -213,7 +215,7 @@ export class ProjectRuntime {
             logOperation("project.runtime_error", { reason: report.kind });
             this.#deps.onReport?.(report);
           },
-          env: (target) => this.#envForTarget(target.cwd),
+          env: (target, context) => this.#envForTarget(target, context),
         },
         BACKGROUND_CONTEXT,
       );
@@ -251,6 +253,7 @@ export class ProjectRuntime {
       this.#scheduler = new RunScheduler(harness, storage, {
         context: this.#livingContext,
         compaction: this.#deps,
+        config: () => this.#config(),
         maxActiveWorkers: () => this.#config().limits.maxActiveWorkers,
         ...reportError,
       });
@@ -451,8 +454,7 @@ export class ProjectRuntime {
       if (generation === applied.generation && this.#configError === undefined) return;
       const next = this.#config();
       await this.#reconcileRoles(next);
-      if (applied.config.limits.maxActiveWorkers !== next.limits.maxActiveWorkers)
-        this.#scheduler?.request();
+      this.#scheduler?.request();
       this.#applied = { config: next, generation };
       this.#configError = undefined;
     } catch (error) {
@@ -488,8 +490,19 @@ export class ProjectRuntime {
     return this.#root;
   }
 
-  #envForTarget(targetCwd: string | undefined): NodeExecutionEnv {
-    const cwd = resolve(this.#config().workDir, targetCwd ?? ".");
+  async #envForTarget(target: EnvTarget, context: Context): Promise<NodeExecutionEnv> {
+    const worker =
+      target.conversationId === ROOT_CONVERSATION_ID
+        ? undefined
+        : (await target.read.snapshot(WorkerRunDoc, target.conversationId, context))?.worker;
+    const config = this.#config();
+    const cwd = worker
+      ? await workerDirectory(config, worker.cwd)
+      : resolve(config.workDir, target.cwd ?? ".");
+    if (config !== this.#config() && worker)
+      throw new Error(
+        "The project changed while opening the working directory. Retry the operation.",
+      );
     let environment = this.#environments.get(cwd);
     if (environment === undefined) {
       environment = createManagedExecutionEnv({ cwd });

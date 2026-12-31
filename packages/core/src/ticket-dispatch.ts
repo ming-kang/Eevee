@@ -151,7 +151,9 @@ export async function sendTicket(
       `Worker ${existing.id} is closed and cannot receive messages.`,
     );
   const plan =
-    normalized.kind === "start" ? await launcher.planStart(normalized.profile) : undefined;
+    normalized.kind === "start"
+      ? await launcher.planStart(normalized.profile, normalized.cwd)
+      : undefined;
   const conversation = existing
     ? await harness.conversation(workerConversationId(existing.id), context)
     : undefined;

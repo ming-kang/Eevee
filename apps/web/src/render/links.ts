@@ -12,7 +12,7 @@ import {
 } from "@eevee/protocol";
 import type { EeveeClient } from "@eevee/protocol/client";
 import { createContext } from "react";
-import { formatHash, parseHash, type RouteTarget } from "../route.ts";
+import { canonicalHashKey, formatHash, parseHash, type RouteTarget } from "../route.ts";
 
 type MarkdownFile = { workspace: WorkspaceKey; path: string };
 export type MarkdownSource = MarkdownFile | LinkOrigin;
@@ -88,6 +88,9 @@ export function parseMarkdownLink(
     if (!url) return;
     if (
       url.origin !== origin ||
+      url.search ||
+      url.username ||
+      url.password ||
       !/^\/(?:index\.html)?$/.test(url.pathname) ||
       !url.hash.startsWith("#/")
     )
@@ -97,9 +100,7 @@ export function parseMarkdownLink(
   href = href.replace(/^\/(?:index\.html)?(?=#\/)/, "");
   if (href.startsWith("#/")) {
     const route = parseHash(href);
-    if (route.view === "file" && route.path !== undefined && !route.ws) return;
-    const path = (hash: string) => hash.split("?", 1)[0]?.replace(/\/$/, "");
-    if (path(formatHash(route)) !== path(href)) return;
+    if (canonicalHashKey(formatHash(route)) !== canonicalHashKey(href)) return;
     return { kind: "internal", route };
   }
   const ref = markdownReference(href, source);

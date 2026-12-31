@@ -94,7 +94,7 @@ async function deliver(
   tx: Tx,
   root: ConversationHandle,
   id: ConversationId,
-  from: EntryId,
+  from: EntryId | undefined,
   result: WorkerOutcome,
   final: boolean,
   requestId: string,
@@ -102,14 +102,17 @@ async function deliver(
   const owner = await workerInTx(tx, WorkerId.from(id));
   if (!owner || owner.worker.closedAt !== undefined) return;
   const { ticket, worker } = owner;
-  const maxEntryId = result.answer ?? (await tx.latestEntryId(id));
-  const editedPaths = await readWorkerEdits((cursor) =>
-    tx.scanEntries(
-      { conversationId: id, minEntryId: from, maxEntryId, order: "ascending" },
-      64,
-      cursor,
-    ),
-  );
+  const maxEntryId = result.answer ?? (from === undefined ? undefined : await tx.latestEntryId(id));
+  const editedPaths =
+    from === undefined
+      ? []
+      : await readWorkerEdits((cursor) =>
+          tx.scanEntries(
+            { conversationId: id, minEntryId: from, maxEntryId, order: "ascending" },
+            64,
+            cursor,
+          ),
+        );
   const answer = final ? undefined : result.answer;
   worker.editedPaths = [...new Set([...(worker.editedPaths ?? []), ...editedPaths])].sort();
   touchWorker(worker);
@@ -131,7 +134,7 @@ async function deliver(
     editedPaths,
     ...(result.status === "replied" && { answerEntryId: result.answer }),
   };
-  const peers = await settleDispatches(tx, worker.id, answer, notice);
+  const peers = await settleDispatches(tx, worker.id, answer, notice, from === undefined);
   if (result.status === "replied") {
     const summary = summarizeReplyText(result.text);
     worker.reply = { entryId: result.answer, ...(summary && { summary }) };
@@ -144,6 +147,24 @@ async function deliver(
     });
   }
   return { ticketId: ticket.id, workerId: worker.id, outcome: result.status };
+}
+
+export async function failWorkerActivation(
+  tx: Tx,
+  root: ConversationHandle,
+  id: ConversationId,
+  detail: string,
+  request: string,
+) {
+  await deliver(
+    tx,
+    root,
+    id,
+    undefined,
+    { status: "failed", failure: { reason: "working_directory_unavailable", detail } },
+    true,
+    `eevee.worker-unavailable:${request}`,
+  );
 }
 
 export async function settleWorker(

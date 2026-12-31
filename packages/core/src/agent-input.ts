@@ -1,6 +1,7 @@
 import {
   type ConversationHandle,
   type ConversationId,
+  configure,
   type InputEntry,
   type InputSubmissionDraft,
   LiveDoc,
@@ -130,6 +131,7 @@ export async function activateInput(
   id: ConversationId,
   conversation: ConversationHandle | undefined,
   available: boolean,
+  directory?: string | ((tx: Tx, requestId: string) => Promise<void>),
 ): Promise<boolean> {
   const schedule = await tx.doc(AgentScheduleDoc);
   const [head, ...rest] = schedule.items.filter((item) => item.conversationId === id);
@@ -161,6 +163,13 @@ export async function activateInput(
     return false;
   }
   if (!router && !available) return false;
+  if (owner && typeof directory === "function") {
+    await directory(tx, head.requestId);
+    for (const item of [head, ...rest]) await writeInput(tx, item, owner.ticket);
+    removeBatch();
+    return false;
+  }
+  if (owner && typeof directory === "string") await configure(tx, id, { cwd: directory });
 
   await conversation.admit(tx, inputDraft(head, owner?.ticket));
   const first = (await tx.doc(LiveDoc, id)).run?.first;

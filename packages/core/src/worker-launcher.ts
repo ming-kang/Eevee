@@ -7,7 +7,7 @@ import type { McpToolSource } from "./mcp-source.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { roleCompaction } from "./role-config.ts";
 import { buildRoleAgent, roleTools } from "./roles.ts";
-import { PROJECT_BASE } from "./router-files.ts";
+import { workerBase, workerDirectory } from "./worker-directory.ts";
 import { resolveWorkerProfile } from "./worker-profile.ts";
 
 export type AssertReadyFn = (
@@ -42,7 +42,7 @@ export class WorkerLauncher {
     this.#deps = deps;
   }
 
-  async planStart(profile: WorkerProfile): Promise<WorkerLaunchPlan> {
+  async planStart(profile: WorkerProfile, directory?: string): Promise<WorkerLaunchPlan> {
     const config = this.#deps.config();
     const { id: profileId, model } = resolveWorkerProfile(config.modelSlots?.workers, profile);
     const models = this.#deps.models();
@@ -52,7 +52,8 @@ export class WorkerLauncher {
         `Worker profile "${profileId}" references unknown model ${model.provider}/${model.modelId}.`,
       );
     }
-    const cwd = config.workDir;
+    const base = workerBase(directory);
+    const cwd = await workerDirectory(config, base);
     await this.#deps.assertReady?.("worker", { cwd, profile: profileId, model });
     const compaction = roleCompaction(
       "worker",
@@ -69,7 +70,7 @@ export class WorkerLauncher {
       toolPolicy: config.toolPolicy,
     });
     return {
-      cwd: PROJECT_BASE,
+      cwd: base,
       profileId,
       model,
       agent: buildRoleAgent(tools, {

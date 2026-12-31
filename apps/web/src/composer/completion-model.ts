@@ -5,7 +5,7 @@ import {
   type WorkspaceFile,
   workspaceBaseName,
 } from "@eevee/protocol";
-import { parseHash } from "../route.ts";
+import { canonicalHashKey, formatHash, parseHash, type RouteState } from "../route.ts";
 
 export type Completion = {
   kind: "ticket" | "file" | "command";
@@ -75,50 +75,63 @@ export function compactRequest(text: string) {
   return match[1] ? { instructions: match[1] } : {};
 }
 
+function onlyKeys(route: RouteState, keys: readonly string[]) {
+  return Object.keys(route).every((key) => keys.includes(key));
+}
+
+function entryNumber(entry: string | undefined): number | undefined {
+  if (!entry || !/^[1-9]\d*$/.test(entry)) return;
+  const value = Number(entry);
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
 export function quoteLinks(text: string, projectId: ProjectId, origin: string) {
   return text.replace(/https?:\/\/[^\s<>"'`]+/g, (link) => {
     try {
       const url = new URL(link);
       if (
         url.origin !== origin ||
+        url.search ||
+        url.username ||
+        url.password ||
         !/^\/(?:index\.html)?$/.test(url.pathname) ||
-        !url.hash.startsWith("#/p/")
+        !url.hash.startsWith("#/")
       )
         return link;
       const route = parseHash(url.hash);
-      const params = new URLSearchParams(url.hash.split("?")[1]);
-      if (
-        !route.projectId ||
-        route.revision ||
-        params.has("task") ||
-        params.has("page") ||
-        params.has("section") ||
-        params.has("question") ||
-        route.view === "tasks" ||
-        (params.has("worker") && !route.workerId)
-      )
-        return link;
+      if (canonicalHashKey(formatHash(route)) !== canonicalHashKey(url.hash)) return link;
+      if (!route.projectId) return link;
       const scope = route.projectId !== projectId ? { projectId: route.projectId } : {};
-      if (route.entry) {
-        const entryId = Number(route.entry.replace(/^m-/, ""));
-        if (!Number.isSafeInteger(entryId) || entryId < 1) return link;
-        return formatEeveeRef({ kind: "message", ...scope, workerId: route.workerId, entryId });
-      }
-      if (route.workerId)
-        return formatEeveeRef({ kind: "worker", ...scope, workerId: route.workerId });
-      if (route.view === "ticket")
-        return formatEeveeRef({ kind: "ticket", ...scope, ticketId: route.ticketId });
-      if (route.view === "file" && route.path !== undefined) {
+      if (route.view === "ticket") {
+        if (onlyKeys(route, ["view", "projectId", "ticketId"]))
+          return formatEeveeRef({ kind: "ticket", ...scope, ticketId: route.ticketId });
+        const entryId = entryNumber(route.entry);
+        if (onlyKeys(route, ["view", "projectId", "ticketId", "workerId"]) && route.workerId)
+          return formatEeveeRef({ kind: "worker", ...scope, workerId: route.workerId });
         if (
-          !route.ws ||
-          params.getAll("ws").length !== 1 ||
-          params.getAll("path").length !== 1 ||
-          params.getAll("line").length > 1 ||
-          (params.has("line") && route.line === undefined) ||
+          entryId !== undefined &&
+          route.workerId &&
+          onlyKeys(route, ["view", "projectId", "ticketId", "workerId", "entry"])
+        )
+          return formatEeveeRef({
+            kind: "message",
+            ...scope,
+            workerId: route.workerId,
+            entryId,
+          });
+        return link;
+      }
+      if (route.view === "board") {
+        const entryId = entryNumber(route.entry);
+        if (entryId !== undefined && onlyKeys(route, ["view", "projectId", "entry"]))
+          return formatEeveeRef({ kind: "message", ...scope, entryId });
+        return link;
+      }
+      if (route.view === "file" && route.ws && route.path !== undefined) {
+        if (
           (route.mode !== undefined && route.mode !== "diff") ||
-          route.entry !== undefined ||
-          route.panel !== undefined ||
-          route.q !== undefined
+          (route.line !== undefined && route.section !== undefined) ||
+          !onlyKeys(route, ["view", "projectId", "ws", "path", "line", "section", "mode"])
         )
           return link;
         const [start, end] = route.line?.split("-").map(Number) ?? [];
@@ -129,6 +142,7 @@ export function quoteLinks(text: string, projectId: ProjectId, origin: string) {
           workspace: route.ws,
           start,
           end,
+          heading: route.section,
           diff: route.mode === "diff" ? true : undefined,
         });
       }

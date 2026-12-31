@@ -15,6 +15,7 @@ import type { ProjectConfig } from "./project-config.ts";
 import { buildRoleAgent, type RoleAgentOptions, type RoleSelection, roleTools } from "./roles.ts";
 import { listStoredTickets } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
+import { configuredDirectory } from "./worker-directory.ts";
 
 function modelToolsChange(
   desired: ReturnType<typeof roleTools>,
@@ -98,7 +99,7 @@ export async function reconcileRoles(
       const handle = await harness.conversation(id, context);
       if (!handle) throw new ProjectError("internal_error", `Missing active Worker ${id}.`);
       await configureConversation(harness, handle, context, tools, {
-        cwd: config.workDir,
+        cwd: configuredDirectory(config, worker.cwd),
         compaction: roleCompaction("worker", target, worker.model),
       });
     }

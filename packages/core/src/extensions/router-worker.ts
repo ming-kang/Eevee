@@ -24,6 +24,13 @@ const workerParameters = obj({
     description: "start: open Ticket ID (e.g. t-1).",
   }),
   title: opt(WorkerTitleSchema),
+  cwd: opt(
+    str({
+      minLength: 1,
+      description:
+        "start: initial directory for local tools and relative links, e.g. eevee:ws-2/src/. Defaults to eevee:work/.",
+    }),
+  ),
   prompt: opt(
     str({
       minLength: 1,
@@ -56,6 +63,7 @@ const workerInput = union([
     title: WorkerTitleSchema,
     prompt: str({ minLength: 1 }),
     profile: WorkerProfileSchema,
+    cwd: opt(str({ minLength: 1 })),
   }),
   obj({ action: lit("send"), workerId: WorkerId.schema, message: str({ minLength: 1 }) }),
   obj({ action: lit("close"), workerId: WorkerId.schema, stopTasks: opt(bool()) }),
@@ -78,9 +86,9 @@ const workerResult = obj({
   ),
 });
 
-function startedWorker(details: { workerId: WorkerId; ticketId: TicketId }) {
+function assignedWorker(details: { workerId: WorkerId; ticketId: TicketId }) {
   return {
-    ...toolResult(`Started Worker ${details.workerId} on ${details.ticketId}.`, details),
+    ...toolResult(`Assigned Worker ${details.workerId} to ${details.ticketId}.`, details),
     details,
   };
 }
@@ -88,7 +96,7 @@ function startedWorker(details: { workerId: WorkerId; ticketId: TicketId }) {
 function describeWorkerParameterError(args: Record<string, unknown>): string {
   switch (args.action) {
     case "start":
-      return "start requires ticketId, title, prompt, and profile without other fields.";
+      return "start requires ticketId, title, prompt, and profile. Only cwd is optional.";
     case "close":
       return "close requires workerId with optional stopTasks (boolean) and no other fields.";
     case "send":
@@ -104,7 +112,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
     replay: "safe",
     callers: ["model"],
     description:
-      "Start a Worker or continue with someone who knows the work. Results from work assigned together come back together. Close permanently stops a Worker and discards unread guidance.",
+      "Start a Worker or continue with someone who knows the work. Workers assigned to the same Ticket in one turn normally report back together. They can also message you while working. Close permanently stops a Worker and discards unread guidance.",
     parameters: workerParameters,
     structuredOutputSchema: workerResult,
     execute: async (args, api, context) => {
@@ -121,7 +129,7 @@ export function createRouterWorkerTool(deps: Pick<RouterTicketDeps, "send" | "cl
             api.taskId,
             context,
           );
-          return startedWorker({ workerId: sent.workerId, ticketId: sent.ticket.id });
+          return assignedWorker({ workerId: sent.workerId, ticketId: sent.ticket.id });
         }
         if (input.action === "close") {
           const result = await deps.closeWorker(input.workerId, "router", context, {

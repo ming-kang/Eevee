@@ -279,6 +279,65 @@ test("readOutputFileSlice caps filtered scan at maxFilterScanBytes and sets scan
   });
 });
 
+test("100 HIT lines (9800 B) with a 256 B tail filter report 2 shown of 100 scanned matches and sinceBytes 9800 only scans later bytes", () => {
+  const log = Array.from(
+    { length: 100 },
+    (_, i) => `HIT ${String(i).padStart(2, "0")} ${"x".repeat(90)}\n`,
+  ).join("");
+  assert.equal(Buffer.byteLength(log, "utf8"), 9800);
+
+  const tail = sliceOutputText(log, { filter: "HIT", bytes: 256, mode: "tail" });
+  assert.deepEqual(
+    {
+      fromByte: tail.fromByte,
+      endByte: tail.endByte,
+      totalBytes: tail.totalBytes,
+      matchedLines: tail.matchedLines,
+      totalMatchedLines: tail.totalMatchedLines,
+      scanTruncated: tail.scanTruncated,
+      truncated: tail.truncated,
+    },
+    {
+      fromByte: 0,
+      endByte: 9800,
+      totalBytes: 9800,
+      matchedLines: 2,
+      totalMatchedLines: 100,
+      scanTruncated: false,
+      truncated: true,
+    },
+  );
+  assert.ok(tail.text.includes("99: HIT 98 "), tail.text);
+  assert.ok(tail.text.includes("100: HIT 99 "), tail.text);
+  assert.ok(!tail.text.includes("HIT 97"), tail.text);
+
+  const next = sliceOutputText(log, {
+    filter: "HIT",
+    bytes: 256,
+    mode: "tail",
+    sinceBytes: tail.endByte,
+  });
+  assert.equal(next.totalMatchedLines, 0);
+  assert.equal(next.matchedLines, 0);
+  assert.equal(next.fromByte, 9800);
+
+  const partialScan = sliceOutputText(log, {
+    filter: "HIT",
+    bytes: 256,
+    mode: "tail",
+    maxFilterScanBytes: 980,
+  });
+  assert.equal(partialScan.scanTruncated, true);
+  assert.equal(partialScan.fromByte, 8820);
+  assert.equal(partialScan.endByte, 9800);
+  assert.equal(partialScan.totalMatchedLines, 10);
+
+  const unfilteredTail = sliceOutputText(log, { sinceBytes: 500, bytes: 256, mode: "tail" });
+  assert.deepEqual([unfilteredTail.fromByte, unfilteredTail.endByte], [9544, 9800]);
+  const unfilteredHead = sliceOutputText(log, { sinceBytes: 500, bytes: 256, mode: "head" });
+  assert.deepEqual([unfilteredHead.fromByte, unfilteredHead.endByte], [500, 756]);
+});
+
 test("utf8TailBytes and taskStatusPhase behave consistently", () => {
   const tail = utf8TailBytes(Buffer.from("abc🦀xyz", "utf8"), 5);
   assert.equal(tail.text, "xyz");

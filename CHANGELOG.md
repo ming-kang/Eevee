@@ -7,12 +7,14 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 **Before switching builds:** Stop the Engine and back up your data. Use a new `EEVEE_HOME` and fresh browser site data. This build does not migrate older development data.
 
 ### Added
+- Workers can start in different project folders. Queued work follows a linked workspace when you move it, and stops with an explanation if you remove it.
 - Start a project without choosing a folder. Each project has its own files, separate from any linked workspaces. Move those files out before deleting the project.
 - Interactive replies can include diagrams with draggable points, live formulas, step-by-step playback, calendars and time zone conversions.
 - Switch a chart to a table to inspect exact values. Scatter plots let you pick points even when they share an x value.
 - Compare two drafts, edit the revision in place and carry it into the composer. If a control breaks, you can expand the error and quote it in your next message.
 
 ### Changed
+- Browser links now identify the project, folder and file directly. Pasting a shareable link into chat keeps its target, including line ranges and diffs.
 - Project links and project folders now use short IDs such as `p-7k3m9x2d6r`. Renaming a project keeps its ID, and deleting one never frees its ID for another project.
 - Choose **Paper** or **Graphite** in **Settings → General**. Both have lighter dark backgrounds and softer controls. Slate and Lagoon are no longer available.
 - Quick Open shows the workspace and highlights the folders that distinguish same-named files. The file tree keeps the end of long filenames visible when you open a row menu.
