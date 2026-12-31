@@ -397,10 +397,48 @@ export function workerMessageText(step: ToolStep): string {
   return "";
 }
 
-export function ordinaryInputText(step: ToolStep): string | undefined {
+export function summaryCoversBodyText(
+  text: string,
+  headerText: string,
+  headerClipped: boolean,
+): boolean {
+  if (headerClipped || text !== text.trim()) return false;
+  if (!text || !headerText.includes(text)) return false;
+  if (/[\r\n\t]/.test(text) || /\s{2,}/.test(text)) return false;
+  if (/(?:https?:\/\/|eevee:)/i.test(text)) return false;
+  return plainSummary(text, Number.MAX_SAFE_INTEGER) === text;
+}
+
+export function toolInputDetail(
+  step: ToolStep,
+  { headerText, headerClipped }: { headerText: string; headerClipped: boolean },
+): string | undefined {
   const args = step.args;
   if (!args) return undefined;
-  if (typeof args.command === "string" && args.command.trim()) return args.command;
+  const parts: string[] = [];
+  if (
+    typeof args.command === "string" &&
+    args.command.trim() &&
+    !summaryCoversBodyText(args.command, headerText, headerClipped)
+  ) {
+    parts.push(args.command);
+  }
+  if (
+    (step.name === "bash" || step.name === "powershell") &&
+    typeof args.timeout === "number" &&
+    Number.isFinite(args.timeout)
+  ) {
+    parts.push(`timeout: ${args.timeout}`);
+  }
+  if (step.name === "read") {
+    const range: string[] = [];
+    if (typeof args.offset === "number" && Number.isFinite(args.offset))
+      range.push(`offset: ${args.offset}`);
+    if (typeof args.limit === "number" && Number.isFinite(args.limit))
+      range.push(`limit: ${args.limit}`);
+    if (range.length) parts.push(range.join(", "));
+  }
+  if (parts.length) return parts.join("\n");
   if (step.name === "write" && typeof args.content === "string" && args.content.trim())
     return args.content;
   return undefined;

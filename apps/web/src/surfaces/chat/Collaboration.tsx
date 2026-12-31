@@ -1,10 +1,10 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
-import { pickLabel, useLocale } from "../../i18n.ts";
+import { useLocale } from "../../i18n.ts";
 import { formatHash, type RouteTarget } from "../../route.ts";
 import { navigate, useProjectRoute } from "../../router-store.ts";
 import { DisclosureArrow } from "../../ui/DisclosureArrow.tsx";
 import { taskStatusLabel } from "../../ui/index.ts";
-import { collaboration, forSession, returnPoint } from "./collaboration-model.ts";
+import { collaboration, exchangePreview, forSession, returnPoint } from "./collaboration-model.ts";
 import { type Context, taskTarget } from "./context.tsx";
 import { labels } from "./labels.ts";
 import type { Step, TaskStep } from "./timeline.ts";
@@ -107,6 +107,44 @@ export function Collaboration({
   if (!items.length) return null;
   const failed = items.some((item) => item.issue === "failed");
   const stopped = items.some((item) => item.issue === "stopped");
+  const renderItem = (item: (typeof items)[number]) => {
+    const { ticketId, workerId, title, issue, answerEntryId } = item;
+    const target = {
+      projectId: context.projectId,
+      view: "ticket" as const,
+      ticketId,
+      workerId,
+      entry: answerEntryId?.toString(),
+    };
+    const preview = exchangePreview(item, locale);
+    return (
+      <Destination
+        context={context}
+        className="ct-exchange"
+        key={`${ticketId}:${workerId}`}
+        target={target}
+        origin={`${rowKey}/${workerId}`}
+        title={
+          [answerEntryId ? t.originalAnswer : t.openWorkerChat, ticketId, title, preview]
+            .filter(Boolean)
+            .join(" · ") || t.openWorkerChat
+        }
+      >
+        <span className="ct-exchange-head">
+          <span className="ct-exchange-id">{workerId}</span>
+          {(issue === "failed" || issue === "stopped") && (
+            <span className={issue === "failed" ? "ct-failed" : undefined}>{t[issue]}</span>
+          )}
+          {title && <span className="ct-exchange-title">{title}</span>}
+        </span>
+        {preview && <span className="ct-exchange-body">{preview}</span>}
+      </Destination>
+    );
+  };
+  const [single] = items;
+  if (items.length === 1 && single) {
+    return <div className="ct-collaboration-single">{renderItem(single)}</div>;
+  }
   return (
     <div className="ct-collaboration ct-fold" data-expanded-fold={open ? rowKey : undefined}>
       <button
@@ -120,50 +158,7 @@ export function Collaboration({
         {failed && <span className="ct-failed">· {t.failed}</span>}
         {stopped && <span>· {t.stopped}</span>}
       </button>
-      {open && (
-        <div className="ct-fold-body">
-          {items.map(({ ticketId, workerId, title, from, issue, text, report, answerEntryId }) => {
-            const target = {
-              projectId: context.projectId,
-              view: "ticket" as const,
-              ticketId,
-              workerId,
-              entry: answerEntryId?.toString(),
-            };
-            const preview = [
-              text &&
-                (from === "router" ? pickLabel(locale, `发出：${text}`, `Sent: ${text}`) : text),
-              report && pickLabel(locale, `收到：${report}`, `Received: ${report}`),
-            ]
-              .filter(Boolean)
-              .join(" · ");
-            return (
-              <Destination
-                context={context}
-                className="ct-exchange"
-                key={`${ticketId}:${workerId}`}
-                target={target}
-                origin={`${rowKey}/${workerId}`}
-                title={[
-                  answerEntryId ? t.originalAnswer : t.openWorkerChat,
-                  ticketId,
-                  title,
-                  preview,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              >
-                <span>{workerId}</span>
-                {(issue === "failed" || issue === "stopped") && (
-                  <span className={issue === "failed" ? "ct-failed" : undefined}>{t[issue]}</span>
-                )}
-                {title && <span className="ct-exchange-title">{title}</span>}
-                {preview && <span className="ct-exchange-body">{preview}</span>}
-              </Destination>
-            );
-          })}
-        </div>
-      )}
+      {open && <div className="ct-fold-body">{items.map(renderItem)}</div>}
     </div>
   );
 }

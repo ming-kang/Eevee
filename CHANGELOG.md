@@ -14,6 +14,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 ### Changed
 - Choose **Paper** or **Graphite** in **Settings → General**. Both have lighter dark backgrounds and softer controls. Slate and Lagoon are no longer available.
 - Quick Open shows the workspace and highlights the folders that distinguish same-named files. The file tree keeps the end of long filenames visible when you open a row menu.
+- Copying a message confirms it on the button. Failed settings saves keep your edits for retry, and brief interruptions to project list sync no longer trigger an alert.
 - The Router explores ideas with you in chat and delegates substantial work to Workers. Summaries of long discussions give more weight to your corrections, open questions and the order of options you might refer back to.
 - Browse chat history by day, expand individual messages, or find images and tool calls in Filters. Step through matches in context and return to the same result without moving the active chat.
 - Mark a message in Chat or History with one click. Add a searchable note, link related messages, or undo a removal without losing your note or links. Router notes stay separate.

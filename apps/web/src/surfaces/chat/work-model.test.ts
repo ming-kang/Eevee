@@ -13,9 +13,9 @@ import { projectHistory, type ToolStep, timeline } from "./timeline.ts";
 import {
   hasVisibleWorkSteps,
   hiddenAnchorSteps,
-  ordinaryInputText,
   outputPreview,
   taskLineState,
+  toolInputDetail,
   toolInspectorRequest,
   toolItemState,
   toolLineContent,
@@ -328,8 +328,20 @@ test("bounded previews only use whitelisted fields and toolInspectorRequest carr
       result(61, "cmd1", "bash"),
     ])[0],
   );
-  assert.equal(ordinaryInputText(cmd), "node a.mjs --flag");
-  assert.equal(ordinaryInputText(cmd)?.includes("SECRET_KEY"), false);
+  assert.equal(
+    toolInputDetail(cmd, { headerText: "node a.mjs --flag", headerClipped: true }),
+    "node a.mjs --flag",
+  );
+  assert.equal(
+    toolInputDetail(cmd, { headerText: "node a.mjs --flag", headerClipped: false }),
+    undefined,
+  );
+  assert.equal(
+    toolInputDetail(cmd, { headerText: "node a.mjs --flag", headerClipped: true })?.includes(
+      "SECRET_KEY",
+    ),
+    false,
+  );
   const long = outputPreview([
     text(`${"x".repeat(5000)}\n${Array.from({ length: 40 }, () => "line").join("\n")}`),
   ]);

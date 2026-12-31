@@ -17,10 +17,12 @@ import {
   closeWorkerTasks,
   dispatchWorkLine,
   noticeWorkLine,
-  ordinaryInputText,
   pairDispatches,
   plainSummary,
+  summaryCoversBodyText,
+  toolInputDetail,
   toolItemState,
+  toolLineContent,
   workerIds,
   workerMessageText,
   workerToolLine,
@@ -154,7 +156,7 @@ test("worker send line is Router → Worker with message summary and failed stat
   assert.ok(failedView.content.includes("w-2"));
 });
 
-test("worker close unfinished maps to warning with task list; closed maps to done; ordinaryInputText avoids JSON", () => {
+test("worker close unfinished maps to warning with task list; closed maps to done; toolInputDetail avoids JSON and hides only header-covered args", () => {
   const busy = singleTool([
     entry(1, "pi.assistant", {
       role: "assistant",
@@ -215,8 +217,18 @@ test("worker close unfinished maps to warning with task list; closed maps to don
       isError: false,
     }),
   ]);
-  assert.equal(ordinaryInputText(bash), "npm run check");
-  assert.ok(!ordinaryInputText(bash)?.includes('"command"'));
+  const bashLine = toolLineContent(bash, "退出码");
+  assert.equal(
+    toolInputDetail(bash, { headerText: bashLine, headerClipped: true }),
+    "npm run check\ntimeout: 30",
+  );
+  assert.equal(
+    toolInputDetail(bash, { headerText: bashLine, headerClipped: false }),
+    "timeout: 30",
+  );
+  assert.ok(
+    !toolInputDetail(bash, { headerText: bashLine, headerClipped: true })?.includes('"command"'),
+  );
   const read = singleTool([
     entry(7, "pi.assistant", {
       role: "assistant",
@@ -230,7 +242,10 @@ test("worker close unfinished maps to warning with task list; closed maps to don
       isError: false,
     }),
   ]);
-  assert.equal(ordinaryInputText(read), undefined);
+  assert.equal(
+    toolInputDetail(read, { headerText: toolLineContent(read, "退出码"), headerClipped: false }),
+    undefined,
+  );
 });
 
 test("noticeWorkLine distinguishes Worker → Router active message, reply, stopped and failed; dispatchWorkLine is Router → Worker", () => {
@@ -491,4 +506,148 @@ test("pairDispatches matches parallel sends to the same worker by exact text and
     "exact text match preferred over completion order",
   );
   assert.equal(revPaired[1]?.dispatchNote?.text, "乙");
+});
+
+test("toolInputDetail omits only commands already visible in the header and keeps clipped, multiline, extra-arg, range and write inputs", () => {
+  const bash = (args: Record<string, unknown>) =>
+    singleTool([
+      entry(1, "pi.assistant", {
+        role: "assistant",
+        content: [call("b", "bash", args)],
+      }),
+      entry(2, "pi.toolResult", {
+        role: "toolResult",
+        toolCallId: "b",
+        toolName: "bash",
+        content: [text("out")],
+      }),
+    ]);
+  const detail = (step: ToolStep, headerClipped: boolean) =>
+    toolInputDetail(step, {
+      headerText: toolLineContent(step, "退出码"),
+      headerClipped,
+    });
+  assert.equal(detail(bash({ command: "echo 043-hall-check" }), false), undefined);
+  assert.equal(detail(bash({ command: "echo 043-hall-check" }), true), "echo 043-hall-check");
+  assert.equal(
+    toolInputDetail(bash({ command: "echo 043-hall-check" }), {
+      headerText: "echo other",
+      headerClipped: false,
+    }),
+    "echo 043-hall-check",
+  );
+
+  const longCommand = `node script.mjs --target ${"deep/".repeat(30)}archive.txt`;
+  assert.equal(detail(bash({ command: longCommand }), true), longCommand);
+
+  const multiline = "printf 'one\\n'\nprintf 'two\\n'";
+  assert.equal(detail(bash({ command: multiline }), false), multiline);
+  assert.equal(detail(bash({ command: "printf  'double'" }), false), "printf  'double'");
+
+  const extraOnly = detail(
+    bash({ command: "npm run check", timeout: 30, apiKey: "SECRET_KEY" }),
+    false,
+  );
+  assert.ok(extraOnly);
+  assert.ok(extraOnly.includes("30") && !extraOnly.includes("npm run check"));
+  assert.ok(!extraOnly.includes("SECRET_KEY"));
+
+  const clippedWithTimeout = detail(bash({ command: "npm run check", timeout: 30 }), true);
+  assert.ok(clippedWithTimeout?.includes("npm run check") && clippedWithTimeout.includes("30"));
+
+  const readRange = singleTool([
+    entry(3, "pi.assistant", {
+      role: "assistant",
+      content: [
+        call("r", "read", { path: "src/a.ts", offset: 120, limit: 40, apiKey: "SECRET_KEY" }),
+      ],
+    }),
+    entry(4, "pi.toolResult", {
+      role: "toolResult",
+      toolCallId: "r",
+      toolName: "read",
+      content: [text("body")],
+    }),
+  ]);
+  const rangeDetail = detail(readRange, false);
+  assert.ok(rangeDetail);
+  assert.ok(rangeDetail.includes("120") && rangeDetail.includes("40"));
+  assert.ok(!rangeDetail.includes("src/a.ts") && !rangeDetail.includes("SECRET_KEY"));
+
+  const write = singleTool([
+    entry(5, "pi.assistant", {
+      role: "assistant",
+      content: [call("w", "write", { path: "out.txt", content: "hello file" })],
+    }),
+    entry(6, "pi.toolResult", {
+      role: "toolResult",
+      toolCallId: "w",
+      toolName: "write",
+      content: [text("ok")],
+    }),
+  ]);
+  assert.equal(detail(write, false), "hello file");
+});
+
+test("summaryCoversBodyText requires the current header to show the exact plain text and never hides links, markdown or special whitespace", () => {
+  assert.equal(summaryCoversBodyText("核对标题用词", "w-42 · 核对标题用词", false), true);
+  assert.equal(summaryCoversBodyText("核对标题用词", "w-42 · 核对标题用词", true), false);
+  assert.equal(summaryCoversBodyText("核对标题用词", "w-42 · 失败 · Worker closed", false), false);
+  for (const special of [
+    "核对 **标题** 用词",
+    "第一行\n第二行",
+    "核对  双空格",
+    " 前导空格",
+    "尾部空格 ",
+    "见 eevee:file/src/a.ts#L2",
+    "链接 https://example.com/spec",
+    "引用 [原话](eevee:m-198947)",
+  ]) {
+    assert.equal(
+      summaryCoversBodyText(special, `w-42 · ${plainSummary(special, 56)}`, false),
+      false,
+      special,
+    );
+  }
+});
+
+test("failed worker send header summarizes error, so short instruction body is never treated as duplicate", () => {
+  const failed = singleTool([
+    entry(81, "pi.assistant", {
+      role: "assistant",
+      content: [call("f1", "worker", { action: "send", workerId: "w-9", message: "核对标题用词" })],
+    }),
+    entry(82, "pi.toolResult", {
+      role: "toolResult",
+      toolCallId: "f1",
+      toolName: "worker",
+      content: [text("Worker w-9 is closed.")],
+      isError: true,
+      details: { workerId: "w-9", ticketId: "t-56" },
+    }),
+  ]);
+  const line = workerToolLine(failed, "zh-CN");
+  assert.equal(toolItemState(failed), "failed");
+  assert.equal(workerMessageText(failed), "核对标题用词");
+  assert.equal(line.content.includes("核对标题用词"), false);
+  assert.equal(summaryCoversBodyText(workerMessageText(failed), line.content, false), false);
+
+  const ok = singleTool([
+    entry(83, "pi.assistant", {
+      role: "assistant",
+      content: [call("f2", "worker", { action: "send", workerId: "w-9", message: "核对标题用词" })],
+    }),
+    entry(84, "pi.toolResult", {
+      role: "toolResult",
+      toolCallId: "f2",
+      toolName: "worker",
+      content: [text("Sent.")],
+      isError: false,
+      details: { workerId: "w-9", ticketId: "t-56" },
+    }),
+  ]);
+  assert.equal(
+    summaryCoversBodyText(workerMessageText(ok), workerToolLine(ok, "zh-CN").content, false),
+    true,
+  );
 });

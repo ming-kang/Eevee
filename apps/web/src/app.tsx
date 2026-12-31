@@ -1,6 +1,14 @@
 import type { ProjectSummary } from "@eevee/protocol";
-import { memo, useEffect, useLayoutEffect, useState } from "react";
-import { errorDetail } from "./lib/errors.ts";
+import { memo, useCallback, useEffect, useLayoutEffect, useState } from "react";
+import {
+  dismissNoticeIncident,
+  initialNoticeIncident,
+  LIST_TOAST_KEY,
+  projectSyncNotices,
+  STREAM_TOAST_KEY,
+  syncNoticeIncident,
+  UNREADABLE_TOAST_KEY,
+} from "./lib/project-sync-notice.ts";
 import { useAction } from "./lib/workbench-actions.ts";
 import type { ProjectRoute } from "./route.ts";
 import { getRoute, navigate, useRoute } from "./router-store.ts";
@@ -15,7 +23,7 @@ import { HistorySurface } from "./surfaces/history/HistorySurface.tsx";
 import { SettingsSurface } from "./surfaces/settings/SettingsSurface.tsx";
 import { TasksSurface } from "./surfaces/tasks/TasksSurface.tsx";
 import { TicketRouteSurface } from "./surfaces/ticket/TicketRouteSurface.tsx";
-import { pushToast, Spinner, ToastHost } from "./ui/index.ts";
+import { dismissToast, pushToast, Spinner, ToastHost } from "./ui/index.ts";
 import { Boundary } from "./workbench/Boundary.tsx";
 import { useLabels } from "./workbench/labels.ts";
 import { NewProject } from "./workbench/NewProject.tsx";
@@ -94,6 +102,22 @@ const Workspace = memo(function Workspace({
   );
 });
 
+function useNoticeIncident(present: boolean, delayMs: number) {
+  const [incident, setIncident] = useState(initialNoticeIncident);
+  useEffect(() => {
+    if (!present) {
+      setIncident((s) => syncNoticeIncident(s, false));
+      return;
+    }
+    setIncident((s) => syncNoticeIncident(s, true, delayMs === 0));
+    if (delayMs === 0) return;
+    const timer = setTimeout(() => setIncident((s) => syncNoticeIncident(s, true, true)), delayMs);
+    return () => clearTimeout(timer);
+  }, [present, delayMs]);
+  const dismiss = useCallback(() => setIncident((s) => dismissNoticeIncident(s)), []);
+  return { incident, dismiss };
+}
+
 export function App() {
   const route = useRoute();
   const t = useLabels();
@@ -108,28 +132,75 @@ export function App() {
     if (first && getRoute() === route) navigate(historyFor(first.id).latest(), { replace: true });
   }, [first, route]);
   const skipped = unreadable.join(", ");
-  const failure = error ?? streamError;
-  const description = failure !== undefined ? errorDetail(failure) : undefined;
-  const failureLabel = error !== undefined ? t.loadFailed : t.streamError;
   const valid = !!current;
+  const inlineListError = !globalSettings && !valid && !(loading || first);
+  const streamPresent = streamError !== undefined;
+  const { incident: streamIncident, dismiss: dismissStream } = useNoticeIncident(
+    streamPresent,
+    3000,
+  );
+  const notices = projectSyncNotices({
+    listError: error,
+    streamError,
+    streamPersistent: streamIncident.persistent,
+    inlineListError,
+    t,
+  });
+  const listPresent = notices.list !== null;
+  const { incident: listIncident, dismiss: dismissList } = useNoticeIncident(listPresent, 0);
+  const showList = listPresent && listIncident.present && !listIncident.dismissed;
+  const showStream =
+    streamPresent &&
+    streamIncident.present &&
+    streamIncident.persistent &&
+    !streamIncident.dismissed;
+  const listTitle = notices.list?.title ?? "";
+  const listDetail = notices.list?.detail ?? "";
+  const streamTitle = notices.stream?.title ?? "";
+  const streamDetail = notices.stream?.detail ?? "";
   useEffect(() => {
-    if (valid && skipped)
+    if (valid && skipped) {
       pushToast({
+        key: UNREADABLE_TOAST_KEY,
         title: t.unreadable,
         detail: skipped,
         tone: "error",
         action: { label: t.retry, run: refresh },
       });
-  }, [valid, skipped, t, refresh]);
+    } else {
+      dismissToast(UNREADABLE_TOAST_KEY);
+    }
+  }, [valid, skipped, t.unreadable, t.retry, refresh]);
   useEffect(() => {
-    if (valid && description)
-      pushToast({
-        title: failureLabel,
-        detail: description,
-        tone: "error",
-        action: { label: t.retry, run: refresh },
-      });
-  }, [valid, description, failureLabel, t.retry, refresh]);
+    if (!showList) {
+      dismissToast(LIST_TOAST_KEY);
+      return;
+    }
+    pushToast({
+      key: LIST_TOAST_KEY,
+      tone: "error",
+      durationMs: 0,
+      title: listTitle,
+      detail: listDetail,
+      onDismiss: dismissList,
+      action: { label: t.retry, run: refresh },
+    });
+  }, [showList, listTitle, listDetail, dismissList, refresh, t.retry]);
+  useEffect(() => {
+    if (!showStream) {
+      dismissToast(STREAM_TOAST_KEY);
+      return;
+    }
+    pushToast({
+      key: STREAM_TOAST_KEY,
+      tone: "error",
+      durationMs: 0,
+      title: streamTitle,
+      detail: streamDetail,
+      onDismiss: dismissStream,
+      action: { label: t.refreshList, run: refresh },
+    });
+  }, [showStream, streamTitle, streamDetail, dismissStream, refresh, t.refreshList]);
   return (
     <>
       {route.projectId && current ? (

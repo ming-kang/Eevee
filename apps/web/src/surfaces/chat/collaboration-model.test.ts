@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { asConversationView, TicketId, type TranscriptItem, WorkerId } from "@eevee/protocol";
-import { collaboration, forSession, hasCollaboration, returnPoint } from "./collaboration-model.ts";
+import {
+  collaboration,
+  exchangePreview,
+  forSession,
+  hasCollaboration,
+  returnPoint,
+} from "./collaboration-model.ts";
 import {
   type DispatchStep,
   type NoticeRow,
@@ -226,5 +232,23 @@ test("projected tool + dispatch is one exchange; gaps keep unrelated windows sep
   assert.deepEqual(
     groups.map((group) => group.map((item) => [item.title, item.text, item.answerEntryId])),
     [[["导航", "检查", undefined]], [["导航", "完成", 8]]],
+  );
+});
+
+test("exchangePreview labels direction once per exchange without dropping report or localization", () => {
+  const [item] = collaboration([
+    { ...dispatch, text: "核对标题用词" },
+    { ...report, text: "已对照术语" },
+  ]);
+  assert.ok(item);
+  assert.equal(exchangePreview(item, "zh-CN"), "发出：核对标题用词 · 收到：已对照术语");
+  assert.equal(exchangePreview({ ...item, report: undefined }, "zh-CN"), "发出：核对标题用词");
+  assert.equal(
+    exchangePreview({ ...item, from: "worker", report: undefined }, "en"),
+    "核对标题用词",
+  );
+  assert.equal(
+    exchangePreview({ ...item, report: "Checked" }, "en"),
+    "Sent: 核对标题用词 · Received: Checked",
   );
 });

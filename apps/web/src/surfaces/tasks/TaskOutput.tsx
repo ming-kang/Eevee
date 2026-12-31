@@ -1,23 +1,14 @@
 import { API_PREFIX, cleanOutputText, type ProjectId } from "@eevee/protocol";
 import { taskLogPath } from "@eevee/protocol/client";
-import {
-  ArrowDown,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Download,
-  Ellipsis,
-  Search,
-  X,
-} from "lucide-react";
+import { ArrowDown, ChevronLeft, ChevronRight, Download, Ellipsis, Search, X } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { addAnnotation } from "../../composer/draft-actions.ts";
 import { useLocale } from "../../i18n.ts";
 import { client } from "../../lib/client.ts";
 import type { OwnedTask } from "../../store/task-list.ts";
 import { useTaskLog } from "../../store/tasks-store.ts";
-import { Button, ErrorBanner, errorToast, IconButton, pushToast, Spinner } from "../../ui/index.ts";
+import { InlineCopyButton } from "../../ui/copy-button.tsx";
+import { Button, ErrorBanner, IconButton, pushToast, Spinner } from "../../ui/index.ts";
 import { QuoteIcon } from "../../ui/QuoteIcon.tsx";
 import { labels } from "./labels.ts";
 import { type Reading, readingPosition, scopeKey } from "./task-memory.ts";
@@ -28,24 +19,14 @@ export type TaskTarget = { projectId: ProjectId; task: OwnedTask };
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const t = labels[useLocale()];
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1600);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-    } catch (error) {
-      errorToast(t.copyFailed, error);
-    }
-  }
   return (
-    <IconButton size="sm" aria-label={copied ? t.copied : label} disabled={!text} onClick={copy}>
-      {copied ? <Check size={14} /> : <Copy size={14} />}
-    </IconButton>
+    <InlineCopyButton
+      text={text}
+      label={label}
+      copiedLabel={t.copied}
+      errorLabel={t.copyFailed}
+      disabled={!text}
+    />
   );
 }
 

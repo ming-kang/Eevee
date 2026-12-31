@@ -1,27 +1,60 @@
+.ct-collaboration-single {
+  margin-block: 2px;
+  font: var(--ui-text-md)/20px var(--font-ui);
+}
 .ct-collaboration > .ct-fold-body { gap: 2px; }
-.ct-exchange, .ct-task-alert {
+.ct-exchange {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding-block: 4px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 6px 4px 0;
+  border-radius: var(--radius-xs);
   color: var(--text-secondary);
   text-decoration: none;
   font: var(--ui-text-md)/20px var(--font-ui);
-  white-space: nowrap;
+}
+.ct-collaboration-single > .ct-exchange {
+  padding-inline-start: var(--ct-indent);
+}
+.ct-exchange-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+  font-size: var(--ui-text-xs);
+}
+.ct-exchange-id {
+  flex: none;
+  font-family: var(--font-mono);
+  color: var(--text-tertiary);
+}
+.ct-exchange-title {
+  min-width: 0;
+  color: var(--text-body);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.ct-exchange-body {
+  min-width: 0;
+  color: var(--text-secondary);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .ct-task-alert {
   display: block;
   width: fit-content;
+  padding: 4px 0;
   padding-inline-start: var(--ct-indent);
   color: var(--danger);
-  white-space: normal;
+  text-decoration: none;
+  font: var(--ui-text-md)/20px var(--font-ui);
 }
-.ct-exchange > span:first-child { white-space: normal; overflow-wrap: anywhere; flex-shrink: 0; max-width: 65%; }
-.ct-exchange-title, .ct-exchange-body { overflow: hidden; text-overflow: ellipsis; }
-.ct-exchange-title { max-width: 46%; color: var(--text-body); }
-.ct-exchange-body { flex: 1 1 4em; color: var(--text-tertiary); }
 .ct-exchange:is(:hover, :focus-visible), .ct-task-alert:is(:hover, :focus-visible) { color: var(--link); }
-.ct-exchange:is(:hover, :focus-visible) .ct-exchange-title { color: inherit; }
+.ct-exchange:is(:hover, :focus-visible) :is(.ct-exchange-title, .ct-exchange-body) { color: inherit; }
+.ct-exchange:focus-visible, .ct-task-alert:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
 @media (pointer: coarse), (hover: none) {
   .ct-exchange, .ct-task-alert { padding-block: 12px; }
 }

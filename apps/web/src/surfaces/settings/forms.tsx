@@ -9,8 +9,23 @@ import {
 } from "react";
 import { client } from "../../lib/client.ts";
 import { useQuery } from "../../lib/use-query.ts";
-import { Button, Dialog, ErrorBanner, errorToast, pushToast } from "../../ui/index.ts";
+import { Button, Dialog, dismissToast, ErrorBanner, pushToast } from "../../ui/index.ts";
 import { useLabels } from "./labels.ts";
+import {
+  createSaveFeedback,
+  type EditorEdit,
+  runSaveAttempt,
+  saveFeedbackKey,
+} from "./save-feedback.ts";
+
+const saveFeedback = createSaveFeedback({
+  push: (input) => {
+    pushToast(input);
+  },
+  dismiss: (key) => {
+    dismissToast(key);
+  },
+});
 
 export function settingsChanged() {
   window.dispatchEvent(new Event("eevee:settings-changed"));
@@ -48,7 +63,7 @@ export function useTask() {
   return { busy, error, run, clear: () => setError(undefined) };
 }
 
-type Edit<T> = { base: T; value: T; busy: boolean; error?: unknown };
+type Edit<T> = EditorEdit<T>;
 
 export function createEditor<T>() {
   const pending = new Map<string, Edit<T>>();
@@ -70,8 +85,10 @@ export function createEditor<T>() {
     else window.removeEventListener("beforeunload", warn);
     for (const listener of listeners) listener();
   }
-  return { pending, subscribe, publish };
+  return { id: nextEditorId++, pending, subscribe, publish };
 }
+
+let nextEditorId = 1;
 
 export function useEditor<T>(
   store: ReturnType<typeof createEditor<T>>,
@@ -84,30 +101,32 @@ export function useEditor<T>(
   const t = useLabels();
   const edit = useSyncExternalStore(subscribe, () => pending.get(key));
   const base = edit?.base ?? saved;
+  const feedbackKey = saveFeedbackKey(store.id, key);
   function change(value: T) {
     if (pending.get(key)?.busy) return;
+    saveFeedback.cleared(feedbackKey);
     publish(key, deepEqualJson(value, base) ? undefined : { base, value, busy: false });
   }
   function discard() {
     if (pending.get(key)?.busy) return;
+    saveFeedback.cleared(feedbackKey);
     publish(key);
     refresh();
   }
-  async function save(commit: () => Promise<void>) {
-    if (!edit || edit.busy || pending.get(key) !== edit) return;
-    const saving = { ...edit, busy: true, error: undefined };
-    publish(key, saving);
-    try {
-      await commit();
-      if (pending.get(key) !== saving) return;
-      publish(key);
-      refresh();
-      pushToast({ tone: "success", title: successTitle ?? t.saved });
-    } catch (error) {
-      if (pending.get(key) !== saving) return;
-      publish(key, { ...edit, error });
-      errorToast(t.saveFailed, error);
-    }
+  async function save(commit: () => Promise<void>): Promise<void> {
+    await runSaveAttempt(
+      {
+        get: () => pending.get(key),
+        publish: (edit?: Edit<T>) => publish(key, edit),
+        feedback: saveFeedback,
+        feedbackKey,
+        labels: { saveFailed: t.saveFailed, retry: t.retry },
+        savedTitle: successTitle ?? t.saved,
+        refresh,
+      },
+      commit,
+      edit,
+    );
   }
   return {
     base,
@@ -115,6 +134,7 @@ export function useEditor<T>(
     busy: !!edit?.busy,
     dirty: !!edit,
     error: edit?.error,
+    feedbackKey,
     change,
     discard,
     save,
@@ -214,16 +234,30 @@ export function SaveControls({
   disabled,
   saveLabel,
 }: {
-  editor: { busy: boolean; dirty: boolean; error?: unknown; discard: () => void };
+  editor: {
+    busy: boolean;
+    dirty: boolean;
+    error?: unknown;
+    discard: () => void;
+    feedbackKey?: string;
+  };
   onSave: () => void;
   disabled?: boolean;
   saveLabel?: string;
 }) {
   const [discarding, setDiscarding] = useState(false);
   const t = useLabels();
+  const feedbackKey = editor.feedbackKey;
+  useEffect(() => (feedbackKey ? saveFeedback.mountInline(feedbackKey) : undefined), [feedbackKey]);
   return (
     <>
-      {editor.error != null && <ErrorBanner title={t.saveFailed} error={editor.error} />}
+      {editor.error != null && (
+        <ErrorBanner
+          title={t.saveFailed}
+          error={editor.error}
+          onRetry={editor.busy || disabled ? undefined : onSave}
+        />
+      )}
       <div className="st-actions">
         {editor.dirty && (
           <Button variant="outline" disabled={editor.busy} onClick={() => setDiscarding(true)}>

@@ -38,6 +38,7 @@ function Notification({ item }: { item: Toast }) {
             variant="subtle"
             onClick={() => {
               dismissToast(item.id);
+              item.onDismiss?.();
               item.action?.run();
             }}
           >
@@ -49,7 +50,10 @@ function Notification({ item }: { item: Toast }) {
         {...focusEvents}
         size="sm"
         aria-label={labels.close}
-        onClick={() => dismissToast(item.id)}
+        onClick={() => {
+          dismissToast(item.id);
+          item.onDismiss?.();
+        }}
       >
         <X size={14} />
       </IconButton>

@@ -1,8 +1,9 @@
 import type { ProjectId } from "@eevee/protocol";
-import { Copy, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAgent } from "../../store/agent-store.ts";
-import { Button, ErrorBanner, errorToast, IconButton, pushToast, Spinner } from "../../ui/index.ts";
+import { InlineCopyButton } from "../../ui/copy-button.tsx";
+import { Button, ErrorBanner, IconButton, Spinner } from "../../ui/index.ts";
 import { type Direction, matches } from "./history.ts";
 import { useLabels } from "./labels.ts";
 import type { TreeWindow } from "./use-tree.ts";
@@ -25,18 +26,8 @@ export function MarkedText({ text, terms }: { text: string; terms: readonly stri
 
 export function CopyText({ text }: { text: string }) {
   const t = useLabels();
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      pushToast({ title: t.copied, tone: "success" });
-    } catch (error) {
-      errorToast(t.copyFailed, error);
-    }
-  }
   return (
-    <IconButton size="sm" aria-label={t.copy} onClick={() => void copy()}>
-      <Copy size={14} />
-    </IconButton>
+    <InlineCopyButton text={text} label={t.copy} copiedLabel={t.copied} errorLabel={t.copyFailed} />
   );
 }
 

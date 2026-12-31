@@ -6,7 +6,7 @@ import {
   WorkerId,
 } from "@eevee/protocol";
 import { ExternalLink } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useLocale } from "../../i18n.ts";
 import { toolName } from "../../lib/tool-name.ts";
 import { ImageGallery } from "../../render/ImageGallery.tsx";
@@ -20,11 +20,13 @@ import { InlineDetail } from "./InlineDetail.tsx";
 import { labels } from "./labels.ts";
 import { messageAttachments } from "./messages.ts";
 import { messageOrigin, type ToolStep } from "./timeline.ts";
+import { useLineClipped } from "./use-line-clip.ts";
 import {
   closeWorkerTasks,
-  ordinaryInputText,
   outputPreview,
   stepMatchesReveal,
+  summaryCoversBodyText,
+  toolInputDetail,
   toolItemState,
   toolLineContent,
   workerIds,
@@ -90,10 +92,14 @@ function WorkerToolBody({
   step,
   context,
   onInspect,
+  headerText,
+  headerClipped,
 }: {
   step: ToolStep;
   context: Context;
   onInspect: InspectHandler;
+  headerText: string;
+  headerClipped: boolean;
 }) {
   const t = labels[useLocale()];
   const args = step.args ?? {};
@@ -133,7 +139,7 @@ function WorkerToolBody({
   ) : (
     <>
       {errorText && <pre className="cg-preview-pre">{errorText}</pre>}
-      {messageText && (
+      {messageText && !summaryCoversBodyText(messageText, headerText, headerClipped) && (
         <div className="cg-md-body">
           <MarkdownView
             projectId={context.projectId}
@@ -194,13 +200,17 @@ function OrdinaryToolBody({
   step,
   context,
   onInspect,
+  headerText,
+  headerClipped,
 }: {
   step: ToolStep;
   context: Context;
   onInspect: InspectHandler;
+  headerText: string;
+  headerClipped: boolean;
 }) {
   const t = labels[useLocale()];
-  const inputText = ordinaryInputText(step);
+  const inputText = toolInputDetail(step, { headerText, headerClipped });
   const out = outputPreview(step.output);
   const { images } = messageAttachments(context.projectId, undefined, step.output, t.image);
   return (
@@ -220,7 +230,7 @@ function OrdinaryToolBody({
         </>
       }
     >
-      {step.exitCode !== undefined && step.exitCode !== 0 && (
+      {step.exitCode !== undefined && step.exitCode !== 0 && headerClipped && (
         <p className="cg-fact">
           {t.exit} {step.exitCode}
         </p>
@@ -267,6 +277,11 @@ export function ToolItem({
     if (reveal !== undefined && matches) setOpen(true);
   }
 
+  const workerLine = step.name === "worker" ? workerToolLine(step, locale) : undefined;
+  const lineContent = workerLine ? workerLine.content : toolLineContent(step, t.exit);
+  const unitRef = useRef<HTMLDivElement>(null);
+  const headerClipped = useLineClipped(unitRef, ".tl-content", lineContent, open);
+
   if (step.name === "codemode") {
     return (
       <div
@@ -294,7 +309,6 @@ export function ToolItem({
     );
   }
 
-  const workerLine = step.name === "worker" ? workerToolLine(step, locale) : undefined;
   const dispatchAnchor =
     step.dispatchNote?.entryId !== undefined && step.dispatchNote.entryId !== step.entryId
       ? step.dispatchNote.entryId
@@ -302,6 +316,7 @@ export function ToolItem({
 
   return (
     <div
+      ref={unitRef}
       className="cg-unit"
       data-entry-id={step.entryId}
       data-result-id={step.resultId}
@@ -313,7 +328,7 @@ export function ToolItem({
       <ToolLine
         state={workerLine ? workerLine.state : toolItemState(step)}
         type={workerLine ? workerLine.type : toolName(step.name, locale)}
-        content={workerLine ? workerLine.content : toolLineContent(step, t.exit)}
+        content={lineContent}
         mono={workerLine ? workerLine.mono : true}
         expanded={open}
         onClick={() => setOpen(!open)}
@@ -323,9 +338,21 @@ export function ToolItem({
       )}
       {open &&
         (step.name === "worker" ? (
-          <WorkerToolBody step={step} context={context} onInspect={onInspect} />
+          <WorkerToolBody
+            step={step}
+            context={context}
+            onInspect={onInspect}
+            headerText={lineContent}
+            headerClipped={headerClipped}
+          />
         ) : (
-          <OrdinaryToolBody step={step} context={context} onInspect={onInspect} />
+          <OrdinaryToolBody
+            step={step}
+            context={context}
+            onInspect={onInspect}
+            headerText={lineContent}
+            headerClipped={headerClipped}
+          />
         ))}
     </div>
   );

@@ -1,4 +1,5 @@
 import { TicketId, WorkerId } from "@eevee/protocol";
+import { type Locale, pickLabel } from "../../i18n.ts";
 import type { NoticeRow, Step } from "./timeline.ts";
 import { plainSummary, workerIds } from "./work-model.ts";
 
@@ -121,6 +122,21 @@ function summarize({ title, latest, notice, failure, lastAnswer }: Thread) {
       report: extra ? preview(report.text) : undefined,
     },
   ];
+}
+
+export function exchangePreview(
+  item: { from: "worker" | "router"; text: string; report?: string },
+  locale: Locale,
+): string {
+  return [
+    item.text &&
+      (item.from === "router"
+        ? pickLabel(locale, `发出：${item.text}`, `Sent: ${item.text}`)
+        : item.text),
+    item.report && pickLabel(locale, `收到：${item.report}`, `Received: ${item.report}`),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function collaboration(steps: readonly Step[]) {

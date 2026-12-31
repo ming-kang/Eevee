@@ -1,11 +1,14 @@
 import { errorDetail } from "../lib/errors.ts";
+import { putToast, removeToast } from "./toast-list.ts";
 
 export type ToastInput = {
+  key?: string;
   title: string;
   detail?: string;
   tone?: "info" | "success" | "error";
   durationMs?: number;
   action?: { label: string; run(): void };
+  onDismiss?: () => void;
 };
 export type Toast = ToastInput & { id: number };
 const listeners = new Set<() => void>();
@@ -24,12 +27,12 @@ export function subscribeToasts(listener: () => void) {
     listeners.delete(listener);
   };
 }
-export function dismissToast(id: number) {
-  update(notifications.filter((item) => item.id !== id));
+export function dismissToast(idOrKey: number | string) {
+  update(removeToast(notifications, idOrKey));
 }
 export function pushToast(input: ToastInput) {
   const id = ++sequence;
-  update([...notifications.slice(-3), { ...input, id }]);
+  update(putToast(notifications, { ...input, id }));
   return id;
 }
 export function errorToast(title: string, error: unknown) {

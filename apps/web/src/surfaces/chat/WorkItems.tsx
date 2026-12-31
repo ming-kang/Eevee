@@ -1,5 +1,5 @@
 import { ExternalLink } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useLocale } from "../../i18n.ts";
 import { MarkdownView } from "../../render/MarkdownView.tsx";
 import { getRoute, navigate } from "../../router-store.ts";
@@ -9,7 +9,13 @@ import { type Context, taskTarget } from "./context.tsx";
 import { InlineDetail } from "./InlineDetail.tsx";
 import { labels } from "./labels.ts";
 import { type DispatchStep, messageOrigin, type NoticeRow, type TaskStep } from "./timeline.ts";
-import { dispatchWorkLine, noticeWorkLine, taskLineState } from "./work-model.ts";
+import { useLineClipped } from "./use-line-clip.ts";
+import {
+  dispatchWorkLine,
+  noticeWorkLine,
+  summaryCoversBodyText,
+  taskLineState,
+} from "./work-model.ts";
 
 export function WorkTaskItem({
   item,
@@ -54,8 +60,11 @@ export function WorkDispatchItem({
 }) {
   const [open, setOpen] = useState(false);
   const view = dispatchWorkLine(step);
+  const unitRef = useRef<HTMLDivElement>(null);
+  const headerClipped = useLineClipped(unitRef, ".tl-content", step.text, open);
   return (
     <div
+      ref={unitRef}
       className="cg-unit"
       data-entry-id={step.entryId}
       data-revealed={reveal !== undefined || undefined}
@@ -86,13 +95,15 @@ export function WorkDispatchItem({
             </Button>
           }
         >
-          <div className="cg-md-body">
-            <MarkdownView
-              projectId={context.projectId}
-              source={messageOrigin(step)}
-              text={step.text}
-            />
-          </div>
+          {!summaryCoversBodyText(step.text, view.content, headerClipped) && (
+            <div className="cg-md-body">
+              <MarkdownView
+                projectId={context.projectId}
+                source={messageOrigin(step)}
+                text={step.text}
+              />
+            </div>
+          )}
         </InlineDetail>
       )}
     </div>
@@ -114,9 +125,12 @@ export function WorkNoticeItem({
   const { ticketId, workerId, questionId, answerEntryId } = row;
   const view = noticeWorkLine(row, locale);
   const bodyText = row.text || row.title || "";
+  const unitRef = useRef<HTMLDivElement>(null);
+  const headerClipped = useLineClipped(unitRef, ".tl-content", view.content, open);
 
   return (
     <div
+      ref={unitRef}
       className="cg-unit"
       data-entry-id={row.entryId}
       data-revealed={reveal !== undefined || undefined}
@@ -172,11 +186,13 @@ export function WorkNoticeItem({
             </>
           }
         >
-          {bodyText && (
-            <div className="cg-md-body">
-              <MarkdownView projectId={projectId} source={messageOrigin(row)} text={bodyText} />
-            </div>
-          )}
+          {bodyText &&
+            !row.questionId &&
+            !summaryCoversBodyText(bodyText, view.content, headerClipped) && (
+              <div className="cg-md-body">
+                <MarkdownView projectId={projectId} source={messageOrigin(row)} text={bodyText} />
+              </div>
+            )}
         </InlineDetail>
       )}
     </div>

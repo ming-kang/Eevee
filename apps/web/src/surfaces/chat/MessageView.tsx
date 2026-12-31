@@ -1,5 +1,5 @@
 import type { Annotation, ProjectId } from "@eevee/protocol";
-import { ChevronRight, Clipboard, Copy, Download } from "lucide-react";
+import { ChevronRight, Clipboard, Download } from "lucide-react";
 import { type RefObject, useState } from "react";
 import { AnnotationSource, useAnnotationLink } from "../../annotations/AnnotationSource.tsx";
 import { useTextSelection } from "../../annotations/use-selection.ts";
@@ -10,6 +10,7 @@ import { ImageGallery } from "../../render/ImageGallery.tsx";
 import { UserText } from "../../render/MarkdownLink.tsx";
 import { MarkdownView } from "../../render/MarkdownView.tsx";
 import { navigate } from "../../router-store.ts";
+import { InlineCopyButton } from "../../ui/copy-button.tsx";
 import { Button, Dialog, IconButton } from "../../ui/index.ts";
 import { QuoteIcon } from "../../ui/QuoteIcon.tsx";
 import { MarkButton, MarkNotes } from "../history/MarkButton.tsx";
@@ -18,7 +19,7 @@ import type { Context } from "./Evidence.tsx";
 import { ExecutionAction } from "./Execution.tsx";
 import { labels } from "./labels.ts";
 import { messageAnnotation } from "./locations.ts";
-import { copyText, MessageActions } from "./MessageActions.tsx";
+import { MessageActions } from "./MessageActions.tsx";
 import { messageInfo } from "./message-info.ts";
 import { messageAttachments, messageText, type Paste } from "./messages.ts";
 import { messageOrigin, type ReplyRow, type UserRow } from "./timeline.ts";
@@ -69,10 +70,14 @@ function PasteButton({ paste }: { paste: Paste }) {
                 <Download size={14} />
                 {t.download}
               </Button>
-              <Button variant="solid" onClick={() => void copyText(paste.text, t)}>
-                <Copy size={14} />
-                {t.copyAll}
-              </Button>
+              <InlineCopyButton
+                text={paste.text}
+                label={t.copyAll}
+                copiedLabel={t.copied}
+                errorLabel={t.copyFailed}
+                iconOnly={false}
+                variant="solid"
+              />
             </>
           }
         >

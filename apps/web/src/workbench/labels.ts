@@ -35,7 +35,9 @@ const labels = {
     unknown: "项目已删除或不存在",
     unreadable: "无法读取项目。请备份 Eevee 数据目录并检查 Engine 日志。",
     loadFailed: "无法加载项目",
-    streamError: "无法同步项目列表",
+    streamError: "实时同步已中断",
+    streamImpact: "自动重连期间，项目列表、未读和待答状态可能滞后；恢复连接后会自动刷新。",
+    refreshList: "刷新列表",
     retry: "重试",
     back: "返回项目",
     model: "配置模型",
@@ -93,7 +95,10 @@ const labels = {
     unreadable:
       "Could not read project data. Back up the Eevee data folder and check the Engine log.",
     loadFailed: "Could not load projects",
-    streamError: "Could not sync project list",
+    streamError: "Live sync interrupted",
+    streamImpact:
+      "Reconnecting automatically. Project list, unread and question states may lag until sync resumes.",
+    refreshList: "Refresh list",
     retry: "Retry",
     back: "Back to projects",
     model: "Configure models",
