@@ -7,8 +7,15 @@
   padding: 10px clamp(14px,4.5%,35px) 20px;
   --cmp-add: 34px;
 }
-.cmp-box {
+.cmp-dock {
+  --cmp-radius: 20px;
   position: relative;
+  background: color-mix(in srgb,var(--bg-sunken),var(--bg-active) 18%);
+  border-radius: var(--cmp-radius);
+  box-shadow: 0 0 0 1px var(--border), var(--shadow-sm), 0 4px 18px #241c1009;
+}
+.cmp-dock:has(.cmp-text:focus-visible) { outline: var(--focus-outline); }
+.cmp-box {
   display: grid;
   grid-template-columns: var(--cmp-add) minmax(0,1fr) 44px;
   grid-template-areas: "add text primary";
@@ -16,18 +23,15 @@
   column-gap: 6px;
   padding: 5px 7px 5px 10px;
   background: var(--bg-raised);
-  border: 1px solid var(--control-edge);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
+  border-radius: inherit;
 }
-.cmp-box:has(> .cmp-text:focus-visible) { border-color: transparent; outline: var(--focus-outline); outline-offset: -2px; }
 .cmp-box[data-expanded=true] {
   grid-template-areas: "text text text" "clips clips clips" "add . primary";
   padding-top: 12px;
   row-gap: 4px;
 }
 .cmp-root button { flex-shrink: 0; }
-.cmp-text,.cmp-measure {
+.cmp-text,.cmp-measure,.cmp-mentions {
   padding: 0;
   margin: 0 3px;
   min-width: 0;
@@ -37,8 +41,12 @@
   letter-spacing: normal;
   tab-size: 4;
 }
+.cmp-text,.cmp-mentions { grid-area: text; }
+.cmp-mentions { height: 100%; position: relative; pointer-events: none; user-select: none; color: transparent; }
+.cmp-mentions > div { position: absolute; inset: 0; margin-block: auto; overflow: hidden; }
+.cmp-mentions span { background: var(--accent-soft); border-bottom: 1px solid color-mix(in srgb,var(--accent) 45%,transparent); }
 .cmp-text {
-  grid-area: text;
+  position: relative;
   color: var(--text-primary);
   background: transparent;
   border: none;
@@ -50,22 +58,21 @@
 }
 .cmp-box .cmp-text:focus-visible { outline: none; }
 .cmp-text::placeholder { color: var(--text-tertiary); opacity: 1; }
-.cmp-box[data-expanded=true] .cmp-text { margin-inline: 7px 9px; }
+.cmp-box[data-expanded=true] :is(.cmp-text,.cmp-mentions) { margin-inline: 7px 9px; }
 .cmp-measure {
   position: absolute;
   visibility: hidden;
   pointer-events: none;
   top: 0;
   left: calc(16px + var(--cmp-add));
-  right: 57px;
+  right: calc(57px + var(--cmp-touch,0px));
   max-height: 60px;
   overflow: hidden;
 }
-.cmp-box[data-expanded=true] .cmp-measure { right: 65px; }
+.cmp-box[data-expanded=true] .cmp-measure { right: calc(65px + var(--cmp-touch,0px)); }
 .cmp-box .cmp-add { grid-area: add; --height: var(--cmp-add); border-radius: 50%; color: var(--text-secondary); }
 .cmp-primary-slot {
   grid-area: primary;
-  position: relative;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -96,7 +103,7 @@
   position: absolute;
   right: 6px;
   bottom: calc(100% + 6px);
-  z-index: 4;
+  z-index: 5;
   width: max-content;
   max-width: min(220px, calc(100vw - 24px));
   white-space: nowrap;
@@ -110,7 +117,11 @@
   pointer-events: none;
   box-shadow: var(--shadow-sm);
 }
-.cmp-primary:is(:hover,:focus-visible) + .cmp-tip { display: block; }
+.cmp-primary:focus-visible + .cmp-tip { display: block; }
+@media (hover:hover) {
+  .cmp-primary:hover + .cmp-tip { display: block; }
+}
+.cmp-dock[data-menu] .cmp-tip,.cmp-notices:not(:empty) + .cmp-dock .cmp-tip { display: none; }
 .cmp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cmp-drop {
   position: absolute;
@@ -123,24 +134,7 @@
   place-items: center;
   pointer-events: none;
 }
-.cmp-options {
-  position: absolute;
-  z-index: 3;
-  bottom: calc(100% + 6px);
-  inset-inline: 0;
-  display: grid;
-  grid-template-columns: minmax(0,1fr);
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
-  padding: 6px;
-  font-size: var(--ui-text-md);
-  max-height: min(265px,35dvh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.cmp-options button,.cmp-clip-main,.cmp-row-text {
+.cmp-clip-main {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -151,16 +145,12 @@
   border: none;
   text-align: start;
 }
-.cmp-options button { min-height: 32px; gap: 8px; border-radius: var(--radius-sm); }
-.cmp-options > * { padding: 5px 9px; }
-.cmp-options [aria-selected=true] { background: var(--bg-selected); color: var(--text-primary); }
-.cmp-options svg,.cmp-clip svg { flex: none; }
-.cmp-options span,.cmp-clip-main span,.cmp-row-text span {
+.cmp-clip svg { flex: none; }
+.cmp-clip-main span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cmp-options button span+span { margin-left: auto; max-width: 55%; font-size: var(--ui-text-xs); color: var(--text-tertiary); }
 .cmp-clips {
   grid-area: clips;
   display: flex;
@@ -186,9 +176,9 @@
 .cmp-clip[data-status=failed] { border-color: color-mix(in srgb,var(--danger) 40%,transparent); background: var(--danger-soft); color: var(--danger); }
 .cmp-clip[data-status=failed] span+span { color: inherit; flex-shrink: 1; }
 .cmp-clip[data-status=failed] .cmp-clip-main span:first-of-type { flex: 0 1 auto; max-width: 45%; }
-.cmp-clip .ui-button,.cmp-queue .ui-button { color: inherit; }
+.cmp-clip .ui-button { color: inherit; }
 .cmp-clip button:focus-visible { outline-offset: -2px; }
-.cmp-clip button:hover,.cmp-row-text:hover { color: var(--text-primary); }
+.cmp-clip button:hover { color: var(--text-primary); }
 .cmp-editor {
   display: block;
   width: 100%;
@@ -200,28 +190,19 @@
   font: var(--reading-size)/1.6 var(--font-prose);
 }
 textarea.cmp-editor { height: 45dvh; resize: vertical; }
-textarea.cmp-feedback { height: 112px; }
-.cmp-source,.cmp-quote { overflow-wrap: anywhere; }
-.cmp-quote { margin: 12px 0; white-space: pre-wrap; padding-left: 12px; border-left: 2px solid var(--control-edge); font: var(--reading-size)/1.65 var(--font-prose); color: var(--text-secondary); }
 .cmp-image { max-width: 100%; max-height: 60dvh; margin: auto; display: block; }
 canvas.cmp-image { touch-action: none; cursor: crosshair; }
 .cmp-notices { display: flex; flex-direction: column; gap: 5px; max-height: min(220px,28dvh); overflow: auto; overscroll-behavior: contain; }
 .cmp-notices:not(:empty) { margin-bottom: 6px; }
-.cmp-error,.cmp-info,.cmp-queue { color: var(--text-secondary); font-size: var(--ui-text-xs); }
-.cmp-error,.cmp-info,.cmp-queue-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.cmp-error,.cmp-info { color: var(--text-secondary); font-size: var(--ui-text-xs); }
+.cmp-error,.cmp-info { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .cmp-info,.cmp-error { padding: 5px 9px; border-radius: var(--radius-sm); background: var(--bg-hover); }
 .cmp-error { color: var(--danger); background: var(--danger-soft); }
 .cmp-error>span,.cmp-info>span { flex: 1; overflow-wrap: anywhere; min-width: 0; }
-.cmp-queue { background: var(--bg-sunken); border-radius: var(--radius-md); padding: 6px 8px 6px 11px; }
-.cmp-queue-row { min-height: 30px; gap: 3px; }
-.cmp-queue-row > span { flex: none; }
-.cmp-row-text { flex: 1; font-size: var(--ui-text-md); }
-.cmp-row-text[aria-expanded=true] span { white-space: pre-wrap; overflow-wrap: anywhere; }
-.cmp-count { display: inline-flex; align-items: center; gap: 2px; }
 @media (pointer:coarse) {
   .cmp-root { --cmp-add:44px; }
-  .cmp-box[data-touch="true"] { grid-template-columns: var(--cmp-add) minmax(0,1fr) auto 44px; grid-template-areas: "add text touch primary"; }
+  .cmp-box[data-touch="true"] { --cmp-touch: 66px; grid-template-columns: var(--cmp-add) minmax(0,1fr) calc(var(--cmp-touch) - 6px) 44px; grid-template-areas: "add text touch primary"; }
   .cmp-box[data-touch="true"][data-expanded="true"] { grid-template-areas: "text text text text" "clips clips clips clips" "add . touch primary"; }
-  .cmp-box .cmp-touch { display: inline-flex; grid-area: touch; --height: 32px; min-height: 32px; color: var(--text-primary); }
-  .cmp-root button,.cmp-clip-main,.cmp-row-text { min-height: 44px; min-width: 44px; }
+  .cmp-box .cmp-touch { display: inline-flex; grid-area: touch; padding-inline: 0; --height: 32px; min-height: 32px; color: var(--text-primary); }
+  .cmp-box button,.cmp-clip-main { min-height: 44px; min-width: 44px; }
 }

@@ -15,12 +15,21 @@ import { FilePicker } from "../path-picker/PathPicker.tsx";
 import { useAgent } from "../store/agent-store.ts";
 import type { ComposerProps } from "../surfaces/contracts.ts";
 import { IconButton, pushToast } from "../ui/index.ts";
+import { BackLayer } from "./BackLayer.tsx";
 import { Clips } from "./Clips.tsx";
 import { quoteLinks } from "./completion-model.ts";
 import { hasContent, isLongPaste, readyFile } from "./draft-model.ts";
 import { draftStore } from "./draft-store.ts";
-import { composing, enterAction, recall } from "./input-model.ts";
+import {
+  applyTextEdit,
+  composing,
+  enterAction,
+  recall,
+  rememberSelection,
+  restoreSelection,
+} from "./input-model.ts";
 import { useLabels } from "./labels.ts";
+import { Mentions } from "./Mentions.tsx";
 import { Primary } from "./Primary.tsx";
 import { useQueue } from "./Queue.tsx";
 import { readSendShortcut } from "./send-shortcut.ts";
@@ -47,39 +56,31 @@ function Dock({ projectId, active, spirit }: ComposerProps & { spirit?: ReactNod
   const ended = useRef(0);
   const disabled = !active || !!loading;
   const { view, live, connection } = useAgent(projectId, { kind: "router" }, { active });
-  const queue = useQueue(projectId, active, store, view, connection === "open");
+  const queue = useQueue(projectId, active, store, view, connection === "open", area);
   const send = useSend(projectId, active, store, queue, live);
-  const completions = useCompletions(projectId, store, area, active);
+  const completions = useCompletions(projectId, store, active);
   const uploads = useUploads(projectId, store);
-  const extras = !!(
-    draft.attachments.length ||
-    draft.pastes.length ||
-    draft.annotations.length ||
-    draft.returned ||
-    queue.expanded
-  );
+  const extras = !!(draft.attachments.length || draft.pastes.length);
   const { probe, expanded } = useLayout(area, text, extras, active);
   useAction("focus-composer", () => store.focus(true));
   useLayoutEffect(() => {
+    const node = area.current;
+    if (disabled || !node) return;
+    restoreSelection(store.snapshot().draft, node);
+    return () => rememberSelection(store.snapshot().draft, node);
+  }, [disabled, store]);
+  useLayoutEffect(() => {
     if (!disabled && focus && area.current) {
-      area.current.focus({ preventScroll: true });
-      area.current.setSelectionRange(text.length, text.length);
+      restoreSelection(draft, area.current, true);
       store.focus(false);
     }
-  }, [disabled, focus, store, text]);
+  }, [disabled, focus, store, draft]);
   function insert(value: string) {
     const node = area.current;
     if (!node || disabled) return;
     const start = text.slice(0, node.selectionStart) + value;
-    const next = start + text.slice(node.selectionEnd);
-    store.change((draft) => ({ ...draft, text: next }));
+    applyTextEdit(store, { text: start + text.slice(node.selectionEnd), cursor: start.length });
     completions.close();
-    requestAnimationFrame(() => {
-      if (node.value === next && node.isConnected && !node.disabled) {
-        node.focus();
-        node.setSelectionRange(start.length, start.length);
-      }
-    });
   }
   function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
     if (disabled) return;
@@ -169,6 +170,8 @@ function Dock({ projectId, active, spirit }: ComposerProps & { spirit?: ReactNod
       node.selectionStart !== node.selectionEnd ||
       (node.selectionStart !== 0 && node.selectionStart !== text.length) ||
       extras ||
+      draft.returned ||
+      draft.annotations.length ||
       (!text && hasContent(draft))
     )
       return;
@@ -222,79 +225,88 @@ function Dock({ projectId, active, spirit }: ComposerProps & { spirit?: ReactNod
       }}
     >
       <div className="cmp-notices">
-        {queue.tray}
+        {queue.notice}
         {send.notices}
-        <SelectionPreview projectId={projectId} active={active} area={area} />
+        <SelectionPreview projectId={projectId} area={area} />
       </div>
-      <div
-        className="cmp-box"
-        data-expanded={expanded}
-        data-over={drag}
-        data-touch={send.touch ? "true" : undefined}
-      >
+      <div className="cmp-dock" data-menu={completions.menu ? true : undefined}>
         {completions.menu}
         {spirit}
-        <IconButton
-          className="cmp-add"
-          disabled={disabled}
-          aria-label={t.local}
-          title={t.local}
-          onClick={() => setLocal("")}
-        >
-          <Plus size={20} strokeWidth={1.65} />
-        </IconButton>
-        <div className="cmp-measure" ref={probe} aria-hidden="true">
-          {text.length < 1000 ? text : "\n\n"}
-        </div>
-        <textarea
-          className="cmp-text"
-          ref={area}
-          name="routerMessage"
-          aria-label={t.input}
-          placeholder={loading ? t.loading : send.running ? t.running : t.input}
-          rows={1}
-          disabled={disabled}
-          value={text}
-          {...completions.attrs}
-          onBlur={completions.close}
-          onPaste={paste}
-          onKeyDown={keyDown}
-          onChange={(event) => {
-            const node = event.currentTarget;
-            const next = node.value;
-            store.change((draft) => ({ ...draft, text: next }));
-            setHistory(undefined);
-            if (!ime.current) completions.update(next, node.selectionStart);
-          }}
-          onSelect={(event) => {
-            const node = event.currentTarget;
-            if (!completions.menu || ime.current) return;
-            if (node.selectionStart !== node.selectionEnd) completions.close();
-            else completions.update(node.value, node.selectionStart);
-          }}
-          onCompositionStart={() => {
-            ime.current = true;
-            completions.close();
-          }}
-          onCompositionEnd={(event) => {
-            ime.current = false;
-            if (/Apple/.test(navigator.vendor)) ended.current = performance.now();
-            completions.update(event.currentTarget.value, event.currentTarget.selectionStart);
-          }}
-        />
-        <Clips store={store} projectId={projectId} uploads={uploads} reference={setLocal} />
-        {send.touch}
-        <Primary
+        <BackLayer
+          key={draft.returned?.id ?? "draft"}
           projectId={projectId}
-          active={active}
-          view={view}
-          busy={send.busy}
-          label={send.buttonLabel}
-          disabled={send.disabled}
-          stop={send.stop}
-          onClick={() => (send.stop ? void queue.stop() : send.submit())}
+          queue={queue}
+          store={store}
         />
-        {drag && <span className="cmp-drop">{t.drop}</span>}
+        <div
+          className="cmp-box"
+          data-expanded={expanded}
+          data-over={drag}
+          data-touch={send.touch ? "true" : undefined}
+        >
+          <IconButton
+            className="cmp-add"
+            disabled={disabled}
+            aria-label={t.local}
+            title={t.local}
+            onClick={() => setLocal("")}
+          >
+            <Plus size={20} strokeWidth={1.65} />
+          </IconButton>
+          <div className="cmp-measure" ref={probe} aria-hidden="true">
+            {text.length < 1000 ? text : "\n\n"}
+          </div>
+          <Mentions area={area} text={text} />
+          <textarea
+            className="cmp-text"
+            ref={area}
+            name="routerMessage"
+            aria-label={t.input}
+            placeholder={loading ? t.loading : send.running ? t.running : t.input}
+            rows={1}
+            disabled={disabled}
+            value={text}
+            {...completions.attrs}
+            onBlur={completions.close}
+            onPaste={paste}
+            onKeyDown={keyDown}
+            onChange={(event) => {
+              const node = event.currentTarget;
+              const next = node.value;
+              store.change((draft) => ({ ...draft, text: next }));
+              setHistory(undefined);
+              if (!ime.current) completions.update(next, node.selectionStart);
+            }}
+            onSelect={(event) => {
+              const node = event.currentTarget;
+              if (!completions.menu || ime.current) return;
+              if (node.selectionStart !== node.selectionEnd) completions.close();
+              else completions.update(node.value, node.selectionStart);
+            }}
+            onCompositionStart={() => {
+              ime.current = true;
+              completions.close();
+            }}
+            onCompositionEnd={(event) => {
+              ime.current = false;
+              if (/Apple/.test(navigator.vendor)) ended.current = performance.now();
+              completions.update(event.currentTarget.value, event.currentTarget.selectionStart);
+            }}
+          />
+          <Clips store={store} projectId={projectId} uploads={uploads} reference={setLocal} />
+          {send.touch}
+          <Primary
+            projectId={projectId}
+            active={active}
+            view={view}
+            busy={send.busy}
+            label={send.buttonLabel}
+            disabled={send.disabled}
+            stop={send.stop}
+            onClick={() => (send.stop ? void queue.stop() : send.submit())}
+          />
+          {drag && <span className="cmp-drop">{t.drop}</span>}
+        </div>
       </div>
       {active && local !== undefined && (
         <FilePicker

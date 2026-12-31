@@ -85,6 +85,25 @@ test("copy preserves the original message and carries selected files by root lin
   );
 });
 
+test("inline workspace mentions hide only the exact visible duplicate", () => {
+  const file = { kind: "workspace", workspace: "work", path: "same.txt" } as const;
+  const other = { ...file, workspace: "ws-1" } as const;
+  const text = "检查@work/same.txt。";
+  const input = { text, files: [file, other] };
+  const result = messageAttachments(projectId, input, [], "image");
+  assert.deepEqual(result.files, [other]);
+  assert.equal(
+    messageText({ kind: "user", key: "a", content: text, bodyText: text, items: [], input }),
+    `${text}\n\neevee:ws-1/same.txt`,
+  );
+  const paste = {
+    ...input,
+    text: `body\n\n${text}`,
+    pastes: [{ name: "block", length: text.length }],
+  };
+  assert.deepEqual(messageAttachments(projectId, paste, [], "image").files, [file, other]);
+});
+
 test("only same-project blobs or inline image data are used; asset images replace corresponding model previews", () => {
   const id = AssetId.from(1);
   const img = { type: "image", mimeType: "image/png" };

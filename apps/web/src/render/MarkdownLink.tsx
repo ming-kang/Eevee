@@ -6,7 +6,7 @@ import { formatHash } from "../route.ts";
 import { getRoute, navigate } from "../router-store.ts";
 import { errorToast } from "../ui/index.ts";
 import { labels } from "./labels.ts";
-import { userFileLinks } from "./lexer.ts";
+import { userTextLinks } from "./lexer.ts";
 import { ContentSource, type DeferredLink, parseMarkdownLink, resolveLink } from "./links.ts";
 
 export function UserText({
@@ -23,7 +23,7 @@ export function UserText({
   let offset = 0;
   return (
     <ContentSource value={entryId === undefined ? undefined : { entryId }}>
-      {userFileLinks(text).map(({ raw, href }) => {
+      {userTextLinks(text).map(({ raw, href }) => {
         offset += raw.length;
         const content = render(raw);
         return href ? (

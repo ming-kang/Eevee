@@ -13,6 +13,7 @@ import {
 } from "@eevee/core";
 import {
   type AssetAttachment,
+  fileMentionTokens,
   formatEeveeRef,
   knownFileType,
   type MessageAttachment,
@@ -30,7 +31,6 @@ const binaryEnv: ExecutionEnv = new NodeExecutionEnv({ cwd: process.cwd() });
 
 type WorkspaceAttachment = Extract<MessageAttachment, { kind: "workspace" }>;
 
-const AT_TOKEN = /(?:^|\s)@("[^"]+"|[^\s@]+)/g;
 const TRAILING_PUNCT = /[.,;:!?)\]]+$/;
 
 function mentionCandidates(raw: string): string[] {
@@ -78,8 +78,17 @@ async function* selectedFiles(options: MessageOptions) {
   }
   const tokens = new Set<string>();
   const text = options.mentionText ?? options.text;
-  for (const [, token] of text.matchAll(AT_TOKEN)) {
-    if (!token || tokens.has(token)) continue;
+  for (const token of fileMentionTokens(text)) {
+    if (typeof token !== "string") {
+      const file: WorkspaceAttachment = {
+        kind: "workspace",
+        workspace: token.workspace,
+        path: token.path,
+      };
+      if (first(file)) yield { file, path: await sourcePath(file, options) };
+      continue;
+    }
+    if (tokens.has(token)) continue;
     tokens.add(token);
     for (const path of mentionCandidates(token)) {
       if (isAbsolute(path)) continue;

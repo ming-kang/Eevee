@@ -6,9 +6,22 @@ import {
   type MessageAttachment,
   type ProjectId,
   type RouterInputData,
+  workspaceMentions,
 } from "@eevee/protocol";
 
 import type { ReplyRow, UserRow } from "./timeline.ts";
+
+function separateAttachments(input: RouterInputData | undefined) {
+  const files = input?.files ?? input?.attachments ?? [];
+  if (!input || !files.some((file) => file.kind === "workspace")) return files;
+  const { bodyText } = splitPastedSegments(input.text, input.pastes);
+  const visible = new Set(
+    workspaceMentions(bodyText).map(({ workspace, path }) => `${workspace}:${path}`),
+  );
+  return files.filter(
+    (file) => file.kind !== "workspace" || !visible.has(`${file.workspace}:${file.path}`),
+  );
+}
 
 export function messageText(row: UserRow | ReplyRow) {
   if (row.kind === "assistant") return row.text;
@@ -23,7 +36,7 @@ export function messageText(row: UserRow | ReplyRow) {
         .filter(Boolean)
         .join("\n"),
     ) ?? [];
-  const files = (row.input?.files ?? row.input?.attachments ?? []).map((file) =>
+  const files = separateAttachments(row.input).map((file) =>
     file.kind === "workspace"
       ? formatEeveeRef({ kind: "file", workspace: file.workspace, path: file.path })
       : file.kind === "asset"
@@ -80,7 +93,7 @@ export function messageAttachments(
 ) {
   const files: MessageAttachment[] = [];
   const images: { src: string; name: string }[] = [];
-  for (const file of input?.files ?? input?.attachments ?? []) {
+  for (const file of separateAttachments(input)) {
     if (file.kind === "asset" && imageMime.test(file.mimeType)) {
       images.push({ name: file.name, src: assetUrl(projectId, file.assetId) });
     } else files.push(file);

@@ -3,7 +3,7 @@ import test from "node:test";
 import { type Annotation, ProjectId } from "@eevee/protocol";
 import { emptyDraft } from "../composer/draft-model.ts";
 import { sourceRoute } from "../lib/annotation-route.ts";
-import { createSelection, historyAnnotation, mayFollowUp } from "./selection.ts";
+import { createCopyGuard, createSelection, historyAnnotation, mayFollowUp } from "./selection.ts";
 
 const project = ProjectId.parse("p-43e621adb6");
 const other = ProjectId.parse("p-79a6cd5180");
@@ -105,4 +105,30 @@ test("history tool calls and results keep their distinct entry ids and model ind
     historyAnnotation({ ...shared, entryId: "51", toolPart: "result" }, "incomplete"),
     undefined,
   );
+});
+
+test("copy guard tracks range boundaries so a fresh Range wrapper after copy does not reopen preview", () => {
+  const textNode = { id: "t1" };
+  const endNode = { id: "t2" };
+  const guard = createCopyGuard();
+  const original = {
+    startContainer: textNode,
+    startOffset: 2,
+    endContainer: endNode,
+    endOffset: 6,
+  };
+  assert.equal(guard.has(original), false);
+  guard.remember(original);
+  const wrapper = { startContainer: textNode, startOffset: 2, endContainer: endNode, endOffset: 6 };
+  assert.equal(guard.has(wrapper), true);
+  assert.equal(guard.has({ ...wrapper, startOffset: 3 }), false);
+  guard.reset();
+  assert.equal(guard.has(original), false);
+});
+
+test("offering the same source and excerpt already in draft with different feedback is skipped", () => {
+  const preview = createSelection();
+  const draft = { ...emptyDraft(), annotations: [{ ...item, feedback: "已有批注" }] };
+  preview.offer(project, Symbol(), { ...item }, noop, { draft, sending: false });
+  assert.equal(preview.snapshot(), undefined);
 });

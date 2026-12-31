@@ -67,6 +67,40 @@ test("selected nested files and repeated typed mentions expose the same stable r
   });
 });
 
+test("explicit mentions bind the exact root and path, including quoted text and punctuation", async () => {
+  await withTempDir(async (root) => {
+    const docs = join(root, "docs");
+    await mkdir(docs);
+    await mkdir(join(root, "ws-2"));
+    for (const dir of [root, docs, join(root, "ws-2")]) await writeFile(join(dir, "记录.md"), dir);
+    await writeFile(join(docs, "a @记录.md，1.md"), "second");
+    const workspaces = roots(root, docs).toReversed();
+    const text =
+      '对照@ws-2/记录.md，和 @"ws-2/a %40记录.md，1.md"。 @ws-2/记录.md. `示例 @ws-1/记录.md`';
+    const { files } = await buildUserMessageContent({ text, workspaces });
+    assert.deepEqual(
+      files.map((f) => f.kind === "workspace" && [f.workspace, f.path]),
+      [
+        ["ws-2", "记录.md"],
+        ["ws-2", "a @记录.md，1.md"],
+      ],
+    );
+    const mixed = await buildUserMessageContent({
+      workspaces,
+      text: "@ws-1/记录.md @ws-2/记录.md",
+      attachments: [{ kind: "workspace", workspace: "ws-2", path: "记录.md" }],
+    });
+    assert.deepEqual(
+      mixed.files.map((file) => file.kind === "workspace" && file.workspace),
+      ["ws-2", "ws-1"],
+    );
+    await assert.rejects(
+      buildUserMessageContent({ text: "@ws-2/记录.md", workspaces: roots(root) }),
+      { code: "workspace_not_found" },
+    );
+  });
+});
+
 test("repeating a typed file mention does not repeat the workspace lookup", async (t) => {
   await withTempDir(async (root) => {
     const workspaces = roots(root, join(root, "docs"));

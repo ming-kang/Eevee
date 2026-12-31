@@ -9,7 +9,7 @@ import { Button, Dialog, errorToast, IconButton, pushToast } from "../ui/index.t
 import { compactRequest } from "./completion-model.ts";
 import { canSend, emptyDraft } from "./draft-model.ts";
 import type { DraftStore } from "./draft-store.ts";
-import { stoppable } from "./input-model.ts";
+import { blocksCompaction, stoppable } from "./input-model.ts";
 import { useLabels } from "./labels.ts";
 import type { useQueue } from "./Queue.tsx";
 
@@ -42,14 +42,7 @@ export function useSend(
     };
   }, [active, issue, readiness.refresh]);
   const compact = compactRequest(draft.text);
-  const compactBlocked =
-    !!compact &&
-    !!(
-      draft.pastes.length ||
-      draft.attachments.length ||
-      draft.annotations.length ||
-      draft.returned
-    );
+  const compactBlocked = !!compact && blocksCompaction(draft);
   const busy = sending || !!queue.busy;
   const locked = !active || loading || busy;
   const running = live?.run !== undefined;
@@ -113,7 +106,7 @@ export function useSend(
         event.keyCode === 229 ||
         event.repeat ||
         (event.target instanceof Element &&
-          !event.target.closest(".cmp-root") &&
+          !event.target.closest(".cmp-text") &&
           event.target.closest('input,textarea,select,[contenteditable="true"]')) ||
         document.querySelector("dialog[open]")
       )

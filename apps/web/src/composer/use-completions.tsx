@@ -1,8 +1,8 @@
-import { isClosedTicket, type ProjectId, projectFileRoots } from "@eevee/protocol";
-import { FileText, Hash, Slash } from "lucide-react";
+import { isClosedTicket, type ProjectId, projectFileRoots, ticketSearchId } from "@eevee/protocol";
+import { AlignLeft, FileText, Sparkles, SquareTerminal, Ticket } from "lucide-react";
 import {
+  Fragment,
   type KeyboardEvent,
-  type RefObject,
   useEffect,
   useId,
   useLayoutEffect,
@@ -10,20 +10,49 @@ import {
   useRef,
   useState,
 } from "react";
+import { useLocale } from "../i18n.ts";
 import { client } from "../lib/client.ts";
 import { useQuery } from "../lib/use-query.ts";
+import { createHighlighter, type HighlightFn, trailEntries } from "../shell-overlays/file-rows.ts";
 import { useProject, useProjects } from "../store/projects-store.ts";
 import {
   type Completion,
+  commandChoices,
   completionTabEnter,
   fileChoices,
   insertCompletion,
   triggerAt,
 } from "./completion-model.ts";
-import { readyFile } from "./draft-model.ts";
 import type { DraftStore } from "./draft-store.ts";
-import { enterAction } from "./input-model.ts";
+import { applyTextEdit, enterAction } from "./input-model.ts";
 import { useLabels } from "./labels.ts";
+import "./completions.css";
+
+const groups = {
+  "zh-CN": {
+    command: "指令",
+    template: "提示模板",
+    skill: "技能",
+    ticket: "工单",
+    file: "文件",
+    work: "项目文件",
+  },
+  en: {
+    command: "Commands",
+    template: "Prompt templates",
+    skill: "Skills",
+    ticket: "Tickets",
+    file: "Files",
+    work: "Project files",
+  },
+};
+const icons = {
+  command: SquareTerminal,
+  template: AlignLeft,
+  skill: Sparkles,
+  ticket: Ticket,
+  file: FileText,
+};
 
 async function loadCommands(projectId: ProjectId, signal: AbortSignal) {
   const [templates, skills] = await Promise.allSettled([
@@ -34,45 +63,72 @@ async function loadCommands(projectId: ProjectId, signal: AbortSignal) {
   if (templates.status === "fulfilled")
     for (const { name, description, argumentHint } of templates.value.templates) {
       commands.push({
-        kind: "command",
+        kind: "template",
         insert: `/${name}`,
-        label: `/${name}`,
-        hint: [argumentHint, description].filter(Boolean).join(" · "),
+        label: description || name,
+        hint: [`/${name}`, argumentHint].filter(Boolean).join(" "),
       });
     }
   if (skills.status === "fulfilled")
     for (const { name, description, effectiveMode } of skills.value.skills) {
       if (effectiveMode !== "disabled")
         commands.push({
-          kind: "command",
+          kind: "skill",
           insert: `/skill:${name}`,
-          label: `/skill:${name}`,
-          hint: description,
+          label: description || name,
+          hint: `/skill:${name}`,
         });
     }
   return { commands, failed: templates.status === "rejected" || skills.status === "rejected" };
 }
 
-export function useCompletions(
-  projectId: ProjectId,
-  store: DraftStore,
-  area: RefObject<HTMLTextAreaElement | null>,
-  active: boolean,
-) {
+function marked(text: string, highlight: HighlightFn) {
+  let offset = 0;
+  return highlight(text).map((part) => {
+    offset += part.text.length;
+    return part.hit ? <mark key={offset}>{part.text}</mark> : part.text;
+  });
+}
+
+function directory(item: Completion, options: Completion[], highlight: HighlightFn) {
+  const segments = item.hint.split("/");
+  const peers = options
+    .filter((other) => other.kind === "file" && other.label === item.label && other !== item)
+    .map((other) => other.hint.split("/"));
+  const keyDirs = segments.map((segment, i) => peers.some((peer) => peer[i] !== segment));
+  return (
+    <span className="cmp-trail">
+      {trailEntries(segments, keyDirs).map((entry) => (
+        <Fragment key={entry.key}>
+          {entry.separator && <span className="cmp-separator">/</span>}
+          <span className={entry.keyDir ? "cmp-distinct" : undefined}>
+            {marked(entry.segment, highlight)}
+          </span>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
+export function useCompletions(projectId: ProjectId, store: DraftStore, active: boolean) {
   const t = useLabels();
+  const labels = groups[useLocale()];
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
-  const [target, setTarget] = useState<{ text: string; cursor: number }>();
-  const [index, setIndex] = useState(0);
+  const [target, setTarget] = useState<{ projectId: ProjectId; text: string; cursor: number }>();
+  const [selection, setSelection] = useState<string>();
   const text = store.snapshot().draft.text;
-  const trigger = active && target?.text === text ? triggerAt(text, target.cursor) : undefined;
+  const trigger =
+    active && target?.projectId === projectId && target.text === text
+      ? triggerAt(text, target.cursor)
+      : undefined;
   const mention = trigger?.kind === "mention";
   const slash = trigger?.kind === "slash";
+  const inline = !!trigger?.start;
   const q = trigger?.query ?? "";
   const { tickets } = useProject(projectId, { active: mention });
   const project = useProjects().projects.find((project) => project.id === projectId);
-  const roots = useMemo(() => (project ? projectFileRoots(project) : undefined), [project]);
-  const templates = useQuery(`${projectId}:commands`, slash, (signal) =>
+  const commands = useQuery(`${projectId}:commands`, slash, (signal) =>
     loadCommands(projectId, signal),
   );
   const [debounced, setDebounced] = useState("");
@@ -81,104 +137,116 @@ export function useCompletions(
       setDebounced("");
       return;
     }
-    const timer = window.setTimeout(() => setDebounced(q), 150);
+    const timer = window.setTimeout(() => setDebounced(q), 120);
     return () => window.clearTimeout(timer);
   }, [mention, q]);
   const files = useQuery(`${projectId}:files:${q}`, mention && q === debounced, (signal) =>
-    client.listProjectFiles(projectId, { q, limit: 8, signal }),
+    client.listProjectFiles(projectId, { q, limit: q ? 8 : 2, signal }),
   );
-  const found = useQuery(`${projectId}:tickets:${q}`, mention && !!q && q === debounced, (signal) =>
-    client.searchTickets(projectId, { q, limit: 8 }, signal),
+  const ticketQuery = q.replace(/^#(?=\d)/, "");
+  const found = useQuery(
+    `${projectId}:tickets:${ticketQuery}`,
+    mention && !!q && q === debounced,
+    (signal) => client.searchTickets(projectId, { q: ticketQuery, limit: 8 }, signal),
   );
+  const loading = slash ? commands.loading : files.loading || found.loading || q !== debounced;
+  const failed = slash ? commands.data?.failed || commands.error : files.error || found.error;
   const options = useMemo(() => {
-    const needle = q.toLowerCase();
     if (slash) {
       const compact: Completion = {
         kind: "command",
-        label: "/compact",
-        hint: t.compact,
+        label: t.compact,
         insert: "/compact",
+        hint: "/compact",
       };
-      const rank = (c: Completion) =>
-        c.label.toLowerCase().startsWith(`/${needle}`)
-          ? 0
-          : c.label.toLowerCase().includes(needle)
-            ? 1
-            : 2;
-      return [compact, ...(templates.data?.commands ?? [])]
-        .filter((c) => rank(c) !== 2 || c.hint.toLowerCase().includes(needle))
-        .sort((a, b) => rank(a) - rank(b))
-        .slice(0, 20);
+      if (loading && q) return [];
+      return commandChoices([compact, ...(commands.data?.commands ?? [])], q, inline);
     }
-    if (!mention) return [];
+    if (!mention || loading) return [];
     const matches =
       found.data?.tickets ??
       tickets.filter((ticket) =>
         !q
           ? !isClosedTicket(ticket)
-          : `${ticket.id} ${ticket.title}`.toLowerCase().includes(needle),
+          : `${ticket.id} ${ticket.title}`.toLowerCase().includes(ticketQuery.toLowerCase()),
       );
     const ticketOptions = matches.slice(0, 8).map(
       ({ id, title }): Completion => ({
         kind: "ticket",
-        label: `${id} · ${title}`,
+        label: `#${id.slice(2)} ${title}`,
         insert: `@${id}`,
         hint: "",
       }),
     );
-    const suggestions = fileChoices(files.data?.files ?? [], roots);
-    if (suggestions[0]?.label.toLowerCase() === needle) return [...suggestions, ...ticketOptions];
-    return [...ticketOptions.slice(0, 5), ...suggestions, ...ticketOptions.slice(5)];
-  }, [mention, slash, q, found.data, tickets, files.data, roots, templates.data, t.compact]);
-  const loading = slash
-    ? templates.loading
-    : files.loading || found.loading || (!!q && q !== debounced);
-  const failed = slash ? templates.data?.failed || templates.error : files.error || found.error;
-  const selected = Math.min(index, options.length - 1);
+    const suggestions = fileChoices(
+      files.data?.files ?? [],
+      project ? projectFileRoots(project) : [],
+      labels.work,
+    );
+    return ticketSearchId(ticketQuery) && !suggestions.some((file) => file.label === q)
+      ? [...ticketOptions, ...suggestions]
+      : [...suggestions, ...ticketOptions];
+  }, [
+    mention,
+    slash,
+    inline,
+    q,
+    ticketQuery,
+    found.data,
+    tickets,
+    files.data,
+    project,
+    commands.data,
+    t.compact,
+    loading,
+    labels.work,
+  ]);
+  const selected = selection
+    ? options.findIndex((option) => option.insert === selection)
+    : options.length
+      ? 0
+      : -1;
   useLayoutEffect(() => {
-    if (selected >= 0) list.current?.children[selected]?.scrollIntoView({ block: "nearest" });
+    const menu = list.current;
+    const choice = menu?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!menu || !choice) return;
+    if (!selected) menu.scrollTop = 0;
+    else if (choice.offsetTop < menu.scrollTop) menu.scrollTop = choice.offsetTop;
+    else if (choice.offsetTop + choice.offsetHeight > menu.scrollTop + menu.clientHeight)
+      menu.scrollTop = choice.offsetTop + choice.offsetHeight - menu.clientHeight;
   }, [selected]);
   function close() {
     setTarget(undefined);
+    setSelection(undefined);
   }
   function update(text: string, cursor: number) {
-    setTarget({ text, cursor });
-    setIndex(0);
+    if (target?.projectId === projectId && target.text === text && target.cursor === cursor) return;
+    setTarget({ projectId, text, cursor });
+    setSelection(undefined);
   }
   function pick(item: Completion) {
     if (!trigger || store.snapshot().draft.text !== text) return;
-    const result = insertCompletion(text, trigger, item);
-    store.change((current) => ({
-      ...current,
-      text: result.text,
-      attachments: item.attachment
-        ? [...current.attachments, readyFile(item.attachment)]
-        : current.attachments,
-    }));
+    applyTextEdit(store, insertCompletion(text, trigger, item));
     close();
-    requestAnimationFrame(() => {
-      const node = area.current;
-      if (node?.value !== result.text || node.disabled) return;
-      node.focus();
-      node.setSelectionRange(result.cursor, result.cursor);
-    });
   }
   function handle(event: KeyboardEvent<HTMLTextAreaElement>, modifier = false) {
     if (!trigger) return false;
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
     if (event.key === "Escape") close();
-    else if (plain && (event.key === "ArrowUp" || event.key === "ArrowDown") && options.length)
-      setIndex((selected + (event.key === "ArrowUp" ? -1 : 1) + options.length) % options.length);
-    else if (plain && (event.key === "Tab" || event.key === "Enter")) {
+    else if (plain && (event.key === "ArrowUp" || event.key === "ArrowDown") && options.length) {
+      const next =
+        event.key === "ArrowUp"
+          ? (selected <= 0 ? options.length : selected) - 1
+          : (selected + 1) % options.length;
+      setSelection(options[next]?.insert);
+    } else if (plain && (event.key === "Tab" || event.key === "Enter")) {
       const choice = options[selected];
-      const action = completionTabEnter(
-        {
-          tab: event.key === "Tab",
-          repeat: event.repeat,
-          newline: event.key === "Enter" && enterAction(event, modifier) === "newline",
-        },
-        { hasChoice: !!choice, loading },
-      );
+      const action = completionTabEnter({
+        tab: event.key === "Tab",
+        repeat: event.repeat,
+        newline: event.key === "Enter" && enterAction(event, modifier) === "newline",
+        hasChoice: !!choice,
+      });
       if (action === "pass") return false;
       if (action === "pick" && choice) pick(choice);
       if (action === "close") close();
@@ -187,6 +255,7 @@ export function useCompletions(
     event.stopPropagation();
     return true;
   }
+  const highlight = createHighlighter(q.length <= 512 ? q.split("/") : []);
   return {
     update,
     close,
@@ -203,30 +272,43 @@ export function useCompletions(
         role="listbox"
         id={id}
         aria-label={slash ? t.commands : t.mentions}
+        onMouseDown={(e) => e.preventDefault()}
       >
         {options.map((item, i) => {
-          const Icon = item.kind === "command" ? Slash : item.kind === "ticket" ? Hash : FileText;
+          const Icon = icons[item.kind];
+          const file = item.kind === "file";
           return (
-            <button
-              type="button"
-              role="option"
-              aria-selected={i === selected}
-              tabIndex={-1}
-              key={`${item.insert}:${item.hint}`}
-              id={`${id}-${i}`}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => pick(item)}
-              onMouseMove={() => setIndex(i)}
-              title={item.hint || item.label}
-            >
-              <Icon size={14} />
-              <span>{item.label}</span>
-              {item.hint && <span>{item.hint}</span>}
-            </button>
+            <Fragment key={item.insert}>
+              {options[i - 1]?.kind !== item.kind && (
+                <div className="cmp-group" aria-hidden="true">
+                  {labels[item.kind]}
+                </div>
+              )}
+              <button
+                type="button"
+                role="option"
+                aria-selected={i === selected}
+                aria-label={[labels[item.kind], item.label, item.hint].filter(Boolean).join(" · ")}
+                tabIndex={-1}
+                id={`${id}-${i}`}
+                onClick={() => pick(item)}
+                onMouseMove={() => setSelection(item.insert)}
+                title={[item.label, item.hint].filter(Boolean).join(" · ")}
+              >
+                <Icon size={16} aria-hidden="true" />
+                <span className="cmp-option-label">
+                  <span>{marked(item.label, highlight)}</span>
+                  {file && directory(item, options, highlight)}
+                </span>
+                {!file && item.hint && (
+                  <span className="cmp-invoke">{marked(item.hint, highlight)}</span>
+                )}
+              </button>
+            </Fragment>
           );
         })}
         {(!!failed || !options.length) && (
-          <span>{failed ? t.partial : loading ? t.loading : t.none}</span>
+          <div className="cmp-group">{failed ? t.partial : loading ? t.loading : t.none}</div>
         )}
       </div>
     ),

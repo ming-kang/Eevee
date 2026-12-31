@@ -1,5 +1,6 @@
 import { bareEeveeLink, parseEeveeRef } from "@eevee/protocol";
 import { Marked, type MarkedToken, type TokenizerExtension } from "marked";
+import { messageMentions } from "../lib/message-mentions.ts";
 
 export type ViewToken =
   MarkedToken | { type: "formula"; raw: string; text: string; display: boolean };
@@ -42,26 +43,39 @@ const parser = new Marked({ gfm: true, extensions: [math("inline"), math("block"
 
 type UserTextPart = { raw: string; href?: string };
 
-export function userFileLinks(text: string): UserTextPart[] {
-  if (!text.includes("eevee:") && !text.includes("](")) return [{ raw: text }];
+export function userTextLinks(text: string): UserTextPart[] {
+  let links = messageMentions(text);
+  if (text.includes("eevee:") || text.includes("](")) {
+    links = links.concat(markdownFileLinks(text)).sort((a, b) => a.start - b.start);
+  }
+  if (!links.length) return [{ raw: text }];
+  const parts: UserTextPart[] = [];
+  let offset = 0;
+  for (const { start, end, href } of links) {
+    if (start < offset) continue;
+    if (offset < start) parts.push({ raw: text.slice(offset, start) });
+    parts.push({ raw: text.slice(start, end), href });
+    offset = end;
+  }
+  if (offset < text.length) parts.push({ raw: text.slice(offset) });
+  return parts;
+}
+
+function markdownFileLinks(text: string) {
+  const links: { start: number; end: number; href: string }[] = [];
   try {
-    const parts: UserTextPart[] = [];
-    let start = 0;
-    let offset = 0;
     const lexer = new parser.Lexer(parser.defaults);
+    let start = 0;
     for (const token of lexer.inlineTokens(text)) {
-      if (!text.startsWith(token.raw, offset)) return [{ raw: text }];
-      if (token.type === "link" && parseEeveeRef(token.href)?.kind === "file") {
-        if (offset > start) parts.push({ raw: text.slice(start, offset) });
-        parts.push({ raw: token.raw, href: token.href });
-        start = offset + token.raw.length;
-      }
-      offset += token.raw.length;
+      if (!text.startsWith(token.raw, start)) return [];
+      const end = start + token.raw.length;
+      if (token.type === "link" && parseEeveeRef(token.href)?.kind === "file")
+        links.push({ start, end, href: token.href });
+      start = end;
     }
-    if (start < text.length) parts.push({ raw: text.slice(start) });
-    return parts;
+    return links;
   } catch {
-    return [{ raw: text }];
+    return [];
   }
 }
 

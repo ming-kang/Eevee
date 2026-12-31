@@ -16,7 +16,44 @@ export type Preview = {
   item: Annotation;
   clear: () => void;
   draft: Draft;
+  range?: Range;
 };
+
+type RangePoints = {
+  startContainer: unknown;
+  startOffset: number;
+  endContainer: unknown;
+  endOffset: number;
+};
+
+export function createCopyGuard() {
+  let saved: RangePoints | undefined;
+  return {
+    remember(range?: RangePoints | null) {
+      saved = range
+        ? {
+            startContainer: range.startContainer,
+            startOffset: range.startOffset,
+            endContainer: range.endContainer,
+            endOffset: range.endOffset,
+          }
+        : undefined;
+    },
+    has(range?: RangePoints | null) {
+      return !!(
+        range &&
+        saved &&
+        saved.startContainer === range.startContainer &&
+        saved.startOffset === range.startOffset &&
+        saved.endContainer === range.endContainer &&
+        saved.endOffset === range.endOffset
+      );
+    },
+    reset() {
+      saved = undefined;
+    },
+  };
+}
 
 export function available({ draft, loading, sending, outbox, compact }: State) {
   return !loading && !sending && !outbox && !compact && !draft.submission && !draft.returned;
@@ -42,17 +79,31 @@ export function createSelection() {
       listeners.add(notify);
       return () => listeners.delete(notify);
     },
-    offer(projectId: ProjectId, owner: symbol, item: Annotation, clear: () => void, state: State) {
+    offer(
+      projectId: ProjectId,
+      owner: symbol,
+      item: Annotation,
+      clear: () => void,
+      state: State,
+      range?: Range,
+    ) {
       const { draft } = state;
       if (
         !available(state) ||
         !item.source ||
         !isAnnotation(item) ||
-        draft.annotations.some((entry) => deepEqualJson(entry, item))
+        !item.excerpt?.trim() ||
+        draft.annotations.some(
+          (entry) =>
+            deepEqualJson(entry, item) ||
+            (entry.excerpt !== undefined &&
+              entry.excerpt === item.excerpt &&
+              deepEqualJson(entry.source, item.source)),
+        )
       )
         return update();
       if (pending?.owner === owner && deepEqualJson(pending.item, item)) return;
-      update({ projectId, owner, item, clear, draft });
+      update({ projectId, owner, item, clear, draft, range: range?.cloneRange() });
     },
     enter() {
       inComposer = true;

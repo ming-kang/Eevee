@@ -1,71 +1,98 @@
 import {
+  followsMessagePath,
   formatEeveeRef,
-  type MessageAttachment,
+  formatWorkspaceMention,
+  messageCodeReader,
   type ProjectId,
   type WorkspaceFile,
-  workspaceBaseName,
 } from "@eevee/protocol";
+import { rootLabels, type WorkspaceRoot } from "../lib/workspace-labels.ts";
 import { canonicalHashKey, formatHash, parseHash, type RouteState } from "../route.ts";
 
 export type Completion = {
-  kind: "ticket" | "file" | "command";
+  kind: "ticket" | "file" | "command" | "template" | "skill";
   label: string;
   hint: string;
   insert: string;
-  attachment?: MessageAttachment;
 };
 export type Trigger = { kind: "mention" | "slash"; query: string; start: number; end: number };
 
 export function triggerAt(text: string, cursor: number): Trigger | undefined {
   const before = text.slice(0, cursor);
-  const slash = /^[/／]([^\s/]*)$/.exec(before);
-  if (slash)
-    return {
-      kind: "slash",
-      query: slash[1] ?? "",
-      start: 0,
-      end: cursor + (/^\S*/.exec(text.slice(cursor))?.[0].length ?? 0),
-    };
-  const query = /(?:^|[\s\p{Script=Han}，。；：、])[@＠]([^\s@＠]*)$/u.exec(before)?.[1];
-  if (query === undefined) return;
-  const tail = /^[\w.\-/]*/.exec(text.slice(cursor))?.[0] ?? "";
-  return { kind: "mention", query, start: cursor - query.length - 1, end: cursor + tail.length };
+  const tail = text.slice(cursor);
+  const match =
+    /(?<=^|[\s\p{Script=Han}，。；：、！？（「【(])(?:[@＠]([^\s@＠"\x60，。；：、！？）」】,;:!?)]*)|[/／]((?:skill[:：])?[\p{L}\p{N}_-]*))$/u.exec(
+      before,
+    );
+  if (!match || followsMessagePath(before, match.index) || messageCodeReader(before)(cursor))
+    return;
+  const start = match.index;
+  const mention = match[1] !== undefined;
+  if (mention && /^(?:work|ws-\d+)\//.test(match[1] ?? "")) return;
+  if (!mention && /^[\w-]*(?:[/\\]|\.[\p{L}\p{N}_-])/u.test(tail)) return;
+  return {
+    kind: mention ? "mention" : "slash",
+    query: match[1] ?? match[2]?.replace("：", ":") ?? "",
+    start,
+    end: cursor,
+  };
 }
 
 export function insertCompletion(text: string, token: Trigger, choice: Completion) {
   const before = text.slice(0, token.start);
   const suffix = text.slice(token.end);
   const prefix = before + choice.insert;
-  const after = !choice.insert || /^\s/.test(suffix) ? suffix : ` ${suffix}`;
+  const after = /^\s/.test(suffix) ? suffix : ` ${suffix}`;
   return { text: prefix + after, cursor: prefix.length + Number(after.startsWith(" ")) };
 }
 
 export function fileChoices(
   files: readonly WorkspaceFile[],
-  roots: readonly { path: string }[] = [],
+  roots: readonly WorkspaceRoot[] = [],
+  workLabel?: string,
 ): Completion[] {
-  return files.map(({ label, path, name, workspace, mimeType, size }) => {
-    const prefix = label.slice(0, -path.length - 1);
-    const ambiguous =
-      prefix && roots.filter((root) => workspaceBaseName(root.path) === prefix).length > 1;
+  const names = rootLabels(roots, workLabel);
+  return files.map(({ path, name, workspace }) => {
+    const root = names.get(workspace) ?? workspace;
+    const directory = path.slice(0, -name.length - 1);
+    const ambiguous = Array.from(names.values()).filter((label) => label === root).length > 1;
     return {
       kind: "file",
       label: name,
-      hint: ambiguous ? `${workspace} · ${label}` : label,
-      insert: "",
-      attachment: { kind: "workspace", workspace, path, name, mimeType, size },
+      hint: [ambiguous ? workspace : root, directory].filter(Boolean).join("/"),
+      insert: formatWorkspaceMention(workspace, path),
     };
   });
 }
 
-export function completionTabEnter(
-  input: { tab: boolean; repeat: boolean; newline: boolean },
-  state: { hasChoice: boolean; loading: boolean },
-): "pass" | "pick" | "swallow" | "close" {
-  if (!state.hasChoice) {
-    if (!input.tab && state.loading && !input.newline) return "close";
-    return "pass";
+export function commandChoices(commands: Completion[], query: string, inline: boolean) {
+  const needle = query.toLowerCase();
+  const groups = new Map<Completion["kind"], Completion[]>();
+  const rank = (c: Completion) => {
+    const name = c.insert.slice(1).toLowerCase();
+    const short = name.replace(/^skill:/, "");
+    if (name === needle || short === needle) return 0;
+    if (name.startsWith(needle) || short.startsWith(needle)) return 1;
+    if (name.includes(needle)) return 2;
+    return c.label.toLowerCase().includes(needle) ? 3 : 4;
+  };
+  for (const command of commands
+    .filter((c) => (!inline || c.kind === "skill") && rank(c) < 4)
+    .sort((a, b) => rank(a) - rank(b))) {
+    const group = groups.get(command.kind) ?? [];
+    group.push(command);
+    groups.set(command.kind, group);
   }
+  return Array.from(groups.values()).flat();
+}
+
+export function completionTabEnter(input: {
+  tab: boolean;
+  repeat: boolean;
+  newline: boolean;
+  hasChoice: boolean;
+}): "pass" | "pick" | "swallow" | "close" {
+  if (!input.hasChoice) return input.tab || input.newline ? "pass" : "close";
   return input.repeat ? "swallow" : "pick";
 }
 

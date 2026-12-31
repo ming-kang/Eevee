@@ -4,6 +4,7 @@ export * from "./context-budget.ts";
 export * from "./conversation-view.ts";
 export * from "./eevee-links.ts";
 export * from "./errors.ts";
+export * from "./file-mentions.ts";
 export * from "./file-types.ts";
 export * from "./guide-path.ts";
 export * from "./json-equal.ts";

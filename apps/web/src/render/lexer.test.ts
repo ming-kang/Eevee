@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { lexMarkdown, userFileLinks, type ViewToken } from "./lexer.ts";
+import { lexMarkdown, userTextLinks, type ViewToken } from "./lexer.ts";
 
 test("file offsets identify top-level blocks in normalized UTF-16 source, not nested paragraphs", () => {
   const text =
@@ -70,11 +70,67 @@ test("user text remains byte-for-byte plain except for clickable workspace file 
   const text =
     "**你好**\r\n\teevee:ws-2/文%20件， [原文](docs/a.md#L2)\n" +
     "![图](eevee:work/img.png) `eevee:work/no` eevee:t-1 eevee:file/old.md https://example.org";
-  const parts = userFileLinks(text);
+  const parts = userTextLinks(text);
   assert.equal(parts.map((part) => part.raw).join(""), text);
   assert.deepEqual(
     parts.flatMap((part) => part.href ?? []),
     ["eevee:ws-2/文%20件", "docs/a.md#L2"],
+  );
+});
+
+test("inline file mentions keep their root, original spelling and surrounding links in a sent message", () => {
+  const text =
+    '对照 @ws-1/docs/043.txt 和 @ws-2/docs/043.txt，参见 @"work/访谈 + #1.md"。\r\n' +
+    '看 @"work/[a](b).txt" 和 [原稿](eevee:work/notes.md#L2)。';
+  const parts = userTextLinks(text);
+  assert.equal(parts.map((part) => part.raw).join(""), text);
+  assert.deepEqual(
+    parts.filter((part) => part.href),
+    [
+      { raw: "@ws-1/docs/043.txt", href: "eevee:ws-1/docs/043.txt" },
+      { raw: "@ws-2/docs/043.txt", href: "eevee:ws-2/docs/043.txt" },
+      { raw: '@"work/访谈 + #1.md"', href: "eevee:work/%E8%AE%BF%E8%B0%88%20%2B%20%231.md" },
+      { raw: '@"work/[a](b).txt"', href: "eevee:work/%5Ba%5D%28b%29.txt" },
+      { raw: "[原稿](eevee:work/notes.md#L2)", href: "eevee:work/notes.md#L2" },
+    ],
+  );
+});
+
+test("ticket mentions open alongside files without making email, code or filenames clickable", () => {
+  const text =
+    "🐾 看@t-12，对照 @ws-1/doc.md 和 ＠t-2. ` @t-3 ` @t-2.md a@t-7 https://文档@t-9 @t-0";
+  const parts = userTextLinks(text);
+  assert.equal(parts.map((part) => part.raw).join(""), text);
+  assert.deepEqual(
+    parts.filter((part) => part.href),
+    [
+      { raw: "@t-12", href: "eevee:t-12" },
+      { raw: "@ws-1/doc.md", href: "eevee:ws-1/doc.md" },
+      { raw: "＠t-2", href: "eevee:t-2" },
+    ],
+  );
+});
+
+test("a mention in a Markdown file label does not replace the enclosing destination", () => {
+  const text = '看 [工单 @t-4](eevee:work/a.md) 和 @"work/[x](y).txt"';
+  const parts = userTextLinks(text);
+  assert.equal(parts.map((part) => part.raw).join(""), text);
+  assert.deepEqual(
+    parts.filter((part) => part.href),
+    [
+      { raw: "[工单 @t-4](eevee:work/a.md)", href: "eevee:work/a.md" },
+      { raw: '@"work/[x](y).txt"', href: "eevee:work/%5Bx%5D%28y%29.txt" },
+    ],
+  );
+});
+
+test("literal examples and unrelated @ paths stay plain next to a file mention", () => {
+  const text = "`@work/code.ts` dev@ws-1/test @src/plain.ts @ws-2/../no.md @work/real.ts";
+  const parts = userTextLinks(text);
+  assert.equal(parts.map((part) => part.raw).join(""), text);
+  assert.deepEqual(
+    parts.flatMap((part) => part.href ?? []),
+    ["eevee:work/real.ts"],
   );
 });
 

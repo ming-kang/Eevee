@@ -8,7 +8,60 @@ import {
   type Message,
   type ModelInfo,
   routerInputData,
+  workspaceMentions,
 } from "@eevee/protocol";
+
+import type { Draft } from "./draft-model.ts";
+import type { DraftStore } from "./draft-store.ts";
+
+const selections = new WeakMap<
+  Draft,
+  { start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"]; top?: number }
+>();
+
+export function applyTextEdit(
+  store: DraftStore,
+  { text, cursor }: { text: string; cursor: number },
+) {
+  store.change((draft) => ({ ...draft, text }));
+  const { draft } = store.snapshot();
+  if (draft.text !== text) return;
+  selections.set(draft, { start: cursor, end: cursor, direction: "none" });
+  store.focus(true);
+}
+
+export function rememberSelection(draft: Draft, area: HTMLTextAreaElement) {
+  if (area.value === draft.text)
+    selections.set(draft, {
+      start: area.selectionStart,
+      end: area.selectionEnd,
+      direction: area.selectionDirection,
+      top: area.scrollTop,
+    });
+}
+
+export function restoreSelection(draft: Draft, area: HTMLTextAreaElement, focus = false) {
+  const saved = selections.get(draft);
+  if (!saved && !focus) return;
+  if (focus) area.focus({ preventScroll: true });
+  area.setSelectionRange(
+    saved?.start ?? draft.text.length,
+    saved?.end ?? draft.text.length,
+    saved?.direction,
+  );
+  if (saved?.top !== undefined) area.scrollTop = saved.top;
+  if (focus) selections.delete(draft);
+}
+
+export function blocksCompaction(draft: Draft) {
+  return !!(
+    draft.pastes.length ||
+    draft.attachments.length ||
+    draft.annotations.length ||
+    draft.returned ||
+    workspaceMentions(draft.text).length
+  );
+}
 
 export function shouldExpand(expanded: boolean, height: number, line: number, extras: boolean) {
   return extras || height > line + (expanded ? 1 : 4);

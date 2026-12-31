@@ -21,14 +21,18 @@ function append(projectId: ProjectId, edit: (draft: Draft) => Draft | undefined)
     store.focus(true);
     runAction("focus-composer");
   }
+  return next;
 }
 
-export function addAnnotation(projectId: ProjectId, annotation: Annotation): void {
-  append(projectId, (draft) =>
+export function addAnnotation(
+  projectId: ProjectId,
+  annotation: Annotation,
+): Annotation | undefined {
+  return append(projectId, (draft) =>
     isAnnotation(annotation)
       ? { ...draft, annotations: [...draft.annotations, structuredClone(annotation)] }
       : undefined,
-  );
+  )?.annotations.at(-1);
 }
 
 export function fillDraft(projectId: ProjectId, text: string): void {

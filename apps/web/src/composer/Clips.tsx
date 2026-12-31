@@ -1,107 +1,17 @@
-import { type Annotation, API_PREFIX, assetUrl, type ProjectId } from "@eevee/protocol";
+import { API_PREFIX, assetUrl, type ProjectId } from "@eevee/protocol";
 import { Clipboard, FileText, ImageIcon, Link2, Paperclip, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { AnnotationSource, useAnnotationLink } from "../annotations/AnnotationSource.tsx";
-import { formatHash } from "../route.ts";
-import { Button, Dialog, IconButton, Spinner } from "../ui/index.ts";
-import { QuoteIcon } from "../ui/QuoteIcon.tsx";
+import { Button, IconButton, Spinner } from "../ui/index.ts";
 import { ImagePreview, PasteEditor } from "./AttachmentDialogs.tsx";
 import type { UploadAttachment } from "./draft-model.ts";
 import type { DraftStore } from "./draft-store.ts";
 import { useLabels } from "./labels.ts";
+import { canRetryUpload } from "./upload-queue.ts";
 import type { useUploads } from "./use-uploads.ts";
 
 function bytes(n: number) {
   const index = n > 0 ? Math.min(3, Math.floor(Math.log10(n) / 3)) : 0;
   return `${Number((n / 1000 ** index).toFixed(1))} ${["B", "KB", "MB", "GB"][index]}`;
-}
-
-function QuoteChip({
-  item,
-  projectId,
-  store,
-}: {
-  item: Annotation;
-  projectId: ProjectId;
-  store: DraftStore;
-}) {
-  const t = useLabels();
-  const [open, setOpen] = useState(false);
-  const [feedback, setFeedback] = useState(item.feedback ?? "");
-  const source = useAnnotationLink(projectId, item);
-  const title = source?.label ?? item.excerpt ?? t.annotation;
-  function remove() {
-    store.change((draft) => ({
-      ...draft,
-      annotations: draft.annotations.filter((a) => a !== item),
-    }));
-  }
-  function save() {
-    store.change((draft) => ({
-      ...draft,
-      annotations: draft.annotations.map((a) =>
-        a === item ? { ...a, feedback: feedback || undefined } : a,
-      ),
-    }));
-    setOpen(false);
-  }
-  return (
-    <span className="cmp-clip">
-      <button
-        type="button"
-        className="cmp-clip-main"
-        title={[title, item.excerpt, item.feedback].filter(Boolean).join("\n")}
-        onClick={() => {
-          setFeedback(item.feedback ?? "");
-          setOpen(true);
-        }}
-      >
-        <QuoteIcon />
-        <span>
-          {source ? <AnnotationSource link={source} /> : title}
-          {item.feedback && ` · ${item.feedback}`}
-        </span>
-      </button>
-      <IconButton size="sm" aria-label={`${t.remove} ${title}`} onClick={remove}>
-        <X size={13} />
-      </IconButton>
-      <Dialog
-        open={open}
-        title={t.annotation}
-        onClose={() => setOpen(false)}
-        footer={
-          <>
-            <Button onClick={remove}>
-              <span>{t.remove}</span>
-            </Button>
-            <Button variant="solid" onClick={save}>
-              <span>{t.save}</span>
-            </Button>
-          </>
-        }
-      >
-        {source && (
-          <a
-            className="cmp-source"
-            href={formatHash(source.route)}
-            title={t.source}
-            onClick={() => setOpen(false)}
-          >
-            {source.label}
-          </a>
-        )}
-        <blockquote className="cmp-quote">{item.excerpt}</blockquote>
-        <textarea
-          rows={3}
-          className="cmp-editor cmp-feedback"
-          aria-label={t.feedback}
-          placeholder={t.feedback}
-          value={feedback}
-          onChange={(e) => setFeedback(e.target.value)}
-        />
-      </Dialog>
-    </span>
-  );
 }
 
 function FileChip({
@@ -156,6 +66,11 @@ function FileChip({
       ) : (
         <span className="cmp-clip-main">{body}</span>
       )}
+      {canRetryUpload(item) && (
+        <Button size="sm" onClick={() => uploads.retry(item)}>
+          <span>{t.retry}</span>
+        </Button>
+      )}
       {problem === t.oversize && (
         <Button size="sm" onClick={reference}>
           <span>{t.reference}</span>
@@ -193,7 +108,7 @@ export function Clips({
 }) {
   const t = useLabels();
   const [pasteId, openPaste] = useState<string>();
-  const { attachments, annotations, pastes } = store.snapshot().draft;
+  const { attachments, pastes } = store.snapshot().draft;
   const summaries = useMemo(
     () =>
       pastes.map(({ localId, name, text }) => ({
@@ -217,18 +132,9 @@ export function Clips({
     }));
     openPaste(undefined);
   }
-  const occurrences = new Map<string, number>();
-  if (!attachments.length && !annotations.length && !pastes.length) return null;
+  if (!attachments.length && !pastes.length) return null;
   return (
     <div className="cmp-clips" aria-live="polite">
-      {annotations.map((item) => {
-        const key = JSON.stringify([item.source, item.excerpt]);
-        const occurrence = occurrences.get(key) ?? 0;
-        occurrences.set(key, occurrence + 1);
-        return (
-          <QuoteChip key={`${key}:${occurrence}`} item={item} projectId={projectId} store={store} />
-        );
-      })}
       {summaries.map(({ localId, name, title, summary, lines, length }) => (
         <span className="cmp-clip cmp-paste" key={localId}>
           <button

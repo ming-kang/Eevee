@@ -7,14 +7,16 @@ import {
   type QueuedConversationInput,
   selectQueuedInputs,
 } from "@eevee/protocol";
-import { ArrowUp, ChevronDown, ChevronUp, Paperclip, Pencil, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUp, Paperclip, Pencil, X } from "lucide-react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { client } from "../lib/client.ts";
 import { errorDetail } from "../lib/errors.ts";
 import { useQuery } from "../lib/use-query.ts";
 import { Button, errorToast, IconButton } from "../ui/index.ts";
+import { draftGroups } from "./back-layer-model.ts";
 import { editReturned, type Returned } from "./draft-model.ts";
 import type { DraftStore } from "./draft-store.ts";
+import { rememberSelection } from "./input-model.ts";
 import { useLabels } from "./labels.ts";
 
 type Row = QueuedConversationInput | Returned;
@@ -26,11 +28,11 @@ export function useQueue(
   store: DraftStore,
   view: ConversationViewPayload | undefined,
   connected: boolean,
+  area: RefObject<HTMLTextAreaElement | null>,
 ) {
   const t = useLabels();
   const [busy, setBusy] = useState<Operation>();
   const running = useRef(false);
-  const [open, expand] = useState(false);
   const [restored, restore] = useState<Returned[]>([]);
   const { draft, outbox, sending, loading } = store.snapshot();
   const inbox = inboxStateOf(view);
@@ -62,9 +64,7 @@ export function useQueue(
   useEffect(() => {
     if (data) restore(data.restored);
   }, [data]);
-  const returned = restored.filter(
-    (item) => item.id !== draft.returned?.id && item.id !== outbox?.returned?.id,
-  );
+  const groups = draftGroups(queued, restored, draft.returned?.id, outbox?.returned?.id);
   const disabled = !!busy || !!loading || sending || !active;
   const blocked =
     disabled ||
@@ -107,6 +107,7 @@ export function useQueue(
         )
           return;
         const mode: InputMode = pending && operation !== "now" ? row.mode : "steer";
+        if (area.current) rememberSelection(current.draft, area.current);
         store.replace(editReturned(current.draft, item, mode));
         if (operation === "now")
           await store.send((input) => client.sendRouterMessage(projectId, input), mode);
@@ -119,50 +120,26 @@ export function useQueue(
       setBusy(undefined);
     }
   }
-  const multiple = queued.length > 1;
-  const all = multiple && open;
-  const visible = [
-    ...queued.slice(0, all ? undefined : 1),
-    ...returned.filter((item) => !queued.some((row) => row.id === item.id)),
-  ];
-  const tray = (visible.length > 0 || !!error) && (
-    <section className="cmp-queue" aria-label={t.queue}>
-      {!!error && (
-        <div className="cmp-error" role="alert">
-          <span>{errorDetail(error)}</span>
-          <Button size="sm" onClick={refresh}>
-            <span>{t.retry}</span>
-          </Button>
-        </div>
-      )}
-      {visible.map((row, i) => (
-        <QueueRow
-          key={row.id}
-          row={row}
-          run={run}
-          locked={blocked}
-          disabled={disabled}
-          toggle={
-            i === 0 && multiple ? (
-              <Button
-                className="cmp-more"
-                aria-expanded={all}
-                size="sm"
-                onClick={() => expand(!open)}
-              >
-                <span>
-                  {queued.length} {t.queued}
-                </span>
-                {all ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
-              </Button>
-            ) : undefined
-          }
-          compact={multiple && !open && i === 0}
-        />
-      ))}
-    </section>
+  const notice = !!error && (
+    <div className="cmp-error" role="alert">
+      <span>{errorDetail(error)}</span>
+      <Button size="sm" onClick={refresh}>
+        <span>{t.retry}</span>
+      </Button>
+    </div>
   );
-  return { tray, busy, stop: () => run("stop"), expanded: all };
+  function rows(group: keyof typeof groups) {
+    return groups[group].map((row) => (
+      <QueueRow key={row.id} row={row} run={run} disabled={disabled} locked={blocked} />
+    ));
+  }
+  return { ...groups, rows, notice, busy, stop: () => run("stop") };
+}
+
+export function rowText(row: Row, fallback: string) {
+  return (
+    row.text.trim() || row.annotations?.[0]?.excerpt || row.annotations?.[0]?.feedback || fallback
+  );
 }
 
 function QueueRow({
@@ -170,25 +147,19 @@ function QueueRow({
   run,
   disabled,
   locked,
-  toggle,
-  compact,
 }: {
   row: Row;
   run: (op: Operation, row: Row) => void;
   disabled: boolean;
   locked: boolean;
-  toggle: React.ReactNode;
-  compact: boolean;
 }) {
   const t = useLabels();
   const [full, setFull] = useState(false);
   const mode = "mode" in row ? row.mode : undefined;
   const files = "mode" in row ? row.attachmentCount : row.attachments?.length;
-  const text =
-    row.text.trim() || row.annotations?.[0]?.feedback || row.annotations?.[0]?.excerpt || t.file;
+  const text = rowText(row, t.file);
   return (
     <div className="cmp-queue-row">
-      <span>{mode === "steer" ? t.next : mode ? t.later : t.returned}</span>
       <button
         type="button"
         className="cmp-row-text"
@@ -204,37 +175,27 @@ function QueueRow({
           {files}
         </span>
       )}
-      {!compact && (
-        <>
-          {mode === "followUp" && (
-            <IconButton
-              size="sm"
-              disabled={locked}
-              aria-label={t.now}
-              onClick={() => run("now", row)}
-            >
-              <ArrowUp size={14} />
-            </IconButton>
-          )}
-          <IconButton
-            size="sm"
-            disabled={locked}
-            aria-label={mode ? t.withdraw : t.edit}
-            onClick={() => run("edit", row)}
-          >
-            <Pencil size={13} />
-          </IconButton>
-          <IconButton
-            size="sm"
-            disabled={disabled}
-            aria-label={mode ? t.withdrawOnly : t.discard}
-            onClick={() => run("remove", row)}
-          >
-            <X size={14} />
-          </IconButton>
-        </>
+      {mode === "followUp" && (
+        <IconButton size="sm" disabled={locked} aria-label={t.now} onClick={() => run("now", row)}>
+          <ArrowUp size={14} />
+        </IconButton>
       )}
-      {toggle}
+      <IconButton
+        size="sm"
+        disabled={locked}
+        aria-label={mode ? t.withdraw : t.edit}
+        onClick={() => run("edit", row)}
+      >
+        <Pencil size={16} />
+      </IconButton>
+      <IconButton
+        size="sm"
+        disabled={disabled}
+        aria-label={mode ? t.withdrawOnly : t.discard}
+        onClick={() => run("remove", row)}
+      >
+        <X size={16} />
+      </IconButton>
     </div>
   );
 }

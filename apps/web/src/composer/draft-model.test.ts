@@ -239,7 +239,7 @@ test("IME, Enter preference and separate expand / collapse thresholds", () => {
   assert.equal(shouldExpand(false, 24, 24, true), true);
 });
 
-test("choosing app/docs as a nested root keeps its key through draft, removal and resend", () => {
+test("selected mentions stay inline across storage, sending, returns and deletion", () => {
   for (const name of ["only.md", "中文 + #1.md"]) {
     const file = {
       workspace: "ws-2" as const,
@@ -250,54 +250,56 @@ test("choosing app/docs as a nested root keeps its key through draft, removal an
       mimeType: "text/markdown",
       size: 15,
     };
-    const [choice] = fileChoices([file], [{ path: "/app" }, { path: "/app/docs" }]);
-    assert.ok(choice?.attachment);
-    const token = triggerAt("看＠doc", 5);
-    assert.ok(token);
-    const { text } = insertCompletion("看＠doc", token, choice);
-    assert.equal(text, "看");
-    const selected = readyFile(choice.attachment);
-    const saved = { ...emptyDraft(), text, attachments: [selected] };
-    const { draft } = decode(JSON.stringify({ draft: saved }));
+    const [choice] = fileChoices(
+      [file],
+      [
+        { key: "ws-1", path: "/app" },
+        { key: "ws-2", path: "/app/docs" },
+      ],
+    );
+    const token = triggerAt("看＠doc 然后", 5);
+    assert.ok(token && choice);
+    const result = insertCompletion("看＠doc 然后", token, choice);
+    const inline = name.includes(" ") ? `@"ws-2/${name}"` : `@ws-2/${name}`;
+    assert.deepEqual(result, { text: `看${inline} 然后`, cursor: inline.length + 2 });
+    const { draft } = decode(JSON.stringify({ draft: { ...emptyDraft(), text: result.text } }));
     const request = payload(prepare(draft, "steer"));
-    assert.deepEqual(request.attachments, [
-      { kind: "workspace", workspace: "ws-2", path: name, name, mimeType: file.mimeType, size: 15 },
-    ]);
-    const removed = removeFile(draft, selected.localId);
-    assert.deepEqual(payload(prepare(removed, "steer")).attachments, []);
+    assert.deepEqual(request.attachments, []);
+    assert.equal(request.text, result.text);
     const restored = editReturned(
-      removed,
-      { id: 3, text, attachments: request.attachments },
+      emptyDraft(),
+      { id: 3, text: result.text, attachments: request.attachments },
       "steer",
     );
-    assert.deepEqual(payload(prepare(restored, "steer")).attachments, request.attachments);
-    assert.deepEqual(restored.returned?.previous, removed);
+    assert.equal(restored.text, result.text);
+    const removed = payload(prepare({ ...restored, text: "看 然后" }, "steer"));
+    assert.deepEqual(removed.attachments, []);
+    assert.equal(removed.text, "看 然后");
   }
 });
 
-test("mention replacement respects cursor, spaces, same-root fallback and fullwidth triggers", () => {
+test("mention replacement distinguishes roots with identical names and fullwidth triggers", () => {
   const file = {
     workspace: "ws-1" as const,
     path: "src/with spaces.ts",
-    label: "src/with spaces.ts",
+    label: "code/src/with spaces.ts",
     name: "with spaces.ts",
-    dir: "src",
+    dir: "code/src",
     mimeType: "text/plain",
     size: 123,
   };
-  const text = "看＠src 然后";
-  const token = triggerAt(text, 5);
-  const option = fileChoices([file])[0];
-  assert.ok(token && option);
-  assert.deepEqual(insertCompletion(text, token, option), { text: "看 然后", cursor: 2 });
-  assert.equal(option.attachment?.name, "with spaces.ts");
-  assert.equal(
-    fileChoices(
-      [{ ...file, label: `code/${file.path}` }],
-      [{ path: "/a/code" }, { path: "/b/code" }],
-    )[0]?.attachment?.kind,
-    "workspace",
+  const options = fileChoices(
+    [file, { ...file, workspace: "ws-2" }],
+    [
+      { key: "ws-1", path: "/a/code" },
+      { key: "ws-2", path: "/b/code" },
+    ],
   );
+  assert.deepEqual(
+    options.map((c) => c.hint),
+    ["a/code/src", "b/code/src"],
+  );
+  assert.equal(options[0]?.insert, '@"ws-1/src/with spaces.ts"');
   assert.equal(triggerAt("user@host", 9), undefined);
   assert.equal(triggerAt("／skill", 6)?.kind, "slash");
   assert.deepEqual(compactRequest("/compact 重点"), { instructions: "重点" });
