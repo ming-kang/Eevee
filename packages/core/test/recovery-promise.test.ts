@@ -81,11 +81,10 @@ async function failWorkerWithRetainedM2(t: TestContext) {
       live !== undefined &&
       live.run === undefined &&
       live.runFailure !== undefined &&
-      worker.failure !== undefined
+      worker.failure !== undefined &&
+      !p.harness.wake().active
     );
-  }, "Worker failed and failure was delivered");
-  await p.settled();
-  await p.root.waitForIdle(CTX);
+  }, "Worker failure delivered and Router acknowledgement settled");
   await p.settled();
   await p.configApplied();
   return { f, p, ticketId: ticket.id, workerId, convId, workerRequests };
