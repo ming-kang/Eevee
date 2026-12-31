@@ -18,7 +18,7 @@ import {
 } from "../src/index.ts";
 import { serveFrames } from "./fake-web-socket.ts";
 
-const project = ProjectId.parse("p-f47ac10b-58cc-4372-a567-000000000001");
+const project = ProjectId.parse("p-0123456789");
 
 function clientWith(fetch: typeof globalThis.fetch) {
   return createEeveeClient({ baseUrl: "http://127.0.0.1:4173", fetch });

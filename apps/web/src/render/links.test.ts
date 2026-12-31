@@ -11,8 +11,8 @@ import {
 } from "./links.ts";
 
 const origin = "http://127.0.0.1:5201";
-const projectId = ProjectId.parse("p-491c6af8-3e11-48a9-9a2b-f6452f51c8e5");
-const other = ProjectId.parse("p-a13223bb-1111-4111-9abc-123456780000");
+const projectId = ProjectId.parse("p-491c6af83e");
+const other = ProjectId.parse("p-a13223bb11");
 const ticketId = TicketId.from(9);
 const workerId = WorkerId.from(42);
 const taskId = BackgroundTaskId.from(3);

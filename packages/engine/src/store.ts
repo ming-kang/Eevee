@@ -69,6 +69,9 @@ const DeviceIdSchema = str({ format: "uuid" });
 
 function initializeSchema(db: DatabaseSync): void {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS issued_project_ids (
+      id TEXT PRIMARY KEY NOT NULL
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY NOT NULL,
       doc_json TEXT NOT NULL,
@@ -217,6 +220,7 @@ function readProjectIndex(db: DatabaseSync) {
 function inspectCatalog(path: string) {
   try {
     using db = new DatabaseSync(path, { readOnly: true });
+    db.prepare("SELECT id FROM issued_project_ids LIMIT 0").all();
     db.prepare("SELECT session_initialized FROM projects LIMIT 0").all();
     db.prepare("SELECT key, value_json FROM kv LIMIT 0").all();
     if (db.prepare("PRAGMA quick_check(1)").get()?.quick_check !== "ok")
@@ -394,11 +398,21 @@ export class EngineStore {
     });
   }
 
+  #reserveProjectId(): ProjectId {
+    const reserve = this.#stmt(
+      "INSERT INTO issued_project_ids (id) VALUES (?) ON CONFLICT(id) DO NOTHING",
+    );
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const id = ProjectId.generate();
+      if (reserve.run(id).changes) return id;
+    }
+    throw new Error("Could not allocate a unique project ID");
+  }
+
   createProject(input: CreateProjectRequest): ProjectSummary {
     const roots = initialWorkspaces(input.workspaces);
     const firstWorkspace = roots.workspaces[0]?.path ?? "";
     const title = input.title?.trim() || basename(firstWorkspace) || firstWorkspace;
-    const id = ProjectId.parse(`p-${randomUUID()}`);
     const now = Date.now();
     const doc: StoredProjectDoc = {
       title,
@@ -408,8 +422,9 @@ export class EngineStore {
     applyProjectSettings(doc, input);
     parseWithSchema(StoredProjectDocSchema, doc, "new project doc_json");
 
-    const activity = idleProjectActivity(id);
     return this.transaction(() => {
+      const id = this.#reserveProjectId();
+      const activity = idleProjectActivity(id);
       this.#stmt(
         "INSERT INTO projects (id, doc_json, created_at, updated_at, activity_json) VALUES (?, ?, ?, ?, ?)",
       ).run(id, JSON.stringify(doc), now, now, JSON.stringify(activity));

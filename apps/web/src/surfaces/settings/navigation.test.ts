@@ -3,7 +3,7 @@ import test from "node:test";
 import { ProjectId } from "@eevee/protocol";
 import { settingsPage } from "./navigation.ts";
 
-const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+const projectId = ProjectId.parse("p-43e621adb6");
 
 test("links into the same section retain the editor but not the section reading position", () => {
   const models = settingsPage({ section: "models", projectId });

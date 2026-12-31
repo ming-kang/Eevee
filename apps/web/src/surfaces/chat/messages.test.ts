@@ -18,7 +18,7 @@ import {
   splitPastedSegments,
 } from "./messages.ts";
 
-const projectId: Project = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+const projectId: Project = ProjectId.parse("p-43e621adb6");
 const ticketId = TicketId.from(4);
 const workerId = WorkerId.from(7);
 const router = { kind: "router" } as const;

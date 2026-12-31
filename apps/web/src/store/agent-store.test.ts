@@ -6,7 +6,7 @@ import { EeveeApiError } from "@eevee/protocol/client";
 import { AgentStore } from "./agent-store.ts";
 import { followStream } from "./shared.ts";
 
-const project = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+const project = ProjectId.parse("p-43e621adb6");
 const entry = (id: number): EntryRecordPayload => ({ id, kind: "message", conversationId: 1 });
 
 test("hidden views do not retain an agent; two active subscriptions share one resumable transcript", async () => {

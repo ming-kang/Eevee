@@ -14,8 +14,8 @@ import {
   watchMessage,
 } from "./marks.ts";
 
-const project = ProjectId.parse("p-421a17ee-6b7d-4e80-9370-ef587e0d6390");
-const second = ProjectId.parse("p-421a17ee-6b7d-4e80-9370-ef587e0d6391");
+const project = ProjectId.parse("p-421a17ee6b");
+const second = ProjectId.parse("p-421a17ee6c");
 const router: HistoryMark = { author: "router", text: "Reference", references: [4] };
 const note = { text: "My note", references: [3, 4] };
 const mine: HistoryMark = { author: "user", ...note };

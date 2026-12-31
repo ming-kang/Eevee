@@ -109,7 +109,7 @@ const workerRef = {
   ticketId: TicketId.from(4),
   workerId: WorkerId.from(3),
 } as const;
-const projectId = "p-11111111-1111-1111-1111-111111111111" as ProjectId;
+const projectId = "p-1111111111" as ProjectId;
 
 test("long work segment unifies tools, non-zero exits, tool failures, tasks and collaboration without fragment rows", () => {
   const rows = chat([

@@ -3,14 +3,14 @@ import test from "node:test";
 import { ProjectId, TicketId, WorkerId } from "@eevee/protocol";
 import { type Tab, TabHistory, tabDetail, tabId, tabLabels, visibleTabs } from "./tabs.ts";
 
-const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
-const otherId = ProjectId.parse("p-79a6cd51-8042-46ab-a7fb-78f1a84397ec");
+const projectId = ProjectId.parse("p-43e621adb6");
+const otherId = ProjectId.parse("p-79a6cd5180");
 const ticket = { projectId, view: "ticket", ticketId: TicketId.from(42) } as const;
 const worker = { ...ticket, workerId: WorkerId.from(9), tab: "workers", entry: "75" } as const;
 const file = { projectId, view: "file", ws: "ws-9", path: "路径 #1/a.ts", line: "2-12" } as const;
 
 test("without a browser window tab history stays in memory, even when the runtime offers storage", () => {
-  const key = ProjectId.parse("p-8e212349-21c3-491a-ba1f-65a47cd459ad");
+  const key = ProjectId.parse("p-8e21234921");
   const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   let accesses = 0;
   Object.defineProperty(globalThis, "localStorage", {

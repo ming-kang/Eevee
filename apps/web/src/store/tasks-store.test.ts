@@ -12,7 +12,7 @@ import {
 import { createEeveeClient } from "@eevee/protocol/client";
 import { mergeTaskRecords, partitionTasks, TaskLogHub, TasksStore } from "./tasks-store.ts";
 
-const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+const projectId = ProjectId.parse("p-43e621adb6");
 const owner = { kind: "router" } as const;
 const id = BackgroundTaskId.from(4);
 const task = (status: BackgroundTaskStatus, n = 4): BackgroundTaskRecord => ({

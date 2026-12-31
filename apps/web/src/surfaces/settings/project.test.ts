@@ -4,7 +4,7 @@ import { type ProjectDetail, ProjectId } from "@eevee/protocol";
 import { basicPatch, projectChanges, projectConflict, projectForm } from "./project.ts";
 
 const project: ProjectDetail = {
-  id: ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e"),
+  id: ProjectId.parse("p-43e621adb6"),
   title: "Example",
   sharedInstructions: "First",
   workspaceRevision: 1,

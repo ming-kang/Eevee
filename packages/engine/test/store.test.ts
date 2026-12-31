@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { int, obj } from "@earendil-works/pi-schema";
-import { SchemaValidationError } from "@eevee/protocol";
+import { ProjectId, SchemaValidationError } from "@eevee/protocol";
 import { EngineStore } from "../src/store.ts";
 import { withTempDir } from "./helpers.ts";
 
@@ -87,6 +87,44 @@ test("EngineStore.subscribe reports each changed scope once, after the outermost
       assert.deepEqual(changes, []);
     } finally {
       store.close();
+    }
+  });
+});
+
+test("project IDs cannot be reassigned, even after deletion and a restart", async (t) => {
+  await withTempDir(async (dir) => {
+    const file = join(dir, "engine.sqlite");
+    const first = ProjectId.parse("p-0000000001");
+    const second = ProjectId.parse("p-0000000002");
+    const third = ProjectId.parse("p-0000000003");
+    const fourth = ProjectId.parse("p-0000000004");
+    const candidates = [first, first, second, first, third, first, fourth];
+    t.mock.method(ProjectId, "generate", () => candidates.shift() ?? first);
+    const input = { workspaces: [dir] };
+    const store = EngineStore.open(file);
+    try {
+      assert.equal(store.createProject(input).id, first);
+      assert.equal(store.createProject(input).id, second);
+      const deletion = store.markProjectDeleting(first);
+      assert.ok(deletion);
+      assert.equal(store.createProject(input).id, third);
+      assert.ok(store.finishProjectDeletion(deletion));
+    } finally {
+      store.close();
+    }
+    const reopened = EngineStore.open(file);
+    try {
+      assert.equal(reopened.createProject(input).id, fourth);
+      const changes: unknown[] = [];
+      reopened.subscribe((change) => changes.push(change));
+      assert.throws(() => reopened.createProject(input), /unique project ID/);
+      assert.deepEqual(changes, []);
+      assert.deepEqual(
+        reopened.listProjects().map(({ id }) => id),
+        [second, third, fourth],
+      );
+    } finally {
+      reopened.close();
     }
   });
 });

@@ -209,7 +209,7 @@ test("Only the exact matching message may be edited; removing my mark preserves 
 });
 
 test("Chat and History share successful changes, scoped to project and entry", () => {
-  const id = ProjectId.parse("p-12345678-1234-4123-8123-123456789abc");
+  const id = ProjectId.parse("p-123456789a");
   const seen: number[] = [];
   const stop = observeMarks((change) => seen.push(change.entryId));
   shareMarks(id, 9, []);

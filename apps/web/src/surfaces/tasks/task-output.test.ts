@@ -4,7 +4,7 @@ import { BackgroundTaskId, isAnnotation, ProjectId, TicketId, WorkerId } from "@
 import { formatHash, parseHash } from "../../route.ts";
 import { logAnnotation, outputParts, taskTarget, timeTaken } from "./task-output.ts";
 
-const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+const projectId = ProjectId.parse("p-43e621adb6");
 const taskId = BackgroundTaskId.from(81);
 const router = { kind: "router" } as const;
 const worker = { kind: "worker", ticketId: TicketId.from(7), workerId: WorkerId.from(18) } as const;

@@ -351,7 +351,7 @@ test("Router and Workers open the same project references without changing immut
     `${workerLink}/m-999999`,
     `eevee:m-${m1}`,
     "eevee:input/missing",
-    `eevee:p-12345678-1234-4234-8234-123456789abc/${a1.id}`,
+    `eevee:p-0123456789/${a1.id}`,
     "eevee:file/notes.txt",
     "eevee:file/notes.txt?workspace=missing",
     "eevee:file/only%20here.txt?diff",

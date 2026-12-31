@@ -4,7 +4,7 @@ import { createEeveeClient } from "../src/client.ts";
 import { type AgentRef, ProjectId, TicketId, WorkerId } from "../src/index.ts";
 import { serveFrames } from "./fake-web-socket.ts";
 
-const projectId = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d479");
+const projectId = ProjectId.parse("p-0123456789");
 const routerRef: AgentRef = { kind: "router" };
 const workerRef: AgentRef = {
   kind: "worker",

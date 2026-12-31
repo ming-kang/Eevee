@@ -350,7 +350,7 @@ test("bounded previews only use whitelisted fields and toolInspectorRequest carr
 
   const orphan = pick(toolSteps([result(50, "tc-orphan", "bash", true, { exitCode: 1 })])[0]);
   const ctx = {
-    projectId: "p-1" as ProjectId,
+    projectId: "p-7k3m9x2d6r" as ProjectId,
     owner: { kind: "router" } as const,
     conversationId: 7,
   };

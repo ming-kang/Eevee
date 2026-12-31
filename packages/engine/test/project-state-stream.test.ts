@@ -7,7 +7,7 @@ import { startEngineHttpServer } from "../src/http.ts";
 import { LiveStream } from "../src/live-stream.ts";
 import { waitFor } from "./helpers.ts";
 
-const projectId = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0000000000c1");
+const projectId = ProjectId.parse("p-00000000c1");
 
 function stateWith(revision: number): ProjectState {
   return {

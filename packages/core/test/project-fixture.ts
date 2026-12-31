@@ -363,7 +363,7 @@ export async function openTestProject(options: OpenTestProjectOptions = {}) {
     modelSlots: { router: slot, workers: { Balanced: slot } },
     ...(typeof options.config === "function" ? options.config(dir) : options.config),
   });
-  const projectId = ProjectId.parse(`p-${randomUUID()}`);
+  const projectId = ProjectId.generate();
   const open = (from: Storage = storage, available: Models = models) =>
     openProject(from, {
       projectId,

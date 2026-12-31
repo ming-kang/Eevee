@@ -5,7 +5,7 @@ import { ProjectId, type ProjectState } from "@eevee/protocol";
 import { onProjectRemoved } from "./project-removal.ts";
 import { ProjectStore, ProjectsStore } from "./projects-store.ts";
 
-const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+const projectId = ProjectId.parse("p-43e621adb6");
 const state: ProjectState = {
   projectId,
   seq: 13,
@@ -83,7 +83,7 @@ test("a list failure exits the loading state, is shared and can be refreshed", a
 });
 
 test("an explicit project removal wins over an in-flight list and delayed summaries", async () => {
-  const otherId = ProjectId.parse("p-79a6cd51-8042-46ab-a7fb-78f1a84397ec");
+  const otherId = ProjectId.parse("p-79a6cd5180");
   const later = Promise.withResolvers<void>();
   const summary = {
     projectId,

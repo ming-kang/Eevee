@@ -16,17 +16,31 @@ import {
   WorkerId,
 } from "../src/index.ts";
 
-const project = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d479");
+const project = ProjectId.parse("p-7k3m9x2d6r");
 
-test("project IDs require a canonical lowercase v4 UUID with the correct variant", () => {
+test("project IDs use exactly ten lowercase Crockford Base32 symbols", () => {
   const validator = compile(ProjectId.schema);
-  assert.equal(ProjectId.parse(project), project);
-  assert.ok(validator.check(project));
+  for (const id of [
+    project,
+    ProjectId.generate(),
+    "p-0123456789",
+    "p-abcdefghjk",
+    "p-mnpqrstvwx",
+    "p-yz00000000",
+  ]) {
+    assert.match(id, /^p-[0-9a-hjkmnp-tv-z]{10}$/);
+    assert.equal(ProjectId.parse(id), id);
+    assert.ok(validator.check(id));
+  }
   for (const invalid of [
+    "p-f47ac10b-58cc-4372-a567-0e02b2c3d479",
+    "p-3",
     project.toUpperCase(),
+    project.replace("k", "K"),
     project.replace("p-", "p_"),
-    project.replace("4372", "1372"),
-    project.replace("a567", "4567"),
+    project.slice(0, -1),
+    `${project}0`,
+    ...["i", "l", "o", "u"].map((letter) => project.replace("k", letter)),
     `${project}.`,
     `${project}\n`,
     ` ${project}`,

@@ -4,7 +4,7 @@ import { BackgroundTaskId, ProjectId, TicketId, WorkerId } from "@eevee/protocol
 import { sourceRoute } from "./lib/annotation-route.ts";
 import { formatHash, parseHash, type RouteState } from "./route.ts";
 
-const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+const projectId = ProjectId.parse("p-43e621adb6");
 const base = `#/p/${projectId}`;
 const ticketId = TicketId.from(42);
 const workerId = WorkerId.from(83);
@@ -107,7 +107,17 @@ test("diff links distinguish lines from HEAD and the working copy", () => {
 });
 
 test("unknown routes and malformed IDs degrade without fabricating targets", () => {
-  for (const hash of ["", "#/no-such-page", "#/p/%ZZ/board", "#/p/not-a-project"]) {
+  for (const hash of [
+    "",
+    "#/no-such-page",
+    "#/p/%ZZ/board",
+    "#/p/not-a-project",
+    "#/p/p-43e621ad-b688-4ab6-b241-d6ef3624a39e/board",
+    "#/p/p-7k3m9x2d6/board",
+    "#/p/p-7k3m9x2d6rr/board",
+    "#/p/p-7k3m9x2d6u/board",
+    "#/p/p-7K3M9X2D6R/board",
+  ]) {
     assert.deepEqual(parseHash(hash), { view: "projects" });
   }
   for (const path of [

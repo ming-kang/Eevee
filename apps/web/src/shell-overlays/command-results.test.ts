@@ -12,8 +12,8 @@ import {
 import { labels } from "./labels.ts";
 import { keyLabel, shortcutFor } from "./shortcuts.ts";
 
-const projectId = ProjectId.parse("p-12345678-1234-4567-8123-abcdef012345");
-const other = ProjectId.parse("p-87654321-1234-4567-8123-abcdef012345");
+const projectId = ProjectId.parse("p-12345678ab");
+const other = ProjectId.parse("p-87654321ab");
 const active = { id: TicketId.from(7), title: "Fix navigation", updatedAt: 1 };
 const closed = { id: TicketId.from(78), title: "Previously closed", updatedAt: 50, closedAt: 51 };
 const pending = { id: QuestionId.from(3), status: "pending" as const, ticketId: active.id };

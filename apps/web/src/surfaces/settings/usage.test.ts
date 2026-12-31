@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { ProjectId } from "@eevee/protocol";
 import { usageIds } from "./usage.ts";
 
-const current = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
-const other = ProjectId.parse("p-53e621ad-b688-4ab6-b241-d6ef3624a39e");
+const current = ProjectId.parse("p-43e621adb6");
+const other = ProjectId.parse("p-53e621adb6");
 
 test("missing, invalid or unavailable usage scopes never read unrelated projects", () => {
   const available = [{ id: other }];

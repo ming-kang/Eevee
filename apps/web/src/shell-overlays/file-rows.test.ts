@@ -17,7 +17,7 @@ import {
 } from "./file-rows.ts";
 import { labels } from "./labels.ts";
 
-const projectId = ProjectId.parse("p-12345678-1234-4567-8123-abcdef012345");
+const projectId = ProjectId.parse("p-12345678ab");
 
 test("fileHighlightWords follows path query and ignores line suffix, then highlightParts marks matches", () => {
   assert.deepEqual(fileHighlightWords("043:4"), ["043"]);

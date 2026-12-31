@@ -14,6 +14,8 @@ import {
   type Annotation,
   annotationBlock,
   INPUT_ENTRY_KIND,
+  ProjectId,
+  parseEeveeRef,
   routerInputData,
   TicketId,
 } from "@eevee/protocol";
@@ -100,11 +102,16 @@ test("mentions honor the project in absolute references and ignore inline and fe
   const { harness, root, tickets } = f.project;
   const { projectId } = await f.project.snapshot();
   const { id } = await routerCreateTicket(f.project, { content: "# One\n" });
-  const foreign = "p-00000000-0000-4000-8000-000000000002";
+  const foreign = ProjectId.parse("p-0123456789");
+  const foreignLink = `eevee:${foreign}/${id}`;
+  const foreignRef = parseEeveeRef(foreignLink);
+  assert.ok(foreignRef?.kind === "ticket");
+  assert.equal(foreignRef.projectId, foreign);
+  assert.notEqual(foreignRef.projectId, projectId);
   const real = await harness.commit(async (tx) => {
     const append = (text: string) =>
       tx.appendEntry(AssistantEntry, root.id, { model: [reply(text)] });
-    await append(`[@${id}](eevee:${foreign}/${id})`);
+    await append(`[@${id}](${foreignLink})`);
     await append(`Example: \`@${id}\`\n\n~~~\n@${id}\n~~~`);
     return append(`[Here](eevee:${projectId}/${id})`);
   }, context);

@@ -31,10 +31,21 @@ function serial<K extends string>(prefix: K) {
   return { ...id, from, number };
 }
 
-export const ProjectId = identifier(
-  "p",
-  "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
-);
+const PROJECT_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
+const PROJECT_LENGTH = 10;
+const projectId = identifier("p", `[${PROJECT_ALPHABET}]{${PROJECT_LENGTH}}`);
+export const ProjectId = {
+  ...projectId,
+  generate() {
+    const bytes = crypto.getRandomValues(new Uint8Array(PROJECT_LENGTH));
+    const suffix = Array.from(
+      bytes,
+      (byte) => PROJECT_ALPHABET[byte % PROJECT_ALPHABET.length],
+    ).join("");
+    return projectId.parse(`p-${suffix}`);
+  },
+};
+
 export const TicketId = serial("t");
 export const QuestionId = serial("q");
 export const WorkerId = serial("w");

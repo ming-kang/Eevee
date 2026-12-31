@@ -3,8 +3,8 @@ import test from "node:test";
 import { type ProjectActivitySummary, ProjectId, QuestionId } from "@eevee/protocol";
 import { changes, channel } from "./activity.ts";
 
-const projectId = ProjectId.parse("p-12345678-1234-4567-8123-abcdef012345");
-const other = ProjectId.parse("p-87654321-1234-4567-8123-abcdef012345");
+const projectId = ProjectId.parse("p-12345678ab");
+const other = ProjectId.parse("p-87654321ab");
 function snapshot(patch: Partial<ProjectActivitySummary> = {}) {
   return {
     [projectId]: {

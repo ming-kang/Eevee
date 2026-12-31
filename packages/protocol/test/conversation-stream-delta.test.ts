@@ -4,7 +4,7 @@ import { type ConversationStreamEvent, createEeveeClient } from "../src/client.t
 import { ProjectId } from "../src/ids.ts";
 import { serveFrames } from "./fake-web-socket.ts";
 
-const demo = ProjectId.parse("p-f47ac10b-58cc-4372-a567-000000000001");
+const demo = ProjectId.parse("p-0123456789");
 const frame = (event: string, data: unknown) => ({ event, data });
 
 test("streamConversationView merges valid ops immutably without local op revalidation overhead", async (t) => {

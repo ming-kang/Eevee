@@ -50,8 +50,8 @@ test("creation order is stable under activity, with independent pinned and manua
 });
 
 test("pagination and personal order are project-specific and erased on removal", () => {
-  const one = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
-  const two = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39f");
+  const one = ProjectId.parse("p-43e621adb6");
+  const two = ProjectId.parse("p-43e621adbf");
   savePreferences(one, { pinned: [a], order: [b, c], size: 20 });
   savePreferences(two, { pinned: [c], order: [], size: 50 });
   assert.deepEqual(readPreferences(one), { pinned: [a], order: [b, c], size: 20 });

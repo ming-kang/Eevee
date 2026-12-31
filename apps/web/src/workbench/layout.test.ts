@@ -11,7 +11,7 @@ import {
 } from "./layout.ts";
 
 test("leaving a deep-linked chat releases its implicit panel and never retargets a history entry", () => {
-  const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+  const projectId = ProjectId.parse("p-43e621adb6");
   const route = { projectId, view: "board", entry: "123" } as const;
   assert.equal(panelRoute(route).entry, undefined);
   assert.equal(panelRoute(route, "chat").entry, "123");
@@ -20,7 +20,7 @@ test("leaving a deep-linked chat releases its implicit panel and never retargets
 });
 
 test("a compact alert never treats a history or Worker entry as a Router link", () => {
-  const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+  const projectId = ProjectId.parse("p-43e621adb6");
   const questionId = QuestionId.from(7);
   const history = { projectId, view: "history", q: "draft", entry: "123" } as const;
   const worker = {
@@ -61,7 +61,7 @@ test("reference proportions, reset and persisted panel preferences survive zoom"
 });
 
 test("alert navigation uses a clean board target and lets pane actions reveal chat", () => {
-  const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+  const projectId = ProjectId.parse("p-43e621adb6");
   const withQuestion = alertRoute(projectId, QuestionId.from(7));
   assert.deepEqual(withQuestion, { projectId, view: "board", questionId: QuestionId.from(7) });
   assert.ok(!("panel" in withQuestion));
@@ -70,8 +70,8 @@ test("alert navigation uses a clean board target and lets pane actions reveal ch
 });
 
 test("compact alerts reveal chat in one route while desktop alerts use a clean URL plus show-chat", () => {
-  const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
-  const otherId = ProjectId.parse("p-79a6cd51-8042-46ab-a7fb-78f1a84397ec");
+  const projectId = ProjectId.parse("p-43e621adb6");
+  const otherId = ProjectId.parse("p-79a6cd5180");
   const questionId = QuestionId.from(9);
   const current = { projectId: otherId, view: "board" } as const;
   assert.deepEqual(alertNavigation(projectId, questionId, true, current), {
@@ -89,7 +89,7 @@ test("compact alerts reveal chat in one route while desktop alerts use a clean U
 });
 
 test("same-project alerts keep the current ticket context instead of forcing the board", () => {
-  const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+  const projectId = ProjectId.parse("p-43e621adb6");
   const questionId = QuestionId.from(12);
   const ticketId = TicketId.from(42);
   const current = { projectId, view: "ticket", ticketId, tab: "workers" } as const;

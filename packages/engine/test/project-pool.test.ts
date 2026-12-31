@@ -331,9 +331,9 @@ test("unreadable project documents are isolated from listing, recovery and readi
   const layout = dataDirLayout(dir);
   const seed = await Engine.open({ dataDir: dir, userHomeDir: null });
   const healthy = await seed.projects.create({ title: "Healthy", workspaces: [dir] });
-  const corrupt = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d479");
-  const invalid = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d480");
-  const unknownField = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d481");
+  const corrupt = ProjectId.parse("p-0000000001");
+  const invalid = ProjectId.parse("p-0000000002");
+  const unknownField = ProjectId.parse("p-0000000003");
   await seed.close();
   {
     using db = new DatabaseSync(layout.engineDb);
@@ -390,7 +390,7 @@ test("resolveDataDir honors EEVEE_HOME and builds Pi-aligned layout paths", () =
   assert.equal(layout.stateFile, join(root, ENGINE_STATE_FILE));
   assert.equal(layout.engineStopFile, join(root, "engine.stop"));
 
-  const id = "p-f47ac10b-58cc-4372-a567-0e02b2c3d479";
+  const id = "p-7k3m9x2d6r";
   for (const invalid of ["demo", id.toUpperCase(), id.replace("p-", "p_"), "../demo"]) {
     assert.throws(() => projectPaths(layout, invalid));
   }

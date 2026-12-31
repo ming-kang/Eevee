@@ -5,8 +5,8 @@ import { emptyDraft } from "../composer/draft-model.ts";
 import { sourceRoute } from "../lib/annotation-route.ts";
 import { createSelection, historyAnnotation, mayFollowUp } from "./selection.ts";
 
-const project = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
-const other = ProjectId.parse("p-79a6cd51-8042-46ab-a7fb-78f1a84397ec");
+const project = ProjectId.parse("p-43e621adb6");
+const other = ProjectId.parse("p-79a6cd5180");
 const item: Annotation = {
   source: { kind: "file", workspace: "ws-example", path: "spec.pdf", page: 7 },
   excerpt: "First selection",

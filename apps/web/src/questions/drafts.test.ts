@@ -5,8 +5,8 @@ import { notifyProjectRemoved } from "../store/project-removal.ts";
 import { emptyDraft } from "./answers.ts";
 import { readDrafts, saveDrafts } from "./drafts.ts";
 
-const one = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
-const two = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39f");
+const one = ProjectId.parse("p-43e621adb6");
+const two = ProjectId.parse("p-43e621adbf");
 const first = QuestionId.from(1);
 const second = QuestionId.from(2);
 

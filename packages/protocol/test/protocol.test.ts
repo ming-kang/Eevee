@@ -75,8 +75,7 @@ const ok = (schema: Schema, value: unknown) => assert.equal(compile(schema).chec
 const bad = (schema: Schema, value: unknown) => assert.equal(compile(schema).check(value), false);
 const frame = (event: string, data: unknown) => ({ event, data });
 
-const project = (n: number) =>
-  ProjectId.parse(`p-f47ac10b-58cc-4372-a567-${String(n).padStart(12, "0")}`);
+const project = (n: number) => ProjectId.parse(`p-${String(n).padStart(10, "0")}`);
 const demo = project(1);
 
 test("ids and answers enforce their formats", () => {

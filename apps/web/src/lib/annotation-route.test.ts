@@ -3,7 +3,7 @@ import test from "node:test";
 import { ProjectId, TicketId } from "@eevee/protocol";
 import { annotationLink } from "./annotation-route.ts";
 
-const project = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+const project = ProjectId.parse("p-43e621adb6");
 const roots = [
   { key: "ws-a", path: "C:\\demo\\alpha" },
   { key: "ws-b", path: "/demo/beta" },

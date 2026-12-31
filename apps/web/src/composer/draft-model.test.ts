@@ -299,7 +299,7 @@ test("mention replacement respects cursor, spaces, same-root fallback and fullwi
 });
 
 test("pasted file URLs keep the selected workspace and do not guess a missing or ambiguous root", () => {
-  const project = ProjectId.parse("p-11111111-1111-4111-8111-111111111111");
+  const project = ProjectId.parse("p-1111111111");
   const origin = "http://localhost:5221";
   const url = `${origin}/#/p/${project}/file?path=docs%2F中文+%231.md&line=2-5`;
   assert.equal(
@@ -312,7 +312,7 @@ test("pasted file URLs keep the selected workspace and do not guess a missing or
 });
 
 test("pasted internal worker and task links do not degrade to ticket IDs", () => {
-  const project = ProjectId.parse("p-11111111-1111-4111-8111-111111111111");
+  const project = ProjectId.parse("p-1111111111");
   const origin = "http://localhost:5221";
   const url = `${origin}/#/p/${project}`;
   const task = `${url}/tasks?ticket=t-4&worker=w-5&task=task-6`;

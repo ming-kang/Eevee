@@ -4,9 +4,9 @@ import { type ProjectActivitySummary, ProjectId, QuestionId } from "@eevee/proto
 import type { ProjectsSnapshot } from "../store/projects-store.ts";
 import { projectAlerts } from "./labels.ts";
 
-const here = ProjectId.parse("p-12345678-1234-4567-8123-abcdef012345");
-const other = ProjectId.parse("p-87654321-1234-4567-8123-abcdef012345");
-const another = ProjectId.parse("p-98765432-1234-4567-8123-abcdef012345");
+const here = ProjectId.parse("p-12345678ab");
+const other = ProjectId.parse("p-87654321ab");
+const another = ProjectId.parse("p-98765432ab");
 const id = QuestionId.from(8);
 function activity(
   projectId: ProjectId,

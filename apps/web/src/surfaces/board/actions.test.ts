@@ -3,7 +3,7 @@ import test from "node:test";
 import { ProjectId, type Ticket, TicketId } from "@eevee/protocol";
 import { commitTicket, TicketPreviews, type TicketTarget } from "./actions.ts";
 
-const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+const projectId = ProjectId.parse("p-43e621adb6");
 const a: TicketTarget = { projectId, ticketId: TicketId.from(1), action: "close" };
 const b: TicketTarget = { ...a, ticketId: TicketId.from(2) };
 

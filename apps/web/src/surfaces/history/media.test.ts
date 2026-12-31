@@ -9,7 +9,7 @@ import {
 } from "@eevee/protocol";
 import { historyMedia, nativeImages } from "./media.ts";
 
-const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+const projectId = ProjectId.parse("p-43e621adb6");
 const row: TreeRow = { entryId: 94, at: 0, source: "user", preview: "", marks: [], imageCount: 1 };
 
 test("History Markdown images are restricted to project image files", () => {

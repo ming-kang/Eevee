@@ -52,9 +52,7 @@ test("discard while persisting a send never starts a late network request", asyn
 });
 
 test("project removal is idempotent and scoped, including unmounted overflow markers", async () => {
-  const projects = [1, 2, 3].map((n) =>
-    ProjectId.parse(`p-11111111-1111-4111-8111-11111111111${n}`),
-  );
+  const projects = [1, 2, 3].map((n) => ProjectId.parse(`p-111111111${n}`));
   const key = (id: ProjectId) => `eevee-next:draft:${id}`;
   const [one, two, three] = projects as [ProjectId, ProjectId, ProjectId];
   const entries = new Map<string, string>([[key(three), "indexed"]]);

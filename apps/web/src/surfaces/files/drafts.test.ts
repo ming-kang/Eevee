@@ -4,7 +4,7 @@ import { ProjectId } from "@eevee/protocol";
 import { draftStorage } from "./drafts.ts";
 
 const doc = {
-  projectId: ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e"),
+  projectId: ProjectId.parse("p-43e621adb6"),
   workspace: "ws-a",
   path: "file.md",
 } as const;
@@ -37,10 +37,7 @@ test("Draft identity survives reload and isolates workspace, project, and file",
   assert.deepEqual(loaded.read(doc), draft);
   assert.equal(loaded.read({ ...doc, workspace: "ws-b" }), undefined);
   assert.equal(loaded.read({ ...doc, path: "other.md" }), undefined);
-  assert.equal(
-    loaded.read({ ...doc, projectId: ProjectId.parse("p-11111111-1111-4111-8111-111111111111") }),
-    undefined,
-  );
+  assert.equal(loaded.read({ ...doc, projectId: ProjectId.parse("p-1111111111") }), undefined);
   loaded.update(doc);
   assert.equal(draftStorage(() => storage).read(doc), undefined);
 });

@@ -12,6 +12,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Compare two drafts, edit the revision in place and carry it into the composer. If a control breaks, you can expand the error and quote it in your next message.
 
 ### Changed
+- Project links and project folders now use short IDs such as `p-7k3m9x2d6r`. Renaming a project keeps its ID, and deleting one never frees its ID for another project.
 - Choose **Paper** or **Graphite** in **Settings → General**. Both have lighter dark backgrounds and softer controls. Slate and Lagoon are no longer available.
 - Quick Open shows the workspace and highlights the folders that distinguish same-named files. The file tree keeps the end of long filenames visible when you open a row menu.
 - Copying a message confirms it on the button. Failed settings saves keep your edits for retry, and brief interruptions to project list sync no longer trigger an alert.

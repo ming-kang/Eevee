@@ -74,7 +74,7 @@ test("paste metadata travels with a message but cannot stand in for its content"
 test("losing an asset receipt retries the lookup, not the blob", async () => {
   const sent: string[] = [];
   const body = new Blob([new Uint8Array(attachment.size)]);
-  const id = ProjectId.parse(`p-${crypto.randomUUID()}`);
+  const id = ProjectId.parse("p-0123456789");
   const input = {
     requestId: "resume",
     name: "原件 + #.png",

@@ -5,7 +5,7 @@ import type { ProjectRoute } from "../route.ts";
 import { linkedEntry } from "../surfaces/chat/locations.ts";
 import { sourceJumpRoute } from "./route.ts";
 
-const projectId = ProjectId.parse("p-11111111-1111-4111-8111-111111111111");
+const projectId = ProjectId.parse("p-1111111111");
 const ticketId = TicketId.parse("t-22");
 const workerId = WorkerId.parse("w-42");
 const router = { kind: "router" } as const;

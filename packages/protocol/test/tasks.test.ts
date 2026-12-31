@@ -38,7 +38,7 @@ test("handoffTask posts to the Router and Worker handoff routes and parses the t
       return Response.json({ task: record });
     },
   });
-  const projectId = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d479");
+  const projectId = ProjectId.parse("p-0123456789");
   const taskId = record.id;
   const router = { kind: "router" } as const;
   const worker = {
@@ -72,7 +72,7 @@ test("task routes and log URLs share AgentRef worker addressing", async () => {
       return Response.json({ tasks: [] });
     },
   });
-  const projectId = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d479");
+  const projectId = ProjectId.parse("p-0123456789");
   const ref = {
     kind: "worker" as const,
     ticketId: TicketId.from(3),

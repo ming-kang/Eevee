@@ -19,7 +19,7 @@ import {
 } from "./workers.ts";
 
 const target = {
-  projectId: ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e"),
+  projectId: ProjectId.parse("p-43e621adb6"),
   ticketId: TicketId.from(12),
   workerId: WorkerId.from(1),
 };

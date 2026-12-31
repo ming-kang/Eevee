@@ -25,7 +25,7 @@ import { bindings, groupedModels, levels, modelChanges, selectModel } from "./mo
 import { assetBlock, projectChanges, projectConflict, projectForm } from "./project.ts";
 import { usageReport } from "./usage.ts";
 
-const projectId = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
+const projectId = ProjectId.parse("p-43e621adb6");
 const project: ProjectDetail = {
   id: projectId,
   title: "Local",

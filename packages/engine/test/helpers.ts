@@ -44,7 +44,7 @@ export function roots(...paths: string[]): Workspace[] {
 }
 
 export const MODEL_ID = "faux-1";
-export const TEST_PROJECT_ID = ProjectId.parse("p-00000000-0000-4000-8000-000000000001");
+export const TEST_PROJECT_ID = ProjectId.parse("p-0000000001");
 
 export function apiError(status: number, code?: string): (error: unknown) => boolean {
   return (error) =>

@@ -46,7 +46,7 @@ import {
 const ok = (schema: Schema, value: unknown) => assert.equal(compile(schema).check(value), true);
 const bad = (schema: Schema, value: unknown) => assert.equal(compile(schema).check(value), false);
 
-const projectId = ProjectId.parse("p-f47ac10b-58cc-4372-a567-0e02b2c3d479");
+const projectId = ProjectId.parse("p-0123456789");
 const ticketId = TicketId.from(17);
 
 function worker(overrides: Partial<TicketWorker> = {}): TicketWorker {
