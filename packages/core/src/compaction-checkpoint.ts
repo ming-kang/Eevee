@@ -30,7 +30,15 @@ const DIRECTION_HEADER_TOKENS = 64;
 const MAX_MESSAGE_TOKENS = 1024;
 const SCAN_PAGE_SIZE = 64;
 
-const ROUTER_HANDOFF = `Help your future self pick up the conversation naturally. Capture what matters to the user and how the exchange shaped your shared understanding. Keep the last substantive exchange from both sides, especially the proposal, question or wording the user might refer back to. Make clear what was agreed, what is still open and what you owe them.`;
+const ROUTER_HANDOFF = `Help your future self pick up the conversation naturally. Write in the user's language.
+
+Capture what matters to the user and how your shared understanding evolved. Preserve their corrections, the distinctions they took care to make and the reasons behind important choices.
+
+When exploring an idea together, carry forward what made it interesting, including questions and disagreements that remain open.
+
+Keep the last substantive exchange from both sides, especially proposals, examples, wording or the order of alternatives a later reply might refer to.
+
+Distinguish proposals from decisions. Note what's still open and what you owe the user.`;
 
 function excerpt(body: string): string {
   return clip(body).replace(/^([^\S\n\r]*)\[(?=(?:User|Router|Ticket notice) )/gm, "$1\\[");

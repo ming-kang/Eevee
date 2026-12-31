@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { getSystemMessageText, type TranscriptContext } from "@earendil-works/pi-ai";
+import type { TranscriptContext } from "@earendil-works/pi-ai";
 import {
   type ConversationId,
   defineExtension,
@@ -44,12 +44,12 @@ export function holdWorkerAfterRun() {
 
 export function isWorkerCall(ctx: TranscriptContext): boolean {
   const system = ctx.messages[0];
-  return system?.role === "system" && getSystemMessageText(system).includes("Eevee Worker");
+  return system?.role === "system" && Boolean(system.sections?.["worker-role"]);
 }
 
 export function isRouterCall(ctx: TranscriptContext): boolean {
   const system = ctx.messages[0];
-  return system?.role === "system" && getSystemMessageText(system).includes("Eevee's Router");
+  return system?.role === "system" && Boolean(system.sections?.["router-role"]);
 }
 
 export async function rootWorkerReplies(project: ProjectHandle): Promise<WorkerReplyNoticeData[]> {

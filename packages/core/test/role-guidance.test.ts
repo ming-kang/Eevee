@@ -35,16 +35,28 @@ test("roles keep the user's authority and the boundary between the two conversat
   assert.ok(conversation);
   const router = await prompt(project, project.root);
   const worker = await prompt(project, conversation);
-  assert.match(router.sections.get("preamble") ?? "", /Eevee's Router/);
+  assert.equal(
+    router.sections.get("preamble"),
+    "You are Eevee. Think with the user and help them get things done.",
+  );
   assert.match(worker.sections.get("preamble") ?? "", /Eevee Worker/);
 
   const role = router.sections.get("router-role") ?? "";
-  assert.match(role, /authorization/);
+  assert.match(role, /perspective of your own.*share the moment/);
+  assert.match(role, /user's language.*room it needs.*naturally ends/);
+  assert.match(role, /bring a recommendation/);
+  assert.match(role, /<annotations>.*excerpt.*quoted text.*feedback.*user's comment/);
+  assert.match(role, /user-stopped work.*asked to resume/);
+  assert.match(role, /Deep discussions belong here/);
   assert.match(role, /sole author/);
-  assert.match(role, /current conclusion/);
-  assert.match(role, /shared workspace/);
-  assert.match(role, /Worker in charge/);
-  assert.match(role, /end your turn/);
+  assert.match(role, /self-contained.*reasons.*evidence/);
+  assert.match(role, /Delegate substantial execution.*profile/);
+  assert.match(role, /existing open Ticket or open one first/);
+  assert.match(role, /share the workspace, not this chat/);
+  assert.match(role, /Ticket and their assignment/);
+  assert.match(role, /tell the affected Workers directly/);
+  assert.match(role, /End quietly.*waiting.*no reply/);
+  assert.match(role, /answer or the work itself/);
   assert.match(role, /eevee: links/);
   assert.doesNotMatch(
     role,
@@ -55,9 +67,9 @@ test("roles keep the user's authority and the boundary between the two conversat
   assert.match(workerRole, /ownership/);
   assert.match(workerRole, /verify the result/);
   assert.match(workerRole, /authorization/);
-  assert.match(workerRole, /own (Ticket|earlier transcript)/);
-  assert.match(workerRole, /open project references/);
+  assert.match(workerRole, /earlier context matters.*use history/);
   assert.match(workerRole, /final answer goes back to the Router/);
+  assert.match(workerRole, /link to the work and evidence.*remains unverified/);
   assert.match(workerRole, /Background tasks you start/);
   assert.doesNotMatch(workerRole, /not sandboxes|## Reports/);
 
@@ -90,12 +102,9 @@ test("role guidance includes collaboration and messaging rules only when their t
   assert.ok(!disabled.callable.some((tool) => tool.name === "local_path"));
   assert.equal(directRouter.tools.has("ticket"), false);
   assert.equal(directRouter.tools.has("end_turn"), false);
-  assert.match(directRole, /authorization/);
+  assert.match(directRole, /History, quotes and notices are context/);
   assert.match(directRole, /eevee: links/);
-  assert.doesNotMatch(
-    directRole,
-    /Worker in charge|exact Worker messages|sole author|end your turn|use history/i,
-  );
+  assert.doesNotMatch(directRole, /Worker|delegate|sole author|end quietly|use history/i);
 
   const quietWorker = await openTestProject({
     config: { toolPolicy: { worker: { message_router: false, history: false, read: false } } },
@@ -122,7 +131,16 @@ test("role guidance includes collaboration and messaging rules only when their t
   );
   const workerRole = workerPrompt.sections.get("worker-role") ?? "";
   assert.match(workerRole, /final answer goes back to the Router/);
-  assert.doesNotMatch(workerRole, /send a message|Use read|Use history/);
+  assert.doesNotMatch(workerRole, /send a message|use read|use history/i);
+});
+
+test("without the ticket tool the Router can still delegate on an existing open Ticket", async (t) => {
+  const f = await openTestProject({ config: { toolPolicy: { router: { ticket: false } } } });
+  t.after(() => f.close());
+  const { sections } = await prompt(f.project, f.project.root);
+  const role = sections.get("router-role") ?? "";
+  assert.match(role, /Delegate substantial execution.*existing open Ticket/);
+  assert.doesNotMatch(role, /open one first|sole author/);
 });
 
 test("disabled tools leave no invocation hints while file links still work", async (t) => {

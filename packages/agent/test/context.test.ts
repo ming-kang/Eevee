@@ -223,7 +223,6 @@ test("the base prompt has no dynamic tool listing and keeps only fixed global ru
     rules,
     [
       "- bash can list and search files (ls, rg, find).",
-      "- Be concise in your responses",
       "- Show file paths clearly when working with files",
     ].join("\n"),
   );
@@ -239,7 +238,6 @@ test("the prompt offers shell search guidance only without dedicated search tool
   const bashRules = await rules("bash", "powershell");
   assert.match(bashRules, /bash can list and search/);
   assert.doesNotMatch(bashRules, /powershell can list and search/);
-  assert.match(bashRules, /Be concise in your responses/);
   assert.match(bashRules, /Show file paths clearly/);
   assert.match(await rules("powershell"), /powershell can list and search/);
   for (const tool of ["grep", "find", "ls"]) {
@@ -282,7 +280,7 @@ test("extension tools carry their guidance in their native descriptions", async 
       },
       BACKGROUND_CONTEXT,
     );
-    assert.ok(rules?.includes("Be concise in your responses"));
+    assert.ok(rules?.includes("Show file paths clearly"));
     assert.equal(rules?.includes("- bash:"), false);
     assert.equal(rules?.includes("POSIX shell"), false);
     assert.equal(rules?.includes("PowerShell syntax"), false);

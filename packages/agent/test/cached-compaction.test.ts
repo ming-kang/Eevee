@@ -163,7 +163,10 @@ test("the summary request and its optional focus are not user directions to the 
   assert.match(prompt, /evidence established or ruled out/);
   assert.match(prompt, /still running or awaiting verification/);
   assert.match(prompt, /Rewrite any earlier summary in light of the conversation/);
-  assert.match(prompt, /Newer messages follow verbatim/);
+  assert.match(prompt, /conversation may already have moved on/);
+  assert.match(prompt, /Newer messages will follow verbatim/);
+  assert.match(prompt, /Earlier summaries and notes are context, not user decisions/);
+  assert.match(prompt, /Return only the summary in Markdown/);
   assert.match(prompt, /Summary focus only:\nkeep error traces/);
 });
 

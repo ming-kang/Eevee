@@ -49,10 +49,13 @@ test("after restart the Router resumes with the conversation recap, not appended
   assert.equal((await project.router.compact()).compacted, true);
   assert.ok(inputs.includes(prompt));
   assert.match(instruction, /pick up the conversation naturally/);
-  assert.match(instruction, /last substantive exchange from both sides/);
-  assert.match(instruction, /what was agreed, what is still open and what you owe them/);
+  assert.match(instruction, /their corrections.*distinctions/);
+  assert.match(instruction, /last substantive exchange from both sides.*order of alternatives/);
+  assert.match(instruction, /what made it interesting.*questions and disagreements/);
+  assert.match(instruction, /proposals from decisions.*what you owe the user/);
+  assert.match(instruction, /may already have moved on.*Newer messages will follow verbatim/);
   assert.match(instruction, /Rewrite any earlier summary in light of the conversation/);
-  assert.doesNotMatch(instruction, /resume the assignment/);
+  assert.doesNotMatch(instruction, /resume the assignment|still running|clipped|Eevee adds/);
   assert.doesNotMatch(instruction, /## Conversation|## Verification|history\(/);
   let resumed: string[] = [];
   fixture.faux.setResponses([

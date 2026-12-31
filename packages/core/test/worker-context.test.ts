@@ -339,7 +339,12 @@ for (const native of [false, true]) {
       await waitFor(() => isProjectQuiet(project), "continued after lossy summary");
       assert.equal(requests.length, 2);
       assert.match(instruction, /resume the assignment without repeating work/);
+      assert.match(instruction, /language of the assignment/);
+      assert.match(instruction, /latest scope and constraints.*guidance changed/);
+      assert.match(instruction, /key decisions.*reasons and sources/);
       assert.match(instruction, /what the evidence established or ruled out/);
+      assert.match(instruction, /uncertainty.*evidence is missing or clipped/);
+      assert.match(instruction, /Eevee adds ticket, assignment, directions separately/);
       assert.match(instruction, /still running or awaiting verification/);
       assert.match(instruction, /Rewrite any earlier summary in light of the conversation/);
       assert.doesNotMatch(instruction, /pick up the conversation naturally/);

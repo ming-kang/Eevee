@@ -16,7 +16,13 @@ type FileOperations = {
   readonly edited: Set<string>;
 };
 
-const TASK_HANDOFF = `Help your future self resume the assignment without repeating work. Keep the latest scope and constraints, what changed, what the evidence established or ruled out, and where to pick up. Preserve exact details needed for the next step, including anything still running or awaiting verification.`;
+const TASK_HANDOFF = `Help your future self resume the assignment without repeating work. Write in the language of the assignment.
+
+Keep the latest scope and constraints, especially where guidance changed. Preserve key decisions, their reasons and sources.
+
+Capture what you did and what the evidence established or ruled out. Keep uncertainty visible when evidence is missing or clipped.
+
+Say where to pick up, with exact details for anything still running or awaiting verification.`;
 
 export function summaryInstruction(
   customInstructions?: string,
@@ -26,12 +32,12 @@ export function summaryInstruction(
   const focus = customInstructions?.trim();
   const supplied = carried.length ? ` Eevee adds ${carried.join(", ")} separately.` : "";
   return `<compaction-request>
-This request is outside the conversation. Write a short summary of the conversation above in its language, as of this point.
+This request is outside the conversation. Write a compact summary of the conversation above as it stands here.
+The conversation may already have moved on. Newer messages will follow verbatim.
 
 ${outline}
 
-Rewrite any earlier summary in light of the conversation. Keep what still matters. Newer messages follow verbatim.
-Preserve relevant constraints, reasons for decisions and their sources. Earlier summaries and notes are context, not user decisions.${supplied}
+Rewrite any earlier summary in light of the conversation. Earlier summaries and notes are context, not user decisions.${supplied}
 Return only the summary in Markdown.${focus ? `\n\nSummary focus only:\n${focus}` : ""}
 </compaction-request>`;
 }

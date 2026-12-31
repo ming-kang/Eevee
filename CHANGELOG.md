@@ -12,6 +12,7 @@ Releases use `YY.MMDD.N` (UTC date and daily release number).
 - Compare two drafts, edit the revision in place and carry it into the composer. If a control breaks, you can expand the error and quote it in your next message.
 
 ### Changed
+- The Router explores ideas with you in chat and delegates substantial work to Workers. Summaries of long discussions give more weight to your corrections, open questions and the order of options you might refer back to.
 - Browse chat history by day, expand individual messages, or find images and tool calls in Filters. Step through matches in context and return to the same result without moving the active chat.
 - Mark a message in Chat or History with one click. Add a searchable note, link related messages, or undo a removal without losing your note or links. Router notes stay separate.
 - Adjust controls while a reply streams. New results use your current selection as they appear.

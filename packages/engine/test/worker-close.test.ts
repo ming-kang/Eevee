@@ -6,7 +6,6 @@ import {
   type FauxResponseFactory,
   fauxAssistantMessage,
   fauxToolCall,
-  getSystemMessageText,
 } from "@earendil-works/pi-ai";
 import {
   API_PREFIX,
@@ -304,7 +303,7 @@ test("normal Engine close cancels background tasks and tells their Worker and Ro
     };
     const isRouter = (ctx: Parameters<FauxResponseFactory>[0]) => {
       const system = ctx.messages[0];
-      return system?.role === "system" && getSystemMessageText(system).includes("Eevee's Router");
+      return system?.role === "system" && Boolean(system.sections?.["router-role"]);
     };
     const service = (file: string) =>
       `${nodeBin} -e 'require("fs").writeFileSync(${JSON.stringify(`${dir.replace(/\\/g, "/")}/${file}`)}, String(process.pid)); setInterval(()=>{},1000)'`;

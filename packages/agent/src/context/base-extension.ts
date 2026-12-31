@@ -74,7 +74,6 @@ function renderRules(tools: readonly { readonly name: string }[]): string | unde
     if (offered.has("bash")) rules.push("bash can list and search files (ls, rg, find).");
     else if (offered.has("powershell")) rules.push("powershell can list and search files.");
   }
-  rules.push("Be concise in your responses");
   rules.push("Show file paths clearly when working with files");
   return rules.map((rule) => `- ${rule}`).join("\n");
 }
