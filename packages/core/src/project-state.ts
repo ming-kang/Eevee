@@ -6,7 +6,6 @@ import {
   type CommitObservation,
   type CommitPublication,
   type ConversationId,
-  type EntryRecord,
   type Harness,
   InboxDoc,
   type InboxState,
@@ -61,6 +60,7 @@ import {
   loadProjectRows,
   waitingTicketIds,
 } from "./project-history.ts";
+import type { ProjectFiles } from "./router-files.ts";
 import type { TaskCounts } from "./task-events.ts";
 import { queuedWorkerMessage } from "./ticket-messages.ts";
 import { indexedTicketIds, readTicketsById } from "./ticket-store.ts";
@@ -77,7 +77,7 @@ import {
 type TrackerOptions = {
   readonly context?: Context;
   readonly onError?: (error: unknown) => void;
-  readonly onAssistantEntry?: (entry: EntryRecord) => void;
+  readonly files?: ProjectFiles;
   readonly readable?: (reply: string) => string;
 };
 
@@ -326,13 +326,15 @@ export class ProjectStateTracker {
     let taskOwnersChanged = false;
 
     for (const change of publication.changes) {
-      if (change.type === "entry" && change.value.conversationId === ROOT_CONVERSATION_ID) {
+      if (change.type === "submission") this.#options.files?.captureSubmission(change.value);
+      if (change.type === "entry") {
+        this.#options.files?.capture(change.value);
+        if (change.value.conversationId !== ROOT_CONVERSATION_ID) continue;
         const entry = change.value;
         if (RouterDispatchEntry.is(entry)) forceTickets.add(entry.data.ticketId);
         if (NoticeEntry.is(entry) && entry.data?.type === "ticket_message")
           forceTickets.add(entry.data.ticketId);
         if (!AssistantEntry.is(entry)) continue;
-        this.#options.onAssistantEntry?.(entry);
         const visible = visibleReply(entry, this.#options.readable);
         if (visible) {
           lastReplyAt = Math.max(visible.at, (lastReplyAt ?? 0) + 1);
@@ -432,6 +434,9 @@ export class ProjectStateTracker {
           TicketId.is(record.id) &&
           typeof record.content === "string"
         ) {
+          const previous = this.#records.get(record.id);
+          if (previous?.revision !== record.revision)
+            this.#options.files?.captureTicket(record, previous);
           this.#records.set(record.id, record);
           removedTickets.delete(record.id);
           dirtyTickets.add(record.id);

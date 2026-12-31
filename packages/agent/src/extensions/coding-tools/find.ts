@@ -16,6 +16,7 @@ const DEFAULT_LIMIT = 1000;
 const MAX_STDERR_CHARS = 8 * 1024;
 
 const findStructuredOutput = obj({
+  base: opt(str()),
   paths: arr(str()),
   truncated: bool(),
   resultLimitReached: opt(num()),

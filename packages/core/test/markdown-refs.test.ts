@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileLinks, IMAGE_TYPES, imageProblem } from "@eevee/genui";
-import { knownFileType, parseEeveeRef, resolveWorkspaceIndex } from "@eevee/protocol";
+import { knownFileType, parseEeveeRef } from "@eevee/protocol";
 import {
   extractBlockFileRefs,
   extractImageRefs,
@@ -18,13 +18,13 @@ test("Markdown refs retain link order, normalized file locations, images and tic
     `- [follow-up](${ticket}) and [worker](eevee:w-42)`,
     "- ![plot][p] and [reply][r] from [a discussion](eevee:m-27) or [reply link](eevee:w-42/m-9)",
     "",
-    "[d]: eevee:file/./notes//plan.md?workspace=My%20Docs&diff#L2-5",
+    "[d]: eevee:file/./notes//plan.md?workspace=ws-b&diff#L2-5",
     "[p]: eevee:file/plot.svg",
     `[r]: eevee:w-42/m-8`,
     `[unused]: ${ticket}`,
   ].join("\n");
   assert.deepEqual(extractMarkdownRefs(source), [
-    { kind: "file", path: "notes/plan.md", workspace: "My Docs", start: 2, end: 5, diff: true },
+    { kind: "file", path: "notes/plan.md", workspace: "ws-b", start: 2, end: 5, diff: true },
     { kind: "file", path: "fig 1.png" },
     { kind: "ticket", ticketId },
     { kind: "worker", workerId: "w-42" },
@@ -48,14 +48,34 @@ test("plain links and images point at workspace files", () => {
   );
 });
 
+test("bare workspace links are bound like rendered mentions, without code, label text or invalid selectors", () => {
+  const source = "See eevee:file/out/a%20b.ts#L3-L5。";
+  for (const role of ["assistant", "user"] as const) {
+    assert.deepEqual(extractMarkdownRefs(source, role), [
+      { kind: "file", path: "out/a b.ts", start: 3, end: 5 },
+    ]);
+    assert.deepEqual(
+      extractMarkdownRefs(
+        "[eevee:file/shadow.ts](real.ts) `eevee:file/code.ts` eevee:file/a?workspace=0",
+        role,
+      ),
+      [{ kind: "file", path: "real.ts" }],
+    );
+    assert.deepEqual(extractMarkdownRefs("```txt\neev eevee:file/no.md\n```", role), []);
+    assert.deepEqual(extractMarkdownRefs("!\\[image](eevee:file/photo.png)", role), [
+      { kind: "file", path: "photo.png" },
+    ]);
+  }
+});
+
 test("code, escaped examples, plain text, unused definitions and invalid destinations aren't refs", () => {
   const example = `[link](${ticket}) ![image](eevee:file/photo.png)`;
   for (const sample of [
     `\`${example}\``,
     `~~~md\n${example}\n~~~`,
     `    ${example}`,
-    `\\[link](${ticket}) !\\[image](eevee:file/photo.png)`,
-    `${ticket} eevee:file/photo.png`,
+    `\\[link](${ticket}) !\\[image](photo.png)`,
+    `${ticket} photo.png`,
     `[unused]: ${ticket}`,
     `[text](https://example.org/${ticket})`,
     `![ticket](${ticket}) ![bad](eevee:file/%2e%2e/plot.png)`,
@@ -79,18 +99,12 @@ test("only real user envelopes count, without hiding adjacent Markdown", () => {
   );
 });
 
-test("workspace hints resolve indices, exact roots and unambiguous basenames", () => {
-  const roots = [
-    { key: "ws-1", path: "C:\\dev\\app\\", binding: 1 },
-    { key: "ws-2", path: "/src/docs", binding: 1 },
-    { key: "ws-3", path: "/src/app", binding: 2 },
-  ] as const;
-  assert.equal(resolveWorkspaceIndex(roots, "ws-3"), 2);
-  assert.equal(resolveWorkspaceIndex(roots, "0"), 0);
-  assert.equal(resolveWorkspaceIndex(roots, "3"), undefined);
-  assert.equal(resolveWorkspaceIndex(roots, "/src/app"), 2);
-  assert.equal(resolveWorkspaceIndex(roots, "DOCS"), 1);
-  assert.equal(resolveWorkspaceIndex(roots, "app"), undefined);
+test("GenUI and Markdown reject unstable or repeated workspace selectors", () => {
+  for (const selector of ["1", "docs", "My%20Docs", "ws-a&workspace=ws-b", "C%3A%5Croot"]) {
+    const link = `eevee:file/a.png?workspace=${selector}`;
+    assert.ok(imageProblem(link));
+    assert.equal(parseEeveeRef(link), undefined);
+  }
 });
 
 test("links written out in a genui block point at files, whatever holds them", () => {
@@ -112,13 +126,7 @@ test("links written out in a genui block point at files, whatever holds them", (
 
 test("every link an Image accepts names one file, and is one that gets bound", () => {
   const names = ["a.png", "b%20c.svg", "%E5%9B%BE.webp", "x/y.z/a%23b.jpg", "a%3Fb.gif"];
-  const queries = [
-    "",
-    "?workspace=1",
-    "?workspace=My%20Docs",
-    "?workspace=a%26b",
-    "?workspace=a+b",
-  ];
+  const queries = ["", "?workspace=ws-a", "?workspace=ws-12"];
   for (const link of names.flatMap((name) =>
     queries.map((query) => `eevee:file/${name}${query}`),
   )) {

@@ -49,8 +49,7 @@ export function imageProblem(source: string): string | undefined {
   if (!IMAGE_NAME.test(parts.at(-1) ?? ""))
     return `must be an image a browser can show: ${IMAGE_TYPES.join(", ")}`;
   if (query === undefined) return undefined;
-  const workspace = decode(/^workspace=([^&]+)$/.exec(query)?.[1] ?? "");
-  return workspace?.trim() && !/[\\/\0]/.test(workspace)
+  return /^workspace=ws-[0-9a-z]+$/.test(query)
     ? undefined
-    : "can only be followed by ?workspace= with the name or number of a workspace";
+    : "can only be followed by one workspace key, such as ?workspace=ws-b";
 }

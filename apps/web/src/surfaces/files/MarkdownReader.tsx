@@ -226,7 +226,7 @@ export function MarkdownReader({
           onKeyUp={select}
           tabIndex={-1}
         >
-          <MarkdownView text={text} file={file} projectId={projectId} className="fp-sheet" />
+          <MarkdownView text={text} source={file} projectId={projectId} className="fp-sheet" />
         </div>
         {quote && (
           <QuoteBar

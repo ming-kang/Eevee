@@ -16,7 +16,7 @@ export type EeveeWorkerRef = {
 export type EeveeFileRef = {
   readonly kind: "file";
   readonly path: string;
-  readonly workspace?: string;
+  readonly workspace?: WorkspaceKey;
   readonly start?: number;
   readonly end?: number;
   readonly heading?: string;
@@ -69,14 +69,26 @@ function parseResource(
   return entryId === undefined ? undefined : { kind: "message", ...scope, entryId };
 }
 
+function encodeFileComponent(value: string): string {
+  return encodeURIComponent(value).replace(
+    /[!'()*]|\.$/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
 function formatFileRef({ path, workspace, start, end, heading, diff }: EeveeFileRef): string {
+  if (workspace !== undefined && !isWorkspaceKey(workspace))
+    throw new RangeError("Invalid workspace key");
+  if (!path && (!workspace || start !== undefined || heading !== undefined || diff))
+    throw new RangeError("Expected a workspace root without a view");
   const query = [
-    ...(workspace === undefined ? [] : [`workspace=${encodeURIComponent(workspace)}`]),
+    ...(workspace === undefined ? [] : [`workspace=${workspace}`]),
     ...(diff ? ["diff"] : []),
   ].join("&");
-  const spot = heading === undefined ? "" : `#${encodeURIComponent(heading)}`;
+  const spot =
+    heading === undefined ? "" : `#${encodeFileComponent(heading).replace(/^L(?=\d)/, "%4C")}`;
   const lines = start === undefined ? spot : `#L${start}${end === undefined ? "" : `-L${end}`}`;
-  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  const encoded = path.split("/").map(encodeFileComponent).join("/");
   return `eevee:file/${encoded}${query && `?${query}`}${lines}`;
 }
 
@@ -117,7 +129,7 @@ function normalizeRelativeFilePath(raw: string, base?: readonly string[]): strin
     ) {
       return undefined;
     }
-    if (clean.length === 0 && /^[a-zA-Z]:/.test(decoded)) return undefined;
+    if (/^[a-zA-Z]:/.test(decoded)) return undefined;
     clean.push(decoded);
   }
   return clean.length ? clean.join("/") : undefined;
@@ -155,25 +167,22 @@ function parseFileRef(href: string): EeveeFileRef | undefined {
     if (!spot) return undefined;
     rest = rest.slice(0, hashIndex);
   }
-  let workspace: string | undefined;
+  let workspace: WorkspaceKey | undefined;
   let diff: true | undefined;
   const queryIndex = rest.indexOf("?");
   if (queryIndex >= 0) {
     const query = rest.slice(queryIndex + 1);
     rest = rest.slice(0, queryIndex);
-    const params = new URLSearchParams(query);
-    for (const [key, value] of params.entries()) {
-      if (key === "diff") {
-        if (value === "" || value === "1" || value === "true") diff = true;
-        else return undefined;
-      } else if (key === "workspace") {
-        if (!value || value.includes("\0")) return undefined;
-        workspace = value;
-      } else {
-        return undefined;
-      }
+    for (const selector of query.split("&")) {
+      if (selector === "diff" && !diff) diff = true;
+      else if (selector.startsWith("workspace=") && !workspace) {
+        const key = selector.slice("workspace=".length);
+        if (!isWorkspaceKey(key)) return undefined;
+        workspace = key;
+      } else return undefined;
     }
   }
+  if (!rest && workspace && !spot && !diff) return { kind: "file", workspace, path: "" };
   const path = normalizeRelativeFilePath(rest);
   if (!path) return undefined;
   return {
@@ -199,6 +208,13 @@ export function parseFileLink(href: string, from?: string): EeveeFileRef | undef
   return { kind: "file", path, ...(suffix ? parseLines(suffix) : parseSpot(hash)) };
 }
 
+export function bareWorkspaceLink(source: string): string | undefined {
+  const raw = /^eevee:file\/[^\s<>()[\]`"'，。；！？）】]+/u
+    .exec(source)?.[0]
+    .replace(/[.,;!]+$/u, "");
+  return raw && parseFileRef(raw) ? raw : undefined;
+}
+
 export function parseEeveeRef(href: string): EeveeRef | undefined {
   if (!href.startsWith("eevee:")) return parseFileLink(href);
   if (href.startsWith("eevee:file/")) return parseFileRef(href);
@@ -211,41 +227,10 @@ export function workspaceBaseName(root: string): string {
   return parts.at(-1) ?? trimmed;
 }
 
-/** The entry number after publication, or task.attempt for a link read while the reply streams. */
-export type RouterFileSource = number | string;
-
-export const routerGeneration = (taskId: number, attempt: number) => `${taskId}.${attempt}`;
-
 export type WorkspaceKey = `ws-${string}`;
-
-export function publicWorkspaceHint(hint: string | undefined) {
-  if (!hint || !/[\\/]/.test(hint)) return hint;
-  let hash = 0xcbf29ce484222325n;
-  for (let index = 0; index < hint.length; index += 1)
-    hash = BigInt.asUintN(64, (hash ^ BigInt(hint.charCodeAt(index))) * 0x100000001b3n);
-  return `hint-${hash.toString(36)}`;
-}
+export const WORKSPACE_KEY = /^ws-[0-9a-z]+$/;
+export const isWorkspaceKey = (value: unknown): value is WorkspaceKey =>
+  typeof value === "string" && WORKSPACE_KEY.test(value);
 
 export const workspaceRoot = (workspaces: readonly Workspace[], key: string) =>
   workspaces.find((root) => root.key === key);
-
-export function resolveWorkspaceIndex(
-  workspaces: readonly Workspace[],
-  hint: string,
-): number | undefined {
-  if (/^\d+$/.test(hint)) {
-    const index = Number(hint);
-    return index >= 0 && index < workspaces.length ? index : undefined;
-  }
-  const exact = workspaces.findIndex(({ key, path }) => key === hint || path === hint);
-  if (exact >= 0) return exact;
-  if (/^ws-[0-9a-z]+$/.test(hint)) return undefined;
-  const named = workspaces.flatMap(({ path }, index) =>
-    workspaceBaseName(path) === hint ? [index] : [],
-  );
-  if (named.length === 1) return named[0];
-  const insensitive = workspaces.flatMap(({ path }, index) =>
-    workspaceBaseName(path).toLowerCase() === hint.toLowerCase() ? [index] : [],
-  );
-  return insensitive.length === 1 ? insensitive[0] : undefined;
-}

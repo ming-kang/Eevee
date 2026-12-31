@@ -2,8 +2,6 @@ import {
   formatEeveeRef,
   type MessageAttachment,
   type ProjectId,
-  TicketId,
-  WorkerId,
   type WorkspaceFile,
   workspaceBaseName,
 } from "@eevee/protocol";
@@ -37,8 +35,7 @@ export function triggerAt(text: string, cursor: number): Trigger | undefined {
 export function insertCompletion(text: string, token: Trigger, choice: Completion) {
   const before = text.slice(0, token.start);
   const suffix = text.slice(token.end);
-  const gap = choice.kind === "file" && choice.insert && /\S$/.test(before) ? " " : "";
-  const prefix = before + gap + choice.insert;
+  const prefix = before + choice.insert;
   const after = !choice.insert || /^\s/.test(suffix) ? suffix : ` ${suffix}`;
   return { text: prefix + after, cursor: prefix.length + Number(after.startsWith(" ")) };
 }
@@ -51,20 +48,12 @@ export function fileChoices(
     const prefix = label.slice(0, -path.length - 1);
     const ambiguous =
       prefix && roots.filter((root) => workspaceBaseName(root.path) === prefix).length > 1;
-    const structured =
-      ambiguous ||
-      label.includes('"') ||
-      files.some((f) => f.workspace !== workspace && f.label === label);
-    const quoted =
-      /[\s@]|[.,;:!?)\]]$|^files?:/i.test(label) || TicketId.is(label) || WorkerId.is(label);
     return {
       kind: "file",
       label: name,
-      hint: structured ? `${workspace} · ${label}` : label,
-      insert: structured ? "" : quoted ? `@"${label}"` : `@${label}`,
-      ...(structured && {
-        attachment: { kind: "workspace", workspace, path, name, mimeType, size },
-      }),
+      hint: ambiguous ? `${workspace} · ${label}` : label,
+      insert: "",
+      attachment: { kind: "workspace", workspace, path, name, mimeType, size },
     };
   });
 }
@@ -115,6 +104,8 @@ export function quoteLinks(text: string, projectId: ProjectId, origin: string) {
       if (route.view === "ticket")
         return formatEeveeRef({ kind: "ticket", ...scope, ticketId: route.ticketId });
       if (route.view === "file" && route.path && !scope.projectId) {
+        if (!route.ws || params.getAll("ws").length !== 1 || params.getAll("path").length !== 1)
+          return link;
         const [start, end] = route.line?.split("-").map(Number) ?? [];
         return formatEeveeRef({
           kind: "file",

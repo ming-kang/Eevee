@@ -9,7 +9,7 @@ import { lastMessage, messageText, withTempDir, withTestEngine } from "./helpers
 
 test("Router can read bound originals but binary tools get a disposable copy", async () => {
   const zip = new Uint8Array([80, 75, 5, 6, ...new Array<number>(18).fill(0)]);
-  const requests: string[] = [];
+  const requests: ReturnType<typeof fauxToolCall>[] = [];
   const results: string[] = [];
   let copy = "";
   await withTestEngine(
@@ -29,16 +29,41 @@ test("Router can read bound originals but binary tools get a disposable copy", a
         new Blob(["BM: a line from notes"], { type: "text/plain" }),
       );
       const other = await upload("draft.txt", new Blob(["not submitted"], { type: "text/plain" }));
-      requests.push(...[archive, notes, other].map((asset) => `eevee:asset/${asset.assetId}`));
+      const archiveRef = `eevee:asset/${archive.assetId}`;
+      const notesRef = `eevee:asset/${notes.assetId}`;
+      const source = join(dir, "home", "projects", id, "assets", notes.assetId, "original");
+      requests.push(
+        ...[archive, notes, other].map((asset) =>
+          fauxToolCall("read", { path: `eevee:asset/${asset.assetId}` }),
+        ),
+        fauxToolCall("local_path", { path: archiveRef }),
+        fauxToolCall("local_path", { path: `eevee:asset/${other.assetId}` }),
+        fauxToolCall("codemode", {
+          code: `const copy = await tools.local_path({path: '${notesRef}'});
+          if (!copy.workingCopy || copy.ref !== '${notesRef}') throw Error('invalid copy');
+          return copy.path;`,
+        }),
+        fauxToolCall("write", { path: source, content: "forbidden" }),
+      );
       using lease = await engine.acquireProject(id);
       await client.sendRouterMessage(id, {
         text: "Inspect the originals",
         attachments: [archive, notes],
       });
       await lease.handle.root.waitForIdle(BACKGROUND_CONTEXT);
-      assert.equal(results.length, 3);
-      const match = results[0]?.match(/Working copy: (.+)/);
-      assert.ok(match?.[1], results[0]);
+      assert.equal(results.length, 7);
+      assert.match(results[0] ?? "", /local_path/);
+      assert.doesNotMatch(results[0] ?? "", /Working copy:/);
+      assert.ok(results[3]?.includes(archiveRef));
+      const match = results[3]?.match(/Working copy: (.+)/);
+      assert.ok(match?.[1], results[3]);
+      assert.match(results[4] ?? "", /Input asset unavailable/);
+      const textCopy = results[5]?.trim().split("\n").at(-1);
+      assert.ok(textCopy);
+      assert.notEqual(textCopy, source);
+      assert.equal(await readFile(textCopy, "utf8"), "BM: a line from notes");
+      assert.match(results[6] ?? "", /read the file first/);
+      assert.equal(await readFile(source, "utf8"), "BM: a line from notes");
       copy = match[1];
       assert.deepEqual(new Uint8Array(await readFile(copy)), zip);
       await writeFile(copy, "replaced by a tool");
@@ -57,14 +82,67 @@ test("Router can read bound originals but binary tools get a disposable copy", a
       responseFactory: (ctx) => {
         const last = lastMessage(ctx);
         if (last?.role === "toolResult") results.push(messageText(last));
-        const path = requests.shift();
-        return path
-          ? fauxAssistantMessage([fauxToolCall("read", { path })], { stopReason: "toolUse" })
+        const call = requests.shift();
+        return call
+          ? fauxAssistantMessage([call], { stopReason: "toolUse" })
           : fauxAssistantMessage("Finished");
       },
     },
   );
   await assert.rejects(readFile(copy), { code: "ENOENT" });
+});
+
+test("disabled attachment tools cannot be recovered through Code Mode or binary preview hints", async () => {
+  const calls: ReturnType<typeof fauxToolCall>[] = [];
+  const results: { error: boolean; text: string }[] = [];
+  await withTestEngine(
+    async ({ client, engine, dir }) => {
+      const {
+        project: { id },
+      } = await client.createProject({
+        workspaces: [dir],
+        tools: { router: { local_path: false } },
+      });
+      const body = new Blob([new Uint8Array([0, 1, 2])], { type: "application/octet-stream" });
+      const file = await client.uploadAsset(
+        id,
+        { requestId: "binary", name: "test.bin", mimeType: body.type, size: body.size },
+        body,
+      );
+      const path = `eevee:asset/${file.assetId}`;
+      const direct = () => fauxToolCall("local_path", { path });
+      const script = () =>
+        fauxToolCall("codemode", { code: `return await tools.local_path({path:'${path}'})` });
+      using project = await engine.acquireProject(id);
+      calls.push(fauxToolCall("read", { path }), direct(), script());
+      await client.sendRouterMessage(id, { text: "inspect", attachments: [file] });
+      await project.handle.root.waitForIdle(BACKGROUND_CONTEXT);
+      assert.match(results[0]?.text ?? "", /cannot be previewed/);
+      assert.doesNotMatch(results[0]?.text ?? "", /local_path|Working copy/);
+      await client.updateProject(id, { tools: { router: { read: false, local_path: true } } });
+      await project.handle.configApplied();
+      calls.push(direct(), script());
+      await client.sendRouterMessage(id, { text: "inspect again" });
+      await project.handle.root.waitForIdle(BACKGROUND_CONTEXT);
+      assert.deepEqual(
+        results.map((item) => item.error),
+        [false, true, true, true, true],
+      );
+      for (const result of results.slice(1))
+        assert.doesNotMatch(result.text, /Working copy:|eevee-asset-/);
+    },
+    {
+      responseFactory: (ctx) => {
+        const last = lastMessage(ctx);
+        if (last?.role === "toolResult")
+          results.push({ error: last.isError, text: messageText(last) });
+        const call = calls.shift();
+        return call
+          ? fauxAssistantMessage([call], { stopReason: "toolUse" })
+          : fauxAssistantMessage("done");
+      },
+    },
+  );
 });
 
 test("Router reads only assets already placed in the visible conversation", async () => {

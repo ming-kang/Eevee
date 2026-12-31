@@ -14,6 +14,7 @@ import {
 } from "@eevee/protocol";
 import { steerInputDraft } from "./agent-input.ts";
 import { NoticeEntry } from "./docs.ts";
+import { sourceHints } from "./router-files.ts";
 
 const MAX_EDITED_BYTES = 1024;
 const EDITED_PREFIX = "Edited (edit/write): ";
@@ -62,10 +63,22 @@ function formatReply(reply: WorkerReplyNoticeData): string {
     .join("\n\n");
 }
 
-export function workerReplyNotice(replies: WorkerReplyNoticeData[]) {
+export async function workerReplyNotice(tx: Tx, replies: WorkerReplyNoticeData[]) {
+  const sections = await Promise.all(
+    replies.map(async (reply) => {
+      const text = formatReply(reply);
+      if (
+        reply.answerEntryId === undefined ||
+        reply.status !== "replied" ||
+        reply.closedBy === "user"
+      )
+        return text;
+      return text + (await sourceHints(tx, { entryId: reply.answerEntryId }, reply.body));
+    }),
+  );
   return {
     data: { type: "worker_replies" as const, replies },
-    content: replies.map(formatReply).join("\n\n---\n\n"),
+    content: sections.join("\n\n---\n\n"),
   };
 }
 

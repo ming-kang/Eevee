@@ -276,8 +276,7 @@ export function createProjectsClient(transport: HttpTransport) {
       const query = buildQuery({
         path: ref.path,
         workspace: ref.workspace,
-        routerEntryId: ref.routerEntryId,
-        routerGeneration: ref.routerGeneration,
+        origin: ref.origin && JSON.stringify(ref.origin),
         diff: ref.diff,
       });
       return transport.get(

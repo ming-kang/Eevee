@@ -1,5 +1,5 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { estimateTokens, formatCompaction } from "@eevee/protocol";
+import { estimateTokens, formatCompaction, formatEeveeRef, parseEeveeRef } from "@eevee/protocol";
 import { recordedFileOps } from "../../shared/file-ops.ts";
 import { isRecord } from "../../shared/guards.ts";
 
@@ -36,11 +36,17 @@ Return only the summary in Markdown.${focus ? `\n\nSummary focus only:\n${focus}
 </compaction-request>`;
 }
 
-function addFileOp(fileOps: FileOperations, toolName: string, path: unknown): void {
-  if (typeof path !== "string" || path.length === 0) return;
+function addFileOp(fileOps: FileOperations, toolName: string, input: unknown): void {
+  if (typeof input !== "string" || input.length === 0) return;
+  let path = input;
+  if (input.startsWith("eevee:")) {
+    const ref = parseEeveeRef(input);
+    if (ref?.kind !== "file" || !ref.workspace || !ref.path) return;
+    path = formatEeveeRef({ kind: "file", workspace: ref.workspace, path: ref.path });
+  }
   switch (toolName) {
     case "read":
-      if (!path.startsWith("eevee:")) fileOps.read.add(path);
+      fileOps.read.add(path);
       break;
     case "write":
       fileOps.written.add(path);

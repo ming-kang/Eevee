@@ -38,6 +38,18 @@ test("hashes preserve work references and arbitrary Unicode and Windows file nam
   assert.equal(parseHash(`${base}/file?path=a.ts&line=bad`).line, undefined);
 });
 
+test("invalid or repeated file selectors never downgrade to a path lookup", () => {
+  for (const query of [
+    "ws=ws-a&ws=ws-b",
+    "ws=1",
+    "ws=app",
+    "ws=ws-a&path=other.md",
+    "ws=C%3A%2Fprojects",
+  ]) {
+    assert.equal(parseHash(`${base}/file?path=文.md&${query}`).view, "board");
+  }
+});
+
 test("history filters survive navigation without leaking into other views", () => {
   const filters = { source: "assistant", marked: "1", jump: "345" };
   const history = {

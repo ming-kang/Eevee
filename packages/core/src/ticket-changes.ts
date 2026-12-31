@@ -19,6 +19,7 @@ import {
 import { ProjectError } from "./errors.ts";
 import { recordUserTicketFactInTx } from "./notice.ts";
 import { invalidateTicketQuestionsInTx } from "./question-ops.ts";
+import type { FileTargets, ProjectFiles } from "./router-files.ts";
 import { closeTicketInTx, idleTicketWorkers, openTicketInTx } from "./ticket-closure.ts";
 import { editTicketInTx, queueTicketGuidance, validateTicketGuidanceInTx } from "./ticket-edits.ts";
 import { requireTicketRecordInTx, retireTicket } from "./ticket-store.ts";
@@ -114,6 +115,7 @@ async function applyChange(
   tx: Tx,
   mutation: Mutation,
   root?: ConversationHandle,
+  guidanceTargets?: ReadonlyMap<string, FileTargets>,
 ): Promise<TicketChange> {
   const { command } = mutation;
   const now = Date.now();
@@ -139,7 +141,7 @@ async function applyChange(
     ticket.revision = nextSerialCounter(revision, "Ticket revision");
     ticket.updatedAt = Math.max(ticket.updatedAt, now);
     if (command.action === "edit" && command.guidance) {
-      await queueTicketGuidance(tx, ticket, command.guidance, now);
+      await queueTicketGuidance(tx, ticket, command.guidance, now, guidanceTargets);
     } else if (
       root &&
       mutation.by === "user" &&
@@ -164,6 +166,7 @@ export async function mutateTicket(
   mutation: Mutation,
   requestId: string,
   context: Context,
+  files?: ProjectFiles,
 ): Promise<TicketChange> {
   const validRequestId =
     typeof requestId === "string" &&
@@ -176,6 +179,14 @@ export async function mutateTicket(
     mutation.by === "user" ? await host.conversation(ROOT_CONVERSATION_ID, context) : undefined;
   if (mutation.by === "user" && !root)
     throw new ProjectError("not_ready", "Router is not available.");
+  const guidanceTargets = new Map<string, FileTargets>();
+  if (files && mutation.command.action === "edit" && Array.isArray(mutation.command.guidance)) {
+    for (const item of mutation.command.guidance) {
+      if (typeof item?.message !== "string" || guidanceTargets.has(item.message)) continue;
+      const targets = await files.prepare(item.message);
+      if (targets) guidanceTargets.set(item.message, targets);
+    }
+  }
   const key = `${mutation.by}:${requestId}`;
   const fingerprint = createHash("sha256").update(canonicalJson(mutation.command)).digest("hex");
   return host.commit(async (tx) => {
@@ -188,7 +199,7 @@ export async function mutateTicket(
         );
       return { ...doc.receipt.result };
     }
-    const result = await applyChange(tx, mutation, root);
+    const result = await applyChange(tx, mutation, root, guidanceTargets);
     doc.receipt = { fingerprint, result: { ...result } };
     return result;
   }, context);

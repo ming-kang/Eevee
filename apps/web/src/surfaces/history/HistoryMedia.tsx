@@ -7,6 +7,7 @@ import { useQuery } from "../../lib/use-query.ts";
 import { FileChip } from "../../render/FileChip.tsx";
 import { ImageGallery, type ImageGalleryProps } from "../../render/ImageGallery.tsx";
 import { labels as imageLabels } from "../../render/labels.ts";
+import { ContentSource } from "../../render/links.ts";
 import { MarkdownImage, ProjectImages } from "../../render/MarkdownImage.tsx";
 import { MarkdownView, type MarkdownViewProps } from "../../render/MarkdownView.tsx";
 import { useVisible } from "../../render/use-visible.ts";
@@ -25,12 +26,13 @@ type MediaProps = {
 
 export function HistoryMarkdown({
   onLocate,
+  entryId,
   ...props
-}: MarkdownViewProps & Pick<MediaProps, "onLocate">) {
+}: Omit<MarkdownViewProps, "source"> & Pick<MediaProps, "onLocate"> & { entryId: number }) {
   const locale = useLocale();
   return (
     <ProjectImages value={{ lightbox: preview(imageLabels[locale].preview, locale, onLocate) }}>
-      <MarkdownView {...props} />
+      <MarkdownView {...props} source={{ entryId }} />
     </ProjectImages>
   );
 }
@@ -126,9 +128,11 @@ export function HistoryMedia({ projectId, conversationId, row, variant, onLocate
         <div className="hs-media-images">
           <ImageGallery images={images} lightbox={lightbox} />
           <ProjectImages value={{ lightbox }}>
-            {refs.map(({ src, alt }) => (
-              <MarkdownImage key={key(src)} src={src} alt={alt} projectId={projectId} />
-            ))}
+            <ContentSource value={{ entryId: row.entryId }}>
+              {refs.map(({ src, alt }) => (
+                <MarkdownImage key={key(src)} src={src} alt={alt} projectId={projectId} />
+              ))}
+            </ContentSource>
           </ProjectImages>
           {native && conversationId && (
             <NativeImages

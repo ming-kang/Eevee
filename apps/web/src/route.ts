@@ -1,5 +1,6 @@
 import {
   BackgroundTaskId,
+  isWorkspaceKey,
   ProjectId,
   QuestionId,
   TicketId,
@@ -40,10 +41,6 @@ export type RouteState =
 export type RouteTarget = RouteState;
 export type View = RouteState["view"];
 
-function isWorkspace(value: string | null): value is WorkspaceKey {
-  return !!value && /^ws-[0-9a-z]+$/.test(value);
-}
-
 function paramsOf(search: URLSearchParams) {
   const params: RouteParams = {};
   const panel = search.get("panel");
@@ -51,7 +48,7 @@ function paramsOf(search: URLSearchParams) {
   const tab = search.get("tab");
   if (tab === "overview" || tab === "workers") params.tab = tab;
   const ws = search.get("ws");
-  if (isWorkspace(ws)) params.ws = ws;
+  if (isWorkspaceKey(ws)) params.ws = ws;
   const worker = search.get("worker");
   if (WorkerId.is(worker)) params.workerId = worker;
   const task = search.get("task");
@@ -93,6 +90,12 @@ export function parseHash(hash: string): RouteState {
     const ownerTicket = search.get("ticket");
     if (view === "tasks" && TicketId.is(ownerTicket)) params.ticketId = ownerTicket;
     if (view === "file") {
+      if (
+        (search.has("ws") && !params.ws) ||
+        search.getAll("ws").length > 1 ||
+        search.getAll("path").length > 1
+      )
+        return { projectId, view: "board" };
       if (search.get("revision") === "HEAD") params.revision = "HEAD";
       const page = search.get("page");
       if (page && /^[1-9]\d*$/.test(page) && Number.isSafeInteger(Number(page)))

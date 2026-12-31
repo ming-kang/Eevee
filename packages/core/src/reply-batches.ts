@@ -118,7 +118,7 @@ export async function deliverReadyBatch(tx: Tx, root: ConversationHandle) {
   if (!batch) return;
   const { run, runFailure } = await tx.doc(LiveDoc, root.id);
   if (run) return holdReady(schedule, run.first);
-  const notice = workerReplyNotice(batch.replies);
+  const notice = await workerReplyNotice(tx, batch.replies);
   if (
     runFailure?.reason === "aborted" &&
     batch.heldBy !== undefined &&

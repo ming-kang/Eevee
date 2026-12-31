@@ -230,6 +230,34 @@ test("extractFileOps and checkpointSummary ignore prior handoff file tags and tr
   assert.deepEqual(collector.finish(), extractFileOps(entries));
 });
 
+test("compaction keeps bound workspace files without views and skips unresolved queries", () => {
+  const path = "eevee:file/a%20b.txt?workspace=ws-b";
+  const entries = [
+    makeEntry(1, "pi.assistant", [
+      assistantMsg(
+        [
+          { type: "toolCall", id: "r", name: "read", arguments: { path: `${path}#L2-L4` } },
+          { type: "toolCall", id: "w", name: "write", arguments: { path: "eevee:file/query.txt" } },
+        ],
+        "toolUse",
+      ),
+    ]),
+    makeEntry(2, "pi.tool_result", [
+      toolResultMsg("r", "read", "text"),
+      toolResultMsg("w", "write", "ok"),
+      {
+        ...toolResultMsg("c", "codemode", "ok"),
+        details: { calls: [{ name: "edit", status: "ok", subject: { path } }] },
+      },
+    ]),
+  ];
+  const ops = extractFileOps(entries);
+  assert.deepEqual([...ops.read], [path]);
+  assert.deepEqual([...ops.edited], [path]);
+  assert.deepEqual([...ops.written], []);
+  assert.deepEqual(checkpointSummary("done", ops).readFiles, []);
+});
+
 test("checkpoint summaries retain file counts and a bounded sample of complete modified paths", () => {
   const dir = "packages/a-very-long-workspace-directory-name/another-nested-module-directory-xy";
   const manyModified = Array.from(

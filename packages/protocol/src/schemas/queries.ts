@@ -1,4 +1,5 @@
-import { bool, int, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
+import { bool, int, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-schema";
+import { TicketId } from "../ids.ts";
 import { TASK_FILTER_MAX_CONTEXT_LINES } from "../tasks.ts";
 import {
   ScanOrderSchema,
@@ -70,11 +71,18 @@ export const ProjectFilesQuerySchema = obj({
 });
 export type ProjectFilesQuery = Static<typeof ProjectFilesQuerySchema>;
 
+const sourceNumber = int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
+export const LinkOriginSchema = union([
+  obj({ entryId: sourceNumber }),
+  obj({ conversationId: sourceNumber, taskId: sourceNumber, attempt: sourceNumber }),
+  obj({ ticketId: TicketId.schema, revision: sourceNumber }),
+]);
+export type LinkOrigin = Static<typeof LinkOriginSchema>;
+
 export const ResolveProjectFileQuerySchema = obj({
-  path: str({ minLength: 1 }),
-  workspace: opt(str({ minLength: 1 })),
-  routerEntryId: opt(int({ minimum: 1 })),
-  routerGeneration: opt(str({ pattern: "^[1-9][0-9]*[.][1-9][0-9]*$" })),
+  path: str(),
+  workspace: opt(WorkspaceKeySchema),
+  origin: opt(LinkOriginSchema),
   diff: opt(bool()),
 });
 export type ResolveProjectFileQuery = Static<typeof ResolveProjectFileQuerySchema>;

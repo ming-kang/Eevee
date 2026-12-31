@@ -1,6 +1,6 @@
 const builds = [
   { id: "a", name: "当前版本", image: "eevee:file/shots/current%20(1).png" },
-  { id: "b", name: "候选版本", image: "eevee:file/shots/candidate.png?workspace=docs" },
+  { id: "b", name: "候选版本", image: "eevee:file/shots/candidate.png?workspace=ws-b" },
 ]
 const [selected, setSelected] = useState("a")
 const build = builds.find((item) => item.id === selected)

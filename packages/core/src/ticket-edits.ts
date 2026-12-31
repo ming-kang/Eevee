@@ -8,6 +8,7 @@ import {
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { expectReply } from "./reply-batches.ts";
+import { type FileTargets, saveDispatchTargets } from "./router-files.ts";
 import { requireWorkerInTx, touchWorker } from "./ticket-store.ts";
 import { workerConversationId } from "./ticket-workers.ts";
 
@@ -117,12 +118,15 @@ export async function queueTicketGuidance(
   ticket: TicketRecord,
   guidance: readonly GuidanceItem[],
   at: number,
+  targets?: ReadonlyMap<string, FileTargets>,
 ): Promise<void> {
   const resolved = await resolveGuidanceInTx(tx, ticket, guidance);
   const schedule = await tx.doc(AgentScheduleDoc);
+  const requestFor = (worker: StoredWorker) =>
+    `eevee.guidance:${ticket.id}:${ticket.revision}:${worker.id}`;
   for (const { worker, message } of resolved) {
     touchWorker(worker, at);
-    const requestId = `eevee.guidance:${ticket.id}:${ticket.revision}:${worker.id}`;
+    const requestId = requestFor(worker);
     await expectReply(tx, ticket.id, worker.id, requestId);
     schedule.items.push({
       kind: "message",
@@ -131,8 +135,10 @@ export async function queueTicketGuidance(
       content: message,
     });
   }
-  for (const { worker, message } of resolved)
-    await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
+  for (const { worker, message } of resolved) {
+    const dispatch = await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
       data: { ticketId: ticket.id, workerId: worker.id, text: message, at },
     });
+    await saveDispatchTargets(tx, requestFor(worker), targets?.get(message), dispatch.id);
+  }
 }

@@ -1,15 +1,17 @@
 import { isHistoryMessage, type TreeRow } from "@eevee/protocol";
 import { ArrowUpRight, ChevronDown, ChevronUp } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
+import { useLocale } from "../../i18n.ts";
 import { client } from "../../lib/client.ts";
 import { toolName } from "../../lib/tool-name.ts";
 import { useQuery } from "../../lib/use-query.ts";
+import { UserText } from "../../render/MarkdownLink.tsx";
 import { useProjectRoute } from "../../router-store.ts";
 import { Button, ErrorBanner, Spinner } from "../../ui/index.ts";
 import { MarkedText } from "./Content.tsx";
 import { HistoryMarkdown, HistoryMedia } from "./HistoryMedia.tsx";
 import { previewParts, rowKey } from "./history.ts";
-import { useLabels } from "./labels.ts";
+import { labels, useLabels } from "./labels.ts";
 import { MarkButton, MarkNotes } from "./MarkButton.tsx";
 import { MarkSlot } from "./MarkPanel.tsx";
 
@@ -47,9 +49,14 @@ function Expanded({ row, onLocate }: { row: TreeRow; onLocate: () => void }) {
     <div className="hs-expanded">
       {data.quote && <blockquote>{data.quote}</blockquote>}
       {row.source === "assistant" ? (
-        <HistoryMarkdown projectId={projectId} text={text} onLocate={onLocate} />
+        <HistoryMarkdown
+          entryId={row.entryId}
+          projectId={projectId}
+          text={text}
+          onLocate={onLocate}
+        />
       ) : (
-        text || t.attachment
+        <UserText projectId={projectId} entryId={row.entryId} text={text || t.attachment} />
       )}
     </div>
   );
@@ -66,7 +73,8 @@ export function ResultMessage({
   onLocate,
 }: Props) {
   const { projectId } = useProjectRoute();
-  const t = useLabels();
+  const locale = useLocale();
+  const t = labels[locale];
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
   const preview = useRef<HTMLSpanElement>(null);
@@ -127,7 +135,7 @@ export function ResultMessage({
         {meta && (
           <span className="hs-meta">
             <strong>{role}</strong>
-            {tool && !isMessage && <span>{toolName(tool.name)}</span>}
+            {tool && !isMessage && <span>{toolName(tool.name, locale)}</span>}
             {prompt && (
               <span>
                 {t.replyTo}

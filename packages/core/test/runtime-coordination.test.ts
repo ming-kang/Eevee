@@ -143,7 +143,7 @@ test("individual reply notices carry eevee:w-N/m-M links and bound long bodies w
     const workerId = workerIds[i];
     assert.ok(workerId);
     await p.harness.commit(async (tx) => {
-      const notice = workerReplyNotice([
+      const notice = await workerReplyNotice(tx, [
         {
           body:
             body.length > 16000

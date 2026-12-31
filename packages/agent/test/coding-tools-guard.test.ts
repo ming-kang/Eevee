@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ToolExecutionApi } from "@earendil-works/pi-durable";
+import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { PASSIVE_COMPACTION_KIND } from "@eevee/protocol";
 import { createCodingToolsExtension } from "../src/extensions/coding-tools/index.ts";
+import {
+  createWriteGuard,
+  exactFileEnv,
+  readPreview,
+} from "../src/extensions/coding-tools/write-guard.ts";
 import {
   createTestHarness,
   resultText,
@@ -34,6 +42,81 @@ async function runFileTool(
   assert.ok(result);
   return result;
 }
+
+test("a preview uses the supplied reader without another digest or write evidence", async () => {
+  await withTempDir(async (dir) => {
+    const path = join(dir, "text.txt");
+    const env = new NodeExecutionEnv({ cwd: dir });
+    const api = { env } as unknown as ToolExecutionApi;
+    const guard = createWriteGuard();
+    await writeFile(path, `first\n${"x".repeat(100_000)}`);
+    const reader = getOrThrow(await env.openBinaryReader(path, undefined, BACKGROUND_CONTEXT));
+    const read = reader.read.bind(reader);
+    let bytes = 0;
+    reader.read = async (...args) => {
+      const result = await read(...args);
+      if (result.ok) bytes += result.value.length;
+      return result;
+    };
+    const result = await readPreview(
+      guard.read(createReadTool()),
+      reader,
+      { path, limit: 1 },
+      api,
+      BACKGROUND_CONTEXT,
+    );
+    assert.equal(result.kind, undefined);
+    assert.equal(result.structuredOutput, "first");
+    assert.ok(bytes < 1024);
+    assert.equal((await reader.info(BACKGROUND_CONTEXT)).ok, false);
+    await assert.rejects(
+      guard.write(createWriteTool()).execute({ path, content: "no" }, api, BACKGROUND_CONTEXT),
+      /read the file first/,
+    );
+  });
+});
+
+test("a resolved file cannot fall back to Pi's alternative spellings", async () => {
+  await withTempDir(async (dir) => {
+    const path = join(dir, "note\u00a0here.txt");
+    await writeFile(join(dir, "note here.txt"), "different");
+    const env = exactFileEnv(new NodeExecutionEnv({ cwd: dir }), path);
+    await assert.rejects(
+      createReadTool().execute({ path }, { env } as ToolExecutionApi, BACKGROUND_CONTEXT),
+      /no longer available/,
+    );
+  });
+});
+
+test("a new file under a directory alias keeps one guarded version across spellings", async (t) => {
+  const changes: string[] = [];
+  const th = await createTestHarness({
+    extensions: [createCodingToolsExtension({ onFileWritten: (path) => changes.push(path) })],
+  });
+  t.after(() => th.cleanup());
+  const conversation = await th.createConversation();
+  const real = join(th.dir, "real");
+  await mkdir(real);
+  await symlink(real, join(th.dir, "alias"), "junction");
+  const path = "alias/sub/note.txt";
+  const file = join(real, "sub", "note.txt");
+  const write = (path: string, content: string) =>
+    runFileTool(th, conversation, "write", { path, content });
+  const edit = (oldText: string) =>
+    runFileTool(th, conversation, "edit", { path, edits: [{ oldText, newText: "new" }] });
+  for (const spelling of [path, path, file]) {
+    const result = await write(spelling, "before\ntarget\n");
+    assert.equal(result.isError, false, resultText(result));
+  }
+  await writeFile(file, "edited\ntarget\n");
+  assert.match(resultText(await write(path, "overwrite")), /changed since your read/);
+  assert.equal((await edit("target")).isError, false);
+  assert.equal(await readFile(file, "utf8"), "edited\nnew\n");
+  assert.equal((await write(file, "same\nsame\n")).isError, false);
+  assert.equal((await edit("same")).isError, true);
+  assert.equal(await readFile(file, "utf8"), "same\nsame\n");
+  assert.deepEqual(changes, Array(5).fill(await realpath(file)));
+});
 
 test("edit updates the tracked version so a following write does not require re-reading", async () => {
   await withTempDir(async (dir) => {

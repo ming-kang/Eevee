@@ -233,6 +233,42 @@ test("IME, Enter preference and separate expand / collapse thresholds", () => {
   assert.equal(shouldExpand(false, 24, 24, true), true);
 });
 
+test("choosing app/docs as a nested root keeps its key through draft, removal and resend", () => {
+  for (const name of ["only.md", "中文 + #1.md"]) {
+    const file = {
+      workspace: "ws-2" as const,
+      path: name,
+      name,
+      label: `docs/${name}`,
+      dir: "docs",
+      mimeType: "text/markdown",
+      size: 15,
+    };
+    const [choice] = fileChoices([file], [{ path: "/app" }, { path: "/app/docs" }]);
+    assert.ok(choice?.attachment);
+    const token = triggerAt("看＠doc", 5);
+    assert.ok(token);
+    const { text } = insertCompletion("看＠doc", token, choice);
+    assert.equal(text, "看");
+    const selected = readyFile(choice.attachment);
+    const saved = { ...emptyDraft(), text, attachments: [selected] };
+    const { draft } = decode(JSON.stringify({ draft: saved }));
+    const request = payload(prepare(draft, "steer"));
+    assert.deepEqual(request.attachments, [
+      { kind: "workspace", workspace: "ws-2", path: name, name, mimeType: file.mimeType, size: 15 },
+    ]);
+    const removed = removeFile(draft, selected.localId);
+    assert.deepEqual(payload(prepare(removed, "steer")).attachments, []);
+    const restored = editReturned(
+      removed,
+      { id: 3, text, attachments: request.attachments },
+      "steer",
+    );
+    assert.deepEqual(payload(prepare(restored, "steer")).attachments, request.attachments);
+    assert.deepEqual(restored.returned?.previous, removed);
+  }
+});
+
 test("mention replacement respects cursor, spaces, same-root fallback and fullwidth triggers", () => {
   const file = {
     workspace: "ws-1" as const,
@@ -247,7 +283,8 @@ test("mention replacement respects cursor, spaces, same-root fallback and fullwi
   const token = triggerAt(text, 5);
   const option = fileChoices([file])[0];
   assert.ok(token && option);
-  assert.equal(insertCompletion(text, token, option).text, '看 @"src/with spaces.ts" 然后');
+  assert.deepEqual(insertCompletion(text, token, option), { text: "看 然后", cursor: 2 });
+  assert.equal(option.attachment?.name, "with spaces.ts");
   assert.equal(
     fileChoices(
       [{ ...file, label: `code/${file.path}` }],
@@ -259,6 +296,19 @@ test("mention replacement respects cursor, spaces, same-root fallback and fullwi
   assert.equal(triggerAt("／skill", 6)?.kind, "slash");
   assert.deepEqual(compactRequest("/compact 重点"), { instructions: "重点" });
   assert.equal(compactRequest("/compacting"), undefined);
+});
+
+test("pasted file URLs keep the selected workspace and do not guess a missing or ambiguous root", () => {
+  const project = ProjectId.parse("p-11111111-1111-4111-8111-111111111111");
+  const origin = "http://localhost:5221";
+  const url = `${origin}/#/p/${project}/file?path=docs%2F中文+%231.md&line=2-5`;
+  assert.equal(
+    quoteLinks(`${url}&ws=ws-2`, project, origin),
+    "eevee:file/docs/%E4%B8%AD%E6%96%87%20%231.md?workspace=ws-2#L2-L5",
+  );
+  for (const suffix of ["", "&ws=1", "&ws=ws-2&ws=ws-1", "&ws=ws-2&path=other.md"]) {
+    assert.equal(quoteLinks(url + suffix, project, origin), url + suffix);
+  }
 });
 
 test("pasted internal worker and task links do not degrade to ticket IDs", () => {

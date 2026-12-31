@@ -164,7 +164,7 @@ test("user tree previews only unwrap valid annotation envelopes and keep attachm
   assert.ok(projected);
   const attachmentRow = readTree(treeIndex([[{ ...projected, id: 0 }]]), { source: "user" })
     .rows[0];
-  assert.match(projected.text, /\[file: notes.md · ws-1\]/);
+  assert.ok(projected.text.includes("eevee:file/notes.md?workspace=ws-1"));
   assert.equal(attachmentRow?.preview, "检查这张截图\nAttachment English words survive intact.");
   assert.equal(attachmentRow?.files?.length, 2);
   const full = readTree(treeIndex([[{ ...projected, id: 0 }]]), { around: 5 }).rows[0];

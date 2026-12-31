@@ -7,6 +7,7 @@ import {
   extractPublicSummary,
   GENUI_CHECK_ENTRY_KIND,
   isCompactionEntry,
+  type LinkOrigin,
   type LiveState,
   parseCompaction,
   parseNoticeData,
@@ -30,7 +31,16 @@ import { type Paste, splitPastedSegments } from "./messages.ts";
 
 export type Gap = Extract<TranscriptItem, { kind: "gap" }>;
 type Message = NonNullable<EntryRecord["model"]>[number];
-type Base = { key: string; entryId?: number; at?: number };
+type Base = { key: string; entryId?: number; at?: number; generation?: LinkOrigin };
+
+export function messageOrigin(row: {
+  entryId?: number;
+  answerEntryId?: number;
+  generation?: LinkOrigin;
+}) {
+  const entryId = row.answerEntryId ?? row.entryId;
+  return entryId === undefined ? row.generation : { entryId };
+}
 export type UserRow = Base & {
   kind: "user";
   bodyText: string;
@@ -505,7 +515,11 @@ export function projectHistory(
   return { ...state, rows, calls: rebuildToolCalls(rows) };
 }
 
-export function timeline(history: History, live?: LiveState): readonly ChatRow[] {
+export function timeline(
+  history: History,
+  live?: LiveState,
+  conversationId?: number,
+): readonly ChatRow[] {
   const partial = live?.generation?.message;
   const retry = live?.generation?.retry;
   const failure = live?.run ? undefined : live?.runFailure;
@@ -519,8 +533,12 @@ export function timeline(history: History, live?: LiveState): readonly ChatRow[]
   );
   const state = { ...history, rows, calls: new Map<string, Position>() };
   if (partial) {
-    const base = { key: "partial", at: partial.timestamp };
-    base.key = generationKey(base, live?.run?.taskId);
+    const taskId = live?.run?.taskId;
+    const attempt = live?.generation?.attempt;
+    const base: Base = { key: "partial", at: partial.timestamp };
+    if (conversationId !== undefined && taskId !== undefined && attempt !== undefined)
+      base.generation = { conversationId, taskId, attempt };
+    base.key = generationKey(base, taskId);
     if (base.key !== history.lastGeneration) addAssistant(state, base, partial.content);
   }
   for (const slot of live?.tools ?? []) {

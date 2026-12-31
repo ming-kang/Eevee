@@ -159,6 +159,7 @@ export async function openEngineContext(
     };
     const pool = new ProjectPool({
       layout,
+      onFileWritten: (path) => workspaceIndex.invalidatePath(path),
       requireProject,
       store,
       mcp: mcpRuntimeRef,

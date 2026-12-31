@@ -11,6 +11,7 @@ import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from "reac
 import { addAnnotation } from "../../composer/draft-actions.ts";
 import { useLocale } from "../../i18n.ts";
 import { toolName } from "../../lib/tool-name.ts";
+import { UserText } from "../../render/MarkdownLink.tsx";
 import type { ProjectRoute } from "../../route.ts";
 import { navigate, useProjectRoute } from "../../router-store.ts";
 import { sourceJumpRoute } from "../../tool-inspector/route.ts";
@@ -22,7 +23,7 @@ import { CopyText, MarkedText, Notice, PageButton } from "./Content.tsx";
 import { SummaryDetails } from "./Details.tsx";
 import { HistoryMarkdown, HistoryMedia } from "./HistoryMedia.tsx";
 import { contextItems, dayGroups, matches, rowKey, type Step, termsOf } from "./history.ts";
-import { useLabels } from "./labels.ts";
+import { labels, useLabels } from "./labels.ts";
 import { MarkButton, MarkNotes } from "./MarkButton.tsx";
 import { MarkSlot } from "./MarkPanel.tsx";
 import { useTree } from "./use-tree.ts";
@@ -112,10 +113,15 @@ function Message({
         )}
         {user ? (
           <div className="hs-prompt">
-            <MarkedText text={text} terms={terms} />
+            <UserText
+              projectId={projectId}
+              entryId={entryId}
+              text={text}
+              render={(part) => <MarkedText text={part} terms={terms} />}
+            />
           </div>
         ) : (
-          <HistoryMarkdown projectId={projectId} text={text} />
+          <HistoryMarkdown entryId={entryId} projectId={projectId} text={text} />
         )}
         <HistoryMedia
           projectId={projectId}
@@ -221,7 +227,8 @@ function Tools({
   callId?: string;
 }) {
   const { terms } = session;
-  const t = useLabels();
+  const locale = useLocale();
+  const t = labels[locale];
   const focused = calls.find(
     ({ row, tool }) => row === target && (callId ? tool.id === callId : row.source === "tool"),
   );
@@ -261,7 +268,7 @@ function Tools({
                 >
                   <ChevronRight size={13} />
                   <strong title={tool.name || undefined}>
-                    {tool.name ? toolName(tool.name) : t.sources.tool}
+                    {tool.name ? toolName(tool.name, locale) : t.sources.tool}
                   </strong>
                   <span>
                     <MarkedText text={tool.preview} terms={terms} />

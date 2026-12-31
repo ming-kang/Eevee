@@ -57,8 +57,7 @@ test("only a whole image file of a workspace can be shown", () => {
   for (const link of [
     SHOT,
     "eevee:file/a/%E9%A6%96%E9%A1%B5%20(1).PNG",
-    `${SHOT}?workspace=1`,
-    `${SHOT}?workspace=My%20Docs`,
+    `${SHOT}?workspace=ws-b`,
     "eevee:file/logo.svg",
   ])
     assert.equal(imageProblem(link), undefined, link);
@@ -87,7 +86,10 @@ test("only a whole image file of a workspace can be shown", () => {
     `${SHOT}#L4`,
     `${SHOT}#top`,
     `${SHOT}?diff`,
-    `${SHOT}?workspace=1&diff`,
+    `${SHOT}?workspace=1`,
+    `${SHOT}?workspace=My%20Docs`,
+    `${SHOT}?workspace=ws-a&workspace=ws-b`,
+    `${SHOT}?workspace=ws-b&diff`,
     `${SHOT}?workspace=`,
     `${SHOT}?workspace=C%3A%5Cdocs`,
     `${SHOT}?size=2`,
@@ -105,9 +107,9 @@ test("only a whole image file of a workspace can be shown", () => {
 test("links are read from the source only when they are written out whole", () => {
   assert.deepEqual(
     fileLinks(
-      `const A = "${SHOT}", b = 'eevee:file/b.png?workspace=1', c = \`eevee:file/\${b}.png\``,
+      `const A = "${SHOT}", b = 'eevee:file/b.png?workspace=ws-b', c = \`eevee:file/\${b}.png\``,
     ),
-    [SHOT, "eevee:file/b.png?workspace=1"],
+    [SHOT, "eevee:file/b.png?workspace=ws-b"],
   );
   assert.deepEqual(fileLinks(`<Image src="${SHOT}`), []);
 });
@@ -206,7 +208,7 @@ test("a figure stands around anything, and not around nothing", () => {
 
 test("a streamed image appears once it is complete, never with part of a link", () => {
   const source = `<Figure caption={note}><Image src={shot} alt="Home" /></Figure>
-<Image src="eevee:file/b.png?workspace=1" alt="B" />
+<Image src="eevee:file/b.png?workspace=ws-b" alt="B" />
 const shot = "${SHOT}"
 const note = "The page."
 <Text>After</Text>`;
@@ -218,7 +220,7 @@ const note = "The page."
     if (captions.length) assert.ok(images.includes(SHOT));
     for (const image of images) if (!seen.includes(String(image))) seen.push(String(image));
   }
-  assert.deepEqual(seen, ["eevee:file/b.png?workspace=1", SHOT]);
+  assert.deepEqual(seen, ["eevee:file/b.png?workspace=ws-b", SHOT]);
   assert.equal(check(source, { catalog: CATALOG }).shown, "whole");
 });
 

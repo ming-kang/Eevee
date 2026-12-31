@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -820,7 +820,7 @@ function uploadImage(client: TestEngineContext["client"], id: ProjectId) {
   );
 }
 
-test("Worker opens a bound Router image directly and in Code Mode, but not after reset", async () => {
+test("two Workers open one Router image directly and in Code Mode; reset revokes preview and copy", async () => {
   let path = "";
   const results: Message[] = [];
   await withTestEngine(
@@ -835,25 +835,44 @@ test("Worker opens a bound Router image directly and in Code Mode, but not after
       await lease.handle.root.waitForIdle(BACKGROUND_CONTEXT);
       await startTicket(engine, id, "Inspect", "Open the original");
       await waitFor(() => results.length === 2, "Worker image reads");
-      for (const result of results) {
+      await startTicket(engine, id, "Second inspector", "Open the original");
+      await waitFor(() => results.length === 4, "Second Worker image read and copy");
+      for (const result of results.slice(0, 3)) {
         assert.ok(result.role === "toolResult");
         assert.equal(result.isError, false, messageText(result));
         assert.ok(result.content.some((part) => part.type === "image" && part.data === picture));
+        assert.doesNotMatch(messageText(result), /[\\/]assets[\\/]|Working copy:/);
       }
+      const copied = results[3];
+      assert.ok(copied?.role === "toolResult");
+      const copy = messageText(copied).match(/Working copy: (.+)/)?.[1];
+      assert.ok(copy, messageText(copied));
+      assert.equal(await readFile(copy, "base64"), picture);
       await lease.handle.root.reset(undefined, BACKGROUND_CONTEXT);
       await startTicket(engine, id, "Retry", "Open the original");
-      await waitFor(() => results.length === 3, "Worker read after reset");
-      const stale = results[2];
-      assert.ok(stale?.role === "toolResult" && stale.isError);
-      assert.match(messageText(stale), /Input asset unavailable/);
+      await waitFor(() => results.length === 5, "Worker read after reset");
+      await startTicket(engine, id, "Retry copy", "Open a copy");
+      await waitFor(() => results.length === 6, "Worker copy after reset");
+      for (const stale of results.slice(4)) {
+        assert.ok(stale?.role === "toolResult" && stale.isError);
+        assert.match(messageText(stale), /Input asset unavailable/);
+      }
     },
     {
       responseFactory: (ctx) => {
         const last = lastMessage(ctx);
+        if (last?.role === "user" && messageText(last).includes("Open a copy"))
+          return fauxAssistantMessage([fauxToolCall("local_path", { path })], {
+            stopReason: "toolUse",
+          });
         if (last?.role === "user" && messageText(last).includes("Open the original"))
           return fauxAssistantMessage([fauxToolCall("read", { path })], { stopReason: "toolUse" });
         if (last?.role === "toolResult") {
           results.push(last);
+          if (results.length === 3)
+            return fauxAssistantMessage([fauxToolCall("local_path", { path })], {
+              stopReason: "toolUse",
+            });
           if (results.length === 1)
             return fauxAssistantMessage(
               [

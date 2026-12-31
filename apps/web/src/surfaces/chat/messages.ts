@@ -2,10 +2,36 @@ import {
   API_PREFIX,
   assetUrl,
   BLOB_ID_PATTERN,
+  formatEeveeRef,
   type MessageAttachment,
   type ProjectId,
   type RouterInputData,
 } from "@eevee/protocol";
+
+import type { ReplyRow, UserRow } from "./timeline.ts";
+
+export function messageText(row: UserRow | ReplyRow) {
+  if (row.kind === "assistant") return row.text;
+  const parts =
+    row.input?.annotations?.map((item) =>
+      [
+        item.source?.kind === "file" && !item.excerpt && !item.source.revision
+          ? formatEeveeRef(item.source)
+          : item.excerpt,
+        item.feedback,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    ) ?? [];
+  const files = (row.input?.files ?? row.input?.attachments ?? []).map((file) =>
+    file.kind === "workspace"
+      ? formatEeveeRef({ kind: "file", workspace: file.workspace, path: file.path })
+      : file.kind === "asset"
+        ? file.name
+        : file.path,
+  );
+  return [...parts, row.input?.text ?? row.bodyText, ...files].filter(Boolean).join("\n\n");
+}
 
 export type Paste = { name: string; text: string };
 

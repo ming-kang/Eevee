@@ -20,7 +20,7 @@ export function FileSurface({ active }: SurfaceProps) {
   const { projectId, ws, path } = route;
   const workspace = useWorkspace(projectId, active);
   if (!active) return null;
-  if (!path)
+  if (path === undefined || (!path && !ws))
     return (
       <EmptyState
         title={t.select}

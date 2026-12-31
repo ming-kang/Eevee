@@ -8,7 +8,7 @@ import { ToolLine } from "../../ui/ToolLine.tsx";
 import { type Context, taskTarget } from "./context.tsx";
 import { InlineDetail } from "./InlineDetail.tsx";
 import { labels } from "./labels.ts";
-import type { DispatchStep, NoticeRow, TaskStep } from "./timeline.ts";
+import { type DispatchStep, messageOrigin, type NoticeRow, type TaskStep } from "./timeline.ts";
 import { dispatchWorkLine, noticeWorkLine, taskLineState } from "./work-model.ts";
 
 export function WorkTaskItem({
@@ -87,7 +87,11 @@ export function WorkDispatchItem({
           }
         >
           <div className="cg-md-body">
-            <MarkdownView projectId={context.projectId} text={step.text} />
+            <MarkdownView
+              projectId={context.projectId}
+              source={messageOrigin(step)}
+              text={step.text}
+            />
           </div>
         </InlineDetail>
       )}
@@ -170,7 +174,7 @@ export function WorkNoticeItem({
         >
           {bodyText && (
             <div className="cg-md-body">
-              <MarkdownView projectId={projectId} text={bodyText} />
+              <MarkdownView projectId={projectId} source={messageOrigin(row)} text={bodyText} />
             </div>
           )}
         </InlineDetail>

@@ -103,13 +103,17 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
     const workerTools = worker.tools ?? [];
     for (const tool of [...routerTools, ...workerTools]) {
       assert.ok(tool.description.trim(), `${tool.name} needs a description`);
-      if (tool.name !== "history") assert.deepEqual(tool.callers, ["model"], tool.name);
+      if (tool.name !== "history" && tool.name !== "local_path")
+        assert.deepEqual(tool.callers, ["model"], tool.name);
     }
     assert.deepEqual(
       new Set(workerTools.map((tool) => tool.name)),
-      new Set(["history", "message_router", "end_turn"]),
+      new Set(["history", "message_router", "end_turn", "local_path"]),
     );
     for (const tools of [routerTools, workerTools]) {
+      const localPath = tools.find((tool) => tool.name === "local_path");
+      assert.ok(localPath);
+      assert.equal(localPath.callers, undefined);
       const endTurn = tools.find((tool) => tool.name === "end_turn");
       assert.ok(endTurn && isRecord(endTurn.parameters));
       assert.deepEqual(endTurn.parameters.properties, {});

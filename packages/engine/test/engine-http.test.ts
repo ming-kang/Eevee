@@ -1147,6 +1147,41 @@ test("stopping a streaming reply keeps its partial text as aborted and refuses a
   );
 });
 
+test("file origins are exact, project-scoped queries and keys need no source lookup", async () => {
+  await withTestEngine(async ({ client, dir, url }) => {
+    const { project } = await client.createProject({ workspaces: [dir] });
+    const {
+      id,
+      workspaces: [root],
+    } = project;
+    assert.ok(root);
+    await writeFile(join(dir, "exact.txt"), "exact");
+    const ref = { workspace: root.key, path: "exact.txt" };
+    const result = await client.resolveProjectFile(id, { ...ref, origin: { entryId: 9999 } });
+    assert.ok("file" in result && result.file.workspace === root.key);
+    assert.deepEqual(await client.resolveProjectFile(id, { workspace: root.key, path: "" }), {
+      directory: { workspace: root.key, path: "" },
+    });
+    await assert.rejects(
+      client.resolveProjectFile(id, { path: ref.path, origin: { entryId: 9999 } }),
+      apiError(404),
+    );
+    for (const query of [
+      "path=",
+      "path=x&path=x",
+      "path=x&workspace=0",
+      "path=x&origin=bad",
+      "path=x&origin={}&origin={}",
+      'path=x&origin={"entryId":1,"ticketId":"t-1","revision":2}',
+      'path=x&origin={"taskId":1,"attempt":1}',
+      'path=x&origin={"ticketId":"t-1","revision":0}',
+    ]) {
+      const response = await fetch(`${url}${API_PREFIX}/projects/${id}/files/resolve?${query}`);
+      assert.equal(response.status, 400, query);
+    }
+  });
+});
+
 test("every image in a stopped reply still opens the file it showed after workspaces are reordered", async () => {
   const shown = ["page", "inline", "wrapped", "shot"];
   const unbound = ["notes", "code", "linked"];
@@ -1196,8 +1231,12 @@ test("every image in a stopped reply still opens the file it showed after worksp
       }, "the image streamed");
       const live = await harness.snapshot(LiveDoc, root.id, BACKGROUND_CONTEXT);
       assert.ok(live?.run && live.generation);
-      const routerGeneration = `${live.run.taskId}.${live.generation.attempt}`;
-      const query = { path: "page.png", routerGeneration };
+      const origin = {
+        conversationId: root.id,
+        taskId: live.run.taskId,
+        attempt: live.generation.attempt,
+      };
+      const query = { path: "page.png", origin };
       await reorder(docsRoot, appRoot);
       for (const name of shown) {
         const page = await client.resolveProjectFile(id, { ...query, path: `${name}.png` });
@@ -1205,9 +1244,12 @@ test("every image in a stopped reply still opens the file it showed after worksp
         assert.equal(page.file.workspace, appRoot.key);
       }
       for (const name of shown) await writeFile(join(docs, `${name}.png`), "docs");
-      await assert.rejects(client.resolveProjectFile(id, { path: query.path }), apiError(404));
       await assert.rejects(
-        client.resolveProjectFile(id, { ...query, routerGeneration: `${live.run.taskId}.99` }),
+        client.resolveProjectFile(id, { path: query.path }),
+        apiError(400, "invalid_request"),
+      );
+      await assert.rejects(
+        client.resolveProjectFile(id, { ...query, origin: { ...origin, attempt: 99 } }),
         apiError(404),
       );
       await client.stopRouter(id);
@@ -1219,7 +1261,10 @@ test("every image in a stopped reply still opens the file it showed after worksp
       );
       assert.ok(stopped);
       const read = async (path: string) => {
-        const found = await client.resolveProjectFile(id, { path, routerEntryId: stopped.id });
+        const found = await client.resolveProjectFile(id, {
+          path,
+          origin: { entryId: stopped.id },
+        });
         assert.ok("file" in found);
         const { workspace, path: relPath } = found.file;
         const response = await fetch(

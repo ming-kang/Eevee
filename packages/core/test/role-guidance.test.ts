@@ -77,7 +77,7 @@ test("role guidance includes collaboration and messaging rules only when their t
   const directOnly = await openTestProject({
     config: {
       toolPolicy: {
-        router: { worker: false, ticket: false, read: false, end_turn: false },
+        router: { worker: false, ticket: false, read: false, local_path: true, end_turn: false },
       },
     },
   });
@@ -85,6 +85,9 @@ test("role guidance includes collaboration and messaging rules only when their t
   const directRouter = await prompt(directOnly.project, directOnly.project.root);
   const directRole = directRouter.sections.get("router-role") ?? "";
   assert.equal(directRouter.tools.has("worker"), false);
+  assert.equal(directRouter.tools.has("local_path"), false);
+  const disabled = await directOnly.project.root.agent(BACKGROUND_CONTEXT);
+  assert.ok(!disabled.callable.some((tool) => tool.name === "local_path"));
   assert.equal(directRouter.tools.has("ticket"), false);
   assert.equal(directRouter.tools.has("end_turn"), false);
   assert.match(directRole, /authorization/);
@@ -111,8 +114,11 @@ test("role guidance includes collaboration and messaging rules only when their t
   assert.equal(workerPrompt.tools.has("message_router"), false);
   assert.equal(workerPrompt.tools.has("history"), false);
   assert.equal(workerPrompt.tools.has("read"), false);
+  assert.equal(workerPrompt.tools.has("local_path"), false);
   assert.ok(
-    !(await conversation.agent(BACKGROUND_CONTEXT)).callable.some((tool) => tool.name === "read"),
+    !(await conversation.agent(BACKGROUND_CONTEXT)).callable.some(
+      (tool) => tool.name === "read" || tool.name === "local_path",
+    ),
   );
   const workerRole = workerPrompt.sections.get("worker-role") ?? "";
   assert.match(workerRole, /final answer goes back to the Router/);
@@ -166,7 +172,7 @@ test("both roles share one live project instruction without changing built-in gu
     assert.equal(sections.get("shared-instructions"), "Shared rule from config.");
     assert.match(sections.get("project") ?? "", /^Project: .+\nWorkspaces:\n- /);
     for (const { key, path } of config.current().workspaces) {
-      assert.ok(sections.get("project")?.includes(`- ${key}: ${path}`));
+      assert.ok(sections.get("project")?.includes(`- eevee:file/?workspace=${key}: ${path}`));
     }
   }
   for (const sharedInstructions of ["Updated rule.", "  "]) {

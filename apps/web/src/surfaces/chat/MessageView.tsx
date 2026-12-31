@@ -7,6 +7,7 @@ import { addAnnotation } from "../../composer/draft-actions.ts";
 import { useLocale } from "../../i18n.ts";
 import { FileChip } from "../../render/FileChip.tsx";
 import { ImageGallery } from "../../render/ImageGallery.tsx";
+import { UserText } from "../../render/MarkdownLink.tsx";
 import { MarkdownView } from "../../render/MarkdownView.tsx";
 import { navigate } from "../../router-store.ts";
 import { Button, Dialog, IconButton } from "../../ui/index.ts";
@@ -19,8 +20,8 @@ import { labels } from "./labels.ts";
 import { messageAnnotation } from "./locations.ts";
 import { copyText, MessageActions } from "./MessageActions.tsx";
 import { messageInfo } from "./message-info.ts";
-import { messageAttachments, type Paste } from "./messages.ts";
-import type { ReplyRow, UserRow } from "./timeline.ts";
+import { messageAttachments, messageText, type Paste } from "./messages.ts";
+import { messageOrigin, type ReplyRow, type UserRow } from "./timeline.ts";
 
 function PasteButton({ paste }: { paste: Paste }) {
   const [open, setOpen] = useState(false);
@@ -120,7 +121,11 @@ function UserBubble({ row, projectId }: { row: UserRow; projectId: ProjectId }) 
       {row.input?.annotations?.map((item) => (
         <SentQuote key={unique(item.replyTo ?? "quote")} projectId={projectId} item={item} />
       ))}
-      {row.bodyText && <div data-ct-quote={row.entryId}>{row.bodyText}</div>}
+      {row.bodyText && (
+        <div data-ct-quote={row.entryId}>
+          <UserText text={row.bodyText} entryId={row.entryId} projectId={projectId} />
+        </div>
+      )}
       {row.items.map((item) => (
         <PasteButton key={unique(item.name)} paste={item} />
       ))}
@@ -139,18 +144,6 @@ function UserBubble({ row, projectId }: { row: UserRow; projectId: ProjectId }) 
       <ImageGallery images={images} />
     </div>
   );
-}
-
-function messageText(row: UserRow | ReplyRow) {
-  if (row.kind === "assistant") return row.text;
-  const parts =
-    row.input?.annotations?.map((item) =>
-      [item.excerpt, item.feedback].filter(Boolean).join("\n"),
-    ) ?? [];
-  const files = (row.input?.files ?? row.input?.attachments ?? []).map((file) =>
-    file.kind === "asset" ? file.name : file.path,
-  );
-  return [...parts, row.input?.text ?? row.bodyText, ...files].filter(Boolean).join("\n\n");
 }
 
 export function MessageView({
@@ -183,7 +176,7 @@ export function MessageView({
         <>
           {row.text && (
             <div data-ct-quote={entryId}>
-              <MarkdownView projectId={projectId} text={row.text} />
+              <MarkdownView projectId={projectId} source={messageOrigin(row)} text={row.text} />
             </div>
           )}
           {row.completion && <div className="ct-meta">{t.completion[row.completion]}</div>}

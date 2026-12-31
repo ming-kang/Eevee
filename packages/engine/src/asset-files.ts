@@ -19,7 +19,7 @@ export async function exists(path: string) {
   }
 }
 
-function unavailable(id: string) {
+export function unavailable(id: string) {
   return new EngineError("file_not_found", "Asset original unavailable", {
     params: { path: `eevee:asset/${id}` },
   });

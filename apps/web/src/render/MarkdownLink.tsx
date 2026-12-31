@@ -1,12 +1,42 @@
 import type { ProjectId } from "@eevee/protocol";
-import { type ReactNode, useEffect, useRef } from "react";
+import { Fragment, type ReactNode, useContext, useEffect, useRef } from "react";
 import { useLocale } from "../i18n.ts";
 import { client } from "../lib/client.ts";
 import { formatHash } from "../route.ts";
 import { getRoute, navigate } from "../router-store.ts";
 import { errorToast } from "../ui/index.ts";
 import { labels } from "./labels.ts";
-import { type DeferredLink, type MarkdownFile, parseMarkdownLink, resolveLink } from "./links.ts";
+import { userFileLinks } from "./lexer.ts";
+import { ContentSource, type DeferredLink, parseMarkdownLink, resolveLink } from "./links.ts";
+
+export function UserText({
+  text,
+  entryId,
+  projectId,
+  render = (part) => part,
+}: {
+  text: string;
+  entryId?: number;
+  projectId: ProjectId;
+  render?: (part: string) => ReactNode;
+}) {
+  let offset = 0;
+  return (
+    <ContentSource value={entryId === undefined ? undefined : { entryId }}>
+      {userFileLinks(text).map(({ raw, href }) => {
+        offset += raw.length;
+        const content = render(raw);
+        return href ? (
+          <MarkdownLink key={offset} href={href} projectId={projectId}>
+            {content}
+          </MarkdownLink>
+        ) : (
+          <Fragment key={offset}>{content}</Fragment>
+        );
+      })}
+    </ContentSource>
+  );
+}
 
 let pending: AbortController | undefined;
 
@@ -48,17 +78,20 @@ function ResolvedLink({
 export function MarkdownLink({
   href,
   projectId,
-  file,
   title,
   children,
 }: {
   href: string;
   projectId?: ProjectId;
-  file?: MarkdownFile;
   title?: string | null;
   children: ReactNode;
 }) {
-  const target = parseMarkdownLink(href, projectId, globalThis.location?.origin, file);
+  const target = parseMarkdownLink(
+    href,
+    projectId,
+    globalThis.location?.origin,
+    useContext(ContentSource),
+  );
   if (!target) return <>{children}</>;
   if (target.kind === "external")
     return (
@@ -68,7 +101,7 @@ export function MarkdownLink({
     );
   if (target.kind !== "internal")
     return (
-      <ResolvedLink key={href} target={target} title={title ?? href}>
+      <ResolvedLink key={JSON.stringify(target)} target={target} title={title ?? href}>
         {children}
       </ResolvedLink>
     );

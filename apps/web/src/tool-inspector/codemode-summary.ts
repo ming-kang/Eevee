@@ -88,7 +88,7 @@ export function codeModeSummary(step: CodeModeStepInput, locale: Locale): string
   for (const item of source.items) {
     const status = sourceChildStatus(item, source.kind);
     const name = typeof item.name === "string" && item.name ? item.name : "Tool";
-    const type = toolName(name);
+    const type = toolName(name, locale);
     counts.set(type, (counts.get(type) ?? 0) + 1);
     if (status === "error") errors += 1;
     else if (status === "cancelled") cancelled += 1;

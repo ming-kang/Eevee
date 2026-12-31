@@ -173,6 +173,7 @@ export function ticketPageLines(
     diagnostics.push({ severity: "info", message: `${revLabel}${note}` });
   }
   return {
+    bodyLength: body.length,
     output: [{ type: "text" as const, text: content }],
     structuredOutput: content,
     diagnostics,

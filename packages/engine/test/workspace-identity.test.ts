@@ -96,7 +96,7 @@ test("workspace identities follow explicit moves across a HOME relocation, not r
         assert.ok(updated);
         assert.equal(updated.key, root.key);
         assert.notEqual(updated.binding, root.binding);
-        const query = { path: "readme.md", routerEntryId: entryId };
+        const query = { path: "readme.md", origin: { entryId } };
         const result = await client.resolveProjectFile(id, query);
         assert.ok("file" in result && result.file.workspace === root.key);
         const target = { workspace: root.key, path: query.path };

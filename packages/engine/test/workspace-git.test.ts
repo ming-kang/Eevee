@@ -59,11 +59,11 @@ test("a deleted file's diff resolves only in the workspace bound to the reply", 
         entry.model?.some((message) => message.role === "assistant"),
       );
       assert.ok(reply);
-      const ref = { path, routerEntryId: reply.id, workspace: "0" };
-      await assert.rejects(
-        client.resolveProjectFile(id, { path: "gone.md", routerEntryId: reply.id, diff: true }),
-        { status: 404 },
-      );
+      const origin = { entryId: reply.id };
+      const ref = { path: `app/${path}`, origin };
+      await assert.rejects(client.resolveProjectFile(id, { path: "gone.md", origin, diff: true }), {
+        status: 404,
+      });
       await client.resolveProjectFile(id, ref);
       await unlink(join(app, path));
       const { project: reordered } = await client.updateProject(id, {
@@ -74,7 +74,7 @@ test("a deleted file's diff resolves only in the workspace bound to the reply", 
       assert.ok("file" in found);
       assert.equal(found.file.workspace, appRoot.key);
       await assert.rejects(client.resolveProjectFile(id, ref), { status: 404 });
-      const deleted = { ...diff, path: "gone.md" };
+      const deleted = { ...diff, path: "app/gone.md" };
       const previous = await client.resolveProjectFile(id, deleted);
       assert.ok("file" in previous);
       assert.equal(previous.file.workspace, appRoot.key);
@@ -87,7 +87,7 @@ test("a deleted file's diff resolves only in the workspace bound to the reply", 
     {
       responseFactory: () =>
         fauxAssistantMessage(
-          "[notes](eevee:file/notes.md?workspace=0&diff) [gone](eevee:file/gone.md?workspace=0&diff) [ambiguous](eevee:file/gone.md?diff)",
+          "[notes](eevee:file/app/notes.md?diff) [gone](eevee:file/app/gone.md?diff) [ambiguous](eevee:file/gone.md?diff)",
         ),
     },
   );

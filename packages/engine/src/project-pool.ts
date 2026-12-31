@@ -66,6 +66,7 @@ type ProjectPoolDeps = {
   readonly userHomeDir?: string | null;
   readonly openProjectStorage?: OpenProjectStorage;
   readonly projectIdleMs?: number;
+  readonly onFileWritten?: (path: string) => void;
   readonly onReport?: (projectId: ProjectId, report: Report) => void;
   readonly onPumpError?: (projectId: ProjectId, error: unknown) => void;
 };
@@ -413,6 +414,7 @@ export class ProjectPool {
         config,
         models: this.#deps.models,
         isDeletedWorkspaceFile,
+        onFileWritten: this.#deps.onFileWritten,
         openRouterIndex: () => openRouterIndex(paths.routerIndex),
         openAsset: assets.open,
         assertReady: this.#assertReady,

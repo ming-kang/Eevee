@@ -45,6 +45,7 @@ test("active tools distinguish delegation/collaboration, file reading and execut
     tools: names.map((name, i) => ({ callId: `c${i}`, name, status })),
   });
   assert.equal(spiritStatusOf(slots(["read"]) as never, "open"), "reading");
+  assert.equal(spiritStatusOf(slots(["local_path"]) as never, "open"), "working");
   assert.equal(spiritStatusOf(slots(["grep", "find"]) as never, "open"), "reading");
   assert.equal(spiritStatusOf(slots(["worker"]) as never, "open"), "collaborating");
   assert.equal(spiritStatusOf(slots(["read", "worker"]) as never, "open"), "collaborating");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { lexMarkdown, type ViewToken } from "./lexer.ts";
+import { lexMarkdown, userFileLinks, type ViewToken } from "./lexer.ts";
 
 test("file offsets identify top-level blocks in normalized UTF-16 source, not nested paragraphs", () => {
   const text =
@@ -63,6 +63,18 @@ test("bare file links keep line ranges and do not absorb adjacent punctuation", 
   assert.deepEqual(
     paragraph.tokens.flatMap((token) => (token.type === "link" ? [token.href] : [])),
     ["eevee:file/src/a.ts?workspace=ws-a#L2-L7", "eevee:file/docs/README.md"],
+  );
+});
+
+test("user text remains byte-for-byte plain except for clickable workspace file destinations", () => {
+  const text =
+    "**你好**\r\n\teevee:file/文%20件?workspace=ws-b， [原文](docs/a.md#L2)\n" +
+    "![图](eevee:file/img.png) `eevee:file/no` eevee:t-1 https://example.org";
+  const parts = userFileLinks(text);
+  assert.equal(parts.map((part) => part.raw).join(""), text);
+  assert.deepEqual(
+    parts.flatMap((part) => part.href ?? []),
+    ["eevee:file/文%20件?workspace=ws-b", "docs/a.md#L2"],
   );
 });
 

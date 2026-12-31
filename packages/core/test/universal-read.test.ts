@@ -12,6 +12,7 @@ import type { EntryId } from "@earendil-works/pi-durable";
 import type { TicketId, WorkerId } from "@eevee/protocol";
 import { ProjectIndexDoc } from "../src/docs.ts";
 import type { RouterHistoryIndex } from "../src/history/records.ts";
+import { InputAssetDoc } from "../src/input-assets.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -44,6 +45,64 @@ function memoryHistoryIndex(): RouterHistoryIndex {
     close: () => {},
   };
 }
+
+test("asset tools distinguish cancellation, storage failures and a missing original without showing internal paths", async (t) => {
+  const assetId = "12345678-0000-4000-8000-000000000000";
+  const file = {
+    kind: "asset" as const,
+    assetId,
+    name: "note.txt",
+    size: 42,
+    mimeType: "text/plain",
+  };
+  const path = `eevee:asset/${assetId}`;
+  let code = "";
+  const f = await openTestProject({
+    project: {
+      openAsset: async () => {
+        throw Object.assign(new Error("secret/storage/path"), { code });
+      },
+    },
+  });
+  t.after(() => f.close());
+  const { project, faux } = f;
+  await project.harness.commit(async (tx) => {
+    const doc = await tx.doc(InputAssetDoc, assetId, null);
+    doc.file = file;
+    doc.sha256 = "0".repeat(64);
+    doc.status = "ready";
+  }, BACKGROUND_CONTEXT);
+  faux.setResponses([reply("ready")]);
+  await project.router.send(async () => ({ content: "notes", files: [file] }), {
+    original: { text: "notes", attachments: [file] },
+    request: { requestId: "notes", fingerprint: "notes" },
+  });
+  await project.root.waitForIdle(BACKGROUND_CONTEXT);
+  for (const [failure, name, pattern] of [
+    ["aborted", "read", /cancel/i],
+    ["ENOSPC", "local_path", /disk space/i],
+    ["EIO", "local_path", /storage/i],
+    ["file_not_found", "read", /original unavailable/i],
+  ] as const) {
+    code = failure;
+    faux.setResponses([reply([call(name, { path })], { stopReason: "toolUse" }), reply("done")]);
+    await project.router.send("try again");
+    await project.root.waitForIdle(BACKGROUND_CONTEXT);
+    const page = await project.root.entries(
+      { order: "descending" },
+      8,
+      undefined,
+      BACKGROUND_CONTEXT,
+    );
+    const result = page.items
+      .flatMap((entry) => entry.model ?? [])
+      .find((message) => message.role === "toolResult");
+    assert.ok(result?.role === "toolResult" && result.isError);
+    assert.match(messageText(result), pattern);
+    assert.doesNotMatch(messageText(result), /secret/);
+    if (failure !== "file_not_found") assert.doesNotMatch(messageText(result), /import it again/);
+  }
+});
 
 test("role tool surface excludes report and Worker ticket tools and prompts exclude legacy actions", async (t) => {
   const f = await openTestProject({ responses: fauxResponses(() => reply("ok"), 10) });
@@ -86,10 +145,9 @@ test("Router and Workers open the same project references without changing immut
       const last = lastNonSystem(ctx);
       const text = last ? messageText(last) : "";
       if (last?.role === "user" && text.includes("PROBE-READ ")) {
-        const args = JSON.parse(text.slice(text.indexOf("PROBE-READ ") + 11)) as Record<
-          string,
-          unknown
-        >[];
+        const batch = text.slice(text.indexOf("PROBE-READ ") + 11).split("\n", 1)[0];
+        assert.ok(batch);
+        const args = JSON.parse(batch) as Record<string, unknown>[];
         return reply(
           args.map((arg) => call("read", arg as Parameters<typeof call>[1])),
           { stopReason: "toolUse" },
@@ -240,9 +298,9 @@ test("Router and Workers open the same project references without changing immut
     { path: "eevee:guide/genui" },
     { path: `eevee:${projectId}/${a1.workerId}/m-${m1}` },
     { path: "eevee:file/only%20here.txt#L2-L3" },
-    { path: "eevee:file/notes.txt?workspace=second" },
+    { path: "eevee:file/notes.txt?workspace=ws-2" },
     { path: "eevee:file/notes.txt?workspace=ws-1#L2" },
-    { path: "eevee:file/notes.txt?workspace=0#L2", offset: 3, limit: 1 },
+    { path: "eevee:file/notes.txt?workspace=ws-1#L2", offset: 3, limit: 1 },
     { path: "notes.txt", limit: 2 },
   ];
   const router = await runRead(requests);
@@ -299,12 +357,14 @@ test("Router and Workers open the same project references without changing immut
     "eevee:file/only%20here.txt?diff",
     "eevee:file/only%20here.txt#heading",
     "eevee:file/../notes.txt",
+    "eevee:file/notes.txt?workspace=second",
+    "eevee:file/notes.txt?workspace=0",
   ].map((path) => ({ path }));
   for (const scope of [undefined, peerScope]) {
     const results = await runRead(invalid, scope);
     for (const result of results) assert.equal(result.error, true, result.text);
     assert.match(results[4]?.text ?? "", /another project/);
-    assert.match(results[5]?.text ?? "", /ambiguous/);
+    assert.match(results[5]?.text ?? "", /ambiguous/i);
     assert.match(results[7]?.text ?? "", /diffs/);
     assert.match(results[8]?.text ?? "", /heading/);
   }

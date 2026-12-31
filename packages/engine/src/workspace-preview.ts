@@ -13,12 +13,7 @@ import {
   type WriteWorkspaceFileResponse,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
-import {
-  fileNotFound,
-  outsideWorkspace,
-  requireWorkspace,
-  resolveInsideWorkspace,
-} from "./workspace-files.ts";
+import { fileNotFound, requireWorkspace, resolveInsideWorkspace } from "./workspace-files.ts";
 import { readCommittedFile } from "./workspace-git.ts";
 
 const PREVIEW_TYPES = new Set([
@@ -72,9 +67,6 @@ async function openWorkspaceFile(
 ) {
   if (workspace === null || relPath === null) {
     throw new EngineError("invalid_request", "workspace and relPath are required");
-  }
-  if (relPath.split(/[/\\]/).includes("..")) {
-    throw outsideWorkspace("Invalid workspace file path", relPath);
   }
   const root = requireWorkspace(workspaces, workspace);
   if (binding !== undefined && binding !== root.binding) throw bindingConflict();
@@ -293,6 +285,7 @@ export async function writeWorkspaceFile(
   query: URLSearchParams,
   body: Buffer,
   ifMatch?: string,
+  onWritten?: (path: string) => void,
 ): Promise<WriteWorkspaceFileResponse> {
   const bindings = query.getAll("binding");
   const binding = Number(bindings[0]);
@@ -362,6 +355,7 @@ export async function writeWorkspaceFile(
       if (latest.path !== root.path || latest.binding !== binding) throw bindingConflict();
       // No project update can run between the last binding check and replacement.
       renameSync(temporary, path);
+      onWritten?.(path);
       const updated = await statFile(path);
       return { size: updated.size, mtimeMs: updated.mtimeMs };
     });

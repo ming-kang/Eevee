@@ -1,6 +1,9 @@
-const TOOL_NAMES = new Map<string, string>([
+import type { Locale } from "../i18n.ts";
+
+const TOOL_NAMES = new Map<string, string | Record<Locale, string>>([
   ["bash", "Bash"],
   ["read", "Read"],
+  ["local_path", { "zh-CN": "本地路径", en: "Local Path" }],
   ["write", "Write"],
   ["edit", "Edit"],
   ["powershell", "PowerShell"],
@@ -23,6 +26,7 @@ const TOOL_NAMES = new Map<string, string>([
   ["read_mcp_resource", "Read MCP Resource"],
 ]);
 
-export function toolName(name: string): string {
-  return TOOL_NAMES.get(name) ?? name;
+export function toolName(name: string, locale: Locale = "en"): string {
+  const label = TOOL_NAMES.get(name) ?? name;
+  return typeof label === "string" ? label : label[locale];
 }

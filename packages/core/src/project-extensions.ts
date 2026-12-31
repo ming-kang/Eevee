@@ -28,6 +28,7 @@ import { createWorkerExtension } from "./extensions/worker.ts";
 import type { RouterHistoryAccess } from "./history/records.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
+import type { ProjectFiles } from "./router-files.ts";
 import { deliverTaskCompletionInTx } from "./task-events.ts";
 import type { WorkerCleanupTask } from "./worker-cleanup.ts";
 
@@ -71,7 +72,9 @@ type ProjectExtensionsOptions = {
   readonly registry: Registry;
   readonly routerHistory?: RouterHistoryAccess;
   readonly openAsset?: OpenProjectDeps["openAsset"];
-  readonly onRouterRequest?: RouterTicketDeps["onRequest"];
+  readonly onFileWritten?: (path: string) => void;
+  readonly prepareFiles?: ProjectFiles["prepare"];
+  readonly onRequest?: RouterTicketDeps["onRequest"];
   readonly config: () => ProjectConfig;
   readonly work: Pick<RouterTicketDeps, "mutate" | "closeWorker" | "send">;
   readonly contextDirs: OpenProjectDeps["contextDirs"];
@@ -96,14 +99,25 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
     options.signal,
     options.onError,
   );
-  const read = { config, getIndex: options.routerHistory, openAsset: options.openAsset };
+  const shared = {
+    config,
+    onRequest: options.onRequest,
+    getIndex: options.routerHistory,
+    openAsset: options.openAsset,
+  };
   const extensions: Extension[] = [
     createBaseExtension({
       ...options.contextDirs,
       workspaces: () => config().workspaces.map(({ path }) => path),
       skillPolicy: () => config().skillPolicy,
     }),
-    createCodingToolsExtension({ powerShell: true, searchTools: true, images: processor }),
+    createCodingToolsExtension({
+      workspaces: () => config().workspaces,
+      onFileWritten: options.onFileWritten,
+      powerShell: true,
+      searchTools: true,
+      images: processor,
+    }),
     createCodemodeExtension(),
     createTasksExtension({
       backgroundAfterMs: () => config().limits.backgroundAfterMs,
@@ -126,13 +140,12 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
     }),
     createRouterExtension(
       {
-        ...read,
+        ...shared,
         ...options.work,
-        onRequest: options.onRouterRequest,
       },
       options.workerCleanupTask ? [options.workerCleanupTask] : [],
     ),
-    createWorkerExtension(read),
+    createWorkerExtension({ ...shared, prepareFiles: options.prepareFiles }),
     ...(options.extensions ?? []),
     createFitImagesExtension(processor),
   ];

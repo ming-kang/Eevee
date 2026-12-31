@@ -1,6 +1,10 @@
+import type { Context } from "@earendil-works/chord/context";
 import {
   type AgentChange,
+  type ConversationId,
   type Extension,
+  GenerationTask,
+  hook,
   type PromptInput,
   type PromptSection,
   type RegistrySnapshot,
@@ -13,11 +17,14 @@ import { AGENT_EXTENSIONS, BASE_EXTENSION, type ModelChoice } from "@eevee/agent
 import {
   type AgentRole,
   DEFAULT_DISABLED_TOOLS,
+  formatEeveeRef,
   type ToolsSettings,
   type Workspace,
+  type WorkspaceKey,
 } from "@eevee/protocol";
 import { dateSection } from "./date-anchor.ts";
 import { type ReadDeps, wrapUniversalRead } from "./extensions/router-read.ts";
+import { workspaceToolWraps } from "./extensions/workspace-tools.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 
 export const ROUTER_EXTENSION = "eevee.router";
@@ -35,6 +42,7 @@ const WORKER_EXTENSIONS = [...SHARED_EXTENSIONS, WORKER_EXTENSION] as const;
 const disabledByDefault: ReadonlySet<string> = new Set(DEFAULT_DISABLED_TOOLS);
 
 function toolEnabled(role: AgentRole, name: string, policy?: ToolsSettings): boolean {
+  if (name === "local_path" && policy?.[role]?.read === false) return false;
   return policy?.[role]?.[name] ?? !disabledByDefault.has(name);
 }
 
@@ -95,20 +103,17 @@ const roles = {
   },
 };
 
-export function formatRouterReferences(workspaceCount: number): string {
-  const lines = [
-    "Link to workspace files and results in Markdown replies:",
-    "- [source](eevee:file/src/main.ts#L18-L24)",
-    "- [changes](eevee:file/src/main.ts?diff)",
-    "- ![preview](eevee:file/chart.png)",
+export function formatRouterReferences(workspace: WorkspaceKey): string {
+  const file = { kind: "file", workspace, path: "src/main.ts" } as const;
+  return [
+    "Link to workspace files and results in Markdown replies using the target workspace key:",
+    `- [source](${formatEeveeRef({ ...file, start: 18, end: 24 })})`,
+    `- [changes](${formatEeveeRef({ ...file, diff: true })})`,
+    `- ![preview](${formatEeveeRef({ ...file, path: "chart.png" })})`,
     "- [Ticket](eevee:t-1)",
     "- [Worker reply](eevee:w-42/m-18)",
     "A standalone link renders as a card; an inline link renders as a chip.",
-  ];
-  if (workspaceCount > 1) {
-    lines.push("Add ?workspace=<index-or-name> to target a specific workspace.");
-  }
-  return lines.join("\n");
+  ].join("\n");
 }
 
 export function resolveRoleExtensions(role: AgentRole, selection: RoleSelection): Extension[] {
@@ -194,24 +199,50 @@ export function buildRoleAgent(
   };
 }
 
+export type RoleDeps = ReadDeps & {
+  readonly onRequest?: (
+    conversationId: ConversationId,
+    workspaces: readonly Workspace[],
+    context: Context,
+  ) => Promise<void>;
+};
+
 export function rolePromptParts(
-  options: ReadDeps & {
+  options: RoleDeps & {
     readonly role: AgentRole;
     readonly roleSections?: readonly PromptSection[];
-    readonly onWorkspaces?: (workspaces: readonly Workspace[]) => void;
   },
-): { readonly sections: PromptSection[]; readonly wraps: Wrap[] } {
+): {
+  readonly sections: PromptSection[];
+  readonly wraps: Wrap[];
+  readonly hooks: NonNullable<Extension["hooks"]>;
+} {
   const { config, role } = options;
+  const prompts = new Map<ConversationId, readonly Workspace[]>();
   return {
+    hooks: [
+      hook(GenerationTask, {
+        async beforeRequest(_request, { conversationId }, context) {
+          const workspaces = prompts.get(conversationId);
+          prompts.delete(conversationId);
+          if (workspaces) await options.onRequest?.(conversationId, workspaces, context);
+          return undefined;
+        },
+      }),
+    ],
     sections: [
       dateSection(),
-      section("project", () => {
+      section("project", ({ conversationId }) => {
         const { title, workspaces } = config();
-        options.onWorkspaces?.(workspaces);
+        if (options.onRequest) prompts.set(conversationId, workspaces);
         return [
           `Project: ${title}`,
           "Workspaces:",
-          ...workspaces.map(({ key, path }) => `- ${key}: ${path}`),
+          ...workspaces.map(({ key, path }) => {
+            const ref = formatEeveeRef({ kind: "file", workspace: key, path: "" });
+            return `- ${ref}: ${path}`;
+          }),
+          "Put the file path before ?workspace= when sharing links. Shell commands use local paths.",
         ].join("\n");
       }),
       section(`${role}-role`, roles[role].instructions),
@@ -220,6 +251,7 @@ export function rolePromptParts(
     ],
     wraps: [
       wrapUniversalRead(options),
+      ...workspaceToolWraps(config),
       wrapSection("preamble", (base) => ({ ...base, render: () => roles[role].preamble })),
     ],
   };

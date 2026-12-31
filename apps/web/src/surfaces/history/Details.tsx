@@ -39,13 +39,13 @@ export function SummaryDetails({ projectId, target, active }: Props) {
   return (
     <div className="hs-detail">
       <div data-entry-id={target.entryId} data-conversation-id={target.conversationId}>
-        <HistoryMarkdown projectId={projectId} text={summary.text} />
+        <HistoryMarkdown entryId={target.entryId} projectId={projectId} text={summary.text} />
       </div>
       {summary.sections.map((section) => (
         <details key={section.kind}>
           <summary>{section.ticketId ?? section.kind}</summary>
           <div data-entry-id={target.entryId} data-conversation-id={target.conversationId}>
-            <HistoryMarkdown text={section.text} projectId={projectId} />
+            <HistoryMarkdown entryId={target.entryId} text={section.text} projectId={projectId} />
           </div>
         </details>
       ))}

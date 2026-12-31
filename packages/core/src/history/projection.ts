@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   extractContentText,
+  formatEeveeRef,
   isCompactionEntry,
   isImageAttachment,
   parseCompaction,
@@ -52,7 +53,8 @@ export function originalInput(input: RouterInputData) {
   const references = files.map((file) => {
     if (file.kind === "asset") return `[file: ${file.name} · eevee:asset/${file.assetId}]`;
     if (file.kind === "local") return `[local: ${file.path}]`;
-    return `[file: ${file.path} · ${file.workspace}]`;
+    const reference = formatEeveeRef({ kind: "file", workspace: file.workspace, path: file.path });
+    return `[file: ${file.path} · ${reference}]`;
   });
   const text = [input.text, ...references].filter(Boolean).join("\n");
   return {

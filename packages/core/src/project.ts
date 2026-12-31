@@ -16,6 +16,7 @@ import type {
   AnswerQuestionRequest,
   BackgroundTaskId,
   FileThreadsQuery,
+  LinkOrigin,
   ListTasksQuery,
   MarkRequest,
   ProjectHistoryCursor,
@@ -23,7 +24,6 @@ import type {
   ProjectState,
   QuestionId,
   RouterCalendarQuery,
-  RouterFileSource,
   RouterMessageLookup,
   RouterTurnsQuery,
   SearchTicketsQuery,
@@ -53,7 +53,7 @@ import {
   type CreateRouterQuestionInput,
   createRouterQuestion,
 } from "./question-ops.ts";
-import type { RouterFileRef } from "./router-files.ts";
+import type { FileQuery } from "./router-files.ts";
 import { retryRouter } from "./router-retry.ts";
 import {
   dismissRouterReturn,
@@ -105,6 +105,7 @@ export type OpenProjectDeps = {
   readonly extensions?: readonly Extension[];
   readonly imageProcessor?: ImageProcessor;
   readonly isDeletedWorkspaceFile?: (root: string, path: string) => Promise<boolean>;
+  readonly onFileWritten?: (path: string) => void;
   readonly onReport?: (report: Report) => void;
   readonly onError?: (error: unknown) => void;
 };
@@ -152,8 +153,6 @@ function projectOperations(
     mark: async (input: MarkRequest) => setMark(harness, "user", input, context),
     send: (input: RouterInput, options?: RouterSendOptions) =>
       runtime.sendRouterMessage(input, options),
-    fileTarget: (source: RouterFileSource, ref: RouterFileRef) =>
-      runtime.routerFileTarget(source, ref),
     restoreInputs: (id?: number) => restoreRouterInputs(harness, root, id, context),
     listReturns: () => listRouterReturns(harness, context),
     dismissReturn: (id: number) => dismissRouterReturn(harness, id, context),
@@ -235,6 +234,7 @@ function projectOperations(
   };
 
   return {
+    fileTarget: (origin: LinkOrigin, ref: FileQuery) => runtime.fileTarget(origin, ref),
     agents: agentOperations(harness, root, storage, context),
     router,
     tickets,

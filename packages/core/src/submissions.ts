@@ -25,6 +25,7 @@ import { RouterReceiptDoc, RouterReturnsDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { noteGenuiProblems } from "./genui-check.ts";
 import { bindInputAssets } from "./input-assets.ts";
+import { type FileTargets, fileHints, saveInputTargets } from "./router-files.ts";
 
 export type SubmissionRequest = { requestId: string; fingerprint: string };
 export type PreparedInput = { content: UserInput; files?: MessageAttachment[] };
@@ -76,7 +77,8 @@ export async function admitRouterMessage(
     returnId,
     mode = "steer",
     genui,
-  }: RouterSendOptions & { readonly genui: boolean },
+    targets,
+  }: RouterSendOptions & { readonly genui: boolean; readonly targets?: FileTargets },
   context: Context,
 ): Promise<SendRouterMessageResponse> {
   if (genui) await noteGenuiProblems(harness, root, context);
@@ -90,18 +92,26 @@ export async function admitRouterMessage(
         throw new ProjectError("revision_conflict", "Returned draft is no longer available.");
     }
     const identity = request ? { requestId: request.requestId } : {};
-    const data: RouterInputData | undefined = original && {
-      ...original,
+    const hints = fileHints(targets);
+    const draft =
+      original ?? (hints && typeof content === "string" ? { text: content } : undefined);
+    const data: RouterInputData | undefined = draft && {
+      ...draft,
       ...identity,
       ...(files && { files }),
     };
     const submissionId = await root.admit(tx, {
       type: "input",
-      content,
+      content: !hints
+        ? content
+        : typeof content === "string"
+          ? content + hints
+          : [...content, { type: "text", text: hints }],
       whenBusy: mode,
       ...identity,
       ...(data && { entry: { kind: INPUT_ENTRY_KIND, data } }),
     });
+    await saveInputTargets(tx, submissionId, targets);
     if (original) {
       await bindInputAssets(tx, files ?? original.attachments ?? [], submissionId);
       const { items } = await tx.doc(InboxDoc, root.id);

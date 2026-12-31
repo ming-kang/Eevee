@@ -77,7 +77,11 @@ export function DecisionCardView({
           return (
             <div className="cg-decision-item" key={item.question}>
               <div className="cg-decision-question">
-                <MarkdownView projectId={context.projectId} text={item.question} />
+                <MarkdownView
+                  projectId={context.projectId}
+                  source={entryId === undefined ? undefined : { entryId }}
+                  text={item.question}
+                />
               </div>
               {view.status === "pending" && item.options?.length ? (
                 <p className="cg-options-line">

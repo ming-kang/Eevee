@@ -294,11 +294,11 @@ test("closing a Ticket and Router-closing its Workers withdraw questions without
       editedPaths: [],
     });
     const batchId = await project.harness.commit(
-      (tx) =>
+      async (tx) =>
         admitNotice(
           tx,
           project.root,
-          workerReplyNotice([
+          await workerReplyNotice(tx, [
             report(followUp.id, followUp.workerId, "Follow-up", 9001, "earlier report"),
             report(keep.id, keep.workerId, "Keep", 9003, "keep this report"),
           ]),
@@ -306,11 +306,13 @@ test("closing a Ticket and Router-closing its Workers withdraw questions without
       BACKGROUND_CONTEXT,
     );
     const stopId = await project.harness.commit(
-      (tx) =>
+      async (tx) =>
         admitNotice(
           tx,
           project.root,
-          workerReplyNotice([report(stop.id, held.workerId, "Stop", 9002, "stale stop report")]),
+          await workerReplyNotice(tx, [
+            report(stop.id, held.workerId, "Stop", 9002, "stale stop report"),
+          ]),
         ),
       BACKGROUND_CONTEXT,
     );

@@ -1,5 +1,11 @@
-import { API_PREFIX, opensInDefaultApp, type ProjectId, type Workspace } from "@eevee/protocol";
-import { AppWindow, AtSign, Copy, FolderOpen, Route } from "lucide-react";
+import {
+  API_PREFIX,
+  formatEeveeRef,
+  opensInDefaultApp,
+  type ProjectId,
+  type Workspace,
+} from "@eevee/protocol";
+import { AppWindow, AtSign, Copy, FolderOpen, Link, Route } from "lucide-react";
 import { addAnnotation } from "../../composer/draft-actions.ts";
 import { client } from "../../lib/client.ts";
 import { errorToast, type MenuItem, pushToast } from "../../ui/index.ts";
@@ -42,6 +48,12 @@ export function fileActions(
       icon: <AtSign size={15} />,
       onSelect: () => addAnnotation(projectId, { source: { kind: "file", path, workspace } }),
     });
+  items.push({
+    label: t.copyReference,
+    icon: <Link size={15} />,
+    onSelect: () =>
+      void copy(t, formatEeveeRef({ kind: "file", workspace, path, diff: deleted || undefined })),
+  });
   if (path)
     items.push({
       label: t.copyRelative,

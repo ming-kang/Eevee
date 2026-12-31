@@ -21,7 +21,7 @@ import {
   Validator,
 } from "@earendil-works/pi-schema";
 
-import type { WorkspaceKey } from "../eevee-links.ts";
+import { WORKSPACE_KEY, type WorkspaceKey } from "../eevee-links.ts";
 import { ProjectId, type TicketId, WorkerId } from "../ids.ts";
 
 export * from "../ids.ts";
@@ -34,7 +34,7 @@ export type AgentRef =
   | { readonly kind: "router" }
   | { readonly kind: "worker"; readonly ticketId: TicketId; readonly workerId: WorkerId };
 
-export const WorkspaceKeySchema = unsafe<WorkspaceKey>(str({ pattern: "^ws-[0-9a-z]+$" }));
+export const WorkspaceKeySchema = unsafe<WorkspaceKey>(str({ pattern: WORKSPACE_KEY.source }));
 
 export const ActorSchema = oneOf(["user", "router"]);
 export type Actor = Static<typeof ActorSchema>;
@@ -170,6 +170,7 @@ export type ToolsSettings = Static<typeof ToolsSettingsSchema>;
 
 export const TOGGLEABLE_TOOLS = [
   "read",
+  "local_path",
   "write",
   "edit",
   "bash",

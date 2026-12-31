@@ -1,22 +1,23 @@
-import { resolve } from "node:path";
+import type { Context } from "@earendil-works/chord/context";
 import { contentText } from "@earendil-works/pi-ai";
 import {
   type EntryId,
   ROOT_CONVERSATION_ID,
   type ToolDiagnostic,
+  type ToolExecutionApi,
   wrapTool,
 } from "@earendil-works/pi-durable";
+import type { BinaryReader } from "@earendil-works/pi-durable/env";
 import { createReadTool, type ReadToolInput } from "@earendil-works/pi-durable/tools";
-import { DEFAULT_MAX_BYTES, truncateHead, utf8HeadClip } from "@eevee/agent";
 import {
-  type EeveeFileRef,
-  guidePath,
-  parseEeveeRef,
-  resolveWorkspaceIndex,
-  type WorkerId,
-  type Workspace,
-  workspaceRoot,
-} from "@eevee/protocol";
+  DEFAULT_MAX_BYTES,
+  errorCode,
+  exactFileEnv,
+  readPreview,
+  truncateHead,
+  utf8HeadClip,
+} from "@eevee/agent";
+import { guidePath, parseEeveeRef, type WorkerId } from "@eevee/protocol";
 import { ProjectIndexDoc } from "../docs.ts";
 import { guideText } from "../guides.ts";
 import { originalInput } from "../history/projection.ts";
@@ -25,18 +26,71 @@ import { eventBody, type RouterHistoryAccess } from "../history/records.ts";
 import { visibleRouterInput } from "../history/visibility.ts";
 import { type VerifiedInputAsset, visibleInputAsset } from "../input-assets.ts";
 import type { ProjectConfig } from "../project-config.ts";
+import { sourcePage } from "../router-files.ts";
 import { routerTicketViewInTx, workerReplyLink, workerSummaryInTx } from "../router-tickets.ts";
 import { parseTicketPath, ticketPageHref, ticketPageLines } from "../ticket-page.ts";
 import { workerResultInTx } from "../ticket-results.ts";
 import { requireTicketInTx, requireWorkerInTx } from "../ticket-store.ts";
 import { workerConversationId } from "../ticket-workers.ts";
 import { reportBody, reportTask } from "../worker-message-window.ts";
-import { resolveUniqueWorkspacePath } from "../workspace-paths.ts";
 import { toolErrorResult } from "./tool-result.ts";
+import { locateToolPath } from "./workspace-tools.ts";
 
 export type OpenInputAsset = (
   asset: VerifiedInputAsset,
-) => Promise<{ path: string; workingCopy: boolean }>;
+  intent: "read" | "local_path",
+  context: Context,
+) => Promise<
+  | { kind: "preview"; reader: BinaryReader }
+  | { kind: "binary" }
+  | { kind: "workingCopy"; path: string }
+>;
+
+export const assetPrefix = "eevee:asset/";
+
+function assetError(error: unknown, path: string, context: Context): Error {
+  const code = errorCode(error);
+  if (
+    context.abortSignal?.aborted ||
+    code === "aborted" ||
+    code === "ABORT_ERR" ||
+    (error instanceof Error && error.name === "AbortError")
+  ) {
+    return new Error("Attachment operation cancelled.");
+  }
+  switch (code) {
+    case "file_not_found":
+    case "not_found":
+      return new Error(
+        `Asset original unavailable: ${path}. Check the attachment or import it again.`,
+      );
+    case "ENOSPC":
+    case "EDQUOT":
+      return new Error("Not enough disk space for the working copy. Free space and retry.");
+    case "permission_denied":
+    case "EACCES":
+    case "EPERM":
+      return new Error("Attachment storage access denied. Check permissions and retry.");
+    default:
+      return new Error(`Cannot access ${path}. Check attachment and temporary storage and retry.`);
+  }
+}
+
+export async function openToolAsset(
+  openAsset: OpenInputAsset | undefined,
+  intent: "read" | "local_path",
+  path: string,
+  api: ToolExecutionApi,
+  context: Context,
+) {
+  if (!openAsset) throw new Error("Input asset unavailable.");
+  const asset = await visibleInputAsset(api, path.slice(assetPrefix.length), context);
+  try {
+    return { asset, opened: await openAsset(asset, intent, context) };
+  } catch (error) {
+    throw assetError(error, path, context);
+  }
+}
 
 export type ReadDeps = {
   readonly config: () => ProjectConfig;
@@ -51,7 +105,7 @@ export function wrapUniversalRead(deps: ReadDeps) {
     getIndex &&
       "Read an exact Router message (eevee:m-3) or original input (eevee:input/<requestId>).",
     openAsset &&
-      "Read an imported file by its eevee:asset/… reference. Other binary formats return a temporary working copy for local tools.",
+      "Preview text or images from an imported file by its read-only eevee:asset/… reference.",
     "Workspace links (eevee:file/src/main.ts#L2-L5) select lines unless offset or limit is supplied, which pages the whole file instead.",
   ]
     .filter(Boolean)
@@ -61,20 +115,37 @@ export function wrapUniversalRead(deps: ReadDeps) {
     description: `${files.description} ${links}`,
     async execute(args, api, context) {
       try {
-        if (args.path.startsWith("eevee:asset/")) {
-          if (!openAsset) return toolErrorResult("Input asset unavailable.");
-          const asset = await visibleInputAsset(
-            api,
-            args.path.slice("eevee:asset/".length),
-            context,
-          );
-          const { path, workingCopy } = await openAsset(asset);
-          if (workingCopy)
+        if (args.path.startsWith(assetPrefix)) {
+          const { asset, opened } = await openToolAsset(openAsset, "read", args.path, api, context);
+          if (opened.kind === "binary") {
+            const local = (await api.agent(context)).tools.some(
+              (tool) => tool.name === "local_path",
+            );
+            const hint = local ? ` Use local_path with ${args.path} for a working copy.` : "";
             return resourceLines(
-              `Working copy: ${path}\n${asset.size} bytes. Changes do not affect the original. Read ${args.path} again if the copy expires.`,
+              `${asset.name} (${asset.mimeType}, ${asset.size} bytes) cannot be previewed.${hint}`,
               { path: args.path },
             );
-          return await files.execute({ ...args, path }, api, context);
+          }
+          if (opened.kind !== "preview") return toolErrorResult("Input preview unavailable.");
+          const result = await readPreview(files, opened.reader, args, api, context).catch(
+            (error: unknown) => {
+              if (
+                error instanceof Error &&
+                /^Offset \d+ is beyond end of file \(\d+ lines total\)$/.test(error.message)
+              )
+                throw error;
+              throw assetError(error, args.path, context);
+            },
+          );
+          if (result.kind || !result.diagnostics) return result;
+          return {
+            ...result,
+            diagnostics: result.diagnostics.map((item) => ({
+              ...item,
+              message: item.message.replace(/ Use bash: .*/, ""),
+            })),
+          };
         }
         return await executeUniversalRead(args, api, context, files, deps);
       } catch (error) {
@@ -93,31 +164,6 @@ export function parseReadRef(path: string) {
   if (at <= 0) return direct;
   const candidate = parseEeveeRef(path.slice(0, at));
   return candidate?.kind === "ticket" ? candidate : undefined;
-}
-
-async function workspaceRead(
-  args: ReadToolInput,
-  ref: EeveeFileRef,
-  workspaces: readonly Workspace[],
-): Promise<ReadToolInput> {
-  if (ref.diff || ref.heading !== undefined)
-    throw new Error(
-      "read cannot open diffs or heading anchors. Use a file link without ?diff or #heading, or specify #Lx-Ly.",
-    );
-  let workspace: string | undefined;
-  if (ref.workspace !== undefined) {
-    const index = resolveWorkspaceIndex(workspaces, ref.workspace);
-    if (index === undefined) throw new Error(`Unknown or ambiguous workspace: ${ref.workspace}.`);
-    workspace = workspaces[index]?.key;
-  }
-  const match = await resolveUniqueWorkspacePath(workspaces, { workspace, path: ref.path });
-  const root = match && workspaceRoot(workspaces, match.target.workspace);
-  if (!match || !root)
-    throw new Error(`Missing or ambiguous workspace file: ${ref.path}. Specify ?workspace=<key>.`);
-  const path = resolve(root.path, match.target.path);
-  if (ref.start === undefined || args.offset !== undefined || args.limit !== undefined)
-    return { ...args, path };
-  return { path, offset: ref.start, limit: (ref.end ?? ref.start) - ref.start + 1 };
 }
 
 async function executeUniversalRead(
@@ -141,22 +187,27 @@ async function executeUniversalRead(
   const requestId = /^eevee:input\/([A-Za-z0-9._:-]{1,128})$/.exec(args.path)?.[1];
   if (requestId) {
     if (!getIndex) throw new Error("Input unavailable.");
-    const visible = await api.commit(async (tx) => {
+    return api.commit(async (tx) => {
       const item = await tx.submissionByRequest(ROOT_CONVERSATION_ID, requestId);
-      return visibleRouterInput(tx, item);
+      const visible = await visibleRouterInput(tx, item);
+      if (!visible) throw new Error("Input unavailable.");
+      const { entryId, input } = visible;
+      const text = `[eevee:m-${entryId}] ${eventBody(originalInput(input))}`;
+      return sourcePage(tx, { entryId }, resourceLines(text, args, routerHint(entryId)));
     }, context);
-    if (!visible) throw new Error("Input unavailable.");
-    const { entryId, input } = visible;
-    return resourceLines(
-      `[eevee:m-${entryId}] ${eventBody(originalInput(input))}`,
-      args,
-      routerHint(entryId),
-    );
   }
   const ref = parseReadRef(args.path);
   if (!ref) throw new Error(`Invalid Eevee link: ${args.path}.`);
-  if (ref.kind === "file")
-    return files.execute(await workspaceRead(args, ref, config().workspaces), api, context);
+  if (ref.kind === "file") {
+    const { nativePath: path, base } = await locateToolPath(config, ref, "read");
+    if (!ref.workspace) api.diagnostic({ severity: "info", message: `Workspace file: ${base}` });
+    const input =
+      ref.start !== undefined && args.offset === undefined && args.limit === undefined
+        ? { path, offset: ref.start, limit: (ref.end ?? ref.start) - ref.start + 1 }
+        : { ...args, path };
+    const env = api.env && exactFileEnv(api.env, path);
+    return files.execute(input, { ...api, env }, context);
+  }
   if (
     ref.projectId !== undefined &&
     ref.projectId !== (await api.snapshot(ProjectIndexDoc, context))?.projectId
@@ -166,7 +217,8 @@ async function executeUniversalRead(
   if (ref.kind === "message" && ref.workerId === undefined) {
     if (!getIndex) throw new Error("History is unavailable.");
     const message = routerMessage(await getIndex(context), ref.entryId);
-    return resourceLines(eventBody(message), args, routerHint(ref.entryId));
+    const page = resourceLines(eventBody(message), args, routerHint(ref.entryId));
+    return api.commit((tx) => sourcePage(tx, { entryId: ref.entryId }, page), context);
   }
 
   return api.commit(async (tx) => {
@@ -178,13 +230,14 @@ async function executeUniversalRead(
         throw new Error(
           `Ticket ${ref.ticketId} is now revision ${revision}, not revision ${query.revision} from your earlier page. Do not splice pages across revisions; re-read the current content from ${ticketPageHref(basePath, revision, { offset: 1 })} or ${basePath}.`,
         );
-      return ticketPageLines(await routerTicketViewInTx(tx, ticket), {
+      const { bodyLength, ...page } = ticketPageLines(await routerTicketViewInTx(tx, ticket), {
         basePath,
         revision,
         offset: query.offset ?? args.offset,
         limit: query.limit ?? args.limit,
         charOffset: query.charOffset,
       });
+      return sourcePage(tx, { ticketId: ticket.id, revision }, page, bodyLength);
     }
 
     const workerId = ref.workerId as WorkerId;
@@ -192,7 +245,7 @@ async function executeUniversalRead(
     if (ref.kind === "worker") {
       const { text } = await workerResultInTx(tx, worker);
       const { text: summary } = await workerSummaryInTx(tx, worker);
-      return resourceLines(
+      const page = resourceLines(
         [
           summary,
           `Link: ${workerReplyLink(worker) ?? "none"}`,
@@ -200,6 +253,7 @@ async function executeUniversalRead(
         ].join("\n"),
         args,
       );
+      return worker.reply ? sourcePage(tx, { entryId: worker.reply.entryId }, page) : page;
     }
 
     const entry = await tx.entry(ref.entryId as EntryId);
@@ -216,7 +270,7 @@ async function executeUniversalRead(
           .filter(Boolean)
           .join("\n");
     if (text === undefined) throw new Error(`Report ${args.path} is unavailable.`);
-    return resourceLines(
+    const page = resourceLines(
       `Worker ${workerId} · m-${ref.entryId}\n\n${text}`,
       args,
       !task &&
@@ -225,6 +279,7 @@ async function executeUniversalRead(
         ? `Use history read with from=${ref.entryId} to=${ref.entryId} for character pagination.`
         : undefined,
     );
+    return sourcePage(tx, { entryId: entry.id }, page);
   }, context);
 }
 

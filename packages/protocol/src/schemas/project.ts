@@ -255,7 +255,7 @@ export type ListProjectFilesResponse = Static<typeof ListProjectFilesResponseSch
 
 export const ResolveProjectFileResponseSchema = union([
   obj({ file: WorkspaceFileSchema }),
-  obj({ directory: obj({ workspace: WorkspaceKeySchema, path: str({ minLength: 1 }) }) }),
+  obj({ directory: obj({ workspace: WorkspaceKeySchema, path: str() }) }),
 ]);
 export type ResolveProjectFileResponse = Static<typeof ResolveProjectFileResponseSchema>;
 

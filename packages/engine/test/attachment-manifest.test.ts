@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import fs, { mkdir, stat, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import type { Api, Model } from "@earendil-works/pi-ai";
@@ -24,6 +25,60 @@ test("mentions come from raw input, not expanded templates, and retain every ref
       files.map((file) => file.kind === "workspace" && file.path),
       names.slice(1),
     );
+  });
+});
+
+test("selected nested files and repeated typed mentions expose the same stable read reference", async () => {
+  await withTempDir(async (root) => {
+    const app = join(root, "app");
+    const docs = join(app, "docs");
+    await mkdir(docs, { recursive: true });
+    const path = "中文 + #1.md";
+    await writeFile(join(docs, path), "selected text");
+    const workspaces = roots(app, docs).toReversed();
+    const selected = { kind: "workspace", workspace: "ws-2", path } as const;
+    for (const input of [
+      { text: "", attachments: [selected] },
+      { text: Array(8).fill(`@"${path}"`).join(" ") },
+    ]) {
+      const { content, files } = await buildUserMessageContent({ workspaces, ...input });
+      assert.equal(files.length, 1);
+      assert.deepEqual(
+        files.map((file) => file.kind === "workspace" && file.workspace),
+        ["ws-2"],
+      );
+      const model = JSON.stringify(content);
+      assert.ok(model.includes("eevee:file/%E4%B8%AD%E6%96%87%20%2B%20%231.md?workspace=ws-2"));
+      assert.ok(!model.includes(JSON.stringify(root).slice(1, -1)));
+      assert.match(model, /selected text/);
+    }
+    await assert.rejects(
+      buildUserMessageContent({ text: "", workspaces: roots(docs), attachments: [selected] }),
+      { code: "workspace_not_found" },
+    );
+  });
+});
+
+test("repeating a typed file mention does not repeat the workspace lookup", async (t) => {
+  await withTempDir(async (root) => {
+    const workspaces = roots(root, join(root, "docs"));
+    await mkdir(join(root, "docs"));
+    await writeFile(join(root, "docs", "only.md"), "one");
+    const lookup = t.mock.method(fs, "realpath");
+    syncBuiltinESMExports();
+    try {
+      const send = (count: number) =>
+        buildUserMessageContent({ text: Array(count).fill("@only.md").join(" "), workspaces });
+      const once = await send(1);
+      const calls = lookup.mock.callCount();
+      assert.ok(calls > 0);
+      lookup.mock.resetCalls();
+      assert.deepEqual((await send(8)).files, once.files);
+      assert.equal(lookup.mock.callCount(), calls);
+    } finally {
+      lookup.mock.restore();
+      syncBuiltinESMExports();
+    }
   });
 });
 

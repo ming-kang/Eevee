@@ -138,7 +138,10 @@ async function deliver(
     delete worker.failure;
   } else {
     worker.failure = result.failure;
-    await admitNotice(tx, root, { ...workerReplyNotice([...peers, notice]), requestId });
+    await admitNotice(tx, root, {
+      ...(await workerReplyNotice(tx, [...peers, notice])),
+      requestId,
+    });
   }
   return { ticketId: ticket.id, workerId: worker.id, outcome: result.status };
 }

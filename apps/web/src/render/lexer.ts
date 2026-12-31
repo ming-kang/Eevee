@@ -1,4 +1,4 @@
-import { parseEeveeRef } from "@eevee/protocol";
+import { bareWorkspaceLink, parseEeveeRef } from "@eevee/protocol";
 import { Marked, type MarkedToken, type TokenizerExtension } from "marked";
 
 export type ViewToken =
@@ -28,19 +28,45 @@ const mentions: TokenizerExtension = {
   start: (source) => source.search(/eevee:|@t-\d/),
   tokenizer(source) {
     if (this.lexer.state.inLink || this.lexer.state.inRawBlock) return;
-    const raw = source.startsWith("eevee:file/")
-      ? /^eevee:file\/[^\s<>()[\]`"'，。；！？）】]+/u.exec(source)?.[0].replace(/[.,;!]+$/u, "")
+    const file = source.startsWith("eevee:file/");
+    const raw = file
+      ? bareWorkspaceLink(source)
       : /^(?:@t-\d+|eevee:(?:p-[a-f\d-]+\/)?(?:t-\d+|(?:w-\d+\/)?m-\d+|w-\d+))(?![\w/-])/.exec(
           source,
         )?.[0];
     if (!raw) return;
     const href = raw.startsWith("@") ? `eevee:${raw.slice(1)}` : raw;
-    if (!parseEeveeRef(href)) return;
+    if (!file && !parseEeveeRef(href)) return;
     return { type: "link", raw, text: raw, href, tokens: [{ type: "text", raw, text: raw }] };
   },
 };
 
 const parser = new Marked({ gfm: true, extensions: [math("inline"), math("block"), mentions] });
+
+type UserTextPart = { raw: string; href?: string };
+
+export function userFileLinks(text: string): UserTextPart[] {
+  if (!text.includes("eevee:file/") && !text.includes("](")) return [{ raw: text }];
+  try {
+    const parts: UserTextPart[] = [];
+    let start = 0;
+    let offset = 0;
+    const lexer = new parser.Lexer(parser.defaults);
+    for (const token of lexer.inlineTokens(text)) {
+      if (!text.startsWith(token.raw, offset)) return [{ raw: text }];
+      if (token.type === "link" && parseEeveeRef(token.href)?.kind === "file") {
+        if (offset > start) parts.push({ raw: text.slice(start, offset) });
+        parts.push({ raw: token.raw, href: token.href });
+        start = offset + token.raw.length;
+      }
+      offset += token.raw.length;
+    }
+    if (start < text.length) parts.push({ raw: text.slice(start) });
+    return parts;
+  } catch {
+    return [{ raw: text }];
+  }
+}
 
 export function lexMarkdown(source: string, offsets?: Map<ViewToken, number>): ViewToken[] {
   try {

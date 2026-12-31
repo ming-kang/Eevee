@@ -10,6 +10,7 @@ import {
   type ImageProcessor,
   type PowerShellToolOptions,
 } from "@earendil-works/pi-durable/tools";
+import type { Workspace } from "@eevee/protocol";
 import { AGENT_EXTENSIONS } from "../index.ts";
 import { findTool } from "./find.ts";
 import { grepTool } from "./grep.ts";
@@ -21,6 +22,8 @@ type CodingToolsOptions = {
   readonly bash?: BashToolOptions;
   readonly powerShell?: boolean | PowerShellToolOptions;
   readonly searchTools?: boolean;
+  readonly workspaces?: () => readonly Workspace[];
+  readonly onFileWritten?: (path: string) => void;
 };
 
 function lazyPhotonImages(): ImageProcessor {
@@ -35,7 +38,7 @@ function lazyPhotonImages(): ImageProcessor {
 }
 
 export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
-  const guard = createWriteGuard();
+  const guard = createWriteGuard(options.workspaces, options.onFileWritten);
   const read = createReadTool({ images: options.images ?? lazyPhotonImages() });
   read.subject ??= ({ path }) => ({ path });
   const guardedRead = guard.read(read);

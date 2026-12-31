@@ -1,29 +1,31 @@
 import {
+  API_PREFIX,
   type EeveeFileRef,
   formatEeveeRef,
+  type LinkOrigin,
   type ProjectId,
   parseEeveeRef,
   parseFileLink,
-  publicWorkspaceHint,
   type WorkerId,
   type WorkspaceKey,
 } from "@eevee/protocol";
 import type { EeveeClient } from "@eevee/protocol/client";
+import { createContext } from "react";
 import { formatHash, parseHash, type RouteTarget } from "../route.ts";
 
-export type MarkdownFile = { workspace: WorkspaceKey; path: string };
+type MarkdownFile = { workspace: WorkspaceKey; path: string };
+export type MarkdownSource = MarkdownFile | LinkOrigin;
+export const ContentSource = createContext<MarkdownSource | undefined>(undefined);
+export type MarkdownFileRef = EeveeFileRef &
+  ({ workspace: WorkspaceKey; origin?: never } | { workspace?: undefined; origin: LinkOrigin });
 type FileTarget = RouteTarget & { view: "file"; projectId: ProjectId; path: string };
 export type DeferredLink =
   | { kind: "worker"; projectId: ProjectId; workerId: WorkerId; entry?: string }
-  | { kind: "workspace"; workspace: string; route: FileTarget };
+  | { kind: "workspace"; origin: LinkOrigin; route: FileTarget };
 export type MarkdownLinkTarget =
   { kind: "internal"; route: RouteTarget } | { kind: "external"; href: string } | DeferredLink;
 
-function isWorkspaceKey(value?: string): value is WorkspaceKey {
-  return !!value && /^ws-[0-9a-z]+$/.test(value);
-}
-
-function fileLink(projectId: ProjectId, ref: EeveeFileRef): MarkdownLinkTarget {
+function fileLink(projectId: ProjectId, ref: MarkdownFileRef): MarkdownLinkTarget {
   const { workspace, path, diff, start, end, heading } = ref;
   const route: FileTarget = {
     projectId,
@@ -37,8 +39,8 @@ function fileLink(projectId: ProjectId, ref: EeveeFileRef): MarkdownLinkTarget {
     if (/\.pdf$/i.test(path) && Number.isSafeInteger(page)) route.page = page;
     else route.section = heading;
   }
-  if (workspace && !isWorkspaceKey(workspace)) return { kind: "workspace", workspace, route };
-  if (isWorkspaceKey(workspace)) route.ws = workspace;
+  if (!workspace) return { kind: "workspace", origin: ref.origin, route };
+  route.ws = workspace;
   return { kind: "internal", route };
 }
 
@@ -56,21 +58,29 @@ export function headingIndex(headings: string[], section: string) {
   });
 }
 
-export function markdownReference(href: string, file?: MarkdownFile) {
-  if (!file || href.startsWith("eevee:")) return parseEeveeRef(href);
-  if (href.startsWith("#")) {
-    if (href.startsWith("#/")) return;
+function referenceFromFile(href: string, file: MarkdownFile) {
+  if (!href.startsWith("#")) return parseFileLink(href, file.path);
+  if (!href.startsWith("#/"))
     return parseEeveeRef(formatEeveeRef({ kind: "file", ...file }) + href);
-  }
-  const ref = parseFileLink(href, file.path);
-  if (ref) return { ...ref, workspace: file.workspace };
+}
+
+export function markdownReference(href: string, source?: MarkdownSource) {
+  const ref =
+    source && "workspace" in source && !href.startsWith("eevee:")
+      ? referenceFromFile(href, source)
+      : parseEeveeRef(href);
+  if (ref?.kind !== "file") return ref;
+  if (ref.workspace) return { ...ref, workspace: ref.workspace };
+  if (!source) return;
+  if ("workspace" in source) return { ...ref, workspace: source.workspace };
+  return { ...ref, workspace: undefined, origin: source };
 }
 
 export function parseMarkdownLink(
   href: string,
   projectId?: ProjectId,
   origin?: string,
-  file?: MarkdownFile,
+  source?: MarkdownSource,
 ): MarkdownLinkTarget | undefined {
   if (/^(?:https?:\/\/|mailto:|\/\/)/i.test(href)) {
     const url = URL.parse(href, origin);
@@ -86,11 +96,12 @@ export function parseMarkdownLink(
   href = href.replace(/^\/(?:index\.html)?(?=#\/)/, "");
   if (href.startsWith("#/")) {
     const route = parseHash(href);
+    if (route.view === "file" && route.path !== undefined && !route.ws) return;
     const path = (hash: string) => hash.split("?", 1)[0]?.replace(/\/$/, "");
     if (path(formatHash(route)) !== path(href)) return;
     return { kind: "internal", route };
   }
-  const ref = markdownReference(href, file);
+  const ref = markdownReference(href, source);
   if (!ref) return;
   if (ref.kind === "file") return projectId && fileLink(projectId, ref);
   const id = ref.projectId ?? projectId;
@@ -103,6 +114,25 @@ export function parseMarkdownLink(
   return { kind: "internal", route: { projectId: id, view: "board", panel: "chat", entry } };
 }
 
+export function workspaceImage(
+  api: Pick<EeveeClient, "resolveProjectFile">,
+  projectId: ProjectId,
+  { path, workspace, origin }: MarkdownFileRef,
+) {
+  return {
+    key: JSON.stringify([projectId, path, workspace, origin]),
+    async load(signal: AbortSignal) {
+      const result = await api.resolveProjectFile(projectId, { path, workspace, origin }, signal);
+      if (!("file" in result) || !result.file.mimeType.startsWith("image/")) return null;
+      const params = new URLSearchParams({
+        workspace: result.file.workspace,
+        relPath: result.file.path,
+      });
+      return `${API_PREFIX}/projects/${projectId}/files/raw?${params}`;
+    },
+  };
+}
+
 export async function resolveLink(
   api: Pick<EeveeClient, "getWorkerTicket" | "resolveProjectFile">,
   link: DeferredLink,
@@ -113,12 +143,12 @@ export async function resolveLink(
     const { ticketId } = await api.getWorkerTicket(projectId, workerId, signal);
     return { view: "ticket", projectId, ticketId, workerId, entry };
   }
-  const { workspace, route } = link;
+  const { origin, route } = link;
   const result = await api.resolveProjectFile(
     route.projectId,
     {
       path: route.path,
-      workspace: publicWorkspaceHint(workspace),
+      origin,
       diff: route.mode === "diff" || undefined,
     },
     signal,

@@ -12,7 +12,13 @@ import {
   type TranscriptItem,
 } from "@eevee/protocol";
 import { tailIdentity, targetRow } from "./locations.ts";
-import { needsDialogue, projectHistory, shouldCompactSender, timeline } from "./timeline.ts";
+import {
+  messageOrigin,
+  needsDialogue,
+  projectHistory,
+  shouldCompactSender,
+  timeline,
+} from "./timeline.ts";
 
 test("a tool-dense window requests context; dispatches retain deep links inside one process", () => {
   const items: TranscriptItem[] = [
@@ -108,6 +114,8 @@ test("Worker reports have their own result target even when a mixed message reus
   ] as const) {
     const row = targetRow(rows, id);
     assert.equal(row?.kind === "assistant" && row.text, body);
+    assert.ok(row);
+    assert.deepEqual(messageOrigin(row), { entryId: id });
   }
   assert.equal(new Set(rows.map((r) => r.key)).size, rows.length);
   const prior = assistant(2, send("wrong"));
@@ -281,6 +289,10 @@ test("live rows share committed identities; tool status updates never mutate the
       },
     });
   const base = [...items, result(3, "a")];
+  const live = timeline(projectHistory(base), partial("hello"), 17).at(-1);
+  assert.ok(live?.kind === "assistant");
+  assert.deepEqual(messageOrigin(live), { conversationId: 17, taskId: 104, attempt: 1 });
+  assert.deepEqual(messageOrigin({ entryId: 8, answerEntryId: 3 }), { entryId: 3 });
   const start = chat(base, partial("hello"));
   const grown = chat(base, partial("hello!"));
   const committed = chat([...base, assistant(4, thinking("ponder"), text("hello!"))]);
@@ -292,6 +304,11 @@ test("live rows share committed identities; tool status updates never mutate the
     grown.map((r) => r.key),
     committed.map((r) => r.key),
   );
+  const missing = start.at(-1);
+  const published = committed.at(-1);
+  assert.ok(missing && published);
+  assert.equal(messageOrigin(missing), undefined);
+  assert.deepEqual(messageOrigin(published), { entryId: 4 });
   assert.notEqual(tailIdentity(start.at(-1)), tailIdentity(grown.at(-1)));
   assert.equal(
     chat([...base, assistant(4, text("hello!"))], partial("hello!")).filter(

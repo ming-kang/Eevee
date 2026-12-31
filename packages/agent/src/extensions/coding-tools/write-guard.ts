@@ -19,7 +19,7 @@ import type {
   createReadTool,
   createWriteTool,
 } from "@earendil-works/pi-durable/tools";
-import { isCompactionEntry } from "@eevee/protocol";
+import { isCompactionEntry, type Workspace } from "@eevee/protocol";
 
 type GuardDoc = {
   versions: Record<string, string>;
@@ -38,15 +38,36 @@ const WriteGuardDoc = defineDoc<GuardDoc>({
 
 const MAX_TRACKED_PATHS = 512;
 
-async function canonicalKey(env: ExecutionEnv, path: string, context: Context): Promise<string> {
+function workspaceGeneration(workspaces?: () => readonly Workspace[]) {
+  let previous: readonly Workspace[] | undefined;
+  let generation = "";
+  return () => {
+    const roots = workspaces?.();
+    if (roots && roots !== previous) {
+      const bindings = roots.map(({ key, binding }) => `${key}:${binding}`).sort();
+      generation = createHash("sha256").update(JSON.stringify(bindings)).digest("base64url");
+      previous = roots;
+    }
+    return generation;
+  };
+}
+
+async function canonicalFile(
+  env: ExecutionEnv,
+  path: string,
+  context: Context,
+  generation: string,
+) {
   const resolved = await env.canonicalPath(path, context);
   const canonical = resolved.ok ? resolved.value : path;
-  return JSON.stringify([
+  const key = JSON.stringify([
     env.id,
+    generation,
     env instanceof NodeExecutionEnv && process.platform === "win32"
       ? canonical.toLowerCase()
       : canonical,
   ]);
+  return { key, path: canonical };
 }
 
 async function revision(reader: BinaryReader, context: Context): Promise<string> {
@@ -75,6 +96,41 @@ function overrideEnv<K extends keyof ExecutionEnv>(
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
+}
+
+export function exactFileEnv(env: ExecutionEnv, path: string, beforeWrite?: () => Promise<void>) {
+  const exact = overrideEnv(env, "absolutePath", async (candidate) => {
+    if (candidate !== path) throw new Error(`Workspace path is no longer available: ${path}`);
+    return { ok: true, value: path };
+  });
+  if (!beforeWrite) return exact;
+  return overrideEnv(exact, "writeFile", async (candidate, content, context) => {
+    if (candidate !== path) throw new Error(`Unexpected write target: ${candidate}`);
+    await beforeWrite();
+    return env.writeFile(path, content, context);
+  });
+}
+
+const preview = Symbol("preview");
+type ReadTool = ReturnType<typeof createReadTool>;
+
+export async function readPreview(
+  files: ReadTool,
+  reader: BinaryReader,
+  ...[args, api, context]: Parameters<ReadTool["execute"]>
+) {
+  let opened = false;
+  try {
+    if (!api.env) throw new Error("No execution environment available.");
+    const env = overrideEnv(exactFileEnv(api.env, args.path), "openBinaryReader", async () => {
+      opened = true;
+      return { ok: true, value: reader };
+    });
+    const input = { ...args, [preview]: true };
+    return await files.execute(input, { ...api, env }, context);
+  } finally {
+    if (!opened) await reader.close(context);
+  }
 }
 
 function usesSessionDoc(api: ToolExecutionApi): boolean {
@@ -124,7 +180,15 @@ function trimVersions(versions: Record<string, string>): Record<string, string> 
   return versions;
 }
 
-export function createWriteGuard() {
+export function createWriteGuard(
+  workspaces?: () => readonly Workspace[],
+  onFileWritten?: (path: string) => void,
+) {
+  const generation = workspaceGeneration(workspaces);
+  const assertCurrent = (binding: string) => {
+    if (binding !== generation())
+      throw new Error("Workspace bindings changed. Read the file again.");
+  };
   const localReads = new Map<ConversationId, Map<string, string>>();
 
   const localState = (api: ToolExecutionApi): Map<string, string> => {
@@ -195,14 +259,15 @@ export function createWriteGuard() {
         ...base,
         async execute(args, api, context) {
           const env = api.env;
-          if (env === undefined) return base.execute(args, api, context);
+          if (env === undefined || preview in args) return base.execute(args, api, context);
+          const binding = generation();
           let snapshot: [string, string] | undefined;
           const observed = overrideEnv(env, "openBinaryReader", async (path, options, ctx) => {
             const opened = await env.openBinaryReader(path, options, ctx);
             if (opened.ok) {
               try {
                 snapshot = await Promise.all([
-                  canonicalKey(env, path, ctx),
+                  canonicalFile(env, path, ctx, binding).then((file) => file.key),
                   revision(opened.value, ctx),
                 ]);
               } catch (error) {
@@ -231,17 +296,22 @@ export function createWriteGuard() {
         async execute(args, api, context) {
           const env = api.env;
           if (env === undefined) return base.execute(args, api, context);
+          const binding = generation();
           const versions = await loadVersions(api, context);
           const written: [string, string][] = [];
           const guarded = overrideEnv(env, "writeFile", async (path, content, ctx) => {
-            const key = await canonicalKey(env, path, ctx);
-            const expected = versions.get(key);
+            const file = await canonicalFile(env, path, ctx, binding);
+            const expected = versions.get(file.key);
             const writeAndTrack = async () => {
+              assertCurrent(binding);
               const result = await env.writeFile(path, content, ctx);
               if (result.ok) {
                 const hash = createHash("sha256").update(content).digest("hex");
-                versions.set(key, hash);
-                written.push([key, hash]);
+                const saved =
+                  expected === undefined ? await canonicalFile(env, path, ctx, binding) : file;
+                onFileWritten?.(saved.path);
+                versions.set(saved.key, hash);
+                written.push([saved.key, hash]);
               }
               return result;
             };
@@ -256,7 +326,7 @@ export function createWriteGuard() {
             const current = await env.openBinaryReader(path, undefined, ctx);
             if (!current.ok) {
               if (current.error.code !== "not_found") throw current.error;
-              versions.delete(key);
+              versions.delete(file.key);
               throw new Error(
                 `Cannot overwrite "${args.path}": it was removed since your read. Check whether to recreate it before retrying.`,
               );
@@ -290,11 +360,14 @@ export function createWriteGuard() {
           const env = api.env;
           if (env === undefined) return base.execute(args, api, context);
           const written: [string, string][] = [];
+          const binding = generation();
           const tracked = overrideEnv(env, "writeFile", async (path, content, ctx) => {
+            assertCurrent(binding);
             const result = await env.writeFile(path, content, ctx);
             if (result.ok) {
-              const key = await canonicalKey(env, path, ctx);
-              written.push([key, createHash("sha256").update(content).digest("hex")]);
+              const file = await canonicalFile(env, path, ctx, binding);
+              onFileWritten?.(file.path);
+              written.push([file.key, createHash("sha256").update(content).digest("hex")]);
             }
             return result;
           });

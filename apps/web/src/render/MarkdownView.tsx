@@ -13,7 +13,7 @@ import { CodeBlock } from "./CodeBlock.tsx";
 import { closedDiagram } from "./diagram-policy.ts";
 import { Formula } from "./Formula.tsx";
 import { lexMarkdown, type ViewToken } from "./lexer.ts";
-import type { MarkdownFile } from "./links.ts";
+import { ContentSource, type MarkdownSource } from "./links.ts";
 import { MarkdownImage } from "./MarkdownImage.tsx";
 import { MarkdownLink } from "./MarkdownLink.tsx";
 import { MermaidBlock } from "./MermaidBlock.tsx";
@@ -23,7 +23,7 @@ import "./render.css";
 export type MarkdownViewProps = {
   text: string;
   projectId?: ProjectId;
-  file?: MarkdownFile;
+  source?: MarkdownSource;
   className?: string;
 };
 
@@ -37,7 +37,6 @@ const GenuiBlock = lazy<ComponentType<BlockProps>>(() =>
 function renderTokens(
   tokens: Token[],
   projectId?: ProjectId,
-  file?: MarkdownFile,
   linked = false,
   offsets?: Map<ViewToken, number>,
 ): ReactNode {
@@ -47,9 +46,7 @@ function renderTokens(
     offset += token.raw.length;
     const block = token as ViewToken;
     return (
-      <Fragment key={key}>
-        {renderToken(block, projectId, file, linked, offsets?.get(block))}
-      </Fragment>
+      <Fragment key={key}>{renderToken(block, projectId, linked, offsets?.get(block))}</Fragment>
     );
   });
 }
@@ -57,11 +54,10 @@ function renderTokens(
 function renderToken(
   token: ViewToken,
   projectId: ProjectId | undefined,
-  file: MarkdownFile | undefined,
   linked: boolean,
   sourceOffset?: number,
 ): ReactNode {
-  const children = (tokens: Token[]) => renderTokens(tokens, projectId, file, linked);
+  const children = (tokens: Token[]) => renderTokens(tokens, projectId, linked);
   switch (token.type) {
     case "space":
     case "def":
@@ -140,15 +136,14 @@ function renderToken(
       return <input type="checkbox" disabled checked={token.checked} />;
     case "link":
       return (
-        <MarkdownLink projectId={projectId} file={file} href={token.href} title={token.title}>
-          {renderTokens(token.tokens, projectId, file, true)}
+        <MarkdownLink projectId={projectId} href={token.href} title={token.title}>
+          {renderTokens(token.tokens, projectId, true)}
         </MarkdownLink>
       );
     case "image":
       return (
         <MarkdownImage
           src={token.href}
-          from={file}
           alt={token.text || token.title || ""}
           projectId={projectId}
           linked={linked}
@@ -185,14 +180,16 @@ function renderToken(
 export const MarkdownView = memo(function MarkdownView({
   text,
   projectId,
-  file,
+  source,
   className = "",
 }: MarkdownViewProps) {
-  const offsets = file ? new Map<ViewToken, number>() : undefined;
+  const offsets = source && "workspace" in source ? new Map<ViewToken, number>() : undefined;
   const tokens = lexMarkdown(text, offsets);
   return (
     <div data-markdown-view="" className={`md-view ${className}`}>
-      {renderTokens(tokens, projectId, file, false, offsets)}
+      <ContentSource value={source}>
+        {renderTokens(tokens, projectId, false, offsets)}
+      </ContentSource>
     </div>
   );
 });

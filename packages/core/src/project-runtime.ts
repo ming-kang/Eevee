@@ -20,15 +20,16 @@ import { readableMarkdown } from "@eevee/genui";
 import type {
   Actor,
   BackgroundTaskId,
+  LinkOrigin,
   ProjectId,
   ProjectState,
-  RouterFileSource,
   SendRouterMessageResponse,
   TicketId,
   TicketTextEditRequest,
   WorkerId,
   WorkerTarget,
 } from "@eevee/protocol";
+import { extractContentText } from "@eevee/protocol";
 import { isRetryTaskSleep } from "./agent-state.ts";
 import { createCompactionCheckpoint } from "./compaction-checkpoint.ts";
 import { waitForIdleCompaction } from "./compaction-pressure.ts";
@@ -50,7 +51,7 @@ import {
 import { ProjectStateTracker } from "./project-state.ts";
 import { guardRequestWindow } from "./request-window.ts";
 import { reconcileRoles } from "./role-config.ts";
-import { type RouterFileRef, RouterFiles } from "./router-files.ts";
+import { type FileQuery, ProjectFiles } from "./router-files.ts";
 import { RunScheduler } from "./run-scheduler.ts";
 import { durablePass, type SerialPass } from "./serial-pass.ts";
 import {
@@ -71,7 +72,6 @@ import { closeWorker, readTicket } from "./ticket-ops.ts";
 import { DailyUsageTracker, projectUsage, ticketUsage } from "./usage.ts";
 import { createWorkerCleanupTask, type WorkerCleanupTask } from "./worker-cleanup.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
-import type { WorkspacePath } from "./workspace-paths.ts";
 
 export class ProjectRuntime {
   readonly projectId: ProjectId;
@@ -96,7 +96,7 @@ export class ProjectRuntime {
   #root: Conversation | undefined;
   #unbindMcp: (() => void) | undefined;
   #unsubscribeMcp: (() => void) | undefined;
-  #files: RouterFiles | undefined;
+  #files: ProjectFiles | undefined;
   #events: ProjectStateTracker | undefined;
   #scheduler: RunScheduler | undefined;
   #mentions: TicketMentionIndexSync | undefined;
@@ -167,6 +167,7 @@ export class ProjectRuntime {
       this.#unsubscribeConfig = this.#deps.config.subscribe(changed);
       this.#unsubscribeMcp = this.#deps.mcp?.subscribe(changed);
       installProjectExtensions({
+        onFileWritten: this.#deps.onFileWritten,
         registry: this.#registry,
         config: () => this.#config(),
         work: this.work,
@@ -190,7 +191,8 @@ export class ProjectRuntime {
         ...(this.#deps.imageProcessor ? { imageProcessor: this.#deps.imageProcessor } : {}),
         routerHistory: this.historyIndex,
         openAsset: this.#deps.openAsset,
-        onRouterRequest: async (workspaces, context) => this.#files?.begin(workspaces, context),
+        onRequest: async (id, workspaces, context) => this.#files?.begin(id, workspaces, context),
+        prepareFiles: async (text) => this.#files?.prepare(text),
         workerCleanupTask: this.workerCleanupTask,
       });
       this.#unbindMcp = this.#deps.mcp?.bindRegistry(this.#registry);
@@ -247,15 +249,16 @@ export class ProjectRuntime {
       );
 
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
-      const files = await RouterFiles.open(harness, () => this.#config().workspaces, this.#deps);
+      const files = new ProjectFiles(harness, () => this.#config().workspaces, this.#deps);
       this.#files = files;
       this.#events = await ProjectStateTracker.open(harness, this.projectId, {
-        onAssistantEntry: (entry) => files.capture(entry),
+        files,
         readable: this.readable,
         context: this.#livingContext,
         ...reportError,
       });
       this.#scheduler = new RunScheduler(harness, storage, {
+        filesReady: () => files.idle(),
         context: this.#livingContext,
         compaction: this.#deps,
         maxActiveWorkers: () => this.#config().limits.maxActiveWorkers,
@@ -347,11 +350,8 @@ export class ProjectRuntime {
     if (this.#configError !== undefined) throw this.#configError;
   }
 
-  async routerFileTarget(
-    source: RouterFileSource,
-    ref: RouterFileRef,
-  ): Promise<WorkspacePath | undefined> {
-    return this.#files?.target(source, ref, BACKGROUND_CONTEXT);
+  async fileTarget(origin: LinkOrigin, ref: FileQuery) {
+    return this.#files?.target(origin, ref, BACKGROUND_CONTEXT);
   }
 
   async sendRouterMessage(
@@ -383,7 +383,10 @@ export class ProjectRuntime {
     const root = this.#requireRoot();
     await waitForIdleCompaction(harness, root, content, this.#livingContext, this.#deps);
     const genui = this.#config().genui !== false;
-    return admitRouterMessage(harness, root, message, { ...options, genui }, context);
+    const targets = await this.#files?.prepare(
+      options.original?.text ?? extractContentText(content),
+    );
+    return admitRouterMessage(harness, root, message, { ...options, genui, targets }, context);
   }
 
   readonly readable = (reply: string): string =>
@@ -391,7 +394,13 @@ export class ProjectRuntime {
 
   async #writeTicket(command: RouterTicketCommand, context: Context) {
     const harness = this.#requireHarness();
-    const { id } = await mutateTicket(harness, { by: "router", command }, randomUUID(), context);
+    const { id } = await mutateTicket(
+      harness,
+      { by: "router", command },
+      randomUUID(),
+      context,
+      this.#files,
+    );
     return readTicket(harness, id, context);
   }
 
@@ -411,6 +420,7 @@ export class ProjectRuntime {
         { by: "router", command },
         String(taskId),
         context,
+        this.#files,
       );
     },
     create: (input: CreateTicketInput, context: Context = BACKGROUND_CONTEXT) =>
@@ -436,7 +446,17 @@ export class ProjectRuntime {
       content: string,
       taskId: number,
       context: Context = BACKGROUND_CONTEXT,
-    ) => sendTicket(this.#requireHarness(), this.#launcher, id, target, content, taskId, context),
+    ) =>
+      sendTicket(
+        this.#requireHarness(),
+        this.#launcher,
+        id,
+        target,
+        content,
+        taskId,
+        context,
+        this.#files,
+      ),
   };
 
   async usageReport() {

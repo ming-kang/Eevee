@@ -1,19 +1,19 @@
 import type { Stats } from "node:fs";
 import { access, constants, lstat, opendir, readFile, realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { createIgnoreRule, errorMessage, type IgnoreRule, isIgnoredByRules } from "@eevee/agent";
 import {
-  createIgnoreRule,
-  errorCode,
-  errorMessage,
-  type IgnoreRule,
-  isIgnoredByRules,
-} from "@eevee/agent";
-import { resolveUniqueWorkspacePath, type WorkspaceFileRef } from "@eevee/core";
+  isContainedIn,
+  locateWorkspacePath,
+  resolveWorkspaceMember,
+  type WorkspaceFileRef,
+  type WorkspaceLocation,
+  WorkspacePathError,
+} from "@eevee/core";
 import {
   mimeForFilename,
   type ProjectFileTreeResponse,
   type ResolveProjectFileResponse,
-  resolveWorkspaceIndex,
   type Workspace,
   type WorkspaceFile,
   type WorkspaceKey,
@@ -50,13 +50,6 @@ const DEFAULT_SEARCH_LIMIT = 30;
 const MAX_SEARCH_LIMIT = 100;
 const TREE_NAME_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
 
-export function isContainedIn(root: string, candidate: string): boolean {
-  const rel = relative(root, candidate);
-  if (rel === "") return true;
-  if (isAbsolute(rel)) return false;
-  return rel !== ".." && !rel.startsWith(`..${sep}`);
-}
-
 export function workspaceUnreadableError(targetPath: string, error: unknown): EngineError {
   return new EngineError("workspace_unreadable", `Workspace path is unreadable: ${targetPath}`, {
     params: { path: targetPath },
@@ -80,35 +73,28 @@ export function requireWorkspace(workspaces: readonly Workspace[], key: string):
   return root;
 }
 
+export function workspacePathError(error: WorkspacePathError): EngineError {
+  const { code, message, path } = error;
+  if (code === "workspace_not_found") return new EngineError(code, message);
+  if (code === "ambiguous_workspace" || code === "not_a_directory")
+    return new EngineError("invalid_request", message);
+  return new EngineError(code, message, { params: { path } });
+}
+
+function rethrow(error: unknown): never {
+  if (error instanceof WorkspacePathError) throw workspacePathError(error);
+  throw error;
+}
+
 export async function resolveInsideWorkspace(root: string, relPath: string): Promise<string> {
-  if (relPath.length === 0 || relPath.includes("\0") || isAbsolute(relPath)) {
-    throw outsideWorkspace(`Invalid workspace file path: ${relPath}`, relPath);
-  }
-  const resolvedRoot = resolve(root);
-  const candidate = resolve(resolvedRoot, relPath);
-  if (!isContainedIn(resolvedRoot, candidate)) {
-    throw outsideWorkspace(`Path escapes workspace: ${relPath}`, relPath);
-  }
-  let realRoot: string;
-  try {
-    realRoot = await realpath(resolvedRoot);
-  } catch (error) {
-    throw workspaceUnreadableError(resolvedRoot, error);
-  }
-  let realCandidate: string;
-  try {
-    realCandidate = await realpath(candidate);
-  } catch (error) {
-    const code = errorCode(error);
-    if (code === "EACCES" || code === "EPERM") {
-      throw workspaceUnreadableError(candidate, error);
-    }
-    throw fileNotFound(relPath);
-  }
-  if (!isContainedIn(realRoot, realCandidate)) {
-    throw outsideWorkspace(`Symlink escapes workspace: ${relPath}`, relPath);
-  }
-  return realCandidate;
+  const file = await resolveWorkspaceMember(root, relPath).catch(rethrow);
+  if (!file) throw fileNotFound(relPath);
+  return file.nativePath;
+}
+
+export async function resolveWorkspaceGitTarget(root: string, path: string) {
+  const file = await resolveWorkspaceMember(root, path, "git").catch(rethrow);
+  return file?.exists ? file.nativePath : undefined;
 }
 
 export async function resolveWorkspaceRef(
@@ -116,18 +102,18 @@ export async function resolveWorkspaceRef(
   ref: WorkspaceFileRef,
   isDeleted?: (root: string, path: string) => Promise<boolean>,
 ): Promise<ResolveProjectFileResponse> {
-  if (ref.workspace !== undefined) {
-    const index = resolveWorkspaceIndex(workspaces, ref.workspace);
-    const root = index === undefined ? undefined : workspaces[index];
-    if (!root) throw fileNotFound(ref.path);
-    ref = { workspace: root.key, path: ref.path };
-  }
-  const match = await resolveUniqueWorkspacePath(workspaces, ref, isDeleted);
-  if (!match) throw fileNotFound(ref.path);
+  const location = await locateWorkspacePath(workspaces, ref, { isDeleted }).catch(rethrow);
+  return workspaceFileResponse(workspaces, location);
+}
+
+export function workspaceFileResponse(
+  workspaces: readonly Workspace[],
+  location: WorkspaceLocation,
+): ResolveProjectFileResponse {
   const {
     target: { workspace, path },
     stats,
-  } = match;
+  } = location;
   const root = requireWorkspace(workspaces, workspace).path;
   if (stats?.isDirectory()) return { directory: { workspace, path } };
   const name = basename(path);
@@ -454,7 +440,7 @@ async function buildWorkspaceSnapshot(
   });
 
   return {
-    root: resolvedRoot,
+    root: realRoot,
     rootName,
     rootMtimeMs: rootStat.mtimeMs,
     rootCtimeMs: rootStat.ctimeMs,
@@ -481,7 +467,10 @@ export class WorkspaceFileIndex {
   readonly #maxScan: number;
   readonly #maxTreePaths: number;
   readonly #cache = new Map<string, CachedWorkspace>();
-  readonly #inflight = new Map<string, { refresh: boolean; task: Promise<CachedWorkspace> }>();
+  readonly #inflight = new Map<
+    string,
+    { root: string; refresh: boolean; task: Promise<CachedWorkspace> }
+  >();
 
   constructor(options: WorkspaceFileIndexOptions = {}) {
     this.#maxScan = options.maxScan ?? MAX_SCAN;
@@ -554,11 +543,13 @@ export class WorkspaceFileIndex {
     );
   }
 
-  invalidate(workspaces: readonly Workspace[]): void {
-    for (const root of workspaces) {
-      const key = snapshotKey(root);
-      this.#cache.delete(key);
-      this.#inflight.delete(key);
+  invalidatePath(path: string): void {
+    const overlaps = (root: string) => isContainedIn(root, path) || isContainedIn(path, root);
+    for (const [key, snapshot] of this.#cache) {
+      if (overlaps(snapshot.root)) this.#cache.delete(key);
+    }
+    for (const [key, scan] of this.#inflight) {
+      if (overlaps(scan.root)) this.#inflight.delete(key);
     }
   }
 
@@ -603,7 +594,11 @@ export class WorkspaceFileIndex {
     if (active && (!refresh || active.refresh)) return active.task;
     if (refresh) this.#cache.delete(key);
     const cached = this.#cache.get(key);
-    const scan = { refresh, task: this.#readSnapshot(resolve(root.path), cached) };
+    const scan = {
+      root: cached?.root ?? resolve(root.path),
+      refresh,
+      task: this.#readSnapshot(resolve(root.path), cached),
+    };
     this.#inflight.set(key, scan);
     let snapshot: CachedWorkspace | undefined;
     try {

@@ -19,7 +19,7 @@ import { type Context, taskTarget } from "./context.tsx";
 import { InlineDetail } from "./InlineDetail.tsx";
 import { labels } from "./labels.ts";
 import { messageAttachments } from "./messages.ts";
-import type { ToolStep } from "./timeline.ts";
+import { messageOrigin, type ToolStep } from "./timeline.ts";
 import {
   closeWorkerTasks,
   ordinaryInputText,
@@ -135,14 +135,22 @@ function WorkerToolBody({
       {errorText && <pre className="cg-preview-pre">{errorText}</pre>}
       {messageText && (
         <div className="cg-md-body">
-          <MarkdownView projectId={context.projectId} text={messageText} />
+          <MarkdownView
+            projectId={context.projectId}
+            source={messageOrigin(step.dispatchNote ?? step)}
+            text={messageText}
+          />
         </div>
       )}
       {showExtraDispatch && dispatchText && (
         <>
           <span className="cg-part-label">{t.dispatch}</span>
           <div className="cg-md-body">
-            <MarkdownView projectId={context.projectId} text={dispatchText} />
+            <MarkdownView
+              projectId={context.projectId}
+              source={messageOrigin(step.dispatchNote ?? step)}
+              text={dispatchText}
+            />
           </div>
         </>
       )}
@@ -304,7 +312,7 @@ export function ToolItem({
     >
       <ToolLine
         state={workerLine ? workerLine.state : toolItemState(step)}
-        type={workerLine ? workerLine.type : toolName(step.name)}
+        type={workerLine ? workerLine.type : toolName(step.name, locale)}
         content={workerLine ? workerLine.content : toolLineContent(step, t.exit)}
         mono={workerLine ? workerLine.mono : true}
         expanded={open}

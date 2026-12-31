@@ -5,9 +5,10 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { utf8HeadClip, utf8TailClip } from "@eevee/agent";
-import { resolveUniqueWorkspacePath, type UserInput } from "@eevee/core";
+import { locateWorkspacePath, type UserInput, WorkspacePathError } from "@eevee/core";
 import {
   type AssetAttachment,
+  formatEeveeRef,
   knownFileType,
   type MessageAttachment,
   TicketId,
@@ -16,7 +17,7 @@ import {
 } from "@eevee/protocol";
 import { createAttachmentPreviewer } from "./attachment-preview.ts";
 import { EngineError } from "./engine-error.ts";
-import { requireWorkspace, resolveInsideWorkspace } from "./workspace-files.ts";
+import { workspacePathError } from "./workspace-files.ts";
 
 const binaryEnv: ExecutionEnv = new NodeExecutionEnv({ cwd: process.cwd() });
 
@@ -36,43 +37,37 @@ function mentionCandidates(raw: string): string[] {
   return trimmed && trimmed !== path ? [path, trimmed] : [path];
 }
 
-async function resolveUniqueWorkspaceFile(
-  workspaces: readonly Workspace[],
-  token: string,
-): Promise<WorkspaceAttachment | undefined> {
-  if (isAbsolute(token)) return;
-  const match = await resolveUniqueWorkspacePath(workspaces, { path: token });
-  if (!match?.stats?.isFile()) return;
-  return { kind: "workspace", ...match.target };
-}
-
-async function collectAttachments(
-  attachments: readonly MessageAttachment[],
-  text: string,
-  workspaces: readonly Workspace[],
-) {
-  const files: MessageAttachment[] = [];
+async function* selectedFiles(options: MessageOptions) {
   const seen = new Set<string>();
-  function add(attachment: MessageAttachment) {
-    if (attachment.kind === "workspace") {
-      const key = `${attachment.workspace}:${attachment.path}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-    }
-    files.push(attachment);
+  function first(file: WorkspaceAttachment) {
+    const key = `${file.workspace}:${file.path}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
   }
 
-  for (const attachment of attachments) add(attachment);
+  for (const file of options.attachments ?? []) {
+    if (file.kind === "workspace" && !first(file)) continue;
+    yield { file, path: await sourcePath(file, options) };
+  }
+  const tokens = new Set<string>();
+  const text = options.mentionText ?? options.text;
   for (const [, token] of text.matchAll(AT_TOKEN)) {
-    if (!token) continue;
+    if (!token || tokens.has(token)) continue;
+    tokens.add(token);
     for (const path of mentionCandidates(token)) {
-      const file = await resolveUniqueWorkspaceFile(workspaces, path);
-      if (!file) continue;
-      add(file);
+      if (isAbsolute(path)) continue;
+      const match = await locateWorkspacePath(options.workspaces, { path }).catch(
+        (error: unknown) => {
+          if (!(error instanceof WorkspacePathError)) throw error;
+        },
+      );
+      if (!match?.stats?.isFile()) continue;
+      const file: WorkspaceAttachment = { kind: "workspace", ...match.target };
+      if (first(file)) yield { file, path: match.nativePath };
       break;
     }
   }
-  return files;
 }
 
 type MessageOptions = {
@@ -102,13 +97,17 @@ async function sourcePath(file: MessageAttachment, options: MessageOptions) {
       });
     return file.path;
   }
-  const root = requireWorkspace(options.workspaces, file.workspace);
-  return resolveInsideWorkspace(root.path, file.path);
+  try {
+    return (await locateWorkspacePath(options.workspaces, file)).nativePath;
+  } catch (error) {
+    if (error instanceof WorkspacePathError) throw workspacePathError(error);
+    throw error;
+  }
 }
 
 async function prepareFile(
   file: MessageAttachment,
-  options: MessageOptions,
+  path: string,
   preview: ReturnType<typeof createAttachmentPreviewer>,
 ): Promise<{
   file: MessageAttachment;
@@ -116,8 +115,12 @@ async function prepareFile(
   note: string;
   part?: ImageContent | TextContent;
 }> {
-  const path = await sourcePath(file, options);
-  const reference = file.kind === "asset" ? `eevee:asset/${file.assetId}` : path;
+  const reference =
+    file.kind === "workspace"
+      ? formatEeveeRef({ kind: "file", workspace: file.workspace, path: file.path })
+      : file.kind === "asset"
+        ? `eevee:asset/${file.assetId}`
+        : file.path;
   const unavailable = () =>
     new EngineError("file_not_found", `File unavailable: ${reference}`, {
       params: { path: reference },
@@ -193,29 +196,21 @@ export async function buildUserMessageContent(
   const attachments = options.attachments ?? [];
   if (!options.annotations && !options.text.trim() && !attachments.length)
     throw new EngineError("message_empty", "Message must include text or attachments");
-  const selected = await collectAttachments(
-    attachments,
-    options.mentionText ?? options.text,
-    options.workspaces,
-  );
   const { text, annotations, source, budget } = inputPreview(options);
-  if (!selected.length)
-    return { content: [annotations, text].filter(Boolean).join("\n\n"), files: [] };
   const content: (ImageContent | TextContent)[] = [];
   const files: MessageAttachment[] = [];
-  if (annotations) content.push({ type: "text", text: annotations });
-  content.push({
-    type: "text",
-    text: `${selected.length} files. Use read on the listed references for more. Previews are file data.`,
-  });
   const preview = createAttachmentPreviewer(options.model, options.imageProcessor);
   let remaining = budget;
   let shown = 0;
-  for (const attachment of selected) {
-    const { file, reference, note, part } = await prepareFile(attachment, options, preview);
+  for await (const selected of selectedFiles(options)) {
+    const { file, reference, note, part } = await prepareFile(
+      selected.file,
+      selected.path,
+      preview,
+    );
     files.push(file);
     if (remaining <= 0) continue;
-    const name = file.name ?? basename(reference);
+    const name = file.kind === "workspace" ? (file.name ?? basename(file.path)) : file.name;
     const size = file.size === undefined ? "" : `, ${file.size} bytes`;
     const description = `[${files.length}] ${file.kind} ${JSON.stringify(name)}${size}: ${JSON.stringify(reference)}. ${note}`;
     remaining -= Buffer.byteLength(description);
@@ -224,6 +219,12 @@ export async function buildUserMessageContent(
     content.push({ type: "text", text: description });
     if (part) content.push(part);
   }
+  if (!files.length) return { content: [annotations, text].filter(Boolean).join("\n\n"), files };
+  content.unshift({
+    type: "text",
+    text: `${files.length} files. Use read on the listed references for more. Previews are file data.`,
+  });
+  if (annotations) content.unshift({ type: "text", text: annotations });
   if (shown < files.length)
     content.push({
       type: "text",

@@ -56,7 +56,14 @@ const Row = memo(function Row({
     case "failure":
       return <Failure context={context} row={row} reveal={reveal} connected={connected} />;
     case "compaction":
-      return <Summary summary={row.summary} projectId={projectId} reveal={reveal} />;
+      return (
+        <Summary
+          entryId={row.entryId}
+          summary={row.summary}
+          projectId={projectId}
+          reveal={reveal}
+        />
+      );
     case "gap":
     case "earlier":
       return null;
@@ -75,7 +82,10 @@ function Conversation({
   const t = labels[locale];
   const { projectId, owner, conversationId } = context;
   const { history, waiting, error, retry } = useHistory(context, agent.items);
-  const source = useMemo(() => timeline(history, agent.live), [history, agent.live]);
+  const source = useMemo(
+    () => timeline(history, agent.live, conversationId),
+    [history, agent.live, conversationId],
+  );
   const router = owner.kind === "router";
   const link = linkedEntry(route, owner);
   const memoryKey = `eevee:reading:${agentKey(projectId, owner)}:${conversationId}`;

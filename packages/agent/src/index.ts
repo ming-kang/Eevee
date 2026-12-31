@@ -17,7 +17,13 @@ export {
   extractFileOps,
 } from "./extensions/cached-compaction/index.ts";
 export { createCodemodeExtension } from "./extensions/codemode/index.ts";
-export { createCodingToolsExtension } from "./extensions/coding-tools/index.ts";
+export {
+  createCodingToolsExtension,
+  findTool,
+  grepTool,
+  lsTool,
+} from "./extensions/coding-tools/index.ts";
+export { exactFileEnv, readPreview } from "./extensions/coding-tools/write-guard.ts";
 export { AGENT_EXTENSIONS } from "./extensions/index.ts";
 export {
   abortActiveShellTasks,

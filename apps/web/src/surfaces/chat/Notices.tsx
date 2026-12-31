@@ -10,7 +10,7 @@ import type { Context } from "./Evidence.tsx";
 import { Fold } from "./Fold.tsx";
 import { labels, timeOf } from "./labels.ts";
 import { MessageActions } from "./MessageActions.tsx";
-import type { FailureRow, NoticeRow } from "./timeline.ts";
+import { type FailureRow, messageOrigin, type NoticeRow } from "./timeline.ts";
 import "./group.css";
 
 export function Notice({
@@ -39,7 +39,11 @@ export function Notice({
   }
   const message = (
     <div data-ct-quote={row.entryId}>
-      <MarkdownView projectId={projectId} text={row.text || row.title || ""} />
+      <MarkdownView
+        projectId={projectId}
+        source={messageOrigin(row)}
+        text={row.text || row.title || ""}
+      />
     </div>
   );
   if (row.source === "router") {
@@ -108,7 +112,7 @@ export function Notice({
           {questionId && <span>· {questionId}</span>}
         </div>
         <div className="cg-decision-answer">
-          <MarkdownView projectId={projectId} text={row.text} />
+          <MarkdownView projectId={projectId} source={messageOrigin(row)} text={row.text} />
         </div>
       </div>
     );
@@ -156,10 +160,12 @@ export function Notice({
 }
 
 export function Summary({
+  entryId,
   summary,
   projectId,
   reveal,
 }: {
+  entryId?: number;
   summary: CompactionSummary;
   projectId: ProjectId;
   reveal?: number;
@@ -167,10 +173,14 @@ export function Summary({
   const t = labels[useLocale()];
   return (
     <Fold className="ct-summary" label={t.compaction} reveal={reveal}>
-      <MarkdownView projectId={projectId} text={summary.text} />
+      <MarkdownView projectId={projectId} source={messageOrigin({ entryId })} text={summary.text} />
       {summary.sections.map((section) => (
         <Fold key={section.kind} label={section.ticketId ?? section.kind}>
-          <MarkdownView projectId={projectId} text={section.text} />
+          <MarkdownView
+            projectId={projectId}
+            source={messageOrigin({ entryId })}
+            text={section.text}
+          />
         </Fold>
       ))}
       {summary.files?.paths.length ? (

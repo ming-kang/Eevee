@@ -150,6 +150,12 @@ test("taskLineState aligns non-zero exit code with Bash warning semantics and ca
   assert.equal(taskLineState(pick(tasks[2]).task), "failed");
 });
 
+test("local_path shows only the requested reference", () => {
+  const path = "eevee:file/文%20件?workspace=ws-b";
+  const [step] = toolSteps([assistant(1, call("p", "local_path", { path }))]);
+  assert.equal(toolLineContent(pick(step), "退出码"), path);
+});
+
 test("toolLineContent keeps grep pattern when path also present and appends non-zero exit label", () => {
   const [grep, bash] = toolSteps([
     assistant(

@@ -1,17 +1,30 @@
 import { blockImages, fileLinks, replyFences } from "@eevee/genui";
 import {
+  bareWorkspaceLink,
   type EeveeRef,
   isProjectImage,
   parseEeveeRef,
   TicketId,
   ticketMentions,
 } from "@eevee/protocol";
-import { Marked, type Token } from "marked";
+import { Marked, type Token, type TokenizerExtension } from "marked";
 
-const markdown = new Marked({ gfm: true });
+const fileMention: TokenizerExtension = {
+  name: "workspaceLink",
+  level: "inline",
+  start: (source) => source.indexOf("eevee:file/"),
+  tokenizer(source) {
+    if (this.lexer.state.inLink || this.lexer.state.inRawBlock) return;
+    const raw = bareWorkspaceLink(source);
+    if (raw) return { type: "link", raw, text: raw, href: raw, tokens: [] };
+  },
+};
+
+const markdown = new Marked({ gfm: true, extensions: [fileMention] });
 const userMarkdown = new Marked({
   gfm: true,
   extensions: [
+    fileMention,
     {
       name: "userReference",
       level: "block",
@@ -65,7 +78,8 @@ export function extractMarkdownRefs(
   role: "assistant" | "user" = "assistant",
 ): EeveeRef[] {
   const user = role === "user";
-  if (!/\]\(|\]:|@t-|<eevee:/.test(source) && !(user && source.includes("<ticket "))) return [];
+  if (!/\]\(|\]:|@t-|<eevee:|eevee:file\//.test(source) && !(user && source.includes("<ticket ")))
+    return [];
   const lexer = user ? userMarkdown : markdown;
   const refs: EeveeRef[] = [];
   lexer.walkTokens(lexer.lexer(source), (token) => {

@@ -95,7 +95,12 @@ export function TicketSurface({ active, ids, inSession, title, body, revision, w
           <article className="td-sheet td-reading">
             <h1 className="td-title">{title}</h1>
             {body ? (
-              <MarkdownView className="td-prose" text={body} projectId={projectId} />
+              <MarkdownView
+                className="td-prose"
+                text={body}
+                projectId={projectId}
+                source={{ ticketId, revision }}
+              />
             ) : (
               <EmptyState title={t.empty} />
             )}

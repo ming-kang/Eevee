@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { compile, type Static } from "@earendil-works/pi-schema";
 import {
   BackgroundTaskId,
+  bareWorkspaceLink,
   formatEeveeRef,
   MAX_SERIAL,
   ProjectId,
@@ -214,9 +215,59 @@ test("links inside a document resolve from its directory and stay in the workspa
   }
 });
 
+test("a file link can name only one stable root, not a slot or display name", () => {
+  for (const suffix of [
+    "",
+    "?workspace=docs",
+    "?workspace=0",
+    "?workspace=C%3A%5Capp",
+    "?workspace=ws-b#L3",
+    "a?workspace=ws-a&workspace=ws-b",
+    "a?workspace=ws-a&workspace=ws-a",
+    "a?diff&diff",
+    "a?workspace=1",
+    "a?workspace=docs",
+    "a?workspace=ws-b&workspace=1",
+    "a?workspace=/app",
+    "a?diff=true",
+    "a?diff=1",
+    "a?workspace=ws-b?diff",
+    "a?workspace=ws-b#L1-L0",
+    "a/%2e%2e/b",
+    "a/b%2Fc",
+    "a/b%5Cc",
+    "a/%00",
+    "x/C%3A/file",
+  ])
+    assert.equal(parseEeveeRef(`eevee:file/${suffix}`), undefined, suffix);
+  assert.equal(
+    formatEeveeRef({ kind: "file", workspace: "ws-b", path: "" }),
+    "eevee:file/?workspace=ws-b",
+  );
+});
+
+test("bare file references preserve the workspace and Markdown punctuation", () => {
+  for (const ref of [
+    { kind: "file", path: "docs/a(b).md", workspace: "ws-b" },
+    { kind: "file", path: "d'ir/a'b.ts", workspace: "ws-b" },
+    { kind: "file", path: "docs/foo", workspace: "ws-b", heading: "'See (a)'!" },
+    { kind: "file", path: "docs/foo", workspace: "ws-b", heading: "L2." },
+    { kind: "file", path: "docs/a!" },
+    { kind: "file", path: "docs/a..." },
+  ] as const) {
+    const uri = formatEeveeRef(ref);
+    const bare = bareWorkspaceLink(`${uri}.,! next`);
+    assert.equal(bare, uri);
+    assert.deepEqual(parseEeveeRef(bare), ref);
+  }
+  assert.equal(formatEeveeRef({ kind: "file", path: "lib/a.b.ts" }), "eevee:file/lib/a.b.ts");
+});
+
 test("file references survive formatting", () => {
   for (const ref of [
-    { kind: "file", path: "docs/a b#c.md", workspace: "My Docs", start: 2, end: 5, diff: true },
+    { kind: "file", path: "docs/a b#c.md", workspace: "ws-b", start: 2, end: 5, diff: true },
+    { kind: "file", path: "", workspace: "ws-b" },
+    { kind: "file", path: "文 件#%2F?.ts", workspace: "ws-b" },
     { kind: "file", path: "docs/a.md", heading: "安装 setup" },
     { kind: "file", path: "README.md", start: 7 },
     { kind: "file", path: "图表.png" },

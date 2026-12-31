@@ -204,6 +204,13 @@ function queryBool(raw: string, key: string): boolean {
 const queryString: QueryCoercer = (raw) => raw;
 const queryOptionalNonEmptyString: QueryCoercer = (raw) => (raw.length > 0 ? raw : undefined);
 
+export function workspaceSelector(query: URLSearchParams): string | null {
+  const keys = query.getAll("workspace");
+  if (keys.length > 1 || keys[0] === "")
+    throw new EngineError("invalid_request", "Expected a single non-empty workspace key");
+  return keys[0] ?? null;
+}
+
 function parseQueryWithSchema<S extends Schema>(
   url: URL,
   schema: S,
@@ -211,7 +218,8 @@ function parseQueryWithSchema<S extends Schema>(
 ): Static<S> {
   const candidate: Record<string, unknown> = {};
   for (const [key, parseField] of Object.entries(fields) as [string, QueryCoercer][]) {
-    const raw = url.searchParams.get(key);
+    const raw =
+      key === "workspace" ? workspaceSelector(url.searchParams) : url.searchParams.get(key);
     if (raw === null) continue;
     const parsed = parseField(raw, key);
     if (parsed !== undefined) candidate[key] = parsed;
@@ -310,19 +318,29 @@ export function parseModelsQuery(url: URL): {
 export function parseProjectFilesQuery(url: URL): ProjectFilesQuery {
   return parseQueryWithSchema(url, ProjectFilesQuerySchema, {
     q: queryString,
-    workspace: queryOptionalNonEmptyString,
+    workspace: queryString,
     limit: queryInt,
   });
 }
 
 export function parseResolveProjectFileQuery(url: URL): ResolveProjectFileQuery {
-  return parseQueryWithSchema(url, ResolveProjectFileQuerySchema, {
+  const fields = {
     path: queryString,
-    workspace: queryOptionalNonEmptyString,
-    routerEntryId: queryInt,
-    routerGeneration: queryString,
+    workspace: queryString,
+    origin: (raw: string) => {
+      try {
+        return JSON.parse(raw);
+      } catch {
+        throw new EngineError("invalid_request", "Invalid file origin");
+      }
+    },
     diff: queryBool,
-  });
+  };
+  validateQueryKeys(url, fields);
+  const ref = parseQueryWithSchema(url, ResolveProjectFileQuerySchema, fields);
+  if (!ref.path && !ref.workspace)
+    throw new EngineError("invalid_request", "A workspace root needs a key");
+  return ref;
 }
 
 export function parseProjectDirectoryQuery(url: URL): ProjectDirectoryQuery {
@@ -338,7 +356,7 @@ export function parseProjectDirectoryQuery(url: URL): ProjectDirectoryQuery {
 
 export function parseProjectFileTreeQuery(url: URL): ProjectFileTreeQuery {
   return parseQueryWithSchema(url, ProjectFileTreeQuerySchema, {
-    workspace: queryOptionalNonEmptyString,
+    workspace: queryString,
     refresh: queryBool,
   });
 }
@@ -352,7 +370,7 @@ export function validateQueryKeys(url: URL, fields: Readonly<Record<string, Quer
 }
 
 export function parseFileThreadsQuery(url: URL): FileThreadsQuery {
-  const fields = { path: queryString, workspace: queryOptionalNonEmptyString };
+  const fields = { path: queryString, workspace: queryString };
   validateQueryKeys(url, fields);
   return parseQueryWithSchema(url, FileThreadsQuerySchema, fields);
 }

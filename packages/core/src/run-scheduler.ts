@@ -20,6 +20,7 @@ import { settleWorker } from "./worker-report.ts";
 export class RunScheduler extends DocumentPass {
   readonly #maxActiveWorkers: () => number;
   readonly #storage: Storage;
+  readonly #filesReady?: () => Promise<void>;
   readonly #compaction: CompactionPressureDeps;
 
   constructor(
@@ -27,6 +28,7 @@ export class RunScheduler extends DocumentPass {
     storage: Storage,
     options: DurablePassOptions & {
       maxActiveWorkers?: () => number;
+      filesReady?: () => Promise<void>;
       compaction: CompactionPressureDeps;
     },
   ) {
@@ -40,6 +42,7 @@ export class RunScheduler extends DocumentPass {
       );
     });
     this.#storage = storage;
+    this.#filesReady = options.filesReady;
     this.#compaction = options.compaction;
     this.#maxActiveWorkers =
       options.maxActiveWorkers ?? (() => DEFAULT_PROJECT_LIMITS.maxActiveWorkers);
@@ -48,6 +51,7 @@ export class RunScheduler extends DocumentPass {
   protected override async run(): Promise<void> {
     const schedule = await this.harness.snapshot(AgentScheduleDoc, this.context);
     if (!schedule || this.pass.closed) return;
+    if (schedule.items.length || schedule.batches?.length) await this.#filesReady?.();
     let active = 0;
     for (const [key, from] of Object.entries(schedule.deliveryFrom)) {
       if (this.pass.closed) return;

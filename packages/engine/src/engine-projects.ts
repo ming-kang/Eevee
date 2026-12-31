@@ -35,6 +35,7 @@ import {
   type ResolveProjectFileResponse,
   type SendMessageRequest,
   type UpdateProjectRequest,
+  workspaceRoot,
 } from "@eevee/protocol";
 import { ProjectBlobStore } from "./conversation-blobs.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
@@ -50,7 +51,7 @@ import { KeyedSerialQueue } from "./serial-queue.ts";
 import type { EngineStore } from "./store.ts";
 import { buildUserMessageContent } from "./workspace-attachments.ts";
 import { createDirectoryBrowser } from "./workspace-directory.ts";
-import { requireWorkspace, resolveWorkspaceRef } from "./workspace-files.ts";
+import { requireWorkspace, resolveWorkspaceRef, workspaceFileResponse } from "./workspace-files.ts";
 import { isDeletedWorkspaceFile } from "./workspace-git.ts";
 
 export type ProjectsHandle = ReturnType<typeof createProjectsHandle>;
@@ -260,25 +261,23 @@ export function createProjectsHandle(deps: ProjectOpsDeps) {
 
     resolveFile: async (
       projectId: ProjectId,
-      { routerEntryId, routerGeneration, ...source }: ResolveProjectFileQuery,
+      { origin, ...source }: ResolveProjectFileQuery,
     ): Promise<ResolveProjectFileResponse> => {
-      if (routerEntryId !== undefined && routerGeneration !== undefined)
-        throw new EngineError("invalid_request", "Expected only one Router source");
-      const origin = routerEntryId ?? routerGeneration;
-      const target =
-        origin === undefined
-          ? source
-          : await pool.withProject(projectId, ({ router }) => router.fileTarget(origin, source));
-      if (!target)
+      const deleted = source.diff ? isDeletedWorkspaceFile : undefined;
+      if (source.workspace !== undefined || origin === undefined)
+        return resolveWorkspaceRef(deps.requireProject(projectId).workspaces, source, deleted);
+      const match = await pool.withProject(projectId, (project) =>
+        project.fileTarget(origin, source),
+      );
+      if (!match)
         throw new EngineError("file_not_found", `Workspace file not found: ${source.path}`, {
           params: { path: source.path },
         });
       const { workspaces } = deps.requireProject(projectId);
-      return resolveWorkspaceRef(
-        workspaces,
-        target,
-        source.diff ? isDeletedWorkspaceFile : undefined,
-      );
+      const { target, location } = match;
+      if (location && workspaceRoot(workspaces, target.workspace)?.binding === location.binding)
+        return workspaceFileResponse(workspaces, location);
+      return resolveWorkspaceRef(workspaces, target, deleted);
     },
 
     listPromptTemplates: async (projectId: ProjectId): Promise<ListPromptTemplatesResponse> => {

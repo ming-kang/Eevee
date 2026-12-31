@@ -11,7 +11,12 @@ import { composePrompt } from "../../composer/draft-model.ts";
 import { entryNumber, sourceRoute } from "../../lib/annotation-route.ts";
 import { formatHash, parseHash } from "../../route.ts";
 import { entryTop, linkedEntry, messageAnnotation } from "./locations.ts";
-import { commandTailLabel, messageAttachments, splitPastedSegments } from "./messages.ts";
+import {
+  commandTailLabel,
+  messageAttachments,
+  messageText,
+  splitPastedSegments,
+} from "./messages.ts";
 
 const projectId: Project = ProjectId.parse("p-43e621ad-b688-4ab6-b241-d6ef3624a39e");
 const ticketId = TicketId.from(4);
@@ -57,6 +62,26 @@ test("UTF-16 offsets invert the Composer's exact prompt order across thresholds,
       items: [],
     });
   assert.deepEqual(splitPastedSegments("raw\n\ntext"), { bodyText: "raw\n\ntext", items: [] });
+});
+
+test("copy preserves the original message and carries selected files by key", () => {
+  const text = "[短写](eevee:file/only.md)\n\n  *raw*";
+  assert.equal(messageText({ kind: "assistant", key: "x", streaming: false, text }), text);
+  assert.equal(
+    messageText({
+      kind: "user",
+      key: "y",
+      content: text,
+      bodyText: text,
+      items: [],
+      input: {
+        text,
+        annotations: [{ source: { kind: "file", workspace: "ws-a", path: "only.md" } }],
+        files: [{ kind: "workspace", workspace: "ws-b", path: "文 件.md" }],
+      },
+    }),
+    `eevee:file/only.md?workspace=ws-a\n\n${text}\n\neevee:file/%E6%96%87%20%E4%BB%B6.md?workspace=ws-b`,
+  );
 });
 
 test("only same-project blobs or inline image data are used; asset images replace corresponding model previews", () => {

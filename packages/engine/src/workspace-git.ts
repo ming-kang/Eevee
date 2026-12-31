@@ -1,5 +1,4 @@
-import { realpath } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { resolve } from "node:path";
 import {
   BACKGROUND_CONTEXT,
   withAbortSignal,
@@ -16,13 +15,7 @@ import type {
   WorkspaceGitStatus,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
-import {
-  fileNotFound,
-  isContainedIn,
-  outsideWorkspace,
-  requireWorkspace,
-  resolveInsideWorkspace,
-} from "./workspace-files.ts";
+import { fileNotFound, requireWorkspace, resolveWorkspaceGitTarget } from "./workspace-files.ts";
 
 const GIT_TIMEOUT_SECONDS = 5;
 const GIT_MAX_STDOUT_BYTES = 4 * 1024 * 1024;
@@ -291,61 +284,6 @@ export function parseGitNumstat(output: string, prefix = "") {
   return counts;
 }
 
-async function resolveWorkspaceGitTarget(
-  root: string,
-  relPath: string,
-): Promise<{ readonly realPath?: string; readonly posixRelPath: string }> {
-  if (
-    relPath.length === 0 ||
-    relPath.includes("\0") ||
-    isAbsolute(relPath) ||
-    (sep === "\\" ? relPath.split(/[/\\]/) : relPath.split("/")).includes("..")
-  ) {
-    throw outsideWorkspace(`Invalid workspace file path: ${relPath}`, relPath);
-  }
-  const resolvedRoot = resolve(root);
-  const candidate = resolve(resolvedRoot, relPath);
-  if (!isContainedIn(resolvedRoot, candidate)) {
-    throw outsideWorkspace(`Path escapes workspace: ${relPath}`, relPath);
-  }
-  const posixRelPath = relative(resolvedRoot, candidate).split(sep).join("/");
-  if (!posixRelPath) {
-    throw outsideWorkspace(`Invalid workspace file path: ${relPath}`, relPath);
-  }
-
-  try {
-    const realPath = await resolveInsideWorkspace(root, relPath);
-    return { realPath, posixRelPath };
-  } catch (error) {
-    if (!(error instanceof EngineError) || error.code !== "file_not_found") {
-      throw error;
-    }
-    const realRoot = await realpath(resolvedRoot).catch(() => {
-      throw new EngineError("workspace_unreadable", `Workspace path is unreadable: ${root}`, {
-        params: { path: root },
-      });
-    });
-    let ancestor = dirname(candidate);
-    while (true) {
-      try {
-        const realAncestor = await realpath(ancestor);
-        if (!isContainedIn(realRoot, realAncestor)) {
-          throw outsideWorkspace(`Symlink escapes workspace: ${relPath}`, relPath);
-        }
-        break;
-      } catch (ancestorError) {
-        if (ancestorError instanceof EngineError) throw ancestorError;
-        const parent = dirname(ancestor);
-        if (parent === ancestor || !isContainedIn(resolvedRoot, parent)) {
-          throw outsideWorkspace(`Invalid workspace file path: ${relPath}`, relPath);
-        }
-        ancestor = parent;
-      }
-    }
-    return { posixRelPath };
-  }
-}
-
 async function detectGitRepo(
   cwd: string,
   signal?: AbortSignal,
@@ -386,10 +324,8 @@ async function findGitStatusEntry(
 }
 
 export async function isDeletedWorkspaceFile(root: string, path: string): Promise<boolean> {
-  const { realPath, posixRelPath } = await resolveWorkspaceGitTarget(root, path);
-  if (realPath) return false;
   const { isGitRepo, prefix } = await detectGitRepo(root);
-  return isGitRepo && (await findGitStatusEntry(root, prefix, posixRelPath))?.status === "D";
+  return isGitRepo && (await findGitStatusEntry(root, prefix, path))?.status === "D";
 }
 
 async function getSingleWorkspaceGitStatus(
@@ -519,13 +455,13 @@ export async function readCommittedFile(
   relPath: string,
   signal?: AbortSignal,
 ): Promise<Buffer> {
-  const { posixRelPath } = await resolveWorkspaceGitTarget(root, relPath);
+  await resolveWorkspaceGitTarget(root, relPath);
   const resolvedRoot = resolve(root);
   const { isGitRepo, prefix } = await detectGitRepo(resolvedRoot, signal);
   if (!isGitRepo) throw fileNotFound(relPath);
   const result = await spawnGit(
     resolvedRoot,
-    ["cat-file", "blob", `HEAD:${prefix}${posixRelPath}`],
+    ["cat-file", "blob", `HEAD:${prefix}${relPath}`],
     MAX_HEAD_FILE_BYTES,
     { binary: true, signal },
   );
@@ -545,7 +481,8 @@ export async function getWorkspaceGitDiff(
   const { path: root, key: workspace } = requireWorkspace(workspaces, workspaceParam);
 
   const resolvedRoot = resolve(root);
-  const { realPath, posixRelPath } = await resolveWorkspaceGitTarget(resolvedRoot, relPathParam);
+  const posixRelPath = relPathParam;
+  const realPath = await resolveWorkspaceGitTarget(resolvedRoot, posixRelPath);
   const { isGitRepo, prefix } = await detectGitRepo(resolvedRoot, signal);
   if (!isGitRepo) {
     return { workspace, relPath: posixRelPath, diff: "", binary: false, truncated: false };

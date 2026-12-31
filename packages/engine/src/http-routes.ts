@@ -99,6 +99,7 @@ import {
   route,
   sendJson,
   validateQueryKeys,
+  workspaceSelector,
 } from "./http-io.ts";
 import { openWorkspacePath } from "./native-open.ts";
 import { ENGINE_VERSION } from "./runtime.ts";
@@ -205,6 +206,11 @@ export function agentRef(params: PathParamsFor<(typeof AGENT_PATHS)[number]>): A
   return "ticketId" in params
     ? { kind: "worker", ticketId: params.ticketId, workerId: params.workerId }
     : { kind: "router" };
+}
+
+function checkFileSelectors(query: URLSearchParams) {
+  if (workspaceSelector(query) === null || query.getAll("relPath").length !== 1)
+    throw new EngineError("invalid_request", "Expected exactly one workspace and relPath");
 }
 
 export function createEngineRoutes(engine: Engine): readonly Route[] {
@@ -489,6 +495,7 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       });
     }),
     route("GET", "/projects/:projectId/files/git-diff", async ({ req, res, url, params }) => {
+      checkFileSelectors(url.searchParams);
       await withDisconnectSignal(req, async (signal) => {
         sendJson(
           res,
@@ -537,6 +544,7 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
       res.end(blob.data);
     }),
     route("GET", "/projects/:projectId/files/raw", async ({ req, res, url, params }) => {
+      checkFileSelectors(url.searchParams);
       const { workspaces } = projects.get(params.projectId);
       const workspace = url.searchParams.get("workspace");
       const relPath = url.searchParams.get("relPath");
@@ -549,12 +557,19 @@ export function createEngineRoutes(engine: Engine): readonly Route[] {
         });
     }),
     route("PUT", "/projects/:projectId/files/raw", async ({ req, res, url, params }) => {
+      checkFileSelectors(url.searchParams);
       const workspaces = () => projects.get(params.projectId).workspaces;
       const body = await readUtf8Body(req, MAX_PREVIEW_BYTES);
       sendJson(
         res,
         200,
-        await writeWorkspaceFile(workspaces, url.searchParams, body, req.headers["if-match"]),
+        await writeWorkspaceFile(
+          workspaces,
+          url.searchParams,
+          body,
+          req.headers["if-match"],
+          (path) => engine.workspaceIndex.invalidatePath(path),
+        ),
       );
     }),
     route("POST", "/projects/:projectId/files/open", async ({ req, res, params }) => {

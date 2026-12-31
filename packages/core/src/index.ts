@@ -44,4 +44,12 @@ export { questionSubject, withdrawRouterQuestion } from "./question-ops.ts";
 export { listTicketMentions } from "./ticket-mentions.ts";
 export { deriveProjectActivitySummary } from "./views.ts";
 export type { AssertReadyFn } from "./worker-launcher.ts";
-export { resolveUniqueWorkspacePath, type WorkspaceFileRef } from "./workspace-paths.ts";
+export {
+  isContainedIn,
+  locateWorkspacePath,
+  resolveWorkspaceMember,
+  type WorkspaceFileRef,
+  type WorkspaceLocation,
+  type WorkspacePath,
+  WorkspacePathError,
+} from "./workspace-paths.ts";

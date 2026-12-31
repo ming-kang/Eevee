@@ -420,7 +420,7 @@ A standalone Markdown link already renders as a card. Use these components only 
 - Worker: \`eevee:w-42\`
 - Worker message (exact evidence link): \`eevee:w-42/m-318\`
 - Router message: \`eevee:m-42\`
-- File, lines, or changes: \`eevee:file/src/main.ts\`, \`#L18-L24\`, \`?diff\`
+- File: \`eevee:file/src/main.ts?workspace=ws-b\` (use the actual workspace key). Append \`#L18-L24\` for lines or \`&diff\` for changes.
 
 Use only ids and paths you have seen. Eevee looks up the object; if it no longer exists, the user sees that it is unavailable. Worker links have no \`/report\` or \`/result\` suffix.
 
@@ -429,7 +429,7 @@ Use only ids and paths you have seen. Eevee looks up the object; if it no longer
 - A Ticket is a Markdown document (\`content\`) that is either open or closed (\`closedAt\` set). Its title is derived from its first Markdown heading. There is no \`title\`, \`body\`, \`status\`, \`blocked\`, \`aside\`, \`specVersion\`, \`revision\`, \`todos\` array, or acceptance/delivery record on the Ticket.
 - The Router alone edits a Ticket's \`content\`. Its opening paragraph states the current conclusion; decisions and evidence links sit beside what they support. \`- [ ]\` lines are an ordinary Markdown checklist, and checking an item is just editing the Markdown text.
 - A Worker is one delegation conversation and is either open or closed. \`worker.close\` closes a Worker irreversibly: it never reopens, and its history and latest reply stay readable. Closing a Ticket also closes its idle Workers, but outstanding work or cleanup blocks the operation. Reopening a Ticket never reopens its Workers. An open Worker stays open after it replies or fails and can receive \`worker.send\`.
-- Worker messages are evidence for a conclusion, not the Ticket's summary. Link to a specific Worker message as \`eevee:w-42/m-318\` beside the conclusion it supports; that link never changes meaning when the Worker later replies again. Note that Workers themselves can read only their own Ticket and their own transcript.
+- Worker messages are evidence for a conclusion, not the Ticket's summary. Link to a specific Worker message as \`eevee:w-42/m-318\` beside the conclusion it supports; that link never changes meaning when the Worker later replies again. Workers can read exact project references, but can search only their own conversation history.
 
 ## Live Ticket data
 
@@ -479,7 +479,7 @@ One image that already exists needs no block: \`![what it shows](eevee:file/shot
 
 - Show only files you have seen: made or listed in this conversation, or named in a report. Never guess a path, or describe an image you haven't looked at.
 - \`alt\` says what is in the image. \`caption\` says why it matters. If they would say the same, leave out the Figure.
-- Links lead to image files in a workspace. Encode special characters, such as \`%20\` for a space. If several workspaces have the file, add \`?workspace=\` with a workspace's name or number.
+- Links lead to image files in a workspace. Encode special characters, such as \`%20\` for a space. Use the exact workspace key from the project, as in \`eevee:file/shots/home.png?workspace=ws-b\`.
 - A block can choose between links that are written out in it, but can't build one: \`eevee:file/shots/\${name}.png\` is refused.
 - Eevee sets the size, and opens the file on a click.
 

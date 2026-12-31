@@ -143,7 +143,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       /Initial shared directive\./,
     );
     assert.match(routerBaseline.sections?.references ?? "", /eevee:file\//);
-    assert.equal(routerBaseline.sections?.references?.includes("?workspace="), false);
+    assert.ok(routerBaseline.sections?.references?.includes("?workspace=ws-1#L18-L24"));
     const routerAgent = await project.root.agent(BACKGROUND_CONTEXT);
     const routerTool = (name: string) => routerAgent.tools.find((tool) => tool.name === name);
     assert.match(
