@@ -17,6 +17,7 @@ export type SegmentedControlProps<T extends string> = {
   onChange: (value: T) => void;
   semantics?: "tabs" | "group";
   size?: "sm";
+  disabled?: boolean;
   className?: string;
 };
 
@@ -26,6 +27,7 @@ export function SegmentedControl<T extends string>({
   options,
   onChange,
   semantics = "group",
+  disabled = false,
   className = "",
 }: SegmentedControlProps<T>) {
   const tabs = semantics === "tabs";
@@ -34,6 +36,7 @@ export function SegmentedControl<T extends string>({
     options.findIndex((option) => option.value === value),
   );
   function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (disabled) return;
     let target: number;
     switch (event.key) {
       case "Home":
@@ -71,6 +74,7 @@ export function SegmentedControl<T extends string>({
             id={option.id}
             aria-controls={option.controls}
             aria-label={option.ariaLabel}
+            disabled={disabled}
             {...(tabs ? { role: "tab", "aria-selected": selected } : { "aria-pressed": selected })}
             tabIndex={index === active ? 0 : -1}
             onKeyDown={(event) => move(event, index)}

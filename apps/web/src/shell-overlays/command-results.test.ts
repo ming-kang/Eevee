@@ -86,7 +86,8 @@ test("project switch, bilingual aliases, settings and global scope produce only 
   assert.deepEqual(results("another")[0]?.operation, { kind: "project", projectId: other });
   assert.equal(results(other)[0]?.id, other);
   assert.equal(results("外观")[0]?.id, "settings:appearance");
-  assert.deepEqual(results("岩灰")[0]?.operation, { kind: "preset", value: "slate" });
+  assert.deepEqual(results("石墨")[0]?.operation, { kind: "preset", value: "graphite" });
+  assert.deepEqual(results("纸笺")[0]?.operation, { kind: "preset", value: "paper" });
   for (const section of Object.keys(labels.en.sections)) {
     const target =
       section === "providers"
@@ -139,6 +140,17 @@ test("settings aliases target exact General items in both locales without applyi
       assert.deepEqual(find(word), { kind: "go", route: { projectId, view: "settings", section } });
     }
   }
+});
+
+test("theme preset commands only offer paper and graphite", () => {
+  assert.deepEqual(
+    results("theme")
+      .filter((item) => item.id.startsWith("preset:"))
+      .map((item) => item.id),
+    ["preset:paper", "preset:graphite"],
+  );
+  assert.deepEqual(results("Paper")[0]?.operation, { kind: "preset", value: "paper" });
+  assert.ok(!results("slate").some((item) => item.id === "preset:slate"));
 });
 
 test("without a project, provider setup is available but usage and removed font commands are absent", () => {

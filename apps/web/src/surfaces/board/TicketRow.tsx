@@ -199,16 +199,8 @@ export function TicketRow({
         <span className="bd-id">{number}</span>
         <span className="bd-truncate">{ticket.title}</span>
         {order?.pinned && <Pin size={13} aria-hidden="true" />}
-        <time dateTime={time.toISOString()} title={time.toLocaleString(locale)}>
-          {timestamp(time, locale)}
-        </time>
-        {!closed && !question && (
-          <span className="bd-state" title={count > 0 ? text.workerCount(count) : undefined}>
-            {count > 0 && text.running}
-          </span>
-        )}
       </a>
-      {!closed && question && (
+      {!closed && question ? (
         <div className="bd-state">
           <button
             className="bd-question"
@@ -221,7 +213,17 @@ export function TicketRow({
             {text.pending}
           </button>
         </div>
+      ) : (
+        !closed &&
+        count > 0 && (
+          <span className="bd-state" title={text.workerCount(count)}>
+            {text.running}
+          </span>
+        )
       )}
+      <time className="bd-time" dateTime={time.toISOString()} title={time.toLocaleString(locale)}>
+        {timestamp(time, locale)}
+      </time>
       <MenuButton className="bd-menu" label={text.actions(ticket.title)} items={items}>
         <Ellipsis size={16} aria-hidden="true" />
       </MenuButton>

@@ -116,7 +116,13 @@ export function TasksHeaderButton({ projectId, owner, active = true }: Props) {
       {open &&
         active &&
         createPortal(
-          <div className="tk-popover" id={id} ref={dialog} role="dialog" aria-label={title}>
+          <div
+            className="ui-popover tk-popover"
+            id={id}
+            ref={dialog}
+            role="dialog"
+            aria-label={title}
+          >
             <TaskManager
               projectId={projectId}
               owner={owner}

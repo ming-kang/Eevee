@@ -13,10 +13,6 @@
   z-index: 100;
   top: var(--tk-top, 48px);
   width: min(492px, calc(100vw - 16px));
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-raised);
-  box-shadow: var(--shadow-md);
   overflow: hidden;
 }
 .tk-manager { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -25,7 +21,7 @@
 .tk-surface .tk-manager { flex: 1; width: min(100%, 880px); margin-inline: auto; padding: 14px clamp(8px,4cqi,36px); }
 .tk-surface .tk-manager[data-detail=true] { width: 100%; padding-inline: clamp(8px, 3cqi, 24px); }
 .tk-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; overscroll-behavior: contain; padding-block: 4px; }
-.tk-toolbar, .tk-tabs, .tk-search, .tk-meta, .tk-log-actions, .tk-paging, .tk-log-filter, .tk-reason {
+.tk-toolbar, .tk-search, .tk-meta, .tk-log-actions, .tk-paging, .tk-log-filter, .tk-reason {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -34,14 +30,12 @@
   gap: 4px;
 }
 .tk-toolbar { min-height: 40px; color: var(--text-secondary); }
-.tk-tabs { gap: 2px; margin-right: 4px; }
-.tk-tabs button { padding: 6px 10px; min-height: 32px; border-radius: var(--radius-xs); font-weight: 500; }
-.tk-tabs button[aria-pressed=true] { color: var(--accent); background: var(--bg-selected); font-weight: 600; }
+.tk-tabs { margin-right: 4px; }
 .tk-spacer { flex: 1; }
 .tk-reason { position: relative; padding: 4px; min-height: 28px; border-radius: var(--radius-xs); font-size: var(--ui-text-xs); }
 .tk-reason select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .tk-search, .tk-log-filter {
-  padding-left: 9px;
+  padding-inline: 9px 5px;
   margin: 4px 2px;
   height: 34px;
   border: 1px solid var(--control-edge);
@@ -50,7 +44,7 @@
 }
 .tk-search input, .tk-log-filter input { min-width: 0; flex: 1; height: 100%; color: var(--text-primary); font-size: var(--ui-text-md); outline: none; }
 .tk-search input::placeholder, .tk-log-filter input::placeholder { color: var(--text-tertiary); }
-.tk-search[data-query=false]:not(:focus-within) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.tk-search[data-query=false]:not(:focus-within) { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
 .tk-reason:has(:focus-visible), .tk-search:has(input:focus-visible), .tk-log-filter:has(input:focus-visible) { outline: var(--focus-outline); outline-offset: -2px; }
 .tk-manager :focus-visible { outline-offset: -2px; }
 .tk-muted, .tk-empty, .tk-range, .tk-meta, .tk-router, .tk-paging, .tk-log-actions { color: var(--text-tertiary); font-size: var(--ui-text-xs); }
@@ -77,9 +71,10 @@
 .tk-row > :last-child { text-align: end; }
 .tk-surface .tk-row { min-height: 44px; }
 .tk-row[data-status=completed] .ui-status svg { color: var(--text-tertiary); }
-.tk-command-label { display: flex; align-items: center; color: var(--text-primary); font-family: var(--font-mono); font-size: var(--ui-text-md); white-space: pre; }
-.tk-command-label > span, .tk-owner, .tk-worker span, .tk-id, .tk-choice > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tk-command-label > span + span { flex: none; max-width: 46%; }
+.tk-command-label { display: flex; align-items: center; min-width: 0; color: var(--text-primary); font-family: var(--font-mono); font-size: var(--ui-text-md); white-space: nowrap; overflow: hidden; }
+.tk-command-label > :first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-command-label > :last-child:not(:first-child) { flex: none; white-space: nowrap; }
+.tk-owner, .tk-worker span, .tk-id, .tk-choice > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk-owner { max-width: 92px; }
 .tk-id { color: var(--text-primary); font-weight: 550; }
 .tk-worker.ui-button { min-width: 0; flex: 0 1 auto; padding-inline: 4px; color: var(--link); }
@@ -111,10 +106,10 @@
 .tk-confirm p { color: var(--text-secondary); font-size: var(--ui-text-md); margin-top: 12px; }
 .tk-confirm .ui-error { margin-top: 12px; }
 @media (hover: hover) {
-  .tk-row:hover, .tk-reason:hover, .tk-tabs button[aria-pressed=false]:hover, .tk-download:hover { background: var(--bg-hover); }
+  .tk-row:hover, .tk-reason:hover, .tk-download:hover { background: var(--bg-hover); }
 }
 @media (pointer: coarse) {
-  .tk-tabs button, .tk-row, .tk-reason { min-height: 44px; }
+  .tk-row, .tk-reason { min-height: 44px; }
   .tk-download { width: 44px; height: 44px; }
   .tk-search, .tk-log-filter { height: 46px; }
   .tk-trigger, .tk-stop, .tk-log-actions button, .tk-reason { min-width: 44px; }
@@ -129,9 +124,9 @@
 @container tasks (max-width: 410px) {
   .tk-row { gap: 6px; padding-inline: 5px; grid-template-columns: 16px minmax(0,1fr) auto minmax(42px,auto); }
   .tk-owner { max-width: 64px; }
-  .tk-toolbar, .tk-tabs, .tk-log-actions { gap: 0; }
+  .tk-toolbar, .tk-log-actions { gap: 0; }
   .tk-tabs { margin-right: 0; }
-  .tk-tabs button { padding-inline: 4px; font-size: var(--ui-text-xs); min-width: 44px; }
+  .tk-tabs > button { padding-inline: 8px; }
   .tk-reason { gap: 1px; justify-content: center; }
   .tk-reason > span:not(.ui-status), .tk-stop span, .tk-log-actions button > span { display: none; }
   .tk-router { margin-left: 6px; }

@@ -4,7 +4,7 @@ import { useLocale } from "../../i18n.ts";
 import type { OwnedTask } from "../../store/task-list.ts";
 import { TaskStatusIcon, taskStatusLabel } from "../../ui/index.ts";
 import { timeTaken } from "./task-output.ts";
-import { commandDisplayLabel, taskResultMeta } from "./task-view.ts";
+import { commandLabelParts, taskResultMeta } from "./task-view.ts";
 import "./tasks.css";
 
 const clocks = new Set<() => void>();
@@ -32,12 +32,11 @@ export function RunningTime({ task }: { task: BackgroundTaskRecord }) {
 }
 
 function CommandLabel({ command }: { command: string }) {
-  const label = useMemo(() => Array.from(commandDisplayLabel(command)), [command]);
-  const split = label.length > 20 ? label.length - 9 : label.length;
+  const parts = useMemo(() => commandLabelParts(command), [command]);
   return (
     <span className="tk-command-label">
-      <span>{label.slice(0, split).join("")}</span>
-      {split < label.length && <span>{label.slice(split).join("")}</span>}
+      <span>{parts.start}</span>
+      {parts.end && <span>{parts.end}</span>}
     </span>
   );
 }

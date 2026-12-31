@@ -16,7 +16,7 @@ function compactPath(word: string) {
   return parts.length > 2 && file ? `…/${file}` : word;
 }
 
-export function commandDisplayLabel(command: string) {
+function cleanCommandLabel(command: string) {
   const redirected = /^([^;\n<>]*\S) +> *([^;\s]+\.log) +2>&1;/.exec(command);
   const summary = redirected ? `${redirected[1]} > ${redirected[2]}` : command;
   const words = summary.match(/(?:"[^"]*"|'[^']*'|[^"'\s]+|["'])+/g) ?? [];
@@ -32,10 +32,38 @@ export function commandDisplayLabel(command: string) {
   ) {
     parts.splice(0, 2, script.replace(/^…\//, ""));
   }
-  const label = parts.join(" ").replace(/\s+/g, " ");
+  return parts.join(" ").replace(/\s+/g, " ");
+}
+
+export function commandDisplayLabel(command: string) {
+  const label = cleanCommandLabel(command);
   const chars = Array.from(label);
   if (chars.length <= 72) return label;
   return `${chars.slice(0, 45).join("")}…${chars.slice(-26).join("")}`;
+}
+
+function charUnits(ch: string) {
+  return (ch.codePointAt(0) ?? 0) >= 0x1100 ? 2 : 1;
+}
+
+function labelUnits(text: string) {
+  return Array.from(text).reduce((n, ch) => n + charUnits(ch), 0);
+}
+
+export function commandLabelParts(command: string): { start: string; end: string } {
+  const label = cleanCommandLabel(command);
+  if (labelUnits(label) <= 28) return { start: label, end: "" };
+  const chars = Array.from(label);
+  let end = "";
+  let units = 0;
+  for (const ch of [...chars].reverse()) {
+    const u = charUnits(ch);
+    if (units + u > 11) break;
+    end = ch + end;
+    units += u;
+  }
+  const tailLength = Array.from(end).length;
+  return { start: chars.slice(0, Math.max(1, chars.length - tailLength)).join(""), end };
 }
 
 export function clockDuration(milliseconds: number) {

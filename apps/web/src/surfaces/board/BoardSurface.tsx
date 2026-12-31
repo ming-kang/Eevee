@@ -172,6 +172,7 @@ export function BoardSurface({ active }: SurfaceProps) {
             />
             {route.q && (
               <IconButton
+                size="sm"
                 aria-label={text.clear}
                 onClick={() => {
                   updateSearch("");

@@ -184,7 +184,7 @@ export function Confirm({
       }}
       footer={
         <>
-          <Button ref={cancelRef} disabled={busy} onClick={onClose}>
+          <Button ref={cancelRef} variant="outline" disabled={busy} onClick={onClose}>
             {t.cancel}
           </Button>
           <Button
@@ -226,7 +226,7 @@ export function SaveControls({
       {editor.error != null && <ErrorBanner title={t.saveFailed} error={editor.error} />}
       <div className="st-actions">
         {editor.dirty && (
-          <Button disabled={editor.busy} onClick={() => setDiscarding(true)}>
+          <Button variant="outline" disabled={editor.busy} onClick={() => setDiscarding(true)}>
             {t.discard}
           </Button>
         )}

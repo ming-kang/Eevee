@@ -11,7 +11,13 @@ import {
 import { type ReactNode, useRef } from "react";
 import { useLocale } from "../../i18n.ts";
 import { navigate, useProjectRoute } from "../../router-store.ts";
-import { Button, IconButton, TaskStatusIcon, taskStatusLabel } from "../../ui/index.ts";
+import {
+  Button,
+  IconButton,
+  SegmentedControl,
+  TaskStatusIcon,
+  taskStatusLabel,
+} from "../../ui/index.ts";
 import { labels } from "./labels.ts";
 import { reasons, type TaskFilter, taskLookupId } from "./task-view.ts";
 
@@ -104,22 +110,16 @@ export function TaskHeading({ filters, owner, popup, change, open }: Props) {
   return (
     <>
       <header className="tk-toolbar">
-        <div className="tk-tabs">
-          <button
-            type="button"
-            aria-pressed={!finished}
-            onClick={() => change({ ...filters, finished: false })}
-          >
-            {t.active}
-          </button>
-          <button
-            type="button"
-            aria-pressed={finished}
-            onClick={() => change({ ...filters, finished: true })}
-          >
-            {t.finished}
-          </button>
-        </div>
+        <SegmentedControl
+          className="tk-tabs"
+          label={t.title}
+          value={finished ? "finished" : "active"}
+          options={[
+            { value: "active", label: t.active },
+            { value: "finished", label: t.finished },
+          ]}
+          onChange={(next) => change({ ...filters, finished: next === "finished" })}
+        />
         {finished && (
           <div
             className="tk-reason"

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export const THEME_PRESETS = ["paper", "slate", "graphite", "lagoon"] as const;
+export const THEME_PRESETS = ["paper", "graphite"] as const;
 export type ThemePreset = (typeof THEME_PRESETS)[number];
 export type Locale = "zh-CN" | "en";
 export type ThemePreference = "system" | "light" | "dark";
@@ -78,7 +78,7 @@ function set<K extends keyof Preferences>(key: K, value: Preferences[K]) {
   } catch {}
   update({ ...current, [key]: value });
 }
-const actions = {
+export const themeActions = {
   setPreset: (value: ThemePreset) => set("preset", value),
   setPreference: (value: ThemePreference) => set("preference", value),
   setFontSize: (value: number) => set("fontSize", size(value)),
@@ -108,7 +108,7 @@ function storageChange(event: StorageEvent) {
 }
 
 export function useThemeSettings() {
-  return { ...useSyncExternalStore(subscribe, () => current), ...actions };
+  return { ...useSyncExternalStore(subscribe, () => current), ...themeActions };
 }
 
 export function useLocale() {

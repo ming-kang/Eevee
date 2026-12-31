@@ -80,12 +80,13 @@ p.st-note { margin: 4px 0 12px; font-size: var(--ui-text-md); }
 .st-switch-hit { display: grid; place-items: center; min-width: 44px; min-height: 34px; cursor: pointer; }
 .st-modes button > span { display: inline-flex; gap: 5px; align-items: center; }
 .st-presets {
-  margin: 10px 0 14px;
+  margin: 10px auto 14px;
   padding: 0;
   border: 0;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0,1fr));
+  grid-template-columns: repeat(2, minmax(0,1fr));
   gap: 12px;
+  max-width: 440px;
   min-width: 0;
 }
 .st-preset {
@@ -102,10 +103,8 @@ p.st-note { margin: 4px 0 12px; font-size: var(--ui-text-md); }
 .st-preset[aria-pressed="true"] { font-weight: 600; }
 .st-preset[aria-pressed="true"] .st-sample { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .st-preset svg { color: var(--accent); }
-.st-preset[data-preset="paper"] { --st-left: light-dark(#f5f4f0,#191a19); --st-page: light-dark(#fffefa,#232422); --st-right: light-dark(#fbfaf7,#1e1f1e); --st-ink: light-dark(#984321,#ffb082); }
-.st-preset[data-preset="slate"] { --st-left: light-dark(#edf0f5,#151a22); --st-page: light-dark(#fefeff,#202733); --st-right: light-dark(#f7f9fc,#1b212b); --st-ink: light-dark(#2e608e,#9bc9fd); }
-.st-preset[data-preset="graphite"] { --st-left: light-dark(#f2f2f2,#171717); --st-page: light-dark(#fff,#222); --st-right: light-dark(#fafafa,#1e1e1e); --st-ink: light-dark(#323232,#dedede); }
-.st-preset[data-preset="lagoon"] { --st-left: light-dark(#edf3ef,#131d19); --st-page: light-dark(#fefffe,#1e2a26); --st-right: light-dark(#f6faf8,#192421); --st-ink: light-dark(#1b7059,#81d4bc); }
+.st-preset[data-preset="paper"] { --st-left: light-dark(#f5f4f0,#34322f); --st-page: light-dark(#fffefa,#423f3b); --st-right: light-dark(#fbfaf7,#3b3936); --st-ink: light-dark(#984321,#ffc99c); }
+.st-preset[data-preset="graphite"] { --st-left: light-dark(#f2f2f2,#323232); --st-page: light-dark(#fff,#404040); --st-right: light-dark(#fafafa,#393939); --st-ink: light-dark(#323232,#efefef); }
 .st-sample {
   width: 100%;
   height: 49px;

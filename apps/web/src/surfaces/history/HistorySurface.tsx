@@ -65,7 +65,7 @@ function FilterMenu({ filters, change }: { filters: Filters; change: (next: Chan
         <SlidersHorizontal size={16} />
       </IconButton>
       {open && (
-        <div className="hs-options" role="dialog" aria-label={t.filters}>
+        <div className="hs-options ui-popover" role="dialog" aria-label={t.filters}>
           <span>{t.scope}</span>
           <SegmentedControl
             label={t.scope}
@@ -205,7 +205,7 @@ export function HistorySurface({ active }: SurfaceProps) {
             />
             <div ref={setSlot} className="hs-update-slot" />
             {q && (
-              <IconButton size="sm" aria-label={t.clear} onClick={clear}>
+              <IconButton size="sm" className="hs-clear" aria-label={t.clear} onClick={clear}>
                 <X size={14} />
               </IconButton>
             )}

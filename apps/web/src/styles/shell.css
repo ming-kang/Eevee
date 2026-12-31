@@ -105,7 +105,6 @@
 .wb-create-body > label, .wb-create-body details > label { font-weight:550; gap:7px; }
 .wb-create-body summary { color:var(--text-secondary); }
 .wb-create-body details > label { margin:14px 0; }
-.ui-menu button > span { min-width:0;flex:1; }
 .ui-menu button[aria-current] > svg:last-child { color:var(--accent); }
 .ui-menu:has(.wb-avatar) { width:min(260px,100vw - 16px); grid-template-columns:minmax(0,1fr); }
 .ui-menu:has(.wb-avatar) > button { gap:10px; min-width:0; min-height:36px; padding-inline:9px; }

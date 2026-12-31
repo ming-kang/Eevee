@@ -66,6 +66,7 @@ function InputSettings() {
         <SegmentedControl
           label={t.shortcut}
           value={shortcut}
+          disabled={task.busy}
           options={[
             { value: "enter", label: "Enter" },
             {

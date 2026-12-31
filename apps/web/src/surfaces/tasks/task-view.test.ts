@@ -7,6 +7,7 @@ import {
 } from "@eevee/protocol";
 import {
   commandDisplayLabel,
+  commandLabelParts,
   filterTasks,
   logStartByte,
   taskLookupId,
@@ -58,6 +59,39 @@ test("non-BMP arguments count as one character each without duplicating the comm
   const long = commandDisplayLabel(`echo ${"💡".repeat(90)} --report`);
   assert.equal(Array.from(long).length, 72);
   assert.ok(long.isWellFormed() && long.endsWith("--report"));
+});
+
+test("command label parts leave normal commands whole and keep long command tails without a second ellipsis", () => {
+  for (const short of ["npm run test", "git diff -- apps/web", 'node -e "console.log(43)"']) {
+    assert.deepEqual(commandLabelParts(short), { start: commandDisplayLabel(short), end: "" });
+  }
+
+  const one = commandLabelParts('node -e "setTimeout(() => {}, 600000)" -- worker-transcript-sync');
+  const two = commandLabelParts(
+    'node -e "setTimeout(() => {}, 600000)" -- 老车站候车室逐字稿核对任务编号043',
+  );
+  assert.ok(one.end.length > 0 && two.end.length > 0);
+  assert.notEqual(one.end, two.end);
+  assert.ok(one.end.endsWith("script-sync") && two.end.endsWith("任务编号043"));
+  assert.equal(
+    one.start + one.end,
+    'node -e "setTimeout(() => {}, 600000)" -- worker-transcript-sync',
+  );
+  assert.equal(
+    two.start + two.end,
+    'node -e "setTimeout(() => {}, 600000)" -- 老车站候车室逐字稿核对任务编号043',
+  );
+
+  const long = commandLabelParts(
+    `node ./scripts/${"deep/".repeat(30)}verify.mjs --filter=${"x".repeat(120)} --mobile`,
+  );
+  assert.ok(long.start.length > 0 && long.end.endsWith("--mobile"));
+  assert.ok(!long.start.includes("…"));
+
+  const emoji = commandLabelParts(`echo ${"💡".repeat(60)} --done`);
+  assert.ok(emoji.end.endsWith("--done") && !emoji.end.includes("…"));
+  assert.ok(emoji.start.isWellFormed() && emoji.end.isWellFormed());
+  assert.equal(emoji.start + emoji.end, `echo ${"💡".repeat(60)} --done`);
 });
 
 test("success is duration-only; wall time comes from actual start and end, never the last output", () => {

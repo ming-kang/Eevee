@@ -202,7 +202,9 @@ export function MenuButton({
                 >
                   {item.icon}
                   <span>{item.label}</span>
-                  {item.current && <Check size={15} aria-hidden="true" />}
+                  {(item.current || (item.checked === true && !item.icon)) && (
+                    <Check className="ui-menu-check" size={15} aria-hidden="true" />
+                  )}
                 </button>
               ),
             )}

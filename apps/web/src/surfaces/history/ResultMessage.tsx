@@ -128,45 +128,56 @@ export function ResultMessage({
   const abbreviated = body.endsWith("…") && body !== row.preview;
   const expandable = isMessage && (expanded || row.hasMoreText || clipped || abbreviated);
   const prompt = !promptVisible && row.promptPreview;
+  const emptyLabel = !meta && !expanded && !quote && !body;
   return (
     <div className="hs-item" data-mark-entry={row.entryId} data-source={row.source}>
-      <button type="button" className="hs-result" data-hs-result={key} onClick={onLocate}>
-        <span className="hs-side">{stamp}</span>
-        {meta && (
-          <span className="hs-meta">
-            <strong>{role}</strong>
-            {tool && !isMessage && <span>{toolName(tool.name, locale)}</span>}
-            {prompt && (
-              <span>
-                {t.replyTo}
-                {prompt}
-              </span>
-            )}
-          </span>
-        )}
-        {!expanded && quote && (
-          <span className="hs-extract hs-citation">
-            <small>{t.citation}</small>
-            <span>
-              <MarkedText text={quote} terms={terms} />
+      <div className="hs-entry">
+        <button
+          type="button"
+          className="hs-result"
+          data-hs-result={key}
+          aria-label={
+            emptyLabel ? (row.imageCount ? t.images(row.imageCount) : t.attachment) : undefined
+          }
+          onClick={onLocate}
+        >
+          {meta && (
+            <span className="hs-meta">
+              <strong>{role}</strong>
+              {tool && !isMessage && <span>{toolName(tool.name, locale)}</span>}
+              {prompt && (
+                <span>
+                  {t.replyTo}
+                  {prompt}
+                </span>
+              )}
             </span>
-          </span>
-        )}
-        {!expanded && (
-          <span ref={preview} className="hs-text">
-            <MarkedText
-              text={body || (!quote && !row.imageCount && !row.files?.length ? t.attachment : "")}
-              terms={terms}
-            />
-          </span>
-        )}
-        {expanded && (
-          <span className="hs-locate">
-            {t.context} <ArrowUpRight size={13} />
-          </span>
-        )}
-      </button>
-      {button}
+          )}
+          {!expanded && quote && (
+            <span className="hs-extract hs-citation">
+              <small>{t.citation}</small>
+              <span>
+                <MarkedText text={quote} terms={terms} />
+              </span>
+            </span>
+          )}
+          {!expanded && (
+            <span ref={preview} className="hs-text">
+              <MarkedText
+                text={body || (!quote && !row.imageCount && !row.files?.length ? t.attachment : "")}
+                terms={terms}
+              />
+            </span>
+          )}
+          {expanded && (
+            <span className="hs-locate">
+              {t.context} <ArrowUpRight size={13} />
+            </span>
+          )}
+        </button>
+        <span className="hs-side">{stamp}</span>
+        <span className="hs-mark-slot">{button}</span>
+      </div>
       {expandable && (
         <Button
           className="hs-expand"
