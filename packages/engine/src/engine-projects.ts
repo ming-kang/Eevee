@@ -53,7 +53,7 @@ import { finishProjectDeletion } from "./project-deletion.ts";
 import type { ProjectOpsDeps } from "./project-ops-deps.ts";
 import { assertWorkspacesReady } from "./readiness.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
-import type { EngineStore } from "./store.ts";
+import { type EngineStore, mergeToolsSettings } from "./store.ts";
 import { buildUserMessageContent } from "./workspace-attachments.ts";
 import { createDirectoryBrowser } from "./workspace-directory.ts";
 import { fileNotFound, requireWorkspace, resolveWorkspaceRef } from "./workspace-files.ts";
@@ -151,6 +151,7 @@ async function prepareMessageContent(
     requestId: request.requestId,
     ...(original.attachments && { attachments: original.attachments }),
     workspaces: projectFileRoots(project),
+    tools: mergeToolsSettings(deps.knobs.current().tools, project.tools),
     model,
   });
   if (deps.requireProject(projectId).workspaceRevision !== project.workspaceRevision)

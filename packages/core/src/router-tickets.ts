@@ -68,14 +68,12 @@ function formatWorkerText(
   activity: TicketWorkerActivity,
   taskCounts: TaskCounts,
 ): string {
-  const link = workerReplyLink(worker);
   return [
     `Worker ${worker.id} [${activity}] ${worker.title}${worker.profile ? ` · ${worker.profile}` : ""}`,
+    `  Directory: ${worker.cwd}`,
     taskCounts.activeTasks && `  Background tasks: ${taskCounts.activeTasks} running`,
     worker.failure &&
       `  Failure: ${worker.failure.reason}${worker.failure.detail ? ` — ${worker.failure.detail}` : ""}`,
-    worker.reply &&
-      `  Latest reply: ${link}${worker.reply.summary ? ` — ${worker.reply.summary}` : ""}`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -109,21 +107,25 @@ export async function routerTicketViewInTx(tx: Tx, ticket: StoredTicket): Promis
     `Revision: ${ticket.revision}`,
     `Open Workers: ${open.length} · Running Workers: ${running} · Background tasks: ${totalTaskCounts.activeTasks} running, ${totalTaskCounts.failedTasks} failed`,
   ];
-  const shown = states.filter(
-    ({ worker }) =>
-      worker.closedAt === undefined || worker.reply !== undefined || worker.failure !== undefined,
-  );
-  const visible =
-    shown.length > 20
-      ? [
-          ...open.slice(0, 10),
-          ...shown.filter(({ worker }) => worker.closedAt !== undefined).slice(-10),
-        ]
-      : shown;
-  const deduped = [...new Map(visible.map((entry) => [entry.worker.id, entry])).values()];
-  for (const { text } of deduped) lines.push(text);
-  if (deduped.length < states.length)
-    lines.push(`${states.length - deduped.length} earlier closed Workers omitted.`);
+  const visible = open.slice(0, 20);
+  const closed = states.filter(({ worker }) => worker.closedAt !== undefined);
+  const slots = 20 - visible.length;
+  if (slots)
+    visible.push(...closed.filter(({ worker }) => worker.reply || worker.failure).slice(-slots));
+  for (const { text, worker } of visible) {
+    lines.push(text);
+    if (worker.reply)
+      lines.push(
+        `  Latest reply: ${workerReplyLink(worker)}${worker.reply.summary ? ` — ${worker.reply.summary}` : ""}`,
+      );
+  }
+  const others = open.slice(visible.length);
+  if (others.length)
+    lines.push(
+      `Other open Workers (${others.length}): ${others.map(({ worker }) => worker.id).join(", ")}`,
+    );
+  const omitted = states.length - visible.length - others.length;
+  if (omitted) lines.push(`${omitted} closed Worker${omitted === 1 ? "" : "s"} omitted.`);
   lines.push(...(await awaitingUserLinesInTx(tx, ticket.id)));
   return lines.join("\n");
 }

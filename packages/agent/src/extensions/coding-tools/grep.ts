@@ -18,7 +18,6 @@ const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_STDERR_CHARS = 16 * 1024;
 
 const grepStructuredOutput = obj({
-  base: opt(str()),
   matches: arr(obj({ path: str(), line: num(), text: str() })),
   truncated: bool(),
   matchLimitReached: opt(num()),

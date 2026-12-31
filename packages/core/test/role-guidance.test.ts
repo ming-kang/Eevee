@@ -80,16 +80,16 @@ test("roles keep the user's authority and the boundary between the two conversat
     assert.equal(worker.tools.has(name), false);
   }
   assert.equal(worker.tools.has("end_turn"), true);
-  assert.match(router.tools.get("read") ?? "", /latest reply/);
-  assert.equal(worker.tools.get("read"), router.tools.get("read"));
-  assert.match(worker.tools.get("read") ?? "", /eevee:w-2\/m-4/);
+  assert.match(router.tools.get("open") ?? "", /latest reply/);
+  assert.equal(worker.tools.get("open"), router.tools.get("open"));
+  assert.match(worker.tools.get("open") ?? "", /eevee:w-2\/m-4/);
 });
 
 test("role guidance includes collaboration and messaging rules only when their tools are available", async (t) => {
   const directOnly = await openTestProject({
     config: {
       toolPolicy: {
-        router: { worker: false, ticket: false, read: false, local_path: true, end_turn: false },
+        router: { worker: false, ticket: false, read: false, open: false, end_turn: false },
       },
     },
   });
@@ -97,9 +97,9 @@ test("role guidance includes collaboration and messaging rules only when their t
   const directRouter = await prompt(directOnly.project, directOnly.project.root);
   const directRole = directRouter.sections.get("router-role") ?? "";
   assert.equal(directRouter.tools.has("worker"), false);
-  assert.equal(directRouter.tools.has("local_path"), false);
+  assert.equal(directRouter.tools.has("open"), false);
   const disabled = await directOnly.project.root.agent(BACKGROUND_CONTEXT);
-  assert.ok(!disabled.callable.some((tool) => tool.name === "local_path"));
+  assert.ok(!disabled.callable.some((tool) => tool.name === "open"));
   assert.equal(directRouter.tools.has("ticket"), false);
   assert.equal(directRouter.tools.has("end_turn"), false);
   assert.match(directRole, /History, quotes and notices are context/);
@@ -107,7 +107,9 @@ test("role guidance includes collaboration and messaging rules only when their t
   assert.doesNotMatch(directRole, /Worker|delegate|sole author|end quietly|use history/i);
 
   const quietWorker = await openTestProject({
-    config: { toolPolicy: { worker: { message_router: false, history: false, read: false } } },
+    config: {
+      toolPolicy: { worker: { message_router: false, history: false, read: false, open: false } },
+    },
   });
   t.after(() => quietWorker.close());
   const started = await startTicket(quietWorker.project, {
@@ -123,10 +125,10 @@ test("role guidance includes collaboration and messaging rules only when their t
   assert.equal(workerPrompt.tools.has("message_router"), false);
   assert.equal(workerPrompt.tools.has("history"), false);
   assert.equal(workerPrompt.tools.has("read"), false);
-  assert.equal(workerPrompt.tools.has("local_path"), false);
+  assert.equal(workerPrompt.tools.has("open"), false);
   assert.ok(
     !(await conversation.agent(BACKGROUND_CONTEXT)).callable.some(
-      (tool) => tool.name === "read" || tool.name === "local_path",
+      (tool) => tool.name === "read" || tool.name === "open",
     ),
   );
   const workerRole = workerPrompt.sections.get("worker-role") ?? "";
@@ -145,7 +147,9 @@ test("without the ticket tool the Router can still delegate on an existing open 
 
 test("disabled tools leave no invocation hints while file links still work", async (t) => {
   const f = await openTestProject({
-    config: { toolPolicy: { router: { read: false, worker: false, codemode: false } } },
+    config: {
+      toolPolicy: { router: { read: false, open: false, worker: false, codemode: false } },
+    },
   });
   t.after(() => f.close());
   const { sections, tools } = await prompt(f.project, f.project.root);

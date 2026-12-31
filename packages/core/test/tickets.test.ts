@@ -399,11 +399,11 @@ test("Ticket Markdown lifecycle: open, brief, reply, close, Markdown checkbox ed
     const latest = lastNonSystem(context);
     const text = latest ? messageText(latest) : "";
     if (latest?.role === "user" && text.includes("Verify baseline.csv")) {
-      return fauxAssistantMessage([fauxToolCall("read", { path: "eevee:t-2" })], {
+      return fauxAssistantMessage([fauxToolCall("open", { ref: "eevee:t-2" })], {
         stopReason: "toolUse",
       });
     }
-    if (latest?.role === "toolResult" && latest.toolName === "read") {
+    if (latest?.role === "toolResult" && latest.toolName === "open") {
       readResults.push(text);
       return fauxAssistantMessage("Initial ticket work done.");
     }

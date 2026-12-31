@@ -387,7 +387,7 @@ test("Tree and history share attributed marks but keep original messages and mod
     if (action === "unmark") return history({ action, target });
     if (action === "browse") return history({ action, marked: true });
     if (action === "original")
-      return reply([fauxToolCall("read", { path: target })], { stopReason: "toolUse" });
+      return reply([fauxToolCall("open", { ref: target })], { stopReason: "toolUse" });
     return history({ action: "search", marked: true, query: "备忘" });
   };
   await withTestEngine(

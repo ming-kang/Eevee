@@ -307,18 +307,18 @@ test("HOME relocation and index rebuild keep Ticket decisions, annotations, Mark
 
     const responseFactory: FauxResponseFactory = (context) => {
       const last = lastMessage(context);
-      const readCall = (path: string) =>
-        fauxAssistantMessage([fauxToolCall("read", { path })], { stopReason: "toolUse" });
+      const openCall = (ref: string) =>
+        fauxAssistantMessage([fauxToolCall("open", { ref })], { stopReason: "toolUse" });
       if (last?.role === "toolResult") {
         toolOutputs.push(messageText(last));
         const step = toolOutputs.length % 3;
-        if (step === 1) return readCall(missingRef);
-        if (step === 2) return readCall(staleTicketRef);
+        if (step === 1) return openCall(missingRef);
+        if (step === 2) return openCall(staleTicketRef);
         return fauxAssistantMessage("Sources checked");
       }
       const text = last ? messageText(last) : "";
       if (text.endsWith("核对来源")) {
-        return readCall(exactRef);
+        return openCall(exactRef);
       }
       return fauxAssistantMessage("已记录");
     };

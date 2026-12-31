@@ -100,6 +100,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
     config,
     getIndex: options.routerHistory,
     openAsset: options.openAsset,
+    images: processor,
   };
   const extensions: Extension[] = [
     createBaseExtension({

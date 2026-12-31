@@ -74,6 +74,52 @@ test("settled details.calls: childId `<callId>/c<id>`, order, subject path over 
   assert.ok(sum.includes("Read ×2"), sum);
 });
 
+test("nested open targets use args.ref and optional subject.ref fallback, never path of a path result", () => {
+  const settled = codeModeModel(
+    step({
+      details: {
+        calls: [
+          { id: 1, name: "open", args: '{"ref":"eevee:ws-2/src/a.ts","as":"path"}', status: "ok" },
+          {
+            id: 2,
+            name: "open",
+            args: '{"ref":"eevee:work/long-cut...',
+            status: "running",
+            subject: { ref: "eevee:work/full.md", path: "/tmp/work" },
+          },
+          {
+            id: 3,
+            name: "open",
+            args: '{"ref":"eevee:work/args-first.md"}',
+            status: "ok",
+            subject: { path: "/tmp/should-not-win" },
+          },
+        ],
+      },
+    }),
+  );
+  assert.deepEqual(
+    settled.children.map((child) => child.target),
+    ["eevee:ws-2/src/a.ts", "eevee:work/full.md", "eevee:work/args-first.md"],
+  );
+  const live = codeModeModel(
+    step({
+      status: "running",
+      resultId: undefined,
+      nested: [
+        {
+          callId: "cm-1/live1",
+          parentCallId: "cm-1",
+          name: "open",
+          status: "running",
+          arguments: { ref: "eevee:work/live.md", as: "path" },
+        },
+      ],
+    }),
+  );
+  assert.equal(live.children[0]?.target, "eevee:work/live.md");
+});
+
 test("codeModeTarget never exposes argsText or secrets from cut or MCP args", () => {
   const secret = "TOP_SECRET_THOUGHT_OR_TOKEN_SENTINEL";
   const cut = `{"thinking":"${secret}","token":"${secret}"`;

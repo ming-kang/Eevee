@@ -51,6 +51,7 @@ export function toolLineContent(step: ToolStep, exitLabel: string): string {
   const args = step.args ?? {};
   let base = "";
   if (typeof args.command === "string") base = args.command;
+  else if (step.name === "open" && typeof args.ref === "string") base = args.ref;
   else if (typeof args.pattern === "string") {
     base = typeof args.path === "string" ? `${args.pattern} · ${args.path}` : args.pattern;
   } else if (typeof args.path === "string") base = args.path;
@@ -430,7 +431,8 @@ export function toolInputDetail(
   ) {
     parts.push(`timeout: ${args.timeout}`);
   }
-  if (step.name === "read") {
+  if (step.name === "open" && args.as === "path") parts.push("as: path");
+  if (step.name === "read" || step.name === "open") {
     const range: string[] = [];
     if (typeof args.offset === "number" && Number.isFinite(args.offset))
       range.push(`offset: ${args.offset}`);

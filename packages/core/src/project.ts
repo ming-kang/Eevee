@@ -37,7 +37,7 @@ import { agentOperations } from "./agents.ts";
 import { createRouterCompactor } from "./compaction-placement.ts";
 import { readRouterQuestion, readRouterQuestions } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import type { OpenInputAsset } from "./extensions/router-read.ts";
+import type { OpenInputAsset } from "./extensions/open-files.ts";
 import { setMark } from "./history/marks.ts";
 import type { RouterHistoryIndex } from "./history/records.ts";
 import { readFileThreads } from "./history/threads.ts";

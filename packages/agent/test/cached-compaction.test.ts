@@ -189,9 +189,9 @@ test("extractFileOps and checkpointSummary ignore prior handoff file tags and tr
           { type: "toolCall", id: "c2", name: "edit", arguments: { path: "shared.ts" } },
           { type: "toolCall", id: "c3", name: "write", arguments: { path: "written.ts" } },
           { type: "toolCall", id: "c5", name: "edit", arguments: { path: "failed.ts" } },
-          { type: "toolCall", id: "c6", name: "read", arguments: { path: "eevee:m-27" } },
-          { type: "toolCall", id: "c7", name: "read", arguments: { path: "eevee:guide/genui" } },
-          { type: "toolCall", id: "c8", name: "read", arguments: { path: "eevee:t-1" } },
+          { type: "toolCall", id: "c6", name: "open", arguments: { ref: "eevee:m-27" } },
+          { type: "toolCall", id: "c7", name: "open", arguments: { ref: "eevee:guide/genui" } },
+          { type: "toolCall", id: "c8", name: "open", arguments: { ref: "eevee:t-1" } },
         ],
         "toolUse",
       ),
@@ -201,9 +201,9 @@ test("extractFileOps and checkpointSummary ignore prior handoff file tags and tr
       toolResultMsg("c2", "edit", "ok"),
       toolResultMsg("c3", "write", "ok"),
       { ...toolResultMsg("c5", "edit", "failed"), isError: true },
-      toolResultMsg("c6", "read", "original"),
-      toolResultMsg("c7", "read", "guide"),
-      toolResultMsg("c8", "read", "ticket"),
+      toolResultMsg("c6", "open", "original"),
+      toolResultMsg("c7", "open", "guide"),
+      toolResultMsg("c8", "open", "ticket"),
     ]),
     makeEntry(4, "pi.assistant", [
       assistantMsg(
@@ -233,32 +233,57 @@ test("extractFileOps and checkpointSummary ignore prior handoff file tags and tr
   assert.deepEqual(collector.finish(), extractFileOps(entries));
 });
 
-test("compaction keeps bound workspace files without views and skips unresolved queries", () => {
-  const path = "eevee:p-0123456789/ws-2/a%20b.txt";
+test("compaction records content previews but not paths, directories, failures or logical records", () => {
+  const ref = "eevee:p-0123456789/ws-2/a%20b.txt";
   const entries = [
     makeEntry(1, "pi.assistant", [
       assistantMsg(
         [
-          { type: "toolCall", id: "r", name: "read", arguments: { path: `${path}#L2-L4` } },
-          { type: "toolCall", id: "w", name: "write", arguments: { path: "eevee:file/query.txt" } },
+          { type: "toolCall", id: "r", name: "open", arguments: { ref: `${ref}#L2-L4` } },
+          {
+            type: "toolCall",
+            id: "w",
+            name: "open",
+            arguments: { ref: "eevee:work/report.txt", as: "path" },
+          },
+          { type: "toolCall", id: "dir", name: "open", arguments: { ref: "eevee:work/data/" } },
+          { type: "toolCall", id: "err", name: "open", arguments: { ref: "eevee:work/missing" } },
+          { type: "toolCall", id: "native", name: "read", arguments: { path: "notes.md" } },
         ],
         "toolUse",
       ),
     ]),
     makeEntry(2, "pi.tool_result", [
-      toolResultMsg("r", "read", "text"),
-      toolResultMsg("w", "write", "ok"),
+      { ...toolResultMsg("r", "open", "text"), details: { fileRef: ref } },
+      toolResultMsg("w", "open", "path"),
+      toolResultMsg("dir", "open", "listing"),
+      { ...toolResultMsg("err", "open", "failure"), isError: true },
+      toolResultMsg("native", "read", "notes"),
       {
         ...toolResultMsg("c", "codemode", "ok"),
-        details: { calls: [{ name: "edit", status: "ok", subject: { path } }] },
+        details: {
+          calls: [
+            {
+              name: "open",
+              status: "ok",
+              subject: {
+                ref: "eevee:work/nested.txt#L2",
+                fileRef: "eevee:work/nested.txt",
+                as: "content",
+              },
+            },
+            { name: "open", status: "ok", subject: { ref: "eevee:work/path.txt", as: "path" } },
+            { name: "open", status: "ok", subject: { ref: "eevee:t-1", as: "content" } },
+            { name: "edit", status: "ok", subject: { path: "changed.ts" } },
+          ],
+        },
       },
     ]),
   ];
   const ops = extractFileOps(entries);
-  assert.deepEqual([...ops.read], [path]);
-  assert.deepEqual([...ops.edited], [path]);
+  assert.deepEqual([...ops.read], [ref, "notes.md", "eevee:work/nested.txt"]);
+  assert.deepEqual([...ops.edited], ["changed.ts"]);
   assert.deepEqual([...ops.written], []);
-  assert.deepEqual(checkpointSummary("done", ops).readFiles, []);
 });
 
 test("checkpoint summaries retain file counts and a bounded sample of complete modified paths", () => {

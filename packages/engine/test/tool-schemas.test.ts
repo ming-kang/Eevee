@@ -104,17 +104,25 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
     const workerTools = worker.tools ?? [];
     for (const tool of [...routerTools, ...workerTools]) {
       assert.ok(tool.description.trim(), `${tool.name} needs a description`);
-      if (tool.name !== "history" && tool.name !== "local_path")
+      if (tool.name !== "history" && tool.name !== "open")
         assert.deepEqual(tool.callers, ["model"], tool.name);
     }
     assert.deepEqual(
       new Set(workerTools.map((tool) => tool.name)),
-      new Set(["history", "message_router", "end_turn", "local_path"]),
+      new Set(["history", "message_router", "end_turn", "open"]),
+    );
+    assert.equal(
+      routerTools.some((tool) => tool.name === "open"),
+      true,
     );
     for (const tools of [routerTools, workerTools]) {
-      const localPath = tools.find((tool) => tool.name === "local_path");
-      assert.ok(localPath);
-      assert.equal(localPath.callers, undefined);
+      const openTool = tools.find((tool) => tool.name === "open");
+      assert.ok(openTool);
+      assert.equal(openTool.callers, undefined);
+      assert.ok(isRecord(openTool.parameters));
+      const openProperties = openTool.parameters.properties as Record<string, unknown>;
+      for (const field of ["ref", "as", "offset", "limit"])
+        assert.ok(field in openProperties, `open missing parameter ${field}`);
       const endTurn = tools.find((tool) => tool.name === "end_turn");
       assert.ok(endTurn && isRecord(endTurn.parameters));
       assert.deepEqual(endTurn.parameters.properties, {});

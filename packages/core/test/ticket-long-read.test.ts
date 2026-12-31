@@ -66,7 +66,7 @@ test("long formatTicketBrief gives lead, outline, omitted range and revision-pin
   assert.ok(brief.includes("Lead conclusion: ship the bridge with safe defaults."));
   assert.match(brief, /L\d+ ## Section 2 /);
   assert.match(brief, /lines \d+-\d+ of \d+/i);
-  assert.match(brief, /read\(\{ path: "eevee:t-1\?revision=7&offset=\d+" \}\)/);
+  assert.match(brief, /First incomplete line: eevee:t-1\?revision=7&offset=\d+/);
   assert.ok(!brief.includes("TAIL-SECRET-MARKER"));
   assert.ok(!brief.includes("LONG-END"));
 });
@@ -173,7 +173,7 @@ test("Ticket read pages exact long lines with charOffset and rejects stale revis
           unknown
         >[];
         return reply(
-          args.map((arg) => call("read", arg as Parameters<typeof call>[1])),
+          args.map((arg) => call("open", arg as Parameters<typeof call>[1])),
           {
             stopReason: "toolUse",
           },
@@ -260,8 +260,8 @@ test("Ticket read pages exact long lines with charOffset and rejects stale revis
   await waitFor(() => isProjectQuiet(project), "worker ready");
   const scope = { ticketId: started.id, workerId: started.workerId };
 
-  const trailer = /\n\[Continue Ticket: read\(\{ path: "([^"]+)" \}\)\]$/;
-  const [initial] = await runReads([{ path: `eevee:${started.id}` }], scope);
+  const trailer = /\n\[Continue Ticket: open\(\{ ref: "([^"]+)" \}\)\]$/;
+  const [initial] = await runReads([{ ref: `eevee:${started.id}` }], scope);
   assert.equal(initial?.isError, false);
   assert.ok(initial && content.startsWith(initial.first.replace(trailer, "")));
   assert.ok(initial.first.replace(trailer, "").length > 20_000);
@@ -270,13 +270,13 @@ test("Ticket read pages exact long lines with charOffset and rejects stale revis
     .revision;
 
   const brief = formatTicketBrief({ id: started.id, content, revision: initialRevision });
-  const continuation = /read\(\{ path: "([^"]+\?revision=\d+&offset=(\d+))"/.exec(brief);
+  const continuation = /First incomplete line: (eevee:t-1\?revision=\d+&offset=(\d+))/.exec(brief);
   const heading = /L(\d+) ## More details/.exec(brief);
   assert.ok(continuation?.[1] && heading?.[1]);
   const [continued, outlined] = await runReads(
     [
-      { path: continuation[1], limit: 1 },
-      { path: `eevee:${started.id}`, offset: Number(heading[1]), limit: 1 },
+      { ref: continuation[1], limit: 1 },
+      { ref: `eevee:${started.id}`, offset: Number(heading[1]), limit: 1 },
     ],
     scope,
   );
@@ -291,7 +291,7 @@ test("Ticket read pages exact long lines with charOffset and rejects stale revis
   while (nextPath && pages < 10) {
     pages++;
     const path: string = nextPath;
-    const [page] = await runReads([{ path }], scope);
+    const [page] = await runReads([{ ref: path }], scope);
     assert.equal(page?.isError, false, `${path} failed: ${page?.full}`);
     assert.ok(page?.first.isWellFormed());
     assembled += page.first.replace(trailer, "");
@@ -302,7 +302,7 @@ test("Ticket read pages exact long lines with charOffset and rejects stale revis
   assert.equal(assembled, longLine);
 
   const [beforeEdit] = await runReads(
-    [{ path: `eevee:${started.id}?revision=${initialRevision}&offset=${longLineNumber + 1}` }],
+    [{ ref: `eevee:${started.id}?revision=${initialRevision}&offset=${longLineNumber + 1}` }],
     scope,
   );
   assert.ok(beforeEdit?.first.startsWith("last line"));
@@ -310,7 +310,7 @@ test("Ticket read pages exact long lines with charOffset and rejects stale revis
   const edited = await replaceBody(project, started.id, "last line", "last line CHANGED");
   assert.ok(edited.revision > initialRevision);
   const [stale] = await runReads(
-    [{ path: `eevee:${started.id}?revision=${initialRevision}&offset=${longLineNumber + 1}` }],
+    [{ ref: `eevee:${started.id}?revision=${initialRevision}&offset=${longLineNumber + 1}` }],
     scope,
   );
   assert.equal(stale?.isError, true);
@@ -318,13 +318,13 @@ test("Ticket read pages exact long lines with charOffset and rejects stale revis
   assert.match(stale?.full ?? "", /re-read/i);
 
   const [fresh] = await runReads(
-    [{ path: `eevee:${started.id}`, offset: longLineNumber + 1, limit: 1 }],
+    [{ ref: `eevee:${started.id}`, offset: longLineNumber + 1, limit: 1 }],
     scope,
   );
   assert.equal(fresh?.isError, false);
   assert.equal(fresh?.first.replace(trailer, ""), "last line CHANGED");
 
-  const [routerView] = await runReads([{ path: `eevee:${started.id}` }]);
+  const [routerView] = await runReads([{ ref: `eevee:${started.id}` }]);
   assert.equal(routerView?.isError, false);
   assert.ok(routerView?.first.includes(`?revision=${edited.revision}&offset=`));
   assert.ok(routerView?.first.includes("# Paged"));
@@ -336,15 +336,15 @@ test("Ticket read pages exact long lines with charOffset and rejects stale revis
     "  let current = start, acc = '', pages = 0;",
     "  while (current && pages < 10) {",
     "    pages++;",
-    "    const part = await tools.read({ path: current });",
-    '    const m = part.match(/\\n\\[Continue Ticket: read\\(\\{ path: "([^"]+)" \\}\\)\\]$/);',
+    "    const part = await tools.open({ ref: current });",
+    '    const m = part.match(/\\n\\[Continue Ticket: open\\(\\{ ref: "([^"]+)" \\}\\)\\]$/);',
     "    acc += m ? part.slice(0, m.index) : part;",
     "    current = m && m[1].includes('charOffset=') ? m[1] : null;",
     "  }",
     "  return { acc, pages };",
     "};",
     `const okRun = await run(${JSON.stringify(`eevee:${started.id}?revision=${currentRevision}&offset=${longLineNumber}`)});`,
-    `const stale = await tools.read({ path: ${JSON.stringify(`eevee:${started.id}?revision=${initialRevision}&offset=${longLineNumber + 1}`)} }).then(() => 'ALLOWED', (e) => String(e));`,
+    `const stale = await tools.open({ ref: ${JSON.stringify(`eevee:${started.id}?revision=${initialRevision}&offset=${longLineNumber + 1}`)} }).then(() => 'ALLOWED', (e) => String(e));`,
     `const exact = okRun.acc === ${JSON.stringify(longLine)};`,
     "const rejected = stale !== 'ALLOWED' && stale.includes('revision') && stale.includes('re-read');",
     "const leaked = stale.includes('BEGIN-x');",

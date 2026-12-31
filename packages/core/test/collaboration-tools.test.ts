@@ -6,6 +6,8 @@ import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { TicketId, ticketTodoProgress, WorkerId } from "@eevee/protocol";
 import { AgentScheduleDoc } from "../src/docs.ts";
 import { createRouterTicketTool } from "../src/extensions/router-ticket.ts";
+import { routerTicketViewInTx } from "../src/router-tickets.ts";
+import { requireTicketInTx } from "../src/ticket-store.ts";
 import { workerConversationId } from "../src/ticket-workers.ts";
 import {
   fauxResponses,
@@ -65,6 +67,7 @@ test("ticket tool implements Markdown open, edit, close, list and atomic idle cl
       .filter((message) => message.role === "toolResult")
       .map((message) => ({
         name: message.toolName,
+        details: message.details,
         isError: message.isError,
         text: messageText(message),
       }));
@@ -235,7 +238,7 @@ test("ticket tool implements Markdown open, edit, close, list and atomic idle cl
     [true, true],
   );
 
-  const readView = await invoke([{ name: "read", args: { path: `eevee:${ticketId}` } }]);
+  const readView = await invoke([{ name: "open", args: { ref: `eevee:${ticketId}` } }]);
   assert.equal(readView[0]?.isError, false);
   assert.match(readView[0]?.text ?? "", /# Plan/);
   assert.match(readView[0]?.text ?? "", /- \[x\] first/);
@@ -247,13 +250,48 @@ test("ticket tool implements Markdown open, edit, close, list and atomic idle cl
   }
   const listAll = await invoke([{ name: "ticket", args: { action: "list" } }]);
   const lines = listAll[0]?.text.split("\n").filter((line) => line.startsWith("- ")) ?? [];
-  assert.ok(lines.length <= 21, `bounded list returned ${lines.length} lines`);
+  assert.equal(lines.length, 21);
+  assert.match(listAll[0]?.text ?? "", /20 most recently closed of 25 matching closed Tickets/);
+  assert.partialDeepStrictEqual(listAll[0]?.details, { truncated: true });
   assert.ok(lines.some((line) => line.includes(`${ticketId} [open]`)));
   assert.ok(lines.every((line) => /revision \d+/.test(line)));
   const listQuery = await invoke([{ name: "ticket", args: { action: "list", query: "Plan" } }]);
   assert.match(listQuery[0]?.text ?? "", /t-1 \[open\] Plan/);
   assert.match(listQuery[0]?.text ?? "", /revision 4/);
   assert.doesNotMatch(listQuery[0]?.text ?? "", /Extra 1/);
+});
+
+test("the Ticket view keeps every open Worker discoverable and counts closed Workers separately", async (t) => {
+  const f = await openTestProject({ config: { limits: { maxActiveWorkers: 0 } } });
+  t.after(() => f.close());
+  const { project } = f;
+  const ticket = await routerCreateTicket(project, { content: "# Capacity" });
+  const view = () =>
+    project.harness.commit(
+      async (tx) => routerTicketViewInTx(tx, await requireTicketInTx(tx, ticket.id)),
+      BACKGROUND_CONTEXT,
+    );
+  const workers = [];
+  for (let i = 1; i <= 21; i++) {
+    const { workerId } = await routerSendTicket(
+      project,
+      ticket.id,
+      { kind: "start", profile: "Balanced", title: `Member ${i}` },
+      "Wait",
+    );
+    workers.push(workerId);
+    if (i === 20) assert.doesNotMatch(await view(), /omitted|Other open/);
+  }
+  const body = await view();
+  assert.equal(body.match(/\[queued\]/g)?.length, 20);
+  assert.ok(body.includes(`Other open Workers (1): ${workers[20]}`));
+  assert.doesNotMatch(body, /closed Worker/i);
+  assert.ok(workers[0]);
+  await project.router.work.closeWorker(workers[0], "router", BACKGROUND_CONTEXT);
+  const mixed = await view();
+  assert.match(mixed, /Open Workers: 20/);
+  assert.match(mixed, /1 closed Worker omitted/);
+  assert.doesNotMatch(mixed, /Other open/);
 });
 
 test("ticket model tool batches edits, targets guidance, closes with final edits and enforces revisions", async (t) => {
@@ -333,6 +371,7 @@ test("ticket model tool batches edits, targets guidance, closes with final edits
     ],
   });
   assert.equal(invalidGuidance.isError, true);
+  assert.doesNotMatch(textOf(invalidGuidance), /Guidance queued/);
   assert.equal((await project.tickets.get(TicketId.from(1))).revision, 1);
   assert.deepEqual(
     await project.harness.snapshot(AgentScheduleDoc, BACKGROUND_CONTEXT),
@@ -351,6 +390,7 @@ test("ticket model tool batches edits, targets guidance, closes with final edits
   });
   assert.equal(edited.isError ?? false, false);
   assert.match(textOf(edited), /Updated t-1 .*revision 2/);
+  assert.ok(textOf(edited).endsWith(`Guidance queued for ${startedA.workerId}.`));
   const afterEdit = await project.tickets.get(TicketId.from(1));
   assert.equal(afterEdit.content, "# Plan v2\n\nStart at home.\n");
   assert.equal(afterEdit.revision, 2);
@@ -378,6 +418,7 @@ test("ticket model tool batches edits, targets guidance, closes with final edits
   });
   assert.equal(noop.isError ?? false, false);
   assert.match(textOf(noop), /Unchanged t-1 .*revision 2/);
+  assert.ok(textOf(noop).endsWith("No guidance queued."));
   assert.deepEqual(noop.details, {
     ticketId: "t-1",
     title: "Plan v2",

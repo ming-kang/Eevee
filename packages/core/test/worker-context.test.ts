@@ -284,14 +284,14 @@ for (const native of [false, true]) {
               .filter((m) => m.role === "user" || m.role === "toolResult")
               .map(messageText),
           );
-          return reply([call("read", { path: `eevee:${ticketId}` })], { stopReason: "toolUse" });
+          return reply([call("open", { ref: `eevee:${ticketId}` })], { stopReason: "toolUse" });
         }
         if (text.endsWith("Check Windows paths.")) return reply(initialReply);
         if (text.endsWith("Old direction.")) return reply(oldReply);
         if (text.endsWith("Preserve legacy flags.")) return reply(recentReply);
         if (
           last?.role === "toolResult" &&
-          last.toolName === "read" &&
+          last.toolName === "open" &&
           ctx.messages.some((message) => messageText(message).endsWith("Continue now"))
         ) {
           requests.push(

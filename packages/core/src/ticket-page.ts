@@ -22,6 +22,7 @@ export function parseTicketPath(path: string): { basePath: string; query: Ticket
   if (at < 0) return { basePath: path, query: {} };
   const basePath = path.slice(0, at);
   const params = new URLSearchParams(path.slice(at + 1));
+  if (!params.size) throw new Error("Empty Ticket query.");
   let revision: number | undefined;
   let offset: number | undefined;
   let limit: number | undefined;
@@ -145,7 +146,7 @@ export function ticketPageLines(
 
   const body = parts.join("\n");
   const href = next ? ticketPageHref(options.basePath, options.revision, next) : undefined;
-  const content = href ? `${body}\n[Continue Ticket: read({ path: "${href}" })]` : body;
+  const content = href ? `${body}\n[Continue Ticket: open({ ref: "${href}" })]` : body;
   const revLabel =
     options.revision !== undefined ? `Ticket revision ${options.revision}. ` : "Ticket ";
   const diagnostics: ToolDiagnostic[] = [];

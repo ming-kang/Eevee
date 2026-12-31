@@ -150,10 +150,32 @@ test("taskLineState aligns non-zero exit code with Bash warning semantics and ca
   assert.equal(taskLineState(pick(tasks[2]).task), "failed");
 });
 
-test("local_path shows only the requested reference", () => {
-  const path = "eevee:file/文%20件?workspace=ws-2";
-  const [step] = toolSteps([assistant(1, call("p", "local_path", { path }))]);
-  assert.equal(toolLineContent(pick(step), "退出码"), path);
+test("open shows its requested ref and details distinguish path resolution from content range reads", () => {
+  const ref = "eevee:work/docs/文%20件.md";
+  const [step] = toolSteps([assistant(1, call("p", "open", { ref, as: "path" }))]);
+  assert.equal(toolLineContent(pick(step), "退出码"), ref);
+  const detail = toolInputDetail(pick(step), {
+    headerText: ref,
+    headerClipped: false,
+  });
+  assert.ok(detail);
+  assert.ok(detail.includes("as: path"));
+  assert.ok(!detail.includes(ref));
+
+  const [contentStep] = toolSteps([
+    assistant(
+      2,
+      call("c", "open", { ref: "eevee:ws-2/src/a.ts", offset: 20, limit: 40, secret: "x" }),
+    ),
+  ]);
+  assert.equal(toolLineContent(pick(contentStep), "退出码"), "eevee:ws-2/src/a.ts");
+  const contentDetail = toolInputDetail(pick(contentStep), {
+    headerText: "eevee:ws-2/src/a.ts",
+    headerClipped: false,
+  });
+  assert.ok(contentDetail);
+  assert.ok(contentDetail.includes("20") && contentDetail.includes("40"));
+  assert.ok(!contentDetail.includes("as: path") && !contentDetail.includes("secret"));
 });
 
 test("toolLineContent keeps grep pattern when path also present and appends non-zero exit label", () => {

@@ -170,7 +170,7 @@ export type ToolsSettings = Static<typeof ToolsSettingsSchema>;
 
 export const TOGGLEABLE_TOOLS = [
   "read",
-  "local_path",
+  "open",
   "write",
   "edit",
   "bash",
@@ -182,6 +182,11 @@ export const TOGGLEABLE_TOOLS = [
   "grep",
 ] as const;
 export const DEFAULT_DISABLED_TOOLS = ["powershell", "ls", "find", "grep"] as const;
+
+const disabledByDefault: ReadonlySet<string> = new Set(DEFAULT_DISABLED_TOOLS);
+export function toolEnabled(role: AgentRole, name: string, policy?: ToolsSettings): boolean {
+  return policy?.[role]?.[name] ?? !disabledByDefault.has(name);
+}
 
 const API_PROBLEM_FIELDS = {
   code: str({ minLength: 1 }),

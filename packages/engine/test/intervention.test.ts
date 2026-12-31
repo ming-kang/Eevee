@@ -862,22 +862,24 @@ test("two Workers open one Router image directly and in Code Mode; reset revokes
       responseFactory: (ctx) => {
         const last = lastMessage(ctx);
         if (last?.role === "user" && messageText(last).includes("Open a copy"))
-          return fauxAssistantMessage([fauxToolCall("local_path", { path })], {
+          return fauxAssistantMessage([fauxToolCall("open", { ref: path, as: "path" })], {
             stopReason: "toolUse",
           });
         if (last?.role === "user" && messageText(last).includes("Open the original"))
-          return fauxAssistantMessage([fauxToolCall("read", { path })], { stopReason: "toolUse" });
+          return fauxAssistantMessage([fauxToolCall("open", { ref: path })], {
+            stopReason: "toolUse",
+          });
         if (last?.role === "toolResult") {
           results.push(last);
           if (results.length === 3)
-            return fauxAssistantMessage([fauxToolCall("local_path", { path })], {
+            return fauxAssistantMessage([fauxToolCall("open", { ref: path, as: "path" })], {
               stopReason: "toolUse",
             });
           if (results.length === 1)
             return fauxAssistantMessage(
               [
                 fauxToolCall("codemode", {
-                  code: `image(await tools.read({ path: "${path}" }))`,
+                  code: `image(await tools.open({ ref: "${path}" }))`,
                 }),
               ],
               { stopReason: "toolUse" },
@@ -1093,7 +1095,7 @@ test("Router steer to a held Worker is queued once and yields a single final rep
     if (text.endsWith("Hold me")) {
       started = true;
       await gate.promise;
-      return fauxAssistantMessage([fauxToolCall("read", { path: ticketUri })], {
+      return fauxAssistantMessage([fauxToolCall("open", { ref: ticketUri })], {
         stopReason: "toolUse",
       });
     }

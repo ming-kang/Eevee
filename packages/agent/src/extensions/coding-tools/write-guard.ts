@@ -98,16 +98,10 @@ function overrideEnv<K extends keyof ExecutionEnv>(
   });
 }
 
-export function exactFileEnv(env: ExecutionEnv, path: string, beforeWrite?: () => Promise<void>) {
-  const exact = overrideEnv(env, "absolutePath", async (candidate) => {
+export function exactFileEnv(env: ExecutionEnv, path: string) {
+  return overrideEnv(env, "absolutePath", async (candidate) => {
     if (candidate !== path) throw new Error(`Workspace path is no longer available: ${path}`);
     return { ok: true, value: path };
-  });
-  if (!beforeWrite) return exact;
-  return overrideEnv(exact, "writeFile", async (candidate, content, context) => {
-    if (candidate !== path) throw new Error(`Unexpected write target: ${candidate}`);
-    await beforeWrite();
-    return env.writeFile(path, content, context);
   });
 }
 

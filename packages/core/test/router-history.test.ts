@@ -26,7 +26,7 @@ import {
   WorkerId,
 } from "@eevee/protocol";
 import { NoticeEntry, RouterDispatchEntry } from "../src/docs.ts";
-import { resourceLines } from "../src/extensions/router-read.ts";
+import { resourceLines } from "../src/extensions/open-records.ts";
 import { browseHistory, listExchanges } from "../src/history/browse.ts";
 import { searchPreview } from "../src/history/excerpt.ts";
 import { projectExchanges } from "../src/history/projection.ts";
@@ -286,7 +286,7 @@ test("history headers identify image-only messages without reinterpreting litera
   assert.match(eventText({ ...user, text: "", imageCount: 2 }), /\[images: 2\]/);
 });
 
-test("Router read reports unavailable message history when the index is disabled", async (t) => {
+test("Router open reports unavailable message history when the index is disabled", async (t) => {
   let tools: string[] = [];
   const results: string[] = [];
   const fixture = await openTestProject({
@@ -295,7 +295,7 @@ test("Router read reports unavailable message history when the index is disabled
       if (last?.role === "user") {
         tools = getCurrentTools(ctx.messages).map((tool) => tool.name);
         return fauxAssistantMessage(
-          [fauxToolCall("read", { path: messageText(last), offset: 2, limit: 1 })],
+          [fauxToolCall("open", { ref: messageText(last), offset: 2, limit: 1 })],
           { stopReason: "toolUse" },
         );
       }
@@ -307,18 +307,17 @@ test("Router read reports unavailable message history when the index is disabled
   const { project } = fixture;
   await project.router.send("eevee:m-1");
   await project.root.waitForIdle(BACKGROUND_CONTEXT);
-  assert.ok(tools.includes("read") && !tools.includes("history"));
+  assert.ok(tools.includes("open") && !tools.includes("history"));
   assert.match(results[0] ?? "", /History is unavailable/);
 });
 
 test("message reads are line-based and bounded, with character paging for an oversized line", () => {
-  const path = "eevee:m-27";
-  const page = resourceLines("before\noriginal\nafter", { path, offset: 2, limit: 1 });
+  const page = resourceLines("before\noriginal\nafter", { offset: 2, limit: 1 });
   assert.equal(page.output[0]?.text, "original");
   assert.equal(page.structuredOutput, "original");
   assert.match(page.diagnostics[0]?.message ?? "", /offset=3/);
-  assert.throws(() => resourceLines("line", { path, offset: 2 }), /beyond end/);
-  const long = resourceLines("界".repeat(20_000), { path }, "Use history read.");
+  assert.throws(() => resourceLines("line", { offset: 2 }), /beyond end/);
+  const long = resourceLines("界".repeat(20_000), {}, "Use history read.");
   assert.equal(long.structuredOutput, "界".repeat(Math.floor((50 * 1024) / 3)));
   assert.match(long.diagnostics[0]?.message ?? "", /history read/);
 });

@@ -56,7 +56,7 @@ async function openAsset(
   projectDir: string,
   copies: AsyncDisposableStack,
   asset: VerifiedInputAsset,
-  intent: "read" | "local_path",
+  intent: "content" | "path",
   context: Context,
 ) {
   context.abortSignal?.throwIfAborted();
@@ -72,7 +72,7 @@ async function openAsset(
   try {
     if (getOrThrow(await reader.info(context)).size !== asset.size)
       throw unavailable(asset.assetId);
-    if (intent === "local_path") {
+    if (intent === "path") {
       directory = staging.use(await mkdtempDisposable(join(tmpdir(), "eevee-asset-"))).path;
     }
     const header = await verify(reader, asset, context, directory);
@@ -107,7 +107,7 @@ export function createAssetReader(projectDir: string) {
   const inflight = new Set<Promise<unknown>>();
   let closed: Promise<void> | undefined;
   return {
-    async open(asset: VerifiedInputAsset, intent: "read" | "local_path", context: Context) {
+    async open(asset: VerifiedInputAsset, intent: "content" | "path", context: Context) {
       closing.signal.throwIfAborted();
       const task = openAsset(
         projectDir,

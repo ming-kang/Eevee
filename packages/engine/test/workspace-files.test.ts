@@ -369,7 +369,7 @@ test("invalidating a nested mount refreshes both logical trees but not a sibling
   });
 });
 
-test("Pi writes through native aliases and workspace links refresh both warm trees", async () => {
+test("Pi native writes through filesystem aliases and direct paths refresh both warm trees", async () => {
   let nextPath: string | undefined;
   await withTestEngine(
     async ({ client, dir }) => {
@@ -383,13 +383,11 @@ test("Pi writes through native aliases and workspace links refresh both warm tre
         title: "Nested writes",
         workspaces: [app, docs],
       });
-      const root = project.workspaces[1];
-      assert.ok(root);
       const tree = () => client.listProjectFileTree(project.id);
       await tree();
       for (const [name, path] of [
         ["native.md", join(alias, "native.md")],
-        ["uri.md", `eevee:${root.key}/src/uri.md`],
+        ["uri.md", join(docs, "src", "uri.md")],
       ] as const) {
         nextPath = path;
         await client.sendRouterMessage(project.id, { text: `Create ${name}` });

@@ -9,6 +9,7 @@ import {
   AssetId,
   type MessageAttachment,
   parseEeveeRef,
+  type ToolsSettings,
 } from "@eevee/protocol";
 import { buildUserMessageContent } from "../src/workspace-attachments.ts";
 import { roots, withTempDir } from "./helpers.ts";
@@ -128,6 +129,8 @@ test("local references report changed and missing files and never become workspa
     });
     assert.deepEqual(files, [{ ...local, modifiedAt: info.mtimeMs }]);
     assert.match(JSON.stringify(content), /Changed since selection.*new text/);
+    assert.doesNotMatch(JSON.stringify(content), /Use open/);
+    assert.match(JSON.stringify(content), /read.*local/);
     await assert.rejects(
       buildUserMessageContent({ text: "", workspaces: roots(root), attachments: [local, missing] }),
       { code: "file_not_found", status: 404 },
@@ -206,10 +209,12 @@ test("assets keep distinct tool references beyond preview limits and reject a fa
       model: { contextWindow: 1024, input: ["text"] } as Model<Api>,
     });
     assert.deepEqual(windowed.files, attachments);
+    const windowedText = JSON.stringify(windowed.content);
     assert.match(
-      JSON.stringify(windowed.content),
-      /Showing [1-6] of 7 files; read eevee:input\/long-manifest/,
+      windowedText,
+      /Showing [1-6] of 7 files; open eevee:input\/long-manifest for the full list/,
     );
+    assert.match(windowedText, /Use open on the listed references/);
     const textModel = { input: ["text"] } as Model<Api>;
     const result = await buildUserMessageContent({ ...options, model: textModel });
     assert.match(JSON.stringify(result.content), /text-only model/);
@@ -225,6 +230,51 @@ test("assets keep distinct tool references beyond preview limits and reject a fa
       }),
       /wrong project/,
     );
+  });
+});
+
+test("manifest and omission copy follow effective open and history availability, never native read", async () => {
+  await withTempDir(async (root) => {
+    const attachments: MessageAttachment[] = [];
+    for (let i = 0; i < 8; i++) {
+      const name = `item-number-${i}.txt`;
+      await writeFile(join(root, name), `body ${i}`);
+      attachments.push({ kind: "workspace", workspace: "ws-1", path: name });
+    }
+    const render = async (tools?: ToolsSettings, requestId: string | undefined = "tool-hints") => {
+      const { content } = await buildUserMessageContent({
+        text: "x".repeat(8000),
+        requestId,
+        tools,
+        workspaces: roots(root),
+        attachments,
+        model: { contextWindow: 700, input: ["text"] } as Model<Api>,
+      });
+      assert.ok(Array.isArray(content));
+      return content
+        .filter((part) => part.type === "text")
+        .map((part) => part.text)
+        .join("\n");
+    };
+
+    const defaults = await render();
+    assert.match(defaults, /Use open on the listed references/);
+    assert.match(defaults, /open eevee:input\/tool-hints/);
+    assert.doesNotMatch(defaults, /\bread\b/);
+
+    const historyOnly = await render({ router: { open: false, read: true } });
+    assert.match(historyOnly, /use history/);
+    assert.doesNotMatch(historyOnly, /\bopen\b|\bread\b/);
+
+    const noTools = await render({ router: { open: false, history: false, read: false } });
+    assert.match(noTools, /omitted/);
+    assert.doesNotMatch(noTools, /\bopen\b|\bhistory\b|\bread\b/);
+
+    const noRequest = await render({ router: { open: true, history: false } }, "");
+    assert.match(noRequest, /Use open on the listed references/);
+    assert.doesNotMatch(noRequest, /\bhistory\b|eevee:input/);
+    assert.match(noRequest, /full list omitted/);
+    assert.doesNotMatch(noRequest, /listed references for the full list/);
   });
 });
 

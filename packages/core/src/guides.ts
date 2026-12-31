@@ -13,4 +13,4 @@ export function guideText(path: string): string {
 }
 
 export const guideIndex = (tools: readonly { readonly name: string }[]) =>
-  tools.some(({ name }) => name === "read") ? GUIDE.index.trim() : undefined;
+  tools.some(({ name }) => name === "open") ? GUIDE.index.trim() : undefined;

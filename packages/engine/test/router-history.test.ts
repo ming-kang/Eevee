@@ -217,9 +217,9 @@ test("Router recall and links keep earlier turns through a failed-turn retry and
       }
       if (last && messageText(last) === "Recall") return ask({ action: "read", range: "1..999" });
       if (last && messageText(last) === "Old link")
-        return reply([fauxToolCall("read", { path: obsolete })], { stopReason: "toolUse" });
+        return reply([fauxToolCall("open", { ref: obsolete })], { stopReason: "toolUse" });
       if (last && messageText(last) === "Missing link")
-        return reply([fauxToolCall("read", { path: "eevee:m-9999" })], { stopReason: "toolUse" });
+        return reply([fauxToolCall("open", { ref: "eevee:m-9999" })], { stopReason: "toolUse" });
       if (last && messageText(last) === "Search")
         return ask({ action: "search", query: "  项目伙伴  ", source: "user" });
       return reply("Noted.");
@@ -271,7 +271,7 @@ test("Router recall and links keep earlier turns through a failed-turn retry and
   });
 });
 
-test("Worker history stays local while read opens an exact Router message", async () => {
+test("Worker history stays local while open opens an exact Router message", async () => {
   let uri = "";
   let workerTools: string[] = [];
   const results: { failed: boolean; text: string }[] = [];
@@ -282,7 +282,7 @@ test("Worker history stays local while read opens an exact Router message", asyn
       results.push({ failed: last.isError, text: messageText(last) });
       if (results.length === 1) return ask({ action: "read" });
       if (results.length === 2)
-        return reply([fauxToolCall("read", { path: uri })], { stopReason: "toolUse" });
+        return reply([fauxToolCall("open", { ref: uri })], { stopReason: "toolUse" });
       return reply("Finished.");
     }
     workerTools = getCurrentTools(ctx.messages).map((tool) => tool.name);
@@ -305,7 +305,11 @@ test("Worker history stays local while read opens an exact Router message", asyn
         () => results.length === 3,
         "Worker searched and read history and tried the link",
       );
-      assert.ok(workerTools.includes("read") && workerTools.includes("history"));
+      assert.ok(
+        workerTools.includes("open") &&
+          workerTools.includes("read") &&
+          workerTools.includes("history"),
+      );
       assert.deepEqual(
         results.map((result) => result.failed),
         [false, false, false],
@@ -594,15 +598,24 @@ test("file reads leave the index closed, and recall recovers pre-compaction exch
       return reply("Found.");
     }
     const text = last && messageText(last);
-    if (text?.startsWith("Read "))
-      return reply([fauxToolCall("read", { path: text.slice(5) })], { stopReason: "toolUse" });
+    if (text?.startsWith("Read ")) {
+      const target = text.slice(5);
+      return reply(
+        [
+          target.startsWith("eevee:")
+            ? fauxToolCall("open", { ref: target })
+            : fauxToolCall("read", { path: target }),
+        ],
+        { stopReason: "toolUse" },
+      );
+    }
     if (text === "Search through Code Mode") {
       const code =
         'return await tools.history({action: "search", query: "Exact second line", source: "user"});';
       return reply([fauxToolCall("codemode", { code })], { stopReason: "toolUse" });
     }
     if (text?.startsWith("Nested ")) {
-      const code = `return await tools.read({path: ${JSON.stringify(text.slice(7))}, offset: 2, limit: 1});`;
+      const code = `return await tools.open({ref: ${JSON.stringify(text.slice(7))}, offset: 2, limit: 1});`;
       return reply([fauxToolCall("codemode", { code })], { stopReason: "toolUse" });
     }
     if (text === "Recall") return ask({ action: "read", range });

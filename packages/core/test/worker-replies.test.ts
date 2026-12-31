@@ -321,9 +321,9 @@ test("Worker reads updated Ticket after explicit send and editedPaths keep succe
       const m = lastNonSystem(ctx);
       const text = m ? messageText(m) : "";
       if (text === "[Router]\nProceed after edit." && m?.role === "user") {
-        return reply([call("read", { path: ticketRef })], { stopReason: "toolUse" });
+        return reply([call("open", { ref: ticketRef })], { stopReason: "toolUse" });
       }
-      if (m?.role === "toolResult" && m.toolName === "read") {
+      if (m?.role === "toolResult" && m.toolName === "open") {
         reread = text;
         return reply("Updated brief reviewed.");
       }

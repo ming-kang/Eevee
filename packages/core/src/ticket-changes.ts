@@ -79,7 +79,7 @@ async function updateTicketInTx(
   if (ticket.revision !== command.revision)
     throw new ProjectError(
       "revision_conflict",
-      `Ticket ${ticket.id} is now revision ${ticket.revision} (not ${command.revision}). Read eevee:${ticket.id} before retrying.`,
+      `Ticket ${ticket.id} is now revision ${ticket.revision} (not ${command.revision}). Check the current brief (eevee:${ticket.id}) before retrying.`,
     );
   switch (command.action) {
     case "open":

@@ -66,11 +66,11 @@ const png = Buffer.from(
   "hex",
 );
 
-test("read transfers the verified original reader only for previews and creates no copies", async (t) => {
+test("content intent transfers the verified original reader only for previews and creates no copies", async (t) => {
   const { assets, upload, copies, originals } = await fixture(t);
   for (const data of [Buffer.from("first\n第二行"), png, Buffer.alloc(0)]) {
     const { asset } = await upload("data", data);
-    const opened = await assets.open(asset, "read", context);
+    const opened = await assets.open(asset, "content", context);
     assert.equal(opened.kind, "preview");
     try {
       assert.deepEqual(
@@ -84,7 +84,7 @@ test("read transfers the verified original reader only for previews and creates 
   }
   for (const data of [Buffer.from("%PDF-test"), Buffer.alloc(4096), Buffer.from([255, 254])]) {
     const { asset } = await upload("file", data);
-    assert.deepEqual(await assets.open(asset, "read", context), { kind: "binary" });
+    assert.deepEqual(await assets.open(asset, "content", context), { kind: "binary" });
   }
   assert.equal(originals.length, 6);
   assert.ok(originals.every((file) => file.fd === -1));
@@ -95,11 +95,11 @@ test("verification reads each original byte once, including the header and the w
   const { assets, upload, reads, copies } = await fixture(t);
   const data = Buffer.alloc(4 * 1024 * 1024, 65);
   const { asset } = await upload("sample.txt", data);
-  const preview = await assets.open(asset, "read", context);
+  const preview = await assets.open(asset, "content", context);
   assert.equal(preview.kind, "preview");
   await preview.reader.close(context);
   assert.equal(copies.length, 0);
-  const copy = await assets.open(asset, "local_path", context);
+  const copy = await assets.open(asset, "path", context);
   assert.equal(copy.kind, "workingCopy");
   assert.deepEqual(await readFile(copy.path), data);
   assert.equal(reads.length, 2);
@@ -122,7 +122,7 @@ test("invalid attachment metadata and missing project originals are rejected bef
     { sha256: "bad" },
     { name: "" },
   ]) {
-    await assert.rejects(assets.open({ ...asset, ...invalid }, "local_path", context), {
+    await assert.rejects(assets.open({ ...asset, ...invalid }, "path", context), {
       code: "file_not_found",
     });
   }
@@ -130,13 +130,13 @@ test("invalid attachment metadata and missing project originals are rejected bef
   assert.equal(copies.length, 0);
 });
 
-test("local_path creates isolated copies of every type and close removes just those copies", async (t) => {
+test("path intent creates isolated copies of every type and close removes just those copies", async (t) => {
   const { assets, upload, copies, originals } = await fixture(t);
   for (const data of [Buffer.from("project text"), png, Buffer.alloc(2 * 1024 * 1024 + 9, 0x91)]) {
     const { asset, path } = await upload("中文 文件.bin", data);
     const [first, second] = await Promise.all([
-      assets.open(asset, "local_path", context),
-      assets.open(asset, "local_path", context),
+      assets.open(asset, "path", context),
+      assets.open(asset, "path", context),
     ]);
     assert.equal(first.kind, "workingCopy");
     assert.equal(second.kind, "workingCopy");
@@ -160,14 +160,14 @@ test("same-length corruption at the end of an asset rejects both intents and rem
   const { asset, path } = await upload("notes.txt", bytes);
   bytes[bytes.length - 1] = 66;
   await writeFile(path, bytes);
-  for (const intent of ["read", "local_path"] as const)
+  for (const intent of ["content", "path"] as const)
     await assert.rejects(assets.open(asset, intent, context), { code: "file_not_found" });
   assert.equal(copies.length, 1);
   assert.ok(copies[0]);
   await assert.rejects(fs.stat(copies[0]), { code: "ENOENT" });
   assert.ok(originals.every((file) => file.fd === -1));
   await link(path, `${path}.alias`);
-  await assert.rejects(assets.open(asset, "local_path", context), { code: "file_not_found" });
+  await assert.rejects(assets.open(asset, "path", context), { code: "file_not_found" });
   assert.equal(originals.length, 2);
   assert.equal(copies.length, 1);
 });
@@ -186,7 +186,7 @@ for (const action of ["cancel", "close", "write failure"] as const) {
     });
     const { asset } = await upload("notes.txt", Buffer.from("attached"));
     const caller = withCancel(context);
-    const opening = assets.open(asset, "local_path", caller.context);
+    const opening = assets.open(asset, "path", caller.context);
     await Promise.race([started.promise, opening.then(() => assert.fail("copy skipped staging"))]);
     let closed = false;
     const closing =
@@ -207,6 +207,6 @@ for (const action of ["cancel", "close", "write failure"] as const) {
     await closing;
     assert.ok(originals.every((file) => file.fd === -1));
     await assert.rejects(fs.stat(copies[0]), { code: "ENOENT" });
-    if (action === "close") await assert.rejects(assets.open(asset, "read", context));
+    if (action === "close") await assert.rejects(assets.open(asset, "content", context));
   });
 }

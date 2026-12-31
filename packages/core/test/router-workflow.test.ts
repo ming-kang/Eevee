@@ -37,7 +37,7 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
         if (text.endsWith("Compare Figure 6."))
           return tool("message_router", { message: "Which dataset?" });
         if (text.endsWith("Use the updated brief."))
-          return tool("read", { path: `eevee:${ticketId}` });
+          return tool("open", { ref: `eevee:${ticketId}` });
         if (text.endsWith("Verify correction.")) return reply("Figure 6 now matches.");
       }
 
@@ -48,7 +48,7 @@ test("a user can correct an ongoing check, publish a reply link and resume on a 
         }
         if (last.toolName === "message_router" && !last.isError)
           return reply("Asked the Router; waiting for dataset guidance.");
-        if (last.toolName === "read" && text.includes("Compare v3.")) {
+        if (last.toolName === "open" && text.includes("Compare v3.")) {
           briefs.push(text);
           return reply("Figure 6 differs from v3. No data changed.");
         }

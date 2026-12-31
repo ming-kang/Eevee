@@ -126,9 +126,9 @@ test("worker.close is irreversible, preserves reply and history, and rejects lat
       if (last?.role === "user" && text === "Inspect worker") {
         return reply(
           [
-            fauxToolCall("read", { path: `eevee:${targetWorker}` }),
-            fauxToolCall("read", {
-              path: `eevee:${targetWorker}/m-${replyEntryForUri}`,
+            fauxToolCall("open", { ref: `eevee:${targetWorker}` }),
+            fauxToolCall("open", {
+              ref: `eevee:${targetWorker}/m-${replyEntryForUri}`,
             }),
           ],
           { stopReason: "toolUse" },
@@ -173,7 +173,7 @@ test("worker.close is irreversible, preserves reply and history, and rejects lat
     .flatMap((entry) => entry.model ?? [])
     .filter((m) => m.role === "toolResult");
   const readTexts = rootResults
-    .filter((m) => m.role === "toolResult" && m.toolName === "read")
+    .filter((m) => m.role === "toolResult" && m.toolName === "open")
     .map((m) => messageText(m));
   assert.equal(readTexts.length, 2);
   assert.ok(readTexts.every((text) => text.includes("Original durable findings.")));

@@ -10,6 +10,7 @@ import { lazy, Suspense, useRef, useState } from "react";
 import { useLocale } from "../../i18n.ts";
 import { toolName } from "../../lib/tool-name.ts";
 import { ImageGallery } from "../../render/ImageGallery.tsx";
+import { MarkdownLink } from "../../render/MarkdownLink.tsx";
 import { MarkdownView } from "../../render/MarkdownView.tsx";
 import { getRoute, navigate } from "../../router-store.ts";
 import { codeModeModel, codeModeSummary } from "../../tool-inspector/codemode.ts";
@@ -233,6 +234,13 @@ function OrdinaryToolBody({
       {step.exitCode !== undefined && step.exitCode !== 0 && headerClipped && (
         <p className="cg-fact">
           {t.exit} {step.exitCode}
+        </p>
+      )}
+      {step.name === "open" && typeof step.args?.ref === "string" && (
+        <p className="cg-fact">
+          <MarkdownLink projectId={context.projectId} href={step.args.ref}>
+            {step.args.ref}
+          </MarkdownLink>
         </p>
       )}
       {out.text && <pre className="cg-preview-pre">{out.text}</pre>}

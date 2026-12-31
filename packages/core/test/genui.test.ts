@@ -64,14 +64,14 @@ async function open(
   return { fixture, router, root, requests, send, retry, notes, prompts };
 }
 
-const read = (path: string) =>
-  reply([fauxToolCall("read", { path })], { stopReason: "toolUse" }) as never;
+const guide = (ref: string) =>
+  reply([fauxToolCall("open", { ref })], { stopReason: "toolUse" }) as never;
 
 test("the Router reads the guide by address and learns what else there is", async (t) => {
   const { requests, send } = await open(t, [
-    () => read("eevee:guide/genui"),
-    () => read("eevee:guide/genui/charts"),
-    () => read("eevee:guide/genui/gauges"),
+    () => guide("eevee:guide/genui"),
+    () => guide("eevee:guide/genui/charts"),
+    () => guide("eevee:guide/genui/gauges"),
     "Done.",
   ]);
   await send("Show me a chart.");
@@ -90,7 +90,7 @@ test("the Router can go straight to the drawing guide and combine a handle with 
     '<Svg label="Position"><Svg.Handle x={p.x} y={p.y} label="P" onChange={setP} /></Svg>\n' +
     "<Text>Height {p.y}</Text>\n```";
   const { root, requests, send, notes } = await open(t, [
-    () => read("eevee:guide/genui/svg"),
+    () => guide("eevee:guide/genui/svg"),
     text,
     "Done.",
   ]);
@@ -105,7 +105,7 @@ test("the Router can go straight to the drawing guide and combine a handle with 
 
 test("turning GenUI off leaves no trace in the prompt, the guide or the checks", async (t) => {
   const sectionsOf = async (genui?: boolean) => {
-    const opened = await open(t, [() => read("eevee:guide/genui"), BAD, "Later."], {
+    const opened = await open(t, [() => guide("eevee:guide/genui"), BAD, "Later."], {
       ...(genui === undefined ? {} : { genui }),
     });
     await opened.send("one");

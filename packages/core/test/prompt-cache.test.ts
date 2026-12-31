@@ -168,6 +168,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     for (const name of [
       "ticket",
       "worker",
+      "open",
       "read",
       "write",
       "edit",
@@ -209,6 +210,8 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.ok(workerTool("history")?.description.includes("earlier transcript"));
     assert.ok(workerBaseline.sections?.codemode?.includes("Tools scripts can call:"));
     assert.ok(workerBaseline.sections?.codemode?.includes("find"));
+    assert.ok(workerBaseline.sections?.codemode?.includes("open"));
+    assert.doesNotMatch(workerTool("read")?.description ?? "", /eevee:/);
     assert.ok(workerBaseline.sections?.codemode?.includes("grep"));
     assert.equal(workerBaseline.sections?.codemode?.includes("models."), false);
     assert.equal(

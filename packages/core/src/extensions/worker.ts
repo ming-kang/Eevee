@@ -9,7 +9,7 @@ import { type RoleDeps, rolePromptParts, WORKER_EXTENSION } from "../roles.ts";
 import { fileHints } from "../router-files.ts";
 import { touchWorker, workerInTx } from "../ticket-store.ts";
 import { endTurnTool } from "./end-turn.ts";
-import { createLocalPathTool } from "./local-path.ts";
+import { createOpenTool } from "./open.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
 export function createWorkerExtension(deps: RoleDeps) {
@@ -64,7 +64,7 @@ export function createWorkerExtension(deps: RoleDeps) {
 
   return defineExtension({
     name: WORKER_EXTENSION,
-    tools: [workerHistoryTool, messageRouterTool, endTurnTool, createLocalPathTool(deps)],
+    tools: [workerHistoryTool, messageRouterTool, endTurnTool, createOpenTool(deps)],
     ...rolePromptParts({ ...deps, role: "worker" }),
   });
 }

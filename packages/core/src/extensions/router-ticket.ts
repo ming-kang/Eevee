@@ -87,9 +87,9 @@ function describeTicketParameterError(args: TicketArgs): string {
 }
 
 const toolDescription = [
-  "Mutate a Ticket brief on an explicit current revision; stale revisions fail without changes, so read eevee:<ticketId> again on conflict.",
-  "Edits never broadcast or interrupt running Workers: guidance is queued atomically only for named Workers and only when the text actually changes (no-op edits bump nothing and send nothing).",
-  "close applies optional final edits atomically, then closes idle Workers and withdraws pending questions, or rolls everything back and lists blockers if not idle.",
+  "Create, list, edit, close or reopen Tickets. Changes require the current revision.",
+  "Edits don't broadcast or interrupt Workers. Only a changed brief queues guidance for the named Workers.",
+  "Closing applies final edits, closes idle Workers and withdraws pending questions together. If blocked, nothing changes.",
   "Reopening neither revives Workers nor authorizes work.",
 ].join(" ");
 
@@ -99,10 +99,15 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "mutate">) {
     revision: ticket.revision,
     summary: `${ticketLabel(ticket)} | revision ${ticket.revision}`,
   });
-  const receipt = (action: string, change: TicketChange) => {
+  const receipt = (action: string, change: TicketChange, recipients?: string[]) => {
     const summary = `${change.id} · ${singleLine(change.title || "Untitled")}`;
+    const lines = [`${action} ${summary} · revision ${change.revision}`];
+    if (recipients)
+      lines.push(
+        change.changed ? `Guidance queued for ${recipients.join(", ")}.` : "No guidance queued.",
+      );
     return {
-      ...toolResult(`${action} ${summary} · revision ${change.revision}`, {
+      ...toolResult(lines.join("\n"), {
         ticketId: change.id,
         revision: change.revision,
         summary,
@@ -142,9 +147,9 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "mutate">) {
           const open = all.filter((ticket) => !isClosedTicket(ticket));
           const closed = all
             .filter((ticket) => isClosedTicket(ticket))
-            .sort((a, b) => (b.closedAt ?? b.updatedAt) - (a.closedAt ?? a.updatedAt))
-            .slice(0, 20);
-          const shown = [...open, ...closed];
+            .sort((a, b) => (b.closedAt ?? b.updatedAt) - (a.closedAt ?? a.updatedAt));
+          const recent = closed.slice(0, 20);
+          const shown = [...open, ...recent];
           const tickets = shown.map(ticketSummary);
           const details: TicketListDetails = {
             kind: "tickets",
@@ -153,12 +158,15 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "mutate">) {
               title: ticketTitle(ticket.content),
               closed: isClosedTicket(ticket),
             })),
-            ...(shown.length > 100 && { truncated: true }),
+            ...((shown.length > 100 || shown.length < all.length) && { truncated: true }),
           };
+          const lines = tickets.map((item) => `- ${item.summary}`);
+          if (recent.length < closed.length)
+            lines.push(
+              `Showing the ${recent.length} most recently closed of ${closed.length} matching closed Tickets.`,
+            );
           return {
-            ...toolResult(tickets.map((item) => `- ${item.summary}`).join("\n") || "No tickets.", {
-              tickets,
-            }),
+            ...toolResult(lines.join("\n") || "No tickets.", { tickets }),
             details,
           };
         }
@@ -171,7 +179,11 @@ export function createRouterTicketTool(deps: Pick<RouterTicketDeps, "mutate">) {
             : input.action === "close"
               ? "Closed"
               : "Opened";
-        return receipt(label, change);
+        return receipt(
+          label,
+          change,
+          input.action === "edit" ? input.guidance?.map((item) => item.workerId) : undefined,
+        );
       } catch (error) {
         return projectToolError(error, api, context);
       }

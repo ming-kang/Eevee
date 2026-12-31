@@ -186,8 +186,8 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
 
     const lookup = await invoke([
       { name: "ticket", args: { action: "list" } },
-      { name: "read", args: { path: "eevee:t-999" } },
-      { name: "read", args: { path: `eevee:${createdTicketId}` } },
+      { name: "open", args: { ref: "eevee:t-999" } },
+      { name: "open", args: { ref: `eevee:${createdTicketId}` } },
       {
         name: "worker",
         args: {
@@ -206,8 +206,8 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
       kind: "tickets",
       tickets: [{ ticketId: createdTicketId, title: "Audit", closed: false }],
     });
-    pick(lookup, "read", true, /t-999/);
-    const ticketView = pick(lookup, "read", false, "Private ticket body");
+    pick(lookup, "open", true, /t-999/);
+    const ticketView = pick(lookup, "open", false, "Private ticket body");
     assert.match(ticketView.text, /Open Workers: \d+/);
     const start = pick(lookup, "worker", false, "Assigned Worker");
     const workerId = WorkerId.parse(/Assigned Worker (w-\d+)/.exec(start.text)?.[1]);
@@ -227,14 +227,15 @@ test("Router ticket and worker tools validate parameters and execute end-to-end"
     assert.equal((await project.tickets.result(createdTicketId, workerId)).text, "worker-complete");
 
     const workerRead = pick(
-      await invoke([{ name: "read", args: { path: `eevee:${workerId}` } }]),
-      "read",
+      await invoke([{ name: "open", args: { ref: `eevee:${workerId}` } }]),
+      "open",
       false,
       "Latest reply:",
     );
     assert.match(workerRead.text, new RegExp(`Worker ${workerId} \\[idle\\]`));
     assert.match(workerRead.text, new RegExp(`eevee:${workerId}/m-${pending?.reply?.entryId}`));
-    assert.match(workerRead.text, /worker-complete/);
+    assert.equal(workerRead.text.split("worker-complete").length, 2);
+    assert.equal(workerRead.text.split(`eevee:${workerId}/m-${pending.reply.entryId}`).length, 2);
 
     const followUp = await invoke([
       { name: "worker", args: { action: "send", workerId, message: "second-pass" } },

@@ -10,7 +10,7 @@ const seconds = 2 ** n - 1
 <Text>{n} retries wait {seconds} seconds in total.</Text>
 \`\`\`
 
-Clicks stay local. Beyond Slider and Text, read the relevant guide first unless already in context:
+Clicks stay local. Beyond Slider and Text, use \`open\` for the relevant guide unless already in context:
 
 - \`eevee:guide/genui/charts\` — charts and selection
 - \`eevee:guide/genui/inputs\` — controls, time zones, dates and steps

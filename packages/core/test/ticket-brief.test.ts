@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { estimateTokens, parseEeveeRef, type TicketId } from "@eevee/protocol";
 import { formatTicketBrief } from "../src/agent-input.ts";
-import { parseReadRef } from "../src/extensions/router-read.ts";
+import { parseOpenRef } from "../src/extensions/open.ts";
 import { parseTicketPath, ticketPageLines } from "../src/ticket-page.ts";
 
 test("short Ticket brief stays verbatim and escapes title attributes", () => {
@@ -34,11 +34,11 @@ test("long Ticket brief includes lead, outline outside fences, omitted range and
   const outline = brief.slice(brief.indexOf("Outline:"));
   assert.ok(!outline.includes("not-a-heading"));
   assert.match(brief, /Lines \d+-\d+ of \d+ are omitted from this brief/);
-  assert.match(brief, /read\(\{ path: "eevee:t-9\?revision=12&offset=\d+" \}\)/);
+  assert.match(brief, /First incomplete line: eevee:t-9\?revision=12&offset=\d+/);
   assert.ok(!brief.includes("TAIL-DECISION-DO-NOT-DUMP"));
 });
 
-const TRAILER = /\n\[Continue Ticket: read\(\{ path: "([^"]+)" \}\)\]$/;
+const TRAILER = /\n\[Continue Ticket: open\(\{ ref: "([^"]+)" \}\)\]$/;
 
 function pageParts(page: { output: { text: string }[]; structuredOutput: string }) {
   assert.equal(page.output[0]?.text, page.structuredOutput);
@@ -139,14 +139,14 @@ test("long Ticket brief resumes at first incomplete line when an early line is h
     ...Array.from({ length: 40 }, (_, i) => `## S${i}\n\n${"word ".repeat(100)}`),
   ].join("\n");
   const brief = formatTicketBrief({ id: "t-2" as TicketId, content, revision: 3 });
-  assert.ok(brief.includes(`eevee:t-2?revision=3&offset=2"`), brief.slice(-400));
+  assert.ok(brief.includes(`eevee:t-2?revision=3&offset=2`), brief.slice(-400));
   assert.match(brief, /first incomplete line/i);
   assert.ok(!brief.includes("HUGE-TAIL-SECRET"));
   assert.ok(!brief.includes("after-huge-line"));
 
   const firstLineHuge = `${"z".repeat(100_000)}\nSECOND-LINE-SECRET`;
   const brief2 = formatTicketBrief({ id: "t-3" as TicketId, content: firstLineHuge, revision: 5 });
-  assert.ok(brief2.includes(`eevee:t-3?revision=5&offset=1"`), brief2.slice(-400));
+  assert.ok(brief2.includes(`eevee:t-3?revision=5&offset=1`), brief2.slice(-400));
   assert.ok(!brief2.includes("SECOND-LINE-SECRET"));
 });
 
@@ -165,8 +165,8 @@ test("long Ticket brief bounds outline rows without expanding oversized headings
   assert.match(brief, /more headings omitted/);
 });
 
-test("parseReadRef only unwraps Ticket query URIs and never alters file or Worker URIs", () => {
-  assert.deepEqual(parseReadRef("eevee:t-12?revision=3&offset=8"), {
+test("parseOpenRef only unwraps Ticket query URIs and never alters file or Worker URIs", () => {
+  assert.deepEqual(parseOpenRef("eevee:t-12?revision=3&offset=8"), {
     kind: "ticket",
     ticketId: "t-12",
   });
@@ -176,9 +176,9 @@ test("parseReadRef only unwraps Ticket query URIs and never alters file or Worke
     "eevee:w-3?offset=2",
     "eevee:t-12",
   ]) {
-    assert.deepEqual(parseReadRef(uri), parseEeveeRef(uri), uri);
+    assert.deepEqual(parseOpenRef(uri), parseEeveeRef(uri), uri);
   }
-  assert.equal(parseReadRef("eevee:w-3?offset=2"), undefined);
+  assert.equal(parseOpenRef("eevee:w-3?offset=2"), undefined);
 });
 
 test("parseTicketPath rejects unknown, duplicate, or malformed parameters and bad offsets", () => {

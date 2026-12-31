@@ -69,10 +69,7 @@ export function formatTicketBriefText(ticket: {
     outlineLines.push(row);
     outlineTokens += cost;
   }
-  if (omittedHeadings > 0)
-    outlineLines.push(
-      `… ${omittedHeadings} more headings omitted; jump to them with read offset=<line>.`,
-    );
+  if (omittedHeadings > 0) outlineLines.push(`… ${omittedHeadings} more headings omitted.`);
 
   const basePath = `eevee:${ticket.id}`;
   const nextOffset = Math.min(completeLeadLines + 1, totalLines);
@@ -100,7 +97,7 @@ export function formatTicketBriefText(ticket: {
     "Outline:",
     outlineLines.length ? outlineLines.join("\n") : "(no Markdown headings)",
     "",
-    `Re-read from the first incomplete line (line ${nextOffset}, starting from its character 0, never skipping its omitted tail) with read({ path: "${nextHref}" }). If read reports a Ticket revision change, discard partial pages and re-read from read({ path: "${basePath}" }) instead of mixing versions.`,
+    `First incomplete line: ${nextHref}. If the revision has changed, start again at ${basePath}.`,
   ].join("\n");
   return `<ticket id="${ticket.id}" title="${title}">\n${body}\n</ticket>`;
 }

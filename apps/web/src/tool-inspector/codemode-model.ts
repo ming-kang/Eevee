@@ -84,6 +84,12 @@ function computeTarget(
   args: Record<string, unknown> | undefined,
   subject: Record<string, unknown> | undefined,
 ): string {
+  if (rawName === "open") {
+    const ref =
+      (args ? nonEmptyString(args.ref) : undefined) ??
+      (isRecord(subject) ? nonEmptyString(subject.ref) : undefined);
+    return ref ? cleanShort(ref) : "";
+  }
   const path =
     (isRecord(subject) ? nonEmptyString(subject.path) : undefined) ??
     (args ? nonEmptyString(args.path) : undefined);

@@ -139,10 +139,10 @@ test("Worker Code Mode follows project references while history searches only it
       const assignment = "Caller" + " assignment";
       const history = await tools.history({ action: "search", query: original });
       const self = await tools.history({ action: "search", query: assignment });
-      const own = await tools.read({ path: "eevee:${own.id}" });
-      const other = await tools.read({ path: "eevee:${other.id}" });
-      const summary = await tools.read({ path: "eevee:${peer.workerId}" });
-      const exact = await tools.read({ path: "${uri}" });
+      const own = await tools.open({ ref: "eevee:${own.id}" });
+      const other = await tools.open({ ref: "eevee:${other.id}" });
+      const summary = await tools.open({ ref: "eevee:${peer.workerId}" });
+      const exact = await tools.open({ ref: "${uri}" });
       return {
         historyScoped: !history.includes(original) && self.includes(assignment),
         linked: own.includes("${uri}") && other.includes("Other brief"),

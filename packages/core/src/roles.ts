@@ -12,14 +12,13 @@ import {
 import { AGENT_EXTENSIONS, BASE_EXTENSION, type ModelChoice } from "@eevee/agent";
 import {
   type AgentRole,
-  DEFAULT_DISABLED_TOOLS,
   formatEeveeRef,
   type ToolsSettings,
+  toolEnabled,
   type WorkspaceKey,
 } from "@eevee/protocol";
 import { dateSection } from "./date-anchor.ts";
-import { type ReadDeps, wrapUniversalRead } from "./extensions/router-read.ts";
-import { workspaceToolWraps } from "./extensions/workspace-tools.ts";
+import type { OpenDeps } from "./extensions/open.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 
 export const ROUTER_EXTENSION = "eevee.router";
@@ -34,13 +33,6 @@ const SHARED_EXTENSIONS = [
 
 export const ROUTER_EXTENSIONS = [...SHARED_EXTENSIONS, ROUTER_EXTENSION] as const;
 const WORKER_EXTENSIONS = [...SHARED_EXTENSIONS, WORKER_EXTENSION] as const;
-const disabledByDefault: ReadonlySet<string> = new Set(DEFAULT_DISABLED_TOOLS);
-
-function toolEnabled(role: AgentRole, name: string, policy?: ToolsSettings): boolean {
-  if (name === "local_path" && policy?.[role]?.read === false) return false;
-  return policy?.[role]?.[name] ?? !disabledByDefault.has(name);
-}
-
 export type RoleSelection = {
   readonly snapshot: RegistrySnapshot;
   readonly toolPolicy?: ToolsSettings;
@@ -199,7 +191,7 @@ export function buildRoleAgent(
   };
 }
 
-export type RoleDeps = ReadDeps;
+export type RoleDeps = OpenDeps;
 
 export function rolePromptParts(
   options: RoleDeps & {
@@ -225,17 +217,14 @@ export function rolePromptParts(
             const ref = formatEeveeRef({ kind: "file", workspace: key, path: "" });
             return `- ${ref}: ${path}`;
           }),
-          "Relative links in shared Tickets and Router messages start at eevee:work/. Use local paths in shell commands.",
+          "Relative links in Tickets and Router messages start at eevee:work/. In Worker replies they start in that Worker's directory.",
+          "Use local paths in file tools and shell commands. Relative paths start in your working directory. Each shell command starts fresh.",
         ].join("\n");
       }),
       section(`${role}-role`, roles[role].instructions),
       ...(options.roleSections ?? []),
       section("shared-instructions", () => config().sharedInstructions?.trim() || undefined),
     ],
-    wraps: [
-      wrapUniversalRead(options),
-      ...workspaceToolWraps(config),
-      wrapSection("preamble", (base) => ({ ...base, render: () => roles[role].preamble })),
-    ],
+    wraps: [wrapSection("preamble", (base) => ({ ...base, render: () => roles[role].preamble }))],
   };
 }

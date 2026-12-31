@@ -46,14 +46,14 @@ test("a Worker message notice and normal reply survive restart, inspection, and 
       if (text.startsWith("[Worker message:") && text.includes("Which browser?")) messageNotices++;
       if (last?.role === "user" && text === "Inspect pending.") {
         return reply(
-          [call("read", { path: `eevee:${id}` }), call("read", { path: `eevee:${workerId}` })],
+          [call("open", { ref: `eevee:${id}` }), call("open", { ref: `eevee:${workerId}` })],
           { stopReason: "toolUse" },
         );
       }
-      if (last?.role === "toolResult" && last.toolName === "read" && !inspected) {
+      if (last?.role === "toolResult" && last.toolName === "open" && !inspected) {
         inspected = true;
         for (const message of ctx.messages)
-          if (message.role === "toolResult" && message.toolName === "read")
+          if (message.role === "toolResult" && message.toolName === "open")
             pending.push(messageText(message));
         return reply("Inspected pending.");
       }

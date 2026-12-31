@@ -6,7 +6,6 @@ import { errorResult, formatTruncatedListing, requireEnv } from "./listings.ts";
 const DEFAULT_LIMIT = 500;
 
 const lsStructuredOutput = obj({
-  base: opt(str()),
   entries: arr(str()),
   truncated: bool(),
   entryLimitReached: opt(num()),

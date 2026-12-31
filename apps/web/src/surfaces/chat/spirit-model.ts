@@ -25,6 +25,12 @@ export const spiritCopy: Record<SpiritStatusKind, Record<Locale, string>> = {
 const collabTools = new Set(["worker", "delegate"]);
 const readTools = new Set(["read", "grep", "glob", "find", "ls"]);
 
+function isContentOpen(slot: { name: string }): boolean {
+  if (slot.name !== "open") return false;
+  const args = "arguments" in slot ? slot.arguments : undefined;
+  return typeof args === "object" && args !== null && "as" in args && args.as === "content";
+}
+
 export function spiritStatusOf(
   live: LiveState | undefined,
   connection: string,
@@ -39,7 +45,7 @@ export function spiritStatusOf(
   );
   if (active.length) {
     if (active.some((slot) => collabTools.has(slot.name))) return "collaborating";
-    if (active.some((slot) => readTools.has(slot.name))) return "reading";
+    if (active.some((slot) => readTools.has(slot.name) || isContentOpen(slot))) return "reading";
     return "working";
   }
   if (live?.run) return "replying";

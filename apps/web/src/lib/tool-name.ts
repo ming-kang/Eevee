@@ -3,7 +3,7 @@ import type { Locale } from "../i18n.ts";
 const TOOL_NAMES = new Map<string, string | Record<Locale, string>>([
   ["bash", "Bash"],
   ["read", "Read"],
-  ["local_path", { "zh-CN": "本地路径", en: "Local Path" }],
+  ["open", { "zh-CN": "打开", en: "Open" }],
   ["write", "Write"],
   ["edit", "Edit"],
   ["powershell", "PowerShell"],

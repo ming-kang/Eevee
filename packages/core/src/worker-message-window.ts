@@ -57,7 +57,7 @@ export async function reportBody(tx: Tx, ref: WorkerRef, taskId: TaskId) {
     return data.body.trim();
 }
 
-function messageText(entry: EntryRecord) {
+export function workerMessageText(entry: EntryRecord) {
   if (RouterMessageEntry.is(entry)) return entry.data.text.trim();
   const message = entry.model?.[0];
   if (
@@ -93,7 +93,7 @@ async function extend(
     if (entry.conversationId !== conversationId) continue;
     const task = reportTask(entry);
     if (task && (reports.has(task) || index.reports.has(task))) continue;
-    const text = task ? await report(task) : messageText(entry);
+    const text = task ? await report(task) : workerMessageText(entry);
     signal?.throwIfAborted();
     if (!text) continue;
     if (task) reports.add(task);

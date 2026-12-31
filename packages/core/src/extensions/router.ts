@@ -26,7 +26,7 @@ import {
 import type { RouterTicketCommand } from "../ticket-changes.ts";
 import { createAskUserTool, createWithdrawQuestionTool } from "./ask-user.ts";
 import { endTurnTool } from "./end-turn.ts";
-import { createLocalPathTool } from "./local-path.ts";
+import { createOpenTool } from "./open.ts";
 import { createRouterTicketTool } from "./router-ticket.ts";
 import { createRouterWorkerTool } from "./router-worker.ts";
 
@@ -66,7 +66,7 @@ export function createRouterExtension(
       createAskUserTool(),
       createWithdrawQuestionTool(),
       endTurnTool,
-      createLocalPathTool(deps),
+      createOpenTool(deps),
       ...(getIndex ? [routerHistoryTool(getIndex)] : []),
     ],
     ...rolePromptParts({

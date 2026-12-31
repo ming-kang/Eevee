@@ -6,7 +6,7 @@ test("toolName maps known platform tools and thinking to agreed display names", 
   const expected: Record<string, string> = {
     bash: "Bash",
     read: "Read",
-    local_path: "Local Path",
+    open: "Open",
     write: "Write",
     edit: "Edit",
     powershell: "PowerShell",
@@ -28,7 +28,8 @@ test("toolName maps known platform tools and thinking to agreed display names", 
     list_mcp_resource_templates: "List MCP Resource Templates",
     read_mcp_resource: "Read MCP Resource",
   };
-  assert.equal(toolName("local_path", "zh-CN"), "本地路径");
+  assert.equal(toolName("open", "zh-CN"), "打开");
+  assert.equal(toolName("local_path", "zh-CN"), "local_path");
   for (const [raw, display] of Object.entries(expected)) {
     assert.equal(toolName(raw), display, raw);
   }

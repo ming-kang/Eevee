@@ -32,7 +32,10 @@ export function createCodemodeExtension(options: { readonly timeoutMs?: number }
   const defaultSeconds = Math.round(defaultMs / 1000);
   const tools = (upstream.tools ?? []).map((tool) => ({
     ...tool,
-    description: `${tool.description}\n\nUse codemode when it helps to batch independent calls (Promise.allSettled), chain tools, or filter large results. Default timeout: ${defaultSeconds}s total across parks and resumes. To change it, put // @options: {"timeout_ms": 60000} on the first line.`,
+    description: `Run the body of an async function as plain JavaScript without Node or browser APIs. Send code, not JSON or a fenced block. Use it to batch independent calls (Promise.allSettled), chain tools or filter results.
+Call await tools.<name>(args). The \`codemode\` section lists script tools and namespaces; not every tool offered directly is callable here. Use return await api(...) for signatures, documentation or a search like {query: "find files"}. Calls return structured values or text. Catch rejections and check returned error fields.
+Send results with return, text(), console.log() or image(dataUrlOrImageBlock). exit() stops the script. store(key, value) and load(key) share data across calls.
+Default timeout: ${defaultSeconds}s across the whole call. Optional first line: // @options: {"max_output_tokens": 10000, "timeout_ms": 60000}`,
     execute: (args: CodemodeToolInput, api: ToolExecutionApi, context: Context) =>
       tool.execute({ ...args, code: withDefaultTimeoutMs(args.code, defaultMs) }, api, context),
   }));

@@ -3,6 +3,8 @@ import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { bool, obj } from "@earendil-works/pi-schema";
 import { discoverContext } from "../src/context/discovery.ts";
 import { createCodemodeExtension } from "../src/extensions/codemode/index.ts";
 import {
@@ -286,6 +288,68 @@ test("extension tools carry their guidance in their native descriptions", async 
     assert.equal(rules?.includes("PowerShell syntax"), false);
     assert.equal(rules?.includes("Never poll tasks"), false);
     assert.equal(rules?.match(/async: true/g), null);
+  } finally {
+    await th.cleanup();
+  }
+});
+
+test("codemode description matches actual callable script tools rather than all offered tools", async () => {
+  const stubTool = (name: string, callers: readonly ("model" | "tools")[] | undefined) =>
+    defineTool({
+      name,
+      description: `${name} test tool`,
+      parameters: obj({}),
+      structuredOutputSchema: obj({ ok: bool() }),
+      ...(callers === undefined ? {} : { callers: [...callers] }),
+      execute: async () => ({ output: [{ type: "text", text: "ok" }] }),
+    });
+  const filtered = defineExtension({
+    name: "test.codemode-callers",
+    tools: [
+      stubTool("model_only_tool", ["model"]),
+      stubTool("nested_only_tool", ["tools"]),
+      stubTool("shared_tool", undefined),
+    ],
+  });
+  const th = await createTestHarness({
+    extensions: [createCodemodeExtension(), filtered],
+  });
+  try {
+    const conversation = await th.createConversation();
+    const agent = await conversation.agent(BACKGROUND_CONTEXT);
+    assert.ok(agent.tools.some((tool) => tool.name === "model_only_tool"));
+    assert.ok(!agent.callable.some((tool) => tool.name === "model_only_tool"));
+    assert.ok(!agent.tools.some((tool) => tool.name === "nested_only_tool"));
+    assert.ok(agent.callable.some((tool) => tool.name === "nested_only_tool"));
+
+    const codemodeTool = agent.tools.find((tool) => tool.name === "codemode");
+    assert.ok(codemodeTool);
+    const description = codemodeTool.description;
+    assert.ok(!description.includes("the tools you are offered"), description);
+    assert.match(description, /not every tool offered/i);
+    assert.ok(description.includes("`codemode` section"), description);
+    assert.match(description, /api\(/);
+    assert.match(description, /await tools\.<name>\(args\)/);
+    assert.match(description, /plain JavaScript without Node or browser APIs/);
+    assert.match(description, /batch independent calls/i);
+    assert.match(description, /Default timeout: 30s/);
+    assert.equal(description.match(/\/\/ @options:/g)?.length, 1, description);
+
+    const cmSection = agent.sections.find((section) => section.key === "codemode");
+    assert.ok(cmSection);
+    const sectionText = await cmSection.render(
+      {
+        conversationId: conversation.id,
+        agent,
+        env: undefined,
+        shown: {},
+        read: th.harness,
+      },
+      BACKGROUND_CONTEXT,
+    );
+    assert.ok(sectionText?.includes("nested_only_tool"), sectionText);
+    assert.ok(!sectionText?.includes("model_only_tool"), sectionText);
+    assert.ok(sectionText?.includes("shared_tool"), sectionText);
   } finally {
     await th.cleanup();
   }

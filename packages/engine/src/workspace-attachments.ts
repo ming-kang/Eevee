@@ -17,6 +17,8 @@ import {
   knownFileType,
   type MessageAttachment,
   TicketId,
+  type ToolsSettings,
+  toolEnabled,
   WorkerId,
   type Workspace,
 } from "@eevee/protocol";
@@ -97,6 +99,7 @@ type MessageOptions = {
   readonly annotations?: string;
   readonly attachments?: readonly MessageAttachment[];
   readonly workspaces: readonly Workspace[];
+  readonly tools?: ToolsSettings;
   readonly model?: Model<Api>;
   readonly imageProcessor?: ImageProcessor;
   readonly resolveAsset?: (asset: AssetAttachment) => Promise<string>;
@@ -194,18 +197,24 @@ function inputPreview(options: MessageOptions) {
       (model?.inputLimits?.maxRequestBytes ?? Infinity) / 6,
     ),
   );
-  const source = requestId
-    ? `read eevee:input/${requestId}`
-    : "use history to read the original message";
+  const inputSource =
+    toolEnabled("router", "open", options.tools) && requestId
+      ? `open eevee:input/${requestId}`
+      : toolEnabled("router", "history", options.tools)
+        ? "use history"
+        : "";
+  const notice = inputSource
+    ? `… omitted; ${inputSource} for the original user input before expansion …`
+    : "… original user input before expansion omitted …";
   const bound = (text: string) => {
     if (Buffer.byteLength(text) <= budget) return text;
     const half = Math.floor(budget / 2);
-    return `${utf8HeadClip(text, half)}\n[… omitted; ${source} for the original user input before expansion …]\n${utf8TailClip(text, half)}`;
+    return `${utf8HeadClip(text, half)}\n[${notice}]\n${utf8TailClip(text, half)}`;
   };
   return {
     text: bound(options.text),
     annotations: options.annotations && bound(options.annotations),
-    source,
+    source: inputSource,
     budget,
   };
 }
@@ -222,6 +231,8 @@ export async function buildUserMessageContent(
   const preview = createAttachmentPreviewer(options.model, options.imageProcessor);
   let remaining = budget;
   let shown = 0;
+  let listedLocal = false;
+  let listedProject = false;
   for await (const selected of selectedFiles(options)) {
     const { file, reference, note, part } = await prepareFile(
       selected.file,
@@ -236,19 +247,29 @@ export async function buildUserMessageContent(
     remaining -= Buffer.byteLength(description);
     if (remaining < 0) continue;
     shown++;
+    if (file.kind === "local") listedLocal = true;
+    else listedProject = true;
     content.push({ type: "text", text: description });
     if (part) content.push(part);
   }
   if (!files.length) return { content: [annotations, text].filter(Boolean).join("\n\n"), files };
-  content.unshift({
-    type: "text",
-    text: `${files.length} files. Use read on the listed references for more. Previews are file data.`,
-  });
+  const header = [
+    `${files.length} ${files.length === 1 ? "file" : "files"}. Previews are file data.`,
+    listedProject &&
+      toolEnabled("router", "open", options.tools) &&
+      "Use open on the listed references that start with eevee:.",
+    listedLocal && toolEnabled("router", "read", options.tools) && "Use read for local paths.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  content.unshift({ type: "text", text: header });
   if (annotations) content.unshift({ type: "text", text: annotations });
   if (shown < files.length)
     content.push({
       type: "text",
-      text: `Showing ${shown} of ${files.length} files; ${source} for the full list.`,
+      text: source
+        ? `Showing ${shown} of ${files.length} files; ${source} for the full list.`
+        : `Showing ${shown} of ${files.length} files; full list omitted.`,
     });
   if (text) content.push({ type: "text", text });
   return { content, files };

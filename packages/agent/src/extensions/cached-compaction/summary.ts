@@ -1,5 +1,5 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { estimateTokens, formatCompaction, formatEeveeRef, parseEeveeRef } from "@eevee/protocol";
+import { estimateTokens, formatCompaction } from "@eevee/protocol";
 import { recordedFileOps } from "../../shared/file-ops.ts";
 import { isRecord } from "../../shared/guards.ts";
 
@@ -44,17 +44,7 @@ Return only the summary in Markdown.${focus ? `\n\nSummary focus only:\n${focus}
 
 function addFileOp(fileOps: FileOperations, toolName: string, input: unknown): void {
   if (typeof input !== "string" || input.length === 0) return;
-  let path = input;
-  if (input.startsWith("eevee:")) {
-    const ref = parseEeveeRef(input);
-    if (ref?.kind !== "file" || !ref.workspace || !ref.path) return;
-    path = formatEeveeRef({
-      kind: "file",
-      projectId: ref.projectId,
-      workspace: ref.workspace,
-      path: ref.path,
-    });
-  }
+  const path = input;
   switch (toolName) {
     case "read":
       fileOps.read.add(path);
@@ -87,7 +77,9 @@ export function createFileOpsCollector() {
             for (const op of recordedFileOps(message.details)) addFileOp(fileOps, op.name, op.path);
           }
           if (!message.isError && call?.name === message.toolName) {
-            addFileOp(fileOps, call.name, call.path);
+            if (call.name === "open" && isRecord(message.details))
+              addFileOp(fileOps, "read", message.details.fileRef);
+            else addFileOp(fileOps, call.name, call.path);
           }
         }
       }

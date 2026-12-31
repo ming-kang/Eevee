@@ -12,7 +12,9 @@ export function recordedFileOps(details: unknown): readonly FileOperation[] {
   if (!Array.isArray(details.calls)) return [];
   return details.calls.flatMap((call) =>
     isRecord(call) && call.status === "ok" && isRecord(call.subject)
-      ? fileOperation(call.name, call.subject.path)
+      ? call.name === "open"
+        ? fileOperation("read", call.subject.fileRef)
+        : fileOperation(call.name, call.subject.path)
       : [],
   );
 }
